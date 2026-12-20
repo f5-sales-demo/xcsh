@@ -702,14 +702,14 @@
       "823b9507"
     ],
     "packages/coding-agent/src/tools/xcsh-api-renderer.ts": [
-      "0a3216db",
-      "c09d4f28",
-      "a50b4ada",
-      "83b1a68b",
-      "3e0496d5",
-      "c1d0be0d",
-      "a9154494",
-      "ef9f4215"
+      "bd05cbaa",
+      "7ac2e6d3",
+      "16901a61",
+      "cf9f7aed",
+      "31aa51a9",
+      "6ff58994",
+      "dc522f3e",
+      "51edd224"
     ],
     "packages/coding-agent/src/tools/xcsh-context-renderer.ts": [
       "e9b11edb",
@@ -2685,7 +2685,13 @@
     },
     {
       "file": "packages/coding-agent/src/tools/xcsh-api-renderer.ts",
-      "line": 520,
+      "line": 628,
+      "sink": "truncateToWidth",
+      "entry": "tool-output-previews"
+    },
+    {
+      "file": "packages/coding-agent/src/tools/xcsh-api-renderer.ts",
+      "line": 629,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },

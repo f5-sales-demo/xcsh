@@ -11,19 +11,39 @@ import time
 import unittest
 from collections import Counter
 from contextlib import closing, contextmanager
+from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
 from scripts import installed_agent_acceptance as e2e
 from scripts.installed_agent_acceptance.common import CONTEXT_IDS, PROJECT_CONTEXT_ID
-from scripts.installed_agent_acceptance.conversation_cases import CASES, Call, Turn
+from scripts.installed_agent_acceptance.conversation_cases import (
+    CASES,
+    Call,
+    Exchange,
+    Turn,
+)
+from scripts.installed_agent_acceptance.conversation_diagnostics import (
+    describe_provider_turn,
+)
 from scripts.installed_agent_acceptance.conversations import (
     ConversationFixture,
     check_calls,
+    check_exchanges,
     check_payload,
+    verify_discovery,
 )
 from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
 from scripts.installed_agent_acceptance.profiles import make_profile
 from scripts.installed_agent_acceptance.terminal import Screen, Terminal
+from scripts.installed_agent_acceptance.xc_api_cases import (
+    CASE_NAMES,
+    bind_replacement,
+    catalog_case,
+)
+from scripts.installed_agent_acceptance.xc_api_prompts import PROMPTS
+
+if TYPE_CHECKING:
+    from scripts.installed_agent_acceptance.common import Json
 
 
 class TerminalScreenTest(unittest.TestCase):
@@ -58,6 +78,40 @@ def expected_rejection():
         return
     reason = "invalid evidence was accepted"
     raise AssertionError(reason)
+
+
+class XcApiCatalogTest(unittest.TestCase):
+    def test_every_catalog_prompt_can_construct_an_installed_case(self):
+        assert set(CASE_NAMES) == set(PROMPTS)
+        for name in CASE_NAMES:
+            case = catalog_case(name, "fixture")
+            assert case.namespace == "card-fixture"
+            assert case.turns
+            assert all(
+                turn.prompt and case.continuation not in turn.prompt
+                for turn in case.turns
+            )
+
+    def test_resume_uses_the_observed_id_in_prompt_and_tool_arguments(self):
+        turn = catalog_case("resume-replacement", "fixture").turns[1]
+        with self.assertRaises(ValueError):  # noqa: PT027 - keep the stdlib test runner
+            bind_replacement(turn, "")
+        observed = "13c1c0eb-76c3-4870-adf2-4dcb55ee7356"
+        bound = bind_replacement(turn, observed)
+        assert observed in bound.prompt
+        assert bound.calls[0].arguments["replacementId"] == observed
+        assert all(request.method != "DELETE" for request in bound.exchanges)
+
+    def test_discovery_requires_unique_reads_for_the_owned_collection_families(self):
+        prefix = "/api/config/namespaces/card-fixture/"
+        requests = tuple(
+            Exchange("GET", prefix + item, 200)
+            for item in ("healthchecks", "origin_pools", "http_loadbalancers")
+        )
+        assert verify_discovery("card-fixture", requests)
+        assert not verify_discovery("card-fixture", requests[:-1])
+        assert not verify_discovery("card-fixture", (*requests, requests[0]))
+        assert not verify_discovery("different", requests)
 
 
 class ConversationAcceptanceTest(unittest.TestCase):
@@ -141,6 +195,215 @@ class ConversationAcceptanceTest(unittest.TestCase):
             )
         with expected_rejection():
             check_payload(expected, {**expected, "spec": {"ports": [8081, 8080]}})
+
+    def test_provider_receipt_correlates_wire_without_revealing_raw_values(self):
+        planned = Exchange("POST", "/private-route", 200)
+        turn = Turn("private-prompt", exchanges=(planned,))
+        messages: list[Json] = [
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "toolCall",
+                        "id": "private-call",
+                        "name": "xcsh_api",
+                        "arguments": {"method": "POST", "payload": "private-payload"},
+                    }
+                ],
+            },
+            {
+                "role": "toolResult",
+                "toolCallId": "private-call",
+                "details": {
+                    "status": 200,
+                    "requestId": "private-request",
+                    "mutationReadback": {
+                        "outcome": "unavailable",
+                        "status": 403,
+                        "reason": "private-reason",
+                    },
+                },
+            },
+        ]
+        events: list[Json] = [
+            {"method": "GET", "path": "/private-unexpected", "status": 404},
+            {
+                "method": planned.method,
+                "path": planned.path,
+                "status": planned.status,
+                "requestId": "private-request",
+                "credentialMatches": True,
+            },
+        ]
+        receipt = describe_provider_turn(turn, messages, events)
+        assert "private-" not in json.dumps(receipt)
+        assert receipt["expectedRequests"][0]["route"] == "expected-1"
+        assert receipt["wire"][0]["route"] == "extra-1"
+        assert receipt["wire"][1]["route"] == "expected-1"
+        assert receipt["apiCalls"][0]["wireIndices"] == [2]
+        assert receipt["apiCalls"][0]["readback"] == {
+            "outcome": "unavailable",
+            "httpStatus": 403,
+        }
+
+    def test_provider_can_probe_the_exact_named_object_before_guarded_create(self):
+        turn = CASES["origin-pool-update"].turns[0]
+        planned = turn.calls[0]
+        events: list[Json] = [
+            {
+                "path": exchange.path,
+                "method": exchange.method,
+                "status": exchange.status,
+                "endpoint": exchange.endpoint,
+                "credentialMatches": True,
+                "requestId": f"request-{index}",
+            }
+            for index, exchange in enumerate(turn.exchanges)
+        ]
+        events[2]["payload"] = planned.arguments["payload"]
+        probe = {**events[1], "requestId": "explicit-probe"}
+        events.insert(0, probe)
+        messages: list[Json] = []
+        for request, arguments, content in (
+            (probe, {"method": "GET", "path": probe["path"]}, "Absent"),
+            (events[3], planned.arguments, "Configuration verified by readback."),
+        ):
+            request_id = request["requestId"]
+            messages.extend(
+                (
+                    {
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "toolCall",
+                                "id": request_id,
+                                "name": "xcsh_api",
+                                "arguments": arguments,
+                            }
+                        ],
+                    },
+                    {
+                        "role": "toolResult",
+                        "toolName": "xcsh_api",
+                        "toolCallId": request_id,
+                        "details": {
+                            "status": request["status"],
+                            "requestId": request_id,
+                        },
+                        "content": [{"type": "text", "text": content}],
+                    },
+                )
+            )
+        extra_read = check_calls(turn, messages, scripted=False, events=events)
+        assert extra_read == 0
+        check_exchanges(turn, messages, events, extra_read=extra_read)
+        namespace_lookup = {
+            **probe,
+            "path": "/api/web/namespaces",
+            "status": 200,
+            "requestId": "automatic-context-lookup",
+        }
+        with_lookup = [probe, namespace_lookup, *events[1:]]
+        check_exchanges(
+            turn, messages, with_lookup, extra_read=extra_read, provider=True
+        )
+        with expected_rejection():
+            check_exchanges(turn, messages, with_lookup, extra_read=extra_read)
+        with expected_rejection():
+            check_exchanges(
+                turn,
+                messages,
+                [*events, namespace_lookup],
+                extra_read=extra_read,
+                provider=True,
+            )
+        with expected_rejection():
+            check_calls(turn, messages, scripted=True, events=events)
+        with expected_rejection():
+            check_exchanges(
+                turn, messages, [*events[:2], *events[3:]], extra_read=extra_read
+            )
+        with expected_rejection():
+            check_exchanges(turn, messages, [*events[:-1]], extra_read=extra_read)
+        for changed in (
+            {**probe, "path": probe["path"] + "-other"},
+            {**probe, "endpoint": "context-b"},
+            {**probe, "status": 200},
+            {**probe, "requestId": "unrelated-request"},
+        ):
+            with expected_rejection():
+                check_calls(
+                    turn, messages, scripted=False, events=[changed, *events[1:]]
+                )
+
+    def test_repeat_delete_keeps_its_own_absence_check_after_explicit_probe(self):
+        turn = CASES["origin-pool-update"].turns[-1]
+        target = turn.exchanges[0]
+        events: list[Json] = [
+            {
+                "method": "GET",
+                "path": target.path,
+                "status": 404,
+                "endpoint": target.endpoint,
+                "credentialMatches": True,
+                "requestId": request_id,
+            }
+            for request_id in ("model-probe", "guard-probe")
+        ]
+        messages: list[Json] = [
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "toolCall",
+                        "id": "read",
+                        "name": "xcsh_api",
+                        "arguments": {"method": "GET", "path": target.path},
+                    },
+                    {
+                        "type": "toolCall",
+                        "id": "delete",
+                        "name": "xcsh_api",
+                        "arguments": turn.calls[0].arguments,
+                    },
+                ],
+            },
+            {
+                "role": "toolResult",
+                "toolName": "xcsh_api",
+                "toolCallId": "read",
+                "details": {"requestId": "model-probe", "status": 404},
+                "content": [{"type": "text", "text": "Missing"}],
+            },
+            {
+                "role": "toolResult",
+                "toolName": "xcsh_api",
+                "toolCallId": "delete",
+                "details": {
+                    "method": "DELETE",
+                    "status": 404,
+                    "writeAttempted": False,
+                    "mutationPreflight": {"status": 404, "outcome": "absent"},
+                    "url": "https://127.0.0.1" + target.path,
+                },
+                "content": [{"type": "text", "text": "Already absent"}],
+            },
+        ]
+        extra_read = check_calls(turn, messages, scripted=False, events=events)
+        assert extra_read == 0
+        check_exchanges(turn, messages, events, extra_read=extra_read, provider=True)
+        with expected_rejection():
+            check_exchanges(
+                turn, messages, events[:1], extra_read=extra_read, provider=True
+            )
+        with expected_rejection():
+            check_exchanges(
+                turn,
+                messages,
+                [*events, {**events[1], "method": "DELETE"}],
+                extra_read=extra_read,
+                provider=True,
+            )
 
 
 def evidence():

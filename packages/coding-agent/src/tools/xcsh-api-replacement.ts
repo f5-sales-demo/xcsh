@@ -143,12 +143,14 @@ export async function checkImmutableMutation(
 	let stage: Stage | undefined;
 	let locked = false;
 	const requestId = randomUUID();
+	const requests: NonNullable<XcshApiToolDetails["replacementRequests"]> = [];
 	const detail: XcshApiToolDetails = {
 		status: 409,
 		url: `${options.apiBase}${resourcePath}`,
 		method: "PUT",
 		requestId,
 		contextName: options.contextName,
+		replacementRequests: requests,
 	};
 	const result = (code: string, message: string, status = 409, extra: ObjectValue = {}) => ({
 		content: [
@@ -179,20 +181,24 @@ export async function checkImmutableMutation(
 			);
 		const timeout = AbortSignal.timeout(30_000);
 		const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-		const response = await (options.fetch ?? fetch)(
-			`${options.apiBase}${method === "POST" ? contract.collection : resourcePath}`,
-			{
-				method,
-				headers: {
-					...options.headers,
-					"X-Request-ID": randomUUID(),
-					...(body ? { "Content-Type": "application/json" } : {}),
-				},
-				signal,
-				...(method === "GET" && { redirect: "error" as const }),
-				body: body ? JSON.stringify(body) : undefined,
+		const request: NonNullable<XcshApiToolDetails["replacementRequests"]>[number] = {
+			method,
+			path: method === "POST" ? contract.collection : resourcePath,
+			requestId: randomUUID(),
+		};
+		requests.push(request);
+		const response = await (options.fetch ?? fetch)(`${options.apiBase}${request.path}`, {
+			method,
+			headers: {
+				...options.headers,
+				"X-Request-ID": request.requestId,
+				...(body ? { "Content-Type": "application/json" } : {}),
 			},
-		);
+			signal,
+			...(method === "GET" && { redirect: "error" as const }),
+			body: body ? JSON.stringify(body) : undefined,
+		});
+		request.status = response.status;
 		const raw = await response.text();
 		const safeRaw = maskSensitiveDiagnostic(raw, payload);
 		let object: ObjectValue | undefined;

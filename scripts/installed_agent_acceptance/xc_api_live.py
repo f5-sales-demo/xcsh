@@ -1,0 +1,738 @@
+"""Exercise the installed XC API conversation catalog in a managed Herdr pane."""
+
+# The catalog and wire values are dynamic JSON from the CLI and XC API.
+# ruff: noqa: ANN001, ANN002, ANN201, ANN202, PLR2004
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import platform
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from .common import AcceptanceError, Json, require, text_content, write_json
+from .xc_api_live_lab import NAME, Lab, command, require_live, utc
+from .xc_api_prompts import LIVE_CONVERSATIONS
+
+
+def herdr(*args):
+    """Target only the existing, explicitly bound Herdr server."""
+    return command("herdr", *args)
+
+
+def wait(predicate, seconds, reason):
+    """Wait for an observable result within one stage."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if result := predicate():
+            return result
+        time.sleep(0.2)
+    raise AcceptanceError(reason)
+
+
+def read_entries(path):
+    """Ignore only the last incomplete line of a journal being appended."""
+    if not path.exists():
+        return []
+    data = path.read_text()
+    lines = data.splitlines()
+    return [json.loads(line) for line in (lines if data.endswith("\n") else lines[:-1])]
+
+
+def bound_journal(root, lab):
+    """Find the fresh local journal with the verified saved binding and namespace."""
+    matches = []
+    for path in root.rglob("*.jsonl"):
+        entries = read_entries(path)
+        if not entries or entries[0].get("type") != "session":
+            continue
+        selected: Json = next(
+            (
+                entry
+                for entry in reversed(entries)
+                if entry.get("type") == "context_change"
+            ),
+            {},
+        )
+        binding = (
+            selected.get("contextBinding") or entries[0].get("contextBinding") or {}
+        )
+        if (
+            binding.get("profileId") == lab.profile_id
+            and binding.get("origin") == lab.origin
+            and binding.get("tenant", {}).get("kind") == "operating"
+            and selected.get("namespace") == lab.ns
+        ):
+            require(
+                path.resolve().is_relative_to(root),
+                "journal path escaped the task directory",
+            )
+            matches.append(path)
+    return matches[0] if len(matches) == 1 else None
+
+
+def settled_entries(pane, journal, offset, submitted):
+    """Require the fresh journal outcome and a settled Herdr pane."""
+    entries = read_entries(journal)[offset:]
+    messages = [entry["message"] for entry in entries if entry.get("type") == "message"]
+    if (
+        not messages
+        or messages[0].get("role") != "user"
+        or text_content(messages[0]) != submitted
+    ):
+        return None
+    last = messages[-1]
+    if last.get("role") != "assistant" or last.get("stopReason") not in (
+        "stop",
+        "error",
+        "aborted",
+        "length",
+    ):
+        return None
+    state = json.loads(herdr("pane", "get", pane))["result"]["pane"].get("agent_status")
+    return entries if state in ("idle", "done") else None
+
+
+def screen(pane, source="visible"):
+    """Read the rendered viewport without emitting tenant text to the caller."""
+    options = [] if source == "visible" else ["--lines", "120"]
+    raw = herdr(
+        "pane", "read", pane, "--source", source, "--format", "text", "--raw", *options
+    )
+    return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw)
+
+
+def compact(text):
+    """Normalize visual wrapping and Markdown punctuation for answer checks."""
+    labels = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    return " ".join(re.findall(r"\w+", labels.casefold()))
+
+
+def check_cards(pane, results, cursors):
+    """Toggle each new per-tool card from the newest card, inspecting its evidence."""
+    for index, result in enumerate(reversed(results)):
+        detail = result.get("details") or {}
+        before = screen(pane)
+        if index == 0:
+            herdr("pane", "send-keys", pane, "ctrl+o")
+        else:
+            herdr("pane", "send-keys", pane, "shift+tab")
+            collapsed = wait(
+                lambda: screen(pane) if "▸" in screen(pane) else None,
+                5,
+                "collapsed XC card not visible",
+            )
+            require(
+                all(cursor not in collapsed for cursor in cursors),
+                "collapsed card exposed a cursor",
+            )
+            herdr("pane", "send-keys", pane, "enter")
+        opened = wait(
+            lambda: screen(pane) if "▾" in screen(pane) else None,
+            5,
+            "expanded XC card not visible",
+        )
+        require("▸" in before or index == 0, "collapsed XC card was not painted")
+        if detail.get("batchOutcomes"):
+            required = "Per-path inventory"
+        elif detail.get("status"):
+            required = f"HTTP {detail['status']}"
+        else:
+            required = "Requested operation"
+        seen = opened
+        for _ in range(10):
+            require(
+                all(cursor not in seen for cursor in cursors),
+                "expanded XC card exposed a continuation value",
+            )
+            if required in seen or "Request evidence" in seen:
+                break
+            previous = screen(pane)
+            herdr("pane", "send-keys", pane, "pagedown")
+            try:
+                changed = wait(
+                    lambda previous=previous: (
+                        current if (current := screen(pane)) != previous else None
+                    ),
+                    1,
+                    "card paging did not advance",
+                )
+            except AcceptanceError:
+                break
+            seen += changed
+        require(
+            required in seen or "Request evidence" in seen,
+            "expanded XC card omitted request evidence",
+        )
+        herdr("pane", "send-keys", pane, "enter")
+        closed = wait(
+            lambda: (
+                screen(pane)
+                if "▸" in screen(pane) and "▾" not in screen(pane)
+                else None
+            ),
+            5,
+            "XC card did not return to collapsed state",
+        )
+        require(
+            all(cursor not in closed for cursor in cursors),
+            "collapsed XC card exposed a cursor",
+        )
+    if results:
+        herdr("pane", "send-keys", pane, "esc")
+
+
+def dispatch_observed(entry, results):
+    """Check direct, composed and batch observations against journal metadata."""
+    for message in results:
+        detail = message.get("details") or {}
+        sources = [
+            detail,
+            *(detail.get("batchOutcomes") or []),
+            *((detail.get("traffic") or {}).get("sources") or []),
+            *((detail.get("trace") or {}).get("sources") or []),
+            *((detail.get("trace") or {}).get("configuration") or []),
+            *((detail.get("audit") or {}).get("pages") or []),
+        ]
+        for source in sources:
+            if (
+                entry.get("requestId")
+                and (source.get("requestId") or source.get("readId"))
+                == entry["requestId"]
+                and source.get("status", source.get("httpStatus")) == entry["status"]
+            ):
+                return True
+            if (
+                not entry.get("requestId")
+                and source.get("status") == entry["status"]
+                and urlsplit(
+                    source.get("resolvedPath") or source.get("path") or ""
+                ).path
+                == urlsplit(entry["path"]).path
+            ):
+                return True
+    return False
+
+
+def check_requests(turn, answer, actual, earlier, results):
+    """Correlate wire evidence before using it to verify later answers."""
+    if turn.no_dispatch:
+        require(
+            not actual, "request dispatched on a clarification or scope-boundary turn"
+        )
+    if turn.scope:
+        require(
+            all(
+                f"/namespaces/{turn.scope}/" in urlsplit(entry["path"]).path
+                for entry in actual
+            ),
+            "request left the verified namespace",
+        )
+    for expected in turn.requests:
+        pool = [*actual, *earlier] if turn.reuse else actual
+        accepted = (expected, *turn.alternative_requests)
+        observed = next(
+            (
+                entry
+                for entry in pool
+                if "path" in entry and any(item.matches(entry) for item in accepted)
+            ),
+            None,
+        )
+        if observed is None:
+            exhausted = (
+                turn.audit_total is not None
+                and expected.path.endswith("/audit_logs/scroll")
+                and any(
+                    entry.get("auditComplete") == turn.audit_total for entry in earlier
+                )
+                and re.search(
+                    r"exhausted|no (?:additional|further|more|next)|end of",
+                    answer,
+                    re.IGNORECASE,
+                )
+            )
+            require(exhausted, "expected scoped API request, filters or status missing")
+            continue
+        if observed in actual:
+            require(
+                dispatch_observed(observed, results),
+                "XC wire result did not correlate with the journal",
+            )
+        if expected.path.endswith("/audit_logs/scroll"):
+            cursor = (observed.get("body") or {}).get("scroll_id")
+            require(
+                cursor and any(entry.get("cursor") == cursor for entry in earlier),
+                "audit continuation did not use the previous scoped cursor",
+            )
+
+
+def retain_verified_requests(earlier, actual, results):
+    """Remember verified API evidence even when a later answer or display check fails."""
+    earlier.extend(entry for entry in actual if dispatch_observed(entry, results))
+    for result in results:
+        detail = result.get("details") or {}
+        audit = detail.get("audit") or {}
+        if (
+            audit.get("coverage") == "complete"
+            and str(audit.get("matching", "")).isdigit()
+        ):
+            total = int(audit["matching"])
+            if audit.get("scanned") == total:
+                earlier.append({"auditComplete": total})
+        if not audit and str(detail.get("resolvedPath", "")).endswith("/audit_logs"):
+            blocks = text_content(result).split("\n\n", 2)
+            if len(blocks) < 2:
+                continue
+            with contextlib.suppress(ValueError, TypeError, AttributeError):
+                page = json.loads(blocks[1])
+                if not page.get("scroll_id") and len(page.get("logs", [])) == int(
+                    page.get("total_hits", -1)
+                ):
+                    earlier.append({"auditComplete": int(page["total_hits"])})
+
+
+def turn_result(pane, prompt, turn, entries, wire, earlier):
+    """Require a distinct, settled turn, verified requests, answer and rendered evidence."""
+    messages = [entry["message"] for entry in entries if entry.get("type") == "message"]
+    users = [message for message in messages if message.get("role") == "user"]
+    require(
+        len(users) == 1 and text_content(users[0]) == prompt,
+        "journal did not record exactly the submitted prompt",
+    )
+    require(
+        not any(entry.get("type") == "context_change" for entry in entries),
+        "journal changed scope during the turn",
+    )
+    require(
+        messages[-1].get("role") == "assistant"
+        and messages[-1].get("stopReason") == "stop",
+        "model turn did not complete normally",
+    )
+    answer = text_content(messages[-1])
+    require(answer.strip(), "assistant answer is empty")
+    results = [
+        message
+        for message in messages
+        if message.get("role") == "toolResult" and message.get("toolName") == "xcsh_api"
+    ]
+    calls = {
+        part["id"]
+        for message in messages
+        if message.get("role") == "assistant"
+        for part in message.get("content", [])
+        if part.get("type") == "toolCall" and part.get("name") == "xcsh_api"
+    }
+    require(
+        calls == {message["toolCallId"] for message in results},
+        "XC tool calls and results did not correlate",
+    )
+    actual = [entry for entry in wire if not entry.get("blocked")]
+    check_requests(turn, answer, actual, earlier, results)
+    retain_verified_requests(earlier, actual, results)
+    tail = compact(answer).split()[-9:]
+    wait(
+        lambda: any(
+            " ".join(tail) in compact(screen(pane, source))
+            for source in ("visible", "recent-unwrapped")
+        ),
+        5,
+        "final answer not visible in the rendered TUI",
+    )
+    cursors = {
+        cursor
+        for entry in [*earlier, *actual]
+        for cursor in (entry.get("cursor"), (entry.get("body") or {}).get("scroll_id"))
+        if cursor
+    }
+    require(
+        all(cursor not in answer for cursor in cursors),
+        "answer exposed a continuation value",
+    )
+    check_cards(pane, results, cursors)
+    verified_facts = sum(
+        bool(re.search(fact, answer, re.IGNORECASE)) for fact in turn.facts
+    )
+    require(
+        verified_facts == len(turn.facts),
+        f"answer matched {verified_facts} of {len(turn.facts)} independently verified facts",
+    )
+    return {
+        "result": "passed",
+        "checks": {
+            "journal": True,
+            "independentApi": True,
+            "settledTui": True,
+            "cardDisclosure": bool(results),
+        },
+        "requests": len(actual),
+        "blockedBeforeDispatch": len(wire) - len(actual),
+    }
+
+
+def seed_gateway(agent_dir, environment, model):
+    """Use the configured managed gateway and only the selected model's receipts."""
+    source = Path(
+        os.environ.get("PI_CODING_AGENT_DIR", str(Path.home() / ".xcsh/agent"))
+    )
+    provider = json.loads(
+        command("yq", "-o=json", ".providers.litellm", source / "models.yml")
+    )
+    endpoint = urlsplit(provider["baseUrl"])
+    configured = urlsplit(os.environ["LITELLM_BASE_URL"])
+    require_live(
+        endpoint.scheme == configured.scheme == "https"
+        and endpoint.netloc == configured.netloc
+        and not (
+            endpoint.username
+            or endpoint.password
+            or endpoint.query
+            or endpoint.fragment
+        )
+        and bool(os.environ.get("LITELLM_API_KEY")),
+        "configured LiteLLM route does not match the managed gateway",
+    )
+    settings = {
+        key: provider[key]
+        for key in ("api", "baseUrl", "discovery", "modelOverrides")
+        if key in provider
+    }
+    settings["apiKey"] = "LITELLM_API_KEY"
+    write_json(agent_dir / "models.yml", {"providers": {"litellm": settings}})
+    audit = source / "litellm-audit"
+    qualified = False
+    for candidate in audit.glob("*/*.json"):
+        receipt = json.loads(candidate.read_text())
+        if receipt.get("id") == model and receipt.get("status") == "agent":
+            target = agent_dir / "litellm-audit" / candidate.relative_to(audit)
+            target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+            shutil.copyfile(candidate, target)
+            qualified = True
+    require_live(
+        qualified, "the managed LiteLLM model has no saved agent qualification"
+    )
+    environment.update(
+        {
+            key: value
+            for key, value in os.environ.items()
+            if key.startswith("LITELLM_")
+            or key in ("SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "NO_PROXY")
+        }
+    )
+
+
+@contextlib.contextmanager
+def case_pane(args, lab, root):
+    """Start one bound XC journal and close only the pane created for it."""
+    os.umask(0o077)
+    policy = {
+        "origin": lab.origin,
+        "profileId": lab.profile_id,
+        "namespace": lab.ns,
+        "credential": hashlib.sha256(lab.auth.encode()).hexdigest(),
+    }
+    write_json(root / "policy.json", policy)
+    agent_dir = root / "agent"
+    agent_dir.mkdir(mode=0o700)
+    environment = {
+        "PI_CODING_AGENT_DIR": str(agent_dir),
+        "PI_CONFIG_DIR": os.path.relpath(root / "xcsh", Path.home()),
+        "XCSH_LIVE_QA_POLICY": str(root / "policy.json"),
+        "TMPDIR": str(root),
+        "XCSH_PROTOTYPE_BUILD_ID": args.build,
+    }
+    seed_gateway(agent_dir, environment, args.model.split("/", 1)[1])
+    # The launch script contains paths only. Herdr reads credentials through a private FIFO.
+    fifo = root / "gateway-env"
+    os.mkfifo(fifo, 0o600)
+
+    def supply_environment():
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            try:
+                fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError:
+                time.sleep(0.1)
+                continue
+            with contextlib.suppress(BrokenPipeError), os.fdopen(fd, "w") as stream:
+                json.dump(environment, stream)
+            return
+
+    startup = [
+        str(args.executable),
+        "--context",
+        args.context,
+        "--model",
+        args.model,
+        "--session-dir",
+        str(root / "sessions"),
+        "--tools",
+        "xcsh_api,read",
+        "--no-extensions",
+        "--no-lsp",
+        "--no-mcp",
+        "--no-skills",
+        "--no-rules",
+        "--no-memories",
+        "--no-title",
+    ]
+    script = root / "launch.py"
+    script.write_text(
+        "import json, os, sys\n"
+        "with open(sys.argv[1]) as pipe:\n"
+        "    launch_environment = os.environ | json.load(pipe)\n"
+        "os.execve(sys.argv[2], sys.argv[2:], launch_environment)\n"
+    )
+    (root / ".zshrc").write_text("print -r -- 'xcsh QA shell ready'\n")
+    pane = json.loads(
+        herdr(
+            "pane",
+            "split",
+            "--current",
+            "--direction",
+            "right",
+            "--ratio",
+            "0.44",
+            "--cwd",
+            str(root),
+            "--env",
+            f"ZDOTDIR={root}",
+            "--no-focus",
+        )
+    )["result"]["pane"]["pane_id"]
+    try:
+        wait(
+            lambda: "xcsh QA shell ready" in screen(pane),
+            15,
+            "Herdr shell did not become ready",
+        )
+        worker = threading.Thread(target=supply_environment, daemon=True)
+        worker.start()
+        herdr(
+            "pane",
+            "run",
+            pane,
+            shlex.join([sys.executable, str(script), str(fifo), *startup]),
+        )
+        wait(
+            (root / "ready").is_file,
+            75,
+            "installed XC API dispatch guard did not load",
+        )
+        model = args.model.split("/", 1)[1].casefold()
+        wait(
+            lambda: model in screen(pane).casefold(),
+            35,
+            "selected LiteLLM model is not visible",
+        )
+        herdr("pane", "run", pane, f"/namespace {lab.ns}")
+        wait(lambda: lab.ns in screen(pane), 20, "selected namespace is not visible")
+        journal = wait(
+            lambda: bound_journal(root, lab),
+            20,
+            "journal binding or namespace selection could not be verified",
+        )
+        require(
+            not any(entry.get("type") == "message" for entry in read_entries(journal)),
+            "conversation did not start in a fresh journal",
+        )
+        yield pane, journal
+    finally:
+        herdr("pane", "close", pane)
+
+
+def run_case(args, lab, turns, prompts, root):
+    """Submit and verify one turn at a time in the same fresh journal."""
+    rows = []
+    with case_pane(args, lab, root) as (pane, journal):
+        earlier: list[Json] = []
+        for number, (turn, prompt) in enumerate(zip(turns, prompts, strict=True), 1):
+            if turn.blocked:
+                rows.append(
+                    {"turn": number, "result": "blocked", "reason": turn.blocked}
+                )
+                continue
+            wire = root / "wire"
+            journal_start, wire_start = (
+                len(read_entries(journal)),
+                len(read_entries(wire)),
+            )
+            herdr("pane", "run", pane, prompt)
+            try:
+                entries = wait(
+                    lambda offset=journal_start, submitted=prompt: settled_entries(
+                        pane, journal, offset, submitted
+                    ),
+                    150,
+                    "fresh Herdr turn did not settle",
+                )
+            except AcceptanceError as error:
+                rows.append({"turn": number, "result": "failed", "reason": str(error)})
+                break
+            try:
+                observed = read_entries(wire)[wire_start:]
+                result = turn_result(pane, prompt, turn, entries, observed, earlier)
+                rows.append({"turn": number, **result})
+            except AcceptanceError as error:
+                rows.append({"turn": number, "result": "failed", "reason": str(error)})
+            finally:
+                herdr("pane", "send-keys", pane, "esc")
+    rows.extend(
+        {"turn": number, "result": "blocked", "reason": "earlier turn did not settle"}
+        for number in range(len(rows) + 1, len(turns) + 1)
+    )
+    return rows
+
+
+def parse_arguments(argv):
+    """Validate the managed host, exact artifact and designated scope arguments."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--executable", type=Path, required=True)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--context", default="f5-amer-ent")
+    parser.add_argument("--tenant", default="f5-amer-ent")
+    parser.add_argument("--namespace", default="r-mordasiewicz")
+    parser.add_argument("--model", default="litellm/gpt-6.2-sol")
+    parser.add_argument("--start")
+    parser.add_argument("--end")
+    parser.add_argument("--case", choices=LIVE_CONVERSATIONS, action="append")
+    parser.add_argument(
+        "--preflight",
+        action="store_true",
+        help="Verify independent data prerequisites without submitting any model turns",
+    )
+    parser.add_argument("--receipt", type=Path, required=True)
+    args = parser.parse_args(argv)
+    if (
+        platform.system() != "Darwin"
+        or os.environ.get("HERDR_ENV") != "1"
+        or not args.model.startswith("litellm/")
+    ):
+        parser.error("run this LiteLLM gate in a managed MacBook Herdr pane")
+    if not all(
+        NAME.fullmatch(value) for value in (args.context, args.tenant, args.namespace)
+    ):
+        parser.error("context, tenant and namespace must be concrete names")
+    if bool(args.start) != bool(args.end):
+        parser.error("supply both UTC bounds")
+    if args.start:
+        try:
+            start, end = (
+                datetime.fromisoformat(value) for value in (args.start, args.end)
+            )
+            require(
+                start < end
+                and (end - start).total_seconds() >= 2
+                and (utc(start), utc(end)) == (args.start, args.end),
+                "invalid UTC interval",
+            )
+        except (ValueError, TypeError, AcceptanceError):
+            parser.error(
+                "UTC bounds must be ordered whole-second timestamps ending in Z"
+            )
+    command("herdr", "pane", "current", "--current")
+    args.executable = args.executable.resolve(strict=True)
+    return args
+
+
+def prepare_case(lab: Lab | None, name: str, blocker: str | None):
+    """Bind the verified scope or retain the exact preflight blocker."""
+    if lab is None:
+        raise AcceptanceError(blocker or "preflight did not complete")
+    bindings, turns = lab.case(name)
+    return lab.bindings | bindings, turns
+
+
+def main(argv):
+    """Run ordered conversations and emit only sanitized acceptance evidence."""
+    args = parse_arguments(argv)
+    receipt = {
+        "owner": "PR #6162 XC API live acceptance",
+        "purpose": "Record per-turn scope, journal, independent API and Herdr checks",
+        "releaseCondition": "Remove after the acceptance evidence is reviewed and published",
+        "model": args.model,
+        "scope": {"tenant": args.tenant, "namespace": args.namespace},
+        "sourceCommit": args.commit,
+        "preflightOnly": args.preflight,
+        "conversations": [],
+    }
+    chosen = [name for name in LIVE_CONVERSATIONS if not args.case or name in args.case]
+    lab = None
+    stage = "candidate verification"
+    try:
+        if not args.preflight:
+            identity = json.loads(command(args.executable, "--prototype-identity"))
+            require(
+                identity.get("base_commit") == args.commit
+                and identity.get("dirty") is False,
+                "installed prototype does not match the requested clean PR revision",
+            )
+            args.build = receipt["build"] = identity["build_id"]
+        stage = "independent identity and namespace preflight"
+        lab = Lab(args)
+        receipt["verifiedIdentityAndNamespace"] = True
+    except (AcceptanceError, OSError, KeyError, ValueError) as error:
+        receipt["blocker"] = str(error) if isinstance(error, AcceptanceError) else stage
+    with tempfile.TemporaryDirectory(prefix="xcsh-live-qa-") as temporary:
+        root = Path(temporary).resolve()
+        for name in chosen:
+            templates = LIVE_CONVERSATIONS[name]
+            directory = root / name
+            directory.mkdir(mode=0o700)
+            try:
+                bindings, turns = prepare_case(lab, name, receipt.get("blocker"))
+                prompts = [template.format_map(bindings) for template in templates]
+                if args.preflight:
+                    rows = [
+                        {
+                            "turn": number,
+                            "result": "blocked",
+                            "reason": turn.blocked
+                            or "independent prerequisite verified; live replay not run",
+                        }
+                        for number, turn in enumerate(turns, 1)
+                    ]
+                else:
+                    rows = run_case(args, lab, turns, prompts, directory)
+            except (
+                AcceptanceError,
+                OSError,
+                subprocess.TimeoutExpired,
+                ValueError,
+                KeyError,
+                TypeError,
+            ) as error:
+                reason = (
+                    str(error)
+                    if isinstance(error, AcceptanceError)
+                    else "preflight or runner could not verify evidence"
+                )
+                rows = [
+                    {"turn": number, "result": "blocked", "reason": reason}
+                    for number in range(1, len(templates) + 1)
+                ]
+            outcome = (
+                "failed"
+                if any(row["result"] == "failed" for row in rows)
+                else "blocked"
+                if any(row["result"] == "blocked" for row in rows)
+                else "passed"
+            )
+            case = {"case": name, "result": outcome, "turns": rows}
+            receipt["conversations"].append(case)
+            print(json.dumps(case), flush=True)
+    receipt["privateCapturesRemoved"] = not root.exists()
+    write_json(args.receipt, receipt)
+    return int(any(case["result"] != "passed" for case in receipt["conversations"]))

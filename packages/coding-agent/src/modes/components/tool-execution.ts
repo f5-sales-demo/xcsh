@@ -30,6 +30,7 @@ import {
 	WAF_SIGNATURE_TOOL_NAME,
 	wafSignaturePresentation,
 } from "../../tools/waf-signatures";
+import { xcshApiToolRenderer } from "../../tools/xcsh-api-renderer";
 import { F5_TOOL_BORDER_COLOR, type OutputBlockSection, renderOutputBlock, renderStatusLine } from "../../tui";
 import { sanitizeWithImagePassthrough } from "../../utils/image-passthrough";
 import { AnswerRecapComponent } from "./answer-recap";
@@ -86,6 +87,9 @@ export class ToolExecutionComponent extends Container {
 	#imageComponents: Image[] = [];
 	#imageSpacers: Spacer[] = [];
 	#toolName: string;
+	readonly disclosureId?: string;
+	#disclosureSelected = false;
+	#disclosureShortcut = "";
 	#toolLabel: string;
 	#args: any;
 	#expanded = false;
@@ -129,10 +133,11 @@ export class ToolExecutionComponent extends Container {
 		tool: AgentTool | undefined,
 		ui: TUI,
 		cwd: string = getProjectDir(),
-		_toolCallId?: string,
+		toolCallId?: string,
 	) {
 		super();
 		this.#toolName = toolName;
+		this.disclosureId = toolName === "xcsh_api" ? toolCallId : undefined;
 		this.#toolLabel =
 			tool?.label ??
 			(toolName === TLS_AUDIT_NAME
@@ -340,7 +345,17 @@ export class ToolExecutionComponent extends Container {
 	}
 
 	setExpanded(expanded: boolean): void {
+		if (this.disclosureId) return;
 		this.#expanded = expanded;
+		this.#updateDisplay();
+	}
+
+	setDisclosure(expanded: boolean, selected: boolean, shortcut: string): void {
+		if (this.#expanded === expanded && this.#disclosureSelected === selected && this.#disclosureShortcut === shortcut)
+			return;
+		this.#expanded = expanded;
+		this.#disclosureSelected = selected;
+		this.#disclosureShortcut = shortcut;
 		this.#updateDisplay();
 	}
 
@@ -385,6 +400,24 @@ export class ToolExecutionComponent extends Container {
 		this.#renderState.spinnerFrame = this.#spinnerFrame;
 
 		// Explicit components, data-only presentation, then shared themed fallback.
+		if (this.#toolName === "xcsh_api") {
+			this.#contentBox.setBgFn(undefined);
+			this.#contentBox.setPaddingX(0);
+			this.#contentBox.clear();
+			const options = {
+				expanded: this.#expanded,
+				isPartial: this.#isPartial,
+				selected: this.#disclosureSelected,
+				shortcut: this.#disclosureShortcut,
+			};
+			this.#contentBox.addChild(
+				this.#result
+					? xcshApiToolRenderer.renderResult(this.#result, options, theme, this.#getCallArgsForRender())
+					: xcshApiToolRenderer.renderCall(this.#getCallArgsForRender(), options, theme),
+			);
+			return;
+		}
+
 		if (this.#presentation && !this.#tool?.renderCall && !this.#tool?.renderResult) {
 			// Data-only marketplace tools use the same thin frame and status chrome as XC-API.
 			this.#contentBox.setBgFn(undefined);

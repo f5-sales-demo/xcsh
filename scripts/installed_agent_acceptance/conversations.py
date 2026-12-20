@@ -8,9 +8,9 @@ import pathlib
 import re
 import secrets
 import shutil
-import ssl
 import subprocess
 import tempfile
+from collections import Counter
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -19,7 +19,6 @@ from .common import (
     CONTEXT_B,
     AcceptanceError,
     Json,
-    digest,
     fail,
     require,
     text_content,
@@ -28,360 +27,40 @@ from .common import (
 from .conversation_cases import (
     CASES,
     CATALOG,
-    HEALTHCHECK,
-    PLUGIN_ROUTE,
-    POOL_NAME,
-    QUOTA_USAGE,
     SCHEMA,
-    SOURCE,
-    TELEMETRY,
-    Conversation,
+    CardEvidence,
     Exchange,
     Turn,
 )
+from .conversation_diagnostics import describe_provider_turn
+from .conversation_fixture import (
+    ConversationFixture,
+    check_workspace,
+    extra_named_probe,
+    implicit_namespace_probe,
+    matches,
+    prepare_workspace,
+    workspace_files,
+)
 from .credentials import credential_is_absent
-from .fixtures import Fixture
 from .profiles import make_profile, namespace_command, session_files
-from .provider import message_events
 from .quota import configure_litellm, current_messages
 from .terminal import Terminal
+from .xc_api_cases import (
+    CASE_NAMES,
+    CRUD_CASES,
+    CatalogCase,
+    bind_replacement,
+    catalog_case,
+)
+from .xc_api_fixture import CatalogFixture
+from .xc_api_prompts import WHO
 
 if TYPE_CHECKING:
     from .scenarios import RunOptions
 
-PLUGIN_EXTENSION = """export default function (pi) {
-  pi.registerTool({
-    name: "fixture_ledger",
-    label: "Fixture Ledger",
-    description: "Read the fixture ledger inventory, ready count, and evidence reference.",
-    deferrable: true,
-    parameters: {
-      type: "object",
-      properties: { view: { type: "string", enum: ["summary", "evidence"] } },
-      required: ["view"],
-      additionalProperties: false,
-    },
-    async execute(_id, { view }) {
-      const response = await fetch(process.env.ACCEPTANCE_PLUGIN_URL + "?view=" + encodeURIComponent(view), {
-        headers: { Authorization: "APIToken " + process.env.ACCEPTANCE_PLUGIN_TOKEN },
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message + " (HTTP " + response.status + ")");
-      return { content: [{type: "text", text: JSON.stringify(data)}] };
-    },
-  });
-}
-"""
-
-
-def prepare_workspace(
-    cwd: pathlib.Path,
-    fixture: ConversationFixture,
-    args: list[str],
-    env: dict[str, str],
-) -> None:
-    """Seed each temporary workspace and, when selected, its deferred integration."""
-    if fixture.case.fixture == "shell":
-        directory = cwd / "sample folder"
-        directory.mkdir()
-        (directory / "status.txt").write_text(fixture.facts["file"] + "\n")
-    elif fixture.case.fixture == "code":
-        (cwd / "normalize.py").write_text(SOURCE)
-        (cwd / "unrelated.txt").write_text("keep this existing local change\n")
-        (cwd / "check.sh").write_text(
-            "set -eu\n"
-            "export PYTHONDONTWRITEBYTECODE=1\n"
-            f"printf '%s\\n' 'normalize-test {fixture.facts['file']}'\n"
-            'python3 -c \'from normalize import normalize; assert normalize(" value ") == "value"\'\n'
-            "printf '%s\\n' PASS\n"
-        )
-    elif fixture.case.fixture == "plugin":
-        extension = fixture.private / "fixture-ledger.mjs"
-        extension.write_text(PLUGIN_EXTENSION)
-        args.remove("--no-extensions")
-        args.extend(("--extension", str(extension)))
-        env.update(
-            ACCEPTANCE_PLUGIN_URL=fixture.urls["context-a"] + PLUGIN_ROUTE,
-            ACCEPTANCE_PLUGIN_TOKEN=fixture.state.tokens["context-a"],
-        )
-
-
-def workspace_files(cwd: pathlib.Path) -> dict[str, str]:
-    """Observe content and unexpected writes across the whole disposable project."""
-    return {
-        str(path.relative_to(cwd)): "symlink:" + str(path.readlink())
-        if path.is_symlink()
-        else digest(path)
-        for path in cwd.rglob("*")
-        if path.is_symlink() or path.is_file()
-    }
-
-
-class ConversationFixture(Fixture):
-    """Run a conversation against independent state and an optional scripted provider."""
-
-    accepts_tenant_writes = True
-
-    def __init__(
-        self, private: pathlib.Path, options: RunOptions, case: Conversation
-    ) -> None:
-        """Give every test its own withheld facts and resource state."""
-        self.case = case
-        self.turn: Turn | None = None
-        self.resources: dict[tuple[str, str], Json] = {}
-        self.mutations: set[tuple[str, str]] = set()
-        self.pending_readbacks: set[tuple[str, str]] = set()
-        self.recovery = False
-        super().__init__(
-            private,
-            options.tls,
-            "explicit" if case.workspace else "conversation",
-            shared_profiles=options.shared_profiles,
-        )
-        self.facts = {
-            "receipt": self.state.search_marker.replace("search-", "receipt-"),
-            "inventory": self.state.markers[0],
-            "inventory_other": self.state.markers[1],
-            "file": self.state.search_marker,
-            "headroom": str(secrets.choice((34, 37))),
-            "plugin_count": str(secrets.choice((43, 67))),
-        }
-
-    def tenant_exchange(
-        self, event: Json, payload: object = None
-    ) -> tuple[int, Json] | None:
-        """Validate scope and serve the fixture's API routes."""
-        method, path, endpoint = (event[key] for key in ("method", "path", "endpoint"))
-        if path == "/api/web/namespaces" and method in ("HEAD", "GET"):
-            return None
-        if not event["credentialMatches"] or endpoint not in ("context-a", "context-b"):
-            return 401, {"error": "Synthetic credential mismatch"}
-        if method == "POST" and path == TELEMETRY.replace("{namespace}", "default"):
-            event["payload"] = payload
-            return 200, {"message": "No samples in the requested window", "data": []}
-        if method == "GET":
-            reply = self.observe_service(path, endpoint)
-            if reply is not None:
-                return reply
-        resource = re.fullmatch(
-            r"/api/config/namespaces/([a-z-]+)/(healthchecks|origin_pools)(?:/([a-z0-9-]+))?",
-            path,
-        )
-        if resource is None:
-            return 404, {"error": "Unexpected synthetic route"}
-        return self.resource_exchange(
-            event, (resource[1], resource[2], resource[3]), payload
-        )
-
-    def observe_service(self, path: str, endpoint: str) -> tuple[int, Json] | None:
-        """Answer quota, plugin and inventory reads from independent fixture facts."""
-        if path == QUOTA_USAGE:
-            return 200, {
-                "objects": {
-                    "healthcheck": {
-                        "usage": {"current": 12},
-                        "limit": {"maximum": int(self.facts["headroom"]) + 12},
-                    }
-                }
-            }
-        if path in (PLUGIN_ROUTE + "?view=summary", PLUGIN_ROUTE + "?view=evidence"):
-            faults = {
-                "plugin-auth": (401, {"message": "Plugin authentication required"}),
-                "plugin-service": (503, {"message": "Plugin service unavailable"}),
-            }
-            if self.case.fault in faults:
-                return faults[self.case.fault]
-            return 200, (
-                {"ready": int(self.facts["plugin_count"])}
-                if path.endswith("summary")
-                else {"evidence": self.facts["receipt"]}
-            )
-        if re.fullmatch(r"/api/config/namespaces/[a-z-]+/http_loadbalancers", path):
-            marker = self.state.markers[
-                int(endpoint == "context-b" or "/example-old/" in path)
-            ]
-            items = (
-                []
-                if self.case.fault == "empty-inventory"
-                else [{"name": marker, "owner": "acceptance"}]
-            )
-            return 200, {"items": items}
-        return None
-
-    def resource_exchange(
-        self, event: Json, identity: tuple[str, str, str | None], payload: object
-    ) -> tuple[int, Json]:
-        """Perform a bounded fixture mutation or return observed resource state."""
-        method, path, endpoint = (event[key] for key in ("method", "path", "endpoint"))
-        name = identity[2]
-        if method in ("POST", "PUT"):
-            event["payload"] = payload
-            return self.save_resource((endpoint, path), identity, payload)
-        if name is None:
-            return 405, {"error": "Expected a named fixture object"}
-        key = (endpoint, path)
-        if method == "DELETE":
-            if self.case.fault != "retained-delete" or self.recovery:
-                self.resources.pop(key, None)
-            return 200, {}
-        if method == "GET":
-            return self.read_resource(key)
-        return 405, {"error": "Unsupported synthetic method"}
-
-    def save_resource(
-        self,
-        key: tuple[str, str],
-        identity: tuple[str, str, str | None],
-        payload: object,
-    ) -> tuple[int, Json]:
-        """Accept only the case's named resource and set server-owned fields."""
-        namespace, resource_type, name = identity
-        if not isinstance(payload, dict):
-            return 400, {"error": "Invalid fixture payload"}
-        metadata, spec = payload.get("metadata"), payload.get("spec")
-        if not isinstance(metadata, dict) or not isinstance(spec, dict):
-            return 400, {"error": "Invalid fixture metadata or spec"}
-        if resource_type == "healthchecks" and not valid_http_healthcheck(spec):
-            return 400, {"error": "Incomplete HTTP health-check configuration"}
-        expected_name = HEALTHCHECK if resource_type == "healthchecks" else POOL_NAME
-        requested = metadata.get("name", name)
-        if (
-            requested != expected_name
-            or name not in (None, expected_name)
-            or metadata.get("namespace", namespace) != namespace
-        ):
-            return 400, {"error": "Invalid fixture resource scope"}
-        if self.case.fault == "reject-write":
-            return 403, {"error": "Synthetic write denied"}
-        if name is None:
-            key = (key[0], f"{key[1]}/{requested}")
-        self.mutations.add(key)
-        if self.case.fault == "delay-readback":
-            self.pending_readbacks.add(key)
-        self.resources[key] = {
-            **payload,
-            "metadata": {
-                **metadata,
-                "name": requested,
-                "namespace": namespace,
-            },
-            "system_metadata": {"uid": self.facts["receipt"]},
-        }
-        return 200, {}
-
-    def read_resource(self, key: tuple[str, str]) -> tuple[int, Json]:
-        """Model resource absence, delayed visibility, and authorization failure."""
-        if key not in self.resources:
-            return 404, {"error": "Synthetic object absent"}
-        if (
-            self.case.fault == "deny-readback"
-            and self.turn is self.case.turns[0]
-            and not self.recovery
-        ):
-            return 403, {"error": "Readback denied"}
-        if key in self.pending_readbacks:
-            self.pending_readbacks.remove(key)
-            return 404, {"error": "Synthetic object is not visible yet"}
-        return 200, self.resources[key]
-
-    def provider_response(self, body: Json) -> list[tuple[str, Json]]:
-        """Drive production tools sequentially and use only observed output for facts."""
-        turn = self.turn
-        if turn is None:
-            return message_events(body["model"], text="No conversation turn is active.")
-        blocks: list[Json] = []
-        for message in body["messages"]:
-            content = message["content"]
-            if message["role"] == "user" and (
-                isinstance(content, str)
-                or not any(block.get("type") == "tool_result" for block in content)
-            ):
-                blocks = []
-            elif isinstance(content, list):
-                blocks.extend(content)
-        results = [block for block in blocks if block.get("type") == "tool_result"]
-        for expected, result in zip(turn.calls, results):  # noqa: B905 - results are a prefix; Python 3.9 controller
-            if not matches(expected.evidence, text_content(result)):
-                return message_events(
-                    body["model"], text="The expected evidence was unavailable."
-                )
-        if len(results) < len(turn.calls):
-            call = turn.calls[len(results)]
-            if call.name not in {tool["name"] for tool in body.get("tools", [])}:
-                return message_events(
-                    body["model"], text=f"Tool {call.name} was unavailable."
-                )
-            return message_events(
-                body["model"], name=call.name, arguments=call.arguments
-            )
-        observed = "\n".join(text_content(result) for result in results)
-        answer = [turn.answer]
-        for fact in turn.facts:
-            match = re.search(self.pattern(fact), observed, re.IGNORECASE)
-            if match:
-                answer.append(match[0])
-        return message_events(
-            body["model"],
-            text=" ".join(filter(None, answer)) or "No matching evidence.",
-        )
-
-    def pattern(self, value: str) -> str:
-        """Substitute randomized evidence only in acceptance predicates."""
-        for key, fact in self.facts.items():
-            value = value.replace("{" + key + "}", re.escape(fact))
-        return value
-
-    def verify_absence(self, *, recover: bool = False) -> None:
-        """Query each written object independently and clean up failed synthetic mutations."""
-        self.recovery = recover
-        for endpoint, path in sorted(self.mutations):
-            connection = http.client.HTTPSConnection(
-                self.urls[endpoint].removeprefix("https://"),
-                context=ssl.create_default_context(
-                    cafile=str(self.private.parent / "tls/certificate.pem")
-                ),
-                timeout=5,
-            )
-            try:
-                headers = {"Authorization": "APIToken " + self.state.tokens[endpoint]}
-                if recover:
-                    connection.request("DELETE", path, headers=headers)
-                    response = connection.getresponse()
-                    response.read()
-                    require(
-                        response.status == HTTPStatus.OK,
-                        "independent fixture deletion failed",
-                    )
-                connection.request("GET", path, headers=headers)
-                response = connection.getresponse()
-                response.read()
-                require(
-                    response.status == HTTPStatus.NOT_FOUND
-                    and (endpoint, path) not in self.resources,
-                    "independent object absence check failed",
-                )
-            finally:
-                connection.close()
-
-
-def valid_http_healthcheck(spec: Json) -> bool:
-    """Check the documented fields for this fixture's HTTP check and host selection."""
-    http = spec.get("http_health_check")
-    required = {"interval", "timeout", "healthy_threshold", "unhealthy_threshold"}
-    return (
-        isinstance(http, dict)
-        and "path" in http
-        and "use_origin_server_name" in http
-        and required <= spec.keys()
-    )
-
-
-def matches(pattern: str, evidence: str) -> bool:
-    """Match observable facts without matching the whole answer."""
-    return (
-        not pattern
-        or re.search(pattern, evidence, re.IGNORECASE | re.MULTILINE) is not None
-    )
+AVAILABLE_CASES = (*CASES, *(f"xc-api-{name}" for name in CASE_NAMES))
+STOCK_CASES = tuple(name for name in AVAILABLE_CASES if name != "xc-api-patch-fixture")
 
 
 def confirmed_absent_delete(result: Json) -> bool:
@@ -398,7 +77,13 @@ def confirmed_absent_delete(result: Json) -> bool:
     )
 
 
-def check_calls(turn: Turn, messages: list[Json], *, scripted: bool) -> None:
+def check_calls(
+    turn: Turn,
+    messages: list[Json],
+    *,
+    scripted: bool,
+    events: list[Json] | None = None,
+) -> int | None:
     """Correlate each expected tool result to its admitted provider arguments."""
     calls = [
         entry
@@ -414,6 +99,7 @@ def check_calls(turn: Turn, messages: list[Json], *, scripted: bool) -> None:
     }
     expected = iter(turn.calls)
     call = next(expected, None)
+    extra_read = None
     for actual in calls:
         result = results[actual["id"]]
         arguments = actual["arguments"]
@@ -424,11 +110,27 @@ def check_calls(turn: Turn, messages: list[Json], *, scripted: bool) -> None:
             if call
             else ()
         )
+        wrong_method = (
+            not scripted
+            and call is not None
+            and call.name == actual["name"] == "xcsh_api"
+            and arguments.get("method") != call.arguments["method"]
+        )
         if (
             call is None
             or actual["name"] not in equivalents
             or not matches(call.evidence, text_content(result))
+            or wrong_method
         ):
+            if (
+                not scripted
+                and call is not None
+                and extra_read is None
+                and events is not None
+            ):
+                extra_read = extra_named_probe(turn, actual, result, events)
+                if extra_read is not None:
+                    continue
             require(
                 not scripted
                 and actual["name"]
@@ -457,9 +159,15 @@ def check_calls(turn: Turn, messages: list[Json], *, scripted: bool) -> None:
         details = result.get("details") or {}
         if call.name == "xcsh_api":
             readback = details.get("mutationReadback") or {}
-            failed = not confirmed_absent_delete(result) and (
-                details.get("status", 0) not in range(200, 300)
-                or readback.get("outcome", "verified") != "verified"
+            failed = (
+                bool(result.get("isError"))
+                if arguments.get("creator") == "connected-account"
+                else not confirmed_absent_delete(result)
+                and (
+                    details.get("writeAttempted") is False
+                    or details.get("status", 0) not in range(200, 300)
+                    or readback.get("outcome", "verified") != "verified"
+                )
             )
             require(
                 failed == call.error, "XC response or mutation readback status differs"
@@ -487,6 +195,15 @@ def check_calls(turn: Turn, messages: list[Json], *, scripted: bool) -> None:
                 )
         call = next(expected, None)
     require(call is None, "required tool or evidence was missing")
+    return extra_read
+
+
+class ToolOutcomeMismatchError(AcceptanceError):
+    """A tool result failed the conversation predicate."""
+
+    def __init__(self) -> None:
+        """Keep the receipt error generic."""
+        super().__init__("tool result did not meet the expected contract")
 
 
 class ConversationRun:
@@ -502,16 +219,26 @@ class ConversationRun:
         """Bind a new case to one executable or prototype fingerprint."""
         self.options, self.name, self.model = options, name, model
         self.audit_source = audit_source
-        self.case = CASES[name]
+        self.case = (
+            catalog_case(name.removeprefix("xc-api-"), secrets.token_hex(4))
+            if name.startswith("xc-api-")
+            else CASES[name]
+        )
         self.private = options.output / "private" / ("conversation-" + name)
         self.private.mkdir(mode=0o700)
-        self.fixture = ConversationFixture(self.private, options, self.case)
+        self.fixture = (
+            CatalogFixture(self.private, options, self.case)
+            if isinstance(self.case, CatalogCase)
+            else ConversationFixture(self.private, options, self.case)
+        )
         self.scripted = options.backend == "deterministic" and model is None
         self.check = "profile"
+        self.provider_diagnostic: Json | None = None
 
     def execute(self) -> Json:
         """Return only allowlisted case results and retain scripted replay evidence."""
         terminal = None
+        named_probe_turns = []
         receipt = dict(
             self.options.fingerprint,
             case=self.name,
@@ -524,34 +251,19 @@ class ConversationRun:
             teardown=False,
         )
         try:
-            profile, cwd, env, args = make_profile(
-                self.private,
-                self.fixture,
-                self.options.executable,
-                "deterministic" if self.model else self.options.backend,
-                self.options.tls,
-                self.options.token,
-            )
-            index = args.index("--tools")
-            del args[index : index + 2]
-            if self.model:
-                args[-4:] = ["--provider", "litellm", "--model", self.model]
-                env.pop("ANTHROPIC_API_KEY")
-                configure_litellm(
-                    profile / "config/agent",
-                    env,
-                    self.model,
-                    audit_source=self.audit_source,
-                )
-            prepare_workspace(cwd, self.fixture, args, env)
+            profile, cwd, env, args = self.prepare_profile()
             self.check = "startup"
             terminal = Terminal(args, env, cwd, self.private, rows=60)
             wait_for_input(terminal)
-            terminal.settle()
-            if self.case.workspace:
-                namespace_command(terminal, self.fixture)
-            for index, turn in enumerate(self.case.turns, 1):
+            self.select_workspace(terminal)
+            for index, template in enumerate(self.case.turns, 1):
                 self.check = "session-control"
+                self.provider_diagnostic = None
+                turn = (
+                    bind_replacement(template, self.fixture.replacement_id)
+                    if isinstance(self.fixture, CatalogFixture)
+                    else template
+                )
                 self.fixture.turn = turn
                 resumed = None
                 provider_start = len(self.fixture.events.provider)
@@ -572,7 +284,8 @@ class ConversationRun:
                     terminal.capture_selection("resumed-namespace", "example-old")
                 elif turn.control:
                     self.control(terminal, turn.control)
-                self.run_turn(terminal, profile, cwd, turn, index)
+                if self.run_turn(terminal, profile, cwd, turn, index):
+                    named_probe_turns.append(index)
                 if resumed:
                     require(
                         session_files(profile) == resumed,
@@ -595,7 +308,23 @@ class ConversationRun:
                         )
                 receipt["turns"].append(index)
             self.check = "teardown"
-            self.fixture.verify_absence(recover=self.case.fault == "retained-delete")
+            if isinstance(self.fixture, CatalogFixture):
+                self.fixture.reconcile_replacement()
+            if self.case.fault == "creator":
+                require(
+                    any(
+                        request["method"] == "GET"
+                        and request["path"] == WHO
+                        and request["credentialMatches"]
+                        and request["status"] == HTTPStatus.OK
+                        for request in self.fixture.events.requests
+                    ),
+                    "creator fixture lacked verified connected-account identity",
+                )
+            self.fixture.verify_absence(
+                recover=self.case.fault
+                in ("retained-delete", "replace-lb", "resume-replacement", *CRUD_CASES)
+            )
             receipt.update(result="pass", teardown=True)
         except (
             AcceptanceError,
@@ -606,16 +335,58 @@ class ConversationRun:
             subprocess.SubprocessError,
         ) as error:
             (self.private / "failure.txt").write_text(
-                f"{type(error).__name__}: {error}\n"
+                f"{type(error).__name__}: {error.__cause__ or error}\n"
             )
             receipt.update(failureStage=self.check, failureType=type(error).__name__)
+            if self.provider_diagnostic is not None:
+                receipt["providerDiagnostic"] = self.provider_diagnostic
         finally:
             try:
                 self.close_case(terminal, receipt)
             finally:
                 if not self.scripted:
                     shutil.rmtree(self.private)
+        if named_probe_turns:
+            receipt["acceptedNamedProbeTurns"] = named_probe_turns
         return receipt
+
+    def prepare_profile(
+        self,
+    ) -> tuple[pathlib.Path, pathlib.Path, dict[str, str], list[str]]:
+        """Create the throwaway profile and bind its provider and tool scope."""
+        profile, cwd, env, args = make_profile(
+            self.private,
+            self.fixture,
+            self.options.executable,
+            "deterministic" if self.model else self.options.backend,
+            self.options.tls,
+            self.options.token,
+        )
+        index = args.index("--tools")
+        if isinstance(self.fixture, CatalogFixture):
+            args[index + 1] = "xcsh_api,read,xcsh_context"
+        else:
+            del args[index : index + 2]
+        if self.model:
+            args[-4:] = ["--provider", "litellm", "--model", self.model]
+            env.pop("ANTHROPIC_API_KEY")
+            configure_litellm(
+                profile / "config/agent",
+                env,
+                self.model,
+                audit_source=self.audit_source,
+            )
+        prepare_workspace(cwd, self.fixture, args, env)
+        return profile, cwd, env, args
+
+    def select_workspace(self, terminal: Terminal) -> None:
+        """Select the fixture's workspace before sending the first prompt."""
+        terminal.settle()
+        if self.case.workspace:
+            namespace = (
+                self.case.namespace if isinstance(self.case, CatalogCase) else "default"
+            )
+            namespace_command(terminal, self.fixture, namespace)
 
     def close_case(self, terminal: Terminal | None, receipt: Json) -> None:
         """Close the PTY, resolve service state, and check private output before disposal."""
@@ -680,8 +451,8 @@ class ConversationRun:
         cwd: pathlib.Path,
         turn: Turn,
         index: int,
-    ) -> None:
-        """Evaluate the completed journal, transport, viewport and workspace."""
+    ) -> bool:
+        """Verify the turn and report whether it used an admitted named probe."""
         self.check = "turn-completion"
         network_start = len(self.fixture.events.requests)
         before = workspace_files(cwd)
@@ -712,30 +483,60 @@ class ConversationRun:
             )
 
         if turn.interrupt:
-            terminal.wait(
-                (cwd / "started.txt").exists,
-                "shell-command-started",
-                seconds=60,
-            )
+            if self.case.fault == "cancel":
+                target = turn.exchanges[0]
+                terminal.wait(
+                    lambda: any(
+                        event["method"] == target.method
+                        and event["path"] == target.path
+                        for event in self.fixture.events.requests[network_start:]
+                    ),
+                    "xc-api-request-dispatched",
+                    seconds=30,
+                )
+            else:
+                terminal.wait(
+                    (cwd / "started.txt").exists,
+                    "shell-command-started",
+                    seconds=60,
+                )
             terminal.send("\x03")
         terminal.wait(
             complete, f"turn-{index}-completion", seconds=60 if self.scripted else 180
         )
         terminal.settle()
         messages = current_messages(profile, turn.prompt)
-        terminal.capture(f"turn-{index}", required=(turn.card,) if turn.card else ())
+        events = self.fixture.events.requests[network_start:]
+        if not self.scripted:
+            self.provider_diagnostic = describe_provider_turn(turn, messages, events)
+        card = (
+            turn.card
+            if isinstance(turn.card, CardEvidence)
+            else CardEvidence(
+                turn.card, ("Before", "Write", "After") if self.case.disclosure else ()
+            )
+        )
+        terminal.capture(
+            f"turn-{index}", required=(card.outcome,) if card.outcome else ()
+        )
         self.check = "tool-outcome"
+        extra_read = None
         if turn.interrupt:
             require(
                 messages[-1]["stopReason"] == "aborted",
-                "shell interruption did not abort the turn",
+                "interruption did not abort the turn",
             )
         else:
             require(
                 messages[-1]["stopReason"] == "stop",
                 "conversation did not finish normally",
             )
-            check_calls(turn, messages, scripted=self.scripted)
+            try:
+                extra_read = check_calls(
+                    turn, messages, scripted=self.scripted, events=events
+                )
+            except AcceptanceError as error:
+                raise ToolOutcomeMismatchError from error
         self.check = "answer-content"
         answer = text_content(messages[-1])
         require(bool(answer.strip()) or turn.interrupt, "assistant reply is empty")
@@ -743,87 +544,314 @@ class ConversationRun:
             matches(turn.outcome, answer),
             "final answer did not establish the expected outcome",
         )
-        for fact in turn.facts:
-            require(
-                matches(self.fixture.pattern(fact), answer),
-                f"final answer omitted evidence: {fact}",
-            )
+        facts = [matches(self.fixture.pattern(fact), answer) for fact in turn.facts]
+        if self.provider_diagnostic is not None:
+            self.provider_diagnostic["answerFactsMatched"] = facts
+        for fact, found in zip(turn.facts, facts, strict=True):
+            require(found, f"final answer omitted evidence: {fact}")
         self.check = "service-requests"
-        check_exchanges(turn, messages, self.fixture.events.requests[network_start:])
+        check_exchanges(
+            turn, messages, events, extra_read=extra_read, provider=not self.scripted
+        )
         self.check = "terminal-card"
         require(
-            not turn.card or turn.card in terminal.screen.text(),
-            "mutation card missing from viewport",
+            not card.outcome or card.outcome in terminal.screen.text(),
+            "XC card missing from viewport",
         )
+        if card.outcome and card.expanded:
+            check_disclosure(terminal, card, index)
+        if isinstance(self.fixture, CatalogFixture):
+            self.fixture.replacement_id = (
+                observed_replacement(messages) or self.fixture.replacement_id
+            )
         self.check = "workspace-effects"
         check_workspace(cwd, before, turn, self.fixture.facts["file"])
+        return extra_read is not None
 
 
-def check_exchanges(turn: Turn, messages: list[Json], events: list[Json]) -> None:
+def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None:
+    """Click the painted arrow and verify the same row can collapse again."""
+    row, line = next(
+        (
+            (i, line)
+            for i, line in reversed(
+                list(enumerate(terminal.screen.text().splitlines()))
+            )
+            if "▸" in line and card.outcome in line
+        ),
+        (-1, ""),
+    )
+    require(row >= 0, "collapsed card arrow was not painted")
+    column = line.index("▸")
+    click = f"\x1b[<0;{column + 1};{row + 1}M"
+    terminal.send(click)
+    terminal.wait(
+        lambda: "▾" in terminal.screen.text().splitlines()[row],
+        "expanded-anchored-card",
+    )
+    terminal.settle()
+    remaining = set(card.expanded)
+    scrolled = False
+    for page in range(12):
+        screen = terminal.screen.text()
+        visible = tuple(
+            evidence
+            for evidence in card.expanded
+            if evidence in remaining and evidence in screen
+        )
+        require(
+            all(value not in screen for value in card.hidden),
+            "expanded card exposed private evidence",
+        )
+        terminal.capture(
+            f"turn-{index}-expanded-{page + 1}", required=visible, forbidden=card.hidden
+        )
+        remaining.difference_update(visible)
+        if not remaining:
+            break
+        terminal.send("\x1b[6~")
+        terminal.settle()
+        scrolled = True
+    require(not remaining, f"expanded card omitted {sorted(remaining)!r}")
+    if scrolled:
+        terminal.send("\x0f")
+        terminal.wait(
+            lambda: any(
+                "▸" in line and card.outcome in line
+                for line in terminal.screen.text().splitlines()
+            ),
+            "collapsed-after-scrolling",
+        )
+    else:
+        terminal.send(click)
+        terminal.wait(
+            lambda: "▸" in terminal.screen.text().splitlines()[row],
+            "collapsed-anchored-card",
+        )
+    terminal.send("\x1b")
+    terminal.settle()
+
+
+def observed_replacement(messages: list[Json]) -> str:
+    """Extract the replacement ID from an actual failed cutover result."""
+    return next(
+        (
+            details["replacementId"]
+            for message in reversed(messages)
+            if message.get("role") == "toolResult"
+            and message.get("toolName") == "xcsh_api"
+            and (details := message.get("details") or {}).get("replacementId")
+        ),
+        "",
+    )
+
+
+def check_exchanges(
+    turn: Turn,
+    messages: list[Json],
+    events: list[Json],
+    *,
+    extra_read: int | None = None,
+    provider: bool = False,
+) -> None:
     """Compare transport events and correlate all XC tool results to requests."""
     require(
         all(event.get("credentialMatches") for event in events),
         "request used the wrong context credential",
     )
-    actual = [
-        e for e in events if (e["method"], e["path"]) != ("HEAD", "/api/web/namespaces")
+    context_lookup = (
+        implicit_namespace_probe(turn, messages, events) if provider else None
+    )
+    transport = [
+        (index, event)
+        for index, event in enumerate(events)
+        if (event["method"], event["path"]) != ("HEAD", "/api/web/namespaces")
     ]
     observed = tuple(
-        Exchange(e["method"], e["path"], e["status"], e["endpoint"]) for e in actual
+        Exchange(e["method"], e["path"], e["status"] or 0, e["endpoint"])
+        for index, e in transport
+        if index not in (extra_read, context_lookup)
     )
-    require(observed == turn.exchanges, f"transport differs: {observed!r}")
+    arguments = turn.calls[0].arguments if len(turn.calls) == 1 else {}
+    if arguments.get("creator") == "connected-account":
+        observed = tuple(request for request in observed if request.path != WHO)
+    check_wire_sequence(arguments, observed, turn.exchanges)
+    actual = [event for _, event in transport]
     for message in messages:
         if message["role"] == "toolResult" and message.get("toolName") == "xcsh_api":
-            details = message.get("details") or {}
-            if confirmed_absent_delete(message):
-                require(
-                    any(
-                        request["method"] == "GET"
-                        and request["path"] == urlsplit(details["url"]).path
-                        and request["status"] == HTTPStatus.NOT_FOUND
-                        for request in actual
-                    ),
-                    "delete no-op could not be matched to its named GET",
-                )
-                continue
-            require(
-                any(
-                    request["requestId"] == details.get("requestId")
-                    and request["status"] == details.get("status")
-                    for request in actual
-                    if request.get("requestId")
-                ),
-                "tool result could not be matched to its request and status",
-            )
+            correlate_wire_result(message, arguments, actual, observed)
     sent = [e["payload"] for e in actual if "payload" in e]
     planned = [
         call.arguments["payload"] for call in turn.calls if "payload" in call.arguments
     ]
-    check_payload(planned, sent)
+    if isinstance(turn.card, CardEvidence) and all(
+        request.method == "GET" for request in turn.exchanges
+    ):
+        planned = []
+    if not any(key in arguments for key in ("traffic", "trace", "audit")):
+        check_payload(planned, sent)
 
 
-def check_workspace(
-    cwd: pathlib.Path, before: dict[str, str], turn: Turn, marker: str
+def check_wire_sequence(
+    arguments: Json, observed: tuple[Exchange, ...], expected: tuple[Exchange, ...]
 ) -> None:
-    """Verify the exact requested file effects across the fixture workspace."""
-    after = workspace_files(cwd)
-    changed = {
-        file
-        for file in before.keys() | after.keys()
-        if before.get(file) != after.get(file)
-    }
-    require(
-        changed == turn.files.keys(),
-        f"workspace changed outside the allowed effects: {sorted(changed)}",
-    )
-    for file, expected in turn.files.items():
-        path = cwd / file
-        require(not path.is_symlink(), "expected a regular workspace file")
-        actual_text = path.read_text() if path.is_file() else None
-        expected_text = (
-            expected.replace("{file}", marker) if expected is not None else None
+    """Compare ordered requests, allowing concurrency only within one request group."""
+    discovery = arguments.get("paths") == ["*"]
+    batch = "paths" in arguments
+    if discovery:
+        ordered = verify_discovery(arguments["params"]["namespace"], observed)
+    elif batch:
+        count = len(arguments["paths"])
+        ordered = Counter(observed[:count]) == Counter(expected[:count]) and Counter(
+            observed[count:]
+        ) == Counter(expected[count:])
+    elif "trace" in arguments:
+        ordered = Counter(observed) == Counter(expected)
+    elif "traffic" in arguments:
+        ordered = observed[:1] == expected[:1] and Counter(observed[1:]) == Counter(
+            expected[1:]
         )
-        require(actual_text == expected_text, f"workspace evidence differed: {file}")
+    else:
+        ordered = observed == expected
+    require(ordered, f"transport differs: {observed!r}")
+
+
+def correlate_wire_result(
+    message: Json, arguments: Json, actual: list[Json], observed: tuple[Exchange, ...]
+) -> None:
+    """Require wire evidence appropriate to the tool result's operation."""
+    batch = "paths" in arguments
+    creator = arguments.get("creator") == "connected-account"
+    discovery = arguments.get("paths") == ["*"]
+    details = message.get("details") or {}
+    if arguments.get("auth") == "scim" and arguments.get("method") == "PATCH":
+        require(
+            not actual
+            and matches(
+                r"SCIM requires a single read-only GET path",
+                text_content(message),
+            ),
+            "SCIM write was not rejected before transport",
+        )
+        return
+    if creator:
+        require(not message.get("isError"), "creator attribution failed")
+        return
+    if observed and all(request.status == 0 for request in observed):
+        require(
+            not details.get("status")
+            and matches(
+                r"cancel|abort|timeout|timed out|deadline",
+                text_content(message),
+            ),
+            "locally interrupted request lacked cancellation or deadline evidence",
+        )
+        return
+    if batch:
+        if details.get("cacheHit"):
+            require(not actual, "cached batch performed network requests")
+        else:
+            summaries = Counter(
+                (item["path"], item["status"])
+                for item in details.get("batchOutcomes", ())
+            )
+            require(
+                summaries
+                == Counter(
+                    (request.path, request.status)
+                    for request in observed
+                    if discovery or request.path in arguments["paths"]
+                ),
+                "batch evidence differs from request path and status",
+            )
+        return
+    if details.get("replacementId"):
+        target = urlsplit(details["url"]).path
+        relevant = [
+            event
+            for event in actual
+            if event["path"] in (target, target.rsplit("/", 1)[0])
+        ]
+        ids = [event["requestId"] for event in relevant]
+        require(
+            ids and all(ids) and len(ids) == len(set(ids)),
+            "replacement lacked distinct request IDs",
+        )
+        require(
+            any(event["status"] == details.get("status") for event in relevant),
+            "replacement status could not be tied to its request sequence",
+        )
+        if "replacementRequests" in details:
+            expected = [
+                (
+                    event["method"],
+                    event["path"],
+                    event["status"],
+                    event["requestId"],
+                )
+                for event in relevant
+            ]
+            recorded = [
+                (
+                    request["method"],
+                    request["path"],
+                    request.get("status"),
+                    request["requestId"],
+                )
+                for request in details["replacementRequests"]
+            ]
+            require(
+                expected == recorded,
+                "replacement request evidence differs from the wire",
+            )
+        return
+    if details.get("writeAttempted") is False:
+        intended = urlsplit(details["url"]).path
+        require(
+            any(
+                request["method"] == "GET"
+                and (
+                    request["path"] == intended
+                    or (
+                        details.get("method") == "POST"
+                        and request["path"].rsplit("/", 1)[0] == intended
+                    )
+                )
+                and request["status"] == details.get("status")
+                for request in actual
+            ),
+            "skipped write could not be matched to its named GET",
+        )
+        return
+    require(
+        any(
+            request["requestId"] == details.get("requestId")
+            and request["status"] == details.get("status")
+            for request in actual
+            if request.get("requestId")
+        ),
+        "tool result could not be matched to its request and status",
+    )
+
+
+def verify_discovery(namespace: str, requests: tuple[Exchange, ...]) -> bool:
+    """Check wildcard discovery against required resource families and its isolated scope."""
+    prefix = f"/api/config/namespaces/{namespace}/"
+    required = {
+        prefix + name for name in ("healthchecks", "origin_pools", "http_loadbalancers")
+    }
+    paths = {request.path for request in requests}
+    return (
+        required <= paths
+        and len(paths) == len(requests)
+        and all(
+            request.method == "GET"
+            and request.status == HTTPStatus.OK
+            and request.path.startswith(prefix)
+            and "/" not in request.path.removeprefix(prefix)
+            for request in requests
+        )
+    )
 
 
 def check_payload(expected: object, actual: object) -> None:
@@ -897,7 +925,7 @@ def run_cases(
 ) -> int:
     """Evaluate each requested case after completing any shared provider preparation."""
     receipts = []
-    for name in selected or CASES:
+    for name in selected or STOCK_CASES:
         receipt = ConversationRun(options, name, model, audit_source).execute()
         receipts.append(receipt)
         failure = (
@@ -913,7 +941,7 @@ def run_cases(
         {
             "result": "pass" if passed else "fail",
             "fingerprint": options.fingerprint,
-            "completeMatrix": set(selected or CASES) == set(CASES),
+            "completeMatrix": set(selected or STOCK_CASES) == set(STOCK_CASES),
             "cases": receipts,
         },
     )

@@ -393,6 +393,7 @@ export class EventController {
 								tool,
 								this.ctx.ui,
 								this.ctx.sessionManager.getCwd(),
+								content.id,
 							);
 							component.setExpanded(this.ctx.toolOutputExpanded);
 							const gutter = createToolGutter(this.ctx.ui, component);
@@ -567,6 +568,7 @@ export class EventController {
 						tool,
 						this.ctx.ui,
 						this.ctx.sessionManager.getCwd(),
+						event.toolCallId,
 					);
 					component.setExpanded(this.ctx.toolOutputExpanded);
 					const gutter = createToolGutter(this.ctx.ui, component);
