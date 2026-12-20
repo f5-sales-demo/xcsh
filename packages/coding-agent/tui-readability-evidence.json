@@ -482,14 +482,14 @@
       "3fed7030"
     ],
     "packages/coding-agent/src/modes/components/tool-execution.ts": [
-      "b0abdfd1",
-      "a286e6c1",
-      "44ccea30",
-      "705e2d78",
-      "5fbfe3b7",
-      "5556b289",
-      "909c78a2",
-      "b58e77f7"
+      "b6055297",
+      "290d2c03",
+      "cc5e9711",
+      "f8d8c484",
+      "a66936aa",
+      "028fa989",
+      "0544bebf",
+      "2141fc12"
     ],
     "packages/coding-agent/src/modes/components/transcript-notice.ts": [
       "93ef3925",
@@ -2053,19 +2053,19 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 734,
+      "line": 723,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 735,
+      "line": 724,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 741,
+      "line": 730,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

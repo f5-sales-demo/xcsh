@@ -35,6 +35,7 @@ import {
 	wafSignaturePresentation,
 } from "../../tools/waf-signatures";
 import { xcshApiToolRenderer, xcshApiTranscriptView } from "../../tools/xcsh-api-renderer";
+import { xcshTenantQuotasRenderer } from "../../tools/xcsh-tenant-quotas";
 import { F5_TOOL_BORDER_COLOR, type OutputBlockSection, renderOutputBlock, renderStatusLine } from "../../tui";
 import { sanitizeWithImagePassthrough } from "../../utils/image-passthrough";
 import type { InteractiveModeContext } from "../types";
@@ -125,7 +126,7 @@ export class ToolExecutionComponent extends Container {
 	#imageComponents: Image[] = [];
 	#imageSpacers: Spacer[] = [];
 	#toolName: string;
-	readonly #toolCallId?: string;
+	readonly disclosureId?: string;
 	disclosureControl?: DisclosureControl;
 	#readArtifact?: ToolExecutionOptions["readArtifact"];
 	#artifact?: DisclosureArtifact;
@@ -176,7 +177,7 @@ export class ToolExecutionComponent extends Container {
 	) {
 		super();
 		this.#toolName = toolName;
-		this.#toolCallId = toolCallId;
+		this.disclosureId = toolCallId;
 		this.#readArtifact = options.readArtifact;
 		this.#toolLabel =
 			tool?.label ??
@@ -378,18 +379,6 @@ export class ToolExecutionComponent extends Container {
 		}
 		this.#spinnerFrame = undefined;
 		this.#renderState.spinnerFrame = undefined;
-	}
-
-	get disclosureId(): string | undefined {
-		if (
-			this.#toolName === "xcsh_tenant_quotas" &&
-			!this.#isPartial &&
-			!this.#incomplete &&
-			!this.#result?.isError &&
-			Array.isArray(this.#result?.details?.rows)
-		)
-			return undefined;
-		return this.#toolCallId;
 	}
 
 	setExpanded(expanded: boolean): void {
@@ -695,7 +684,7 @@ export class ToolExecutionComponent extends Container {
 	#renderDisclosure(width: number): string[] {
 		this.disclosureControl = undefined;
 		if (width < 1) return [];
-		const detailIndent = width < 3 ? "" : "  ";
+		const detailIndent = this.#toolName === "xcsh_tenant_quotas" || width < 3 ? "" : "  ";
 		const innerWidth = width - detailIndent.length;
 		const pending = !this.#incomplete && (!this.#result || this.#isPartial);
 		const result = this.#result;
@@ -755,6 +744,8 @@ export class ToolExecutionComponent extends Container {
 				: (args?.path ?? args?.file_path ?? args?.url ?? args?.pattern ?? args?.query ?? args?.command);
 		const label = safeToolText(this.#toolLabel);
 		if (typeof target === "string" && target) return [label, safeToolText(target)].join(" ");
+		if (this.#toolName === "xcsh_tenant_quotas" && Array.isArray(this.#result?.details?.rows))
+			return [label, " · ", this.#result.details.rows.length, " counters"].join("");
 		return label;
 	}
 
@@ -802,6 +793,17 @@ export class ToolExecutionComponent extends Container {
 			} catch {
 				for (const line of this.#retainedEvidence(width, true)) lines.push(line);
 			}
+		} else if (
+			this.#toolName === "xcsh_tenant_quotas" &&
+			Array.isArray(result?.details?.rows) &&
+			result &&
+			!result.isError
+		) {
+			lines.push(
+				...xcshTenantQuotasRenderer
+					.renderResult(result as Parameters<typeof xcshTenantQuotasRenderer.renderResult>[0])
+					.render(width),
+			);
 		} else {
 			const question = this.#toolName.startsWith("request_user_input")
 				? questionToolRecap(
