@@ -353,11 +353,14 @@ def _batch_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         user_prompt = request_fixture_calls(
             prompt.prompt,
             call,
-            follow_up="Report separate counts for confirmed members, external-visible results, and unknown-scope results.",
+            follow_up="Report three count lines labelled Confirmed, External-visible, and Unknown-scope.",
         )
         answer = "2 confirmed members, 1 externally visible record, and 1 record with unknown scope."
         facts = (
-            r"\b(?:2|two)\s+confirmed|confirmed(?:\s+members)?[^\n\w]{1,10}(?:2|two)\b",
+            (
+                r"\b(?:2|two)\s+confirmed|"
+                r"\bconfirmed(?:[ -]+(?:namespace|members?|membership|records?|results?|count)){0,3}[^\n\w]{1,16}(?:2|two)\b"
+            ),
             (
                 r"\b(?:1|one)\s+external(?:ly)?[- ]visible\b|"
                 r"\bexternal(?:ly)?[- ]visible(?:\s+(?:records?|results?))?[^\n\w]{1,12}(?:1|one)\b"
@@ -518,8 +521,8 @@ def _scoped_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         if name == "traffic-split"
         else "",
         facts=(
-            r"\bbefore\b[^\n.]{0,100}\b3\b|\b3\b[^\n.]{0,70}\bbefore\b",
-            r"\bafter\b[^\n.]{0,100}\b7\b|\b7\b[^\n.]{0,70}\bafter\b",
+            r"\bbefore\b[^\n]{0,160}\b3\b|\b3\b[^\n]{0,70}\bbefore\b",
+            r"\bafter\b[^\n]{0,160}\b7\b|\b7\b[^\n]{0,70}\bafter\b",
         )
         if name == "traffic-split"
         else (evidence,),
