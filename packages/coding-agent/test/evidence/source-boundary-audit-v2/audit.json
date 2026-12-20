@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "82d838505fcd797d0a898b5834e00ef881c5dd40",
-  "fingerprint": "feff76b8b6a9118efe62728b2486422c14fa81a14e9826bf59baa686fdf277db",
+  "revision": "bd82ce690b00af12950815ffdddc26c93a99fe69",
+  "fingerprint": "4c52783417e11f364cda1c7e914066d3af126b3a24e1b5670c4b2988a8ae1a12",
   "counts": {
     "total": 274,
     "components": 118,
@@ -11001,7 +11001,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "4dc1a9170a481b0a3f42c721c7de63610728160f2f46a252ce754c7b48c3d92a",
+      "sha256": "4b6835398d3e212d12ca2be226ddfe0917c909acfd69b34ab609db9c29145c81",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -12250,6 +12250,7 @@
         "session-persistence"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-concurrent.test.ts",
         "packages/coding-agent/test/agent-session-creator-inventory.test.ts",
         "packages/coding-agent/test/agent-session-eager-todo.test.ts",

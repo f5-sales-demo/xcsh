@@ -226,20 +226,20 @@ function sanitizedForcedToolMessage(
 	};
 }
 
-function presentPreparedToolCall(
+function presentPreparedMessage(
 	context: AgentContext,
 	model: AgentLoopConfig["model"],
-	call: import("@f5-sales-demo/pi-ai").ToolCall,
+	content: AssistantMessage["content"][number],
 	stream: EventStream<AgentEvent, AgentMessage[]>,
 ): AssistantMessage {
 	const message: AssistantMessage = {
 		role: "assistant",
-		content: [call],
+		content: [content],
 		api: model.api,
 		provider: model.provider,
 		model: model.id,
 		usage: emptyUsage(),
-		stopReason: "toolUse",
+		stopReason: content.type === "toolCall" ? "toolUse" : "stop",
 		timestamp: Date.now(),
 	};
 	context.messages.push(message);
@@ -518,9 +518,21 @@ async function runLoop(
 					const prepared =
 						exactToolName(selectedToolChoice) && !recoveryToolChoice && config.getPreparedToolCall?.();
 					responseSignal.throwIfAborted();
+					const lastResult = currentContext.messages.at(-1);
+					const localAnswer =
+						preparedAnswer && lastResult?.role === "toolResult" && !lastResult.isError
+							? config.renderPreparedAnswer?.(lastResult)
+							: undefined;
 					if (prepared && prepared.name === exactToolName(selectedToolChoice)) {
-						message = presentPreparedToolCall(currentContext, config.model, prepared, stream);
+						message = presentPreparedMessage(currentContext, config.model, prepared, stream);
 						preparedAnswer = true;
+					} else if (localAnswer) {
+						message = presentPreparedMessage(
+							currentContext,
+							config.model,
+							{ type: "text", text: localAnswer },
+							stream,
+						);
 					} else {
 						message = await streamAssistantResponse(
 							currentContext,

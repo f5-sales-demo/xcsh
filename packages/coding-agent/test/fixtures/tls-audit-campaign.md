@@ -1,7 +1,7 @@
 # TLS audit conversation campaign
 
-Corpus version 2 combines the 19 cases in `tls-audit-prompt-matrix.json` and
-the 42 cases in `tls-audit-conversation-matrix.json`. Start each case in an
+Corpus version 4 preserves the 61 earlier cases and adds 20 release
+regressions in `tls-audit-conversation-matrix.json`. Start each case in an
 empty xcsh session in Herdr. Keep its turns on the same active branch. Resume
 that branch only for an explicit resume case. Bind fixtures before admitting a
 turn and capture the executable identity, context, model and final journal.
@@ -25,6 +25,27 @@ The bindings file maps fixture names to strings or exact JSON write payloads.
 The observations file maps one-based step numbers to evaluator records,
 including steps that change context or resume a session. The verifier evaluates
 the normalized journal and independent network record before answer review.
+
+For release cases with `expectedLive`, record independent `hosts` in the
+expected authority order. Each host record contains `authority`, `resolved`,
+and `samples` in audit address order. Each sample contains `address`, `sni`,
+`protocol`, `group`, `status`, `clientCertificate`, `certificateValidation`,
+and `httpsStatus`. Use JSON null where the evaluator confirmed the absence
+of a value. DNS failure uses an empty sample list and zero resolved addresses.
+Record the certificate-verified response status even for an HTTP error. Use
+the journal answer and the tool cards to review how each hostname, the
+effective policy, and the remaining uncertainty were reported.
+
+An audit marked with `binaryQualification` passes only when the journal
+starts the answer with `Yes.` or `No.`, matches the expected verdict, and
+includes the configuration field, effective value, selection, and definition
+recorded independently in `configuration`. For a Yes, each resolved address
+must have an independent certificate-verified HTTPS exchange that records
+`httpsProtocol` and `httpsGroup`. For a No, each reported failing control must
+match the independent address evidence and include the investigated
+remediation in the answer. For a protocol cap, record the independent TLS 1.3
+rejection as `tls13Rejected`. A missing, ambiguous, or unavailable result
+stays failed, including a control that correctly withholds a verdict.
 
 ## Origin event correlation
 

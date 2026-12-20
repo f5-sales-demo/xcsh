@@ -163,6 +163,8 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	getToolChoice?: () => ToolChoice | undefined;
 	/** Arguments already bound by the client for the current named choice. */
 	getPreparedToolCall?: () => import("@f5-sales-demo/pi-ai").ToolCall | undefined;
+	/** Optional local answer for a successful, client-prepared tool result. */
+	renderPreparedAnswer?: (result: ToolResultMessage) => string | undefined;
 }
 
 export interface ToolCallContext {
