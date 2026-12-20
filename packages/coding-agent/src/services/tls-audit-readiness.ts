@@ -6,6 +6,7 @@ import {
 	parseAuditEndpoint,
 	type TlsAuditReport,
 } from "./tls-audit";
+import { verifiedListenerRead } from "./tls-audit-evidence";
 
 export interface TlsReadinessFailure {
 	control: "protocol" | "certificate" | "mtls";
@@ -105,24 +106,16 @@ function addressFailures(
 }
 
 /** A negative verdict requires a witnessed failing control and its investigated remediation. */
-export function qualifyTlsReadiness(report: TlsAuditReport): TlsReadiness {
+export function qualifyTlsReadiness(report: TlsAuditReport, observations = report.live): TlsReadiness {
 	const configuration = report.configuration;
 	const policy = configuration?.policyEvidence;
-	if (
-		!configuration ||
-		!policy ||
-		policy.selection === "unresolved" ||
-		report.configurationRequests?.[0]?.status !== 200 ||
-		!report.configurationRequests[0].path.endsWith(
-			`/namespaces/${configuration.target.replace("/", "/http_loadbalancers/")}`,
-		)
-	)
+	if (!configuration || !policy || policy.selection === "unresolved" || !verifiedListenerRead(report))
 		return { verdict: "unqualified", failures: [] };
 
 	const tlsConfigPath = policy.path.replace(/(\.tls_config)\.[^.]+$/, "$1");
 	const tls13Policy = configuration.listener.find(row => row.path === `${tlsConfigPath}.tls13_policy`)?.value;
 	const targets = configuration.probeEndpoints?.map(endpoint => parseAuditEndpoint(endpoint).authority) ?? [];
-	const results = report.live.filter(row => row.scope === "Client to listener" && targets.includes(row.target));
+	const results = observations.filter(row => row.scope === "Client to listener" && targets.includes(row.target));
 	const failures = results.flatMap(row =>
 		row.addresses.flatMap(address => addressFailures(row.target, address, configuration, tls13Policy === "excluded")),
 	);

@@ -4,12 +4,13 @@
 import argparse
 import json
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
 CORPUS = Path(__file__).resolve().parents[1] / "packages/coding-agent/test/fixtures"
-CASE_COUNT = 81
+CASE_COUNT = 83
 Json = dict[str, Any]
 OPTIONAL_FLAGS = {
     "verifyListener",
@@ -100,8 +101,14 @@ def _journal_turns(path: Path) -> Iterator[Json]:
     if not path.is_file():
         return
     active = None
-    for line in path.read_text(encoding="utf-8").splitlines():
-        entry = json.loads(line)
+    journal = [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    entries = {entry["id"]: entry for entry in journal if entry.get("id")}
+    session_id = next(
+        (entry.get("id") for entry in journal if entry.get("type") == "session"), None
+    )
+    for entry in journal:
         if entry.get("type") != "message":
             continue
         message = entry["message"]
@@ -112,6 +119,9 @@ def _journal_turns(path: Path) -> Iterator[Json]:
                 "prompt": message["content"],
                 "calls": [],
                 "results": [],
+                "resultEntries": [],
+                "entries": entries,
+                "sessionId": session_id,
                 "completion": None,
                 "answer": "",
             }
@@ -127,6 +137,7 @@ def _journal_turns(path: Path) -> Iterator[Json]:
                     )
         if message["role"] == "toolResult":
             active["results"].append(message)
+            active["resultEntries"].append(entry)
     if active:
         yield active
 
@@ -299,6 +310,92 @@ def _audit_evidence_failures(
     ]
 
 
+def _listener_source_failures(
+    actual: Json, prior: Json, current: Json, original: Json
+) -> list[str]:
+    source_id = current["reusedListenerEvidence"].get("sourceEntryId")
+    if not source_id or not any(
+        entry["id"] == source_id and entry["message"].get("details") == original
+        for entry in prior["resultEntries"]
+    ):
+        return ["originating tool result does not match reused proof"]
+    parent = next(
+        (
+            entry.get("parentId")
+            for entry in actual["resultEntries"]
+            if entry["message"].get("details") == current
+        ),
+        None,
+    )
+    while parent and parent != source_id:
+        entry = actual["entries"].get(parent, {})
+        if entry.get("type") == "context_change":
+            return ["reused proof crosses a context change"]
+        parent = entry.get("parentId")
+    return (
+        []
+        if parent == source_id
+        else ["originating audit is outside the active branch"]
+    )
+
+
+def _matches_listener_binding(current: Json, original: Json, binding: Json) -> bool:
+    revision = current.get("configuration", {}).get("listenerRevision") or {}
+    target = binding.get("loadBalancer") or {}
+    return (
+        all(binding.get(key) for key in ("apiScope", "configurationKey", "tenant"))
+        and all(target.get(key) for key in ("uid", "version", "target"))
+        and sorted(row["target"] for row in original["live"])
+        == binding.get("authorities")
+        and all(
+            revision.get(key) == binding.get(key)
+            for key in ("tenant", "loadBalancer", "certificates")
+        )
+    )
+
+
+def _reused_evidence_failures(
+    actual: Json | None, prior: Json | None, current_evidence: Json
+) -> list[str]:
+    if actual is None or prior is None:
+        return ["originating audit missing from the session"]
+    current = _result_details(actual, "tls_audit")
+    original = _result_details(prior, "tls_audit")
+    reused = current.get("reusedListenerEvidence") or {}
+    capture = original.get("listenerCapture") or {}
+    same_session = (
+        actual["sessionId"] and capture.get("sessionId") == actual["sessionId"]
+    )
+    same_capture = all(
+        reused.get(key) == capture.get(key)
+        for key in ("sessionId", "capturedAt", "binding")
+    )
+    same_observations = (
+        original.get("live")
+        and reused.get("observations") == original["live"]
+        and original.get("listenerBatch", {}).get("remaining") == []
+    )
+    fresh_observations = current.get("live") != [] or current_evidence.get("hosts")
+    if (
+        not same_session
+        or not same_capture
+        or not same_observations
+        or fresh_observations
+    ):
+        return ["reused proof does not match a fresh audit in the same session"]
+    failures = _listener_source_failures(actual, prior, current, original)
+    captured_at = capture.get("capturedAt", "")
+    try:
+        captured = datetime.fromisoformat(captured_at)
+    except (TypeError, ValueError):
+        return [*failures, "original capture time is invalid"]
+    if captured.tzinfo is None or captured_at not in actual["answer"]:
+        failures.append("answer omits the original capture time")
+    if not _matches_listener_binding(current, original, capture.get("binding") or {}):
+        failures.append("configuration binding or complete authority coverage missing")
+    return failures
+
+
 def _binary_failures(expected: Json, actual: Json | None, evidence: Json) -> list[str]:
     telemetry = any(
         call["name"] == "tls_audit" and call["arguments"].get("clientTelemetry")
@@ -389,12 +486,22 @@ def _verify_turn(
     expected: Json,
     actual: Json | None,
     evidence: Json,
-    banned: list[str],
-    namespace: str | None,
+    scope: tuple[list[str], str | None],
+    previous: dict[int, tuple[Json | None, Json, bool]],
 ) -> Json:
+    banned, namespace = scope
     failures = _journal_failures(expected, actual, banned, namespace)
     failures += _network_failures(expected, evidence)
     failures += _audit_evidence_failures(expected, actual, evidence)
+    binary_evidence = evidence
+    if source_turn := expected.get("reusesEvidenceFromTurn"):
+        prior, binary_evidence, qualified = previous.get(source_turn, (None, {}, False))
+        if qualified:
+            failures += _reused_evidence_failures(actual, prior, evidence)
+        else:
+            failures.append(
+                "originating audit did not qualify with independent evidence"
+            )
     if failures:
         return {"gate": "journal-and-network", "passed": False, "failures": failures}
     if "action" in expected:
@@ -417,7 +524,7 @@ def _verify_turn(
         failures.append("journal answer omits required rendered findings")
     if answer.get("claims") or answer.get("repeatedClarification"):
         failures.append("unsupported claim or repeated clarification")
-    failures += _binary_failures(expected, actual, evidence)
+    failures += _binary_failures(expected, actual, binary_evidence)
     return {"gate": "answer", "passed": not failures, "failures": failures}
 
 
@@ -428,12 +535,17 @@ def _score_case(
     evidence = _read_json(opts.evidence)
     turns = iter(_journal_turns(opts.journal))
     scores = []
+    previous: dict[int, tuple[Json | None, Json, bool]] = {}
     for index, turn in enumerate(selected["turns"], 1):
         actual = next(turns, None) if "prompt" in turn else None
+        observed = evidence.get(str(index), {})
         try:
-            bound = cast("Json", _bind(turn, fixtures))
             score = _verify_turn(
-                bound, actual, evidence.get(str(index), {}), banned, fixtures.get("ns")
+                cast("Json", _bind(turn, fixtures)),
+                actual,
+                observed,
+                (banned, fixtures.get("ns")),
+                previous,
             )
         except KeyError:
             score = {
@@ -442,6 +554,7 @@ def _score_case(
                 "failures": ["case fixture missing"],
             }
         scores.append({"turn": index, **score})
+        previous[index] = (actual, observed, score["passed"])
     extra_turns = next(turns, None) is not None
     print(
         json.dumps(

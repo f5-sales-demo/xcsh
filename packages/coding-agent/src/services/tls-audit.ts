@@ -12,6 +12,7 @@ import {
 } from "@f5-sales-demo/pi-resource-management";
 import { kindResolver, specificationReceipt } from "@f5-sales-demo/xcsh-f5-core";
 import { API_CATALOG_DATA } from "../internal-urls/api-catalog-index.generated";
+import type { ListenerCapture, ListenerRevision, ReusedListenerEvidence } from "./tls-audit-evidence";
 import type { InventoryAudit, InventoryProbeBatch } from "./tls-audit-inventory";
 import type { TlsReadiness } from "./tls-audit-readiness";
 import type { XcshRequestScope } from "./xcsh-request-scope";
@@ -50,6 +51,7 @@ export interface ConfigurationAudit {
 	configuredEndpoint?: string;
 	probeEndpoints?: string[];
 	policyEvidence?: ListenerPolicyEvidence;
+	listenerRevision?: ListenerRevision;
 	route?: AuditRoute;
 	pools: { name: string; namespace: string; paths: string[]; evidence: Evidence[]; gap?: string }[];
 	gaps: string[];
@@ -64,6 +66,8 @@ export interface TlsAuditReport {
 	inventoryBatch?: InventoryProbeBatch;
 	inventoryScopeAsked?: boolean;
 	listenerBatch?: { targets: string[]; remaining: string[]; configurationKey: string; path?: string };
+	listenerCapture?: ListenerCapture;
+	reusedListenerEvidence?: ReusedListenerEvidence;
 	readiness?: TlsReadiness;
 	/** Older journals may have a text-only compliance annotation. */
 	compliance?: string;
@@ -401,6 +405,7 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 	let policyEvidence: ListenerPolicyEvidence | undefined;
 	let listenerResolved = false;
 	const certificates: PoolReference[] = [];
+	let certificateReferencesComplete = true;
 	let port: number | undefined;
 	if (mode === "https" || mode === "https_auto_cert") {
 		const listener = object(spec[mode]);
@@ -438,6 +443,7 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 		if (choice === "low_security" || choice === "medium_security")
 			obsoleteProfile = { path: [...(variant ? [mode, variant] : [mode]), "tls_config"], choice };
 		certificateCount(tls, tlsPath, "certificates", "referenced", evidence);
+		if (tls.certificates != null && !Array.isArray(tls.certificates)) certificateReferencesComplete = false;
 		certificateCount(tls, tlsPath, "tls_certificates", "inline", evidence);
 		for (const [index, certificate] of array(tls.tls_certificates).entries()) {
 			evidence.push({
@@ -449,7 +455,10 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 			const path = `${tlsPath}.certificates[${index}]`;
 			const ref = namedReference(certificate, namespace, tenant);
 			if (ref) certificates.push({ ...ref, paths: [path] });
-			else gaps.push(`${path} has no same-tenant certificate reference available to inspect.`);
+			else {
+				certificateReferencesComplete = false;
+				gaps.push(`${path} has no same-tenant certificate reference available to inspect.`);
+			}
 		}
 		if (selection(tls, tlsPath, ["no_mtls", "use_mtls"], evidence) === "use_mtls") {
 			const mtls = object(tls.use_mtls);
@@ -502,6 +511,9 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 		gaps,
 		pools: [...pools.values()],
 		certificates,
+		certificateReferencesComplete,
+		concreteDomains:
+			Array.isArray(spec.domains) && domains.every(domain => typeof domain === "string" && isDnsName(domain)),
 		obsoleteProfile,
 		configurationDomains,
 		configuredEndpoint,
@@ -577,6 +589,7 @@ export async function readAuditConfiguration(
 	}
 	const tenant = object(lb.resource.system_metadata).tenant;
 	const parsed = auditListenerConfiguration(baseline.spec, namespace, tenant);
+	const loadBalancer = auditResourceRevision(lb.resource, name, namespace, tenant);
 	report.listener = parsed.evidence;
 	report.configurationDomains = parsed.configurationDomains;
 	report.configuredEndpoint = parsed.configuredEndpoint;
@@ -601,6 +614,8 @@ export async function readAuditConfiguration(
 	}
 	if (parsed.certificates.length > maxCertificateReads)
 		report.gaps.push(`Certificate inventory limited to ${maxCertificateReads} resource reads.`);
+	const certificateRevisions: ListenerRevision["certificates"] = [];
+	let referencesComplete = parsed.certificateReferencesComplete && parsed.certificates.length <= maxCertificateReads;
 	if (parsed.certificates.length) {
 		const kind = kindResolver.resolveKind("certificate");
 		const results = await Promise.all(
@@ -613,22 +628,38 @@ export async function readAuditConfiguration(
 		for (const { ref, result } of results) {
 			const path = ref.paths[0]!;
 			if (!result.resource) {
+				referencesComplete = false;
 				report.gaps.push(`${path} · Certificate read failed (${result.error?.kind ?? "unavailable"}).`);
 				continue;
 			}
 			const cert = toManifest(result.resource, "certificate").spec;
+			const revision = auditResourceRevision(result.resource, ref.name, ref.namespace, tenant);
+			if (revision) certificateRevisions.push({ path, ...revision });
+			else referencesComplete = false;
 			report.listener.push({
 				path,
 				value: `${ref.namespace}/${ref.name} · ${certificateEvidence(cert.certificate_url)}`,
 			});
 			const chain = namedReference(cert.certificate_chain, ref.namespace, tenant);
-			if (chain)
+			if (chain) {
 				report.listener.push({
 					path: `${path}.spec.certificate_chain`,
 					value: `Additional chain configured · ${chain.namespace}/${chain.name}`,
 				});
+				if (loadBalancer && parsed.concreteDomains && report.probeEndpoints.length) {
+					const chainKind = kindResolver.resolveKind("certificate_chain");
+					const { resource } = await client.get(chainKind, chain.name, chain.namespace);
+					signal.throwIfAborted();
+					const chainRevision = resource && auditResourceRevision(resource, chain.name, chain.namespace, tenant);
+					if (chainRevision)
+						certificateRevisions.push({ path: `${path}.spec.certificate_chain`, ...chainRevision });
+					else referencesComplete = false;
+				}
+			} else if (cert.certificate_chain != null) referencesComplete = false;
 		}
 	}
+	if (loadBalancer && typeof tenant === "string" && parsed.concreteDomains && referencesComplete)
+		report.listenerRevision = { tenant, loadBalancer, certificates: certificateRevisions };
 	const obsolete = parsed.obsoleteProfile;
 	if (obsolete) {
 		const proposal = structuredClone(baseline);
@@ -666,6 +697,24 @@ export async function readAuditConfiguration(
 	}
 	report.coverage = report.gaps.length || report.pools.some(pool => pool.gap) ? "partial" : "observed";
 	return report;
+}
+
+function auditResourceRevision(resource: ObjectData, name: string, namespace: string, tenant: unknown) {
+	const metadata = object(resource.metadata);
+	const system = object(resource.system_metadata);
+	const version = resource.resource_version ?? system.resource_version;
+	if (
+		metadata.name === name &&
+		metadata.namespace === namespace &&
+		typeof tenant === "string" &&
+		tenant &&
+		system.tenant === tenant &&
+		typeof system.uid === "string" &&
+		system.uid &&
+		typeof version === "string" &&
+		version
+	)
+		return { target: `${namespace}/${name}`, uid: system.uid, version };
 }
 
 export function certificateFailed(cert: NonNullable<TlsAddressAudit["certificate"]>): boolean {
