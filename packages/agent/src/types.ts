@@ -166,6 +166,8 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 		| import("@f5-sales-demo/pi-ai").ToolCall
 		| import("@f5-sales-demo/pi-ai").ToolCall[]
 		| undefined;
+	/** One host-prepared reply before provider inference on the first turn. */
+	preparedResponse?: () => string | undefined;
 	/** Optional local answer for a successful, client-prepared tool result. */
 	renderPreparedAnswer?: (result: ToolResultMessage) => string | undefined;
 }

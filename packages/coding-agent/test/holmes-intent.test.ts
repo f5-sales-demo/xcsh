@@ -140,10 +140,18 @@ describe("Holmes initial intent", () => {
 				slashCommands: [],
 				toolNames: ["xcsh_api"],
 			}));
+			const missingQuestion = "What is configured for origin pool iris?";
 			const packets: Array<{ messages: string; toolResultIds: string[] }> = [];
 			let classifications = 0;
 			session.agent.streamFn = (model, context) => {
 				const classifier = context.systemPrompt?.startsWith("Classify the question.");
+				const route = JSON.stringify(context.messages).includes(missingQuestion)
+					? {
+							recipe: "origin_pool",
+							targets: ["iris"],
+							evidence: "configured for origin pool iris",
+						}
+					: proposal;
 				if (classifier) classifications++;
 				else
 					packets.push({
@@ -154,7 +162,7 @@ describe("Holmes initial intent", () => {
 					});
 				const result: AssistantMessage = {
 					role: "assistant",
-					content: [{ type: "text", text: classifier ? JSON.stringify(proposal) : "Fixture answer." }],
+					content: [{ type: "text", text: classifier ? JSON.stringify(route) : "Fixture answer." }],
 					api: model.api,
 					provider: model.provider,
 					model: model.id,
@@ -194,6 +202,15 @@ describe("Holmes initial intent", () => {
 			expect(packets[1].messages).not.toContain("configuration_comparison");
 			expect(packets[1].messages).not.toContain("8443");
 			expect(requests).toHaveLength(2);
+
+			await session.prompt(missingQuestion);
+			expect(classifications).toBe(2);
+			expect(packets).toHaveLength(2);
+			expect(requests).toHaveLength(2);
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "assistant",
+				content: [{ type: "text", text: "Which XC namespace contains the origin pool?" }],
+			});
 		} finally {
 			await session?.dispose();
 			auth.close();

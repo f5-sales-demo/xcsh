@@ -421,6 +421,7 @@ async function runLoop(
 	let recoveryToolChoiceServed = false;
 	let recoveryToolChoice: { value: AgentLoopConfig["toolChoice"] } | undefined;
 	let firstTurn = true;
+	let preparedResponse = config.preparedResponse;
 	// Check for steering messages at start (user may have typed while waiting)
 	let pendingMessages: AgentMessage[] = (await config.getSteeringMessages?.()) || [];
 
@@ -442,7 +443,10 @@ async function runLoop(
 
 				// Process pending messages (inject before next assistant response)
 				if (pendingMessages.length > 0) {
-					if (pendingMessages.some(message => message.role === "user")) preparedAnswer = false;
+					if (pendingMessages.some(message => message.role === "user")) {
+						preparedAnswer = false;
+						preparedResponse = undefined;
+					}
 					for (const message of pendingMessages) {
 						stream.push({ type: "message_start", message });
 						stream.push({ type: "message_end", message });
@@ -526,8 +530,12 @@ async function runLoop(
 						preparedAnswer && lastResult?.role === "toolResult" && !lastResult.isError
 							? config.renderPreparedAnswer?.(lastResult)
 							: undefined;
+					const reply = preparedResponse?.();
+					preparedResponse = undefined;
 					const calls = Array.isArray(prepared) ? prepared : prepared ? [prepared] : [];
-					if (calls.length && calls.every(call => call.name === exactToolName(selectedToolChoice))) {
+					if (reply) {
+						message = presentPreparedMessage(currentContext, config.model, { type: "text", text: reply }, stream);
+					} else if (calls.length && calls.every(call => call.name === exactToolName(selectedToolChoice))) {
 						message = presentPreparedMessage(currentContext, config.model, calls, stream);
 						preparedAnswer = true;
 					} else if (localAnswer && lastResult?.role === "toolResult") {

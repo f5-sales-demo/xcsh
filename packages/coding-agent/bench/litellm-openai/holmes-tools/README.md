@@ -41,7 +41,7 @@ The `routing.holmesReads` setting defaults to false. Exact supported requests ta
 paraphrases use one bounded classification request on the compatible `smol` model, when configured, or the active
 model. Application code checks the returned question span, subjects, and namespace. The recipe supplies the registered
 tool and arguments. A comparison prepares two independently scoped origin-pool reads through the regular scheduler.
-A missing namespace gives the answer model clarification context without starting a pre-read.
+When the namespace is missing, xcsh publishes a focused clarification locally after classification.
 
 The focused `intent-development.json` cohort covers semantic comparison and missing namespace intent. It checks both
 the call batch and the clarification boundary through the existing paired runner.

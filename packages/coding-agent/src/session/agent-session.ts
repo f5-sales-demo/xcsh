@@ -5536,12 +5536,15 @@ export class AgentSession {
 				});
 			}
 
-			const turnToolChoice =
-				options?.toolChoice ?? (holmes?.isCurrent() && holmes.plan.missing === "namespace" ? "none" : undefined);
+			const preparedResponse =
+				holmes?.plan.missing === "namespace"
+					? () => (holmes.isCurrent() ? "Which XC namespace contains the origin pool?" : undefined)
+					: undefined;
 			const agentPromptOptions =
-				turnToolChoice || options?.serverTools || options?.responseMedia?.length
+				preparedResponse || options?.toolChoice || options?.serverTools || options?.responseMedia?.length
 					? {
-							toolChoice: turnToolChoice,
+							preparedResponse,
+							toolChoice: options?.toolChoice,
 							serverTools: options?.serverTools,
 							responseMedia: options?.responseMedia,
 						}
@@ -8883,7 +8886,9 @@ export class AgentSession {
 
 	async #promptAgentWithIdleRetry(
 		messages: AgentMessage[],
-		options?: Pick<PromptOptions, "toolChoice" | "serverTools" | "responseMedia">,
+		options?: Pick<PromptOptions, "toolChoice" | "serverTools" | "responseMedia"> & {
+			preparedResponse?: () => string | undefined;
+		},
 		beforeAdmission?: () => void,
 	): Promise<void> {
 		const deadline = Date.now() + 30_000;

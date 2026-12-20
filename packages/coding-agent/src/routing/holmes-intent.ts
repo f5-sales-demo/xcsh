@@ -64,8 +64,7 @@ function asRecipe(read: HolmesRead): Recipe {
 	return read.name === "read" ? "workspace_file" : read.name === "xcsh_api" ? "origin_pool" : "ansible_guide";
 }
 
-function exactTargets(question: string, targets: unknown, count: number): targets is string[] {
-	const tokens = new Set(question.split(/[^a-z0-9_./-]+/i).map(word => word.replace(/[.]$/, "")));
+function exactTargets(tokens: Set<string>, targets: unknown, count: number): targets is string[] {
 	return (
 		Array.isArray(targets) &&
 		targets.length === count &&
@@ -99,9 +98,17 @@ export async function evaluateHolmesIntent(
 		};
 	}
 
-	if (mutation.test(text)) return;
+	if (
+		mutation.test(text) ||
+		/\b(?:(?:do not|don't|never) (?:read|look up|access|inspect|check)|without (?:reading|checking|accessing))\b/i.test(
+			text,
+		)
+	)
+		return;
+	const tokens = new Set(text.split(/[^a-z0-9_./-]+/i).map(word => word.replace(/[.]$/, "")));
 	const pool = canRead("xcsh_api") && /\borigin pools?\b/i.test(text);
-	const file = canRead("read") && /\.(?:md|txt)\b/i.test(text);
+	const files = [...tokens].filter(token => /\.(?:md|txt)$/i.test(token));
+	const file = canRead("read") && files.length === 1;
 	const guide =
 		canRead("ansible_guide") && /\bansible\b/i.test(text) && /\b(?:guide|quickstart|documentation)\b/i.test(text);
 	if (!pool && !file && !guide) return;
@@ -127,7 +134,7 @@ export async function evaluateHolmesIntent(
 
 	const recipe = proposal.recipe as Recipe;
 	const route: HolmesIntent = { recipe, source: "model", reads: [] };
-	if (recipe === "workspace_file" && file && exactTargets(text, proposal.targets, 1)) {
+	if (recipe === "workspace_file" && file && exactTargets(tokens, proposal.targets, 1)) {
 		const read = await bindHolmesFile(proposal.targets[0], cwd);
 		return read ? { ...route, reads: [read] } : { ...route, missing: "evidence" };
 	}
@@ -135,7 +142,7 @@ export async function evaluateHolmesIntent(
 		return { ...route, reads: [{ name: "ansible_guide", arguments: {} }] };
 	}
 	if (!pool || (recipe !== "origin_pool" && recipe !== "compare_origin_pools")) return;
-	if (!exactTargets(text, proposal.targets, recipe === "origin_pool" ? 1 : 2)) return;
+	if (!exactTargets(tokens, proposal.targets, recipe === "origin_pool" ? 1 : 2)) return;
 	const named = [
 		...new Set(
 			[...text.matchAll(poolNames)].flatMap(match =>
@@ -151,7 +158,7 @@ export async function evaluateHolmesIntent(
 	if (namespaces.length !== 1 || proposal.namespace !== namespaces[0]) return;
 	// The model must establish distinct object references, and a name used as the namespace cannot become a target.
 	if (proposal.targets.includes(namespaces[0])) return;
-	const reads = proposal.targets.flatMap(target => bindHolmesPool(target, namespaces[0], execution) ?? []);
+	const reads = named.flatMap(target => bindHolmesPool(target, namespaces[0], execution) ?? []);
 	return reads.length === proposal.targets.length ? { ...route, reads } : { ...route, missing: "evidence" };
 }
 

@@ -202,6 +202,8 @@ export interface AgentOptions {
 }
 
 export interface AgentPromptOptions {
+	/** Publish a host-prepared reply for this turn when it is still applicable. */
+	preparedResponse?: () => string | undefined;
 	responseMedia?: readonly import("@f5-sales-demo/pi-ai").OpenAIResponseMedia[];
 	toolChoice?: ToolChoice;
 	/**
@@ -880,6 +882,7 @@ export class Agent {
 			const config: AgentLoopConfig = {
 				...this.#anthropicControls,
 				responseMedia: options?.responseMedia,
+				preparedResponse: options?.preparedResponse,
 				model,
 				reasoning,
 				temperature: this.#temperature,
