@@ -5,6 +5,7 @@ import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
 import type { TenantContextSelection } from "../services/tenant-session";
 import { isDelegatedTenant } from "../services/xcsh-delegated-access";
 import {
+	isPreviousManagedTenantLayout,
 	loadEntriesFromFile,
 	resolveResumableSession,
 	type SessionInfo,
@@ -37,6 +38,9 @@ async function tenantResume(file: string, expected?: Pick<SessionInfo, "id" | "f
 		throw new CliUsageError("The selected tenant session changed. Select it again.");
 	}
 	const binding = header.contextBinding;
+	if (isPreviousManagedTenantLayout(header)) {
+		throw new CliUsageError("This managed tenant journal belongs to the previous alpha workspace layout.");
+	}
 	if (
 		!binding ||
 		!isContextId(binding.profileId) ||

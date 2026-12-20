@@ -34,7 +34,7 @@ def session_files(profile: pathlib.Path) -> list[pathlib.Path]:
         [
             *(profile / "sessions").glob("**/*.jsonl"),
             *(profile / "config/agent/sessions/.tenant-workspaces").glob(
-                "*/sessions/*.jsonl"
+                "**/sessions/*.jsonl"
             ),
         ],
         key=lambda file: file.name,

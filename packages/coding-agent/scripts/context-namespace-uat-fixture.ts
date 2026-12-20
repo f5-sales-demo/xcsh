@@ -123,8 +123,7 @@ export function namespaceFixture(cert: string, key: string) {
 				if (options.discovery === "offline") return new Response(null, { status: 503 });
 				if (options.discovery === "malformed") return Response.json({ access_config: "invalid" });
 				const matches = (["alpha", "bravo"] as const).filter(
-					name =>
-						options.discovery !== "empty" && (!search || name.includes(search) || routes[name].id === search),
+					name => options.discovery !== "empty" && (name.includes(search) || routes[name].id.includes(search)),
 				);
 				const paged = options.discovery === "paged" && matches.length > 1;
 				return Response.json({
