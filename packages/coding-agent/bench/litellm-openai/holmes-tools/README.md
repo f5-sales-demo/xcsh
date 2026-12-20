@@ -48,7 +48,13 @@ the call batch and the clarification boundary through the existing paired runner
 
 The current turn carries a structured intent and evidence plan before the unchanged user question. The prepared batch
 runs before the answer model. Each result is checked against its call and scope and projected as bounded data with the
-original tool call ID. Failed or mismatched results carry an unavailable status. The intent and prepared evidence
-projection expire with the turn. Existing XC investigation and routing studies can continue through their #5998 runner.
+original tool call ID. Failed or mismatched results carry an unavailable status. The intent and raw evidence expire with the turn. The next
+request uses the recorded historical receipt status. A direct namespace reply resumes only the immediately preceding
+clarification with the same session and authorization. Existing XC investigation and routing studies can continue
+through their #5998 runner.
+
+Use `python3 -B holmes_continuity.py --help` from the parent directory for the signed RPC rehearsal. It checks
+five turns per family, including provider-bound history and the exact resumed GET, and reports only pass/fail
+indicators. Verify the exact candidate and supply its audited LiteLLM answer and routing selectors.
 
 Live integration qualification requires a bound, authorized environment for each tool. For XC mutations, verify both the result and cleanup by independent reads against task-owned resources. The comparison runner uses disposable filesystem and read-only loopback fixtures.

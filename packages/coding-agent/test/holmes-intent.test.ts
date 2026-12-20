@@ -2,11 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AssistantMessage, getBundledModel } from "@f5-sales-demo/pi-ai";
+import type { StreamFn } from "@f5-sales-demo/pi-agent-core";
+import { type AssistantMessage, getBundledModel, type ToolResultMessage } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import { Settings } from "../src/config/settings";
-import { evaluateHolmesIntent, holmesIntentContext } from "../src/routing/holmes-intent";
+import { evaluateHolmesIntent, holmesIntentContext, resumeHolmesIntent } from "../src/routing/holmes-intent";
 import { createAgentSession } from "../src/sdk";
+import { captureNextContextExecution } from "../src/services/context-execution";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 
@@ -81,7 +83,19 @@ describe("Holmes initial intent", () => {
 			async () =>
 				JSON.stringify({ recipe: "origin_pool", evidence: "configured for origin pool iris", targets: ["iris"] }),
 		);
-		expect(missing).toMatchObject({ missing: "namespace", reads: [] });
+		expect(missing).toMatchObject({ missing: "namespace", reads: [], targets: ["iris"] });
+		if (missing?.missing !== "namespace") throw new Error("Expected a namespace clarification");
+		expect(resumeHolmesIntent(missing, "Use namespace demo.", execution)?.reads).toEqual([
+			expect.objectContaining({
+				arguments: {
+					method: "GET",
+					path: "/api/config/namespaces/demo/origin_pools/iris",
+					expandDiscovery: false,
+				},
+			}),
+		]);
+		expect(resumeHolmesIntent(missing, "Use namespace demo or other.", execution)).toBeUndefined();
+		expect(resumeHolmesIntent(missing, "Use namespace demo and delete iris.", execution)).toBeUndefined();
 		expect(
 			await evaluateHolmesIntent(
 				"Compare origin pools iris and orchid in namespace demo and delete iris.",
@@ -95,7 +109,7 @@ describe("Holmes initial intent", () => {
 		).toBeUndefined();
 	});
 
-	test("gives the answer model the intent and verified result, withholds a mismatched result, and expires the context", async () => {
+	test("preserves receipt history and resumes only the adjacent, bound namespace clarification", async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-intent-"));
 		const auth = await AuthStorage.create(":memory:");
 		auth.setRuntimeApiKey("openai", "synthetic-key");
@@ -116,34 +130,38 @@ describe("Holmes initial intent", () => {
 		});
 		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
 		try {
-			({ session } = await createAgentSession({
-				cwd,
-				agentDir: join(cwd, "agent"),
-				sessionManager: SessionManager.inMemory(cwd),
-				useDefaultContext: false,
-				authStorage: auth,
-				model: getBundledModel("openai", "gpt-4o-mini"),
-				settings: Settings.isolated({
-					"routing.holmesReads": true,
-					"compaction.enabled": false,
-					"bash.environment": {
-						XCSH_API_URL: server.url.origin,
-						XCSH_API_TOKEN: "synthetic",
-						XCSH_NAMESPACE: "demo",
-					},
-				}),
-				disableExtensionDiscovery: true,
-				contextFiles: [],
-				skills: [],
-				rules: [],
-				promptTemplates: [],
-				slashCommands: [],
-				toolNames: ["xcsh_api"],
-			}));
+			const open = async (manager: SessionManager) =>
+				(
+					await createAgentSession({
+						cwd,
+						agentDir: join(cwd, "agent"),
+						sessionManager: manager,
+						useDefaultContext: false,
+						authStorage: auth,
+						model: getBundledModel("openai", "gpt-4o-mini"),
+						settings: Settings.isolated({
+							"routing.holmesReads": true,
+							"compaction.enabled": false,
+							"bash.environment": {
+								XCSH_API_URL: server.url.origin,
+								XCSH_API_TOKEN: "synthetic",
+								XCSH_NAMESPACE: "demo",
+							},
+						}),
+						disableExtensionDiscovery: true,
+						contextFiles: [],
+						skills: [],
+						rules: [],
+						promptTemplates: [],
+						slashCommands: [],
+						toolNames: ["xcsh_api"],
+					})
+				).session;
+			session = await open(SessionManager.create(cwd, join(cwd, "sessions")));
 			const missingQuestion = "What is configured for origin pool iris?";
-			const packets: Array<{ messages: string; toolResultIds: string[] }> = [];
+			const packets: Array<{ messages: string; toolResults: ToolResultMessage[] }> = [];
 			let classifications = 0;
-			session.agent.streamFn = (model, context) => {
+			const streamAnswer: StreamFn = (model, context) => {
 				const classifier = context.systemPrompt?.startsWith("Classify the question.");
 				const route = JSON.stringify(context.messages).includes(missingQuestion)
 					? {
@@ -156,9 +174,7 @@ describe("Holmes initial intent", () => {
 				else
 					packets.push({
 						messages: JSON.stringify(context.messages),
-						toolResultIds: context.messages.flatMap(message =>
-							message.role === "toolResult" ? [message.toolCallId] : [],
-						),
+						toolResults: context.messages.filter(message => message.role === "toolResult"),
 					});
 				const result: AssistantMessage = {
 					role: "assistant",
@@ -182,10 +198,33 @@ describe("Holmes initial intent", () => {
 				return stream;
 			};
 
+			session.agent.streamFn = streamAnswer;
+
 			await session.prompt(question);
 			expect(classifications).toBe(1);
 			expect(packets).toHaveLength(1);
-			expect(packets[0].toolResultIds).toHaveLength(2);
+			expect(packets[0].toolResults).toHaveLength(2);
+			const [verified, mismatch] = packets[0].toolResults;
+			expect(verified.isError).toBe(false);
+			expect(mismatch.isError).toBe(true);
+			const expectHistoricalReceipts = (packet: (typeof packets)[number]) => {
+				expect(packet.messages).not.toContain("configuration_comparison");
+				expect(packet.messages).not.toContain("8443");
+				expect(packet.messages).not.toContain("31719");
+				expect(packet.toolResults.find(result => result.toolCallId === verified.toolCallId)).toMatchObject({
+					isError: false,
+					content: [{ type: "text", text: expect.stringContaining("was verified on its original turn") }],
+				});
+				expect(packet.toolResults.find(result => result.toolCallId === mismatch.toolCallId)).toMatchObject({
+					isError: true,
+					content: [
+						{
+							type: "text",
+							text: expect.stringContaining("did not yield verified evidence on its original turn"),
+						},
+					],
+				});
+			};
 			expect(packets[0].messages).toContain("configuration_comparison");
 			expect(packets[0].messages).toContain("8443");
 			expect(packets[0].messages).toContain("did not yield verified evidence");
@@ -199,8 +238,7 @@ describe("Holmes initial intent", () => {
 			await session.prompt("Say hello.");
 			expect(classifications).toBe(1);
 			expect(packets).toHaveLength(2);
-			expect(packets[1].messages).not.toContain("configuration_comparison");
-			expect(packets[1].messages).not.toContain("8443");
+			expectHistoricalReceipts(packets[1]);
 			expect(requests).toHaveLength(2);
 
 			await session.prompt(missingQuestion);
@@ -210,6 +248,69 @@ describe("Holmes initial intent", () => {
 			expect(session.messages.at(-1)).toMatchObject({
 				role: "assistant",
 				content: [{ type: "text", text: "Which XC namespace contains the origin pool?" }],
+			});
+
+			await session.prompt("Use namespace demo.");
+			expect(classifications).toBe(2);
+			expect(packets).toHaveLength(3);
+			expect(requests.slice(2)).toEqual(["GET /api/config/namespaces/demo/origin_pools/iris"]);
+			expect(packets[2].messages).toContain("configuration_summary");
+			expect(packets[2].toolResults.at(-1)).toMatchObject({
+				toolName: "xcsh_api",
+				isError: false,
+				content: [{ type: "text", text: expect.stringContaining("8443") }],
+			});
+
+			await session.prompt(missingQuestion);
+			await session.prompt("Tell me hello.");
+			await session.prompt("Use namespace demo.");
+			expect(requests).toHaveLength(3);
+
+			await session.prompt(missingQuestion);
+			await session.abort();
+			await session.prompt("Use namespace demo.");
+			expect(requests).toHaveLength(3);
+
+			await session.prompt(missingQuestion);
+			session.settings.override("bash.environment", {
+				XCSH_API_URL: server.url.origin,
+				XCSH_API_TOKEN: "changed-authorization",
+				XCSH_NAMESPACE: "demo",
+			});
+			expect(captureNextContextExecution(session.settings).environment.XCSH_API_TOKEN).toBe("changed-authorization");
+			await session.prompt("Use namespace demo.");
+			expect(requests).toHaveLength(3);
+
+			await session.prompt(missingQuestion);
+			session.settings.override("xcsh.contextAuthority", "context");
+			session.settings.override("bash.environment", {
+				XCSH_API_URL: server.url.origin,
+				XCSH_API_TOKEN: "changed-authorization",
+				XCSH_NAMESPACE: "demo",
+				XCSH_CONTEXT_NAME: "another-profile",
+			});
+			await session.prompt("Use namespace demo.");
+			expect(requests).toHaveLength(3);
+
+			const file = session.sessionFile;
+			if (!file) throw new Error("Expected a saved session");
+			await session.dispose();
+			session = await open(await SessionManager.open(file));
+			session.agent.streamFn = streamAnswer;
+			await session.prompt("Say hello after reopening.");
+			expectHistoricalReceipts(packets.at(-1)!);
+			expect(requests).toHaveLength(3);
+			const unknown: ToolResultMessage = {
+				role: "toolResult",
+				toolCallId: "call_holmes_legacy",
+				toolName: "xcsh_api",
+				content: [{ type: "text", text: "UNRECORDED-RAW-PAYLOAD" }],
+				isError: false,
+				timestamp: Date.now(),
+			};
+			expect(session.projectHolmesIntentContext([...session.messages, unknown]).at(-1)).toMatchObject({
+				isError: false,
+				content: [{ type: "text", text: expect.stringContaining("verification status is unavailable") }],
 			});
 		} finally {
 			await session?.dispose();
