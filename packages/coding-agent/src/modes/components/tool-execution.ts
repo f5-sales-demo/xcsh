@@ -28,6 +28,7 @@ import { PYTHON_DEFAULT_PREVIEW_LINES } from "../../tools/python";
 import { formatExpandHint, replaceTabs, resolveImageOptions } from "../../tools/render-utils";
 import { toolRenderers } from "../../tools/renderers";
 import { TLS_AUDIT_NAME, TLS_AUDIT_TITLE, tlsAuditPresentation } from "../../tools/tls-audit";
+import { describeStepsForDisplay as describeVimStepsForDisplay } from "../../tools/vim";
 import {
 	hasSingleSignatureTable,
 	WAF_SIGNATURE_TITLE,
@@ -37,13 +38,13 @@ import {
 import { xcshApiToolRenderer, xcshApiTranscriptView } from "../../tools/xcsh-api-renderer";
 import { F5_TOOL_BORDER_COLOR, type OutputBlockSection, renderOutputBlock, renderStatusLine } from "../../tui";
 import { sanitizeWithImagePassthrough } from "../../utils/image-passthrough";
+import { safeToolText, safeToolValue, safeToolView } from "../../utils/tool-evidence";
 import type { InteractiveModeContext } from "../types";
 import { AnswerRecapComponent } from "./answer-recap";
 import { renderDiff } from "./diff";
 import { createToolGutter } from "./gutter-block";
 import { editorKey } from "./keybinding-hints";
 import { dataSections, fallbackResultView, guardedComponent, PluginViewComponent } from "./plugin-view";
-import { safeToolText, safeToolValue, safeToolView } from "./tool-evidence";
 
 function ensureInvalidate(component: unknown): Component {
 	const c = component as { render: Component["render"]; invalidate?: () => void };
@@ -752,7 +753,13 @@ export class ToolExecutionComponent extends Container {
 		const target =
 			this.#toolName === "xcsh_tenant_quotas"
 				? (args?.key ?? this.#result?.details?.key)
-				: (args?.path ?? args?.file_path ?? args?.url ?? args?.pattern ?? args?.query ?? args?.command);
+				: (args?.path ??
+					args?.file_path ??
+					args?.file ??
+					args?.url ??
+					args?.pattern ??
+					args?.query ??
+					args?.command);
 		const label = safeToolText(this.#toolLabel);
 		if (typeof target === "string" && target) return [label, safeToolText(target)].join(" ");
 		return label;
@@ -815,6 +822,10 @@ export class ToolExecutionComponent extends Container {
 			if (question)
 				return lines.concat(new AnswerRecapComponent(question.recap, question.evidence, true).render(width));
 			if (this.#toolName === "xcsh_context") lines.push(...this.#contextDisclosure(true, width).slice(1));
+			if (this.#toolName === "edit" && this.#isPartial && typeof this.#args?.file === "string") {
+				const steps = describeVimStepsForDisplay(this.#args);
+				if (steps) append(safeToolText(steps));
+			}
 			let view = this.#pluginDisclosureView(width, true);
 			if (view) {
 				try {

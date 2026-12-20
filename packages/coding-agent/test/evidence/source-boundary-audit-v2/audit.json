@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "25823a4b716986bcb957c5d79c72430c87ae44b9",
-  "fingerprint": "c9be1c5d2d18ce2e59bbf3182592e9d4cb45a885f5e7c877406aedae3fe05a6e",
+  "revision": "67d5abe9ff52c450f517a62518782cf2ad013a6f",
+  "fingerprint": "bc674627906e4af6833bee932156edba52c91df2b2e1690b2b015ad86e00e790",
   "counts": {
     "total": 275,
     "components": 119,
@@ -8452,7 +8452,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "ba3516915f5a74941d48eedf72a7e5b6b892f430e5d485f4e782377223f62556",
+      "sha256": "d27a2e7e8e102ee34d253a831e33653dc4d80904a8ae2e452476d32ea1d8ec57",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -11306,6 +11306,7 @@
         "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
+        "packages/coding-agent/test/tool-disclosure.test.ts",
         "packages/coding-agent/test/tool-image-previews.test.ts",
         "packages/coding-agent/test/tools.test.ts",
         "packages/coding-agent/test/tools/ast-edit.test.ts",
@@ -14708,10 +14709,11 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "982660b76efecf4d392ca9bc023a81a2952a6e8135a80f8f0cb082b298f71b4d",
+      "sha256": "c472ee4f145a4cc56b8087d6101860d21e222279817c49eadc8cc851d968cb8a",
       "exports": [
         "VimRenderArgs",
         "VimTool",
+        "describeStepsForDisplay",
         "resetVimRendererStateForTest",
         "vimSchema",
         "vimToolRenderer"

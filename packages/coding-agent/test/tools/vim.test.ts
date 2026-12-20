@@ -659,8 +659,8 @@ describe("vim renderer", () => {
 		expect(rendered).not.toContain(">1│replacement");
 	});
 
-	it("updates streamed vim args without async preview priming", async () => {
-		const previewDir = await fs.mkdtemp(path.join(os.tmpdir(), "vim-render-growing-first-call-component-"));
+	it("updates streamed Vim args under disclosure without preview priming", async () => {
+		const previewDir = path.join(os.tmpdir(), "vim-render-growing-first-call-component");
 		const theme = await themeModule.getThemeByName("xcsh-dark");
 		expect(theme).toBeDefined();
 		await themeModule.initTheme(false, undefined, undefined, "xcsh-dark", "xcsh-light");
@@ -680,6 +680,11 @@ describe("vim renderer", () => {
 			"growing-first-call-component",
 		);
 
+		const folded = Bun.stripANSI(component.render(140).join("\n"));
+		expect(folded).toContain("preview.txt");
+		expect(folded).toContain("Show details");
+		expect(folded).not.toContain("insert: rep");
+		component.setDisclosure(true, false, "ctrl+o");
 		let rendered = Bun.stripANSI(component.render(140).join("\n"));
 		expect(rendered).toContain("insert: rep");
 

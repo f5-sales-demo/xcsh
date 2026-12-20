@@ -764,7 +764,7 @@ function unescapePartialJsonString(value: string): string {
 // Extract partial insert text from raw JSON buffer during streaming.
 // partial-json often doesn't surface string values until the closing quote is seen.
 function extractPartialInsert(partialJson: string | undefined): string | undefined {
-	if (!partialJson) {
+	if (typeof partialJson !== "string") {
 		return undefined;
 	}
 	const matches = Array.from(partialJson.matchAll(/"insert"\s*:\s*"((?:\\.|[^"\\])*)(?:"|$)/gu));
@@ -775,7 +775,7 @@ function extractPartialInsert(partialJson: string | undefined): string | undefin
 	return unescapePartialJsonString(match[1]!);
 }
 
-function describeStepsForDisplay(args: VimRenderArgs): string {
+export function describeStepsForDisplay(args: VimRenderArgs): string {
 	const steps = getStepsForDisplay(args);
 	if (!steps || steps.length === 0) {
 		return "";

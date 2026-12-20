@@ -1,13 +1,17 @@
-import { beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { AgentTool, PluginPresentation } from "@f5-sales-demo/pi-agent-core";
 import { TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
+import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
 import { initTheme } from "../src/modes/theme/theme";
 
 beforeAll(async () => {
+	await Settings.init({ inMemory: true });
 	await initTheme(false, "unicode");
 });
+
+afterAll(() => _resetSettingsForTest());
 
 const text = (card: ToolExecutionComponent, width = 76) => Bun.stripANSI(card.render(width).join("\n"));
 const ui = new TUI(new VirtualTerminal(76, 18));
