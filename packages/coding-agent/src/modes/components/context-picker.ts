@@ -40,6 +40,7 @@ export function contextActionsKey(): string {
 
 export class ContextPicker extends Container {
 	#search = new Input();
+
 	#profiles: ProfileRow[];
 	#selection: Omit<ContextPickerState, "search" | "searchCursor">;
 	#profileOffset = 0;
