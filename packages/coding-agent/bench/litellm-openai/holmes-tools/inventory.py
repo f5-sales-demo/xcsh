@@ -15,7 +15,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import IO, Any
 
 JSON = dict[str, Any]
 
@@ -165,7 +165,7 @@ def session(
         }
 
 
-def registration_response(stdout: BinaryIO) -> JSON:
+def registration_response(stdout: IO[bytes]) -> JSON:
     """Wait for a complete RPC response while keeping stdin open."""
     deadline = time.monotonic() + 60
     pending = b""
@@ -212,7 +212,25 @@ def release_inventory(xcsh: Path, marketplace: Path, launcher: Path) -> JSON:
     if version != "xcsh/26.23.3":
         msg = f"Expected the 26.23.3 release launcher, got {version}"
         raise ValueError(msg)
-    profiles = {
+    observations = observe_release(launcher, builtin, hidden)
+    tools = core_tools(builtin, hidden, observations)
+    plugins = observe_plugins(
+        marketplace, launcher, catalog["plugins"], observations["eager"]
+    )
+    return {
+        "format": 1,
+        "release": {"version": version, "commit": RELEASE},
+        "marketplace": {"commit": MARKETPLACE, "catalog_sha256": provenance["sha256"]},
+        "xcsh_tools": tools,
+        "plugins": plugins,
+    }
+
+
+def observe_release(
+    launcher: Path, builtin: list[str], hidden: list[str]
+) -> dict[str, JSON]:
+    """Probe the registration profiles with the pinned release launcher."""
+    profiles: dict[str, JSON] = {
         "progressive": {},
         "eager": {"config": {"context": {"loadingMode": "eager"}}},
         "explicit": {
@@ -234,7 +252,13 @@ def release_inventory(xcsh: Path, marketplace: Path, launcher: Path) -> JSON:
             name: executor.submit(session, launcher, **args)
             for name, args in profiles.items()
         }
-        observations = {name: job.result() for name, job in pending.items()}
+        return {name: job.result() for name, job in pending.items()}
+
+
+def core_tools(
+    builtin: list[str], hidden: list[str], observations: dict[str, JSON]
+) -> list[JSON]:
+    """Classify source factories and additional bundled runtime registrations."""
     tools = []
     aliases = {"browser": "puppeteer"}
     observed = {name for obs in observations.values() for name in obs["registered"]}
@@ -276,26 +300,24 @@ def release_inventory(xcsh: Path, marketplace: Path, launcher: Path) -> JSON:
                 },
             }
         )
+    return tools
 
+
+def observe_plugins(
+    marketplace: Path, launcher: Path, entries: list[JSON], baseline: JSON
+) -> list[JSON]:
+    """Run each catalog entry in its own isolated registration session."""
     with tempfile.TemporaryDirectory(prefix="xcsh-marketplace-source-") as directory:
         root = Path(directory)
         archive = git(marketplace, "archive", MARKETPLACE, "plugins")
         with tarfile.open(fileobj=io.BytesIO(archive)) as packaged:
             packaged.extractall(root, filter="data")
         with ThreadPoolExecutor(max_workers=3) as executor:
-            baseline = observations["eager"]
             pending = [
                 executor.submit(plugin_inventory, root, entry, launcher, baseline)
-                for entry in catalog["plugins"]
+                for entry in entries
             ]
-            plugins = [job.result() for job in pending]
-    return {
-        "format": 1,
-        "release": {"version": version, "commit": RELEASE},
-        "marketplace": {"commit": MARKETPLACE, "catalog_sha256": provenance["sha256"]},
-        "xcsh_tools": tools,
-        "plugins": plugins,
-    }
+            return [job.result() for job in pending]
 
 
 def plugin_inventory(root: Path, entry: JSON, launcher: Path, baseline: JSON) -> JSON:

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 JSON = dict[str, Any]
+Job = tuple[str, str, int, str]
 
 DATA = Path(__file__).with_name("holmes-tools")
 STATUSES = {"completed", "denied", "cancelled", "failed"}
@@ -64,9 +65,9 @@ class Replay:
 
     def __init__(self, case: JSON) -> None:
         """Copy the invocation contract from the frozen case."""
-        self.expected = case["calls"]
+        self.expected: list[JSON] = case["calls"]
         self.responses = case.get("response", [""] * len(self.expected))
-        self.observed = []
+        self.observed: list[JSON] = []
 
     def invoke(self, tool: str, arguments: JSON) -> tuple[str, str]:
         """Reject unexpected arguments and excess calls, including after a failure."""
@@ -74,12 +75,12 @@ class Replay:
         call = {"tool": tool, "arguments": arguments}
         expected = self.expected[index] if index < len(self.expected) else {}
         match = all(expected.get(key) == value for key, value in call.items())
-        completion = {**call, "status": expected["status"] if match else "failed"}
-        self.observed.append(completion)
+        status: str = expected["status"] if match else "failed"
+        self.observed.append({**call, "status": status})
         if not match:
             msg = "Invocation is outside the frozen replay contract"
             raise ValueError(msg)
-        return completion["status"], self.responses[index]
+        return status, self.responses[index]
 
 
 def operational_checks(case: JSON, observation: JSON) -> dict[str, bool]:
@@ -125,7 +126,7 @@ def blind_pass(packet: JSON, grade: JSON) -> bool:
 
 def paired_jobs(
     cases: list[JSON], families: tuple[str, ...], repeats: int, arms: tuple[str, str]
-) -> Iterator[list[tuple[str, str, int, str]]]:
+) -> Iterator[list[Job]]:
     """Keep repeat inputs fixed and alternate arm order within each family."""
     for family in families:
         for repeat in range(repeats):
@@ -171,7 +172,7 @@ def coverage(
 ) -> JSON:
     """Record the evidence for each tool with live acceptance left explicit."""
     prior = prior or {}
-    by_tool = {tool["id"]: [] for tool in tool_rows(inventory)}
+    by_tool: dict[str, list[str]] = {tool["id"]: [] for tool in tool_rows(inventory)}
     for case in cases:
         if case.get("source") in by_tool:
             by_tool[case["source"]].append(case["id"])
@@ -198,14 +199,12 @@ def paired_report(
     arms: tuple[str, str],
 ) -> JSON:
     """Release timing only after an exact pair exists and both arms pass every gate."""
-    cases = {case["id"]: case for case in cases}
+    by_id = {case["id"]: case for case in cases}
     expected = {
-        job
-        for pair in paired_jobs(list(cases.values()), FAMILIES, repeats, arms)
-        for job in pair
+        job for pair in paired_jobs(cases, FAMILIES, repeats, arms) for job in pair
     }
-    received = {}
-    outcomes = Counter()
+    received: dict[Job, tuple[bool, float]] = {}
+    outcomes: Counter[str] = Counter()
     for row in rows:
         key = (row["family"], row["case"], row["repeat"], row["arm"])
         if (
@@ -215,7 +214,7 @@ def paired_report(
         ):
             msg = "Unexpected, duplicate or unbound comparison result"
             raise ValueError(msg)
-        case = cases[row["case"]]
+        case = by_id[row["case"]]
         checks = (
             operational_checks(case, row) if row.get("terminal") == "passed" else {}
         )
@@ -231,7 +230,7 @@ def paired_report(
         passed = bool(checks) and all(checks.values()) and semantic and valid_time
         received[key] = (passed, elapsed)
         outcomes[f"{row['family']}/{row['arm']}"] += int(passed)
-    result = {
+    result: JSON = {
         "expected": len(expected),
         "observed": len(received),
         "passes": dict(sorted(outcomes.items())),
@@ -240,27 +239,38 @@ def paired_report(
         and all(result[0] for result in received.values()),
     }
     if result["qualification_passed"]:
-        result["timing"] = {}
-        for family in FAMILIES:
-            pairs = list(paired_jobs(list(cases.values()), [family], repeats, arms))
-            elapsed = {
-                arm: [
-                    received[key][1]
-                    for key in received
-                    if key[0] == family and key[3] == arm
-                ]
-                for arm in arms
-            }
-            deltas = []
-            for pair in pairs:
-                by_arm = {key[3]: received[key][1] for key in pair}
-                deltas.append(by_arm[arms[1]] - by_arm[arms[0]])
-            result["timing"][family] = {
-                arm: {"p50_ms": statistics.median(times), "p90_ms": nearest_p90(times)}
-                for arm, times in elapsed.items()
-            }
-            result["timing"][family]["paired_delta_p50_ms"] = statistics.median(deltas)
+        result["timing"] = {
+            family: family_timing(cases, received, family, repeats, arms)
+            for family in FAMILIES
+        }
     return result
+
+
+def family_timing(
+    cases: list[JSON],
+    received: dict[Job, tuple[bool, float]],
+    family: str,
+    repeats: int,
+    arms: tuple[str, str],
+) -> JSON:
+    """Summarize one family's paired timing after all quality gates pass."""
+    pairs = paired_jobs(cases, (family,), repeats, arms)
+    elapsed = {
+        arm: [
+            received[key][1] for key in received if key[0] == family and key[3] == arm
+        ]
+        for arm in arms
+    }
+    deltas = []
+    for pair in pairs:
+        by_arm = {key[3]: received[key][1] for key in pair}
+        deltas.append(by_arm[arms[1]] - by_arm[arms[0]])
+    timing: JSON = {
+        arm: {"p50_ms": statistics.median(times), "p90_ms": nearest_p90(times)}
+        for arm, times in elapsed.items()
+    }
+    timing["paired_delta_p50_ms"] = statistics.median(deltas)
+    return timing
 
 
 def main() -> None:

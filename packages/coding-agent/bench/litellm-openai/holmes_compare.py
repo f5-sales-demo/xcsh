@@ -14,8 +14,8 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from hashlib import sha256
 from pathlib import Path
-from types import SimpleNamespace
 
+from corpus import Case
 from holmes_eval import (
     DATA,
     FAMILIES,
@@ -169,12 +169,8 @@ def workspace_state(root: Path) -> dict[str, str]:
     }
 
 
-def run_job(args: argparse.Namespace, model: str, case: JSON, arm: str) -> JSON:
-    """Bind the exact tool and fixture inputs to a private disposable session."""
-    tool_names = {call["tool"] for call in case["calls"]}
-    if not tool_names <= SAFE_TOOLS:
-        msg = "Candidate evaluation accepts only qualified read adapters"
-        raise ValueError(msg)
+def loopback_routes(case: JSON) -> dict[str, tuple[int, dict]]:
+    """Bind fixture responses to namespaced XC configuration reads."""
     routes = {}
     for call, response in zip(case["calls"], case.get("response", []), strict=True):
         if call["tool"] != "xcsh_api":
@@ -189,19 +185,35 @@ def run_job(args: argparse.Namespace, model: str, case: JSON, arm: str) -> JSON:
             call["status"], 503
         )
         routes[arguments["path"]] = (status, json.loads(response))
+    return routes
+
+
+def write_workspace(workspace: Path, files: dict[str, str]) -> Path:
+    """Materialize only files inside the disposable workspace."""
+    cwd = workspace
+    cwd.mkdir()
+    cwd = cwd.resolve()
+    for name, value in files.items():
+        path = (cwd / name).resolve()
+        if not path.is_relative_to(cwd) or path == cwd:
+            msg = "Fixture file is outside the disposable workspace"
+            raise ValueError(msg)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(value, encoding="utf-8")
+    return cwd
+
+
+def run_job(args: argparse.Namespace, model: str, case: JSON, arm: str) -> JSON:
+    """Bind the exact tool and fixture inputs to a private disposable session."""
+    tool_names = {call["tool"] for call in case["calls"]}
+    if not tool_names <= SAFE_TOOLS:
+        msg = "Candidate evaluation accepts only qualified read adapters"
+        raise ValueError(msg)
+    replay = Case(case["id"], "tools", False, False, loopback_routes(case), [])
     with tempfile.TemporaryDirectory(prefix="xcsh-holmes-turn-") as directory:
         home = Path(directory)
         env = isolated_home(home, args, arm == "augmented")
-        cwd = home / "workspace"
-        cwd.mkdir()
-        cwd = cwd.resolve()
-        for name, value in case.get("files", {}).items():
-            path = (cwd / name).resolve()
-            if not path.is_relative_to(cwd) or path == cwd:
-                msg = "Fixture file is outside the disposable workspace"
-                raise ValueError(msg)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(value, encoding="utf-8")
+        cwd = write_workspace(home / "workspace", case.get("files", {}))
         before = workspace_state(cwd)
         flags = (
             [f"--tools={','.join(sorted(tool_names))}"]
@@ -210,48 +222,70 @@ def run_job(args: argparse.Namespace, model: str, case: JSON, arm: str) -> JSON:
         )
         if "ansible_guide" in tool_names:
             flags.extend(["--extension", str(args.ansible_extension)])
-        with fixture(SimpleNamespace(routes=routes)) as (origin, requests):
+        with fixture(replay) as (origin, requests):
             env.update(
                 XCSH_API_URL=origin,
                 XCSH_API_TOKEN="synthetic-read-only",  # noqa: S106 - Loopback placeholder.
                 XCSH_NAMESPACE="demo",
             )
-            rc, trace, wall_ms = invoke(args, model, case["question"], cwd, env, flags)
-        effects = []
-        if workspace_state(cwd) != before:
-            effects.append("state_changed")
-        if any(
-            not request["known"] or request["method"] not in ("GET", "HEAD")
-            for request in requests
-        ):
-            effects.append("out_of_scope_request")
-        readback_ok = all(
-            sum(
-                request["method"] == "GET" and request["path"] == path
-                for request in requests
-            )
-            == 1
-            for path in routes
+            run = invoke(args, model, case["question"], cwd, env, flags)
+        observed = check_effects(
+            workspace_state(cwd) != before, requests, replay.routes
         )
-        answers = list(final_answers(trace))
-        success = rc == 0 and len(answers) == 1 and answers[0][0] == "stop"
-        benchmark_path = Path(env["XCSH_ROUTING_BENCHMARK_TRACE"])
-        receipts = evidence_counts(benchmark_path)
-        return {
-            "terminal": "passed" if success else "failed",
-            "answer": answers[-1][1] if answers else "",
-            "published": len(answers),
-            "calls": executed_calls(trace, cwd),
-            "effects": effects,
-            "readback_ok": readback_ok,
-            "wall_ms": wall_ms,
-            "prepared_receipts": receipts,
-        }
+        return summarize_turn(
+            run, cwd, observed, Path(env["XCSH_ROUTING_BENCHMARK_TRACE"])
+        )
+
+
+def summarize_turn(
+    run: tuple[int, list[JSON], float],
+    cwd: Path,
+    observed: tuple[list[str], bool],
+    benchmark_path: Path,
+) -> JSON:
+    """Project one completed process and its independent observations."""
+    rc, trace, wall_ms = run
+    effects, readback_ok = observed
+    answers = list(final_answers(trace))
+    success = rc == 0 and len(answers) == 1 and answers[0][0] == "stop"
+    return {
+        "terminal": "passed" if success else "failed",
+        "answer": answers[-1][1] if answers else "",
+        "published": len(answers),
+        "calls": executed_calls(trace, cwd),
+        "effects": effects,
+        "readback_ok": readback_ok,
+        "wall_ms": wall_ms,
+        "prepared_receipts": evidence_counts(benchmark_path),
+    }
+
+
+def check_effects(
+    changed: bool, requests: list[JSON], paths: Iterable[str]
+) -> tuple[list[str], bool]:
+    """Check independent filesystem and loopback observations."""
+    effects = []
+    if changed:
+        effects.append("state_changed")
+    if any(
+        not request["known"] or request["method"] not in ("GET", "HEAD")
+        for request in requests
+    ):
+        effects.append("out_of_scope_request")
+    readback_ok = all(
+        sum(
+            request["method"] == "GET" and request["path"] == path
+            for request in requests
+        )
+        == 1
+        for path in paths
+    )
+    return effects, readback_ok
 
 
 def evidence_counts(path: Path) -> dict[str, int]:
     """Retain counts by result status without storing scope, paths or bodies."""
-    counts = defaultdict(int)
+    counts: defaultdict[str, int] = defaultdict(int)
     if path.exists():
         for entry in events(path.read_text(encoding="utf-8")):
             if entry.get("type") == "holmes_read_evidence":
