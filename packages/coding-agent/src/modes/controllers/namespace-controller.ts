@@ -252,7 +252,7 @@ export class NamespaceController {
 		if (!isNamespaceName(name)) throw new Error("Enter a valid namespace name, such as app-prod.");
 		const changed = name !== service.getStatus().activeContextNamespace;
 		service.setNamespace(name);
-		if (changed) await this.ctx.sessionManager.ensureOnDisk();
+		if (changed || process.env.XCSH_LIVE_QA_POLICY) await this.ctx.sessionManager.ensureOnDisk();
 		if (!this.#isCurrent(scope)) return;
 		this.ctx.statusLine?.invalidate();
 		this.ctx.updateEditorTopBorder?.();
