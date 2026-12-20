@@ -769,7 +769,10 @@ class ScenarioRun:
         restart = self.private / "restart"
         restart.mkdir()
         self.terminal = Terminal(
-            self.state.args, self.state.env, self.state.cwd, restart
+            [*self.state.args, f"--resume={original[0]}"],
+            self.state.env,
+            self.state.cwd,
+            restart,
         )
         self.active_terminal.wait(
             lambda: "\x1b[?2004h" in self.active_terminal.raw, "workspace-restart-input"
