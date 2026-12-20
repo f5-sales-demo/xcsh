@@ -2752,6 +2752,28 @@ export class SessionManager {
 		return manager.getPath(id);
 	}
 
+	/** Read a retained output only for the session that owns the transcript card. */
+	async readToolOutputArtifact(id: string, sessionId: string): Promise<string | undefined> {
+		if (sessionId !== this.#sessionId || !/^\d+$/.test(id)) return undefined;
+		const memory = this.#inMemoryArtifacts?.get(id);
+		if (memory !== undefined) return memory;
+		const artifact = await this.getArtifactPath(id);
+		if (!artifact || sessionId !== this.#sessionId) return undefined;
+		const directory = await fs.promises.lstat(path.dirname(artifact));
+		if (!directory.isDirectory()) return undefined;
+		const file = await fs.promises.open(
+			artifact,
+			fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+		);
+		try {
+			if (!(await file.stat()).isFile()) return undefined;
+			const text = await file.readFile("utf8");
+			return sessionId === this.#sessionId ? text : undefined;
+		} finally {
+			await file.close();
+		}
+	}
+
 	/** The source that set the session name: "user" (manual /rename or RPC) or "auto" (generated title). */
 	get titleSource(): "auto" | "user" | undefined {
 		return this.#titleSource;

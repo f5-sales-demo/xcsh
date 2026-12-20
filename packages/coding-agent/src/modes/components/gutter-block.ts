@@ -83,6 +83,10 @@ export class GutterBlock<T extends GutterContent> implements Component {
 		}
 	}
 
+	get childColumnOffset(): number {
+		return GUTTER_WIDTH;
+	}
+
 	get child(): T {
 		return this.#child;
 	}

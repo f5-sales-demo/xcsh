@@ -154,7 +154,7 @@ describe("EventController completed streamed tool calls", () => {
 					: outcome === "warning"
 						? "Offline · first:default"
 						: "Connected (last check) · first:default";
-			expect(completed).toHaveLength(1);
+			expect(completed).toHaveLength(2);
 			expect(Bun.stripANSI(completed[0]!)).toContain(`Tenant context: ${summary}`);
 			expect(gutter.state).toBe("done");
 			const childCount = f.chat.children.length;
@@ -209,38 +209,39 @@ describe("EventController completed streamed tool calls", () => {
 			"Tenant context: Connected (last check) · tenant-a:default",
 		);
 		expect(gutter?.child).toBeInstanceOf(ToolExecutionComponent);
-		(gutter!.child as ToolExecutionComponent).setExpanded(true);
+		(gutter!.child as ToolExecutionComponent).setDisclosure(true, false, "ctrl+o");
 		expect(Bun.stripANSI(gutter!.render(120).join("\n"))).toContain("Connection check");
 	});
 
-	it("keeps a completed grouped read removed while its sibling finishes", async () => {
+	it("retains independent read cards while a sibling finishes", async () => {
 		const f = fixture();
 		fixtures.push(f);
 		const first = call("first-read", "read");
 		const second = call("second-read", "read");
 		await start(f, [first, second]);
-		const group = f.pending.get(first.id);
-		expect(f.pending.get(second.id)).toBe(group);
-		const gutter = gutterFor(f, group);
-		const setDone = vi.spyOn(gutter, "setDone");
+		const firstCard = f.pending.get(first.id);
+		const secondCard = f.pending.get(second.id);
+		expect(firstCard).not.toBe(secondCard);
+		const firstGutter = gutterFor(f, firstCard);
+		const secondGutter = gutterFor(f, secondCard);
 		await end(f, first, { isError: true });
-		expect(setDone).not.toHaveBeenCalled();
+		expect(firstGutter.state).toBe("done");
+		expect(secondGutter.state).toBe("active");
+		firstCard.setDisclosure(true, false, "ctrl+o");
 		const childCount = f.chat.children.length;
 		await update(f, [first, second]);
 		expect(f.pending.has(first.id)).toBe(false);
-		expect(f.pending.get(second.id)).toBe(group);
+		expect(f.pending.get(second.id)).toBe(secondCard);
 		expect(f.chat.children.length).toBe(childCount);
 		await end(f, second);
-		expect(setDone).toHaveBeenCalledWith("error");
 		expect(f.pending.size).toBe(0);
-		expect(gutter.state).toBe("done");
-		const completed = gutter.render(120);
-		await update(f, [first, second]);
-		expect(f.pending.size).toBe(0);
-		expect(gutter.render(120)).toEqual(completed);
+		expect(secondGutter.state).toBe("done");
+		const transcript = Bun.stripANSI(f.chat.render(120).join("\n"));
+		expect(transcript).toContain("completed first-read");
+		expect(transcript).not.toContain("completed second-read");
 	});
 
-	it("starts an active read group after the preceding group has completed", async () => {
+	it("starts an active read card after the preceding call has completed", async () => {
 		const f = fixture();
 		fixtures.push(f);
 		const first = call("finished-read", "read");

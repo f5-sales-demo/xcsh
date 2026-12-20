@@ -11,15 +11,19 @@ import {
 	Spacer,
 	Text,
 	type TUI,
+	truncateToWidth,
 	visibleWidth,
+	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
 import { getProjectDir, logger } from "@f5-sales-demo/pi-utils";
+import { settings } from "../../config/settings";
 import { computeEditDiff, computeHashlineDiff, computePatchDiff, type DiffError, type DiffResult } from "../../edit";
 import { usablePluginView } from "../../extensibility/presentation-validity";
 import { theme } from "../../modes/theme/theme";
 import { questionToolRecap } from "../../shared-interactions/answer-recap";
 import { BASH_DEFAULT_PREVIEW_LINES } from "../../tools/bash";
 import { stripInternalArgs } from "../../tools/json-tree";
+import { formatTruncationMetaNotice, type OutputMeta } from "../../tools/output-meta";
 import { PYTHON_DEFAULT_PREVIEW_LINES } from "../../tools/python";
 import { formatExpandHint, replaceTabs, resolveImageOptions } from "../../tools/render-utils";
 import { toolRenderers } from "../../tools/renderers";
@@ -30,13 +34,17 @@ import {
 	WAF_SIGNATURE_TOOL_NAME,
 	wafSignaturePresentation,
 } from "../../tools/waf-signatures";
-import { xcshApiToolRenderer } from "../../tools/xcsh-api-renderer";
+import { xcshApiToolRenderer, xcshApiTranscriptView } from "../../tools/xcsh-api-renderer";
+import { xcshTenantQuotasRenderer } from "../../tools/xcsh-tenant-quotas";
 import { F5_TOOL_BORDER_COLOR, type OutputBlockSection, renderOutputBlock, renderStatusLine } from "../../tui";
 import { sanitizeWithImagePassthrough } from "../../utils/image-passthrough";
+import type { InteractiveModeContext } from "../types";
 import { AnswerRecapComponent } from "./answer-recap";
 import { renderDiff } from "./diff";
+import { createToolGutter } from "./gutter-block";
 import { editorKey } from "./keybinding-hints";
 import { dataSections, fallbackResultView, guardedComponent, PluginViewComponent } from "./plugin-view";
+import { safeToolText, safeToolValue, safeToolView } from "./tool-evidence";
 
 function ensureInvalidate(component: unknown): Component {
 	const c = component as { render: Component["render"]; invalidate?: () => void };
@@ -59,22 +67,53 @@ export interface ToolExecutionOptions {
 	showImages?: boolean; // default: true (only used if terminal supports images)
 	editFuzzyThreshold?: number;
 	editAllowFuzzy?: boolean;
+	readArtifact?: (id: string) => Promise<string | undefined>;
 }
+
+type ToolCardResult = {
+	content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+	details?: any;
+	isError?: boolean;
+	isWarning?: boolean;
+};
+
+type DisclosureControl = { row: number; start: number; end: number };
+type DisclosureArtifact = { id: string; status: "loading" | "ready" | "missing"; text?: string };
 
 export interface ToolExecutionHandle {
 	stopAnimation?(): void;
+	markIncomplete?(): void;
 	updateArgs(args: any, toolCallId?: string): void;
-	updateResult(
-		result: {
-			content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
-			details?: any;
-			isError?: boolean;
-		},
-		isPartial?: boolean,
-		toolCallId?: string,
-	): void;
+	updateResult(result: ToolCardResult, isPartial?: boolean, toolCallId?: string): void;
 	setArgsComplete(toolCallId?: string): void;
 	setExpanded(expanded: boolean): void;
+}
+
+export function createTranscriptToolCard(
+	ctx: Pick<InteractiveModeContext, "session" | "sessionManager" | "ui" | "chatContainer">,
+	name: string,
+	args: unknown,
+	id: string,
+) {
+	const sessionId = ctx.session.sessionId;
+	const component = new ToolExecutionComponent(
+		name,
+		args,
+		{
+			showImages: settings.get("terminal.showImages"),
+			editFuzzyThreshold: settings.get("edit.fuzzyThreshold"),
+			editAllowFuzzy: settings.get("edit.fuzzyMatch"),
+			readArtifact: artifactId => ctx.sessionManager.readToolOutputArtifact(artifactId, sessionId),
+		},
+		ctx.session.getToolByName(name),
+		ctx.ui,
+		ctx.sessionManager.getCwd(),
+		id,
+	);
+	const gutter = createToolGutter(ctx.ui, component);
+	ctx.chatContainer.addChild(new Spacer(1));
+	ctx.chatContainer.addChild(gutter);
+	return gutter;
 }
 
 /**
@@ -88,6 +127,11 @@ export class ToolExecutionComponent extends Container {
 	#imageSpacers: Spacer[] = [];
 	#toolName: string;
 	readonly disclosureId?: string;
+	disclosureControl?: DisclosureControl;
+	#readArtifact?: ToolExecutionOptions["readArtifact"];
+	#artifact?: DisclosureArtifact;
+	#incomplete = false;
+	#apiCard?: ReturnType<typeof xcshApiTranscriptView>;
 	#disclosureSelected = false;
 	#disclosureShortcut = "";
 	#toolLabel: string;
@@ -100,11 +144,7 @@ export class ToolExecutionComponent extends Container {
 	#tool?: AgentTool;
 	#ui: TUI;
 	#cwd: string;
-	#result?: {
-		content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
-		isError?: boolean;
-		details?: any;
-	};
+	#result?: ToolCardResult;
 	// Cached edit diff preview (computed when args arrive, before tool executes)
 	#editDiffPreview?: DiffResult | DiffError;
 	#editDiffArgsKey?: string; // Track which args the preview is for
@@ -137,7 +177,8 @@ export class ToolExecutionComponent extends Container {
 	) {
 		super();
 		this.#toolName = toolName;
-		this.disclosureId = toolName === "xcsh_api" ? toolCallId : undefined;
+		this.disclosureId = toolCallId;
+		this.#readArtifact = options.readArtifact;
 		this.#toolLabel =
 			tool?.label ??
 			(toolName === TLS_AUDIT_NAME
@@ -180,6 +221,7 @@ export class ToolExecutionComponent extends Container {
 
 	updateArgs(args: any, _toolCallId?: string): void {
 		this.#args = cloneToolArgs(args);
+		this.#apiCard = undefined;
 		this.#updateSpinnerAnimation();
 		this.#updateDisplay();
 	}
@@ -265,16 +307,10 @@ export class ToolExecutionComponent extends Container {
 		// Chunk mode edits don't have a pre-execution diff preview
 	}
 
-	updateResult(
-		result: {
-			content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
-			details?: any;
-			isError?: boolean;
-		},
-		isPartial = false,
-		_toolCallId?: string,
-	): void {
+	updateResult(result: ToolCardResult, isPartial = false, _toolCallId?: string): void {
 		this.#result = result;
+		this.#apiCard = undefined;
+		this.#incomplete = false;
 		this.#isPartial = isPartial;
 		// When tool is complete, ensure args are marked complete so spinner stops
 		if (!isPartial) {
@@ -282,7 +318,6 @@ export class ToolExecutionComponent extends Container {
 		}
 		this.#updateSpinnerAnimation();
 		this.#updateDisplay();
-		// Convert non-PNG images to PNG for Kitty protocol (async)
 	}
 
 	/**
@@ -292,9 +327,11 @@ export class ToolExecutionComponent extends Container {
 	#getAllImageBlocks(): Array<{ data?: string; mimeType?: string }> {
 		if (!this.#result) return [];
 		const contentImages = this.#result.content?.filter((c: any) => c.type === "image") || [];
-		const detailImages = this.#result.details?.images || [];
+		const detailImages = Array.isArray(this.#result.details?.images) ? this.#result.details.images : [];
 		const unique = new Map<string, { data?: string; mimeType?: string }>();
 		for (const image of [...contentImages, ...detailImages]) {
+			if (!image || typeof image !== "object" || (image.data !== undefined && typeof image.data !== "string"))
+				continue;
 			const key = `${image.mimeType ?? ""}:${new Bun.CryptoHasher("sha256").update(image.data ?? "").digest("hex")}`;
 			if (!unique.has(key)) unique.set(key, image);
 		}
@@ -359,6 +396,11 @@ export class ToolExecutionComponent extends Container {
 		this.#updateDisplay();
 	}
 
+	markIncomplete(): void {
+		this.#incomplete = true;
+		this.#apiCard = undefined;
+	}
+
 	setShowImages(show: boolean): void {
 		this.#showImages = show;
 		this.#updateDisplay();
@@ -370,6 +412,7 @@ export class ToolExecutionComponent extends Container {
 	}
 
 	override render(width: number): string[] {
+		if (this.disclosureId) return this.#renderDisclosure(width);
 		const question = questionToolRecap(
 			this.#toolName,
 			this.#args,
@@ -398,6 +441,12 @@ export class ToolExecutionComponent extends Container {
 		this.#renderState.expanded = this.#expanded;
 		this.#renderState.isPartial = this.#isPartial;
 		this.#renderState.spinnerFrame = this.#spinnerFrame;
+
+		if (this.disclosureId) {
+			if (this.#expanded) this.#updateImages();
+			else if (this.#imageComponents.length) this.#clearImages();
+			return;
+		}
 
 		// Explicit components, data-only presentation, then shared themed fallback.
 		if (this.#toolName === "xcsh_api") {
@@ -594,7 +643,10 @@ export class ToolExecutionComponent extends Container {
 			this.#contentText.setCustomBgFn(bgFn);
 		}
 
-		// Handle images (same for both custom and built-in)
+		this.#updateImages();
+	}
+
+	#clearImages(): void {
 		for (const img of this.#imageComponents) {
 			this.removeChild(img);
 		}
@@ -603,7 +655,10 @@ export class ToolExecutionComponent extends Container {
 			this.removeChild(spacer);
 		}
 		this.#imageSpacers = [];
+	}
 
+	#updateImages(): void {
+		this.#clearImages();
 		if (this.#result) {
 			const imageBlocks = this.#getAllImageBlocks();
 
@@ -624,6 +679,228 @@ export class ToolExecutionComponent extends Container {
 				}
 			}
 		}
+	}
+
+	#renderDisclosure(width: number): string[] {
+		this.disclosureControl = undefined;
+		if (width < 1) return [];
+		const detailIndent = this.#toolName === "xcsh_tenant_quotas" || width < 3 ? "" : "  ";
+		const innerWidth = width - detailIndent.length;
+		const pending = !this.#incomplete && (!this.#result || this.#isPartial);
+		const result = this.#result;
+		if (this.#toolName === "xcsh_api" && !this.#apiCard) {
+			try {
+				this.#apiCard = xcshApiTranscriptView(this.#args, result, pending);
+			} catch {
+				// Older or malformed evidence still uses the safe transcript fallback.
+			}
+		}
+		const api = this.#apiCard;
+		const view = this.#pluginDisclosureView(width, false);
+		const context = this.#toolName === "xcsh_context" ? this.#contextDisclosure(false, width)[0] : undefined;
+		const label = this.#disclosureSummary();
+		const status = this.#incomplete
+			? "incomplete"
+			: pending
+				? "running"
+				: result?.isError
+					? "failed"
+					: result?.isWarning
+						? "warning"
+						: "complete";
+		const tone =
+			this.#incomplete || result?.isWarning || view?.warnings?.length
+				? "warning"
+				: pending
+					? "dim"
+					: result?.isError
+						? "error"
+						: "success";
+		const suffix = ` · ${status}`;
+		const summaryText = (view?.summary ?? label).replace(/\s+/g, " ").trim() || label;
+		const summary =
+			(!this.#incomplete && (api?.summary(width, theme) || context)) ||
+			truncateToWidth(summaryText, Math.max(1, width - visibleWidth(suffix))) + theme.fg(tone, suffix);
+		const lines = [truncateToWidth(summary, width)];
+		const arrow = this.#expanded ? theme.nav.collapse : theme.nav.expand;
+		const hint = this.#disclosureShortcut ? ` (${this.#disclosureShortcut})` : "";
+		const arrowWidth = visibleWidth(arrow);
+		const control = width === arrowWidth ? arrow : `${arrow} ${this.#expanded ? "Hide" : "Show"} details${hint}`;
+		if (arrowWidth <= width) this.disclosureControl = { row: lines.length, start: 0, end: arrowWidth };
+		lines.push(truncateToWidth(theme.fg(this.#disclosureSelected ? "accent" : "dim", control), width));
+		for (const warning of view?.warnings ?? []) lines.push(...wrapTextWithAnsi(theme.fg("warning", warning), width));
+		if (this.#expanded) {
+			for (const line of this.#disclosureDetails(innerWidth, api)) lines.push(detailIndent + line);
+			for (const image of this.#imageComponents) lines.push(...image.render(width));
+		}
+		return lines;
+	}
+
+	#disclosureSummary(): string {
+		const args = this.#args;
+		const target =
+			this.#toolName === "xcsh_tenant_quotas"
+				? (args?.key ?? this.#result?.details?.key)
+				: (args?.path ?? args?.file_path ?? args?.url ?? args?.pattern ?? args?.query ?? args?.command);
+		const label = safeToolText(this.#toolLabel);
+		if (typeof target === "string" && target) return [label, safeToolText(target)].join(" ");
+		if (this.#toolName === "xcsh_tenant_quotas" && Array.isArray(this.#result?.details?.rows))
+			return [label, " · ", this.#result.details.rows.length, " counters"].join("");
+		return label;
+	}
+
+	#pluginDisclosureView(width: number, expanded: boolean, callOnly = false): PluginView | undefined {
+		const descriptor = this.#presentation;
+		if (!descriptor) return undefined;
+		try {
+			const options = { expanded, isPartial: this.#isPartial, width, spinnerFrame: this.#spinnerFrame };
+			const args = structuredClone(this.#args);
+			const view =
+				!callOnly && this.#result && descriptor.result
+					? descriptor.result(structuredClone(this.#result), options, args)
+					: descriptor.call?.(args, options);
+			return usablePluginView(view) ? safeToolView(view) : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
+	#contextDisclosure(expanded: boolean, width: number): string[] {
+		if (!this.#result) return [];
+		try {
+			const lines = toolRenderers.xcsh_context
+				.renderResult(this.#result, { expanded, isPartial: this.#isPartial }, theme, this.#args)
+				.render(width);
+			return lines.map((line, index) => {
+				const text = safeToolText(line);
+				return index === 0 ? text.replace(/\s+\([^()]*(?:for details)\)$/, "") : text;
+			});
+		} catch {
+			return [];
+		}
+	}
+
+	#disclosureDetails(width: number, api?: ReturnType<typeof xcshApiTranscriptView>): string[] {
+		const lines: string[] = [];
+		const append = (text: string) => {
+			for (const line of wrapTextWithAnsi(theme.fg("toolOutput", replaceTabs(text)), width)) lines.push(line);
+		};
+		if (this.#incomplete) append("Tool call did not complete");
+		const result = this.#result;
+		if (api) {
+			try {
+				for (const line of api.details(width, theme)) lines.push(line);
+			} catch {
+				for (const line of this.#retainedEvidence(width, true)) lines.push(line);
+			}
+		} else if (
+			this.#toolName === "xcsh_tenant_quotas" &&
+			Array.isArray(result?.details?.rows) &&
+			result &&
+			!result.isError
+		) {
+			lines.push(
+				...xcshTenantQuotasRenderer
+					.renderResult(result as Parameters<typeof xcshTenantQuotasRenderer.renderResult>[0])
+					.render(width),
+			);
+		} else {
+			const question = this.#toolName.startsWith("request_user_input")
+				? questionToolRecap(
+						this.#toolName,
+						this.#args,
+						this.#getTextOutput(),
+						!result || this.#isPartial,
+						!result?.isError,
+					)
+				: undefined;
+			if (question)
+				return lines.concat(new AnswerRecapComponent(question.recap, question.evidence, true).render(width));
+			if (this.#toolName === "xcsh_context") lines.push(...this.#contextDisclosure(true, width).slice(1));
+			let view = this.#pluginDisclosureView(width, true);
+			if (view) {
+				try {
+					for (const line of new PluginViewComponent(() => view, true).render(width)) lines.push(line);
+				} catch {
+					view = undefined;
+				}
+			}
+			for (const line of this.#retainedEvidence(
+				width,
+				view?.expandedEvidence !== "provided" || !view.sections?.length,
+			))
+				lines.push(line);
+		}
+		const truncation = (result?.details?.meta as OutputMeta | undefined)?.truncation;
+		if (!this.#isPartial && truncation?.artifactId && /^\d+$/.test(truncation.artifactId)) {
+			const artifact = this.#loadArtifact(truncation.artifactId);
+			const reference = `artifact://${artifact.id}`;
+			if (artifact.status === "ready") {
+				append(`Full output (${reference})`);
+				append(artifact.text ?? "");
+			} else {
+				append(
+					artifact.status === "loading"
+						? "Loading retained output…"
+						: `Retained output unavailable (${reference}).`,
+				);
+			}
+		}
+		const notice = truncation && Number.isFinite(truncation.totalLines) && formatTruncationMetaNotice(truncation);
+		if (notice && !result?.content.some(block => block.text?.includes(notice))) append(safeToolText(notice));
+		if (!notice && result?.details?.truncation?.truncated === true) append("Only part of the output was retained.");
+		return lines;
+	}
+
+	#retainedEvidence(width: number, includeResult: boolean): string[] {
+		const result = this.#result;
+		const sections: NonNullable<PluginView["sections"]>[number][] = [];
+		const callView = this.#pluginDisclosureView(width, true, true);
+		if (callView?.sections?.length) {
+			sections.push(...callView.sections);
+		} else if (this.#args !== undefined) {
+			const args =
+				this.#args && typeof this.#args === "object" && !Array.isArray(this.#args)
+					? stripInternalArgs(this.#args)
+					: this.#args;
+			sections.push(...dataSections(safeToolValue(args), "Arguments"));
+		}
+		if (result && includeResult) {
+			for (const block of result.content) {
+				if (block.type === "text" && typeof block.text === "string")
+					sections.push({ kind: "code", text: replaceTabs(safeToolText(block.text)) });
+				else if (block.type !== "image")
+					sections.push({ kind: "code", text: safeToolText(`${block.type} result`) });
+			}
+			const details = result.details;
+			if (details && typeof details === "object" && !Array.isArray(details) && Array.isArray(details.images)) {
+				const { images, ...rest } = details;
+				if (Object.keys(rest).length) sections.push(...dataSections(safeToolValue(rest), "Details"));
+			} else if (details !== undefined) {
+				sections.push(...dataSections(safeToolValue(details), "Details"));
+			}
+		}
+		const lines = new PluginViewComponent(() => ({ sections }), true).render(width);
+		for (const image of this.#getAllImageBlocks()) {
+			if (!image.data) lines.push(...wrapTextWithAnsi(imageFallback(image.mimeType ?? "image/unknown"), width));
+		}
+		return lines;
+	}
+
+	#loadArtifact(id: string): DisclosureArtifact {
+		if (this.#artifact?.id === id) return this.#artifact;
+		const artifact: DisclosureArtifact = { id, status: this.#readArtifact ? "loading" : "missing" };
+		this.#artifact = artifact;
+		void this.#readArtifact?.(id)
+			.then(text => {
+				artifact.text = text === undefined ? undefined : safeToolText(text);
+				artifact.status = text === undefined ? "missing" : "ready";
+			})
+			.catch(() => {
+				artifact.status = "missing";
+			})
+			.finally(() => this.#ui.requestRender());
+		return artifact;
 	}
 
 	#getCallArgsForRender(): any {

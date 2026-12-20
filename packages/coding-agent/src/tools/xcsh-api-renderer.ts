@@ -657,3 +657,24 @@ export const xcshApiToolRenderer = {
 		return component(makeCard(args, result, options.isPartial), options, theme);
 	},
 };
+
+/** XC API-specific data and layout inside the shared transcript disclosure. */
+export function xcshApiTranscriptView(args: Args = {}, result?: Result, pending = false) {
+	const card = makeCard(args, result, pending);
+	return {
+		summary(width: number, theme: Theme): string {
+			const outcome = ` · ${card.outcome}`;
+			const available = Math.max(1, width - visibleWidth(outcome));
+			const purpose = visibleWidth(card.purpose) <= available ? card.purpose : card.compactPurpose;
+			return `${truncateToWidth(purpose, available)}${theme.fg(card.tone, outcome)}`;
+		},
+		details(width: number, theme: Theme): string[] {
+			return card
+				.sections()
+				.flatMap(section => [
+					...(section.label ? wrapTextWithAnsi(theme.fg("toolTitle", safeApiText(section.label)), width) : []),
+					...sectionLines(section, width),
+				]);
+		},
+	};
+}
