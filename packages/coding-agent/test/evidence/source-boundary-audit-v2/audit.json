@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "16457da2f38a00c7b0ec7eabc326015e0c9debb5",
-  "fingerprint": "f8647352682d03709df4a3d5c0fa5bc79501cb65630f739219ab9e72c4855ca8",
+  "revision": "b7cc1f200d315afe557ba7f34f5dfff48266b33f",
+  "fingerprint": "c31e8d3b5f55d3f24e12f41ea0474ea9783efdaea0254074c6a9c936b97d9146",
   "counts": {
     "total": 274,
     "components": 118,
@@ -4808,6 +4808,7 @@
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-namespace.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/keys.test.ts",
@@ -6194,7 +6195,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "ec19c31bc7b53a6e4df5bfec88156903b153a8ef9869e3fc36e1886ec7018cf4",
+      "sha256": "31d1f8dd4e3bb757c916700c03c7ae5e90dbe83ecc03095953ceb4cfa3f8913a",
       "exports": [
         "NamespacePicker",
         "NamespacePickerChoice"
@@ -9057,7 +9058,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "ed65c2cca396f96fb09277e19429d5e75c91596ed3621caa14d7d7a39733c3a8",
+      "sha256": "af0799b6d02db9d3084ef446bf3dd3c49bc9483cf11e88f441290ffd05f2b924",
       "exports": [
         "NamespaceController",
         "namespaceGuidance"
@@ -12594,6 +12595,7 @@
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/terraform-snapshot-download.test.ts",
         "packages/coding-agent/test/theme-schema-url.test.ts",
+        "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tools/fetch-kagi-toggle.test.ts",
         "packages/coding-agent/test/tools/fetch-renderer.test.ts",
         "packages/coding-agent/test/tools/gemini-image.test.ts",
