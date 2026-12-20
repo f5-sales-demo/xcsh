@@ -1121,6 +1121,15 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await switchTenant("bravo", "bravo", "bravo-only");
 				await switchTenant("alpha", "alpha", "app-common");
 				await selectNamespace("default");
+
+				await app.close();
+				app = terminalSession(profile, [], ["--all"]);
+				await app.wait("Resume a previous session");
+				app.send(old.header.id);
+				await app.wait(`Search: ${old.header.id}`);
+				app.send(enter);
+				await app.wait(alphaMarker);
+				await app.wait("alpha:default");
 			},
 		],
 		[

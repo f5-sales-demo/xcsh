@@ -1600,7 +1600,12 @@ export async function resolveResumableSession(
 	const localSessions = sessionDir
 		? await SessionManager.list(cwd, sessionDir, storage)
 		: await SessionManager.list(cwd, undefined, storage);
-	const sessions = sessionDir ? localSessions : await SessionManager.listAll(storage, true);
+	const sessions = sessionDir
+		? localSessions
+		: [
+				...(await SessionManager.listAll(storage)),
+				...(await collectSessionsFromFiles(tenantSessionFiles(getSessionsDir(), storage), storage)),
+			];
 	const catalog = [...new Map([...sessions, ...localSessions].map(session => [session.path, session])).values()];
 	const normalized = sessionArg.toLowerCase();
 	const matches = [
@@ -3887,12 +3892,14 @@ export class SessionManager {
 		storage: SessionStorage = new FileSessionStorage(),
 	): Promise<SessionInfo[]> {
 		if (!sessionDir) {
-			if (all) return SessionManager.listAll(storage);
 			const tenant = await collectSessionsFromFiles(tenantSessionFiles(getSessionsDir(), storage), storage);
+			const ordinary = all
+				? await SessionManager.listAll(storage)
+				: await SessionManager.list(cwd, undefined, storage);
 			return [
-				...(await SessionManager.list(cwd, undefined, storage)),
+				...ordinary,
 				...tenant.filter(
-					session => !session.previousTenantLayout && sessionCwdMatches(session.tenantProjectRoot, cwd),
+					session => !session.previousTenantLayout && (all || sessionCwdMatches(session.tenantProjectRoot, cwd)),
 				),
 			].sort((a, b) => b.modified.getTime() - a.modified.getTime() || b.path.localeCompare(a.path));
 		}
@@ -3908,20 +3915,13 @@ export class SessionManager {
 	/**
 	 * List all sessions across all project directories.
 	 */
-	static async listAll(
-		storage: SessionStorage = new FileSessionStorage(),
-		includePreviousTenantLayout = false,
-	): Promise<SessionInfo[]> {
+	static async listAll(storage: SessionStorage = new FileSessionStorage()): Promise<SessionInfo[]> {
 		const sessionsRoot = getSessionsDir();
 		try {
 			const files = Array.from(new Bun.Glob("**/*.jsonl").scanSync(sessionsRoot)).map(name =>
 				path.join(sessionsRoot, name),
 			);
-			const sessions = await collectSessionsFromFiles(
-				[...files, ...tenantSessionFiles(sessionsRoot, storage)],
-				storage,
-			);
-			return includePreviousTenantLayout ? sessions : sessions.filter(session => !session.previousTenantLayout);
+			return await collectSessionsFromFiles(files, storage);
 		} catch {
 			return [];
 		}

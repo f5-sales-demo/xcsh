@@ -1456,7 +1456,7 @@ export class SelectorController {
 			sessionDir
 				? SessionManager.listForResume(cwd, false, sessionDir)
 				: SessionManager.list(cwd, manager.getSessionDir()),
-			SessionManager.listForResume(cwd, true, sessionDir),
+			sessionDir ? SessionManager.listForResume(cwd, true, sessionDir) : SessionManager.listAll(),
 		]);
 		let hideOverlay = () => {};
 		const done = () => {
@@ -1591,9 +1591,12 @@ export class SelectorController {
 			const session = this.ctx.session;
 			const sourceId = this.#pendingResume?.sourceId ?? manager.getSessionId();
 			const sourceFile = this.#pendingResume?.sourceFile ?? manager.getSessionFile();
+			const sessionDir = selected ? undefined : manager.getResumeSessionDir();
 			const candidates = selected
 				? [selected]
-				: await SessionManager.listForResume(manager.getCwd(), true, manager.getResumeSessionDir());
+				: await (sessionDir
+						? SessionManager.listForResume(manager.getCwd(), true, sessionDir)
+						: SessionManager.listAll());
 			const target = this.#pendingResume?.target ?? candidates.find(candidate => candidate.path === sessionPath);
 			if (!target) throw new Error(`Session is no longer available: ${sessionPath}`);
 			if (manager.getSessionFile() === target.path && !this.#pendingResume) {
