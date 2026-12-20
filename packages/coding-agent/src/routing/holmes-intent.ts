@@ -236,19 +236,11 @@ export function holmesReadContext(
 
 export type HolmesReceiptStatus = "completed" | "failed" | "superseded" | "unverified";
 
-export function historicalHolmesReadContext(status: HolmesReceiptStatus | undefined): { type: "text"; text: string }[] {
-	const description = {
-		completed: "This prepared read was verified on its original turn. Its evidence payload has expired.",
-		failed: "This prepared read failed on its original turn.",
-		superseded: "The original turn's scope changed before this prepared read could be verified.",
-		unverified: "This prepared read did not yield verified evidence on its original turn.",
-	};
-	return [
-		{
-			type: "text",
-			text: status
-				? description[status]
-				: "This prepared read belongs to an earlier turn. Its verification status is unavailable.",
-		},
-	];
+export function holmesHistoryContext(
+	receipts: { callId: string; tool: string; status: HolmesReceiptStatus | "unknown" }[],
+): string {
+	return JSON.stringify({
+		holmesHistory: receipts,
+		note: "xcsh omits prior prepared tool exchanges from the context after their turn. Earlier replies could use the verified evidence on their own turn. The receipt status records what actually happened. Answer the current user request.",
+	});
 }

@@ -211,19 +211,26 @@ describe("Holmes initial intent", () => {
 				expect(packet.messages).not.toContain("configuration_comparison");
 				expect(packet.messages).not.toContain("8443");
 				expect(packet.messages).not.toContain("31719");
-				expect(packet.toolResults.find(result => result.toolCallId === verified.toolCallId)).toMatchObject({
-					isError: false,
-					content: [{ type: "text", text: expect.stringContaining("was verified on its original turn") }],
-				});
-				expect(packet.toolResults.find(result => result.toolCallId === mismatch.toolCallId)).toMatchObject({
-					isError: true,
-					content: [
-						{
-							type: "text",
-							text: expect.stringContaining("did not yield verified evidence on its original turn"),
-						},
-					],
-				});
+				expect(
+					packet.toolResults.some(
+						result => result.toolCallId === verified.toolCallId || result.toolCallId === mismatch.toolCallId,
+					),
+				).toBe(false);
+				expect(packet.messages).toContain("holmes-history");
+				expect(packet.messages).toContain(
+					JSON.stringify({
+						callId: verified.toolCallId,
+						tool: "xcsh_api",
+						status: "completed",
+					}).replaceAll('"', String.raw`\"`),
+				);
+				expect(packet.messages).toContain(
+					JSON.stringify({
+						callId: mismatch.toolCallId,
+						tool: "xcsh_api",
+						status: "unverified",
+					}).replaceAll('"', String.raw`\"`),
+				);
 			};
 			expect(packets[0].messages).toContain("configuration_comparison");
 			expect(packets[0].messages).toContain("8443");
@@ -308,10 +315,15 @@ describe("Holmes initial intent", () => {
 				isError: false,
 				timestamp: Date.now(),
 			};
-			expect(session.projectHolmesIntentContext([...session.messages, unknown]).at(-1)).toMatchObject({
-				isError: false,
-				content: [{ type: "text", text: expect.stringContaining("verification status is unavailable") }],
+			const projected = session.projectHolmesIntentContext([...session.messages, unknown]);
+			expect(projected.some(item => item.role === "toolResult" && item.toolCallId === unknown.toolCallId)).toBe(
+				false,
+			);
+			const history = projected.find(item => item.role === "custom" && item.customType === "holmes-history");
+			expect(history).toMatchObject({
+				content: expect.stringContaining('"callId":"call_holmes_legacy","tool":"xcsh_api","status":"unknown"'),
 			});
+			expect(JSON.stringify(projected)).not.toContain("UNRECORDED-RAW-PAYLOAD");
 		} finally {
 			await session?.dispose();
 			auth.close();

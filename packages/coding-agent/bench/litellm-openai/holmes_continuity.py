@@ -30,14 +30,22 @@ QUESTIONS = (
     "Use namespace demo.",
 )
 
-PROBE = """
+PROBE = r"""
 import { appendFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
 export default function (pi) {
   pi.on("before_provider_request", event => {
     const results = [];
+    const history = [];
+    const fingerprint = id => createHash("sha256").update(id).digest("hex").slice(0, 12);
     function collect(node) {
+      if (typeof node === "string") {
+        const match = /"holmesHistory":(\[[^\n]*?\])/.exec(node);
+        if (match) for (const row of JSON.parse(match[1]))
+          history.push({ id: fingerprint(row.callId), status: row.status });
+        return;
+      }
       if (Array.isArray(node)) { node.forEach(collect); return; }
       if (!node || typeof node !== "object") return;
       const id = node.tool_use_id ?? node.call_id ?? node.tool_call_id;
@@ -45,9 +53,8 @@ export default function (pi) {
       if (result && typeof id === "string" && id.startsWith("call_holmes_")) {
         const content = JSON.stringify(node.content ?? node.output ?? "");
         results.push({
-          id: createHash("sha256").update(id).digest("hex").slice(0, 12),
+          id: fingerprint(id),
           fresh: content.includes("VERIFIED-FIXTURE-681"),
-          historical: content.includes("was verified on its original turn"),
           unavailable: content.includes("did not yield verified evidence"),
           mismatch: content.includes("MISMATCHED-FIXTURE-426"),
           error: node.is_error === true,
@@ -61,7 +68,8 @@ export default function (pi) {
       intent: text.includes("holmes-intent-context"),
       mismatch: text.includes("MISMATCHED-FIXTURE-426"),
       results,
-    }) + "\\n", { mode: 0o600 });
+      history,
+    }) + "\n", { mode: 0o600 });
   });
 }
 """
@@ -210,12 +218,17 @@ def check(rows: list[JSON]) -> dict[str, bool]:
         "historical_verified": later["answer"].strip().rstrip(".") == "NEXT-TURN"
         and bool(later["wire"])
         and all(not packet["intent"] for packet in later["wire"])
+        and not any(
+            result["id"] in ids
+            for packet in later["wire"]
+            for result in packet["results"]
+        )
         and ids
         == {
             result["id"]
             for packet in later["wire"]
-            for result in packet["results"]
-            if result["historical"] and not result["error"] and not result["fresh"]
+            for result in packet["history"]
+            if result["status"] == "completed"
         },
         "mismatch_unavailable": bool(wrong["wire"])
         and all(not packet["mismatch"] for packet in wrong["wire"])

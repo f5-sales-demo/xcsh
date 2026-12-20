@@ -49,7 +49,7 @@ the call batch and the clarification boundary through the existing paired runner
 The current turn carries a structured intent and evidence plan before the unchanged user question. The prepared batch
 runs before the answer model. Each result is checked against its call and scope and projected as bounded data with the
 original tool call ID. Failed or mismatched results carry an unavailable status. The intent and raw evidence expire with the turn. The next
-request uses the recorded historical receipt status. A direct namespace reply resumes only the immediately preceding
+request receives the recorded receipt status in a separate history note after the earlier conversation. A direct namespace reply resumes only the immediately preceding
 clarification with the same session and authorization. Existing XC investigation and routing studies can continue
 through their #5998 runner.
 

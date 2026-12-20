@@ -193,7 +193,7 @@ import {
 	HOLMES_ROUTE_PROMPT,
 	type HolmesNamespaceClarification,
 	type HolmesReceiptStatus,
-	historicalHolmesReadContext,
+	holmesHistoryContext,
 	holmesIntentContext,
 	holmesNamespaceQuestion,
 	holmesReadContext,
@@ -5683,27 +5683,38 @@ export class AgentSession {
 			return messages;
 		const question = messages.findLastIndex(message => message.role === "user");
 		const previous = messages.findLastIndex((message, index) => index < question && message.role === "user");
+		const historical = (id: string, index: number) =>
+			id.startsWith("call_holmes_") && (index < question || !this.#holmesReads.has(id));
+		const prior = messages.flatMap((message, index) =>
+			message.role === "toolResult" && historical(message.toolCallId, index) ? [message] : [],
+		);
+		const history = prior.length ? this.#historicalHolmesReads() : undefined;
+		const receipts = prior.map(message => {
+			const receipt = history?.get(message.toolCallId);
+			return {
+				callId: message.toolCallId,
+				tool: message.toolName,
+				status: receipt?.tool === message.toolName ? receipt.status : ("unknown" as const),
+			};
+		});
 		const projected: AgentMessage[] = [];
-		let history: HolmesHistory | undefined;
 		for (const [index, message] of messages.entries()) {
 			if (message.role === "custom" && message.customType === HOLMES_INTENT_CONTEXT) {
 				if (index > previous && index < question) projected.push(message);
-			} else if (message.role === "toolResult" && message.toolCallId.startsWith("call_holmes_")) {
-				const planned = index > question ? this.#holmesReads.get(message.toolCallId) : undefined;
-				if (!planned) {
-					history ??= this.#historicalHolmesReads();
-					const receipt = history.get(message.toolCallId);
-					const status = receipt?.tool === message.toolName ? receipt.status : undefined;
-					projected.push({
-						...message,
-						content: historicalHolmesReadContext(status),
-						isError: status === undefined ? message.isError : status !== "completed",
-						details: undefined,
-					});
+				continue;
+			}
+			if (message.role === "assistant") {
+				const content = message.content.filter(part => part.type !== "toolCall" || !historical(part.id, index));
+				if (content.length !== message.content.length) {
+					if (content.length) projected.push({ ...message, content, providerPayload: undefined });
 					continue;
 				}
+			}
+			if (message.role === "toolResult" && message.toolCallId.startsWith("call_holmes_")) {
+				if (historical(message.toolCallId, index)) continue;
+				const planned = this.#holmesReads.get(message.toolCallId);
 				const verified =
-					planned.isCurrent() &&
+					planned?.isCurrent() &&
 					planned.read.name === message.toolName &&
 					!message.isError &&
 					matchesHolmesEvidence(planned.read, message);
@@ -5713,9 +5724,20 @@ export class AgentSession {
 					isError: !verified,
 					details: undefined,
 				});
-			} else {
-				projected.push(message);
+				continue;
 			}
+			if (index === question && message.role === "user" && receipts.length) {
+				projected.push({
+					role: "custom",
+					customType: "holmes-history",
+					contextOnly: true,
+					display: false,
+					attribution: "agent",
+					timestamp: message.timestamp,
+					content: holmesHistoryContext(receipts),
+				});
+			}
+			projected.push(message);
 		}
 		return projected;
 	}
