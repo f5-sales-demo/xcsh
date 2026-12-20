@@ -6,6 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { $ } from "bun";
+import { verifyReleaseCorpus } from "../packages/coding-agent/scripts/release-corpus-snapshot";
 import { markitNativeBundlePlugin } from "./markit-native-bundle";
 import { parseQmdSmokeOutput } from "./qmd-smoke-output";
 import { prototypeBuildDefines } from "./prototype-build-identity";
@@ -287,6 +288,22 @@ async function generateBuildInfo(): Promise<void> {
 const specIndexPath = path.join(repoRoot, "packages", "coding-agent", "src", "internal-urls", "api-spec-index.generated.ts");
 const catalogIndexPath = path.join(repoRoot, "packages", "coding-agent", "src", "internal-urls", "api-catalog-index.generated.ts");
 
+async function capturedReleaseTag(): Promise<string | undefined> {
+	const { GITHUB_REF_TYPE, GITHUB_REF_NAME, SOURCE_SHA, GITHUB_SHA } = Bun.env;
+	if (GITHUB_REF_TYPE === "tag") {
+		if (!GITHUB_REF_NAME) throw new Error("Missing release tag for tagged binary build");
+		return GITHUB_REF_NAME;
+	}
+	if (!SOURCE_SHA) return undefined;
+
+	// Signing rehearsals use the workflow SHA. Recovery checks out a release tag.
+	const { version } = await Bun.file(path.join(repoRoot, "packages/coding-agent/package.json")).json();
+	const tag = `v${version}`;
+	if (SOURCE_SHA !== GITHUB_SHA) return tag;
+	const tagged = await $`git rev-parse --verify ${`refs/tags/${tag}^{commit}`}`.cwd(repoRoot).quiet().nothrow();
+	return tagged.exitCode === 0 && tagged.stdout.toString().trim() === SOURCE_SHA ? tag : undefined;
+}
+
 async function generateApiSpecIndex(): Promise<void> {
 	if (isDryRun) {
 		console.log("DRY RUN bun --cwd=packages/coding-agent run generate-api-spec-index");
@@ -336,7 +353,9 @@ async function main(): Promise<void> {
 	try {
 		await fs.mkdir(binariesDir, { recursive: true });
 		await generateBuildInfo();
-		await generateApiSpecIndex();
+		const releaseTag = isDryRun ? undefined : await capturedReleaseTag();
+		if (releaseTag) await verifyReleaseCorpus(repoRoot, releaseTag);
+		else await generateApiSpecIndex();
 		await generateConsoleCatalog();
 		await generateDocumentationIndex();
 		await generateBundle();
