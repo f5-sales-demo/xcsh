@@ -554,6 +554,34 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		await app.command(`/namespace use ${name}`);
 		await app.wait(`:${name}`);
 	};
+	const checkLoadBalancerScope = async (route: Route, namespace: string) => {
+		for (const kind of ["http_loadbalancer", "tcp_loadbalancer"]) {
+			const after = requests.length;
+			await app.command(`/get ${kind} -o table`);
+			const request = await waitFor(
+				() => requests.slice(after).find(request => request.path.endsWith(`/${kind}s`)),
+				`${kind} request`,
+			);
+			assert.equal(request.method, "GET");
+			assert.equal(request.route, route);
+			assert.equal(request.credential, "delegated");
+			assert.equal(request.path, `/api/config/namespaces/${namespace}/${kind}s`);
+			await app.wait(`namespace selection ${namespace} · 0 returned`);
+			app.send(esc);
+			await closePicker("· 0 returned");
+		}
+	};
+	const checkNamespace = async (namespace: string) => {
+		await app.wait(`alpha:${namespace} `);
+		const entries = await journals(profile.root);
+		const active = entries.filter(
+			({ header }) =>
+				header.contextBinding?.tenant.kind === "managed" && header.contextBinding.tenant.tenantId === "alpha-id",
+		);
+		assert.equal(active.length, 1);
+		assert.equal(active[0].state?.namespace, namespace);
+		await checkLoadBalancerScope("alpha", namespace);
+	};
 	const replay = async (...flags: string[]) => {
 		await app.close();
 		app = terminalSession(profile, flags);
@@ -620,6 +648,98 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				app.send(enter);
 				await app.wait("alpha:alpha-only");
 				await journal("alpha", "alpha-only");
+			},
+		],
+		[
+			"inline namespace autocomplete Enter uses the full selected name",
+			async () => {
+				app.send("/namespace app-co");
+				await app.wait("app-common completion", view => /❯ app-common +Namespace/.test(view));
+				app.send(enter);
+				await app.wait("Search namespaces: app-co");
+				assert.equal((await journal("alpha", "alpha-only")).state?.namespace, "alpha-only");
+				app.send(enter);
+				await app.wait("alpha:app-common");
+				await journal("alpha", "app-common");
+				await checkNamespace("app-common");
+				await selectNamespace("alpha-only");
+			},
+		],
+		[
+			"namespace Enter selects a full match and keeps scope through loading, refresh and cancellation",
+			async () => {
+				const inventory = Promise.withResolvers<void>();
+				options.inventoryGate = inventory.promise;
+				try {
+					await app.command("/namespace");
+					await app.wait("Loading namespaces");
+					app.send(enter, "absent");
+					await app.wait("Search namespaces: absent");
+				} finally {
+					options.inventoryGate = undefined;
+					inventory.resolve();
+				}
+				await app.wait("Refresh namespaces");
+				app.send(enter);
+				await app.wait("No matching namespaces");
+				const after = requests.length;
+				app.send(down, enter);
+				await waitFor(() => routeRequests(after, "alpha").length, "explicit refresh request");
+				await app.wait("Search namespaces: absent");
+				await app.wait("No matching namespaces");
+				app.send(esc, "west");
+				await app.wait("west-internal");
+				app.send(down, enter);
+				await journal("alpha", "west-internal");
+				await checkNamespace("west-internal");
+
+				await app.command("/namespace use app-");
+				await app.wait("Search namespaces: app-");
+				app.send(esc, esc);
+				await closePicker("Search namespaces:");
+				await checkNamespace("west-internal");
+				await selectNamespace("alpha-only");
+			},
+		],
+		[
+			"namespace manual entry and stale rows require exact tenant readback",
+			async () => {
+				const after = requests.length;
+				options.inventory = "partial";
+				try {
+					await app.command("/namespace");
+					await app.wait("Namespace inventory is unavailable");
+					app.send(enter);
+					await app.wait("Enter exact name");
+					app.send(down, down, enter);
+					await app.wait("Enter exact namespace name");
+					app.send("app-common", enter);
+					await journal("alpha", "app-common");
+					assert.equal(routeRequests(after, "alpha", `${NAMESPACE_PATH}/app-common`).length, 1);
+					await checkNamespace("app-common");
+					options.deniedNamespace = "east";
+					await app.command("/namespace use east");
+					await app.wait("Could not verify namespace east");
+					await checkNamespace("app-common");
+				} finally {
+					options.inventory = "normal";
+					options.deniedNamespace = undefined;
+				}
+				await app.command("/namespace");
+				await app.wait("Search namespaces:");
+				app.send("east");
+				await app.wait("east namespace row", view => /│\s+east\s+│/.test(view));
+				const alpha = objects.get("alpha")!;
+				const deleted = alpha.get("east")!;
+				alpha.delete("east");
+				try {
+					app.send(enter);
+					await app.wait("Namespace east was not found");
+					await checkNamespace("app-common");
+				} finally {
+					alpha.set("east", deleted);
+				}
+				await selectNamespace("alpha-only");
 			},
 		],
 		[
@@ -733,7 +853,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				for (const mode of ["partial", "malformed", "denied"] as const) {
 					options.inventory = mode;
 					await app.command("/namespace");
-					await app.wait("Retry or enter a name.");
+					await app.wait("Namespace inventory is unavailable");
 					await app.wait("Current: list");
 					app.send(esc);
 					await closePicker("Search namespaces:");
@@ -815,7 +935,30 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				const bravo = await journal("bravo", "bravo-only");
 				assert.notEqual(alpha.header.id, bravo.header.id);
 				await switchTenant("alpha", "alpha", "uat-crud");
+
+				const detail = Promise.withResolvers<void>();
+				options.detailGate = { name: "east", wait: detail.promise };
+				try {
+					await app.command("/namespace");
+					await app.wait("Search namespaces:");
+					app.send("east");
+					await app.wait("east namespace row", view => /│\s+east\s+│/.test(view));
+					const after = requests.length;
+					app.send(enter);
+					await waitFor(
+						() => routeRequests(after, "alpha", `${NAMESPACE_PATH}/east`).length,
+						"exact verification in flight",
+					);
+					await switchTenant("bravo", "bravo", "bravo-only");
+				} finally {
+					options.detailGate = undefined;
+					detail.resolve();
+				}
+				await checkLoadBalancerScope("bravo", "bravo-only");
+				assert.equal((await journal("bravo", "bravo-only")).state?.id, bravo.state?.id);
+				await switchTenant("alpha", "alpha", "uat-crud");
 				assert.equal((await journal("alpha", "uat-crud")).header.id, alpha.header.id);
+				await checkNamespace("uat-crud");
 			},
 		],
 		[
