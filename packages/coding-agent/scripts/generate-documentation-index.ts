@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -177,7 +177,15 @@ async function generate(): Promise<void> {
 			}
 			await mkdir(generatedRoot, { recursive: true });
 			await rm(path.join(generatedRoot, "html-to-markdown-content.tar.gz"), { force: true });
-			await writeFile(path.join(generatedRoot, "documentation-index.sqlite.gz"), compressedIndex, { mode: 0o600 });
+			// Development checkouts may link this path to the shared verified corpus cache.
+			const staging = await mkdtemp(path.join(generatedRoot, ".documentation-index-"));
+			try {
+				const staged = path.join(staging, "documentation-index.sqlite.gz");
+				await writeFile(staged, compressedIndex, { mode: 0o600 });
+				await rename(staged, path.join(generatedRoot, "documentation-index.sqlite.gz"));
+			} finally {
+				await rm(staging, { recursive: true, force: true });
+			}
 			await writeLoader(compressedIndex, {
 				releaseTag: snapshot.releaseTag,
 				sourceCommit: snapshot.sourceCommit,

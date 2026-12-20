@@ -780,7 +780,7 @@ jobs:
       - name: Bind the shared build toolchains
         uses: $/.github/actions/setup-toolchains
         with:
-          tools: "bun"
+          tools: "bun,node"
       - name: Set up selected Bun
         uses: $/.github/actions/setup-bun
         id: setup-bun
