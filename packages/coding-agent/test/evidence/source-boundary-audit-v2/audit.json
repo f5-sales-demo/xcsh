@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "16457da2f38a00c7b0ec7eabc326015e0c9debb5",
-  "fingerprint": "f8647352682d03709df4a3d5c0fa5bc79501cb65630f739219ab9e72c4855ca8",
+  "revision": "7898de1c795349114bbb2fa200216a5e003e40f6",
+  "fingerprint": "83ab35949ef4d529272744cabe5b73c67339c6ff18808ce8acdcba34fcfe594a",
   "counts": {
     "total": 274,
     "components": 118,
@@ -4808,6 +4808,7 @@
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
+        "packages/coding-agent/test/xcsh-namespace.test.ts",
         "packages/tui/test/ansi-width-invariants.test.ts",
         "packages/tui/test/editor.test.ts",
         "packages/tui/test/keys.test.ts",
@@ -6194,7 +6195,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "ec19c31bc7b53a6e4df5bfec88156903b153a8ef9869e3fc36e1886ec7018cf4",
+      "sha256": "31d1f8dd4e3bb757c916700c03c7ae5e90dbe83ecc03095953ceb4cfa3f8913a",
       "exports": [
         "NamespacePicker",
         "NamespacePickerChoice"
@@ -8347,7 +8348,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "2191f0a853cbd2277e671847ed7065ea9686473905cd81140a17de33e1374775",
+      "sha256": "31714eb79f2e3a99a616ac21d696cf06dfa21e9e9971185f246146c778b49a31",
       "exports": [
         "TenantQuotaReportAction",
         "TenantQuotaReportComponent",
@@ -8836,7 +8837,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "6072ffbfc14f3e24be84539c6f9424f13720b85c311ad95868c57846346c96a3",
+      "sha256": "d74533f791b821f812714a98800250f67f652bb85647148f527e865a312eae0f",
       "exports": [
         "EventController"
       ],
@@ -9057,7 +9058,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "ed65c2cca396f96fb09277e19429d5e75c91596ed3621caa14d7d7a39733c3a8",
+      "sha256": "af0799b6d02db9d3084ef446bf3dd3c49bc9483cf11e88f441290ffd05f2b924",
       "exports": [
         "NamespaceController",
         "namespaceGuidance"
@@ -11008,7 +11009,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "4b6835398d3e212d12ca2be226ddfe0917c909acfd69b34ab609db9c29145c81",
+      "sha256": "ee4343c02f68dc99486f35f75f88f78910ac5d3300394db030a3b95f2518bfe0",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -12594,6 +12595,7 @@
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/terraform-snapshot-download.test.ts",
         "packages/coding-agent/test/theme-schema-url.test.ts",
+        "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tools/fetch-kagi-toggle.test.ts",
         "packages/coding-agent/test/tools/fetch-renderer.test.ts",
         "packages/coding-agent/test/tools/gemini-image.test.ts",
@@ -15130,7 +15132,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "d6fef5ecf82ecfb862e694fe8a557e8c78268f3fba10b1201c609baf0dc51748",
+      "sha256": "7e3ca44a9debad51ae31a7d3d38aff224410f7cb35691f9f2444bacb2814056f",
       "exports": [
         "TenantQuotaTranscript",
         "XcshTenantQuotasTool",
