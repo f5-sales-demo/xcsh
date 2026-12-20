@@ -39,7 +39,7 @@ export interface ToolChoiceDirective {
 	/** Stable label for targeted removal and debugging (e.g. "user-force"). */
 	label: string;
 	callbacks: DirectiveCallbacks;
-	preparedCall?: ToolCall;
+	preparedCall?: ToolCall | ToolCall[];
 }
 
 export interface PushOptions {
@@ -50,7 +50,7 @@ export interface PushOptions {
 	onResolved?: DirectiveCallbacks["onResolved"];
 	onRejected?: DirectiveCallbacks["onRejected"];
 	onInvoked?: DirectiveCallbacks["onInvoked"];
-	preparedCall?: ToolCall;
+	preparedCall?: ToolCall | ToolCall[];
 }
 
 // ── Generators ──────────────────────────────────────────────────────────────
@@ -181,7 +181,7 @@ export class ToolChoiceQueue {
 		return this.#inFlight?.directive.callbacks.onInvoked;
 	}
 
-	peekPreparedToolCall(): ToolCall | undefined {
+	peekPreparedToolCall(): ToolCall | ToolCall[] | undefined {
 		return this.#inFlight?.directive.preparedCall;
 	}
 

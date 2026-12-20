@@ -49,7 +49,7 @@ def events(stdout: str) -> Iterator[JSON]:
 
 
 def isolated_home(
-    home: Path, args: argparse.Namespace, augmented: bool
+    home: Path, args: argparse.Namespace, augmented: bool, router: str | None = None
 ) -> dict[str, str]:
     """Use only the selected audited model identities and disposable configuration."""
     profile = home / "agent"
@@ -59,6 +59,7 @@ def isolated_home(
         json.dumps(
             {
                 "routing": {"mode": "off", "holmesReads": augmented},
+                **({"modelRoles": {"smol": router}} if router and augmented else {}),
                 "fetch": {"enabled": False},
             }
         ),
@@ -205,14 +206,21 @@ def write_workspace(workspace: Path, files: dict[str, str]) -> Path:
 
 def run_job(args: argparse.Namespace, model: str, case: JSON, arm: str) -> JSON:
     """Bind the exact tool and fixture inputs to a private disposable session."""
-    tool_names = {call["tool"] for call in case["calls"]}
+    tool_names = {call["tool"] for call in case["calls"]} | set(
+        case.get("available_tools", [])
+    )
     if not tool_names <= SAFE_TOOLS:
         msg = "Candidate evaluation accepts only qualified read adapters"
         raise ValueError(msg)
     replay = Case(case["id"], "tools", False, False, loopback_routes(case), [])
     with tempfile.TemporaryDirectory(prefix="xcsh-holmes-turn-") as directory:
         home = Path(directory)
-        env = isolated_home(home, args, arm == "augmented")
+        env = isolated_home(
+            home,
+            args,
+            arm == "augmented",
+            args.openai_router if model == args.openai else args.anthropic_router,
+        )
         cwd = write_workspace(home / "workspace", case.get("files", {}))
         before = workspace_state(cwd)
         flags = (
@@ -248,6 +256,7 @@ def summarize_turn(
     effects, readback_ok = observed
     answers = list(final_answers(trace))
     success = rc == 0 and len(answers) == 1 and answers[0][0] == "stop"
+    evidence, intent = evidence_counts(benchmark_path)
     return {
         "terminal": "passed" if success else "failed",
         "answer": answers[-1][1] if answers else "",
@@ -256,7 +265,8 @@ def summarize_turn(
         "effects": effects,
         "readback_ok": readback_ok,
         "wall_ms": wall_ms,
-        "prepared_receipts": evidence_counts(benchmark_path),
+        "prepared_receipts": evidence,
+        "intent_trace": intent,
     }
 
 
@@ -283,14 +293,28 @@ def check_effects(
     return effects, readback_ok
 
 
-def evidence_counts(path: Path) -> dict[str, int]:
-    """Retain counts by result status without storing scope, paths or bodies."""
+def evidence_counts(path: Path) -> tuple[dict[str, int], list[JSON]]:
+    """Keep outcome counts and structured decisions without raw questions or tool data."""
     counts: defaultdict[str, int] = defaultdict(int)
+    intent: list[JSON] = []
     if path.exists():
         for entry in events(path.read_text(encoding="utf-8")):
-            if entry.get("type") == "holmes_read_evidence":
+            kind = entry.get("type")
+            if kind == "holmes_read_evidence":
                 counts[entry["status"]] += 1
-    return dict(counts)
+            if kind == "holmes_intent":
+                intent.append(
+                    {
+                        key: entry[key]
+                        for key in ("source", "recipe", "plannedReads", "unresolved")
+                        if key in entry
+                    }
+                )
+            if kind == "holmes_intent_classifier":
+                intent.append(
+                    {key: entry[key] for key in ("model", "stop") if key in entry}
+                )
+    return dict(counts), intent
 
 
 def judge_rows(args: argparse.Namespace, cases: list[JSON], rows: list[JSON]) -> None:
@@ -344,6 +368,8 @@ def main() -> None:
     parser.add_argument("--cohort-sha256", required=True)
     parser.add_argument("--openai", required=True)
     parser.add_argument("--anthropic", required=True)
+    parser.add_argument("--openai-router")
+    parser.add_argument("--anthropic-router")
     parser.add_argument("--judge", required=True)
     parser.add_argument("--case", action="append")
     parser.add_argument("--repeats", type=int, default=2)
@@ -355,7 +381,14 @@ def main() -> None:
         )
     if not all(
         model.startswith("litellm/")
-        for model in (args.openai, args.anthropic, args.judge)
+        for model in (
+            args.openai,
+            args.anthropic,
+            args.judge,
+            args.openai_router,
+            args.anthropic_router,
+        )
+        if model is not None
     ):
         parser.error("Use audited LiteLLM selectors")
     args.launcher = args.launcher.resolve(strict=True)
@@ -409,6 +442,11 @@ def main() -> None:
     )
     report["prepared_receipts"] = [
         row["prepared_receipts"] for row in rows if row["arm"] == "augmented"
+    ]
+    report["intent_decisions"] = [
+        {"family": row["family"], "case": row["case"], "decisions": row["intent_trace"]}
+        for row in rows
+        if row["arm"] == "augmented"
     ]
     print(json.dumps(report, indent=2, sort_keys=True))
 

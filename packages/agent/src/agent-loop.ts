@@ -229,19 +229,20 @@ function sanitizedForcedToolMessage(
 function presentPreparedMessage(
 	context: AgentContext,
 	model: AgentLoopConfig["model"],
-	content: AssistantMessage["content"][number],
+	content: AssistantMessage["content"][number] | AssistantMessage["content"],
 	stream: EventStream<AgentEvent, AgentMessage[]>,
 	preparedAnswerFor?: string,
 ): AssistantMessage {
+	const parts = Array.isArray(content) ? content : [content];
 	const message: AssistantMessage = {
 		role: "assistant",
-		content: [content],
+		content: parts,
 		...(preparedAnswerFor ? { preparedAnswerFor } : {}),
 		api: model.api,
 		provider: model.provider,
 		model: model.id,
 		usage: emptyUsage(),
-		stopReason: content.type === "toolCall" ? "toolUse" : "stop",
+		stopReason: parts.some(part => part.type === "toolCall") ? "toolUse" : "stop",
 		timestamp: Date.now(),
 	};
 	context.messages.push(message);
@@ -525,8 +526,9 @@ async function runLoop(
 						preparedAnswer && lastResult?.role === "toolResult" && !lastResult.isError
 							? config.renderPreparedAnswer?.(lastResult)
 							: undefined;
-					if (prepared && prepared.name === exactToolName(selectedToolChoice)) {
-						message = presentPreparedMessage(currentContext, config.model, prepared, stream);
+					const calls = Array.isArray(prepared) ? prepared : prepared ? [prepared] : [];
+					if (calls.length && calls.every(call => call.name === exactToolName(selectedToolChoice))) {
+						message = presentPreparedMessage(currentContext, config.model, calls, stream);
 						preparedAnswer = true;
 					} else if (localAnswer && lastResult?.role === "toolResult") {
 						message = presentPreparedMessage(

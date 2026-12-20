@@ -187,7 +187,14 @@ import { recordRoutingBenchmark } from "../routing/benchmark-trace";
 import { RoutingCoordinator } from "../routing/coordinator";
 import { executeReadOnlyDelegationPlan, isDelegationAllowedTool } from "../routing/delegation";
 import { type RoutingEvent, sanitizeRoutingEvent } from "../routing/events";
-import { type HolmesRead, isPinnedAnsibleGuide, matchesHolmesEvidence, planHolmesRead } from "../routing/holmes-reads";
+import {
+	evaluateHolmesIntent,
+	HOLMES_INTENT_CONTEXT,
+	HOLMES_ROUTE_PROMPT,
+	holmesIntentContext,
+	holmesReadContext,
+} from "../routing/holmes-intent";
+import { type HolmesRead, isPinnedAnsibleGuide, matchesHolmesEvidence } from "../routing/holmes-reads";
 import {
 	discoverLiteLLMOpenAIModels,
 	isLiteLLMOpenAISelection,
@@ -770,6 +777,7 @@ export class AgentSession {
 	#terraformPreflightContext = false;
 	#terraformPreflightSessionId: string | undefined;
 	#terraformPreflightControllers = new Set<AbortController>();
+	#holmesIntentControllers = new Set<AbortController>();
 	#toolSelectionRevision = 0;
 	#baseSystemPrompt: string;
 	#discoverableTools = new Map<string, DiscoverableTool>();
@@ -1711,7 +1719,6 @@ export class AgentSession {
 				if (event.type === "tool_execution_start") {
 					planned.started = isDeepStrictEqual(event.args, planned.read.arguments);
 				} else {
-					this.#holmesReads.delete(event.toolCallId);
 					const status = !planned.isCurrent()
 						? "superseded"
 						: event.isError
@@ -3554,6 +3561,7 @@ export class AgentSession {
 		this.#promptGeneration++;
 		for (const controller of this.#terraformPreflightControllers)
 			controller.abort(new Error("Terraform preflight cancelled"));
+		for (const controller of this.#holmesIntentControllers) controller.abort();
 		this.#pythonExecutionDisposing = true;
 		this.#sessionTransitions.beginClose();
 		this.#pendingModelSelection = undefined;
@@ -5293,11 +5301,12 @@ export class AgentSession {
 					? this.#activeHumanQuestion
 					: null;
 			const nativeRead = humanQuestion ? this.#prepareNativeRead(humanQuestion) : undefined;
-			const holmesRead =
+			const holmes =
 				humanQuestion && !nativeRead && this.settings.get("routing.holmesReads")
-					? await this.#prepareHolmesRead(humanQuestion, generation)
+					? await this.#prepareHolmesIntent(humanQuestion, generation)
 					: undefined;
-			const prepared = nativeRead ?? holmesRead?.read;
+			const planned = holmes?.plan.reads ?? [];
+			const prepared = nativeRead ? [nativeRead] : planned;
 
 			// Classified F5 XC API/schema intent is discovered locally before any
 			// compaction or provider inference. A QMD/index error is deliberately
@@ -5325,7 +5334,7 @@ export class AgentSession {
 						this.getDiscoverableTools().some(tool => tool.name === "xcsh_blindfold") &&
 						this.getActiveToolNames().some(name => name === "xcsh_blindfold" || name === "search_tool_bm25");
 					apiCatalogPreflight =
-						terraformPreflight || nativeBlindfold || prepared
+						terraformPreflight || nativeBlindfold || prepared.length
 							? null
 							: await this.#apiCatalogPreflight(expandedText, {
 									toolsEnabled: this.getActiveToolNames().includes("read"),
@@ -5471,40 +5480,68 @@ export class AgentSession {
 				return;
 			}
 
+			const calls = (holmes && !holmes.isCurrent() ? [] : prepared).map(({ name, arguments: args }) => ({
+				type: "toolCall" as const,
+				id: `call_${holmes ? "holmes_" : ""}${crypto.randomUUID().replaceAll("-", "")}`,
+				name,
+				arguments: args,
+			}));
+			if (holmes?.isCurrent()) {
+				recordRoutingBenchmark({
+					type: "holmes_intent",
+					source: holmes.plan.source,
+					recipe: holmes.plan.recipe,
+					plannedReads: calls.length,
+					unresolved: holmes.plan.missing,
+				});
+				messages.push({
+					role: "custom",
+					customType: HOLMES_INTENT_CONTEXT,
+					contextOnly: true,
+					display: false,
+					attribution: "agent",
+					content: holmesIntentContext(holmes.plan, calls),
+					timestamp: Date.now(),
+				});
+			}
 			messages.push(message);
 
 			const directive = `prepared-tool-${phaseTurnId}`;
-			const preparedId = prepared ? `call_${crypto.randomUUID().replaceAll("-", "")}` : undefined;
-			if (preparedId && prepared && (!holmesRead || holmesRead.isCurrent())) {
-				if (holmesRead) {
-					this.#holmesReads.set(preparedId, { ...holmesRead, started: false });
-					this.sessionManager.appendCustomEntry("holmes_read_evidence", {
-						callId: preparedId,
-						tool: prepared.name,
-						scope: holmesRead.scope,
-						status: "planned",
-					});
+			if (calls.length) {
+				if (holmes) {
+					for (const [index, call] of calls.entries()) {
+						this.#holmesReads.set(call.id, {
+							read: planned[index],
+							isCurrent: holmes.isCurrent,
+							scope: holmes.scope,
+							started: false,
+						});
+						this.sessionManager.appendCustomEntry("holmes_read_evidence", {
+							callId: call.id,
+							tool: call.name,
+							scope: holmes.scope,
+							status: "planned",
+						});
+					}
 				}
-				const choice = { type: "function", name: prepared.name } as const;
+				const choice = { type: "function", name: calls[0].name } as const;
 				const choices = (function* (): Iterable<ToolChoice> {
-					if (holmesRead && !holmesRead.isCurrent()) return;
+					if (holmes && !holmes.isCurrent()) return;
 					yield choice;
 					yield "none";
 				})();
 				this.#toolChoiceQueue.push(choices, {
 					label: directive,
-					preparedCall: {
-						type: "toolCall",
-						id: preparedId,
-						name: prepared.name,
-						arguments: prepared.arguments,
-					},
+					preparedCall: calls.length === 1 ? calls[0] : calls,
 				});
 			}
+
+			const turnToolChoice =
+				options?.toolChoice ?? (holmes?.isCurrent() && holmes.plan.missing === "namespace" ? "none" : undefined);
 			const agentPromptOptions =
-				options?.toolChoice || options?.serverTools || options?.responseMedia?.length
+				turnToolChoice || options?.serverTools || options?.responseMedia?.length
 					? {
-							toolChoice: options?.toolChoice,
+							toolChoice: turnToolChoice,
 							serverTools: options?.serverTools,
 							responseMedia: options?.responseMedia,
 						}
@@ -5526,7 +5563,7 @@ export class AgentSession {
 				)
 				.finally(() => {
 					this.#toolChoiceQueue.removeByLabel(directive);
-					if (preparedId) this.#holmesReads.delete(preparedId);
+					for (const call of calls) this.#holmesReads.delete(call.id);
 				});
 			if (!options?.skipPostPromptRecoveryWait) {
 				await this.#waitForPostPromptRecovery();
@@ -5569,42 +5606,125 @@ export class AgentSession {
 		}
 	}
 
-	async #prepareHolmesRead(question: string, generation: number) {
+	/** Project prepared evidence only for the turn and scope that admitted it. */
+	projectHolmesIntentContext(messages: AgentMessage[]): AgentMessage[] {
+		if (
+			!messages.some(
+				message =>
+					(message.role === "custom" && message.customType === HOLMES_INTENT_CONTEXT) ||
+					(message.role === "toolResult" && message.toolCallId.startsWith("call_holmes_")),
+			)
+		)
+			return messages;
+		const question = messages.findLastIndex(message => message.role === "user");
+		const previous = messages.findLastIndex((message, index) => index < question && message.role === "user");
+		const projected: AgentMessage[] = [];
+		for (const [index, message] of messages.entries()) {
+			if (message.role === "custom" && message.customType === HOLMES_INTENT_CONTEXT) {
+				if (index > previous && index < question) projected.push(message);
+			} else if (message.role === "toolResult" && message.toolCallId.startsWith("call_holmes_")) {
+				const planned = this.#holmesReads.get(message.toolCallId);
+				const verified =
+					index > question &&
+					planned?.isCurrent() &&
+					planned.read.name === message.toolName &&
+					!message.isError &&
+					matchesHolmesEvidence(planned.read, message);
+				projected.push({
+					...message,
+					content: holmesReadContext(message.content, verified ? "verified" : "unavailable"),
+					isError: !verified,
+					details: undefined,
+				});
+			} else {
+				projected.push(message);
+			}
+		}
+		return projected;
+	}
+
+	async #classifyHolmesQuestion(question: string, signal?: AbortSignal): Promise<string | undefined> {
+		const active = this.model;
+		if (!active) return;
+		const utility = this.#resolveRoleModelFull("smol", this.#modelRegistry.getAvailable(), active).model;
+		const model = utility?.provider === active.provider && utility.api === active.api ? utility : active;
+		const deadline = AbortSignal.timeout(6000);
+		const cancellation = signal ? AbortSignal.any([signal, deadline]) : deadline;
+		try {
+			const apiKey = await this.#modelRegistry.getApiKey(model, this.sessionId);
+			if (!apiKey || cancellation.aborted) return;
+			const stream = await this.agent.streamFn(
+				model,
+				{
+					systemPrompt: HOLMES_ROUTE_PROMPT,
+					messages: [{ role: "user", content: JSON.stringify({ question }), timestamp: Date.now() }],
+				},
+				{ apiKey, maxTokens: 350, signal: cancellation, maxRetries: 0 },
+			);
+			const response = await stream.result();
+			recordRoutingBenchmark({
+				type: "holmes_intent_classifier",
+				model: `${model.provider}/${model.id}`,
+				stop: cancellation.aborted ? "aborted" : response.stopReason,
+			});
+			if (!cancellation.aborted && response.stopReason === "stop")
+				return response.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("");
+		} catch {
+			// The ordinary turn is still available when this optional classification fails.
+		}
+	}
+
+	async #prepareHolmesIntent(question: string, generation: number) {
 		const cwd = this.sessionManager.getCwd();
 		const sessionId = this.sessionId;
 		const execution = captureXcshToolExecution(this.settings);
-		const read = await planHolmesRead(question, cwd, execution);
-		if (!read || !this.#isPromptCurrent(generation)) return;
 		const extensionTools = this.#extensionRunner?.getAllRegisteredTools() ?? [];
-		const isExtensionTool = extensionTools.some(tool => tool.definition.name === read.name);
-		if (read.name === "ansible_guide") {
-			if (!(await isPinnedAnsibleGuide(extensionTools))) return;
-		} else if (isExtensionTool) {
-			return;
-		}
-		if (read.name === "read" && this.sessionManager.tenantWorkspace) {
-			try {
-				resolveTenantWorkspacePath(this.sessionManager.tenantWorkspace, read.arguments.path);
-			} catch {
-				return;
+		const available = new Set(this.getActiveToolNames());
+		const controller = new AbortController();
+		this.#holmesIntentControllers.add(controller);
+		const plan = await evaluateHolmesIntent(
+			question,
+			cwd,
+			execution,
+			name =>
+				name === "ansible_guide"
+					? !!this.getToolByName(name)
+					: available.has(name) && !extensionTools.some(tool => tool.definition.name === name),
+			(text, signal) => this.#classifyHolmesQuestion(text, signal),
+			controller.signal,
+		)
+			.catch(error => {
+				if (!controller.signal.aborted) throw error;
+				return undefined;
+			})
+			.finally(() => this.#holmesIntentControllers.delete(controller));
+		if (!plan || !this.#isPromptCurrent(generation)) return;
+
+		for (const read of plan.reads) {
+			if (read.name === "read" && this.sessionManager.tenantWorkspace) {
+				try {
+					resolveTenantWorkspacePath(this.sessionManager.tenantWorkspace, read.arguments.path);
+				} catch {
+					return;
+				}
 			}
 		}
-		const tool = this.getToolByName(read.name);
-		if (!tool || !this.#isPromptCurrent(generation)) return;
-		if (read.name === "ansible_guide" && !this.getActiveToolNames().includes(read.name)) {
-			await this.activateDiscoveredTools([read.name]);
-		}
+		const name = plan.reads[0]?.name;
+		const tool = name && this.getToolByName(name);
+		if (name === "ansible_guide" && !(await isPinnedAnsibleGuide(extensionTools))) return;
+		if (!this.#isPromptCurrent(generation)) return;
+		if (name === "ansible_guide" && !this.getActiveToolNames().includes(name))
+			await this.activateDiscoveredTools([name]);
 		const isCurrent = () =>
 			this.#isPromptCurrent(generation) &&
 			this.sessionId === sessionId &&
 			this.sessionManager.getCwd() === cwd &&
-			this.getToolByName(read.name) === tool &&
-			this.getActiveToolNames().includes(read.name) &&
+			(!name || (tool && this.getToolByName(name) === tool && this.getActiveToolNames().includes(name))) &&
 			isDeepStrictEqual(captureNextContextExecution(this.settings), execution);
 		if (!isCurrent()) return;
 		return {
-			read,
-			isCurrent,
+			plan,
+			isCurrent: () => isCurrent() === true,
 			scope: createHash("sha256")
 				.update(JSON.stringify([sessionId, cwd, contextExecutionScope(execution)]))
 				.digest("hex"),
@@ -6322,6 +6442,7 @@ export class AgentSession {
 		this.#promptGeneration++;
 		for (const controller of this.#terraformPreflightControllers)
 			controller.abort(new Error("Terraform preflight cancelled"));
+		for (const controller of this.#holmesIntentControllers) controller.abort();
 		this.#scheduledHiddenNextTurnGeneration = undefined;
 		this.#resolveTtsrResume();
 		this.#cancelPostPromptTasks();

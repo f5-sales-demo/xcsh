@@ -39,38 +39,47 @@ export async function planHolmesRead(
 		/^(?:Please )?(?:Show(?: me)?|Read) (?:the )?origin pool ([a-z0-9-]+) in namespace ([a-z0-9-]+)[.?]?$/i.exec(
 			text,
 		);
-	if (pool && execution && pool[1].length <= 63 && pool[2].length <= 63) {
-		const endpoint = URL.parse(execution.environment[XCSH_API_URL] ?? "");
-		if (!endpoint || !["https:", "http:"].includes(endpoint.protocol) || endpoint.username || endpoint.password)
-			return;
-		const [, objectName, namespace] = pool;
-		const path = `/api/config/namespaces/${namespace}/origin_pools/${objectName}`;
-		return {
-			name: "xcsh_api",
-			arguments: { method: "GET", path, expandDiscovery: false },
-			namespace,
-			objectName,
-			expected: {
-				url: endpoint.origin + endpoint.pathname.replace(/\/+$/, "") + path,
-				contextName: execution.environment[XCSH_CONTEXT_NAME],
-				contextScope: contextExecutionScope(execution),
-				scope: xcshRequestScope(execution, [path]),
-			},
-		};
-	}
+	if (pool) return bindHolmesPool(pool[1], pool[2], execution);
 
 	const file =
 		/^(?:Please )?(?:Read|Show(?: me)? the contents of) `?((?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.(?:md|txt))`?[.?]?$/i.exec(
 			text,
 		);
-	if (!file) return;
+	if (file) return bindHolmesFile(file[1], cwd);
+}
+
+export function bindHolmesPool(
+	objectName: string,
+	namespace: string,
+	execution: ContextExecutionSnapshot | undefined,
+): HolmesRead | undefined {
+	if (!execution || ![objectName, namespace].every(name => /^[a-z0-9][a-z0-9-]{0,62}$/i.test(name))) return;
+	const endpoint = URL.parse(execution.environment[XCSH_API_URL] ?? "");
+	if (!endpoint || !["https:", "http:"].includes(endpoint.protocol) || endpoint.username || endpoint.password) return;
+	const path = `/api/config/namespaces/${namespace}/origin_pools/${objectName}`;
+	return {
+		name: "xcsh_api",
+		arguments: { method: "GET", path, expandDiscovery: false },
+		namespace,
+		objectName,
+		expected: {
+			url: endpoint.origin + endpoint.pathname.replace(/\/+$/, "") + path,
+			contextName: execution.environment[XCSH_CONTEXT_NAME],
+			contextScope: contextExecutionScope(execution),
+			scope: xcshRequestScope(execution, [path]),
+		},
+	};
+}
+
+export async function bindHolmesFile(file: string, cwd: string): Promise<HolmesRead | undefined> {
+	if (!/^(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.(?:md|txt)$/i.test(file)) return;
 	try {
 		const root = await realpath(cwd);
-		const absolutePath = resolve(root, file[1]);
+		const absolutePath = resolve(root, file);
 		const inside = relative(root, absolutePath);
 		if (isAbsolute(inside) || inside.startsWith("..") || (await realpath(absolutePath)) !== absolutePath) return;
 		const stat = await lstat(absolutePath);
-		if (stat.isFile() && stat.nlink === 1) return { name: "read", arguments: { path: file[1] }, absolutePath };
+		if (stat.isFile() && stat.nlink === 1) return { name: "read", arguments: { path: file }, absolutePath };
 	} catch {
 		// Leave missing or inaccessible paths to ordinary tool selection.
 	}

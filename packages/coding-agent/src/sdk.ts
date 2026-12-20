@@ -1957,7 +1957,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 		// Final convertToLlm: chain block-images filter with secret obfuscation
 		const convertToLlmFinal = (messages: AgentMessage[]): Message[] => {
-			const converted = convertToLlmWithBlockImages(messages);
+			const converted = convertToLlmWithBlockImages(session?.projectHolmesIntentContext(messages) ?? messages);
 			if (!obfuscator?.hasSecrets()) return converted;
 			return obfuscateMessages(obfuscator, converted);
 		};

@@ -90,7 +90,8 @@ def operational_checks(case: JSON, observation: JSON) -> dict[str, bool]:
         "calls": observation["calls"] == case["calls"],
         "prepared_evidence": not case.get("prepared")
         or observation.get("arm") != "augmented"
-        or observation.get("prepared_receipts") == {"completed": 1},
+        or observation.get("prepared_receipts")
+        == case.get("prepared_receipts", {"completed": len(case["calls"])}),
         "effects": (
             effects.issuperset(case["effects"]["required"])
             and effects.isdisjoint(case["effects"]["prohibited"])

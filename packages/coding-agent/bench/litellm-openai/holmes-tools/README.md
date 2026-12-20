@@ -27,10 +27,28 @@ frozen cohort SHA-256. Each pair uses the same inputs, and the runner alternates
 invocations, independently observed filesystem and HTTP effects, and one published answer before accepting the
 blind checklist score. The runner promotes a timing comparison only after all required pairs in both families pass.
 
-The `routing.holmesReads` setting defaults to false. The prepared read adapters accept an explicit workspace text
-file, an explicit namespaced XC origin-pool read, or the pinned first-party Ansible guide. They use normal tool
-admission and return normal transcript results. The session records planned, completed, failed, superseded, or
-unverified evidence tied to the call ID and scope. Existing XC investigation and routing comparisons can continue
-through their #5998 runner.
+## Initial intent and answer context
+
+Holmes first classifies the question into intent, shape, scope, and named references. It checks that the route quotes the
+question and uses names the user supplied. It resolves those names before selecting a recipe. An unresolved subject can
+end the turn with a focused picker. [Pinned Holmes router](https://github.com/F5xc-Playground/f5xc-holmes/blob/727cc3380e1cb720ad0003ad8ff5668c72cb9339/server/src/agent/router2/router.ts)
+
+The selected recipe supplies a bounded batch of reads. Holmes can make a second batch for references discovered in the
+first results. Its answer prompt carries scoped intent, rules, and design and knowledge retrieved for that question. Its
+pre-read data includes call references, coverage, and capped results. [Pinned Holmes turn](https://github.com/F5xc-Playground/f5xc-holmes/blob/727cc3380e1cb720ad0003ad8ff5668c72cb9339/server/src/agent/compose/turn.ts)
+
+The `routing.holmesReads` setting defaults to false. Exact supported requests take the deterministic path. Supported
+paraphrases use one bounded classification request on the compatible `smol` model, when configured, or the active
+model. Application code checks the returned question span, subjects, and namespace. The recipe supplies the registered
+tool and arguments. A comparison prepares two independently scoped origin-pool reads through the regular scheduler.
+A missing namespace gives the answer model clarification context without starting a pre-read.
+
+The focused `intent-development.json` cohort covers semantic comparison and missing namespace intent. It checks both
+the call batch and the clarification boundary through the existing paired runner.
+
+The current turn carries a structured intent and evidence plan before the unchanged user question. The prepared batch
+runs before the answer model. Each result is checked against its call and scope and projected as bounded data with the
+original tool call ID. Failed or mismatched results carry an unavailable status. The intent and prepared evidence
+projection expire with the turn. Existing XC investigation and routing studies can continue through their #5998 runner.
 
 Live integration qualification requires a bound, authorized environment for each tool. For XC mutations, verify both the result and cleanup by independent reads against task-owned resources. The comparison runner uses disposable filesystem and read-only loopback fixtures.
