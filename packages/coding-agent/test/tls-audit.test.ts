@@ -8,11 +8,13 @@ import {
 	auditListenerConfiguration,
 	auditOriginConfiguration,
 	classifyPqc,
+	isPublicAuditAddress,
 	parseAuditEndpoint,
 	readAuditConfiguration,
 	type TlsAuditReport,
 } from "../src/services/tls-audit";
-import { summarizeTlsAudit } from "../src/services/tls-audit-summary";
+import { qualifyTlsReadiness } from "../src/services/tls-audit-readiness";
+import { renderPreparedTlsAuditAnswer, summarizeTlsAudit } from "../src/services/tls-audit-summary";
 import {
 	clarifyTlsAuditTarget,
 	identifiesDirectTlsOrigin,
@@ -25,6 +27,173 @@ import {
 import { SessionManager } from "../src/session/session-manager";
 import type { ToolSession } from "../src/tools";
 import { TlsAuditTool, tlsAuditPresentation } from "../src/tools/tls-audit";
+
+describe("binary TLS readiness qualification", () => {
+	const authorities = ["shop.example.test", "payments.example.test"];
+	const field = "spec.https_auto_cert.tls_config";
+	const observed = (authority: string): TlsAuditReport["live"][number] => ({
+		scope: "Client to listener",
+		target: authority,
+		coverage: "observed",
+		resolved: 1,
+		httpsCheck: true,
+		gaps: [],
+		addresses: [
+			{
+				address: "192.0.2.1",
+				sni: authority,
+				client: "OpenSSL",
+				certificate: {
+					trustBundle: "fixture CA",
+					served: [],
+					verified: [],
+					validation: "verified",
+					trusted: true,
+					hostnameMatches: true,
+					timeValid: true,
+					serverPurpose: true,
+					ocsp: "unknown",
+					chainTruncated: false,
+					chainOrdered: true,
+				},
+				handshakes: [
+					{
+						offer: "Authenticated HTTPS headers",
+						status: "negotiated",
+						protocol: "TLSv1.3",
+						group: "X25519MLKEM768",
+						clientCertificate: "anonymous accepted",
+						certificateRequested: false,
+					},
+				],
+				headers: { status: "observed", httpsStatus: 200, hsts: false, redirect: "not tested" },
+			},
+		],
+	});
+	const report = (): TlsAuditReport => ({
+		schemaVersion: 1,
+		live: authorities.map(observed),
+		findings: [],
+		references: [],
+		configurationRequests: [{ path: "/api/config/namespaces/apps/http_loadbalancers/shop", status: 200 }],
+		configuration: {
+			scope: "XC configuration",
+			target: "apps/shop",
+			schemaVersion: "fixture",
+			coverage: "observed",
+			listener: [{ path: `${field}.tls13_policy`, value: "permitted" }],
+			policyEvidence: { path: field, selection: "inherited", value: "High", reference: "https://example.test" },
+			configurationDomains: authorities,
+			probeEndpoints: authorities.map(name => `https://${name}`),
+			pools: [],
+			gaps: [],
+		},
+	});
+	test("requires a verified hybrid HTTPS response at every configured authority and sampled address", () => {
+		const evidence = report();
+		expect(qualifyTlsReadiness(evidence).verdict).toBe("yes");
+		expect(qualifyTlsReadiness({ ...evidence, live: evidence.live.slice(0, 1) }).verdict).toBe("unqualified");
+		evidence.live[1]!.resolved = 2;
+		expect(qualifyTlsReadiness(evidence).verdict).toBe("unqualified");
+		evidence.live[1]!.resolved = 1;
+		evidence.live[1]!.addresses[0]!.handshakes[0]!.group = "X25519";
+		expect(qualifyTlsReadiness(evidence).verdict).toBe("unqualified");
+	});
+
+	test("requires the verified listener policy to permit TLS 1.3 as well as live hybrid negotiation", () => {
+		const evidence = report();
+		const configuration = evidence.configuration!;
+		for (const value of ["excluded", "unknown"]) {
+			configuration.listener = [{ path: `${field}.tls13_policy`, value }];
+			expect(qualifyTlsReadiness(evidence).verdict, value).toBe("unqualified");
+		}
+		configuration.listener = [];
+		expect(qualifyTlsReadiness(evidence).verdict).toBe("unqualified");
+		configuration.listener = [{ path: "spec.https.tls_cert_params.tls_config.tls13_policy", value: "permitted" }];
+		expect(qualifyTlsReadiness(evidence).verdict).toBe("unqualified");
+		configuration.listener = [{ path: `${field}.tls13_policy`, value: "permitted" }];
+		configuration.policyEvidence = {
+			...configuration.policyEvidence!,
+			path: `${field}.default_security`,
+			selection: "configured",
+		};
+		const readiness = qualifyTlsReadiness(evidence);
+		expect(readiness.verdict).toBe("yes");
+		expect(renderPreparedTlsAuditAnswer({ ...evidence, readiness })).toContain("F5 SaaS release notes");
+	});
+
+	test("binds a TLS 1.2 rejection and the remediation to the configured version cap", () => {
+		const evidence = report();
+		const max = `${field}.custom_security.max_version`;
+		evidence.configuration!.policyEvidence = {
+			path: `${field}.custom_security`,
+			value: "Custom (TLSv1_2 to TLSv1_2)",
+			selection: "configured",
+			reference: "xcsh://api-catalog/http-loadbalancers",
+		};
+		evidence.configuration!.listener = [
+			{ path: max, value: "TLSv1_2" },
+			{ path: `${field}.tls13_policy`, value: "excluded" },
+		];
+		evidence.live[0]!.addresses[0]!.headers = undefined;
+		evidence.live[0]!.addresses[0]!.handshakes = [
+			{ offer: "TLS 1.3", status: "rejected", alert: 70, clientCertificate: "unknown", certificateRequested: false },
+			{
+				offer: "TLS 1.2",
+				status: "negotiated",
+				protocol: "TLSv1.2",
+				clientCertificate: "anonymous accepted",
+				certificateRequested: false,
+			},
+		];
+		const readiness = qualifyTlsReadiness(evidence);
+		expect(readiness.verdict).toBe("no");
+		expect(readiness.failures[0]).toMatchObject({
+			evidence: expect.stringContaining(max),
+			remediation: expect.stringContaining("TLSv1_3"),
+		});
+		expect(renderPreparedTlsAuditAnswer({ ...evidence, readiness })).toStartWith("No.");
+		expect(qualifyTlsReadiness({ ...evidence, configurationRequests: [] }).verdict).toBe("unqualified");
+	});
+
+	test("uses the live certificate-required alert when another offer records only the request", () => {
+		const evidence = report();
+		const mtls = "spec.https_auto_cert.use_mtls";
+		evidence.configuration!.listener = [
+			{ path: mtls, value: "Configured" },
+			{ path: `${mtls}.client_certificate_optional`, value: "Disabled" },
+		];
+		const address = evidence.live[0]!.addresses[0]!;
+		address.headers = { status: "unavailable", hsts: false, redirect: "not tested" };
+		address.handshakes[0]!.certificateRequested = true;
+		address.handshakes[0]!.clientCertificate = "requested";
+		address.handshakes.unshift({
+			offer: "Modern",
+			status: "rejected",
+			protocol: "TLSv1.3",
+			group: "X25519MLKEM768",
+			clientCertificate: "required",
+			certificateRequested: true,
+			alert: 116,
+		});
+		const readiness = qualifyTlsReadiness(evidence);
+		expect(readiness).toMatchObject({
+			verdict: "no",
+			failures: [
+				{ control: "mtls", evidence: expect.stringContaining("116"), remediation: expect.stringContaining(mtls) },
+			],
+		});
+		const optional = evidence.configuration!.listener[1]!;
+		optional.value = "Enabled";
+		expect(qualifyTlsReadiness(evidence).verdict).toBe("unqualified");
+		optional.value = "Disabled";
+		address.headers = { ...address.headers, status: "observed", httpsStatus: 200 };
+		expect(qualifyTlsReadiness(evidence).failures).toEqual([]);
+		address.headers = { status: "unavailable", hsts: false, redirect: "not tested" };
+		address.handshakes.shift();
+		expect(qualifyTlsReadiness(evidence).verdict).toBe("unqualified");
+	});
+});
 
 describe("TLS audit input", () => {
 	test("keeps the authority and excludes request data from endpoint evidence", () => {
@@ -360,7 +529,7 @@ test("renders complete saved audit decisions and technical expansion across F5 R
 				.map(Bun.stripANSI)
 				.filter(row => row.startsWith(teeRight + horizontal) && row.endsWith(horizontal + teeLeft))
 				.map(row => row.split(" ").slice(1, -1).join(" "));
-		const scopes = ["Client to listener", "XC configuration", "Direct origin", "XC to origin"];
+		const scopes = ["XC configuration", "Client to listener", "Direct origin", "XC to origin"];
 		const component = new ToolExecutionComponent("tls_audit", {}, {}, undefined, {
 			requestRender() {},
 		} as TUI);
@@ -632,6 +801,41 @@ test("only selects a configured endpoint for one concrete HTTPS hostname", () =>
 	expect(select(["shop.example.test"], { https: { port_ranges: "8443", port: 443 } })).toBeUndefined();
 });
 
+test("plans each concrete public authority and retains exclusions and effective policy", () => {
+	const result = auditListenerConfiguration(
+		{
+			https_auto_cert: { port: 8443, tls_config: null, no_mtls: {} },
+			advertise_on_public_default_vip: {},
+			domains: ["shop.example.test", "PAYMENTS.example.test.", "SHOP.example.test", "*.private.example.test"],
+		},
+		"demo",
+	);
+	expect(result.probeEndpoints).toEqual(["https://payments.example.test:8443", "https://shop.example.test:8443"]);
+	expect(result.gaps.join("\n")).toContain("*.private.example.test");
+	expect(result.policyEvidence).toMatchObject({
+		path: "spec.https_auto_cert.tls_config",
+		selection: "inherited",
+		value: "High · TLS 1.2 through TLS 1.3",
+	});
+	const conflicting = auditListenerConfiguration(
+		{
+			https_auto_cert: { tls_config: { custom_security: { max_version: "TLSv1_2" }, default_security: {} } },
+		},
+		"demo",
+	);
+	expect(conflicting.policyEvidence?.selection).toBe("unresolved");
+	expect(conflicting.effectivePolicy.tls13).toBe("unknown");
+});
+
+test("excludes non-public DNS answers from implicit live verification", () => {
+	for (const address of ["127.0.0.1", "10.1.2.3", "100.64.0.1", "169.254.169.254", "192.0.2.1", "224.0.0.1"])
+		expect(isPublicAuditAddress({ address, family: 4 })).toBe(false);
+	for (const address of ["::1", "::ffff:10.1.2.3", "fc00::1", "fe80::1", "2001:db8::1", "2002::1"])
+		expect(isPublicAuditAddress({ address, family: 6 })).toBe(false);
+	expect(isPublicAuditAddress({ address: "8.8.8.8", family: 4 })).toBe(true);
+	expect(isPublicAuditAddress({ address: "2606:4700:4700::1111", family: 6 })).toBe(true);
+});
+
 describe("human TLS target binding", () => {
 	test("recognizes an explicitly named direct origin in the listener argument", () => {
 		const target = parseAuditEndpoint("https://origin.example.test:8443");
@@ -675,6 +879,22 @@ describe("human TLS target binding", () => {
 		expect(requestsTlsAudit("What is PQC and does it replace certificates?", [])).toBe(false);
 	});
 
+	test("binds quoted resources and clarifies alternatives before reading configuration", async () => {
+		expect(requestsTlsAudit("Is `application` PQC-ready?", [])).toBe(true);
+		expect(preparedTlsAuditArguments("Is `application` PQC-ready?", [], "apps")).toEqual({
+			loadBalancer: "application",
+			namespace: "apps",
+			verifyListener: true,
+		});
+		const question = "Is the load balancer application or checkout PQC compliant?";
+		expect(preparedTlsAuditArguments(question, [], "apps")).toEqual({});
+		const tool = new TlsAuditTool({ settings, getActiveHumanQuestion: () => question } as unknown as ToolSession);
+		const result = await tool.execute("audit", {});
+		expect(result.details?.clarification).toContain("Which");
+		expect(result.details?.configurationRequests).toBeUndefined();
+		expect(result.details?.live).toEqual([]);
+	});
+
 	test("answers missing visitor group telemetry without probing", async () => {
 		const question = "Show aggregate PQC usage from tlsGroup for the last 24 hours.";
 		expect(requestsTlsAudit(question, [])).toBe(true);
@@ -684,6 +904,62 @@ describe("human TLS target binding", () => {
 		expect(result.details?.clientTelemetry).toMatchObject({ coverage: "unavailable" });
 		expect(result.details?.live).toEqual([]);
 		expect(result.details?.configurationRequests).toBeUndefined();
+		expect(renderPreparedTlsAuditAnswer(result.details!)).toBe(result.details?.clientTelemetry?.reason);
+	});
+
+	test("binds the authorized route and preserves punctuation inside a quoted path", () => {
+		const question = "Verify XC-to-origin TLS for the load balancer shop on route /checkout.";
+		expect(preparedTlsAuditArguments(question, [], "apps")).toMatchObject({
+			loadBalancer: "shop",
+			namespace: "apps",
+			routePath: "/checkout",
+			verifyUpstream: true,
+		});
+		expect(preparedTlsAuditArguments(question.replace("/checkout.", "`/checkout.`."), [], "apps")).toMatchObject({
+			routePath: "/checkout.",
+		});
+	});
+
+	test("labels TLS protocol outcomes in the prepared answer", () => {
+		const report: TlsAuditReport = {
+			schemaVersion: 1,
+			configuration: {
+				scope: "XC configuration",
+				target: "apps/shop",
+				schemaVersion: "fixture",
+				coverage: "observed",
+				listener: [],
+				pools: [],
+				gaps: [],
+			},
+			live: [
+				{
+					scope: "Client to listener",
+					target: "shop.example.test",
+					coverage: "observed",
+					resolved: 1,
+					gaps: [],
+					addresses: [
+						{
+							address: "192.0.2.1",
+							client: "OpenSSL",
+							handshakes: [
+								{
+									offer: "TLS 1.2",
+									protocol: "TLSv1.2",
+									status: "negotiated",
+									clientCertificate: "anonymous accepted",
+									certificateRequested: false,
+								},
+							],
+						},
+					],
+				},
+			],
+			findings: [],
+			references: [],
+		};
+		expect(renderPreparedTlsAuditAnswer(report)).toContain("TLS 1.2 accepted");
 	});
 
 	test("accepts a repeated active namespace and requires evidence for any other namespace", () => {

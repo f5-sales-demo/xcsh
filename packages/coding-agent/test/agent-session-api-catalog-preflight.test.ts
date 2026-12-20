@@ -75,6 +75,7 @@ describe("AgentSession API catalog preflight", () => {
 		) => Promise<ApiCatalogPreflightResult | null>,
 		onMessages?: (messages: Message[]) => void,
 		xcshApi?: AgentTool,
+		tlsAudit?: AgentTool,
 	) {
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5");
 		if (!model) throw new Error("fixture model unavailable");
@@ -85,9 +86,11 @@ describe("AgentSession API catalog preflight", () => {
 			parameters: Type.Object({ path: Type.String() }),
 			execute: async () => ({ content: [{ type: "text" as const, text: "ok" }] }),
 		};
-		const tools = xcshApi ? [read, xcshApi] : [read];
+		const tools = [read, ...(xcshApi ? [xcshApi] : []), ...(tlsAudit ? [tlsAudit] : [])];
 		const agent = new Agent({
 			getApiKey: () => "test-key",
+			getToolChoice: () => session?.nextToolChoice(),
+			getPreparedToolCall: () => session?.toolChoiceQueue.peekPreparedToolCall(),
 			initialState: { model, systemPrompt: "Test", tools, messages: [] },
 			convertToLlm,
 			streamFn: (_model, context) => {
@@ -116,7 +119,10 @@ describe("AgentSession API catalog preflight", () => {
 		session = new AgentSession({
 			agent,
 			sessionManager: SessionManager.inMemory(),
-			settings: Settings.isolated({ "compaction.enabled": false }),
+			settings: Settings.isolated({
+				"compaction.enabled": false,
+				...(tlsAudit && { "bash.environment": { XCSH_NAMESPACE: "same-name" } }),
+			}),
 			modelRegistry: new ModelRegistry(auth),
 			toolRegistry: new Map(tools.map(tool => [tool.name, tool])),
 			apiCatalogPreflight: async (prompt, options) => preflight(prompt, options),
@@ -168,6 +174,44 @@ describe("AgentSession API catalog preflight", () => {
 		expect(
 			current.messages.some(message => message.role === "custom" && message.customType === "f5-xc-ai-assistant"),
 		).toBe(false);
+	});
+
+	it("binds inventory and the named PQC follow-up before API catalog discovery", async () => {
+		const calls: { name: string; args: unknown }[] = [];
+		const tool = (name: string): AgentTool => ({
+			name,
+			label: name,
+			description: name,
+			parameters: Type.Object({}),
+			async execute(_id, args) {
+				calls.push({ name, args });
+				return { content: [{ type: "text", text: "Fixture evidence." }] };
+			},
+		});
+		const current = createSession(
+			async () => {
+				throw new Error("Typed audit must not depend on catalog discovery");
+			},
+			undefined,
+			tool("xcsh_api"),
+			tool("tls_audit"),
+		);
+		await current.prompt("List the load balancers");
+		await current.prompt("Is the load balancer `same-name` PQC compliant?");
+		expect(calls).toEqual([
+			{
+				name: "xcsh_api",
+				args: {
+					method: "GET",
+					fresh: true,
+					paths: [
+						"/api/config/namespaces/same-name/http_loadbalancers",
+						"/api/config/namespaces/same-name/tcp_loadbalancers",
+					],
+				},
+			},
+			{ name: "tls_audit", args: { loadBalancer: "same-name", namespace: "same-name", verifyListener: true } },
+		]);
 	});
 
 	it("requires per-turn human delegation after an Assistant answer", async () => {

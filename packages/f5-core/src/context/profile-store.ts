@@ -62,6 +62,36 @@ export interface ImportResult {
 	skipped: string[];
 }
 
+export interface ProfileImportPreviewEntry {
+	id: string;
+	selector: string;
+	apiUrl: string;
+}
+
+export interface ProfileImportPreview {
+	additions: ProfileImportPreviewEntry[];
+	replacements: ProfileImportPreviewEntry[];
+	skips: ProfileImportPreviewEntry[];
+}
+
+/**
+ * A reviewed import proposal. Only the redacted preview is enumerable; the
+ * credential-bearing proposal remains in the commit closure and is never
+ * returned as data that a UI might render, log, or send to a model.
+ */
+export interface PreparedProfileImport {
+	readonly preview: ProfileImportPreview;
+	commit(): Promise<ImportResult>;
+}
+
+interface ImportPlan {
+	result: ImportResult;
+	preview: ProfileImportPreview;
+	revisions: Map<string, string | null>;
+	changes: Map<string, string>;
+	oldBindings: ScimBinding[];
+}
+
 export interface KnowledgeSource {
 	url: string;
 	label?: string;
@@ -587,7 +617,7 @@ export class ProfileStore {
 		};
 	}
 
-	async importContexts(bundle: unknown, opts: { overwrite: boolean }): Promise<ImportResult> {
+	prepareImport(bundle: unknown, opts: { overwrite: boolean }): PreparedProfileImport {
 		if (!bundle || typeof bundle !== "object" || Array.isArray(bundle))
 			throw new ContextError("Import bundle must be a JSON object.");
 		const { version, tokensMasked, contexts } = bundle as Record<string, unknown>;
@@ -600,54 +630,84 @@ export class ProfileStore {
 		const proposed = new Map<string, XCSHContext>();
 		for (const [index, raw] of contexts.entries()) {
 			const id = raw?.id;
-			const profile = isContextId(id) && this.#validateContextShape(raw, id);
+			const profile = isContextId(id) && this.#validateContextShape(structuredClone(raw), id);
 			if (!profile)
 				throw new ContextError(`Import entry ${index + 1} is an invalid profile. Expected a v4 connection.`);
 			if (proposed.has(id)) throw new ContextError(`Import bundle contains duplicate profile ID ${id}.`);
 			proposed.set(id, profile);
 		}
-		const result = this.#withProfileLock(() => {
-			const inventory = new Map(this.inventory().map(profile => [profile.name, profile]));
-			const next = new Map(inventory);
-			const changes = new Map<string, string>();
-			const oldBindings: ScimBinding[] = [];
-			const result: ImportResult = { imported: [], overwritten: [], skipped: [] };
-			for (const [id, profile] of proposed) {
-				const file = this.targetPath({ name: id });
-				const raw = readSavedFile(file);
-				const prior = inventory.get(id);
-				if (prior && sameSavedProfile(prior, profile)) {
-					result.skipped.push(id);
-					continue;
-				}
-				if (raw !== null && !opts.overwrite)
-					throw new ContextError(`Profile '${id}' exists. Use --overwrite to replace it.`);
-				if (prior && prior.apiUrl !== profile.apiUrl && prior.apiToken === profile.apiToken)
-					throw new ContextError(`Profile '${id}' requires a new API token when changing its endpoint.`);
-				const binding = raw === null ? undefined : this.#inlineScimBinding(file, raw);
-				if (binding) oldBindings.push(binding);
-				next.set(id, profile);
-				changes.set(file, JSON.stringify(savedProfile(profile), null, 2));
-				(raw === null ? result.imported : result.overwritten).push(id);
-			}
-
-			// An unrelated import can proceed while the user corrects existing duplicates.
-			for (const group of profilesByCredential(next.values()).values()) {
-				if (
-					group.length > 1 &&
-					group.some(profile => {
-						const prior = inventory.get(profile.name);
-						return !prior || credentialPair(prior) !== credentialPair(profile);
-					})
-				)
-					throw new DuplicateContextError(group);
-			}
-			this.#commitFiles(changes);
-			for (const binding of oldBindings) this.#retireScimBinding(binding);
-			return result;
+		const prepared = this.#withProfileLock(() => this.#planImport(proposed, opts.overwrite));
+		let consumed = false;
+		const approval = { preview: prepared.preview } as PreparedProfileImport;
+		Object.defineProperty(approval, "commit", {
+			enumerable: false,
+			value: async () => {
+				if (consumed) throw new ContextError("Import approval is no longer current. Review the bundle again.");
+				consumed = true;
+				const result = this.#withProfileLock(() => {
+					for (const [file, expected] of prepared.revisions) {
+						if (readSavedFile(file) !== expected)
+							throw new ContextError("Saved profiles changed after review. Review the import bundle again.");
+					}
+					const current = this.#planImport(proposed, opts.overwrite);
+					this.#commitFiles(current.changes);
+					for (const binding of current.oldBindings) this.#retireScimBinding(binding);
+					return current.result;
+				});
+				await this.listContexts();
+				return result;
+			},
 		});
-		await this.listContexts();
-		return result;
+		return Object.freeze(approval);
+	}
+
+	async importContexts(bundle: unknown, opts: { overwrite: boolean }): Promise<ImportResult> {
+		return this.prepareImport(bundle, opts).commit();
+	}
+
+	#planImport(proposed: ReadonlyMap<string, XCSHContext>, overwrite: boolean): ImportPlan {
+		const inventory = new Map(this.inventory().map(profile => [profile.name, profile]));
+		const next = new Map(inventory);
+		const changes = new Map<string, string>();
+		const revisions = new Map<string, string | null>();
+		const oldBindings: ScimBinding[] = [];
+		const result: ImportResult = { imported: [], overwritten: [], skipped: [] };
+		const preview: ProfileImportPreview = { additions: [], replacements: [], skips: [] };
+		for (const [id, profile] of proposed) {
+			const file = this.targetPath({ name: id });
+			const raw = readSavedFile(file);
+			revisions.set(file, raw);
+			const prior = inventory.get(id);
+			const entry = { id, selector: contextSelector(profile), apiUrl: profile.apiUrl };
+			if (prior && sameSavedProfile(prior, profile)) {
+				result.skipped.push(id);
+				preview.skips.push(entry);
+				continue;
+			}
+			if (raw !== null && !overwrite)
+				throw new ContextError(`Profile '${id}' exists. Use --overwrite to replace it.`);
+			if (prior && prior.apiUrl !== profile.apiUrl && prior.apiToken === profile.apiToken)
+				throw new ContextError(`Profile '${id}' requires a new API token when changing its endpoint.`);
+			const binding = raw === null ? undefined : this.#inlineScimBinding(file, raw);
+			if (binding) oldBindings.push(binding);
+			next.set(id, profile);
+			changes.set(file, JSON.stringify(savedProfile(profile), null, 2));
+			(raw === null ? result.imported : result.overwritten).push(id);
+			(raw === null ? preview.additions : preview.replacements).push(entry);
+		}
+
+		// An unrelated import can proceed while the user corrects existing duplicates.
+		for (const group of profilesByCredential(next.values()).values()) {
+			if (
+				group.length > 1 &&
+				group.some(profile => {
+					const prior = inventory.get(profile.name);
+					return !prior || credentialPair(prior) !== credentialPair(profile);
+				})
+			)
+				throw new DuplicateContextError(group);
+		}
+		return { result, preview, revisions, changes, oldBindings };
 	}
 
 	/** SQLite's writer lock is process-owned and released by the OS if the process exits. */

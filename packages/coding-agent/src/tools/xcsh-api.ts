@@ -209,6 +209,7 @@ const xcshApiSchema = Type.Object({
 				"Set false on a single-path GET to preserve the full response and skip namespace-wide discovery. Defaults to true.",
 		}),
 	),
+	fresh: Type.Optional(Type.Boolean({ description: "Use only the supplied GET paths and bypass the batch cache." })),
 });
 
 type XcshApiParams = Static<typeof xcshApiSchema>;
@@ -596,11 +597,12 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		apiBase: string,
 		apiToken: string,
 		signal?: AbortSignal,
+		fresh = false,
 	): Promise<XcshApiResult> {
 		const requestId = crypto.randomUUID();
 		const contextName = this.#contextEnv.getContextName();
 
-		// File-based cache: reuse batch results across xcsh invocations (5-minute TTL).
+		// File-based cache: reuse batch results across xcsh invocations (10-minute TTL).
 		// Prevents cumulative rate limiting when the benchmark runs multiple queries.
 		const ns = params?.namespace ?? this.#contextEnv.get("XCSH_NAMESPACE") ?? "_default";
 		const tenant = currentContextExecution()?.delegatedTenant;
@@ -615,53 +617,48 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const admitted = captureContextExecution(this.session.settings);
 		const scope = xcshRequestScope(admitted, resolvedPaths);
 		const contextLabel = contextExecutionScope(admitted);
-		const cachePath = batchCachePath(
-			apiBase,
-			contextName,
-			apiToken,
-			ns,
-			resolvedPaths,
-			this.cacheDir,
-			tenant?.tenantId,
-		);
-		try {
-			const cacheDir = path.dirname(cachePath);
-			await ensurePrivateBatchCacheDir(cacheDir);
-			const cached = JSON.parse(await fs.readFile(cachePath, "utf8")) as {
-				ts: number;
-				text: string;
-				batchSize: number;
-				batchSuccessCount: number;
-				batchTotalItems: number;
-				batchExternalVisibleItems?: number;
-				batchUnknownScopeItems?: number;
-				batchOutcomes: XcshApiBatchOutcome[];
-			};
-			if (cached.ts > Date.now() - 600_000) {
-				return {
-					content: [{ type: "text", text: cached.text }],
-					details: {
-						status: 200,
-						url: apiBase,
-						method: "GET",
-						requestId,
-						durationMs: 0,
-						contextName,
-						contextScope: contextLabel,
-						scope,
-						cacheHit: true,
-						batchOutcomes: cached.batchOutcomes,
-						batchSize: cached.batchSize,
-						batchSuccessCount: cached.batchSuccessCount,
-						batchTotalItems: cached.batchTotalItems,
-						batchExternalVisibleItems: cached.batchExternalVisibleItems ?? 0,
-						batchUnknownScopeItems: cached.batchUnknownScopeItems ?? 0,
-					},
+		const cachePath = fresh
+			? undefined
+			: batchCachePath(apiBase, contextName, apiToken, ns, resolvedPaths, this.cacheDir, tenant?.tenantId);
+		if (cachePath)
+			try {
+				const cacheDir = path.dirname(cachePath);
+				await ensurePrivateBatchCacheDir(cacheDir);
+				const cached = JSON.parse(await fs.readFile(cachePath, "utf8")) as {
+					ts: number;
+					text: string;
+					batchSize: number;
+					batchSuccessCount: number;
+					batchTotalItems: number;
+					batchExternalVisibleItems?: number;
+					batchUnknownScopeItems?: number;
+					batchOutcomes: XcshApiBatchOutcome[];
 				};
+				if (cached.ts > Date.now() - 600_000) {
+					return {
+						content: [{ type: "text", text: cached.text }],
+						details: {
+							status: 200,
+							url: apiBase,
+							method: "GET",
+							requestId,
+							durationMs: 0,
+							contextName,
+							contextScope: contextLabel,
+							scope,
+							cacheHit: true,
+							batchOutcomes: cached.batchOutcomes,
+							batchSize: cached.batchSize,
+							batchSuccessCount: cached.batchSuccessCount,
+							batchTotalItems: cached.batchTotalItems,
+							batchExternalVisibleItems: cached.batchExternalVisibleItems ?? 0,
+							batchUnknownScopeItems: cached.batchUnknownScopeItems ?? 0,
+						},
+					};
+				}
+			} catch {
+				// Cache miss or invalid — proceed with fresh batch
 			}
-		} catch {
-			// Cache miss or invalid — proceed with fresh batch
-		}
 
 		const headers: Record<string, string> = {
 			Authorization: `APIToken ${apiToken}`,
@@ -833,7 +830,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const withData = scopedResults.filter(r => r.confirmedItems.length > 0);
 		// Batch already filtered to app/security types by #loadListablePaths().
 		// Still filter bulk types (>25 items) as a safety net.
-		const relevantData = withData.filter(r => r.confirmedItems.length <= 25);
+		const relevantData = fresh ? [] : withData.filter(r => r.confirmedItems.length <= 25);
 
 		// Phase 2: fetch individual resource specs for items in non-empty types.
 		// With 42-path batch, this is ~12 items total — adds ~3s, not 100s like the 136-path era.
@@ -1052,7 +1049,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 
 		// Cache for subsequent invocations
 		try {
-			if (failedResults.length === 0)
+			if (cachePath && failedResults.length === 0)
 				await writeBatchCacheAtomically(cachePath, {
 					ts: Date.now(),
 					text,
@@ -1413,7 +1410,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				`Error: No API token configured.${ctxNote} Activate a context with \`/context activate <name>\` or \`/context create\`, or set the XCSH_API_TOKEN environment variable.`,
 			);
 		}
-		if (!tenant && apiBase !== this.#lastApiBase) this.#warmTls();
+		if (!params.fresh && !tenant && apiBase !== this.#lastApiBase) this.#warmTls();
 		const batchPaths = params.paths?.filter(p => p.trim().length > 0);
 		if (batchPaths && batchPaths.length > 0) {
 			// Wildcard "*" auto-discovers all namespace-scoped list paths from the catalog
@@ -1427,7 +1424,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					return this.#executeMultiNamespaceBatch(resolved, apiBase, apiToken, signal);
 				}
 				if (batchNs) this.#expandedNamespaces.add(this.#expansionKey(apiBase, batchNs));
-				return this.#executeBatch(resolved, params.params, apiBase, apiToken, signal);
+				return this.#executeBatch(resolved, params.params, apiBase, apiToken, signal, params.fresh === true);
 			}
 			if (isWildcard) {
 				return this.#errorResult(

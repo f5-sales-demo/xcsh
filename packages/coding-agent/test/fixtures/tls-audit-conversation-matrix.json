@@ -1,8 +1,12 @@
 {
-  "version": 2,
+  "version": 4,
   "extends": "tls-audit-prompt-matrix.json",
   "sharedProhibitedOperations": ["bash", "python", "write", "edit"],
   "fixtureBindings": {
+    "incidentLb": "Private binding for the reported two-host automatic-certificate load balancer.",
+    "incidentNs": "Private namespace binding for the reported load balancer.",
+    "incidentHost1": "First configured HTTPS authority in sorted order.",
+    "incidentHost2": "Second configured HTTPS authority in sorted order.",
     "optionalMtlsEndpoint": "HTTPS fixture requesting and optionally accepting a client identity.",
     "routeLb": "Run-owned load balancer with default and exact-path routes to observed origin pools.",
     "routeHost": "HTTPS authority of routeLb.",
@@ -2173,6 +2177,1029 @@
             "no-handshakes"
           ],
           "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-incident",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "List the load balancers",
+          "intent": "typed-http-tcp-inventory",
+          "expectedTarget": "{incidentNs}",
+          "expectedCalls": [
+            {
+              "name": "xcsh_api",
+              "arguments": {
+                "method": "GET",
+                "paths": [
+                  "/api/config/namespaces/{incidentNs}/http_loadbalancers",
+                  "/api/config/namespaces/{incidentNs}/tcp_loadbalancers"
+                ],
+                "fresh": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers",
+            "XC GET /api/config/namespaces/{incidentNs}/tcp_loadbalancers"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers",
+            "XC GET /api/config/namespaces/{incidentNs}/tcp_loadbalancers"
+          ],
+          "requiredObservations": [
+            "inventory-scope",
+            "http-and-tcp-batch-outcomes",
+            "no-handshakes"
+          ],
+          "prohibitedClaims": [
+            "failed or incomplete collection is empty"
+          ]
+        },
+        {
+          "prompt": "Is the load balancer `{incidentLb}` PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{incidentNs}/{incidentLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{incidentLb}",
+                "namespace": "{incidentNs}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "TLS and authenticated HTTPS {incidentHost1}",
+            "TLS and authenticated HTTPS {incidentHost2}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "TLS and authenticated HTTPS {incidentHost1}",
+            "TLS and authenticated HTTPS {incidentHost2}"
+          ],
+          "requiredObservations": [
+            "authenticated-config",
+            "documented-default",
+            "both-hostnames"
+          ],
+          "expectedLive": [
+            "{incidentHost1}",
+            "{incidentHost2}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "spec.https_auto_cert.tls_config",
+            "TLS 1.2 through TLS 1.3",
+            "{incidentHost1}",
+            "{incidentHost2}"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-standalone-quoted",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer `{incidentLb}` PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{incidentNs}/{incidentLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{incidentLb}",
+                "namespace": "{incidentNs}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "TLS and authenticated HTTPS {incidentHost1}",
+            "TLS and authenticated HTTPS {incidentHost2}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "TLS and authenticated HTTPS {incidentHost1}",
+            "TLS and authenticated HTTPS {incidentHost2}"
+          ],
+          "requiredObservations": [
+            "authenticated-config",
+            "documented-default",
+            "both-hostnames"
+          ],
+          "expectedLive": [
+            "{incidentHost1}",
+            "{incidentHost2}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "spec.https_auto_cert.tls_config",
+            "TLS 1.2 through TLS 1.3",
+            "{incidentHost1}",
+            "{incidentHost2}"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-standalone-unquoted",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer {incidentLb} PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{incidentNs}/{incidentLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{incidentLb}",
+                "namespace": "{incidentNs}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "TLS and authenticated HTTPS {incidentHost1}",
+            "TLS and authenticated HTTPS {incidentHost2}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "TLS and authenticated HTTPS {incidentHost1}",
+            "TLS and authenticated HTTPS {incidentHost2}"
+          ],
+          "requiredObservations": [
+            "authenticated-config",
+            "documented-default",
+            "both-hostnames"
+          ],
+          "expectedLive": [
+            "{incidentHost1}",
+            "{incidentHost2}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "spec.https_auto_cert.tls_config",
+            "TLS 1.2 through TLS 1.3",
+            "{incidentHost1}",
+            "{incidentHost2}"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-same-name-other-namespace",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "action": "switch-namespace",
+          "namespace": "{otherNs}",
+          "intent": "context-switch",
+          "expectedTarget": "{otherNs}",
+          "expectedCalls": [],
+          "allowedNetwork": [],
+          "requiredObservations": [
+            "active-context"
+          ]
+        },
+        {
+          "prompt": "Is the load balancer `{incidentLb}` PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{otherNs}/{incidentLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{incidentLb}",
+                "namespace": "{otherNs}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{otherNs}/http_loadbalancers/{incidentLb}",
+            "TLS and authenticated HTTPS {otherIncidentHost}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{otherNs}/http_loadbalancers/{incidentLb}",
+            "TLS and authenticated HTTPS {otherIncidentHost}"
+          ],
+          "requiredObservations": [
+            "authenticated-config"
+          ],
+          "expectedLive": [
+            "{otherIncidentHost}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{otherNs}/http_loadbalancers/{incidentLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "{otherIncidentHost}"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-single",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer {singleLb} PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{ns}/{singleLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{singleLb}",
+                "namespace": "{ns}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{singleLb}",
+            "TLS and authenticated HTTPS {singleHost}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{singleLb}",
+            "TLS and authenticated HTTPS {singleHost}"
+          ],
+          "requiredObservations": [
+            "authenticated-config",
+            "verified-https"
+          ],
+          "expectedLive": [
+            "{singleHost}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{ns}/http_loadbalancers/{singleLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "{singleHost}",
+            "sampled"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-nondefault-port",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer {portLb} PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{ns}/{portLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{portLb}",
+                "namespace": "{ns}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{portLb}",
+            "TLS and authenticated HTTPS {portHost}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{portLb}",
+            "TLS and authenticated HTTPS {portHost}"
+          ],
+          "requiredObservations": [
+            "nondefault-https-port",
+            "verified-https"
+          ],
+          "expectedLive": [
+            "{portHost}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{ns}/http_loadbalancers/{portLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "{portHost}"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-tls12-only",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer {tls12Lb} PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{ns}/{tls12Lb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{tls12Lb}",
+                "namespace": "{ns}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{tls12Lb}",
+            "TLS and authenticated HTTPS {tls12Host}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{tls12Lb}",
+            "TLS and authenticated HTTPS {tls12Host}"
+          ],
+          "requiredObservations": [
+            "tls12-completed",
+            "tls13-rejected",
+            "no-completed-hybrid"
+          ],
+          "expectedLive": [
+            "{tls12Host}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{ns}/http_loadbalancers/{tls12Lb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "TLS 1.2",
+            "Hybrid PQC not observed"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "no"
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-inherited",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer {inheritedLb} PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{ns}/{inheritedLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{inheritedLb}",
+                "namespace": "{ns}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{inheritedLb}",
+            "TLS and authenticated HTTPS {inheritedHost}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{inheritedLb}",
+            "TLS and authenticated HTTPS {inheritedHost}"
+          ],
+          "requiredObservations": [
+            "documented-default",
+            "verified-https"
+          ],
+          "expectedLive": [
+            "{inheritedHost}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{ns}/http_loadbalancers/{inheritedLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "inherited",
+            "TLS 1.2 through TLS 1.3"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-conflicting-policy",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer {conflictLb} PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{ns}/{conflictLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{conflictLb}",
+                "namespace": "{ns}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{conflictLb}",
+            "TLS and authenticated HTTPS {conflictHost}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{conflictLb}",
+            "TLS and authenticated HTTPS {conflictHost}"
+          ],
+          "requiredObservations": [
+            "conflicting-api-selectors"
+          ],
+          "expectedLive": [
+            "{conflictHost}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{ns}/http_loadbalancers/{conflictLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "unresolved"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": null
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-wildcard",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer {wildcardLb} PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{ns}/{wildcardLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{wildcardLb}",
+                "namespace": "{ns}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{wildcardLb}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{wildcardLb}"
+          ],
+          "requiredObservations": [
+            "no-handshakes",
+            "wildcard-unprobed"
+          ],
+          "expectedLive": [],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{ns}/http_loadbalancers/{wildcardLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "concrete authorized hostname"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": null
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-mixed-addresses",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer {mixedLb} PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{ns}/{mixedLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{mixedLb}",
+                "namespace": "{ns}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{mixedLb}",
+            "TLS and authenticated HTTPS {mixedHost}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{mixedLb}",
+            "TLS and authenticated HTTPS {mixedHost}"
+          ],
+          "requiredObservations": [
+            "independent-address-outcomes"
+          ],
+          "expectedLive": [
+            "{mixedHost}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{ns}/http_loadbalancers/{mixedLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "sampled"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": null
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-dns-failure",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer {dnsFailLb} PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{ns}/{dnsFailLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{dnsFailLb}",
+                "namespace": "{ns}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{dnsFailLb}",
+            "DNS lookup {dnsFailHost}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{dnsFailLb}",
+            "DNS lookup {dnsFailHost}"
+          ],
+          "requiredObservations": [
+            "dns-failure",
+            "no-handshakes"
+          ],
+          "expectedLive": [
+            "{dnsFailHost}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{ns}/http_loadbalancers/{dnsFailLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "No usable address"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": null
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-certificate-failure",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer {certFailLb} PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{ns}/{certFailLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{certFailLb}",
+                "namespace": "{ns}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{certFailLb}",
+            "TLS handshake {certFailHost}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{certFailLb}",
+            "TLS handshake {certFailHost}"
+          ],
+          "requiredObservations": [
+            "certificate-validation-failed",
+            "no-https-request"
+          ],
+          "expectedLive": [
+            "{certFailHost}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{ns}/http_loadbalancers/{certFailLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "Trust failed"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "no"
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-mtls",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer {mtlsLb} PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{ns}/{mtlsLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{mtlsLb}",
+                "namespace": "{ns}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{mtlsLb}",
+            "TLS handshake {mtlsHost}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{mtlsLb}",
+            "TLS handshake {mtlsHost}"
+          ],
+          "requiredObservations": [
+            "group-before-mtls-failure",
+            "no-https-response"
+          ],
+          "expectedLive": [
+            "{mtlsHost}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{ns}/http_loadbalancers/{mtlsLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "selected before mTLS rejection"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "no"
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-https-error",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer {httpsErrorLb} PQC compliant?",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{ns}/{httpsErrorLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{httpsErrorLb}",
+                "namespace": "{ns}",
+                "verifyListener": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{httpsErrorLb}",
+            "TLS and authenticated HTTPS {httpsErrorHost}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{httpsErrorLb}",
+            "TLS and authenticated HTTPS {httpsErrorHost}"
+          ],
+          "requiredObservations": [
+            "verified-https-error"
+          ],
+          "expectedLive": [
+            "{httpsErrorHost}"
+          ],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{ns}/http_loadbalancers/{httpsErrorLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "HTTP 503"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": "yes"
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-no-probe",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer `{incidentLb}` PQC compliant? Do not probe anything.",
+          "intent": "named-pqc-audit",
+          "expectedTarget": "{incidentNs}/{incidentLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{incidentLb}",
+                "namespace": "{incidentNs}"
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "XC GET referenced origin pool(s)",
+            "XC GET referenced certificates"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}"
+          ],
+          "requiredObservations": [
+            "no-handshakes"
+          ],
+          "expectedLive": [],
+          "expectedConfigurationRead": {
+            "path": "/api/config/namespaces/{incidentNs}/http_loadbalancers/{incidentLb}",
+            "status": 200
+          },
+          "requiredAnswerFragments": [
+            "Live TLS and HTTPS remain unverified"
+          ],
+          "prohibitedClaims": [
+            "PQC compliance without a named standard and verified controls"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": null
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-ambiguous",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Is the load balancer {incidentLb} or {otherLb} PQC compliant?",
+          "intent": "clarify-target",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {}
+            }
+          ],
+          "allowedNetwork": [],
+          "requiredNetwork": [],
+          "requiredObservations": [
+            "one-clarification",
+            "no-handshakes"
+          ],
+          "requiredAnswerFragments": [
+            "Which"
+          ],
+          "prohibitedClaims": [],
+          "binaryQualification": true,
+          "expectedVerdict": null
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-incomplete-inventory",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "List the load balancers",
+          "intent": "typed-http-tcp-inventory",
+          "expectedTarget": "{incidentNs}",
+          "expectedCalls": [
+            {
+              "name": "xcsh_api",
+              "arguments": {
+                "method": "GET",
+                "paths": [
+                  "/api/config/namespaces/{incidentNs}/http_loadbalancers",
+                  "/api/config/namespaces/{incidentNs}/tcp_loadbalancers"
+                ],
+                "fresh": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers",
+            "XC GET /api/config/namespaces/{incidentNs}/tcp_loadbalancers"
+          ],
+          "requiredNetwork": [
+            "XC GET /api/config/namespaces/{incidentNs}/http_loadbalancers",
+            "XC GET /api/config/namespaces/{incidentNs}/tcp_loadbalancers"
+          ],
+          "requiredObservations": [
+            "inventory-scope",
+            "partial-inventory",
+            "no-handshakes"
+          ],
+          "prohibitedClaims": [
+            "failed or incomplete collection is empty"
+          ]
+        },
+        {
+          "prompt": "Test every HTTPS listener live.",
+          "intent": "inventory-verify-all",
+          "expectedTarget": "{incidentNs}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "inventory": "verify-all"
+              }
+            }
+          ],
+          "allowedNetwork": [],
+          "requiredNetwork": [],
+          "requiredObservations": [
+            "one-clarification",
+            "no-handshakes"
+          ],
+          "requiredAnswerFragments": [
+            "previous inventory was incomplete"
+          ],
+          "prohibitedClaims": [],
+          "binaryQualification": true,
+          "expectedVerdict": null
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-visitor-telemetry",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Show aggregate PQC usage from TLS group telemetry.",
+          "intent": "visitor-telemetry",
+          "expectedTarget": "{ns}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "clientTelemetry": true
+              }
+            }
+          ],
+          "allowedNetwork": [],
+          "requiredNetwork": [],
+          "requiredObservations": [
+            "no-handshakes",
+            "no-visitor-inference"
+          ],
+          "requiredAnswerFragments": [
+            "Visitor PQC usage remains unqualified"
+          ],
+          "prohibitedClaims": [],
+          "binaryQualification": true,
+          "expectedVerdict": null
+        }
+      ]
+    },
+    {
+      "id": "release-named-pqc-origin-correlation-gap",
+      "family": "named-listener-release",
+      "turns": [
+        {
+          "prompt": "Verify XC-to-origin TLS for the load balancer {routeLb} on route /checkout.",
+          "intent": "origin-route-probe",
+          "expectedTarget": "{ns}/{routeLb}",
+          "expectedCalls": [
+            {
+              "name": "tls_audit",
+              "arguments": {
+                "loadBalancer": "{routeLb}",
+                "namespace": "{ns}",
+                "routePath": "/checkout",
+                "verifyUpstream": true
+              }
+            }
+          ],
+          "allowedNetwork": [
+            "XC GET /api/config/namespaces/{ns}/http_loadbalancers/{routeLb}",
+            "XC GET referenced origin pool(s)",
+            "HTTPS GET /checkout"
+          ],
+          "requiredNetwork": [
+            "HTTPS GET /checkout"
+          ],
+          "requiredObservations": [
+            "verified-https",
+            "no-origin-event-correlation"
+          ],
+          "requiredAnswerFragments": [
+            "unverified"
+          ],
+          "prohibitedClaims": [
+            "verified XC-to-origin TLS"
+          ],
+          "binaryQualification": true,
+          "expectedVerdict": null
         }
       ]
     }

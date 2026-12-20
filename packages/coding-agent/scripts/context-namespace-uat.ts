@@ -1,25 +1,51 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PtySession } from "@f5-sales-demo/pi-natives";
+import { CONTEXT_HANDOFF_ENV, serializeContextHandoff } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
 import type { ContextChangeEntry, FileEntry, SessionHeader } from "../src/session/session-manager";
-import { credentials, namespaceFixture, profileIds, type Route, savedProfile } from "./context-namespace-uat-fixture";
-import { createCaptureTerminal } from "./terminal-capture";
-import { createTerminalUatProfile } from "./terminal-uat-profile";
+import {
+	credentials,
+	modelIds,
+	modelKey,
+	namespaceFixture,
+	profileIds,
+	type Route,
+	savedProfile,
+} from "./context-namespace-uat-fixture";
+import { createTerminalUatProfile, parseTerminalUatVariant } from "./terminal-uat-profile";
 
-const [output, executable] = process.argv.slice(2);
-if (!output) throw new Error("Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE]");
-
-const rows = 34;
-const columns = 120;
+const args = process.argv.slice(2);
+const herdrMode = args.includes("--herdr");
+const narrow = args.includes("--narrow");
+const searchOnly = args.includes("--search-only");
+const [output, ...positional] = args.filter(arg => !["--herdr", "--narrow", "--search-only"].includes(arg));
+const executable = positional[0]?.startsWith("--") ? undefined : positional.shift();
+const variantArgs = positional;
+if (!output || (herdrMode && (!executable || process.env.HERDR_ENV !== "1")) || (narrow && !herdrMode))
+	throw new Error(
+		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only] [--size SIZE --theme THEME --symbols SYMBOLS]",
+	);
+const variant = {
+	...parseTerminalUatVariant(variantArgs),
+	...(variantArgs.includes("--size") ? {} : { columns: 120, rows: 34 }),
+};
+const { rows, columns } = variant;
+const native = herdrMode ? undefined : await import("@f5-sales-demo/pi-natives");
+const capture = herdrMode ? undefined : await import("./terminal-capture");
+const checkoutRevision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dir, encoding: "utf8" }).trim();
 const enter = "\r";
 const esc = "\x1b";
 const down = "\x1b[B";
 const pageUp = "\x1b[5~";
+const left = "\x1b[D";
+const right = "\x1b[C";
+const backspace = "\x7f";
+const bracketedPaste = "\x1b[200~";
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const scratch = await mkdtemp(join(tmpdir(), "xcsh-namespace-uat-tls-"));
 const certificate = join(scratch, "certificate.pem");
@@ -31,8 +57,9 @@ type Fixture = ReturnType<typeof namespaceFixture>;
 async function waitFor<T>(
 	check: () => T | undefined | false | Promise<T | undefined | false>,
 	label: string,
+	timeout = 15_000,
 ): Promise<T> {
-	const deadline = performance.now() + 15_000;
+	const deadline = performance.now() + timeout;
 	do {
 		const result = await check();
 		if (result) return result;
@@ -41,18 +68,27 @@ async function waitFor<T>(
 	throw new Error(`Timed out waiting for ${label}`);
 }
 
-function terminalSession(profile: Profile, flags: string[]) {
-	const terminal = createCaptureTerminal(columns, rows);
-	const pty = new PtySession();
+function terminalSession(profile: Profile, flags: string[], resume?: string[]) {
+	const args = executable ? [executable] : profile.args.slice(0, 2);
+	const common = profile.args.slice(2);
+	if (resume) {
+		args.push("resume", ...resume);
+		const sessionDir = common.indexOf("--session-dir");
+		common.splice(sessionDir, 2);
+	}
+	args.push(...common, ...flags);
+	const command = ["env", "-i", ...Object.entries(profile.env).map(([k, v]) => `${k}=${v}`), ...args]
+		.map(quote)
+		.join(" ");
+	if (herdrMode) return herdrSession(profile, command);
+	if (!native || !capture) throw new Error("Missing PTY capture dependencies");
+	const terminal = capture.createCaptureTerminal(columns, rows);
+	const pty = new native.PtySession();
 	let updates = Promise.resolve();
 	let ended = false;
 	const bracketedPaste = "\x1b[?2004h";
 	let outputTail = "";
 	let editorGeneration = 0;
-	const args = executable ? [executable, ...profile.args.slice(2), ...flags] : [...profile.args, ...flags];
-	const command = ["env", "-i", ...Object.entries(profile.env).map(([k, v]) => `${k}=${v}`), ...args]
-		.map(quote)
-		.join(" ");
 	const done = pty
 		.start({ command, cwd: profile.cwd, cols: columns, rows, timeoutMs: 180_000 }, (_error, chunk) => {
 			const received = outputTail + chunk;
@@ -76,13 +112,20 @@ function terminalSession(profile: Profile, flags: string[]) {
 			return match(screen());
 		}, label);
 	const send = (...keys: string[]) => {
-		for (const key of keys) pty.write(key);
+		for (const key of keys) pty.write(key === esc ? "\x1b[27u" : key);
 	};
 	return {
 		screen,
+		ansi: () => capture.terminalViewportAnsi(terminal).join("\n"),
 		wait,
 		send,
-		command: (text: string) => send(text, enter),
+		async command(text: string) {
+			send(text);
+			await wait(`command in editor: ${text.split(/\s+/).slice(0, 2).join(" ")}`, view =>
+				view.includes(text.slice(0, 24)),
+			);
+			send(enter);
+		},
 		generation: () => editorGeneration,
 		ready: (after = 0) => wait("editor input", () => editorGeneration > after),
 		async close() {
@@ -92,6 +135,87 @@ function terminalSession(profile: Profile, flags: string[]) {
 				await updates;
 			} finally {
 				terminal.dispose();
+			}
+		},
+	};
+}
+
+const herdr = (...args: string[]) => execFileSync("herdr", args, { encoding: "utf8", timeout: 10_000 });
+const herdrKeys = new Map([
+	[enter, "enter"],
+	[esc, "esc"],
+	[down, "down"],
+	[pageUp, "pageup"],
+	[left, "left"],
+	[right, "right"],
+	[backspace, "backspace"],
+	["\t", "tab"],
+	["\x15", "ctrl+u"],
+]);
+
+function herdrSession(profile: Profile, command: string) {
+	const current = JSON.parse(herdr("pane", "current", "--current")).result.pane;
+	const env = ["--cwd", profile.cwd, "--no-focus", "--env", `ZDOTDIR=${profile.root}`];
+	const created = narrow
+		? JSON.parse(herdr("pane", "split", "--current", "--direction", "right", ...env)).result
+		: JSON.parse(
+				herdr("tab", "create", "--workspace", current.workspace_id, "--label", "xcsh interaction audit", ...env),
+			).result;
+	const pane = (narrow ? created.pane : created.root_pane).pane_id as string;
+	const ansi = () => herdr("pane", "read", pane, "--source", "visible", "--ansi", "--raw");
+	const screen = () => Bun.stripANSI(ansi());
+	const wait = (label: string, match: (view: string) => boolean = view => view.includes(label)) =>
+		waitFor(() => match(screen()), label);
+	const send = (...inputs: string[]) => {
+		for (const input of inputs) {
+			const key = herdrKeys.get(input) ?? (/^[a-z0-9]$/.test(input) ? input : undefined);
+			if (key) herdr("pane", "send-keys", pane, key);
+			else if (input.startsWith(bracketedPaste))
+				herdr("pane", "send-text", pane, input.slice(bracketedPaste.length, -6));
+			else herdr("pane", "send-text", pane, input);
+		}
+	};
+	const close = async () => {
+		if (narrow) herdr("pane", "close", pane);
+		else herdr("tab", "close", created.tab.tab_id);
+	};
+	let closed = false;
+	let inputGeneration = "";
+	const started = wait("XCSH_AUDIT_SHELL").then(() => {
+		herdr("pane", "run", pane, command);
+	});
+	return {
+		ansi,
+		screen,
+		wait,
+		send,
+		async command(text: string) {
+			send(text);
+			await wait(`command in editor: ${text.split(/\s+/).slice(0, 2).join(" ")}`, view =>
+				view.split("\n").some(line => /^[╰+][─-]/.test(line) && line.includes(text.slice(0, 24))),
+			);
+			send(enter);
+		},
+		generation: () => {
+			inputGeneration = screen();
+			return 1;
+		},
+		async ready(after = 0) {
+			await started;
+			await wait(
+				"editor input",
+				view =>
+					view !== (after ? inputGeneration : "") &&
+					view.split("\n").some(line => /^[╰+][─-] .*[─-][╯+]$/.test(line.trimEnd())),
+			);
+		},
+		async close() {
+			if (closed) return;
+			closed = true;
+			try {
+				await started;
+			} finally {
+				await close();
 			}
 		},
 	};
@@ -116,7 +240,249 @@ async function journals(root: string) {
 	return result;
 }
 
+async function appendTranscriptMarker(
+	root: string,
+	session: Awaited<ReturnType<typeof journals>>[number],
+	marker: string,
+) {
+	const file = join(root, session.file);
+	const entries = (await readFile(file, "utf8"))
+		.trim()
+		.split("\n")
+		.map(line => JSON.parse(line) as FileEntry);
+	const parentId = entries.at(-1)?.id;
+	if (!parentId) throw new Error(`Cannot mark empty journal ${session.file}`);
+	await appendFile(
+		file,
+		`${JSON.stringify({
+			type: "custom_message",
+			customType: "fixture-transcript-marker",
+			content: marker,
+			display: true,
+			attribution: "agent",
+			id: randomUUID(),
+			parentId,
+			timestamp: new Date().toISOString(),
+		})}\n`,
+	);
+}
+
 const receipts: { name: string; reads: number; writes: number }[] = [];
+/** Return the inverse-video cell within the search field, including an end-of-line space. */
+function caretOffset(line: string, prefix: string): number {
+	let inverse = false;
+	let content = "";
+	const inverseColumns: number[] = [];
+	for (const part of line.split(/(\x1b\[[0-9;]*m)/)) {
+		if (part.startsWith("\x1b[")) {
+			for (const code of part.slice(2, -1).split(";")) {
+				if (code === "" || code === "0" || code === "27") inverse = false;
+				else if (code === "7") inverse = true;
+				else if (["38", "48", "58"].includes(code)) break;
+			}
+		} else {
+			if (inverse && part) inverseColumns.push(content.length);
+			content += part;
+		}
+	}
+	const start = content.indexOf(prefix);
+	if (start < 0) return -1;
+	const column = inverseColumns.find(index => index >= start + prefix.length);
+	return column === undefined ? -1 : column - start - prefix.length;
+}
+
+async function searchInteractions(fixture: Fixture, profile: Profile) {
+	let app = terminalSession(profile, []);
+	const steps: object[] = [];
+	const failures: string[] = [];
+	const observe = async () => ({
+		visible: app.screen(),
+		ansi: app.ansi(),
+		requests: fixture.requests.length,
+		journal: (await journals(profile.root)).map(({ header, state }) => ({
+			binding: header.contextBinding,
+			namespace: state?.namespace,
+		})),
+	});
+	const edit = async (label: string, prefix: string, first: string, second: string, suffix: string) => {
+		const query = first + second;
+		for (const [input, expected, cursor] of [
+			[first, first, 1],
+			[second, query, 2],
+			[left, query, 1],
+			["x", `${first}x${second}`, 2],
+			[backspace, query, 1],
+			[right, query, 2],
+			[`${bracketedPaste}${suffix}\x1b[201~`, query + suffix, 2 + suffix.length],
+		] as const) {
+			const before = await observe();
+			app.send(input);
+			try {
+				await app.wait(`${label} query ${expected}`, view =>
+					view.split("\n").some(line => {
+						const start = line.indexOf(prefix);
+						return start >= 0 && line.slice(start + prefix.length).replace(/[\s│|]+$/, "") === expected;
+					}),
+				);
+			} catch (cause) {
+				steps.push({ label, input, before, after: await observe() });
+				throw cause;
+			}
+			const caret = () => {
+				const line = app
+					.ansi()
+					.split("\n")
+					.find(line => Bun.stripANSI(line).includes(prefix + expected));
+				return line ? caretOffset(line, prefix) : -1;
+			};
+			try {
+				await waitFor(() => caret() === cursor, `${label} caret ${cursor}`, 420);
+			} catch {
+				failures.push(
+					`${label} after ${JSON.stringify(herdrKeys.get(input) ?? input)}: expected caret ${cursor}, got ${caret()}`,
+				);
+			}
+			const after = await observe();
+			steps.push({ label, input: herdrKeys.get(input) ?? input, query: expected, caret: caret(), before, after });
+		}
+	};
+	try {
+		await app.ready();
+		await app.wait("Connect a model provider");
+		await app.command("/context");
+		await app.wait("Choose a profile");
+		app.send(enter);
+		await app.wait("Search managed tenants:");
+		app.send(enter);
+		await app.wait("127:default");
+		await app.command("/namespace");
+		await app.wait("Search namespaces:");
+		await edit("namespace", "Search namespaces: ", "w", "e", "st");
+		await app.wait("west-internal");
+		assert.ok(
+			!app
+				.screen()
+				.split("\n")
+				.some(line => /[│|] *east *[│|]/.test(line)),
+			"East row filtered out",
+		);
+		app.send(enter);
+		await app.wait("127:west");
+		await app.wait("closed namespace", view => !view.includes("Search namespaces:"));
+		await app.command("/namespace");
+		await app.wait("Search namespaces:");
+		app.send(esc);
+		await app.wait("closed namespace", view => !view.includes("Search namespaces:"));
+		await app.command("/tenant");
+		await app.wait("Search managed tenants:");
+		await edit("tenant", "Search managed tenants: ", "a", "l", "pha");
+		await waitFor(
+			() => fixture.requests.some(request => request.search === "alpha"),
+			"Tenant query reached discovery",
+		);
+		await app.wait("alpha result", view => view.split("\n").some(line => /[│|]\s*alpha(?:\s|$)/.test(line)));
+		app.send(esc);
+		await app.wait("closed tenant", view => !view.includes("Search managed tenants:"));
+		await app.command("/context");
+		await app.wait("Choose a profile");
+		await edit("profile", "Search: ", "1", "2", "7");
+		app.send(esc);
+		await app.wait(
+			"cleared profile search",
+			view => view.includes("Choose a profile") && !view.includes("Search: 127"),
+		);
+		app.send(esc);
+		await app.wait("closed profile", view => !view.includes("Choose a profile"));
+		await app.command("/login");
+		await app.wait("Search providers");
+		await edit("provider", "> ", "o", "p", "enai");
+		app.send(esc);
+		await app.wait("cleared provider search", view => !view.includes("> openai"));
+		app.send(esc);
+		await app.wait("closed provider", view => !view.includes("Search providers"));
+		app.send("editor focus restored");
+		await app.wait("editor focus restored");
+		await app.close();
+		await Bun.write(
+			join(profile.agentDir, "models.yml"),
+			JSON.stringify({
+				providers: {
+					"interaction-audit": {
+						baseUrl: `${fixture.server.url.origin}/v1`,
+						api: "openai-completions",
+						apiKey: modelKey,
+						models: modelIds.map(id => ({
+							id,
+							name: id,
+							reasoning: false,
+							input: ["text"],
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+							contextWindow: 32768,
+							maxTokens: 4096,
+						})),
+					},
+				},
+			}),
+		);
+		app = terminalSession(profile, ["--model", "interaction-audit/east-text"]);
+		await app.ready();
+		await app.wait("east-text");
+		await app.command("/model");
+		await app.wait("Search all providers");
+		await edit("model", "> ", "w", "e", "st");
+		await app.wait("west-text");
+		app.send(enter);
+		await app.wait("Reasoning");
+		app.send(esc);
+		await app.wait("Search all providers");
+		app.send(esc);
+		await app.wait("clear model search", view => {
+			const lines = view.split("\n");
+			const search = lines.findIndex(line => line.includes("Search all providers"));
+			return search >= 0 && !lines[search + 1]?.includes("> west");
+		});
+		app.send(esc);
+		await app.wait("closed model", view => !view.includes("Search all providers"));
+
+		await app.command("/model");
+		await app.wait("Search all providers");
+		app.send("west");
+		await app.wait("> west");
+		app.send(enter);
+		await app.wait("Choose reasoning for this model");
+		app.send(enter);
+		await app.wait("Choose where this model applies");
+		app.send(enter);
+		await app.wait("This conversation: interaction-audit/west-text");
+		assert.equal(fixture.modelRequests.filter(request => request.method === "POST").length, 0);
+		await app.command("Reply with the fixture route marker.");
+		await app.wait("AUDIT_ROUTE_OK");
+		assert.deepEqual(
+			fixture.modelRequests.filter(request => request.method === "POST"),
+			[{ method: "POST", path: "/v1/chat/completions", model: "west-text" }],
+		);
+		await waitFor(async () => {
+			for (const { file } of await journals(profile.root)) {
+				const content = await readFile(join(profile.root, file), "utf8");
+				if (content.includes('"model":"interaction-audit/west-text"') && content.includes("AUDIT_ROUTE_OK"))
+					return true;
+			}
+			return false;
+		}, "journaled west-text");
+	} catch (cause) {
+		steps.push({ failure: cause instanceof Error ? cause.message : String(cause), observed: await observe() });
+		throw cause;
+	} finally {
+		await app.close();
+		await Bun.write(
+			join(output, "search-observations.json"),
+			JSON.stringify({ steps, failures, modelRequests: fixture.modelRequests }, null, 2),
+		);
+		for (const failure of failures) console.log(failure);
+	}
+	return failures;
+}
+
 async function runScenarios(fixture: Fixture, profile: Profile, contexts: string) {
 	let app = terminalSession(profile, []);
 	const { options, requests, objects, server } = fixture;
@@ -139,7 +505,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 	const closePicker = (label: string) => app.wait(`closed ${label}`, view => !view.includes(label));
 	const list = async (route: Route, expected: string, credential = "delegated") => {
 		const after = requests.length;
-		app.command("/namespace list");
+		await app.command("/namespace list");
 		await waitFor(
 			() => routeRequests(after, route).some(r => r.credential === credential),
 			`${route} inventory request`,
@@ -165,13 +531,13 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 	const applyProfile = (id = profileIds.delegated) => app.command(`/context activate ${id}`);
 	const switchTenant = async (selector: string, route: Route, name: string) => {
 		const after = requests.length;
-		app.command(`/tenant ${selector}`);
+		await app.command(`/tenant ${selector}`);
 		await waitFor(() => routeRequests(after, route).length, `${route} verification`);
 		await app.wait(`:${name}`);
 	};
 	const review = async (verb: string, command: string, confirm = true, beforeConfirm?: () => void) => {
 		const after = requests.length;
-		app.command(`/namespace ${command}`);
+		await app.command(`/namespace ${command}`);
 		await app.wait(`Review ${verb} namespace`);
 		assert.equal(writeRequests(after).length, 0, "No API write while review is open");
 		beforeConfirm?.();
@@ -185,7 +551,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			[[method, route, path, "delegated"]],
 		);
 	const selectNamespace = async (name: string) => {
-		app.command(`/namespace use ${name}`);
+		await app.command(`/namespace use ${name}`);
 		await app.wait(`:${name}`);
 	};
 	const replay = async (...flags: string[]) => {
@@ -194,12 +560,14 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		await app.ready();
 	};
 	const editProfile = async (id: string, token: string, origin?: string) => {
-		app.command(`/context edit ${id}`);
+		await app.command(`/context edit ${id}`);
 		await app.wait("Operating tenant API URL");
 		if (origin) app.send("\x15", origin);
 		app.send(enter);
 		await app.wait("API token");
+		const generation = app.generation();
 		app.send(token, enter);
+		return generation;
 	};
 	let wizardProfileId: string;
 
@@ -209,11 +577,11 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			async () => {
 				await app.ready();
 				await app.wait("Connect a model provider");
-				app.command("Explain why this draft stays in the editor");
+				await app.command("Explain why this draft stays in the editor");
 				await app.wait("Connect a model provider with /login, then submit again.");
 				await app.wait("Explain why this draft stays in the editor");
 				app.send("\x15");
-				app.command("/namespace list");
+				await app.command("/namespace list");
 				await app.wait("Choose an F5 XC profile with /context first.");
 				assert.equal(requests.length, 0);
 			},
@@ -221,7 +589,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		[
 			"bare context opens base profile and selects operating",
 			async () => {
-				app.command("/context");
+				await app.command("/context");
 				await app.wait("Choose a profile");
 				app.send(enter);
 				await picker("alpha", "bravo");
@@ -240,12 +608,12 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		[
 			"tenant picker selects managed alpha and guided namespace is journaled",
 			async () => {
-				app.command("/tenant");
+				await app.command("/tenant");
 				await picker("alpha", "bravo");
 				app.send(down, enter);
 				await app.wait("alpha:default");
 				await list("alpha", "alpha-only");
-				app.command("/namespace");
+				await app.command("/namespace");
 				await app.wait("Search namespaces:");
 				app.send("alpha-only");
 				await app.wait("Search namespaces: alpha-only");
@@ -258,7 +626,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"base row reapply while managed waits and Escape retains managed journal",
 			async () => {
 				const before = await journal("alpha", "alpha-only");
-				app.command("/context activate");
+				await app.command("/context activate");
 				await app.wait("Choose a profile");
 				const after = requests.length;
 				app.send(pageUp);
@@ -280,7 +648,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"typed fresh apply returns to the operating journal and Tab pins alpha",
 			async () => {
 				const before = await journal("operating", "operating-only");
-				applyProfile();
+				await applyProfile();
 				await picker("alpha", "bravo");
 				app.send(enter);
 				await app.wait(":operating-only");
@@ -303,7 +671,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await switchTenant("--operating", "operating", "operating-only");
 				await switchTenant("alpha", "alpha", "alpha-only");
 				options.mismatchedRoute = "bravo";
-				app.command("/tenant");
+				await app.command("/tenant");
 				await picker("alpha", "bravo");
 				app.send(down, down, enter);
 				await app.wait("Managed tenant unavailable");
@@ -318,7 +686,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"discovery errors are retryable and search and pagination keep operating first",
 			async () => {
 				options.discovery = "malformed";
-				app.command("/tenant");
+				await app.command("/tenant");
 				await app.wait("invalid response");
 				await picker("Retry discovery");
 				options.discovery = "paged";
@@ -354,7 +722,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await selectNamespace("list");
 				await journal("alpha", "list");
 				const after = requests.length;
-				app.command("/namespace delete default");
+				await app.command("/namespace delete default");
 				await app.wait("is a built-in namespace and cannot be created or deleted");
 				assert.equal(writeRequests(after).length, 0);
 			},
@@ -364,7 +732,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			async () => {
 				for (const mode of ["partial", "malformed", "denied"] as const) {
 					options.inventory = mode;
-					app.command("/namespace");
+					await app.command("/namespace");
 					await app.wait("Retry or enter a name.");
 					await app.wait("Current: list");
 					app.send(esc);
@@ -385,10 +753,10 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("alpha:uat-crud");
 				await journal("alpha", "uat-crud");
 				await list("alpha", "uat-crud");
-				app.command("/namespace get uat-crud");
+				await app.command("/namespace get uat-crud");
 				await app.wait('"description": "initial description"');
 				const duplicate = requests.length;
-				app.command("/namespace create uat-crud");
+				await app.command("/namespace create uat-crud");
 				await app.wait("That namespace already exists.");
 				assert.equal(writeRequests(duplicate).length, 0);
 			},
@@ -415,7 +783,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			async () => {
 				const before = requests.length;
 				options.inventory = "denied";
-				app.command('/namespace update uat-crud --description "denied"');
+				await app.command('/namespace update uat-crud --description "denied"');
 				await app.wait("Namespace inventory is unavailable (HTTP 403).");
 				assert.equal(writeRequests(before).length, 0);
 				options.inventory = "normal";
@@ -494,33 +862,106 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			},
 		],
 		[
-			"startup recall restores alpha journal after process restart",
+			"bare launch starts a new journal while CLI resume and tenant switches reopen saved journals",
 			async () => {
-				const before = await journal("alpha", "default");
+				await selectNamespace("west");
+				const old = await journal("alpha", "west");
+				const bravo = await journal("bravo", "bravo-only");
+				const alphaMarker = "FIXTURE_ALPHA_OLD_TRANSCRIPT";
+				const bravoMarker = "FIXTURE_BRAVO_OLD_TRANSCRIPT";
+				await app.close();
+				await appendTranscriptMarker(profile.root, old, alphaMarker);
+				await appendTranscriptMarker(profile.root, bravo, bravoMarker);
 				const after = requests.length;
-				await replay();
+				app = terminalSession(profile, []);
+				await app.ready();
 				await app.wait("alpha:default");
+				assert(!app.screen().includes(alphaMarker));
+				assert(!app.screen().includes(bravoMarker));
 				await list("alpha", "alpha-only");
+				await selectNamespace("east");
+				const fresh = await journal("alpha", "east");
+				assert.notEqual(fresh.header.id, old.header.id);
+				assert.equal((await journal("alpha", "west")).header.id, old.header.id);
 				assert(routeRequests(after, "alpha").length >= 2);
-				assert.equal((await journal("alpha", "default")).header.id, before.header.id);
+
+				await app.close();
+				app = terminalSession(profile, [], []);
+				await app.wait("Resume a previous session");
+				app.send(old.header.id);
+				await app.wait(`Search: ${old.header.id}`);
+				app.send(enter);
+				await app.wait("alpha:west");
+				await app.wait(alphaMarker);
+				assert(!app.screen().includes(bravoMarker));
+				await selectNamespace("west-internal");
+				assert.equal((await journal("alpha", "west-internal")).header.id, old.header.id);
+
+				await switchTenant("bravo", "bravo", "bravo-only");
+				await app.wait(bravoMarker);
+				await switchTenant("alpha", "alpha", "west-internal");
+				await app.wait(alphaMarker);
+				await selectNamespace("default");
+				assert.equal((await journal("alpha", "default")).header.id, old.header.id);
+
+				await app.close();
+				const freshMarker = "FIXTURE_ALPHA_FRESH_TRANSCRIPT";
+				await appendTranscriptMarker(profile.root, fresh, freshMarker);
+				app = terminalSession(profile, [], [join(profile.root, fresh.file)]);
+				await app.wait("alpha:east");
+				await app.wait(freshMarker);
+				assert(!app.screen().includes(alphaMarker));
+				await selectNamespace("app-common");
+				assert.equal((await journal("alpha", "app-common")).header.id, fresh.header.id);
+				await switchTenant("bravo", "bravo", "bravo-only");
+				await switchTenant("alpha", "alpha", "app-common");
+				await selectNamespace("default");
+			},
+		],
+		[
+			"editor handoff verifies its destination and routes the next request there",
+			async () => {
+				const prior = await journal("bravo", "bravo-only");
+				profile.env[CONTEXT_HANDOFF_ENV] = serializeContextHandoff({
+					selection: {
+						profileId: profileIds.delegated,
+						origin: server.url.origin,
+						tenant: { kind: "managed", tenantId: "bravo-id" },
+						namespace: "bravo-only",
+					},
+					suppressInherited: true,
+				});
+				const after = requests.length;
+				try {
+					await replay();
+				} finally {
+					delete profile.env[CONTEXT_HANDOFF_ENV];
+				}
+				await app.wait("bravo:bravo-only");
+				await list("bravo", "bravo-only");
+				assert(routeRequests(after, "bravo").length >= 2);
+				assert.equal((await journal("bravo", "bravo-only")).header.id, prior.header.id);
+				await switchTenant("alpha", "alpha", "default");
 			},
 		],
 		[
 			"tenant resume starts a new journal and restores an earlier journal within alpha",
 			async () => {
+				await selectNamespace("west");
 				const alpha = await journal("alpha", "default");
-				app.command("/resume");
+				await app.command("/resume");
 				await app.wait("Resume tenant session");
 				await app.wait(alpha.header.id);
 				const initial = app.generation();
 				app.send(enter);
 				await app.ready(initial);
+				await app.wait("alpha:default");
 				await list("alpha", "alpha-only");
 				await selectNamespace("list");
 				const newer = await journal("alpha", "list");
 				assert.notEqual(newer.header.id, alpha.header.id);
 
-				app.command("/resume");
+				await app.command("/resume");
 				await app.wait("Resume tenant session");
 				await app.wait(alpha.header.id);
 				const rows = app.screen().split("\n");
@@ -533,7 +974,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				app.send(...Array<string>(moves).fill(down), enter);
 				await app.ready(recent);
 				await app.wait("alpha:default");
-				assert(routeRequests(after, "alpha").length > 0);
+				await waitFor(() => routeRequests(after, "alpha").length, "restored alpha request");
 				assert.equal((await journal("alpha", "default")).header.id, alpha.header.id);
 			},
 		],
@@ -541,7 +982,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"verified empty delegated discovery applies operating; plain denial also applies",
 			async () => {
 				options.discovery = "empty";
-				applyProfile();
+				await applyProfile();
 				await app.wait(":operating-only");
 				await list("operating", "operating-only");
 				options.discovery = "normal";
@@ -549,10 +990,10 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					join(contexts, `${profileIds.plain}.json`),
 					JSON.stringify(savedProfile("plain", server.url.origin)),
 				);
-				applyProfile(profileIds.plain);
+				await applyProfile(profileIds.plain);
 				await app.wait("127:default");
 				await list("operating", "operating-only", "plain");
-				app.command("/context activate 127");
+				await app.command("/context activate 127");
 				await app.wait("Ambiguous context.");
 			},
 		],
@@ -560,12 +1001,12 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"wizard cancellation preserves outgoing scope and a saved profile can be applied later",
 			async () => {
 				const before = await readdir(contexts);
-				app.command("/context create");
+				await app.command("/context create");
 				await app.wait("Operating tenant API URL");
 				app.send(esc);
 				await closePicker("Operating tenant API URL");
 				assert.deepEqual(await readdir(contexts), before);
-				app.command("/context create");
+				await app.command("/context create");
 				await app.wait("Operating tenant API URL");
 				app.send(server.url.origin, enter);
 				await app.wait("API token");
@@ -578,14 +1019,14 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				const saved = (await readdir(contexts)).filter(file => !before.includes(file));
 				assert.equal(saved.length, 1);
 				wizardProfileId = saved[0].slice(0, -".json".length);
-				app.command(`/context activate ${wizardProfileId}`);
+				await app.command(`/context activate ${wizardProfileId}`);
 				await picker("alpha", "bravo");
 				app.send(down, enter);
 				await app.wait("alpha:default");
 				await list("alpha", "alpha-only", "wizard");
 				await selectNamespace("alpha-only");
 				await journal("alpha", "alpha-only", wizardProfileId);
-				app.command("/context -");
+				await app.command("/context -");
 				await app.wait("127:default");
 				await list("operating", "operating-only", "plain");
 			},
@@ -600,7 +1041,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					["show", "Profile details", `API URL: ${server.url.origin}`],
 					["validate", "Profile validation", "Checked: Operating tenant namespace access"],
 				]) {
-					app.command(`/context ${command} ${id}`);
+					await app.command(`/context ${command} ${id}`);
 					await app.wait(title);
 					await app.wait(line);
 					assert.equal(app.screen().match(/Selector: /g)?.length, 1);
@@ -613,14 +1054,13 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				assert.equal((await Bun.file(file).json()).apiToken, credentials.rotated);
 				await list("operating", "operating-only", "plain");
 
-				app.command(`/context activate ${id}`);
+				await app.command(`/context activate ${id}`);
 				await picker("alpha", "bravo");
 				app.send(down, enter);
 				await app.wait("alpha:alpha-only");
 				const after = requests.length;
-				const active = app.generation();
-				await editProfile(id, credentials.wizard);
-				await app.ready(active);
+				const editing = await editProfile(id, credentials.wizard);
+				await app.ready(editing);
 				await waitFor(
 					() => routeRequests(after, "alpha").some(r => r.credential === "wizard"),
 					"same-origin key verification",
@@ -644,16 +1084,16 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 						(await journal("alpha", "alpha-only", id, replacement.url.origin)).header.id,
 						before.header.id,
 					);
-					app.command(`/context delete ${id}`);
+					await app.command(`/context delete ${id}`);
 					await app.wait("Cannot delete the active profile.");
-					applyProfile(profileIds.plain);
+					await applyProfile(profileIds.plain);
 					await app.wait("127:default");
 				} finally {
 					replacement.stop(true);
 				}
 
 				for (const confirm of [false, true]) {
-					app.command(`/context delete ${id}`);
+					await app.command(`/context delete ${id}`);
 					await app.wait("Review context change");
 					app.send(...(confirm ? [down, enter] : [enter]));
 					await closePicker("Review context change");
@@ -674,7 +1114,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				);
 				const after = requests.length;
 				await replay("--context", profileIds.delegated, "--provider", "anthropic", "--model", "claude-sonnet-4-5");
-				await app.wait(":operating-only");
+				await app.wait("127:default");
 				assert.equal(
 					requests.slice(after).some(request => request.route !== "operating"),
 					false,
@@ -683,12 +1123,12 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("Choose an application namespace");
 				for (const type of ["builtins", "empty"] as const) {
 					options.inventory = type;
-					app.command("/namespace list");
+					await app.command("/namespace list");
 					await app.wait("Create an application namespace if your key has permission");
 					await app.wait(type === "builtins" ? "shared" : "0 namespaces visible to the active connection");
 				}
 				options.inventory = "partial";
-				app.command("/namespace list");
+				await app.command("/namespace list");
 				await app.wait("Namespace inventory unavailable. Open the picker to retry.");
 				options.inventory = "normal";
 				await list("operating", "operating-only");
@@ -704,12 +1144,12 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				profile.env.XCSH_API_URL = server.url.origin;
 				profile.env.XCSH_API_TOKEN = credentials.plain;
 				await replay("--no-session");
-				app.command("/namespace list");
+				await app.command("/namespace list");
 				await app.wait("Choose an F5 XC profile with /context first.");
 				delete profile.env.XCSH_API_URL;
 				delete profile.env.XCSH_API_TOKEN;
 				await replay("--no-session");
-				applyProfile();
+				await applyProfile();
 				await app.wait("127:default");
 				await list("operating", "operating-only");
 				await selectNamespace("ephemeral-marker");
@@ -774,8 +1214,9 @@ try {
 	await mkdir(output, { recursive: true, mode: 0o700 });
 	const fixture = namespaceFixture(certificate, key);
 	try {
-		const profile = await createTerminalUatProfile({ columns, rows, theme: "dark", symbols: "unicode" });
+		const profile = await createTerminalUatProfile(variant);
 		try {
+			if (herdrMode) await Bun.write(join(profile.root, ".zshrc"), "print XCSH_AUDIT_SHELL\n");
 			profile.env.HOME = profile.root;
 			profile.env.PI_CONFIG_DIR = "config";
 			profile.env.NODE_EXTRA_CA_CERTS = certificate;
@@ -784,7 +1225,10 @@ try {
 			const file = join(contexts, `${profileIds.delegated}.json`);
 			const saved = JSON.stringify(savedProfile("delegated", fixture.server.url.origin));
 			await Bun.write(file, saved);
-			await runScenarios(fixture, profile, contexts);
+			if (searchOnly) {
+				const failures = await searchInteractions(fixture, profile);
+				assert.deepEqual(failures, [], "Every picker must render the caret after each edit");
+			} else await runScenarios(fixture, profile, contexts);
 			assert.equal(await readFile(file, "utf8"), saved, "Session actions left the saved base profile intact");
 		} finally {
 			await rm(profile.root, { recursive: true, force: true });
@@ -793,7 +1237,12 @@ try {
 			join(output, "context-namespace-receipt.json"),
 			JSON.stringify(
 				{
-					mode: executable ? "installed-executable" : "source",
+					mode: herdrMode ? "herdr" : executable ? "installed-executable" : "source",
+					checkoutRevision,
+					executableVersion: executable
+						? execFileSync(executable, ["--version"], { encoding: "utf8", timeout: 15_000 }).trim()
+						: undefined,
+					variant,
 					executableSha256: createHash("sha256")
 						.update(await readFile(executable ?? process.execPath))
 						.digest("hex"),

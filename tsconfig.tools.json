@@ -7,6 +7,7 @@
 	},
 	"include": [
 		"scripts",
+		"packages/coding-agent/scripts/release-corpus-snapshot.ts",
 		"packages/coding-agent/src/host/tar-gzip.ts",
 		"packages/coding-agent/src/ipy/python-inventory.ts"
 	],

@@ -6,14 +6,22 @@ import {
 	selectorCancelHint,
 	selectorCompactRow,
 	selectorFrame,
+	selectorFrameContentWidth,
 	selectorKeys,
-	selectorProse,
 } from "./selector-frame";
 
 type LoadPage = (query: string, cursor: string | undefined, signal: AbortSignal) => Promise<ManagedTenantPage>;
 
 export class ManagedTenantPicker extends Container {
 	#query = new Input();
+
+	get focused(): boolean {
+		return this.#query.focused;
+	}
+
+	set focused(focused: boolean) {
+		this.#query.focused = focused;
+	}
 	#selected = 0;
 	#cursors: (string | undefined)[] = [undefined];
 	#page?: ManagedTenantPage;
@@ -109,7 +117,9 @@ export class ManagedTenantPicker extends Container {
 							? "Loading managed tenants…"
 							: "";
 		const body = [
-			selectorProse(`Search managed tenants: ${this.#query.getValue().replace(/[\p{Cc}]/gu, "")}`),
+			...this.#query
+				.render(selectorFrameContentWidth(width), "Search managed tenants: ")
+				.map(line => selectorCompactRow(line)),
 			...options.map((option, index) => selectorCompactRow(option.label, index === this.#selected)),
 		];
 		return selectorFrame(

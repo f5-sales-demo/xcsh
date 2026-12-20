@@ -208,7 +208,17 @@ function parseEvidenceCommand(words: string[]): SignatureRequest {
 export function parseSignatureCommand(args: string): SignatureRequest {
 	const words = args.trim().split(/\s+/).filter(Boolean);
 	if (words[0] === "evidence") return parseEvidenceCommand(words.slice(1));
-	const action = ["list", "search", "show", "coverage", "policy"].includes(words[0] ?? "") ? words.shift() : undefined;
+	const action = ["list", "search", "show", "coverage", "policy", "qualify"].includes(words[0] ?? "")
+		? words.shift()
+		: undefined;
+	if (action === "qualify") {
+		const options = words.slice(0, 8);
+		const request = parseEvidenceCommand(options);
+		const query = words.slice(8).join(" ");
+		if (!/^\d+$/.test(query) && !query.split(/\s*,\s*/).every(id => exactCve.test(id)))
+			throw Error("Supply the exact CVE or signature ID after the request evidence.");
+		return { ...request, query, operation: "coverage", coverage: true };
+	}
 	let page = 1;
 	let size: 10 | 50 | 100 = 10;
 	const terms: string[] = [];

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { AgentTool, AgentToolResult, PluginView } from "@f5-sales-demo/pi-agent-core";
 import { formatDiff, ResourceClient } from "@f5-sales-demo/pi-resource-management";
 import { SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
@@ -5,8 +6,11 @@ import { type Static, Type } from "@sinclair/typebox";
 import { captureXcshToolExecution } from "../services/context-execution";
 import {
 	auditEndpoint,
+	type ConfigurationAudit,
 	classifyLive,
 	classifyPqc,
+	type LiveAudit,
+	maxTlsAuditTargets,
 	parseAuditEndpoint,
 	readAuditConfiguration,
 	resourceName,
@@ -20,7 +24,8 @@ import {
 	probeInventoryBatch,
 	unavailableInventory,
 } from "../services/tls-audit-inventory";
-import { summarizeTlsAudit } from "../services/tls-audit-summary";
+import { qualifyTlsReadiness } from "../services/tls-audit-readiness";
+import { readinessStatement, summarizeTlsAudit } from "../services/tls-audit-summary";
 import {
 	clarifyTlsAuditTarget,
 	explicitTlsAuthority,
@@ -28,11 +33,14 @@ import {
 	inventoryContextQuestion,
 	inventoryScopeQuestion,
 	inventoryTlsIntent,
+	namedTlsContinuation,
 	otherTlsAuthority,
+	preparedTlsAuditArguments,
 	previousTlsInventory,
 	priorTlsTarget,
 	requestsTlsGroupTelemetry,
 	resumesTlsListenerSelection,
+	routePathFromQuestion,
 	tlsConfigurationOnly,
 	tlsListenerSelectionQuestion,
 	tlsRouteIntent,
@@ -48,7 +56,7 @@ const schema = Type.Object(
 	{
 		clientTelemetry: Type.Optional(
 			Type.Boolean({
-				description: "Assess XC visitor group telemetry without probing.",
+				description: "Check visitor TLS group telemetry.",
 			}),
 		),
 		inventory: Type.Optional(
@@ -62,51 +70,44 @@ const schema = Type.Object(
 					Type.Literal("continue"),
 				],
 				{
-					description:
-						"Namespace inventory. List, assess, and remaining are read-only. Verify or continue only with live scope approval.",
+					description: "XC inventory. Verify or continue only with live scope approval.",
 				},
 			),
 		),
 		endpoint: Type.Optional(
 			Type.String({
 				maxLength: 2048,
-				description: "Selected HTTPS listener URL or DNS name.",
+				description: "HTTPS listener authority.",
 			}),
 		),
-		loadBalancer: Type.Optional(
-			Type.String({ maxLength: 253, description: "XC HTTP load balancer name in the active context." }),
-		),
-		namespace: Type.Optional(
-			Type.String({ maxLength: 253, description: "XC namespace, defaulting to the active namespace." }),
-		),
+		loadBalancer: Type.Optional(Type.String({ maxLength: 253, description: "XC HTTP load balancer name." })),
+		namespace: Type.Optional(Type.String({ maxLength: 253, description: "XC namespace (defaults to active)." })),
 		verifyListener: Type.Optional(
 			Type.Boolean({
-				description:
-					"Probe the sole configured HTTPS hostname when a live check is requested and endpoint is omitted.",
+				description: "Probe configured public HTTPS hostnames.",
 			}),
 		),
+		listenerContinuation: Type.Optional(Type.Union([Type.Literal("continue"), Type.Literal("remaining")])),
 		mtls: Type.Optional(
 			Type.Boolean({
-				description: "Highlight anonymous-client behavior for mTLS questions.",
+				description: "Show anonymous-client behavior.",
 			}),
 		),
-		originEndpoint: Type.Optional(
-			Type.String({ maxLength: 2048, description: "Explicit HTTPS URL for a direct origin probe." }),
-		),
+		originEndpoint: Type.Optional(Type.String({ maxLength: 2048, description: "Explicit HTTPS origin URL." })),
 		routePath: Type.Optional(
 			Type.String({
 				maxLength: 256,
-				description: "User-selected GET path for matching the XC origin pool.",
+				description: "User-selected HTTPS GET path.",
 			}),
 		),
 		verifyUpstream: Type.Optional(
 			Type.Boolean({
-				description: "Send an authenticated HTTPS GET for an expressly requested XC route probe.",
+				description: "Probe the selected XC route.",
 			}),
 		),
 		headers: Type.Optional(
 			Type.Boolean({
-				description: "Run requested HSTS or HTTP redirect checks.",
+				description: "Check HSTS and HTTP redirects.",
 			}),
 		),
 	},
@@ -286,6 +287,37 @@ function auditResourceClient(
 	});
 }
 
+function listenerConfigurationKey(configuration: ConfigurationAudit): string {
+	return createHash("sha256")
+		.update(JSON.stringify([configuration.target, configuration.probeEndpoints, configuration.listener]))
+		.digest("hex");
+}
+
+async function probeNamedListeners(
+	targets: readonly string[],
+	headers: boolean,
+	signal?: AbortSignal,
+	path?: string,
+): Promise<LiveAudit[]> {
+	const live: LiveAudit[] = [];
+	for (let start = 0; start < targets.length; start += 3) {
+		signal?.throwIfAborted();
+		const deadline = AbortSignal.timeout(35_000);
+		const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
+		live.push(
+			...(await Promise.all(
+				targets.slice(start, start + 3).map(target =>
+					auditEndpoint(parseAuditEndpoint(target), "Client to listener", headers, active, signal, {
+						publicHttps: true,
+						request: path ? { path, id: crypto.randomUUID() } : undefined,
+					}),
+				),
+			)),
+		);
+	}
+	return live;
+}
+
 function presentTlsSummary(
 	report: TlsAuditReport,
 	summary: ReturnType<typeof summarizeTlsAudit>,
@@ -295,6 +327,13 @@ function presentTlsSummary(
 	const sections: Section[] = [];
 	const { listener, config, origin, upstream } = summary;
 	const titleStyle = interactive ? "divider" : undefined;
+	if (report.readiness) {
+		sections.push(
+			fields({ Result: readinessStatement(report.readiness.verdict) }, "Hybrid TLS readiness", titleStyle),
+		);
+		for (const failure of report.readiness.failures)
+			sections.push(fields({ Evidence: failure.evidence, Remediation: failure.remediation }, failure.authority));
+	}
 	const addLive = (live: NonNullable<typeof listener>, showHeadline = false) => {
 		const result = interactive ? [live.pqcVerdict, ...live.observations].join(" · ") : live.headline;
 		sections.push(
@@ -302,15 +341,15 @@ function presentTlsSummary(
 			...auditRows(live.addresses, "Address", ["PQC", "TLS versions"], width),
 		);
 		if (live.gaps.length) sections.push({ kind: "list", title: "Coverage gaps", items: live.gaps });
-		sections.push(...findingsSection(live.findings));
+		if (!report.readiness) sections.push(...findingsSection(live.findings));
 	};
-	if (listener) addLive(listener);
 	if (config) {
 		const values = { ...config.values };
 		if (report.configurationScope) {
 			const status = report.configurationRequests?.[0]?.status;
 			values.Scope = formatXcshRequestScope(report.configurationScope);
-			values["Load balancer read"] = status ? `HTTP ${status}` : "No HTTP response";
+			if (report.configurationRequests)
+				values["Load balancer read"] = status ? `HTTP ${status}` : "No HTTP response";
 		}
 		sections.push(fields(values, config.title, titleStyle));
 		const route = report.configuration?.route;
@@ -330,10 +369,19 @@ function presentTlsSummary(
 		if (interactive && config.pools.length) sections.push(fields({}, "Origin pools"));
 		sections.push(...auditRows(config.pools, "Origin pool", ["TLS", "Server verification"], width));
 		if (config.gaps.length) sections.push({ kind: "list", title: "Coverage gaps", items: config.gaps });
-		sections.push(...findingsSection(config.findings));
+		if (!report.readiness) sections.push(...findingsSection(config.findings));
 	}
+	for (const result of summary.listeners) addLive(result, summary.listeners.length > 1);
 	if (origin) addLive(origin, !!listener);
-	if (upstream) {
+	if (report.listenerBatch)
+		sections.push(
+			fields({
+				"Remaining HTTPS hostnames":
+					report.listenerBatch.remaining.map(target => parseAuditEndpoint(target).authority).join(", ") || "None",
+			}),
+		);
+	if (report.compliance) sections.push(fields({ Compliance: report.compliance }));
+	if (upstream && (!report.readiness || report.configuration?.route)) {
 		const values: Record<string, string> = {
 			Verification: upstream.coverage === "observed" ? "Correlated origin event" : "Unverified",
 			Evidence: upstream.reason,
@@ -410,7 +458,7 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean, width = 
 		}
 		for (const live of report.live) {
 			const title = live.scope === "Client to listener" ? "Listener probes" : "Direct origin probes";
-			sections.push(fields({ Coverage: live.coverage }, title));
+			sections.push(fields({ Endpoint: live.target, Coverage: live.coverage }, title));
 			for (const address of live.addresses) {
 				sections.push(
 					fields({ SNI: address.sni ?? "IP literal · absent", OpenSSL: address.client }, address.address),
@@ -539,7 +587,7 @@ export const tlsAuditPresentation = {
 			values["Load balancer"] = resourceName(args.namespace)
 				? `${args.namespace}/${args.loadBalancer}`
 				: args.loadBalancer;
-		if (args.verifyListener && !args.endpoint) values["Listener check"] = "Use a single configured HTTPS hostname";
+		if (args.verifyListener && !args.endpoint) values["Listener check"] = "Configured public HTTPS hostnames";
 		return { sections: [fields(values)] };
 	},
 	result(result: AgentToolResult<TlsAuditReport>, options: { expanded: boolean; width?: number }): PluginView {
@@ -565,7 +613,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 	readonly name = TLS_AUDIT_NAME;
 	readonly label = TLS_AUDIT_TITLE;
 	readonly description =
-		"Read-only TLS audit for XC inventory, configuration, and user-approved HTTPS probes. Reports PQC (ML-KEM), trust, HSTS, and mTLS. Use a user-established target or ask one question if ambiguous or context changed. Keep configuration, listener handshakes, direct origin probes, and correlated XC-to-origin evidence distinct.";
+		"Audit XC TLS policy, PQC, trust and HTTPS within user scope. Clarify ambiguity. Distinguish direct and correlated origin evidence.";
 	readonly parameters = schema;
 	readonly presentation = tlsAuditPresentation;
 
@@ -580,8 +628,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		const { environment } = execution;
 		const question = this.session.getActiveHumanQuestion?.()?.trim();
 		if (question ? requestsTlsGroupTelemetry(question) : args.clientTelemetry) {
-			const reason =
-				"The XC access-log and aggregation interfaces used by this audit do not expose a negotiated TLS group. A TLS 1.3 cipher does not identify that group. A controlled handshake can observe a selected listener but cannot measure visitor adoption.";
+			const reason = "Visitor PQC usage remains unqualified. Verified visitor TLS-group observations collected · 0.";
 			return {
 				content: [{ type: "text", text: reason }],
 				details: {
@@ -594,9 +641,10 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			};
 		}
 		const branch = question ? (this.session.getSessionManager?.().getBranch() ?? []) : [];
-		const priorInventory = question ? previousTlsInventory(branch, question) : undefined;
+		const continuation = question ? namedTlsContinuation(question, branch) : undefined;
+		const priorInventory = question && !continuation ? previousTlsInventory(branch, question) : undefined;
 		const inventory = question ? inventoryTlsIntent(question, !!priorInventory) : args.inventory;
-		if (inventory)
+		if (inventory && !continuation)
 			return this.#executeInventory(
 				inventory,
 				execution,
@@ -605,6 +653,29 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 				signal,
 			);
 		const configurationOnly = !!question && tlsConfigurationOnly(question);
+		const continuedConfiguration = continuation?.prior.configuration;
+		const [continuedNamespace, continuedName] = continuedConfiguration?.target.split("/") ?? [];
+		if (continuation) {
+			const current = xcshRequestScope(execution, []);
+			if (
+				continuation.changed ||
+				continuedNamespace !== environment.XCSH_NAMESPACE ||
+				current.tenant !== continuation.prior.configurationScope?.tenant
+			)
+				return this.#clarification("Which load balancer should I verify in the current XC context?");
+			const prior = continuation.prior;
+			if (continuation.intent === "remaining" || !prior.listenerBatch?.remaining.length)
+				return this.#finish({
+					schemaVersion: 1,
+					live: [],
+					findings: [],
+					references: [],
+					configuration: continuedConfiguration,
+					configurationScope: prior.configurationScope,
+					listenerBatch: { ...prior.listenerBatch!, targets: [] },
+				});
+			args = {};
+		}
 		const previousTarget = question ? priorTlsTarget(question, branch) : {};
 		const route = question
 			? tlsRouteIntent(question, branch)
@@ -618,10 +689,13 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		const endpointValue =
 			explicit && (correction || explicit !== args.loadBalancer) && !originValue
 				? `https://${explicit}`
-				: args.endpoint?.trim() || (previousTarget.endpoint && `https://${previousTarget.endpoint.authority}`);
+				: args.endpoint?.trim() ||
+					(!args.loadBalancer && previousTarget.endpoint && `https://${previousTarget.endpoint.authority}`);
 		const requestedLoadBalancer = correction
 			? undefined
-			: args.loadBalancer?.trim() || (!explicit && !endpointValue ? previousTarget.loadBalancer : undefined);
+			: continuedName ||
+				args.loadBalancer?.trim() ||
+				(!explicit && !endpointValue ? previousTarget.loadBalancer : undefined);
 		const suppliedEndpoint = endpointValue ? parseAuditEndpoint(endpointValue) : undefined;
 		if (originValue && !/^https:\/\//i.test(originValue)) throw new Error("Supply an explicit HTTPS origin URL.");
 		const originFromListener =
@@ -642,11 +716,17 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			resumesTlsListenerSelection(question, branch, endpoint, requestedLoadBalancer);
 		const loadBalancer = selectedListener ? undefined : requestedLoadBalancer;
 		const requestedNamespace = loadBalancer
-			? args.namespace?.trim() ||
+			? continuedNamespace ||
+				args.namespace?.trim() ||
 				(loadBalancer === previousTarget.loadBalancer ? previousTarget.namespace : undefined)
 			: undefined;
 		const verifyListener =
-			!configurationOnly && !route && !selectedListener && !originFromListener && args.verifyListener;
+			!configurationOnly &&
+			!route?.verify &&
+			!selectedListener &&
+			!originFromListener &&
+			(!!continuation ||
+				(question ? preparedTlsAuditArguments(question, branch).verifyListener === true : args.verifyListener));
 		const report: TlsAuditReport = {
 			schemaVersion: 1,
 			live: [],
@@ -654,7 +734,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			references,
 			checks: { headers: args.headers, mtls: args.mtls },
 		};
-		if (question) {
+		if (question && !continuation) {
 			report.clarification = clarifyTlsAuditTarget(question, branch, {
 				endpoint,
 				origin,
@@ -703,16 +783,37 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		};
 		const [lives, configuration] = await Promise.all([Promise.all(liveTasks), configTask()]);
 		if (verifyListener && !endpoint) {
-			if (configuration?.configuredEndpoint) {
+			if (configuration?.probeEndpoints?.length) {
+				const configurationKey = listenerConfigurationKey(configuration);
+				const priorBatch = continuation?.prior.listenerBatch;
+				if (priorBatch && priorBatch.configurationKey !== configurationKey)
+					return this.#finish({
+						...report,
+						configuration,
+						clarification: "The listener configuration changed. Should I audit the current load balancer again?",
+					});
+				const pending = priorBatch?.remaining ?? configuration.probeEndpoints;
+				report.listenerBatch = {
+					targets: pending.slice(0, maxTlsAuditTargets),
+					remaining: pending.slice(maxTlsAuditTargets),
+					configurationKey,
+				};
+				const path = priorBatch?.path ?? (question ? routePathFromQuestion(question) : args.routePath);
+				if (path && validAuditRoutePath(path)) report.listenerBatch.path = path;
 				lives.unshift(
-					await auditEndpoint(
-						parseAuditEndpoint(configuration.configuredEndpoint),
-						"Client to listener",
-						!!args.headers,
-						active,
+					...(await probeNamedListeners(
+						report.listenerBatch.targets,
+						args.headers === true,
 						signal,
-					),
+						report.listenerBatch.path,
+					)),
 				);
+				if (
+					lives.length > 0 &&
+					lives.every(live => live.addresses.length === 0) &&
+					lives.some(live => live.gaps.some(gap => gap.includes("non-public DNS")))
+				)
+					report.clarification = tlsListenerSelectionQuestion;
 			} else if (
 				configuration &&
 				configuration.coverage !== "unavailable" &&
@@ -723,6 +824,8 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		}
 		report.live = lives;
 		report.configuration = configuration;
+		if (configuration && question && /\b(?:pqc|post[- ]quantum|ml[- ]?kem|complian(?:ce|t))\b/i.test(question))
+			report.readiness = qualifyTlsReadiness(report);
 		report.findings.push(...lives.flatMap(live => classifyLive(live, !!args.headers)));
 		if (configuration) {
 			report.upstreamTelemetry = route?.verify
@@ -796,6 +899,15 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		};
 	}
 
+	#finish(report: TlsAuditReport): AgentToolResult<TlsAuditReport> {
+		return {
+			content: [
+				{ type: "text", text: [auditSummaryText(report), report.clarification].filter(Boolean).join("\n\n") },
+			],
+			details: report,
+		};
+	}
+
 	#clarification(question: string): AgentToolResult<TlsAuditReport> {
 		return {
 			content: [{ type: "text", text: question }],
@@ -833,6 +945,10 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 				(prior.scope.tenant && prior.scope.tenant !== report.configurationScope.tenant))
 		)
 			return this.#clarification(inventoryContextQuestion);
+		if ((intent === "verify-all" || intent === "verify-public" || intent === "continue") && prior?.incomplete)
+			return this.#clarification(
+				"The previous inventory was incomplete. Should I refresh the inventory before live verification?",
+			);
 		if (intent === "remaining" || (intent === "continue" && !prior?.batch?.remaining.length)) {
 			report.inventory = prior?.inventory ?? unavailableInventory(namespace, "No previous live verification batch.");
 			report.inventoryBatch = prior?.batch && { ...prior.batch, targets: [] };

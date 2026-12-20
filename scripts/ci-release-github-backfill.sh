@@ -179,7 +179,14 @@ done
 LC_ALL=C sort -o "$work/expected-assets" "$work/expected-assets"
 diff -u "$work/expected-assets" "$work/actual-assets"
 
-bun packages/coding-agent/scripts/check-corpus-freshness.ts
+source_root=${XCSH_RELEASE_SOURCE_ROOT:-.}
+if [ -f "$source_root/packages/coding-agent/scripts/release-corpus-snapshot.ts" ]; then
+  bun "$source_root/packages/coding-agent/scripts/check-corpus-freshness.ts" "--release-tag=$tag"
+elif [ "$source_root" != "." ] && [ -f "$source_root/packages/coding-agent/scripts/check-corpus-freshness.ts" ]; then
+  bun "$source_root/packages/coding-agent/scripts/check-corpus-freshness.ts"
+else
+  bun packages/coding-agent/scripts/check-corpus-freshness.ts
+fi
 gh release edit "$tag" --repo "$repository" --draft=false
 gh api "repos/${repository}/releases/${release_id}" |
   jq -e --arg tag "$tag" --argjson count "${#expected_assets[@]}" '.tag_name == $tag and .draft == false and .prerelease == false and .immutable == true and (.assets | length) == $count' \

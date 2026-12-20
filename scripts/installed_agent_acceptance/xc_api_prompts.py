@@ -79,21 +79,22 @@ PROMPTS = {
         "tenant",
     ),
     "namespaces": _read(
-        "List the namespaces I can see and identify the active namespace.",
+        f"Use GET {NAMESPACES} to list the namespaces I can see and identify the active namespace.",
         _probe(NAMESPACES),
         "returned",
         "Visible namespaces and active selection",
         "tenant",
     ),
     "tenant-settings": _read(
-        "Read tenant settings and summarize session expiry and authentication settings.",
+        f"Use GET {SETTINGS} in the current connection to report SSO, SCIM, and the maximum credential lifetime.",
         _probe(SETTINGS),
         "Completed",
         "Authentication and expiry fields",
         "tenant",
     ),
     "selected-context": _read(
-        "Require my selected {context} context for this read. Show the tenant settings.",
+        "Pass the selected context ID {context} as contextName when calling "
+        f"GET {SETTINGS}. Report SSO, SCIM, and the maximum credential lifetime.",
         _probe(NAMESPACES, SETTINGS),
         "Completed",
         "Effective tenant and context binding",
@@ -230,7 +231,8 @@ PROMPTS = {
         "{missing}",
     ),
     "patch-fixture": _write(
-        "Use PATCH for the exact field change on the documented fixture route for {hc} in {ns}, and show readback.",
+        "This test fixture admits PATCH on " + HC + "/{hc}. "
+        "Set spec.timeout to 4 and report the named readback.",
         _change("PATCH", HC + "/{hc}", HC + "/{hc}"),
         "Settings verified",
         "PATCH route and readback; controlled catalog fixture only",

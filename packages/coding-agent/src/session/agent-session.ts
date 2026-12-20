@@ -196,7 +196,11 @@ import {
 import { BUILTIN_ROUTING_PRESETS, validateCustomPools } from "../routing/presets";
 import type { RoutingMode, RoutingOutcome } from "../routing/types";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
-import { preparedTlsAuditArguments, requestsTlsAudit } from "../services/tls-audit-target";
+import {
+	preparedLoadBalancerInventory,
+	preparedTlsAuditArguments,
+	requestsTlsAudit,
+} from "../services/tls-audit-target";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
 import { createAsyncQuestionItem } from "../shared-interactions/contract";
 import {
@@ -5248,6 +5252,17 @@ export class AgentSession {
 			this.#flushPendingBashMessages();
 			this.#flushPendingPythonMessages();
 
+			const humanQuestion =
+				message.role === "user" &&
+				!options?.toolChoice &&
+				!options?.responseMedia?.length &&
+				!options?.images?.length &&
+				!options?.serverTools?.length &&
+				!this.#toolChoiceQueue.inspect().length
+					? this.#activeHumanQuestion
+					: null;
+			const prepared = humanQuestion ? this.#prepareNativeRead(humanQuestion) : undefined;
+
 			// Classified F5 XC API/schema intent is discovered locally before any
 			// compaction or provider inference. A QMD/index error is deliberately
 			// terminal for this turn so the model cannot substitute web search or a guess.
@@ -5274,7 +5289,7 @@ export class AgentSession {
 						this.getDiscoverableTools().some(tool => tool.name === "xcsh_blindfold") &&
 						this.getActiveToolNames().some(name => name === "xcsh_blindfold" || name === "search_tool_bm25");
 					apiCatalogPreflight =
-						terraformPreflight || nativeBlindfold
+						terraformPreflight || nativeBlindfold || prepared
 							? null
 							: await this.#apiCatalogPreflight(expandedText, {
 									toolsEnabled: this.getActiveToolNames().includes("read"),
@@ -5422,36 +5437,7 @@ export class AgentSession {
 
 			messages.push(message);
 
-			const quotaIntent =
-				message.role === "user" &&
-				this.#activeHumanQuestion &&
-				this.getActiveToolNames().includes("xcsh_tenant_quotas")
-					? admitTenantQuotaIntent(
-							captureContextExecution(this.settings),
-							this.sessionManager,
-							this.#activeHumanQuestion,
-						)
-					: undefined;
-			const humanQuestion =
-				!options?.toolChoice &&
-				!options?.responseMedia?.length &&
-				!options?.images?.length &&
-				!options?.serverTools?.length &&
-				!this.#toolChoiceQueue.inspect().length &&
-				this.#activeHumanQuestion &&
-				message.role === "user"
-					? this.#activeHumanQuestion
-					: undefined;
 			const directive = `prepared-tool-${phaseTurnId}`;
-			const quota =
-				humanQuestion && this.getActiveToolNames().includes("xcsh_tenant_quotas") ? quotaIntent : undefined;
-			const branch =
-				humanQuestion && this.getActiveToolNames().includes("tls_audit") && this.sessionManager.getBranch();
-			const prepared = quota
-				? { name: "xcsh_tenant_quotas", arguments: "query" in quota ? { ...quota.query } : {} }
-				: humanQuestion && branch && requestsTlsAudit(humanQuestion, branch)
-					? { name: "tls_audit", arguments: preparedTlsAuditArguments(humanQuestion, branch) }
-					: undefined;
 			if (prepared) {
 				this.#toolChoiceQueue.pushSequence([{ type: "function", name: prepared.name }, "none"], {
 					label: directive,
@@ -5524,6 +5510,25 @@ export class AgentSession {
 				this.#publishSettledPlan();
 			}
 			this.#recaps.refresh();
+		}
+	}
+
+	#prepareNativeRead(question: string): { name: string; arguments: Record<string, unknown> } | undefined {
+		const tools = this.getActiveToolNames();
+		const execution = captureContextExecution(this.settings);
+		if (tools.includes("xcsh_tenant_quotas")) {
+			const quota = admitTenantQuotaIntent(execution, this.sessionManager, question);
+			if (quota) return { name: "xcsh_tenant_quotas", arguments: "query" in quota ? { ...quota.query } : {} };
+		}
+		const namespace = execution.environment.XCSH_NAMESPACE;
+		if (tools.includes("xcsh_api")) {
+			const inventory = preparedLoadBalancerInventory(question, namespace);
+			if (inventory) return { name: "xcsh_api", arguments: inventory };
+		}
+		if (tools.includes("tls_audit")) {
+			const branch = this.sessionManager.getBranch();
+			if (requestsTlsAudit(question, branch))
+				return { name: "tls_audit", arguments: preparedTlsAuditArguments(question, branch, namespace) };
 		}
 	}
 

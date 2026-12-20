@@ -198,6 +198,7 @@ fn round_trip(
 		deadline: Instant::now() + ADDRESS_LIMIT,
 		anchors,
 		request: None,
+		check_redirect: false,
 	};
 	let result = probe(&target, offer, true, http);
 	complete.join().unwrap();
@@ -337,6 +338,7 @@ fn times_out_a_stalled_peer_and_a_cancelled_socket() {
 		deadline: Instant::now() + IO_INTERVAL,
 		anchors: &[],
 		request: None,
+		check_redirect: false,
 	};
 	let (observed, _, _) = probe(&target, MODERN, false, false);
 	assert_eq!(observed.status, "timeout");

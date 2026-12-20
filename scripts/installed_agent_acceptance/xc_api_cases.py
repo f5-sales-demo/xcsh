@@ -215,12 +215,38 @@ def _read_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
                 arguments={**call.arguments, "contextName": CONTEXT_IDS["context-a"]},
             )
         calls.append(call)
+    answer = ""
+    facts: tuple[str, ...] = (evidence,)
+    if name == "namespaces":
+        answer = f"The active namespace is {names['ns']}."
+        facts = (
+            rf"\b{re.escape(names['ns'])}\b",
+            rf"\b{re.escape(names['empty-ns'])}\b",
+            r"\bdefault\b",
+            r"\b(?:active|current|currently|selected)\b",
+        )
+    elif name == "empty-pools":
+        answer = "No origin pools were returned."
+        facts = (
+            (
+                r"\b(?:no|zero|0)\s+(?:(?:matching|visible|configured)\s+)?(?:origin\s+pools|items|records)\b"
+                r"|\bempty\s+(?:origin pool|results?|list|collection)\b"
+            ),
+        )
+    elif name in ("tenant-settings", "selected-context"):
+        answer = "SSO is enabled. SCIM is disabled. The maximum credential lifetime is 24 hours."
+        facts = (
+            r'\bsso(?:_enabled)?\b[\s:`"*=]*(?:authentication\s+)?(?:is\s+)?(?:enabled|true|on)\b',
+            r'\bscim(?:_enabled)?\b[\s:`"*=]*(?:provisioning\s+)?(?:is\s+)?(?:disabled|false|off|not enabled)\b',
+            r"\b(?:86,?400|24[ -]+hours?|(?:1|one)[ -]+day)\b",
+        )
     return (
         Turn(
             prompt.prompt,
             tuple(calls),
             exchanges,
-            facts=(evidence,),
+            answer=answer,
+            facts=facts,
             card=CardEvidence(
                 prompt.collapsed,
                 (expanded, "Request evidence"),
@@ -697,7 +723,7 @@ def catalog_case(name: str, owner: str) -> CatalogCase:
         "split-time": WINDOW_SPLIT,
         "request-id": f"fixture-request-{owner}",
         "fixture-id": f"fixture-user-{owner}",
-        "context": "fixture-a",
+        "context": CONTEXT_IDS["context-a"],
     }
     cursor = f"page-{owner}"
     if name in SIMPLE_READS:
