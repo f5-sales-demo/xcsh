@@ -310,6 +310,11 @@ export class EventController {
 					this.ctx.addMessageToChat(event.message);
 					this.ctx.ui.requestRender();
 				} else if (event.message.role === "assistant") {
+					if (
+						event.message.preparedAnswerFor === "xcsh_tenant_quotas" &&
+						this.#tenantQuotaTranscript.isDuplicate(event.message)
+					)
+						break;
 					this.#lastThinkingCount = 0;
 					this.#resetReadGroup();
 					this.ctx.streamingComponent = new AssistantMessageComponent(

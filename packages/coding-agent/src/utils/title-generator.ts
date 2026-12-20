@@ -245,6 +245,7 @@ export function completedTitleExchanges(entries: SessionEntry[]): CompletedTitle
 			role = message.role;
 			if (message.role !== "user" && message.role !== "assistant") continue;
 			if (message.role === "user" && message.attribution === "agent") continue;
+			if (message.role === "assistant" && message.preparedAnswerFor === "xcsh_tenant_quotas") continue;
 			text = messageText(message);
 			if (role === "user") delegated = text.trim().startsWith("<realtime_delegation>");
 			if (delegated) continue;
@@ -344,7 +345,15 @@ export function coordinateSessionTitle(
 			timestamp: new Date(message.timestamp).toISOString(),
 			message,
 		}));
-	const exchanges = completedTitleExchanges(history());
+	const entries = history();
+	const latestAssistant = entries.findLast(entry => entry.type === "message" && entry.message.role === "assistant");
+	if (
+		latestAssistant?.type === "message" &&
+		latestAssistant.message.role === "assistant" &&
+		latestAssistant.message.preparedAnswerFor === "xcsh_tenant_quotas"
+	)
+		return Promise.resolve(null);
+	const exchanges = completedTitleExchanges(entries);
 	const latest = exchanges.at(-1);
 	if (!latest || automatic?.exchangeId === latest.id || !manager.setAutomaticSessionName) return Promise.resolve(null);
 	const revision = manager.titleRevision ?? 0;

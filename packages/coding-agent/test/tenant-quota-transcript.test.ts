@@ -136,6 +136,51 @@ test("a later user turn cannot collapse an earlier quota report", () => {
 	expect(transcript).not.toContain("Expand for quota report");
 });
 
+test("the local report completion neither flashes in live chat nor reappears on restore", async () => {
+	const { ctx, children, pendingTools, ui } = fixture();
+	const overview = { ...report, key: undefined, count: undefined, category: undefined, inventory: undefined };
+	const text = formatTenantQuotaSummary(overview);
+	const evidence = { ...result, details: overview, content: [{ type: "text" as const, text }] };
+	const completion = { ...makeReply(text), preparedAnswerFor: call.name };
+	const card = new ToolExecutionComponent(call.name, {}, {}, undefined, ui, "/tmp");
+	children.push(card);
+	pendingTools.set(call.id, card);
+	const controller = new EventController(ctx);
+	await controller.handleEvent({
+		type: "tool_execution_end",
+		toolCallId: call.id,
+		toolName: call.name,
+		result: evidence,
+		isError: false,
+	});
+	await controller.handleEvent({ type: "message_start", message: completion });
+	expect(children).toEqual([card]);
+	await controller.handleEvent({ type: "message_end", message: completion });
+	expect(children).toEqual([card]);
+
+	const restored = fixture();
+	const displayed: AssistantMessage[] = [];
+	restored.ctx.addMessageToChat = message => {
+		if (message.role === "assistant") displayed.push(message);
+	};
+	const sender: AssistantMessage = { ...makeReply(""), content: [call], stopReason: "toolUse" };
+	const interpretation = makeReply("Request more capacity before the next launch.");
+	new UiHelpers(restored.ctx).renderSessionContext({
+		messages: [
+			sender,
+			evidence,
+			completion,
+			{ role: "user", content: "What do you recommend?", timestamp: 4 },
+			interpretation,
+		],
+	} as SessionContext);
+	const transcript = Bun.stripANSI(restored.children.flatMap(child => child.render(100)).join("\n"));
+	expect(transcript.match(/Tenant quota report/g)).toHaveLength(1);
+	expect(transcript).toContain(overview.observedAt);
+	expect(transcript).toContain("Selected namespace application");
+	expect(displayed).toEqual([sender, interpretation]);
+});
+
 test("an exact comparison echo is omitted from restored display and preserved in the journal", () => {
 	const { ctx, children } = fixture();
 	const displayed: AssistantMessage[] = [];
