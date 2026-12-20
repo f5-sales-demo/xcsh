@@ -1049,6 +1049,7 @@ def run_case(args, lab, turns, prompts, root):
     agent_dir.mkdir(mode=0o700)
     environment = {
         "PI_CODING_AGENT_DIR": str(agent_dir),
+        "PI_CONFIG_DIR": os.path.relpath(root / "xcsh", Path.home()),
         "XCSH_LIVE_QA_POLICY": str(root / "policy.json"),
         "TMPDIR": str(root),
         "XCSH_PROTOTYPE_BUILD_ID": args.build,
@@ -1093,6 +1094,7 @@ def run_case(args, lab, turns, prompts, root):
     script.write_text(
         "set -eu\n. " + shlex.quote(str(fifo)) + "\nexec " + shlex.join(startup) + "\n"
     )
+    (root / ".zshrc").write_text("print -r -- 'xcsh QA shell ready'\n")
     pane = json.loads(
         herdr(
             "pane",
@@ -1104,11 +1106,18 @@ def run_case(args, lab, turns, prompts, root):
             "0.44",
             "--cwd",
             str(root),
+            "--env",
+            f"ZDOTDIR={root}",
             "--no-focus",
         )
     )["result"]["pane"]["pane_id"]
     rows = []
     try:
+        wait(
+            lambda: "xcsh QA shell ready" in screen(pane),
+            15,
+            "Herdr shell did not become ready",
+        )
         worker = threading.Thread(target=supply_environment, daemon=True)
         worker.start()
         herdr("pane", "run", pane, shlex.join(["/bin/sh", str(script)]))
@@ -1120,6 +1129,7 @@ def run_case(args, lab, turns, prompts, root):
         model = args.model.split("/", 1)[1]
         wait(lambda: model in screen(pane), 35, "selected LiteLLM model is not visible")
         herdr("pane", "run", pane, f"/namespace {lab.ns}")
+        wait(lambda: lab.ns in screen(pane), 20, "selected namespace is not visible")
         journal = wait(
             lambda: bound_journal(root, lab),
             20,
