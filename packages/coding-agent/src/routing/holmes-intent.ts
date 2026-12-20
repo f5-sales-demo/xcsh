@@ -18,6 +18,12 @@ const recipes = {
 		shape: "configuration_summary",
 		guide: "Describe the requested configuration. Configuration alone cannot establish current health.",
 	},
+	origin_pool_healthcheck: {
+		intent: "look_up",
+		scope: "object",
+		shape: "linked_configuration",
+		guide: "Describe the linked health check settings from the verified health check result. If the linked read is unavailable, say so. The pool reference only identifies the check. Configuration cannot establish current health.",
+	},
 	compare_origin_pools: {
 		intent: "compare",
 		scope: "object",
@@ -78,6 +84,8 @@ export const HOLMES_ROUTE_PROMPT = [
 
 const explicitCompare =
 	/^(?:please )?compare (?:the )?origin pools? ([a-z0-9][a-z0-9-]{0,62}) (?:and|with) ([a-z0-9][a-z0-9-]{0,62}) in namespace ([a-z0-9][a-z0-9-]{0,62})[?.!]?$/i;
+const explicitHealthcheck =
+	/^(?:please )?(?:show(?: me)?|read) (?:the )?(?:linked )?health check configuration (?:for|linked (?:to|from)) (?:the )?origin pool ([a-z0-9][a-z0-9-]{0,62}) in namespace ([a-z0-9][a-z0-9-]{0,62})[?.!]?$/i;
 const poolNames =
 	/\borigin pools? (?:named )?[`'"]?([a-z0-9][a-z0-9-]{0,62})(?![a-z0-9_.-])(?:[`'"]? (?:and|versus|against|with) (?:origin pool )?[`'"]?([a-z0-9][a-z0-9-]{0,62})(?![a-z0-9_.-]))?/gi;
 const namespaceNames = /\bnamespace\s+[`'"]?([a-z0-9][a-z0-9-]{0,62})(?![a-z0-9_.-])/gi;
@@ -110,6 +118,13 @@ export async function evaluateHolmesIntent(
 	if (!text || text.length > MAX_QUESTION || text.startsWith("/")) return;
 	const direct = await planHolmesRead(text, cwd, execution);
 	if (direct && canRead(direct.name)) return { recipe: asRecipe(direct), source: "rules", reads: [direct] };
+	const healthcheck = explicitHealthcheck.exec(text);
+	if (healthcheck && canRead("xcsh_api")) {
+		const pool = bindHolmesPool(healthcheck[1], healthcheck[2], execution);
+		return pool
+			? { recipe: "origin_pool_healthcheck", source: "rules", reads: [pool] }
+			: { recipe: "origin_pool_healthcheck", source: "rules", reads: [], missing: "evidence" };
+	}
 
 	const compare = explicitCompare.exec(text);
 	if (compare && compare[1] !== compare[2] && canRead("xcsh_api")) {
@@ -208,6 +223,9 @@ export function holmesIntentContext(plan: HolmesIntent, calls: { id: string; nam
 						: { product: "Ansible for F5 Distributed Cloud" };
 			return { tool: call.name, callId: call.id, target, status: "planned" };
 		}),
+		...(plan.recipe === "origin_pool_healthcheck" && calls.length
+			? { dependentEvidence: { resource: "healthcheck", dependsOn: calls[0].id, reference: "spec.healthcheck" } }
+			: {}),
 		...(plan.missing === "namespace"
 			? { unresolved: holmesNamespaceQuestion(plan), targets: plan.targets }
 			: plan.missing === "evidence"

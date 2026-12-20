@@ -9,21 +9,26 @@ import { XCSH_API_URL, XCSH_CONTEXT_NAME } from "../services/xcsh-env";
 import { type XcshRequestScope, xcshRequestScope } from "../services/xcsh-request-scope";
 import type { ReadToolDetails } from "../tools/read";
 import type { XcshApiToolDetails } from "../tools/xcsh-api";
-import { apiFields, parseApiJson } from "../tools/xcsh-api-presentation";
+import { apiFields, parseApiJson, safeApiText, sensitiveField } from "../tools/xcsh-api-presentation";
 
 const ANSIBLE_GUIDE_SOURCE = "3d091b809aa2c6a1f98063d98fa5a788c39e1dd75171cbb4b0a6b179dce8e238";
 const ANSIBLE_GUIDE_URL = "https://f5-sales-demo.github.io/ansible/en/quickstart/";
 
 export type HolmesRead =
 	| { name: "read"; arguments: { path: string }; absolutePath: string }
-	| {
-			name: "xcsh_api";
-			arguments: { method: "GET"; path: string; expandDiscovery: false };
-			expected: { url: string; contextName?: string; contextScope?: string; scope: XcshRequestScope };
-			namespace: string;
-			objectName: string;
-	  }
+	| HolmesXcshRead
 	| { name: "ansible_guide"; arguments: Record<string, never> };
+
+type HolmesXcshRead = {
+	name: "xcsh_api";
+	resource: "origin_pools" | "healthchecks";
+	arguments: { method: "GET"; path: string; expandDiscovery: false };
+	expected: { url: string; contextName?: string; contextScope?: string; scope: XcshRequestScope };
+	namespace: string;
+	objectName: string;
+};
+
+type HolmesEvidence = { details?: unknown; content: Array<{ type: string; text?: string }> };
 
 /** Only a complete, explicit request for a single supported read can prepare a call. */
 export async function planHolmesRead(
@@ -52,13 +57,25 @@ export function bindHolmesPool(
 	objectName: string,
 	namespace: string,
 	execution: ContextExecutionSnapshot | undefined,
-): HolmesRead | undefined {
-	if (!execution || ![objectName, namespace].every(name => /^[a-z0-9][a-z0-9-]{0,62}$/i.test(name))) return;
+): HolmesXcshRead | undefined {
+	return bindXcshRead("origin_pools", objectName, namespace, execution);
+}
+
+function bindXcshRead(
+	resource: HolmesXcshRead["resource"],
+	objectName: string,
+	namespace: string,
+	execution: ContextExecutionSnapshot | undefined,
+): HolmesXcshRead | undefined {
+	if (!execution || !/^[a-z0-9][a-z0-9-]{0,62}$/i.test(namespace)) return;
+	const namePattern = resource === "healthchecks" ? /^[a-z0-9][a-z0-9-]{0,127}$/i : /^[a-z0-9][a-z0-9-]{0,62}$/i;
+	if (!namePattern.test(objectName)) return;
 	const endpoint = URL.parse(execution.environment[XCSH_API_URL] ?? "");
 	if (!endpoint || !["https:", "http:"].includes(endpoint.protocol) || endpoint.username || endpoint.password) return;
-	const path = `/api/config/namespaces/${namespace}/origin_pools/${objectName}`;
+	const path = `/api/config/namespaces/${namespace}/${resource}/${objectName}`;
 	return {
 		name: "xcsh_api",
+		resource,
 		arguments: { method: "GET", path, expandDiscovery: false },
 		namespace,
 		objectName,
@@ -69,6 +86,42 @@ export function bindHolmesPool(
 			scope: xcshRequestScope(execution, [path]),
 		},
 	};
+}
+
+function xcshEvidenceBody(result: HolmesEvidence) {
+	const text = result.content.find(part => part.type === "text")?.text ?? "";
+	return apiFields(parseApiJson(text.split("\n\n", 3)[1] ?? ""));
+}
+
+/** This must receive the verified origin-pool result from the current turn. */
+export function bindHolmesHealthcheck(
+	read: HolmesRead,
+	result: HolmesEvidence,
+	execution: ContextExecutionSnapshot,
+): HolmesXcshRead | undefined {
+	if (read.name !== "xcsh_api" || read.resource !== "origin_pools") return;
+	const body = xcshEvidenceBody(result);
+	const refs = apiFields(body?.spec)?.healthcheck;
+	if (!Array.isArray(refs) || refs.length !== 1) return;
+	const ref = apiFields(refs[0]);
+	if (typeof ref?.name !== "string" || (ref.namespace !== undefined && ref.namespace !== read.namespace)) return;
+	const tenant = apiFields(body?.metadata)?.tenant;
+	if (ref.tenant !== undefined && ref.tenant !== "" && (typeof ref.tenant !== "string" || ref.tenant !== tenant))
+		return;
+	return bindXcshRead("healthchecks", ref.name, read.namespace, execution);
+}
+
+export function holmesHealthcheckEvidence(read: HolmesRead, result: HolmesEvidence): HolmesEvidence["content"] {
+	if (read.name !== "xcsh_api" || read.resource !== "healthchecks") return result.content;
+	return [
+		{
+			type: "text",
+			text: JSON.stringify(
+				{ name: read.objectName, namespace: read.namespace, spec: xcshEvidenceBody(result)?.spec },
+				(key, value) => (sensitiveField(key) ? undefined : typeof value === "string" ? safeApiText(value) : value),
+			),
+		},
+	];
 }
 
 export async function bindHolmesFile(file: string, cwd: string): Promise<HolmesRead | undefined> {
@@ -104,10 +157,7 @@ export async function isPinnedAnsibleGuide(tools: RegisteredTool[]): Promise<boo
 	}
 }
 
-export function matchesHolmesEvidence(
-	read: HolmesRead,
-	result: { details?: unknown; content: Array<{ type: string; text?: string }> },
-): boolean {
+export function matchesHolmesEvidence(read: HolmesRead, result: HolmesEvidence): boolean {
 	switch (read.name) {
 		case "read": {
 			const details = result.details as ReadToolDetails | undefined;
@@ -122,8 +172,7 @@ export function matchesHolmesEvidence(
 		}
 		case "xcsh_api": {
 			const details = result.details as XcshApiToolDetails | undefined;
-			const text = result.content.find(part => part.type === "text")?.text ?? "";
-			const metadata = apiFields(apiFields(parseApiJson(text.split("\n\n", 3)[1] ?? ""))?.metadata);
+			const metadata = apiFields(xcshEvidenceBody(result)?.metadata);
 			return (
 				metadata?.namespace === read.namespace &&
 				metadata?.name === read.objectName &&

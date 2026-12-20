@@ -199,7 +199,13 @@ import {
 	holmesReadContext,
 	resumeHolmesIntent,
 } from "../routing/holmes-intent";
-import { type HolmesRead, isPinnedAnsibleGuide, matchesHolmesEvidence } from "../routing/holmes-reads";
+import {
+	bindHolmesHealthcheck,
+	type HolmesRead,
+	holmesHealthcheckEvidence,
+	isPinnedAnsibleGuide,
+	matchesHolmesEvidence,
+} from "../routing/holmes-reads";
 import {
 	discoverLiteLLMOpenAIModels,
 	isLiteLLMOpenAISelection,
@@ -1569,7 +1575,13 @@ export class AgentSession {
 	readonly #activeToolExecutions = new Set<string>();
 	readonly #holmesReads = new Map<
 		string,
-		{ read: HolmesRead; isCurrent: () => boolean; scope: string; started: boolean }
+		{
+			read: HolmesRead;
+			isCurrent: () => boolean;
+			scope: string;
+			started: boolean;
+			onVerified?: (result: Parameters<typeof matchesHolmesEvidence>[1]) => void;
+		}
 	>();
 	readonly #toolExecutionIdleWaiters = new Set<() => void>();
 
@@ -1748,6 +1760,7 @@ export class AgentSession {
 						status,
 					});
 					recordRoutingBenchmark({ type: "holmes_read_evidence", tool: event.toolName, status });
+					if (status === "completed") planned.onVerified?.(event.result);
 				}
 			}
 		}
@@ -5526,28 +5539,40 @@ export class AgentSession {
 			messages.push(message);
 
 			const directive = `prepared-tool-${phaseTurnId}`;
+			let dependentRead: HolmesRead | undefined;
+			let dependentCallId: string | undefined;
 			if (calls.length) {
 				if (holmes) {
 					for (const [index, call] of calls.entries()) {
-						this.#holmesReads.set(call.id, {
-							read: planned[index],
-							isCurrent: holmes.isCurrent,
-							scope: holmes.scope,
-							started: false,
-						});
-						this.sessionManager.appendCustomEntry("holmes_read_evidence", {
-							callId: call.id,
-							tool: call.name,
-							scope: holmes.scope,
-							status: "planned",
-						});
+						const read = planned[index];
+						this.#registerHolmesRead(
+							call,
+							read,
+							holmes,
+							holmes.plan.recipe === "origin_pool_healthcheck"
+								? result => {
+										dependentRead = bindHolmesHealthcheck(read, result, holmes.execution);
+									}
+								: undefined,
+						);
 					}
 				}
 				const choice = { type: "function", name: calls[0].name } as const;
-				const choices = (function* (): Iterable<ToolChoice> {
-					if (holmes && !holmes.isCurrent()) return;
-					yield choice;
-					yield "none";
+				const register = this.#registerHolmesRead.bind(this);
+				const choices = (function* () {
+					if (!holmes || holmes.isCurrent()) yield choice;
+					if (holmes?.isCurrent() && dependentRead) {
+						const call: ToolCall = {
+							type: "toolCall",
+							id: `call_holmes_${crypto.randomUUID().replaceAll("-", "")}`,
+							name: dependentRead.name,
+							arguments: dependentRead.arguments,
+						};
+						dependentCallId = call.id;
+						register(call, dependentRead, holmes);
+						yield { choice, preparedCall: call };
+					}
+					yield "none" as const;
 				})();
 				this.#toolChoiceQueue.push(choices, {
 					label: directive,
@@ -5593,6 +5618,7 @@ export class AgentSession {
 				.finally(() => {
 					this.#toolChoiceQueue.removeByLabel(directive);
 					for (const call of calls) this.#holmesReads.delete(call.id);
+					if (dependentCallId) this.#holmesReads.delete(dependentCallId);
 				});
 			if (!options?.skipPostPromptRecoveryWait) {
 				await this.#waitForPostPromptRecovery();
@@ -5651,6 +5677,21 @@ export class AgentSession {
 			}
 			this.#recaps.refresh();
 		}
+	}
+
+	#registerHolmesRead(
+		call: ToolCall,
+		read: HolmesRead,
+		{ isCurrent, scope }: { isCurrent: () => boolean; scope: string },
+		onVerified?: (result: Parameters<typeof matchesHolmesEvidence>[1]) => void,
+	): void {
+		this.#holmesReads.set(call.id, { read, isCurrent, scope, started: false, onVerified });
+		this.sessionManager.appendCustomEntry("holmes_read_evidence", {
+			callId: call.id,
+			tool: call.name,
+			scope,
+			status: "planned",
+		});
 	}
 
 	#historicalHolmesReads(): HolmesHistory {
@@ -5713,15 +5754,18 @@ export class AgentSession {
 			if (message.role === "toolResult" && message.toolCallId.startsWith("call_holmes_")) {
 				if (historical(message.toolCallId, index)) continue;
 				const planned = this.#holmesReads.get(message.toolCallId);
-				const verified =
-					planned?.isCurrent() &&
+				const evidence =
+					planned?.started &&
+					planned.isCurrent() &&
 					planned.read.name === message.toolName &&
 					!message.isError &&
-					matchesHolmesEvidence(planned.read, message);
+					matchesHolmesEvidence(planned.read, message)
+						? holmesHealthcheckEvidence(planned.read, message)
+						: undefined;
 				projected.push({
 					...message,
-					content: holmesReadContext(message.content, verified ? "verified" : "unavailable"),
-					isError: !verified,
+					content: holmesReadContext(evidence ?? [], evidence ? "verified" : "unavailable"),
+					isError: !evidence,
 					details: undefined,
 				});
 				continue;
@@ -5835,6 +5879,7 @@ export class AgentSession {
 		if (!isCurrent()) return;
 		return {
 			plan,
+			execution,
 			isCurrent: () => isCurrent() === true,
 			scope: createHash("sha256")
 				.update(JSON.stringify([sessionId, cwd, contextExecutionScope(execution)]))

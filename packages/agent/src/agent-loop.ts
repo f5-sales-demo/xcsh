@@ -470,7 +470,11 @@ async function runLoop(
 					: recoveryToolChoice
 						? recoveryToolChoice.value
 						: (config.getToolChoice?.() ?? config.toolChoice);
-				const selectedToolChoice = preparedAnswer ? "none" : queuedChoice;
+				const preparedName = exactToolName(queuedChoice);
+				const prepared = preparedName && !recoveryToolChoice && config.getPreparedToolCall?.();
+				const calls = Array.isArray(prepared) ? prepared : prepared ? [prepared] : [];
+				const usePreparedCalls = calls.length > 0 && calls.every(call => call.name === preparedName);
+				const selectedToolChoice = preparedAnswer && !usePreparedCalls ? "none" : queuedChoice;
 				const recoveryOptions = config.getRecoveryOptions?.() ?? config.recoveryOptions;
 				recovery ??= new RecoveryState({
 					...recoveryOptions,
@@ -522,8 +526,6 @@ async function runLoop(
 				let message: AssistantMessage;
 				let lastCheckpoint: AssistantMessage | undefined;
 				try {
-					const prepared =
-						exactToolName(selectedToolChoice) && !recoveryToolChoice && config.getPreparedToolCall?.();
 					responseSignal.throwIfAborted();
 					const lastResult = currentContext.messages.at(-1);
 					const localAnswer =
@@ -532,10 +534,9 @@ async function runLoop(
 							: undefined;
 					const reply = preparedResponse?.();
 					preparedResponse = undefined;
-					const calls = Array.isArray(prepared) ? prepared : prepared ? [prepared] : [];
 					if (reply) {
 						message = presentPreparedMessage(currentContext, config.model, { type: "text", text: reply }, stream);
-					} else if (calls.length && calls.every(call => call.name === exactToolName(selectedToolChoice))) {
+					} else if (usePreparedCalls) {
 						message = presentPreparedMessage(currentContext, config.model, calls, stream);
 						preparedAnswer = true;
 					} else if (localAnswer && lastResult?.role === "toolResult") {

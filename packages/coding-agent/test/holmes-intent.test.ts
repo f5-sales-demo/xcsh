@@ -24,6 +24,7 @@ const execution = {
 	environment: { XCSH_API_URL: "https://xc.example.test" },
 	sensitiveKeys: [],
 };
+const linkedHealthcheckQuestion = "Show the health check configuration linked from origin pool iris in namespace demo.";
 
 describe("Holmes initial intent", () => {
 	test("selects a recipe from a validated paraphrase and binds each planned read", async () => {
@@ -331,4 +332,149 @@ describe("Holmes initial intent", () => {
 			await rm(cwd, { recursive: true, force: true });
 		}
 	}, 20_000);
+
+	test("reads only a single verified, same-scope health check after its origin pool", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-healthcheck-"));
+		const auth = await AuthStorage.create(":memory:");
+		auth.setRuntimeApiKey("openai", "synthetic-key");
+		const poolPath = "/api/config/namespaces/demo/origin_pools/iris";
+		const checkPath = "/api/config/namespaces/demo/healthchecks/readiness";
+		const reference = { name: "readiness", namespace: "demo" };
+		let references: unknown = [reference];
+		let poolName = "iris";
+		let checkName = "readiness";
+		const requests: string[] = [];
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch(request) {
+				const path = new URL(request.url).pathname;
+				if (path === "/api/web/namespaces") return Response.json({ items: [{ name: "demo" }] });
+				requests.push(`${request.method} ${path}`);
+				if (path === poolPath)
+					return Response.json({
+						metadata: { name: poolName, namespace: "demo" },
+						spec: { healthcheck: references },
+					});
+				if (path === checkPath)
+					return Response.json({
+						metadata: { name: checkName, namespace: "demo" },
+						spec: {
+							interval: 17,
+							http_health_check: { path: "/ready", headers: { Authorization: "fixture-secret" } },
+						},
+					});
+				return new Response("No fixture", { status: 404 });
+			},
+		});
+		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+		try {
+			const env = { XCSH_API_URL: server.url.origin, XCSH_API_TOKEN: "initial-token", XCSH_NAMESPACE: "demo" };
+			const settings = Settings.isolated({
+				"routing.holmesReads": true,
+				"compaction.enabled": false,
+				"bash.environment": env,
+			});
+			({ session } = await createAgentSession({
+				cwd,
+				agentDir: join(cwd, "agent"),
+				sessionManager: SessionManager.inMemory(cwd),
+				useDefaultContext: false,
+				authStorage: auth,
+				model: getBundledModel("openai", "gpt-4o-mini"),
+				settings,
+				disableExtensionDiscovery: true,
+				contextFiles: [],
+				skills: [],
+				rules: [],
+				promptTemplates: [],
+				slashCommands: [],
+				toolNames: ["xcsh_api"],
+			}));
+			const packets: Parameters<StreamFn>[1][] = [];
+			session.agent.streamFn = (model, context) => {
+				packets.push(context);
+				const stream = new AssistantMessageEventStream();
+				stream.push({
+					type: "done",
+					reason: "stop",
+					message: {
+						role: "assistant",
+						content: [{ type: "text", text: "Fixture answer." }],
+						api: model.api,
+						provider: model.provider,
+						model: model.id,
+						timestamp: Date.now(),
+						stopReason: "stop",
+						usage: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							totalTokens: 0,
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+						},
+					},
+				});
+				return stream;
+			};
+			const agentSession = session;
+			const replay = async (...paths: string[]) => {
+				requests.length = 0;
+				packets.length = 0;
+				await agentSession.prompt(linkedHealthcheckQuestion);
+				expect(requests).toEqual(paths.map(path => `GET ${path}`));
+				expect(packets).toHaveLength(1);
+				expect(packets[0].tools).toBeUndefined();
+				return packets[0].messages;
+			};
+			const answerContext = await replay(poolPath, checkPath);
+			expect(JSON.stringify(answerContext)).toContain("Configuration cannot establish current health.");
+			const results = answerContext.filter(message => message.role === "toolResult");
+			expect(results.map(result => result.isError)).toEqual([false, false]);
+			expect(JSON.stringify(results[1].content)).toContain("interval");
+			expect(JSON.stringify(answerContext)).not.toContain("fixture-secret");
+			references = [{ name: "readiness" }];
+			await replay(poolPath, checkPath);
+			for (const invalid of [
+				undefined,
+				[],
+				{ healthcheck: reference },
+				[reference, reference],
+				[reference, { ...reference, name: "another" }],
+				[{ ...reference, name: "../readiness" }],
+				[{ ...reference, namespace: "other" }],
+				[{ ...reference, tenant: "other" }],
+			]) {
+				references = invalid;
+				await replay(poolPath);
+			}
+			references = [reference];
+			poolName = "mismatched-pool";
+			await replay(poolPath);
+			poolName = "iris";
+			checkName = "mismatched-check";
+			const mismatched = await replay(poolPath, checkPath);
+			expect(mismatched.at(-1)).toMatchObject({ role: "toolResult", isError: true });
+			expect(JSON.stringify(mismatched)).not.toContain("mismatched-check");
+			checkName = "readiness";
+			const unsubscribe = session.agent.subscribe(event => {
+				if (event.type === "tool_execution_end" && event.toolName === "xcsh_api") {
+					settings.override("bash.environment", { ...env, XCSH_API_TOKEN: "changed-token" });
+				}
+			});
+			try {
+				const superseded = await replay(poolPath);
+				expect(captureNextContextExecution(settings).environment.XCSH_API_TOKEN).toBe("changed-token");
+				expect(superseded.at(-1)).toMatchObject({ role: "toolResult", isError: true });
+			} finally {
+				unsubscribe();
+			}
+		} finally {
+			await session?.dispose();
+			auth.close();
+			server.stop(true);
+			await rm(cwd, { recursive: true, force: true });
+		}
+	}, 30_000);
 });

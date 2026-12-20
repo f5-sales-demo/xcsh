@@ -35,12 +35,14 @@ export interface DirectiveCallbacks {
 // ── Directive ───────────────────────────────────────────────────────────────
 
 export interface ToolChoiceDirective {
-	generator: Iterator<ToolChoice>;
+	generator: Iterator<ToolChoice | PreparedToolChoice>;
 	/** Stable label for targeted removal and debugging (e.g. "user-force"). */
 	label: string;
 	callbacks: DirectiveCallbacks;
 	preparedCall?: ToolCall | ToolCall[];
 }
+
+type PreparedToolChoice = { choice: ToolChoice; preparedCall: ToolCall };
 
 export interface PushOptions {
 	/** Prepend to head instead of appending to tail. Default: false. */
@@ -64,6 +66,7 @@ export function* onceGen(choice: ToolChoice): Generator<ToolChoice, void, unknow
 interface InFlight {
 	directive: ToolChoiceDirective;
 	yielded: ToolChoice;
+	preparedCall?: ToolCall | ToolCall[];
 }
 
 // ── Queue ───────────────────────────────────────────────────────────────────
@@ -87,7 +90,7 @@ export class ToolChoiceQueue {
 		this.push(choices, options);
 	}
 
-	push(generator: Iterable<ToolChoice>, options?: PushOptions): void {
+	push(generator: Iterable<ToolChoice | PreparedToolChoice>, options?: PushOptions): void {
 		const directive: ToolChoiceDirective = {
 			generator: generator[Symbol.iterator](),
 			label: options?.label ?? "anonymous",
@@ -119,8 +122,11 @@ export class ToolChoiceQueue {
 				this.#queue.shift();
 				continue;
 			}
-			this.#inFlight = { directive: head, yielded: result.value };
-			return result.value;
+			const value = result.value;
+			const prepared = typeof value === "object" && "preparedCall" in value ? value : undefined;
+			const yielded = prepared ? prepared.choice : (value as ToolChoice);
+			this.#inFlight = { directive: head, yielded, preparedCall: prepared?.preparedCall ?? head.preparedCall };
+			return yielded;
 		}
 		return undefined;
 	}
@@ -182,7 +188,7 @@ export class ToolChoiceQueue {
 	}
 
 	peekPreparedToolCall(): ToolCall | ToolCall[] | undefined {
-		return this.#inFlight?.directive.preparedCall;
+		return this.#inFlight?.preparedCall;
 	}
 
 	// ── Cleanup ───────────────────────────────────────────────────────────

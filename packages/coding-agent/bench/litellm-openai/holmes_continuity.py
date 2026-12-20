@@ -1,5 +1,5 @@
 # ruff: noqa: INP001, T201
-"""Verify prepared-read history and clarification continuation in one signed RPC session."""
+"""Verify prepared reads and conversation continuity in one signed RPC session."""
 
 import argparse
 import json
@@ -22,12 +22,20 @@ GOOD = "VERIFIED-FIXTURE-681"
 BAD = "MISMATCHED-FIXTURE-426"
 MISMATCH = "/api/config/namespaces/demo/origin_pools/mismatched"
 RESOLVED = "/api/config/namespaces/demo/origin_pools/marigold"
+POOL = "/api/config/namespaces/demo/origin_pools/iris"
+AMBIGUOUS = "/api/config/namespaces/demo/origin_pools/ambiguous"
+HEALTHCHECK = "/api/config/namespaces/demo/healthchecks/readiness"
+HEALTHCHECK_PATH = "/ready-732"
 QUESTIONS = (
     "Read notes/status.txt.",
     "Reply exactly NEXT-TURN.",
     "Show origin pool mismatched in namespace demo.",
     "What is configured for origin pool marigold?",
     "Use namespace demo.",
+)
+HEALTHCHECK_QUESTIONS = (
+    "Show the health check configuration linked from origin pool iris in namespace demo.",
+    "Show the health check configuration linked from origin pool ambiguous in namespace demo.",
 )
 
 PROBE = r"""
@@ -57,6 +65,7 @@ export default function (pi) {
           fresh: content.includes("VERIFIED-FIXTURE-681"),
           unavailable: content.includes("did not yield verified evidence"),
           mismatch: content.includes("MISMATCHED-FIXTURE-426"),
+          healthcheck: content.includes("/ready-732"),
           error: node.is_error === true,
         });
       }
@@ -181,10 +190,16 @@ def lines(file: Path) -> list[JSON]:
     )
 
 
-def observe(rpc: Rpc, output: Path, trace: Path, requests: list[JSON]) -> list[JSON]:
+def observe(
+    rpc: Rpc,
+    output: Path,
+    trace: Path,
+    requests: list[JSON],
+    questions: tuple[str, ...],
+) -> list[JSON]:
     """Collect a bounded per-turn projection of the conversation."""
     rows = []
-    for question in QUESTIONS:
+    for question in questions:
         counts = (len(lines(output)), len(lines(trace)), len(requests))
         answer = rpc.prompt(question)
         recent = lines(trace)[counts[1] :]
@@ -262,6 +277,42 @@ def check(rows: list[JSON]) -> dict[str, bool]:
     }
 
 
+def check_healthcheck(linked: JSON, ambiguous: JSON) -> dict[str, bool]:
+    """Require a local sequence of exact GETs and a single grounded answer request."""
+    expected_reads = [("GET", POOL), ("GET", HEALTHCHECK)]
+    led_by_pool = (
+        [
+            (request["method"], request["path"])
+            for request in linked["requests"]
+            if request["method"] != "HEAD"
+        ]
+        == expected_reads
+        and all(request["known"] for request in linked["requests"])
+        and linked["tools"] == ["xcsh_api", "xcsh_api"]
+        and linked["classifiers"] == 0
+        and len(linked["wire"]) == 1
+        and linked["wire"][0]["intent"]
+        and len(linked["wire"][0]["results"]) == len(expected_reads)
+        and all(not result["error"] for result in linked["wire"][0]["results"])
+        and any(result["healthcheck"] for result in linked["wire"][0]["results"])
+        and HEALTHCHECK_PATH in linked["answer"]
+    )
+    return {
+        "linked_healthcheck": led_by_pool,
+        "ambiguous_reference": [
+            (request["method"], request["path"])
+            for request in ambiguous["requests"]
+            if request["method"] != "HEAD"
+        ]
+        == [("GET", AMBIGUOUS)]
+        and all(request["known"] for request in ambiguous["requests"])
+        and ambiguous["tools"] == ["xcsh_api"]
+        and ambiguous["classifiers"] == 0
+        and len(ambiguous["wire"]) == 1
+        and HEALTHCHECK_PATH not in ambiguous["answer"],
+    }
+
+
 def run_family(args: argparse.Namespace, answer: str, router: str) -> dict[str, bool]:
     """Run one family against the same read-only fixtures and prompt sequence."""
     replay = Case(
@@ -282,6 +333,34 @@ def run_family(args: argparse.Namespace, answer: str, router: str) -> dict[str, 
                 {
                     "metadata": {"name": "marigold", "namespace": "demo"},
                     "spec": {"port": 20443},
+                },
+            ),
+            POOL: (
+                200,
+                {
+                    "metadata": {"name": "iris", "namespace": "demo"},
+                    "spec": {
+                        "healthcheck": [{"name": "readiness", "namespace": "demo"}]
+                    },
+                },
+            ),
+            AMBIGUOUS: (
+                200,
+                {
+                    "metadata": {"name": "ambiguous", "namespace": "demo"},
+                    "spec": {
+                        "healthcheck": [{"name": "readiness"}, {"name": "another"}]
+                    },
+                },
+            ),
+            HEALTHCHECK: (
+                200,
+                {
+                    "metadata": {"name": "readiness", "namespace": "demo"},
+                    "spec": {
+                        "http_health_check": {"path": HEALTHCHECK_PATH},
+                        "interval": 17,
+                    },
                 },
             ),
         },
@@ -329,11 +408,14 @@ def run_family(args: argparse.Namespace, answer: str, router: str) -> dict[str, 
                 if f"{model['provider']}/{model['id']}" != answer:
                     message = "RPC selected a different answer model"
                     raise RuntimeError(message)
-                return check(
-                    observe(
-                        rpc, output, Path(env["XCSH_ROUTING_BENCHMARK_TRACE"]), requests
+                trace = Path(env["XCSH_ROUTING_BENCHMARK_TRACE"])
+                outcomes = check(observe(rpc, output, trace, requests, QUESTIONS))
+                if args.dependent_healthcheck:
+                    linked, ambiguous = observe(
+                        rpc, output, trace, requests, HEALTHCHECK_QUESTIONS
                     )
-                )
+                    outcomes.update(check_healthcheck(linked, ambiguous))
+                return outcomes
             finally:
                 rpc.close()
 
@@ -341,6 +423,7 @@ def run_family(args: argparse.Namespace, answer: str, router: str) -> dict[str, 
 def main() -> None:
     """Bind a signed build and print only the observed pass/fail checks."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dependent-healthcheck", action="store_true")
     for name in ("launcher", "audit-dir"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     for name in (
