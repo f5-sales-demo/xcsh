@@ -5514,6 +5514,13 @@ export class AgentSession {
 	}
 
 	#prepareNativeRead(question: string): { name: string; arguments: Record<string, unknown> } | undefined {
+		// Discovery queries can contain quota keys and search limits.
+		if (
+			/^\s*(?:please\s+)?(?:call|use|run|invoke)\s+(?:the\s+)?(?:`?search_tool_bm25|(?:deferred\s+)?tool\s+(?:search|discovery))\b/i.test(
+				question,
+			)
+		)
+			return;
 		const tools = this.getActiveToolNames();
 		const execution = captureContextExecution(this.settings);
 		if (tools.includes("xcsh_tenant_quotas")) {
