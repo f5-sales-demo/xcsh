@@ -353,6 +353,7 @@ export interface SessionInfo {
 	id: string;
 	/** Working directory where the session was started. Empty string for old sessions. */
 	cwd: string;
+	tenantProjectRoot?: string;
 	title?: string;
 	/** Path to the parent session (if this session was forked). */
 	parentSessionPath?: string;
@@ -1524,6 +1525,10 @@ async function collectSessionsFromFiles(files: string[], storage: SessionStorage
 					name: typeof header.title === "string" ? header.title : undefined,
 					id: header.id,
 					cwd: typeof header.cwd === "string" ? header.cwd : "",
+					...((header as SessionHeader).tenantWorkspace &&
+					typeof (header as SessionHeader).contextBinding?.projectRoot === "string"
+						? { tenantProjectRoot: (header as SessionHeader).contextBinding!.projectRoot }
+						: {}),
 					title: header.title ?? shortSummary,
 					parentSessionPath: (header as SessionHeader).parentSession,
 					created: new Date(header.timestamp),
@@ -3858,7 +3863,21 @@ export class SessionManager {
 		sessionDir?: string,
 		storage: SessionStorage = new FileSessionStorage(),
 	): Promise<SessionInfo[]> {
-		if (!sessionDir) return all ? SessionManager.listAll(storage) : SessionManager.list(cwd, undefined, storage);
+		if (!sessionDir) {
+			if (all) return SessionManager.listAll(storage);
+			const workspaceRoot = path.join(getSessionsDir(), ".tenant-workspaces");
+			const files = storage.existsSync(workspaceRoot)
+				? [...new Bun.Glob("*/sessions/*.jsonl").scanSync({ cwd: workspaceRoot })]
+				: [];
+			const tenant = await collectSessionsFromFiles(
+				files.map(file => path.join(workspaceRoot, file)),
+				storage,
+			);
+			return [
+				...(await SessionManager.list(cwd, undefined, storage)),
+				...tenant.filter(session => sessionCwdMatches(session.tenantProjectRoot, cwd)),
+			].sort((a, b) => b.modified.getTime() - a.modified.getTime() || b.path.localeCompare(a.path));
+		}
 		try {
 			const sessions = await collectSessionsFromFiles(storage.listFilesSync(sessionDir, "*.jsonl"), storage);
 			return all ? sessions : sessions.filter(session => !session.cwd || sessionCwdMatches(session.cwd, cwd));
