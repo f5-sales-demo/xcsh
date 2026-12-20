@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { getBundledModel } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
+import { prepareSessionResume } from "../src/cli/session-resume";
 import { ModelRegistry } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { getMemoryRoot } from "../src/memories";
@@ -42,7 +43,9 @@ test("creates empty, distinct workspaces that survive route renames", () => {
 			delegated: true,
 			label: "operator",
 		});
-		expect(path.basename(a.cwd)).toMatch(/^first-customer--[0-9a-f]{24}$/);
+		expect(path.basename(a.cwd)).toBe(first.tenantId);
+		expect(path.basename(b.cwd)).toBe(second.tenantId);
+		expect(path.basename(op.cwd)).toMatch(/^operator--[0-9a-f]{24}$/);
 		expect(new Set([a.cwd, b.cwd, op.cwd]).size).toBe(3);
 		expect(new Set([a.stateDir, b.stateDir, op.stateDir]).size).toBe(3);
 		for (const scope of [a, b, op]) {
@@ -53,6 +56,120 @@ test("creates empty, distinct workspaces that survive route renames", () => {
 		const renamed = prepareTenantWorkspace(bind(first), { agentDir, delegated: true, label: "renamed" });
 		expect(renamed.cwd).toBe(a.cwd);
 		expect(fs.readFileSync(path.join(renamed.cwd, "marker"), "utf8")).toBe("tenant A");
+	});
+});
+
+test("reserves a private fallback for colliding profiles, existing paths and nonportable names", async () => {
+	await withProject((project, agentDir) => {
+		const tenants = path.join(project, "tenants");
+		const prepare = (
+			scope: typeof first | typeof second | { kind: "managed"; routeName: string; tenantId: string },
+			profileId = connection,
+		) =>
+			prepareTenantWorkspace(createTenantSessionBinding(project, profileId, origin, scope), {
+				agentDir,
+				delegated: true,
+				label: scope.routeName,
+			});
+		fs.mkdirSync(path.join(tenants, first.tenantId), { recursive: true });
+		const marker = path.join(tenants, first.tenantId, "owner-file");
+		fs.writeFileSync(marker, "original");
+		fs.symlinkSync(path.join(tenants, "missing"), path.join(tenants, second.tenantId));
+		const other = "713d9e06-1dd0-427d-866e-a3c5e1047d07";
+		const a = prepare(first);
+		const b = prepare(first, other);
+		const c = prepare(second);
+		const d = prepare({ kind: "managed", routeName: "portable-short", tenantId: "AUX.test" });
+		for (const workspace of [a, b, c, d]) {
+			const relative = path.relative(tenants, workspace.cwd);
+			expect(relative).toMatch(/^\.xcsh-workspaces[/\\][a-f0-9]{64}[/\\]/);
+		}
+		expect(a.cwd).not.toBe(b.cwd);
+		expect(path.basename(a.cwd)).toBe(first.tenantId);
+		expect(path.basename(b.cwd)).toBe(first.tenantId);
+		expect(path.basename(c.cwd)).toBe(second.tenantId);
+		expect(path.basename(d.cwd)).toBe("portable-short");
+		expect(fs.readFileSync(marker, "utf8")).toBe("original");
+		expect(fs.lstatSync(path.join(tenants, second.tenantId)).isSymbolicLink()).toBe(true);
+		fs.renameSync(a.cwd, `${a.cwd}-saved`);
+		fs.mkdirSync(a.cwd);
+		expect(() => prepare(first)).toThrow("was replaced");
+	});
+});
+
+test("concurrent xcsh processes reserve once per binding and never share across profiles", async () => {
+	await withProject(async (project, agentDir) => {
+		const other = "713d9e06-1dd0-427d-866e-a3c5e1047d07";
+		const binding = (id: string) => createTenantSessionBinding(project, id, origin, first);
+		const start = (id: string, index: number) => {
+			const workspaceModule = new URL("../src/services/tenant-workspace.ts", import.meta.url).pathname;
+			const args = JSON.stringify([
+				binding(id),
+				{ agentDir: path.join(agentDir, String(index)), delegated: true, label: first.routeName },
+			]);
+			return Bun.spawn(
+				[
+					process.execPath,
+					"-e",
+					`import { prepareTenantWorkspace } from ${JSON.stringify(workspaceModule)}; console.log(prepareTenantWorkspace(...${args}).cwd);`,
+				],
+				{ stdout: "pipe", stderr: "pipe" },
+			);
+		};
+		const children = [connection, other, connection, other].map(start);
+		const paths = await Promise.all(
+			children.map(async child => {
+				const [cwd, error, status] = await Promise.all([
+					new Response(child.stdout).text(),
+					new Response(child.stderr).text(),
+					child.exited,
+				]);
+				if (status !== 0) throw new Error(error);
+				return cwd.trim();
+			}),
+		);
+		expect(paths[0]).toBe(paths[2]);
+		expect(paths[1]).toBe(paths[3]);
+		const primary = path.join(project, "tenants", first.tenantId);
+		expect(paths.filter(cwd => cwd === primary)).toHaveLength(2);
+		expect(new Set(paths).size).toBe(2);
+	});
+});
+
+test("previous alpha journals stay on disk and reject explicit resume by path and ID", async () => {
+	await withProject(async (project, agentDir) => {
+		const workspace = prepareTenantWorkspace(createTenantSessionBinding(project, connection, origin, first), {
+			agentDir,
+			delegated: true,
+			label: first.routeName,
+		});
+		const oldDir = path.join(path.dirname(workspace.stateDir), "sessions");
+		fs.mkdirSync(oldDir);
+		const file = path.join(oldDir, "alpha.jsonl");
+		const header = {
+			type: "session",
+			id: "previous-alpha-id",
+			timestamp: new Date().toISOString(),
+			cwd: path.join(project, "tenants", "first-customer--000000000000000000000000"),
+			tenantWorkspace: true,
+			contextBinding: workspace.binding,
+		};
+		const bytes = `${JSON.stringify(header)}\n`;
+		fs.writeFileSync(file, bytes);
+		for (const resume of [file, header.id]) {
+			await expect(
+				prepareSessionResume({ resume, sessionDir: oldDir } as Parameters<typeof prepareSessionResume>[0], project),
+			).rejects.toThrow("previous alpha workspace layout");
+		}
+		expect(await SessionManager.listForResume(project, true, oldDir)).toEqual([]);
+		const fresh = await SessionManager.forTenantWorkspace(workspace);
+		try {
+			expect(fresh.getSessionId()).not.toBe(header.id);
+			expect(fresh.getHeader()?.tenantWorkspaceLayout).toBe("console-name");
+			expect(fs.readFileSync(file, "utf8")).toBe(bytes);
+		} finally {
+			await fresh.close();
+		}
 	});
 });
 
