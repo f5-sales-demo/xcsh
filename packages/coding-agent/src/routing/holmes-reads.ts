@@ -1,0 +1,134 @@
+import { createHash } from "node:crypto";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { isAbsolute, relative, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import type { RegisteredTool } from "../extensibility/extensions/types";
+import { type ContextExecutionSnapshot, contextExecutionScope } from "../services/context-execution";
+import { XCSH_API_URL, XCSH_CONTEXT_NAME } from "../services/xcsh-env";
+import { type XcshRequestScope, xcshRequestScope } from "../services/xcsh-request-scope";
+import type { ReadToolDetails } from "../tools/read";
+import type { XcshApiToolDetails } from "../tools/xcsh-api";
+import { apiFields, parseApiJson } from "../tools/xcsh-api-presentation";
+
+const ANSIBLE_GUIDE_SOURCE = "3d091b809aa2c6a1f98063d98fa5a788c39e1dd75171cbb4b0a6b179dce8e238";
+const ANSIBLE_GUIDE_URL = "https://f5-sales-demo.github.io/ansible/en/quickstart/";
+
+export type HolmesRead =
+	| { name: "read"; arguments: { path: string }; absolutePath: string }
+	| {
+			name: "xcsh_api";
+			arguments: { method: "GET"; path: string; expandDiscovery: false };
+			expected: { url: string; contextName?: string; contextScope?: string; scope: XcshRequestScope };
+			namespace: string;
+			objectName: string;
+	  }
+	| { name: "ansible_guide"; arguments: Record<string, never> };
+
+/** Only a complete, explicit request for a single supported read can prepare a call. */
+export async function planHolmesRead(
+	question: string,
+	cwd: string,
+	execution: ContextExecutionSnapshot | undefined,
+): Promise<HolmesRead | undefined> {
+	const text = question.trim();
+	if (/^(?:Please )?(?:Show(?: me)?|Find) the F5 Distributed Cloud Ansible (?:guide|quickstart)[.?]?$/i.test(text))
+		return { name: "ansible_guide", arguments: {} };
+
+	const pool =
+		/^(?:Please )?(?:Show(?: me)?|Read) (?:the )?origin pool ([a-z0-9-]+) in namespace ([a-z0-9-]+)[.?]?$/i.exec(
+			text,
+		);
+	if (pool && execution && pool[1].length <= 63 && pool[2].length <= 63) {
+		const endpoint = URL.parse(execution.environment[XCSH_API_URL] ?? "");
+		if (!endpoint || !["https:", "http:"].includes(endpoint.protocol) || endpoint.username || endpoint.password)
+			return;
+		const [, objectName, namespace] = pool;
+		const path = `/api/config/namespaces/${namespace}/origin_pools/${objectName}`;
+		return {
+			name: "xcsh_api",
+			arguments: { method: "GET", path, expandDiscovery: false },
+			namespace,
+			objectName,
+			expected: {
+				url: endpoint.origin + endpoint.pathname.replace(/\/+$/, "") + path,
+				contextName: execution.environment[XCSH_CONTEXT_NAME],
+				contextScope: contextExecutionScope(execution),
+				scope: xcshRequestScope(execution, [path]),
+			},
+		};
+	}
+
+	const file =
+		/^(?:Please )?(?:Read|Show(?: me)? the contents of) `?((?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.(?:md|txt))`?[.?]?$/i.exec(
+			text,
+		);
+	if (!file) return;
+	try {
+		const root = await realpath(cwd);
+		const absolutePath = resolve(root, file[1]);
+		const inside = relative(root, absolutePath);
+		if (isAbsolute(inside) || inside.startsWith("..") || (await realpath(absolutePath)) !== absolutePath) return;
+		const stat = await lstat(absolutePath);
+		if (stat.isFile() && stat.nlink === 1) return { name: "read", arguments: { path: file[1] }, absolutePath };
+	} catch {
+		// Leave missing or inaccessible paths to ordinary tool selection.
+	}
+}
+
+/** A matching tool name alone cannot authorize automatic extension execution. */
+export async function isPinnedAnsibleGuide(tools: RegisteredTool[]): Promise<boolean> {
+	const matches = tools.filter(tool => tool.definition.name === "ansible_guide");
+	if (matches.length !== 1) return false;
+	try {
+		const source = matches[0].extensionPath;
+		const stat = await lstat(source);
+		return (
+			stat.isFile() &&
+			stat.size <= 64 * 1024 &&
+			createHash("sha256")
+				.update(await readFile(source))
+				.digest("hex") === ANSIBLE_GUIDE_SOURCE
+		);
+	} catch {
+		return false;
+	}
+}
+
+export function matchesHolmesEvidence(
+	read: HolmesRead,
+	result: { details?: unknown; content: Array<{ type: string; text?: string }> },
+): boolean {
+	switch (read.name) {
+		case "read": {
+			const details = result.details as ReadToolDetails | undefined;
+			return (
+				!details?.isDirectory &&
+				!details?.suffixResolution &&
+				(details?.resolvedPath === read.absolutePath ||
+					(details?.meta?.source?.type === "path" && details.meta.source.value === read.absolutePath))
+			);
+		}
+		case "xcsh_api": {
+			const details = result.details as XcshApiToolDetails | undefined;
+			const text = result.content.find(part => part.type === "text")?.text ?? "";
+			const metadata = apiFields(apiFields(parseApiJson(text.split("\n\n", 3)[1] ?? ""))?.metadata);
+			return (
+				metadata?.namespace === read.namespace &&
+				metadata?.name === read.objectName &&
+				details?.url === read.expected.url &&
+				details.contextName === read.expected.contextName &&
+				details.contextScope === read.expected.contextScope &&
+				isDeepStrictEqual(details.scope, read.expected.scope) &&
+				details.method === "GET" &&
+				details.resolvedPath === read.arguments.path &&
+				Boolean(details.requestId) &&
+				details.status >= 200 &&
+				details.status < 300
+			);
+		}
+		case "ansible_guide": {
+			const details = result.details as { data?: { guide?: unknown } } | undefined;
+			return details?.data?.guide === ANSIBLE_GUIDE_URL;
+		}
+	}
+}

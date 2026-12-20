@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { HerdrClient } from "../herdr/client";
 import { HerdrInteractionBridge } from "../herdr/interactions";
 import {
@@ -27,6 +28,7 @@ import {
 	type ContextExecutionSnapshot,
 	captureContextExecution,
 	captureNextContextExecution,
+	captureXcshToolExecution,
 	contextExecutionScope,
 	currentContextExecution,
 	runWithContextExecution,
@@ -185,6 +187,7 @@ import { recordRoutingBenchmark } from "../routing/benchmark-trace";
 import { RoutingCoordinator } from "../routing/coordinator";
 import { executeReadOnlyDelegationPlan, isDelegationAllowedTool } from "../routing/delegation";
 import { type RoutingEvent, sanitizeRoutingEvent } from "../routing/events";
+import { type HolmesRead, isPinnedAnsibleGuide, matchesHolmesEvidence, planHolmesRead } from "../routing/holmes-reads";
 import {
 	discoverLiteLLMOpenAIModels,
 	isLiteLLMOpenAISelection,
@@ -1541,6 +1544,10 @@ export class AgentSession {
 
 	readonly #toolExecutions = new Map<string, SessionToolExecution & { execution?: unknown }>();
 	readonly #activeToolExecutions = new Set<string>();
+	readonly #holmesReads = new Map<
+		string,
+		{ read: HolmesRead; isCurrent: () => boolean; scope: string; started: boolean }
+	>();
 	readonly #toolExecutionIdleWaiters = new Set<() => void>();
 
 	/** Snapshot of core-owned executions for clients attaching during a tool call. */
@@ -1697,6 +1704,30 @@ export class AgentSession {
 				);
 			}
 			return;
+		}
+		if (event.type === "tool_execution_start" || event.type === "tool_execution_end") {
+			const planned = this.#holmesReads.get(event.toolCallId);
+			if (planned && planned.read.name === event.toolName) {
+				if (event.type === "tool_execution_start") {
+					planned.started = isDeepStrictEqual(event.args, planned.read.arguments);
+				} else {
+					this.#holmesReads.delete(event.toolCallId);
+					const status = !planned.isCurrent()
+						? "superseded"
+						: event.isError
+							? "failed"
+							: planned.started && matchesHolmesEvidence(planned.read, event.result)
+								? "completed"
+								: "unverified";
+					this.sessionManager.appendCustomEntry("holmes_read_evidence", {
+						callId: event.toolCallId,
+						tool: event.toolName,
+						scope: planned.scope,
+						status,
+					});
+					recordRoutingBenchmark({ type: "holmes_read_evidence", tool: event.toolName, status });
+				}
+			}
 		}
 		const eventTurnId = this.#turnPhase.current.turnId;
 		const eventGeneration = this.#promptGeneration;
@@ -5261,7 +5292,12 @@ export class AgentSession {
 				!this.#toolChoiceQueue.inspect().length
 					? this.#activeHumanQuestion
 					: null;
-			const prepared = humanQuestion ? this.#prepareNativeRead(humanQuestion) : undefined;
+			const nativeRead = humanQuestion ? this.#prepareNativeRead(humanQuestion) : undefined;
+			const holmesRead =
+				humanQuestion && !nativeRead && this.settings.get("routing.holmesReads")
+					? await this.#prepareHolmesRead(humanQuestion, generation)
+					: undefined;
+			const prepared = nativeRead ?? holmesRead?.read;
 
 			// Classified F5 XC API/schema intent is discovered locally before any
 			// compaction or provider inference. A QMD/index error is deliberately
@@ -5438,13 +5474,30 @@ export class AgentSession {
 			messages.push(message);
 
 			const directive = `prepared-tool-${phaseTurnId}`;
-			if (prepared) {
-				this.#toolChoiceQueue.pushSequence([{ type: "function", name: prepared.name }, "none"], {
+			const preparedId = prepared ? `call_${crypto.randomUUID().replaceAll("-", "")}` : undefined;
+			if (preparedId && prepared && (!holmesRead || holmesRead.isCurrent())) {
+				if (holmesRead) {
+					this.#holmesReads.set(preparedId, { ...holmesRead, started: false });
+					this.sessionManager.appendCustomEntry("holmes_read_evidence", {
+						callId: preparedId,
+						tool: prepared.name,
+						scope: holmesRead.scope,
+						status: "planned",
+					});
+				}
+				const choice = { type: "function", name: prepared.name } as const;
+				const choices = (function* (): Iterable<ToolChoice> {
+					if (holmesRead && !holmesRead.isCurrent()) return;
+					yield choice;
+					yield "none";
+				})();
+				this.#toolChoiceQueue.push(choices, {
 					label: directive,
 					preparedCall: {
 						type: "toolCall",
-						id: `call_${crypto.randomUUID().replaceAll("-", "")}`,
-						...prepared,
+						id: preparedId,
+						name: prepared.name,
+						arguments: prepared.arguments,
 					},
 				});
 			}
@@ -5471,7 +5524,10 @@ export class AgentSession {
 							: undefined,
 					),
 				)
-				.finally(() => this.#toolChoiceQueue.removeByLabel(directive));
+				.finally(() => {
+					this.#toolChoiceQueue.removeByLabel(directive);
+					if (preparedId) this.#holmesReads.delete(preparedId);
+				});
 			if (!options?.skipPostPromptRecoveryWait) {
 				await this.#waitForPostPromptRecovery();
 			}
@@ -5511,6 +5567,48 @@ export class AgentSession {
 			}
 			this.#recaps.refresh();
 		}
+	}
+
+	async #prepareHolmesRead(question: string, generation: number) {
+		const cwd = this.sessionManager.getCwd();
+		const sessionId = this.sessionId;
+		const execution = captureXcshToolExecution(this.settings);
+		const read = await planHolmesRead(question, cwd, execution);
+		if (!read || !this.#isPromptCurrent(generation)) return;
+		const extensionTools = this.#extensionRunner?.getAllRegisteredTools() ?? [];
+		const isExtensionTool = extensionTools.some(tool => tool.definition.name === read.name);
+		if (read.name === "ansible_guide") {
+			if (!(await isPinnedAnsibleGuide(extensionTools))) return;
+		} else if (isExtensionTool) {
+			return;
+		}
+		if (read.name === "read" && this.sessionManager.tenantWorkspace) {
+			try {
+				resolveTenantWorkspacePath(this.sessionManager.tenantWorkspace, read.arguments.path);
+			} catch {
+				return;
+			}
+		}
+		const tool = this.getToolByName(read.name);
+		if (!tool || !this.#isPromptCurrent(generation)) return;
+		if (read.name === "ansible_guide" && !this.getActiveToolNames().includes(read.name)) {
+			await this.activateDiscoveredTools([read.name]);
+		}
+		const isCurrent = () =>
+			this.#isPromptCurrent(generation) &&
+			this.sessionId === sessionId &&
+			this.sessionManager.getCwd() === cwd &&
+			this.getToolByName(read.name) === tool &&
+			this.getActiveToolNames().includes(read.name) &&
+			isDeepStrictEqual(captureNextContextExecution(this.settings), execution);
+		if (!isCurrent()) return;
+		return {
+			read,
+			isCurrent,
+			scope: createHash("sha256")
+				.update(JSON.stringify([sessionId, cwd, contextExecutionScope(execution)]))
+				.digest("hex"),
+		};
 	}
 
 	#prepareNativeRead(question: string): { name: string; arguments: Record<string, unknown> } | undefined {

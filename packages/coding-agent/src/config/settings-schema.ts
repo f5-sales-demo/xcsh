@@ -611,6 +611,11 @@ export const SETTINGS_SCHEMA = {
 		},
 	},
 
+	"routing.holmesReads": {
+		type: "boolean",
+		default: false,
+	},
+
 	"routing.defaultModelFamily": {
 		type: "enum",
 		values: ["none", "litellm/openai"] as const,

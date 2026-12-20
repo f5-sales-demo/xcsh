@@ -1,0 +1,2766 @@
+{
+  "format": 1,
+  "marketplace": {
+    "catalog_sha256": "a2ba4a349592335aef1f05734e2f3dfd5a6ba92e21d8033007c5c58f699324a2",
+    "commit": "364dbf157e1fb65a90b92266cb46c4d4d3e4968a"
+  },
+  "plugins": [
+    {
+      "command_files": [
+        "commands/docs-tools-status.md",
+        "commands/review-mdx.md"
+      ],
+      "entrypoints": {},
+      "name": "docs-tools",
+      "registration": "no_extension_entrypoints",
+      "requirements": [
+        "Documentation content only"
+      ],
+      "source": "./plugins/docs-tools",
+      "tools": [],
+      "version": "1.3.1"
+    },
+    {
+      "command_files": [
+        "commands/sales-engineer-status.md"
+      ],
+      "entrypoints": {},
+      "name": "sales-engineer",
+      "registration": "no_extension_entrypoints",
+      "requirements": [
+        "Sales engineering content only"
+      ],
+      "source": "./plugins/sales-engineer",
+      "tools": [],
+      "version": "1.2.3"
+    },
+    {
+      "command_files": [
+        "commands/docs-pipeline-status.md",
+        "commands/preview-docs.md"
+      ],
+      "entrypoints": {},
+      "name": "docs-pipeline",
+      "registration": "no_extension_entrypoints",
+      "requirements": [
+        "Documentation pipeline content only"
+      ],
+      "source": "./plugins/docs-pipeline",
+      "tools": [],
+      "version": "1.2.1"
+    },
+    {
+      "command_files": [
+        "commands/brand-status.md",
+        "commands/review-brand.md"
+      ],
+      "entrypoints": {},
+      "name": "brand",
+      "registration": "no_extension_entrypoints",
+      "requirements": [
+        "Brand guidance content only"
+      ],
+      "source": "./plugins/brand",
+      "tools": [],
+      "version": "1.2.1"
+    },
+    {
+      "command_files": [
+        "commands/build-map.md",
+        "commands/champion-test.md",
+        "commands/deal-review.md",
+        "commands/meddpicc-status.md",
+        "commands/qualify-deal.md",
+        "commands/update-deal.md"
+      ],
+      "entrypoints": {},
+      "name": "meddpicc",
+      "registration": "no_extension_entrypoints",
+      "requirements": [
+        "MEDDPICC content only"
+      ],
+      "source": "./plugins/meddpicc",
+      "tools": [],
+      "version": "7.8.4"
+    },
+    {
+      "command_files": [
+        "commands/check-api-token.md",
+        "commands/login-console.md",
+        "commands/platform-status.md"
+      ],
+      "entrypoints": {
+        "src/index.ts": "c9eddeb6b2f34152c848f740e14f8988a9fec108ff61c00f67d7d8d2f9b7b805"
+      },
+      "name": "platform",
+      "registration": "observed",
+      "requirements": [
+        "F5 Distributed Cloud API URL and token environment variables"
+      ],
+      "source": "./plugins/platform",
+      "tools": [
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "platform/f5xc_ce_v2_bootstrap",
+          "name": "f5xc_ce_v2_bootstrap",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "99cdb35740473bbf9ad3fb1cdb4dd48cfbfe3f5b7fcff7e458b75a7f8e8e2395"
+          },
+          "source": "./plugins/platform"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "platform/f5xc_ce_v2_capabilities",
+          "name": "f5xc_ce_v2_capabilities",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49"
+          },
+          "source": "./plugins/platform"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "platform/f5xc_ce_v2_site",
+          "name": "f5xc_ce_v2_site",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "ac9f75046a0756ce99dca5159a2b77b2fbcb03ec4b4b31ed4bdd21d47a2a09af"
+          },
+          "source": "./plugins/platform"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "platform/f5xc_ce_v2_status",
+          "name": "f5xc_ce_v2_status",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "5df2a704cfc140227a372f212c738b41c5ed2f30991867a75aa1b7922653fa4f"
+          },
+          "source": "./plugins/platform"
+        }
+      ],
+      "version": "6.2.2"
+    },
+    {
+      "command_files": [
+        "commands/osint-catalog.md",
+        "commands/osint-investigate.md",
+        "commands/osint-search.md"
+      ],
+      "entrypoints": {},
+      "name": "osint-framework",
+      "registration": "no_extension_entrypoints",
+      "requirements": [
+        "OSINT framework content only"
+      ],
+      "source": "./plugins/osint-framework",
+      "tools": [],
+      "version": "1.2.1"
+    },
+    {
+      "command_files": [
+        "commands/batch-scrape.md",
+        "commands/crawl.md",
+        "commands/extract.md",
+        "commands/firecrawl-status.md",
+        "commands/llmstxt.md",
+        "commands/map.md",
+        "commands/research.md",
+        "commands/scrape.md",
+        "commands/search.md"
+      ],
+      "entrypoints": {
+        "extensions/integration.ts": "5e17a141bd35a9a0d456b1958c78d8df65ff436daef8e9f74b2937f6d4dec81c"
+      },
+      "name": "firecrawl",
+      "registration": "observed",
+      "requirements": [
+        "A reachable local Firecrawl service"
+      ],
+      "source": "./plugins/firecrawl",
+      "tools": [],
+      "version": "1.4.2"
+    },
+    {
+      "command_files": [],
+      "entrypoints": {
+        "src/index.ts": "9e9769c792e5daf84ad0b19ceefd7acbf3f315d7e0e5d345070bbe61e224154b"
+      },
+      "name": "salesforce",
+      "registration": "observed",
+      "requirements": [
+        "xcsh 25.2.0 or later (reviewed private configuration and shared presentation)",
+        "Salesforce CLI",
+        "An authenticated default Salesforce org"
+      ],
+      "source": "./plugins/salesforce",
+      "tools": [
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "salesforce/sf_create_record",
+          "name": "sf_create_record",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "016f328e26beb35381950f88a7dc856430a9de096655e013ef5c29ffac009f8a"
+          },
+          "source": "./plugins/salesforce"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "salesforce/sf_describe",
+          "name": "sf_describe",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "489aa4784a892c29c64c06eb196faa87679fe09a0e31b51de08317cc93dba53d"
+          },
+          "source": "./plugins/salesforce"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "salesforce/sf_exec",
+          "name": "sf_exec",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "4bec679e9532ff016fbf304178a048d48a0da5d941a1cb35cffe62d45365cd3b"
+          },
+          "source": "./plugins/salesforce"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "salesforce/sf_help",
+          "name": "sf_help",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "cf37a773ba1d38626ff54fc2127d6ee54a4d2e3e82af39c2d7ad51eeeac93d54"
+          },
+          "source": "./plugins/salesforce"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "salesforce/sf_org_display",
+          "name": "sf_org_display",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "a2f6957b0bc0f5f341550ae69df9af89d601d3e0759626c3522b9349a197b4eb"
+          },
+          "source": "./plugins/salesforce"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "salesforce/sf_pipeline_report",
+          "name": "sf_pipeline_report",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "ded2a573e7549f713cf01615b5601d3001bf98d72a0a8fc3570370497b7cf711"
+          },
+          "source": "./plugins/salesforce"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "salesforce/sf_query",
+          "name": "sf_query",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "c58870d4f75a1a6f33f01c03889f50c23b1c20c0ad1eb12087ddbb4f60bafd75"
+          },
+          "source": "./plugins/salesforce"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "salesforce/sf_update_record",
+          "name": "sf_update_record",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "a8405fc2dc466e7dcb14c1070882e9adbad80270e33193a7c4f257190d09e61b"
+          },
+          "source": "./plugins/salesforce"
+        }
+      ],
+      "version": "3.2.1"
+    },
+    {
+      "command_files": [
+        "commands/cloud-status.md"
+      ],
+      "entrypoints": {
+        "extensions/regional-edge-advisories.ts": "5ea7637a665d38b8a0450c3d0e9e7cf49a65011221d1d23ee9f4e37bb09733dc"
+      },
+      "name": "cloudstatus",
+      "registration": "observed",
+      "requirements": [
+        "Network access when a cloud-status command is invoked"
+      ],
+      "source": "./plugins/cloudstatus",
+      "tools": [],
+      "version": "1.9.2"
+    },
+    {
+      "command_files": [],
+      "entrypoints": {
+        "src/index.ts": "13bfeedbbea1be91dd3f522d24ae4d56e07f4f2f9da27d29ca369552016e5a20"
+      },
+      "name": "azure",
+      "registration": "observed",
+      "requirements": [
+        "Azure CLI",
+        "Resource Graph extension",
+        "An authenticated Azure account"
+      ],
+      "source": "./plugins/azure",
+      "tools": [
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/az_account_show",
+          "name": "az_account_show",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "4a355c102a36e18f1e2db4864f75584063e55928b1c7d958e406fb86862bafd0"
+          },
+          "source": "./plugins/azure"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/az_activity_log_list",
+          "name": "az_activity_log_list",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "9d30a75a6554ae079958f51832e7d8045eb117079115cfe8abeea0adbe4532cf"
+          },
+          "source": "./plugins/azure"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/az_exec",
+          "name": "az_exec",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "85f5b5bbb4a136e1556f9b31b51fc837216c0ac1b433af36666345231102c709"
+          },
+          "source": "./plugins/azure"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/az_group_list",
+          "name": "az_group_list",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "0f54ef845125ca9607e4ae2e021261dabb192a7b201a89ab10fa548c0d596294"
+          },
+          "source": "./plugins/azure"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/az_help",
+          "name": "az_help",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "4bc36f4cc39b92423aaa98f9e4cab1bab15ec640c5407af9ac35b4ee03d3911a"
+          },
+          "source": "./plugins/azure"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/az_resource_graph_query",
+          "name": "az_resource_graph_query",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "c2f97975813412244fc968de5b815de3a3ed75256c8b38fb2571e5644fc266e6"
+          },
+          "source": "./plugins/azure"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/az_resource_list",
+          "name": "az_resource_list",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "8843ec51e48e59cb5d4acc3a7903140785df321e69dfa803950ecac66a6e1210"
+          },
+          "source": "./plugins/azure"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/az_vm_list",
+          "name": "az_vm_list",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "d20ffc1252ef29a241e8464b00b3d43b060e804661ede4e01470da4a8147918b"
+          },
+          "source": "./plugins/azure"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/azure_ce_apply",
+          "name": "azure_ce_apply",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "8a83abbe7320d8e80ccef7a206a6e7ed80af03fb7c6ab78ea1b212b8e4b73bc5"
+          },
+          "source": "./plugins/azure"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/azure_ce_diagnose",
+          "name": "azure_ce_diagnose",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "5c56c24abac509de992388b70ae06f5906b04c56ec29f0a2da132ce965da5f84"
+          },
+          "source": "./plugins/azure"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/azure_ce_inventory",
+          "name": "azure_ce_inventory",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "31f07f02893a7c7308bbb5732dcada60e66b2b8be8a3a22f4e2460350af010ae"
+          },
+          "source": "./plugins/azure"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/azure_ce_plan",
+          "name": "azure_ce_plan",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "e84cc9bf7a8aad8b4dddfb8588b9f2432ec5aada8fd95e7e51746bb65ded8c88"
+          },
+          "source": "./plugins/azure"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/azure_ce_status",
+          "name": "azure_ce_status",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "227652cb0ef01d3b9a953658a3ced39dd6edc03cdac72cae9dbb8883eeef42da"
+          },
+          "source": "./plugins/azure"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/azure_cloud_init_analyze",
+          "name": "azure_cloud_init_analyze",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "0acf15f1f82b7b0cac97463a5713d80cac56089cd9bd67c0aecac32d0868320a"
+          },
+          "source": "./plugins/azure"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "azure/azure_compute_discover",
+          "name": "azure_compute_discover",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "d826920d1de149c9543385df5f4051409ad56a902189de92ca908c88a4cc684c"
+          },
+          "source": "./plugins/azure"
+        }
+      ],
+      "version": "4.6.4"
+    },
+    {
+      "command_files": [],
+      "entrypoints": {
+        "src/index.ts": "ce975598c760e8688b131b48db6b324cb8bcb426d58e53ba2b30bd47b54cc39b"
+      },
+      "name": "aws",
+      "registration": "observed",
+      "requirements": [
+        "AWS CLI",
+        "AWS credentials or an authenticated SSO profile"
+      ],
+      "source": "./plugins/aws",
+      "tools": [
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "aws/aws_ce_apply",
+          "name": "aws_ce_apply",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "a4e35e5c2f9a9bd9766645a03b4589df2cf3028c575bf1e60d2e7714096abe05"
+          },
+          "source": "./plugins/aws"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "aws/aws_ce_diagnose",
+          "name": "aws_ce_diagnose",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "7b2052f2075019501a01d1881784bf9e61b497ebd4f01d3444ac4fa0f177ec77"
+          },
+          "source": "./plugins/aws"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "aws/aws_ce_plan",
+          "name": "aws_ce_plan",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "9266e414b26094c6113ee62dd577301edf86e5ed2175aaaada45a228d2f62f0a"
+          },
+          "source": "./plugins/aws"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "aws/aws_ce_status",
+          "name": "aws_ce_status",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "152ebce4cc8dcd0171845ab4412ded279b4c670778e2343d6f2c66b8dcbc09e7"
+          },
+          "source": "./plugins/aws"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "aws/aws_cloud_init_analyze",
+          "name": "aws_cloud_init_analyze",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "052bf7a0eed86fb70db62c902d7f8f2be49e3cd2080db66201bb13c5e96fce56"
+          },
+          "source": "./plugins/aws"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "aws/aws_compute_discover",
+          "name": "aws_compute_discover",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "996f4681641f9c732b99c377091f05751d04bcf72f241dc8deed570f02e2f50c"
+          },
+          "source": "./plugins/aws"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "aws/aws_ec2_describe_instances",
+          "name": "aws_ec2_describe_instances",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "bdbd92768c5b1e65b03c18e1f1b3c8232d4620d8865ccde15081ea70bfbd4beb"
+          },
+          "source": "./plugins/aws"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "aws/aws_exec",
+          "name": "aws_exec",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "8c4b70954f6c3a332ceba0bca12bd8aac85b4ffe53b9eeda9f41fc876eaac349"
+          },
+          "source": "./plugins/aws"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "aws/aws_help",
+          "name": "aws_help",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "2d0b43cb084bfb361ddc45be4134b3a5db6cbad7b3bae39022e7227a8253ccfe"
+          },
+          "source": "./plugins/aws"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "aws/aws_s3_ls",
+          "name": "aws_s3_ls",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "8e759f9d7f5078e396e7000431276e3f1d2731ed11d7fe2e276007a7f7c1d022"
+          },
+          "source": "./plugins/aws"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "aws/aws_sts_whoami",
+          "name": "aws_sts_whoami",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "0f6ad78eca5af1b2c2d5b3facaaf9622e075618f442032bcfe08fdd9bf2f73df"
+          },
+          "source": "./plugins/aws"
+        }
+      ],
+      "version": "2.3.4"
+    },
+    {
+      "command_files": [],
+      "entrypoints": {
+        "src/index.ts": "b4722f37d12a2b87bdcdb3dc20c137e16e99ed5ad37b73398ccd02fd0fa55b13"
+      },
+      "name": "kvm",
+      "registration": "observed",
+      "requirements": [
+        "Terraform CLI",
+        "libvirt and qemu system access",
+        "curl",
+        "F5 Distributed Cloud Platform integration"
+      ],
+      "source": "./plugins/kvm",
+      "tools": [
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "kvm/kvm_smsv2_deploy",
+          "name": "kvm_smsv2_deploy",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "7af5275fed1fdbed7f1597a3097fbae6b08c80d7a80e26e9f8cf3c030d0a2699"
+          },
+          "source": "./plugins/kvm"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "kvm/kvm_smsv2_destroy",
+          "name": "kvm_smsv2_destroy",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49"
+          },
+          "source": "./plugins/kvm"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "kvm/kvm_smsv2_readiness",
+          "name": "kvm_smsv2_readiness",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49"
+          },
+          "source": "./plugins/kvm"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "kvm/kvm_smsv2_reconcile",
+          "name": "kvm_smsv2_reconcile",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "7af5275fed1fdbed7f1597a3097fbae6b08c80d7a80e26e9f8cf3c030d0a2699"
+          },
+          "source": "./plugins/kvm"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "kvm/kvm_smsv2_status",
+          "name": "kvm_smsv2_status",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49"
+          },
+          "source": "./plugins/kvm"
+        }
+      ],
+      "version": "3.2.2"
+    },
+    {
+      "command_files": [],
+      "entrypoints": {
+        "src/index.ts": "92629334611bae321f88fa08db6a0bd4efaad9c38751eb2ceafe1a9ff8797e40"
+      },
+      "name": "gcloud",
+      "registration": "observed",
+      "requirements": [
+        "Google Cloud CLI",
+        "An authenticated Google Cloud account"
+      ],
+      "source": "./plugins/gcloud",
+      "tools": [
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcloud_compute_instances_list",
+          "name": "gcloud_compute_instances_list",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "33f78a9fe220c38bf60eea3bc2367036394d7aedcdf2592f2f234d9065f85e13"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcloud_config_list",
+          "name": "gcloud_config_list",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcloud_exec",
+          "name": "gcloud_exec",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "46bd7965665f3f4ae3274fc8226a7d3f534769d66239c25b0a7b6e41fde6ad78"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcloud_help",
+          "name": "gcloud_help",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "4a76b8212c4dbceb081f5bd21b098676674053e7300205c0664c46c19d38b85e"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcloud_projects_list",
+          "name": "gcloud_projects_list",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "581a9c5ff83c1c3cfef0d041919e3baaa01695f5297595b11872e900646a576e"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcloud_storage_buckets_list",
+          "name": "gcloud_storage_buckets_list",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "f9d301c95cb5d431df7254511ebd004928c16fd83b8e2d7f3105686ba47df15a"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcp_ce_apply",
+          "name": "gcp_ce_apply",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "b73e74226a43643233f4bd62a3cb5d8b4558a6c6ebf44dc43a073ecdeb275c01"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcp_ce_diagnose",
+          "name": "gcp_ce_diagnose",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "b73e74226a43643233f4bd62a3cb5d8b4558a6c6ebf44dc43a073ecdeb275c01"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcp_ce_failover",
+          "name": "gcp_ce_failover",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "b73e74226a43643233f4bd62a3cb5d8b4558a6c6ebf44dc43a073ecdeb275c01"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcp_ce_inventory",
+          "name": "gcp_ce_inventory",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "b73e74226a43643233f4bd62a3cb5d8b4558a6c6ebf44dc43a073ecdeb275c01"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcp_ce_plan",
+          "name": "gcp_ce_plan",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "b73e74226a43643233f4bd62a3cb5d8b4558a6c6ebf44dc43a073ecdeb275c01"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcp_ce_status",
+          "name": "gcp_ce_status",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "b73e74226a43643233f4bd62a3cb5d8b4558a6c6ebf44dc43a073ecdeb275c01"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcp_ce_teardown",
+          "name": "gcp_ce_teardown",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "b73e74226a43643233f4bd62a3cb5d8b4558a6c6ebf44dc43a073ecdeb275c01"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcp_ce_upgrade",
+          "name": "gcp_ce_upgrade",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "b73e74226a43643233f4bd62a3cb5d8b4558a6c6ebf44dc43a073ecdeb275c01"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcp_compute_discover",
+          "name": "gcp_compute_discover",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "b73e74226a43643233f4bd62a3cb5d8b4558a6c6ebf44dc43a073ecdeb275c01"
+          },
+          "source": "./plugins/gcloud"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gcloud/gcp_project_identity",
+          "name": "gcp_project_identity",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "b73e74226a43643233f4bd62a3cb5d8b4558a6c6ebf44dc43a073ecdeb275c01"
+          },
+          "source": "./plugins/gcloud"
+        }
+      ],
+      "version": "1.6.3"
+    },
+    {
+      "command_files": [],
+      "entrypoints": {
+        "src/index.ts": "f1ed8ac362392186b60be4a1dd26deb4818374e1a4ece5a97dd38a74beb89569"
+      },
+      "name": "gitlab",
+      "registration": "observed",
+      "requirements": [
+        "GitLab CLI",
+        "An authenticated GitLab account"
+      ],
+      "source": "./plugins/gitlab",
+      "tools": [
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gitlab/glab_exec",
+          "name": "glab_exec",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "bf1c6a4e5714eeb6e4d8c2657533af4c4a65b3232f3f14bc2823a7dbc6a00188"
+          },
+          "source": "./plugins/gitlab"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gitlab/glab_help",
+          "name": "glab_help",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "8a4ba12f3dda628ae816d55606d795cf55927336ceda8e146acc193c3218175f"
+          },
+          "source": "./plugins/gitlab"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gitlab/glab_issue_list",
+          "name": "glab_issue_list",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "9c9d60f5838650c1c57b307e364030042edafc2f8f67b4817b6b39b9fc4ec773"
+          },
+          "source": "./plugins/gitlab"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gitlab/glab_issue_view",
+          "name": "glab_issue_view",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "7b34c35d3ac7d6ceaa24a7dd4df92112941dcdd7f4a44f3a18d7257b7f268ac9"
+          },
+          "source": "./plugins/gitlab"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "gitlab/glab_search",
+          "name": "glab_search",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "46144cbb7d2084006bb2489e46487da2b6575d82df5b6aabccd7638cbbf75637"
+          },
+          "source": "./plugins/gitlab"
+        }
+      ],
+      "version": "1.5.4"
+    },
+    {
+      "command_files": [
+        "commands/github-ops-status.md"
+      ],
+      "entrypoints": {
+        "src/index.ts": "c9502f6ffdb5a18f8756999660a4e9fd15c343e8b91fda1f4f037c95afd44c73"
+      },
+      "name": "github",
+      "registration": "observed",
+      "requirements": [
+        "GitHub CLI",
+        "An authenticated GitHub account"
+      ],
+      "source": "./plugins/github",
+      "tools": [
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/gh_exec",
+          "name": "gh_exec",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "8476c3407b56f21d209c0f817d2e5bedfff69a508786ed01c8729310972a27a2"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/gh_help",
+          "name": "gh_help",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "ad4d66daa47b58371061465824309ec4a678402cb81b253650878c6af96ac8e5"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/gh_issue_view",
+          "name": "gh_issue_view",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "6fc95d6f9e214f34fa9f85e6fc8ea4c0e4efe22c73a7c5da5aa089137e49eafc"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/gh_pr_checkout",
+          "name": "gh_pr_checkout",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "92e634aceee0e5b461e350e9e03d734de5e8c4bc80fe2e3a1a90d65113a178e8"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/gh_pr_diff",
+          "name": "gh_pr_diff",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "ca97cfc76411b81391f755c71f4cd75f30e70538b565681bbe3e09176dd353ec"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/gh_pr_push",
+          "name": "gh_pr_push",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "fb53cf16f8992bebbfe835865bbfece952cbaa9dbe6e952cb25ab4e70cfdafd3"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/gh_pr_view",
+          "name": "gh_pr_view",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "8b50945a3ed1551ebe9d18459876d6f7114a42bc9d86be1ff477280a266334b5"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/gh_repo_view",
+          "name": "gh_repo_view",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "9b79decf760f0e179fd3b4df3e4924a7f839ef47ddbd296918df2f44c01f8561"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/gh_run_watch",
+          "name": "gh_run_watch",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "6684d85a7140ba795e38bb0f975fb70c067d37695d1664eb314a855c2775740e"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/gh_search_issues",
+          "name": "gh_search_issues",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "b9f0bab1b79edb4b576169d9acec22ab08244d0309fe8a714c4ac385f74e1ed6"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/gh_search_prs",
+          "name": "gh_search_prs",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "8ad93046ef2bd829b9a415e4e2fd73ac1f99cd653a148ea995b5dfac0761abe3"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/github_issue_create",
+          "name": "github_issue_create",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "9660db627f9c0b7678b50884c5b33996e83de703e36cc0664d084dcd2b143067"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/github_pr_auto_merge",
+          "name": "github_pr_auto_merge",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "eeec97e085abab2a614ffc837b82c6d2105c0933920dbec1504e50c1db47b4ab"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/github_pr_create",
+          "name": "github_pr_create",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "ddbae180c253e48a44107ec1f7858fa5361fd4c6b0babf1b7961726ab675cbec"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/github_pr_update_branch",
+          "name": "github_pr_update_branch",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "eeec97e085abab2a614ffc837b82c6d2105c0933920dbec1504e50c1db47b4ab"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/github_workflow",
+          "name": "github_workflow",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "fccb5030454295cbbf388e537095fe1ee106b2c606abe01dfbe685f8719b6fa3"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/github_worktree_cleanup",
+          "name": "github_worktree_cleanup",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "bfc7669926b32b92b30c42e061c89883ec064aebb0d6937657b8641100957263"
+          },
+          "source": "./plugins/github"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "github/github_worktree_prepare",
+          "name": "github_worktree_prepare",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "06959b99eda43a708748181c6761fe9c7fd82dd62c33988757ae8aa938f2cbb0"
+          },
+          "source": "./plugins/github"
+        }
+      ],
+      "version": "3.3.2"
+    },
+    {
+      "command_files": [],
+      "entrypoints": {
+        "extensions/integration.ts": "4b6789f68540fafd18952f74ca013eb0f98f7f4f563e4625136eb2e44e688c4b"
+      },
+      "name": "herdr",
+      "registration": "observed",
+      "requirements": [
+        "Supported 64-bit Linux, macOS, or Windows host",
+        "HTTPS access to the f5-sales-demo/herdr stable manifest and release"
+      ],
+      "source": "./plugins/herdr",
+      "tools": [],
+      "version": "1.3.4"
+    },
+    {
+      "command_files": [
+        "commands/convert.md",
+        "commands/deploy.md",
+        "commands/validate.md"
+      ],
+      "entrypoints": {
+        "src/index.ts": "d10467f06755f91834a5119478496d48f564aabad1612e9daffec6bfe44f7b3b"
+      },
+      "name": "asm-migration",
+      "registration": "observed",
+      "requirements": [
+        "Bun runtime"
+      ],
+      "source": "./plugins/asm-migration",
+      "tools": [
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "asm-migration/asm_migration_convert",
+          "name": "asm_migration_convert",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "341ee7dbf4fb4ea970e6a871cea5d4dd2f07c9097c91dc8d140dfda8705c0d0c"
+          },
+          "source": "./plugins/asm-migration"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "asm-migration/asm_migration_deploy",
+          "name": "asm_migration_deploy",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "1572231c6e3c8388131ec0c3261b02d3d665bb1515e13fa7eaedf5a2159d905c"
+          },
+          "source": "./plugins/asm-migration"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "asm-migration/asm_migration_validate",
+          "name": "asm_migration_validate",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "7df871eba874e6d03452eba7e2eaf507c7d7e0b51d8b3e172096d9c558656195"
+          },
+          "source": "./plugins/asm-migration"
+        }
+      ],
+      "version": "2.3.3"
+    },
+    {
+      "command_files": [],
+      "entrypoints": {
+        "extensions/integration.ts": "fa9fbfe3053e929a2a17f753b75d08623691b7a0e06dd87d02581e211316a711"
+      },
+      "name": "terraform",
+      "registration": "observed",
+      "requirements": [
+        "Terraform CLI"
+      ],
+      "source": "./plugins/terraform",
+      "tools": [],
+      "version": "2.3.1"
+    },
+    {
+      "command_files": [],
+      "entrypoints": {
+        "src/index.ts": "3d091b809aa2c6a1f98063d98fa5a788c39e1dd75171cbb4b0a6b179dce8e238"
+      },
+      "name": "ansible",
+      "registration": "observed",
+      "requirements": [
+        "Ubuntu controller for playbook execution",
+        "Python 3.12",
+        "Ansible Core 2.21.7 and Ansible Runner 2.4.3 in one environment"
+      ],
+      "source": "./plugins/ansible",
+      "tools": [
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "ansible/ansible_cancel",
+          "name": "ansible_cancel",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "d746974fa9afd5e951f76f9af38954b0ad7f436f2120dc974da65e5ee39f856f"
+          },
+          "source": "./plugins/ansible"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "ansible/ansible_check",
+          "name": "ansible_check",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "8c1246d5566f5f8c39ee91843be025f34380b205eb7dc5b31f9e35c3f19e82ba"
+          },
+          "source": "./plugins/ansible"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "ansible/ansible_doc",
+          "name": "ansible_doc",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "4a619b045f18d4f93f8abfff27b47b29c402dccfe22cc64c0846d60ebf3521f5"
+          },
+          "source": "./plugins/ansible"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "ansible/ansible_guide",
+          "name": "ansible_guide",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "d746974fa9afd5e951f76f9af38954b0ad7f436f2120dc974da65e5ee39f856f"
+          },
+          "source": "./plugins/ansible"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "ansible/ansible_run",
+          "name": "ansible_run",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "8c1246d5566f5f8c39ee91843be025f34380b205eb7dc5b31f9e35c3f19e82ba"
+          },
+          "source": "./plugins/ansible"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "ansible/ansible_status",
+          "name": "ansible_status",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "d746974fa9afd5e951f76f9af38954b0ad7f436f2120dc974da65e5ee39f856f"
+          },
+          "source": "./plugins/ansible"
+        },
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "ansible/ansible_validate",
+          "name": "ansible_validate",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "8c1246d5566f5f8c39ee91843be025f34380b205eb7dc5b31f9e35c3f19e82ba"
+          },
+          "source": "./plugins/ansible"
+        }
+      ],
+      "version": "0.1.0"
+    },
+    {
+      "command_files": [],
+      "entrypoints": {
+        "extensions/integration.ts": "2dc31b33948d07f34110e818a93f0186c6b3130ddd1274a506beb4de0675d398"
+      },
+      "name": "xorg",
+      "registration": "observed",
+      "requirements": [
+        "Ubuntu 24.04 with passwordless sudo"
+      ],
+      "source": "./plugins/xorg",
+      "tools": [
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "xorg/xorg_desktop",
+          "name": "xorg_desktop",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "560d508fbfa60b6df70f99c66a45ba58a310e73533ff9b3dbf4f1959945f04e6"
+          },
+          "source": "./plugins/xorg"
+        }
+      ],
+      "version": "1.3.1"
+    },
+    {
+      "command_files": [],
+      "entrypoints": {
+        "extensions/integration.ts": "bf0acfebd98e547331ae2528f8ab39c33f69783d43001aab7034e98b1914f67a"
+      },
+      "name": "zoom",
+      "registration": "observed",
+      "requirements": [
+        "Ubuntu 24.04 amd64",
+        "Zoom Workplace 7.2.1.5760",
+        "Xorg, Herdr, and Ghostty plugins"
+      ],
+      "source": "./plugins/zoom",
+      "tools": [
+        {
+          "activation": "extension registered; integration prerequisites apply to execution",
+          "active_in": [
+            "eager"
+          ],
+          "id": "zoom/zoom_meeting",
+          "name": "zoom_meeting",
+          "origin": "marketplace",
+          "schema_sha256": {
+            "eager": "81fc54c3818363ade5ba3d8e75d74d260d94e5d91ff85487f33d5d85197c589c"
+          },
+          "source": "./plugins/zoom"
+        }
+      ],
+      "version": "1.3.2"
+    },
+    {
+      "command_files": [],
+      "entrypoints": {
+        "extensions/integration.ts": "9a32b2da46c2cd0b9de808d23deeb655f0f32a88cda839d9bb852a2fdaea3a87"
+      },
+      "name": "ghostty",
+      "registration": "observed",
+      "requirements": [
+        "Ubuntu Linux",
+        "Xorg and Herdr marketplace plugins"
+      ],
+      "source": "./plugins/ghostty",
+      "tools": [],
+      "version": "1.2.2"
+    },
+    {
+      "command_files": [
+        "commands/pentest.md",
+        "commands/remediate.md",
+        "commands/verify.md"
+      ],
+      "entrypoints": {
+        "src/index.ts": "0c3fac29209938fc19a7bb4958c3ea16ea4d377bdc14dad82bbead1174fcc010"
+      },
+      "name": "artex",
+      "registration": "inert_refusal_only",
+      "requirements": [
+        "A running ARTEX instance reachable from this host"
+      ],
+      "source": "./plugins/artex",
+      "tools": [
+        {
+          "activation": "inert refusal only",
+          "active_in": [],
+          "id": "artex/artex_attack",
+          "name": "artex_attack",
+          "origin": "marketplace",
+          "schema_sha256": {},
+          "source": "./plugins/artex"
+        },
+        {
+          "activation": "inert refusal only",
+          "active_in": [],
+          "id": "artex/artex_remediate",
+          "name": "artex_remediate",
+          "origin": "marketplace",
+          "schema_sha256": {},
+          "source": "./plugins/artex"
+        },
+        {
+          "activation": "inert refusal only",
+          "active_in": [],
+          "id": "artex/artex_results",
+          "name": "artex_results",
+          "origin": "marketplace",
+          "schema_sha256": {},
+          "source": "./plugins/artex"
+        },
+        {
+          "activation": "inert refusal only",
+          "active_in": [],
+          "id": "artex/artex_status",
+          "name": "artex_status",
+          "origin": "marketplace",
+          "schema_sha256": {},
+          "source": "./plugins/artex"
+        },
+        {
+          "activation": "inert refusal only",
+          "active_in": [],
+          "id": "artex/artex_verify",
+          "name": "artex_verify",
+          "origin": "marketplace",
+          "schema_sha256": {},
+          "source": "./plugins/artex"
+        },
+        {
+          "activation": "inert refusal only",
+          "active_in": [],
+          "id": "artex/artex_verify_results",
+          "name": "artex_verify_results",
+          "origin": "marketplace",
+          "schema_sha256": {},
+          "source": "./plugins/artex"
+        }
+      ],
+      "version": "0.5.12"
+    }
+  ],
+  "release": {
+    "commit": "0c859458420a71fc9dfc732ea69d385cc2c1ac9b",
+    "version": "xcsh/26.23.3"
+  },
+  "xcsh_tools": [
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/classify",
+      "name": "classify",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "be9f92c039a81ad283cb2dd4ec019b18aecd8743bc22e92a322e3feed216e0f8",
+        "eager": "be9f92c039a81ad283cb2dd4ec019b18aecd8743bc22e92a322e3feed216e0f8",
+        "explicit": "be9f92c039a81ad283cb2dd4ec019b18aecd8743bc22e92a322e3feed216e0f8"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/person_profile",
+      "name": "person_profile",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "9e2065e0b89ecc8dab4b7718579ee717ad78e1865f9017f86535206f4a88375b",
+        "eager": "9e2065e0b89ecc8dab4b7718579ee717ad78e1865f9017f86535206f4a88375b",
+        "explicit": "9e2065e0b89ecc8dab4b7718579ee717ad78e1865f9017f86535206f4a88375b"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/tls_audit",
+      "name": "tls_audit",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "2ae1e8b54b69a3b72628a4e5e3289cca9bb317d4b14735b6da9aa5a3f522d200",
+        "eager": "2ae1e8b54b69a3b72628a4e5e3289cca9bb317d4b14735b6da9aa5a3f522d200",
+        "explicit": "2ae1e8b54b69a3b72628a4e5e3289cca9bb317d4b14735b6da9aa5a3f522d200",
+        "progressive": "2ae1e8b54b69a3b72628a4e5e3289cca9bb317d4b14735b6da9aa5a3f522d200"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/waf_signatures",
+      "name": "waf_signatures",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "75db0b1705c13297d5b7207ce24b93cda7fa7e3dec19f33420278bc88109a702",
+        "eager": "75db0b1705c13297d5b7207ce24b93cda7fa7e3dec19f33420278bc88109a702",
+        "explicit": "75db0b1705c13297d5b7207ce24b93cda7fa7e3dec19f33420278bc88109a702",
+        "progressive": "75db0b1705c13297d5b7207ce24b93cda7fa7e3dec19f33420278bc88109a702"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "active or saved XC identity for context operations",
+      "active_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/xcsh_context",
+      "name": "xcsh_context",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "4e60d8ae81d699390473495d389b2418b02c34d2c7deacc2e4b61c66443e4482",
+        "eager": "4e60d8ae81d699390473495d389b2418b02c34d2c7deacc2e4b61c66443e4482",
+        "explicit": "4e60d8ae81d699390473495d389b2418b02c34d2c7deacc2e4b61c66443e4482",
+        "progressive": "4e60d8ae81d699390473495d389b2418b02c34d2c7deacc2e4b61c66443e4482"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/machine_profile",
+      "name": "machine_profile",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "0075e73d6390d97f2562a37001f1914356888350dbca41bcb7a1f6fe63f97bdf",
+        "eager": "0075e73d6390d97f2562a37001f1914356888350dbca41bcb7a1f6fe63f97bdf",
+        "explicit": "0075e73d6390d97f2562a37001f1914356888350dbca41bcb7a1f6fe63f97bdf"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "astGrep.enabled; may follow grep",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/ast_grep",
+      "name": "ast_grep",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "50a0d49ab51ad3301d31691b5118d2d9a48914a4cb345f592f4a83e9063e3d55",
+        "eager": "50a0d49ab51ad3301d31691b5118d2d9a48914a4cb345f592f4a83e9063e3d55",
+        "explicit": "50a0d49ab51ad3301d31691b5118d2d9a48914a4cb345f592f4a83e9063e3d55"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "astEdit.enabled; may follow edit",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/ast_edit",
+      "name": "ast_edit",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "8ec8d5c8aaaf04c6371be0c2d502497489f86dd193e616788843274801caab8e",
+        "eager": "8ec8d5c8aaaf04c6371be0c2d502497489f86dd193e616788843274801caab8e",
+        "explicit": "8ec8d5c8aaaf04c6371be0c2d502497489f86dd193e616788843274801caab8e"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "renderMermaid.enabled",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/render_mermaid",
+      "name": "render_mermaid",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "0e854c13b5b999764256630e3b471623bfd03a03bb386b6eee3ce6bfb0c66ee2",
+        "eager": "0e854c13b5b999764256630e3b471623bfd03a03bb386b6eee3ce6bfb0c66ee2",
+        "explicit": "0e854c13b5b999764256630e3b471623bfd03a03bb386b6eee3ce6bfb0c66ee2"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [
+        "explicit"
+      ],
+      "id": "xcsh/request_user_input",
+      "name": "request_user_input",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "explicit": "23ee6f1a8cd81c9d2491cbd33a3cb09d755e6c85d368f3beb346753cfd4558a3"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/request_user_input_async",
+      "name": "request_user_input_async",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "68245d2a44b8b8c1d63086684708adc7ac9081766d2804a374758e388c5a2150",
+        "eager": "68245d2a44b8b8c1d63086684708adc7ac9081766d2804a374758e388c5a2150",
+        "explicit": "68245d2a44b8b8c1d63086684708adc7ac9081766d2804a374758e388c5a2150",
+        "progressive": "68245d2a44b8b8c1d63086684708adc7ac9081766d2804a374758e388c5a2150"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "python.toolMode allows shell",
+      "active_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/bash",
+      "name": "bash",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "9a4856b7a265ae8399f5f9d02322c1537a8b93877ff68999cca8ca63aa74a0df",
+        "eager": "9a4856b7a265ae8399f5f9d02322c1537a8b93877ff68999cca8ca63aa74a0df",
+        "explicit": "9a4856b7a265ae8399f5f9d02322c1537a8b93877ff68999cca8ca63aa74a0df",
+        "progressive": "9a4856b7a265ae8399f5f9d02322c1537a8b93877ff68999cca8ca63aa74a0df"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "debug.enabled",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/debug",
+      "name": "debug",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "4a3a3e3a26be364301d0da72ae3e47f511fd3d1c48ac3abee7958b23fae01c25",
+        "eager": "4a3a3e3a26be364301d0da72ae3e47f511fd3d1c48ac3abee7958b23fae01c25",
+        "explicit": "4a3a3e3a26be364301d0da72ae3e47f511fd3d1c48ac3abee7958b23fae01c25"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "python.toolMode allows Python; ready Python runtime",
+      "active_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/python",
+      "name": "python",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "ee95b7f70a33119a967cef0b6bc76fd7f67443a461b834948f9ee7bab3fd897c",
+        "eager": "ee95b7f70a33119a967cef0b6bc76fd7f67443a461b834948f9ee7bab3fd897c",
+        "explicit": "ee95b7f70a33119a967cef0b6bc76fd7f67443a461b834948f9ee7bab3fd897c",
+        "progressive": "ee95b7f70a33119a967cef0b6bc76fd7f67443a461b834948f9ee7bab3fd897c"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "calc.enabled",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/calc",
+      "name": "calc",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "328828fe6642481b24a65832df86f0c3995b05e8e7766304371a77eb524a4c5a",
+        "eager": "328828fe6642481b24a65832df86f0c3995b05e8e7766304371a77eb524a4c5a",
+        "explicit": "328828fe6642481b24a65832df86f0c3995b05e8e7766304371a77eb524a4c5a"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "explicit SSH policy; trusted destination for operations",
+      "active_in": [],
+      "id": "xcsh/ssh",
+      "name": "ssh",
+      "origin": "builtin",
+      "registered_in": [],
+      "schema_sha256": {},
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/edit",
+      "name": "edit",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "e63d1e75e3b0ff453b89c9c944c9f477d25965796190c6afda762b0df4c9aeed",
+        "eager": "e63d1e75e3b0ff453b89c9c944c9f477d25965796190c6afda762b0df4c9aeed",
+        "explicit": "e63d1e75e3b0ff453b89c9c944c9f477d25965796190c6afda762b0df4c9aeed",
+        "progressive": "e63d1e75e3b0ff453b89c9c944c9f477d25965796190c6afda762b0df4c9aeed"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "find.enabled",
+      "active_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/find",
+      "name": "find",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "642d5991f8b42e44cb336c438d54f53d20c9c7337b3c7fb1c32d31d8643c373c",
+        "eager": "642d5991f8b42e44cb336c438d54f53d20c9c7337b3c7fb1c32d31d8643c373c",
+        "explicit": "642d5991f8b42e44cb336c438d54f53d20c9c7337b3c7fb1c32d31d8643c373c",
+        "progressive": "642d5991f8b42e44cb336c438d54f53d20c9c7337b3c7fb1c32d31d8643c373c"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "grep.enabled",
+      "active_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/grep",
+      "name": "grep",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "6ba8ba85b1173a671e89df57da7232236f53de40d43b20ae8cba950333c5038a",
+        "eager": "6ba8ba85b1173a671e89df57da7232236f53de40d43b20ae8cba950333c5038a",
+        "explicit": "6ba8ba85b1173a671e89df57da7232236f53de40d43b20ae8cba950333c5038a",
+        "progressive": "6ba8ba85b1173a671e89df57da7232236f53de40d43b20ae8cba950333c5038a"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "lsp.enabled; LSP allowed by caller; language server for operations",
+      "active_in": [
+        "explicit"
+      ],
+      "id": "xcsh/lsp",
+      "name": "lsp",
+      "origin": "builtin",
+      "registered_in": [
+        "explicit"
+      ],
+      "schema_sha256": {
+        "explicit": "a6841900af639583b132519e1d1c714c37ca2d9c1bdd3c935a17e7f88ef5d1d1"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "notebook.enabled",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/notebook",
+      "name": "notebook",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "edeeee83711084f2132abd19a96d9265dc87d9a92790526864992757f07fe485",
+        "eager": "edeeee83711084f2132abd19a96d9265dc87d9a92790526864992757f07fe485",
+        "explicit": "edeeee83711084f2132abd19a96d9265dc87d9a92790526864992757f07fe485"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/read",
+      "name": "read",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "edf16831cc0e312db3c43e9a644ad5eb63380037b0ce29d462a5643beeee412d",
+        "eager": "edf16831cc0e312db3c43e9a644ad5eb63380037b0ce29d462a5643beeee412d",
+        "explicit": "edf16831cc0e312db3c43e9a644ad5eb63380037b0ce29d462a5643beeee412d",
+        "progressive": "edf16831cc0e312db3c43e9a644ad5eb63380037b0ce29d462a5643beeee412d"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/display_media",
+      "name": "display_media",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "e18caaa95010a9ada1083b353cd13ccdb12d324ae0780eaa37620c863adb85d4",
+        "eager": "e18caaa95010a9ada1083b353cd13ccdb12d324ae0780eaa37620c863adb85d4",
+        "explicit": "e18caaa95010a9ada1083b353cd13ccdb12d324ae0780eaa37620c863adb85d4"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/render_map",
+      "name": "render_map",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "0b02b5bde76bdf97c1a840b40d952c435bf82a78c1af2563bfa68a3dafd358c9",
+        "eager": "0b02b5bde76bdf97c1a840b40d952c435bf82a78c1af2563bfa68a3dafd358c9",
+        "explicit": "0b02b5bde76bdf97c1a840b40d952c435bf82a78c1af2563bfa68a3dafd358c9"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "inspectImage.enabled; supported image model",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/inspect_image",
+      "name": "inspect_image",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "d60dd14126d78e0fcb043e37005981a6714d267c52b78c166ef6d8249115039f",
+        "eager": "d60dd14126d78e0fcb043e37005981a6714d267c52b78c166ef6d8249115039f",
+        "explicit": "d60dd14126d78e0fcb043e37005981a6714d267c52b78c166ef6d8249115039f"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "browser.enabled; host browser or bridge",
+      "active_in": [
+        "eager",
+        "bundled"
+      ],
+      "id": "xcsh/browser",
+      "name": "puppeteer",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "405fbee2d408975a10bd9e890760837867b98e716965d38485a43dbe4bf758de",
+        "eager": "405fbee2d408975a10bd9e890760837867b98e716965d38485a43dbe4bf758de"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/catalog_workflow_runner",
+      "name": "catalog_workflow_runner",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "964250c9664b229b40395d41d17770aced58e081d86118a9e0602256fb491013",
+        "eager": "964250c9664b229b40395d41d17770aced58e081d86118a9e0602256fb491013",
+        "explicit": "964250c9664b229b40395d41d17770aced58e081d86118a9e0602256fb491013"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "checkpoint.enabled; top-level session",
+      "active_in": [
+        "explicit"
+      ],
+      "id": "xcsh/checkpoint",
+      "name": "checkpoint",
+      "origin": "builtin",
+      "registered_in": [
+        "explicit"
+      ],
+      "schema_sha256": {
+        "explicit": "9996a048cdf7801e47a986cfa7548546e2919c12e3c36e7c9df933e8f93fbf1b"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "checkpoint.enabled; top-level session with checkpoint",
+      "active_in": [
+        "explicit"
+      ],
+      "id": "xcsh/rewind",
+      "name": "rewind",
+      "origin": "builtin",
+      "registered_in": [
+        "explicit"
+      ],
+      "schema_sha256": {
+        "explicit": "7d2836af6fdf70a2739af4275f1e88a0f1f5443456c16552855ecc095223c25c"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "below task.maxRecursionDepth",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/task",
+      "name": "task",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "a1644d0eff2bc6fbe50bc4d5a2432ff5e28b7230f665f9481df3aff6d31ed7f4",
+        "eager": "a1644d0eff2bc6fbe50bc4d5a2432ff5e28b7230f665f9481df3aff6d31ed7f4",
+        "explicit": "a1644d0eff2bc6fbe50bc4d5a2432ff5e28b7230f665f9481df3aff6d31ed7f4"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "background jobs enabled",
+      "active_in": [],
+      "id": "xcsh/cancel_job",
+      "name": "cancel_job",
+      "origin": "builtin",
+      "registered_in": [],
+      "schema_sha256": {},
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "background jobs enabled",
+      "active_in": [],
+      "id": "xcsh/poll",
+      "name": "poll",
+      "origin": "builtin",
+      "registered_in": [],
+      "schema_sha256": {},
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "todo.enabled; no required submit_result",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/todo_write",
+      "name": "todo_write",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "6bc7e0c84f5014e757b57da5580b9d244c146f5f3f19d6930da545f810d6d932",
+        "eager": "6bc7e0c84f5014e757b57da5580b9d244c146f5f3f19d6930da545f810d6d932",
+        "explicit": "6bc7e0c84f5014e757b57da5580b9d244c146f5f3f19d6930da545f810d6d932"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "web_search.enabled; allowed provider search mode",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/web_search",
+      "name": "web_search",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "39e3e6eb844ef4382f375287cfa828086da9f2ad8ad9805182e640fb9eff92d7",
+        "eager": "39e3e6eb844ef4382f375287cfa828086da9f2ad8ad9805182e640fb9eff92d7",
+        "explicit": "39e3e6eb844ef4382f375287cfa828086da9f2ad8ad9805182e640fb9eff92d7"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "context.loadingMode progressive",
+      "active_in": [
+        "progressive",
+        "explicit"
+      ],
+      "id": "xcsh/search_tool_bm25",
+      "name": "search_tool_bm25",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "explicit"
+      ],
+      "schema_sha256": {
+        "explicit": "292d7c8ac58d481152cf8034d19ee24a9478b4957b6adafc3fabe7a1cb102a53",
+        "progressive": "292d7c8ac58d481152cf8034d19ee24a9478b4957b6adafc3fabe7a1cb102a53"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/write",
+      "name": "write",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "7e51d1de0f2ccb5fe8de82d51ee3a1d9065e3c4f7c53497ce12f283d6f2f5aa0",
+        "eager": "7e51d1de0f2ccb5fe8de82d51ee3a1d9065e3c4f7c53497ce12f283d6f2f5aa0",
+        "explicit": "7e51d1de0f2ccb5fe8de82d51ee3a1d9065e3c4f7c53497ce12f283d6f2f5aa0",
+        "progressive": "7e51d1de0f2ccb5fe8de82d51ee3a1d9065e3c4f7c53497ce12f283d6f2f5aa0"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "XC identity for API operations",
+      "active_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/xcsh_api",
+      "name": "xcsh_api",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "c5c30346c8ecb684a4ed9a1c9a807d48875b870f645eef1b1292e2d822361847",
+        "eager": "c5c30346c8ecb684a4ed9a1c9a807d48875b870f645eef1b1292e2d822361847",
+        "explicit": "c5c30346c8ecb684a4ed9a1c9a807d48875b870f645eef1b1292e2d822361847",
+        "progressive": "c5c30346c8ecb684a4ed9a1c9a807d48875b870f645eef1b1292e2d822361847"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "active verified XC identity",
+      "active_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/xcsh_tenant_quotas",
+      "name": "xcsh_tenant_quotas",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "cafbb81069bdde53c9e28c27e37c097d806d623b2c62b6bdbad4fc4fefb58fe7",
+        "eager": "cafbb81069bdde53c9e28c27e37c097d806d623b2c62b6bdbad4fc4fefb58fe7",
+        "explicit": "cafbb81069bdde53c9e28c27e37c097d806d623b2c62b6bdbad4fc4fefb58fe7",
+        "progressive": "cafbb81069bdde53c9e28c27e37c097d806d623b2c62b6bdbad4fc4fefb58fe7"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "XC identity for encryption",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/xcsh_blindfold",
+      "name": "xcsh_blindfold",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "fa2ea6f67a5ceda443500abcb964f398f655b6c6ef9fb0b94cf2e65ff5c06e09",
+        "eager": "fa2ea6f67a5ceda443500abcb964f398f655b6c6ef9fb0b94cf2e65ff5c06e09",
+        "explicit": "fa2ea6f67a5ceda443500abcb964f398f655b6c6ef9fb0b94cf2e65ff5c06e09"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/set_presentation_profile",
+      "name": "set_presentation_profile",
+      "origin": "builtin",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "8cc78c5de4440d42f4240c90b7242dc566c452fbdfdf57f740d57a0f2d70abde",
+        "eager": "8cc78c5de4440d42f4240c90b7242dc566c452fbdfdf57f740d57a0f2d70abde",
+        "explicit": "8cc78c5de4440d42f4240c90b7242dc566c452fbdfdf57f740d57a0f2d70abde"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "browser extension bridge connected",
+      "active_in": [],
+      "id": "xcsh/get_page_context",
+      "name": "get_page_context",
+      "origin": "builtin",
+      "registered_in": [],
+      "schema_sha256": {},
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "explicit selection; XC identity and local destination",
+      "active_in": [
+        "explicit"
+      ],
+      "id": "xcsh/xcsh_backup",
+      "name": "xcsh_backup",
+      "origin": "hidden",
+      "registered_in": [
+        "explicit"
+      ],
+      "schema_sha256": {
+        "explicit": "8a46f65e7033bb9e19ebdd2847a478a6b47964b22bd7877ab05371260aac5179"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "explicit selection; XC identity",
+      "active_in": [
+        "explicit"
+      ],
+      "id": "xcsh/xcsh_ai_assistant",
+      "name": "xcsh_ai_assistant",
+      "origin": "hidden",
+      "registered_in": [
+        "explicit"
+      ],
+      "schema_sha256": {
+        "explicit": "49fe5adc63bac38e4ae3d42dd5affa1892749bf3e40b2495cf5203b3e381e134"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "explicit selection or structured-result subagent",
+      "active_in": [
+        "explicit"
+      ],
+      "id": "xcsh/submit_result",
+      "name": "submit_result",
+      "origin": "hidden",
+      "registered_in": [
+        "explicit"
+      ],
+      "schema_sha256": {
+        "explicit": "15c9cdfdabf283ac7465ba7fbb3c476f5636ca880b55cb622c36f171fbf62845"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "explicit selection or review subagent",
+      "active_in": [
+        "explicit"
+      ],
+      "id": "xcsh/report_finding",
+      "name": "report_finding",
+      "origin": "hidden",
+      "registered_in": [
+        "explicit"
+      ],
+      "schema_sha256": {
+        "explicit": "a7b99c2caad81f7ed0376376bff5000d5c4bc732a8bf6962765eba4afc4a2e8f"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "explicit selection or auto QA",
+      "active_in": [
+        "explicit"
+      ],
+      "id": "xcsh/report_tool_issue",
+      "name": "report_tool_issue",
+      "origin": "hidden",
+      "registered_in": [
+        "explicit"
+      ],
+      "schema_sha256": {
+        "explicit": "c2cf7ca07d7f65ea1efc3b6635f3fd7c924d8880f9ca212cf2a28c573f77f571"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "deferrable tools present",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/resolve",
+      "name": "resolve",
+      "origin": "hidden",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "6e9049efe0baf456ab3a0b8ded8e0782b01448fd546d6e22f673412c16b0cb4e",
+        "eager": "6e9049efe0baf456ab3a0b8ded8e0782b01448fd546d6e22f673412c16b0cb4e",
+        "explicit": "6e9049efe0baf456ab3a0b8ded8e0782b01448fd546d6e22f673412c16b0cb4e"
+      },
+      "source": "packages/coding-agent/src/tools/index.ts"
+    },
+    {
+      "activation": "enabled image provider and credentials",
+      "active_in": [
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "id": "xcsh/generate_image",
+      "name": "generate_image",
+      "origin": "bundled",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "8583f8b404ab61fcedc0073322094607c6e3159b0124d3db578a63b3c8f0d76d",
+        "eager": "8583f8b404ab61fcedc0073322094607c6e3159b0124d3db578a63b3c8f0d76d",
+        "explicit": "8583f8b404ab61fcedc0073322094607c6e3159b0124d3db578a63b3c8f0d76d"
+      },
+      "source": "packages/coding-agent/src/sdk.ts"
+    },
+    {
+      "activation": "bundled extension; paired Herdr session",
+      "active_in": [
+        "bundled"
+      ],
+      "id": "xcsh/herdr_terminal",
+      "name": "herdr_terminal",
+      "origin": "bundled",
+      "registered_in": [
+        "bundled"
+      ],
+      "schema_sha256": {
+        "bundled": "4e26ef933a6e4469c3fefda4ba03ce880af08700e0c502ef49d33e4c22be3f82"
+      },
+      "source": "packages/coding-agent/src/extensibility/extensions/bundled/herdr-terminal.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [],
+      "id": "xcsh/init_experiment",
+      "name": "init_experiment",
+      "origin": "bundled",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {},
+      "source": "packages/coding-agent/src/sdk.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [],
+      "id": "xcsh/log_experiment",
+      "name": "log_experiment",
+      "origin": "bundled",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {},
+      "source": "packages/coding-agent/src/sdk.ts"
+    },
+    {
+      "activation": "registered subject to session tool scope",
+      "active_in": [],
+      "id": "xcsh/run_experiment",
+      "name": "run_experiment",
+      "origin": "bundled",
+      "registered_in": [
+        "progressive",
+        "eager",
+        "explicit",
+        "bundled"
+      ],
+      "schema_sha256": {},
+      "source": "packages/coding-agent/src/sdk.ts"
+    }
+  ]
+}
