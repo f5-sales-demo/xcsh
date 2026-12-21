@@ -12,6 +12,7 @@ from holmes_compare import (
     freeze,
     loopback_routes,
     normalize_scoped_call,
+    terminal_details,
     validate_evidence_control,
     validate_live_replay,
     verify_denied_call,
@@ -470,3 +471,36 @@ class EvidenceControlTests(unittest.TestCase):
             self.assertTrue(
                 observe_local_read("range", {**args, "sel": "L2-L3"}, [result], cwd)
             )
+
+    def test_terminal_report_keeps_status_without_provider_payload(self) -> None:
+        """Separate fixture deadlines from provider stop outcomes."""
+        self.assertEqual(
+            terminal_details(
+                1, [{"type": "fixture_process_failure", "reason": "deadline"}], 0
+            ),
+            {
+                "exit_code": 1,
+                "publications": 0,
+                "stop_reasons": [],
+                "process_failure": "deadline",
+            },
+        )
+        events: list[JSON] = [
+            {
+                "type": "message_end",
+                "message": {
+                    "role": "assistant",
+                    "stopReason": "error",
+                    "errorMessage": "private fixture detail",
+                },
+            }
+        ]
+        self.assertEqual(
+            terminal_details(0, events, 0),
+            {
+                "exit_code": 0,
+                "publications": 0,
+                "stop_reasons": ["error"],
+                "process_failure": None,
+            },
+        )

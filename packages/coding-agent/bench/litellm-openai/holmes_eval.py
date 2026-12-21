@@ -256,6 +256,11 @@ def paired_report(
                 "repeat": key[2],
                 "arm": key[3],
                 "failed_gates": failed,
+                **(
+                    {"terminal_details": row["terminal_details"]}
+                    if "terminal_details" in row
+                    else {}
+                ),
                 "failed_answer_points": [
                     point for point, passed in (verdicts or {}).items() if not passed
                 ],

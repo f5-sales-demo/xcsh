@@ -75,7 +75,18 @@
      - [x] Reproduce five source failures for configuration evidence, cancelled requests, and verification of
        both Ansible links. Project configuration and unavailable-result guidance through the existing tool
        channel. Verify and label both Ansible URLs before presenting prepared evidence.
-     - [ ] Verify both fixes on an exact signed candidate, then run the new holdout and retain its original score.
+     - [x] Verify both fixes on signed build `20261221T084049Z-e14c89a0cc06`. The initial signed development
+       run passed 31/32. The missed terminal case passed three exact diagnostic runs and the complete rerun
+       passed all 32 turns.
+     - [x] Score the fresh independent holdout with its original digest. OpenAI passed all 32 turns. Anthropic
+       passed 26/32. Four Anthropic answers missed the Ansible repository role and two turns lacked a terminal
+       answer. Calls and effects otherwise passed. Preserve the first score and track terminal diagnostics
+       separately in later runs.
+     - [x] Reproduce and fix the planner's rejection of the F5 XC product name in classified Ansible guide
+       requests. The prepared read still requires the verified first-party extension.
+     - [ ] Verify alias admission on a signed candidate. Make the examples and generator role visible to the
+       answer model on the ordinary guide path, then qualify answers and terminal outcomes on a fresh frozen
+       cohort.
 6. [ ] Expand activation, permissions, cancellation, and failure coverage for each supported tool. Record the live or
    disposable integration gates as they are verified. Attack-oriented cases use inert fixtures.
    - [x] Observe the workspace denial through a synthetic tenant SDK session. The guard rejected one read, the

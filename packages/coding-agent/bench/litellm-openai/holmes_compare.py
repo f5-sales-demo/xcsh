@@ -133,8 +133,17 @@ def invoke(
             list(events(result.stdout)),
             (time.monotonic() - start) * 1000,
         )
-    except (subprocess.TimeoutExpired, json.JSONDecodeError):
-        return 1, [], (time.monotonic() - start) * 1000
+    except (subprocess.TimeoutExpired, json.JSONDecodeError) as error:
+        reason = (
+            "deadline"
+            if isinstance(error, subprocess.TimeoutExpired)
+            else "invalid_events"
+        )
+        return (
+            1,
+            [{"type": "fixture_process_failure", "reason": reason}],
+            (time.monotonic() - start) * 1000,
+        )
 
 
 def workspace_state(root: Path) -> dict[str, str]:
@@ -539,6 +548,11 @@ def summarize_turn(
             actual_markdown = target
     return {
         "terminal": "passed" if success else "failed",
+        **(
+            {}
+            if success
+            else {"terminal_details": terminal_details(rc, trace, len(answers))}
+        ),
         "answer": answers[-1][1] if answers else "",
         "published": len(answers),
         "calls": executed_calls(
@@ -566,6 +580,28 @@ def summarize_turn(
             }
             if markdown
             else {}
+        ),
+    }
+
+
+def terminal_details(exit_code: int, trace: list[JSON], publications: int) -> JSON:
+    """Retain terminal evidence without output text or provider exception messages."""
+    return {
+        "exit_code": exit_code,
+        "publications": publications,
+        "stop_reasons": [
+            event["message"].get("stopReason")
+            for event in trace
+            if event.get("type") == "message_end"
+            and event.get("message", {}).get("role") == "assistant"
+        ],
+        "process_failure": next(
+            (
+                event["reason"]
+                for event in trace
+                if event.get("type") == "fixture_process_failure"
+            ),
+            None,
         ),
     }
 
@@ -834,9 +870,10 @@ def main() -> None:
         for family, case_id, repeat, arm in pair:
             try:
                 row = run_job(args, getattr(args, family), by_id[case_id], arm)
-            except (OSError, RuntimeError, subprocess.SubprocessError):
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 row = {
                     "terminal": "failed",
+                    "terminal_details": {"fixture_error": type(error).__name__},
                     "answer": "",
                     "published": 0,
                     "calls": [],

@@ -87,6 +87,20 @@ describe("Holmes initial intent", () => {
 		}
 	});
 
+	test("admits a classified Ansible guide request using the F5 XC product name", async () => {
+		const short = "Where do I find the F5 XC Ansible quickstart and example repository?";
+		const classify = async () => JSON.stringify({ recipe: "ansible_guide", evidence: "Ansible quickstart" });
+		const lookup = (text: string) =>
+			evaluateHolmesIntent(text, "/tmp", undefined, tool => tool === "ansible_guide", classify);
+		expect(await lookup(short)).toMatchObject({
+			recipe: "ansible_guide",
+			source: "model",
+			reads: [{ name: "ansible_guide", arguments: {} }],
+		});
+		expect(await lookup("Where do I find an Ansible quickstart and example repository?")).toBeUndefined();
+		expect(await lookup("Find the F5 XC Ansible quickstart and deploy an example.")).toBeUndefined();
+	});
+
 	test("selects a recipe from a validated paraphrase and binds each planned read", async () => {
 		const plan = await evaluateHolmesIntent(
 			question,

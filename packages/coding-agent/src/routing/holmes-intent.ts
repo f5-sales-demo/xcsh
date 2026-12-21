@@ -229,7 +229,7 @@ export async function evaluateHolmesIntent(
 		const read = await bindHolmesFile(proposal.targets[0], cwd);
 		return read ? { ...route, reads: [read] } : { ...route, missing: "evidence" };
 	}
-	if (recipe === "ansible_guide" && guide && /\bF5 Distributed Cloud\b/i.test(text)) {
+	if (recipe === "ansible_guide" && guide && /\bF5 (?:XC|Distributed Cloud)\b/i.test(text)) {
 		return { ...route, reads: [{ name: "ansible_guide", arguments: {} }] };
 	}
 	if (!pool || (recipe !== "origin_pool" && recipe !== "compare_origin_pools")) return;
