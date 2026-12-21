@@ -111,7 +111,9 @@ const listener: Partial<Record<GuidanceGoal, GuidanceTopic>> = {
 		],
 		fields: [listenerPolicy, "tls_config.default_security", tlsBounds],
 		verify: ["Test a required TLS 1.2 client and a TLS 1.3 client against the same authority."],
-		limitations: ["TLS 1.2 compatibility permits classical handshakes."],
+		limitations: [
+			"TLS 1.2 compatibility permits classical handshakes. Requiring a hybrid TLS 1.3 group excludes TLS 1.2 clients.",
+		],
 	},
 	hybrid: {
 		goal: "Allow automatic hybrid negotiation on the XC listener",

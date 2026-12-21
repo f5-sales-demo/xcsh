@@ -123,6 +123,9 @@ describe("XC configuration guidance", () => {
 		const changed = guidanceIntent("Show a preview.", owner.getBranch(), "new-scope");
 		expect(changed?.target).toBeUndefined();
 		expect(changed?.clarification).toContain("Which origin pool");
+		expect(
+			guidanceIntent("Would that policy reject TLS 1.2 peers?", owner.getBranch(), "original-scope"),
+		).toMatchObject({ family: "origin", goal: "tls12", target: { name: "shop-pool" } });
 	});
 
 	test("keeps the selected workflow when a follow-up references a route", () => {

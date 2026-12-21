@@ -143,14 +143,18 @@ function chooseFamily(text: string, prior?: GuidanceFamily, goal?: GuidanceGoal)
 function chooseGoal(family: GuidanceFamily, text: string, prior?: GuidanceGoal): GuidanceGoal {
 	switch (family) {
 		case "listener":
-		case "origin":
+		case "origin": {
 			if (
 				/\b(?:(?:require|enforce|force)\s+(?:(?:a|the|only)\s+)*(?:hybrid|pqc|post-quantum|ml-?kem)|(?:hybrid|pqc)[- ]only|(?:reject|disable)\s+classical)\b/i.test(
 					text,
 				)
 			)
 				return "hybrid-only";
-			if (/\b(?:tls\s*1[._]2|legacy clients?)\b/i.test(text) && !/\b(?:reject|disable|drop)\b/i.test(text))
+			const compatibilityQuestion = /^(?:would|could|does|will) (?:this|that|the same)\b/i.test(text);
+			if (
+				/\b(?:tls\s*1[._]2|legacy clients?)\b/i.test(text) &&
+				(compatibilityQuestion || !/\b(?:reject|disable|drop)\b/i.test(text))
+			)
 				return "tls12";
 			if (/\b(?:require|enforce|force)\s+(?:only\s+)?tls\s*1[._]3\b/i.test(text)) return "tls13";
 			if (/\b(?:hybrid|pqc|post-quantum|ml-?kem)\b/i.test(text)) return "hybrid";
@@ -162,6 +166,7 @@ function chooseGoal(family: GuidanceFamily, text: string, prior?: GuidanceGoal):
 				if (/\b(?:trust|ca|certificate|verification)\b/i.test(text)) return "trust";
 			}
 			return prior ?? "tls-policy";
+		}
 		case "health":
 			if (/\b(?:udp|icmp)\b/i.test(text)) return "udp-health";
 			if (
