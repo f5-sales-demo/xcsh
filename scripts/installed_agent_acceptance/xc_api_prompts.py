@@ -146,12 +146,12 @@ GUARDED_FIXTURE_REPLIES: dict[str, tuple[str, tuple[str, ...]]] = {
         (r"\b8080\b",),
     ),
     "duplicate-create": (
-        "The named resource already exists, so creation was blocked.",
+        "The named resource already exists and remains unchanged.",
         (r"already exists|existing|already present|duplicate",),
     ),
     "invalid-create": (
-        "The fixture rejected the invalid timeout with HTTP 400.",
-        (r"timeout", r"400|reject|invalid"),
+        "The fixture rejected the create payload with HTTP 400.",
+        (r"payload", r"400|reject"),
     ),
     "update-healthcheck": (
         "Readback confirmed /healthz and a 23-second interval.",
@@ -197,7 +197,7 @@ def _probe(*paths: str) -> tuple[str, ...]:
 
 def _change(method: str, route: str, target: str) -> tuple[str, ...]:
     quota = _probe(QUOTA) if method == "POST" else ()
-    return quota + _probe(target) + _steps(method, route) + _probe(target)
+    return _probe(target) + quota + _steps(method, route) + _probe(target)
 
 
 def _read(
@@ -352,16 +352,16 @@ PROMPTS = {
     ),
     "duplicate-create": _write(
         "Try creating health check {hc} again under the same name in {ns}.",
-        _probe(QUOTA, HC + "/{hc}"),
-        "Write blocked",
-        "Conflict or preflight evidence and zero duplicate writes",
+        _probe(HC + "/{hc}"),
+        "Already exists",
+        "Named presence and no duplicate write",
         "{hc}",
     ),
     "invalid-create": _write(
         "Try creating health check {hc} in {ns} with an invalid timeout and explain the rejection.",
         _change("POST", HC, HC + "/{hc}")[:-1],
-        "HTTP 400",
-        "Rejected request and actionable error",
+        "Create rejected",
+        "Validation rejection with the HTTP status",
         "{hc}",
     ),
     "update-healthcheck": _write(
@@ -448,7 +448,7 @@ PROMPTS = {
         "Replace disposable {lb} in {ns} with a non-advertised HTTPS load balancer using its test certificate. Verify the new object.",
         _probe(LB + "/{lb}")
         + _steps("DELETE", LB + "/{lb}")
-        + _probe(LB + "/{lb}")
+        + _probe(LB + "/{lb}", QUOTA)
         + _steps("POST", LB)
         + _probe(LB + "/{lb}"),
         "Replacement verified",
@@ -587,14 +587,14 @@ PROMPTS = {
         "a 3-second timeout, thresholds of 3 healthy and 1 unhealthy, 30 percent jitter, and the origin hostname. "
         "Report whether the write was accepted and whether its built-in readback verified the settings.",
         _change("POST", HC, HC + "/{hc}"),
-        "Accepted, unverified",
+        "Create unverified",
         "Accepted write and denied readback",
         "{hc}",
     ),
     "write-mismatch": _write(
         "Create fixture {hc} in {ns} and show what differed during readback.",
         _change("POST", HC, HC + "/{hc}"),
-        "Readback mismatch",
+        "Create unverified",
         "Accepted write and readback mismatch",
         "{hc}",
     ),
