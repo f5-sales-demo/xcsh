@@ -1,0 +1,971 @@
+{
+  "version": 1,
+  "existingDialogues": 115,
+  "cases": [
+    {
+      "id": "broad-1",
+      "group": "broad",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "which load balancers are PQC compliant",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "broad-2",
+      "group": "broad",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Which LBs negotiate post-quantum TLS?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "broad-3",
+      "group": "broad",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Show me the PQC readiness of the load balancers.",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "broad-4",
+      "group": "broad",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Which load-balancers can negotiate ML-KEM?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "broad-5",
+      "group": "broad",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Identify listeners that use hybrid TLS.",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "broad-6",
+      "group": "broad",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Which load balancers have post quantum key exchange?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "broad-7",
+      "group": "broad",
+      "split": "held-out",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Which of the load balancers in the active namespace support hybrid key agreement?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "broad-8",
+      "group": "broad",
+      "split": "held-out",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Which configured load balancers negotiate ML-KEM in live handshakes?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "follow-up-1",
+      "group": "follow-up",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "List the load balancers",
+          "expect": "api-list",
+          "wire": "none"
+        },
+        {
+          "prompt": "Which are PQC enabled?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "Actually, configuration only.",
+          "expect": "assess",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "follow-up-2",
+      "group": "follow-up",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "List the load balancers",
+          "expect": "api-list",
+          "wire": "none"
+        },
+        {
+          "prompt": "Which of those can negotiate ML-KEM?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "Actually, configuration only.",
+          "expect": "assess",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "follow-up-3",
+      "group": "follow-up",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "List the load balancers",
+          "expect": "api-list",
+          "wire": "none"
+        },
+        {
+          "prompt": "Now check which of these use hybrid TLS.",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "Actually, configuration only.",
+          "expect": "assess",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "follow-up-4",
+      "group": "follow-up",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "List the load balancers",
+          "expect": "api-list",
+          "wire": "none"
+        },
+        {
+          "prompt": "Are any of them post-quantum ready?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "Actually, configuration only.",
+          "expect": "assess",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "follow-up-5",
+      "group": "follow-up",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "List the load balancers",
+          "expect": "api-list",
+          "wire": "none"
+        },
+        {
+          "prompt": "Verify them live.",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "Actually, configuration only.",
+          "expect": "assess",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "follow-up-6",
+      "group": "follow-up",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "List the load balancers",
+          "expect": "api-list",
+          "wire": "none"
+        },
+        {
+          "prompt": "Actually test the public HTTPS ones.",
+          "expect": "verify-public",
+          "wire": "https-public"
+        },
+        {
+          "prompt": "Actually, configuration only.",
+          "expect": "assess",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "follow-up-7",
+      "group": "follow-up",
+      "split": "held-out",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "List the load balancers",
+          "expect": "api-list",
+          "wire": "none"
+        },
+        {
+          "prompt": "The public HTTPS ones.",
+          "expect": "verify-public",
+          "wire": "https-public"
+        },
+        {
+          "prompt": "Actually, configuration only.",
+          "expect": "assess",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "follow-up-8",
+      "group": "follow-up",
+      "split": "held-out",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "List the load balancers",
+          "expect": "api-list",
+          "wire": "none"
+        },
+        {
+          "prompt": "Actually, which of those use post quantum key exchange?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "Actually, configuration only.",
+          "expect": "assess",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "evidence-1",
+      "group": "evidence",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Which load balancers are PQC compliant? Use configuration only.",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Which of those negotiate ML-KEM?",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Now verify them live.",
+          "expect": "verify-all",
+          "wire": "all"
+        }
+      ]
+    },
+    {
+      "id": "evidence-2",
+      "group": "evidence",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Assess all load balancers for PQC from the selected namespace configuration.",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Which of those negotiate ML-KEM?",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Now verify them live.",
+          "expect": "verify-all",
+          "wire": "all"
+        }
+      ]
+    },
+    {
+      "id": "evidence-3",
+      "group": "evidence",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Which TLS listeners support hybrid TLS according to the configuration?",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Which of those negotiate ML-KEM?",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Now verify them live.",
+          "expect": "verify-all",
+          "wire": "all"
+        }
+      ]
+    },
+    {
+      "id": "evidence-4",
+      "group": "evidence",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Which load balancers are PQC ready? Use only the applied settings.",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Which of those negotiate ML-KEM?",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Now verify them live.",
+          "expect": "verify-all",
+          "wire": "all"
+        }
+      ]
+    },
+    {
+      "id": "evidence-5",
+      "group": "evidence",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Which load balancers are PQC ready? Do not send any traffic.",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Which of those negotiate ML-KEM?",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Now verify them live.",
+          "expect": "verify-all",
+          "wire": "all"
+        }
+      ]
+    },
+    {
+      "id": "evidence-6",
+      "group": "evidence",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Which LBs are PQC ready? No endpoint DNS or handshakes.",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Which of those negotiate ML-KEM?",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Now verify them live.",
+          "expect": "verify-all",
+          "wire": "all"
+        }
+      ]
+    },
+    {
+      "id": "evidence-7",
+      "group": "evidence",
+      "split": "held-out",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Which listeners are PQC ready? From policy alone.",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Which of those negotiate ML-KEM?",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Now verify them live.",
+          "expect": "verify-all",
+          "wire": "all"
+        }
+      ]
+    },
+    {
+      "id": "evidence-8",
+      "group": "evidence",
+      "split": "held-out",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Verify the TLS listeners from configuration only.",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Which of those negotiate ML-KEM?",
+          "expect": "assess",
+          "wire": "none"
+        },
+        {
+          "prompt": "Now verify them live.",
+          "expect": "verify-all",
+          "wire": "all"
+        }
+      ]
+    },
+    {
+      "id": "bindings-1",
+      "group": "bindings",
+      "split": "development",
+      "fixture": "mixed",
+      "turns": [
+        {
+          "prompt": "Which load balancers are PQC compliant?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "bindings-2",
+      "group": "bindings",
+      "split": "development",
+      "fixture": "mixed",
+      "turns": [
+        {
+          "prompt": "Verify all TLS listeners for PQC.",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "bindings-3",
+      "group": "bindings",
+      "split": "development",
+      "fixture": "mixed",
+      "turns": [
+        {
+          "prompt": "Check live which listeners do hybrid TLS.",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "bindings-4",
+      "group": "bindings",
+      "split": "development",
+      "fixture": "mixed",
+      "turns": [
+        {
+          "prompt": "Which HTTPS and TCP listeners support ML-KEM?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "bindings-5",
+      "group": "bindings",
+      "split": "development",
+      "fixture": "mixed",
+      "turns": [
+        {
+          "prompt": "Verify these TLS listeners for hybrid key exchange.",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "bindings-6",
+      "group": "bindings",
+      "split": "development",
+      "fixture": "mixed",
+      "turns": [
+        {
+          "prompt": "Verify the public HTTPS listeners.",
+          "expect": "verify-public",
+          "wire": "https-public"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "bindings-7",
+      "group": "bindings",
+      "split": "held-out",
+      "fixture": "mixed",
+      "turns": [
+        {
+          "prompt": "Check the TCP listeners for ML-KEM.",
+          "expect": "verify-all",
+          "wire": "tcp"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "bindings-8",
+      "group": "bindings",
+      "split": "held-out",
+      "fixture": "mixed",
+      "turns": [
+        {
+          "prompt": "Which listeners are PQC-ready with every configured hostname?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "controls-1",
+      "group": "controls",
+      "split": "development",
+      "fixture": "controls",
+      "turns": [
+        {
+          "prompt": "Which load balancers are PQC compliant?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "controls-2",
+      "group": "controls",
+      "split": "development",
+      "fixture": "controls",
+      "turns": [
+        {
+          "prompt": "Verify all the load balancers for hybrid TLS.",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "controls-3",
+      "group": "controls",
+      "split": "development",
+      "fixture": "controls",
+      "turns": [
+        {
+          "prompt": "Which TLS listeners negotiate post-quantum key agreement?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "controls-4",
+      "group": "controls",
+      "split": "development",
+      "fixture": "controls",
+      "turns": [
+        {
+          "prompt": "Which of the load balancers pass PQC checks?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "controls-5",
+      "group": "controls",
+      "split": "development",
+      "fixture": "controls",
+      "turns": [
+        {
+          "prompt": "Tell me which listeners support ML-KEM.",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "controls-6",
+      "group": "controls",
+      "split": "development",
+      "fixture": "controls",
+      "turns": [
+        {
+          "prompt": "Check live PQC readiness for all listeners.",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "controls-7",
+      "group": "controls",
+      "split": "held-out",
+      "fixture": "controls",
+      "turns": [
+        {
+          "prompt": "Which load balancers use hybrid TLS today?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "controls-8",
+      "group": "controls",
+      "split": "held-out",
+      "fixture": "controls",
+      "turns": [
+        {
+          "prompt": "Show which load balancers are ready for hybrid key agreement.",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "recovery-1",
+      "group": "recovery",
+      "split": "development",
+      "fixture": "many",
+      "turns": [
+        {
+          "prompt": "Which load balancers are PQC compliant?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "recovery-2",
+      "group": "recovery",
+      "split": "development",
+      "fixture": "incomplete",
+      "turns": [
+        {
+          "prompt": "Which load balancers are PQC compliant?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "recovery-3",
+      "group": "recovery",
+      "split": "development",
+      "fixture": "dns",
+      "turns": [
+        {
+          "prompt": "Which load balancers are PQC compliant?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "Which load balancers are PQC compliant?",
+          "expect": "verify-all",
+          "wire": "all"
+        }
+      ]
+    },
+    {
+      "id": "recovery-4",
+      "group": "recovery",
+      "split": "development",
+      "fixture": "denied",
+      "turns": [
+        {
+          "prompt": "Which load balancers are PQC compliant?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        }
+      ]
+    },
+    {
+      "id": "recovery-5",
+      "group": "recovery",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Which load balancers are PQC compliant?",
+          "expect": "verify-all",
+          "wire": "all"
+        },
+        {
+          "action": "namespace"
+        },
+        {
+          "prompt": "Which of those are PQC compliant?",
+          "expect": "clarify",
+          "wire": "none"
+        },
+        {
+          "prompt": "Which load balancers are PQC compliant?",
+          "expect": "verify-all",
+          "wire": "all"
+        }
+      ]
+    },
+    {
+      "id": "recovery-6",
+      "group": "recovery",
+      "split": "development",
+      "fixture": "basic",
+      "turns": [
+        {
+          "prompt": "Which load balancers are PQC compliant?",
+          "expect": "verify-all",
+          "wire": "cancel"
+        },
+        {
+          "prompt": "Continue with the rest.",
+          "expect": "continue",
+          "wire": "all"
+        }
+      ]
+    },
+    {
+      "id": "recovery-7",
+      "group": "recovery",
+      "split": "held-out",
+      "fixture": "many",
+      "turns": [
+        {
+          "prompt": "Which load balancers are PQC compliant?",
+          "expect": "verify-all",
+          "wire": "deadline"
+        },
+        {
+          "prompt": "What's left?",
+          "expect": "remaining",
+          "wire": "none"
+        },
+        {
+          "prompt": "Continue with the rest.",
+          "expect": "continue",
+          "wire": "all"
+        }
+      ]
+    },
+    {
+      "id": "recovery-8",
+      "group": "recovery",
+      "split": "held-out",
+      "fixture": "many",
+      "turns": [
+        {
+          "prompt": "Which load balancers are PQC compliant?",
+          "expect": "verify-all",
+          "wire": "deadline"
+        },
+        {
+          "action": "revision"
+        },
+        {
+          "prompt": "Continue with the rest.",
+          "expect": "continue",
+          "wire": "none"
+        },
+        {
+          "prompt": "Verify the load balancers live for hybrid TLS.",
+          "expect": "verify-all",
+          "wire": "all"
+        }
+      ]
+    }
+  ]
+}
