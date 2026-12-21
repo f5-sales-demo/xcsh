@@ -118,6 +118,35 @@ describe("XC configuration guidance", () => {
 		expect(changed?.clarification).toContain("Which origin pool");
 	});
 
+	test("keeps the selected workflow when a follow-up references a route", () => {
+		for (const [initial, followUp, family, goal] of [
+			[
+				"Where do I set SNI on origin pool shop-pool?",
+				"What if the route rewrites the Host header?",
+				"origin",
+				"sni",
+			],
+			[
+				"How do I choose a WAF policy for load balancer shop-lb?",
+				"What if only one route needs blocking?",
+				"waf",
+				"blocking",
+			],
+		] as const) {
+			const session = SessionManager.inMemory();
+			session.appendMessage({
+				role: "toolResult",
+				toolCallId: "prior",
+				toolName: "xc_configuration_guidance",
+				content: [],
+				details: buildGuidance(guidanceIntent(initial, [])!, undefined, [], "same-scope"),
+				isError: false,
+				timestamp: Date.now(),
+			});
+			expect(guidanceIntent(followUp, session.getBranch(), "same-scope")).toMatchObject({ family, goal });
+		}
+	});
+
 	test("runs only exact GETs and keeps private fields out of results and both rendering states", async () => {
 		const calls: string[] = [];
 		const server = Bun.serve({

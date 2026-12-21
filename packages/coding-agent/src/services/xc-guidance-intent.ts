@@ -108,7 +108,7 @@ const advice =
 const followUp =
 	/^(?:and (?:what|how|if|for|on)|what (?:if|about|would)|(?:would|could|does|will) (?:this|that|the same)|same (?:for|on)|show (?:me )?(?:the |an? )?(?:preview|api example|json)|what should i verify|how (?:can|do) (?:i|we) verify (?:it|that|this))\b/i;
 
-function chooseFamily(text: string, prior?: GuidanceFamily): GuidanceFamily | undefined {
+function chooseFamily(text: string, prior?: GuidanceFamily, goal?: GuidanceGoal): GuidanceFamily | undefined {
 	if (/\b(?:waf|firewall|staging|monitoring to blocking)\b/i.test(text)) return "waf";
 	if (/\b(?:health\s*-?\s*checks?|healthcheck|readiness|unhealthy|healthy)\b|\/ready\b/i.test(text)) return "health";
 	if (
@@ -121,6 +121,8 @@ function chooseFamily(text: string, prior?: GuidanceFamily): GuidanceFamily | un
 		if (listener) return "listener";
 		return prior === "listener" || prior === "origin" ? prior : undefined;
 	}
+	if (prior === "waf" && /\b(?:block\w*|monitor\w*|exclu\w*|stag\w*)\b/i.test(text)) return "waf";
+	if (prior === "origin" && goal === "sni" && /\brewrit\w+\b/i.test(text) && /\bhost\b/i.test(text)) return "origin";
 	if (
 		/\b(?:rout(?:e|es|ing)|rewrite|fallback|unmatched|pool wins|both rules match|default pool|http paths?)\b/i.test(
 			text,
@@ -230,7 +232,7 @@ export function guidanceIntent(
 	)
 		return;
 
-	const family = chooseFamily(text, continuing ? prior?.query.family : undefined);
+	const family = chooseFamily(text, continuing ? prior?.query.family : undefined, prior?.query.goal);
 	if (!family) {
 		if (!/\b(?:tls|pqc|hybrid|certificate)\b/i.test(text)) return;
 		return {
