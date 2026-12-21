@@ -1,8 +1,9 @@
 import { beforeAll, expect, test } from "bun:test";
 import type { AssistantMessage, ToolResultMessage } from "@f5-sales-demo/pi-ai";
-import type { Component, TUI } from "@f5-sales-demo/pi-tui";
+import { type Component, parseSgrMouse, type TUI } from "@f5-sales-demo/pi-tui";
 import { Settings } from "../src/config/settings";
 import { ToolExecutionComponent, type ToolExecutionHandle } from "../src/modes/components/tool-execution";
+import type { TranscriptSelectionOptions } from "../src/modes/components/transcript-selection";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { EventController } from "../src/modes/controllers/event-controller";
 import { getThemeByName, setThemeInstance } from "../src/modes/theme/theme";
@@ -67,14 +68,51 @@ beforeAll(async () => {
 	setThemeInstance((await getThemeByName("xcsh-dark"))!);
 });
 
-function quotaTranscript(children: Component[]): TranscriptViewport {
+function quotaTranscript(children: Component[], selection?: TranscriptSelectionOptions): TranscriptViewport {
 	const transcript = new TranscriptViewport(
 		() => "fixture-session",
 		() => "ctrl+o",
+		selection ?? { copyOnRelease: false, copy: async () => ({ ok: false, error: "fixture" }), requestRender() {} },
 	);
 	for (const child of children) transcript.addChild(child);
 	return transcript;
 }
+
+test("copies visible quota evidence after keyboard disclosure", async () => {
+	const { ctx, children } = fixture();
+	new UiHelpers(ctx).renderSessionContext({
+		messages: [{ ...makeReply(""), content: [call], stopReason: "toolUse" }, result],
+	} as SessionContext);
+	const copies: string[] = [];
+	const transcript = quotaTranscript(children, {
+		copyOnRelease: true,
+		copy: async text => {
+			copies.push(text);
+			return { ok: true, delivery: "copied" };
+		},
+		requestRender() {},
+	});
+	const width = 120;
+	const height = 30;
+	const paint = () => transcript.paint(transcript.project(transcript.render(width), height), 0, width, height);
+	const evidence = "Health check configuration";
+	expect(Bun.stripANSI(paint().join("\n"))).not.toContain(evidence);
+	expect(transcript.toggleFocused()).toBe(true);
+	const expanded = paint().map(line => Bun.stripANSI(line));
+	const row = expanded.findIndex(line => line.includes(evidence));
+	expect(row).toBeGreaterThanOrEqual(0);
+	const col = expanded[row]!.indexOf(evidence);
+	for (const [button, column, suffix] of [
+		[0, col, "M"],
+		[32, col + evidence.length - 1, "M"],
+		[0, col + evidence.length - 1, "m"],
+	] as const) {
+		const event = parseSgrMouse(`\x1b[<${button};${column + 1};${row + 1}${suffix}`)!;
+		transcript.routeMouse(event, row, column);
+	}
+	await Promise.resolve();
+	expect(copies).toEqual([evidence]);
+});
 
 function expandQuotaCard(children: Component[]): string {
 	const transcript = quotaTranscript(children);

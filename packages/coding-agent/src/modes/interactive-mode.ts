@@ -2,7 +2,16 @@ import * as os from "node:os";
 import type { Agent, AgentMessage, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import type { AssistantMessage, ImageContent, Message, UsageReport } from "@f5-sales-demo/pi-ai";
 import type { Component } from "@f5-sales-demo/pi-tui";
-import { Container, Loader, ProcessTerminal, Spacer, Text, TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
+import {
+	Container,
+	forwardsTerminalCopyShortcut,
+	Loader,
+	ProcessTerminal,
+	Spacer,
+	Text,
+	TUI,
+	visibleWidth,
+} from "@f5-sales-demo/pi-tui";
 import { isKeyRelease } from "@f5-sales-demo/pi-tui/keys";
 import { hsvToRgb, logger, normalizePathForComparison, postmortem } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
@@ -32,6 +41,7 @@ import type { PlanAction } from "../shared-interactions/conversation-plan";
 import { profileMark } from "../startup-profile";
 import { STTController, type SttState } from "../stt";
 import { applyHyperlinkSetting } from "../tui/hyperlink";
+import { copyToClipboardWithDelivery } from "../utils/clipboard";
 import type { EventBus } from "../utils/event-bus";
 import type { OpenHttpUrlResult } from "../utils/open";
 import { popTerminalTitle, pushTerminalTitle, setSessionTerminalTitle } from "../utils/title-generator";
@@ -245,6 +255,11 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.chatContainer = new TranscriptViewport(
 			() => this.session.sessionId,
 			() => this.keybindings.getKeys("app.tools.expand").join("/"),
+			{
+				copyOnRelease: !forwardsTerminalCopyShortcut(),
+				copy: copyToClipboardWithDelivery,
+				requestRender: () => this.ui.requestRender(),
+			},
 		);
 		this.pendingMessagesContainer = new Container();
 		this.statusContainer = new Container();
@@ -404,12 +419,14 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 
 		this.ui.addChild(this.chatContainer);
-		this.ui.setInlineViewport(this.chatContainer, () => this.editor.focused && this.chatContainer.hasCards);
+		this.ui.setInlineViewport(this.chatContainer, () => this.editor.focused);
 		this.ui.addInputListener(data => {
 			if (!this.editor.focused || this.ui.hasOverlay() || isKeyRelease(data)) return;
-			const handled = this.keybindings.matches(data, "app.tools.expand")
-				? this.chatContainer.toggleFocused()
-				: !this.editor.isShowingAutocomplete() && this.chatContainer.navigate(data);
+			const handled =
+				this.chatContainer.handleSelectionKey(data) ||
+				(this.keybindings.matches(data, "app.tools.expand")
+					? this.chatContainer.toggleFocused()
+					: !this.editor.isShowingAutocomplete() && this.chatContainer.navigate(data));
 			if (!handled) return;
 			this.ui.requestRender();
 			return { consume: true };

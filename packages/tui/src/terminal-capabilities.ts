@@ -1,6 +1,6 @@
 import { encodeSixel } from "@f5-sales-demo/pi-natives";
 import { $env } from "@f5-sales-demo/pi-utils";
-import { isInsideHerdr } from "./terminal-multiplexer";
+import { isInsideHerdr, isInsideTerminalMultiplexer } from "./terminal-multiplexer";
 
 export enum ImageProtocol {
 	Kitty = "\x1b_G",
@@ -277,6 +277,16 @@ function versionAtLeast(raw: string | undefined, major: number, minor: number, p
 		if (actual[index] !== wanted[index]) return actual[index]! > wanted[index]!;
 	}
 	return true;
+}
+
+/** Ghostty 1.2 forwards its copy shortcuts when the terminal has no native selection. */
+export function forwardsTerminalCopyShortcut(env: NodeJS.ProcessEnv = Bun.env): boolean {
+	return (
+		!isInsideTerminalMultiplexer(env) &&
+		resolveTerminalId(env) === "ghostty" &&
+		env.TERM_PROGRAM?.toLowerCase() === "ghostty" &&
+		versionAtLeast(env.TERM_PROGRAM_VERSION, 1, 2)
+	);
 }
 
 function localCommandVersion(env: NodeJS.ProcessEnv, command: "herdr" | "tmux"): string | undefined {
