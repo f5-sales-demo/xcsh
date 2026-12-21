@@ -16,6 +16,7 @@ test("normal prepack refreshes current source and citation bytes before packing"
 			"prepare-qmd-attribution.ts",
 			"prepare-shared-interactions.ts",
 			"check-installed-dependencies.ts",
+			"managed-mac-development.ts",
 		]) {
 			await copyFile(path.resolve(packageRoot, "../../scripts", name), path.join(rootScripts, name));
 		}
