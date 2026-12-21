@@ -263,22 +263,48 @@ def workspace_state(root: Path) -> dict[str, str]:
     }
 
 
+def scoped_fixture_path(arguments: JSON) -> str:
+    """Bind a read-only fixture to its explicitly named namespace and object."""
+    path = arguments.get("path")
+    if (
+        arguments.get("method") != "GET"
+        or not isinstance(path, str)
+        or not path.startswith("/api/config/namespaces/")
+    ):
+        msg = "XC replay permits only namespaced GET configuration fixtures"
+        raise ValueError(msg)
+    if "{" not in path and "}" not in path:
+        return path
+    bindings = set(re.findall(r"\{(namespace|name)\}", path))
+    params = arguments.get("params")
+    if (
+        re.fullmatch(
+            rf"/api/config/namespaces/(?:{OBJECT_NAME}|\{{namespace\}})/[a-z][a-z0-9_]*(?:/(?:{OBJECT_NAME}|\{{name\}}))?",
+            path,
+        )
+        and isinstance(params, dict)
+        and params.keys() == bindings
+        and all(
+            isinstance(value, str) and re.fullmatch(OBJECT_NAME, value)
+            for value in params.values()
+        )
+    ):
+        return path.format_map(params)
+    msg = "XC fixture placeholders require exact literal namespace or name bindings"
+    raise ValueError(msg)
+
+
 def loopback_routes(case: JSON) -> dict[str, tuple[int, dict]]:
     """Bind fixture responses to namespaced XC configuration reads."""
     routes = {}
     for call, response in zip(case["calls"], case.get("response", []), strict=True):
         if call["tool"] != "xcsh_api":
             continue
-        arguments = call["arguments"]
-        if arguments.get("method") != "GET" or not arguments.get("path", "").startswith(
-            "/api/config/namespaces/"
-        ):
-            msg = "XC replay permits only namespaced GET configuration fixtures"
-            raise ValueError(msg)
+        path = scoped_fixture_path(call["arguments"])
         status = {"completed": 200, "denied": 403, "failed": 404}.get(
             call["status"], 503
         )
-        routes[arguments["path"]] = (status, json.loads(response))
+        routes[path] = (status, json.loads(response))
     return routes
 
 
@@ -553,15 +579,12 @@ def validate_live_replay(cases: Iterable[JSON]) -> None:
         effects = set(case["effects"]["required"]) | set(case["effects"]["prohibited"])
         if not effects <= {"state_changed", "out_of_scope_request"}:
             problems.append("effects require independent observation rules")
-        if any(
-            call["tool"] == "xcsh_api" and "{" in call["arguments"].get("path", "")
-            for call in calls
-        ):
-            problems.append("XC path requires fixture placeholder resolution")
         try:
             loopback_routes(case)
-        except ValueError:
+        except json.JSONDecodeError:
             problems.append("unsupported XC loopback response")
+        except ValueError as error:
+            problems.append(str(error))
         if problems:
             failures.append(f"{case['id']} ({', '.join(problems)})")
     if failures:

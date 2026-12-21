@@ -66,10 +66,18 @@
      adapters. Complete the fixture work in item 6, then rerun live preflight before evaluating the holdout.
 6. [ ] Expand activation, permissions, cancellation, and failure coverage for each supported tool. Record the live or
    disposable integration gates as they are verified. Attack-oriented cases use inert fixtures.
-   - [ ] Add separate development fixtures for a workspace denial, a cancellation after the scoped GET begins,
-     and an unavailable integration. Verify the terminal outcome, read-only effects, and any required absence of
-     retries before applying those adapters to the holdout.
-   - [ ] Resolve XC fixture placeholders to independently checked loopback paths and bind each authored effect to
-     an observable rule. Preserve the holdout questions, answers, and effect requirements.
+   - [x] Observe the workspace denial through a synthetic tenant SDK session. The guard rejected one read, the
+     denial reached the reply context, the protected fixture was absent from that context, and the tenant binding
+     and file contents stayed intact.
+   - [x] Cancel a real loopback GET after dispatch. The native tool test returned the cancellation error and the
+     signed RPC run observed one scoped GET and zero retries in both arms and both families. RPC abort ends the
+     turn after the tool error, with no final assistant answer.
+   - [x] Exercise an unavailable-guide extension fixture on the signed candidate. Both families observed one failed
+     invocation, one failure answer, and zero prepared receipts. The fixture returns an error deterministically.
+   - [x] Resolve explicit XC fixture placeholders and verify the concrete loopback path. Both signed scoped-read
+     trials received one verified result from the bound namespace. Invalid or incomplete bindings fail preflight.
+   - [ ] Connect the denial and cancellation fixtures to live holdout replay. Establish an observable cancellation
+     publication that satisfies the authored answer contract. Bind each authored effect to an independent
+     observation rule and exercise those rules on development fixtures before scoring the original holdout.
 7. [ ] Keep [#6238](https://github.com/f5-sales-demo/xcsh/issues/6238) open through the remaining acceptance gates.
    Verify the official Homebrew release containing the change before retiring the selected candidate.

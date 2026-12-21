@@ -36,6 +36,56 @@ describe("XcshApiTool", () => {
 		expect(tool.label).toBe("API");
 	});
 
+	it("cancels a scoped development GET after dispatch without another attempt", async () => {
+		const controller = new AbortController();
+		const started = Promise.withResolvers<void>();
+		const response = Promise.withResolvers<Response>();
+		const requests: Array<[string, string]> = [];
+		const resource = "/api/config/namespaces/cancel-fixture/origin_pools/amber";
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch(request) {
+				const target = new URL(request.url).pathname;
+				requests.push([request.method, target]);
+				if (request.method === "HEAD" && target === "/api/web/namespaces") return new Response(null);
+				if (request.method === "GET" && target === resource) {
+					started.resolve();
+					return response.promise;
+				}
+				return new Response(null, { status: 404 });
+			},
+		});
+		try {
+			const tool = new XcshApiTool(
+				mockSession({ XCSH_API_URL: server.url.origin, XCSH_API_TOKEN: "development-token-6e2d" }),
+			);
+			const read = tool.execute(
+				"fixture-cancel",
+				{
+					method: "GET",
+					path: "/api/config/namespaces/{namespace}/origin_pools/amber",
+					params: { namespace: "cancel-fixture" },
+					expandDiscovery: false,
+				},
+				AbortSignal.any([controller.signal, AbortSignal.timeout(3500)]),
+			);
+			expect(await Promise.race([started.promise.then(() => true), read.then(() => false)])).toBe(true);
+			controller.abort();
+			const result = await read;
+			expect(result.isError).toBe(true);
+			expect(result.details).toMatchObject({ resolvedPath: resource, status: 0 });
+			expect(result.content[0]).toMatchObject({ type: "text", text: "Request cancelled." });
+			expect(requests.filter(([method, target]) => method !== "HEAD" || target !== "/api/web/namespaces")).toEqual([
+				["GET", resource],
+			]);
+		} finally {
+			controller.abort();
+			response.resolve(new Response(null));
+			server.stop(true);
+		}
+	});
+
 	it.each([false, true])("reads bounded traffic with the exact LB filter (split=%s)", async split => {
 		process.env.XCSH_API_URL = "https://fixture.example.test";
 		process.env.XCSH_API_TOKEN = "fixture-token";

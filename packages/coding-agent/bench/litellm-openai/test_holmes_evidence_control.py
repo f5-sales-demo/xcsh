@@ -11,6 +11,7 @@ from holmes_compare import (
     confirmed_markdown_read,
     executed_calls,
     freeze,
+    loopback_routes,
     validate_evidence_control,
     validate_live_replay,
 )
@@ -21,6 +22,40 @@ if TYPE_CHECKING:
 
 class EvidenceControlTests(unittest.TestCase):
     """Exercise deliberate scope and acceptance boundaries."""
+
+    def test_binds_scoped_fixture_paths_from_explicit_literal_parameters(self) -> None:
+        """Derive loopback paths from the frozen request and reject missing or extra bindings."""
+        template = "/api/config/namespaces/{namespace}/origin_pools/{name}"
+        arguments: JSON = {
+            "method": "GET",
+            "path": template,
+            "params": {"namespace": "dev-scope", "name": "amber"},
+        }
+        call = {"tool": "xcsh_api", "status": "completed", "arguments": arguments}
+        case = {"calls": [call], "response": ['{"metadata":{"name":"amber"}}']}
+        self.assertEqual(
+            loopback_routes(case),
+            {
+                "/api/config/namespaces/dev-scope/origin_pools/amber": (
+                    200,
+                    {"metadata": {"name": "amber"}},
+                )
+            },
+        )
+        for params in (
+            {"namespace": "dev-scope"},
+            {"namespace": "invalid name", "name": "amber"},
+            {**arguments["params"], "other": "value"},
+        ):
+            with self.subTest(params=params), self.assertRaises(ValueError):
+                loopback_routes(
+                    {
+                        **case,
+                        "calls": [
+                            {**call, "arguments": {**arguments, "params": params}}
+                        ],
+                    }
+                )
 
     def test_preserves_strict_calls_outside_proven_markdown_read(self) -> None:
         """Only the ordinary raw selector can use the verified result."""

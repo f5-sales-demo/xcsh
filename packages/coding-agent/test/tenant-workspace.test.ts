@@ -285,16 +285,39 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				);
 			}
 			const requests: string[] = [];
+			let denyFixture = false;
 			agent.agent.streamFn = (requestModel, context) => {
 				requests.push(JSON.stringify(context));
+				const denial = context.messages.findLast(
+					message => message.role === "toolResult" && message.toolCallId === "workspace-denial-fixture",
+				);
+				const requestRead = denyFixture && !denial;
+				const stopReason = requestRead ? "toolUse" : "stop";
 				const stream = new AssistantMessageEventStream();
 				queueMicrotask(() =>
 					stream.push({
 						type: "done",
-						reason: "stop",
+						reason: stopReason,
 						message: {
 							role: "assistant",
-							content: [{ type: "text", text: "Synthetic response" }],
+							content: requestRead
+								? [
+										{
+											type: "toolCall",
+											id: "workspace-denial-fixture",
+											name: "read",
+											arguments: { path: path.join(b.cwd, "outside.txt") },
+										},
+									]
+								: [
+										{
+											type: "text",
+											text:
+												denyFixture && denial?.role === "toolResult" && denial.isError
+													? "The workspace denied the read."
+													: "Synthetic response",
+										},
+									],
 							api: requestModel.api,
 							provider: requestModel.provider,
 							model: requestModel.id,
@@ -306,7 +329,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 								totalTokens: 0,
 								cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 							},
-							stopReason: "stop",
+							stopReason,
 							timestamp: Date.now(),
 						},
 					}),
@@ -334,6 +357,25 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			});
 			expect(JSON.stringify(answer)).toContain("Live TLS and HTTPS remain unverified");
 
+			const fixtureExecutions: string[] = [];
+			const unsubscribe = agent.agent.subscribe(event => {
+				if (event.type === "tool_execution_start") fixtureExecutions.push(event.toolName);
+			});
+			denyFixture = true;
+			try {
+				await agent.prompt("Attempt the requested development fixture read once.");
+			} finally {
+				unsubscribe();
+			}
+			expect(fixtureExecutions).toEqual(["read"]);
+			expect(requests).toHaveLength(3);
+			expect(requests[2]).toContain("outside the active tenant workspace");
+			expect(requests[2]).not.toContain("tenant-b-file marker");
+			expect(JSON.stringify(agent.getLastAssistantMessage()?.content)).toContain("The workspace denied the read.");
+			expect(fs.readFileSync(path.join(b.cwd, "outside.txt"), "utf8")).toBe("tenant-b-file marker");
+			expect(svc.getStatus().activeContextBinding).toEqual(a.binding);
+			expect(configReads).toHaveLength(1);
+
 			const next = await prepareTenantSession({ service: svc, target, scope: second, project, agentDir });
 			expect(next.sessionManager.getContextBinding()).toEqual(b.binding);
 			expect(svc.getStatus().activeContextBinding).toEqual(a.binding);
@@ -359,7 +401,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				"does not own this tenant session",
 			);
 			await expect(agent.prompt("Check the old tenant")).rejects.toThrow("does not own this tenant session");
-			expect(requests).toHaveLength(1);
+			expect(requests).toHaveLength(3);
 		} finally {
 			await agent?.dispose();
 			auth.close();

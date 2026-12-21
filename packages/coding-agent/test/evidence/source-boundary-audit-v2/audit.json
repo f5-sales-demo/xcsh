@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "7467a39615956a08da9d33de5e736f0314ac164b",
+  "revision": "52640c2bbf587b0231f1fee46dbabaa790654e25",
   "fingerprint": "33655315a3fe9450befd00f4ab3da819ae2cf2980c20355fce8a85364e70de7a",
   "counts": {
     "total": 275,
@@ -12962,6 +12962,7 @@
         "packages/coding-agent/test/task/render-report-finding.test.ts",
         "packages/coding-agent/test/task/task-renderer.test.ts",
         "packages/coding-agent/test/tenant-quota-report.test.ts",
+        "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tools.test.ts",
         "packages/coding-agent/test/tools/ast-edit.test.ts",

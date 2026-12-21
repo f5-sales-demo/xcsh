@@ -43,6 +43,12 @@ Live preflight checks every case's tool outcomes, effect observations, and loopb
 model turns. The independently authored holdout passed exact-digest offline replay. Its live acceptance depends on
 the execution and observation adapters tracked in the implementation checklist.
 
+`holmes_outcomes.py` exercises three signed development fixtures on the managed MacBook. It cancels an RPC read after
+the loopback server receives the scoped GET, verifies an unavailable-guide extension failure, and checks resolved
+XC fixture paths. Pass the verified launcher, build ID, source commit, audit directory, and both LiteLLM answer
+selectors. The workspace denial fixture runs through the tenant SDK in `tenant-workspace.test.ts`. The holdout
+runner retains its separate preflight for the authored effect and publication requirements.
+
 ## Initial intent and answer context
 
 Holmes first classifies the question into intent, shape, scope, and named references. It checks that the route quotes the
