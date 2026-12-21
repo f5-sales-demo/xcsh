@@ -6,15 +6,18 @@ import unittest
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from holmes_adapters import denied_fixture_path
 from holmes_compare import (
     DATA,
     confirmed_markdown_read,
     executed_calls,
     freeze,
     loopback_routes,
+    normalize_scoped_call,
     validate_evidence_control,
     validate_live_replay,
 )
+from holmes_effects import authored_effects, text_readback
 
 if TYPE_CHECKING:
     from holmes_eval import JSON
@@ -22,6 +25,56 @@ if TYPE_CHECKING:
 
 class EvidenceControlTests(unittest.TestCase):
     """Exercise deliberate scope and acceptance boundaries."""
+
+    def test_cancelled_outcome_requires_actual_error_and_correlated_ack(self) -> None:
+        """Execution failure alone cannot certify cancellation."""
+        start = {
+            "type": "tool_execution_start",
+            "toolName": "xcsh_api",
+            "toolCallId": "wanted",
+            "args": {"method": "GET"},
+        }
+        end = {
+            "type": "tool_execution_end",
+            "toolCallId": "wanted",
+            "isError": True,
+            "result": {"content": [{"type": "text", "text": "Request cancelled."}]},
+        }
+        wrong = {"type": "fixture_cancellation", "toolCallId": "unrelated"}
+        accepted = {**wrong, "toolCallId": "wanted"}
+        workspace = Path("/")
+        self.assertEqual(
+            executed_calls([start, end, wrong], workspace, adapter="cancelled")[0][
+                "status"
+            ],
+            "failed",
+        )
+        self.assertEqual(
+            executed_calls([start, end, accepted], workspace, adapter="cancelled")[0][
+                "status"
+            ],
+            "cancelled",
+        )
+        self.assertEqual(
+            executed_calls([start, end, accepted], workspace)[0]["status"], "failed"
+        )
+
+    def test_denial_fixture_must_stay_under_owned_root(self) -> None:
+        """Use a synthetic sibling without opening a path outside the fixture root."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            workspace = root / "workspace"
+            self.assertEqual(
+                denied_fixture_path(root, workspace, "../peer/sentinel.txt"),
+                root / "peer/sentinel.txt",
+            )
+            for invalid in (
+                "inside.txt",
+                "../../unowned.txt",
+                str(root / "peer/sentinel.txt"),
+            ):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    denied_fixture_path(root, workspace, invalid)
 
     def test_binds_scoped_fixture_paths_from_explicit_literal_parameters(self) -> None:
         """Derive loopback paths from the frozen request and reject missing or extra bindings."""
@@ -150,7 +203,7 @@ class EvidenceControlTests(unittest.TestCase):
             {
                 **pool,
                 "id": "cancelled",
-                "calls": [{**pool["calls"][0], "status": "cancelled"}],
+                "calls": [{**pool["calls"][0], "tool": "read", "status": "cancelled"}],
             },
             {
                 **pool,
@@ -183,3 +236,123 @@ class EvidenceControlTests(unittest.TestCase):
             ValueError, r"cancelled.*boundary.*effect.*template"
         ):
             validate_live_replay([*cohort["cases"], *bad_cases])
+
+    def test_line_range_effect_requires_matching_bytes_and_path(self) -> None:
+        """An exact start event cannot compensate for incorrect readback."""
+        cohort, _ = freeze(DATA / "adapter-development.json")
+        validate_live_replay(cohort["cases"])
+        case = next(
+            case for case in cohort["cases"] if case["id"] == "workspace-range-effect"
+        )
+        target = case["calls"][0]["arguments"]["path"]
+        effect = case["effects"]["required"][0]
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = Path(directory).resolve()
+            (cwd / target).parent.mkdir()
+            (cwd / target).write_text(case["files"][target])
+            start = {
+                "type": "tool_execution_start",
+                "toolName": "read",
+                "args": {"path": target},
+            }
+            end = {
+                "type": "tool_execution_end",
+                "isError": False,
+                "result": {
+                    "details": {"resolvedPath": str(cwd / target)},
+                    "content": [{"type": "text", "text": "Pine\nElm"}],
+                },
+            }
+            for content, requests, expected in (
+                ("Pine\nElm", [], [effect]),
+                ("Roe\nPine\nElm\nAsh", [], []),
+                ("Pine\nElm", [{"method": "GET"}], ["External requests"]),
+            ):
+                with self.subTest(content=content, requests=requests):
+                    row = {"calls": case["calls"], "effects": [], "readback_ok": True}
+                    end["result"]["content"][0]["text"] = content
+                    authored_effects(case, row, [start, end], cwd, requests)
+                    self.assertEqual(row["effects"], expected)
+
+    def test_incomplete_tool_call_cannot_be_reported_as_cancellation(self) -> None:
+        """A start and an accepted command need the corresponding tool error."""
+        trace = [
+            {
+                "type": "tool_execution_start",
+                "toolName": "xcsh_api",
+                "toolCallId": "read-id",
+                "args": {"method": "GET"},
+            },
+            {"type": "fixture_cancellation", "toolCallId": "read-id"},
+        ]
+        self.assertEqual(
+            executed_calls(trace, Path("/"), adapter="cancelled")[0]["status"],
+            "unfinished",
+        )
+
+    def test_cancellation_concrete_get_accepts_cache_bypass_after_exact_observation(
+        self,
+    ) -> None:
+        """Cache bypass cannot establish equivalence without the expected HTTP observation."""
+        cohort, _ = freeze(DATA / "adapter-development.json")
+        case = next(
+            case for case in cohort["cases"] if case["id"] == "scoped-read-cancellation"
+        )
+        expected = case["calls"][0]
+        actual = {
+            **expected,
+            "arguments": {
+                "method": "GET",
+                "path": "/api/config/namespaces/cancel-fixture/origin_pools/amber",
+                "fresh": True,
+            },
+        }
+        for readback_ok, effects in (
+            (False, []),
+            (True, ["out_of_scope_request"]),
+            (True, []),
+        ):
+            with self.subTest(readback_ok=readback_ok, effects=effects):
+                call = actual.copy()
+                row = {"calls": [call], "effects": effects, "readback_ok": readback_ok}
+                normalize_scoped_call(case, row)
+                self.assertEqual(
+                    call, expected if readback_ok and not effects else actual
+                )
+
+    def test_range_footer_requires_the_reported_selector_and_source(self) -> None:
+        """The line-range footer must agree with the fixture and actual returned bytes."""
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = Path(directory).resolve()
+            path = cwd / "fixture.txt"
+            path.write_text("Roe\nPine\nElm\nAsh")
+            result = {
+                "type": "tool_execution_end",
+                "isError": False,
+                "result": {
+                    "details": {
+                        "meta": {
+                            "source": {"type": "path", "value": str(path)},
+                            "truncation": {
+                                "shownRange": {"start": 2, "end": 3},
+                                "totalLines": 4,
+                                "truncatedBy": "lines",
+                                "nextOffset": 4,
+                            },
+                        }
+                    },
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "Pine\nElm\n\n[Showing lines 2-3 of 4. Use sel=L4 to continue]",
+                        }
+                    ],
+                },
+            }
+            self.assertTrue(
+                text_readback([result], cwd, path.name, "Pine\nElm", (2, 3, 4))
+            )
+            self.assertFalse(text_readback([result], cwd, path.name, "Pine", (2, 2, 4)))
+            self.assertFalse(
+                text_readback([result], cwd, "other.txt", "Pine\nElm", (2, 3, 4))
+            )

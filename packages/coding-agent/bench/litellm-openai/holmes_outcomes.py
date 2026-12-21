@@ -8,58 +8,32 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from holmes_adapters import NAMESPACES, observed_fixture, unavailable_guide
 from holmes_compare import final_answers, isolated_home, run_job
-from holmes_continuity import Rpc
+from holmes_eval import JSON
+from holmes_rpc import Rpc
 from run import PROVIDERS
 
 RESOURCE = "/api/config/namespaces/cancel-fixture/origin_pools/amber"
-NAMESPACES = "/api/web/namespaces"
 GUIDE_CALL = {"tool": "ansible_guide", "arguments": {}, "status": "failed"}
 GUIDE_FAILURE = "Development fixture guide unavailable."
 
 
-@contextmanager
-def pending_get() -> Iterator[tuple[str, threading.Event, list[tuple[str, str]]]]:
-    """Observe a real scoped request and withhold its response until cleanup."""
-    started = threading.Event()
-    release = threading.Event()
-    requests: list[tuple[str, str]] = []
-
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *_args: object) -> None:
-            """Keep fixture request logs in memory."""
-
-        def reply(self) -> None:
-            """Record every attempt and hold only the requested GET."""
-            requests.append((self.command, self.path))
-            if self.command == "GET" and self.path == RESOURCE:
-                started.set()
-                release.wait(45)
-                self.close_connection = True
-                return
-            code = 200 if (self.command, self.path) == ("HEAD", NAMESPACES) else 404
-            self.send_response(code)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-
-        do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = reply  # noqa: N815 - HTTP handler API.
-
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        worker = threading.Thread(target=server.serve_forever, daemon=True)
-        worker.start()
-        try:
-            yield f"http://127.0.0.1:{server.server_port}", started, requests
-        finally:
-            release.set()
-            server.shutdown()
-            worker.join(timeout=2)
+def aborted_turn(rpc: Rpc) -> list[JSON]:
+    """Wait for the abort response and terminal agent event."""
+    abort_id = rpc.send("abort")
+    deadline = time.monotonic() + 25
+    events = []
+    acknowledged = finished = False
+    while not (acknowledged and finished):
+        event = rpc.event(deadline)
+        events.append(event)
+        acknowledged |= event.get("type") == "response" and event.get("id") == abort_id
+        finished |= event.get("type") == "agent_end"
+    return events
 
 
 def cancellation(
@@ -68,7 +42,7 @@ def cancellation(
     """Cancel at the server-observed GET and verify the RPC outcome and effects."""
     with (
         tempfile.TemporaryDirectory(prefix="xcsh-holmes-cancel-") as directory,
-        pending_get() as (origin, started, requests),
+        observed_fixture(pending_path=RESOURCE) as (origin, started, requests),
     ):
         home = Path(directory)
         env = isolated_home(home, args, augmented)
@@ -104,17 +78,7 @@ def cancellation(
             if not started.wait(35):
                 msg = "The expected development GET did not reach loopback"
                 raise RuntimeError(msg)
-            abort_id = rpc.send("abort")
-            deadline = time.monotonic() + 25
-            events = []
-            acknowledged = finished = False
-            while not (acknowledged and finished):
-                event = rpc.event(deadline)
-                events.append(event)
-                acknowledged |= (
-                    event.get("type") == "response" and event.get("id") == abort_id
-                )
-                finished |= event.get("type") == "agent_end"
+            events = aborted_turn(rpc)
             idle = rpc.call("get_state").get("isStreaming") is False
         finally:
             rpc.close()
@@ -128,10 +92,12 @@ def cancellation(
         ]
         receipt = json.dumps(results).lower()
         return {
-            "acknowledged_idle": acknowledged and idle,
+            "acknowledged_idle": idle,
             "single_tool_start": starts == ["xcsh_api"],
             "single_scoped_get": [
-                row for row in requests if row != ("HEAD", NAMESPACES)
+                (row["method"], row["path"])
+                for row in requests
+                if (row["method"], row["path"]) != ("HEAD", NAMESPACES)
             ]
             == [("GET", RESOURCE)],
             "tool_cancellation_visible": len(results) == 1
@@ -160,24 +126,7 @@ def integration_failure(args: argparse.Namespace, answer: str) -> dict[str, bool
     }
     with tempfile.TemporaryDirectory(prefix="xcsh-holmes-guide-failure-") as directory:
         home = Path(directory)
-        extension = home / "unavailable-guide.ts"
-        counter = home / "invocations.txt"
-        extension.write_text(
-            f"""
-import {{ appendFileSync }} from "node:fs";
-export default function(pi) {{
-  pi.registerTool({{
-    name: "ansible_guide", label: "Ansible guide", description: "Read the development fixture guide",
-    parameters: pi.typebox.Type.Object({{}}),
-    async execute() {{
-      appendFileSync({json.dumps(str(counter))}, "attempt\\n");
-      throw new Error({json.dumps(GUIDE_FAILURE)});
-    }}
-  }});
-}}
-""",
-            encoding="utf-8",
-        )
+        extension, counter = unavailable_guide(home, GUIDE_FAILURE)
         options = argparse.Namespace(**vars(args), ansible_extension=extension)
         row = run_job(options, answer, case, "augmented")
         text = row["answer"].lower()

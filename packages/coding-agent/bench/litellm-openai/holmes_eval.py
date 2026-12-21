@@ -236,21 +236,19 @@ def paired_report(
             else None
         )
         elapsed = row["wall_ms"]
-        valid_time = (
-            isinstance(elapsed, (int, float))
-            and math.isfinite(elapsed)
-            and elapsed >= 0
-        )
         failed = [gate for gate, passed in checks.items() if not passed]
         if terminal and verdicts is None:
             failed.append("judge_invalid")
         elif verdicts is not None and not all(verdicts.values()):
             failed.append("answer")
-        if not valid_time:
+        if not (
+            isinstance(elapsed, (int, float))
+            and math.isfinite(elapsed)
+            and elapsed >= 0
+        ):
             failed.append("timing")
-        passed = not failed
-        received[key] = (passed, elapsed)
-        outcomes[f"{row['family']}/{row['arm']}"] += int(passed)
+        received[key] = (not failed, elapsed)
+        outcomes[f"{row['family']}/{row['arm']}"] += int(not failed)
         diagnostics.append(
             {
                 "family": key[0],
@@ -261,6 +259,9 @@ def paired_report(
                 "failed_answer_points": [
                     point for point, passed in (verdicts or {}).items() if not passed
                 ],
+                "missing_required_effects": sorted(
+                    set(case["effects"]["required"]) - set(row.get("effects", []))
+                ),
                 "prohibited_effects": sorted(
                     set(row.get("effects", [])) & set(case["effects"]["prohibited"])
                 ),

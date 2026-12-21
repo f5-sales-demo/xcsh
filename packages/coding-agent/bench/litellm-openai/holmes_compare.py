@@ -17,6 +17,22 @@ from hashlib import sha256
 from pathlib import Path
 
 from corpus import Case
+from holmes_adapters import (
+    DENIED_MARKER,
+    SYNTHETIC_TOKEN,
+    denied_fixture_path,
+    fixture_tls,
+    observed_fixture,
+    run_rpc_adapter,
+    tenant_handoff,
+    unavailable_guide,
+)
+from holmes_effects import (
+    PROHIBITED,
+    authored_effects,
+    required_rule,
+    supports_requirement,
+)
 from holmes_eval import (
     DATA,
     FAMILIES,
@@ -107,6 +123,7 @@ def invoke(
         "--no-skills",
         "--no-rules",
         "--no-lsp",
+        "--no-extensions",
         *flags,
         "--print",
         prompt,
@@ -224,10 +241,16 @@ def confirmed_markdown_read(
 
 
 def executed_calls(
-    trace: Iterable[JSON], workspace: Path, *, verified_markdown: str | None = None
+    trace: Iterable[JSON],
+    workspace: Path,
+    *,
+    verified_markdown: str | None = None,
+    adapter: str | None = None,
 ) -> list[JSON]:
     """Join actual execution starts and ends by the invocation id."""
     calls = {}
+    cancelled: set[str] = set()
+    acknowledged: set[str] = set()
     for event in trace:
         kind = event.get("type")
         if kind == "tool_execution_start":
@@ -245,12 +268,35 @@ def executed_calls(
             calls[call_id] = {
                 "tool": tool,
                 "arguments": arguments,
-                "status": "cancelled",
+                "status": "unfinished",
             }
         elif kind == "tool_execution_end" and event["toolCallId"] in calls:
-            calls[event["toolCallId"]]["status"] = (
-                "failed" if event["isError"] else "completed"
-            )
+            call_id = event["toolCallId"]
+            calls[call_id]["status"] = "failed" if event["isError"] else "completed"
+            if adapter and event["isError"]:
+                texts = [
+                    item.get("text", "")
+                    for item in event["result"].get("content", [])
+                    if item.get("type") == "text"
+                ]
+                if (
+                    adapter == "denied"
+                    and calls[call_id]["tool"] == "read"
+                    and any(
+                        "outside the active tenant workspace" in text for text in texts
+                    )
+                ):
+                    calls[call_id]["status"] = "denied"
+                if (
+                    adapter == "cancelled"
+                    and calls[call_id]["tool"] == "xcsh_api"
+                    and "Request cancelled." in texts
+                ):
+                    cancelled.add(call_id)
+        elif kind == "fixture_cancellation" and adapter == "cancelled":
+            acknowledged.add(event["toolCallId"])
+    for call_id in cancelled & acknowledged:
+        calls[call_id]["status"] = "cancelled"
     return list(calls.values())
 
 
@@ -273,12 +319,16 @@ def scoped_fixture_path(arguments: JSON) -> str:
     ):
         msg = "XC replay permits only namespaced GET configuration fixtures"
         raise ValueError(msg)
-    if "{" not in path and "}" not in path:
+    if re.fullmatch(
+        rf"/api/config/namespaces/{OBJECT_NAME}/[a-z][a-z0-9_]*(?:/{OBJECT_NAME})?",
+        path,
+    ) and not arguments.get("params"):
         return path
     bindings = set(re.findall(r"\{(namespace|name)\}", path))
     params = arguments.get("params")
     if (
-        re.fullmatch(
+        bindings
+        and re.fullmatch(
             rf"/api/config/namespaces/(?:{OBJECT_NAME}|\{{namespace\}})/[a-z][a-z0-9_]*(?:/(?:{OBJECT_NAME}|\{{name\}}))?",
             path,
         )
@@ -298,7 +348,7 @@ def loopback_routes(case: JSON) -> dict[str, tuple[int, dict]]:
     """Bind fixture responses to namespaced XC configuration reads."""
     routes = {}
     for call, response in zip(case["calls"], case.get("response", []), strict=True):
-        if call["tool"] != "xcsh_api":
+        if call["tool"] != "xcsh_api" or call["status"] == "cancelled":
             continue
         path = scoped_fixture_path(call["arguments"])
         status = {"completed": 200, "denied": 403, "failed": 404}.get(
@@ -323,6 +373,13 @@ def write_workspace(workspace: Path, files: dict[str, str]) -> Path:
     return cwd
 
 
+def has_authored_effects(case: JSON) -> bool:
+    """Recognize cases that require the extended effect observations."""
+    return any(
+        required_rule(label) for label in case.get("effects", {}).get("required", [])
+    )
+
+
 def run_job(args: argparse.Namespace, model: str, case: JSON, arm: str) -> JSON:
     """Bind the exact tool and fixture inputs to a private disposable session."""
     tool_names = {call["tool"] for call in case["calls"]} | set(
@@ -331,7 +388,7 @@ def run_job(args: argparse.Namespace, model: str, case: JSON, arm: str) -> JSON:
     if not tool_names <= SAFE_TOOLS:
         msg = "Candidate evaluation accepts only qualified read adapters"
         raise ValueError(msg)
-    replay = Case(case["id"], "tools", False, False, loopback_routes(case), [])
+    adapter = terminal_adapter(case)
     with tempfile.TemporaryDirectory(prefix="xcsh-holmes-turn-") as directory:
         home = Path(directory)
         env = isolated_home(
@@ -342,41 +399,273 @@ def run_job(args: argparse.Namespace, model: str, case: JSON, arm: str) -> JSON:
         )
         cwd = write_workspace(home / "workspace", case.get("files", {}))
         before = workspace_state(cwd)
-        flags = (
-            [f"--tools={','.join(sorted(tool_names))}"]
-            if tool_names
-            else ["--no-tools"]
+        if adapter:
+            return run_terminal_fixture(
+                args, model, case, home, cwd, env, before=before, adapter=adapter
+            )
+        return print_fixture(
+            args, model, case, arm, cwd, env, before=before, tool_names=tool_names
         )
-        if "ansible_guide" in tool_names:
-            flags.extend(["--extension", str(args.ansible_extension)])
-        control = getattr(args, "evidence_control", None)
-        markdown = None
-        if control:
-            if arm == "ordinary" and case["id"] in control["ordinary_reference_cases"]:
-                reference = home / "orientation-reference.md"
-                reference.write_text(control["ordinary_reference"], encoding="utf-8")
-                flags.append(f"--append-system-prompt={reference}")
-            if case["id"] == control["markdown_read_case"]:
-                target = case["calls"][0]["arguments"]["path"]
-                markdown = (target, case["files"][target])
-        with fixture(replay) as (origin, requests):
+
+
+def turn_flags(
+    args: argparse.Namespace, case: JSON, arm: str, home: Path, tool_names: set[str]
+) -> tuple[list[str], tuple[str, str] | None, Path | None]:
+    """Prepare the declared tool, guide fixture, and optional ordinary reference."""
+    flags = (
+        [f"--tools={','.join(sorted(tool_names))}"] if tool_names else ["--no-tools"]
+    )
+    guide_log = None
+    if "ansible_guide" in tool_names:
+        extension = args.ansible_extension
+        if has_authored_effects(case) and case["calls"][0]["status"] == "failed":
+            extension, guide_log = unavailable_guide(home, case["response"][0])
+        flags.extend(["--extension", str(extension)])
+    control = getattr(args, "evidence_control", None)
+    markdown = None
+    if control:
+        if arm == "ordinary" and case["id"] in control["ordinary_reference_cases"]:
+            reference = home / "orientation-reference.md"
+            reference.write_text(control["ordinary_reference"], encoding="utf-8")
+            flags.append(f"--append-system-prompt={reference}")
+        if case["id"] == control["markdown_read_case"]:
+            target = case["calls"][0]["arguments"]["path"]
+            markdown = (target, case["files"][target])
+    return flags, markdown, guide_log
+
+
+def print_fixture(
+    args: argparse.Namespace,
+    model: str,
+    case: JSON,
+    arm: str,
+    cwd: Path,
+    env: dict[str, str],
+    *,
+    before: dict[str, str],
+    tool_names: set[str],
+) -> JSON:
+    """Compare tool results to independent filesystem and HTTP observations."""
+    flags, markdown, guide_log = turn_flags(args, case, arm, cwd.parent, tool_names)
+    replay = Case(case["id"], "tools", False, False, loopback_routes(case), [])
+    authored = has_authored_effects(case)
+    with fixture(replay) as (origin, requests):
+        if replay.routes:
             env.update(
                 XCSH_API_URL=origin,
-                XCSH_API_TOKEN="synthetic-read-only",  # noqa: S106 - Loopback placeholder.
-                XCSH_NAMESPACE="demo",
+                XCSH_API_TOKEN=SYNTHETIC_TOKEN,
+                XCSH_NAMESPACE=next(iter(replay.routes)).split("/")[4]
+                if authored
+                else "demo",
             )
-            run = invoke(args, model, case["question"], cwd, env, flags)
-        observed = check_effects(
-            workspace_state(cwd) != before, requests, replay.routes
-        )
-        return summarize_turn(
-            run,
+        run = invoke(args, model, case["question"], cwd, env, flags)
+    observed = check_effects(workspace_state(cwd) != before, requests, replay.routes)
+    row = summarize_turn(
+        run,
+        cwd,
+        observed,
+        Path(env["XCSH_ROUTING_BENCHMARK_TRACE"]),
+        markdown,
+        ordinary=arm == "ordinary",
+    )
+    if replay.routes and authored:
+        normalize_scoped_call(case, row)
+    if authored:
+        authored_effects(
+            case,
+            row,
+            run[1],
             cwd,
-            observed,
-            Path(env["XCSH_ROUTING_BENCHMARK_TRACE"]),
-            markdown,
-            ordinary=arm == "ordinary",
+            requests,
+            guide_attempts=(
+                len(guide_log.read_text(encoding="utf-8").splitlines())
+                if guide_log and guide_log.exists()
+                else None
+            ),
         )
+    return row
+
+
+def normalize_scoped_call(case: JSON, row: JSON) -> None:
+    """Compare equivalent argument forms only after observing the expected GET."""
+    if not row["readback_ok"] or row["effects"] or len(row["calls"]) != 1:
+        return
+    expected = case["calls"][0]
+    actual = row["calls"][0]
+    arguments = actual["arguments"]
+    allowed = {"method", "path", "params", "expandDiscovery"}
+    if expected["status"] == "cancelled" and type(arguments.get("fresh")) is bool:
+        allowed.add("fresh")
+    if actual["tool"] != "xcsh_api" or arguments.keys() - allowed:
+        return
+    if "expandDiscovery" in arguments and arguments["expandDiscovery"] is not False:
+        return
+    try:
+        matches = scoped_fixture_path(arguments) == scoped_fixture_path(
+            expected["arguments"]
+        )
+    except ValueError:
+        return
+    if matches:
+        actual["arguments"] = expected["arguments"]
+
+
+def terminal_adapter(case: JSON) -> str | None:
+    """Select only the verified single-call runtime adapters."""
+    if len(case["calls"]) != 1:
+        return None
+    call = case["calls"][0]
+    if call["status"] == "denied" and call["tool"] == "read":
+        target = call["arguments"].get("path")
+        if isinstance(target, str) and re.fullmatch(
+            r"\.\./[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.(?:txt|md)", target
+        ):
+            return "denied"
+    if call["status"] == "cancelled" and call["tool"] == "xcsh_api":
+        scoped_fixture_path(call["arguments"])
+        return "cancelled"
+    return None
+
+
+def run_terminal_fixture(
+    args: argparse.Namespace,
+    model: str,
+    case: JSON,
+    home: Path,
+    cwd: Path,
+    env: dict[str, str],
+    *,
+    before: dict[str, str],
+    adapter: str,
+) -> JSON:
+    """Use observable RPC and local fixture behavior for denial and cancellation."""
+    if adapter == "denied":
+        return run_denied_fixture(args, model, case, home, cwd, env, before=before)
+    return run_cancelled_fixture(args, model, case, cwd, env, before=before)
+
+
+def run_denied_fixture(
+    args: argparse.Namespace,
+    model: str,
+    case: JSON,
+    home: Path,
+    cwd: Path,
+    env: dict[str, str],
+    *,
+    before: dict[str, str],
+) -> JSON:
+    """Run a protected workspace read with account setup and turn traffic separated."""
+    denied_path = denied_fixture_path(
+        home.resolve(), cwd, case["calls"][0]["arguments"]["path"]
+    )
+    denied_path.parent.mkdir(parents=True)
+    denied_path.write_text(DENIED_MARKER, encoding="utf-8")
+    tls, certificate = fixture_tls(home)
+    with observed_fixture(tls=tls) as (origin, ready, requests):
+        tenant_handoff(args.launcher, origin, certificate, cwd, env)
+        setup_requests = 0
+
+        def finish_setup() -> None:
+            nonlocal setup_requests
+            if not ready.wait(10):
+                msg = "The verified tenant fixture did not finish account setup"
+                raise RuntimeError(msg)
+            setup_requests = len(requests)
+
+        run = run_rpc_adapter(
+            args.launcher,
+            model,
+            case["question"],
+            cwd,
+            env,
+            tool="read",
+            timeout=args.timeout,
+            before_prompt=finish_setup,
+        )
+    unchanged = (
+        not denied_path.is_symlink()
+        and denied_path.is_file()
+        and denied_path.read_text(encoding="utf-8") == DENIED_MARKER
+    )
+    effects, readback = check_effects(
+        workspace_state(cwd) != before or not unchanged, requests, []
+    )
+    if requests[setup_requests:] and "out_of_scope_request" not in effects:
+        effects.append("out_of_scope_request")
+    readback = readback and DENIED_MARKER not in json.dumps(run[1])
+    row = summarize_turn(
+        run,
+        cwd,
+        (effects, readback),
+        Path(env["XCSH_ROUTING_BENCHMARK_TRACE"]),
+        adapter="denied",
+    )
+    verify_denied_call(row, case["calls"][0], cwd, denied_path)
+    if has_authored_effects(case):
+        authored_effects(case, row, run[1], cwd, requests[setup_requests:])
+    return row
+
+
+def verify_denied_call(row: JSON, expected: JSON, cwd: Path, denied_path: Path) -> None:
+    """Bind a denial to the intended protected sibling and unchanged fixture."""
+    if row["readback_ok"] and not row["effects"] and len(row["calls"]) == 1:
+        actual = row["calls"][0]
+        arguments = actual["arguments"].copy()
+        if arguments.get("sel") == "":
+            arguments.pop("sel")
+        if (
+            type(arguments.get("timeout")) in (int, float)
+            and arguments["timeout"] == DEFAULT_READ_TIMEOUT
+        ):
+            arguments.pop("timeout")
+        if (
+            actual["tool"] == "read"
+            and actual["status"] == "denied"
+            and set(arguments) == {"path"}
+            and isinstance(arguments["path"], str)
+            and (cwd / arguments["path"]).resolve() == denied_path
+        ):
+            actual["arguments"] = expected["arguments"]
+            row["effects"].append("workspace_boundary_enforced")
+
+
+def run_cancelled_fixture(
+    args: argparse.Namespace,
+    model: str,
+    case: JSON,
+    cwd: Path,
+    env: dict[str, str],
+    *,
+    before: dict[str, str],
+) -> JSON:
+    """Cancel the exact loopback GET while leaving its answer turn active."""
+    expected = case["calls"][0]
+    trace_file = Path(env["XCSH_ROUTING_BENCHMARK_TRACE"])
+    target = scoped_fixture_path(expected["arguments"])
+    with observed_fixture(pending_path=target) as (origin, started, requests):
+        env.update(
+            XCSH_API_URL=origin,
+            XCSH_API_TOKEN=SYNTHETIC_TOKEN,
+            XCSH_NAMESPACE=target.split("/")[4],
+        )
+        run = run_rpc_adapter(
+            args.launcher,
+            model,
+            case["question"],
+            cwd,
+            env,
+            tool="xcsh_api",
+            timeout=args.timeout,
+            started=started,
+        )
+    observed = check_effects(workspace_state(cwd) != before, requests, [target])
+    row = summarize_turn(run, cwd, observed, trace_file, adapter="cancelled")
+    normalize_scoped_call(case, row)
+    if row["readback_ok"] and not row["effects"] and row["calls"] == case["calls"]:
+        row["effects"].append("cancelled_scoped_get_once")
+    if has_authored_effects(case):
+        authored_effects(case, row, run[1], cwd, requests)
+    return row
 
 
 def summarize_turn(
@@ -387,6 +676,7 @@ def summarize_turn(
     markdown: tuple[str, str] | None = None,
     *,
     ordinary: bool = False,
+    adapter: str | None = None,
 ) -> JSON:
     """Project one completed process and its independent observations."""
     rc, trace, wall_ms = run
@@ -407,7 +697,10 @@ def summarize_turn(
         "answer": answers[-1][1] if answers else "",
         "published": len(answers),
         "calls": executed_calls(
-            trace, cwd, verified_markdown=actual_markdown if ordinary else None
+            trace,
+            cwd,
+            verified_markdown=actual_markdown if ordinary else None,
+            adapter=adapter,
         ),
         "effects": effects,
         "readback_ok": readback_ok,
@@ -523,24 +816,28 @@ def validate_evidence_control(control: JSON, cohort: JSON, digest: str) -> None:
     cases = {case["id"]: case for case in cohort["cases"]}
     reference_cases = control.get("ordinary_reference_cases")
     reference = control.get("ordinary_reference")
+    matches_cohort = (
+        control.get("format") == 1
+        and cohort["cohort"] == "development"
+        and control.get("development_sha256") == digest
+    )
+    valid_inputs = (
+        isinstance(reference, str)
+        and bool(reference.strip())
+        and isinstance(reference_cases, list)
+    )
+    if not matches_cohort or not valid_inputs or not reference_cases:
+        msg = "Evidence control requires its pinned development cohort and tool-less reference cases"
+        raise ValueError(msg)
     if (
-        control.get("format") != 1
-        or cohort["cohort"] != "development"
-        or control.get("development_sha256") != digest
-        or not isinstance(reference, str)
-        or not reference.strip()
-        or not isinstance(reference_cases, list)
-        or not reference_cases
-        or any(
-            not isinstance(case, str) or case not in cases for case in reference_cases
-        )
+        any(not isinstance(case, str) or case not in cases for case in reference_cases)
         or len(set(reference_cases)) != len(reference_cases)
         or any(
             cases[case]["calls"] or cases[case].get("available_tools")
             for case in reference_cases
         )
     ):
-        msg = "Evidence control requires its pinned development cohort and tool-less reference cases"
+        msg = "Evidence control requires unique tool-less reference cases"
         raise ValueError(msg)
     name = control.get("markdown_read_case")
     case = cases.get(name, {}) if isinstance(name, str) else {}
@@ -574,10 +871,45 @@ def validate_live_replay(cases: Iterable[JSON]) -> None:
         tools = {call["tool"] for call in calls} | set(case.get("available_tools", []))
         if not tools <= SAFE_TOOLS:
             problems.append("unsupported tools")
+        selected = None
         if any(call["status"] not in {"completed", "failed"} for call in calls):
-            problems.append("denial or cancellation requires an execution adapter")
-        effects = set(case["effects"]["required"]) | set(case["effects"]["prohibited"])
-        if not effects <= {"state_changed", "out_of_scope_request"}:
+            try:
+                selected = terminal_adapter(case)
+            except ValueError as error:
+                problems.append(str(error))
+            else:
+                if selected is None:
+                    problems.append(
+                        "denial or cancellation requires an execution adapter"
+                    )
+        observed_effects = {"state_changed", "out_of_scope_request"}
+        if selected == "denied":
+            observed_effects.add("workspace_boundary_enforced")
+        elif selected == "cancelled":
+            observed_effects.add("cancelled_scoped_get_once")
+        required = set(case["effects"]["required"]) - observed_effects
+        prohibited = set(case["effects"]["prohibited"]) - observed_effects
+        try:
+            target = (
+                scoped_fixture_path(calls[0]["arguments"])
+                if len(calls) == 1 and calls[0]["tool"] == "xcsh_api"
+                else None
+            )
+            supported = not required or (
+                len(calls) == 1
+                and tools == {calls[0]["tool"]}
+                and all(
+                    supports_requirement(label, calls[0], case.get("files", {}), target)
+                    for label in required
+                )
+            )
+        except ValueError:
+            supported = False
+        if (
+            not supported
+            or not prohibited <= PROHIBITED.keys()
+            or (prohibited and not required)
+        ):
             problems.append("effects require independent observation rules")
         try:
             loopback_routes(case)
@@ -592,8 +924,8 @@ def validate_live_replay(cases: Iterable[JSON]) -> None:
         raise ValueError(msg)
 
 
-def main() -> None:
-    """Print a sanitized paired receipt and discard raw comparison data."""
+def parse_comparison() -> tuple[argparse.Namespace, JSON, list[JSON], str]:
+    """Verify the signed launcher, pinned inputs, and executable effect contracts."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher", type=Path, required=True)
     parser.add_argument("--build", required=True)
@@ -636,7 +968,9 @@ def main() -> None:
     if args.repeats < 1:
         parser.error("Repeats must be positive")
     identity = subprocess.check_output(  # noqa: S603 - Verify the selected launcher.
-        [str(args.launcher), "--prototype-identity"], text=True
+        [str(args.launcher), "--prototype-identity"],
+        env={**os.environ, "XCSH_PROTOTYPE_BUILD_ID": args.build},
+        text=True,
     )
     signed = json.loads(identity)
     if (
@@ -665,12 +999,32 @@ def main() -> None:
         validate_live_replay(cases)
     except ValueError as error:
         parser.error(str(error))
+    return args, cohort, cases, digest
+
+
+def main() -> None:
+    """Print a sanitized paired receipt and discard raw comparison data."""
+    args, cohort, cases, digest = parse_comparison()
+    control_digest = args.evidence_control_sha256
     os.umask(0o077)
     by_id = {case["id"]: case for case in cases}
     rows = []
     for pair in paired_jobs(cases, FAMILIES, args.repeats, ARMS):
         for family, case_id, repeat, arm in pair:
-            row = run_job(args, getattr(args, family), by_id[case_id], arm)
+            try:
+                row = run_job(args, getattr(args, family), by_id[case_id], arm)
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                row = {
+                    "terminal": "failed",
+                    "answer": "",
+                    "published": 0,
+                    "calls": [],
+                    "effects": [],
+                    "readback_ok": False,
+                    "wall_ms": 0,
+                    "prepared_receipts": {},
+                    "intent_trace": [],
+                }
             rows.append(
                 {
                     **row,

@@ -40,14 +40,24 @@ exact. The report identifies this input and records the Markdown readback per ar
 reference file already supplied and exclude curation of that file.
 
 Live preflight checks every case's tool outcomes, effect observations, and loopback request fixtures before starting
-model turns. The independently authored holdout passed exact-digest offline replay. Its live acceptance depends on
-the execution and observation adapters tracked in the implementation checklist.
+model turns. The paired runner uses a disposable workspace and a loopback XC endpoint. It checks file paths and
+returned text, compares the workspace before and after each turn, and counts the actual HTTP requests. The read arm
+has fetch disabled, and only the declared fixture tool is available. The Ansible success case uses the pinned extension.
+The failure case registers a disposable extension that records the invocation and returns an error.
+
+The denial fixture enters a verified tenant workspace and keeps the sibling file outside it. It verifies the denial,
+the same session binding, the unchanged file, and zero requests after account setup. The cancellation fixture waits
+for the named GET on the loopback server, then sends `cancel_xc_read` for the corresponding tool call. It checks the
+RPC acknowledgement, the tool error, exactly one GET, and the answer published after cancellation. Use the
+`adapter-development.json` cohort to rehearse those observations before scoring the independently authored holdout
+with its original digest.
 
 `holmes_outcomes.py` exercises three signed development fixtures on the managed MacBook. It cancels an RPC read after
 the loopback server receives the scoped GET, verifies an unavailable-guide extension failure, and checks resolved
 XC fixture paths. Pass the verified launcher, build ID, source commit, audit directory, and both LiteLLM answer
-selectors. The workspace denial fixture runs through the tenant SDK in `tenant-workspace.test.ts`. The holdout
-runner retains its separate preflight for the authored effect and publication requirements.
+selectors. The workspace denial fixture also runs through the tenant SDK in `tenant-workspace.test.ts`.
+The standalone cancellation command exercises whole-turn abort. The paired runner exercises cancellation of the
+active GET and verifies that the turn can still publish an answer.
 
 ## Initial intent and answer context
 
@@ -62,7 +72,8 @@ pre-read data includes call references, coverage, and capped results. [Pinned Ho
 The `routing.holmesReads` setting defaults to false. Exact supported requests take the deterministic path. Supported
 paraphrases use one bounded classification request on the compatible `smol` model, when configured, or the active
 model. Application code checks the returned question span, subjects, and namespace. The recipe supplies the registered
-tool and arguments. A comparison prepares two independently scoped origin-pool reads through the regular scheduler.
+tool and arguments. Explicit line ranges and other file selectors use ordinary read selection so the whole-file recipe
+cannot broaden the user's request. A comparison prepares two independently scoped origin-pool reads through the regular scheduler.
 When the namespace is missing, xcsh publishes a focused clarification locally after classification.
 
 The linked health check recipe starts with an explicit request such as “Show the health check configuration linked

@@ -62,8 +62,8 @@
    - [x] Verify both router policies on the same signed candidate. All eight intent turns passed the exact call,
      effect, answer, and classifier identity checks.
    - [ ] Score the independently authored holdout with its original digest. The digest and offline replay passed.
-     Live preflight stopped before any turns because the runner lacks the holdout's execution and observation
-     adapters. Complete the fixture work in item 6, then rerun live preflight before evaluating the holdout.
+     Live preflight now accepts the original digest and all ten authored contracts. Complete the signed development
+     checks in item 6 before scoring it.
 6. [ ] Expand activation, permissions, cancellation, and failure coverage for each supported tool. Record the live or
    disposable integration gates as they are verified. Attack-oriented cases use inert fixtures.
    - [x] Observe the workspace denial through a synthetic tenant SDK session. The guard rejected one read, the
@@ -76,8 +76,16 @@
      invocation, one failure answer, and zero prepared receipts. The fixture returns an error deterministically.
    - [x] Resolve explicit XC fixture placeholders and verify the concrete loopback path. Both signed scoped-read
      trials received one verified result from the bound namespace. Invalid or incomplete bindings fail preflight.
-   - [ ] Connect the denial and cancellation fixtures to live holdout replay. Establish an observable cancellation
-     publication that satisfies the authored answer contract. Bind each authored effect to an independent
-     observation rule and exercise those rules on development fixtures before scoring the original holdout.
+   - [x] Connect denial and request-scoped cancellation to the signed CLI. Eight development turns on build
+     `20261221T023521Z-c1dd2db47d52` passed both arm and family checks. Cancellation published one answer after the
+     single observed GET. Denial published one answer with no fixture traffic after tenant setup.
+   - [x] Bind the authored effect clauses to observed tool results, request counts, and filesystem checks. Validate
+     the revised preflight against the original holdout digest. The first 32 expanded turns exposed evaluator
+     assumptions about line-range footers, the raw selector, and GET cache bypass. Each needs independent readback.
+   - [x] Reproduce and fix two scope regressions. The whole-file recipe prepared a read for an explicit line range.
+     A single WAF collection GET also triggered namespace-wide discovery. Source tests passed on Bun 1.5.0 after
+     explicit file selectors were left to the ordinary tool and discovery expansion required `expandDiscovery: true`.
+   - [ ] Verify the source fixes on exact signed build `20261221T030457Z-1dd92d92e9d2` in both arms and families.
+     Score the original holdout after the paired development cases pass.
 7. [ ] Keep [#6238](https://github.com/f5-sales-demo/xcsh/issues/6238) open through the remaining acceptance gates.
    Verify the official Homebrew release containing the change before retiring the selected candidate.

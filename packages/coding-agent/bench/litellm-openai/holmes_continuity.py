@@ -4,18 +4,16 @@
 import argparse
 import json
 import os
-import queue
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from corpus import Case
 from holmes_compare import isolated_home
 from holmes_eval import JSON
+from holmes_rpc import Rpc
 from run import PROVIDERS, fixture
 
 GOOD = "VERIFIED-FIXTURE-681"
@@ -82,103 +80,6 @@ export default function (pi) {
   });
 }
 """
-
-
-class Rpc:
-    """Keep one isolated RPC process alive for every turn in a fixture."""
-
-    def __init__(self, command: list[str], cwd: Path, env: dict[str, str]) -> None:
-        """Start the verified launcher and drain its events in the background."""
-        self.process = subprocess.Popen(  # noqa: S603 - Explicit verified signed launcher.
-            command,
-            cwd=cwd,
-            env=env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            bufsize=1,
-        )
-        self.events: queue.Queue[JSON | None] = queue.Queue()
-        self.next_id = 0
-        self.reader = threading.Thread(target=self.read, daemon=True)
-        self.reader.start()
-
-    def read(self) -> None:
-        """Read protocol rows without persisting the raw transcript."""
-        try:
-            if self.process.stdout:
-                for line in self.process.stdout:
-                    try:
-                        event = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(event, dict):
-                        self.events.put(event)
-        finally:
-            self.events.put(None)
-
-    def send(self, kind: str, **fields: str) -> str:
-        """Submit a correlated protocol command."""
-        wire = self.process.stdin
-        if wire is None:
-            message = "RPC input is unavailable"
-            raise RuntimeError(message)
-        self.next_id += 1
-        request_id = str(self.next_id)
-        wire.write(json.dumps({"id": request_id, "type": kind, **fields}) + "\n")
-        wire.flush()
-        return request_id
-
-    def event(self, end: float) -> JSON:
-        """Read one event with a hard deadline."""
-        event = self.events.get(timeout=max(0, end - time.monotonic()))
-        if event is None:
-            message = "RPC exited"
-            raise RuntimeError(message)
-        if event.get("type") == "response" and event.get("success") is False:
-            message = "RPC command failed"
-            raise RuntimeError(message)
-        return event
-
-    def call(self, kind: str) -> JSON:
-        """Wait for the command's matching response."""
-        request_id = self.send(kind)
-        end = time.monotonic() + 30
-        while True:
-            event = self.event(end)
-            if event.get("type") == "response" and event.get("id") == request_id:
-                return event.get("data", {})
-
-    def prompt(self, question: str) -> JSON:
-        """Return the visible answer and the actual tool starts for one turn."""
-        self.send("prompt", message=question)
-        tools = []
-        end = time.monotonic() + 90
-        while True:
-            event = self.event(end)
-            if event.get("type") == "agent_end":
-                break
-            if event.get("type") == "tool_execution_start":
-                tools.append(event["toolName"])
-        answer = self.call("get_last_assistant_text").get("text", "")
-        self.call("get_state")
-        return {"answer": answer, "tools": tools}
-
-    def close(self) -> None:
-        """Stop the fixture process before releasing its temporary profile."""
-        if self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
-        self.reader.join(timeout=2)
-        if self.process.stdin:
-            self.process.stdin.close()
-        if self.process.stdout:
-            self.process.stdout.close()
 
 
 def lines(file: Path) -> list[JSON]:
@@ -411,10 +312,12 @@ def run_family(args: argparse.Namespace, answer: str, router: str) -> dict[str, 
                 trace = Path(env["XCSH_ROUTING_BENCHMARK_TRACE"])
                 outcomes = check(observe(rpc, output, trace, requests, QUESTIONS))
                 if args.dependent_healthcheck:
-                    linked, ambiguous = observe(
+                    healthcheck_rows = observe(
                         rpc, output, trace, requests, HEALTHCHECK_QUESTIONS
                     )
-                    outcomes.update(check_healthcheck(linked, ambiguous))
+                    outcomes.update(
+                        check_healthcheck(healthcheck_rows[0], healthcheck_rows[1])
+                    )
                 return outcomes
             finally:
                 rpc.close()
