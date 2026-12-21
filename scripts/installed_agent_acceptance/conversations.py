@@ -590,7 +590,8 @@ def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None
     row, line = collapsed_arrow()
     require(row >= 0, "collapsed card arrow was not painted")
     column = len(line) - len(line.lstrip())
-    click = f"\x1b[<0;{column + 1};{row + 1}M"
+    position = f"{column + 1};{row + 1}"
+    click = f"\x1b[<0;{position}M\x1b[<0;{position}m"
     terminal.send(click)
     terminal.wait(
         lambda: "Hide details" in terminal.screen.text().splitlines()[row],
