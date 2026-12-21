@@ -1,4 +1,4 @@
-import type { SgrMouseEvent } from "@f5-sales-demo/pi-tui";
+import { Container, type SgrMouseEvent } from "@f5-sales-demo/pi-tui";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
 import { ToolExecutionComponent } from "./tool-execution";
@@ -8,6 +8,8 @@ type Header = { row: number; start: number; end: number };
 type Anchor = { id: string; row: number };
 
 export class TranscriptViewport extends DisposableContainer {
+	/** Startup output belongs to the viewport and survives clearing conversation rows. */
+	readonly startup = new Container();
 	#session?: string;
 	#sessionExpansions = new Map<string, Set<string>>();
 	#expanded = new Set<string>();
@@ -48,10 +50,15 @@ export class TranscriptViewport extends DisposableContainer {
 		return component instanceof ToolExecutionComponent && component.disclosureId ? component : undefined;
 	}
 
+	override invalidate(): void {
+		this.startup.invalidate();
+		super.invalidate();
+	}
+
 	override render(width: number): string[] {
 		this.#syncSession();
 		const shortcut = this.#shortcut();
-		const lines: string[] = [];
+		const lines = this.startup.render(width);
 		this.#headers.clear();
 		for (const child of this.children) {
 			const card = this.#card(child);
@@ -167,10 +174,13 @@ export class TranscriptViewport extends DisposableContainer {
 			this.#scroll((matchesKey(data, "pageUp") ? -1 : 1) * Math.max(1, this.#height - 1));
 			return true;
 		}
-		if (!this.#focused || !this.#headers.has(this.#focused)) return false;
-		if (matchesKey(data, "escape")) {
+		if (matchesKey(data, "escape") && (this.#focused || this.#top !== undefined)) {
+			this.cancelInteraction();
 			this.#focused = this.#anchor = this.#top = undefined;
-		} else if (matchesKey(data, "enter")) {
+			return true;
+		}
+		if (!this.#focused || !this.#headers.has(this.#focused)) return false;
+		if (matchesKey(data, "enter")) {
 			return this.toggleFocused();
 		} else if (matchesKey(data, "up") || matchesKey(data, "down")) {
 			const ids = [...this.#headers.keys()];
