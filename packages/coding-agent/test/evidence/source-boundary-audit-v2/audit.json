@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "c94bf3bef3b68faa82c369b9ff7bc5a933e3e932",
-  "fingerprint": "ecb01a557890b51d4da722884963cc2684bdcdaa12509e652acc15c3f1183163",
+  "revision": "3f88e91b35bd1592c9d53e7d6c4ed055a077c0f9",
+  "fingerprint": "60f71b391c545aac29d231a4dcab87516ddc6e5c8c4f6f04ea850583eff2c7a4",
   "counts": {
-    "total": 276,
-    "components": 120,
+    "total": 277,
+    "components": 121,
     "integrations": 156
   },
   "audits": [
@@ -8547,6 +8547,23 @@
         "packages/coding-agent/test/transcript-prose-readability.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/transcript-notice.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/modes/components/transcript-selection.ts",
+      "kind": "component",
+      "ownership": "read-only-renderer",
+      "domain": "core",
+      "sha256": "58b38931f5da3288eb2ffed98cd8a6282704cfbb3a3d4e9641c018c57fecc1b0",
+      "exports": [
+        "TranscriptSelection",
+        "TranscriptSelectionOptions"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/tenant-quota-transcript.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/transcript-selection.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
