@@ -1,9 +1,10 @@
 import { beforeAll, expect, test } from "bun:test";
-import { CURSOR_MARKER, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { CURSOR_MARKER, getKeybindings, setKeybindings, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { KeybindingsManager } from "../src/config/keybindings";
 import { ContextPicker } from "../src/modes/components/context-picker";
 import { ManagedTenantPicker } from "../src/modes/components/managed-tenant-picker";
 import { NamespacePicker } from "../src/modes/components/namespace-picker";
-import { initTheme } from "../src/modes/theme/theme";
+import { initTheme, theme } from "../src/modes/theme/theme";
 import type { XcTenantScope } from "../src/services/tenant-session-binding";
 
 beforeAll(() => initTheme());
@@ -110,4 +111,85 @@ test("only the highlighted managed tenant shows its wrapped full name and Enter 
 	expect(content().replace(/\s+/g, "")).toContain(`Fullname:${tenantId}`);
 	picker.handleInput("\r");
 	expect(selected).toEqual({ kind: "managed", routeName, tenantId });
+});
+
+test("namespace keeps both identities across narrow resize, refresh, and remapped navigation", () => {
+	const original = getKeybindings();
+	setKeybindings(KeybindingsManager.inMemory({ "tui.select.up": "ctrl+p", "tui.select.down": "ctrl+j" }));
+	try {
+		let inventory: string[] | null | undefined = ["app-a", "app-b"];
+		let choice: unknown;
+		const picker = new NamespacePicker(
+			() => inventory,
+			"current",
+			() => {
+				inventory = undefined;
+			},
+			value => {
+				choice = value;
+			},
+			() => 20,
+		);
+		const frame = (width = 60) => Bun.stripANSI(picker.render(width).join("\n"));
+		const marked = (name: string) => `${theme.nav.cursor} ${name}`;
+		expect(frame()).toContain("Current: current");
+		picker.handleInput("\x0a");
+		expect(frame()).toContain(marked("app-b"));
+		picker.handleInput("\x0a");
+		expect(frame()).toContain(marked("Refresh namespaces"));
+		expect(frame()).toContain("Ctrl+P/Ctrl+J");
+		expect(frame()).toContain("Actions");
+		picker.handleInput("\r");
+		expect(frame()).toContain("Loading namespaces");
+		inventory = null;
+		expect(frame()).toContain("Namespace inventory is unavailable");
+		expect(frame()).toContain(marked("Refresh namespaces"));
+		inventory = ["app-b", "app-a", "another"];
+		picker.handleInput("\x1b[Z");
+		expect(frame(45)).toContain(marked("app-b"));
+		expect(frame().split(marked("app-b"))).toHaveLength(2);
+		picker.handleInput("\r");
+		expect(choice).toEqual({ name: "app-b" });
+	} finally {
+		setKeybindings(original);
+	}
+});
+
+test("tenant keeps the operating option pinned and clears search before closing", async () => {
+	const tenants = Array.from({ length: 24 }, (_, index) => ({ routeName: `route-${index}`, tenantId: `id-${index}` }));
+	const page = { kind: "available", tenants, next: "page-2" } as const;
+	const requests: string[] = [];
+	let closed = 0;
+	const picker = new ManagedTenantPicker(
+		"Tenant",
+		async query => {
+			requests.push(query);
+			return { ...page, tenants: tenants.filter(tenant => tenant.routeName.includes(query)) };
+		},
+		() => {
+			closed++;
+		},
+		() => {},
+		() => 20,
+		page,
+	);
+	const frame = () => Bun.stripANSI(picker.render(60).join("\n"));
+	for (let index = 0; index < tenants.length; index++) picker.handleInput("\x1b[B");
+	expect(frame()).toContain("Operating tenant");
+	expect(frame()).toContain(`${theme.nav.cursor} route-23`);
+	expect(frame()).toContain("Full name: id-23");
+	picker.handleInput("\t");
+	expect(frame()).toContain(`${theme.nav.cursor} Next page`);
+	expect(frame()).toContain("route-23");
+	picker.handleInput("\x1b[Z");
+	expect(frame()).toContain(`${theme.nav.cursor} route-23`);
+	picker.handleInput("route-23");
+	await Bun.sleep(0);
+	expect(frame()).toContain(`${theme.nav.cursor} route-23`);
+	picker.handleInput("\x1b");
+	await Bun.sleep(0);
+	expect(requests).toEqual(["route-23", ""]);
+	expect(closed).toBe(0);
+	picker.handleInput("\x1b");
+	expect(closed).toBe(1);
 });

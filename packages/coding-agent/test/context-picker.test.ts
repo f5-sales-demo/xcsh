@@ -186,7 +186,7 @@ it.each(["xcsh-dark", "xcsh-light"])(
 				expect(frame.replaceAll("\n", "")).not.toMatch(/\p{Cc}/u);
 				expect(frame).toContain("Saved profiles");
 				expect(frame).toContain(`${theme.nav.cursor} profile-30`);
-				for (const text of ["Search", "Commands", "Create profile", "Manage profiles", "Clear search"]) {
+				for (const text of ["Search", "Actions", "Create profile", "Manage profiles", "Clear search"]) {
 					expect(frame).toContain(text);
 				}
 				expect(picker.state).toEqual(state);

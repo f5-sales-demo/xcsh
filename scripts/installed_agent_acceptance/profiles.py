@@ -399,7 +399,7 @@ def namespace_command(
                 lambda: "No matching namespaces" in terminal.screen.text(),
                 "namespace-manual-filter",
             )
-            terminal.send("\x1b[B\x1b[B\r")
+            terminal.send("\t\x1b[B\r")
             terminal.wait(
                 lambda: "Enter exact namespace name" in terminal.screen.text(),
                 "manual-namespace-input",
@@ -418,7 +418,7 @@ def namespace_command(
                 lambda: (
                     f"Search namespaces: {namespace}" in terminal.screen.text()
                     and any(
-                        row.strip().strip("|│").strip().split(" · ", 1)[0] == namespace
+                        row.strip(" │|\u276f>").partition(" · ")[0] == namespace
                         for row in terminal.screen.text().splitlines()
                         if row.lstrip().startswith(("│", "|"))
                     )

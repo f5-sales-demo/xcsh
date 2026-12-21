@@ -1,4 +1,12 @@
-import { Container, getKeybindings, Input, matchesKey, truncateToWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
+import {
+	Container,
+	getKeybindings,
+	Input,
+	matchesKey,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@f5-sales-demo/pi-tui";
 import { formatKeyHints } from "../../config/keybindings";
 import type { XcTenantScope } from "../../services/tenant-session-binding";
 import type { ContextTarget } from "../../services/xcsh-context";
@@ -6,11 +14,14 @@ import { theme } from "../theme/theme";
 import { type ContextProfileChoice, cleanProfileText, contextProfileRows } from "./context-profile-display";
 import {
 	matchesSelectorKey,
+	SelectorDetailPager,
 	selectorCancelHint,
 	selectorCompactRow,
 	selectorFrame,
 	selectorFrameContentWidth,
 	selectorKeys,
+	selectorNavigationHint,
+	selectorProse,
 	selectorRow,
 } from "./selector-frame";
 
@@ -43,11 +54,8 @@ export class ContextPicker extends Container {
 
 	#profiles: ProfileRow[];
 	#selection: Omit<ContextPickerState, "search" | "searchCursor">;
-	#profileOffset = 0;
 	#pageSize = 1;
-	#detailOffset = 0;
-	#detailLength = 0;
-	#detailCapacity = 1;
+	#details = new SelectorDetailPager();
 	#suggestedTarget?: ContextTarget;
 
 	get focused(): boolean {
@@ -106,7 +114,7 @@ export class ContextPicker extends Container {
 	#rememberProfile(profile: ProfileRow): void {
 		if (this.#selection.profile !== profile.key) {
 			this.#selection.profile = profile.key;
-			this.#detailOffset = 0;
+			this.#details.reset();
 		}
 	}
 
@@ -130,88 +138,58 @@ export class ContextPicker extends Container {
 		const index = filtered.findIndex(row => row.key === this.#selection.profile);
 		const profile = filtered[index];
 		const profileFocused = this.#selection.focus === "profiles";
-		const commandRows = commands.map(command => {
-			const focused = !profileFocused && this.#selection.command === command;
-			const row = selectorRow([commandLabels[command]], [inner - 2], focused).content;
-			return focused ? theme.bg("selectedBg", row) : row;
-		});
-		const frame = (lines: string[]) =>
-			selectorFrame(
-				width,
-				height,
-				"Choose a profile",
-				"",
-				[],
-				lines.map(line => selectorCompactRow(line)),
-				[],
-				[],
-			);
 		if (width < 4 || height < 4) {
 			return height > 0 ? [truncateToWidth("Choose a profile", width)] : [];
 		}
-		if (inner < 14 || height < 12) {
-			const selected = profileFocused ? profile?.label : commandLabels[this.#selection.command];
-			return frame([
-				`${theme.nav.cursor} ${selected ?? ""}`,
-				...commandRows.filter((_, i) => profileFocused || commands[i] !== this.#selection.command),
-			]);
-		}
 
-		const hints = [
-			`${selectorKeys("up")}/${selectorKeys("down")} · Tab · ${selectorCancelHint(this.#search.getValue() ? "clear search" : "close")}`,
-			`${selectorKeys("confirm")}: select · ${contextActionsKey()}: actions`,
-		].flatMap(hint => wrapTextWithAnsi(hint, inner));
+		const details = this.#details.render(
+			profile ? [...(visibleWidth(profile.summary) > inner - 2 ? [profile.summary] : []), ...profile.details] : [],
+			inner,
+			Math.max(1, Math.floor(height / 5)),
+		);
 		const warnings = this.directoryWarnings
 			.flatMap(warning => wrapTextWithAnsi(theme.fg("warning", cleanProfileText(warning)), inner))
-			.slice(0, Math.max(1, Math.floor((height - 10) / 3)));
-		const mainHeight = height - 4 - commands.length - 3 - warnings.length;
-		const visibleHints = hints.slice(0, Math.max(0, mainHeight - 6));
-		const available = Math.max(1, mainHeight - visibleHints.length);
-
-		const details = (profile?.details ?? []).flatMap(line => wrapTextWithAnsi(line, inner - 2));
-		this.#detailLength = details.length;
-		this.#detailCapacity = Math.min(details.length, Math.max(0, Math.floor((available - 2) / 3)));
-		this.#detailOffset = Math.min(this.#detailOffset, Math.max(0, details.length - this.#detailCapacity));
-		const preview = details.slice(this.#detailOffset, this.#detailOffset + this.#detailCapacity);
-		const previewHint = details.length > this.#detailCapacity && preview.length > 0;
-		const capacity = available - preview.length - Number(previewHint);
-		const renderRow = (row: ProfileRow) => {
-			const focused = profileFocused && row === profile;
-			return wrapTextWithAnsi(row.summary, inner - 2).map((line, i) => {
-				const prefix = focused && i === 0 ? `${theme.nav.cursor} ` : "  ";
-				return focused ? theme.bg("selectedBg", prefix + line) : prefix + line;
-			});
-		};
-		const rendered = filtered.map(renderRow);
-		let first = Math.max(0, Math.min(this.#profileOffset, index));
-		const count = (start: number, end: number) =>
-			rendered.slice(start, end).reduce((total, row) => total + row.length, 0);
-		while (first < index && count(first, index + 1) > capacity) first++;
-		while (first > 0 && count(first - 1, filtered.length) <= capacity) first--;
-		this.#profileOffset = first;
-		const visible: string[] = [];
-		let next = first;
-		for (; next < rendered.length; next++) {
-			const row = rendered[next];
-			if (visible.length && visible.length + row.length > capacity) break;
-			visible.push(...row.slice(0, capacity));
-		}
-		this.#pageSize = Math.max(1, next - first);
-
-		const [search] = this.#search.render(inner, "Search: ");
-		return frame([
-			search,
-			...warnings,
-			theme.bold("Saved profiles"),
-			...(visible.length
-				? visible
-				: [theme.fg("muted", this.#search.getValue() ? "No matches" : "No saved profiles")]),
-			...preview.map(line => `  ${theme.fg("muted", line)}`),
-			...(previewHint ? [theme.fg("muted", "  Ctrl+N/P: preview")] : []),
-			theme.bold("Commands"),
-			...commandRows,
-			...visibleHints.map(hint => theme.fg("muted", hint)),
-		]);
+			.slice(0, Math.max(0, Math.floor((height - 16) / 3)));
+		const body = filtered.map(row => selectorRow([row.summary], [inner - 2], profileFocused && row === profile));
+		return selectorFrame(
+			width,
+			height,
+			"Choose a profile",
+			"",
+			[...this.#search.render(inner, "Search: "), ...warnings],
+			body.length ? body : [selectorProse(this.#search.getValue() ? "No matches" : "No saved profiles", "muted")],
+			details,
+			[
+				selectorNavigationHint(),
+				[
+					filtered.length ? "Tab: switch group" : "",
+					selectorCancelHint(this.#search.getValue() ? "clear search" : "close"),
+				]
+					.filter(Boolean)
+					.join(" · "),
+				...this.#details.pagingHint("Ctrl+N/P"),
+			],
+			{
+				bodyHeading: "Saved profiles",
+				detailHeading: "Details",
+				selectedBodyIndex: index,
+				selectedDetail: "provided",
+				onBodyViewport: capacity => {
+					this.#pageSize = Math.max(1, capacity);
+				},
+				overflowHint: `${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: profiles`,
+				actions: [
+					...commands.map(command =>
+						selectorRow(
+							[commandLabels[command]],
+							[inner - 2],
+							!profileFocused && this.#selection.command === command,
+						),
+					),
+					...(profile?.available ? [selectorProse(`${contextActionsKey()}: Profile actions`, "muted")] : []),
+				],
+			},
+		);
 	}
 
 	handleInput(data: string): void {
@@ -225,11 +203,7 @@ export class ContextPicker extends Container {
 		}
 		const nextDetails = matchesKey(data, "ctrl+n");
 		if (nextDetails || matchesKey(data, "ctrl+p")) {
-			const step = Math.max(1, this.#detailCapacity);
-			this.#detailOffset = Math.max(
-				0,
-				Math.min(this.#detailLength - step, this.#detailOffset + (nextDetails ? step : -step)),
-			);
+			this.#details.page(nextDetails ? 1 : -1);
 			return;
 		}
 
@@ -305,6 +279,15 @@ export class ContextPicker extends Container {
 /** Small shared adapter for guided text input and action choices. */
 export class ContextInput extends Container {
 	#input = new Input();
+
+	get focused(): boolean {
+		return this.#input.focused;
+	}
+
+	set focused(focused: boolean) {
+		this.#input.focused = focused;
+	}
+
 	constructor(
 		private title: string,
 		private detail: string,
@@ -322,11 +305,11 @@ export class ContextInput extends Container {
 			width,
 			this.rows(),
 			this.title,
-			"",
+			this.detail,
 			[],
-			this.#input.render(Math.max(1, width - 6)).map(line => selectorCompactRow(line)),
-			[this.detail],
-			["Enter: continue", selectorCancelHint("back")],
+			this.#input.render(selectorFrameContentWidth(width)).map(line => selectorCompactRow(line)),
+			[],
+			[selectorNavigationHint("continue"), selectorCancelHint("back")],
 		);
 	}
 	handleInput(data: string): void {
@@ -367,10 +350,7 @@ export class ContextMenu extends Container {
 			[],
 			body,
 			[],
-			[
-				`${selectorKeys("up")}/${selectorKeys("down")}: navigate · ${selectorKeys("confirm")}: select`,
-				selectorCancelHint("back"),
-			],
+			[selectorNavigationHint(), selectorCancelHint("back")],
 			{ selectedBodyIndex: selectedStart, selectedBodyEndIndex: selectedEnd },
 		);
 	}

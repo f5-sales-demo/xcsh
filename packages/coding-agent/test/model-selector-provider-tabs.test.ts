@@ -203,6 +203,7 @@ function selectorHarness(
 		antigravity?: boolean;
 		staticAnthropic?: boolean;
 		refreshProvider?: () => Promise<void>;
+		availabilityChecking?: () => boolean;
 		providerAllowlist?: string[];
 		ubuntuProviders?: boolean;
 	} = {},
@@ -286,7 +287,7 @@ function selectorHarness(
 			credentialSource: provider === "ollama" || provider === "vllm" ? "keyless" : "stored-oauth",
 			status: provider === "google-vertex" && options.staleVertex ? "unreachable" : "connected",
 			catalogFreshness: provider === "google-vertex" && options.staleVertex ? "stale" : "fresh",
-			selectable: !(provider === "google-vertex" && options.staleVertex),
+			selectable: !(provider === "google-vertex" && options.staleVertex) && !options.availabilityChecking?.(),
 		}),
 	} as unknown as ModelRegistry;
 	const onSelect = vi.fn();
@@ -350,19 +351,20 @@ describe("provider-tab model selector", () => {
 				expect(plain).toContain("Synthetic Model");
 				pages.push(plain);
 				const paging = plain.match(/details (\d+)–(\d+) of (\d+)/u);
-				expect(paging).not.toBeNull();
-				const selectedIndex = content.findIndex(line => line.includes("❯"));
-				const footerIndex = content.findIndex(line => line.startsWith("Ctrl+R: refresh"));
-				detailLines.push(...content.slice(selectedIndex + 1, footerIndex).filter(Boolean));
-				if (paging?.[2] === paging?.[3]) break;
+				const detailsIndex = content.indexOf("Details");
+				const actionsIndex = content.indexOf("Actions");
+				expect(detailsIndex).toBeGreaterThan(content.findIndex(line => line.includes("❯")));
+				expect(actionsIndex).toBeGreaterThan(detailsIndex);
+				detailLines.push(...content.slice(detailsIndex + 1, actionsIndex).filter(Boolean));
+				if (!paging || paging[2] === paging[3]) break;
 				selector.handleInput("\x1b[6~");
 			}
 			const reconstructed = detailLines.join("").replace(/\s+/gu, "");
 			for (const expected of [selectorValue, description, providerError]) {
 				expect(reconstructed).toContain(expected.replace(/\s+/gu, ""));
 			}
-			expect(pages.some(page => page.includes("details"))).toBe(true);
 			if (width === 40) {
+				expect(pages.some(page => page.includes("details"))).toBe(true);
 				expect(reconstructed).toContain("Model:SyntheticModelWithADeliberatelyLongCafé東京DisplayName");
 				expect(reconstructed).toContain(providerLabel.replace(/\s+/gu, ""));
 			} else {
@@ -678,7 +680,9 @@ it("keeps model rows and panel height fixed while the refresh spinner advances a
 	const { selector } = selectorHarness(undefined, {
 		refreshProvider: async () => {
 			await pending;
+			pending = undefined;
 		},
+		availabilityChecking: () => pending !== undefined,
 	});
 	await Bun.sleep(20);
 	const before = new Map([52, 120].map(width => [width, Bun.stripANSI(selector.render(width).join("\n"))]));

@@ -49,6 +49,9 @@ const checkoutRevision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: impor
 const enter = "\r";
 const esc = "\x1b";
 const down = "\x1b[B";
+const up = "\x1b[A";
+const tab = "\t";
+const shiftTab = "\x1b[Z";
 const pageUp = "\x1b[5~";
 const pageDown = "\x1b[6~";
 const expandTool = "\x0f";
@@ -160,13 +163,15 @@ const herdrKeys = new Map([
 	[enter, "enter"],
 	[esc, "esc"],
 	[down, "down"],
+	[up, "up"],
+	[tab, "tab"],
+	[shiftTab, "shift+tab"],
 	[pageUp, "pageup"],
 	[pageDown, "pagedown"],
 	[expandTool, "ctrl+o"],
 	[left, "left"],
 	[right, "right"],
 	[backspace, "backspace"],
-	["\t", "tab"],
 	["\x15", "ctrl+u"],
 ]);
 
@@ -400,6 +405,11 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		);
 		await app.wait("alpha result", view => view.split("\n").some(line => /[│|]\s*alpha(?:\s|$)/.test(line)));
 		app.send(esc);
+		await app.wait(
+			"cleared tenant search",
+			view => view.includes("Search managed tenants:") && !view.includes("Search managed tenants: alpha"),
+		);
+		app.send(esc);
 		await app.wait("closed tenant", view => !view.includes("Search managed tenants:"));
 		await app.command("/context");
 		await app.wait("Choose a profile");
@@ -447,7 +457,7 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		await app.wait("east-text");
 		await app.command("/model");
 		await app.wait("Search all providers");
-		await edit("model", "> ", "w", "e", "st");
+		await edit("model", "Search all providers: ", "w", "e", "st");
 		await app.wait("west-text");
 		app.send(enter);
 		await app.wait("Reasoning");
@@ -457,7 +467,7 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		await app.wait("clear model search", view => {
 			const lines = view.split("\n");
 			const search = lines.findIndex(line => line.includes("Search all providers"));
-			return search >= 0 && !lines[search + 1]?.includes("> west");
+			return search >= 0 && !lines[search]?.includes("Search all providers: west");
 		});
 		app.send(esc);
 		await app.wait("closed model", view => !view.includes("Search all providers"));
@@ -465,7 +475,7 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		await app.command("/model");
 		await app.wait("Search all providers");
 		app.send("west");
-		await app.wait("> west");
+		await app.wait("Search all providers: west");
 		app.send(enter);
 		await app.wait("Choose reasoning for this model");
 		app.send(enter);
@@ -670,7 +680,9 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 	const closePicker = (label: string) => app.wait(`closed ${label}`, view => !view.includes(label));
 	const namespaceRow = (name: string) =>
 		app.wait(`${name} namespace row`, view =>
-			view.split("\n").some(line => /^[│|]\s*(.*?)\s*[│|]\s*$/.exec(line.trimStart())?.[1] === name),
+			view
+				.split("\n")
+				.some(line => /^[│|]\s*(?:[❯>]\s+)?(.*?)\s*[│|]\s*$/.exec(line.trimStart())?.[1]?.split(" · ")[0] === name),
 		);
 	const list = async (route: Route, expected: string, credential = "delegated") => {
 		const after = requests.length;
@@ -902,13 +914,29 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				app.send(enter);
 				await app.wait("No matching namespaces");
 				const after = requests.length;
-				app.send(down, enter);
+				app.send(tab, enter);
 				await waitFor(() => routeRequests(after, "alpha").length, "explicit refresh request");
 				await app.wait("Search namespaces: absent");
 				await app.wait("No matching namespaces");
 				app.send(esc, "west");
 				await namespaceRow("west-internal");
-				app.send(down, enter);
+				const selectedWest = (view: string) => /[❯>] west-internal\s*[│|]/.test(view);
+				app.send(down);
+				await app.wait("highlight west-internal", selectedWest);
+				app.send(down);
+				await app.wait("arrow crosses into actions", view => /[❯>] Refresh namespaces/.test(view));
+				app.send(up);
+				await app.wait("arrow returns to west-internal", selectedWest);
+				app.send(tab, down, enter);
+				await app.wait("Enter exact namespace name");
+				app.send(esc);
+				await app.wait(
+					"namespace query and action restored",
+					view => view.includes("Search namespaces: west") && /[❯>] Enter exact name/.test(view),
+				);
+				app.send(shiftTab);
+				await app.wait("Tab returns to west-internal", selectedWest);
+				app.send(enter);
 				await journal("alpha", "west-internal");
 				await checkNamespace("west-internal");
 
@@ -1031,13 +1059,16 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				options.discovery = "paged";
 				app.send(down, enter);
 				await picker("alpha", "Next page");
-				app.send(down, down, enter);
+				app.send(enter);
 				await picker("bravo", "Previous page");
 				assert(requests.some(request => request.path === MANAGED_TENANTS_PATH && request.cursor === "second"));
 				app.send("zz");
 				await app.wait("No matching managed tenants.");
 				await picker();
 				app.send(esc);
+				await picker("alpha", "Next page");
+				app.send(esc);
+				await closePicker("Search managed tenants:");
 				await app.wait("alpha:alpha-only");
 				options.discovery = "normal";
 			},

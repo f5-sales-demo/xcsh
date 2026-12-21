@@ -48,6 +48,7 @@ import { getProviderDisplayName } from "../controllers/provider-presentation";
 import { getTabBarTheme } from "../shared";
 import {
 	matchesSelectorKey,
+	SelectorDetailPager,
 	type SelectorFrameLine,
 	selectorCancelHint,
 	selectorFrame,
@@ -84,6 +85,7 @@ function formatContextSize(tokens: number): string {
 }
 export interface ModelNavigationContext {
 	initialSearchInput?: string;
+	initialSearchCursor?: number;
 	initialProvider?: string;
 	initialSelector?: string;
 }
@@ -504,6 +506,7 @@ export class ModelSelectorComponent extends Container {
 	#detailCapacity = 1;
 	#detailLength = 0;
 	#detailWidth = 0;
+	#menuDetails = new SelectorDetailPager();
 
 	#disposed = false;
 	#initialProvider?: string;
@@ -512,6 +515,7 @@ export class ModelSelectorComponent extends Container {
 	getNavigationContext(): ModelNavigationContext {
 		return {
 			initialSearchInput: this.#searchInput.getValue(),
+			initialSearchCursor: this.#searchInput.getCursorPosition(),
 			initialProvider: this.#getActiveProvider(),
 			initialSelector: this.#getSelectedItem()?.selector,
 		};
@@ -534,28 +538,36 @@ export class ModelSelectorComponent extends Container {
 				[],
 				details.map(line => selectorProse(line)),
 				error ? [error] : [],
-				[loading ? "" : `${selectorKeys("confirm")} ${models ? "apply" : "retry"}`, selectorCancelHint()],
+				[selectorCancelHint()],
+				{
+					detailHeading: "Details",
+					actions: loading ? [] : [selectorProse(`${selectorKeys("confirm")}: ${models ? "apply" : "retry"}`)],
+				},
 			);
 		}
 		const inner = selectorFrameContentWidth(width);
 		const selected = this.#menuItem ?? this.#getSelectedItem();
 		const wide = width >= 80;
-		const searching = Boolean(this.#searchInput.getValue().trim());
+		const searching = Boolean(this.#searchInput.getValue());
 		let body: SelectorFrameLine[] = [];
 		let selectedBodyIndex: number | undefined;
 		let stickyBodyRows = 0;
 		let minimumDetailRows = 0;
+		let bodyHeading = "";
+		let actions: SelectorFrameLine[] = [];
 		const details: string[] = [];
 		let navigation: string[] = [];
 		let title = "Choose a model";
 		let purpose = "";
 		let footer = [
-			[selectorNavigationHint("choose"), !searching && this.#providerGroups.length > 1 ? "Tab: provider" : ""]
+			selectorNavigationHint("choose"),
+			[
+				this.#providerGroups.length > 1 ? "Tab: provider" : "",
+				selectorCancelHint(searching ? "clear search" : "back"),
+			]
 				.filter(Boolean)
 				.join(" · "),
-			`Ctrl+R: refresh${this.#onLogin ? " · Ctrl+L: add provider" : ""} · ${selectorCancelHint(searching ? "clear search" : "back")}`,
 		];
-		if (this.#familyPicker) footer.unshift(`Ctrl+F · ${LITELLM_OPENAI_FAMILY_LABEL}`);
 		if (this.#isMenuOpen && selected) {
 			const connection = isAbliterationRoute(selected.model.provider)
 				? ABLITERATION_CONNECTIONS[selected.model.provider]
@@ -584,6 +596,7 @@ export class ModelSelectorComponent extends Container {
 							: this.#menuStep === "scope"
 								? "Choose where this model applies."
 								: "Choose a role.";
+			bodyHeading = this.#menuStep === "scope" ? "Scope" : this.#menuStep === "role" ? "Roles" : "";
 			body = labels.map((label, i) => selectorRow([label], [inner - 2], i === this.#menuSelectedIndex));
 			selectedBodyIndex = this.#menuSelectedIndex;
 			if (this.#menuStep === "scope")
@@ -601,10 +614,10 @@ export class ModelSelectorComponent extends Container {
 					details.unshift("For difficult work where response time matters less.");
 				else if (effort === undefined && connection)
 					details.unshift("Choose which protocol sends requests to this model.");
-				if (selected.model.api === "anthropic-messages")
-					details.push(
-						`Thinking text: ${this.#menuThinkingDisplay === "omitted" ? "Omitted" : "Summarized"} · Ctrl+T: change`,
-					);
+				if (selected.model.api === "anthropic-messages") {
+					details.push(`Thinking text: ${this.#menuThinkingDisplay === "omitted" ? "Omitted" : "Summarized"}`);
+					actions.push(selectorProse("Ctrl+T: change thinking text"));
+				}
 			} else if (this.#menuStep === "connection") {
 				const route = this.#menuConnections[this.#menuSelectedIndex];
 				const description = route && ABLITERATION_CONNECTIONS[route.provider].description;
@@ -630,10 +643,18 @@ export class ModelSelectorComponent extends Container {
 			];
 		} else {
 			const group = this.#providerGroups[this.#activeTabIndex];
+			const refreshing = this.#refreshingProvider === group?.id && group !== undefined;
+			const isUnavailable = (item: ModelItem | CanonicalModelItem) =>
+				this.#isItemDisabled(item) && !(refreshing && group.providers.includes(item.model.provider));
 			const tabLines = this.#tabBar?.render(inner, false) ?? [];
 			const activeTabRow = group ? tabLines.findIndex(line => Bun.stripANSI(line).includes(group.label)) : -1;
 			const visibleTabs = activeTabRow > 1 ? [tabLines[0], tabLines[activeTabRow]] : tabLines.slice(0, 2);
-			navigation = [...visibleTabs, "Search all providers", ...this.#searchInput.render(inner)];
+			navigation = [...visibleTabs, ...this.#searchInput.render(inner, "Search all providers: ")];
+			bodyHeading = wide ? "" : "Models";
+			actions = [
+				selectorProse(`Ctrl+R: refresh${this.#onLogin ? " · Ctrl+L: add provider" : ""}`),
+				...(this.#familyPicker ? [selectorProse(`Ctrl+F: ${LITELLM_OPENAI_FAMILY_LABEL}`)] : []),
+			];
 			const showProvider = wide && searching;
 			const widths = showProvider ? [inner - 42, 18, 18] : wide ? [inner - 24, 20] : [inner - 2];
 			if (this.#scopedModels.length) purpose = "Showing models from --models scope";
@@ -649,7 +670,7 @@ export class ModelSelectorComponent extends Container {
 				const hasExactSelector =
 					this.#searchInput.getValue().includes("/") ||
 					(!hasConnections && (name !== selected.model.id || (!searching && !tabRepresentsProvider)));
-				const disabled = this.#isItemDisabled(selected);
+				const unavailable = isUnavailable(selected);
 				const [transientStatus = "", ...providerStatuses] = this.#renderProviderStatus();
 				const detailValues = [
 					...(isAbliterationRoute(selected.model.provider) ? abliterationCatalogDetails(selected.model) : []),
@@ -659,9 +680,9 @@ export class ModelSelectorComponent extends Container {
 						: []),
 					...(selected.model.description ? [`Description: ${selected.model.description}`] : []),
 					...(hasExactSelector ? [`Selector: ${selected.selector}`] : []),
-					...this.#assignmentDetails(selected, wide && !disabled),
+					...this.#assignmentDetails(selected, wide && !unavailable),
 					...(this.#roleWarnings.get(selected.model.provider) ?? []),
-					...(disabled && !this.#refreshingProvider
+					...(unavailable
 						? [wide ? "Reconnect or refresh this provider." : "Unavailable · reconnect or refresh this provider."]
 						: []),
 					...[transientStatus, ...providerStatuses].filter(line => line.trim()),
@@ -670,18 +691,29 @@ export class ModelSelectorComponent extends Container {
 				const wrappedDetails = detailValues.flatMap(value => wrapTextWithAnsi(value, inner));
 				if (this.#detailWidth !== inner) this.#detailOffset = 0;
 				this.#detailWidth = inner;
-				this.#detailCapacity = Math.max(1, height - 15);
+				// Frame, section headings, and one selected result.
+				const chromeRows =
+					8 +
+					navigation.length +
+					Math.min(2, purpose ? wrapTextWithAnsi(purpose, inner).length : 0) +
+					actions.reduce((rows, action) => rows + wrapTextWithAnsi(action.content, inner).length, 0) +
+					footer.filter(Boolean).reduce((rows, hint) => rows + wrapTextWithAnsi(hint, inner).length, 0);
+				this.#detailCapacity = Math.max(1, height - chromeRows - 1);
 				this.#detailLength = wrappedDetails.length;
 				const lastPageOffset =
 					Math.max(0, Math.ceil(this.#detailLength / this.#detailCapacity) - 1) * this.#detailCapacity;
 				this.#detailOffset = Math.min(this.#detailOffset, lastPageOffset);
 				details.push(...wrappedDetails.slice(this.#detailOffset, this.#detailOffset + this.#detailCapacity));
-				// Reserve two lines for refresh and cache status, including any already in use.
+				// Keep space for the spinner at this width while the catalog is idle.
 				const statusRows = transientStatus.trim() ? wrapTextWithAnsi(transientStatus, inner).length : 0;
+				const reservedStatusRows = Math.max(
+					2,
+					group ? wrapTextWithAnsi(`  ⠋ Refreshing ${group.label} model list…`, inner).length : 0,
+				);
 				minimumDetailRows =
 					this.#detailLength > this.#detailCapacity
 						? this.#detailCapacity
-						: details.length + Math.max(0, 2 - statusRows);
+						: details.length + Math.max(0, reservedStatusRows - statusRows);
 			} else {
 				this.#detailLength = 0;
 			}
@@ -708,14 +740,21 @@ export class ModelSelectorComponent extends Container {
 				if (i === this.#selectedIndex) selectedBodyIndex = body.length;
 				const cells = [getModelDisplayName(item.model)];
 				if (showProvider) cells.push(this.#rowProviderLabel(item));
-				if (wide) cells.push(this.#isItemDisabled(item) ? "Unavailable" : this.#assignmentLabel(item));
+				if (wide) cells.push(isUnavailable(item) ? "Unavailable" : this.#assignmentLabel(item));
 				body.push(selectorRow(cells, widths, i === this.#selectedIndex));
 			}
 			if (!this.#filteredModels.length)
 				body.push(selectorProse(this.#getProviderEmptyStateMessage() ?? "No matching models"));
 		}
-		return selectorFrame(width, height, title, purpose, navigation, body, details, footer, {
+		const visibleDetails = this.#isMenuOpen
+			? this.#menuDetails.render(details.filter(Boolean), inner, Math.max(1, Math.floor(height / 4)))
+			: details;
+		if (this.#isMenuOpen) footer.push(...this.#menuDetails.hint);
+		return selectorFrame(width, height, title, purpose, navigation, body, visibleDetails, footer, {
 			minimumDetailRows,
+			bodyHeading,
+			detailHeading: "Details",
+			actions,
 			selectedBodyIndex,
 			selectedDetail: this.#isMenuOpen ? "automatic" : "provided",
 			stickyBodyRows,
@@ -857,6 +896,7 @@ export class ModelSelectorComponent extends Container {
 		options?: {
 			temporaryOnly?: boolean;
 			initialSearchInput?: string;
+			initialSearchCursor?: number;
 			initialProvider?: string;
 			initialSelector?: string;
 			openInitialSelection?: boolean;
@@ -893,6 +933,7 @@ export class ModelSelectorComponent extends Container {
 		this.#searchInput = new Input();
 		if (initialSearchInput) {
 			this.#searchInput.setValue(initialSearchInput);
+			this.#searchInput.setCursorPosition(options?.initialSearchCursor ?? initialSearchInput.length);
 		}
 		this.#searchInput.onSubmit = () => {
 			// Enter on search input opens menu if we have a selection
@@ -1284,7 +1325,7 @@ export class ModelSelectorComponent extends Container {
 		const tabBar = new TabBar("Models", tabs, getTabBarTheme(), this.#activeTabIndex);
 		tabBar.onTabChange = (_tab, index) => {
 			this.#activeTabIndex = index;
-			this.#selectedIndex = 0;
+			if (!this.#searchInput.getValue()) this.#selectedIndex = 0;
 			this.#applyTabFilter();
 			void this.#refreshSelectedProvider().catch(error => {
 				this.#errorMessage = error instanceof Error ? error.message : String(error);
@@ -1616,6 +1657,7 @@ export class ModelSelectorComponent extends Container {
 	#closeMenu(): void {
 		this.#resetDetailPage();
 		this.#isMenuOpen = false;
+		this.#menuDetails.reset();
 		this.#menuStep = "thinking";
 		this.#menuSelectedRole = null;
 		this.#menuItem = undefined;
@@ -1679,8 +1721,11 @@ export class ModelSelectorComponent extends Container {
 			return;
 		}
 
-		// Keep the previous tab while global search is active.
-		if (!this.#searchInput.getValue() && this.#tabBar?.handleInput(keyData)) {
+		// Tab always changes providers. Left and Right edit a non-empty search.
+		if (
+			(!this.#searchInput.getValue() || matchesKey(keyData, "tab") || matchesKey(keyData, "shift+tab")) &&
+			this.#tabBar?.handleInput(keyData)
+		) {
 			return;
 		}
 
@@ -1756,8 +1801,9 @@ export class ModelSelectorComponent extends Container {
 		}
 
 		// Pass everything else to search input
+		const previousQuery = this.#searchInput.getValue();
 		this.#searchInput.handleInput(keyData);
-		this.#filterModels(this.#searchInput.getValue());
+		if (previousQuery !== this.#searchInput.getValue()) this.#filterModels(this.#searchInput.getValue());
 	}
 	#handleMenuInput(keyData: string): void {
 		const selectedItem = this.#menuItem;
@@ -1774,6 +1820,13 @@ export class ModelSelectorComponent extends Container {
 
 		const optionCount = this.#menuLabels(selectedItem.model).length;
 		if (optionCount === 0) return;
+
+		const pageUp = matchesSelectorKey(keyData, "pageUp");
+		if (pageUp || matchesSelectorKey(keyData, "pageDown")) {
+			this.#menuDetails.page(pageUp ? -1 : 1);
+			this.#updateMenu();
+			return;
+		}
 
 		if (matchesSelectorKey(keyData, "up")) {
 			this.#menuSelectedIndex = (this.#menuSelectedIndex - 1 + optionCount) % optionCount;
