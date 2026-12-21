@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "774be2e001ea1795dafcc51659c91cfbafd15560",
-  "fingerprint": "f81e993091d96f13bdbcd5bb4c1058a7129c24e71fd5ef3852c4c1149f26a9e7",
+  "revision": "af7d63a57241d356778880fca37f4744033838b0",
+  "fingerprint": "580043c2e93d68787cd434079ba420d80e57a5fca21ce14dddca75391f50e922",
   "counts": {
     "total": 277,
     "components": 121,
@@ -8396,7 +8396,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "bdacfeeed0db718ae208d1af05dac5edf5b6e8493a22e89aeacc97ada04347ad",
+      "sha256": "f11eefce60d0d57027b15d33e3b4f0501f5fb4ace12b9561e2ad5d084b8d11bc",
       "exports": [
         "TenantQuotaReportAction",
         "TenantQuotaReportComponent",
@@ -8408,7 +8408,9 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/tenant-quota-report.test.ts"
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
+        "packages/coding-agent/test/tenant-quota-transcript.test.ts",
+        "packages/coding-agent/test/tenant-quotas.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/tenant-quota-report.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -8487,7 +8489,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "b6055297290d2c03cc5e9711f8d8c484a66936aa028fa9890544bebf2141fc12",
+      "sha256": "4a25031949f17f74311266b5c416f011741de5745d99c0dbf8859554cd87d2b4",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -11123,7 +11125,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "29ff41eba4834c5fa4777b86465c3ac68423a8745711da5d4137759f8df21ff8",
+      "sha256": "604544f9e54dbc9be32e8179fcd68cb28893e1ba4c33ca2d2fe59c353ac20796",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -12614,7 +12616,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "23848f375c4dc55f959c41c9f836745afb3940ae5b2e894cc6bc37691f7f4f0d",
+      "sha256": "be684d6d9e0de0546053ce6a230624693ad56e0d93c166b3aed69a6a9f62d16d",
       "exports": [
         "ParsedReadUrlTarget",
         "ReadUrlToolDetails",
@@ -13284,7 +13286,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "1b2d73a4b72aa200cc49be539cfd0780fa0f2cfa08b314b7f8b14bcb7f3638eb",
+      "sha256": "e94df405b6904b3862aab974b8eee3067ea758fc8a010384b511f41ebf625967",
       "exports": [
         "ReadTool",
         "ReadToolDetails",
@@ -15266,7 +15268,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "b7b5e0e68689d21323256bd121216634e39e65fcdd6b4b637d0e259498ad2f1b",
+      "sha256": "df6161a6502723be6b125e4b1c14463d22c06ff4b015572bb85d7ea57f251746",
       "exports": [
         "TenantQuotaTranscript",
         "XcshTenantQuotasTool",
@@ -19343,6 +19345,7 @@
         "packages/coding-agent/test/slash-commands/route.test.ts",
         "packages/coding-agent/test/sweep/sweep-params.test.ts",
         "packages/coding-agent/test/tenant-quota-report.test.ts",
+        "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/theme-powerline-required-keys.test.ts",
         "packages/coding-agent/test/tls-audit-inventory.test.ts",
         "packages/coding-agent/test/tools/catalog-workflow-runner-context.test.ts",
