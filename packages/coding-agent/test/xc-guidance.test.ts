@@ -8,6 +8,20 @@ import { guidancePresentation, XcConfigurationGuidanceTool } from "../src/tools/
 import corpus from "./fixtures/xc-guidance-campaign.json";
 
 describe("XC configuration guidance", () => {
+	test("plans an unattached HTTP health check with named readback", () => {
+		const query = guidanceIntent(
+			"Plan how to add an unattached HTTP health check in the selected namespace and show how to verify it. Stop at the plan. Make no changes.",
+			[],
+		)!;
+		expect(query).toMatchObject({ family: "health", goal: "unattached-http-health" });
+		const report = buildGuidance(query);
+		expect(report.reads).toEqual([]);
+		expect(report.verification.join(" ")).toMatch(/read the named health check/i);
+		expect(guidanceText(report)).not.toMatch(/pool attachment|Origin pool spec\.|Deliberately fail/);
+		const attached = guidanceIntent("How do I set up an HTTP readiness check on the origin pool?", [])!;
+		expect(attached.goal).toBe("http-health");
+		expect(guidanceText(buildGuidance(attached))).toContain("pool attachment");
+	});
 	test("keeps hybrid enforcement separate from TLS 1.3 and accepts a named read without a probe", () => {
 		const query = guidanceIntent("Make this listener require hybrid key exchange. No probes.", []);
 		expect(query?.goal).toBe("hybrid-only");
