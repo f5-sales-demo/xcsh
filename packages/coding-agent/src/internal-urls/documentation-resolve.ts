@@ -115,6 +115,7 @@ function validateQuery(url: InternalUrl): {
 		"language",
 		"lifecycle",
 	]);
+	if (url.searchParams.has("query")) throw new Error("Use search= to search the pinned documentation.");
 	for (const key of url.searchParams.keys()) {
 		if (!allowed.has(key)) throw new Error(`Unknown documentation parameter: ${key}`);
 		if (url.searchParams.getAll(key).length !== 1) throw new Error(`Duplicate documentation parameter: ${key}`);

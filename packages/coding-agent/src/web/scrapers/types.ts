@@ -72,11 +72,17 @@ export interface LoadPageResult {
 	status?: number;
 }
 
+export function isHttpUrl(url: string): boolean {
+	const protocol = URL.parse(url)?.protocol;
+	return protocol === "http:" || protocol === "https:";
+}
+
 /**
  * Fetch a page with timeout and size limit
  */
 export async function loadPage(url: string, options: LoadPageOptions = {}): Promise<LoadPageResult> {
 	const { timeout = 20, headers = {}, maxBytes = MAX_BYTES, signal, method = "GET", body } = options;
+	if (!isHttpUrl(url)) return { content: "", contentType: "", finalUrl: url, ok: false };
 
 	for (let attempt = 0; attempt < USER_AGENTS.length; attempt++) {
 		if (signal?.aborted) {
@@ -108,6 +114,10 @@ export async function loadPage(url: string, options: LoadPageOptions = {}): Prom
 
 			const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
 			const finalUrl = response.url;
+			if (finalUrl && !isHttpUrl(finalUrl)) {
+				await response.body?.cancel();
+				return { content: "", contentType, finalUrl: url, ok: false };
+			}
 
 			const reader = response.body?.getReader();
 			if (!reader) {

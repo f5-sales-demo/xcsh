@@ -1,4 +1,114 @@
 {
+  "pressure-report": {
+    "usage": {
+      "body": {
+        "objects": {
+          "aws_vpc_site": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 0
+            },
+            "description": "AWS VPC sites"
+          },
+          "azure_vnet_site": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 0
+            },
+            "description": "Azure VNet sites"
+          },
+          "gcp_vpc_site": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 0
+            },
+            "description": "Google Cloud VPC sites"
+          },
+          "unused-one": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 1
+            }
+          },
+          "unused-two": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 2
+            }
+          },
+          "global_log_receiver": {
+            "usage": {
+              "current": 3
+            },
+            "limit": {
+              "maximum": 5
+            },
+            "description": "Global log receivers"
+          },
+          "certificate": {
+            "usage": {
+              "current": 1
+            },
+            "limit": {
+              "maximum": 1
+            }
+          },
+          "origin_pool": {
+            "usage": {
+              "current": 9
+            },
+            "limit": {
+              "maximum": 10
+            }
+          },
+          "custom-exhausted": {
+            "usage": {
+              "current": 2
+            },
+            "limit": {
+              "maximum": 2
+            }
+          },
+          "custom-over-zero": {
+            "usage": {
+              "current": 1
+            },
+            "limit": {
+              "maximum": 0
+            }
+          },
+          "usage-missing": {
+            "usage": {
+              "current": null
+            },
+            "limit": {
+              "maximum": 0
+            }
+          },
+          "custom-uncapped": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": -1
+            }
+          }
+        },
+        "resources": {},
+        "apis": {}
+      }
+    }
+  },
   "normal": {
     "usage": {
       "body": {

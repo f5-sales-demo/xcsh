@@ -20,6 +20,7 @@ import { settings } from "../../config/settings";
 import { computeEditDiff, computeHashlineDiff, computePatchDiff, type DiffError, type DiffResult } from "../../edit";
 import { usablePluginView } from "../../extensibility/presentation-validity";
 import { theme } from "../../modes/theme/theme";
+import { quotaPressureSummary, quotaReportFromToolResult } from "../../services/tenant-quota-report";
 import { questionToolRecap } from "../../shared-interactions/answer-recap";
 import { BASH_DEFAULT_PREVIEW_LINES } from "../../tools/bash";
 import { stripInternalArgs } from "../../tools/json-tree";
@@ -721,7 +722,16 @@ export class ToolExecutionComponent extends Container {
 		const summary =
 			(!this.#incomplete && (api?.summary(width, theme) || context)) ||
 			truncateToWidth(summaryText, Math.max(1, width - visibleWidth(suffix))) + theme.fg(tone, suffix);
-		const lines = [truncateToWidth(summary, width)];
+		const quota =
+			result && !pending && !this.#incomplete
+				? quotaReportFromToolResult({ ...result, toolName: this.#toolName })
+				: undefined;
+		const lines = quota
+			? [
+					`Tenant quotas · ${quotaPressureSummary(quota.rows, true)}`,
+					...(quota.completeness.startsWith("Complete") ? [] : [quota.completeness]),
+				].flatMap(text => wrapTextWithAnsi(safeToolText(text).replaceAll(" · ", theme.sep.dot), width))
+			: [truncateToWidth(summary, width)];
 		const arrow = this.#expanded ? theme.nav.collapse : theme.nav.expand;
 		const hint = this.#disclosureShortcut ? ` (${this.#disclosureShortcut})` : "";
 		const arrowWidth = visibleWidth(arrow);
@@ -744,8 +754,6 @@ export class ToolExecutionComponent extends Container {
 				: (args?.path ?? args?.file_path ?? args?.url ?? args?.pattern ?? args?.query ?? args?.command);
 		const label = safeToolText(this.#toolLabel);
 		if (typeof target === "string" && target) return [label, safeToolText(target)].join(" ");
-		if (this.#toolName === "xcsh_tenant_quotas" && Array.isArray(this.#result?.details?.rows))
-			return [label, " · ", this.#result.details.rows.length, " counters"].join("");
 		return label;
 	}
 
