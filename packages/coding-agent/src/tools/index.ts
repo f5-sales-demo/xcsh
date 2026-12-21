@@ -162,6 +162,7 @@ export interface ToolSession {
 	getSessionManager?: () => import("../session/session-manager").SessionManager;
 	/** Exact human input for the active turn; model tool arguments are not its authority. */
 	getActiveHumanQuestion?: () => string | null;
+	getActiveTlsEvidenceMode?: () => import("../services/tls-audit-target").TlsEvidenceMode | undefined;
 	getActiveAIAssistantAdmission?: () => import("../services/ai-assistant").AIAssistantQuestion | undefined;
 	/** Get Python kernel owner ID for session-scoped retained-kernel cleanup */
 	getPythonKernelOwnerId?: () => string | null;

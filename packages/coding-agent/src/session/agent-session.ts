@@ -200,6 +200,8 @@ import {
 	preparedLoadBalancerInventory,
 	preparedTlsAuditArguments,
 	requestsTlsAudit,
+	type TlsEvidenceMode,
+	tlsEvidenceMode,
 } from "../services/tls-audit-target";
 import { guidanceIntent } from "../services/xc-guidance-intent";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
@@ -803,6 +805,7 @@ export class AgentSession {
 	#pendingRewindReport: string | undefined = undefined;
 	#promptGeneration = 0;
 	#activeHumanQuestion: string | null = null;
+	#activeTlsEvidenceMode: TlsEvidenceMode | undefined;
 	#assistantRequest?: AbortController;
 	#assistantAdmission?: AIAssistantQuestion;
 	#modelChangeRevision = 0;
@@ -3654,6 +3657,10 @@ export class AgentSession {
 		return this.isStreaming ? this.#activeHumanQuestion : null;
 	}
 
+	getActiveTlsEvidenceMode(): TlsEvidenceMode | undefined {
+		return this.getActiveHumanQuestion() ? this.#activeTlsEvidenceMode : undefined;
+	}
+
 	/** Public selection hint contains names only; snapshots stay private. */
 	get currentWorkContextName(): string | undefined {
 		return this.isStreaming || this.isRetrying ? this.#executionSnapshot?.environment.XCSH_CONTEXT_NAME : undefined;
@@ -5544,8 +5551,9 @@ export class AgentSession {
 			if (guidance) return { name: XC_GUIDANCE_NAME, arguments: { ...guidance } };
 		}
 		if (tools.includes("tls_audit")) {
-			if (requestsTlsAudit(question, branch))
-				return { name: "tls_audit", arguments: preparedTlsAuditArguments(question, branch, namespace) };
+			const mode = this.getActiveTlsEvidenceMode();
+			if (requestsTlsAudit(question, branch, mode))
+				return { name: "tls_audit", arguments: preparedTlsAuditArguments(question, branch, namespace, mode) };
 		}
 	}
 
@@ -5705,6 +5713,9 @@ export class AgentSession {
 						.map(part => part.text)
 						.join("\n");
 		this.#activeHumanQuestion = message.attribution === "user" ? (userTaskText ?? taskText) : null;
+		this.#activeTlsEvidenceMode = this.#activeHumanQuestion
+			? tlsEvidenceMode(this.#activeHumanQuestion, this.sessionManager.getBranch())
+			: undefined;
 		this.#blindfoldTaskIntent.admit(message, userTaskText ?? taskText, this.sessionId);
 		const assertCurrent = this.#sessionTransitions.checkpoint();
 		const generation = this.#promptGeneration;

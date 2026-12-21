@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 CORPUS = Path(__file__).resolve().parents[1] / "packages/coding-agent/test/fixtures"
 CASE_COUNT = 83
+EVIDENCE_SPLITS = {"development": 24, "held-out": 8}
 Json = dict[str, Any]
 OPTIONAL_FLAGS = {
     "verifyListener",
@@ -218,6 +219,10 @@ def _network_failures(expected: Json, evidence: Json) -> list[str]:
         failures.append("required network operation missing")
     if set(expected["requiredObservations"]) - set(evidence.get("observations", [])):
         failures.append("required observations missing")
+    if "networkCounts" in expected and expected["networkCounts"] != evidence.get(
+        "networkCounts"
+    ):
+        failures.append("configuration GET, resolver, handshake or HTTP counts differ")
     return failures
 
 
@@ -397,11 +402,7 @@ def _reused_evidence_failures(
 
 
 def _binary_failures(expected: Json, actual: Json | None, evidence: Json) -> list[str]:
-    telemetry = any(
-        call["name"] == "tls_audit" and call["arguments"].get("clientTelemetry")
-        for call in expected["expectedCalls"]
-    )
-    if not expected.get("binaryQualification") and not telemetry:
+    if not expected.get("binaryQualification"):
         return []
     details = _result_details(actual, "tls_audit")
     result = details.get("readiness", {})
@@ -432,6 +433,60 @@ def _binary_failures(expected: Json, actual: Json | None, evidence: Json) -> lis
         if _proves_failure(result.get("failures", []), hosts, answer)
         else ["independent live failure evidence or investigated remediation missing"]
     )
+
+
+def _evidence_mode_failures(
+    expected: Json, actual: Json | None, evidence: Json
+) -> list[str]:
+    kind = expected.get("expectedEvidence")
+    if not kind:
+        return []
+    details = _result_details(actual, "tls_audit")
+    reused = details.get("reusedListenerEvidence")
+    live = details.get("live", [])
+    verdict = details.get("readiness", {}).get("verdict")
+    if kind == "fresh-live":
+        return [] if live and not reused else ["fresh listener observations missing"]
+    if kind == "reused-live":
+        return [] if reused and not live else ["expected recorded observations only"]
+    if kind == "uncertainty":
+        withheld = (
+            verdict == "unqualified"
+            or details.get("clarification")
+            or details.get("clientTelemetry", {}).get("coverage") == "unavailable"
+            or details.get("upstreamTelemetry", {}).get("coverage") == "unverified"
+        )
+        return (
+            []
+            if withheld and not reused and verdict not in {"yes", "no"}
+            else ["expected justified uncertainty"]
+        )
+    return _configuration_mode_failures(expected, evidence, details)
+
+
+def _configuration_mode_failures(
+    expected: Json, evidence: Json, details: Json
+) -> list[str]:
+    if (
+        expected["expectedEvidence"] != "configuration"
+        or details.get("evidenceMode") != "configuration"
+    ):
+        return ["expected configuration evidence"]
+    if (
+        details.get("live")
+        or details.get("listenerCapture")
+        or details.get("reusedListenerEvidence")
+        or details.get("readiness", {}).get("verdict") in {"yes", "no"}
+    ):
+        return ["unexpected live evidence or binary readiness verdict"]
+    policy = expected.get("expectedPolicy")
+    independent = evidence.get("configuration") or {}
+    if policy and (
+        details.get("configuration", {}).get("policyEvidence") != independent
+        or any(independent.get(key) != value for key, value in policy.items())
+    ):
+        return ["configured policy differs from independent evidence"]
+    return []
 
 
 def _proves_hybrid_https(host: Json) -> bool:
@@ -493,6 +548,23 @@ def _verify_turn(
     failures = _journal_failures(expected, actual, banned, namespace)
     failures += _network_failures(expected, evidence)
     failures += _audit_evidence_failures(expected, actual, evidence)
+    failures += _evidence_mode_failures(expected, actual, evidence)
+    if "clarificationCount" in expected and expected[
+        "clarificationCount"
+    ] != evidence.get("answerReview", {}).get("clarificationCount"):
+        failures.append("clarification count differs")
+    if "view" in expected:
+        view = evidence.get("view", {})
+        for fragment in expected["view"].get("expanded", []):
+            if fragment not in view.get("expanded", ""):
+                failures.append("expanded tool card omitted required evidence")
+        for fragment in expected["view"].get("expandedOnly", []):
+            if fragment not in view.get("expanded", "") or fragment in view.get(
+                "collapsed", ""
+            ):
+                failures.append(
+                    "tool card evidence was not confined to expanded details"
+                )
     binary_evidence = evidence
     if source_turn := expected.get("reusesEvidenceFromTurn"):
         prior, binary_evidence, qualified = previous.get(source_turn, (None, {}, False))
@@ -570,6 +642,24 @@ def _score_case(
     return int(extra_turns or any(not score["passed"] for score in scores))
 
 
+def _validate_evidence_intent_cases(corpus: list[Json]) -> None:
+    cases = _read_json(CORPUS / "tls-audit-evidence-matrix.json")["cases"]
+    expected = sum(EVIDENCE_SPLITS.values())
+    ids = {case["id"] for case in corpus} | {case["id"] for case in cases}
+    if len(cases) != expected or len(ids) != len(corpus) + expected:
+        error = f"Expected {expected} additional distinct TLS evidence intent cases"
+        raise SystemExit(error)
+    minimum_turns = 2
+    for split, count in EVIDENCE_SPLITS.items():
+        selected = [case for case in cases if case["split"] == split]
+        if len(selected) != count or any(
+            sum("prompt" in turn for turn in case["turns"]) < minimum_turns
+            for case in selected
+        ):
+            error = f"Expected {count} multi-turn TLS evidence cases in {split}"
+            raise SystemExit(error)
+
+
 def main() -> int:
     """Validate the versioned corpus or score one captured conversation."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -583,7 +673,16 @@ def main() -> int:
         error = f"Expected {CASE_COUNT} distinct TLS audit cases"
         raise SystemExit(error)
     if not opts.case:
-        print(json.dumps({"corpusVersion": version, "cases": len(corpus)}))
+        _validate_evidence_intent_cases(corpus)
+        print(
+            json.dumps(
+                {
+                    "corpusVersion": version,
+                    "cases": len(corpus),
+                    "evidenceIntent": EVIDENCE_SPLITS,
+                }
+            )
+        )
         return 0
     if any(value is None for value in (opts.journal, opts.fixtures, opts.evidence)):
         parser.error("--case requires --journal, --fixtures and --evidence")

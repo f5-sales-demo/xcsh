@@ -30,14 +30,18 @@ export function preparedLoadBalancerInventory(question: string, namespace: strin
 	return { method: "GET", paths: [`${prefix}/http_loadbalancers`, `${prefix}/tcp_loadbalancers`], fresh: true };
 }
 
-export function inventoryTlsIntent(question: string, hasInventory: boolean): InventoryIntent | undefined {
+export function inventoryTlsIntent(
+	question: string,
+	hasInventory: boolean,
+	mode = tlsEvidenceMode(question),
+): InventoryIntent | undefined {
 	if (writesConfiguration(question)) return;
 	const inventory = /\b(?:load balancers|(?:https|tls) listeners)\b/i.test(question);
 	const pqc = /\b(?:pqc|post[- ]quantum|ml[- ]?kem|hybrid key)\b/i.test(question);
 	const live = /\b(?:verify|test|probe|check live|measure|handshake on)\b/i.test(question);
 	if (
 		hasInventory &&
-		/^(?:(?:now |please )?continue(?: with the rest)?|test the remaining(?: listeners)?|verify the rest)[.!? ]*$/i.test(
+		/^(?:(?:now |please )?continue(?: with the rest)?|test the remaining(?: listeners)?|verify the rest)(?:[.!? ]*$|[.!?]\s|\s+(?:live|without|with no|using|from|only)\b)/i.test(
 			question,
 		)
 	)
@@ -48,20 +52,20 @@ export function inventoryTlsIntent(question: string, hasInventory: boolean): Inv
 	)
 		return "remaining";
 	if (
-		!tlsConfigurationOnly(question) &&
 		(hasInventory || inventory) &&
 		(live ||
 			(hasInventory &&
 				/^(?:the )?(?:public|all) (?:https )?(?:ones|listeners|load balancers)[.!? ]*$/i.test(question))) &&
 		!endpointsIn(question).size
 	) {
-		if (/\bpublic (?:https )?(?:ones|listeners|load balancers)\b/i.test(question)) return "verify-public";
+		if (/\bpublic (?:https )?(?:ones|listeners|load balancers)\b/i.test(question))
+			return mode === "live" ? "verify-public" : "assess";
 		if (
 			/\b(?:all|every) (?:the )?(?:eligible |remaining )?(?:https (?:ones|listeners?|load balancers?)|of (?:them|those))\b/i.test(
 				question,
 			)
 		)
-			return "verify-all";
+			return mode === "live" ? "verify-all" : "assess";
 	}
 	if (
 		pqc &&
@@ -143,7 +147,17 @@ export function previousTlsInventory(branch: readonly SessionEntry[], question?:
 	}
 }
 
-export function requestsTlsAudit(question: string, branch: readonly SessionEntry[]): boolean {
+export function requestsTlsAudit(
+	question: string,
+	branch: readonly SessionEntry[],
+	mode = tlsEvidenceMode(question, branch),
+): boolean {
+	if (
+		/^(?:please )?(?:find|discover|search for|locate) [^.!?]*\b(?:tls_audit|tls(?: and pqc)? audit tools?)\b/i.test(
+			question,
+		)
+	)
+		return false;
 	if (requestsTlsGroupTelemetry(question)) return true;
 	if (
 		writesConfiguration(question) ||
@@ -153,10 +167,12 @@ export function requestsTlsAudit(question: string, branch: readonly SessionEntry
 		/\b(?:how do I|write (?:a |an )?(?:script|program)|example command|cipher alone|cipher tell us)\b/i.test(question)
 	)
 		return false;
-	if (namedTlsContinuation(question, branch) || inventoryTlsIntent(question, !!previousTlsInventory(branch)))
+	if (namedTlsContinuation(question, branch) || inventoryTlsIntent(question, !!previousTlsInventory(branch), mode))
 		return true;
 	const prior = precedingTlsAudit(branch, undefined, true);
-	if (prior && requestsOtherTlsListener(question)) return true;
+	if (prior && (requestsOtherTlsListener(question) || explicitLiveRequest(question))) return true;
+	if (prior?.configuration && tlsFollowUp(question) && (tlsSubject.test(question) || statedEvidenceMode(question)))
+		return true;
 	const authorities = endpointsIn(question);
 	if (
 		prior &&
@@ -169,7 +185,9 @@ export function requestsTlsAudit(question: string, branch: readonly SessionEntry
 		/\b(?:every address|classical client|anonymous client|what does .* negotiate)\b/i.test(question)
 	)
 		return true;
-	const task = /\b(?:check|verify|test|probe|audit|is|does|can|what|which|show)\b/i.test(question);
+	const task = /\b(?:check|verify|test|probe|audit|is|are|does|can|could|would|will|what|which|show)\b/i.test(
+		question,
+	);
 	if (
 		task &&
 		prior?.configuration &&
@@ -206,11 +224,12 @@ export function preparedTlsAuditArguments(
 	question: string,
 	branch: readonly SessionEntry[],
 	activeNamespace?: string,
+	mode = tlsEvidenceMode(question, branch),
 ): Record<string, unknown> {
 	if (requestsTlsGroupTelemetry(question)) return { clientTelemetry: true };
 	const continuation = namedTlsContinuation(question, branch);
 	if (continuation) return { listenerContinuation: continuation.intent };
-	const inventory = inventoryTlsIntent(question, !!previousTlsInventory(branch));
+	const inventory = inventoryTlsIntent(question, !!previousTlsInventory(branch), mode);
 	if (inventory) return { inventory };
 
 	const candidates = namedBalancersIn(question);
@@ -220,19 +239,27 @@ export function preparedTlsAuditArguments(
 	if ((!candidate || explicitOrigin) && !candidates.size) {
 		for (const name of quotedBalancerNames(question)) candidates.add(name);
 	}
-	if (candidates.size > 1 || mentionsAlternatives(question) || auditAuthorities(question, candidates).size > 1)
+	if (
+		candidates.size > 1 ||
+		mentionsAlternatives(question) ||
+		(mode === "live" && auditAuthorities(question, candidates).size > 1)
+	)
 		return {};
-	const prior = priorTlsTarget(question, branch);
+	const prior = priorTlsTarget(question, branch, mode);
 	const loadBalancer =
-		[...candidates][0] ?? (candidate ? undefined : (prior.loadBalancer ?? previousNamedBalancer(question, branch)));
+		[...candidates][0] ??
+		(candidate && mode === "live" ? undefined : (prior.loadBalancer ?? previousNamedBalancer(question, branch)));
 	const namespace =
 		explicitNamespace(question) ?? (candidates.size ? activeNamespace : (prior.namespace ?? activeNamespace));
-	if (loadBalancer && explicitOrigin)
+	if (mode === "live" && loadBalancer && explicitOrigin)
 		return { loadBalancer, namespace, originEndpoint: `https://${explicitEndpoint.authority}` };
-	const route = tlsRouteIntent(question, branch);
+	const route = tlsRouteIntent(question, branch, mode);
 	const verify =
-		!tlsConfigurationOnly(question) &&
-		/\b(?:pqc|post[- ]quantum|ml[- ]?kem|verify|probe|test|handshake|negotiat\w*)\b/i.test(question) &&
+		mode === "live" &&
+		(/\b(?:pqc|post[- ]quantum|ml[- ]?kem|verify|probe|test|ready|readiness|handshake|negotiat\w*)\b/i.test(
+			question,
+		) ||
+			explicitLiveRequest(question)) &&
 		!/\b(?:origin|upstream)\b/i.test(question);
 	if (route && loadBalancer)
 		return {
@@ -243,7 +270,7 @@ export function preparedTlsAuditArguments(
 			...(verify && routePathFromQuestion(question) ? { verifyListener: true } : {}),
 		};
 	const endpoint = explicitEndpoint ?? prior.endpoint;
-	if (endpoint && !loadBalancer) {
+	if (mode === "live" && endpoint && !loadBalancer) {
 		const value = `https://${endpoint.authority}`;
 		return {
 			...(identifiesDirectTlsOrigin(question, endpoint) ? { originEndpoint: value } : { endpoint: value }),
@@ -266,7 +293,7 @@ export function preparedTlsAuditArguments(
 }
 
 function previousNamedBalancer(question: string, branch: readonly SessionEntry[]): string | undefined {
-	if (!/\b(?:it|its|that|the|my|same|again)\b/i.test(question)) return;
+	if (!tlsFollowUp(question)) return;
 	if (precedingTlsAudit(branch, question)?.configuration) return;
 	for (let index = branch.length - 1; index >= 0; index--) {
 		const entry = branch[index]!;
@@ -291,7 +318,11 @@ export function routePathFromQuestion(question: string): string | undefined {
 	if (paths.length === 1) return paths[0];
 }
 
-export function tlsRouteIntent(question: string, branch: readonly SessionEntry[]) {
+export function tlsRouteIntent(
+	question: string,
+	branch: readonly SessionEntry[],
+	mode = tlsEvidenceMode(question, branch),
+) {
 	const route = /\b(?:route|pool|origin|what happens)\b/i.test(question);
 	if (!route) return;
 	const path = routePathFromQuestion(question) ?? precedingTlsAudit(branch, question)?.configuration?.route?.path;
@@ -299,7 +330,7 @@ export function tlsRouteIntent(question: string, branch: readonly SessionEntry[]
 	const verify =
 		/\b(?:prove|verify|probe|test|measure|send)\b/i.test(question) &&
 		/\b(?:origin|upstream)\b/i.test(question) &&
-		!tlsConfigurationOnly(question);
+		mode === "live";
 	return { path, verify };
 }
 
@@ -368,26 +399,89 @@ export function otherTlsAuthority(question: string, branch: readonly SessionEntr
 	}
 }
 
-export function prohibitsTlsProbes(question: string): boolean {
-	return /\b(?:do not|don't|don’t|never|without|no)\s+(?:(?:send|run|perform|make|any|a|live|network)\s+)*(?:probes?|probing|tests?|testing|verify|verification|checks?|requests?)\b/i.test(
+export type TlsEvidenceMode = "configuration" | "recorded" | "live";
+
+export const hybridTlsQuestion = /\b(?:pqc|post[- ]quantum|ml[- ]?kem|hybrid (?:tls|key exchange|key agreement))\b/i;
+
+const tlsSubject =
+	/\b(?:tls|pqc|post[- ]quantum|ml[- ]?kem|handshake|cipher|listeners?|load balancers?|origin|upstream)\b/i;
+const configurationScope =
+	/\b(?:(?:configuration|config|configured) only|(?:stay|keep (?:it|this)) offline|no (?:live|network) evidence|(?:only|solely|exclusively|just) (?:\w+ ){0,6}(?:configuration|config|settings|policy)|(?:configuration|policy|settings|config)(?: data| read)? (?:alone|only)|(?:from|based on|according to) (?:the )?(?:(?:selected|active|current|namespace|xc|its) ){0,4}(?:configuration|config|configured policy)|without (?:a |any )?(?:live|network))\b/i;
+const recordedEvidence =
+	/\b(?:use|reuse|from|rely on) (?:the )?(?:prior|previous|earlier|existing|recorded|cached) (?:live |listener )?(?:evidence|observations|results|capture)\b/i;
+const noTraffic =
+	/\b(?:do not|don['’]t|never|without|no|avoid|skip|refrain from)\s+(?:(?:send(?:ing)?|run(?:ning)?|perform(?:ing)?|mak(?:e|ing)|any|a|new|live|active|outbound|endpoint|network|dns|tls|https?|external|actual)\s+)*(?:traffic|packets|probes?|probing|tests?|testing|verify|verification|checks?|requests?|lookups?|resolution|connections?|handshakes?|contact(?:ing)?|reach(?:ing)? out|hit(?:ting)?)\b/i;
+
+function explicitLiveRequest(question: string): boolean {
+	return /(?:^|[.!?]\s+|\b(?:and|then)\s+)(?:(?:actually|now|please|go ahead and)[, ]+)*(?:(?:can|could|would) you )?(?:probe\s|continue live\b|(?:verify|test|check|measure|run|send|perform|make|allow)\b[^.!?]*(?:\blive\b|\b(?:probes?|handshakes?|traffic|https requests?)\b))/i.test(
+		question.trim(),
+	);
+}
+
+function statedEvidenceMode(question: string): TlsEvidenceMode | undefined {
+	if (configurationScope.test(question)) return "configuration";
+	const configured =
+		/\b(?:configured (?:to use|for|with|tls|policy|options|settings|coalescing)|in (?:its|the) configuration|(?:configuration|policy) predict)\b/i.test(
+			question,
+		);
+	if (noTraffic.test(question)) return configured ? "configuration" : "recorded";
+	if (explicitLiveRequest(question)) return "live";
+	if (configured) return "configuration";
+	if (recordedEvidence.test(question)) return "recorded";
+}
+
+function tlsFollowUp(question: string): boolean {
+	return /^(?:and|also|what about|how about|now|actually|i meant|use|please continue|continue)\b|\b(?:it|its|that|my|same|again|still|previous|prior|earlier|rest|remaining)\b/i.test(
 		question,
 	);
 }
 
-export function tlsConfigurationOnly(question: string): boolean {
-	if (/\b(?:configuration only|configured only)\b/i.test(question) || prohibitsTlsProbes(question)) return true;
-	return (
-		/\b(?:configured to use|in (?:its|the) configuration|without (?:a |any )?(?:live|network)|configured (?:tls|policy|options|settings)|(?:configuration|policy) predict)\b/i.test(
-			question,
-		) && !/\b(?:and|then) (?:test|probe|verify|check live)\b/i.test(question)
-	);
+/** Resolve from human input and its active branch before prepared dispatch. */
+export function tlsEvidenceMode(
+	question: string,
+	branch: readonly SessionEntry[] = [],
+	currentInBranch = false,
+): TlsEvidenceMode {
+	const stated = statedEvidenceMode(question);
+	if (stated && (stated !== "recorded" || recordedEvidence.test(question))) return stated;
+	const names = namedBalancersIn(question);
+	if (!names.size && !endpointsIn(question).size) for (const name of quotedBalancerNames(question)) names.add(name);
+	const related = tlsFollowUp(question);
+	if (!related && !names.size) return stated ?? "live";
+	const end = currentInBranch
+		? branch.findLastIndex(entry => userText(entry)?.trim() === question.trim())
+		: branch.length;
+	for (let index = (end < 0 ? branch.length : end) - 1; index >= 0; index--) {
+		const entry = branch[index]!;
+		if (entry.type === "context_change") break;
+		const text = userText(entry);
+		if (!text) continue;
+		const previous = namedBalancersIn(text);
+		for (const name of quotedBalancerNames(text)) previous.add(name);
+		const same = [...names].some(name => previous.has(name));
+		if (
+			!same &&
+			(!related || (names.size > 0 && previous.size > 0 && !/^(?:actually|i meant|what about)\b/i.test(question)))
+		)
+			break;
+		if (!tlsSubject.test(text) && !tlsFollowUp(text)) continue;
+		const mode = statedEvidenceMode(text);
+		if (mode) return stated === "recorded" && mode !== "configuration" ? stated : mode;
+	}
+	return stated ?? "live";
 }
 
-export function priorTlsTarget(question: string, branch: readonly SessionEntry[]): RequestedTargets {
+export function priorTlsTarget(
+	question: string,
+	branch: readonly SessionEntry[],
+	mode = tlsEvidenceMode(question, branch),
+): RequestedTargets {
 	const prior = precedingTlsAudit(branch, question);
 	if (!prior || prior.inventory || prior.clarification) return {};
 	if (
-		!/\b(?:it|its|same|again|still|which cipher|configured|what about|every address|tls version|which pool|to (?:the )?origin|what happens)\b/i.test(
+		!tlsFollowUp(question) &&
+		!explicitLiveRequest(question) &&
+		!/\b(?:which cipher|configured|every address|tls version|which pool|to (?:the )?origin|what happens)\b/i.test(
 			question,
 		)
 	)
@@ -401,7 +495,7 @@ export function priorTlsTarget(question: string, branch: readonly SessionEntry[]
 	)
 		return {};
 	const live = prior.live.filter(row => row.scope === "Client to listener");
-	if (live.length === 1 && !config && !tlsConfigurationOnly(question) && !tlsRouteIntent(question, branch))
+	if (live.length === 1 && !config && mode === "live" && !tlsRouteIntent(question, branch, mode))
 		return { endpoint: parseAuditEndpoint(`https://${live[0]!.target}`) };
 	return loadBalancer ? { loadBalancer, namespace } : {};
 }
@@ -412,6 +506,7 @@ type RequestedTargets = {
 	loadBalancer?: string;
 	namespace?: string;
 	activeNamespace?: string;
+	mode?: TlsEvidenceMode;
 };
 
 function endpointsIn(text: string, urlsOnly = false): Set<string> {
@@ -468,7 +563,8 @@ function namedBalancersIn(text: string): Set<string> {
 	for (const pattern of patterns) {
 		for (const match of text.matchAll(pattern)) {
 			const name = match[1]!.toLowerCase().replace(/\.$/, "");
-			if (!["again", "is", "pqc", "supports", "uses", "should", "that"].includes(name)) names.add(name);
+			if (!["again", "configured", "does", "has", "is", "pqc", "supports", "uses", "should", "that"].includes(name))
+				names.add(name);
 		}
 	}
 	return names;
@@ -529,7 +625,7 @@ export function resumesTlsListenerSelection(
 export function clarifyTlsAuditTarget(
 	question: string,
 	branch: readonly SessionEntry[],
-	{ endpoint, origin, loadBalancer, namespace, activeNamespace }: RequestedTargets,
+	{ endpoint, origin, loadBalancer, namespace, activeNamespace, mode }: RequestedTargets,
 ): string | undefined {
 	const current = endpointsIn(question);
 	if (requestsOtherTlsListener(question))
@@ -555,6 +651,7 @@ export function clarifyTlsAuditTarget(
 	}
 	if (loadBalancer && mentions(question, loadBalancer)) current.delete(loadBalancer);
 	if (effectiveNamespace && mentions(question, effectiveNamespace)) current.delete(effectiveNamespace);
+	if (mode !== undefined && mode !== "live" && loadBalancer) current.clear();
 	if (current.size > 1) return chooseTarget;
 	if (current.size === 1 && (!endpoint || !current.has(endpoint.authority))) return chooseTarget;
 	if (loadBalancer && mentionsAlternatives(question) && !origin) return chooseLoadBalancer;
@@ -562,10 +659,12 @@ export function clarifyTlsAuditTarget(
 	const currentListener = !!endpoint && current.has(endpoint.authority);
 	const currentBalancer = !!loadBalancer && mentions(question, loadBalancer);
 	const currentNamespace = !namespace || namespace === activeNamespace || mentions(question, namespace);
-	if ((!endpoint || currentListener) && (!loadBalancer || currentBalancer) && currentNamespace)
-		return endpoint || loadBalancer || origin ? undefined : chooseTarget;
+	if ((!endpoint || currentListener) && (!loadBalancer || currentBalancer) && currentNamespace) {
+		if (endpoint || loadBalancer || origin) return;
+		return mode !== undefined && mode !== "live" ? chooseLoadBalancer : chooseTarget;
+	}
 	if (!origin && !current.size) {
-		const bound = priorTlsTarget(question, branch);
+		const bound = priorTlsTarget(question, branch, mode);
 		if (
 			(endpoint && !loadBalancer && bound.endpoint?.authority === endpoint.authority) ||
 			(!endpoint && loadBalancer && bound.loadBalancer === loadBalancer && bound.namespace === effectiveNamespace)

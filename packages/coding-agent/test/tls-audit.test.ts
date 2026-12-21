@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import * as dns from "node:dns/promises";
 import type { TlsAuditHandshake } from "@f5-sales-demo/pi-natives";
 import { ResourceClient } from "@f5-sales-demo/pi-resource-management";
 import { type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
@@ -30,6 +31,63 @@ import * as tlsUpstream from "../src/services/tls-audit-upstream";
 import { SessionManager } from "../src/session/session-manager";
 import type { ToolSession } from "../src/tools";
 import { TlsAuditTool, tlsAuditPresentation, tlsAuditView } from "../src/tools/tls-audit";
+
+test("reads only the named listener policy without resolving an endpoint", async () => {
+	const question =
+		"Is the load balancer `shop` configured for TLS 1.3 and hybrid PQC? Use only the selected namespace configuration. Do not send traffic.";
+	const manager = SessionManager.inMemory();
+	const settings = {
+		get: (key: string) =>
+			key === "bash.environment"
+				? {
+						XCSH_API_URL: "https://tenant.example.test",
+						XCSH_API_TOKEN: "fixture-token",
+						XCSH_NAMESPACE: "apps",
+					}
+				: undefined,
+	};
+	const api = spyOn(globalThis, "fetch").mockResolvedValue(
+		Response.json({
+			metadata: { name: "shop", namespace: "apps" },
+			spec: {
+				domains: ["shop.example.test"],
+				https: { tls_parameters: { tls_config: { default_security: {} } } },
+				advertise_on_public_default_vip: {},
+				default_route_pools: [{ pool: { name: "shop-origin", namespace: "apps" } }],
+			},
+		}),
+	);
+	const resolve = spyOn(dns, "lookup").mockRejectedValue(new Error("Unexpected endpoint resolution"));
+	try {
+		const args = preparedTlsAuditArguments(question, manager.getBranch(), "apps");
+		manager.appendMessage({ role: "user", content: question, timestamp: Date.now() });
+		const result = await new TlsAuditTool({
+			settings,
+			getActiveHumanQuestion: () => question,
+			getSessionManager: () => manager,
+		} as unknown as ToolSession).execute("audit", args);
+		expect(resolve).not.toHaveBeenCalled();
+		expect(args).toEqual({ loadBalancer: "shop", namespace: "apps" });
+		expect(api).toHaveBeenCalledTimes(1);
+		expect(result.details?.configurationRequests).toEqual([
+			{ path: "/api/config/namespaces/apps/http_loadbalancers/shop", status: 200 },
+		]);
+		expect(result.details?.live).toEqual([]);
+		expect(result.details?.clarification).toBeUndefined();
+		expect(renderPreparedTlsAuditAnswer(result.details!)).toBe(
+			"The configured High policy permits TLS 1.2 through TLS 1.3. The configuration leaves hybrid PQC negotiation unverified.",
+		);
+		const field = "spec.https.tls_parameters.tls_config.default_security";
+		expect(JSON.stringify(tlsAuditView(result.details!, false))).not.toContain(field);
+		const expanded = JSON.stringify(tlsAuditView(result.details!, true));
+		expect(expanded).toContain(field);
+		expect(expanded).toContain("HTTP 200");
+		expect(expanded).toContain(tlsAudit.f5TlsReference);
+	} finally {
+		resolve.mockRestore();
+		api.mockRestore();
+	}
+});
 
 describe("binary TLS readiness qualification", () => {
 	const authorities = ["shop.example.test", "payments.example.test"];
