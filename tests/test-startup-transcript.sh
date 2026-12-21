@@ -33,7 +33,10 @@ while IFS= read -r tool_path; do
   export PATH="$tool_path:$PATH"
 done <"$scratch/tools/bin-paths"
 
-bash scripts/ci-bun-install.sh
+# The loopback replay exercises startup and disclosure without consulting the documentation corpus.
+XCSH_CI_INSTALL_DEPENDENCIES_ONLY=1 bash scripts/ci-bun-install.sh
+bun --cwd=packages/coding-agent run generate-documentation-index --reset
+bun --cwd=packages/coding-agent run generate-terraform-documentation-index --reset
 # The replay needs a source-matched host addon. Use the development build profile.
 env -u CI bun scripts/ensure-dev-native.ts
 bun packages/coding-agent/scripts/context-namespace-uat.ts "$scratch/receipt" --startup-transcript
