@@ -10,7 +10,12 @@ import { renderQuotaCard, TenantQuotaReportComponent } from "../src/modes/compon
 import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
 import { getThemeByName, setSymbolPreset, setTheme, setThemeInstance } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
-import { quotaRowFields, serializeTenantQuotaReport } from "../src/services/tenant-quota-report";
+import {
+	quotaRowFields,
+	quotaStatus,
+	serializeTenantQuotaReport,
+	sortQuotaRows,
+} from "../src/services/tenant-quota-report";
 import type { TenantQuotaReport } from "../src/services/tenant-quotas";
 
 const longKey = "very-long-resource-identifier-that-needs-a-short-label-on-small-views";
@@ -45,9 +50,85 @@ beforeAll(async () => {
 	setThemeInstance((await getThemeByName("xcsh-dark"))!);
 });
 
+test("orders actual pressure above neutral zero allocations across the report and export", () => {
+	const rows: TenantQuotaReport["rows"] = [
+		{ category: "objects", key: "aws_vpc_site", used: 0, maximum: 0, description: "AWS VPC sites" },
+		{ category: "objects", key: "azure_vnet_site", used: 0, maximum: 0 },
+		{ category: "objects", key: "gcp_vpc_site", used: 0, maximum: 0 },
+		{ category: "objects", key: "unused-one", used: 0, maximum: 1 },
+		{ category: "objects", key: "unused-two", used: 0, maximum: 2 },
+		{ category: "objects", key: "global_log_receiver", used: 3, maximum: 5 },
+		{ category: "objects", key: "origin_pool", used: 9, maximum: 10 },
+		{ category: "objects", key: "certificate", used: 1, maximum: 1 },
+		{ category: "resources", key: "compute", used: 9.75, maximum: 10 },
+		{ category: "objects", key: "custom-over-zero", used: 1, maximum: 0 },
+		{ category: "objects", key: "custom-exhausted", used: 2, maximum: 2 },
+		{ category: "objects", key: "usage-missing", used: null, maximum: 0 },
+		{ category: "objects", key: "conflicting", used: 0, maximum: 0, comparison: { outcome: "conflict" } },
+		{ category: "objects", key: "uncapped", used: 0, maximum: -1 },
+	];
+	expect(rows.map(quotaStatus)).toEqual([
+		"No quota allocated",
+		"No quota allocated",
+		"No quota allocated",
+		"Available",
+		"Available",
+		"Tight",
+		"Tight",
+		"Exhausted",
+		"Tight",
+		"Usage above zero limit",
+		"Exhausted",
+		"Unknown",
+		"Conflict",
+		"No finite cap",
+	]);
+	const priority = [
+		"certificate",
+		"origin_pool",
+		"custom-over-zero",
+		"custom-exhausted",
+		"compute",
+		"global_log_receiver",
+	];
+	expect(
+		sortQuotaRows(rows, "Priority")
+			.slice(0, priority.length)
+			.map(row => row.key),
+	).toEqual(priority);
+	const observation = { ...report, rows, key: undefined, count: undefined, inventory: undefined };
+	const card = Bun.stripANSI(renderQuotaCard(observation, 120).join("\n"));
+	const csv = serializeTenantQuotaReport(observation, "csv");
+	for (const output of [card, csv]) {
+		expect(priority.map(key => output.indexOf(key))).toEqual(
+			priority.map(key => output.indexOf(key)).sort((a, b) => a - b),
+		);
+		expect(output.indexOf("global_log_receiver")).toBeLessThan(output.indexOf("aws_vpc_site"));
+	}
+	expect(card).toContain("No quota allocated");
+	expect(card).toContain("AWS VPC sites");
+	expect(csv).toContain('"aws_vpc_site","No quota allocated",0,0,0');
+	expect(csv).toContain('"custom-over-zero","Usage above zero limit",1,0,0');
+	expect(JSON.parse(serializeTenantQuotaReport(observation, "json"))).toEqual({
+		version: 1,
+		report: JSON.parse(JSON.stringify(observation)),
+	});
+	const browser = new TenantQuotaReportComponent(
+		observation,
+		() => {},
+		() => 15,
+	);
+	browser.handleInput("\r");
+	browser.handleInput("no quota allocated");
+	browser.handleInput("\r");
+	const inspected = Bun.stripANSI(browser.render(40).join("\n"));
+	expect(inspected).toContain("aws_vpc_site");
+	expect(inspected).toContain("No quota allocated");
+});
+
 test("chat card renders every captured counter at each width and theme", async () => {
 	const rows: TenantQuotaReport["rows"] = [
-		{ category: "objects", key: "exhausted-counter", used: 0, maximum: 0 },
+		{ category: "objects", key: "exhausted-counter", used: 5, maximum: 5 },
 		{ category: "objects", key: "tight-a", used: 9, maximum: 10 },
 		{ category: "objects", key: "tight-b", used: 18, maximum: 20 },
 		{ category: "objects", key: "unknown-counter", used: null, maximum: null },
@@ -124,8 +205,6 @@ test("chat card renders every captured counter at each width and theme", async (
 					const plain = body.join("\n");
 					expect(plain).toContain("1 exhausted");
 					expect(plain).toContain("3 tight");
-					expect(plain).toContain("1 unknown");
-					expect(plain).toContain("1 no finite cap");
 					expect(plain).toContain("457 counters captured");
 					expect(plain).toContain("/tenant-quotas --last");
 					expect(plain).toMatch(/Objects +213 +Returned/);

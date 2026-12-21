@@ -4,7 +4,6 @@ import {
 	type QuotaCategory,
 	type QuotaEndpoint,
 	type QuotaRow,
-	quotaHeadroom,
 	readTenantQuotas,
 	SingleAttemptTransport,
 } from "@f5-sales-demo/xcsh-f5-core";
@@ -102,38 +101,6 @@ export interface TenantQuotaReport {
 	key?: string;
 	category?: QuotaCategory;
 	inventory?: { namespace: string; count?: number; more?: boolean; status?: number };
-}
-
-export function quotaIsTight(row: QuotaRow, remaining: number): boolean {
-	return (row.category === "objects" && remaining <= 2) || remaining <= (row.maximum ?? 0) * 0.1;
-}
-
-export function quotaObjectPressure(rows: readonly QuotaRow[]) {
-	const objects = rows.filter(row => row.category === "objects");
-	let available = 0;
-	let uncapped = 0;
-	let unknown = 0;
-	const ordered = objects
-		.flatMap(row => {
-			const remaining = row.comparison?.outcome === "conflict" ? undefined : quotaHeadroom(row);
-			if (remaining !== undefined) {
-				if (quotaIsTight(row, remaining)) return [{ row, remaining }];
-				available++;
-			} else if (row.maximum === -1 && row.comparison?.outcome !== "conflict") {
-				uncapped++;
-			} else {
-				unknown++;
-			}
-			return [];
-		})
-		.sort((a, b) => a.remaining - b.remaining || a.row.key.localeCompare(b.row.key));
-	return {
-		exhausted: ordered.filter(item => item.remaining === 0).map(item => item.row),
-		tight: ordered.filter(item => item.remaining > 0).map(item => item.row),
-		available,
-		uncapped,
-		unknown,
-	};
 }
 
 export function validateTenantQuotaQuery(query: TenantQuotaQuery): string | undefined {
@@ -273,36 +240,8 @@ export async function queryTenantQuotas(
 	};
 }
 
-function showNumber(value?: number | null): string {
-	return value == null ? "unknown" : String(value);
-}
-
-function formatRow(row: QuotaRow): string {
-	if (row.category === "apis")
-		return `${row.key} · rate ${showNumber(row.rate)} ${row.unit ?? "(unit unknown)"} · burst ${showNumber(row.burst)}`;
-	const limit = row.maximum === -1 ? "No finite limit reported" : showNumber(row.maximum);
-	const used = `${row.key} · used ${showNumber(row.used)} · limit ${limit}`;
-	return row.category === "objects" ? `${used} · remaining ${showNumber(quotaHeadroom(row))}` : used;
-}
-
 export function endpointStatus(endpoint: QuotaEndpoint): string {
 	return endpoint.status !== undefined ? `HTTP ${endpoint.status}` : (endpoint.failure ?? "unknown");
-}
-
-export function formatTenantQuotaScope(report: TenantQuotaReport): string[] {
-	return [
-		`Tenant ${report.tenant} · tenant-wide`,
-		...(report.targetNamespace ? [`Selected namespace ${report.targetNamespace}`] : []),
-		`Observed ${report.observedAt} · ${report.completeness}`,
-	];
-}
-
-function formatCapacity(report: TenantQuotaReport): string[] {
-	if (report.count === undefined) return [];
-	const remaining = quotaHeadroom(report.rows[0]);
-	const verdict =
-		remaining === undefined ? "Capacity unknown" : remaining >= report.count ? "Fits" : "Insufficient capacity";
-	return [`${verdict} · requested ${report.count}`];
 }
 
 export function formatInventory(report: TenantQuotaReport): string[] {
@@ -313,81 +252,6 @@ export function formatInventory(report: TenantQuotaReport): string[] {
 			? `Namespace inventory for ${namespace} · unavailable${status ? ` (HTTP ${status})` : ""}${status === 403 ? " · access denied" : ""}`
 			: `Namespace inventory for ${namespace} · ${count} visible on the returned page${more ? " · more pages available" : ""}`,
 	];
-}
-
-export function formatComparison(report: TenantQuotaReport): string[] {
-	if (!report.verifyLimits || !report.limits) return [];
-	const row = report.key ? report.rows[0] : undefined;
-	const comparison = row?.comparison;
-	const outcome =
-		comparison?.outcome === "agrees"
-			? "Comparison verified"
-			: comparison?.outcome === "conflict"
-				? "Comparison unverified · endpoints disagree"
-				: "Comparison unverified";
-	const withMaximum = row && row.category !== "apis";
-	const usage = withMaximum ? ` · maximum ${showNumber(comparison?.usageMaximum)}` : "";
-	const configured = withMaximum ? ` · maximum ${showNumber(comparison?.configuredMaximum)}` : "";
-	return [
-		outcome,
-		`Usage endpoint · ${endpointStatus(report.usage)}${usage}`,
-		`Limits endpoint · ${endpointStatus(report.limits)}${configured}`,
-	];
-}
-
-export function formatTenantQuotaDetails(report: TenantQuotaReport, includeScope = false): string {
-	const lines = [
-		...(includeScope
-			? [...formatTenantQuotaScope(report), ...formatCapacity(report), ...formatInventory(report), ""]
-			: []),
-		...(report.verifyLimits
-			? formatComparison(report)
-			: [
-					`Usage endpoint · ${endpointStatus(report.usage)}`,
-					...(report.limits ? [`Limits endpoint · ${endpointStatus(report.limits)}`] : []),
-				]),
-	];
-	for (const category of QUOTA_CATEGORIES) {
-		const rows = report.rows.filter(row => row.category === category);
-		if (rows.length) lines.push("", category[0].toUpperCase() + category.slice(1), ...rows.map(formatRow));
-	}
-	return lines.join("\n");
-}
-
-export function formatTenantQuotaSummary(report: TenantQuotaReport): string {
-	const lines = formatTenantQuotaScope(report);
-	if (report.key) {
-		const row = report.rows[0];
-		lines.push(...formatCapacity(report));
-		const unavailable = report.usage.status === 200 ? "quota counter unavailable" : "quota counter could not be read";
-		lines.push(row ? formatRow(row) : `${report.key} · ${unavailable}`);
-		lines.push(...formatComparison(report));
-	} else {
-		if (report.usage.status !== 200) {
-			lines.push(`Usage endpoint · ${endpointStatus(report.usage)}`);
-		} else {
-			lines.push(
-				QUOTA_CATEGORIES.filter(category => !report.category || report.category === category)
-					.map(category => {
-						const label = category === "apis" ? "API limits" : category;
-						return report.missingCategories?.includes(category)
-							? `${label} unavailable`
-							: `${report.rows.filter(row => row.category === category).length} ${label}`;
-					})
-					.join(" · "),
-			);
-		}
-		const { exhausted, tight, available, uncapped, unknown } = quotaObjectPressure(report.rows);
-		if (exhausted.length || tight.length) {
-			lines.push(`${exhausted.length} exhausted · ${tight.length} tight`);
-			if (exhausted.length) lines.push("Exhausted object quota counters", ...exhausted.map(formatRow));
-			if (tight.length) lines.push("Tight object quota counters", ...tight.map(formatRow));
-		}
-		if (available || uncapped || unknown)
-			lines.push(`Other object quotas · ${available} available · ${unknown} unknown · ${uncapped} no finite cap`);
-	}
-	lines.push(...formatInventory(report));
-	return lines.join("\n");
 }
 
 export function parseTenantQuotaArgs(args: string): TenantQuotaQuery {
