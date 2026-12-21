@@ -1,5 +1,8 @@
 #!/usr/bin/env bun
+import { assertSourceDevelopmentAllowed } from "../../../scripts/managed-mac-development";
 import { getPrototypeIdentity } from "./prototype-identity";
+
+assertSourceDevelopmentAllowed("CLI source execution");
 
 const prototype = getPrototypeIdentity();
 if (prototype && process.argv[2] === "--prototype-identity") {

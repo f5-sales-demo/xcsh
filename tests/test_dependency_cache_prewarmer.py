@@ -68,6 +68,7 @@ case "$1" in
     printf '%s\\n' "$*" >> "$TRACE"
     if [ "${{DAMAGE_LOCK:-0}}" = 1 ]; then printf 'changed' > "$3/bun.lock"; fi
     ;;
+  */scripts/managed-mac-development.ts) ;;
   scripts/ensure-dev-documentation.ts) echo 'corpus fixture unavailable' >&2; exit 97 ;;
   *) exit 2 ;;
 esac
