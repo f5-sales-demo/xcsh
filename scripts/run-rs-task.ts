@@ -3,6 +3,7 @@
 import { $ } from "bun";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
+import { assertSourceDevelopmentAllowed } from "./managed-mac-development";
 
 const RUST_AFFECTING_FILE_NAMES = [
 	"Cargo.toml",
@@ -59,6 +60,7 @@ if (import.meta.main) {
 		process.exit(0);
 	}
 
+	if (taskName !== "fmt:rs") assertSourceDevelopmentAllowed("native Rust checks");
 	const manifests = await discoverRustManifests(repoRoot);
 	for (const manifest of manifests) {
 		for (const command of TASK_COMMANDS[taskName]) {

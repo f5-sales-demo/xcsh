@@ -3,6 +3,7 @@ set -euo pipefail
 
 workspace=$(cd "${1:-.}" && pwd)
 scripts_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+bun "$scripts_root/scripts/managed-mac-development.ts"
 expected_bun=$(python3 "$scripts_root/scripts/resolve_toolchains.py" \
   --project-bun-version --package-json "$workspace/package.json")
 for selected_bun in "${XCSH_EXPECTED_BUN_VERSION:-}" "${BUN_VERSION:-}"; do

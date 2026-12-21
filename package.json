@@ -12,8 +12,8 @@
 	],
 	"scripts": {
 		"prototype:mac": "bun scripts/prototype-mac.ts",
-		"test:prototype": "python3 -m unittest discover -s tests -p test_mac_prototype.py && bun test tests/mac-prototype-identity.test.ts",
-		"install:dev": "bun install && bun --cwd=packages/coding-agent link && bun --cwd=packages/ai link && bun run ensure:dependencies",
+		"test:prototype": "python3 -m unittest discover -s tests -p test_mac_prototype.py && bun test tests/mac-prototype-identity.test.ts tests/managed-mac-development.test.ts",
+		"install:dev": "bun scripts/managed-mac-development.ts && bun install && bun --cwd=packages/coding-agent link && bun --cwd=packages/ai link && bun run ensure:dependencies",
 		"check:dependencies": "bun scripts/check-installed-dependencies.ts",
 		"ensure:dependencies": "bun scripts/check-installed-dependencies.ts --repair",
 		"dev": "bun run ensure:dependencies && bun scripts/ensure-dev-documentation.ts && bun scripts/ensure-dev-native.ts && bun --preload ./scripts/dev-vertex-credentials.ts packages/coding-agent/src/cli.ts",

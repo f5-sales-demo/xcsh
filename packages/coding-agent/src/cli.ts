@@ -1,15 +1,26 @@
 #!/usr/bin/env bun
-import { APP_NAME, initI18n, MIN_BUN_VERSION, registerLocales, t, VERSION } from "@f5-sales-demo/pi-utils";
-/**
- * CLI entry point — registers all commands explicitly and delegates to the
- * lightweight CLI runner from pi-utils.
- */
-import { CliUsageError, run } from "@f5-sales-demo/pi-utils/cli";
-import { installCliOutputHandlers, writeCliOutput } from "@f5-sales-demo/pi-utils/cli-output";
-import { commands } from "./cli/built-in-commands";
-import { validateInlineFlagSyntax } from "./cli/flag-spec";
-import { findPrefixedCommand, launchFlagScopeMessage } from "./cli/root-command-routing";
-import { locales } from "./locales/index";
+import { assertSourceDevelopmentAllowed } from "../../../scripts/managed-mac-development";
+
+assertSourceDevelopmentAllowed("CLI source execution");
+
+// Resolve the workspace and native imports only after checking the host.
+const [
+	{ APP_NAME, initI18n, MIN_BUN_VERSION, registerLocales, t, VERSION },
+	{ CliUsageError, run },
+	{ installCliOutputHandlers, writeCliOutput },
+	{ commands },
+	{ validateInlineFlagSyntax },
+	{ findPrefixedCommand, launchFlagScopeMessage },
+	{ locales },
+] = await Promise.all([
+	import("@f5-sales-demo/pi-utils"),
+	import("@f5-sales-demo/pi-utils/cli"),
+	import("@f5-sales-demo/pi-utils/cli-output"),
+	import("./cli/built-in-commands"),
+	import("./cli/flag-spec"),
+	import("./cli/root-command-routing"),
+	import("./locales/index"),
+]);
 
 installCliOutputHandlers();
 

@@ -2,6 +2,7 @@
 
 import { $, Glob } from "bun";
 import * as path from "node:path";
+import { assertSourceDevelopmentAllowed } from "./managed-mac-development";
 
 type LockWorkspace = {
 	dependencies?: Record<string, string>;
@@ -29,6 +30,7 @@ const prepublicationPackageJsonGlob = new Glob("packages/natives/npm/*/package.j
 
 if (import.meta.main) {
 	const repair = process.argv.includes("--repair");
+	if (repair) assertSourceDevelopmentAllowed("dependency repair");
 	let lock = await readLockFile(repoRoot);
 	let mismatches = await inspectDependencyInstall(repoRoot, lock);
 

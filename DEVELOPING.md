@@ -26,6 +26,24 @@ Fork: `@f5-sales-demo/xcsh` | Upstream: `can1357/oh-my-pi`
 
 ## Prerequisites
 
+On an F5-managed MacBook, edit source and use Git locally. Run dependency
+bootstrap, xcsh source commands, macOS native builds and tests over SSH on the
+personal ARM64 iMac (`ssh imac`). Run Linux native work on Ubuntu. Prepare
+[signed Mac prototypes](docs/mac-prototypes.md) on the iMac for managed MacBook
+testing.
+
+For the managed MacBook account, create the source development marker once.
+
+```sh
+mkdir -p ~/.config/xcsh
+touch ~/.config/xcsh/managed-mac-development
+```
+
+The marker stops development commands before dependency repair or native
+compilation and loading. The signed prototype workflow still runs locally.
+Run LiteLLM checks on the managed MacBook and public AI or subscription checks
+on the personal iMac, Ubuntu or NUC.
+
 | Tool | Minimum version | Verify |
 | --- | --- | --- |
 | `bun` | The stable version in `package.json` (`packageManager`) | `bun --version` |
@@ -99,6 +117,11 @@ src/
 ---
 
 ## Setup
+
+Select the execution host before bootstrapping a worktree. On the managed
+MacBook, use `ssh imac` for the bootstrap and source commands below. You can
+keep the edited worktree on the MacBook and pass its exact path to the signed
+prototype workflow.
 
 ### 1. Create a GitHub issue
 

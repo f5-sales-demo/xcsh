@@ -142,7 +142,7 @@ with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()),mode="r:") as arch
             ["python3", "-c", code, self.task_root(), *sorted(allowed)], input_data=data
         )
 
-    def action(self, name: str, *args: str) -> bytes:
+    def action(self, name: str, *args: str, stdout: BinaryIO | None = None) -> bytes:
         """Invoke a worker operation within the owned remote task."""
         return self.call(
             [
@@ -152,7 +152,8 @@ with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()),mode="r:") as arch
                 "--root",
                 self.task_root(),
                 *args,
-            ]
+            ],
+            stdout=stdout,
         )
 
     def export(self, target: Path, kind: str = "results") -> None:
@@ -209,6 +210,15 @@ def candidate_receipt(directory: Path) -> Json:
     return receipt
 
 
+def report_stage(receipt: Json, stage: str) -> None:
+    """Emit the candidate identity before a command can trigger device enforcement."""
+    print(
+        f"Prototype {receipt['identity']['build_id']} ({receipt['publisher']}) — {stage}",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 def verify_app(app: Path, receipt: Json) -> None:
     """Verify the sealed app and every file against its receipt."""
     expected = {r["path"]: r["sha256"] for r in receipt["files"]}
@@ -233,6 +243,7 @@ def verify_app(app: Path, receipt: Json) -> None:
     for file in (app / "Contents/libexec").iterdir():
         verify_signature(file)
     run(["xcrun", "stapler", "validate", app])
+    report_stage(receipt, "Gatekeeper app assessment")
     run(["spctl", "--assess", "--type", "execute", app])
 
 
@@ -325,6 +336,7 @@ def mounted_candidate(directory: Path, receipt: Json, scratch: Path) -> Iterator
     """Assess the signed image, then verify its mounted app without executing it."""
     set_verified_publisher(directory, receipt)
     dmg = directory / "candidate.dmg"
+    report_stage(receipt, "Gatekeeper disk image assessment")
     run(
         [
             "spctl",
@@ -377,6 +389,8 @@ def install(directory: Path, receipt: Json, scratch: Path) -> None:
                 run(["ditto", app, staged])
                 verify_app(staged, receipt)
                 staged.rename(installed)
+    stage = "runtime smoke"
+    report_stage(receipt, stage)
     try:
         smoke(
             directory / APP_NAME / "Contents/MacOS/xcsh-darwin-arm64", receipt, scratch
@@ -387,14 +401,16 @@ def install(directory: Path, receipt: Json, scratch: Path) -> None:
             {
                 "build_id": receipt["identity"]["build_id"],
                 "publisher": receipt["publisher"],
+                "stage": stage,
                 "error": str(error) or type(error).__name__,
                 "release_condition": "remove after successful smoke or candidate release",
             },
         )
         print(
-            f"Prototype smoke stopped for {receipt['identity']['build_id']} ({receipt['publisher']}). "
-            "Smoke acceptance is incomplete.",
+            f"Prototype smoke stopped for {receipt['identity']['build_id']} ({receipt['publisher']}) "
+            f"during {stage}. Smoke acceptance is incomplete.",
             file=sys.stderr,
+            flush=True,
         )
         raise
     receipt["gates"]["macbook_smoke"] = True
@@ -536,6 +552,8 @@ candidate_fd = os.open(directory, os.O_RDONLY)
 fcntl.flock(candidate_fd, fcntl.LOCK_SH)
 os.set_inheritable(candidate_fd, True)
 binary = directory / "xcsh Prototype.app/Contents/MacOS/xcsh-darwin-arm64"
+publisher = receipt.get("publisher", "publisher unavailable in legacy receipt")
+print(f"Prototype {build} ({publisher}) — launcher execution", file=sys.stderr, flush=True)
 os.execv(str(binary), [str(binary), *sys.argv[1:]])
 """.replace("STORE", repr(str(store.resolve())))
     with tempfile.TemporaryDirectory(prefix=".launcher-", dir=bin_dir) as scratch:
@@ -589,6 +607,7 @@ def parse_arguments() -> argparse.Namespace:
         default=Path.home() / ".codex/skills/cross-host-cli/scripts/safe-ssh-exec",
     )
     args = parser.parse_args()
+    args.bin_dir = args.bin_dir.expanduser().resolve()
     if not args.source and not any(
         (
             args.preflight,
@@ -658,10 +677,10 @@ def selected_candidate(args: argparse.Namespace, store: Path) -> str:
     directory, receipt = managed_directory(store, args.select)
     if receipt["gates"]["macbook_smoke"] is not True:
         _abort(ValueError, "Cannot select an unverified candidate")
-    verify_app(directory / APP_NAME, receipt)
     if not receipt.get("publisher"):
         set_verified_publisher(directory, receipt)
         atomic_json(directory / "receipt.json", receipt)
+    verify_app(directory / APP_NAME, receipt)
     return str(args.select)
 
 
@@ -742,7 +761,7 @@ def compile_remote(
         flush=True,
     )
     try:
-        builder.action("build", "--config", args.config)
+        builder.action("build", "--config", args.config, stdout=sys.stdout.buffer)
     finally:
         builder.export(scratch / "build-export.tar")
         unpack_export(scratch / "build-export.tar", scratch)
@@ -915,12 +934,8 @@ def manage_candidates(args: argparse.Namespace, store: Path) -> None:
         launcher(store, args.bin_dir)
         atomic_json(store / "selection.json", selection)
         prune(store, selection)
-        print(
-            "Selected "
-            + current
-            + "; launch with "
-            + str(args.bin_dir / "xcsh-prototype")
-        )
+        print(f"Selected prototype {current} in {store}")
+        print(f"Launcher: {args.bin_dir / 'xcsh-prototype'}")
         print(
             "Artifact and macOS smoke gates passed. Record feature acceptance after testing the intended change."
         )
