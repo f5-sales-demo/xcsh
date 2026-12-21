@@ -9,7 +9,9 @@ import { EventController } from "../src/modes/controllers/event-controller";
 import { getThemeByName, setThemeInstance } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
 import { UiHelpers } from "../src/modes/utils/ui-helpers";
-import { formatTenantQuotaSummary, type TenantQuotaReport } from "../src/services/tenant-quotas";
+import { formatTenantQuotaSummary } from "../src/services/tenant-quota-report";
+import type { TenantQuotaReport } from "../src/services/tenant-quotas";
+import { convertToLlm } from "../src/session/messages";
 import type { SessionContext } from "../src/session/session-manager";
 
 const call = { type: "toolCall", id: "quota-1", name: "xcsh_tenant_quotas", arguments: {} } as const;
@@ -252,6 +254,33 @@ test("the local report completion neither flashes in live chat nor reappears on 
 	expect(transcript).toContain(overview.observedAt);
 	expect(transcript).toContain("Selected namespace application");
 	expect(displayed).toEqual([sender, interpretation]);
+});
+
+test("restored model evidence is regenerated without changing or reviving journal output", () => {
+	const oldSummary = "1 exhausted\naws_vpc_site · used 0 · limit 0 · remaining 0";
+	const oldResult: ToolResultMessage = {
+		...result,
+		details: {
+			...report,
+			key: undefined,
+			count: undefined,
+			rows: [{ category: "objects", key: "aws_vpc_site", used: 0, maximum: 0 }],
+		},
+		content: [{ type: "text", text: oldSummary }],
+	};
+	const toolCall = { ...makeReply(""), content: [call], stopReason: "toolUse" as const };
+	const local = { ...makeReply(oldSummary), preparedAnswerFor: call.name };
+	const messages = [toolCall, oldResult, local];
+	const before = JSON.stringify(messages);
+	const projected = convertToLlm(messages);
+	expect(projected).toHaveLength(2);
+	expect(projected[1].content).toEqual([{ type: "text", text: formatTenantQuotaSummary(oldResult.details) }]);
+	expect(JSON.stringify(projected)).toContain("No quota allocated");
+	expect(JSON.stringify(projected)).not.toContain("1 exhausted");
+	expect(JSON.stringify(messages)).toBe(before);
+
+	const pruned = { ...oldResult, prunedAt: 4, content: [{ type: "text" as const, text: "[Output truncated]" }] };
+	expect(convertToLlm([toolCall, pruned, local]).map(message => message.content)).toEqual([[call], pruned.content]);
 });
 
 test("an exact comparison echo is omitted from restored display and preserved in the journal", () => {

@@ -39,7 +39,17 @@ USAGE = "/api/web/namespaces/system/quota/usage"
 LIMITS = "/api/web/namespaces/system/quota/limits"
 REPORT_CASE = "polite-report-card"
 REPORT_PROMPT = "can you show me the tenant quota report"
+PRESSURE_CASE = "quota-capacity-pressure"
+PRESSURE_PROMPT = "give me a quota report"
 TIGHT_COUNTERS = {"tight-cert": 1, "tight-http": 2, "tight-tcp": 3}
+PRESSURE_TIGHT_COUNTERS = {"origin_pool": 1, "global_log_receiver": 2}
+PRESSURE_ORDER = (
+    "certificate",
+    "origin_pool",
+    "custom-over-zero",
+    "custom-exhausted",
+    "global_log_receiver",
+)
 REPORT_ACTION: Json = {"fixture": REPORT_CASE, "tenant": "alpha", "namespace": "demo"}
 REPORT_CONVERSATION: Json = {
     "id": REPORT_CASE,
@@ -57,6 +67,31 @@ REPORT_CONVERSATION: Json = {
                 "remaining headroom, one per line. Do not make another read."
             ),
             "action": {"interpretation": True, **REPORT_ACTION},
+            "allowedCalls": [],
+        },
+    ],
+}
+PRESSURE_ACTION: Json = {
+    "fixture": "pressure-report",
+    "tenant": "alpha",
+    "namespace": "demo",
+}
+PRESSURE_CONVERSATION: Json = {
+    "id": PRESSURE_CASE,
+    "turns": [
+        {
+            "user": PRESSURE_PROMPT,
+            "action": {"query": {}, **PRESSURE_ACTION},
+            "verdict": "1 above zero limit · 2 exhausted · 2 tight",
+            "allowedCalls": [f"GET {USAGE}"],
+        },
+        {
+            "user": (
+                "Using only the captured quota report, interpret the tight quotas. "
+                "Name both exact keys and their remaining headroom and recommend "
+                "which one to review first."
+            ),
+            "action": {"interpretation": True, **PRESSURE_ACTION},
             "allowedCalls": [],
         },
     ],
@@ -107,6 +142,30 @@ def verdict_matches(expected: str, actual: str) -> bool:
     return normalized(expected) in normalized(actual) or (
         expected == "Which exact object quota key"
         and "Which quota and quantity should I check" in actual
+    )
+
+
+def interpretation_counters(turn: Json) -> dict[str, int]:
+    """Return the captured tight counters expected in the interpretation."""
+    if turn["action"]["fixture"] == PRESSURE_ACTION["fixture"]:
+        return PRESSURE_TIGHT_COUNTERS
+    return TIGHT_COUNTERS
+
+
+def pressure_evidence_matches(evidence: str) -> bool:
+    """Check the two pressure groups and the neutral site allocations."""
+    positions = [evidence.find(key) for key in PRESSURE_ORDER]
+    return (
+        positions == sorted(positions)
+        and all(position >= 0 for position in positions)
+        and "No quota allocated · 3" in evidence
+        and all(
+            any(
+                line.startswith(f"{site} ·") and "No quota allocated" in line
+                for line in evidence.splitlines()
+            )
+            for site in ("aws_vpc_site", "azure_vnet_site", "gcp_vpc_site")
+        )
     )
 
 
@@ -208,16 +267,21 @@ class QuotaFixture(Fixture):
                 for part in message["content"]
                 if part.get("type") == "tool_result"
             )
-            if not all(name in evidence for name in TIGHT_COUNTERS):
+            counters = interpretation_counters(self.turn)
+            if not all(name in evidence for name in counters) or (
+                counters == PRESSURE_TIGHT_COUNTERS
+                and not pressure_evidence_matches(evidence)
+            ):
                 return message_events(
-                    body["model"], text="Missing named tight quota evidence."
+                    body["model"],
+                    text="Missing quota classification or priority evidence.",
                 )
             rows = "\n".join(
-                f"{name} has {left} remaining" for name, left in TIGHT_COUNTERS.items()
+                f"{name} has {left} remaining" for name, left in counters.items()
             )
             return message_events(
                 body["model"],
-                text=f"{rows}\nRequest a higher limit for tight-cert first.",
+                text=f"{rows}\nRequest a higher limit for {next(iter(counters))} first.",
             )
         for message in reversed(messages[latest + 1 :]):
             if isinstance(message["content"], list):
@@ -268,7 +332,9 @@ def verify_resolved(turn: Json, details: Json) -> None:
         fail("quota report disagreed with the selected conversation namespace")
 
 
-def verify_interpretation(final: Json, messages: list[Json]) -> None:
+def verify_interpretation(
+    final: Json, messages: list[Json], counters: dict[str, int]
+) -> None:
     """Require model output with exact named evidence and a recommendation."""
     if (
         final.get("preparedAnswerFor")
@@ -279,7 +345,7 @@ def verify_interpretation(final: Json, messages: list[Json]) -> None:
     if any(message["role"] == "toolResult" for message in messages):
         fail("quota interpretation accessed a tool instead of using captured evidence")
     answer = text_content(final)
-    for name, remaining in TIGHT_COUNTERS.items():
+    for name, remaining in counters.items():
         if not re.search(rf"{re.escape(name)}[^\d\n]*{remaining}\b", answer):
             fail(
                 "provider interpretation omitted a tight counter or its exact headroom"
@@ -292,12 +358,17 @@ def verify_interpretation(final: Json, messages: list[Json]) -> None:
         fail("provider interpretation omitted an actionable recommendation")
 
 
-def verify_report_card(terminal: Terminal, result: Json) -> int:
+def verify_report_card(terminal: Terminal, result: Json, turn: Json) -> int:
     """Open the quota card and account for every captured row while scrolling."""
     keys = [row["key"] for row in result["details"]["rows"]]
     terminal.wait(lambda: "Show details" in terminal.screen.text(), "folded-quota-card")
     if "Tenant quota report" in terminal.screen.text():
         fail("folded quota card showed the full report")
+    if turn["user"] == PRESSURE_PROMPT and not (
+        "2 tight" in terminal.screen.text()
+        and "Partial quota data" in terminal.screen.text()
+    ):
+        fail("folded quota card omitted pressure or partial coverage")
     terminal.send("\x0f")
     terminal.wait(
         lambda: "Hide details" in terminal.screen.text(), "expanded-quota-card"
@@ -334,7 +405,7 @@ def verify_report_card(terminal: Terminal, result: Json) -> int:
     )
     terminal.send("\x1b")
     terminal.settle()
-    if not all(name in text_content(result) for name in TIGHT_COUNTERS):
+    if not all(name in text_content(result) for name in interpretation_counters(turn)):
         fail("quota tool omitted tight counters from the model-visible evidence")
     return len(keys)
 
@@ -377,15 +448,16 @@ def chat_turn(
         if block.get("type") == "toolCall" and block.get("name") == QUOTA_TOOL
     ]
     if turn["action"].get("interpretation"):
-        if not live_model and (not fixture.provider_prompt_seen or provider_calls < 1):
-            fail("the interpretation prompt did not reach the scripted provider")
+        if not live_model and (not fixture.provider_prompt_seen or provider_calls != 1):
+            fail("the interpretation prompt did not use exactly one provider request")
         if calls:
             fail("quota interpretation requested a fresh read")
-        verify_interpretation(final, messages)
+        counters = interpretation_counters(turn)
+        verify_interpretation(final, messages, counters)
         if not live_model:
             terminal.wait(
                 lambda: (
-                    "Request a higher limit for tight-cert first."
+                    f"Request a higher limit for {next(iter(counters))} first."
                     in terminal.screen.text()
                 ),
                 "visible-quota-interpretation",
@@ -393,7 +465,7 @@ def chat_turn(
         return {
             "localAnswer": False,
             "providerCalls": None if live_model else provider_calls,
-            "namedTightCounters": len(TIGHT_COUNTERS),
+            "namedTightCounters": len(counters),
         }
     if len(calls) != 1 or len(results) != 1 or final.get("stopReason") != "stop":
         fail("missing single quota tool execution or completed assistant reply")
@@ -406,10 +478,10 @@ def chat_turn(
     ):
         fail("expected prompt or prepared quota call missing from provider trace")
     rendered_rows = None
-    if turn["user"] == REPORT_PROMPT:
+    if turn["user"] in (REPORT_PROMPT, PRESSURE_PROMPT):
         if not local or calls[0]["arguments"]:
             fail("plain report did not use the argument-free local quota answer")
-        rendered_rows = verify_report_card(terminal, result)
+        rendered_rows = verify_report_card(terminal, result, turn)
         if not live_model and len(fixture.events.provider) != provider_start:
             fail("rendering the local quota report accessed the provider")
     if result.get("isError"):
@@ -545,7 +617,8 @@ def replay_turn(
     events = [
         r
         for r in fixture.events.requests[start:]
-        if turn["action"]["fixture"] == REPORT_CASE or quota_request(r)
+        if turn["action"]["fixture"] in (REPORT_CASE, PRESSURE_ACTION["fixture"])
+        or quota_request(r)
     ]
     expected: list[str] = turn["allowedCalls"]
     ordered = [f"{r['method']} {r['path']}" for r in events]
@@ -724,7 +797,7 @@ def conversation(
             configure_litellm(profile / "config/agent", env, live_model)
         contexts = profile / "xdg-config/xcsh/contexts"
         saved = {p.name: p.read_bytes() for p in contexts.glob("*.json")}
-        rows = 56 if case["id"] == REPORT_CASE else 40
+        rows = 56 if case["id"] in (REPORT_CASE, PRESSURE_CASE) else 40
         terminal = Terminal(args, env, cwd, private, rows=rows)
         try:
             terminal.wait(lambda: "\x1b[?2004h" in terminal.raw, "quota-input-handler")
@@ -775,9 +848,11 @@ def run_quota_matrix(
     ):
         fail("original quota corpus must contain 60 conversations and 125 turns")
     original_ids = {case["id"] for case in cases}
-    cases.append(REPORT_CONVERSATION)
+    cases.extend((REPORT_CONVERSATION, PRESSURE_CONVERSATION))
     chosen = selected or (
-        [*REGRESSIONS, REPORT_CASE] if live_model else [case["id"] for case in cases]
+        [*REGRESSIONS, REPORT_CASE, PRESSURE_CASE]
+        if live_model
+        else [case["id"] for case in cases]
     )
     if len(set(chosen)) != len(chosen) or not set(chosen) <= {
         case["id"] for case in cases
