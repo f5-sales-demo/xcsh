@@ -105,7 +105,7 @@ def supports_local_requirement(kind: str, args: JSON, files: dict[str, str]) -> 
         return (
             target in files
             and match is not None
-            and (1 <= int(match[1]) <= int(match[2]) <= len(files[target].splitlines()))
+            and (1 <= int(match[1]) <= int(match[2]) <= files[target].count("\n") + 1)
         )
     return ("sel" not in args) and ((target in files) == (kind == "local"))
 
@@ -303,13 +303,14 @@ def observe_local_read(kind: str, args: JSON, trace: list[JSON], cwd: Path) -> b
             and event.get("isError") is True
             for item in event["result"]["content"]
         )
-    line_range = None
-    lines = path.read_text(encoding="utf-8").splitlines()
-    if kind == "range":
-        match = LINE_RANGE.fullmatch(args["sel"])
-        if match is None:
-            return False
-        start, stop = int(match[1]), int(match[2])
-        line_range = (start, stop, len(lines))
-        lines = lines[start - 1 : stop]
-    return text_readback(trace, cwd, target, "\n".join(lines), line_range)
+    contents = path.read_bytes().decode("utf-8")
+    if kind == "local":
+        return text_readback(trace, cwd, target, contents)
+    match = LINE_RANGE.fullmatch(args["sel"])
+    if match is None:
+        return False
+    start, stop = int(match[1]), int(match[2])
+    # The CLI splits on LF and includes a final empty line after a trailing LF.
+    lines = contents.split("\n")
+    selected = "\n".join(lines[start - 1 : stop])
+    return text_readback(trace, cwd, target, selected, (start, stop, len(lines)))

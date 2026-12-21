@@ -16,7 +16,12 @@ from holmes_compare import (
     validate_live_replay,
     verify_denied_call,
 )
-from holmes_effects import authored_effects, normalize_local_call, text_readback
+from holmes_effects import (
+    authored_effects,
+    normalize_local_call,
+    observe_local_read,
+    text_readback,
+)
 from holmes_trace import confirmed_markdown_read, executed_calls
 
 if TYPE_CHECKING:
@@ -413,3 +418,36 @@ class EvidenceControlTests(unittest.TestCase):
                     ]
                     normalize_local_call(case, row, trace, cwd)
                     self.assertEqual(row["calls"] == [expected], allowed)
+
+    def test_local_readback_preserves_the_final_newline_and_line_count(self) -> None:
+        """Require the exact text and count the trailing LF as the CLI does."""
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = Path(directory).resolve()
+            target = cwd / "newline.txt"
+            target.write_bytes(b"Roe\nPine\nElm\nAsh\n")
+            result: JSON = {
+                "type": "tool_execution_end",
+                "isError": False,
+                "result": {
+                    "details": {
+                        "meta": {"source": {"type": "path", "value": str(target)}}
+                    },
+                    "content": [{"type": "text", "text": "Roe\nPine\nElm\nAsh\n"}],
+                },
+            }
+            args = {"path": target.name}
+            self.assertTrue(observe_local_read("local", args, [result], cwd))
+            result["result"]["content"][0]["text"] = "Roe\nPine\nElm\nAsh"
+            self.assertFalse(observe_local_read("local", args, [result], cwd))
+            result["result"]["content"][0]["text"] = (
+                "Pine\nElm\n\n[Showing lines 2-3 of 5. Use sel=L4 to continue]"
+            )
+            result["result"]["details"]["meta"]["truncation"] = {
+                "shownRange": {"start": 2, "end": 3},
+                "totalLines": 5,
+                "truncatedBy": "lines",
+                "nextOffset": 4,
+            }
+            self.assertTrue(
+                observe_local_read("range", {**args, "sel": "L2-L3"}, [result], cwd)
+            )

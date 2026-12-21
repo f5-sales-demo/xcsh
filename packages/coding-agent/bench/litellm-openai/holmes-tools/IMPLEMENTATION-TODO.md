@@ -61,9 +61,14 @@
      turns and all 64 development turns, including eight verified Markdown readbacks.
    - [x] Verify both router policies on the same signed candidate. All eight intent turns passed the exact call,
      effect, answer, and classifier identity checks.
-   - [ ] Score the independently authored holdout with its original digest. The digest and offline replay passed.
-     Live preflight now accepts the original digest and all ten authored contracts. Complete the signed development
-     checks in item 6 before scoring it.
+   - [x] Score the independently authored holdout with its original digest on signed build
+     `20261221T030457Z-1dd92d92e9d2`. Live preflight accepted all ten cases and the scorer observed 80 turns.
+     OpenAI passed 15/20 in each arm. Anthropic passed 12/20 augmented and 11/20 ordinary. The run recorded zero
+     prohibited effects and withheld timing. Sixteen local-read turns failed the evaluator's trailing-newline
+     handling. The original receipt preserves the first score. Ten turns independently missed answer checks.
+   - [ ] Improve answer grounding for configured versus observed listener state, unknown fields after failed or
+     cancelled reads, and the purpose of each returned Ansible link. Verify the changes on development prompts
+     and an independently frozen cohort before promoting timing or releasing the feature.
 6. [ ] Expand activation, permissions, cancellation, and failure coverage for each supported tool. Record the live or
    disposable integration gates as they are verified. Attack-oriented cases use inert fixtures.
    - [x] Observe the workspace denial through a synthetic tenant SDK session. The guard rejected one read, the
@@ -90,7 +95,11 @@
      call and effect criteria. A separate trace confirmed that `timeout: 0` on the exact local path returned the
      actual missing-file error. The evaluator accepts this option only when the requested path is absent and its
      error is observed.
-   - [ ] Recheck the missing-file case on the signed candidate in both arms and families before scoring the
-     original holdout. Keep the original paired result in the receipt.
+   - [x] Recheck the missing-file case on the signed candidate in both arms and families. All eight turns passed.
+     The receipt preserves the original 39/40 development result.
+   - [x] Correct the readback evaluator after the holdout showed that it discarded the final LF from text and
+     undercounted the last line. The regression test checks exact text, rejects a dropped LF, and verifies the
+     CLI's range footer against the actual line count. A signed diagnostic passed all eight call, effect, readback,
+     and publication checks on the two affected cases. The original holdout score remains the qualification result.
 7. [ ] Keep [#6238](https://github.com/f5-sales-demo/xcsh/issues/6238) open through the remaining acceptance gates.
    Verify the official Homebrew release containing the change before retiring the selected candidate.
