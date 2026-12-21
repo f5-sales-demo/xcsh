@@ -44,7 +44,7 @@ const resourcePrefix = {
 	"waf-policy": "waf policy|app firewall|app_firewall",
 };
 const grammar = new Set(
-	"accept accepts allow allows apply at be before between by can checks configuration configured controls differs does ends for from has have health how http https in is it matches my names need on or order origin policy precedence require requires security send settings should supports that the then through tls to use uses waf when where which will wins with without".split(
+	"accept accepts allow allows also apply as at be before between by can checks configuration configured controls differs does ends for from has have health how http https in instead is it matches my names need now on or order origin policy precedence require requires security send settings should supports that the then through tls to too use uses waf when where which will wins with without".split(
 		" ",
 	),
 );

@@ -126,6 +126,9 @@ describe("XC configuration guidance", () => {
 		expect(
 			guidanceIntent("Would that policy reject TLS 1.2 peers?", owner.getBranch(), "original-scope"),
 		).toMatchObject({ family: "origin", goal: "tls12", target: { name: "shop-pool" } });
+		const otherLeg = guidanceIntent("Does that protect the listener too?", owner.getBranch(), "original-scope");
+		expect(otherLeg?.target).toBeUndefined();
+		expect(otherLeg?.clarification).toContain("Which HTTP load balancer");
 	});
 
 	test("keeps the selected workflow when a follow-up references a route", () => {
