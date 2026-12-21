@@ -36,11 +36,7 @@ Standard GETs retry once on 429/503. Mutations run once.
 For unfiltered inventory use `paths: ["*"]` and `params: {namespace: "*"}` across namespaces. For creator-filtered tenant inventory, list accessible namespaces, then query each relevant collection.
 Preserve confirmed-member counts and the labels `External-visible results` and `Unknown-scope results` for visibility only. Use `Resource summary:` for confirmed relationships.
 
-**Deleting resources** — For default execution requests, when asked to delete, remove, or destroy an F5 XC resource, you **MUST** call `xcsh_api`
-with `method: "DELETE"` and `path` set to the resource's API endpoint including the resource name, e.g. `DELETE
-/api/config/namespaces/{namespace}/http_loadbalancers/{name}`. Pass `namespace` and `name` via `params`. No `payload`
-is needed for standard deletes. Do NOT respond with explanatory text instead of making the DELETE call — execute the
-deletion directly.
+For deletion, call `xcsh_api` with DELETE on the documented named resource path. Supply the namespace and name via `params`. Standard deletes have no payload.
 
 **HTTP load balancer with origin pool** — when asked to create an LB routing to a named pool, use this exact payload structure (POST to `http_loadbalancers`):
 

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "774be2e001ea1795dafcc51659c91cfbafd15560",
-  "fingerprint": "f81e993091d96f13bdbcd5bb4c1058a7129c24e71fd5ef3852c4c1149f26a9e7",
+  "revision": "a4bc49aab5a634713fe00c1ddba9205fa8ae5b04",
+  "fingerprint": "5a57db36d993a976a5c021abb2d887b360578a3a05c7d691fcd6edc0c8fe5fde",
   "counts": {
     "total": 277,
     "components": 121,
@@ -11123,7 +11123,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "29ff41eba4834c5fa4777b86465c3ac68423a8745711da5d4137759f8df21ff8",
+      "sha256": "604544f9e54dbc9be32e8179fcd68cb28893e1ba4c33ca2d2fe59c353ac20796",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -11857,7 +11857,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "resources",
-      "sha256": "390170112ec92f56b452f1112ccdd406f50d70eb9063453caf2a89423d4ecc30",
+      "sha256": "af9badd5c809c5aaae77a65e41896ca2edd14715721e2d6f2fa40c39d878a4b8",
       "exports": [
         "getKindCompletions",
         "handleResourceCommand"
@@ -12614,7 +12614,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "23848f375c4dc55f959c41c9f836745afb3940ae5b2e894cc6bc37691f7f4f0d",
+      "sha256": "be684d6d9e0de0546053ce6a230624693ad56e0d93c166b3aed69a6a9f62d16d",
       "exports": [
         "ParsedReadUrlTarget",
         "ReadUrlToolDetails",
@@ -13284,7 +13284,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "1b2d73a4b72aa200cc49be539cfd0780fa0f2cfa08b314b7f8b14bcb7f3638eb",
+      "sha256": "e94df405b6904b3862aab974b8eee3067ea758fc8a010384b511f41ebf625967",
       "exports": [
         "ReadTool",
         "ReadToolDetails",
@@ -15230,7 +15230,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "fd045504d15ac9b3656b5cd0c465298927a42548f5312672905fa8013ed2af5a",
+      "sha256": "6012e5e9ee9758933c9e3696dc22abb89e939372290ea1839bfc9002abb6707c",
       "exports": [
         "xcshApiToolRenderer",
         "xcshApiTranscriptView"
@@ -17793,6 +17793,7 @@
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
         "packages/coding-agent/test/workflow-action-pins.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
+        "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-indicators.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
