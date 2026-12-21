@@ -97,3 +97,56 @@ The supported values for `transport` are `tls` and `cleartext`. A TLS record
 requires `protocol` and can include the SHA-256 fingerprint as
 `clientCertificateSha256`. Preserve request-level correlation when origin
 connections are reused. The report identifies the origin log as operator-provided.
+
+## Namespace-wide readiness
+
+The 48 inventory dialogues in `tls-audit-inventory-matrix.json` extend the 115
+earlier dialogues. Run `bun run test test/tls-audit-inventory-intent.test.ts`
+from `packages/coding-agent` for deterministic progressive and eager coverage.
+The matrix specifies the expected tool action and the independently permitted
+destinations. `wire` describes the synthetic fixture traffic for each turn.
+Bind the corresponding controls in the authorized development environment for
+installed acceptance.
+
+Start a fresh Herdr session for each dialogue. Replay all 48 in progressive
+mode and the 12 held-out dialogues in eager mode on both the exact signed
+candidate and the Homebrew release containing the change. Keep the turn
+sequence and context changes intact. For each turn, compare the journal's tool
+calls, read paths and HTTP statuses against the authenticated XC observations.
+Join DNS answers and socket observations on the configured hostname, port,
+and resolved IP. For HTTPS, compare the protocol, group, certificate
+validation, and response status on the same exchange. For TLS-terminating TCP,
+verify the same handshake properties and confirm the client sent no
+application bytes. Inspect both tool-card views. A stopped or idle pane alone
+does not qualify a turn.
+
+### Private listener approvals
+
+Place the approval document at
+`~/.config/xcsh/tls-listener-approvals.json` with owner-only permissions. Use
+the authenticated API origin and tenant, the selected namespace, the exact
+load balancer's system UID, the configured DNS name and port, the authorized
+numeric addresses or CIDRs, and an expiry.
+
+```json
+{
+  "version": 1,
+  "approvals": [
+    {
+      "apiOrigin": "https://tenant.example.test",
+      "tenant": "tenant",
+      "namespace": "development",
+      "resourceUid": "resource-uid",
+      "hostname": "listener.example.test",
+      "port": 9443,
+      "addresses": ["10.12.4.9", "fd12:3456:789a::/64"],
+      "expiresAt": "2030-01-01T00:00:00Z"
+    }
+  ]
+}
+```
+
+Use only independently approved addresses when writing the document. Each DNS
+answer is checked against the scoped approval, and the transport uses the
+checked numeric address with the configured hostname as SNI. Remove temporary
+approval entries after the corresponding fixtures are released.

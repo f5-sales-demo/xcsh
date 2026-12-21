@@ -31,6 +31,7 @@ use crate::task::{self, CancelToken};
 
 const ADDRESS_LIMIT: Duration = Duration::from_secs(13);
 const HANDSHAKE_LIMIT: Duration = Duration::from_millis(1600);
+const INVENTORY_HTTPS_LIMIT: Duration = Duration::from_secs(4);
 const IO_INTERVAL: Duration = Duration::from_millis(100);
 const ALERT_WAIT: Duration = Duration::from_millis(250);
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -59,6 +60,7 @@ pub struct TlsAuditAddressOptions {
 	pub port: u16,
 	pub headers: bool,
 	pub verify_https: Option<bool>,
+	pub listener_protocol: Option<String>,
 	pub trust_pem: String,
 	pub request: Option<TlsAuditRequest>,
 }
@@ -111,6 +113,8 @@ pub struct TlsAuditHandshake {
 	pub client_certificate: String,
 	pub certificate_requested: bool,
 	pub alert: Option<u8>,
+	pub certificate_validation: Option<String>,
+	pub https_status: Option<u16>,
 }
 
 #[napi(object)]
@@ -214,12 +218,17 @@ const TLS13: Offer =
 	Offer { name: "TLS 1.3", version: Some(SslVersion::TLS1_3), groups: None, cipher: None };
 const TLS12: Offer =
 	Offer { name: "TLS 1.2", version: Some(SslVersion::TLS1_2), groups: None, cipher: None };
-const OFFERS: &[Offer] = &[
-	MODERN,
-	Offer { name: "Classical fallback", groups: Some("*X25519:P-256:P-384"), ..TLS13 },
+const HYBRID_OFFERS: [Offer; 3] = [
 	Offer { name: "X25519MLKEM768", groups: Some("X25519MLKEM768"), ..TLS13 },
 	Offer { name: "SecP256r1MLKEM768", groups: Some("SecP256r1MLKEM768"), ..TLS13 },
 	Offer { name: "SecP384r1MLKEM1024", groups: Some("SecP384r1MLKEM1024"), ..TLS13 },
+];
+const OFFERS: &[Offer] = &[
+	MODERN,
+	Offer { name: "Classical fallback", groups: Some("*X25519:P-256:P-384"), ..TLS13 },
+	HYBRID_OFFERS[0],
+	HYBRID_OFFERS[1],
+	HYBRID_OFFERS[2],
 	TLS13,
 	TLS12,
 	Offer { name: "TLS 1.1", version: Some(SslVersion::TLS1_1), ..TLS12 },
@@ -254,6 +263,7 @@ fn offer_ssl(
 	offer: Offer,
 	host: &str,
 	http: bool,
+	tcp_only: bool,
 ) -> std::result::Result<Ssl, openssl::error::ErrorStack> {
 	let mut ctx = SslContextBuilder::new(SslMethod::tls_client())?;
 	ctx.set_verify(SslVerifyMode::NONE);
@@ -276,11 +286,13 @@ fn offer_ssl(
 	if let Some(groups) = offer.groups {
 		ctx.set_groups_list(groups)?;
 	}
-	ctx.set_alpn_protos(if http {
-		b"\x08http/1.1"
-	} else {
-		b"\x02h2\x08http/1.1"
-	})?;
+	if !tcp_only {
+		ctx.set_alpn_protos(if http {
+			b"\x08http/1.1"
+		} else {
+			b"\x02h2\x08http/1.1"
+		})?;
+	}
 	let mut ssl = Ssl::new(&ctx.build())?;
 	if host.parse::<IpAddr>().is_err() {
 		ssl.set_hostname(host)?;
@@ -300,6 +312,8 @@ fn row(offer: &str, status: &str) -> TlsAuditHandshake {
 		client_certificate: "unknown".to_owned(),
 		certificate_requested: false,
 		alert: None,
+		certificate_validation: None,
+		https_status: None,
 	}
 }
 
@@ -651,6 +665,8 @@ struct Target<'a> {
 	anchors: &'a [X509],
 	request: Option<&'a TlsAuditRequest>,
 	check_redirect: bool,
+	tcp_only: bool,
+	inventory_https: bool,
 }
 
 fn probe(
@@ -663,7 +679,7 @@ fn probe(
 	if deadline <= Instant::now() {
 		return (row(offer.name, "budget exhausted"), None, None);
 	}
-	let Ok(mut ssl) = offer_ssl(offer, target.host, http) else {
+	let Ok(mut ssl) = offer_ssl(offer, target.host, http, target.tcp_only) else {
 		return (row(offer.name, "client unsupported"), None, None);
 	};
 	let mut messages = Messages::default();
@@ -692,6 +708,10 @@ fn probe(
 				None
 			};
 			let http_result = if http {
+				if target.inventory_https {
+					stream.get_mut().deadline =
+						target.deadline.min(Instant::now() + INVENTORY_HTTPS_LIMIT);
+				}
 				Some(check_headers(&mut stream, target, certificate.as_ref(), target.request))
 			} else {
 				if (inspect || offer.name == TLS13.name)
@@ -757,6 +777,57 @@ fn probe(
 	}
 }
 
+fn verify_listener(
+	target: &Target<'_>,
+	report: &mut TlsAddressAudit,
+	https: bool,
+) -> napi::Result<()> {
+	for offer in HYBRID_OFFERS {
+		for _ in 0..2 {
+			target.cancel.heartbeat()?;
+			// The group, certificate and response are evidence from this same connection.
+			let (mut row, certificate, response) = probe(target, offer, true, https);
+			row.certificate_validation = certificate.as_ref().map(|cert| {
+				if cert.chain_truncated {
+					"chain truncated".to_owned()
+				} else {
+					cert.validation.clone()
+				}
+			});
+			row.https_status = response.as_ref().and_then(|result| result.https_status);
+			let verified_tls = row.status == "negotiated"
+				&& row.protocol.as_deref() == Some("TLSv1.3")
+				&& row.group.as_deref() == Some(offer.name)
+				&& row.certificate_validation.as_deref() == Some("verified");
+			let verified = verified_tls
+				&& if https {
+					row.https_status.is_some()
+				} else {
+					!row.certificate_requested
+				};
+			let retry =
+				https && verified_tls && !row.certificate_requested && row.https_status.is_none();
+			report.handshakes.push(row);
+			if certificate.is_some() {
+				report.certificate = certificate;
+			}
+			if response.is_some() {
+				report.headers = response;
+			}
+			if verified {
+				return Ok(());
+			}
+			if !retry {
+				break;
+			}
+		}
+	}
+	target.cancel.heartbeat()?;
+	let (row, _, _) = probe(target, TLS13, false, false);
+	report.handshakes.push(row);
+	Ok(())
+}
+
 #[napi(ts_args_type = "options: TlsAuditAddressOptions, signal?: AbortSignal")]
 pub fn tls_audit_address(
 	options: TlsAuditAddressOptions,
@@ -784,6 +855,10 @@ pub fn tls_audit_address(
 		let anchors = X509::stack_from_pem(options.trust_pem.as_bytes())
 			.map_err(|_| Error::from_reason("Unable to load TLS trust bundle"))?;
 		let verify_https = options.verify_https.unwrap_or(false);
+		let listener_protocol = options.listener_protocol.as_deref();
+		if !matches!(listener_protocol, None | Some("https" | "tcp")) {
+			return Err(Error::from_reason("Invalid listener protocol"));
+		}
 		let target = Target {
 			address: SocketAddr::new(ip, options.port),
 			host: &options.host,
@@ -796,7 +871,9 @@ pub fn tls_audit_address(
 			deadline: Instant::now() + ADDRESS_LIMIT,
 			anchors: &anchors,
 			request: options.request.as_ref(),
-			check_redirect: options.headers,
+			check_redirect: options.headers && listener_protocol.is_none(),
+			tcp_only: listener_protocol == Some("tcp"),
+			inventory_https: listener_protocol == Some("https"),
 		};
 		let mut report = TlsAddressAudit {
 			address: options.address,
@@ -811,6 +888,11 @@ pub fn tls_audit_address(
 			headers: None,
 			request: None,
 		};
+		if let Some(listener_protocol) = listener_protocol {
+			verify_listener(&target, &mut report, listener_protocol == "https")?;
+			cancel.heartbeat()?;
+			return Ok(report);
+		}
 		if options.request.is_some() && !verify_https {
 			let (row, certificate, result) =
 				probe(&target, Offer { name: "Authenticated HTTPS request", ..MODERN }, true, true);

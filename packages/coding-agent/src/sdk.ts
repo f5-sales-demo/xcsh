@@ -2074,6 +2074,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
 				if (result.toolName !== "tls_audit") return;
 				const report = result.details as TlsAuditReport | undefined;
+				if (report?.schemaVersion === 1 && report.inventory && result.content[0]?.type === "text")
+					return result.content[0].text;
 				if (report?.schemaVersion === 1 && Array.isArray(report.live) && Array.isArray(report.findings))
 					return renderPreparedTlsAuditAnswer(report);
 			},

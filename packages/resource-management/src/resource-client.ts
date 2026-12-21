@@ -232,7 +232,10 @@ export class ResourceClient {
 
 		const body = result.body!;
 		const items = Array.isArray(body.items) ? (body.items as Record<string, unknown>[]) : [];
-		const listIncomplete = !Array.isArray(body.items) || (Array.isArray(body.errors) && body.errors.length > 0);
+		const listIncomplete =
+			!Array.isArray(body.items) ||
+			(Array.isArray(body.errors) && body.errors.length > 0) ||
+			Boolean(body.next_page || body.next_page_token || body.has_more === true);
 		return listIncomplete ? { items, listIncomplete } : { items };
 	}
 

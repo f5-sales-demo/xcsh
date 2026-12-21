@@ -8,7 +8,6 @@ import {
 	auditEndpoint,
 	type ConfigurationAudit,
 	classifyLive,
-	classifyPqc,
 	type LiveAudit,
 	maxTlsAuditTargets,
 	parseAuditEndpoint,
@@ -21,6 +20,9 @@ import { bindListenerEvidence, reuseListenerEvidence } from "../services/tls-aud
 import {
 	auditInventory,
 	type InventoryIntent,
+	type InventoryKind,
+	inventoryKinds,
+	inventoryResourceVerdict,
 	planInventoryProbes,
 	probeInventoryBatch,
 	unavailableInventory,
@@ -38,7 +40,7 @@ import {
 	hybridTlsQuestion,
 	identifiesDirectTlsOrigin,
 	inventoryContextQuestion,
-	inventoryScopeQuestion,
+	inventoryKindRestriction,
 	inventoryTlsIntent,
 	namedTlsContinuation,
 	otherTlsAuthority,
@@ -77,7 +79,7 @@ const schema = Type.Object(
 					Type.Literal("continue"),
 				],
 				{
-					description: "XC inventory. Verify or continue only with live scope approval.",
+					description: "XC load balancer inventory and scoped listener readiness.",
 				},
 			),
 		),
@@ -174,6 +176,10 @@ function inventorySections(report: TlsAuditReport, expanded: boolean): Section[]
 	const inventory = report.inventory!;
 	const scope = report.configurationScope;
 	const batch = report.inventoryBatch;
+	const rows = inventory.entries.map(entry => ({
+		entry,
+		...inventoryResourceVerdict(entry, report.live, batch),
+	}));
 	const sections: Section[] = [
 		fields(
 			{
@@ -181,72 +187,85 @@ function inventorySections(report: TlsAuditReport, expanded: boolean): Section[]
 				"Configuration coverage": inventory.coverage,
 				"Load balancers": String(inventory.entries.length),
 				"Live verification": batch
-					? `${report.live.length} endpoint(s) checked · ${batch.remaining.length} remaining`
+					? `${report.live.filter(row => row.addresses.length).length} authorities observed · ${batch.remaining.length} remaining`
 					: "No live handshakes in this turn",
 			},
-			"HTTP load balancer TLS inventory",
+			"Load balancer hybrid TLS readiness",
 			"divider",
 		),
 	];
-	const entries = expanded ? inventory.entries : inventory.entries.slice(0, 30);
-	const liveByName = new Map(report.live.map(live => [live.resource, live]));
-	if (entries.length)
+	const tls = rows.filter(row => row.entry.listener !== "http");
+	if (tls.length)
 		sections.push({
 			kind: "list",
-			title:
-				entries.length === inventory.entries.length
-					? "Listener configuration"
-					: "Listener configuration (first 30)",
-			items: entries.map(entry => {
-				const live = liveByName.get(entry.name);
-				const pqc = live && classifyPqc(live);
-				const completed = live?.addresses.filter(address =>
-					address.handshakes.some(handshake => handshake.status === "negotiated"),
-				).length;
-				const groups = pqc?.groups.length ? ` (${pqc.groups.join(", ")})` : "";
-				return [
-					entry.name,
-					entry.listener === "https_auto_cert"
-						? "HTTPS automatic certificate"
-						: entry.listener === "unknown"
-							? "Listener unknown"
-							: entry.listener.toUpperCase(),
-					entry.policy,
-					`TLS 1.3 ${entry.tls13} by configuration`,
-					entry.publicVip ? "Public VIP" : undefined,
-					pqc &&
-						live &&
-						`${live.target} · Hybrid group observed on ${pqc.hybrid} address(es)${groups} · ${completed} with a completed handshake · ${pqc.absent} rejected all hybrid offers · ${pqc.unverified} unverified for PQC`,
-					entry.gap,
-				]
-					.filter(Boolean)
-					.join(" · ");
-			}),
+			title: "PQC readiness by load balancer",
+			items: tls.map(({ entry, verdict, reasons, authorities }) =>
+				[
+					`${entry.name} (${entry.kind === "tcp_loadbalancer" ? "TCP" : "HTTP"} load balancer)`,
+					verdict === "yes" ? "Yes" : verdict === "no" ? "No" : "Unverified",
+					`Policy ${entry.policy ?? "unresolved"}`,
+					...reasons,
+					...authorities.map(authority => `${authority.label} · ${authority.reasons.join(". ")}`),
+				].join(" · "),
+			),
 		});
-	const gaps = [
-		...inventory.gaps,
-		...(batch?.gaps ?? []),
-		...report.live.flatMap(live => live.gaps.map(gap => `${live.target} · ${gap}`)),
-	];
-	if (gaps.length) sections.push({ kind: "list", title: "Coverage gaps", items: gaps });
-	if (batch?.remaining.length) {
+	const httpOnly = rows.filter(row => row.entry.listener === "http");
+	if (httpOnly.length)
 		sections.push({
 			kind: "list",
-			title: "Remaining HTTPS endpoints · ask to continue the batch",
+			title: "HTTP-only load balancers",
+			items: httpOnly.map(({ entry }) => `${entry.name} · No TLS listener`),
+		});
+	const gaps = [...inventory.gaps, ...(batch?.gaps ?? [])];
+	if (gaps.length) sections.push({ kind: "list", title: "Coverage gaps", items: gaps });
+	if (batch?.remaining.length)
+		sections.push({
+			kind: "list",
+			title: "Verification remaining",
 			items: batch.remaining.map(({ name, endpoint }) => `${name} · ${endpoint}`),
 		});
-	}
+	sections.push({
+		kind: "list",
+		items: [
+			"Verdicts describe hybrid TLS 1.3 readiness. Formal compliance requires a named standard and verification of its applicable controls.",
+		],
+	});
 	if (expanded) {
+		for (const { entry, authorities } of rows) {
+			if (entry.fields?.length)
+				sections.push({
+					kind: "list",
+					title: `${entry.name} · configuration fields`,
+					items: entry.fields.map(({ path, value }) => `${path} · ${value}`),
+				});
+			for (const authority of authorities.filter(row => row.addresses.length))
+				sections.push({
+					kind: "list",
+					title: `${entry.name} · ${authority.label} · address results`,
+					items: authority.addresses.map(row => `${row.address} · ${row.verdict} · ${row.reason}`),
+				});
+		}
 		for (const live of report.live) {
-			const single = {
-				...report,
-				inventory: undefined,
-				inventoryBatch: undefined,
-				live: [live],
-				configurationRequests: undefined,
-				references: [],
-			};
-			sections.push(fields({}, live.target, "divider"), ...(tlsAuditView(single, true).sections ?? []));
+			const exchanges = live.addresses.flatMap(address =>
+				address.handshakes.map(row =>
+					[
+						address.address,
+						row.offer,
+						row.status,
+						row.protocol,
+						row.group,
+						row.certificateValidation,
+						row.httpsStatus === undefined ? undefined : `HTTPS ${row.httpsStatus}`,
+						row.clientCertificate,
+						row.alert === undefined ? undefined : `TLS alert ${row.alert}`,
+					]
+						.filter(Boolean)
+						.join(" · "),
+				),
+			);
+			exchanges.push(...(live.addressGaps ?? []).map(({ address, reason }) => `${address} · ${reason}`));
+			if (exchanges.length)
+				sections.push({ kind: "list", title: `${live.target} · handshake evidence`, items: exchanges });
 		}
 		if (report.configurationRequests?.length)
 			sections.push({
@@ -686,7 +705,24 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		const continuation = question ? namedTlsContinuation(question, branch) : undefined;
 		const priorInventory = question && !continuation ? previousTlsInventory(branch, question) : undefined;
 		const inventory = question ? inventoryTlsIntent(question, !!priorInventory, mode) : args.inventory;
-		if (inventory && !continuation) return this.#executeInventory(inventory, execution, priorInventory, mode, signal);
+		if (
+			inventory &&
+			question &&
+			priorInventory?.changed &&
+			!inventoryTlsIntent(question, false, mode) &&
+			inventory !== "continue" &&
+			inventory !== "remaining"
+		)
+			return this.#clarification(inventoryContextQuestion);
+		if (inventory && !continuation)
+			return this.#executeInventory(
+				inventory,
+				execution,
+				priorInventory,
+				mode,
+				question ? inventoryKindRestriction(question) : undefined,
+				signal,
+			);
 		const continuedConfiguration = continuation?.prior.configuration;
 		const [continuedNamespace, continuedName] = continuedConfiguration?.target.split("/") ?? [];
 		if (continuation) {
@@ -1000,6 +1036,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		execution: ReturnType<typeof captureXcshToolExecution>,
 		prior: ReturnType<typeof previousTlsInventory>,
 		mode: TlsAuditReport["evidenceMode"],
+		kind: InventoryKind | undefined,
 		signal?: AbortSignal,
 	): Promise<AgentToolResult<TlsAuditReport>> {
 		const allowProbes = mode === "live";
@@ -1015,25 +1052,18 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			report.inventory = unavailableInventory("unavailable", "Activate an XC context with a valid namespace.");
 			return finish();
 		}
-		report.configurationScope = xcshRequestScope(execution, [
-			`/api/config/namespaces/${namespace}/http_loadbalancers`,
-		]);
+		report.configurationScope = xcshRequestScope(
+			execution,
+			inventoryKinds.map(kind => `/api/config/namespaces/${namespace}/${kind}s`),
+		);
 		if (
-			intent !== "list" &&
+			(intent === "continue" || intent === "remaining") &&
 			prior &&
 			(prior.changed ||
 				!prior.scope?.namespaces.includes(namespace) ||
-				(prior.scope.tenant && prior.scope.tenant !== report.configurationScope.tenant))
+				prior.scope.tenant !== report.configurationScope.tenant)
 		)
 			return this.#clarification(inventoryContextQuestion);
-		if (
-			allowProbes &&
-			(intent === "verify-all" || intent === "verify-public" || intent === "continue") &&
-			prior?.incomplete
-		)
-			return this.#clarification(
-				"The previous inventory was incomplete. Should I refresh the inventory before live verification?",
-			);
 		if (intent === "remaining" || (intent === "continue" && (!allowProbes || !prior?.batch?.remaining.length))) {
 			report.inventory = prior?.inventory ?? unavailableInventory(namespace, "No previous live verification batch.");
 			report.inventoryBatch = prior?.batch && { ...prior.batch, targets: [] };
@@ -1042,22 +1072,38 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		const cancel = signal ?? new AbortController().signal;
 		const active = AbortSignal.any([cancel, AbortSignal.timeout(35_000)]);
 		const client = auditResourceClient(execution, namespace, active, report);
+		const tenant = report.configurationScope.tenant;
 		report.inventory = client
-			? await auditInventory(client, namespace, active, signal)
+			? await auditInventory(client, namespace, active, signal, tenant)
 			: unavailableInventory(namespace, "Activate an authenticated XC context to read the load balancer inventory.");
-		if (intent === "assess") {
-			report.inventoryScopeAsked = prior?.asked || !!prior?.batch;
-			if (allowProbes && !report.inventoryScopeAsked && report.inventory.entries.some(entry => entry.endpoint)) {
-				report.clarification = inventoryScopeQuestion;
-				report.inventoryScopeAsked = true;
-			}
-		} else if (allowProbes && intent !== "list") {
+		if (allowProbes && intent !== "list" && intent !== "assess" && client) {
+			const api = new URL(execution.environment.XCSH_API_URL!);
+			const scope = createHash("sha256")
+				.update(
+					JSON.stringify([
+						api.origin,
+						api.pathname,
+						tenant,
+						namespace,
+						execution.delegatedTenant?.tenantId,
+						execution.environment.XCSH_CONTEXT_NAME,
+					]),
+				)
+				.digest("hex");
 			const publicOnly = intent === "continue" ? prior!.batch!.publicOnly : intent === "verify-public";
-			const original = prior?.inventory && planInventoryProbes(prior.inventory, publicOnly);
-			const pending =
-				intent === "continue" ? prior!.batch!.remaining : original && [...original.targets, ...original.remaining];
-			report.inventoryBatch = planInventoryProbes(report.inventory, publicOnly, pending);
-			report.live = await probeInventoryBatch(report.inventoryBatch, cancel, false);
+			report.inventoryBatch = planInventoryProbes(
+				report.inventory,
+				publicOnly,
+				intent === "continue" ? prior?.batch : undefined,
+				scope,
+				intent === "continue" ? prior?.batch?.kind : kind,
+			);
+			report.live = await probeInventoryBatch(
+				report.inventoryBatch,
+				AbortSignal.any([cancel, AbortSignal.timeout(120_000)]),
+				{ apiOrigin: api.origin, tenant: tenant ?? "", namespace },
+				cancel,
+			);
 		}
 		return finish();
 	}

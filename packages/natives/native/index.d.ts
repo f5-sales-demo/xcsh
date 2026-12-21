@@ -1423,6 +1423,7 @@ export interface TlsAuditAddressOptions {
   port: number
   headers: boolean
   verifyHttps?: boolean
+  listenerProtocol?: string
   trustPem: string
   request?: TlsAuditRequest
 }
@@ -1459,6 +1460,8 @@ export interface TlsAuditHandshake {
   clientCertificate: string
   certificateRequested: boolean
   alert?: number
+  certificateValidation?: string
+  httpsStatus?: number
 }
 
 export interface TlsAuditHeaders {

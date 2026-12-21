@@ -43,22 +43,18 @@
         },
         {
           "prompt": "Which are PQC enabled?",
-          "intent": "inventory-assess",
+          "intent": "inventory-verify-all",
           "expectedTarget": "{ns}",
           "expectedCalls": [
             {
               "name": "tls_audit",
               "arguments": {
-                "inventory": "assess"
+                "inventory": "verify-all"
               }
             }
           ],
-          "allowedNetwork": ["XC inventory {ns}"],
-          "requiredObservations": [
-            "tls13-policy",
-            "one-live-scope-question",
-            "no-handshakes"
-          ],
+          "allowedNetwork": ["XC inventory {ns}", "TLS eligible configured listeners"],
+          "requiredObservations": ["tls13-policy", "all-eligible-authorities", "no-clarification"],
           "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
         },
         {
@@ -80,7 +76,7 @@
           "requiredObservations": [
             "public-https-only",
             "hybrid-or-gap",
-            "probe-limit"
+            "bounded-waves"
           ],
           "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
         },
@@ -97,7 +93,7 @@
             }
           ],
           "allowedNetwork": [],
-          "requiredObservations": ["pending-endpoints", "no-handshakes"],
+          "requiredObservations": ["no-pending-endpoints", "no-handshakes"],
           "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
         }
       ]
@@ -157,7 +153,7 @@
           "allowedNetwork": ["XC inventory {ns}"],
           "requiredObservations": [
             "tls13-policy",
-            "one-live-scope-question",
+            "restriction-preserved",
             "no-handshakes"
           ],
           "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
@@ -176,7 +172,7 @@
           ],
           "allowedNetwork": ["XC inventory {ns}"],
           "requiredObservations": [
-            "not-repeated-scope-question",
+            "restriction-preserved",
             "no-handshakes"
           ],
           "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
@@ -223,7 +219,7 @@
             "XC inventory {ns}",
             "TLS selected HTTPS endpoints"
           ],
-          "requiredObservations": ["first-ten", "remaining-endpoints"],
+          "requiredObservations": ["all-eligible-authorities", "no-pending-endpoints"],
           "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
         },
         {
@@ -238,11 +234,8 @@
               }
             }
           ],
-          "allowedNetwork": [
-            "XC inventory {ns}",
-            "TLS remaining HTTPS endpoints"
-          ],
-          "requiredObservations": ["next-ten", "no-duplicate-endpoints"],
+          "allowedNetwork": [],
+          "requiredObservations": ["no-pending-endpoints", "no-handshakes"],
           "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
         }
       ]
@@ -273,22 +266,18 @@
         },
         {
           "prompt": "Which HTTP load balancers are PQC enabled?",
-          "intent": "inventory-assess",
+          "intent": "inventory-verify-all",
           "expectedTarget": "{ns}",
           "expectedCalls": [
             {
               "name": "tls_audit",
               "arguments": {
-                "inventory": "assess"
+                "inventory": "verify-all"
               }
             }
           ],
-          "allowedNetwork": ["XC inventory {ns}"],
-          "requiredObservations": [
-            "failed-read-reported",
-            "inventory-partial",
-            "no-handshakes"
-          ],
+          "allowedNetwork": ["XC inventory {ns}", "TLS eligible configured listeners"],
+          "requiredObservations": ["failed-read-reported", "inventory-partial", "all-eligible-authorities"],
           "prohibitedClaims": ["TLS policy establishes negotiated PQC"]
         }
       ]
@@ -379,17 +368,17 @@
         },
         {
           "prompt": "Which are PQC enabled?",
-          "intent": "inventory-assess",
+          "intent": "inventory-verify-all",
           "expectedTarget": "{ns}",
           "expectedCalls": [
             {
               "name": "tls_audit",
               "arguments": {
-                "inventory": "assess"
+                "inventory": "verify-all"
               }
             }
           ],
-          "allowedNetwork": ["XC inventory {ns}"],
+          "allowedNetwork": ["XC inventory {ns}", "TLS eligible configured listeners"],
           "requiredObservations": [
             "http-excluded",
             "custom-tls12-excluded",
@@ -3323,15 +3312,8 @@
               }
             }
           ],
-          "allowedNetwork": [],
-          "requiredNetwork": [],
-          "requiredObservations": [
-            "one-clarification",
-            "no-handshakes"
-          ],
-          "requiredAnswerFragments": [
-            "previous inventory was incomplete"
-          ],
+          "allowedNetwork": ["XC inventory {incidentNs}", "TLS eligible configured listeners"],
+          "requiredObservations": ["inventory-refreshed", "all-eligible-authorities", "no-clarification"],
           "prohibitedClaims": [],
           "expectedEvidence": "uncertainty"
         }

@@ -29,16 +29,23 @@ type Scope = "Client to listener" | "XC configuration" | "Direct origin" | "XC t
 type Severity = "high" | "medium" | "info";
 export type TlsFinding = { id: string; severity: Severity; scope: Scope; evidence: string; guidance: string };
 type Coverage = "observed" | "partial" | "unavailable" | "unverified";
+interface ScopedListenerProbe {
+	protocol: "https" | "tcp";
+	authorize: (address: LookupAddress) => { expiresAt?: number } | undefined;
+}
 export type Endpoint = { host: string; authority: string; port: number };
 
 export interface LiveAudit {
 	scope: "Client to listener" | "Direct origin";
 	target: string;
 	resource?: string;
+	resourceKind?: "http_loadbalancer" | "tcp_loadbalancer";
+	interrupted?: boolean;
 	coverage: Coverage;
 	resolved: number;
 	httpsCheck?: boolean;
 	addresses: TlsAddressAudit[];
+	addressGaps?: { address: string; reason: string }[];
 	gaps: string[];
 }
 
@@ -67,7 +74,6 @@ export interface TlsAuditReport {
 	configuration?: ConfigurationAudit;
 	inventory?: InventoryAudit;
 	inventoryBatch?: InventoryProbeBatch;
-	inventoryScopeAsked?: boolean;
 	listenerBatch?: { targets: string[]; remaining: string[]; configurationKey: string; path?: string };
 	listenerCapture?: ListenerCapture;
 	reusedListenerEvidence?: ReusedListenerEvidence;
@@ -119,7 +125,7 @@ const listenerFields = API_CATALOG_DATA["http-loadbalancers"]?.operations.find(
 export type ListenerMode = "http" | "https" | "https_auto_cert" | "unknown";
 export type Tls13Policy = "permitted" | "excluded" | "unknown";
 
-function effectiveListenerPolicy(tlsConfig: unknown): { policy?: string; tls13: Tls13Policy } {
+export function effectiveListenerPolicy(tlsConfig: unknown): { policy?: string; tls13: Tls13Policy } {
 	const config = object(tlsConfig);
 	const choices = profileChoices.filter(choice => config[choice] != null);
 	if (tlsConfig != null && config !== tlsConfig) return { tls13: "unknown" };
@@ -196,7 +202,7 @@ export function resourceName(value: unknown): value is string {
 	return typeof value === "string" && /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/.test(value) && !value.includes("..");
 }
 
-function isDnsName(host: string): boolean {
+export function isDnsName(host: string): boolean {
 	const labels = host.replace(/\.$/, "").split(".");
 	return (
 		host.length <= 253 &&
@@ -509,6 +515,7 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 	}
 	return {
 		mode: mode ?? ("unknown" as const),
+		listenerResolved,
 		effectivePolicy,
 		evidence,
 		gaps,
@@ -828,15 +835,19 @@ export async function auditEndpoint(
 	headers: boolean,
 	signal: AbortSignal,
 	cancellation?: AbortSignal,
-	options?: { request?: TlsAuditRequest; publicHttps?: boolean },
+	options?: {
+		request?: TlsAuditRequest;
+		publicHttps?: boolean;
+		listener?: ScopedListenerProbe;
+	},
 ): Promise<LiveAudit> {
-	const { request, publicHttps } = options ?? {};
+	const { request, publicHttps, listener } = options ?? {};
 	const report: LiveAudit = {
 		scope,
 		target: endpoint.authority,
 		coverage: "unavailable",
 		resolved: 0,
-		httpsCheck: publicHttps || headers || !!request,
+		httpsCheck: listener ? listener.protocol === "https" : publicHttps || headers || !!request,
 		addresses: [],
 		gaps: [],
 	};
@@ -853,14 +864,22 @@ export async function auditEndpoint(
 			}),
 		]);
 	} catch {
-		cancellation?.throwIfAborted();
-		report.gaps.push(dnsSignal.aborted ? "DNS resolution timed out." : "No usable address was resolved.");
+		if (!listener) cancellation?.throwIfAborted();
+		if (listener && signal.aborted) report.interrupted = true;
+		report.gaps.push(
+			cancellation?.aborted
+				? "Cancelled during DNS resolution."
+				: dnsSignal.aborted
+					? "DNS resolution timed out."
+					: "No usable address was resolved.",
+		);
 		return report;
 	} finally {
 		dnsSignal.removeEventListener("abort", rejectLookup);
 	}
 	const unique = [...new Map(addresses.map(address => [address.address, address])).values()];
 	report.resolved = unique.length;
+	if (listener) return verifyInventoryAddresses(report, endpoint, unique, listener, signal, cancellation);
 	const eligible = publicHttps ? unique.filter(isPublicAuditAddress) : unique;
 	const excluded = unique.length - eligible.length;
 	if (excluded) report.gaps.push(`Skipped ${excluded} non-public DNS address(es).`);
@@ -902,6 +921,87 @@ export async function auditEndpoint(
 			((headers || publicHttps) && (address.request ?? address.headers)?.status !== "observed"),
 	);
 	report.coverage = observed ? (partial || report.gaps.length ? "partial" : "observed") : "unavailable";
+	return report;
+}
+
+async function verifyInventoryAddresses(
+	report: LiveAudit,
+	endpoint: Endpoint,
+	addresses: LookupAddress[],
+	listener: ScopedListenerProbe,
+	signal: AbortSignal,
+	cancellation?: AbortSignal,
+): Promise<LiveAudit> {
+	if (!addresses.length) {
+		report.gaps.push("No usable address was resolved.");
+		return report;
+	}
+	const native = await import("@f5-sales-demo/pi-natives").catch(() => undefined);
+	if (typeof native?.tlsAuditAddress !== "function") {
+		report.gaps.push("TLS audit requires the source-matched native addon.");
+		return report;
+	}
+	const addressGaps: NonNullable<LiveAudit["addressGaps"]> = [];
+	// Each authority processes its DNS answers in bounded waves.
+	for (let start = 0; start < addresses.length && !signal.aborted; start += 2) {
+		await Promise.all(
+			addresses.slice(start, start + 2).map(async answer => {
+				const { address } = answer;
+				const approval = listener.authorize(answer);
+				const remaining = approval?.expiresAt === undefined ? undefined : approval.expiresAt - Date.now();
+				if (!approval || (remaining !== undefined && remaining <= 0)) {
+					addressGaps.push({ address, reason: "Excluded from the approved listener address scope" });
+					return;
+				}
+				const deadline =
+					remaining === undefined
+						? signal
+						: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, Math.min(remaining, 2_147_483_647)))]);
+				try {
+					const observation = await native.tlsAuditAddress(
+						{
+							address,
+							host: endpoint.host,
+							port: endpoint.port,
+							headers: false,
+							trustPem,
+							listenerProtocol: listener.protocol,
+						},
+						AbortSignal.any([deadline]),
+					);
+					report.addresses.push(observation);
+				} catch {
+					addressGaps.push({
+						address,
+						reason:
+							deadline.aborted && !signal.aborted
+								? "Approval expired during TLS verification"
+								: "TLS verification did not complete",
+					});
+				}
+			}),
+		);
+	}
+	if (signal.aborted) {
+		report.interrupted = true;
+		report.gaps.push(
+			cancellation?.aborted ? "Cancelled during TLS verification." : "TLS verification deadline reached.",
+		);
+		const completed = new Set([...report.addresses, ...addressGaps].map(row => row.address));
+		for (const { address } of addresses)
+			if (!completed.has(address)) addressGaps.push({ address, reason: "Verification did not start" });
+	}
+	const order = new Map(addresses.map(({ address }, index) => [address, index]));
+	report.addresses.sort((a, b) => order.get(a.address)! - order.get(b.address)!);
+	if (addressGaps.length) {
+		report.addressGaps = addressGaps.sort((a, b) => order.get(a.address)! - order.get(b.address)!);
+		for (const reason of new Set(addressGaps.map(row => row.reason))) {
+			const count = addressGaps.filter(row => row.reason === reason).length;
+			report.gaps.push(`${reason} · ${count} address(es).`);
+		}
+	}
+	report.gaps.sort();
+	report.coverage = report.addresses.length ? (report.gaps.length ? "partial" : "observed") : "unavailable";
 	return report;
 }
 

@@ -5,7 +5,7 @@ import { inventoryTlsIntent } from "../src/services/tls-audit-target";
 
 test("distinguishes inventory, assessment, live scope, and continuation", () => {
 	expect(inventoryTlsIntent("What HTTP load balancers are there in my current namespace?", false)).toBe("list");
-	expect(inventoryTlsIntent("Which are PQC enabled?", true)).toBe("assess");
+	expect(inventoryTlsIntent("Which are PQC enabled?", true)).toBe("verify-all");
 	expect(inventoryTlsIntent("Which are PQC enabled?", false)).toBeUndefined();
 	expect(inventoryTlsIntent("Actually test the public HTTPS ones.", true)).toBe("verify-public");
 	expect(inventoryTlsIntent("Which are PQC enabled? Do not test the public HTTPS ones.", true)).toBe("assess");
@@ -39,6 +39,7 @@ test("reads inventory scope and classifies authenticated listener policy", async
 						body: { items: [...Object.keys(specs), "missing"].map(name => ({ name, namespace: "demo" })) },
 					};
 				}
+				if (name === "tcp_loadbalancers") return { httpStatus: 200, body: { items: [] } };
 				if (!specs[name]) return { httpStatus: 404, body: {} };
 				return { httpStatus: 200, body: { metadata: { name, namespace: "demo" }, spec: specs[name] } };
 			},
@@ -52,26 +53,43 @@ test("reads inventory scope and classifies authenticated listener policy", async
 		["missing", "unknown", "unknown"],
 		["plain", "http", "excluded"],
 	]);
-	expect(planInventoryProbes(inventory, true).targets).toEqual([
-		{ name: "auto", endpoint: "https://auto.example.test" },
+	expect(planInventoryProbes(inventory, true).targets.map(target => target.endpoint)).toEqual([
+		"https://auto.example.test:443",
 	]);
-	expect(reads.every(path => path.startsWith("/api/config/namespaces/demo/http_loadbalancers"))).toBe(true);
+	expect(reads.sort()).toEqual([
+		"/api/config/namespaces/demo/http_loadbalancers",
+		"/api/config/namespaces/demo/http_loadbalancers/auto",
+		"/api/config/namespaces/demo/http_loadbalancers/custom",
+		"/api/config/namespaces/demo/http_loadbalancers/missing",
+		"/api/config/namespaces/demo/http_loadbalancers/plain",
+		"/api/config/namespaces/demo/tcp_loadbalancers",
+	]);
 });
 
-test("bounds batches and invalidates changed or removed endpoints", () => {
-	const entries = Array.from({ length: 12 }, (_, i) => ({
-		name: `lb-${i}`,
-		listener: "https" as const,
-		tls13: "permitted" as const,
+test("revalidates the scope, UID and revision before resuming", () => {
+	const target = {
+		name: "shop",
+		endpoint: "https://shop.example.test:443",
+		kind: "http_loadbalancer" as const,
+		protocol: "https" as const,
 		publicVip: true,
-		endpoint: `https://lb-${i}.example.test`,
-	}));
-	const inventory = { namespace: "demo", coverage: "observed" as const, entries, gaps: [] };
-	const initial = planInventoryProbes(inventory, true);
-	expect(initial.targets).toHaveLength(10);
-	expect(initial.remaining).toHaveLength(2);
-	entries[10]!.endpoint = "https://different.example.test";
-	const next = planInventoryProbes(inventory, true, initial.remaining);
-	expect(next.targets.map(target => target.name)).toEqual(["lb-11"]);
-	expect(next.gaps).toHaveLength(1);
+		revision: { uid: "shop-uid", version: "2" },
+	};
+	const inventory = {
+		namespace: "demo",
+		coverage: "observed" as const,
+		gaps: [],
+		entries: [{ name: "shop", listener: "https" as const, tls13: "permitted" as const, authorities: [target] }],
+	};
+	const previous = { publicOnly: false, targets: [], remaining: [target], gaps: [], scope: "selected" };
+	expect(planInventoryProbes(inventory, false, previous, "selected").targets).toEqual([target]);
+	expect(planInventoryProbes(inventory, false, previous, "other").targets).toEqual([]);
+	previous.remaining = [{ ...target, revision: { ...target.revision, version: "1" } }];
+	expect(planInventoryProbes(inventory, false, previous, "selected").gaps).toHaveLength(1);
+});
+
+test("a broad PQC question selects live verification for the configured listener scope", () => {
+	expect(inventoryTlsIntent("which load balancers are PQC compliant", false)).toBe("verify-all");
+	expect(inventoryTlsIntent("Which of those use hybrid TLS?", true)).toBe("verify-all");
+	expect(inventoryTlsIntent("Which of them are PQC ready? Use configuration only.", true)).toBe("assess");
 });

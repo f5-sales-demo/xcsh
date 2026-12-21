@@ -1,6 +1,6 @@
 import type { ContextChangeEntry, SessionEntry } from "../session/session-manager";
 import { type Endpoint, parseAuditEndpoint, resourceName, type TlsAuditReport, validAuditRoutePath } from "./tls-audit";
-import type { InventoryIntent } from "./tls-audit-inventory";
+import type { InventoryIntent, InventoryKind } from "./tls-audit-inventory";
 
 export const tlsListenerSelectionQuestion =
 	"Which concrete HTTPS URL or DNS name and port should I verify for this load balancer?";
@@ -8,8 +8,6 @@ export const tlsListenerSelectionQuestion =
 const chooseTarget = "Which HTTPS URL, DNS name, or XC load balancer should I audit?";
 const chooseLoadBalancer = "Which XC load balancer should I audit?";
 const confirmContext = "Which load balancer and namespace should I audit in the current XC context?";
-export const inventoryScopeQuestion =
-	"Which HTTPS listeners should I verify live: the public ones, all HTTPS listeners, or specific hostnames?";
 export const inventoryContextQuestion = "Should I start a new load balancer inventory in the current XC context?";
 
 function writesConfiguration(question: string): boolean {
@@ -36,9 +34,12 @@ export function inventoryTlsIntent(
 	mode = tlsEvidenceMode(question),
 ): InventoryIntent | undefined {
 	if (writesConfiguration(question)) return;
-	const inventory = /\b(?:load balancers|(?:https|tls) listeners)\b/i.test(question);
-	const pqc = /\b(?:pqc|post[- ]quantum|ml[- ]?kem|hybrid key)\b/i.test(question);
+	const inventory = /\b(?:load[ -]balancers|lbs|listeners)\b/i.test(question);
+	const pqc = hybridTlsQuestion.test(question);
 	const live = /\b(?:verify|test|probe|check live|measure|handshake on)\b/i.test(question);
+	const followUp = hasInventory && /\b(?:which|ones|those|them|both|all|these|same|listeners)\b/i.test(question);
+	const publicOnly = /\bpublic (?:https |tls )?(?:ones|listeners|load balancers|endpoints)\b/i.test(question);
+	const intent = mode === "live" ? (publicOnly ? "verify-public" : "verify-all") : "assess";
 	if (
 		hasInventory &&
 		/^(?:(?:now |please )?continue(?: with the rest)?|test the remaining(?: listeners)?|verify the rest)(?:[.!? ]*$|[.!?]\s|\s+(?:live|without|with no|using|from|only)\b)/i.test(
@@ -51,28 +52,14 @@ export function inventoryTlsIntent(
 		/^(?:what(?:'s| is) left|what remains|show (?:me )?the remaining(?: listeners)?)[.!? ]*$/i.test(question)
 	)
 		return "remaining";
-	if (
-		(hasInventory || inventory) &&
-		(live ||
-			(hasInventory &&
-				/^(?:the )?(?:public|all) (?:https )?(?:ones|listeners|load balancers)[.!? ]*$/i.test(question))) &&
-		!endpointsIn(question).size
-	) {
-		if (/\bpublic (?:https )?(?:ones|listeners|load balancers)\b/i.test(question))
-			return mode === "live" ? "verify-public" : "assess";
-		if (
-			/\b(?:all|every) (?:the )?(?:eligible |remaining )?(?:https (?:ones|listeners?|load balancers?)|of (?:them|those))\b/i.test(
-				question,
-			)
-		)
-			return mode === "live" ? "verify-all" : "assess";
-	}
-	if (
-		pqc &&
-		(inventory || (hasInventory && /\b(?:which|ones|those|them)\b/i.test(question))) &&
-		!endpointsIn(question).size
-	)
-		return "assess";
+	const scopeAnswer =
+		hasInventory &&
+		(/^(?:the )?(?:public|all) (?:https |tls )?(?:ones|listeners|load balancers)[.!? ]*$/i.test(question) ||
+			(mode !== "live" &&
+				(tlsFollowUp(question) || /^configuration[- ]only\b/i.test(question)) &&
+				!!statedEvidenceMode(question) &&
+				!/\b(?:load balancer|origin)\b/i.test(question)));
+	if ((scopeAnswer || ((inventory || followUp) && (pqc || live))) && !endpointsIn(question).size) return intent;
 	if (
 		inventory &&
 		/\b(?:list|inventory|show|what(?: are the)?|which(?: are the)?)\b/i.test(question) &&
@@ -82,6 +69,14 @@ export function inventoryTlsIntent(
 		!/\b(?:created by|owned by|across|label|all namespaces|my load balancers|tenant)\b/i.test(question)
 	)
 		return "list";
+}
+
+export function inventoryKindRestriction(question: string): InventoryKind | undefined {
+	const http = /\bhttps?(?:[- ]only)? (?:ones|load balancers|listeners|endpoints)\b/i.test(question);
+	const tcp = /\btcp(?:[- ]only)? (?:ones|load balancers|listeners|endpoints)\b/i.test(question);
+
+	if (/\b(?:https? (?:and|or) tcp|tcp (?:and|or) https?)\b/i.test(question)) return;
+	if (http !== tcp) return http ? "http_loadbalancer" : "tcp_loadbalancer";
 }
 
 export function previousTlsInventory(branch: readonly SessionEntry[], question?: string) {
@@ -104,7 +99,6 @@ export function previousTlsInventory(branch: readonly SessionEntry[], question?:
 					scope: report.configurationScope,
 					inventory: report.inventory,
 					batch: report.inventoryBatch,
-					asked: report.inventoryScopeAsked === true,
 				};
 			}
 		} else if (toolName === "xcsh_api") {
@@ -128,7 +122,6 @@ export function previousTlsInventory(branch: readonly SessionEntry[], question?:
 						scope: result.scope,
 						inventory: undefined,
 						batch: undefined,
-						asked: false,
 						incomplete: batch.some(row => row.status < 200 || row.status >= 300 || row.morePages),
 					};
 			}
@@ -141,7 +134,6 @@ export function previousTlsInventory(branch: readonly SessionEntry[], question?:
 					scope: result.scope ?? { namespaces: [namespace], tenantWide: false },
 					inventory: undefined,
 					batch: undefined,
-					asked: false,
 				};
 		}
 	}
@@ -401,16 +393,17 @@ export function otherTlsAuthority(question: string, branch: readonly SessionEntr
 
 export type TlsEvidenceMode = "configuration" | "recorded" | "live";
 
-export const hybridTlsQuestion = /\b(?:pqc|post[- ]quantum|ml[- ]?kem|hybrid (?:tls|key exchange|key agreement))\b/i;
+export const hybridTlsQuestion =
+	/\b(?:pqc|post[- ]quantum|ml[- ]?kem|hybrid (?:tls|key exchange|key agreement|keys?))\b/i;
 
 const tlsSubject =
 	/\b(?:tls|pqc|post[- ]quantum|ml[- ]?kem|handshake|cipher|listeners?|load balancers?|origin|upstream)\b/i;
 const configurationScope =
-	/\b(?:(?:configuration|config|configured) only|(?:stay|keep (?:it|this)) offline|no (?:live|network) evidence|(?:only|solely|exclusively|just) (?:\w+ ){0,6}(?:configuration|config|settings|policy)|(?:configuration|policy|settings|config)(?: data| read)? (?:alone|only)|(?:from|based on|according to) (?:the )?(?:(?:selected|active|current|namespace|xc|its) ){0,4}(?:configuration|config|configured policy)|without (?:a |any )?(?:live|network))\b/i;
+	/\b(?:(?:configuration|config|configured)[- ]only|(?:stay|keep (?:it|this)) offline|no (?:live|network) evidence|(?:only|solely|exclusively|just) (?:\w+ ){0,6}(?:configuration|config|settings|policy)|(?:configuration|policy|settings|config)(?: data| read)? (?:alone|only)|(?:from|by|based on|according to) (?:the )?(?:(?:selected|active|current|namespace|xc|its) ){0,4}(?:configuration|config|configured policy)|without (?:a |any )?(?:live|network))\b/i;
 const recordedEvidence =
 	/\b(?:use|reuse|from|rely on) (?:the )?(?:prior|previous|earlier|existing|recorded|cached) (?:live |listener )?(?:evidence|observations|results|capture)\b/i;
 const noTraffic =
-	/\b(?:do not|don['’]t|never|without|no|avoid|skip|refrain from)\s+(?:(?:send(?:ing)?|run(?:ning)?|perform(?:ing)?|mak(?:e|ing)|any|a|new|live|active|outbound|endpoint|network|dns|tls|https?|external|actual)\s+)*(?:traffic|packets|probes?|probing|tests?|testing|verify|verification|checks?|requests?|lookups?|resolution|connections?|handshakes?|contact(?:ing)?|reach(?:ing)? out|hit(?:ting)?)\b/i;
+	/\b(?:do not|don['’]t|never|without|no|avoid|skip|refrain from)\s+(?:(?:send(?:ing)?|run(?:ning)?|perform(?:ing)?|mak(?:e|ing)|any|a|new|live|active|outbound|endpoint|network|dns|tls|https?|external|actual)\s+)*(?:dns|traffic|packets|probes?|probing|tests?|testing|verify|verification|checks?|requests?|lookups?|resolution|connections?|handshakes?|contact(?:ing)?|reach(?:ing)? out|hit(?:ting)?)\b/i;
 
 function explicitLiveRequest(question: string): boolean {
 	return /(?:^|[.!?]\s+|\b(?:and|then)\s+)(?:(?:actually|now|please|go ahead and)[, ]+)*(?:(?:can|could|would) you )?(?:probe\s|continue live\b|(?:verify|test|check|measure|run|send|perform|make|allow)\b[^.!?]*(?:\blive\b|\b(?:probes?|handshakes?|traffic|https requests?)\b))/i.test(
@@ -431,7 +424,7 @@ function statedEvidenceMode(question: string): TlsEvidenceMode | undefined {
 }
 
 function tlsFollowUp(question: string): boolean {
-	return /^(?:and|also|what about|how about|now|actually|i meant|use|please continue|continue)\b|\b(?:it|its|that|my|same|again|still|previous|prior|earlier|rest|remaining)\b/i.test(
+	return /^(?:and|also|what about|how about|now|actually|i meant|use|please continue|continue)\b|\b(?:it|its|that|them|those|these|my|same|again|still|previous|prior|earlier|rest|remaining)\b/i.test(
 		question,
 	);
 }
