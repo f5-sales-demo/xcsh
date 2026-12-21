@@ -392,14 +392,14 @@
       "8af00280"
     ],
     "packages/coding-agent/src/modes/components/selector-frame.ts": [
-      "407687b4",
-      "51b88b9d",
-      "86d2f6ce",
-      "f0ab5756",
-      "1aaeb1fc",
-      "92f65841",
-      "5334414e",
-      "bcfef976"
+      "9d2aded2",
+      "ff47f478",
+      "29246d3e",
+      "bc4ac3c9",
+      "ca5db7d1",
+      "4299db4f",
+      "3192e70b",
+      "87f7671e"
     ],
     "packages/coding-agent/src/modes/components/session-observer-overlay.ts": [
       "66275459",
@@ -472,14 +472,14 @@
       "69edda92"
     ],
     "packages/coding-agent/src/modes/components/tenant-quota-report.ts": [
-      "c77ad2b9",
-      "2157c0e5",
-      "df27a278",
-      "5c73213e",
-      "38b929e4",
-      "841af2a5",
-      "d88dd523",
-      "3fed7030"
+      "bdacfeee",
+      "d0db718a",
+      "e208d1af",
+      "05dac5ed",
+      "f5b6e849",
+      "3a22e89a",
+      "eacc97ad",
+      "a04347ad"
     ],
     "packages/coding-agent/src/modes/components/tool-execution.ts": [
       "b6055297",
@@ -1801,97 +1801,97 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 124,
+      "line": 126,
       "sink": "truncateToWidth",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 160,
+      "line": 162,
       "sink": "selectorRow",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 160,
+      "line": 162,
       "sink": "selectorProse",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 170,
+      "line": 172,
       "sink": "selectorRow",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 170,
+      "line": 172,
       "sink": "selectorProse",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 227,
+      "line": 229,
       "sink": "selectorFrame",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 275,
+      "line": 277,
       "sink": "selectorProse",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 281,
+      "line": 283,
       "sink": "selectorFrame",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 307,
+      "line": 309,
       "sink": "truncateToWidth",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 312,
+      "line": 314,
       "sink": "selectorCompactRow",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 401,
+      "line": 403,
       "sink": "selectorFrame",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 407,
+      "line": 409,
       "sink": "selectorCompactRow",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 512,
+      "line": 514,
       "sink": "selectorFrame",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 518,
+      "line": 520,
       "sink": "selectorRow",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 548,
+      "line": 550,
       "sink": "selectorFrame",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 554,
+      "line": 556,
       "sink": "selectorProse",
       "entry": "shared-selector-frame"
     },
@@ -2017,37 +2017,31 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
-      "line": 103,
+      "line": 95,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
-      "line": 303,
+      "line": 351,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
-      "line": 332,
+      "line": 405,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
-      "line": 346,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
-      "line": 379,
+      "line": 445,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
-      "line": 385,
+      "line": 451,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
