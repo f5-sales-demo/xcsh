@@ -25,17 +25,13 @@ printf 'Testing startup transcript at %s\n' "$revision"
 mkdir "$scratch/tmp"
 export TMPDIR="$scratch/tmp"
 export PATH="$HOME/.cargo/bin:$PATH"
-export XCSH_TOOLCHAIN_SELECTION="$scratch/toolchains.json"
-RUSTUP_TOOLCHAIN=$(python3 scripts/resolve_toolchains.py --output "$XCSH_TOOLCHAIN_SELECTION" --field rust)
+python3 scripts/install_native_replay_toolchains.py "$scratch/tools"
+RUSTUP_TOOLCHAIN=$(cat "$scratch/tools/rust-version")
 export RUSTUP_TOOLCHAIN
 rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
-for tool in bun zig; do
-  python3 scripts/install_selected_toolchain.py "$tool" \
-    --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$scratch/tools" --github-path "$scratch/tool-paths"
-done
 while IFS= read -r tool_path; do
   export PATH="$tool_path:$PATH"
-done <"$scratch/tool-paths"
+done <"$scratch/tools/bin-paths"
 
 bash scripts/ci-bun-install.sh
 # The replay needs a source-matched host addon. Use the development build profile.
