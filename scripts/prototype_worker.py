@@ -250,14 +250,12 @@ def prepare_build(root: Path, config: Json, source: Json) -> BuildContext:
     configured_bun = Path(config.get("bun", "/opt/homebrew/bin/bun")).expanduser()
     executable = shutil.which(str(configured_bun))
     correction = (
-        f"Set the bun field in the iMac prototype configuration "
+        "Set the bun field in the iMac prototype configuration "
         f"to the absolute path of a verified Bun {expected} executable."
     )
     if executable is None:
-        _abort(
-            RuntimeError,
-            f"Selected source requires Bun {expected}; {configured_bun} is not executable. {correction}",
-        )
+        message = f"Selected source requires Bun {expected}; {configured_bun} is not executable. {correction}"
+        raise RuntimeError(message)
     bun = str(Path(executable).resolve())
     actual = run([bun, "--version"]).decode().strip()
     print(
