@@ -85,7 +85,12 @@
    - [x] Reproduce and fix two scope regressions. The whole-file recipe prepared a read for an explicit line range.
      A single WAF collection GET also triggered namespace-wide discovery. Source tests passed on Bun 1.5.0 after
      explicit file selectors were left to the ordinary tool and discovery expansion required `expandDiscovery: true`.
-   - [ ] Verify the source fixes on exact signed build `20261221T030457Z-1dd92d92e9d2` in both arms and families.
-     Score the original holdout after the paired development cases pass.
+   - [x] Verify the two scope fixes on exact signed build `20261221T030457Z-1dd92d92e9d2` in both arms and
+     families. The expanded development run passed 39/40 turns. The ordinary OpenAI missing-file turn failed the
+     call and effect criteria. A separate trace confirmed that `timeout: 0` on the exact local path returned the
+     actual missing-file error. The evaluator accepts this option only when the requested path is absent and its
+     error is observed.
+   - [ ] Recheck the missing-file case on the signed candidate in both arms and families before scoring the
+     original holdout. Keep the original paired result in the receipt.
 7. [ ] Keep [#6238](https://github.com/f5-sales-demo/xcsh/issues/6238) open through the remaining acceptance gates.
    Verify the official Homebrew release containing the change before retiring the selected candidate.

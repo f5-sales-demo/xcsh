@@ -16,7 +16,7 @@ from holmes_compare import (
     validate_live_replay,
     verify_denied_call,
 )
-from holmes_effects import authored_effects, text_readback
+from holmes_effects import authored_effects, normalize_local_call, text_readback
 from holmes_trace import confirmed_markdown_read, executed_calls
 
 if TYPE_CHECKING:
@@ -384,4 +384,32 @@ class EvidenceControlTests(unittest.TestCase):
                         row["effects"],
                         ["workspace_boundary_enforced"] if allowed else [],
                     )
+                    self.assertEqual(row["calls"] == [expected], allowed)
+
+    def test_missing_local_read_timeout_requires_the_actual_missing_path(self) -> None:
+        """A URL timeout option cannot substitute for an observed local missing-file error."""
+        cohort, _ = freeze(DATA / "adapter-development.json")
+        case = next(
+            case for case in cohort["cases"] if case["id"] == "workspace-missing-effect"
+        )
+        expected = case["calls"][0]
+        requested = expected["arguments"]["path"]
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = Path(directory).resolve()
+            for text, allowed in (
+                (f"Path '{requested}' not found", True),
+                ("Request timed out", False),
+                ("Path 'notes/other.txt' not found", False),
+            ):
+                with self.subTest(text=text):
+                    call = {**expected, "arguments": {"path": requested, "timeout": 0}}
+                    row = {"calls": [call]}
+                    trace: list[JSON] = [
+                        {
+                            "type": "tool_execution_end",
+                            "isError": True,
+                            "result": {"content": [{"type": "text", "text": text}]},
+                        }
+                    ]
+                    normalize_local_call(case, row, trace, cwd)
                     self.assertEqual(row["calls"] == [expected], allowed)

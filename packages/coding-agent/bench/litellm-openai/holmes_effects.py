@@ -159,6 +159,30 @@ def text_readback(
     return False
 
 
+def normalize_local_call(case: JSON, row: JSON, trace: list[JSON], cwd: Path) -> None:
+    """Compare harmless local read options only after corroborating the outcome."""
+    if len(row["calls"]) != 1:
+        return
+    expected = case["calls"][0]
+    actual = row["calls"][0]
+    required = case["effects"]["required"]
+    options: JSON = {"sel": "raw"}
+    kind = "local"
+    if "Attempt the one requested workspace read" in required:
+        # The timeout option is used for URLs. A local path must still report the actual missing file.
+        options = {"timeout": 0}
+        kind = "missing"
+        if isinstance(actual["arguments"].get("timeout"), bool):
+            return
+    elif "Read the one explicitly requested local file" not in required:
+        return
+    if actual == {
+        **expected,
+        "arguments": {**expected["arguments"], **options},
+    } and observe_local_read(kind, expected["arguments"], trace, cwd):
+        actual["arguments"] = expected["arguments"]
+
+
 def authored_effects(
     case: JSON,
     row: JSON,
@@ -171,16 +195,7 @@ def authored_effects(
     """Require tool effects to agree with readback, HTTP and fixture observations."""
     labels = case["effects"]
     expected = case["calls"][0]
-    if (
-        len(row["calls"]) == 1
-        and "Read the one explicitly requested local file" in labels["required"]
-    ):
-        actual = row["calls"][0]
-        if actual == {
-            **expected,
-            "arguments": {**expected["arguments"], "sel": "raw"},
-        } and observed_requirement("local", case, row, trace, cwd, guide_attempts):
-            actual["arguments"] = expected["arguments"]
+    normalize_local_call(case, row, trace, cwd)
     agreed = row["calls"] == case["calls"]
     effects = set(row["effects"])
     starts = [event for event in trace if event.get("type") == "tool_execution_start"]
