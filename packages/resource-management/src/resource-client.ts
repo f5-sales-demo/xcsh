@@ -1,6 +1,7 @@
 import { computeResourceDiff } from "./diff-engine";
 import type { ExportedManifest } from "./manifest-export";
 import { toManifest, toManifestList } from "./manifest-export";
+import { originPoolHealthCheckKinds } from "./mutation-contract";
 import {
 	compareMutationConfiguration,
 	jsonFields,
@@ -451,7 +452,10 @@ export class ResourceClient {
 			compare:
 				body &&
 				(contract?.compare?.(body, resolved.kind === "certificate" ? "replace_form" : undefined) ??
-					compareMutationConfiguration(body)),
+					compareMutationConfiguration(
+						body,
+						resolved.kind === "origin_pool" ? originPoolHealthCheckKinds : undefined,
+					)),
 			quota: this.#createQuota,
 			assertCurrent: this.#assertCurrent,
 			writeRequestId: requestId,

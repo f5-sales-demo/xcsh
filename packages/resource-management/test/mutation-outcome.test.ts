@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { catalogMutationContract } from "../src/mutation-contract";
 import { bindMutationCompletion } from "../src/mutation-outcome";
 import { FetchTransport, ResourceClient } from "../src/resource-client";
 import type { HttpTransportRequest, ResolvedKind } from "../src/types";
@@ -167,4 +168,37 @@ test("scope change after dispatch stops verification before another request", as
 		dispatch: { status: 200 },
 	});
 	expect(calls).toEqual(["GET", "DELETE"]);
+});
+
+test("catalog comparison preserves the identity implied by a typed origin-pool reference", () => {
+	const schema = {
+		properties: {
+			spec: {
+				properties: {
+					healthcheck: {
+						items: {
+							properties: {
+								name: { type: "string" },
+								namespace: { type: "string" },
+								kind: { readOnly: true },
+							},
+						},
+					},
+				},
+			},
+		},
+	};
+	const spec = { info: { title: "fixture", version: "1" }, paths: {} };
+	const post = { requestBody: { content: { "application/json": { schema } } } };
+	const read = { responses: { "404": {} } };
+	const contract = catalogMutationContract(spec, read, post, "origin_pool");
+	const reference = { name: "check", namespace: "fixture" };
+	const compare = contract.compare!({ spec: { healthcheck: [{ ...reference, kind: "healthcheck" }] } });
+	expect(compare({ spec: { healthcheck: [reference] } })).toBeUndefined();
+	expect(compare({ spec: { healthcheck: [{ ...reference, kind: "origin_pool" }] } })).toBe(
+		"configuration.spec.healthcheck[0].kind",
+	);
+	expect(compare({ spec: { healthcheck: [{ ...reference, namespace: "another" }] } })).toBe(
+		"configuration.spec.healthcheck[0].namespace",
+	);
 });

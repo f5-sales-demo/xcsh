@@ -126,7 +126,12 @@ export function mutationReadbackTarget(
 	if (route.spec.paths[readPath]?.get && route.readPath.join("/") !== readPath) {
 		return { identity, resource, problem: "A different documented GET occupies the resolved resource path." };
 	}
-	const contract = catalogMutationContract(route.spec, route.read, route.write);
+	const contract = catalogMutationContract(
+		route.spec,
+		route.read,
+		route.write,
+		resource === "origin_pools" ? "origin_pool" : undefined,
+	);
 	if (method === "DELETE") {
 		return contract.notFound
 			? { identity, resource, readPath, notFound: true, ifMatch: contract.ifMatch }

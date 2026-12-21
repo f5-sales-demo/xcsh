@@ -20,6 +20,7 @@ import type { MediaMessage } from "../media/types";
 import branchSummaryContextPrompt from "../prompts/compaction/branch-summary-context.md" with { type: "text" };
 import compactionSummaryContextPrompt from "../prompts/compaction/compaction-summary-context.md" with { type: "text" };
 import { AI_ASSISTANT_TRANSCRIPT_TYPE } from "../services/ai-assistant";
+import { formatTenantQuotaSummary, quotaReportFromToolResult } from "../services/tenant-quota-report";
 import type { OutputMeta } from "../tools/output-meta";
 import { formatOutputNotice } from "../tools/output-meta";
 
@@ -472,7 +473,7 @@ function repairToolResultOrdering(messages: Message[]): Message[] {
  */
 export function convertToLlm(messages: AgentMessage[]): Message[] {
 	const converted = messages
-		.map((m): Message | undefined => {
+		.map((m, index): Message | undefined => {
 			switch (m.role) {
 				case "media":
 					return undefined;
@@ -578,14 +579,28 @@ export function convertToLlm(messages: AgentMessage[]): Message[] {
 					return { ...m, attribution: m.attribution ?? "user" };
 				case "developer":
 					return { ...m, attribution: m.attribution ?? "agent" };
-				case "assistant":
+				case "assistant": {
+					// Local quota completions echo the result for clients without a report card.
+					// The tool evidence carries the current interpretation into provider requests.
+					const previous = messages[index - 1];
+					if (
+						m.preparedAnswerFor === "xcsh_tenant_quotas" &&
+						previous?.role === "toolResult" &&
+						quotaReportFromToolResult(previous)
+					)
+						return undefined;
 					return m;
-				case "toolResult":
+				}
+				case "toolResult": {
+					const quota = m.prunedAt === undefined ? quotaReportFromToolResult(m) : undefined;
 					return {
 						...m,
-						content: getPrunedToolResultContent(m as ToolResultMessage),
+						content: quota
+							? [{ type: "text", text: formatTenantQuotaSummary(quota) }]
+							: getPrunedToolResultContent(m),
 						attribution: m.attribution ?? "agent",
 					};
+				}
 				default:
 					// biome-ignore lint/correctness/noSwitchDeclarations: fine
 					const _exhaustiveCheck: never = m;

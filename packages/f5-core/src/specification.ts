@@ -21,7 +21,10 @@ export const kindResolver = freezeJson({
 	...catalogKindResolver,
 	resolveKind(kind: string) {
 		const resolved = catalogKindResolver.resolveKind(kind);
-		return { ...resolved, mutationContract: manifestMutationContracts(specification.specs, resolved.paths) };
+		return {
+			...resolved,
+			mutationContract: manifestMutationContracts(specification.specs, resolved.paths, resolved.kind),
+		};
 	},
 });
 export const specificationReceipt = freezeJson(SPECIFICATION_RECEIPT);

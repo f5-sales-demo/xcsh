@@ -13,7 +13,6 @@ import {
 import { type QuotaCategory, type QuotaRow, quotaMetadataText } from "@f5-sales-demo/xcsh-f5-core";
 import {
 	type QuotaSort,
-	type QuotaStatus,
 	quotaCategories,
 	quotaCategoryCoverage,
 	quotaCategoryLabel,
@@ -23,13 +22,16 @@ import {
 	quotaDecision,
 	quotaEndpoints,
 	quotaInventory,
+	quotaPressureGroups,
+	quotaPressureSummary,
 	quotaRecovery,
 	quotaReportScope,
 	quotaRowFields,
 	quotaStatus,
+	quotaStatuses,
 	sortQuotaRows,
 } from "../../services/tenant-quota-report";
-import { quotaObjectPressure, type TenantQuotaReport } from "../../services/tenant-quotas";
+import type { TenantQuotaReport } from "../../services/tenant-quotas";
 import { F5_TOOL_BORDER_COLOR, renderOutputBlock } from "../../tui";
 import { type Theme, theme } from "../theme/theme";
 import {
@@ -43,16 +45,7 @@ import {
 } from "./selector-frame";
 
 const sorts: readonly QuotaSort[] = ["Priority", "Key", "Used / rate", "Limit / burst"];
-const statuses: readonly ("All" | QuotaStatus)[] = [
-	"All",
-	"Exhausted",
-	"Tight",
-	"Available",
-	"Reported",
-	"No finite cap",
-	"Unknown",
-	"Conflict",
-];
+const statuses = ["All", ...quotaStatuses] as const;
 const figureLabels: Record<QuotaCategory, string[]> = {
 	objects: ["Used", "Limit", "Remaining"],
 	resources: ["Used", "Limit"],
@@ -198,18 +191,47 @@ function evidenceSections(report: TenantQuotaReport): string[][] {
 	];
 }
 
-function overviewSections(report: TenantQuotaReport, width: number): string[][] {
-	return quotaCategories(report).map(category => {
-		const rows = sortQuotaRows(
-			report.rows.filter(row => row.category === category),
-			"Priority",
-		);
-		const summary = quotaCategoryStatus(report, category, rows.length);
-		const heading = [theme.bold(quotaCategoryLabel[category]), ...wrap([summary], width)];
-		if (!rows.length) return heading;
-		const { header, records } = counterLayout(category, rows.slice(0, 2), width);
-		return [...heading, ...header, ...records.flat()];
+function counterTables(rows: QuotaRow[], width: number): string[] {
+	// Mixed categories can appear in the same priority group. Keep the row order
+	// while giving adjacent counters with the same units a shared column header.
+	const runs: QuotaRow[][] = [];
+	for (const row of rows) {
+		const last = runs.at(-1);
+		if (last?.[0].category === row.category) last.push(row);
+		else runs.push([row]);
+	}
+	return runs.flatMap(run => {
+		const { header, records } = counterLayout(run[0].category, run, width);
+		return [...header, ...records.flat()];
 	});
+}
+
+function pressureSections(groups: ReturnType<typeof quotaPressureGroups>, width: number, preview = false): string[][] {
+	return groups.map(({ title, rows }) => [
+		theme.bold(title),
+		...[...Map.groupBy(preview ? rows.slice(0, 2) : rows, quotaStatus)].flatMap(([status, matches]) => [
+			theme.fg("muted", status),
+			...counterTables(matches, width),
+		]),
+	]);
+}
+
+function overviewSections(report: TenantQuotaReport, width: number): string[][] {
+	const groups = quotaPressureGroups(report.rows);
+	const priority = new Set(groups.flatMap(group => group.rows));
+	const unallocated = report.rows.filter(row => quotaStatus(row) === "No quota allocated");
+	return [
+		wrap([quotaPressureSummary(report.rows, true)], width),
+		...pressureSections(groups, width, true),
+		...quotaCategories(report).map(category => {
+			const rows = report.rows.filter(row => row.category === category);
+			const summary = quotaCategoryStatus(report, category, rows.length);
+			const remaining = rows.filter(row => !priority.has(row) && !unallocated.includes(row));
+			const preview = sortQuotaRows(remaining, "Priority").slice(0, 2);
+			return [theme.bold(quotaCategoryLabel[category]), ...wrap([summary], width), ...counterTables(preview, width)];
+		}),
+		...(unallocated.length ? [wrap([`No quota allocated · ${unallocated.length}`], width)] : []),
+	];
 }
 
 const quotaCardCache = new WeakMap<TenantQuotaReport, { width: number; theme: Theme; lines: string[] }>();
@@ -229,39 +251,33 @@ export function renderQuotaCard(report: TenantQuotaReport, width: number): strin
 		report.key || report.verifyLimits || report.inventory || report.usage.status !== 200,
 	);
 	if (showEvidenceFirst) sections.push(...evidence);
+	const groups = quotaPressureGroups(report.rows);
+	sections.push(wrapCounterFields(quotaPressureSummary(report.rows).split(" · "), inner));
+	sections.push(...pressureSections(groups, inner));
 	sections.push(quotaCoverageTable(report, inner));
 
-	const { exhausted, tight, available, unknown, uncapped } = quotaObjectPressure(report.rows);
-	if (exhausted.length + tight.length + available + unknown + uncapped > 0) {
-		sections.push(
-			wrapCounterFields(
-				[
-					`${exhausted.length} exhausted`,
-					`${tight.length} tight`,
-					`${available} available`,
-					`${unknown} unknown`,
-					`${uncapped} no finite cap`,
-				],
-				inner,
-			),
-		);
-	}
-	if (exhausted.length) sections.push(counterSection("Exhausted object quotas", "objects", exhausted, inner));
-	if (tight.length) sections.push(counterSection("Tight object quotas", "objects", tight, inner));
-	const priority = new Set([...exhausted, ...tight]);
+	const priority = new Set(groups.flatMap(group => group.rows));
+	const unallocated = sortQuotaRows(
+		report.rows.filter(row => quotaStatus(row) === "No quota allocated"),
+		"Key",
+	);
+	const neutral = new Set(unallocated);
 	for (const category of quotaCategories(report)) {
 		const rows = report.rows.filter(row => row.category === category);
 		const remaining = sortQuotaRows(
-			rows.filter(row => !priority.has(row)),
+			rows.filter(row => !priority.has(row) && !neutral.has(row)),
 			"Priority",
 		);
 		if (remaining.length) {
-			const title = category === "objects" && priority.size ? "Other object quotas" : quotaCategoryLabel[category];
+			const label = quotaCategoryLabel[category];
+			const title = remaining.length < rows.length ? `Other ${label.toLowerCase()}` : label;
 			sections.push(counterSection(title, category, remaining, inner));
 		} else if (!rows.length) {
 			sections.push([theme.bold(quotaCategoryLabel[category]), quotaCategoryStatus(report, category, 0)]);
 		}
 	}
+	if (unallocated.length)
+		sections.push([theme.bold(`No quota allocated · ${unallocated.length}`), ...counterTables(unallocated, inner)]);
 	if (!showEvidenceFirst) sections.push(...evidence);
 	sections.push([
 		`${report.rows.length} ${report.rows.length === 1 ? "counter" : "counters"} captured`,
@@ -304,7 +320,7 @@ export class TenantQuotaReportComponent extends Container {
 	) {
 		super();
 		this.#categories = quotaCategories(report);
-		const firstPopulated = report.rows[0]?.category;
+		const firstPopulated = sortQuotaRows(report.rows, "Priority")[0]?.category;
 		if (firstPopulated) this.#category = Math.max(0, this.#categories.indexOf(firstPopulated));
 	}
 
@@ -326,6 +342,7 @@ export class TenantQuotaReportComponent extends Container {
 					(!search ||
 						[
 							row.key,
+							quotaStatus(row),
 							quotaMetadataText(row.description),
 							quotaMetadataText(row.displayName),
 							...quotaRowFields(row).map(([, value]) => value),

@@ -140,6 +140,46 @@ describe("ResourceClient with custom transport", () => {
 		expect(transport.calls[1]?.body).toBeDefined();
 	});
 
+	test.each([
+		["omitted kind", { name: "http-check", namespace: "default" }, "created"],
+		["explicit conflicting kind", { name: "http-check", namespace: "default", kind: "origin_pool" }, "error"],
+		["different namespace", { name: "http-check", namespace: "other" }, "error"],
+		["missing reference", undefined, "error"],
+	] as const)(
+		"create verifies typed health-check references with %s",
+		async (_case, reference, status) => {
+			const transport = new MockTransport();
+			transport.responses = [{ httpStatus: 404 }, { httpStatus: 200 }];
+			const metadata = { name: "new-pool", namespace: "default" };
+			transport.response = {
+				httpStatus: 200,
+				body: { metadata, spec: { healthcheck: reference ? [reference] : [] } },
+			};
+			const client = new ResourceClient({
+				apiUrl: "https://test.xcsh.com/api",
+				apiToken: "test-token",
+				namespace: "default",
+				transport,
+			});
+			const kind = "origin_pool";
+			const spec = { healthcheck: [{ name: "http-check", namespace: "default", kind: "healthcheck" }] };
+			const manifest = { kind, metadata, spec, rawObject: { kind, metadata, spec } };
+			const paths = Object.fromEntries(
+				Object.entries(dummyResolvedKind.paths).map(([key, path]) => [
+					key,
+					path.replace("http_loadbalancers", "origin_pools"),
+				]),
+			) as typeof dummyResolvedKind.paths;
+			const result = await client.create(manifest, { ...dummyResolvedKind, kind, paths });
+			expect(result.status).toBe(status);
+			if (result.status === "created") expect(result.resource.spec).toEqual({ healthcheck: [reference] });
+			const writes = transport.calls.filter(call => call.method === "POST");
+			expect(writes).toHaveLength(1);
+			expect(writes[0]?.body?.spec).toEqual(spec);
+		},
+		12_000,
+	);
+
 	test("create preserves a 409 conflict instead of updating", async () => {
 		const transport = new MockTransport();
 		transport.responses = [

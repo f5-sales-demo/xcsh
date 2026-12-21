@@ -37,10 +37,31 @@ function mergeConfig(current: Record<string, unknown>, changes: Record<string, u
 	return { ...current, ...Object.fromEntries(entries) };
 }
 
+/** An origin pool's typed health-check reference can omit its redundant kind in XC readback. */
+export function originPoolHealthCheckKinds(projected: unknown, original = projected): unknown {
+	const body = jsonFields(projected);
+	const spec = jsonFields(body?.spec);
+	const originalSpec = jsonFields(jsonFields(original)?.spec);
+	if (!Array.isArray(spec?.healthcheck) || !Array.isArray(originalSpec?.healthcheck)) return projected;
+	const originalRefs = originalSpec.healthcheck;
+	return {
+		...body,
+		spec: {
+			...spec,
+			healthcheck: spec.healthcheck.map((ref, index) => {
+				const fields = jsonFields(ref);
+				const kind = jsonFields(originalRefs[index])?.kind;
+				return fields ? { ...fields, kind: kind === undefined ? "healthcheck" : kind } : ref;
+			}),
+		},
+	};
+}
+
 export function catalogMutationContract(
 	spec: OpenAPISpec,
 	read?: Endpoint,
 	write?: Endpoint,
+	resourceKind?: string,
 ): MutationEndpointContract {
 	const schema = jsonFields(jsonFields(jsonFields(write?.requestBody?.content)?.["application/json"])?.schema);
 	const parameters = Array.isArray(write?.parameters) ? write.parameters : [];
@@ -59,7 +80,15 @@ export function catalogMutationContract(
 				}
 			: undefined,
 		compare: schema
-			? (payload, form) => compareMutationConfiguration(payload, value => createBody(value, schema, spec), form)
+			? (payload, form) =>
+					compareMutationConfiguration(
+						payload,
+						value => {
+							const projected = createBody(value, schema, spec);
+							return resourceKind === "origin_pool" ? originPoolHealthCheckKinds(projected, value) : projected;
+						},
+						form,
+					)
 			: undefined,
 	};
 }
@@ -70,6 +99,7 @@ const normalize = (path: string) => path.replace(/\{(?:metadata|system_metadata)
 export function manifestMutationContracts(
 	specs: Readonly<Record<string, OpenAPISpec>>,
 	paths: { get: string } & Record<MutationOperation, string>,
+	resourceKind: string,
 ): (operation: MutationOperation) => MutationEndpointContract {
 	let contracts: Record<MutationOperation, MutationEndpointContract> | undefined;
 	return operation => {
@@ -97,7 +127,7 @@ export function manifestMutationContracts(
 				if (read) {
 					for (const op of ["create", "update", "delete"] as const) {
 						if (writes[op] || !contracts[op].supported)
-							contracts[op] = catalogMutationContract(spec, read, writes[op]);
+							contracts[op] = catalogMutationContract(spec, read, writes[op], resourceKind);
 					}
 				}
 			}
