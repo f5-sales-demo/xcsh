@@ -32,10 +32,15 @@
    - [x] Reproduce the argument mismatches and trace their tool behavior. Match the concrete origin-pool URI after
      safe placeholder substitution and the local text read after applying empty selector and default timeout.
      Retain independent HTTP and filesystem checks and report per-case failures.
-   - [ ] Verify turn-scoped orientation notes from the Holmes product knowledge library. Exercise inventory DNS,
-     certificate state, and Console search. Verify the next turn and unrelated prompts omit these notes.
-   - [ ] Repeat the frozen development and focused signed checks after the knowledge change. Leave timing and the
-     holdout gated on every paired contract.
+   - [x] Verify the inventory DNS, certificate state, and Console search notes on signed build
+     `20261221T002326Z-01abeacca86a` from `4480d2213f`. Both families received just the relevant note on each request.
+     The next unrelated request and the disabled control omitted the notes. The eight continuity checks also passed
+     in each family.
+   - [x] Rerun the same 32 frozen turns. OpenAI passed 7/8 augmented and 4/8 ordinary. Anthropic passed 8/8 augmented
+     and 5/8 ordinary. The receipt records each failed checklist point or call separately.
+   - [ ] Make the Console search answer carry the API behavior from its selected note. Three OpenAI repeats selected
+     the note, answered about page and object search, and omitted the API behavior. Verify all checklist points on a
+     new signed candidate, then resolve the ordinary control failures before timing or opening the sealed holdout.
 6. [ ] Expand activation, permissions, cancellation, and failure coverage for each supported tool. Record the live or
    disposable integration gates as they are verified. Attack-oriented cases use inert fixtures.
 7. [ ] Keep [#6238](https://github.com/f5-sales-demo/xcsh/issues/6238) open through the remaining acceptance gates.
