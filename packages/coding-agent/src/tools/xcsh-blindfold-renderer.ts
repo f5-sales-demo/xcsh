@@ -19,6 +19,8 @@ const PROGRESS: Record<BlindfoldOperation, string> = {
 
 function statusTitle(status: unknown, operation: unknown): string | undefined {
 	switch (status) {
+		case "error":
+			return "Blindfold operation stopped";
 		case "material-retrieved":
 			return operation === "policy" ? "Policy retrieved" : "Public key retrieved";
 		case "prepared":
@@ -107,6 +109,7 @@ export const xcshBlindfoldRenderer = {
 			const text = publicText(value);
 			if (text) lines.push(`${theme.fg("dim", label)} ${theme.fg("toolOutput", text)}`);
 		};
+		const create = asRecord(report?.createOutcome);
 		if (report) {
 			add(summary, report.operation === "ensure" ? "Resource" : "Certificate", target?.name);
 			add(summary, "Tenant", target?.tenant);
@@ -116,6 +119,12 @@ export const xcshBlindfoldRenderer = {
 				(report.status === "accepted" && (report.operation === "create" || report.operation === "replace"))
 			) {
 				summary.push(theme.fg("warning", "TLS readiness unverified"));
+			}
+			if (Array.isArray(create?.warnings)) {
+				for (const warning of create.warnings) {
+					const message = publicText(warning);
+					if (message) summary.push(theme.fg("warning", message));
+				}
 			}
 			if (Array.isArray(report.artifacts)) {
 				for (const artifact of report.artifacts) add(summary, "Artifact", artifact);
@@ -141,7 +150,7 @@ export const xcshBlindfoldRenderer = {
 						? "Blindfold operation stopped"
 						: ((report && statusTitle(report.status, report.operation)) ?? "Blindfold result unavailable");
 				const sections: OutputBlockSection[] = [];
-				if (failed) sections.push({ lines: [failureText(raw)] });
+				if (failed) sections.push({ lines: [(create && publicText(create.message)) || failureText(raw)] });
 				else if (!pending && summary.length) sections.push({ lines: summary });
 				if (!pending && !failed && options.expanded && evidence.length)
 					sections.push({ label: "Details", lines: evidence });

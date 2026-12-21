@@ -9,7 +9,10 @@ export class SingleAttemptTransport implements HttpTransport {
 		private readonly timeoutSignal = () => AbortSignal.timeout(30_000),
 	) {}
 	async request(request: HttpTransportRequest): Promise<HttpTransportResponse> {
-		const signal = AbortSignal.any([this.timeoutSignal(), ...(this.signal ? [this.signal] : [])]);
+		const signal = AbortSignal.any([
+			this.timeoutSignal(),
+			...[this.signal, request.signal].filter(signal => signal !== undefined),
+		]);
 		signal.throwIfAborted();
 		this.assertRequestUrl?.(request.url);
 		const headers = new Headers(request.headers);
@@ -28,8 +31,15 @@ export class SingleAttemptTransport implements HttpTransport {
 			return { httpStatus: response.status, body: {} };
 		}
 		const text = await response.text();
-		const body: unknown = text ? JSON.parse(text) : {};
-		if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Invalid API response");
-		return { httpStatus: response.status, body: body as Record<string, unknown> };
+		let body: unknown;
+		try {
+			body = JSON.parse(text);
+		} catch {
+			// Preserve the HTTP disposition even when the response has no JSON body.
+		}
+		return {
+			httpStatus: response.status,
+			body: body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined,
+		};
 	}
 }

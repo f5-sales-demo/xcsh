@@ -1,5 +1,6 @@
 export { parseExportArgs, parseResourceArgs } from "./arg-parser";
 export { createCatalogKindResolver, type ValidationCatalogCategory } from "./catalog-kind-resolver";
+export * from "./create-outcome";
 export type { KindDefaultsMetadata } from "./defaults-metadata";
 export { buildFilterFromMetadata, buildMinimalExportFilter } from "./defaults-metadata";
 export { DEFAULTS_METADATA } from "./defaults-metadata.generated";

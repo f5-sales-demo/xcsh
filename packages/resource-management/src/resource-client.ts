@@ -1,3 +1,4 @@
+import { type CreateProbe, configurationMismatch, pollCreateReadback, runVerifiedCreate } from "./create-outcome";
 import { computeResourceDiff } from "./diff-engine";
 import type { ExportedManifest } from "./manifest-export";
 import { toManifest, toManifestList } from "./manifest-export";
@@ -40,17 +41,19 @@ export class FetchTransport implements HttpTransport {
 
 		let lastError: Error | undefined;
 
-		for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+		const retries = req.method === "POST" || req.signal ? 0 : MAX_RETRIES;
+		for (let attempt = 0; attempt <= retries; attempt++) {
 			try {
 				const init: RequestInit = {
 					method: req.method,
 					headers,
-					signal: AbortSignal.timeout(30_000),
+					signal: req.signal ?? AbortSignal.timeout(30_000),
+					redirect: req.method === "POST" || req.signal ? "error" : undefined,
 					body: resolvedBody,
 				};
 				const response = await fetch(req.url, init);
 
-				if (RETRYABLE_STATUSES.has(response.status) && attempt < MAX_RETRIES) {
+				if (RETRYABLE_STATUSES.has(response.status) && attempt < retries) {
 					const retryAfter = response.headers.get("retry-after");
 					const seconds = retryAfter ? Number.parseInt(retryAfter, 10) : Number.NaN;
 					const delayMs =
@@ -72,7 +75,7 @@ export class FetchTransport implements HttpTransport {
 				return { httpStatus: response.status, body: parsed ?? {} };
 			} catch (err) {
 				lastError = err as Error;
-				if (attempt >= MAX_RETRIES) break;
+				if (attempt >= retries) break;
 				await sleep(Math.min(1000 * 2 ** attempt, 10_000));
 			}
 		}
@@ -101,6 +104,8 @@ export class ResourceClient {
 	readonly #defaultNamespace: string;
 	readonly #resolvePayloadVars?: (json: string) => string;
 	readonly #transport: HttpTransport;
+	readonly #createQuota: ResourceClientOptions["createQuota"];
+	readonly #assertCurrent: ResourceClientOptions["assertCurrent"];
 
 	constructor(options: ResourceClientOptions) {
 		// Strip trailing slash(es) so `#buildUrl`'s `${apiUrl}${path}` concat (path
@@ -111,6 +116,8 @@ export class ResourceClient {
 		this.#defaultNamespace = options.namespace;
 		this.#resolvePayloadVars = options.resolvePayloadVars;
 		this.#transport = options.transport ?? new FetchTransport(options.apiToken);
+		this.#createQuota = options.createQuota;
+		this.#assertCurrent = options.assertCurrent;
 	}
 
 	async apply(
@@ -124,14 +131,33 @@ export class ResourceClient {
 		const getUrl = this.#buildUrl(resolved.paths.get, namespace, name);
 
 		const startMs = performance.now();
-		const existing = await this.#fetchComparisonResource(getUrl, resolved);
+		const existing = await this.#fetchComparisonResource(
+			getUrl,
+			resolved,
+			dryRun ? undefined : AbortSignal.timeout(8_000),
+		);
 
 		if (existing.status === 404) {
 			if (dryRun) return { status: "dry-run", action: "create" };
-			return this.#createResource(manifest, resolved, namespace, startMs);
+			return this.#createResource(manifest, resolved, namespace, startMs, { outcome: "absent", status: 404 });
 		}
 
-		if (existing.error) return { status: "error", error: existing.error };
+		if (existing.error)
+			return {
+				status: "error",
+				error: existing.error,
+				...(dryRun
+					? {}
+					: {
+							createOutcome: {
+								outcome: "blocked",
+								attempted: false,
+								reason: "lookup",
+								status: existing.status,
+								message: existing.error.message,
+							},
+						}),
+			};
 
 		const diff = computeManifestDiff(existing.body!, manifest);
 
@@ -317,15 +343,88 @@ export class ResourceClient {
 		resolved: ResolvedKind,
 		namespace: string,
 		startMs: number,
+		alreadyInspected?: CreateProbe,
 	): Promise<OperationResult> {
+		const name = manifest.metadata.name;
 		const url = this.#buildUrl(resolved.paths.create, namespace);
-		const body = this.#buildRequestBody(manifest, namespace);
-		const result = await this.#fetch(url, "POST", body);
-		const durationMs = Math.round(performance.now() - startMs);
-
-		if (result.error) return { status: "error", error: result.error };
-
-		return { status: "created", resource: result.body ?? {}, durationMs };
+		const getUrl = this.#buildUrl(resolved.paths.get, namespace, name);
+		const body = this.#resolveBody(this.#buildRequestBody(manifest, namespace))!;
+		const metadata = body.metadata as Record<string, unknown> | undefined;
+		if (metadata?.name !== name || metadata.namespace !== namespace) {
+			const message = "The resolved payload changed the target name or namespace. No create request was sent.";
+			return {
+				status: "error",
+				error: { kind: "validation", message },
+				createOutcome: { outcome: "blocked", reason: "scope", attempted: false, message },
+			};
+		}
+		let resource: Record<string, unknown> | undefined;
+		const read = async (signal: AbortSignal): Promise<CreateProbe> => {
+			const result = await this.#fetchComparisonResource(getUrl, resolved, signal);
+			if (result.status === 404) return { outcome: "absent", status: 404 };
+			const actual = result.body?.metadata as Record<string, unknown> | undefined;
+			if (!result.error && result.status === 200 && actual?.name === name && actual.namespace === namespace) {
+				resource = result.body;
+				return { outcome: "present", status: result.status };
+			}
+			return {
+				outcome: "unavailable",
+				status: result.status,
+				reason: result.error
+					? `The named GET returned ${result.status ? `HTTP ${result.status}` : "no response"}.`
+					: "The named GET did not confirm the requested name and namespace.",
+			};
+		};
+		const createOutcome = await runVerifiedCreate({
+			path: url.slice(this.#apiUrl.length),
+			probe: () => {
+				const initial = alreadyInspected;
+				alreadyInspected = undefined;
+				return initial ? Promise.resolve(initial) : read(AbortSignal.timeout(8_000));
+			},
+			quota: this.#createQuota,
+			assertCurrent: this.#assertCurrent,
+			write: () => this.#transport.request({ method: "POST", url, body }),
+			verify: () =>
+				pollCreateReadback(async signal => {
+					const observed = await read(signal);
+					if (observed.outcome !== "present")
+						return {
+							verified: false,
+							retry:
+								observed.outcome === "absent" ||
+								!observed.status ||
+								observed.status === 429 ||
+								observed.status >= 500,
+							reason: observed.reason ?? "The named resource was absent.",
+						};
+					const mismatch = configurationMismatch(resource?.create_form ?? resource, body);
+					return mismatch
+						? { verified: false, retry: true, reason: `The requested field ${mismatch} differed or was missing.` }
+						: { verified: true };
+				}),
+		});
+		if (createOutcome.outcome === "created")
+			return {
+				status: "created",
+				createOutcome,
+				resource: resource!,
+				durationMs: Math.round(performance.now() - startMs),
+			};
+		if (createOutcome.outcome === "duplicate") return { status: "unchanged", createOutcome, resource: resource! };
+		const kind =
+			createOutcome.reason === "permission"
+				? "auth"
+				: createOutcome.reason === "conflict"
+					? "conflict"
+					: createOutcome.outcome === "unverified" && !createOutcome.status
+						? "network"
+						: "api";
+		return {
+			status: "error",
+			createOutcome,
+			error: { kind, message: createOutcome.message, httpStatus: createOutcome.status },
+		};
 	}
 
 	async #updateResource(
@@ -366,13 +465,14 @@ export class ResourceClient {
 	async #fetchComparisonResource(
 		url: string,
 		resolved: ResolvedKind,
+		signal?: AbortSignal,
 	): Promise<{ status: number; body?: Record<string, unknown>; error?: ResourceError }> {
 		// The normal certificate projection omits encrypted key material. Compare
 		// against its writable form instead of treating an omitted key as a change.
-		if (resolved.kind !== "certificate") return this.#fetchResource(url);
+		if (resolved.kind !== "certificate") return this.#fetchResource(url, signal);
 		const comparisonUrl = new URL(url);
 		comparisonUrl.searchParams.set("response_format", "2");
-		const result = await this.#fetchResource(comparisonUrl.toString());
+		const result = await this.#fetchResource(comparisonUrl.toString(), signal);
 		const replaceForm = result.body?.replace_form;
 		if (replaceForm && typeof replaceForm === "object" && !Array.isArray(replaceForm))
 			return { ...result, body: replaceForm as Record<string, unknown> };
@@ -381,27 +481,32 @@ export class ResourceClient {
 
 	async #fetchResource(
 		url: string,
+		signal?: AbortSignal,
 	): Promise<{ status: number; body?: Record<string, unknown>; error?: ResourceError }> {
-		const result = await this.#fetch(url, "GET");
+		const result = await this.#fetch(url, "GET", undefined, signal);
 		return { status: result.httpStatus, body: result.body, error: result.error };
+	}
+
+	#resolveBody(body?: Record<string, unknown>): Record<string, unknown> | undefined {
+		return body && this.#resolvePayloadVars
+			? (JSON.parse(this.#resolvePayloadVars(JSON.stringify(body))) as Record<string, unknown>)
+			: body;
 	}
 
 	async #fetch(
 		url: string,
 		method: string,
 		body?: Record<string, unknown>,
+		signal?: AbortSignal,
 	): Promise<{ httpStatus: number; body?: Record<string, unknown>; error?: ResourceError }> {
-		let resolvedBody = body;
-		if (body && this.#resolvePayloadVars) {
-			const jsonBody = this.#resolvePayloadVars(JSON.stringify(body));
-			resolvedBody = JSON.parse(jsonBody) as Record<string, unknown>;
-		}
+		const resolvedBody = this.#resolveBody(body);
 
 		try {
 			const result = await this.#transport.request({
 				method: method as "GET" | "POST" | "PUT" | "DELETE",
 				url,
 				body: resolvedBody,
+				signal,
 			});
 
 			if (result.httpStatus >= 200 && result.httpStatus < 300) {

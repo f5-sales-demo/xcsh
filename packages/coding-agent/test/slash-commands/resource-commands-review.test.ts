@@ -28,13 +28,16 @@ async function fixture(responses: string[][], getResult: "missing" | "present" =
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-resource-review-"));
 	tempRoots.push(root);
 	const methods: string[] = [];
-	globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+	let created: Record<string, unknown> | undefined;
+	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
 		const method = init?.method ?? "GET";
 		methods.push(method);
-		if (method === "POST")
-			return new Response(JSON.stringify({ metadata: { name: "reviewed-lb", namespace: "demo" }, spec: {} }), {
-				status: 200,
-			});
+		if (new URL(String(input)).pathname === QUOTA_USAGE_PATH) return new Response(null, { status: 404 });
+		if (method === "POST") {
+			created = JSON.parse(String(init?.body));
+			return new Response(null, { status: 201 });
+		}
+		if (created) return Response.json(created);
 		if (getResult === "present")
 			return new Response(
 				JSON.stringify({
@@ -351,18 +354,29 @@ test("partial bulk failure retries only the unresolved resource", async () => {
 		].join("\n"),
 	);
 	const postNames: string[] = [];
-	globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+	const resources = new Map<string, Record<string, unknown>>();
+	let quotaReads = 0;
+	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
 		const method = init?.method ?? "GET";
+		const pathname = new URL(String(input)).pathname;
 		h.methods.push(method);
+		if (pathname === QUOTA_USAGE_PATH) {
+			quotaReads++;
+			return Response.json({
+				objects: { http_loadbalancer: { usage: { current: resources.size }, limit: { maximum: 3 } } },
+			});
+		}
 		if (method === "POST") {
-			const body = JSON.parse(String(init?.body)) as { metadata?: { name?: string } };
-			const name = body.metadata?.name ?? "unknown";
+			const body = JSON.parse(String(init?.body));
+			const name = body.metadata.name;
 			postNames.push(name);
 			if (name === "retry-lb" && postNames.filter(value => value === name).length === 1)
 				return new Response(JSON.stringify({ message: "synthetic partial failure" }), { status: 500 });
-			return new Response(JSON.stringify({ metadata: { name, namespace: "demo" }, spec: {} }), { status: 200 });
+			resources.set(name, body);
+			return new Response(null, { status: 201 });
 		}
-		return new Response(JSON.stringify({ message: "not found" }), { status: 404 });
+		const current = resources.get(pathname.split("/").at(-1)!);
+		return current ? Response.json(current) : new Response(null, { status: 404 });
 	}) as typeof fetch;
 
 	const pending = handleResourceCommand(
@@ -388,6 +402,7 @@ test("partial bulk failure retries only the unresolved resource", async () => {
 	await waitFor(() => postNames.length === 3);
 	await pending;
 	expect(postNames).toEqual(["reviewed-lb", "retry-lb", "retry-lb"]);
+	expect(quotaReads).toBe(2);
 	expect(h.screens.at(-1)).toContain("Resource create complete");
 	expect(h.screens.at(-1)).toContain("2 succeeded, 0 failed, 2 total");
 }, 15_000);

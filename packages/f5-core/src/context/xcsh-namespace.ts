@@ -1,5 +1,12 @@
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import {
+	type CreateOutcome,
+	type CreateQuotaGuard,
+	type HttpTransportResponse,
+	pollCreateReadback,
+	runVerifiedCreate,
+} from "@f5-sales-demo/pi-resource-management";
 import { ContextError } from "./profile-store";
 
 export const BUILTIN_NAMESPACES: readonly string[] = ["default", "system", "shared"];
@@ -159,6 +166,12 @@ export function namespaceWritePayload(write: NamespaceWrite, current?: Namespace
 export interface NamespaceTransport {
 	readNamespaceInventory(signal?: AbortSignal): Promise<NamespaceInventory>;
 	readNamespace(name: string, signal?: AbortSignal, tenantId?: string): Promise<NamespaceObject | undefined>;
+	createQuota?(signal: AbortSignal): CreateQuotaGuard;
+	writeNamespaceResponse?(
+		write: NamespaceWrite,
+		payload: unknown,
+		signal?: AbortSignal,
+	): Promise<HttpTransportResponse>;
 	writeNamespace(write: NamespaceWrite, payload: unknown, signal?: AbortSignal): Promise<number>;
 }
 
@@ -173,12 +186,16 @@ export async function prepareNamespaceReview(
 	if (!isNamespaceName(write.name)) throw new ContextError("Invalid namespace name.");
 	if (BUILTIN_NAMESPACES.includes(write.name) && write.verb !== "update")
 		throw new ContextError(`${write.name} is a built-in namespace and cannot be created or deleted.`);
+	const named = write.verb === "create" ? await client.readNamespace(write.name, signal) : undefined;
+	assertCurrent();
+	if (named)
+		return { current: named, payload: namespaceWritePayload(write), tenantId: undefined, revision: "present" };
 	const inventory = await client.readNamespaceInventory(signal);
-	const current = await client.readNamespace(write.name, signal, inventory.tenantId);
+	const current =
+		write.verb === "create" ? undefined : await client.readNamespace(write.name, signal, inventory.tenantId);
 	assertCurrent();
 	if (inventory.names.includes(write.name) !== Boolean(current))
 		throw new ContextError("Namespace inventory and object read disagree. Refresh before proceeding.");
-	if (write.verb === "create" && current) throw new ContextError("That namespace already exists.");
 	if (write.verb !== "create" && !current) throw new ContextError("That namespace is absent from the active tenant.");
 	const payload = namespaceWritePayload(write, current);
 	const tenantId = inventory.tenantId;
@@ -194,6 +211,52 @@ export async function applyNamespaceReview(
 	signal: AbortSignal,
 ) {
 	const { current, payload, tenantId, revision } = await prepareNamespaceReview(client, write, assertCurrent, signal);
+	if (write.verb === "create") {
+		let useInitialRead = true;
+		const createOutcome: CreateOutcome = await runVerifiedCreate({
+			path: NAMESPACE_PATH,
+			quota: client.createQuota?.(signal),
+			assertCurrent: () => {
+				assertCurrent();
+				signal.throwIfAborted();
+				if (!current && reviewedRevision !== revision)
+					throw new ContextError("The namespace target changed during approval.");
+			},
+			probe: async () => {
+				const existing = useInitialRead
+					? current
+					: await client.readNamespace(
+							write.name,
+							AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+							tenantId,
+						);
+				useInitialRead = false;
+				return existing ? { outcome: "present", status: 200 } : { outcome: "absent", status: 404 };
+			},
+			write: async () =>
+				client.writeNamespaceResponse
+					? client.writeNamespaceResponse(write, payload, signal)
+					: { httpStatus: await client.writeNamespace(write, payload, signal) },
+			verify: () =>
+				pollCreateReadback(async readSignal => {
+					const actual = await client.readNamespace(write.name, readSignal, tenantId);
+					return actual?.description === (write.description ?? "")
+						? { verified: true }
+						: {
+								verified: false,
+								retry: true,
+								reason: "The named namespace or its requested description could not be verified.",
+							};
+				}, signal),
+		});
+		return {
+			confirmed: createOutcome.outcome === "created" || createOutcome.outcome === "duplicate",
+			confirmation: createOutcome.message,
+			inventory: undefined,
+			httpStatus: createOutcome.status,
+			createOutcome,
+		};
+	}
 	if (revision !== reviewedRevision) throw new ContextError("The namespace changed during approval. Review it again.");
 	assertCurrent();
 	signal.throwIfAborted();

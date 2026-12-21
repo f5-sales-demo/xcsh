@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { blindfoldPrepare } from "@f5-sales-demo/pi-natives";
 import type { HttpTransport, ResourceManifest } from "@f5-sales-demo/pi-resource-management";
+import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 import { API_CATALOG_DATA } from "../internal-urls/api-catalog-index.generated";
 import type { BlindfoldArgs, BlindfoldOptions, BlindfoldReport, BlindfoldRuntime } from "./blindfold";
 import contractBundle from "./blindfold-contract/blindfold-contract-v1.txt" with { type: "text" };
@@ -122,11 +123,12 @@ export async function ensureBlindfold(
 	if (args.contextName && args.contextName !== options.env.XCSH_CONTEXT_NAME)
 		throw new Error("Blindfold context mismatch");
 	const fetcher = options.fetch ?? fetch;
-	const request = async (method: string, url: string, body?: Record<string, unknown>) => {
+	const request = async (method: string, url: string, body?: Record<string, unknown>, requestSignal?: AbortSignal) => {
 		guard();
-		const signal = runtime.signal
-			? AbortSignal.any([runtime.signal, AbortSignal.timeout(30000)])
-			: AbortSignal.timeout(30000);
+		const signal = AbortSignal.any([
+			AbortSignal.timeout(30_000),
+			...[runtime.signal, requestSignal].filter(value => value !== undefined),
+		]);
 		try {
 			const r = await fetcher(url, {
 				method,
@@ -139,7 +141,12 @@ export async function ensureBlindfold(
 				},
 				body: body ? JSON.stringify(body) : undefined,
 			});
-			const parsed = r.ok ? await readBlindfoldResponse(r) : {};
+			const parsed =
+				r.ok && method !== "POST"
+					? await readBlindfoldResponse(r)
+					: method === "POST" && r.status !== 401 && r.status !== 403
+						? await readBlindfoldResponse(r).catch(() => ({}))
+						: {};
 			guard();
 			return { status: r.status, body: object(parsed) ? parsed : {} };
 		} catch {
@@ -217,8 +224,9 @@ export async function ensureBlindfold(
 	const transport: HttpTransport = {
 		request: async req => {
 			const url = new URL(req.url);
-			if (req.method === "GET") url.searchParams.set("response_format", "2");
-			const r = await request(req.method, url.toString(), req.body);
+			if (req.method === "GET" && !url.pathname.startsWith("/api/web/namespaces/system/quota/"))
+				url.searchParams.set("response_format", "2");
+			const r = await request(req.method, url.toString(), req.body, req.signal);
 			const form = r.body.replace_form;
 			const body = object(form)
 				? { ...form, ...(r.body.resource_version ? { resource_version: r.body.resource_version } : {}) }
@@ -232,7 +240,14 @@ export async function ensureBlindfold(
 			};
 		},
 	};
-	const client = new ResourceClient({ apiUrl, apiToken: token, namespace, transport });
+	const client = new ResourceClient({
+		apiUrl,
+		apiToken: token,
+		namespace,
+		transport,
+		assertCurrent: guard,
+		createQuota: new CreateQuotaPreflight(apiUrl, transport, runtime.signal),
+	});
 	const existing = await client.get(resolved, name, namespace);
 	guard();
 	if (existing.error && existing.error.kind !== "not_found")
@@ -379,6 +394,12 @@ export async function ensureBlindfold(
 	const result = remote
 		? await client.update(manifest, resolved, namespace)
 		: await client.create(manifest, resolved, namespace);
+	if (!remote) {
+		report.createOutcome = result.createOutcome;
+		report.status = result.status === "created" ? "accepted" : result.status === "unchanged" ? "unchanged" : "error";
+		if (result.status === "created") report.readiness = "unverified";
+		return report;
+	}
 	if (result.status === "error" && result.error?.httpStatus === 409)
 		throw new Error("Blindfold concurrency conflict; refresh and review before retrying");
 	const verify = await client.get(resolved, name, namespace);
