@@ -48,11 +48,19 @@ Type `/` to list the commands the running build registered, and `/hotkeys` to re
 Press **Alt+I** to inspect draft and conversation images. This shortcut is configurable
 as `app.images.inspect`. In the fullscreen inspector, use the arrow keys or mouse
 wheel to select an image. Press Enter or click an image in the list to inspect it.
-Press O to open the source in a system viewer and Escape to return. The transcript
-uses your terminal's scrolling and text selection.
+Press O to open the source in a system viewer and Escape to return.
 Backspace or Delete removes the selected unsent attachment. Closing inspection
 preserves the prompt and cursor. Images in sent turns, tool results and Markdown use
 the same preview controls; terminals with graphics disabled show text fallbacks.
+
+Scroll over the transcript to see earlier rows. Drag to select visible text, including
+text in expanded tool output. Direct Ghostty 1.2 and later keeps the selection for
+**Cmd+C** or **Ctrl+Shift+C**. In Herdr and terminals with unknown copy-key support,
+releasing the mouse copies the text and keeps it highlighted. Press **Escape** to
+clear the highlight.
+
+Click and release on a disclosure arrow to expand or fold a single tool call. You
+can also use the shortcut displayed next to the arrow.
 
 Start `xcsh` in the intended working directory, confirm the model indicator, and use `/help` before
 relying on a remembered shortcut. Prefix a local path only when you intend its contents to enter

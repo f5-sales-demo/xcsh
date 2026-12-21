@@ -136,11 +136,25 @@ async function waitFor(terminal: Terminal, predicate: (lines: string[]) => boole
 const ptyTest = test.skipIf(process.platform === "win32");
 
 ptyTest(
-	"the interactive transcript starts with mouse reporting off",
+	"the interactive transcript accepts a selection before the first tool card",
 	async () => {
-		await withTranscript(async terminal => {
+		await withTranscript(async (terminal, send) => {
 			expect(terminal.buffer.active.type).toBe("normal");
-			expect(terminal.modes.mouseTrackingMode).toBe("none");
+			expect(terminal.modes.mouseTrackingMode).toBe("any");
+			const row = viewport(terminal).findIndex(line => line.includes(TRANSCRIPT_MARKER));
+			const col = viewport(terminal)[row]!.indexOf(TRANSCRIPT_MARKER);
+			const copies: string[] = [];
+			const handler = terminal.parser.registerOscHandler(52, data => {
+				copies.push(Buffer.from(data.slice(2), "base64").toString());
+				return true;
+			});
+			try {
+				send(`\x1b[<0;${col + 1};${row + 1}M\x1b[<32;${col + 5};${row + 1}M\x1b[<0;${col + 5};${row + 1}m`);
+				await waitFor(terminal, () => copies.length > 0);
+				expect(copies).toEqual(["Saved"]);
+			} finally {
+				handler.dispose();
+			}
 		});
 	},
 	30_000,
@@ -167,7 +181,7 @@ ptyTest(
 			send("\x1b");
 			await waitFor(terminal, lines => lines.some(line => line.includes(TRANSCRIPT_MARKER)));
 			expect(terminal.buffer.active.type).toBe("normal");
-			expect(terminal.modes.mouseTrackingMode).toBe("none");
+			expect(terminal.modes.mouseTrackingMode).toBe("any");
 		});
 	},
 	30_000,

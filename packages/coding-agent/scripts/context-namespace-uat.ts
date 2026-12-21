@@ -592,7 +592,8 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 			const row = lines.findIndex(line => line.includes("Show details"));
 			assert(row >= 0, "Tool disclosure control is missing at the top");
 			const col = lines[row]!.indexOf("Show details") - 2;
-			app.send(`\x1b[<0;${col + 1};${row + 1}M`);
+			const click = `\x1b[<0;${col + 1};${row + 1}`;
+			app.send(`${click}M`, `${click}m`);
 			await app.wait("Hide details");
 		} else {
 			app.send(expandTool);

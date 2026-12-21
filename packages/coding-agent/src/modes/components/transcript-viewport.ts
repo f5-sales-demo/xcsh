@@ -2,6 +2,7 @@ import { Container, type SgrMouseEvent } from "@f5-sales-demo/pi-tui";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
 import { ToolExecutionComponent } from "./tool-execution";
+import { TranscriptSelection, type TranscriptSelectionOptions } from "./transcript-selection";
 
 type Header = { row: number; start: number; end: number };
 type Anchor = { id: string; row: number };
@@ -15,17 +16,21 @@ export class TranscriptViewport extends DisposableContainer {
 	#focused?: string;
 	#anchor?: Anchor;
 	#top?: number;
+	#sourceTop = 0;
 	#height = 0;
 	#length = 0;
 	#headers = new Map<string, Header>();
 	#painted = new Map<number, Omit<Header, "row"> & { id: string }>();
+	#pressedControl?: string;
+	#selection: TranscriptSelection;
 	#sessionId: () => string;
 	#shortcut: () => string;
 
-	constructor(sessionId: () => string, shortcut: () => string) {
+	constructor(sessionId: () => string, shortcut: () => string, selection: TranscriptSelectionOptions) {
 		super();
 		this.#sessionId = sessionId;
 		this.#shortcut = shortcut;
+		this.#selection = new TranscriptSelection(selection);
 	}
 
 	#syncSession(): void {
@@ -34,17 +39,15 @@ export class TranscriptViewport extends DisposableContainer {
 		this.#session = id;
 		this.#expanded = this.#sessionExpansions.get(id) ?? new Set<string>();
 		this.#focused = this.#anchor = this.#top = undefined;
+		this.#length = this.#height = this.#sourceTop = 0;
 		this.#headers.clear();
 		this.#painted.clear();
+		this.cancelInteraction();
 	}
 
 	#card(child: (typeof this.children)[number]): ToolExecutionComponent | undefined {
 		const component = child instanceof GutterBlock ? child.child : child;
 		return component instanceof ToolExecutionComponent && component.disclosureId ? component : undefined;
-	}
-
-	get hasCards(): boolean {
-		return this.children.some(child => !!this.#card(child));
 	}
 
 	override invalidate(): void {
@@ -82,7 +85,6 @@ export class TranscriptViewport extends DisposableContainer {
 
 	project(lines: string[], height: number): string[] {
 		this.#painted.clear();
-		if (!this.hasCards) return lines;
 		this.#height = height;
 		this.#length = lines.length;
 		const bottom = Math.max(0, lines.length - height);
@@ -90,6 +92,7 @@ export class TranscriptViewport extends DisposableContainer {
 		const anchored =
 			header && this.#anchor ? header.row - Math.min(this.#anchor.row, Math.max(0, height - 1)) : undefined;
 		const top = Math.max(0, Math.min(anchored ?? this.#top ?? bottom, Math.max(0, lines.length - 1)));
+		this.#sourceTop = top;
 		for (const [id, { row, start, end }] of this.#headers) {
 			if (row >= top && row < top + height) this.#painted.set(row - top, { id, start, end });
 		}
@@ -99,7 +102,26 @@ export class TranscriptViewport extends DisposableContainer {
 		return visible;
 	}
 
+	paint(lines: string[], screenRow: number, width: number, height: number): string[] {
+		return this.#selection.paint({ lines, screenRow, width, height, sourceTop: this.#sourceTop });
+	}
+
+	get hasMouseCapture(): boolean {
+		return this.#selection.hasMouseCapture;
+	}
+
+	cancelInteraction(): void {
+		this.#pressedControl = undefined;
+		this.#selection.clear();
+	}
+
+	handleSelectionKey(data: string): boolean {
+		this.#syncSession();
+		return this.#selection.handleKey(data);
+	}
+
 	#toggle(id: string, row: number): void {
+		this.cancelInteraction();
 		this.#focused = id;
 		this.#anchor = { id, row };
 		if (this.#expanded.has(id)) this.#expanded.delete(id);
@@ -127,30 +149,34 @@ export class TranscriptViewport extends DisposableContainer {
 			return;
 		}
 		const hit = this.#painted.get(row);
-		if (hit && col >= hit.start && col < hit.end && event.leftClick && event.button === 0) this.#toggle(hit.id, row);
+		const id = hit && col >= hit.start && col < hit.end ? hit.id : undefined;
+		if (event.leftClick && event.button === 0) this.#pressedControl = id;
+		const click = this.#selection.routeMouse(event, { row, col });
+		if (click && id && id === this.#pressedControl) this.#toggle(id, row);
 	}
 
 	#scroll(delta: number): void {
+		this.cancelInteraction();
 		const bottom = Math.max(0, this.#length - this.#height);
 		const top = this.#top ?? bottom;
 		this.#anchor = undefined;
 		const next = Math.min(Math.max(top, bottom), Math.max(0, top + delta));
-		this.#top = delta > 0 && next >= bottom ? undefined : next;
+		this.#top = next === bottom ? undefined : next;
 	}
 
 	navigate(data: string): boolean {
 		this.#syncSession();
 		if (isKeyRelease(data)) return false;
-		if (matchesKey(data, "escape") && (this.#top !== undefined || this.#focused)) {
-			this.#focused = this.#anchor = this.#top = undefined;
-			return true;
-		}
 		if (
-			this.hasCards &&
-			this.#length > this.#height &&
+			(this.#focused || this.#top !== undefined || this.#length > this.#height) &&
 			(matchesKey(data, "pageUp") || matchesKey(data, "pageDown"))
 		) {
 			this.#scroll((matchesKey(data, "pageUp") ? -1 : 1) * Math.max(1, this.#height - 1));
+			return true;
+		}
+		if (matchesKey(data, "escape") && (this.#focused || this.#top !== undefined)) {
+			this.cancelInteraction();
+			this.#focused = this.#anchor = this.#top = undefined;
 			return true;
 		}
 		if (!this.#focused || !this.#headers.has(this.#focused)) return false;
@@ -161,6 +187,7 @@ export class TranscriptViewport extends DisposableContainer {
 			const direction = matchesKey(data, "up") ? -1 : 1;
 			const next = ids[ids.indexOf(this.#focused) + direction];
 			if (next) {
+				this.cancelInteraction();
 				const row = [...this.#painted].find(([, hit]) => hit.id === next)?.[0] ?? 1;
 				this.#focused = next;
 				this.#anchor = { id: next, row };
