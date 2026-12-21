@@ -39,10 +39,12 @@ import type { Settings } from "../../config/settings";
 import { type ThemeColor, theme } from "../../modes/theme/theme";
 
 import {
-	LITELLM_OPENAI_FAMILY_LABEL,
-	LITELLM_OPENAI_TIER_LABELS,
-	type LiteLLMOpenAIModels,
-} from "../../routing/litellm-openai-family";
+	LITELLM_FAMILY_IDS,
+	LITELLM_FAMILY_TIERS,
+	LITELLM_MODEL_FAMILIES,
+	type LiteLLMFamilyId,
+	type LiteLLMFamilyModels,
+} from "../../routing/litellm-family";
 import { fuzzyFilter } from "../../utils/fuzzy";
 import { getProviderDisplayName } from "../controllers/provider-presentation";
 import { getTabBarTheme } from "../shared";
@@ -457,11 +459,11 @@ export interface ModelSelection {
 	contextTier?: CodexContextTier;
 	role?: string;
 }
-type FamilyPreview = { loading?: boolean; models?: LiteLLMOpenAIModels; error?: string };
+type FamilyPreview = { family: LiteLLMFamilyId; loading?: boolean; models?: LiteLLMFamilyModels; error?: string };
 
 interface ModelFamilyPicker {
-	prepare(): Promise<LiteLLMOpenAIModels>;
-	apply(models: LiteLLMOpenAIModels): Promise<void>;
+	prepare(family: LiteLLMFamilyId): Promise<LiteLLMFamilyModels>;
+	apply(family: LiteLLMFamilyId, models: LiteLLMFamilyModels): Promise<void>;
 }
 
 type RoleSelectCallback = (selection: ModelSelection) => boolean | undefined | Promise<boolean | undefined>;
@@ -523,25 +525,46 @@ export class ModelSelectorComponent extends Container {
 	override render(width: number): string[] {
 		const height = this.#tui.terminal?.rows ?? 24;
 		if (this.#familyPreview) {
-			const { models, error, loading } = this.#familyPreview;
+			const { family, models, error, loading } = this.#familyPreview;
+			const info = LITELLM_MODEL_FAMILIES[family];
 			const details = models
-				? (Object.keys(models) as Array<keyof LiteLLMOpenAIModels>).map(
-						tier =>
-							`${LITELLM_OPENAI_TIER_LABELS[tier]} · ${models[tier].provider}/${models[tier].id} · ${models[tier].api}`,
-					)
+				? LITELLM_FAMILY_TIERS.map(tier => {
+						const model = models[tier];
+						return selectorProse(`${info.tiers[tier]} · ${model.provider}/${model.id} · ${model.api}`);
+					})
 				: [];
 			return selectorFrame(
 				width,
 				height,
-				LITELLM_OPENAI_FAMILY_LABEL,
+				info.label,
 				loading ? "Checking the live LiteLLM catalog…" : "Apply to this conversation and save as the default.",
 				[],
-				details.map(line => selectorProse(line)),
+				details,
 				error ? [error] : [],
 				[selectorCancelHint()],
 				{
 					detailHeading: "Details",
 					actions: loading ? [] : [selectorProse(`${selectorKeys("confirm")}: ${models ? "apply" : "retry"}`)],
+				},
+			);
+		}
+		if (this.#familyIndex !== undefined) {
+			const inner = selectorFrameContentWidth(width);
+			const rows = LITELLM_FAMILY_IDS.map((family, i) =>
+				selectorRow([LITELLM_MODEL_FAMILIES[family].label], [inner - 2], i === this.#familyIndex),
+			);
+			return selectorFrame(
+				width,
+				height,
+				"Model families",
+				"Choose a family to preview its routes.",
+				[],
+				rows,
+				[],
+				[selectorCancelHint()],
+				{
+					actions: [selectorProse(`${selectorKeys("confirm")}: preview`)],
+					selectedBodyIndex: this.#familyIndex,
 				},
 			);
 		}
@@ -653,7 +676,7 @@ export class ModelSelectorComponent extends Container {
 			bodyHeading = wide ? "" : "Models";
 			actions = [
 				selectorProse(`Ctrl+R: refresh${this.#onLogin ? " · Ctrl+L: add provider" : ""}`),
-				...(this.#familyPicker ? [selectorProse(`Ctrl+F: ${LITELLM_OPENAI_FAMILY_LABEL}`)] : []),
+				...(this.#familyPicker ? [selectorProse("Ctrl+F: Model families")] : []),
 			];
 			const showProvider = wide && searching;
 			const widths = showProvider ? [inner - 42, 18, 18] : wide ? [inner - 24, 20] : [inner - 2];
@@ -883,6 +906,7 @@ export class ModelSelectorComponent extends Container {
 	#menuConnections: AbliterationModelItem[] = [];
 	#applying = false;
 	#familyPicker?: ModelFamilyPicker;
+	#familyIndex?: number;
 	#familyPreview?: FamilyPreview;
 	#onLogin?: () => void;
 	#currentThinkingLevel: ThinkingLevel = ThinkingLevel.Inherit;
@@ -1676,14 +1700,14 @@ export class ModelSelectorComponent extends Container {
 		this.invalidate();
 	}
 
-	async #prepareFamily(): Promise<void> {
+	async #prepareFamily(family: LiteLLMFamilyId): Promise<void> {
 		const picker = this.#familyPicker;
 		if (!picker) return;
-		const preview: FamilyPreview = { loading: true };
+		const preview: FamilyPreview = { family, loading: true };
 		this.#familyPreview = preview;
 		this.#tui.requestRender();
 		try {
-			preview.models = await picker.prepare();
+			preview.models = await picker.prepare(family);
 		} catch (error) {
 			preview.error = error instanceof Error ? error.message : String(error);
 		} finally {
@@ -1692,13 +1716,14 @@ export class ModelSelectorComponent extends Container {
 		}
 	}
 
-	async #applyFamily(models: LiteLLMOpenAIModels): Promise<void> {
+	async #applyFamily(models: LiteLLMFamilyModels): Promise<void> {
 		const preview = this.#familyPreview;
 		if (!preview || !this.#familyPicker) return;
 		this.#applying = true;
 		try {
-			await this.#familyPicker.apply(models);
+			await this.#familyPicker.apply(preview.family, models);
 		} catch (error) {
+			preview.models = undefined;
 			preview.error = error instanceof Error ? error.message : String(error);
 			if (!this.#disposed) this.#tui.requestRender();
 		} finally {
@@ -1714,12 +1739,25 @@ export class ModelSelectorComponent extends Container {
 				this.#tui.requestRender();
 			} else if (!this.#familyPreview.loading && matchesSelectorKey(keyData, "confirm")) {
 				if (this.#familyPreview.models) void this.#applyFamily(this.#familyPreview.models);
-				else void this.#prepareFamily();
+				else void this.#prepareFamily(this.#familyPreview.family);
 			}
 			return;
 		}
+		if (this.#familyIndex !== undefined) {
+			if (getKeybindings().matches(keyData, "tui.select.cancel")) {
+				this.#familyIndex = undefined;
+			} else if (matchesSelectorKey(keyData, "confirm")) {
+				void this.#prepareFamily(LITELLM_FAMILY_IDS[this.#familyIndex]);
+			} else if (matchesSelectorKey(keyData, "up") || matchesSelectorKey(keyData, "down")) {
+				const step = matchesSelectorKey(keyData, "up") ? -1 : 1;
+				this.#familyIndex = (this.#familyIndex + step + LITELLM_FAMILY_IDS.length) % LITELLM_FAMILY_IDS.length;
+			}
+			this.#tui.requestRender();
+			return;
+		}
 		if (this.#familyPicker && !this.#isMenuOpen && matchesKey(keyData, "ctrl+f")) {
-			void this.#prepareFamily();
+			this.#familyIndex = 0;
+			this.#tui.requestRender();
 			return;
 		}
 		if (this.#isMenuOpen) {

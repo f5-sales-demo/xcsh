@@ -72,16 +72,22 @@ route to count input tokens before generation. [Abliteration API documentation](
 
 Run `xcsh --list-models <PROVIDER>`, then pass one returned name to `--model`. Environment keys and supported subscription sessions authenticate providers; never store tokens in committed settings.
 
-## How do I select the OpenAI family on LiteLLM?
+## How do I select a model family on LiteLLM?
 
-Open `/model` and press Ctrl+F for **OpenAI · LiteLLM**. The preview displays the exact agent-qualified Luna,
-Terra, and Sol routes and their transports. Confirm to use the family in this conversation and save it
-as the default for future conversations. New conversations resolve the newest qualified version in each tier.
-Active conversations retain the routes selected when the family was applied.
+Open `/model`, press Ctrl+F, and choose **Anthropic · LiteLLM** or **OpenAI · LiteLLM**. The preview
+shows the exact model IDs and transports for all three agent-qualified tiers. Confirm to apply the
+family to this conversation and save it as the default. New conversations resolve the newest qualified
+version of each tier. Resumed conversations retain their saved tier IDs.
 
-The router uses Luna for quick standalone requests, Terra for routine lookups, and Sol for complex
-diagnosis and corrections. It considers recent turns and tool outcomes when choosing a tier. Use
-`/route status`, `/route off`, `/route shadow`, or `/route auto` to inspect or change the family routing mode.
+- **Anthropic** uses the gateway's Anthropic Messages transport. Sonnet answers ordinary requests, and
+  Opus handles complex requests and dependent follow-ups when routing escalates. Holmes uses Haiku
+  when it needs to classify intent and provides the answer model with verified results from prepared reads.
+- **OpenAI** uses Luna for quick standalone requests, Terra for routine lookups, and Sol for complex
+  diagnosis and corrections.
+
+Use `/route status`, `/route off`, `/route shadow`, or `/route auto` to inspect or change the
+family routing mode. For Anthropic, `/route off` also disables the family's automatic Holmes
+behavior. An explicit `routing.holmesReads` setting can still enable Holmes independently.
 
 An individual model choice pins the conversation. Saving an individual model as default also replaces
 the saved family. Explicit launch models and model scopes take precedence when starting a conversation.

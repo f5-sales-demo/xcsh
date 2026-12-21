@@ -1,7 +1,7 @@
 import { type ProfilerInput, profileTaskDeterministic } from "./profiler";
 import type { RoutingTier, TaskProfile } from "./types";
 
-export interface LiteLLMOpenAITurnContext {
+export interface LiteLLMFamilyTurnContext {
 	previousUserText?: string;
 	previousTier?: RoutingTier;
 	toolFailed?: boolean;
@@ -18,7 +18,11 @@ const REFERENCE =
 	/^(?:and\b|what about\b|how about\b|do (?:the same|that)\b|(?:it|that|those|them|which one)\b)|\b(?:same (?:one|check|namespace)|the (?:other|previous|second) one|your (?:last|previous) (?:answer|findings))\b/i;
 const CORRECTION = /^(?:actually\b|no[, ]|correction\b|I meant\b|use .{0,90} instead\b)/i;
 
-export function profileLiteLLMOpenAITurn(input: ProfilerInput, context: LiteLLMOpenAITurnContext): TaskProfile {
+export function profileLiteLLMFamilyTurn(
+	input: ProfilerInput,
+	context: LiteLLMFamilyTurnContext,
+	allowUtilityAnswer: boolean,
+): TaskProfile {
 	const profile = profileTaskDeterministic(input);
 	const startsNewTopic = TOPIC_CHANGE.test(input.prompt.trim());
 	const prompt = input.prompt
@@ -38,9 +42,10 @@ export function profileLiteLLMOpenAITurn(input: ProfilerInput, context: LiteLLMO
 		(dependent && (context.previousTier === "frontier" || context.toolFailed))
 	) {
 		tier = "frontier";
-	} else if (dependent && context.previousTier) {
+	} else if (dependent && context.previousTier && (allowUtilityAnswer || context.previousTier !== "utility")) {
 		tier = context.previousTier;
 	} else if (
+		allowUtilityAnswer &&
 		QUICK.test(prompt) &&
 		!LOOKUP.test(prompt) &&
 		!input.hasImages &&

@@ -1,9 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, vi } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StreamFn } from "@f5-sales-demo/pi-agent-core";
-import { type AssistantMessage, getBundledModel, type ToolResultMessage } from "@f5-sales-demo/pi-ai";
+import { type AssistantMessage, getBundledModel, type Model, type ToolResultMessage } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import { Settings } from "../src/config/settings";
 import { evaluateHolmesIntent, holmesIntentContext, resumeHolmesIntent } from "../src/routing/holmes-intent";
@@ -24,6 +24,41 @@ const execution = {
 	environment: { XCSH_API_URL: "https://xc.example.test" },
 	sensitiveKeys: [],
 };
+const claudeModels = {
+	utility: "claude-haiku-5-5",
+	balanced: "claude-sonnet-5-5",
+	frontier: "claude-opus-5-5",
+};
+
+function enableAnthropicFamily(session: Awaited<ReturnType<typeof createAgentSession>>["session"]) {
+	const gateway = { provider: "anthropic", baseUrl: "https://fixture.example.test/anthropic" } as const;
+	const tiers = Object.fromEntries(
+		Object.entries(claudeModels).map(([tier, id]) => [
+			tier,
+			{
+				...getBundledModel("anthropic", "claude-sonnet-4-5")!,
+				...gateway,
+				id,
+				litellmAudit: { capability: "agent", credential: "synthetic", expiresAt: Date.now() + 60_000 },
+			} satisfies Model,
+		]),
+	) as Record<keyof typeof claudeModels, Model>;
+	const registry = session.modelRegistry;
+	const regular = registry.getAvailable();
+	vi.spyOn(registry, "getLiteLLMAnthropicMessagesRoute").mockReturnValue(gateway);
+	vi.spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
+	vi.spyOn(registry, "getAvailable").mockReturnValue([...regular, ...Object.values(tiers)]);
+	vi.spyOn(registry, "getApiKey").mockResolvedValue("synthetic-key");
+	vi.spyOn(registry, "getProviderDiscoveryState").mockReturnValue({
+		...gateway,
+		status: "ok",
+		stale: false,
+		optional: false,
+		models: Object.values(claudeModels),
+	});
+	return tiers;
+}
+
 const linkedHealthcheckQuestion = "Show the health check configuration linked from origin pool iris in namespace demo.";
 
 describe("Holmes initial intent", () => {
@@ -184,10 +219,11 @@ describe("Holmes initial intent", () => {
 		).toBeUndefined();
 	});
 
-	test("preserves receipt history and resumes only the adjacent, bound namespace clarification", async () => {
+	async function verifyHolmesContinuity(family: boolean) {
 		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-intent-"));
 		const auth = await AuthStorage.create(":memory:");
 		auth.setRuntimeApiKey("openai", "synthetic-key");
+		if (family) auth.setRuntimeApiKey("anthropic", "synthetic-key");
 		const requests: string[] = [];
 		const server = Bun.serve({
 			hostname: "127.0.0.1",
@@ -199,7 +235,10 @@ describe("Holmes initial intent", () => {
 				if (path.endsWith("/iris"))
 					return Response.json({ metadata: { name: "iris", namespace: "demo" }, spec: { port: 8443 } });
 				if (path.endsWith("/orchid"))
-					return Response.json({ metadata: { name: "wrong-object", namespace: "other" }, spec: { port: 31719 } });
+					return Response.json({
+						metadata: { name: "wrong-object", namespace: "other" },
+						spec: { port: 31719 },
+					});
 				return new Response("No fixture", { status: 404 });
 			},
 		});
@@ -215,7 +254,7 @@ describe("Holmes initial intent", () => {
 						authStorage: auth,
 						model: getBundledModel("openai", "gpt-4o-mini"),
 						settings: Settings.isolated({
-							"routing.holmesReads": true,
+							"routing.holmesReads": !family,
 							"compaction.enabled": false,
 							"bash.environment": {
 								XCSH_API_URL: server.url.origin,
@@ -233,9 +272,11 @@ describe("Holmes initial intent", () => {
 					})
 				).session;
 			session = await open(SessionManager.create(cwd, join(cwd, "sessions")));
+			if (family) await session.applyLiteLLMFamily("litellm/anthropic", enableAnthropicFamily(session), false);
 			const missingQuestion = "What is configured for origin pool iris?";
 			const packets: Array<{ messages: string; toolResults: ToolResultMessage[] }> = [];
-			let classifications = 0;
+			const classifiers: string[] = [];
+			const answerModels: string[] = [];
 			const streamAnswer: StreamFn = (model, context) => {
 				const classifier = context.systemPrompt?.startsWith("Classify the question.");
 				const route = JSON.stringify(context.messages).includes(missingQuestion)
@@ -245,12 +286,16 @@ describe("Holmes initial intent", () => {
 							evidence: "configured for origin pool iris",
 						}
 					: proposal;
-				if (classifier) classifications++;
-				else
+				if (classifier) {
+					classifiers.push(model.id);
+				} else {
+					answerModels.push(model.id);
 					packets.push({
 						messages: JSON.stringify(context.messages),
 						toolResults: context.messages.filter(message => message.role === "toolResult"),
 					});
+				}
+				if (family) expect(model.api).toBe("anthropic-messages");
 				const result: AssistantMessage = {
 					role: "assistant",
 					content: [{ type: "text", text: classifier ? JSON.stringify(route) : "Fixture answer." }],
@@ -275,9 +320,13 @@ describe("Holmes initial intent", () => {
 
 			session.agent.streamFn = streamAnswer;
 
-			await session.prompt(question);
-			expect(classifications).toBe(1);
+			await session.prompt(family ? `Compare their configuration. ${question}` : question);
+			expect(classifiers).toHaveLength(1);
 			expect(packets).toHaveLength(1);
+			if (family) {
+				expect(classifiers).toEqual([claudeModels.utility]);
+				expect(answerModels).toEqual([claudeModels.frontier]);
+			}
 			expect(packets[0].toolResults).toHaveLength(2);
 			const [verified, mismatch] = packets[0].toolResults;
 			expect(verified.isError).toBe(false);
@@ -318,13 +367,14 @@ describe("Holmes initial intent", () => {
 			]);
 
 			await session.prompt("Say hello.");
-			expect(classifications).toBe(1);
+			expect(classifiers).toHaveLength(1);
 			expect(packets).toHaveLength(2);
+			if (family) expect(answerModels[1]).toBe(claudeModels.balanced);
 			expectHistoricalReceipts(packets[1]);
 			expect(requests).toHaveLength(2);
 
 			await session.prompt(missingQuestion);
-			expect(classifications).toBe(2);
+			expect(classifiers).toHaveLength(2);
 			expect(packets).toHaveLength(2);
 			expect(requests).toHaveLength(2);
 			expect(session.messages.at(-1)).toMatchObject({
@@ -333,7 +383,7 @@ describe("Holmes initial intent", () => {
 			});
 
 			await session.prompt("Use namespace demo.");
-			expect(classifications).toBe(2);
+			expect(classifiers).toHaveLength(2);
 			expect(packets).toHaveLength(3);
 			expect(requests.slice(2)).toEqual(["GET /api/config/namespaces/demo/origin_pools/iris"]);
 			expect(packets[2].messages).toContain("configuration_summary");
@@ -378,6 +428,7 @@ describe("Holmes initial intent", () => {
 			if (!file) throw new Error("Expected a saved session");
 			await session.dispose();
 			session = await open(await SessionManager.open(file));
+			if (family) enableAnthropicFamily(session);
 			session.agent.streamFn = streamAnswer;
 			await session.prompt("Say hello after reopening.");
 			expectHistoricalReceipts(packets.at(-1)!);
@@ -406,13 +457,36 @@ describe("Holmes initial intent", () => {
 			await session.prompt("Say hello after answering.");
 			expect(packets.at(-1)?.messages).not.toContain("spec.host_name");
 			expect(requests).toHaveLength(3);
+
+			if (family) {
+				session.setRoutingMode("off");
+				const previousClassifications = classifiers.length;
+				await session.prompt(missingQuestion);
+				expect(classifiers).toHaveLength(previousClassifications);
+				expect(packets.at(-1)?.messages).toContain(missingQuestion);
+				session.settings.override("routing.holmesReads", true);
+				await session.prompt(missingQuestion);
+				expect(classifiers).toHaveLength(previousClassifications + 1);
+			}
 		} finally {
 			await session?.dispose();
 			auth.close();
 			server.stop(true);
 			await rm(cwd, { recursive: true, force: true });
 		}
-	}, 20_000);
+	}
+
+	test(
+		"preserves receipt history and resumes only the adjacent, bound namespace clarification",
+		() => verifyHolmesContinuity(false),
+		20_000,
+	);
+
+	test(
+		"Anthropic family classifies with Haiku and answers with Sonnet or Opus through Holmes",
+		() => verifyHolmesContinuity(true),
+		20_000,
+	);
 
 	test("reads only a single verified, same-scope health check after its origin pool", async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-healthcheck-"));

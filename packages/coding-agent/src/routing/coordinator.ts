@@ -1,6 +1,6 @@
 import { classifyTaskHybrid } from "./classifier";
 import { resolveRoutingEffort } from "./effort";
-import { type LiteLLMOpenAITurnContext, profileLiteLLMOpenAITurn } from "./litellm-openai-profiler";
+import { type LiteLLMFamilyTurnContext, profileLiteLLMFamilyTurn } from "./litellm-family-profiler";
 import { resolveModelPool } from "./presets";
 import { resolveTierModel } from "./resolver";
 import { type RoutingState, RoutingStateMachine } from "./state-machine";
@@ -13,7 +13,7 @@ export interface CoordinatorOptions {
 export interface EvaluateTurnOptions {
 	anchorModel: string;
 	mode: RoutingMode;
-	family?: { pool: RoutingPoolConfig; context: LiteLLMOpenAITurnContext };
+	family?: { pool: RoutingPoolConfig; context: LiteLLMFamilyTurnContext };
 	prompt: string;
 	contextEstimate?: {
 		usedTokens: number;
@@ -119,7 +119,7 @@ export class RoutingCoordinator {
 			runRoutingClassifier: options.runRoutingClassifier,
 		};
 		const taskProfile = options.family
-			? profileLiteLLMOpenAITurn(profileInput, options.family.context)
+			? profileLiteLLMFamilyTurn(profileInput, options.family.context, pool.id !== "litellm/anthropic")
 			: await classifyTaskHybrid(profileInput);
 
 		// Determine anchor model tier

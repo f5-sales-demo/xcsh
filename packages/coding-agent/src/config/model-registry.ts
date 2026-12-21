@@ -2358,6 +2358,18 @@ export class ModelRegistry {
 		return provider === "litellm" || this.#isLegacyLiteLLMProvider(provider);
 	}
 
+	/** The same Messages endpoint and provider used by audited LiteLLM discovery. */
+	getLiteLLMAnthropicMessagesRoute(): { provider: "anthropic" | "litellm"; baseUrl: string } | undefined {
+		const primary = this.#discoverableProviders.find(config => config.provider === "litellm");
+		const baseUrl = primary?.baseUrl ?? this.#providerOverrides.get("litellm")?.baseUrl;
+		if (!baseUrl) return undefined;
+		const legacy = this.#discoverableProviders.find(config => this.#isLegacyLiteLLMProvider(config.provider));
+		return {
+			provider: legacy ? "anthropic" : "litellm",
+			baseUrl: liteLLMGateway(baseUrl, "", { messages: legacy?.baseUrl }).messages,
+		};
+	}
+
 	async #resolveLiteLLMGateway(provider = "litellm") {
 		const primary = this.#discoverableProviders.find(config => config.provider === "litellm");
 		const legacy = this.#discoverableProviders.find(config => this.#isLegacyLiteLLMProvider(config.provider));
