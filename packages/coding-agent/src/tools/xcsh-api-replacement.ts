@@ -5,6 +5,11 @@ import * as path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { AgentToolResult } from "@f5-sales-demo/pi-agent-core";
 import {
+	type CreateQuotaGuard,
+	configurationMismatch,
+	describeCreateRejection,
+} from "@f5-sales-demo/pi-resource-management";
+import {
 	createBody,
 	type MutationContract,
 	objectValue,
@@ -13,7 +18,6 @@ import {
 	valueAt,
 } from "../internal-urls/immutable-selection";
 import type { XcshApiToolDetails } from "./xcsh-api";
-import { configurationMismatch } from "./xcsh-api-readback";
 
 type ObjectValue = Record<string, unknown>;
 interface Stage {
@@ -46,6 +50,7 @@ interface Options {
 	signal?: AbortSignal;
 	contextMatches: () => boolean;
 	stateDir?: string;
+	createQuota?: CreateQuotaGuard;
 	onCurrentVerified?: (status: number) => void;
 }
 class ReplacementError extends Error {
@@ -195,7 +200,7 @@ export async function checkImmutableMutation(
 				...(body ? { "Content-Type": "application/json" } : {}),
 			},
 			signal,
-			...(method === "GET" && { redirect: "error" as const }),
+			redirect: "error",
 			body: body ? JSON.stringify(body) : undefined,
 		});
 		request.status = response.status;
@@ -410,8 +415,10 @@ export async function checkImmutableMutation(
 			}
 		}
 
+		let postAttempted = false;
+		let quotaWarning: string | undefined;
 		for (let attempt = 0; attempt < 5; attempt++) {
-			// Every uncertain create is followed by GET before any retry. Never delete a new object.
+			// Reconcile by named GET after dispatch. A further POST requires explicit resume.
 			const observed =
 				stage.stage === "absent" && attempt === 0 && !options.replacementId
 					? { status: 404, ok: false, object: undefined }
@@ -483,6 +490,12 @@ export async function checkImmutableMutation(
 						replacementId: stage.id,
 						replacementStage: stage.stage,
 						mutationVerb: "Created",
+						createOutcome: {
+							outcome: "created",
+							attempted: postAttempted,
+							message: "Replacement configuration verified by readback.",
+							...(quotaWarning && { warnings: [quotaWarning] }),
+						},
 						resourceLabel: `load balancer ${name}`,
 					},
 				};
@@ -496,10 +509,22 @@ export async function checkImmutableMutation(
 					"replacement_pending",
 					"The new object disappeared during verification. Diagnose before retrying.",
 				);
+			if (postAttempted) {
+				await pause(attempt);
+				continue;
+			}
+			const quota = await options.createQuota?.check(contract.collection);
+			if (quota?.outcome === "blocked")
+				return result(
+					"replacement_quota_blocked",
+					`${quota.message} Resume this replacement ID when capacity is available.`,
+				);
+			quotaWarning = quota?.message;
 			stage.stage = "creating";
 			await save();
 			let created: Awaited<ReturnType<typeof read>>;
 			try {
+				postAttempted = true;
 				created = await read("POST", projected);
 			} catch {
 				await pause(attempt);
@@ -509,16 +534,14 @@ export async function checkImmutableMutation(
 				stage.newUid = (created.object!.system_metadata as ObjectValue).uid as string;
 				await save();
 			}
-			const validationFailure =
-				/(?:should be valid|should (?:be|have)|must be|required|invalid|does not exist|validation)/i.test(
-					created.raw,
-				);
-			if (!created.ok && (validationFailure || ![408, 409, 429, 500, 502, 503, 504].includes(created.status)))
+			if (!created.ok && created.status >= 400 && created.status < 500 && created.status !== 408) {
+				const rejection = describeCreateRejection(created.status, created.object);
 				return result(
 					"replacement_create_failed",
-					`POST failed (${created.status}): ${created.raw}. The original LB remains deleted. Correct the payload and resume this replacement ID; do not DELETE again.`,
+					`${rejection.message} Inspect the named resource before resuming this replacement ID.`,
 					created.status,
 				);
+			}
 			await pause(attempt);
 		}
 		return result(

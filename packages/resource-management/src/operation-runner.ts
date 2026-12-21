@@ -290,7 +290,9 @@ function operationResultToItem(
 	options: RunResourceOperationOptions,
 	result: OperationResult,
 ): ResourceOperationItem {
-	if (result.status === "error") return itemFromInput(input, options, { status: "error", error: result.error });
+	const create = result.createOutcome ? { createOutcome: result.createOutcome } : {};
+	if (result.status === "error")
+		return itemFromInput(input, options, { ...create, status: "error", error: result.error });
 	if (result.status === "deleted")
 		return itemFromInput(input, options, { status: result.status, durationMs: result.durationMs });
 	if (result.status === "dry-run")
@@ -304,11 +306,12 @@ function operationResultToItem(
 		});
 	if (result.status === "created")
 		return itemFromInput(input, options, {
+			...create,
 			status: result.status,
 			durationMs: result.durationMs,
 			resource: result.resource,
 		});
-	return itemFromInput(input, options, { status: result.status, resource: result.resource });
+	return itemFromInput(input, options, { ...create, status: result.status, resource: result.resource });
 }
 
 function itemFromInput(
@@ -364,7 +367,10 @@ export function formatResourceOperationReport(
 		if (result.diff?.hasDifferences) {
 			return `${identity} ${result.status}\n${formatDiff(result.diff, result.kind ?? "resource", result.name ?? "unknown")}`;
 		}
-		return `${identity} ${result.status}`;
+		return [
+			`${identity} ${result.status}`,
+			...(result.createOutcome?.warnings ?? []).map(warning => `  Warning: ${warning}`),
+		].join("\n");
 	});
 	lines.push(`${report.counts.succeeded} succeeded, ${report.counts.failed} failed, ${report.counts.total} total`);
 	return lines.join("\n");

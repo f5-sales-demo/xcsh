@@ -1,3 +1,5 @@
+import type { CreateOutcome, CreateQuotaGuard } from "./create-outcome";
+
 export interface ApiSpecDomainResource {
 	readonly name: string;
 	readonly description: string;
@@ -141,19 +143,21 @@ export interface ResourceError {
 	resourceKind?: string;
 }
 
-export type OperationResult =
+export type OperationResult = { createOutcome?: CreateOutcome } & (
 	| { status: "created"; resource: Record<string, unknown>; durationMs: number }
 	| { status: "updated"; resource: Record<string, unknown>; diff: ResourceDiff; durationMs: number }
 	| { status: "unchanged"; resource: Record<string, unknown> }
 	| { status: "deleted"; name: string; kind: string; durationMs: number }
 	| { status: "error"; error: ResourceError }
-	| { status: "dry-run"; action: "create" | "update" | "delete"; diff?: ResourceDiff };
+	| { status: "dry-run"; action: "create" | "update" | "delete"; diff?: ResourceDiff }
+);
 
 export interface HttpTransportRequest {
 	method: "GET" | "POST" | "PUT" | "DELETE";
 	url: string;
 	body?: Record<string, unknown>;
 	headers?: Record<string, string>;
+	signal?: AbortSignal;
 }
 
 export interface HttpTransportResponse {
@@ -172,6 +176,8 @@ export interface ResourceClientOptions {
 	dryRun?: "client";
 	resolvePayloadVars?: (json: string) => string;
 	transport?: HttpTransport;
+	createQuota?: CreateQuotaGuard;
+	assertCurrent?: () => void;
 }
 
 export type ResourceOperation = "apply" | "create" | "update" | "get" | "delete" | "diff" | "export" | "validate";
@@ -183,6 +189,7 @@ export interface ManifestOperationInput {
 }
 
 export interface ResourceOperationItem {
+	createOutcome?: CreateOutcome;
 	index: number;
 	sourcePath?: string;
 	kind?: string;

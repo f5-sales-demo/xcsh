@@ -11,6 +11,7 @@ export {
 	type QuotaEvidence,
 	type QuotaRow,
 	quotaHeadroom,
+	quotaKindForCreatePath,
 	quotaReadSignal,
 	readTenantQuotas,
 } from "./tenant-quotas.js";

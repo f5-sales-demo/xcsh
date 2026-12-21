@@ -1,3 +1,4 @@
+import type { CreateOutcome } from "@f5-sales-demo/pi-resource-management";
 import type { AutocompleteItem } from "@f5-sales-demo/pi-tui";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../../services/tenant-session-binding";
 import type { XCSHApiClient } from "../../services/xcsh-api-client";
@@ -315,19 +316,29 @@ export class NamespaceController {
 			};
 		};
 		const prepared = await prepare();
+		if (write.verb === "create" && prepared.target.current) {
+			this.ctx.showStatus(`Namespace ${write.name} already exists. No create request was sent.`, { dim: false });
+			return;
+		}
+		let createOutcome: CreateOutcome | undefined;
 		let verified: NamespaceInventory | undefined;
 		const outcome = await runReviewedAction(this.ctx, `${write.verb} namespace`, {
 			review: prepared.review,
-			resolve: prepare,
+			resolve: async () => {
+				const refreshed = await prepare();
+				return write.verb === "create" && refreshed.target.current
+					? { ...refreshed, review: prepared.review }
+					: refreshed;
+			},
 			execute: async ({ revision }) => {
-				const { confirmed, confirmation, inventory, httpStatus } = await applyNamespaceReview(
-					client,
-					write,
-					revision,
-					assertCurrent,
-					signal,
-				);
+				const applied = await applyNamespaceReview(client, write, revision, assertCurrent, signal);
+				const { confirmed, confirmation, inventory, httpStatus } = applied;
+				createOutcome = "createOutcome" in applied ? applied.createOutcome : undefined;
 				verified = inventory;
+				if (createOutcome) {
+					if (!confirmed) throw new Error(confirmation);
+					return;
+				}
 				await this.#loadInventory(scope, true);
 				this.#assertCurrent(scope);
 				const result =
@@ -357,8 +368,19 @@ export class NamespaceController {
 			return;
 		}
 		if (outcome !== "succeeded") return;
+		if (createOutcome?.outcome === "duplicate") {
+			this.ctx.showStatus(
+				`Namespace ${write.name} already exists.${createOutcome.attempted ? " A named read confirmed it after the create conflict." : " No create request was sent."}`,
+				{ dim: false },
+			);
+			return;
+		}
+		if (createOutcome?.outcome === "created") {
+			await this.#loadInventory(scope, true);
+			if (!this.#isCurrent(scope)) return;
+		}
 		this.ctx.showStatus(
-			`Namespace ${write.name} ${write.verb === "delete" ? "deleted" : write.verb === "create" ? "created" : "updated"} and verified.`,
+			`Namespace ${write.name} ${write.verb === "delete" ? "deleted" : write.verb === "create" ? "created" : "updated"} and verified.${createOutcome?.warnings?.length ? ` Warning: ${createOutcome.warnings.join(" ")}` : ""}`,
 			{ dim: false },
 		);
 		if (write.verb === "create") {

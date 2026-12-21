@@ -121,13 +121,15 @@ describe.skipIf(!LIVE)("Integration: ResourceClient live CRUD", () => {
 		expect(result.error?.kind).toBe("not_found");
 	}, 30_000);
 
-	it("10. create duplicate — second create falls back to update (409 handling)", async () => {
+	it("10. create duplicate — the named resource remains unchanged", async () => {
 		const manifest = makeManifest();
 		const first = await client.create(manifest, resolved, NAMESPACE);
 		expect(first.status).toBe("created");
 
-		const second = await client.create(manifest, resolved, NAMESPACE);
-		expect(second.status === "updated" || second.status === "created").toBe(true);
+		const second = await client.create(makeManifest({ description: "a different request" }), resolved, NAMESPACE);
+		expect(second).toMatchObject({ status: "unchanged", createOutcome: { outcome: "duplicate" } });
+		const readback = await client.get(resolved, TEST_NAME, NAMESPACE);
+		expect(readback.resource?.metadata).toMatchObject({ description: manifest.metadata.description });
 
 		await client.delete(TEST_KIND, TEST_NAME, resolved, NAMESPACE);
 	}, 60_000);

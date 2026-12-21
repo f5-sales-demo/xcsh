@@ -60,9 +60,13 @@ describe("Blindfold service safety", () => {
 		expect(JSON.stringify(r)).not.toContain("encrypted-marker");
 		expect(r.readiness).toBe("unverified");
 	});
-	test("collision and absent replace fail before write", async () => {
-		const f = fixture({ metadata: { name: "example-cert" }, spec: {} });
-		await expect(f.service.run(args)).rejects.toThrow("already exists");
+	test("a create collision is a successful no-op and an absent replacement fails", async () => {
+		const f = fixture({ metadata: { name: "example-cert", namespace: env.XCSH_NAMESPACE }, spec: {} });
+		expect(await f.service.run(args)).toMatchObject({
+			status: "unchanged",
+			createOutcome: { outcome: "duplicate", attempted: false },
+		});
+		expect(f.calls.every(call => !call.includes("/quota/"))).toBe(true);
 		expect(f.calls.every(x => x.startsWith("GET"))).toBe(true);
 		await expect(fixture().service.run({ ...args, operation: "replace" })).rejects.toThrow("does not exist");
 	});
@@ -87,10 +91,13 @@ describe("Blindfold service safety", () => {
 		for (const call of f.calls.filter(x => x.startsWith("GET ") && x.includes("/certificates/")))
 			expect(new URL(call.slice(4)).searchParams.getAll("response_format")).toEqual(["2"]);
 	});
-	test("uncertain write reconciles by read without retry", async () => {
+	test("uncertain create reports the inspection step without retrying", async () => {
 		const f = fixture(undefined, true);
 		const r = await f.service.run(args);
-		expect(r.status).toBe("accepted");
+		expect(r).toMatchObject({
+			status: "error",
+			createOutcome: { outcome: "unverified", message: expect.stringContaining("Inspect the named resource") },
+		});
 		expect(f.calls.filter(x => x.startsWith("POST"))).toHaveLength(1);
 	});
 	test("missing credentials, tenant mismatch and cancellation fail closed", async () => {
@@ -170,7 +177,12 @@ describe("Blindfold output and API response safety", () => {
 					);
 				},
 			});
-			await expect(service.run(args)).rejects.toThrow("outcome unresolved");
+			const report = await service.run(args);
+			expect(report).toMatchObject({
+				status: "error",
+				createOutcome: { outcome: "rejected", reason: status === 403 ? "permission" : "rate-limit" },
+			});
+			expect(JSON.stringify(report)).not.toContain("private-token-marker");
 			expect(calls.filter(v => v === "POST")).toHaveLength(1);
 		}
 	});

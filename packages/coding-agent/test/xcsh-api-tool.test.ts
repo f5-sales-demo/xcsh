@@ -329,8 +329,8 @@ describe("XcshApiTool", () => {
 
 	it.each([
 		[200, 0, "Tenant quota exhausted for healthcheck", 0],
-		[200, 2, "quota limit exceeded", 1],
-		[403, 0, "API rate limit exceeded", 1],
+		[200, 2, "F5 XC reported exhausted quota", 1],
+		[403, 0, "F5 XC rate-limited the create", 1],
 	] as const)(
 		"checks canonical create once with usage HTTP %i and %i slots",
 		async (status, maximum, verdict, posts) => {
@@ -369,11 +369,12 @@ describe("XcshApiTool", () => {
 				expect(result.isError).toBe(true);
 				const display = result.content.find(item => item.type === "text")?.text;
 				expect(display).toContain(verdict);
-				if (status === 200) expect(display).not.toContain("API rate limit exceeded");
+				if (status === 200) expect(display).not.toContain("rate-limited");
 				expect(calls).toEqual([
 					"HEAD /api/web/namespaces",
+					`GET ${requestPath}/fixture`,
 					`GET ${QUOTA_USAGE_PATH}`,
-					...(posts ? [`GET ${requestPath}/fixture`, `POST ${requestPath}`] : []),
+					...(posts ? [`POST ${requestPath}`] : []),
 				]);
 			} finally {
 				fetcher.mockRestore();
@@ -1267,8 +1268,72 @@ describe("XC API configuration readback", () => {
 	const stale = () => Response.json({ metadata, spec: { ...spec, http_health_check: { path: "/old" } } });
 	const forbidden = () => Response.json({ message: "no access" }, { status: 403 });
 
+	it.each(["duplicate", "last-slot", "exhausted", "conflict", "unverified", "disconnected"] as const)(
+		"reports create disposition and exact request sequence for %s",
+		async scenario => {
+			const calls: string[] = [];
+			let sent = false;
+			const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+				const path = new URL(String(input)).pathname;
+				if (init?.method === "HEAD") return Response.json({});
+				calls.push(`${init?.method} ${path}`);
+				if (path === QUOTA_USAGE_PATH)
+					return Response.json({
+						objects: {
+							healthcheck: { usage: { current: scenario === "exhausted" ? 5 : 4 }, limit: { maximum: 5 } },
+						},
+					});
+				if (init?.method === "POST") {
+					sent = true;
+					if (scenario === "disconnected") throw new Error("Disconnected");
+					if (scenario === "conflict") return Response.json({ code: 6 }, { status: 409 });
+					return new Response(null, { status: 201 });
+				}
+				if (scenario === "duplicate") return matching();
+				return !sent ? missing() : scenario === "unverified" ? forbidden() : matching();
+			}) as typeof fetch);
+			try {
+				const tool = new XcshApiTool(
+					mockSession({ XCSH_API_URL: "https://fixture.example.invalid", XCSH_API_TOKEN: "synthetic" }),
+				);
+				const result = await tool.execute("create", {
+					method: "POST",
+					path: collection,
+					payload: { metadata, spec },
+				});
+				const outcome = (
+					{
+						duplicate: "duplicate",
+						"last-slot": "created",
+						exhausted: "blocked",
+						conflict: "duplicate",
+						unverified: "unverified",
+						disconnected: "unverified",
+					} as const
+				)[scenario];
+				expect(result.details?.createOutcome?.outcome).toBe(outcome);
+				expect(Boolean(result.isError)).toBe(outcome !== "duplicate" && outcome !== "created");
+				const wire = [`GET ${resource}`];
+				if (scenario !== "duplicate") wire.push(`GET ${QUOTA_USAGE_PATH}`);
+				if (scenario !== "duplicate" && scenario !== "exhausted") wire.push(`POST ${collection}`);
+				if (sent && scenario !== "disconnected") wire.push(`GET ${resource}`);
+				expect(calls).toEqual(wire);
+				if (scenario === "last-slot")
+					expect(result.details?.createOutcome?.warnings).toEqual([
+						expect.stringContaining("projected remaining 0"),
+					]);
+				if (outcome === "unverified")
+					expect(result.content[0]).toMatchObject({
+						text: expect.stringContaining("Inspect the named resource before retrying"),
+					});
+			} finally {
+				fetcher.mockRestore();
+			}
+		},
+	);
+
 	it.each([
-		{ method: "POST", before: matching, outcome: "present", status: 200, error: true, message: "already exists" },
+		{ method: "POST", before: matching, outcome: "present", status: 200, error: false, message: "already exists" },
 		{ method: "PUT", before: missing, outcome: "absent", status: 404, error: true, message: "does not exist" },
 		{ method: "DELETE", before: missing, outcome: "absent", status: 404, error: false, message: "Already absent" },
 		{ method: "DELETE", before: forbidden, outcome: "unavailable", status: 403, error: true, message: "No write" },

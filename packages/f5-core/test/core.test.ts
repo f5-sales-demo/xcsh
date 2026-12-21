@@ -41,7 +41,8 @@ function fixture() {
 		},
 		transport: {
 			request: async request => {
-				requests.push(structuredClone(request));
+				const { signal: _signal, ...captured } = request;
+				requests.push(structuredClone(captured));
 				const name = decodeURIComponent(new URL(request.url).pathname.split("/").at(-1)!);
 				const existing = resources.get(name);
 				if (request.method === "GET")
@@ -265,7 +266,7 @@ describe("dispatch and disclosure boundaries", () => {
 		f.setReadbackFailure();
 		await expect(f.core.execute(binding, plan.id)).rejects.toMatchObject({ code: "UNCERTAIN_MUTATION" });
 		expect(f.requests.filter(request => request.method === "POST")).toHaveLength(1);
-	});
+	}, 10_000);
 	test("persistence failure after a write requires reconciliation", async () => {
 		const f = fixture(),
 			binding = await f.core.bind("conversation-a"),

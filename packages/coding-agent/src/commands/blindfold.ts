@@ -34,6 +34,7 @@ export async function runBlindfold(argv: string[], compatibility = false): Promi
 		const report = await service.run(args, { signal: controller.signal });
 		if (args.json || args.outputFile || ["create", "replace", "ensure"].includes(report.operation))
 			writeCliOutput(process.stdout, `${JSON.stringify(report, null, 2)}\n`);
+		if (report.status === "error") process.exitCode = 1;
 	} catch (error) {
 		writeCliOutput(
 			process.stderr,
