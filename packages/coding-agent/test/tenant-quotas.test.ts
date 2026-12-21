@@ -2,10 +2,9 @@ import { expect, spyOn, test } from "bun:test";
 import { QUOTA_LIMITS_PATH, QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import { type ContextExecutionSnapshot, runWithContextExecution } from "../src/services/context-execution";
 import { resolveTenantQuotaIntent } from "../src/services/tenant-quota-intent";
+import { formatTenantQuotaSummary } from "../src/services/tenant-quota-report";
 import {
 	admitTenantQuotaIntent,
-	formatTenantQuotaDetails,
-	formatTenantQuotaSummary,
 	parseTenantQuotaArgs,
 	queryTenantQuotas,
 	type TenantQuotaQuery,
@@ -57,6 +56,17 @@ test("contains 60 unique conversations, including 12 held-out conversations", ()
 	const conversations = [...development, ...heldOut];
 	expect(new Set(conversations.map(row => row.id)).size).toBe(60);
 	expect(conversations.every(row => row.turns.length >= 2 && row.turns.length <= 5)).toBe(true);
+});
+
+test("a plain quota report resolves locally and interpretation remains a model turn", () => {
+	expect(resolveTenantQuotaIntent("give me a quota report", undefined, undefined)).toEqual({ query: {} });
+	expect(
+		resolveTenantQuotaIntent("Please give me a quota report!", { key: "healthcheck", count: 2 }, undefined),
+	).toEqual({ query: {} });
+	expect(
+		resolveTenantQuotaIntent("Give me a quota report and explain the results", undefined, undefined),
+	).toBeUndefined();
+	expect(resolveTenantQuotaIntent("Interpret the captured quota report", undefined, undefined)).toBeUndefined();
 });
 
 test("an origin pool's port does not turn a create request into a capacity question", () => {
@@ -135,21 +145,40 @@ for (const conversation of [...development, ...heldOut]) {
 	});
 }
 
-test("details show sorted unique rows and endpoint status without repeating the overview", async () => {
+test("the quota tool keeps reported pressure and exact zero-allocation capacity distinct", async () => {
 	const fetcher = spyOn(globalThis, "fetch").mockImplementation(
 		Object.assign(
-			async (input: string | URL | Request) => mockQuotaResponse("normal", new URL(String(input)).pathname),
+			async (input: string | URL | Request) => mockQuotaResponse("pressure-report", new URL(String(input)).pathname),
 			{ preconnect: () => {} },
 		),
 	);
 	try {
-		const result = await queryTenantQuotas(snapshot("alpha", "demo", "normal"), {});
-		if (!("report" in result)) throw new Error("Expected a report");
-		const details = formatTenantQuotaDetails(result.report);
-		expect(details).toContain("Usage endpoint · HTTP 200");
-		expect(details.indexOf("healthcheck")).toBeLessThan(details.indexOf("namespace · used"));
-		expect(details.match(/healthcheck/g)).toHaveLength(1);
-		expect(details).not.toContain("Complete for the returned counters");
+		const bound = snapshot("alpha", "demo", "pressure-report");
+		const overview = await queryTenantQuotas(bound, {});
+		if (!("report" in overview)) throw new Error("Expected a report");
+		const evidence = formatTenantQuotaSummary(overview.report);
+		expect(evidence).toContain("1 above zero limit · 2 exhausted · 2 tight");
+		expect(evidence).toContain("No quota allocated · 3");
+		expect(evidence).toContain("usage-missing · used unknown · limit 0 · remaining unknown · Unknown");
+		expect(evidence).toContain("AWS VPC sites");
+		const keys = [
+			"certificate",
+			"origin_pool",
+			"custom-over-zero",
+			"custom-exhausted",
+			"global_log_receiver",
+			"aws_vpc_site",
+		];
+		const positions = keys.map(key => evidence.indexOf(key));
+		expect(positions).toEqual(positions.toSorted((a, b) => a - b));
+		expect(positions.every(position => position >= 0)).toBe(true);
+		const capacity = await queryTenantQuotas(bound, { key: "aws_vpc_site", category: "objects", count: 1 });
+		if (!("report" in capacity)) throw new Error("Expected a report");
+		expect(formatTenantQuotaSummary(capacity.report)).toContain("Insufficient capacity · requested 1");
+		expect(formatTenantQuotaSummary(capacity.report)).toContain(
+			"used 0 · limit 0 · remaining 0 · No quota allocated",
+		);
+		expect(fetcher).toHaveBeenCalledTimes(2);
 	} finally {
 		fetcher.mockRestore();
 	}

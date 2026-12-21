@@ -169,6 +169,14 @@ export function resolveTenantQuotaIntent(
 	)
 		return;
 
+	// An unqualified report has no inherited key or quantity.
+	if (
+		/^(?:please )?(?:(?:can|could|would|will) you (?:please )?)?(?:show(?: me)?|give(?: me)?|get(?: me)?|generate) (?:a |the |my |our )?(?:current )?(?:tenant(?:-wide)? )?quota report(?: please)?[.!?]*$/.test(
+			text,
+		)
+	)
+		return { query: {} };
+
 	const scope = inventoryRequest(text, selectedNamespace);
 	const target = quotaTarget(scope?.target ?? text);
 	const exactKey =

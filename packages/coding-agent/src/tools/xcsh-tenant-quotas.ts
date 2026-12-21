@@ -6,12 +6,8 @@ import { Value } from "@sinclair/typebox/value";
 import { renderQuotaCard } from "../modes/components/tenant-quota-report";
 import { captureXcshToolExecution } from "../services/context-execution";
 import { constrainQuotaArguments } from "../services/tenant-quota-intent";
-import {
-	formatTenantQuotaSummary,
-	queryTenantQuotas,
-	type TenantQuotaReport,
-	tenantQuotaToolIntent,
-} from "../services/tenant-quotas";
+import { formatTenantQuotaSummary } from "../services/tenant-quota-report";
+import { queryTenantQuotas, type TenantQuotaReport, tenantQuotaToolIntent } from "../services/tenant-quotas";
 import { XCSH_NAMESPACE } from "../services/xcsh-env";
 import type { ToolSession } from "./index";
 
