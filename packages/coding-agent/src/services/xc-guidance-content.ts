@@ -261,7 +261,28 @@ const origin: Partial<Record<GuidanceGoal, GuidanceTopic>> = {
 	},
 };
 
+export const unattachedHealthSection = {
+	console: "Multi-Cloud App Connect → Manage → Load Balancers → Health Checks",
+	sources: guidanceSections.health.sources,
+	verify: [],
+};
+
 const health: Partial<Record<GuidanceGoal, GuidanceTopic>> = {
+	"unattached-http-health": {
+		goal: "Plan an unattached HTTP health check",
+		feasibility: "An HTTP health check can be created as its own object in the selected namespace.",
+		steps: [
+			"Specify the health check name, HTTP path, accepted status codes, interval, timeout and healthy and unhealthy thresholds. Keep the check unattached.",
+		],
+		fields: [
+			"spec.http_health_check.{path,host_header,expected_status_codes}",
+			"spec.{interval,timeout,healthy_threshold,unhealthy_threshold}",
+		],
+		verify: [
+			"After creation, read the named health check in the selected namespace. Compare its HTTP settings, timing and thresholds with the plan, and verify that it has no referring objects.",
+		],
+		limitations: ["Object readback verifies configuration. Operational probe results require an attachment."],
+	},
 	"http-health": {
 		goal: "Check application readiness on the origin pool",
 		feasibility:

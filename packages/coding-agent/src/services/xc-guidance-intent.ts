@@ -6,7 +6,7 @@ export type GuidanceFamily = (typeof guidanceFamilies)[number];
 export const guidanceGoals = {
 	listener: ["tls-policy", "tls13", "tls12", "hybrid", "hybrid-only", "certificate"],
 	origin: ["tls-policy", "tls13", "tls12", "hybrid", "hybrid-only", "trust", "sni", "resumption"],
-	health: ["http-health", "tcp-health", "udp-health", "thresholds"],
+	health: ["http-health", "unattached-http-health", "tcp-health", "udp-health", "thresholds"],
 	waf: ["attachment", "blocking", "monitoring", "staging", "exclusions"],
 	routing: ["match", "fallback", "precedence", "rewrite"],
 } as const;
@@ -169,6 +169,7 @@ function chooseGoal(family: GuidanceFamily, text: string, prior?: GuidanceGoal):
 		}
 		case "health":
 			if (/\b(?:udp|icmp)\b/i.test(text)) return "udp-health";
+			if (/\bunattached\s+https?\s+health[ -]?checks?\b/i.test(text)) return "unattached-http-health";
 			if (
 				/\b(?:interval|thresholds?|timing|jitter|timeout|recovery time)\b/i.test(text) ||
 				(prior === "thresholds" && /\b503\b/.test(text))
