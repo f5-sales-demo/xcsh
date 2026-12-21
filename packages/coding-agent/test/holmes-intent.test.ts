@@ -47,6 +47,10 @@ describe("Holmes initial intent", () => {
 			expect(context).toContain("kb-2026.12.3");
 			expect(context).toContain(expected);
 			expect(context).not.toContain(unrelated);
+			const { answerGuidance } = JSON.parse(context);
+			expect(answerGuidance.includes("explicitly say that global search makes no object-lookup API call")).toBe(
+				expected === "all_application_inventory",
+			);
 		}
 		for (const unrelated of ["Show dns_info.", "What is global search?", "Update inventory certification_status."])
 			expect(
