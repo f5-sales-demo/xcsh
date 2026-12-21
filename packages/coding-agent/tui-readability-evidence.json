@@ -472,14 +472,14 @@
       "69edda92"
     ],
     "packages/coding-agent/src/modes/components/tenant-quota-report.ts": [
-      "f11eefce",
-      "60d0d570",
-      "27b15d33",
-      "e3b4f050",
-      "1f5fb4ac",
-      "e12b9561",
-      "e2ad5d08",
-      "4b8d11bc"
+      "5cf44b0f",
+      "a5e0566b",
+      "b2163e8f",
+      "3ccf6374",
+      "8c189783",
+      "3e31a8c6",
+      "2eed423f",
+      "2ae3c8cd"
     ],
     "packages/coding-agent/src/modes/components/tool-execution.ts": [
       "4a250319",
@@ -2017,31 +2017,31 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
-      "line": 88,
+      "line": 91,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
-      "line": 368,
+      "line": 386,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
-      "line": 422,
+      "line": 440,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
-      "line": 462,
+      "line": 481,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
-      "line": 468,
+      "line": 487,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },

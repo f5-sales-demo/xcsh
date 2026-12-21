@@ -26,9 +26,12 @@ import {
 	quotaPressureSummary,
 	quotaRecovery,
 	quotaReportScope,
+	quotaRowContext,
 	quotaRowFields,
 	quotaStatus,
 	quotaStatuses,
+	quotaTightDetails,
+	quotaUnusedSummary,
 	sortQuotaRows,
 } from "../../services/tenant-quota-report";
 import type { TenantQuotaReport } from "../../services/tenant-quotas";
@@ -89,12 +92,18 @@ function descriptionPreview(text: string, width: number, limit = 2): string[] {
 	return [...lines.slice(0, limit - 1), end + marker];
 }
 
-function counterLayout(category: QuotaCategory, rows: QuotaRow[], width: number, maxRows = Infinity) {
+function counterLayout(
+	category: QuotaCategory,
+	rows: QuotaRow[],
+	width: number,
+	{ maxRows = Infinity, includeType = false } = {},
+) {
 	const labels = figureLabels[category];
 	const entries = rows.map(row => ({
 		key: row.key,
 		values: quotaRowFields(row, true).map(([, value]) => value),
 		description: quotaMetadataText(row.description) ?? quotaMetadataText(row.displayName),
+		context: [...quotaTightDetails(row), quotaRowContext(row, includeType)].filter(Boolean).join(theme.sep.dot),
 	}));
 	const gap = "   ";
 	const valueWidths = labels.map((label, index) =>
@@ -104,16 +113,19 @@ function counterLayout(category: QuotaCategory, rows: QuotaRow[], width: number,
 	const naturalKeyWidth = entries.reduce((required, entry) => Math.max(required, visibleWidth(entry.key)), 7);
 	const keyWidth = Math.min(36, naturalKeyWidth, width - figureSpace);
 	const indent = width > 2 ? "  " : "";
-	const addDescription = (lines: string[], description?: string) => {
-		if (!description) return lines;
-		const preview = descriptionPreview(description, width - indent.length, Math.min(2, maxRows - lines.length));
-		return [...lines, ...preview.map(line => indent + theme.fg("muted", line))];
+	const addDetails = (lines: string[], context: string, description?: string) => {
+		for (const detail of [description, context]) {
+			if (!detail) continue;
+			const preview = descriptionPreview(detail, width - indent.length, Math.min(2, maxRows - lines.length));
+			lines.push(...preview.map(line => indent + theme.fg("muted", line)));
+		}
+		return lines;
 	};
 	if (keyWidth < Math.min(14, naturalKeyWidth)) {
 		return {
 			header: [],
-			records: entries.map(({ key, values, description }) =>
-				addDescription(
+			records: entries.map(({ key, values, description, context }) =>
+				addDetails(
 					[
 						...wrapTextWithAnsi(key, width),
 						...wrapCounterFields(
@@ -121,6 +133,7 @@ function counterLayout(category: QuotaCategory, rows: QuotaRow[], width: number,
 							width,
 						),
 					],
+					context,
 					description,
 				),
 			),
@@ -145,7 +158,7 @@ function counterLayout(category: QuotaCategory, rows: QuotaRow[], width: number,
 					theme.fg("dim", widths.map(cell => theme.boxSharp.horizontal.repeat(cell)).join(gap)),
 				]
 			: [],
-		records: entries.map(({ key, values, description }) => {
+		records: entries.map(({ key, values, description, context }) => {
 			const keyLines = wrapTextWithAnsi(key, keyWidth);
 			const preview = hasDescriptionColumn && description ? descriptionPreview(description, descriptionWidth) : [];
 			const lines = Array.from({ length: Math.max(keyLines.length, preview.length) }, (_, index) =>
@@ -155,7 +168,7 @@ function counterLayout(category: QuotaCategory, rows: QuotaRow[], width: number,
 					...(preview[index] ? [preview[index]] : []),
 				]),
 			);
-			return hasDescriptionColumn ? lines : addDescription(lines, description);
+			return addDetails(lines, context, hasDescriptionColumn ? undefined : description);
 		}),
 	};
 }
@@ -201,7 +214,7 @@ function counterTables(rows: QuotaRow[], width: number): string[] {
 		else runs.push([row]);
 	}
 	return runs.flatMap(run => {
-		const { header, records } = counterLayout(run[0].category, run, width);
+		const { header, records } = counterLayout(run[0].category, run, width, { includeType: true });
 		return [...header, ...records.flat()];
 	});
 }
@@ -220,6 +233,7 @@ function overviewSections(report: TenantQuotaReport, width: number): string[][] 
 	const groups = quotaPressureGroups(report.rows);
 	const priority = new Set(groups.flatMap(group => group.rows));
 	const unallocated = report.rows.filter(row => quotaStatus(row) === "No quota allocated");
+	const unused = quotaUnusedSummary(report.rows);
 	return [
 		wrap([quotaPressureSummary(report.rows, true)], width),
 		...pressureSections(groups, width, true),
@@ -230,6 +244,7 @@ function overviewSections(report: TenantQuotaReport, width: number): string[][] 
 			const preview = sortQuotaRows(remaining, "Priority").slice(0, 2);
 			return [theme.bold(quotaCategoryLabel[category]), ...wrap([summary], width), ...counterTables(preview, width)];
 		}),
+		...(unused ? [wrap([unused], width)] : []),
 		...(unallocated.length ? [wrap([`No quota allocated · ${unallocated.length}`], width)] : []),
 	];
 }
@@ -255,6 +270,8 @@ export function renderQuotaCard(report: TenantQuotaReport, width: number): strin
 	sections.push(wrapCounterFields(quotaPressureSummary(report.rows).split(" · "), inner));
 	sections.push(...pressureSections(groups, inner));
 	sections.push(quotaCoverageTable(report, inner));
+	const unused = quotaUnusedSummary(report.rows);
+	if (unused) sections.push(wrap([unused], inner));
 
 	const priority = new Set(groups.flatMap(group => group.rows));
 	const unallocated = sortQuotaRows(
@@ -343,6 +360,7 @@ export class TenantQuotaReportComponent extends Container {
 						[
 							row.key,
 							quotaStatus(row),
+							quotaRowContext(row),
 							quotaMetadataText(row.description),
 							quotaMetadataText(row.displayName),
 							...quotaRowFields(row).map(([, value]) => value),
@@ -385,7 +403,7 @@ export class TenantQuotaReportComponent extends Container {
 			].filter(Boolean);
 			if (shortCounterView) footer = [selectorCancelHint(this.#search.getValue() ? "clear search" : "overview")];
 			const capacity = Math.max(1, height - 4 - navigation.length - wrap(footer, inner).length);
-			const { header, records } = counterLayout(category, rows, inner, capacity);
+			const { header, records } = counterLayout(category, rows, inner, { maxRows: capacity });
 			const tableHeader = capacity >= (records[this.#selected]?.length ?? 1) + header.length ? header : [];
 			sticky = tableHeader.length;
 			const available = capacity - sticky;
@@ -440,6 +458,7 @@ export class TenantQuotaReportComponent extends Container {
 						),
 						...(displayName ? wrapTextWithAnsi(`${theme.bold("Display name")}  ${displayName}`, inner) : []),
 						...(description ? [theme.bold("Description"), ...wrapTextWithAnsi(description, inner)] : []),
+						...wrap([...quotaTightDetails(row, row.category !== "objects"), quotaRowContext(row) ?? ""], inner),
 						...wrap(row.comparison ? quotaComparison(this.report, row) : quotaEndpoints(this.report), inner),
 						...wrap(quotaInventory(this.report), inner),
 					]

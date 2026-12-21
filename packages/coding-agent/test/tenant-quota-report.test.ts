@@ -50,6 +50,28 @@ beforeAll(async () => {
 	setThemeInstance((await getThemeByName("xcsh-dark"))!);
 });
 
+test("qualifies small object headroom with utilization and uses percentage for measured quotas", () => {
+	const cases = [
+		["objects", 1, 3, "Available"],
+		["objects", 1, 2, "Tight"],
+		["objects", 2, 4, "Tight"],
+		["objects", 3, 5, "Tight"],
+		["objects", 3, 6, "Available"],
+		["objects", 89, 100, "Available"],
+		["objects", 90, 100, "Tight"],
+		["resources", 1.5, 3, "Available"],
+		["resources", 0.989, 1.1, "Available"],
+		["resources", 0.99, 1.1, "Tight"],
+		["resources", 0.99, 0.99, "Exhausted"],
+	] as const;
+	for (const [category, used, maximum, status] of cases) {
+		expect(quotaStatus({ category, key: "counter", used, maximum }), `${used} / ${maximum} (${category})`).toBe(
+			status,
+		);
+	}
+	expect(quotaStatus({ category: "apis", key: "read", rate: 5, burst: 2, unit: "second" })).toBe("Reported");
+});
+
 test("orders actual pressure above neutral zero allocations across the report and export", () => {
 	const rows: TenantQuotaReport["rows"] = [
 		{ category: "objects", key: "aws_vpc_site", used: 0, maximum: 0, description: "AWS VPC sites" },
@@ -107,6 +129,9 @@ test("orders actual pressure above neutral zero allocations across the report an
 	}
 	expect(card).toContain("No quota allocated");
 	expect(card).toContain("AWS VPC sites");
+	expect(card).toContain("60% used · 2 remaining");
+	expect(card).toContain("Web App & API Protection");
+	expect(card).toContain("Multi-Cloud Network Connect");
 	expect(csv).toContain('"aws_vpc_site","No quota allocated",0,0,0');
 	expect(csv).toContain('"custom-over-zero","Usage above zero limit",1,0,0');
 	expect(JSON.parse(serializeTenantQuotaReport(observation, "json"))).toEqual({
