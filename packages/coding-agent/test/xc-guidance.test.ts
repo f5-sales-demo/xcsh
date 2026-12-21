@@ -27,6 +27,7 @@ describe("XC configuration guidance", () => {
 			custom_security: { min_version: "TLSv1_3", max_version: "TLSv1_3" },
 		});
 		expect(guidanceText(buildGuidance(query!))).toContain("Which HTTP load balancer");
+		expect(guidanceIntent("How do I require TLS 1.3 on a listener for hybrid negotiation?", [])?.goal).toBe("tls13");
 	});
 
 	test("preserves audits, explicit tools and requests to apply changes", () => {
@@ -43,6 +44,9 @@ describe("XC configuration guidance", () => {
 	});
 
 	test("keeps advice generic when no target is named and clarifies the traffic leg", () => {
+		expect(
+			guidanceIntent("How do I choose TLS 1.3 for client and origin connections in XC?", [])?.clarification,
+		).toContain("Which connection");
 		expect(guidanceIntent("How do I configure TLS for an XC HTTP load balancer?", [])).toMatchObject({
 			family: "listener",
 		});

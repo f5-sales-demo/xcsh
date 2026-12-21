@@ -116,6 +116,12 @@ function chooseFamily(text: string, prior?: GuidanceFamily, goal?: GuidanceGoal)
 	) {
 		const origin = /\b(?:origin|upstream|backend|pool)\b/i.test(text);
 		const listener = /\b(?:listener|client-facing|downstream|ingress|load balancer|edge)\b/i.test(text);
+		if (/\bclients? (?:and|or) (?:the )?(?:origin|upstream)\b/i.test(text)) return;
+		if (
+			/\b(?:xc|edge|load balancer)\s*(?:to|→)\s*(?:the )?origin\b/i.test(text) &&
+			!/\b(?:both|and the listener)\b/i.test(text)
+		)
+			return "origin";
 		if (origin && listener) return;
 		if (origin) return "origin";
 		if (listener) return "listener";
@@ -139,13 +145,15 @@ function chooseGoal(family: GuidanceFamily, text: string, prior?: GuidanceGoal):
 		case "listener":
 		case "origin":
 			if (
-				/\b(?:hybrid|pqc|post-quantum|ml-?kem)\b/i.test(text) &&
-				/\b(?:only|require|enforce|force|reject)\b/i.test(text)
+				/\b(?:(?:require|enforce|force)\s+(?:(?:a|the|only)\s+)*(?:hybrid|pqc|post-quantum|ml-?kem)|(?:hybrid|pqc)[- ]only|(?:reject|disable)\s+classical)\b/i.test(
+					text,
+				)
 			)
 				return "hybrid-only";
-			if (/\b(?:hybrid|pqc|post-quantum|ml-?kem)\b/i.test(text)) return "hybrid";
 			if (/\b(?:tls\s*1[._]2|legacy clients?)\b/i.test(text) && !/\b(?:reject|disable|drop)\b/i.test(text))
 				return "tls12";
+			if (/\b(?:require|enforce|force)\s+(?:only\s+)?tls\s*1[._]3\b/i.test(text)) return "tls13";
+			if (/\b(?:hybrid|pqc|post-quantum|ml-?kem)\b/i.test(text)) return "hybrid";
 			if (/\b(?:tls\s*1[._]3|(?:reject|disable|drop)\s+tls\s*1[._]2)\b/i.test(text)) return "tls13";
 			if (family === "listener" && /\b(?:certificate|byoc|bring.your.own)\b/i.test(text)) return "certificate";
 			if (family === "origin") {
