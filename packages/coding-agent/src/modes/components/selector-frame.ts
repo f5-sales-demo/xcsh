@@ -219,7 +219,8 @@ export function selectorFrame(
 		gapCount();
 	const preferredBodyRows = Math.min(normalizedBody.length, options.maxBodyRows ?? normalizedBody.length);
 	const stickyRows = Math.max(0, options.stickyBodyRows ?? 0);
-	const minimumBodyRows = Math.min(preferredBodyRows, stickyRows + 1);
+	const hasSections = bodyHeading.length > 0 || detailHeading.length > 0 || actionHeading.length > 0;
+	const minimumBodyRows = hasSections ? Math.min(preferredBodyRows, stickyRows + 1) : 0;
 
 	// Spacing is intentionally optional: preserve the information and controls before whitespace.
 	for (const gap of ["headingToNavigation", "bodyToDetails", "toActions", "detailsToFooter"] as const) {
@@ -227,13 +228,13 @@ export function selectorFrame(
 		gaps[gap] = false;
 	}
 
-	// Keep a result and fixed controls visible before expanding the selected detail.
+	// Keep a result visible in the section layout. Other callers retain their detail budget.
 	const overflow = fixedRows() + minimumBodyRows - height;
 	if (overflow > 0) {
-		detailLines.splice(Math.max(0, detailLines.length - overflow));
+		detailLines.splice(Math.max(hasSections ? 0 : 1, detailLines.length - overflow));
 		if (!detailLines.length) detailHeading.length = 0;
 		const footerOverflow = fixedRows() + minimumBodyRows - height;
-		if (footerOverflow > 0) footerLines.splice(Math.max(0, footerLines.length - footerOverflow));
+		if (hasSections && footerOverflow > 0) footerLines.splice(Math.max(0, footerLines.length - footerOverflow));
 	}
 	const bodyRows = Math.min(preferredBodyRows, Math.max(0, height - fixedRows()));
 	const visibleBody = windowBody(normalizedBody, bodyRows, selectedRenderedIndex, selectedEndIndex, stickyRows);

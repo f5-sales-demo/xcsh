@@ -698,31 +698,33 @@ export class ModelSelectorComponent extends Container {
 					Math.min(2, purpose ? wrapTextWithAnsi(purpose, inner).length : 0) +
 					actions.reduce((rows, action) => rows + wrapTextWithAnsi(action.content, inner).length, 0) +
 					footer.filter(Boolean).reduce((rows, hint) => rows + wrapTextWithAnsi(hint, inner).length, 0);
-				this.#detailCapacity = Math.max(1, height - chromeRows - 1);
 				this.#detailLength = wrappedDetails.length;
-				const lastPageOffset =
-					Math.max(0, Math.ceil(this.#detailLength / this.#detailCapacity) - 1) * this.#detailCapacity;
-				this.#detailOffset = Math.min(this.#detailOffset, lastPageOffset);
-				details.push(...wrappedDetails.slice(this.#detailOffset, this.#detailOffset + this.#detailCapacity));
-				// Keep space for the spinner at this width while the catalog is idle.
+				const available = height - chromeRows;
 				const statusRows = transientStatus.trim() ? wrapTextWithAnsi(transientStatus, inner).length : 0;
 				const reservedStatusRows = Math.max(
 					2,
 					group ? wrapTextWithAnsi(`  ⠋ Refreshing ${group.label} model list…`, inner).length : 0,
 				);
-				minimumDetailRows =
-					this.#detailLength > this.#detailCapacity
-						? this.#detailCapacity
-						: details.length + Math.max(0, reservedStatusRows - statusRows);
+				const detailRows = this.#detailLength + Math.max(0, reservedStatusRows - statusRows);
+				// A remapped key hint can wrap. Budget for the longest page range before slicing.
+				const pagingHintRows = wrapTextWithAnsi(
+					this.#detailPagingHint(this.#detailLength, this.#detailLength),
+					inner,
+				).length;
+				this.#detailCapacity = Math.max(1, available - pagingHintRows);
+				const lastPageOffset =
+					Math.max(0, Math.ceil(this.#detailLength / this.#detailCapacity) - 1) * this.#detailCapacity;
+				this.#detailOffset = Math.min(this.#detailOffset, lastPageOffset);
+				details.push(...wrappedDetails.slice(this.#detailOffset, this.#detailOffset + this.#detailCapacity));
+				// Keep space for the spinner at this width while the catalog is idle.
+				minimumDetailRows = Math.min(this.#detailCapacity, detailRows);
 			} else {
 				this.#detailLength = 0;
 			}
 			if (this.#detailLength > this.#detailCapacity) {
 				const first = this.#detailOffset + 1;
 				const last = Math.min(this.#detailLength, this.#detailOffset + this.#detailCapacity);
-				footer.push(
-					`${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: details ${first}–${last} of ${this.#detailLength}`,
-				);
+				footer.push(this.#detailPagingHint(first, last));
 			}
 			if (wide) {
 				body.push(
@@ -759,6 +761,10 @@ export class ModelSelectorComponent extends Container {
 			selectedDetail: this.#isMenuOpen ? "automatic" : "provided",
 			stickyBodyRows,
 		});
+	}
+
+	#detailPagingHint(first: number, last: number): string {
+		return `${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: details ${first}–${last} of ${this.#detailLength}`;
 	}
 
 	#rowProviderLabel(item: ModelItem | CanonicalModelItem): string {

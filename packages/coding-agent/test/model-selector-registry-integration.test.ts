@@ -2,8 +2,9 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { getKeybindings, setKeybindings, type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { hookFetch } from "@f5-sales-demo/pi-utils";
+import { KeybindingsManager } from "../src/config/keybindings";
 import { ModelRegistry } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { ModelSelectorComponent } from "../src/modes/components/model-selector";
@@ -108,7 +109,17 @@ describe("real registry and provider picker", () => {
 		}
 	});
 
-	test("wraps and pages the full Gemini 4 Carbon description in a narrow picker", async () => {
+	test.each([false, true])("pages the full Carbon description at 40 columns (remapped keys: %s)", async remapped => {
+		if (remapped) {
+			const original = getKeybindings();
+			setKeybindings(
+				KeybindingsManager.inMemory({
+					"tui.select.pageUp": "ctrl+alt+shift+up",
+					"tui.select.pageDown": "ctrl+alt+shift+down",
+				}),
+			);
+			cleanup.push(() => setKeybindings(original));
+		}
 		const { selector } = await harness({}, 18);
 		for (const character of "google-vertex/gemini-4-carbon") selector.handleInput(character);
 
@@ -121,20 +132,21 @@ describe("real registry and provider picker", () => {
 			const frame = selector.render(width);
 			expect(frame.every(line => visibleWidth(line) === width)).toBe(true);
 			const lines = frame.map(line => Bun.stripANSI(line).slice(1, -1).trim());
-			const pagination = lines.join("\n").match(/details (\d+)–(\d+) of (\d+)/u);
+			const pagination = lines.join(" ").match(/details (\d+)–(\d+) of (\d+)/u);
 			if (!pagination) throw new Error("Expected paginated Carbon details");
 			expect(Number(pagination[1])).toBe(last + 1);
 			last = Number(pagination[2]);
 			total = Number(pagination[3]);
 			const selected = lines.findIndex(line => line.includes("❯"));
 			expect(selected).toBeGreaterThan(-1);
-			detailLines.push(
-				...lines
-					.slice(selected + 1)
-					.filter(Boolean)
-					.slice(0, last - Number(pagination[1]) + 1),
-			);
-			selector.handleInput("\x1b[6~");
+			const details = lines.indexOf("Details");
+			const actions = lines.indexOf("Actions");
+			expect(details).toBeGreaterThan(selected);
+			expect(actions).toBeGreaterThan(details);
+			const page = lines.slice(details + 1, actions).filter(Boolean);
+			expect(page).toHaveLength(last - Number(pagination[1]) + 1);
+			detailLines.push(...page);
+			selector.handleInput(remapped ? "\x1b[1;8B" : "\x1b[6~");
 		} while (last < total);
 		const reconstructed = compact(detailLines.join(""));
 		expect(reconstructed).toContain(`Description:${compact(vertexDescriptions[1][1])}`);
