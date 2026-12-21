@@ -257,14 +257,17 @@ test("the local report completion neither flashes in live chat nor reappears on 
 });
 
 test("restored model evidence is regenerated without changing or reviving journal output", () => {
-	const oldSummary = "1 exhausted\naws_vpc_site · used 0 · limit 0 · remaining 0";
+	const oldSummary = "1 exhausted · 1 tight\naws_vpc_site · used 0 · limit 0 · remaining 0";
 	const oldResult: ToolResultMessage = {
 		...result,
 		details: {
 			...report,
 			key: undefined,
 			count: undefined,
-			rows: [{ category: "objects", key: "aws_vpc_site", used: 0, maximum: 0 }],
+			rows: [
+				{ category: "objects", key: "aws_vpc_site", used: 0, maximum: 0 },
+				{ category: "objects", key: "origin_pool", used: 1, maximum: 3 },
+			],
 		},
 		content: [{ type: "text", text: oldSummary }],
 	};
@@ -276,7 +279,9 @@ test("restored model evidence is regenerated without changing or reviving journa
 	expect(projected).toHaveLength(2);
 	expect(projected[1].content).toEqual([{ type: "text", text: formatTenantQuotaSummary(oldResult.details) }]);
 	expect(JSON.stringify(projected)).toContain("No quota allocated");
+	expect(JSON.stringify(projected)).toContain("No pressure observed");
 	expect(JSON.stringify(projected)).not.toContain("1 exhausted");
+	expect(JSON.stringify(projected)).not.toContain("1 tight");
 	expect(JSON.stringify(messages)).toBe(before);
 
 	const pruned = { ...oldResult, prunedAt: 4, content: [{ type: "text" as const, text: "[Output truncated]" }] };

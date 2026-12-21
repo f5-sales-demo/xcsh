@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { QUOTA_LIMITS_PATH, QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import { type ContextExecutionSnapshot, runWithContextExecution } from "../src/services/context-execution";
 import { resolveTenantQuotaIntent } from "../src/services/tenant-quota-intent";
-import { formatTenantQuotaSummary } from "../src/services/tenant-quota-report";
+import { formatTenantQuotaSummary, quotaStatus } from "../src/services/tenant-quota-report";
 import {
 	admitTenantQuotaIntent,
 	parseTenantQuotaArgs,
@@ -144,6 +144,45 @@ for (const conversation of [...development, ...heldOut]) {
 		}
 	});
 }
+
+test("replays the reported counters and preserves the exact capacity decision", async () => {
+	const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async (input: string | URL | Request) =>
+				mockQuotaResponse("reported-pressure", new URL(String(input)).pathname),
+			{ preconnect: () => {} },
+		),
+	);
+	try {
+		const bound = snapshot("alpha", "demo", "reported-pressure");
+		const overview = await queryTenantQuotas(bound, {});
+		if (!("report" in overview)) throw new Error("Expected a report");
+		expect(fetcher).toHaveBeenCalledTimes(1);
+		expect(
+			Object.fromEntries(
+				[...Map.groupBy(overview.report.rows, quotaStatus)].map(([status, rows]) => [status, rows.length]),
+			),
+		).toEqual({
+			Tight: 1,
+			Available: 6,
+			"No quota allocated": 3,
+		});
+		const evidence = formatTenantQuotaSummary(overview.report);
+		expect(evidence).toContain("0 exhausted · 1 tight");
+		expect(evidence).toContain("Unused allocations · 6");
+		expect(evidence).toContain("No quota allocated · 3");
+		expect(evidence).toContain(
+			"global_log_receiver · used 3 · limit 5 · remaining 2 · Tight · 60% used · Multi-Cloud Network Connect",
+		);
+
+		const capacity = await queryTenantQuotas(bound, { key: "global_log_receiver", category: "objects", count: 3 });
+		if (!("report" in capacity)) throw new Error("Expected a report");
+		expect(formatTenantQuotaSummary(capacity.report)).toContain("Insufficient capacity · requested 3");
+		expect(fetcher).toHaveBeenCalledTimes(2);
+	} finally {
+		fetcher.mockRestore();
+	}
+});
 
 test("the quota tool keeps reported pressure and exact zero-allocation capacity distinct", async () => {
 	const fetcher = spyOn(globalThis, "fetch").mockImplementation(
