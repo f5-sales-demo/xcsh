@@ -401,21 +401,22 @@ export class InteractiveMode implements InteractiveModeContext {
 		profileMark("init: slash command state ready");
 
 		const startupQuiet = settings.get("startup.quiet");
+		const startup = this.chatContainer.startup;
 
-		const allWarnings = [...this.session.configWarnings];
-		for (const warning of allWarnings) {
-			this.ui.addChild(new Text(theme.fg("warning", `Warning: ${warning}`), 1, 0));
-			this.ui.addChild(new Spacer(1));
+		for (const warning of this.session.configWarnings) {
+			startup.addChild(new Text(theme.fg("warning", `Warning: ${warning}`), 1, 0));
+			startup.addChild(new Spacer(1));
 		}
 
 		if (!startupQuiet) {
 			const modelState = () => (this.editor.focused ? this.#startupModelState() : undefined);
 			this.#startupGuidance = new StartupGuidance(modelState, startupContext, () => namespaces.guidance);
-			if (this.session.messages.some(message => message.role === "assistant")) this.retireStartupContext();
-			this.ui.addChild(new Spacer(1));
-			this.ui.addChild(new WelcomeComponent(this.#version));
-			this.ui.addChild(new StartupModelBanner(modelState));
-			this.ui.addChild(new Spacer(1));
+			if (this.session.messages.some(message => message.role === "assistant")) this.finishStartupGuidance();
+			startup.addChild(new Spacer(1));
+			startup.addChild(new WelcomeComponent(this.#version));
+			startup.addChild(new StartupModelBanner(modelState));
+			startup.addChild(this.#startupGuidance);
+			startup.addChild(new Spacer(1));
 		}
 
 		this.ui.addChild(this.chatContainer);
@@ -438,7 +439,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.ui.addChild(this.statusLine); // Only renders hook statuses (main status in editor border)
 		this.ui.addChild(this.hookWidgetContainerAbove);
 		this.ui.addChild(this.imageDraft);
-		if (this.#startupGuidance) this.ui.addChild(this.#startupGuidance);
 		this.ui.addChild(this.editorContainer);
 		this.ui.addChild(this.hookWidgetContainerBelow);
 		this.ui.setFocus(this.editor);
@@ -497,7 +497,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			};
 			const service = ContextService.instance;
 			const onContextChange = () => {
-				if (service.activeTarget) this.retireStartupContext();
+				if (service.activeTarget) this.#startupGuidance?.retireContext();
 				namespaces.refresh();
 			};
 			service.onAuthStatusChange(onAuthStatusChange);
@@ -598,8 +598,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		return modelPromptBlock(this.#startupModelState());
 	}
 
-	retireStartupContext(): void {
-		this.#startupGuidance?.retireContext();
+	finishStartupGuidance(): void {
+		this.#startupGuidance?.finishStartup();
 	}
 
 	watchStartupContextValidation(validation: Promise<TokenValidationResult> | undefined): void {
@@ -634,7 +634,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		TenantSelectionController.for(this).refreshAvailability();
 		await this.session.refreshBaseSystemPrompt();
 		NamespaceController.for(this).refresh();
-		if (this.session.messages.some(message => message.role === "assistant")) this.retireStartupContext();
+		if (this.session.messages.some(message => message.role === "assistant")) this.finishStartupGuidance();
 		this.ui.requestRender();
 	}
 
