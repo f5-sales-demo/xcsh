@@ -13,6 +13,7 @@ import { initTheme } from "../src/modes/theme/theme";
 import { RoutingCoordinator } from "../src/routing/coordinator";
 import { discoverLiteLLMFamilyModels, type LiteLLMFamilyModels } from "../src/routing/litellm-family";
 import { BUILTIN_ROUTING_PRESETS } from "../src/routing/presets";
+import { createAgentSession } from "../src/sdk";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
@@ -119,6 +120,7 @@ async function withFamilyFixture(
 			}) satisfies ProviderDiscoveryState,
 	);
 	vi.spyOn(registry, "getApiKey").mockResolvedValue("synthetic-test-key");
+	vi.spyOn(registry, "getApiKeyForProvider").mockResolvedValue("synthetic-test-key");
 	const manager = SessionManager.create(tmp.path(), join(tmp.path(), "sessions"));
 	const session = new AgentSession({
 		agent: new Agent({ initialState: { model: base, tools: [], messages: [] } }),
@@ -409,16 +411,32 @@ test("saved Anthropic defaults pick current tiers for a fresh conversation and r
 				allowSavedRoutingFamily: true,
 			});
 		const resumed = makeSession(await SessionManager.open(manager.getSessionFile()!));
-		const fresh = makeSession(SessionManager.create(cwd, join(cwd, "fresh")));
+		const { session: fresh } = await createAgentSession({
+			cwd,
+			agentDir: cwd,
+			sessionManager: SessionManager.create(cwd, join(cwd, "fresh")),
+			authStorage: registry.authStorage,
+			modelRegistry: registry,
+			settings,
+			useDefaultContext: false,
+			disableExtensionDiscovery: true,
+			contextFiles: [],
+			skills: [],
+			rules: [],
+			promptTemplates: [],
+			slashCommands: [],
+			toolNames: [],
+		});
 		const requests: Model[] = [];
 		try {
 			resumed.agent.streamFn = captureAnswers(requests);
 			fresh.agent.streamFn = captureAnswers(requests);
 			await resumed.prompt("Define DNS TTL.");
 			expect(resumed.getRoutingState().liteLLMFamily).toEqual(initial);
+			expect(fresh.sessionManager.getBranch().some(entry => entry.type === "thinking_level_change")).toBe(true);
 			await fresh.prompt("Define DNS TTL.");
-			expect(requests).toEqual([claude.balanced, newer]);
 			expect(fresh.getRoutingState().liteLLMFamily?.tiers.balanced).toBe(`anthropic/${newer.id}`);
+			expect(requests.map(model => model.id)).toEqual([claude.balanced.id, newer.id]);
 			await fresh.prompt("Diagnose the failure.");
 			await fresh.prompt("And what about that?");
 			expect(requests.slice(2)).toEqual([claude.frontier, claude.frontier]);

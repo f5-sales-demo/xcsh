@@ -430,6 +430,8 @@ export interface AgentSessionConfig {
 	/** Models to cycle through with Ctrl+P (from --models flag) */
 	scopedModels?: Array<{ model: Model; thinkingLevel?: ThinkingLevel }>;
 	allowSavedRoutingFamily?: boolean;
+	/** Whether the session already existed before the SDK recorded startup selections. */
+	hasExistingSession?: boolean;
 	/** How the initial model was chosen, reported by xcsh://about. Default: "config". */
 	modelResolutionSource?: ModelResolutionSource;
 	/** Initial session thinking selector. */
@@ -850,7 +852,7 @@ export class AgentSession {
 	#providerSessionState = new Map<string, ProviderSessionState>();
 	#routingCoordinator = new RoutingCoordinator();
 	#allowSavedRoutingFamily: boolean;
-	#pendingSavedRoutingFamily: boolean;
+	#pendingSavedRoutingFamily = false;
 	#explicitLaunchModel: boolean;
 
 	#startPowerAssertion(): void {
@@ -898,7 +900,6 @@ export class AgentSession {
 		this.#pythonKernelOwnerId = config.pythonKernelOwnerId ?? `agent-session:${Snowflake.next()}`;
 		this.#scopedModels = config.scopedModels ?? [];
 		this.#allowSavedRoutingFamily = config.allowSavedRoutingFamily ?? false;
-		this.#pendingSavedRoutingFamily = this.#allowSavedRoutingFamily && !config.sessionManager.getBranch().length;
 		this.#explicitLaunchModel = config.modelResolutionSource === "launch-flag";
 		this.#thinkingLevel = config.thinkingLevel;
 		this.#initialModelResolutionSource = config.modelResolutionSource ?? "config";
@@ -993,6 +994,8 @@ export class AgentSession {
 			}),
 		);
 		this.#syncRoutingStateFromBranch();
+		this.#pendingSavedRoutingFamily =
+			this.#allowSavedRoutingFamily && !(config.hasExistingSession ?? config.sessionManager.getBranch().length > 0);
 		this.#ttsrManager = config.ttsrManager;
 		this.#obfuscator = config.obfuscator;
 		this.agent.setAssistantCheckpointHandler(async message => {
