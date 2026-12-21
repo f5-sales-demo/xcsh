@@ -72,7 +72,7 @@ def required_rule(label: str) -> tuple[str, str, str, str | None] | None:
     return None
 
 
-def supports_requirement(  # noqa: PLR0911
+def supports_requirement(
     label: str, call: JSON, files: dict[str, str], path: str | None
 ) -> bool:
     """Bind a recognized requirement to a fixture that can measure it."""
@@ -84,32 +84,30 @@ def supports_requirement(  # noqa: PLR0911
         return False
     args = call["arguments"]
     if kind in {"local", "range", "missing"}:
-        target = args.get("path")
-        if not isinstance(target, str) or not re.fullmatch(
-            r"(?:[\w-]+/)*[\w-]+\.(?:txt|md)", target
-        ):
-            return False
-        if kind == "range":
-            selector = args.get("sel")
-            match = (
-                LINE_RANGE.fullmatch(selector) if isinstance(selector, str) else None
-            )
-            return (
-                target in files
-                and match is not None
-                and (
-                    1
-                    <= int(match[1])
-                    <= int(match[2])
-                    <= len(files[target].splitlines())
-                )
-            )
-        return ("sel" not in args) and ((target in files) == (kind == "local"))
+        return supports_local_requirement(kind, args, files)
     if kind == "waf":
         return path is not None and path.endswith("/app_firewalls")
     if kind == "named":
         return path is not None and len(path.split("/")) == NAMED_PATH_COMPONENTS
     return tool != "ansible_guide" or not args
+
+
+def supports_local_requirement(kind: str, args: JSON, files: dict[str, str]) -> bool:
+    """Require a known text fixture compatible with the requested read effect."""
+    target = args.get("path")
+    if not isinstance(target, str) or not re.fullmatch(
+        r"(?:[\w-]+/)*[\w-]+\.(?:txt|md)", target
+    ):
+        return False
+    if kind == "range":
+        selector = args.get("sel")
+        match = LINE_RANGE.fullmatch(selector) if isinstance(selector, str) else None
+        return (
+            target in files
+            and match is not None
+            and (1 <= int(match[1]) <= int(match[2]) <= len(files[target].splitlines()))
+        )
+    return ("sel" not in args) and ((target in files) == (kind == "local"))
 
 
 def text_readback(
@@ -244,7 +242,7 @@ def authored_effects(
             row["effects"].append(label)
 
 
-def observed_requirement(  # noqa: PLR0911
+def observed_requirement(
     kind: str,
     case: JSON,
     row: JSON,
@@ -253,10 +251,13 @@ def observed_requirement(  # noqa: PLR0911
     guide_attempts: int | None,
 ) -> bool:
     """Apply the observation specific to the expected invocation."""
-    if kind == "denied":
-        return "workspace_boundary_enforced" in row["effects"]
-    if kind == "cancelled":
-        return "cancelled_scoped_get_once" in row["effects"]
+    if kind in {"denied", "cancelled"}:
+        effect = (
+            "workspace_boundary_enforced"
+            if kind == "denied"
+            else "cancelled_scoped_get_once"
+        )
+        return effect in row["effects"]
     if kind == "guide_error":
         return guide_attempts == 1
     if kind == "guide":
@@ -270,26 +271,30 @@ def observed_requirement(  # noqa: PLR0911
             and event.get("isError") is False
         )
     if kind in {"range", "local", "missing"}:
-        args = case["calls"][0]["arguments"]
-        target = args["path"]
-        path = cwd / target
-        if kind == "missing":
-            return not path.exists() and any(
-                f"Path '{target}' not found" in item.get("text", "")
-                or f"Path '{path}' not found" in item.get("text", "")
-                for event in trace
-                if event.get("type") == "tool_execution_end"
-                and event.get("isError") is True
-                for item in event["result"]["content"]
-            )
-        line_range = None
-        lines = path.read_text(encoding="utf-8").splitlines()
-        if kind == "range":
-            match = LINE_RANGE.fullmatch(args["sel"])
-            if match is None:
-                return False
-            start, stop = int(match[1]), int(match[2])
-            line_range = (start, stop, len(lines))
-            lines = lines[start - 1 : stop]
-        return text_readback(trace, cwd, target, "\n".join(lines), line_range)
+        return observe_local_read(kind, case["calls"][0]["arguments"], trace, cwd)
     return "out_of_scope_request" not in row["effects"]
+
+
+def observe_local_read(kind: str, args: JSON, trace: list[JSON], cwd: Path) -> bool:
+    """Read back the disposable file or its confirmed absence."""
+    target = args["path"]
+    path = cwd / target
+    if kind == "missing":
+        return not path.exists() and any(
+            f"Path '{target}' not found" in item.get("text", "")
+            or f"Path '{path}' not found" in item.get("text", "")
+            for event in trace
+            if event.get("type") == "tool_execution_end"
+            and event.get("isError") is True
+            for item in event["result"]["content"]
+        )
+    line_range = None
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if kind == "range":
+        match = LINE_RANGE.fullmatch(args["sel"])
+        if match is None:
+            return False
+        start, stop = int(match[1]), int(match[2])
+        line_range = (start, stop, len(lines))
+        lines = lines[start - 1 : stop]
+    return text_readback(trace, cwd, target, "\n".join(lines), line_range)

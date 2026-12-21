@@ -12,9 +12,10 @@ import time
 from pathlib import Path
 
 from holmes_adapters import NAMESPACES, observed_fixture, unavailable_guide
-from holmes_compare import final_answers, isolated_home, run_job
+from holmes_compare import isolated_home, run_job
 from holmes_eval import JSON
 from holmes_rpc import Rpc
+from holmes_trace import final_answers
 from run import PROVIDERS
 
 RESOURCE = "/api/config/namespaces/cancel-fixture/origin_pools/amber"

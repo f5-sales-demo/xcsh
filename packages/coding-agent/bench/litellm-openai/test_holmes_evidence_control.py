@@ -9,8 +9,6 @@ from typing import TYPE_CHECKING
 from holmes_adapters import denied_fixture_path
 from holmes_compare import (
     DATA,
-    confirmed_markdown_read,
-    executed_calls,
     freeze,
     loopback_routes,
     normalize_scoped_call,
@@ -19,6 +17,7 @@ from holmes_compare import (
     verify_denied_call,
 )
 from holmes_effects import authored_effects, text_readback
+from holmes_trace import confirmed_markdown_read, executed_calls
 
 if TYPE_CHECKING:
     from holmes_eval import JSON
@@ -256,7 +255,7 @@ class EvidenceControlTests(unittest.TestCase):
                 "toolName": "read",
                 "args": {"path": target},
             }
-            end = {
+            end: JSON = {
                 "type": "tool_execution_end",
                 "isError": False,
                 "result": {
@@ -277,7 +276,7 @@ class EvidenceControlTests(unittest.TestCase):
 
     def test_incomplete_tool_call_cannot_be_reported_as_cancellation(self) -> None:
         """A start and an accepted command need the corresponding tool error."""
-        trace = [
+        trace: list[JSON] = [
             {
                 "type": "tool_execution_start",
                 "toolName": "xcsh_api",

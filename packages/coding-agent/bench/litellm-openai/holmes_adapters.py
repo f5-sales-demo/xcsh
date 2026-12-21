@@ -1,6 +1,7 @@
 # ruff: noqa: INP001
 """Exercise real cancellation and tenant workspace denial on a signed candidate."""
 
+import argparse
 import json
 import ssl
 import subprocess
@@ -169,21 +170,20 @@ def tenant_handoff(
 
 
 def run_rpc_adapter(
-    launcher: Path,
+    args: argparse.Namespace,
     model: str,
     question: str,
     cwd: Path,
     env: dict[str, str],
     *,
-    tool: str,
-    timeout: int,
     started: threading.Event | None = None,
     before_prompt: Callable[[], None] | None = None,
 ) -> tuple[int, list[JSON], float]:
     """Collect the original question's normal answer after the real tool outcome."""
     tenant = started is None
+    tool = "read" if tenant else "xcsh_api"
     command = [
-        str(launcher),
+        str(args.launcher),
         f"--model={model}",
         "--mode=rpc",
         "--thinking=high",
@@ -214,7 +214,7 @@ def run_rpc_adapter(
         if before_prompt:
             before_prompt()
         rpc.send("prompt", message=question)
-        trace = collect_turn(rpc, tool, started, begin + timeout)
+        trace = collect_turn(rpc, tool, started, begin + args.timeout)
         final = rpc.call("get_state")
         if final.get("isStreaming") is not False or any(
             final.get(key) != state.get(key)
