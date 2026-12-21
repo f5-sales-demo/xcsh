@@ -10,6 +10,9 @@ For "my WAF policies", GET `/api/config/namespaces/{namespace}/app_firewalls` wi
 An explicit creator for this tenant takes precedence. Use `expandDiscovery: false` and exact creator matches. Follow documented pagination and fetch details for missing creator metadata. Report access, pagination and attribution gaps.
 
 Read schemas at `xcsh://api-catalog/?resource={resource_name}&compact=true`. Use documented `/api/…` paths.
+A single configuration GET reads the supplied endpoint. Set `expandDiscovery: true` only when the user asks for namespace-wide discovery.
+Report configuration fields as configured values. State that requested live listener state, health, DNS resolution or reachability remains unverified unless separately observed.
+After a failed or cancelled read, report its outcome and explicitly mark each requested field or count unverified. An empty collection requires a successful response confirming it.
 
 Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` and UTC.
 

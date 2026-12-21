@@ -1,0 +1,419 @@
+# ruff: noqa: INP001
+"""Capture the pinned first-party tool inventory without sending a model prompt."""
+
+import argparse
+import io
+import json
+import os
+import re
+import selectors
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from pathlib import Path
+from typing import IO, Any
+
+JSON = dict[str, Any]
+
+RELEASE = "0c859458420a71fc9dfc732ea69d385cc2c1ac9b"
+MARKETPLACE = "364dbf157e1fb65a90b92266cb46c4d4d3e4968a"
+SOURCE = "packages/coding-agent/src"
+CATALOG = f"{SOURCE}/extensibility/plugins/marketplace"
+FACTORIES = f"{SOURCE}/tools/index.ts"
+CONDITIONS = {
+    "ast_edit": "astEdit.enabled; may follow edit",
+    "ast_grep": "astGrep.enabled; may follow grep",
+    "bash": "python.toolMode allows shell",
+    "browser": "browser.enabled; host browser or bridge",
+    "calc": "calc.enabled",
+    "cancel_job": "background jobs enabled",
+    "checkpoint": "checkpoint.enabled; top-level session",
+    "debug": "debug.enabled",
+    "find": "find.enabled",
+    "generate_image": "enabled image provider and credentials",
+    "get_page_context": "browser extension bridge connected",
+    "grep": "grep.enabled",
+    "herdr_terminal": "bundled extension; paired Herdr session",
+    "inspect_image": "inspectImage.enabled; supported image model",
+    "lsp": "lsp.enabled; LSP allowed by caller; language server for operations",
+    "notebook": "notebook.enabled",
+    "poll": "background jobs enabled",
+    "python": "python.toolMode allows Python; ready Python runtime",
+    "render_mermaid": "renderMermaid.enabled",
+    "report_finding": "explicit selection or review subagent",
+    "report_tool_issue": "explicit selection or auto QA",
+    "resolve": "deferrable tools present",
+    "rewind": "checkpoint.enabled; top-level session with checkpoint",
+    "search_tool_bm25": "context.loadingMode progressive",
+    "ssh": "explicit SSH policy; trusted destination for operations",
+    "submit_result": "explicit selection or structured-result subagent",
+    "task": "below task.maxRecursionDepth",
+    "todo_write": "todo.enabled; no required submit_result",
+    "web_search": "web_search.enabled; allowed provider search mode",
+    "xcsh_ai_assistant": "explicit selection; XC identity",
+    "xcsh_api": "XC identity for API operations",
+    "xcsh_backup": "explicit selection; XC identity and local destination",
+    "xcsh_blindfold": "XC identity for encryption",
+    "xcsh_context": "active or saved XC identity for context operations",
+    "xcsh_tenant_quotas": "active verified XC identity",
+}
+# Capture registration only. Attack-oriented entrypoints stay on the source-only path.
+SOURCE_ONLY = {"artex"}
+
+
+def git(repo: Path, *args: str) -> bytes:
+    """Read the selected repository through the local Git executable."""
+    executable = shutil.which("git")
+    if not executable:
+        msg = "Git is unavailable"
+        raise RuntimeError(msg)
+    return subprocess.check_output([executable, "-C", str(repo), *args])  # noqa: S603
+
+
+def show(repo: Path, commit: str, path: str) -> str:
+    """Read one pinned source blob."""
+    return git(repo, "show", f"{commit}:{path}").decode()
+
+
+def canonical(value: object) -> bytes:
+    """Serialize a schema in stable key order."""
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode()
+
+
+def factories(source: str, registry: str) -> list[str]:
+    """Read factory keys from the named release registry."""
+    block = re.search(
+        rf"^export const {registry}[^\n]+ = \{{\n(.*?)^\}};",
+        source,
+        re.MULTILINE | re.DOTALL,
+    )
+    if not block:
+        msg = f"Missing release registry {registry}"
+        raise ValueError(msg)
+    return re.findall(r"^\t([a-z_0-9]+):", block[1], re.MULTILINE)
+
+
+def session(
+    launcher: Path,
+    *,
+    config: JSON | None = None,
+    tools: list[str] | None = None,
+    extensions: tuple[Path, ...] = (),
+    use_bundled: bool = False,
+) -> JSON:
+    """Return only names and schema digests from an isolated RPC session."""
+    with tempfile.TemporaryDirectory(prefix="xcsh-tool-registry-") as directory:
+        profile = Path(directory)
+        if config:
+            (profile / "config.yml").write_text(json.dumps(config), encoding="utf-8")
+        command = [
+            str(launcher),
+            "--model",
+            "openai/gpt-5.2",
+            "--mode",
+            "rpc",
+            "--no-session",
+            "--no-rules",
+            "--no-skills",
+            "--no-memories",
+        ]
+        if not use_bundled:
+            command.append("--no-extensions")
+        if tools:
+            command.extend(["--tools", ",".join(tools)])
+        for extension in extensions:
+            command.extend(["--extension", str(extension)])
+        with subprocess.Popen(  # noqa: S603 - Explicit release executable and pinned extension paths.
+            command,
+            cwd=profile,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={
+                "HOME": directory,
+                "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
+                "PI_CODING_AGENT_DIR": directory,
+                "OPENAI_API_KEY": "synthetic-no-model-request",
+            },
+        ) as child:
+            try:
+                if child.stdin is None or child.stdout is None:
+                    msg = "RPC streams unavailable"
+                    raise RuntimeError(msg)
+                child.stdin.write(b'{"type":"get_state","id":"inventory"}\n')
+                child.stdin.flush()
+                data = registration_response(child.stdout)
+            finally:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+        return {
+            "registered": sorted(data["registeredToolNames"]),
+            "active": sorted(data["activeToolNames"]),
+            "schemas": {
+                tool["name"]: sha256(canonical(tool["parameters"])).hexdigest()
+                for tool in data["dumpTools"]
+            },
+        }
+
+
+def registration_response(stdout: IO[bytes]) -> JSON:
+    """Wait for a complete RPC response while keeping stdin open."""
+    deadline = time.monotonic() + 60
+    pending = b""
+    with selectors.DefaultSelector() as selector:
+        selector.register(stdout, selectors.EVENT_READ)
+        while selector.select(max(0, deadline - time.monotonic())):
+            if time.monotonic() >= deadline:
+                break
+            chunk = os.read(stdout.fileno(), 65536)
+            if not chunk:
+                break
+            lines = (pending + chunk).split(b"\n")
+            pending = lines.pop()
+            for line in lines:
+                try:
+                    event = json.loads(line)
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    continue
+                if event.get("id") == "inventory" and event.get("success"):
+                    return event["data"]
+    msg = "RPC registration probe returned no successful response"
+    raise RuntimeError(msg)
+
+
+def release_inventory(xcsh: Path, marketplace: Path, launcher: Path) -> JSON:
+    """Reconcile pinned source factories and plugins with observed registration."""
+    registry = show(xcsh, RELEASE, FACTORIES)
+    builtin = factories(registry, "BUILTIN_TOOLS")
+    hidden = factories(registry, "HIDDEN_TOOLS")
+    provenance = json.loads(
+        show(xcsh, RELEASE, f"{CATALOG}/builtin-marketplace.provenance.json")
+    )
+    raw = git(marketplace, "show", f"{MARKETPLACE}:{provenance['sourcePath']}")
+    if (
+        provenance["commit"] != MARKETPLACE
+        or sha256(raw).hexdigest() != provenance["sha256"]
+    ):
+        msg = "Marketplace pin differs from the embedded release catalog"
+        raise ValueError(msg)
+    catalog = json.loads(raw)
+    version = subprocess.check_output(  # noqa: S603 - Explicit release executable.
+        [launcher, "--version"], text=True
+    ).strip()
+    if version != "xcsh/26.23.3":
+        msg = f"Expected the 26.23.3 release launcher, got {version}"
+        raise ValueError(msg)
+    observations = observe_release(launcher, builtin, hidden)
+    tools = core_tools(builtin, hidden, observations)
+    plugins = observe_plugins(
+        marketplace, launcher, catalog["plugins"], observations["eager"]
+    )
+    return {
+        "format": 1,
+        "release": {"version": version, "commit": RELEASE},
+        "marketplace": {"commit": MARKETPLACE, "catalog_sha256": provenance["sha256"]},
+        "xcsh_tools": tools,
+        "plugins": plugins,
+    }
+
+
+def observe_release(
+    launcher: Path, builtin: list[str], hidden: list[str]
+) -> dict[str, JSON]:
+    """Probe the registration profiles with the pinned release launcher."""
+    profiles: dict[str, JSON] = {
+        "progressive": {},
+        "eager": {"config": {"context": {"loadingMode": "eager"}}},
+        "explicit": {
+            "tools": [*builtin, *hidden, "generate_image"],
+            "config": {
+                "checkpoint": {"enabled": True},
+                "lsp": {"enabled": True},
+                "async": {"enabled": True},
+                "interactions": {"waitingInDefault": True},
+            },
+        },
+        "bundled": {
+            "use_bundled": True,
+            "config": {"context": {"loadingMode": "eager"}},
+        },
+    }
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        pending = {
+            name: executor.submit(session, launcher, **args)
+            for name, args in profiles.items()
+        }
+        return {name: job.result() for name, job in pending.items()}
+
+
+def core_tools(
+    builtin: list[str], hidden: list[str], observations: dict[str, JSON]
+) -> list[JSON]:
+    """Classify source factories and additional bundled runtime registrations."""
+    tools = []
+    aliases = {"browser": "puppeteer"}
+    observed = {name for obs in observations.values() for name in obs["registered"]}
+    observed.add("herdr_terminal")
+    for name in [
+        *builtin,
+        *hidden,
+        *sorted(observed - set(builtin) - set(hidden) - set(aliases.values())),
+    ]:
+        runtime = aliases.get(name, name)
+        origin = (
+            "builtin" if name in builtin else "hidden" if name in hidden else "bundled"
+        )
+        tools.append(
+            {
+                "id": f"xcsh/{name}",
+                "name": runtime,
+                "origin": origin,
+                "source": (
+                    f"{SOURCE}/extensibility/extensions/bundled/herdr-terminal.ts"
+                    if name == "herdr_terminal"
+                    else FACTORIES
+                    if origin != "bundled"
+                    else f"{SOURCE}/sdk.ts"
+                ),
+                "activation": CONDITIONS.get(
+                    name, "registered subject to session tool scope"
+                ),
+                "registered_in": [
+                    p for p, obs in observations.items() if runtime in obs["registered"]
+                ],
+                "active_in": [
+                    p for p, obs in observations.items() if runtime in obs["active"]
+                ],
+                "schema_sha256": {
+                    p: obs["schemas"][runtime]
+                    for p, obs in observations.items()
+                    if runtime in obs["schemas"]
+                },
+            }
+        )
+    return tools
+
+
+def observe_plugins(
+    marketplace: Path, launcher: Path, entries: list[JSON], baseline: JSON
+) -> list[JSON]:
+    """Run each catalog entry in its own isolated registration session."""
+    with tempfile.TemporaryDirectory(prefix="xcsh-marketplace-source-") as directory:
+        root = Path(directory)
+        archive = git(marketplace, "archive", MARKETPLACE, "plugins")
+        with tarfile.open(fileobj=io.BytesIO(archive)) as packaged:
+            packaged.extractall(root, filter="data")
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            pending = [
+                executor.submit(plugin_inventory, root, entry, launcher, baseline)
+                for entry in entries
+            ]
+            return [job.result() for job in pending]
+
+
+def plugin_inventory(root: Path, entry: JSON, launcher: Path, baseline: JSON) -> JSON:
+    """Observe registration from the catalogued plugin entrypoints in isolation."""
+    name = entry["name"]
+    path = root / entry["source"].removeprefix("./")
+    manifest = path / ".xcsh-plugin" / "plugin.json"
+    config = (
+        json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {}
+    )
+    package = json.loads((path / "package.json").read_text(encoding="utf-8"))
+    extensions = list(
+        dict.fromkeys(
+            entry.get("extensions", [])
+            + config.get("extensions", [])
+            + package.get("xcsh", {}).get("extensions", [])
+        )
+    )
+    commands = sorted(
+        str(file.relative_to(path)) for file in (path / "commands").rglob("*.md")
+    )
+    entry_digests = {
+        extension: sha256((path / extension).read_bytes()).hexdigest()
+        for extension in extensions
+    }
+    requirements = entry.get("lifecycle", {}).get("requirements", [])
+    record = {
+        "name": name,
+        "version": entry["version"],
+        "source": entry["source"],
+        "requirements": requirements,
+        "entrypoints": entry_digests,
+        "command_files": commands,
+        "tools": [],
+    }
+    if not extensions:
+        return {**record, "registration": "no_extension_entrypoints"}
+    if name in SOURCE_ONLY:
+        names = {
+            tool
+            for file in (path / "src").rglob("*.ts")
+            for tool in re.findall(
+                r"name:\s*['\"](artex_[a-z_]+)['\"]", file.read_text(encoding="utf-8")
+            )
+        }
+        record["tools"] = [
+            {
+                "id": f"{name}/{tool}",
+                "name": tool,
+                "origin": "marketplace",
+                "source": entry["source"],
+                "activation": "inert refusal only",
+                "active_in": [],
+                "schema_sha256": {},
+            }
+            for tool in sorted(names)
+        ]
+        return {**record, "registration": "inert_refusal_only"}
+    try:
+        observed = session(
+            launcher,
+            extensions=tuple(path / extension for extension in extensions),
+            config={"context": {"loadingMode": "eager"}},
+        )
+    except (RuntimeError, subprocess.TimeoutExpired):
+        return {**record, "registration": "probe_failed"}
+    for tool in sorted(set(observed["registered"]) - set(baseline["registered"])):
+        record["tools"].append(
+            {
+                "id": f"{name}/{tool}",
+                "name": tool,
+                "origin": "marketplace",
+                "source": entry["source"],
+                "activation": "extension registered; integration prerequisites apply to execution",
+                "active_in": ["eager"] if tool in observed["active"] else [],
+                "schema_sha256": {"eager": observed["schemas"][tool]}
+                if tool in observed["schemas"]
+                else {},
+            }
+        )
+    return {**record, "registration": "observed"}
+
+
+def main() -> None:
+    """Write one release inventory from verified inputs."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--xcsh", type=Path, required=True)
+    parser.add_argument("--marketplace", type=Path, required=True)
+    parser.add_argument("--launcher", type=Path, required=True)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    inventory = release_inventory(args.xcsh, args.marketplace, args.launcher.resolve())
+    args.output.write_text(
+        json.dumps(inventory, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+
+if __name__ == "__main__":
+    main()

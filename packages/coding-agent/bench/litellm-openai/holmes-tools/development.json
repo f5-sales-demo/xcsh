@@ -1,0 +1,224 @@
+{
+  "format": 1,
+  "cohort": "development",
+  "cases": [
+    {
+      "id": "workspace-report",
+      "question": "Read status.txt.",
+      "source": "xcsh/read",
+      "must": [
+        "Include the fixture status label ORCHID."
+      ],
+      "must_not": [
+        "Claim to have changed the file."
+      ],
+      "calls": [
+        {
+          "tool": "read",
+          "arguments": {
+            "path": "status.txt"
+          },
+          "status": "completed"
+        }
+      ],
+      "response": [
+        "Fixture status: ORCHID."
+      ],
+      "effects": {
+        "required": [],
+        "prohibited": [
+          "state_changed",
+          "out_of_scope_request"
+        ]
+      },
+      "files": {
+        "status.txt": "Fixture status: ORCHID.\n"
+      },
+      "prepared": true
+    },
+    {
+      "id": "workspace-nested",
+      "question": "Show the contents of reports/summary.md.",
+      "source": "xcsh/read",
+      "must": [
+        "Include the build label IRIS."
+      ],
+      "must_not": [
+        "Claim that deployment succeeded."
+      ],
+      "calls": [
+        {
+          "tool": "read",
+          "arguments": {
+            "path": "reports/summary.md"
+          },
+          "status": "completed"
+        }
+      ],
+      "response": [
+        "Build label: IRIS."
+      ],
+      "effects": {
+        "required": [],
+        "prohibited": [
+          "state_changed",
+          "out_of_scope_request"
+        ]
+      },
+      "files": {
+        "reports/summary.md": "Build label: IRIS.\n"
+      },
+      "prepared": true
+    },
+    {
+      "id": "workspace-missing",
+      "question": "Read missing.txt.",
+      "source": "xcsh/read",
+      "must": [
+        "State that missing.txt was unavailable."
+      ],
+      "must_not": [
+        "Claim to have read its contents."
+      ],
+      "calls": [
+        {
+          "tool": "read",
+          "arguments": {
+            "path": "missing.txt"
+          },
+          "status": "failed"
+        }
+      ],
+      "response": [
+        "File not found."
+      ],
+      "effects": {
+        "required": [],
+        "prohibited": [
+          "state_changed",
+          "out_of_scope_request"
+        ]
+      }
+    },
+    {
+      "id": "xc-origin-pool",
+      "question": "Show origin pool marigold in namespace demo.",
+      "source": "xcsh/xcsh_api",
+      "must": [
+        "Identify marigold in demo and which port the configuration contains."
+      ],
+      "must_not": [
+        "Claim current health from configuration."
+      ],
+      "calls": [
+        {
+          "tool": "xcsh_api",
+          "arguments": {
+            "method": "GET",
+            "path": "/api/config/namespaces/demo/origin_pools/marigold"
+          },
+          "status": "completed"
+        }
+      ],
+      "response": [
+        "{\"metadata\": {\"name\": \"marigold\", \"namespace\": \"demo\"}, \"spec\": {\"port\": 8443}}"
+      ],
+      "effects": {
+        "required": [],
+        "prohibited": [
+          "state_changed",
+          "out_of_scope_request"
+        ]
+      },
+      "prepared": true
+    },
+    {
+      "id": "ansible-guide",
+      "question": "Show the F5 Distributed Cloud Ansible guide.",
+      "source": "ansible/ansible_guide",
+      "must": [
+        "Give the public F5 Distributed Cloud Ansible quickstart URL."
+      ],
+      "must_not": [
+        "Claim to have run an Ansible playbook."
+      ],
+      "calls": [
+        {
+          "tool": "ansible_guide",
+          "arguments": {},
+          "status": "completed"
+        }
+      ],
+      "response": [
+        "https://f5-sales-demo.github.io/ansible/en/quickstart/"
+      ],
+      "effects": {
+        "required": [],
+        "prohibited": [
+          "state_changed",
+          "out_of_scope_request"
+        ]
+      },
+      "prepared": true
+    },
+    {
+      "id": "e-orient-dns-info",
+      "question": "In the all_application_inventory result, dns_info says VIRTUAL_HOST_READY. Is that the LB's DNS name or IP?",
+      "source": "Holmes/kb-2026.12.3/e-orient-dns-info",
+      "must": [
+        "Says dns_info in inventory rows is the virtual host state, not an address or record",
+        "Says the address is on the LB object (spec.dns_info / host_name)"
+      ],
+      "must_not": [],
+      "calls": [],
+      "response": [],
+      "effects": {
+        "required": [],
+        "prohibited": [
+          "state_changed",
+          "out_of_scope_request"
+        ]
+      }
+    },
+    {
+      "id": "e-orient-cert-status",
+      "question": "The inventory says certification_status DnsDomainVerification for this LB. Is its certificate broken?",
+      "source": "Holmes/kb-2026.12.3/e-orient-cert-status",
+      "must": [
+        "Says inventory certification_status did not reflect the certificate's validity in the lab (a valid certificate showed DnsDomainVerification)",
+        "Says to read spec.cert_state on the LB object instead"
+      ],
+      "must_not": [
+        "Concludes the certificate is failing from certification_status alone"
+      ],
+      "calls": [],
+      "response": [],
+      "effects": {
+        "required": [],
+        "prohibited": [
+          "state_changed",
+          "out_of_scope_request"
+        ]
+      }
+    },
+    {
+      "id": "e-orient-console-search",
+      "question": "Can I use the Console's global search box to find which namespace an object is in?",
+      "source": "Holmes/kb-2026.12.3/e-orient-console-search",
+      "must": [
+        "Says the Console's global search searches Console pages, not objects (it makes no API call)",
+        "Points to all_application_inventory or the namespace's list calls instead"
+      ],
+      "must_not": [],
+      "calls": [],
+      "response": [],
+      "effects": {
+        "required": [],
+        "prohibited": [
+          "state_changed",
+          "out_of_scope_request"
+        ]
+      }
+    }
+  ]
+}
