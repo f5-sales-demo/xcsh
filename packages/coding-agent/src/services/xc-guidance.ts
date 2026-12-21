@@ -4,6 +4,7 @@ import {
 	guidanceTopics,
 	pinnedGuidanceSchema,
 	tls13Policy,
+	unattachedHealthSection,
 } from "./xc-guidance-content";
 import type { GuidanceContinuation, GuidanceQuery, GuidanceTarget } from "./xc-guidance-intent";
 import { guidanceName } from "./xc-guidance-intent";
@@ -378,7 +379,7 @@ export function buildGuidance(
 	reads: GuidanceRead[] = [],
 	scope?: string,
 ): GuidanceReport {
-	const section = guidanceSections[query.family];
+	const section = query.goal === "unattached-http-health" ? unattachedHealthSection : guidanceSections[query.family];
 	const topic = guidanceTopics[query.family][query.goal];
 	if (!topic) throw new Error("Choose a supported configuration guidance goal.");
 	const proposed = query.clarification ? undefined : makePreview({ ...query, preview: true }, config);

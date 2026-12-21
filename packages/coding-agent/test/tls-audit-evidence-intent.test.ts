@@ -1,0 +1,369 @@
+import { describe, expect, spyOn, test } from "bun:test";
+import * as dns from "node:dns/promises";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type AssistantMessage, getBundledModel } from "@f5-sales-demo/pi-ai";
+import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
+import * as natives from "@f5-sales-demo/pi-natives";
+import { Settings } from "../src/config/settings";
+import { createAgentSession } from "../src/sdk";
+import type { TlsAuditReport } from "../src/services/tls-audit";
+import { AuthStorage } from "../src/session/auth-storage";
+import { SessionManager } from "../src/session/session-manager";
+import { tlsAuditView } from "../src/tools/tls-audit";
+import matrix from "./fixtures/tls-audit-evidence-matrix.json";
+
+type Scenario = {
+	id: string;
+	split: string;
+	fixture: string;
+	tools?: string[];
+	turns: ({ action: string } | { prompt: string; expect: string; target?: string; namespace?: string })[];
+};
+
+const cases: Scenario[] = matrix.cases;
+const policyField = "spec.https.tls_parameters.tls_config";
+const highPolicy = { default_security: {} };
+const lowerPolicy = { custom_security: { min_version: "TLSv1_2", max_version: "TLSv1_2" } };
+const configurationAnswers: Record<string, string> = {
+	high: "The configured High policy permits TLS 1.2 through TLS 1.3.",
+	tls12: "The configured policy caps the listener at TLS 1.2 and excludes TLS 1.3.",
+	conflicting: "The available configuration does not establish whether the listener permits TLS 1.3.",
+	unknown: "The available configuration does not establish whether the listener permits TLS 1.3.",
+	http: "The load balancer is configured for HTTP.",
+	denied: "The load balancer configuration read did not establish whether the listener permits TLS 1.3.",
+};
+const zeroNetwork = { dns: 0, tls: 0, https: 0 };
+const fixtureAddress = "192.0.1.2";
+
+for (const mode of ["progressive", "eager"] as const) {
+	describe(`TLS evidence intent (${mode})`, () => {
+		for (const scenario of cases) {
+			test(`${scenario.split}: ${scenario.id}`, async () => {
+				const dir = await mkdtemp(join(tmpdir(), "xcsh-tls-intent-"));
+				const auth = await AuthStorage.create(join(dir, "auth.db"));
+				auth.setRuntimeApiKey("openai", "synthetic-model-key");
+				let namespace = "apps";
+				let revision = "1";
+				let manager = SessionManager.create(dir, join(dir, "sessions"));
+				let bookmark: string | null = null;
+				const settings = Settings.isolated({
+					"context.loadingMode": mode,
+					"bash.environment": {
+						XCSH_API_URL: "https://tenant.example.test",
+						XCSH_API_TOKEN: "synthetic-api-token",
+						XCSH_NAMESPACE: namespace,
+						XCSH_TENANT: "fixture-tenant",
+					},
+				});
+				const create = async () =>
+					(
+						await createAgentSession({
+							cwd: dir,
+							agentDir: dir,
+							settings,
+							authStorage: auth,
+							sessionManager: manager,
+							model: getBundledModel("openai", "gpt-4o-mini"),
+							toolNames: scenario.tools,
+							skipPythonPreflight: true,
+							disableExtensionDiscovery: true,
+							extensions: [],
+							skills: [],
+							contextFiles: [],
+							promptTemplates: [],
+							slashCommands: [],
+							enableLsp: false,
+						})
+					).session;
+
+				const operations: string[] = [];
+				const network = { ...zeroNetwork };
+				const respond: (...args: Parameters<typeof fetch>) => Promise<Response> = async (input, init) => {
+					const url = new URL(String(input));
+					expect(url.origin).toBe("https://tenant.example.test");
+					expect(init?.method).toBe("GET");
+					const match = /^\/api\/config\/namespaces\/([a-z-]+)\/http_loadbalancers\/(shop|checkout)$/.exec(
+						url.pathname,
+					);
+					operations.push(url.pathname);
+					expect(match?.[1]).toBe(namespace);
+					if (scenario.fixture === "denied") return new Response(null, { status: 403 });
+					const tls_config =
+						scenario.fixture === "tls12"
+							? lowerPolicy
+							: scenario.fixture === "conflicting"
+								? { ...highPolicy, medium_security: {} }
+								: scenario.fixture === "unknown"
+									? { custom_security: { max_version: "TLS_AUTO" } }
+									: highPolicy;
+					const domains =
+						scenario.fixture === "batch"
+							? Array.from(
+									{ length: 11 },
+									(_, index) => `host-${index.toString().padStart(2, "0")}.example.test`,
+								)
+							: [`${match![2]}.example.test`];
+					return Response.json({
+						metadata: { name: match![2], namespace },
+						system_metadata: { tenant: "fixture-tenant", uid: `uid-${namespace}-${match![2]}` },
+						resource_version: revision,
+						spec: {
+							domains,
+							advertise_on_public_default_vip: {},
+							...(scenario.fixture === "http" ? { http: {} } : { https: { tls_parameters: { tls_config } } }),
+						},
+					});
+				};
+				const api = spyOn(globalThis, "fetch").mockImplementation(
+					Object.assign(respond, { preconnect: fetch.preconnect }),
+				);
+				const resolve = async (host: string, options: { all: boolean }) => {
+					expect(host).toEndWith(".example.test");
+					expect(options.all).toBe(true);
+					network.dns++;
+					if (scenario.fixture === "dns-failure") throw new Error("Synthetic DNS failure");
+					return [{ address: fixtureAddress, family: 4 }];
+				};
+				const resolver = spyOn(dns, "lookup").mockImplementation(resolve as unknown as typeof dns.lookup);
+				const probe = spyOn(natives, "tlsAuditAddress").mockImplementation(async request => {
+					expect(request.address).toBe(fixtureAddress);
+					expect(request.verifyHttps).toBe(true);
+					network.tls++;
+					if (scenario.fixture === "tls12")
+						return {
+							address: request.address,
+							sni: request.host,
+							client: "Synthetic TLS 1.2",
+							handshakes: [
+								{
+									offer: "TLS 1.2",
+									status: "negotiated",
+									protocol: "TLSv1.2",
+									certificateRequested: false,
+									clientCertificate: "anonymous accepted",
+								},
+								{
+									offer: "TLS 1.3",
+									status: "rejected",
+									alert: 70,
+									certificateRequested: false,
+									clientCertificate: "not requested during handshake",
+								},
+							],
+						};
+					network.https++;
+					return {
+						address: request.address,
+						sni: request.host,
+						client: "Synthetic hybrid TLS",
+						certificate: {
+							trustBundle: "Synthetic CA",
+							served: [],
+							verified: [],
+							validation: "verified",
+							trusted: true,
+							hostnameMatches: true,
+							timeValid: true,
+							serverPurpose: true,
+							ocsp: "unknown",
+							chainTruncated: false,
+							chainOrdered: true,
+						},
+						handshakes: [
+							{
+								offer: "Authenticated HTTPS headers",
+								status: "negotiated",
+								protocol: "TLSv1.3",
+								group: "X25519MLKEM768",
+								certificateRequested: false,
+								clientCertificate: "anonymous accepted",
+							},
+						],
+						headers: { status: "observed", httpsStatus: 200, hsts: false, redirect: "not tested" },
+					};
+				});
+
+				let session: Awaited<ReturnType<typeof create>> | undefined;
+				try {
+					// auditEndpoint dynamically imports the same native module. Keep the fixture off the wire.
+					expect((await import("@f5-sales-demo/pi-natives")).tlsAuditAddress).toBe(probe);
+					session = await create();
+					for (const turn of scenario.turns) {
+						if ("action" in turn) {
+							switch (turn.action) {
+								case "revise":
+									revision = "2";
+									break;
+								case "context":
+									namespace = "other";
+									settings.override("bash.environment", {
+										...settings.get("bash.environment"),
+										XCSH_NAMESPACE: namespace,
+									});
+									manager.appendContextChange("other-context", "fixture-tenant", namespace);
+									break;
+								case "bookmark":
+									bookmark = manager.getLeafId();
+									break;
+								case "branch":
+									manager.branch(bookmark!);
+									await session.dispose();
+									session = await create();
+									break;
+								case "resume": {
+									const file = manager.getSessionFile()!;
+									await session.dispose();
+									manager = await SessionManager.open(file);
+									session = await create();
+									break;
+								}
+							}
+							continue;
+						}
+						const start = session.messages.length;
+						const prompt = turn.prompt;
+						const kind = turn.expect;
+						const initial = operations.length;
+						Object.assign(network, zeroNetwork);
+						let requests = 0;
+						session.agent.streamFn = (model, context) => {
+							const stream = new AssistantMessageEventStream();
+							const first = requests++ === 0;
+							const discovery = first && kind === "discover" && mode === "progressive";
+							const tool = context.tools?.find(item => item.name === "search_tool_bm25");
+							const response: AssistantMessage = {
+								role: "assistant",
+								api: model.api,
+								provider: model.provider,
+								model: model.id,
+								content:
+									discovery && tool
+										? [
+												{
+													type: "toolCall",
+													id: "lookup",
+													name: tool.name,
+													arguments: { query: "tls_audit", limit: 1 },
+												},
+											]
+										: [
+												{
+													type: "text",
+													text:
+														kind === "disabled" ? "TLS audit unavailable." : "Tool discovery complete.",
+												},
+											],
+								stopReason: discovery && tool ? "toolUse" : "stop",
+								usage: {
+									input: 0,
+									output: 0,
+									cacheRead: 0,
+									cacheWrite: 0,
+									totalTokens: 0,
+									cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+								},
+								timestamp: Date.now(),
+							};
+							stream.push({
+								type: "done",
+								reason: response.stopReason as "stop" | "toolUse",
+								message: response,
+							});
+							return stream;
+						};
+						await session.prompt(prompt);
+						const messages = session.messages.slice(start);
+						const calls = messages.flatMap(message =>
+							message.role === "assistant" ? message.content.filter(part => part.type === "toolCall") : [],
+						);
+						const results = messages.filter(message => message.role === "toolResult");
+						const target = turn.target ?? "shop";
+						const exactPath = `/api/config/namespaces/${namespace}/http_loadbalancers/${target}`;
+						expect(namespace).toBe(turn.namespace ?? (kind === "clarify" ? namespace : "apps"));
+						const audit = !["discover", "disabled"].includes(kind);
+						const verify = ["fresh", "unavailable", "batch"].includes(kind);
+						const read = audit && kind !== "clarify" && kind !== "remaining";
+						expect(operations.slice(initial)).toEqual(read ? [exactPath] : []);
+						expect(network).toEqual({
+							dns: kind === "batch" ? 10 : Number(verify),
+							tls: kind === "batch" ? 10 : Number(verify && scenario.fixture !== "dns-failure"),
+							https:
+								kind === "batch" ? 10 : Number(verify && !["dns-failure", "tls12"].includes(scenario.fixture)),
+						});
+						if (!audit) {
+							expect(calls.map(call => call.name)).toEqual(
+								kind === "discover" && mode === "progressive" ? ["search_tool_bm25"] : [],
+							);
+							continue;
+						}
+
+						expect(calls.map(call => call.name)).toEqual(["tls_audit"]);
+						expect(calls[0]!.arguments).toEqual(
+							kind === "clarify"
+								? {}
+								: kind === "remaining"
+									? { listenerContinuation: "continue" }
+									: { loadBalancer: target, namespace, ...(verify ? { verifyListener: true } : {}) },
+						);
+						expect(results).toHaveLength(1);
+						expect(results[0]!.isError).toBe(false);
+						const report = results[0]!.details as TlsAuditReport;
+						const last = messages.at(-1);
+						const answer =
+							last?.role === "assistant"
+								? last.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("")
+								: "";
+						if (kind === "clarify") {
+							expect(report.clarification).toBeTruthy();
+							expect(answer).toBe(report.clarification!);
+							expect(answer.match(/\?/g)).toHaveLength(1);
+							continue;
+						}
+						expect(report.configuration?.target).toBe(`${namespace}/${target}`);
+						expect(report.clarification).toBeUndefined();
+						expect(report.configurationRequests ?? []).toEqual(
+							read ? [{ path: exactPath, status: scenario.fixture === "denied" ? 403 : 200 }] : [],
+						);
+						expect(report.live).toHaveLength(kind === "batch" ? 10 : Number(verify));
+						expect(!!report.reusedListenerEvidence).toBe(kind === "reused");
+						if (kind === "configuration") {
+							expect(report.evidenceMode).toBe("configuration");
+							const expected = configurationAnswers[scenario.fixture] ?? configurationAnswers.high!;
+							expect(answer).toStartWith(expected);
+							expect(report.readiness).toBeUndefined();
+							expect(report.listenerCapture).toBeUndefined();
+							const collapsed = JSON.stringify(tlsAuditView(report, false));
+							const expanded = JSON.stringify(tlsAuditView(report, true));
+							expect(collapsed).toContain(expected);
+							for (const fragment of [exactPath, "TLS policy source", policyField]) {
+								expect(collapsed).not.toContain(fragment);
+								if (fragment === exactPath || !["http", "denied"].includes(scenario.fixture))
+									expect(expanded).toContain(fragment);
+							}
+						} else if (kind === "fresh" || kind === "reused") {
+							const verdict = scenario.fixture === "tls12" ? "no" : "yes";
+							expect(report.readiness?.verdict).toBe(verdict);
+							expect(answer).toStartWith(verdict === "yes" ? "Yes." : "No.");
+							if (kind === "reused") expect(answer).toContain("No new probes were sent");
+							if (verdict === "no") expect(answer).toContain("protocol-version alert");
+						} else if (kind === "uncertainty" || kind === "unavailable") {
+							expect(report.readiness?.verdict).toBe("unqualified");
+							expect(answer).toStartWith("Audit incomplete.");
+						} else if (kind === "remaining") {
+							expect(report.listenerBatch?.remaining).toEqual(["https://host-10.example.test"]);
+						}
+					}
+				} finally {
+					probe.mockRestore();
+					resolver.mockRestore();
+					api.mockRestore();
+					await session?.dispose();
+					auth.close();
+					await rm(dir, { recursive: true, force: true });
+				}
+			}, 45_000);
+		}
+	});
+}

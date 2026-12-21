@@ -1096,7 +1096,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait('"description": "initial description"');
 				const duplicate = requests.length;
 				await app.command("/namespace create uat-crud");
-				await app.wait("That namespace already exists.");
+				await app.wait("Namespace uat-crud already exists. No create request was sent.");
 				assert.equal(writeRequests(duplicate).length, 0);
 			},
 		],
@@ -1200,20 +1200,26 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			},
 		],
 		[
-			"creation converges after delayed visibility or ambiguous acknowledgement",
+			"creation verifies delayed visibility and retains uncertain acknowledgement",
 			async () => {
-				for (const [mode, choice] of [
-					["delayed", enter],
-					["ambiguous", esc],
-				] as const) {
+				for (const mode of ["delayed", "ambiguous"] as const) {
 					const name = `uat-${mode}`;
 					options.write = mode;
 					const after = await review("create", `create ${name}`);
-					await app.wait("Use namespace");
+					if (mode === "ambiguous") {
+						await app.wait("Unresolved create namespace");
+						await app.wait("The create outcome is uncertain (HTTP 500).");
+						app.send(esc);
+						await closePicker("Unresolved create namespace");
+						await app.command(`/namespace get ${name}`);
+						await app.wait(`"name": "${name}"`);
+					} else {
+						await app.wait("Use namespace");
+						app.send(enter);
+						await closePicker("Use namespace");
+					}
 					assertWrite(after, "POST", "alpha", NAMESPACE_PATH);
 					assert(objects.get("alpha")?.has(name));
-					app.send(choice);
-					await closePicker("Use namespace");
 					await app.wait("alpha:default");
 					options.write = "normal";
 					const deletion = await review("delete", `delete ${name}`);
