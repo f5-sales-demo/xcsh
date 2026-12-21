@@ -414,12 +414,15 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				["xcsh://api-spec/", "API"],
 				["xcsh://documentation/", "Offline F5 documentation"],
 				["xcsh://documentation/?search=client+side+defense", "Offline documentation search"],
+				["xcsh://documentation/?query=client+side+defense", "Offline documentation search"],
 			]) {
 				expect(JSON.stringify((await read.execute("embedded", { path: uri })).content)).toContain(expected);
 			}
 			await expect(
-				read.execute("invalid-query", { path: "xcsh://documentation/?query=client+side+defense" }),
-			).rejects.toThrow("search=");
+				read.execute("ambiguous-query", {
+					path: "xcsh://documentation/?search=client+side+defense&query=health+check",
+				}),
+			).rejects.toThrow("Supply one documentation search value using search= or query=.");
 			for (const input of [ordinaryFile, `file://${ordinaryFile}`, "ordinary-link.txt"]) {
 				expect(JSON.stringify((await read.execute("ordinary", { path: input, sel: "L1" })).content)).toContain(
 					"ordinary-file marker",
