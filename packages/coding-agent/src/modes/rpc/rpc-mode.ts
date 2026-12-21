@@ -589,6 +589,9 @@ export async function runRpcMode(session: AgentSession): Promise<never> {
 				return success(id, "abort");
 			}
 
+			case "cancel_xc_read":
+				return success(id, command.type, { accepted: session.cancelXcshRead(command.toolCallId) });
+
 			case "abort_and_prompt": {
 				await session.abort();
 				session

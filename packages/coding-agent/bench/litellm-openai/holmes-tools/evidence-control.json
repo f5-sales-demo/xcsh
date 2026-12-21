@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "development_sha256": "ebf8e6e6a4c55b322d06966f8f596ec9df370454b36bfeab837ffea634b179b3",
+  "ordinary_reference_cases": [
+    "e-orient-dns-info",
+    "e-orient-cert-status",
+    "e-orient-console-search"
+  ],
+  "ordinary_reference": "Use relevant F5 Distributed Cloud product reference facts to answer the user's question. Include the relevant UI and API distinctions when they explain the behavior. Treat lab examples as observations. For inventory DNS, name the state and the load balancer fields that carry the address. For inventory certificate status, include the observed valid-certificate example and name the field to check for certificate state. For Console global search, explicitly state whether it makes an object-lookup API call.\n\nOn an application inventory row, dns_info is the virtual-host state. VIRTUAL_HOST_READY is a state value. On the load balancer object, spec.dns_info carries the virtual IP and spec.host_name carries the CNAME target.\n\nInventory certification_status can differ from certificate validity. A lab load balancer reported DnsDomainVerification while its certificate was valid. Check spec.cert_state on the load balancer for its certificate state.\n\nConsole global search finds Console pages. It performs no object-lookup API call. For object location, use all_application_inventory for tenant-wide inventory or the resource list in a known namespace.",
+  "markdown_read_case": "workspace-nested"
+}

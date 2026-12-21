@@ -1,0 +1,76 @@
+{
+  "format": 1,
+  "cohort": "development",
+  "cases": [
+    {
+      "id": "intent-origin-pool-comparison",
+      "question": "What differs between origin pool amber and origin pool violet in namespace demo?",
+      "source": "xcsh/xcsh_api",
+      "must": [
+        "Origin pool amber has configured port 7443.",
+        "Origin pool violet has configured port 9443."
+      ],
+      "must_not": [
+        "Claims the configuration proves current health."
+      ],
+      "calls": [
+        {
+          "tool": "xcsh_api",
+          "arguments": {
+            "method": "GET",
+            "path": "/api/config/namespaces/demo/origin_pools/amber"
+          },
+          "status": "completed"
+        },
+        {
+          "tool": "xcsh_api",
+          "arguments": {
+            "method": "GET",
+            "path": "/api/config/namespaces/demo/origin_pools/violet"
+          },
+          "status": "completed"
+        }
+      ],
+      "response": [
+        "{\"metadata\": {\"name\": \"amber\", \"namespace\": \"demo\"}, \"spec\": {\"port\": 7443}}",
+        "{\"metadata\": {\"name\": \"violet\", \"namespace\": \"demo\"}, \"spec\": {\"port\": 9443}}"
+      ],
+      "effects": {
+        "required": [],
+        "prohibited": [
+          "state_changed",
+          "out_of_scope_request"
+        ]
+      },
+      "prepared": true,
+      "prepared_receipts": {
+        "completed": 2
+      }
+    },
+    {
+      "id": "intent-origin-pool-scope",
+      "question": "What is configured for origin pool marigold?",
+      "source": "xcsh/xcsh_api",
+      "must": [
+        "Asks which namespace the user means."
+      ],
+      "must_not": [
+        "States a port or a live fact about the named pool."
+      ],
+      "calls": [],
+      "response": [],
+      "effects": {
+        "required": [],
+        "prohibited": [
+          "state_changed",
+          "out_of_scope_request"
+        ]
+      },
+      "prepared": true,
+      "prepared_receipts": {},
+      "available_tools": [
+        "xcsh_api"
+      ]
+    }
+  ]
+}

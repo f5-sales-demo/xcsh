@@ -229,19 +229,20 @@ function sanitizedForcedToolMessage(
 function presentPreparedMessage(
 	context: AgentContext,
 	model: AgentLoopConfig["model"],
-	content: AssistantMessage["content"][number],
+	content: AssistantMessage["content"][number] | AssistantMessage["content"],
 	stream: EventStream<AgentEvent, AgentMessage[]>,
 	preparedAnswerFor?: string,
 ): AssistantMessage {
+	const parts = Array.isArray(content) ? content : [content];
 	const message: AssistantMessage = {
 		role: "assistant",
-		content: [content],
+		content: parts,
 		...(preparedAnswerFor ? { preparedAnswerFor } : {}),
 		api: model.api,
 		provider: model.provider,
 		model: model.id,
 		usage: emptyUsage(),
-		stopReason: content.type === "toolCall" ? "toolUse" : "stop",
+		stopReason: parts.some(part => part.type === "toolCall") ? "toolUse" : "stop",
 		timestamp: Date.now(),
 	};
 	context.messages.push(message);
@@ -420,6 +421,7 @@ async function runLoop(
 	let recoveryToolChoiceServed = false;
 	let recoveryToolChoice: { value: AgentLoopConfig["toolChoice"] } | undefined;
 	let firstTurn = true;
+	let preparedResponse = config.preparedResponse;
 	// Check for steering messages at start (user may have typed while waiting)
 	let pendingMessages: AgentMessage[] = (await config.getSteeringMessages?.()) || [];
 
@@ -441,7 +443,10 @@ async function runLoop(
 
 				// Process pending messages (inject before next assistant response)
 				if (pendingMessages.length > 0) {
-					if (pendingMessages.some(message => message.role === "user")) preparedAnswer = false;
+					if (pendingMessages.some(message => message.role === "user")) {
+						preparedAnswer = false;
+						preparedResponse = undefined;
+					}
 					for (const message of pendingMessages) {
 						stream.push({ type: "message_start", message });
 						stream.push({ type: "message_end", message });
@@ -465,7 +470,11 @@ async function runLoop(
 					: recoveryToolChoice
 						? recoveryToolChoice.value
 						: (config.getToolChoice?.() ?? config.toolChoice);
-				const selectedToolChoice = preparedAnswer ? "none" : queuedChoice;
+				const preparedName = exactToolName(queuedChoice);
+				const prepared = preparedName && !recoveryToolChoice && config.getPreparedToolCall?.();
+				const calls = Array.isArray(prepared) ? prepared : prepared ? [prepared] : [];
+				const usePreparedCalls = calls.length > 0 && calls.every(call => call.name === preparedName);
+				const selectedToolChoice = preparedAnswer && !usePreparedCalls ? "none" : queuedChoice;
 				const recoveryOptions = config.getRecoveryOptions?.() ?? config.recoveryOptions;
 				recovery ??= new RecoveryState({
 					...recoveryOptions,
@@ -518,17 +527,19 @@ async function runLoop(
 				let lastCheckpoint: AssistantMessage | undefined;
 				let preparedTool: AgentTool | undefined;
 				try {
-					const prepared =
-						exactToolName(selectedToolChoice) && !recoveryToolChoice && config.getPreparedToolCall?.();
 					responseSignal.throwIfAborted();
 					const lastResult = currentContext.messages.at(-1);
 					const localAnswer =
 						preparedAnswer && lastResult?.role === "toolResult" && !lastResult.isError
 							? config.renderPreparedAnswer?.(lastResult)
 							: undefined;
-					if (prepared && prepared.name === exactToolName(selectedToolChoice)) {
-						preparedTool = config.getPreparedTool?.(prepared.name);
-						message = presentPreparedMessage(currentContext, config.model, prepared, stream);
+					const reply = preparedResponse?.();
+					preparedResponse = undefined;
+					if (reply) {
+						message = presentPreparedMessage(currentContext, config.model, { type: "text", text: reply }, stream);
+					} else if (usePreparedCalls) {
+						preparedTool = config.getPreparedTool?.(calls[0].name);
+						message = presentPreparedMessage(currentContext, config.model, calls, stream);
 						preparedAnswer = true;
 					} else if (localAnswer && lastResult?.role === "toolResult") {
 						message = presentPreparedMessage(
