@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StreamFn } from "@f5-sales-demo/pi-agent-core";
@@ -62,6 +62,29 @@ describe("Holmes initial intent", () => {
 					async () => undefined,
 				),
 			).toBeUndefined();
+	});
+
+	test("leaves explicit file selections to the ordinary read tool", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-file-selector-"));
+		try {
+			await writeFile(join(cwd, "board.txt"), "one\ntwo\nthree\nfour\n");
+			const classify = async () =>
+				JSON.stringify({ recipe: "workspace_file", evidence: "board.txt", targets: ["board.txt"] });
+			for (const text of [
+				"Use read on board.txt with sel L2-L3.",
+				"Read only lines 2 through 3 of board.txt.",
+				"Read board.txt:L2-L3.",
+				"Read the last two lines of board.txt.",
+				"Read the chunk selector 'overview' in board.txt.",
+			]) {
+				const intent = await evaluateHolmesIntent(text, cwd, undefined, () => true, classify);
+				expect(intent, text).toBeUndefined();
+			}
+			const full = await evaluateHolmesIntent("Read board.txt.", cwd, undefined, () => true, classify);
+			expect(full?.reads.map(read => read.arguments)).toEqual([{ path: "board.txt" }]);
+		} finally {
+			await rm(cwd, { recursive: true, force: true });
+		}
 	});
 
 	test("selects a recipe from a validated paraphrase and binds each planned read", async () => {

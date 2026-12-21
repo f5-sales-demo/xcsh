@@ -133,6 +133,8 @@ const poolNames =
 	/\borigin pools? (?:named )?[`'"]?([a-z0-9][a-z0-9-]{0,62})(?![a-z0-9_.-])(?:[`'"]? (?:and|versus|against|with) (?:origin pool )?[`'"]?([a-z0-9][a-z0-9-]{0,62})(?![a-z0-9_.-]))?/gi;
 const namespaceNames = /\bnamespace\s+[`'"]?([a-z0-9][a-z0-9-]{0,62})(?![a-z0-9_.-])/gi;
 const objectKeywords = /^(?:an?|and|both|for|in|is|its|of|on|that|the|this|to|using|where|which|with)$/i;
+const fileSelection =
+	/\b(?:sel(?:ector)?(?=[\s:=])|offset(?=[\s:=])|L\d+(?:-L?\d+)?|line range|lines? (?:number )?\d+|(?:first|last) (?:[\w-]+ )?lines?)\b/i;
 const mutation =
 	/\b(?:create|delete|remove|update|replace|change|deploy|enable|disable|edit|write|apply|rotate|rename|patch)\b/i;
 
@@ -196,7 +198,7 @@ export async function evaluateHolmesIntent(
 	const tokens = new Set(text.split(/[^a-z0-9_./-]+/i).map(word => word.replace(/[.]$/, "")));
 	const pool = canRead("xcsh_api") && /\borigin pools?\b/i.test(text);
 	const files = [...tokens].filter(token => /\.(?:md|txt)$/i.test(token));
-	const file = canRead("read") && files.length === 1;
+	const file = canRead("read") && files.length === 1 && !fileSelection.test(text);
 	const guide =
 		canRead("ansible_guide") && /\bansible\b/i.test(text) && /\b(?:guide|quickstart|documentation)\b/i.test(text);
 	if (!pool && !file && !guide) return;

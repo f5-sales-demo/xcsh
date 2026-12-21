@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "f545b1eec28b6e46530e50d757c371ceaa84c3ea",
+  "revision": "9185a7fb22ede7b39822067bfb7c4d0165858784",
   "fingerprint": "ecb01a557890b51d4da722884963cc2684bdcdaa12509e652acc15c3f1183163",
   "counts": {
     "total": 276,
@@ -14899,6 +14899,7 @@
         "packages/coding-agent/test/headless-bridge.test.ts",
         "packages/coding-agent/test/herdr-acceptance-control.test.ts",
         "packages/coding-agent/test/herdr-reporter.test.ts",
+        "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/holmes-reads.test.ts",
         "packages/coding-agent/test/host-software.test.ts",
         "packages/coding-agent/test/image-file-input.test.ts",
