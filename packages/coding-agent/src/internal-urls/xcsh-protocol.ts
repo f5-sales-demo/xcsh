@@ -94,11 +94,32 @@ const SOURCE_HOST = "source";
 const FLEET_HOST = "fleet";
 const SITECLI_HOST = "sitecli";
 
-/** Check whether this read can be resolved without live tenant access. */
-export function isEmbeddedApiDocumentation(input: string): boolean {
-	if (!/^xcsh:\/\/(?:api-catalog|api-spec)(?:[/?#]|$)/.test(input)) return false;
+/** Admit bundled knowledge routes that do not access operator or tenant state. */
+export function isTenantReadableDocumentation(input: string): boolean {
+	if (!/^xcsh:\/\//i.test(input)) return false;
 	const url = parseInternalUrl(input);
-	return url.rawHost === API_SPEC_HOST || (url.rawHost === API_CATALOG_HOST && !isLiveApiCatalogRoute(url));
+	// Match the router's raw host. Reject credentials and other authority syntax.
+	const host = url.rawHost;
+	if (!/^[a-z0-9.-]*$/.test(host)) return false;
+	if (host === API_CATALOG_HOST) return !isLiveApiCatalogRoute(url);
+	if (
+		[
+			API_SPEC_HOST,
+			DOCUMENTATION_HOST,
+			TERRAFORM_DOCUMENTATION_HOST,
+			TERRAFORM_HOST,
+			BRANDING_HOST,
+			CONSOLE_HOST,
+			SITECLI_HOST,
+			EXTENSION_HOST,
+			"cli",
+			"blindfold",
+		].includes(host)
+	)
+		return true;
+	const pathname = url.rawPathname ?? url.pathname;
+	const filename = host + (pathname === "/" ? "" : pathname);
+	return !filename || Object.hasOwn(EMBEDDED_DOCS, filename);
 }
 
 const EXTENSION_CONTENT = `${extensionApiContent.trimEnd()}\n\n---\n\n${EXTENSION_TOOL_REFERENCE}`;
