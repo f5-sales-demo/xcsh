@@ -610,9 +610,32 @@ describe("progressive context loading", () => {
 			}));
 			const tlsAudit = toolPayloads.find(tool => tool.name === "tls_audit");
 			expect(tlsAudit).toBeDefined();
+			expect(toolPayloads.some(tool => tool.name === "xc_configuration_guidance")).toBe(false);
 			expect(JSON.stringify(tlsAudit).length).toBeLessThanOrEqual(2_300);
 			// The TLS/PQC tool adds a bounded schema; retain about 1K aggregate headroom.
 			expect(JSON.stringify(toolPayloads).length).toBeLessThanOrEqual(49_000);
+		} finally {
+			await session.dispose();
+		}
+	});
+
+	it("executes prepared XC guidance without offering or activating its schema", async () => {
+		const { session } = await create("progressive");
+		try {
+			const name = "xc_configuration_guidance";
+			expect(session.getDiscoverableTools().map(tool => tool.name)).toContain(name);
+			session.modelRegistry.authStorage.setRuntimeApiKey("openai", "synthetic-key");
+			session.agent.streamFn = () => {
+				throw new Error("Prepared guidance should complete locally");
+			};
+			await session.prompt("How do I require TLS 1.3 on an XC listener?");
+			expect(session.messages.findLast(message => message.role === "toolResult")).toMatchObject({
+				toolName: name,
+				isError: false,
+				details: { continuation: { query: { family: "listener", goal: "tls13" } }, reads: [] },
+			});
+			expect(session.getActiveToolNames()).not.toContain(name);
+			expect(session.sessionManager.buildSessionContext().selectedToolNames ?? []).not.toContain(name);
 		} finally {
 			await session.dispose();
 		}

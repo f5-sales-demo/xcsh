@@ -3740,6 +3740,10 @@ export class AgentSession {
 		return this.#toolRegistry.get(name);
 	}
 
+	getPreparedTool(name: string): AgentTool | undefined {
+		return this.#toolAllowed(name) ? this.getToolByName(name) : undefined;
+	}
+
 	/**
 	 * Get all configured tool names (built-in via --tools or default, plus custom tools).
 	 */
@@ -5535,7 +5539,7 @@ export class AgentSession {
 			if (inventory) return { name: "xcsh_api", arguments: inventory };
 		}
 		const branch = this.sessionManager.getBranch();
-		if (tools.includes(XC_GUIDANCE_NAME)) {
+		if (this.getPreparedTool(XC_GUIDANCE_NAME)) {
 			const guidance = guidanceIntent(question, branch, guidanceExecutionScope(execution, branch));
 			if (guidance) return { name: XC_GUIDANCE_NAME, arguments: { ...guidance } };
 		}

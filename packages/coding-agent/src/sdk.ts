@@ -1862,7 +1862,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			"xcsh_api",
 			"xcsh_context",
 			"xcsh_tenant_quotas",
-			"xc_configuration_guidance",
 			"tls_audit",
 			"waf_signatures",
 			"search_tool_bm25",
@@ -2069,6 +2068,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			intentTracing: !!intentField,
 			getToolChoice: () => session?.nextToolChoice(),
 			getPreparedToolCall: () => session?.toolChoiceQueue.peekPreparedToolCall(),
+			getPreparedTool: name => session?.getPreparedTool(name),
 			renderPreparedAnswer: result => {
 				if (result.toolName === "xcsh_tenant_quotas" || result.toolName === "xc_configuration_guidance")
 					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
