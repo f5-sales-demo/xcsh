@@ -26,6 +26,10 @@ MacBook and pass the candidate build ID and exact source commit. Supply the pinn
 frozen cohort SHA-256. Each pair uses the same inputs, and the runner alternates arm order. It checks actual
 invocations, independently observed filesystem and HTTP effects, and one published answer before accepting the
 blind checklist score. The runner promotes a timing comparison only after all required pairs in both families pass.
+It records operational failures, malformed or missing judge replies, and failed answer checklist IDs per case. The
+same local text path with an empty selector or the default timeout and the same origin-pool GET expressed with
+explicit placeholder bindings count as equivalent. The independent fixture verifies the concrete GET and read-only
+effects.
 
 ## Initial intent and answer context
 
@@ -48,6 +52,10 @@ from origin pool iris in namespace demo.” xcsh reads the pool first and checks
 reference in the same namespace and authorization scope permits one further GET. The answer context includes the
 verified check's configuration fields and omits sensitive fields such as HTTP headers. Observed health requires
 separate runtime evidence.
+
+For questions about inventory DNS and certificate fields or Console global search, xcsh selects matching product
+notes from the `kb-2026.12.3` orientation playbook. The notes carry their section references in the current turn's
+answer context. The recipe prepares zero tool calls. The notes describe product behavior and scoped lab observations.
 
 The focused `intent-development.json` cohort covers semantic comparison and missing namespace intent. It checks both
 the call batch and the clarification boundary through the existing paired runner.

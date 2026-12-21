@@ -27,6 +27,39 @@ const execution = {
 const linkedHealthcheckQuestion = "Show the health check configuration linked from origin pool iris in namespace demo.";
 
 describe("Holmes initial intent", () => {
+	test("selects relevant product knowledge without preparing a tool or calling a model", async () => {
+		for (const [prompt, expected, unrelated] of [
+			["Why does inventory dns_info show VIRTUAL_HOST_READY?", "spec.host_name", "spec.cert_state"],
+			["Does the inventory certification_status show current validity?", "spec.cert_state", "spec.host_name"],
+			["Can Console global search find objects across namespaces?", "all_application_inventory", "spec.host_name"],
+		]) {
+			const intent = await evaluateHolmesIntent(
+				prompt,
+				"/tmp",
+				undefined,
+				() => false,
+				async () => {
+					throw new Error("Product orientation should resolve locally");
+				},
+			);
+			expect(intent).toMatchObject({ recipe: "xc_orientation", source: "rules", reads: [] });
+			const context = holmesIntentContext(intent!, []);
+			expect(context).toContain("kb-2026.12.3");
+			expect(context).toContain(expected);
+			expect(context).not.toContain(unrelated);
+		}
+		for (const unrelated of ["Show dns_info.", "What is global search?", "Update inventory certification_status."])
+			expect(
+				await evaluateHolmesIntent(
+					unrelated,
+					"/tmp",
+					undefined,
+					() => false,
+					async () => undefined,
+				),
+			).toBeUndefined();
+	});
+
 	test("selects a recipe from a validated paraphrase and binds each planned read", async () => {
 		const plan = await evaluateHolmesIntent(
 			question,
@@ -325,6 +358,13 @@ describe("Holmes initial intent", () => {
 				content: expect.stringContaining('"callId":"call_holmes_legacy","tool":"xcsh_api","status":"unknown"'),
 			});
 			expect(JSON.stringify(projected)).not.toContain("UNRECORDED-RAW-PAYLOAD");
+
+			await session.prompt("What does inventory dns_info describe?");
+			expect(packets.at(-1)?.messages).toContain("spec.host_name");
+			expect(packets.at(-1)?.toolResults).toEqual([]);
+			await session.prompt("Say hello after answering.");
+			expect(packets.at(-1)?.messages).not.toContain("spec.host_name");
+			expect(requests).toHaveLength(3);
 		} finally {
 			await session?.dispose();
 			auth.close();

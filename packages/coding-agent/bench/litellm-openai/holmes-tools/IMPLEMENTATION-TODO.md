@@ -29,6 +29,13 @@
    `intent-development.json` cases, compare the configured utility router with the active answer model used as the
    router. Hold the answer models and blind judge fixed, record the actual classifier identity, and require the
    expected calls, effects, and answer checks in both families before ranking timing or opening the sealed holdout.
+   - [x] Reproduce the argument mismatches and trace their tool behavior. Match the concrete origin-pool URI after
+     safe placeholder substitution and the local text read after applying empty selector and default timeout.
+     Retain independent HTTP and filesystem checks and report per-case failures.
+   - [ ] Verify turn-scoped orientation notes from the Holmes product knowledge library. Exercise inventory DNS,
+     certificate state, and Console search. Verify the next turn and unrelated prompts omit these notes.
+   - [ ] Repeat the frozen development and focused signed checks after the knowledge change. Leave timing and the
+     holdout gated on every paired contract.
 6. [ ] Expand activation, permissions, cancellation, and failure coverage for each supported tool. Record the live or
    disposable integration gates as they are verified. Attack-oriented cases use inert fixtures.
 7. [ ] Keep [#6238](https://github.com/f5-sales-demo/xcsh/issues/6238) open through the remaining acceptance gates.

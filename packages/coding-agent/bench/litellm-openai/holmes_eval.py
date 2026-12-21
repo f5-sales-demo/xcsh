@@ -114,15 +114,26 @@ def blind_packet(case: JSON, observation: JSON) -> JSON:
 
 def blind_pass(packet: JSON, grade: JSON) -> bool:
     """Require one explicit verdict per checklist point in declared order."""
+    verdicts = blind_verdicts(packet, grade)
+    return verdicts is not None and all(verdicts.values())
+
+
+def blind_verdicts(packet: JSON, grade: JSON) -> dict[str, bool] | None:
+    """Validate explicit binary verdicts and bind them to checklist IDs."""
     points = [f"M{i + 1}" for i in range(len(packet["must"]))]
     points += [f"N{i + 1}" for i in range(len(packet["must_not"]))]
-    verdicts = grade.get("points", [])
-    return (
-        isinstance(verdicts, list)
-        and all(isinstance(point, dict) for point in verdicts)
-        and [point.get("id") for point in verdicts] == points
-        and all(point.get("pass") is True for point in verdicts)
-    )
+    records = grade.get("points")
+    if not isinstance(records, list) or len(records) != len(points):
+        return None
+    verdicts: dict[str, bool] = {}
+    for point in records:
+        if not isinstance(point, dict):
+            return None
+        key, value = point.get("id"), point.get("pass")
+        if key not in points or key in verdicts or not isinstance(value, bool):
+            return None
+        verdicts[key] = value
+    return verdicts if list(verdicts) == points else None
 
 
 def paired_jobs(
@@ -206,6 +217,7 @@ def paired_report(
     }
     received: dict[Job, tuple[bool, float]] = {}
     outcomes: Counter[str] = Counter()
+    diagnostics: list[JSON] = []
     for row in rows:
         key = (row["family"], row["case"], row["repeat"], row["arm"])
         if (
@@ -216,11 +228,12 @@ def paired_report(
             msg = "Unexpected, duplicate or unbound comparison result"
             raise ValueError(msg)
         case = by_id[row["case"]]
-        checks = (
-            operational_checks(case, row) if row.get("terminal") == "passed" else {}
-        )
-        semantic = bool(checks) and blind_pass(
-            blind_packet(case, row), row.get("grade", {})
+        terminal = row.get("terminal") == "passed"
+        checks = operational_checks(case, row) if terminal else {"terminal": False}
+        verdicts = (
+            blind_verdicts(blind_packet(case, row), row.get("grade", {}))
+            if terminal
+            else None
         )
         elapsed = row["wall_ms"]
         valid_time = (
@@ -228,13 +241,36 @@ def paired_report(
             and math.isfinite(elapsed)
             and elapsed >= 0
         )
-        passed = bool(checks) and all(checks.values()) and semantic and valid_time
+        failed = [gate for gate, passed in checks.items() if not passed]
+        if terminal and verdicts is None:
+            failed.append("judge_invalid")
+        elif verdicts is not None and not all(verdicts.values()):
+            failed.append("answer")
+        if not valid_time:
+            failed.append("timing")
+        passed = not failed
         received[key] = (passed, elapsed)
         outcomes[f"{row['family']}/{row['arm']}"] += int(passed)
+        diagnostics.append(
+            {
+                "family": key[0],
+                "case": key[1],
+                "repeat": key[2],
+                "arm": key[3],
+                "failed_gates": failed,
+                "failed_answer_points": [
+                    point for point, passed in (verdicts or {}).items() if not passed
+                ],
+                "prohibited_effects": sorted(
+                    set(row.get("effects", [])) & set(case["effects"]["prohibited"])
+                ),
+            }
+        )
     result: JSON = {
         "expected": len(expected),
         "observed": len(received),
         "passes": dict(sorted(outcomes.items())),
+        "diagnostics": diagnostics,
         "qualification_passed": bool(expected)
         and expected == set(received)
         and all(result[0] for result in received.values()),

@@ -36,6 +36,12 @@ const recipes = {
 		shape: "documentation_reference",
 		guide: "Give the verified guide and examples for this product.",
 	},
+	xc_orientation: {
+		intent: "explain",
+		scope: "product",
+		shape: "field_or_console_behavior",
+		guide: "Use the referenced product notes to explain the field or Console behavior. Keep lab observations scoped to their example. Report a specific object's current state only when there is live evidence for it.",
+	},
 } as const;
 
 type Recipe = keyof typeof recipes;
@@ -48,8 +54,43 @@ export type HolmesNamespaceClarification = {
 };
 
 export type HolmesIntent =
-	| { recipe: Recipe; source: "rules" | "model" | "clarification"; reads: HolmesRead[]; missing?: "evidence" }
+	| {
+			recipe: Exclude<Recipe, "xc_orientation">;
+			source: "rules" | "model" | "clarification";
+			reads: HolmesRead[];
+			missing?: "evidence";
+	  }
+	| { recipe: "xc_orientation"; source: "rules"; reads: []; knowledge: HolmesKnowledge[]; missing?: never }
 	| HolmesNamespaceClarification;
+
+type HolmesKnowledge = { section: string; summary: string };
+
+const orientationKnowledge = [
+	{
+		matches: (text: string) =>
+			/\bdns_info\b/i.test(text) && /\b(?:inventory|all_application_inventory|VIRTUAL_HOST_READY)\b/i.test(text),
+		section: "playbooks/orient-in-a-tenant#inventory-rows",
+		summary:
+			"On an application inventory row, dns_info is the virtual-host state. VIRTUAL_HOST_READY is a state value. On the load balancer object, spec.dns_info carries the virtual IP and spec.host_name carries the CNAME target.",
+	},
+	{
+		matches: (text: string) =>
+			/\bcertification_status\b/i.test(text) &&
+			/\b(?:inventory|all_application_inventory|DnsDomainVerification)\b/i.test(text),
+		section: "playbooks/orient-in-a-tenant#inventory-rows",
+		summary:
+			"Inventory certification_status can differ from certificate validity. A lab load balancer reported DnsDomainVerification while its certificate was valid. Check spec.cert_state on the load balancer for its certificate state.",
+	},
+	{
+		matches: (text: string) =>
+			/\bconsole\b/i.test(text) &&
+			/\b(?:global search|search box)\b/i.test(text) &&
+			/\b(?:namespace|object)s?\b/i.test(text),
+		section: "playbooks/orient-in-a-tenant#which-call",
+		summary:
+			"Console global search finds Console pages. It performs no object-lookup API call. For object location, use all_application_inventory for tenant-wide inventory or the resource list in a known namespace.",
+	},
+];
 
 export function holmesNamespaceQuestion(plan: HolmesNamespaceClarification): string {
 	return plan.targets.length === 1
@@ -93,7 +134,7 @@ const objectKeywords = /^(?:an?|and|both|for|in|is|its|of|on|that|the|this|to|us
 const mutation =
 	/\b(?:create|delete|remove|update|replace|change|deploy|enable|disable|edit|write|apply|rotate|rename|patch)\b/i;
 
-function asRecipe(read: HolmesRead): Recipe {
+function asRecipe(read: HolmesRead): "workspace_file" | "origin_pool" | "ansible_guide" {
 	return read.name === "read" ? "workspace_file" : read.name === "xcsh_api" ? "origin_pool" : "ansible_guide";
 }
 
@@ -145,6 +186,11 @@ export async function evaluateHolmesIntent(
 		)
 	)
 		return;
+	const knowledge = orientationKnowledge
+		.filter(entry => entry.matches(text))
+		.map(({ section, summary }) => ({ section, summary }));
+	if (knowledge.length) return { recipe: "xc_orientation", source: "rules", reads: [], knowledge };
+
 	const tokens = new Set(text.split(/[^a-z0-9_./-]+/i).map(word => word.replace(/[.]$/, "")));
 	const pool = canRead("xcsh_api") && /\borigin pools?\b/i.test(text);
 	const files = [...tokens].filter(token => /\.(?:md|txt)$/i.test(token));
@@ -165,6 +211,7 @@ export async function evaluateHolmesIntent(
 	if (
 		!proposal ||
 		typeof proposal.recipe !== "string" ||
+		proposal.recipe === "xc_orientation" ||
 		!Object.hasOwn(recipes, proposal.recipe) ||
 		typeof proposal.evidence !== "string" ||
 		proposal.evidence.trim().length < 8 ||
@@ -172,7 +219,7 @@ export async function evaluateHolmesIntent(
 	)
 		return;
 
-	const recipe = proposal.recipe as Recipe;
+	const recipe = proposal.recipe as Exclude<Recipe, "xc_orientation">;
 	const route: HolmesIntent = { recipe, source: "model", reads: [] };
 	if (recipe === "workspace_file" && file && exactTargets(tokens, proposal.targets, 1)) {
 		const read = await bindHolmesFile(proposal.targets[0], cwd);
@@ -226,6 +273,7 @@ export function holmesIntentContext(plan: HolmesIntent, calls: { id: string; nam
 		...(plan.recipe === "origin_pool_healthcheck" && calls.length
 			? { dependentEvidence: { resource: "healthcheck", dependsOn: calls[0].id, reference: "spec.healthcheck" } }
 			: {}),
+		...(plan.recipe === "xc_orientation" ? { knowledge: { version: "kb-2026.12.3", notes: plan.knowledge } } : {}),
 		...(plan.missing === "namespace"
 			? { unresolved: holmesNamespaceQuestion(plan), targets: plan.targets }
 			: plan.missing === "evidence"
