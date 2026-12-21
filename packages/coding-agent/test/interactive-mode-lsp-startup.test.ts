@@ -108,9 +108,10 @@ describe("InteractiveMode welcome banner status checks", () => {
 	}
 
 	function startupBanner(width = 120): string[] {
-		const index = mode.ui.children.findIndex(child => child instanceof WelcomeComponent);
+		const { children } = mode.chatContainer.startup;
+		const index = children.findIndex(child => child instanceof WelcomeComponent);
 		expect(index).toBeGreaterThanOrEqual(0);
-		return mode.ui.children[index + 1]!.render(width).map(line => Bun.stripANSI(line).trim());
+		return children[index + 1]!.render(width).map(line => Bun.stripANSI(line).trim());
 	}
 
 	it("keeps the initial model below the splash and lets both scroll out of the viewport", async () => {
@@ -134,6 +135,9 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(viewport).not.toContain("xcsh vtest");
 		expect(viewport).not.toContain("GPT-6.2-Sol");
 		expect(viewport).not.toContain(original.name);
+		mode.rebuildChatFromMessages();
+		expect(render(76)).toContain("xcsh vtest");
+		expect(startupBanner(76)).toEqual(["GPT-6.2-Sol high fast"]);
 	});
 
 	function delayDiscovery() {

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "3f88e91b35bd1592c9d53e7d6c4ed055a077c0f9",
-  "fingerprint": "60f71b391c545aac29d231a4dcab87516ddc6e5c8c4f6f04ea850583eff2c7a4",
+  "revision": "be48d2ab1c6f2b68b5be2472ff2f690bf51f57b4",
+  "fingerprint": "844b7701c05ea7dde12711bb8d81985e9fae4c98ce0b9b41fa629b7c2c4c4fb5",
   "counts": {
     "total": 277,
     "components": 121,
@@ -7699,7 +7699,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "718dfa64d4e24ce3e63f880d8ccdc6c425cc73aad53f329a515356b3064f81f4",
+      "sha256": "c3f3fc3d7667afb0a2ceed44f8a9abf58994181b6c18f25b1df0a936c2d94c62",
       "exports": [
         "StartupContextGuidance",
         "StartupGuidance",
@@ -8570,7 +8570,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "fc751e3b9a6dc5de99618e8541b9ae35dd900dd1ff0f9f35bd17631d0527a58f",
+      "sha256": "c743a357cba4442f36f33ada66dec20c2fe2dc16eafec086f0a6ba61f6022abd",
       "exports": [
         "TranscriptViewport"
       ],
@@ -8946,7 +8946,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "99f9a6fd43afa4559ffebc94d1e617bd09f8cb1eafa18602a27d8e0cac652e81",
+      "sha256": "f1902476528fd1037c1fd0572c6a05000715453ccf12915efe1d4077885b233b",
       "exports": [
         "EventController"
       ],
@@ -9714,7 +9714,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "fad6c2a01e9fdce4852abf0a39e26a740fd1edc0b0bce531e4313f665fa1926d",
+      "sha256": "7efdce2d9df634e921fee9154e9e41163185771d2823fd5bb012f5af9456bc46",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -10738,7 +10738,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "cb241ccfc643793fa3522d56bf9971c725e0d51b3026fc85c59853d29a024de0",
+      "sha256": "03c6d104643fd0a09b7650d8a602835119888f14be3369cf09b7c2e6bab645e1",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",

@@ -164,7 +164,7 @@ export class EventController {
 				break;
 
 			case "agent_start":
-				this.ctx.retireStartupContext?.();
+				this.ctx.finishStartupGuidance?.();
 				this.#tenantQuotaTranscript.reset();
 				this.#terminalRecoveryErrors.clear();
 				this.#completedToolCallIds.clear();
