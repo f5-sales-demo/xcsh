@@ -1,4 +1,4 @@
-import type { SgrMouseEvent } from "@f5-sales-demo/pi-tui";
+import { Container, type SgrMouseEvent } from "@f5-sales-demo/pi-tui";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
 import { ToolExecutionComponent } from "./tool-execution";
@@ -7,6 +7,8 @@ type Header = { row: number; start: number; end: number };
 type Anchor = { id: string; row: number };
 
 export class TranscriptViewport extends DisposableContainer {
+	/** Startup output belongs to the viewport and survives clearing conversation rows. */
+	readonly startup = new Container();
 	#session?: string;
 	#sessionExpansions = new Map<string, Set<string>>();
 	#expanded = new Set<string>();
@@ -45,10 +47,15 @@ export class TranscriptViewport extends DisposableContainer {
 		return this.children.some(child => !!this.#card(child));
 	}
 
+	override invalidate(): void {
+		this.startup.invalidate();
+		super.invalidate();
+	}
+
 	override render(width: number): string[] {
 		this.#syncSession();
 		const shortcut = this.#shortcut();
-		const lines: string[] = [];
+		const lines = this.startup.render(width);
 		this.#headers.clear();
 		for (const child of this.children) {
 			const card = this.#card(child);
@@ -127,15 +134,27 @@ export class TranscriptViewport extends DisposableContainer {
 		const bottom = Math.max(0, this.#length - this.#height);
 		const top = this.#top ?? bottom;
 		this.#anchor = undefined;
-		this.#top = Math.min(Math.max(top, bottom), Math.max(0, top + delta));
+		const next = Math.min(Math.max(top, bottom), Math.max(0, top + delta));
+		this.#top = delta > 0 && next >= bottom ? undefined : next;
 	}
 
 	navigate(data: string): boolean {
 		this.#syncSession();
-		if (!this.#focused || isKeyRelease(data) || !this.#headers.has(this.#focused)) return false;
-		if (matchesKey(data, "escape")) {
+		if (isKeyRelease(data)) return false;
+		if (matchesKey(data, "escape") && (this.#top !== undefined || this.#focused)) {
 			this.#focused = this.#anchor = this.#top = undefined;
-		} else if (matchesKey(data, "enter")) {
+			return true;
+		}
+		if (
+			this.hasCards &&
+			this.#length > this.#height &&
+			(matchesKey(data, "pageUp") || matchesKey(data, "pageDown"))
+		) {
+			this.#scroll((matchesKey(data, "pageUp") ? -1 : 1) * Math.max(1, this.#height - 1));
+			return true;
+		}
+		if (!this.#focused || !this.#headers.has(this.#focused)) return false;
+		if (matchesKey(data, "enter")) {
 			return this.toggleFocused();
 		} else if (matchesKey(data, "up") || matchesKey(data, "down")) {
 			const ids = [...this.#headers.keys()];
@@ -146,8 +165,6 @@ export class TranscriptViewport extends DisposableContainer {
 				this.#focused = next;
 				this.#anchor = { id: next, row };
 			}
-		} else if (matchesKey(data, "pageUp") || matchesKey(data, "pageDown")) {
-			this.#scroll((matchesKey(data, "pageUp") ? -1 : 1) * Math.max(1, this.#height - 1));
 		} else {
 			return false;
 		}

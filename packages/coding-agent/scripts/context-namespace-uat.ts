@@ -16,6 +16,7 @@ import {
 	profileIds,
 	type Route,
 	savedProfile,
+	startupTranscriptToolPath,
 } from "./context-namespace-uat-fixture";
 import { createTerminalUatProfile, parseTerminalUatVariant } from "./terminal-uat-profile";
 
@@ -23,16 +24,23 @@ const args = process.argv.slice(2);
 const herdrMode = args.includes("--herdr");
 const narrow = args.includes("--narrow");
 const searchOnly = args.includes("--search-only");
-const [output, ...positional] = args.filter(arg => !["--herdr", "--narrow", "--search-only"].includes(arg));
+const startupTranscript = args.includes("--startup-transcript");
+const [output, ...positional] = args.filter(
+	arg => !["--herdr", "--narrow", "--search-only", "--startup-transcript"].includes(arg),
+);
 const executable = positional[0]?.startsWith("--") ? undefined : positional.shift();
 const variantArgs = positional;
 if (!output || (herdrMode && (!executable || process.env.HERDR_ENV !== "1")) || (narrow && !herdrMode))
 	throw new Error(
-		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only] [--size SIZE --theme THEME --symbols SYMBOLS]",
+		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --startup-transcript] [--size SIZE --theme THEME --symbols SYMBOLS]",
 	);
 const variant = {
 	...parseTerminalUatVariant(variantArgs),
-	...(variantArgs.includes("--size") ? {} : { columns: 120, rows: 34 }),
+	...(variantArgs.includes("--size")
+		? {}
+		: startupTranscript
+			? { columns: 76, rows: 40 }
+			: { columns: 120, rows: 34 }),
 };
 const { rows, columns } = variant;
 const native = herdrMode ? undefined : await import("@f5-sales-demo/pi-natives");
@@ -42,6 +50,8 @@ const enter = "\r";
 const esc = "\x1b";
 const down = "\x1b[B";
 const pageUp = "\x1b[5~";
+const pageDown = "\x1b[6~";
+const expandTool = "\x0f";
 const left = "\x1b[D";
 const right = "\x1b[C";
 const backspace = "\x7f";
@@ -71,6 +81,7 @@ async function waitFor<T>(
 function terminalSession(profile: Profile, flags: string[], resume?: string[], useSessionDir = true) {
 	const args = executable ? [executable] : profile.args.slice(0, 2);
 	const common = profile.args.slice(2);
+	if (flags.includes("--tools")) common.splice(common.indexOf("--no-tools"), 1);
 	if (resume) args.push("resume", ...resume);
 	if (resume || !useSessionDir) {
 		const sessionDir = common.indexOf("--session-dir");
@@ -101,7 +112,7 @@ function terminalSession(profile: Profile, flags: string[], resume?: string[], u
 		});
 	const screen = () =>
 		Array.from(
-			{ length: rows },
+			{ length: terminal.rows },
 			(_, row) =>
 				terminal.buffer.active.getLine(terminal.buffer.active.viewportY + row)?.translateToString(true) ?? "",
 		).join("\n");
@@ -119,6 +130,10 @@ function terminalSession(profile: Profile, flags: string[], resume?: string[], u
 		ansi: () => capture.terminalViewportAnsi(terminal).join("\n"),
 		wait,
 		send,
+		resize(cols: number, height: number) {
+			terminal.resize(cols, height);
+			pty.resize(cols, height);
+		},
 		async command(text: string) {
 			send(text);
 			await wait(`command in editor: ${text.split(/\s+/).slice(0, 2).join(" ")}`, view =>
@@ -146,6 +161,8 @@ const herdrKeys = new Map([
 	[esc, "esc"],
 	[down, "down"],
 	[pageUp, "pageup"],
+	[pageDown, "pagedown"],
+	[expandTool, "ctrl+o"],
 	[left, "left"],
 	[right, "right"],
 	[backspace, "backspace"],
@@ -189,6 +206,7 @@ function herdrSession(profile: Profile, command: string) {
 		screen,
 		wait,
 		send,
+		resize: undefined,
 		async command(text: string) {
 			send(text);
 			await wait(`command in editor: ${text.split(/\s+/).slice(0, 2).join(" ")}`, view =>
@@ -481,6 +499,152 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		for (const failure of failures) console.log(failure);
 	}
 	return failures;
+}
+
+async function runStartupTranscript(fixture: Fixture, profile: Profile) {
+	const banner = "xcsh v";
+	const hint = /Choose (?:an application )?namespace/;
+	const tail = "Reply row 080";
+	const model = modelIds[0]!;
+	const status = ":default";
+	const flags = ["--model", `interaction-audit/${model}`, "--tools", "xcsh_api"];
+	const assertTail = (view: string) => {
+		assert(!view.includes(banner), "Startup banner is pinned at the live tail");
+		assert(!hint.test(view), "Namespace guidance is pinned at the live tail");
+		assert(view.includes(status), "Live namespace is missing from the composer");
+	};
+	fixture.options.startupTranscript = true;
+	profile.env[CONTEXT_HANDOFF_ENV] = serializeContextHandoff({
+		selection: {
+			profileId: profileIds.delegated,
+			origin: fixture.server.url.origin,
+			tenant: { kind: "operating" },
+			namespace: "default",
+		},
+		suppressInherited: true,
+	});
+	await Bun.write(
+		join(profile.agentDir, "models.yml"),
+		JSON.stringify({
+			configVersion: 2,
+			providers: {
+				"interaction-audit": {
+					baseUrl: `${fixture.server.url.origin}/v1`,
+					api: "openai-completions",
+					apiKey: modelKey,
+					models: [{ id: model, name: "Startup replay model" }],
+				},
+			},
+		}),
+	);
+	const app = terminalSession(profile, flags);
+	try {
+		await app.ready();
+		await app.wait("startup banner and default namespace", view => view.includes(banner) && hint.test(view));
+		assert(app.screen().includes("Startup replay model"), "Startup model summary is missing");
+		if (!herdrMode) assert(app.screen().includes("▒"), "Full logo is missing");
+		await app.command("/namespace use app-common");
+		await app.wait(
+			"live startup guidance responds to namespace changes",
+			view => view.includes(":app-common") && !hint.test(view),
+		);
+		await app.command("/namespace use default");
+		await app.wait("startup guidance returns in default", view => view.includes(status) && hint.test(view));
+		const before = fixture.requests.length;
+		await app.command("Read the load balancers and reply with numbered rows.");
+		await app.wait(tail);
+		assert.deepEqual(
+			fixture.requests
+				.slice(before)
+				.filter(request => request.path === startupTranscriptToolPath)
+				.map(({ method, route }) => [method, route]),
+			[["GET", "operating"]],
+		);
+		assertTail(app.screen());
+
+		async function pageUntil(key: string, label: string, match: (view: string) => boolean) {
+			for (let count = 0; count < 20; count++) {
+				const previous = app.screen();
+				if (match(previous)) return;
+				app.send(key);
+				await app.wait(label, view => (view !== previous && view.includes("Reply row")) || match(view));
+			}
+			throw new Error(`Could not reach ${label}`);
+		}
+		app.send(pageUp);
+		await app.wait("Page Up from live tail", view => view.includes("Reply row") && !view.includes(tail));
+		assertTail(app.screen());
+		await pageUntil(pageUp, "startup history", view => view.includes(banner) && hint.test(view));
+		assert(app.screen().includes(status), "Composer scrolled out of view");
+
+		if (app.resize) {
+			app.resize(29, rows);
+			await app.wait(
+				"compact logo and rewrapped historical hint",
+				view => view.includes(banner) && /[│|]\s+F5\s+[│|]/.test(view) && view.includes("Choose namespace"),
+			);
+			app.resize(columns, rows);
+			await app.wait(
+				"full logo restored",
+				view => view.includes("▒") && view.includes("Choose an application namespace"),
+			);
+			const lines = app.screen().split("\n");
+			const row = lines.findIndex(line => line.includes("Show details"));
+			assert(row >= 0, "Tool disclosure control is missing at the top");
+			const col = lines[row]!.indexOf("Show details") - 2;
+			app.send(`\x1b[<0;${col + 1};${row + 1}M`);
+			await app.wait("Hide details");
+		} else {
+			app.send(expandTool);
+			await app.wait("Hide details");
+		}
+		app.send(enter);
+		await app.wait("Show details");
+		await pageUntil(pageDown, tail, view => view.includes(tail));
+		assertTail(app.screen());
+		if (app.resize) {
+			app.send("\x1b[<64;5;5M");
+			await app.wait("wheel up", view => view.includes("Reply row") && !view.includes(tail));
+			assertTail(app.screen());
+		}
+		app.send(esc);
+		await app.wait(tail);
+		await app.command("/namespace use app-common");
+		await app.wait(":app-common");
+		await pageUntil(
+			pageUp,
+			"startup hint with a different live namespace",
+			view => view.includes(banner) && hint.test(view),
+		);
+		assert(app.screen().includes(":app-common"));
+		app.send(esc);
+		await app.command("/namespace use default");
+		await app.wait(status);
+		assertTail(app.screen());
+		assert.deepEqual(fixture.failures, []);
+		console.log("PASS startup history, scrolling, namespace changes and tool disclosure");
+	} catch (cause) {
+		throw new Error(
+			`Startup transcript replay failed: ${cause instanceof Error ? cause.message : String(cause)}\n${app.screen()}`,
+			{ cause },
+		);
+	} finally {
+		await app.close();
+	}
+
+	const config = join(profile.agentDir, "config.yml");
+	await Bun.write(config, (await Bun.file(config).text()).replace("startup:\n", "startup:\n  quiet: true\n"));
+	const quiet = terminalSession(profile, flags);
+	try {
+		await quiet.ready();
+		await quiet.wait(status);
+		assertTail(quiet.screen());
+		assert(!quiet.screen().includes("Startup replay model"));
+		console.log("PASS quiet startup");
+	} finally {
+		await quiet.close();
+	}
+	receipts.push({ name: "startup transcript replay", reads: fixture.requests.length, writes: 0 });
 }
 
 async function runScenarios(fixture: Fixture, profile: Profile, contexts: string) {
@@ -1136,12 +1300,11 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"editor handoff verifies its destination and routes the next request there",
 			async () => {
 				const prior = await journal("bravo", "bravo-only");
+				assert(prior.header.contextBinding && prior.state);
 				profile.env[CONTEXT_HANDOFF_ENV] = serializeContextHandoff({
 					selection: {
-						profileId: profileIds.delegated,
-						origin: server.url.origin,
-						tenant: { kind: "managed", tenantId: "bravo-id" },
-						namespace: "bravo-only",
+						...prior.header.contextBinding,
+						namespace: prior.state.namespace,
 					},
 					suppressInherited: true,
 				});
@@ -1444,7 +1607,8 @@ try {
 			if (searchOnly) {
 				const failures = await searchInteractions(fixture, profile);
 				assert.deepEqual(failures, [], "Every picker must render the caret after each edit");
-			} else await runScenarios(fixture, profile, contexts);
+			} else if (startupTranscript) await runStartupTranscript(fixture, profile);
+			else await runScenarios(fixture, profile, contexts);
 			assert.equal(await readFile(file, "utf8"), saved, "Session actions left the saved base profile intact");
 		} finally {
 			await rm(profile.root, { recursive: true, force: true });
