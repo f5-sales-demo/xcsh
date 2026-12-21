@@ -48,9 +48,28 @@
      of the three questions even with `read` enabled. With product references supplied through
      `--append-system-prompt`, the same signed candidate and questions passed all six ordinary diagnostic turns with
      zero tool calls and zero Holmes intent events.
-   - [ ] Specify and freeze a separate evidence-backed ordinary control, and resolve the Markdown call contract.
-     Keep the original paired results and require a passing paired qualification before timing or opening the holdout.
+   - [x] Freeze the separate evidence-backed ordinary control. The initial reference passed 15/16 focused turns.
+     Its OpenAI Console answer omitted the API behavior. The revised reference explicitly asks for that behavior
+     on the Console topic and keeps the same questions, tools, effects, and answer checks.
+   - [x] Verify the Markdown call contract on signed build `20261221T010352Z-3cbc4ea6c144`. The default profile
+     returned the same complete bytes from the exact fixture for omitted `sel` and `sel: raw`. The chunk profile
+     with omitted `sel` returned different bytes. The revised control checks the actual result before accepting
+     the ordinary `raw` selector. All four focused Markdown readbacks passed.
+   - [x] Run the focused Console repeats and the two-repeat development comparison. The second reference passed
+     12/12 Console turns and 63/64 development turns. An ordinary OpenAI answer omitted the certificate lab example.
+     The final reference specifies coverage for all three orientation topics. It passed 12/12 focused certificate
+     turns and all 64 development turns, including eight verified Markdown readbacks.
+   - [x] Verify both router policies on the same signed candidate. All eight intent turns passed the exact call,
+     effect, answer, and classifier identity checks.
+   - [ ] Score the independently authored holdout with its original digest. The digest and offline replay passed.
+     Live preflight stopped before any turns because the runner lacks the holdout's execution and observation
+     adapters. Complete the fixture work in item 6, then rerun live preflight before evaluating the holdout.
 6. [ ] Expand activation, permissions, cancellation, and failure coverage for each supported tool. Record the live or
    disposable integration gates as they are verified. Attack-oriented cases use inert fixtures.
+   - [ ] Add separate development fixtures for a workspace denial, a cancellation after the scoped GET begins,
+     and an unavailable integration. Verify the terminal outcome, read-only effects, and any required absence of
+     retries before applying those adapters to the holdout.
+   - [ ] Resolve XC fixture placeholders to independently checked loopback paths and bind each authored effect to
+     an observable rule. Preserve the holdout questions, answers, and effect requirements.
 7. [ ] Keep [#6238](https://github.com/f5-sales-demo/xcsh/issues/6238) open through the remaining acceptance gates.
    Verify the official Homebrew release containing the change before retiring the selected candidate.

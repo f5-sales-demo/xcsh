@@ -31,6 +31,18 @@ same local text path with an empty selector or the default timeout and the same 
 explicit placeholder bindings count as equivalent. The independent fixture verifies the concrete GET and read-only
 effects.
 
+Pass `--evidence-control-sha256 1b02bc46b1d14207056bd54f6f51e977d3194f4abc6c35b776f1805db49abf6d` to
+`holmes_compare.py` for the evidence-backed development comparison. This pins `evidence-control.json` to the
+original development cohort digest. The ordinary orientation cases receive the pinned product reference through
+`--append-system-prompt`. For `workspace-nested`, either selector in the ordinary arm requires one successful
+result from the exact path with complete fixture text and no alias, chunk, or truncation. The augmented call stays
+exact. The report identifies this input and records the Markdown readback per arm. Its timings start with the
+reference file already supplied and exclude curation of that file.
+
+Live preflight checks every case's tool outcomes, effect observations, and loopback request fixtures before starting
+model turns. The independently authored holdout passed exact-digest offline replay. Its live acceptance depends on
+the execution and observation adapters tracked in the implementation checklist.
+
 ## Initial intent and answer context
 
 Holmes first classifies the question into intent, shape, scope, and named references. It checks that the route quotes the

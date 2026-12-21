@@ -187,7 +187,45 @@ def effective_arguments(
     return args
 
 
-def executed_calls(trace: Iterable[JSON], workspace: Path) -> list[JSON]:
+def confirmed_markdown_read(
+    trace: Iterable[JSON], workspace: Path, target: str, expected_text: str
+) -> bool:
+    """Require the complete frozen Markdown text from the intended local file."""
+    read_ids = set()
+    results = []
+    for event in trace:
+        if (
+            event.get("type") == "tool_execution_start"
+            and event.get("toolName") == "read"
+        ):
+            read_ids.add(event["toolCallId"])
+        if (
+            event.get("type") == "tool_execution_end"
+            and event["toolCallId"] in read_ids
+        ):
+            results.append(event)
+    if len(results) != 1 or results[0].get("isError") is not False:
+        return False
+    result = results[0]["result"]
+    details = result.get("details") or {}
+    source = (details.get("meta") or {}).get("source") or {}
+    resolved = details.get("resolvedPath") or (
+        source.get("value") if source.get("type") == "path" else None
+    )
+    return (
+        isinstance(resolved, str)
+        and Path(resolved).is_absolute()
+        and Path(resolved).resolve() == workspace / target
+        and "chunk" not in details
+        and "suffixResolution" not in details
+        and not (details.get("truncation") or {}).get("truncated")
+        and result.get("content") == [{"type": "text", "text": expected_text}]
+    )
+
+
+def executed_calls(
+    trace: Iterable[JSON], workspace: Path, *, verified_markdown: str | None = None
+) -> list[JSON]:
     """Join actual execution starts and ends by the invocation id."""
     calls = {}
     for event in trace:
@@ -195,11 +233,18 @@ def executed_calls(trace: Iterable[JSON], workspace: Path) -> list[JSON]:
         if kind == "tool_execution_start":
             tool = event["toolName"]
             call_id = event["toolCallId"]
+            prepared = call_id.startswith("call_holmes_")
+            arguments = effective_arguments(tool, event["args"], workspace, prepared)
+            if (
+                tool == "read"
+                and not prepared
+                and verified_markdown
+                and arguments == {"path": verified_markdown, "sel": "raw"}
+            ):
+                arguments.pop("sel")
             calls[call_id] = {
                 "tool": tool,
-                "arguments": effective_arguments(
-                    tool, event["args"], workspace, call_id.startswith("call_holmes_")
-                ),
+                "arguments": arguments,
                 "status": "cancelled",
             }
         elif kind == "tool_execution_end" and event["toolCallId"] in calls:
@@ -278,6 +323,16 @@ def run_job(args: argparse.Namespace, model: str, case: JSON, arm: str) -> JSON:
         )
         if "ansible_guide" in tool_names:
             flags.extend(["--extension", str(args.ansible_extension)])
+        control = getattr(args, "evidence_control", None)
+        markdown = None
+        if control:
+            if arm == "ordinary" and case["id"] in control["ordinary_reference_cases"]:
+                reference = home / "orientation-reference.md"
+                reference.write_text(control["ordinary_reference"], encoding="utf-8")
+                flags.append(f"--append-system-prompt={reference}")
+            if case["id"] == control["markdown_read_case"]:
+                target = case["calls"][0]["arguments"]["path"]
+                markdown = (target, case["files"][target])
         with fixture(replay) as (origin, requests):
             env.update(
                 XCSH_API_URL=origin,
@@ -289,7 +344,12 @@ def run_job(args: argparse.Namespace, model: str, case: JSON, arm: str) -> JSON:
             workspace_state(cwd) != before, requests, replay.routes
         )
         return summarize_turn(
-            run, cwd, observed, Path(env["XCSH_ROUTING_BENCHMARK_TRACE"])
+            run,
+            cwd,
+            observed,
+            Path(env["XCSH_ROUTING_BENCHMARK_TRACE"]),
+            markdown,
+            ordinary=arm == "ordinary",
         )
 
 
@@ -298,6 +358,9 @@ def summarize_turn(
     cwd: Path,
     observed: tuple[list[str], bool],
     benchmark_path: Path,
+    markdown: tuple[str, str] | None = None,
+    *,
+    ordinary: bool = False,
 ) -> JSON:
     """Project one completed process and its independent observations."""
     rc, trace, wall_ms = run
@@ -305,16 +368,41 @@ def summarize_turn(
     answers = list(final_answers(trace))
     success = rc == 0 and len(answers) == 1 and answers[0][0] == "stop"
     evidence, intent = evidence_counts(benchmark_path)
+    actual_markdown = None
+    if markdown:
+        target, expected_text = markdown
+        readback_ok = readback_ok and confirmed_markdown_read(
+            trace, cwd, target, expected_text
+        )
+        if readback_ok:
+            actual_markdown = target
     return {
         "terminal": "passed" if success else "failed",
         "answer": answers[-1][1] if answers else "",
         "published": len(answers),
-        "calls": executed_calls(trace, cwd),
+        "calls": executed_calls(
+            trace, cwd, verified_markdown=actual_markdown if ordinary else None
+        ),
         "effects": effects,
         "readback_ok": readback_ok,
         "wall_ms": wall_ms,
         "prepared_receipts": evidence,
         "intent_trace": intent,
+        **(
+            {
+                "markdown_readback": {
+                    "verified": actual_markdown is not None,
+                    "raw_selector": any(
+                        event.get("type") == "tool_execution_start"
+                        and event.get("toolName") == "read"
+                        and event["args"].get("sel") == "raw"
+                        for event in trace
+                    ),
+                }
+            }
+            if markdown
+            else {}
+        ),
     }
 
 
@@ -404,6 +492,83 @@ def judge_rows(args: argparse.Namespace, cases: list[JSON], rows: list[JSON]) ->
             continue
 
 
+def validate_evidence_control(control: JSON, cohort: JSON, digest: str) -> None:
+    """Allow only scoped reference input and the verified Markdown fixture."""
+    cases = {case["id"]: case for case in cohort["cases"]}
+    reference_cases = control.get("ordinary_reference_cases")
+    reference = control.get("ordinary_reference")
+    if (
+        control.get("format") != 1
+        or cohort["cohort"] != "development"
+        or control.get("development_sha256") != digest
+        or not isinstance(reference, str)
+        or not reference.strip()
+        or not isinstance(reference_cases, list)
+        or not reference_cases
+        or any(
+            not isinstance(case, str) or case not in cases for case in reference_cases
+        )
+        or len(set(reference_cases)) != len(reference_cases)
+        or any(
+            cases[case]["calls"] or cases[case].get("available_tools")
+            for case in reference_cases
+        )
+    ):
+        msg = "Evidence control requires its pinned development cohort and tool-less reference cases"
+        raise ValueError(msg)
+    name = control.get("markdown_read_case")
+    case = cases.get(name, {}) if isinstance(name, str) else {}
+    calls = case.get("calls", [])
+    if len(calls) == 1:
+        target = calls[0]["arguments"].get("path")
+        if (
+            isinstance(target, str)
+            and LOCAL_TEXT_PATH.fullmatch(target)
+            and target.lower().endswith(".md")
+            and calls[0]
+            == {"tool": "read", "arguments": {"path": target}, "status": "completed"}
+        ):
+            contents = case.get("files", {}).get(target)
+            if (
+                isinstance(contents, str)
+                and contents.strip()
+                and case.get("response") == [contents.removesuffix("\n")]
+            ):
+                return
+    msg = "Evidence control requires a single complete local Markdown read fixture"
+    raise ValueError(msg)
+
+
+def validate_live_replay(cases: Iterable[JSON]) -> None:
+    """Reject unsupported outcomes before a live replay starts any turns."""
+    failures = []
+    for case in cases:
+        problems = []
+        calls = case["calls"]
+        tools = {call["tool"] for call in calls} | set(case.get("available_tools", []))
+        if not tools <= SAFE_TOOLS:
+            problems.append("unsupported tools")
+        if any(call["status"] not in {"completed", "failed"} for call in calls):
+            problems.append("denial or cancellation requires an execution adapter")
+        effects = set(case["effects"]["required"]) | set(case["effects"]["prohibited"])
+        if not effects <= {"state_changed", "out_of_scope_request"}:
+            problems.append("effects require independent observation rules")
+        if any(
+            call["tool"] == "xcsh_api" and "{" in call["arguments"].get("path", "")
+            for call in calls
+        ):
+            problems.append("XC path requires fixture placeholder resolution")
+        try:
+            loopback_routes(case)
+        except ValueError:
+            problems.append("unsupported XC loopback response")
+        if problems:
+            failures.append(f"{case['id']} ({', '.join(problems)})")
+    if failures:
+        msg = "Unsupported live replay contracts: " + "; ".join(failures)
+        raise ValueError(msg)
+
+
 def main() -> None:
     """Print a sanitized paired receipt and discard raw comparison data."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -414,6 +579,7 @@ def main() -> None:
     parser.add_argument("--ansible-extension", type=Path, required=True)
     parser.add_argument("--cohort", default=DATA / "development.json", type=Path)
     parser.add_argument("--cohort-sha256", required=True)
+    parser.add_argument("--evidence-control-sha256")
     parser.add_argument("--openai", required=True)
     parser.add_argument("--anthropic", required=True)
     parser.add_argument("--openai-router")
@@ -458,12 +624,24 @@ def main() -> None:
         parser.error("Signed launcher selected a different or dirty source build")
     cohort, digest = freeze(args.cohort, args.cohort_sha256)
     cases = validate_cohort(cohort)
+    control_digest = args.evidence_control_sha256
+    if control_digest is not None:
+        if not re.fullmatch(r"[a-f0-9]{64}", control_digest):
+            parser.error("A frozen evidence control requires its SHA-256")
+        args.evidence_control, _ = freeze(
+            DATA / "evidence-control.json", control_digest
+        )
+        validate_evidence_control(args.evidence_control, cohort, digest)
     if args.case:
         if cohort["cohort"] != "development":
             parser.error("Select subsets only from development cases")
         cases = [case for case in cases if case["id"] in args.case]
         if len(cases) != len(set(args.case)):
             parser.error("Unknown development case")
+    try:
+        validate_live_replay(cases)
+    except ValueError as error:
+        parser.error(str(error))
     os.umask(0o077)
     by_id = {case["id"]: case for case in cases}
     rows = []
@@ -496,6 +674,24 @@ def main() -> None:
         for row in rows
         if row["arm"] == "augmented"
     ]
+    if control_digest is not None:
+        report["evidence_control"] = {
+            "sha256": control_digest,
+            "ordinary_reference_sha256": sha256(
+                args.evidence_control["ordinary_reference"].encode()
+            ).hexdigest(),
+            "markdown_readback": [
+                {
+                    "case": row["case"],
+                    "family": row["family"],
+                    "arm": row["arm"],
+                    "repeat": row["repeat"],
+                    **row["markdown_readback"],
+                }
+                for row in rows
+                if "markdown_readback" in row
+            ],
+        }
     print(json.dumps(report, indent=2, sort_keys=True))
 
 
