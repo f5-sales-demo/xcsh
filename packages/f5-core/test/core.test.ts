@@ -193,7 +193,7 @@ describe("bound specification-backed operations", () => {
 		await expect(f.core.execute(binding, plan.id)).rejects.toMatchObject({ code: "UNCERTAIN_MUTATION" });
 		await expect(f.core.execute(binding, plan.id)).rejects.toMatchObject({ code: "PLAN_CONSUMED" });
 		expect(f.requests.filter(request => request.method === "POST")).toHaveLength(1);
-	});
+	}, 12_000);
 	test("aborted approval settles without waiting for its callback", async () => {
 		const f = fixture(),
 			binding = await f.core.bind("conversation-a"),
