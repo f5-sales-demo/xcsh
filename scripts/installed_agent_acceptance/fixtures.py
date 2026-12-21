@@ -19,6 +19,8 @@ from .provider import response
 if TYPE_CHECKING:
     import pathlib
 
+    FixtureResponse = tuple[int | None, Json | bytes]
+
 
 @dataclass
 class FixtureEvents:
@@ -66,9 +68,6 @@ class FixtureState:
         self.resource_status = (
             int(scenario.split("-")[1]) if scenario.startswith("http-") else 200
         )
-
-
-FixtureResponse = tuple[int | None, Json | bytes]
 
 
 class FixtureHandler(http.server.BaseHTTPRequestHandler):

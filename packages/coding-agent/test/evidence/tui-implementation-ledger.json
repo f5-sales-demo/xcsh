@@ -13377,6 +13377,31 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/tool-evidence.ts",
+        "source": "packages/coding-agent/src/modes/components/tool-evidence.ts",
+        "kind": "component"
+      },
+      "status": "in-progress",
+      "adapter": "Display-only sanitization for transcript tool evidence.",
+      "reviewPolicy": "The tool card redacts credential values and strips terminal controls from displayed evidence.",
+      "states": [
+        "redacted",
+        "sanitized"
+      ],
+      "tests": [
+        "packages/coding-agent/test/tool-disclosure.test.ts",
+        "packages/coding-agent/test/tools/vim.test.ts"
+      ],
+      "persistence": [
+        "Displayed evidence is derived from the caller's tool data. The model and session journal retain their original evidence."
+      ],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": []
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/tool-execution.ts",
         "source": "packages/coding-agent/src/modes/components/tool-execution.ts",
         "kind": "component"

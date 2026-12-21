@@ -32,6 +32,8 @@ interface RenderedBodyLine {
 }
 
 export interface SelectorFrameOptions {
+	/** Allow data tables to use the available pane width. */
+	fullWidth?: boolean;
 	/** Index of the selected row in `body`; used to retain it when the frame is height-constrained. */
 	selectedBodyIndex?: number;
 	/** Last body row belonging to the selection when it spans several rows. */
@@ -52,8 +54,8 @@ export interface SelectorFrameOptions {
 	selectedDetail?: "automatic" | "provided";
 }
 
-function selectorFrameColumns(width: number): number {
-	return Math.max(4, Math.min(100, width));
+function selectorFrameColumns(width: number, fullWidth = false): number {
+	return Math.max(4, fullWidth ? width : Math.min(100, width));
 }
 
 export function selectorFramePadding(width: number): number {
@@ -61,8 +63,8 @@ export function selectorFramePadding(width: number): number {
 }
 
 /** Width available to aligned headings, rows, details and controls inside the shared gutters. */
-export function selectorFrameContentWidth(width: number): number {
-	const columns = selectorFrameColumns(width);
+export function selectorFrameContentWidth(width: number, fullWidth = false): number {
+	const columns = selectorFrameColumns(width, fullWidth);
 	return Math.max(1, columns - 2 - selectorFramePadding(columns) * 2);
 }
 
@@ -110,9 +112,9 @@ export function selectorFrame(
 	footer: string[],
 	options: SelectorFrameOptions = {},
 ): string[] {
-	const columns = selectorFrameColumns(width);
+	const columns = selectorFrameColumns(width, options.fullWidth);
 	const padding = selectorFramePadding(columns);
-	const contentWidth = selectorFrameContentWidth(columns);
+	const contentWidth = selectorFrameContentWidth(columns, options.fullWidth);
 	const box = theme.boxRound;
 	const sharp = theme.boxSharp;
 	const border = (value: string) => theme.fg("border", value);

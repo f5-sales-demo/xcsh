@@ -1,4 +1,5 @@
-import type { HttpTransport, HttpTransportRequest, HttpTransportResponse } from "@f5-sales-demo/pi-resource-management";
+import { stripVTControlCharacters } from "node:util";
+import type { CreateQuotaDecision, CreateQuotaGuard, HttpTransport } from "@f5-sales-demo/pi-resource-management";
 import { kindResolver, specification } from "./specification.js";
 
 export const QUOTA_USAGE_PATH = "/api/web/namespaces/system/quota/usage";
@@ -24,6 +25,8 @@ export interface QuotaComparison {
 export interface QuotaRow {
 	category: QuotaCategory;
 	key: string;
+	description?: string;
+	displayName?: string;
 	used?: Field<number>;
 	maximum?: Field<number>;
 	rate?: Field<number>;
@@ -60,14 +63,36 @@ function reconcile<T>(first: Field<T>, second: Field<T>): Field<T> {
 	return null;
 }
 
+export function quotaMetadataText(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	return (
+		stripVTControlCharacters(value)
+			.replace(/\s+/gu, " ")
+			.replace(/[\p{Cc}\p{Bidi_Control}]/gu, "")
+			.trim() || undefined
+	);
+}
+
+function quotaMetadata(reported?: QuotaRow, configured?: QuotaRow): Pick<QuotaRow, "description" | "displayName"> {
+	return {
+		description: reported?.description ?? configured?.description,
+		displayName: reported?.displayName ?? configured?.displayName,
+	};
+}
+
 function normalizeRow(category: QuotaCategory, key: string, value: unknown, isLegacy: boolean): QuotaRow {
 	const entry = quotaObject(value);
+	const metadata = {
+		description: quotaMetadataText(entry?.description),
+		displayName: quotaMetadataText(entry?.display_name),
+	};
 	if (category === "apis") {
 		const limit = quotaObject(entry?.api_limit ?? (isLegacy ? entry : undefined));
 		const unit = limit?.unit;
 		return {
 			category,
 			key,
+			...metadata,
 			rate: field(limit?.rate, number => number >= 0),
 			burst: field(limit?.burst, number => number >= 0),
 			unit: unit === undefined ? undefined : typeof unit === "string" && /^[a-z-]+$/.test(unit) ? unit : null,
@@ -82,6 +107,7 @@ function normalizeRow(category: QuotaCategory, key: string, value: unknown, isLe
 	return {
 		category,
 		key,
+		...metadata,
 		used: reconcile(usage, isLegacy ? field(quotaObject(entry?.usage)?.number, valid) : undefined),
 		maximum: field(entry ? nestedField(entry.limit, "maximum") : null, number => number === -1 || valid(number)),
 	};
@@ -103,7 +129,7 @@ function readRows(body: ObjectValue | undefined): { rows: QuotaRows; missing: Qu
 }
 
 function compareQuotaRows(reported: QuotaRow | undefined, configured: QuotaRow | undefined): QuotaRow {
-	const row = (reported ?? configured)!;
+	const row = { ...(reported ?? configured)!, ...quotaMetadata(reported, configured) };
 	const fields = row.category === "apis" ? (["rate", "burst", "unit"] as const) : (["maximum"] as const);
 	const pairs = fields.map(field => [reported?.[field], configured?.[field]]);
 	const conflict = pairs.some(([left, right]) => left != null && right != null && left !== right);
@@ -136,7 +162,11 @@ async function readEndpoint(
 	if (!transport) return { endpoint: { failure: "connection unavailable" } };
 	try {
 		signal?.throwIfAborted();
-		const { httpStatus, body } = await transport.request({ method: "GET", url: apiBase.replace(/\/+$/, "") + path });
+		const { httpStatus, body } = await transport.request({
+			method: "GET",
+			url: apiBase.replace(/\/+$/, "") + path,
+			signal,
+		});
 		signal?.throwIfAborted();
 		return { endpoint: { status: httpStatus }, body: httpStatus === 200 ? body : undefined };
 	} catch {
@@ -182,6 +212,7 @@ export async function readTenantQuotas(
 				const usage = rows[category].get(key);
 				rows[category].set(key, {
 					...limit,
+					...quotaMetadata(usage, limit),
 					used: usage?.used,
 					maximum: reconcile(usage?.maximum, limit.maximum),
 					rate: reconcile(usage?.rate, limit.rate),
@@ -250,9 +281,11 @@ export function quotaReadSignal(signal?: AbortSignal): AbortSignal {
 	return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-export class CreateQuotaPreflight {
+export class CreateQuotaPreflight implements CreateQuotaGuard {
 	#snapshot?: Promise<QuotaEvidence>;
+	#limits?: Promise<QuotaRows>;
 	readonly #consumed = new Map<string, number>();
+	readonly #uncertain = new Set<string>();
 
 	constructor(
 		private readonly apiBase: string,
@@ -260,40 +293,60 @@ export class CreateQuotaPreflight {
 		private readonly signal?: AbortSignal,
 	) {}
 
-	async check(path: string): Promise<{ kind?: string; message?: string }> {
+	async check(path: string): Promise<CreateQuotaDecision> {
 		const kind = quotaKindForCreatePath(path);
-		if (!kind) return {};
-		this.#snapshot ??= readTenantQuotas(this.apiBase, this.transport, {
-			signal: this.signal,
-		});
+		if (!kind) return { outcome: "unknown" };
+		if (this.#uncertain.has(kind)) this.reset();
+		this.#snapshot ??= readTenantQuotas(this.apiBase, this.transport, { signal: quotaReadSignal(this.signal) });
 		const snapshot = await this.#snapshot;
 		this.signal?.throwIfAborted();
 		const row = snapshot.rows.objects.get(kind);
-		const consumed = this.#consumed.get(kind) ?? 0;
-		const remaining = quotaHeadroom(row, consumed);
-		return remaining === 0
-			? {
-					kind,
-					message: `Tenant quota exhausted for ${kind} · used ${row!.used! + consumed} · limit ${row!.maximum} · remaining 0 · requested 1. Free capacity or request a higher quota before retrying.`,
-				}
-			: { kind };
+		if (row?.used == null) return { outcome: "unknown", kind };
+		let maximum = row.maximum;
+		if (maximum === undefined) {
+			this.#limits ??= readEndpoint(
+				this.transport,
+				this.apiBase,
+				QUOTA_LIMITS_PATH,
+				quotaReadSignal(this.signal),
+			).then(result => readRows(result.body).rows);
+			maximum = (await this.#limits).objects.get(kind)?.maximum;
+			this.signal?.throwIfAborted();
+		}
+		if (maximum == null || maximum < 0) return { outcome: "unknown", kind };
+		const acceptedCreates = this.#consumed.get(kind) ?? 0;
+		const remaining = maximum - row.used - acceptedCreates;
+		const projectedRemaining = Math.max(0, remaining - 1);
+		const counts = `observed usage ${row.used} · limit ${maximum}${acceptedCreates ? ` · accepted in this batch ${acceptedCreates}` : ""}`;
+		const message =
+			remaining <= 0
+				? `Tenant quota exhausted for ${kind} · ${counts} · remaining 0. No create request was sent.`
+				: projectedRemaining <= 1
+					? `Tenant quota for ${kind} · ${counts} · projected remaining ${projectedRemaining}.`
+					: undefined;
+		return {
+			outcome: remaining <= 0 ? "blocked" : "allowed",
+			kind,
+			observedUsage: row.used,
+			acceptedCreates,
+			limit: maximum,
+			projectedRemaining,
+			message,
+		};
 	}
 
 	recordCreate(kind: string): void {
 		this.#consumed.set(kind, (this.#consumed.get(kind) ?? 0) + 1);
 	}
 
-	wrap(transport: HttpTransport): HttpTransport {
-		const base = this.apiBase.replace(/\/+$/, "");
-		return {
-			request: async (request: HttpTransportRequest): Promise<HttpTransportResponse> => {
-				if (request.method !== "POST" || !request.url.startsWith(`${base}/`)) return transport.request(request);
-				const { kind, message } = await this.check(request.url.slice(base.length));
-				if (message) return { httpStatus: 409, body: { message } };
-				const response = await transport.request(request);
-				if (kind && response.httpStatus >= 200 && response.httpStatus < 300) this.recordCreate(kind);
-				return response;
-			},
-		};
+	recordUncertain(kind: string): void {
+		this.#uncertain.add(kind);
+	}
+
+	reset(): void {
+		this.#snapshot = undefined;
+		this.#limits = undefined;
+		this.#consumed.clear();
+		this.#uncertain.clear();
 	}
 }

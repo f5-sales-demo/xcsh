@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { detectHostAvx2Support } from "./host-detect";
 import { type NativeManifest, verifyNativeManifest } from "./ci-native-manifest";
+import { assertSourceDevelopmentAllowed } from "./managed-mac-development";
 
 /** Generated bindings are the runtime contract; interfaces/type aliases have no runtime value. */
 export function missingNativeExports(declarations: string, native: Record<string, unknown>): string[] {
@@ -154,6 +155,7 @@ async function prepare(): Promise<void> {
 }
 
 if (import.meta.main) {
+	assertSourceDevelopmentAllowed("native readiness");
 	try {
 		if (process.argv[2] === "--probe") {
 			const root = process.argv[3] ?? repoRoot;

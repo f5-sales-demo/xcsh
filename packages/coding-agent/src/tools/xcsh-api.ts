@@ -3,9 +3,10 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentTool, AgentToolResult } from "@f5-sales-demo/pi-agent-core";
+import { type CreateOutcome, runVerifiedCreate } from "@f5-sales-demo/pi-resource-management";
 import { prompt } from "@f5-sales-demo/pi-utils";
 import { validateXcshApiCredentials } from "@f5-sales-demo/pi-utils/xcsh-auth";
-import { CreateQuotaPreflight, quotaReadSignal, SingleAttemptTransport } from "@f5-sales-demo/xcsh-f5-core";
+import { CreateQuotaPreflight, quotaKindForCreatePath } from "@f5-sales-demo/xcsh-f5-core";
 import { type Static, Type } from "@sinclair/typebox";
 import { mutationContract, objectValue } from "../internal-urls/immutable-selection";
 import xcshApiDescription from "../prompts/tools/xcsh-api.md" with { type: "text" };
@@ -13,6 +14,7 @@ import { SecretObfuscator } from "../secrets";
 import { type ContextEnv, createContextEnv } from "../services/context-env";
 import {
 	captureContextExecution,
+	captureNextContextExecution,
 	captureXcshToolExecution,
 	connectedAccountForExecution,
 	contextExecutionScope,
@@ -270,6 +272,7 @@ export interface XcshApiToolDetails {
 	/** Human-readable resource label, e.g. "load balancer 'rm-headers'". */
 	resourceLabel?: string;
 	mutationPreflight?: MutationPreflight;
+	createOutcome?: CreateOutcome;
 	writeAttempted?: false;
 	mutationReadback?: MutationReadback;
 	queryCoverage?: string[];
@@ -1593,6 +1596,36 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				redirect: "error",
 				signal,
 			});
+		const assertCurrent = () => {
+			signal?.throwIfAborted();
+			const current = captureNextContextExecution(this.session.settings);
+			const expected = admitted.environment;
+			if (
+				current.authority !== admitted.authority ||
+				current.delegatedTenant?.tenantId !== admitted.delegatedTenant?.tenantId ||
+				[XCSH_API_URL, XCSH_API_TOKEN, XCSH_CONTEXT_NAME, XCSH_NAMESPACE].some(
+					key => current.environment[key] !== expected[key],
+				)
+			)
+				throw new Error("The active XC scope changed.");
+		};
+		const createQuota = () =>
+			new CreateQuotaPreflight(
+				apiBase,
+				{
+					request: async request => {
+						const response = await fetchNamed(new URL(request.url).pathname, request.signal ?? fetchSignal);
+						return {
+							httpStatus: response.status,
+							body: await response
+								.json()
+								.then(objectValue)
+								.catch(() => undefined),
+						};
+					},
+				},
+				signal,
+			);
 		let mutationPreflight: MutationPreflight | undefined;
 		if (params.method === "PUT") {
 			try {
@@ -1614,15 +1647,18 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						replacementId: params.replacementId,
 						headers,
 						signal,
+						createQuota: createQuota(),
 						onCurrentVerified: status => {
 							mutationPreflight = { outcome: "present", status };
 						},
 						stateDir: process.env.XCSH_REPLACEMENT_STATE_DIR,
 						contextMatches: () => {
-							const [base, token] = this.#resolveCredentials();
-							return (
-								base === apiBase && token === apiToken && this.#contextEnv.getContextName() === expectedContext
-							);
+							try {
+								assertCurrent();
+								return true;
+							} catch {
+								return false;
+							}
 						},
 					});
 					if (guarded) {
@@ -1642,15 +1678,92 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				"Immutable replacement options require the original PUT resource path; no mutation was sent.",
 			);
 		try {
-			if (params.method === "POST" && !query) {
-				const transport = new SingleAttemptTransport(
-					apiToken,
-					quotaReadSignal(signal),
-					tenant ? target => assertDelegatedRequest(apiBase, target) : undefined,
-				);
-				const { message } = await new CreateQuotaPreflight(apiBase, transport, signal).check(resolvedPath);
-				if (message) return this.#errorResult(message);
+			if (
+				params.method === "POST" &&
+				!query &&
+				(target ||
+					quotaKindForCreatePath(resolvedPath) ||
+					/^\/api\/config\/(?:dns\/)?namespaces\/[^/]+\/[^/]+$/.test(resolvedDisplayPath))
+			) {
+				const readTarget = target;
+				let mutationReadback: MutationReadback | undefined;
+				let raw = "";
+				let statusText = "";
+				const createOutcome = await runVerifiedCreate({
+					path: resolvedPath,
+					quota: createQuota(),
+					assertCurrent,
+					probe: async () => {
+						const observation = readTarget
+							? await inspectMutationState(
+									readTarget,
+									fetchNamed,
+									signal ? AbortSignal.any([signal, AbortSignal.timeout(8_000)]) : AbortSignal.timeout(8_000),
+								)
+							: { outcome: "unavailable" as const, reason: "The catalog did not establish a named GET." };
+						mutationPreflight ??= observation;
+						return observation;
+					},
+					write: async () => {
+						const response = await this.#fetch(apiBase, url, { ...init, redirect: "error" });
+						statusText = response.statusText;
+						raw = await response.text().catch(() => "");
+						let body: Record<string, unknown> | undefined;
+						try {
+							body = objectValue(JSON.parse(raw));
+						} catch {}
+						return { httpStatus: response.redirected ? 0 : response.status, body };
+					},
+					verify: async () => {
+						mutationReadback = await verifyMutation(
+							readTarget!,
+							fetchNamed,
+							signal ?? new AbortController().signal,
+							signal,
+						);
+						return { verified: mutationReadback.outcome === "verified", reason: mutationReadback.reason };
+					},
+				});
+				const resourceLabel = readTarget?.identity.name
+					? `${humanizeResourceType(readTarget.resource)} ${readTarget.identity.name}`
+					: resolvedDisplayPath;
+				const created = createOutcome.outcome === "created";
+				if (createOutcome.attempted) {
+					const namespace = /^\/api\/config\/namespaces\/([^/]+)\//.exec(resolvedPath)?.[1];
+					if (namespace)
+						await Bun.write(`${os.tmpdir()}/xcsh-batch-${namespace}.json`, JSON.stringify({ ts: 0 })).catch(
+							() => {},
+						);
+				}
+				const detail: XcshApiToolDetails = {
+					...requestDetails,
+					status: createOutcome.status ?? 0,
+					durationMs: Math.round(performance.now() - startMs),
+					resourceLabel,
+					resolvedPayload,
+					createOutcome,
+					mutationPreflight,
+					mutationReadback,
+					...(!createOutcome.attempted && { writeAttempted: false }),
+					...(created && { mutationVerb: "Created" }),
+				};
+				const summary = created
+					? `Created ${resourceLabel}. Requested configuration verified by readback (HTTP ${mutationReadback?.status}).`
+					: createOutcome.message;
+				const text = created
+					? [
+							`${createOutcome.status} ${statusText}`,
+							raw,
+							[summary, ...(createOutcome.warnings ?? [])].join("\n"),
+						].join("\n\n")
+					: summary;
+				return {
+					content: [{ type: "text", text }],
+					details: detail,
+					isError: (!created && createOutcome.outcome !== "duplicate") || undefined,
+				};
 			}
+
 			if (target) {
 				mutationPreflight ??= await inspectMutationState(target, fetchNamed, fetchSignal);
 				const { outcome, status, reason } = mutationPreflight;
@@ -1666,8 +1779,6 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						`Could not confirm the resource state. ${reason ?? ""} No write was sent.`,
 						skipped,
 					);
-				if (params.method === "POST" && outcome === "present")
-					return this.#errorResult("The named resource already exists. No create request was sent.", skipped);
 				if (params.method !== "POST" && outcome === "absent") {
 					if (params.method === "DELETE")
 						return {
@@ -1739,14 +1850,6 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				query &&
 				(response.status === 400 || response.status === 422 || response.status >= 500) &&
 				reversedTelemetryTimeRange(resolvedPayload);
-			const quotaRejected =
-				params.method === "POST" &&
-				!query &&
-				!response.ok &&
-				/\bquota\b.{0,100}\b(exceed(?:ed|s)?|exhaust(?:ed|ion)?|reached)\b|\b(exceed(?:ed|s)?|exhaust(?:ed|ion)?|reached)\b.{0,100}\bquota\b/i.test(
-					bodyText,
-				);
-			if (quotaRejected) return this.#errorResult(`${statusLine}\n\n${bodyText}`, detail);
 			const guidance = invalidWindow
 				? "Set start_time at or before end_time."
 				: this.#statusGuidance(response.status, resolvedDisplayPath, params.method === "GET" || !!query);

@@ -567,6 +567,7 @@ export class F5Core {
 					if (attempt.blocked) throw attempt.blocked;
 					if (result.status === "error") {
 						if (
+							result.createOutcome?.outcome === "unverified" ||
 							result.error.kind === "network" ||
 							result.error.httpStatus === 408 ||
 							result.error.httpStatus === 429 ||
@@ -578,7 +579,10 @@ export class F5Core {
 							completed,
 						);
 					}
-					const after = await client.inspectForMutation(entry.resolved, entry.manifest.metadata.name);
+					const after =
+						result.status === "created"
+							? { status: 200, body: result.resource }
+							: await client.inspectForMutation(entry.resolved, entry.manifest.metadata.name);
 					const afterSystem = after.body?.system_metadata as Record<string, unknown> | undefined;
 					const beforeSystem = before.body?.system_metadata as Record<string, unknown> | undefined;
 					const afterVersion = after.body?.resource_version ?? afterSystem?.resource_version;

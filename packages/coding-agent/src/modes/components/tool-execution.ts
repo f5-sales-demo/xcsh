@@ -865,6 +865,23 @@ export class ToolExecutionComponent extends Container {
 					: this.#args;
 			sections.push(...dataSections(safeToolValue(args), "Arguments"));
 		}
+		if (
+			this.#toolName === "edit" &&
+			!result &&
+			!this.#incomplete &&
+			typeof this.#args?.file === "string" &&
+			Array.isArray(this.#args.steps)
+		) {
+			try {
+				const preview = toolRenderers.edit
+					.renderCall(this.#args, this.#renderState, theme)
+					.render(width)
+					.join("\n");
+				if (preview) sections.push({ kind: "code", text: safeToolText(preview) });
+			} catch {
+				// The retained arguments are still available when the preview cannot be rendered.
+			}
+		}
 		if (result && includeResult) {
 			for (const block of result.content) {
 				if (block.type === "text" && typeof block.text === "string")

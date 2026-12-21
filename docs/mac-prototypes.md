@@ -2,9 +2,9 @@
 
 Use a signed xcsh prototype to reproduce an issue or test a fix while CI runs.
 Capture the selected worktree and build, sign, and notarize it on an ARM64 iMac.
-Verify the exact candidate before any runtime checks. When the managed MacBook
-permits the candidate under its normal device enforcement, you can test it
-there. The iMac can run the same verified candidate if the MacBook blocks it.
+Verify the exact candidate before any runtime checks. Use the managed MacBook
+for device-specific checks and the personal iMac for portable checks when
+device enforcement stops a launch.
 You can start these checks before the change merges or CI publishes a build.
 
 Run its source-capture, failure-path, launcher and identity tests with
@@ -15,6 +15,7 @@ Run its source-capture, failure-path, launcher and identity tests with
 Run from the checkout containing the prototype workflow on your MacBook:
 
 ```sh
+bun run prototype:mac -- --preflight
 bun run prototype:mac -- --source /absolute/path/to/feature-worktree
 ```
 
@@ -37,6 +38,10 @@ credential pasted into an otherwise legitimate source file.
 
 `--capture-only` produces a retained source archive without signing or building.
 `--preflight` checks headless signing and notarization access without compiling.
+Packaging checks the selected source's Bun pin against the configured iMac
+executable before installing dependencies. If the versions differ, update the
+`bun` field in the iMac's private prototype configuration to the absolute path
+of a verified executable at the required version.
 Packaging verifies the transferred DMG hash, signature, and notarization staple.
 It reports the build ID, Developer ID publisher, and DMG location. Use that
 build ID for verification, installation, and runtime checks.
@@ -140,10 +145,13 @@ assessment verifies the artifact. Device enforcement still applies at runtime.
 
 Run this command on the personal iMac, or on the managed MacBook when you need
 to test there and normal device enforcement permits the verified candidate.
-Installation includes execution. If a GRC prompt appears during installation
-or a later launch, stop the launch and record the build ID and Developer ID
-publisher from the receipt. Preserve MDM, Gatekeeper, quarantine, and signing
-enforcement. Never solicit F5 or GRC authorization.
+Installation includes execution. The workflow prints the build ID, Developer ID
+publisher, and stage before Gatekeeper assessment and runtime smoke. The
+launcher prints the same information before executing the candidate. If a GRC
+prompt appears, cancel it without submitting a request. Interrupt the running
+command with Ctrl-C and record the build ID, publisher, and stage. A stopped
+smoke sequence leaves the candidate unaccepted. Preserve MDM, Gatekeeper,
+quarantine, and signing enforcement.
 
 To test the same candidate on the iMac, transfer its `candidate.dmg`,
 `receipt.json`, and `retention.json` together under the same build ID in the
@@ -165,12 +173,14 @@ The installed executable reports its embedded identity with `--prototype-identit
 
 ## Launch and acceptance
 
-The launcher defaults to `~/.local/bin/xcsh-prototype`:
+Installation prints the selected build ID, store and absolute launcher path.
+Use the path printed by that installation. The default store uses
+`~/.local/bin/xcsh-prototype`. An isolated installation uses its own
+`--bin-dir`.
 
 ```sh
-~/.local/bin/xcsh-prototype --prototype-identity
-~/.local/bin/xcsh-prototype --help
-~/.local/bin/xcsh-prototype
+"/absolute/path/to/xcsh-prototype" --prototype-identity
+"/absolute/path/to/xcsh-prototype" --help
 ```
 
 It preserves the terminal's directory, literal arguments and your normal xcsh
@@ -187,10 +197,10 @@ For isolated testing, pass a task-owned `--store` and `--bin-dir` to the workflo
 and invoke that store's launcher by explicit path. Keep ordinary `xcsh` on its
 installed channel.
 
-Record the build ID, artifact verification result, and automated smoke result
-with the host that ran it. Record any managed-device stop separately from the
-iMac result. After observing the intended feature with the normal profile,
-record the owner assertion:
+Record the build ID, artifact verification result, launch outcome, and host.
+Follow the local host guide for AI provider routing. Record a provider request
+as its own acceptance result. After observing the intended feature with the
+normal profile, record the owner assertion:
 
 ```sh
 bun run prototype:mac -- --accept-feature BUILD_ID \

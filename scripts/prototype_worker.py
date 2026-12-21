@@ -244,6 +244,30 @@ def prepare_build(root: Path, config: Json, source: Json) -> BuildContext:
     tree = root / "worktree"
     tree.mkdir()
     extract_snapshot(root / "snapshot.tar.gz", tree, identity)
+    expected = json.loads((tree / "package.json").read_text())[
+        "packageManager"
+    ].removeprefix("bun@")
+    configured_bun = Path(config.get("bun", "/opt/homebrew/bin/bun")).expanduser()
+    executable = shutil.which(str(configured_bun))
+    correction = (
+        "Set the bun field in the iMac prototype configuration "
+        f"to the absolute path of a verified Bun {expected} executable."
+    )
+    if executable is None:
+        message = f"Selected source requires Bun {expected}; {configured_bun} is not executable. {correction}"
+        raise RuntimeError(message)
+    bun = str(Path(executable).resolve())
+    actual = run([bun, "--version"]).decode().strip()
+    print(
+        f"Selected source requires Bun {expected}. iMac builder reports Bun {actual} at {bun}.",
+        flush=True,
+    )
+    if actual != expected:
+        _abort(RuntimeError, correction)
+    tool_bin = root / "tool-bin"
+    tool_bin.mkdir()
+    for tool in ("bun", "bunx"):
+        (tool_bin / tool).symlink_to(bun)
     # A task-owned native Git worktree, independent of other iMac sessions.
     run(["git", "init", "-q", tree])
     run(["git", "-C", tree, "config", "user.name", "xcsh prototype snapshot"])
@@ -261,20 +285,9 @@ def prepare_build(root: Path, config: Json, source: Json) -> BuildContext:
             "Captured development snapshot",
         ]
     )
-    bun = str(Path(config.get("bun", "/opt/homebrew/bin/bun")).expanduser())
-    expected = json.loads((tree / "package.json").read_text())[
-        "packageManager"
-    ].removeprefix("bun@")
-    actual = run([bun, "--version"]).decode().strip()
-    if actual != expected:
-        _abort(
-            RuntimeError,
-            f"Selected source requires Bun {expected}; configured iMac Bun is {actual}",
-        )
     env = {
         "HOME": str(Path.home()),
-        "PATH": str(Path(bun).parent)
-        + ":/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "PATH": str(tool_bin) + ":/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         "TMPDIR": str(root),
         "CI": "1",
         "TARGET_PLATFORM": "darwin",

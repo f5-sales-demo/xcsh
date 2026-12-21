@@ -115,7 +115,8 @@ export async function runResourceCli(args: ResourceCliArgs): Promise<void> {
 				apiUrl,
 				apiToken: env.apiToken,
 				namespace: env.defaultNamespace ?? "",
-				transport: new CreateQuotaPreflight(apiUrl, quotaTransport).wrap(transport),
+				transport,
+				createQuota: new CreateQuotaPreflight(apiUrl, quotaTransport),
 			});
 		}
 

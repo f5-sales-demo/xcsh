@@ -214,3 +214,59 @@ test("namespace review rejects changed resources and reads back an ambiguous mut
 	expect(reads).toBe(5);
 	expect(writes).toBe(1);
 });
+
+test("namespace creates check the name first and confirm results with a named read", async () => {
+	const calls: string[] = [];
+	let existing = false;
+	const write: NamespaceWrite = { verb: "create", name: "synthetic", description: "new" };
+	const signal = new AbortController().signal;
+	const assertCurrent = () => {};
+	const client: NamespaceTransport = {
+		async readNamespaceInventory() {
+			calls.push("inventory");
+			return { names: existing ? [write.name] : [], tenantId: "demo" };
+		},
+		async readNamespace() {
+			calls.push("named");
+			return existing ? { metadata: { name: write.name }, spec: {}, description: "new" } : undefined;
+		},
+		createQuota: () => ({
+			async check() {
+				calls.push("quota");
+				return {
+					outcome: "allowed",
+					kind: "namespace",
+					observedUsage: 2,
+					acceptedCreates: 0,
+					limit: 3,
+					projectedRemaining: 0,
+					message: "projected remaining 0",
+				};
+			},
+			recordCreate: () => {},
+			recordUncertain: () => {},
+		}),
+		async writeNamespace() {
+			calls.push("write");
+			existing = true;
+			return 201;
+		},
+	};
+	const review = await prepareNamespaceReview(client, write, assertCurrent, signal);
+	const result = await applyNamespaceReview(client, write, review.revision, assertCurrent, signal);
+	expect(result).toMatchObject({
+		confirmed: true,
+		createOutcome: { outcome: "created", warnings: ["projected remaining 0"] },
+	});
+	expect(calls).toEqual(["named", "inventory", "named", "inventory", "quota", "write", "named"]);
+	calls.length = 0;
+	const duplicate = await applyNamespaceReview(
+		client,
+		{ ...write, description: "other" },
+		review.revision,
+		assertCurrent,
+		signal,
+	);
+	expect(duplicate).toMatchObject({ confirmed: true, createOutcome: { outcome: "duplicate", attempted: false } });
+	expect(calls).toEqual(["named"]);
+});

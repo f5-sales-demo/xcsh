@@ -310,6 +310,9 @@ export interface OverlayHandle {
 export type InlineViewport = Component &
 	MouseRoutable & {
 		project(lines: string[], height: number): string[];
+		paint(lines: string[], screenRow: number, width: number, height: number): string[];
+		readonly hasMouseCapture: boolean;
+		cancelInteraction(): void;
 	};
 
 interface RenderedComponent {
@@ -424,6 +427,11 @@ export class TUI extends Container {
 	constructor(terminal: Terminal, showHardwareCursor?: boolean) {
 		super();
 		this.terminal = terminal;
+		terminal.onFocusChange?.(focused => {
+			if (focused || !this.#inlineViewport) return;
+			this.#inlineViewport.component.cancelInteraction();
+			this.requestRender();
+		});
 		if (showHardwareCursor !== undefined) {
 			this.#showHardwareCursor = showHardwareCursor;
 		}
@@ -512,6 +520,8 @@ export class TUI extends Container {
 		if (isFocusable(component)) {
 			component.focused = true;
 		}
+		const viewport = this.#inlineViewport;
+		if (viewport && (this.hasOverlay() || !viewport.canInteract())) viewport.component.cancelInteraction();
 	}
 
 	/**
@@ -611,7 +621,10 @@ export class TUI extends Container {
 		this.#stopped = false;
 		this.#imageLifecycleRelease?.();
 		this.#imageLifecycleRelease = setImageLifecycleCallbacks(
-			() => this.requestRender(),
+			() => {
+				this.#inlineViewport?.component.cancelInteraction();
+				this.requestRender();
+			},
 			sequence => this.terminal.write(sequence),
 		);
 		this.invalidate();
@@ -795,6 +808,7 @@ export class TUI extends Container {
 		this.#leaveFullscreen();
 		this.#setMouseTracking(false);
 		this.#inlineMouseTarget = undefined;
+		this.#inlineViewport?.component.cancelInteraction();
 		// Move cursor to the end of the content to prevent overwriting/artifacts on exit
 		if (this.#previousLines.length > 0) {
 			const targetRow = this.#previousLines.length; // Line after the last content
@@ -896,23 +910,29 @@ export class TUI extends Container {
 					return true;
 				}
 				const target = this.#inlineMouseTarget;
+				const viewport = this.#inlineViewport;
+				const inline = target?.component === viewport?.component ? viewport : undefined;
 				const row = this.#viewportTopRow + event.row;
 				if (
 					target &&
 					!this.hasOverlay() &&
-					(target.component === focusedComponent ||
-						(target.component === this.#inlineViewport?.component && this.#inlineViewport.canInteract())) &&
+					(target.component === focusedComponent || inline?.canInteract()) &&
 					this.#previousWidth === this.terminal.columns &&
 					this.#previousHeight === this.terminal.rows &&
 					event.row >= 0 &&
 					event.row < this.terminal.rows &&
 					event.col >= 0 &&
-					event.col < this.terminal.columns &&
-					row >= target.start &&
-					row < target.end
+					event.col < this.terminal.columns
 				) {
 					const localRow = row - target.start;
-					target.component.routeMouse?.({ ...event, row: localRow }, localRow, event.col);
+					if (
+						(row >= target.start && row < target.end) ||
+						(inline?.component.hasMouseCapture && (event.motion || event.release))
+					) {
+						target.component.routeMouse?.({ ...event, row: localRow }, localRow, event.col);
+					} else if (event.leftClick || event.wheel !== null) {
+						inline?.component.cancelInteraction();
+					}
 				}
 				return true;
 			})
@@ -1277,6 +1297,7 @@ export class TUI extends Container {
 		const width = this.terminal.columns;
 		const height = this.terminal.rows;
 		const topOverlay = this.#getTopmostVisibleOverlay();
+		if (topOverlay) this.#inlineViewport?.component.cancelInteraction();
 		const wantFullscreen = topOverlay?.options?.fullscreen === true;
 		if (wantFullscreen && topOverlay) {
 			const wantMouse = topOverlay.options?.mouseTracking ?? typeof topOverlay.component.routeMouse === "function";
@@ -1339,6 +1360,13 @@ export class TUI extends Container {
 		for (let i = 0; i < newLines.length; i++) {
 			if (TERMINAL.isImageLine(newLines[i])) continue;
 			newLines[i] = fitLinePreservingCursor(newLines[i], width);
+		}
+		if (viewport && tracked && this.#inlineMouseTarget === tracked && tracked.component === viewport.component) {
+			const screenRow = tracked.start - Math.max(0, newLines.length - height);
+			const painted = viewport.component.paint(newLines.slice(tracked.start, tracked.end), screenRow, width, height);
+			for (let i = 0; i < painted.length; i++) newLines[tracked.start + i] = painted[i];
+		} else {
+			viewport?.component.cancelInteraction();
 		}
 
 		// Composite overlays into the rendered lines (before differential compare)

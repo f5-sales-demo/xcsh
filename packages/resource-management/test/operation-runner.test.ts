@@ -78,7 +78,10 @@ describe("runResourceOperation", () => {
 
 	test("preserves source order and reports partial API failures", async () => {
 		const transport = new QueueTransport([
-			{ httpStatus: 200, body: { metadata: { name: "one" }, spec: {} } },
+			{ httpStatus: 404 },
+			{ httpStatus: 201 },
+			{ httpStatus: 200, body: { metadata: { name: "one", namespace: "demo" }, spec: manifest("one").spec } },
+			{ httpStatus: 404 },
 			{ httpStatus: 503, body: { message: "Unavailable" } },
 		]);
 		const client = new ResourceClient({

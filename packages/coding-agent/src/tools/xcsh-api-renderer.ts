@@ -36,6 +36,7 @@ type Section = { label?: string; lines?: string[]; columns?: string[]; rows?: st
 type Card = {
 	purpose: string;
 	compactPurpose: string;
+	warnings?: string[];
 	outcome: string;
 	tone: "muted" | "success" | "warning" | "error";
 	sections: () => Section[];
@@ -112,7 +113,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	else if (batchSize) purpose = `Inventory ${batchSize} paths`;
 	else if (query) purpose = queryNames[query];
 	else if (path === WHOAMI_PATH) purpose = "Identify XC account";
-	else if (path === "/api/web/namespaces") purpose = "List namespaces";
+	else if (path === "/api/web/namespaces" && method === "GET") purpose = "List namespaces";
 	else if (path.endsWith("/tenant/settings")) purpose = "Read tenant settings";
 	else if (path.endsWith("/quota/usage")) purpose = "Read quota usage";
 	else if (replace) {
@@ -133,10 +134,13 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	const first = blocks.find(block => block.value !== undefined) ?? blocks[0];
 	const fields = apiFields(first?.value);
 	const status = d?.status;
+	const create = d?.createOutcome;
 	const skipped = d?.writeAttempted === false;
 	const alreadyAbsent = skipped && method === "DELETE" && d?.mutationPreflight?.outcome === "absent";
 	const scimBlocked = write && !d && first?.raw.startsWith("SCIM requires a single read-only GET path.");
-	const failed = !!result?.isError || status === 0 || !!scimBlocked || (!skipped && (status ?? 0) >= 400);
+	const failed = create
+		? create.outcome !== "created" && create.outcome !== "duplicate"
+		: !!result?.isError || status === 0 || !!scimBlocked || (!skipped && (status ?? 0) >= 400);
 	const readback = d?.mutationReadback;
 	const items = Array.isArray(fields?.items) ? fields.items : undefined;
 	const creatorIncomplete = fields?.complete === false && typeof fields?.unknownAttribution === "number";
@@ -184,7 +188,15 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 				? "Replacement verified"
 				: `Replacement ${d?.replacementStage ?? "pending"}`;
 		tone = d?.replacementStage === "complete" && !failed ? "success" : "warning";
-	} else if (alreadyAbsent) outcome = "Already absent";
+	} else if (create?.outcome === "duplicate") [outcome, tone] = ["Already exists", "warning"];
+	else if (create?.outcome === "unverified") [outcome, tone] = ["Create unverified", "warning"];
+	else if (create?.outcome === "blocked")
+		[outcome, tone] = [create.reason === "quota" ? "Quota exhausted" : "Create blocked", "error"];
+	else if (create?.outcome === "rejected")
+		[outcome, tone] = [create.reason === "quota" ? "Quota exhausted" : "Create rejected", "error"];
+	else if (create?.outcome === "created" && create.warnings?.length)
+		[outcome, tone] = ["Created · quota warning", "warning"];
+	else if (alreadyAbsent) outcome = "Already absent";
 	else if (skipped || blocked) [outcome, tone] = ["Write blocked", "error"];
 	else if (readback?.outcome === "verified") outcome = method === "DELETE" ? "Absence verified" : "Settings verified";
 	else if (readback || (write && !failed && !!status && status < 300)) {
@@ -218,6 +230,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 		compactPurpose: compactPurpose ? safeApiText(compactPurpose).replace(/\s+/g, " ") : purpose,
 		outcome: safeApiText(outcome),
 		tone,
+		warnings: create?.outcome === "created" ? create.warnings : undefined,
 		sections: () => {
 			const sections: Section[] = [];
 			const payload = d?.resolvedPayload ? parseApiJson(d.resolvedPayload) : args.payload;
@@ -278,15 +291,17 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 						: ["Preflight evidence unavailable."],
 				);
 				add("Write", [
-					alreadyAbsent
-						? "Already absent · no delete sent"
-						: skipped || blocked
-							? "Blocked before sending a mutation."
-							: readback || !failed
-								? "Write accepted."
-								: status
-									? "Request rejected."
-									: "Write disposition unavailable.",
+					create?.outcome === "duplicate"
+						? create.message
+						: alreadyAbsent
+							? "Already absent · no delete sent"
+							: skipped || blocked
+								? "Blocked before sending a mutation."
+								: readback || !failed
+									? "Write accepted."
+									: status
+										? "Request rejected."
+										: "Write disposition unavailable.",
 				]);
 				add(
 					"After",
@@ -627,6 +642,13 @@ function component(card: Card, options: Options, theme: Theme): Component {
 			const purpose = !shownHint && visibleWidth(card.purpose) <= available ? card.purpose : compact;
 			const header = `${arrow} ${truncateToWidth(purpose, Math.max(1, available - visibleWidth(shownHint)))}${theme.fg(card.tone, outcome)}${theme.fg("dim", shownHint)}`;
 			const lines = [truncateToWidth(options.selected ? theme.bold(header) : header, width)];
+			for (const warning of card.warnings ?? []) {
+				lines.push(
+					...wrapTextWithAnsi(theme.fg("warning", safeApiText(warning)), Math.max(1, width - 2)).map(
+						line => `  ${line}`,
+					),
+				);
+			}
 			if (options.expanded) {
 				const contentWidth = Math.max(1, width - 2);
 				for (const section of card.sections()) {

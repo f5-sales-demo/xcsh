@@ -3,7 +3,7 @@ import { runResourceCli } from "../cli/resource-cli";
 import { manifestResourceFlags } from "./resource-flags";
 
 export default class Create extends Command {
-	static description = "Create resources from manifests and fail if they already exist";
+	static description = "Create missing resources from manifests and report existing names as unchanged";
 	static flags = manifestResourceFlags;
 
 	async run(): Promise<void> {

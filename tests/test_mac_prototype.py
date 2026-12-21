@@ -93,6 +93,32 @@ class BuilderCredentialTests(unittest.TestCase):
             self.assertEqual(worker.builder_github_environment(), {})
 
 
+class BuilderBunTests(unittest.TestCase):
+    def test_version_mismatch_stops_before_dependency_installation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            def extract(_archive, tree, _identity):
+                (tree / "package.json").write_text('{"packageManager":"bun@1.5.0"}')
+
+            with (
+                patch.object(worker, "extract_snapshot", side_effect=extract),
+                patch.object(worker.shutil, "which", return_value="/builder/bin/bun"),
+                patch.object(worker, "run", return_value=b"1.4.5") as run,
+                patch("sys.stdout", new_callable=io.StringIO) as output,
+                self.assertRaisesRegex(RuntimeError, "verified Bun 1.5.0 executable"),
+            ):
+                worker.prepare_build(
+                    root, {"bun": "/builder/bin/bun"}, {"identity": {}}
+                )
+            run.assert_called_once_with(["/builder/bin/bun", "--version"])
+            self.assertIn("Selected source requires Bun 1.5.0", output.getvalue())
+            self.assertIn(
+                "iMac builder reports Bun 1.4.5 at /builder/bin/bun", output.getvalue()
+            )
+            self.assertFalse((root / "worktree/.git").exists())
+
+
 class PrototypeTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp_path = tempfile.mkdtemp(prefix="prototype-test-")
@@ -287,6 +313,78 @@ class SnapshotTests(PrototypeTestCase):
 
 
 class PrototypeWorkflowTests(PrototypeTestCase):
+    def test_install_rejects_invalid_artifacts_before_mount_or_launch(self):
+        store = Path(self.tmp_path) / "store"
+        receipt = self.artifact_receipt()
+        identity, _, _ = self.snap()
+        build = identity["build_id"]
+        directory = store / build
+        directory.mkdir(parents=True)
+        dmg = directory / "candidate.dmg"
+        dmg.write_bytes(b"candidate fixture")
+        receipt.update(
+            schema=1,
+            owner="xcsh prototype workflow",
+            team=workflow.TEAM,
+            bundle_id=workflow.BUNDLE_ID,
+            identity=identity,
+            dmg_sha256=support.digest(dmg),
+            notarization={
+                "native": "native-ticket",
+                "app": "app-ticket",
+                "dmg": "dmg-ticket",
+            },
+        )
+        args = [
+            "prototype_mac.py",
+            "--store",
+            str(store),
+            "--bin-dir",
+            str(Path(self.tmp_path) / "bin"),
+            "--install",
+            build,
+        ]
+        for failure, error in (
+            ("checksum", "hash"),
+            ("signature", "invalid signature"),
+            ("notarization", "missing staple"),
+        ):
+            with self.subTest(failure=failure):
+                atomic_json(
+                    directory / "receipt.json",
+                    {**receipt, "dmg_sha256": "0" * 64}
+                    if failure == "checksum"
+                    else receipt,
+                )
+                with (
+                    patch.object(workflow.sys, "argv", args),
+                    patch.object(workflow.sys, "platform", "darwin"),
+                    patch.object(workflow, "active", return_value=False),
+                    patch.object(
+                        workflow,
+                        "verify_signature",
+                        side_effect=RuntimeError(error)
+                        if failure == "signature"
+                        else None,
+                        return_value=receipt["publisher"],
+                    ),
+                    patch.object(
+                        workflow, "run", side_effect=RuntimeError("missing staple")
+                    ) as run,
+                    patch.object(workflow, "smoke") as smoke,
+                    self.assertRaisesRegex((ValueError, RuntimeError), error),
+                ):
+                    workflow.main()
+                if failure == "notarization":
+                    run.assert_called_once_with(
+                        ["xcrun", "stapler", "validate", dmg.resolve()]
+                    )
+                else:
+                    run.assert_not_called()
+                smoke.assert_not_called()
+                self.assertFalse((store / "selection.json").exists())
+                self.assertFalse((directory / workflow.APP_NAME).exists())
+
     def test_stapling_failure_stops_before_disk_image_attachment(self):
         receipt = self.artifact_receipt()
         calls = []
@@ -450,6 +548,40 @@ class PrototypeWorkflowTests(PrototypeTestCase):
             ]
         )
 
+    def test_successful_install_reports_actual_isolated_store_and_launcher(self):
+        store = Path(self.tmp_path) / "custom-store"
+        bin_dir = Path(self.tmp_path) / "custom-bin"
+        receipt = self.artifact_receipt()
+        build = receipt["identity"]["build_id"]
+        directory = store / build
+        directory.mkdir(parents=True)
+        (directory / workflow.APP_NAME).mkdir()
+        args = Namespace(
+            install=build, select=None, deactivate=False, release=None, bin_dir=bin_dir
+        )
+        with (
+            patch.object(workflow.sys, "platform", "darwin"),
+            patch.object(
+                workflow, "managed_directory", return_value=(directory, receipt)
+            ),
+            patch.object(
+                workflow, "verify_distribution", return_value=receipt["publisher"]
+            ),
+            patch.object(workflow, "verify_app"),
+            patch.object(workflow, "run"),
+            patch.object(workflow, "smoke") as smoke,
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            workflow.manage_candidates(args, store)
+        smoke.assert_called_once()
+        launcher = bin_dir / "xcsh-prototype"
+        self.assertTrue(workflow.owns_launcher(launcher, store))
+        self.assertIn(f"Selected prototype {build} in {store}", output.getvalue())
+        self.assertIn(f"Launcher: {launcher}", output.getvalue())
+        self.assertEqual(
+            json.loads((store / "selection.json").read_text())["current"], build
+        )
+
     def test_canceling_smoke_at_grc_stops_launch_and_reports_identity(self):
         scratch = Path(self.tmp_path)
         receipt = self.artifact_receipt()
@@ -471,7 +603,7 @@ class PrototypeWorkflowTests(PrototypeTestCase):
             ),
             patch.object(workflow, "verify_app"),
             patch.object(workflow, "run", side_effect=run_command),
-            patch("builtins.print") as output,
+            patch.object(workflow.sys, "stderr", new_callable=io.StringIO) as output,
             self.assertRaises(KeyboardInterrupt),
         ):
             workflow.install(self.root, receipt, scratch)
@@ -480,14 +612,21 @@ class PrototypeWorkflowTests(PrototypeTestCase):
             [args for args in commands if args[0] == binary],
             [[binary, "--prototype-identity"]],
         )
-        output.assert_called_once_with(
-            f"Prototype smoke stopped for {receipt['identity']['build_id']} "
-            f"({receipt['publisher']}). Smoke acceptance is incomplete.",
-            file=sys.stderr,
+        self.assertEqual(
+            output.getvalue().splitlines(),
+            [
+                f"Prototype {receipt['identity']['build_id']} ({receipt['publisher']}) — Gatekeeper disk image assessment",
+                f"Prototype {receipt['identity']['build_id']} ({receipt['publisher']}) — runtime smoke",
+                (
+                    f"Prototype smoke stopped for {receipt['identity']['build_id']} "
+                    f"({receipt['publisher']}) during runtime smoke. Smoke acceptance is incomplete."
+                ),
+            ],
         )
         failure = json.loads((self.root / "macbook-smoke-failure.json").read_text())
         self.assertEqual(failure["build_id"], receipt["identity"]["build_id"])
         self.assertEqual(failure["publisher"], receipt["publisher"])
+        self.assertEqual(failure["stage"], "runtime smoke")
         self.assertFalse(receipt["gates"]["macbook_smoke"])
 
     def test_launcher_preserves_working_directory_and_literal_arguments(self):

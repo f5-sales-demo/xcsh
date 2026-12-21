@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { isDeepStrictEqual } from "node:util";
+import { configurationMismatch } from "@f5-sales-demo/pi-resource-management";
 import { createBody, type OpenAPISpec } from "@f5-sales-demo/pi-resource-management/immutable-selection";
 import { normalizeApiPath } from "../internal-urls/api-spec-types";
 
@@ -8,30 +8,6 @@ type Operation = OpenAPISpec["paths"][string][string];
 
 function fields(value: unknown): Fields | undefined {
 	return value && typeof value === "object" && !Array.isArray(value) ? (value as Fields) : undefined;
-}
-
-// Compare the requested subset, preserving array order and cardinality.
-export function configurationMismatch(actual: unknown, expected: unknown, path = "configuration"): string | undefined {
-	if (Array.isArray(expected)) {
-		if (!Array.isArray(actual) || actual.length !== expected.length) return path;
-		for (const [index, value] of expected.entries()) {
-			const mismatch = configurationMismatch(actual[index], value, `${path}[${index}]`);
-			if (mismatch) return mismatch;
-		}
-		return;
-	}
-	const wanted = fields(expected);
-	if (!wanted) return isDeepStrictEqual(actual, expected) ? undefined : path;
-	const observed = fields(actual);
-	if (!observed) return path;
-	for (const [key, value] of Object.entries(wanted)) {
-		const mismatch = configurationMismatch(
-			Object.hasOwn(observed, key) ? observed[key] : undefined,
-			value,
-			`${path}.${key}`,
-		);
-		if (mismatch) return mismatch;
-	}
 }
 
 type WriteMethod = "POST" | "PUT" | "PATCH" | "DELETE";
@@ -58,7 +34,7 @@ export interface MutationPreflight {
 	reason?: string;
 }
 
-const configNamespace = /^\/api\/config\/(?:dns\/)?namespaces\/([^/]+)/;
+const resourceNamespace = /^\/api\/(?:config\/(?:dns\/)?|web\/)namespaces\/([^/]+)/;
 const placeholder = /^\{[^{}]+\}$/;
 let catalogRoutes: ReadbackRoute[] | undefined;
 
@@ -75,7 +51,7 @@ function routes(): ReadbackRoute[] {
 			normalized.set(path, { ...normalized.get(path), ...operations });
 		}
 		for (const [path, operations] of normalized) {
-			const namespace = configNamespace.exec(path)?.[1];
+			const namespace = resourceNamespace.exec(path)?.[1];
 			const readPath = path.split("/");
 			const last = readPath.at(-1)!;
 			if (!namespace || !placeholder.test(last) || namespace === last || !operations.get) continue;
@@ -100,8 +76,25 @@ function pathSegment(value: string): boolean {
 
 export function mutationReadbackTarget(method: string, url: string, resolvedPath: string, payload: string | undefined) {
 	const path = resolvedPath.split(/[?#]/, 1)[0]!.replace(/\/+$/, "");
-	const namespace = configNamespace.exec(path)?.[1];
-	if (method === "GET" || !namespace || URL.parse(url)?.pathname.replace(/\/+$/, "") !== path) return;
+	const namespace = resourceNamespace.exec(path)?.[1];
+	if (method === "GET" || URL.parse(url)?.pathname.replace(/\/+$/, "") !== path) return;
+	if (method === "POST" && path === "/api/web/namespaces") {
+		const body = fields(JSON.parse(payload ?? "null"));
+		const name = fields(body?.metadata)?.name;
+		const identity = { namespace: undefined, name: typeof name === "string" ? name : undefined };
+		const resource = "namespaces";
+		if (!body || !identity.name || !pathSegment(identity.name))
+			return { identity, resource, problem: "The payload does not establish a valid namespace name." };
+		return {
+			identity,
+			resource,
+			readPath: `${path}/${encodeURIComponent(identity.name)}`,
+			notFound: true,
+			body,
+			plainBody: true,
+		};
+	}
+	if (!namespace) return;
 	const segments = path.split("/");
 	const route = routes().find(
 		entry =>
@@ -172,7 +165,10 @@ export async function inspectMutationState(
 		}
 		const metadata = fields(fields(await response.json())?.metadata);
 		signal.throwIfAborted();
-		if (metadata?.name === target.identity.name && metadata?.namespace === target.identity.namespace)
+		if (
+			metadata?.name === target.identity.name &&
+			(target.identity.namespace === undefined || metadata?.namespace === target.identity.namespace)
+		)
 			return { outcome: "present", status };
 		return {
 			outcome: "unavailable",
@@ -203,7 +199,9 @@ export async function verifyMutation(
 	let outcome: MutationReadback["outcome"] = "unavailable";
 	let reason = "Readback did not complete.";
 	try {
-		const expected = target.schema && fields(createBody(target.body, target.schema, target.spec));
+		const expected = target.plainBody
+			? target.body
+			: target.schema && fields(createBody(target.body, target.schema, target.spec));
 		if (target.schema && !expected) {
 			return { outcome: "unavailable", attempts, reason: "The requested configuration could not be compared." };
 		}
@@ -238,18 +236,27 @@ export async function verifyMutation(
 					const object = fields(await response.json().catch(() => undefined));
 					signal.throwIfAborted();
 					const metadata = fields(object?.metadata);
-					if (!object || typeof metadata?.name !== "string" || typeof metadata.namespace !== "string") {
+					if (
+						!object ||
+						typeof metadata?.name !== "string" ||
+						(target.identity.namespace !== undefined && typeof metadata.namespace !== "string")
+					) {
 						reason = "The named GET did not return usable resource identity.";
 						break;
 					}
 					outcome = "mismatch";
-					if (metadata.name !== target.identity.name || metadata.namespace !== target.identity.namespace) {
+					if (
+						metadata.name !== target.identity.name ||
+						(target.identity.namespace !== undefined && metadata.namespace !== target.identity.namespace)
+					) {
 						reason = "The returned name or namespace differed from the requested identity.";
 						break;
 					}
 					reason = "The named resource was still present.";
-					if (target.schema && expected) {
-						const writable = createBody(object.create_form ?? object, target.schema, target.spec);
+					if (expected) {
+						const writable = target.schema
+							? createBody(object.create_form ?? object, target.schema, target.spec)
+							: object;
 						const mismatch = configurationMismatch(writable, expected);
 						if (!mismatch) return { outcome: "verified", attempts, status };
 						reason = `The requested writable field ${mismatch} differed or was missing.`;

@@ -182,6 +182,14 @@ export class VirtualTerminal implements Terminal {
 		return lines;
 	}
 
+	isInverse(row: number, col: number): boolean {
+		const buffer = this.xterm.buffer.active;
+		return !!buffer
+			.getLine(buffer.viewportY + row)
+			?.getCell(col)
+			?.isInverse();
+	}
+
 	/**
 	 * Get the entire scroll buffer
 	 */
