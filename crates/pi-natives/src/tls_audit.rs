@@ -31,6 +31,7 @@ use crate::task::{self, CancelToken};
 
 const ADDRESS_LIMIT: Duration = Duration::from_secs(13);
 const HANDSHAKE_LIMIT: Duration = Duration::from_millis(1600);
+const INVENTORY_HTTPS_LIMIT: Duration = Duration::from_secs(4);
 const IO_INTERVAL: Duration = Duration::from_millis(100);
 const ALERT_WAIT: Duration = Duration::from_millis(250);
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -665,6 +666,7 @@ struct Target<'a> {
 	request: Option<&'a TlsAuditRequest>,
 	check_redirect: bool,
 	tcp_only: bool,
+	inventory_https: bool,
 }
 
 fn probe(
@@ -706,6 +708,10 @@ fn probe(
 				None
 			};
 			let http_result = if http {
+				if target.inventory_https {
+					stream.get_mut().deadline =
+						target.deadline.min(Instant::now() + INVENTORY_HTTPS_LIMIT);
+				}
 				Some(check_headers(&mut stream, target, certificate.as_ref(), target.request))
 			} else {
 				if (inspect || offer.name == TLS13.name)
@@ -777,32 +783,43 @@ fn verify_listener(
 	https: bool,
 ) -> napi::Result<()> {
 	for offer in HYBRID_OFFERS {
-		target.cancel.heartbeat()?;
-		// The group, certificate and response are evidence from this same connection.
-		let (mut row, certificate, response) = probe(target, offer, true, https);
-		row.certificate_validation = certificate.as_ref().map(|cert| {
-			if cert.chain_truncated {
-				"chain truncated".to_owned()
-			} else {
-				cert.validation.clone()
+		for _ in 0..2 {
+			target.cancel.heartbeat()?;
+			// The group, certificate and response are evidence from this same connection.
+			let (mut row, certificate, response) = probe(target, offer, true, https);
+			row.certificate_validation = certificate.as_ref().map(|cert| {
+				if cert.chain_truncated {
+					"chain truncated".to_owned()
+				} else {
+					cert.validation.clone()
+				}
+			});
+			row.https_status = response.as_ref().and_then(|result| result.https_status);
+			let verified_tls = row.status == "negotiated"
+				&& row.protocol.as_deref() == Some("TLSv1.3")
+				&& row.group.as_deref() == Some(offer.name)
+				&& row.certificate_validation.as_deref() == Some("verified");
+			let verified = verified_tls
+				&& if https {
+					row.https_status.is_some()
+				} else {
+					!row.certificate_requested
+				};
+			let retry =
+				https && verified_tls && !row.certificate_requested && row.https_status.is_none();
+			report.handshakes.push(row);
+			if certificate.is_some() {
+				report.certificate = certificate;
 			}
-		});
-		row.https_status = response.as_ref().and_then(|result| result.https_status);
-		let verified = row.status == "negotiated"
-			&& row.protocol.as_deref() == Some("TLSv1.3")
-			&& row.group.as_deref() == Some(offer.name)
-			&& row.certificate_validation.as_deref() == Some("verified")
-			&& (!row.certificate_requested || row.https_status.is_some())
-			&& (!https || row.https_status.is_some());
-		report.handshakes.push(row);
-		if certificate.is_some() {
-			report.certificate = certificate;
-		}
-		if response.is_some() {
-			report.headers = response;
-		}
-		if verified {
-			return Ok(());
+			if response.is_some() {
+				report.headers = response;
+			}
+			if verified {
+				return Ok(());
+			}
+			if !retry {
+				break;
+			}
 		}
 	}
 	target.cancel.heartbeat()?;
@@ -856,6 +873,7 @@ pub fn tls_audit_address(
 			request: options.request.as_ref(),
 			check_redirect: options.headers && listener_protocol.is_none(),
 			tcp_only: listener_protocol == Some("tcp"),
+			inventory_https: listener_protocol == Some("https"),
 		};
 		let mut report = TlsAddressAudit {
 			address: options.address,
