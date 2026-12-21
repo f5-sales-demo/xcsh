@@ -350,19 +350,20 @@ describe("provider-tab model selector", () => {
 				expect(plain).toContain("Synthetic Model");
 				pages.push(plain);
 				const paging = plain.match(/details (\d+)–(\d+) of (\d+)/u);
-				expect(paging).not.toBeNull();
-				const selectedIndex = content.findIndex(line => line.includes("❯"));
-				const footerIndex = content.findIndex(line => line.startsWith("Ctrl+R: refresh"));
-				detailLines.push(...content.slice(selectedIndex + 1, footerIndex).filter(Boolean));
-				if (paging?.[2] === paging?.[3]) break;
+				const detailsIndex = content.indexOf("Details");
+				const actionsIndex = content.indexOf("Actions");
+				expect(detailsIndex).toBeGreaterThan(content.findIndex(line => line.includes("❯")));
+				expect(actionsIndex).toBeGreaterThan(detailsIndex);
+				detailLines.push(...content.slice(detailsIndex + 1, actionsIndex).filter(Boolean));
+				if (!paging || paging[2] === paging[3]) break;
 				selector.handleInput("\x1b[6~");
 			}
 			const reconstructed = detailLines.join("").replace(/\s+/gu, "");
 			for (const expected of [selectorValue, description, providerError]) {
 				expect(reconstructed).toContain(expected.replace(/\s+/gu, ""));
 			}
-			expect(pages.some(page => page.includes("details"))).toBe(true);
 			if (width === 40) {
+				expect(pages.some(page => page.includes("details"))).toBe(true);
 				expect(reconstructed).toContain("Model:SyntheticModelWithADeliberatelyLongCafé東京DisplayName");
 				expect(reconstructed).toContain(providerLabel.replace(/\s+/gu, ""));
 			} else {

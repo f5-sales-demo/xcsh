@@ -22,6 +22,9 @@ import {
 	selectorFrame,
 	selectorFrameContentWidth,
 	selectorKeys,
+	selectorNavigationHint,
+	selectorProse,
+	selectorRow,
 } from "./selector-frame";
 
 type WizardCredentialKey =
@@ -128,6 +131,16 @@ export class ContextAddWizard extends Container {
 	#onExisting?: (target: ContextTarget) => void;
 	#onCancelCallback: () => void;
 	#onRenderCallback: () => void;
+	#focused = false;
+
+	get focused(): boolean {
+		return this.#focused;
+	}
+
+	set focused(focused: boolean) {
+		this.#focused = focused;
+		if (this.#inputField) this.#inputField.focused = focused;
+	}
 
 	constructor(
 		onComplete: (context: XCSHContext, activate: boolean) => void | Promise<void>,
@@ -171,7 +184,12 @@ export class ContextAddWizard extends Container {
 			body.push(selectorCompactRow(line, plain.trimStart().startsWith(theme.nav.cursor), plain));
 		}
 		const selected = body.findIndex(line => line.kind === "compact-row" && line.selected);
-		this.#pageCapacity = Math.max(1, rows - 10);
+		const recovering = this.#currentStep === "validating" && this.#validationFailed;
+		const recoveries = recovering && !this.#duplicates ? this.#recoveryLabels() : [];
+		const actions: SelectorFrameLine[] = recoveries.map((label, index) =>
+			selectorRow([label], [inner - 2], index === this.#selectedIndex),
+		);
+		this.#pageCapacity = Math.max(1, rows - 10 - actions.length);
 		this.#bodyLength = body.length;
 		if (!this.#manualPaging && selected >= 0)
 			this.#pageOffset = Math.max(0, Math.min(selected, body.length - this.#pageCapacity));
@@ -180,11 +198,11 @@ export class ContextAddWizard extends Container {
 		const footer = this.#saving ? [] : [selectorCancelHint("cancel setup")];
 		if (this.#inputField) {
 			const action = this.#currentStep === "url" ? "continue" : this.#activate ? "connect" : "save";
-			footer.unshift(`${selectorKeys("confirm")}: ${action}`);
+			actions.push(selectorProse(`${selectorKeys("confirm")}: ${action}`));
 		} else if (this.#saveError) {
-			footer.unshift(`${selectorKeys("confirm")}: retry`);
-		} else if (this.#validationFailed) {
-			footer.unshift(`${selectorKeys("up")}/${selectorKeys("down")}: navigate · ${selectorKeys("confirm")}: select`);
+			actions.push(selectorProse(`${selectorKeys("confirm")}: retry`));
+		} else if (recovering) {
+			footer.unshift(selectorNavigationHint());
 		}
 		if (!this.#saving && body.length > this.#pageCapacity)
 			footer.push(`${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: wizard details`);
@@ -197,7 +215,12 @@ export class ContextAddWizard extends Container {
 			visibleBody,
 			[this.#saveError || (this.#inputField ? (this.#validationError ?? "") : "")],
 			footer,
-			{ selectedBodyIndex: selected >= 0 ? selected - this.#pageOffset : undefined },
+			{
+				selectedBodyIndex: selected >= 0 ? selected - this.#pageOffset : undefined,
+				bodyHeading: recovering && this.#duplicates ? "Recovery" : undefined,
+				detailHeading: "Details",
+				actions,
+			},
 		);
 	}
 
@@ -231,6 +254,7 @@ export class ContextAddWizard extends Container {
 		this.#contentContainer.addChild(new Text(theme.fg("contentAccent", label)));
 		if (hint) this.#contentContainer.addChild(new Text(hint, 0, 0));
 		this.#inputField = new Input();
+		this.#inputField.focused = this.#focused;
 		this.#inputField.setMasked(masked);
 		prefill(this.#inputField, value);
 		this.#protectCredentialPaste();
@@ -261,6 +285,12 @@ export class ContextAddWizard extends Container {
 		);
 	}
 
+	#recoveryLabels(): string[] {
+		return this.#duplicates
+			? [...this.#duplicates.map(profile => `Open ${contextSelector(profile)}`), "Return to draft"]
+			: ["Retry", "Edit URL", "Edit token", this.#showDetails ? "Hide details" : "Show details"];
+	}
+
 	#renderValidatingStep(): void {
 		if (this.#validationFailed) {
 			this.#contentContainer.addChild(
@@ -269,16 +299,12 @@ export class ContextAddWizard extends Container {
 			this.#contentContainer.addChild(new Spacer(1));
 			if (this.#showDetails && this.#validationDetails)
 				this.#contentContainer.addChild(new Text(this.#validationDetails, 0, 0));
-			const options = this.#duplicates
-				? [...this.#duplicates.map(profile => `Open ${contextSelector(profile)}`), "Return to draft"]
-				: ["Retry", "Edit URL", "Edit token", this.#showDetails ? "Hide details" : "Show details"];
-			for (let i = 0; i < options.length; i++) {
-				const isSelected = i === this.#selectedIndex;
-				const prefix = isSelected ? theme.fg("chromeAccent", `${theme.nav.cursor} `) : "  ";
-				const text = isSelected ? theme.fg("contentAccent", options[i]) : options[i];
-				this.#contentContainer.addChild(new Text(prefix + text, 0, 0));
+			if (this.#duplicates) {
+				for (const [index, label] of this.#recoveryLabels().entries()) {
+					const prefix = index === this.#selectedIndex ? `${theme.nav.cursor} ` : "  ";
+					this.#contentContainer.addChild(new Text(prefix + label, 0, 0));
+				}
 			}
-			this.#contentContainer.addChild(new Spacer(1));
 			return;
 		}
 		this.#contentContainer.addChild(

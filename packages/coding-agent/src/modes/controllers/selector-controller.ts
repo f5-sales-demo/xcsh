@@ -822,6 +822,7 @@ export class SelectorController {
 		temporaryOnly?: boolean;
 		initialProvider?: string;
 		initialSearchInput?: string;
+		initialSearchCursor?: number;
 		initialSelector?: string;
 		openInitialSelection?: boolean;
 		onCancel?: () => void;

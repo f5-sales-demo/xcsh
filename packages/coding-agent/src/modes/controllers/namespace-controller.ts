@@ -14,7 +14,7 @@ import {
 	prepareNamespaceReview,
 } from "../../services/xcsh-namespace";
 import { ContextInput, ContextMenu } from "../components/context-picker";
-import { NamespacePicker, type NamespacePickerChoice } from "../components/namespace-picker";
+import { NamespacePicker, type NamespacePickerChoice, type NamespacePickerState } from "../components/namespace-picker";
 import { runReviewedAction } from "../components/reviewed-action-dialog";
 import { sanitizeStatusText } from "../shared";
 import type { InteractiveModeContext } from "../types";
@@ -221,28 +221,49 @@ export class NamespaceController {
 			return load.settled ? (load.inventory?.names ?? null) : undefined;
 		};
 		const current = service.getStatus().activeContextNamespace;
-		const choice = await this.ctx.showHookCustom<NamespacePickerChoice | undefined>(
-			(ui, _theme, _keys, done) =>
-				new NamespacePicker(inventory, current, refresh, done, () => ui.terminal.rows, query),
-			{ overlay: true },
-		);
-		if (!choice) return;
-		this.#assertCurrent(scope);
-		const name =
-			choice === "manual"
-				? await this.ctx.showHookCustom<string | undefined>(
-						(ui, _theme, _keys, done) =>
-							new ContextInput(
-								"Enter exact namespace name",
-								"Verify and apply to this session",
-								"",
-								false,
-								done,
-								() => ui.terminal.rows,
-							),
-					)
-				: choice.name;
-		if (name !== undefined) await this.#verifyAndSelect(scope, service, client, name.trim());
+		let state: NamespacePickerState | undefined;
+		for (;;) {
+			const choice = await this.ctx.showHookCustom<NamespacePickerChoice | undefined>(
+				(ui, _theme, _keys, done) => {
+					const picker = new NamespacePicker(
+						inventory,
+						current,
+						refresh,
+						result => {
+							state = picker.state;
+							done(result);
+						},
+						() => ui.terminal.rows,
+						query,
+						state,
+					);
+					return picker;
+				},
+				{ overlay: true },
+			);
+			if (!choice) return;
+			this.#assertCurrent(scope);
+			if (choice !== "manual") {
+				await this.#verifyAndSelect(scope, service, client, choice.name);
+				return;
+			}
+			const name = await this.ctx.showHookCustom<string | undefined>(
+				(ui, _theme, _keys, done) =>
+					new ContextInput(
+						"Enter exact namespace name",
+						"Verify and apply to this session",
+						"",
+						false,
+						done,
+						() => ui.terminal.rows,
+					),
+			);
+			if (name !== undefined) {
+				await this.#verifyAndSelect(scope, service, client, name.trim());
+				return;
+			}
+			this.#assertCurrent(scope);
+		}
 	}
 
 	async #verifyAndSelect(

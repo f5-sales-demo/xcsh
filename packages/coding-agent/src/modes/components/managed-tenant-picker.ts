@@ -4,18 +4,24 @@ import type { ManagedTenantPage } from "../../services/xcsh-delegated-access";
 import {
 	matchesSelectorKey,
 	SelectorDetailPager,
+	SelectorGroupSelection,
 	selectorCancelHint,
-	selectorCompactRow,
 	selectorFrame,
 	selectorFrameContentWidth,
-	selectorKeys,
+	selectorNavigationHint,
+	selectorProse,
+	selectorRow,
 } from "./selector-frame";
 
 type LoadPage = (query: string, cursor: string | undefined, signal: AbortSignal) => Promise<ManagedTenantPage>;
+const operatingTenant = Symbol("operating tenant");
+const actionLabels = { next: "Next page", previous: "Previous page", retry: "Retry discovery" } as const;
+type TenantAction = keyof typeof actionLabels;
 
 export class ManagedTenantPicker extends Container {
 	#query = new Input();
 	#details = new SelectorDetailPager();
+	#selection = new SelectorGroupSelection<string | typeof operatingTenant, TenantAction>();
 
 	get focused(): boolean {
 		return this.#query.focused;
@@ -24,7 +30,7 @@ export class ManagedTenantPicker extends Container {
 	set focused(focused: boolean) {
 		this.#query.focused = focused;
 	}
-	#selected = 0;
+
 	#cursors: (string | undefined)[] = [undefined];
 	#page?: ManagedTenantPage;
 	#pending?: AbortController;
@@ -52,7 +58,6 @@ export class ManagedTenantPicker extends Container {
 		const pending = new AbortController();
 		this.#pending = pending;
 		this.#page = undefined;
-		this.#selected = 0;
 		this.requestRender();
 		let page: ManagedTenantPage;
 		try {
@@ -71,96 +76,100 @@ export class ManagedTenantPicker extends Container {
 		this.done(scope);
 	}
 
-	#options(): { label: string; fullName?: string; select: () => void }[] {
-		const options: { label: string; fullName?: string; select: () => void }[] = [
-			{ label: "Operating tenant", select: () => this.#select({ kind: "operating" }) },
-		];
+	#view() {
 		const page = this.#page;
-		if (page?.kind === "available") {
-			for (const tenant of page.tenants) {
-				options.push({
-					label: tenant.routeName,
-					fullName: tenant.tenantId,
-					select: () => this.#select({ kind: "managed", routeName: tenant.routeName, tenantId: tenant.tenantId }),
-				});
-			}
-			const next = page.next;
-			if (next && !this.#cursors.includes(next)) {
-				options.push({
-					label: "Next page",
-					select: () => {
-						this.#cursors.push(next);
-						void this.#load();
-					},
-				});
-			}
-		} else if (page) {
-			options.push({ label: "Retry discovery", select: () => void this.#load() });
-		}
-		if (this.#cursors.length > 1) {
-			options.push({
-				label: "Previous page",
-				select: () => {
-					this.#cursors.pop();
-					void this.#load();
-				},
-			});
-		}
-		return options;
+		const tenants = page?.kind === "available" ? page.tenants : [];
+		const next =
+			page?.kind === "available" && page.next && !this.#cursors.includes(page.next) ? page.next : undefined;
+		const ids: (string | typeof operatingTenant)[] = [operatingTenant, ...tenants.map(tenant => tenant.tenantId)];
+		const actions: TenantAction[] = [];
+		if (next) actions.push("next");
+		if (page && page.kind !== "available") actions.push("retry");
+		if (!this.#pending && this.#cursors.length > 1) actions.push("previous");
+		const status =
+			page?.kind === "unavailable"
+				? "Managed tenants are unavailable for this connection."
+				: page?.kind === "error"
+					? page.message
+					: this.#pending
+						? "Loading managed tenants…"
+						: !tenants.length
+							? "No matching managed tenants."
+							: "";
+		return { tenants, next, ids, actions, status };
 	}
 
 	override render(width: number): string[] {
-		const options = this.#options();
-		const fullName = options[this.#selected]?.fullName;
-		const contentWidth = selectorFrameContentWidth(width);
+		const { tenants, ids, actions, status } = this.#view();
+		const { group } = this.#selection.state;
+		const result = this.#selection.result(ids);
+		const action = this.#selection.action(actions);
+		const tenant = tenants.find(tenant => tenant.tenantId === result);
+		const inner = selectorFrameContentWidth(width);
 		const rows = this.rows();
 		const details = this.#details.render(
-			fullName ? [`Full name: ${fullName}`] : [],
-			contentWidth,
+			tenant ? [`Full name: ${tenant.tenantId}`] : [],
+			inner,
 			Math.max(1, Math.floor(rows / 5)),
 		);
-		const status =
-			this.#page?.kind === "unavailable"
-				? "Managed tenants are unavailable for this connection."
-				: this.#page?.kind === "error"
-					? this.#page.message
-					: this.#page?.kind === "available" && !this.#page.tenants.length
-						? "No matching managed tenants."
-						: this.#pending
-							? "Loading managed tenants…"
-							: "";
 		const body = [
-			...this.#query.render(contentWidth, "Search managed tenants: ").map(line => selectorCompactRow(line)),
-			...options.map((option, index) => selectorCompactRow(option.label, index === this.#selected)),
+			selectorRow(["Operating tenant"], [inner - 2], group === "results" && result === operatingTenant),
+			...tenants.map(value =>
+				selectorRow([value.routeName], [inner - 2], group === "results" && value.tenantId === result),
+			),
+			...(status ? [selectorProse(status, "muted")] : []),
 		];
 		return selectorFrame(
 			width,
 			rows,
 			this.title,
 			"",
-			[],
+			this.#query.render(inner, "Search managed tenants: "),
 			body,
-			status ? [status] : details,
+			details,
 			[
-				`${selectorKeys("up")}/${selectorKeys("down")}: navigate · ${selectorKeys("confirm")}: use tenant`,
-				selectorCancelHint("back"),
+				selectorNavigationHint("use tenant"),
+				...(actions.length ? ["Tab: switch group"] : []),
+				selectorCancelHint(this.#query.getValue() ? "clear search" : "back"),
 				...this.#details.hint,
 			],
-			{ stickyBodyRows: 1, selectedBodyIndex: this.#selected + 1, selectedDetail: "provided" },
+			{
+				bodyHeading: "Tenants",
+				detailHeading: "Details",
+				stickyBodyRows: 1,
+				selectedBodyIndex: ids.indexOf(result ?? operatingTenant),
+				actions: actions.map(id =>
+					selectorRow([actionLabels[id]], [inner - 2], group === "actions" && id === action),
+				),
+			},
 		);
 	}
 
 	handleInput(data: string): void {
 		if (this.#closed) return;
-		const options = this.#options();
+		const { tenants, next, ids, actions } = this.#view();
 		if (matchesSelectorKey(data, "cancel")) {
-			this.#select();
+			if (!this.#query.getValue()) {
+				this.#select();
+				return;
+			}
+			this.#query.setValue("");
+			this.#search();
+		} else if (this.#selection.handleInput(data, ids, actions)) {
+			this.requestRender();
+			return;
 		} else if (matchesSelectorKey(data, "confirm")) {
-			options[this.#selected]?.select();
-		} else if (matchesSelectorKey(data, "up")) {
-			this.#selected = Math.max(0, this.#selected - 1);
-		} else if (matchesSelectorKey(data, "down")) {
-			this.#selected = Math.min(options.length - 1, this.#selected + 1);
+			if (this.#selection.state.group === "results") {
+				const result = this.#selection.result(ids);
+				const tenant = tenants.find(tenant => tenant.tenantId === result);
+				if (tenant) this.#select({ kind: "managed", routeName: tenant.routeName, tenantId: tenant.tenantId });
+				else if (result === operatingTenant) this.#select({ kind: "operating" });
+				return;
+			}
+			const action = this.#selection.action(actions);
+			if (action === "next" && next) this.#cursors.push(next);
+			if (action === "previous") this.#cursors.pop();
+			if (action) void this.#load();
 		} else if (matchesSelectorKey(data, "pageUp")) {
 			this.#details.page(-1);
 		} else if (matchesSelectorKey(data, "pageDown")) {
@@ -168,11 +177,14 @@ export class ManagedTenantPicker extends Container {
 		} else {
 			const previous = this.#query.getValue();
 			this.#query.handleInput(data);
-			if (previous !== this.#query.getValue()) {
-				this.#cursors = [undefined];
-				void this.#load();
-			}
+			if (previous !== this.#query.getValue()) this.#search();
 		}
 		this.requestRender();
+	}
+
+	#search(): void {
+		this.#selection.focusResults();
+		this.#cursors = [undefined];
+		void this.#load();
 	}
 }

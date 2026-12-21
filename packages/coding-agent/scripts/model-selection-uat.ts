@@ -14,6 +14,7 @@ if (process.env.HERDR_ENV !== "1") throw new Error("Run inside Herdr");
 const { values } = parseArgs({
 	options: {
 		target: { type: "string", default: "dev" },
+		executable: { type: "string" },
 		pane: { type: "string" },
 		report: { type: "string" },
 		live: { type: "boolean", default: false },
@@ -27,9 +28,9 @@ const launches: Record<string, string> = {
 	dev: "bun run dev",
 	compiled: "packages/coding-agent/dist/xcsh",
 };
-const launch = launches[values.target!];
-if (!launch) throw new Error("Unknown target");
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+const launch = values.executable ? quote(resolve(values.executable)) : launches[values.target!];
+if (!launch) throw new Error("Unknown target");
 const receipts: { provider: string; model: string; turns: number; reasoning?: string }[] = [];
 const snapshots: { step: string; text: string }[] = [];
 const discoveryRequests: Record<string, number> = {};
@@ -141,8 +142,14 @@ async function keys(...input: string[]) {
 		await Bun.sleep(150);
 	}
 }
+async function frameAnsi() {
+	return herdr("pane", "read", pane, "--source", "visible", "--ansi", "--raw");
+}
 async function rendered() {
-	return Bun.stripANSI(await herdr("pane", "read", pane, "--source", "visible"));
+	return Bun.stripANSI(await frameAnsi());
+}
+async function providerTabRow() {
+	return (await frameAnsi()).split("\n").find(line => Bun.stripANSI(line).includes("Models:"));
 }
 async function wait(step: string, predicate: (text: string) => boolean, timeout = 20000) {
 	const until = Date.now() + timeout;
@@ -176,11 +183,11 @@ async function openPicker() {
 		await Bun.sleep(150);
 	}
 	await command("/model");
-	await wait("open picker", text => text.includes("Models:") && text.includes("Ctrl+R:"));
+	await wait("open picker", text => text.includes("Models:") && text.includes("Actions") && text.includes("Ctrl+R:"));
 }
 async function assertRefreshGeometry(label: string) {
 	const idle = await rendered();
-	const modelLine = idle.split("\n").find(line => line.includes("uat-model") && line.includes(""));
+	const modelLine = idle.split("\n").find(line => line.includes("uat-model") && /[❯>] /.test(line));
 	if (!modelLine) throw new Error("Expected a fixture model before geometry check");
 	const row = idle.split("\n").indexOf(modelLine);
 	discoveryDelayMs = 900;
@@ -189,7 +196,7 @@ async function assertRefreshGeometry(label: string) {
 		const first = await wait(`${label} spinner start`, text => text.includes("Refreshing "));
 		const next = await wait(`${label} spinner advances`, text => text.includes("Refreshing ") && text !== first);
 		for (const text of [first, next]) {
-			if (text.split("\n").findIndex(line => line.includes("uat-model") && line.includes("")) !== row) {
+			if (text.split("\n").findIndex(line => line.includes("uat-model") && /[❯>] /.test(line)) !== row) {
 				throw new Error(`${label}: refresh moved model row`);
 			}
 		}
@@ -204,7 +211,7 @@ let error: string | undefined;
 try {
 	const environment = values.live
 		? ""
-		: `env -i PATH=${quote([...new Set([resolve(Bun.which("bun")!, ".."), resolve(Bun.which("xcsh")!, ".."), "/usr/local/bin", "/usr/bin", "/bin"])].join(":"))} HOME=${quote(profile)} TERM=xterm-256color HERDR_ENV=1 PI_CODING_AGENT_DIR=${quote(agentDir)} `;
+		: `env -i PATH=${quote([...new Set([resolve(Bun.which("bun")!, ".."), ...(Bun.which("xcsh") ? [resolve(Bun.which("xcsh")!, "..")] : []), "/usr/local/bin", "/usr/bin", "/bin"])].join(":"))} HOME=${quote(profile)} TERM=xterm-256color HERDR_ENV=1 PI_CODING_AGENT_DIR=${quote(agentDir)} `;
 	const launchCommand = `cd ${quote(root)} && ${environment}${launch} --no-lsp --no-extensions --no-skills --no-memories --no-title`;
 	await herdr("pane", "run", pane, launchCommand + (values.live ? " --no-session" : " --model uat-cloud-a/uat-model"));
 	await Bun.sleep(1500);
@@ -248,61 +255,75 @@ try {
 		} finally {
 			await herdr("pane", "close", sibling);
 		}
-		for (const provider of ["uat-cloud-a", "uat-cloud-b", "ollama", "uat-cloud-a"]) {
-			await herdr("pane", "send-text", pane, `${provider}/uat-model`);
-			await wait(`search ${provider}`, text => text.includes(`${provider}/uat-model`) && text.includes(""));
-			await keys("Enter");
-			await wait(
-				"scope",
-				text =>
-					text.includes("Use in this conversation") &&
-					text.includes("Save as default") &&
-					text.includes("Assign to role"),
-			);
-			await keys("Enter");
-			await wait("reasoning", text => text.includes("Reasoning ·") && text.includes("Low"));
-			for (let attempt = 0; attempt < 8; attempt++) {
-				const text = await rendered();
-				if (text.split("\n").some(line => line.includes("Low") && line.includes(""))) break;
+		const reasoning = (text: string) => text.includes("Reasoning") && text.includes("Low");
+		const chooseLow = async () => {
+			await wait("reasoning", reasoning);
+			for (let attempt = 0; attempt < 8 && !(await rendered()).match(/[❯>] Low/); attempt++) {
 				await keys("Down");
-				await Bun.sleep(50);
 			}
-			await wait("selected reasoning", text =>
-				text.split("\n").some(line => line.includes("Low") && line.includes("")),
+			await wait("selected reasoning", text => /[❯>] Low/.test(text));
+			await keys("Enter");
+			await wait("scope", text => text.includes("Scope") && text.includes("Use in this conversation"));
+		};
+		for (const provider of ["uat-cloud-a", "uat-cloud-b", "ollama", "uat-cloud-a"]) {
+			const selector = `${provider}/uat-model`;
+			await herdr("pane", "send-text", pane, selector);
+			await wait(`search ${provider}`, text => text.includes(`Search all providers: ${selector}`));
+			const previousTab = await providerTabRow();
+			await keys("Tab");
+			if ((await providerTabRow()) === previousTab) throw new Error("Tab did not move providers during search");
+			await wait("global query survives Tab", text => text.includes(`Search all providers: ${selector}`));
+			await keys("Shift+Tab", "Enter");
+			await wait("reasoning before Back", reasoning);
+			await keys("Escape");
+			await wait(
+				"Back restores global search",
+				text => text.includes(`Search all providers: ${selector}`) && /[❯>] uat-model/.test(text),
 			);
 			await keys("Enter");
-			await wait("applied", text => text.includes("0%") && !text.includes("Reasoning ·"));
+			await chooseLow();
+			await keys("Enter");
+			await wait("applied", text => text.includes(`This conversation: ${selector} · reasoning low`));
 			const before = receipts.length;
 			await command("Say UAT_OK.");
 			await wait(`response ${provider}`, text => text.includes("UAT_OK") && receipts.length > before);
-			if (receipts.at(-1)?.provider !== provider) throw new Error("Request routed to the wrong provider");
+			if (receipts.at(-1)?.provider !== provider || receipts.at(-1)?.model !== "uat-model")
+				throw new Error("Request routed to the wrong connection or model");
 			if (receipts.at(-1)?.reasoning !== "low") throw new Error("Request lost the selected reasoning level");
 			await openPicker();
 		}
-		// Independently assign fast, thorough and plan roles through the UI.
-		for (const [role, index] of [
-			["smol", 1],
-			["slow", 2],
-			["plan", 4],
-			["custom-review", 8],
+		for (const [role, name] of [
+			["smol", "SMOL"],
+			["slow", "SLOW"],
+			["plan", "PLAN"],
+			["custom-review", "custom-review"],
 		] as const) {
 			await herdr("pane", "send-text", pane, "uat-cloud-b/uat-model");
 			await keys("Enter");
-			await wait("role scope", text => text.includes("Assign to role"));
+			await chooseLow();
 			await keys("Down", "Down", "Enter");
-			await wait("role list", text => text.includes("Set as SMOL"));
-			for (let i = 0; i < index; i++) await keys("Down");
+			await wait("role list", text => text.includes("Roles"));
+			for (let attempt = 0; attempt < 16; attempt++) {
+				if (
+					(await rendered())
+						.split("\n")
+						.some(line => /[❯>] /.test(line) && line.toLowerCase().includes(name.toLowerCase()))
+				)
+					break;
+				await keys("Down");
+			}
+			await wait(`selected role ${role}`, text =>
+				text.split("\n").some(line => /[❯>] /.test(line) && line.toLowerCase().includes(name.toLowerCase())),
+			);
 			await keys("Enter");
-			await wait("role reasoning", text => text.includes("Reasoning ·"));
-			await keys("Enter");
-			await wait(`saved ${role}`, text => !text.includes("Reasoning ·") && text.includes("uat-cloud-b/uat-model"));
+			await wait(`saved ${role}`, text => text.includes(`Role ${role}: uat-cloud-b/uat-model · reasoning low`));
 			const roles = (
 				Bun.YAML.parse(await Bun.file(join(agentDir, "config.yml")).text()) as {
 					modelRoles: Record<string, string>;
 				}
 			).modelRoles;
-			if (roles[role] !== "uat-cloud-b/uat-model") throw new Error(`Role ${role} was not saved`);
-			await keys("Escape");
+			if (!roles[role]?.startsWith("uat-cloud-b/uat-model") || !roles[role].endsWith(":low"))
+				throw new Error(`Role ${role} and its reasoning level were not saved`);
 			await openPicker();
 		}
 		await keys("Escape");
@@ -345,11 +366,9 @@ try {
 		// Resume a conversation choice which differs from the saved default.
 		await herdr("pane", "send-text", pane, "uat-cloud-b/uat-model");
 		await keys("Enter");
-		await wait("resume scope", text => text.includes("Use in this conversation"));
+		await chooseLow();
 		await keys("Enter");
-		await wait("resume reasoning", text => text.includes("Reasoning ·"));
-		await keys("Enter");
-		await wait("resume selection", text => text.includes("0%") && !text.includes("Reasoning ·"));
+		await wait("resume selection", text => text.includes("0%") && !reasoning(text));
 		await keys("ctrl+c", "ctrl+c");
 		await Bun.sleep(500);
 		await herdr("pane", "run", pane, `${launchCommand} --continue`);
@@ -364,21 +383,18 @@ try {
 		await openPicker();
 		await herdr("pane", "send-text", pane, "uat-cloud-b/uat-model");
 		await keys("Enter");
-		await wait("default scope", text => text.includes("Save as default"));
+		await chooseLow();
 		await keys("Down", "Enter");
-		await wait("default reasoning", text => text.includes("Reasoning ·"));
-		await keys("Enter");
-		await wait("default saved", text => text.includes("0%") && !text.includes("Reasoning ·"));
+		await wait("default saved", text => text.includes("0%") && !reasoning(text));
 		const afterDefault = Bun.YAML.parse(await Bun.file(join(agentDir, "config.yml")).text()) as {
 			modelRoles: { default: string };
 		};
-		if (afterDefault.modelRoles.default !== "uat-cloud-b/uat-model") throw new Error("Default not persisted");
+		if (afterDefault.modelRoles.default !== "uat-cloud-b/uat-model:low") throw new Error("Default not persisted");
 		await openPicker();
 		await herdr("pane", "send-text", pane, "uat-cloud-a/uat-model");
 		await keys("Enter");
-		await wait("failure scope", text => text.includes("Save as default"));
-		await keys("Down", "Enter");
-		await wait("failure reasoning", text => text.includes("Reasoning ·"));
+		await chooseLow();
+		await keys("Down");
 		const configPath = join(agentDir, "config.yml");
 		await rename(configPath, `${configPath}.backup`);
 		await mkdir(configPath);
@@ -397,12 +413,7 @@ try {
 		}
 		for (let i = 0; i < 6; i++) {
 			const text = await rendered();
-			if (
-				!text.includes("Choose a model") &&
-				!text.includes("Reasoning ·") &&
-				!text.includes("Use in this conversation")
-			)
-				break;
+			if (!text.includes("Choose a model") && !reasoning(text) && !text.includes("Use in this conversation")) break;
 			await keys("Escape");
 		}
 		const beforeFailureProbe = receipts.length;
