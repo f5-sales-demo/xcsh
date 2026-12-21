@@ -1,6 +1,6 @@
 ---
 title: "Create, apply, and update resources"
-description: "Choose strict creation, convergent apply, or explicit update for a reviewed manifest."
+description: "Choose create, apply, or update for a reviewed manifest."
 sidebar:
   order: 4
   label: "Create and update"
@@ -11,7 +11,7 @@ head:
       .sl-markdown-content table { display: block; max-width: 100%; overflow-x: auto; }
 ---
 
-`create` requires absence, `update` requires an existing resource, and `apply` chooses create or update while preserving already-matching resources.
+`create` creates a resource when its name is absent. An existing name is reported as unchanged with a warning and a successful exit. `update` requires an existing resource. `apply` chooses create or update while preserving already-matching resources.
 
 ## Which mutation command fits?
 
@@ -24,5 +24,7 @@ xcsh apply -f manifest.yaml --dry-run client --result-file apply-preview.json
 Review the preview, then repeat the same command without `--dry-run client`. Keep `--result-file` so automation can inspect the aggregate operation record.
 
 ## How do I verify the mutation?
+
+A verified create can warn when it leaves one quota slot or uses the last slot. If the create outcome is unverified, inspect the named resource before retrying.
 
 Run `xcsh get <KIND> <NAME> -n <NAMESPACE>` and compare the returned identity and relevant fields with the manifest. Do not treat process exit alone as state verification.
