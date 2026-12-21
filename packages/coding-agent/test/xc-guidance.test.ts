@@ -45,6 +45,9 @@ describe("XC configuration guidance", () => {
 
 	test("keeps advice generic when no target is named and clarifies the traffic leg", () => {
 		expect(
+			guidanceIntent("Show an API example to switch an XC WAF policy from blocking to monitoring.", [])?.target,
+		).toBeUndefined();
+		expect(
 			guidanceIntent("How do I choose TLS 1.3 for client and origin connections in XC?", [])?.clarification,
 		).toContain("Which connection");
 		expect(guidanceIntent("How do I configure TLS for an XC HTTP load balancer?", [])).toMatchObject({
