@@ -14,6 +14,8 @@ import { quotaRowFields, serializeTenantQuotaReport } from "../src/services/tena
 import type { TenantQuotaReport } from "../src/services/tenant-quotas";
 
 const longKey = "very-long-resource-identifier-that-needs-a-short-label-on-small-views";
+const longDescription =
+	"Checks the current health and readiness of each origin in the cluster. The complete description stays available in inspection after the preview has been shortened.";
 const report: TenantQuotaReport = {
 	tenant: "fixture",
 	targetNamespace: "selected",
@@ -22,8 +24,15 @@ const report: TenantQuotaReport = {
 	key: longKey,
 	count: 120,
 	rows: [
-		{ category: "objects", key: longKey, used: 9007199254740872, maximum: Number.MAX_SAFE_INTEGER },
-		{ category: "resources", key: "-formula", used: 1.25, maximum: -1 },
+		{
+			category: "objects",
+			key: longKey,
+			used: 9007199254740872,
+			maximum: Number.MAX_SAFE_INTEGER,
+			displayName: "Origin health check",
+			description: longDescription,
+		},
+		{ category: "resources", key: "-formula", used: 1.25, maximum: -1, displayName: "Uncapped capacity" },
 	],
 	usage: { status: 200 },
 	limits: { status: 503 },
@@ -41,7 +50,7 @@ test("chat card renders every captured counter at each width and theme", async (
 		{ category: "objects", key: "exhausted-counter", used: 0, maximum: 0 },
 		{ category: "objects", key: "tight-a", used: 9, maximum: 10 },
 		{ category: "objects", key: "tight-b", used: 18, maximum: 20 },
-		{ category: "objects", key: "unknown-counter", used: 0, maximum: null },
+		{ category: "objects", key: "unknown-counter", used: null, maximum: null },
 		{ category: "objects", key: "uncapped-counter", used: 0, maximum: -1 },
 		...report.rows,
 		...Array.from({ length: 207 }, (_, index) => ({
@@ -50,7 +59,21 @@ test("chat card renders every captured counter at each width and theme", async (
 			used: index,
 			maximum: 5000,
 		})),
-		...Array.from({ length: 56 }, (_, index) => ({
+		{
+			category: "resources",
+			key: "cdn_loadbalancer.oas_validation",
+			used: 0,
+			maximum: 10,
+			description: "CDN load balancers with OpenAPI validation",
+		},
+		{
+			category: "resources",
+			key: "http_loadbalancer.oas_validation",
+			used: 0,
+			maximum: 25,
+			description: "HTTP load balancers with OpenAPI validation",
+		},
+		...Array.from({ length: 54 }, (_, index) => ({
 			category: "resources" as const,
 			key: `res-${String(index).padStart(3, "0")}-with-a-long-resource-identifier`,
 			used: index + 0.125,
@@ -113,12 +136,15 @@ test("chat card renders every captured counter at each width and theme", async (
 					const starts: { key: string; line: number }[] = [];
 					for (const [line, text] of body.entries()) {
 						const start =
-							/^(?:exhausted-counter|tight-[ab]|unknown-counter|uncapped-counter|-formula|very-long-resource|(?:obj|res|api)-\d{3})/.exec(
+							/^(?:exhausted-counter|tight-[ab]|unknown-counter|uncapped-counter|-formula|very-long-resource|(?:cdn|http)_loadbalancer|(?:obj|res|api)-\d{3})/.exec(
 								text,
 							);
 						if (start) starts.push({ key: start[0], line });
 					}
 					expect(starts).toHaveLength(expected.size);
+					expect(plain).toContain("Uncapped capacity");
+					expect(plain).toContain(symbols === "ascii" ? "..." : "…");
+					expect(plain).not.toContain("after the preview has been shortened");
 					const seen = new Set<string>();
 					for (const [index, { key, line }] of starts.entries()) {
 						const record = body.slice(line, starts[index + 1]?.line);
@@ -138,6 +164,11 @@ test("chat card renders every captured counter at each width and theme", async (
 							.map(([label, value]) => `(?:${label} )?${value.replaceAll(".", "\\.")}`)
 							.join("(?: [·-])? ");
 						expect(firstRow).toMatch(new RegExp(`(?:^| )${values}(?: |$)`));
+						if (fullKey.endsWith(".oas_validation")) {
+							const label = fullKey.startsWith("cdn_") ? "CDN" : "HTTP";
+							expect(firstRow).toContain(`${label} load balancers with OpenAPI validation`);
+							expect(firstRow).not.toContain(`${label === "CDN" ? "HTTP" : "CDN"} load balancers`);
+						}
 					}
 				}
 			}
@@ -146,6 +177,52 @@ test("chat card renders every captured counter at each width and theme", async (
 		await setTheme("xcsh-dark");
 		await setSymbolPreset("unicode");
 	}
+});
+
+test("wide counter tables leave extra space after the preview and figures", () => {
+	const key = "healthcheck";
+	const wideReport: TenantQuotaReport = {
+		...report,
+		count: undefined,
+		key: undefined,
+		rows: [
+			{ category: "objects", key, used: 3, maximum: 1000, description: longDescription },
+			{ category: "objects", key: longKey, used: 126, maximum: 1000 },
+		],
+	};
+	const card = (width: number) => renderQuotaCard(wideReport, width).map(line => Bun.stripANSI(line));
+	const figures = (width: number) => card(width).find(line => line.includes(key))!;
+	const at120 = figures(120);
+	const at154 = figures(154);
+	expect(at120.indexOf("1000")).toBe(at154.indexOf("1000"));
+	expect(at120.indexOf("Checks")).toBe(at154.indexOf("Checks"));
+	expect(at154.indexOf("1000") - at154.indexOf(key)).toBeLessThan(50);
+	expect(card(120).some(line => /Counter +Used +Limit +Remaining +Description/.test(line))).toBe(true);
+	expect(card(76).some(line => /Counter +Used +Limit +Remaining +Description/.test(line))).toBe(false);
+	expect(figures(76)).not.toContain("Checks");
+});
+
+test("searches captured descriptions and display names and inspects full text in a short pane", () => {
+	const component = new TenantQuotaReportComponent(
+		{ ...report, key: undefined, count: undefined, rows: JSON.parse(JSON.stringify(report.rows)) },
+		() => {},
+		() => 15,
+	);
+	const render = (width: number) => Bun.stripANSI(component.render(width).join("\n"));
+	component.handleInput("\r");
+	component.handleInput("origin health");
+	expect(render(120)).toContain("Checks the current");
+	expect(render(40)).toContain("Checks the current");
+	component.handleInput("\r");
+	expect(render(154)).toContain("Origin health check");
+	component.handleInput("\x1b[6~");
+	expect(render(154).replace(/[│\s]+/g, " ")).toContain("after the preview has been shortened.");
+	component.handleInput("\x1b");
+	component.handleInput("\x1b");
+	component.handleInput("shortened");
+	expect(render(120)).toContain("1/1");
+	component.handleInput("\r");
+	expect(render(154)).toContain("Quota counter");
 });
 
 test("chat card distinguishes missing coverage, unknown capacity, and observed zero", () => {

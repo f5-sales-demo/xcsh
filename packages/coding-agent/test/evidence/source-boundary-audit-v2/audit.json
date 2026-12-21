@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "5d026d8ee8e76206f47638669f1385910d923a5d",
-  "fingerprint": "2fa1182f4da5508eb33ae3e59b24b4b327d8fbed178409ba57ca43558eeee56c",
+  "revision": "6b1da65e701d87cad20afd58ed7ca7348a7bcb87",
+  "fingerprint": "110c53e412da98bfe484f0ee685d9d6b28139b76dea82c2ed5ce65db9e82231e",
   "counts": {
     "total": 276,
     "components": 120,
@@ -7440,7 +7440,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "407687b451b88b9d86d2f6cef0ab57561aaeb1fc92f658415334414ebcfef976",
+      "sha256": "9d2aded2ff47f47829246d3ebc4ac3c9ca5db7d14299db4f3192e70b87f7671e",
       "exports": [
         "ConnectionChoiceComponent",
         "ConnectionInputComponent",
@@ -8378,7 +8378,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "c77ad2b92157c0e5df27a2785c73213e38b929e4841af2a5d88dd5233fed7030",
+      "sha256": "bdacfeeed0db718ae208d1af05dac5edf5b6e8493a22e89aeacc97ada04347ad",
       "exports": [
         "TenantQuotaReportAction",
         "TenantQuotaReportComponent",
@@ -17714,6 +17714,7 @@
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
         "packages/coding-agent/test/system-prompt-templates.test.ts",
         "packages/coding-agent/test/system-prompt-workspace-boundary.test.ts",
+        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/terraform-skill.test.ts",
         "packages/coding-agent/test/theme-auto-detection.test.ts",

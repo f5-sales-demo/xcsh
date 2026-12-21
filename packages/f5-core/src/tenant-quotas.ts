@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import type { CreateQuotaDecision, CreateQuotaGuard, HttpTransport } from "@f5-sales-demo/pi-resource-management";
 import { kindResolver, specification } from "./specification.js";
 
@@ -24,6 +25,8 @@ export interface QuotaComparison {
 export interface QuotaRow {
 	category: QuotaCategory;
 	key: string;
+	description?: string;
+	displayName?: string;
 	used?: Field<number>;
 	maximum?: Field<number>;
 	rate?: Field<number>;
@@ -60,14 +63,36 @@ function reconcile<T>(first: Field<T>, second: Field<T>): Field<T> {
 	return null;
 }
 
+export function quotaMetadataText(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	return (
+		stripVTControlCharacters(value)
+			.replace(/\s+/gu, " ")
+			.replace(/[\p{Cc}\p{Bidi_Control}]/gu, "")
+			.trim() || undefined
+	);
+}
+
+function quotaMetadata(reported?: QuotaRow, configured?: QuotaRow): Pick<QuotaRow, "description" | "displayName"> {
+	return {
+		description: reported?.description ?? configured?.description,
+		displayName: reported?.displayName ?? configured?.displayName,
+	};
+}
+
 function normalizeRow(category: QuotaCategory, key: string, value: unknown, isLegacy: boolean): QuotaRow {
 	const entry = quotaObject(value);
+	const metadata = {
+		description: quotaMetadataText(entry?.description),
+		displayName: quotaMetadataText(entry?.display_name),
+	};
 	if (category === "apis") {
 		const limit = quotaObject(entry?.api_limit ?? (isLegacy ? entry : undefined));
 		const unit = limit?.unit;
 		return {
 			category,
 			key,
+			...metadata,
 			rate: field(limit?.rate, number => number >= 0),
 			burst: field(limit?.burst, number => number >= 0),
 			unit: unit === undefined ? undefined : typeof unit === "string" && /^[a-z-]+$/.test(unit) ? unit : null,
@@ -82,6 +107,7 @@ function normalizeRow(category: QuotaCategory, key: string, value: unknown, isLe
 	return {
 		category,
 		key,
+		...metadata,
 		used: reconcile(usage, isLegacy ? field(quotaObject(entry?.usage)?.number, valid) : undefined),
 		maximum: field(entry ? nestedField(entry.limit, "maximum") : null, number => number === -1 || valid(number)),
 	};
@@ -103,7 +129,7 @@ function readRows(body: ObjectValue | undefined): { rows: QuotaRows; missing: Qu
 }
 
 function compareQuotaRows(reported: QuotaRow | undefined, configured: QuotaRow | undefined): QuotaRow {
-	const row = (reported ?? configured)!;
+	const row = { ...(reported ?? configured)!, ...quotaMetadata(reported, configured) };
 	const fields = row.category === "apis" ? (["rate", "burst", "unit"] as const) : (["maximum"] as const);
 	const pairs = fields.map(field => [reported?.[field], configured?.[field]]);
 	const conflict = pairs.some(([left, right]) => left != null && right != null && left !== right);
@@ -186,6 +212,7 @@ export async function readTenantQuotas(
 				const usage = rows[category].get(key);
 				rows[category].set(key, {
 					...limit,
+					...quotaMetadata(usage, limit),
 					used: usage?.used,
 					maximum: reconcile(usage?.maximum, limit.maximum),
 					rate: reconcile(usage?.rate, limit.rate),

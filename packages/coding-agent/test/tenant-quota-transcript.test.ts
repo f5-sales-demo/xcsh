@@ -20,7 +20,16 @@ const report: TenantQuotaReport = {
 	key: "healthcheck",
 	category: "objects",
 	count: 3,
-	rows: [{ category: "objects", key: "healthcheck", used: 14, maximum: 80 }],
+	rows: [
+		{
+			category: "objects",
+			key: "healthcheck",
+			used: 14,
+			maximum: 80,
+			description: "Health check configuration for a given cluster.",
+			displayName: "Health Check",
+		},
+	],
 	usage: { status: 200 },
 	limits: { status: 200 },
 	inventory: { namespace: "application", count: 2 },
@@ -117,6 +126,7 @@ test("live quota card keeps complete evidence under its own control alongside a 
 	const plain = Bun.stripANSI(complete.join("\n"));
 	expect(plain).toContain("Hide details");
 	expect(plain).toMatch(/healthcheck +14 +80 +66/);
+	expect(plain).toContain("Health check configuration for a given cluster.");
 	expect(plain).toContain("Requested 3 · Available 66 · Shortfall 0");
 	expect(plain).toContain("Limits endpoint · HTTP 200");
 	expect(plain).toContain("2 visible on the returned page");
@@ -142,9 +152,13 @@ test.each([
 		timestamp: 1,
 	};
 	const helpers = new UiHelpers(ctx);
-	helpers.renderSessionContext({ messages: [assistantCall, result, makeReply(answer, stopReason)] } as SessionContext);
+	const savedResult = JSON.parse(JSON.stringify(result)) as ToolResultMessage;
+	helpers.renderSessionContext({
+		messages: [assistantCall, savedResult, makeReply(answer, stopReason)],
+	} as SessionContext);
 	const transcript = expandQuotaCard(children);
 	expect(transcript).toMatch(/healthcheck +14 +80 +66/);
+	expect(transcript).toContain("Health check configuration");
 });
 
 test("an earlier quota report stays complete after a later user turn", () => {

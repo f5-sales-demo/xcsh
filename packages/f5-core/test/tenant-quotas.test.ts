@@ -166,6 +166,60 @@ test("gets extra configured evidence for a missing maximum and preserves explici
 	expect(quotaHeadroom(explicit.rows.objects.get("healthcheck"))).toBeUndefined();
 });
 
+test("reports usage text and fills blank metadata only when limits are already read", async () => {
+	const { calls, transport } = fixture({
+		body: {
+			objects: {
+				healthcheck: {
+					description: " \u001b[31mUsage description\u001b[0m\u202e\u0007\n with detail ",
+					display_name: "   ",
+					usage: { current: 0 },
+				},
+			},
+			resources: { compute: { description: false, usage: { current: null } } },
+			apis: { search: { display_name: "Search", api_limit: { rate: 2.5 } } },
+		},
+		limits: {
+			objects: {
+				healthcheck: { description: "Configured description", display_name: "Health Check", limit: { maximum: 7 } },
+			},
+			resources: { compute: { description: "Compute capacity", limit: { maximum: 3.75 } } },
+			apis: {
+				search: { description: "Search window", display_name: "Configured Search", api_limit: { rate: 2.5 } },
+			},
+		},
+	});
+
+	const usageOnly = await readTenantQuotas(origin, transport);
+	expect(calls).toEqual([lookup]);
+	expect(usageOnly.rows.objects.get("healthcheck")).toMatchObject({
+		description: "Usage description with detail",
+		used: 0,
+	});
+	expect(usageOnly.rows.objects.get("healthcheck")?.displayName).toBeUndefined();
+	expect(usageOnly.rows.resources.get("compute")?.description).toBeUndefined();
+
+	calls.length = 0;
+	const fallback = await readTenantQuotas(origin, transport, { key: "healthcheck", category: "objects" });
+	expect(calls).toEqual([lookup, `GET ${QUOTA_LIMITS_PATH}`]);
+	expect(fallback.rows.objects.get("healthcheck")).toMatchObject({
+		description: "Usage description with detail",
+		displayName: "Health Check",
+		used: 0,
+		maximum: 7,
+	});
+
+	calls.length = 0;
+	const comparison = await readTenantQuotas(origin, transport, { verifyLimits: true });
+	expect(calls).toEqual([lookup, `GET ${QUOTA_LIMITS_PATH}`]);
+	expect(comparison.rows.objects.get("healthcheck")).toMatchObject({
+		description: "Usage description with detail",
+		displayName: "Health Check",
+	});
+	expect(comparison.rows.resources.get("compute")).toMatchObject({ description: "Compute capacity", used: null });
+	expect(comparison.rows.apis.get("search")).toMatchObject({ description: "Search window", displayName: "Search" });
+});
+
 const named = (name: string) => `GET ${healthchecks}/${name}`;
 
 test.each([
