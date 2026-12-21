@@ -398,7 +398,9 @@ export class ResourceClient {
 								observed.status >= 500,
 							reason: observed.reason ?? "The named resource was absent.",
 						};
-					const mismatch = configurationMismatch(resource?.create_form ?? resource, body);
+					const returned = resource?.create_form ?? resource;
+					const comparison = resolved.kind === "origin_pool" ? withImplicitHealthCheckKinds(returned) : returned;
+					const mismatch = configurationMismatch(comparison, body);
 					return mismatch
 						? { verified: false, retry: true, reason: `The requested field ${mismatch} differed or was missing.` }
 						: { verified: true };
@@ -547,6 +549,24 @@ export class ResourceClient {
 
 		return { kind: "api", message: `${prefix}${message}`, httpStatus: status };
 	}
+}
+
+// F5 XC readback can omit the kind of a typed origin-pool health-check reference.
+function withImplicitHealthCheckKinds(body: unknown): unknown {
+	if (!body || typeof body !== "object" || Array.isArray(body)) return body;
+	const spec = (body as { spec?: { healthcheck?: unknown } }).spec;
+	if (!Array.isArray(spec?.healthcheck)) return body;
+	return {
+		...body,
+		spec: {
+			...spec,
+			healthcheck: spec.healthcheck.map(ref =>
+				ref && typeof ref === "object" && !Array.isArray(ref) && !Object.hasOwn(ref, "kind")
+					? { ...ref, kind: "healthcheck" }
+					: ref,
+			),
+		},
+	};
 }
 
 function filterToManifestKeys(serverVal: unknown, manifestVal: unknown): unknown {
