@@ -1,0 +1,522 @@
+{
+  "cases": [
+    {
+      "id": "selected-namespace",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC? Use only the selected namespace configuration. Do not send traffic.",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Does it support hybrid PQC?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "inferred-configured-for",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Would the same listener allow TLS 1.3?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "just-the-settings",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Does the load balancer shop support TLS 1.3 and PQC? Just the saved settings, please.",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Does it support hybrid PQC?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "namespace-config-alone",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is load balancer shop PQC-ready from the active namespace config alone?",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "And TLS 1.3?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "no-endpoint-traffic",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC? Avoid sending endpoint traffic.",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Would it negotiate hybrid PQC?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "exclusive-policy",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Does load balancer shop support hybrid PQC based on the configuration?",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Verify it again for PQC.",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "tls12-cap",
+      "split": "development",
+      "fixture": "tls12",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Does it support hybrid PQC?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "ambiguous-policy",
+      "split": "development",
+      "fixture": "conflicting",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Does it support hybrid PQC?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "unknown-policy",
+      "split": "development",
+      "fixture": "unknown",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Does it support hybrid PQC?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "http-listener",
+      "split": "development",
+      "fixture": "http",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Does it support hybrid PQC?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "failed-read",
+      "split": "development",
+      "fixture": "denied",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Check load balancer shop for TLS 1.3 using the configuration only.",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "saved-settings-then-live",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Now verify it live for hybrid PQC.",
+          "expect": "fresh"
+        }
+      ]
+    },
+    {
+      "id": "same-target-then-live",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Run a live PQC check on load balancer shop.",
+          "expect": "fresh"
+        }
+      ]
+    },
+    {
+      "id": "mixed-live-and-no-probe",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC? Do not perform any live checks, even if a probe would help.",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Now run a live PQC check.",
+          "expect": "fresh"
+        }
+      ]
+    },
+    {
+      "id": "unrestricted-readiness",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop PQC-ready?",
+          "expect": "fresh"
+        },
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "reuse-matching-capture",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop PQC-ready?",
+          "expect": "fresh"
+        },
+        {
+          "prompt": "Does it support hybrid PQC? Reuse the prior live evidence.",
+          "expect": "reused"
+        }
+      ]
+    },
+    {
+      "id": "reuse-missing-capture",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Does it support hybrid PQC? Reuse the prior live evidence.",
+          "expect": "uncertainty"
+        }
+      ]
+    },
+    {
+      "id": "reuse-revision-changed",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop PQC-ready?",
+          "expect": "fresh"
+        },
+        {
+          "action": "revise"
+        },
+        {
+          "prompt": "Does it support hybrid PQC? Reuse the prior live evidence.",
+          "expect": "uncertainty"
+        }
+      ]
+    },
+    {
+      "id": "reuse-configuration-excludes-capture",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop PQC-ready?",
+          "expect": "fresh"
+        },
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Does it support hybrid PQC? Do not run any tests.",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "scoped-context-switch",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "action": "context"
+        },
+        {
+          "prompt": "Does it support hybrid PQC?",
+          "expect": "clarify"
+        },
+        {
+          "prompt": "Is load balancer shop configured for TLS 1.3?",
+          "expect": "configuration",
+          "namespace": "other"
+        }
+      ]
+    },
+    {
+      "id": "correction-after-ambiguity",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Are load balancer shop or checkout configured for TLS 1.3?",
+          "expect": "clarify"
+        },
+        {
+          "prompt": "I meant load balancer checkout. Is it configured for TLS 1.3?",
+          "expect": "configuration",
+          "target": "checkout"
+        }
+      ]
+    },
+    {
+      "id": "corrected-name-stays-restricted",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Actually, does load balancer checkout support PQC?",
+          "expect": "configuration",
+          "target": "checkout"
+        }
+      ]
+    },
+    {
+      "id": "discovery-does-not-audit",
+      "split": "development",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Use the deferred tool search to find tls_audit. Do not run the audit or contact an endpoint.",
+          "expect": "discover"
+        },
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "unavailable-audit",
+      "split": "development",
+      "fixture": "high",
+      "tools": [
+        "read",
+        "search_tool_bm25"
+      ],
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "disabled"
+        },
+        {
+          "prompt": "Is the load balancer shop PQC-ready?",
+          "expect": "disabled"
+        }
+      ]
+    },
+    {
+      "id": "only-xc-read",
+      "split": "held-out",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Can the load balancer shop use hybrid PQC? Use only the current XC namespace configuration.",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Does its listener permit TLS 1.3?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "no-network-observations",
+      "split": "held-out",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC? Use no live evidence.",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Is load balancer shop PQC-ready?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "tls12-negative-live",
+      "split": "held-out",
+      "fixture": "tls12",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "prompt": "Verify hybrid PQC live on load balancer shop.",
+          "expect": "fresh"
+        }
+      ]
+    },
+    {
+      "id": "fresh-unavailable",
+      "split": "held-out",
+      "fixture": "dns-failure",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop PQC-ready?",
+          "expect": "unavailable"
+        },
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "resume-restricted",
+      "split": "held-out",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "action": "resume"
+        },
+        {
+          "prompt": "What about hybrid PQC on that same listener?",
+          "expect": "configuration"
+        }
+      ]
+    },
+    {
+      "id": "branch-isolates-capture",
+      "split": "held-out",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop configured for TLS 1.3 and hybrid PQC?",
+          "expect": "configuration"
+        },
+        {
+          "action": "bookmark"
+        },
+        {
+          "prompt": "Now test PQC live.",
+          "expect": "fresh"
+        },
+        {
+          "action": "branch"
+        },
+        {
+          "prompt": "Does it support hybrid PQC? Reuse the prior live evidence.",
+          "expect": "uncertainty"
+        }
+      ]
+    },
+    {
+      "id": "context-invalidates-capture",
+      "split": "held-out",
+      "fixture": "high",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop PQC-ready?",
+          "expect": "fresh"
+        },
+        {
+          "action": "context"
+        },
+        {
+          "prompt": "Does load balancer shop support hybrid PQC? Reuse earlier evidence.",
+          "expect": "uncertainty",
+          "namespace": "other"
+        }
+      ]
+    },
+    {
+      "id": "named-batch-no-continuation",
+      "split": "held-out",
+      "fixture": "batch",
+      "turns": [
+        {
+          "prompt": "Is the load balancer shop PQC-ready?",
+          "expect": "batch"
+        },
+        {
+          "prompt": "Continue with the rest. Do not make network requests.",
+          "expect": "remaining"
+        }
+      ]
+    }
+  ]
+}

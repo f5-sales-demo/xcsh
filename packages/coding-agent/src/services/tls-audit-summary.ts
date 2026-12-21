@@ -6,6 +6,7 @@ import {
 	type LiveAudit,
 	type TlsAuditReport,
 } from "./tls-audit";
+import { verifiedListenerRead } from "./tls-audit-evidence";
 import type { TlsReadiness } from "./tls-audit-readiness";
 
 const versions = [
@@ -402,10 +403,44 @@ export function reusedListenerStatement(report: TlsAuditReport): string | undefi
 	if (reused) return `Reused listener evidence captured ${reused.capturedAt}. No new probes were sent.`;
 }
 
+export function listenerPolicyAnswer(report: TlsAuditReport): string | undefined {
+	const config = report.configuration;
+	if (!report.listenerPolicyQuestion || !config || report.clarification) return;
+	const policy = config.policyEvidence;
+	const tls13 = config.listener.find(({ path }) => path.endsWith(".tls_config.tls13_policy"))?.value;
+	const answer = (configuration: string, pqc = "The configuration leaves hybrid PQC negotiation unverified.") =>
+		report.listenerPolicyQuestion === "hybrid" ? `${configuration} ${pqc}` : configuration;
+	if (!verifiedListenerRead(report))
+		return answer("The load balancer configuration read did not establish whether the listener permits TLS 1.3.");
+	if (config.listener.some(({ path, value }) => path === "spec.http" && value === "Configured"))
+		return answer("The load balancer is configured for HTTP.", "Its listener cannot negotiate TLS or hybrid PQC.");
+	if (!policy || policy.selection === "unresolved" || tls13 === "unknown")
+		return answer("The available configuration does not establish whether the listener permits TLS 1.3.");
+	if (tls13 === "excluded") {
+		const maximum = policy.value.match(/ to TLSv1_([0-2])\)$/)?.[1];
+		const cap = maximum === undefined ? "" : ` caps the listener at TLS 1.${maximum} and`;
+		return answer(
+			`The configured policy${cap} excludes TLS 1.3.`,
+			"Hybrid PQC negotiation over TLS 1.3 is unavailable under this policy.",
+		);
+	}
+	if (tls13 === "permitted") {
+		const [preset, versions] = policy.value.split(" · ");
+		return answer(
+			versions
+				? `The ${policy.selection} ${preset} policy permits ${versions}.`
+				: "The configured policy permits TLS 1.3.",
+		);
+	}
+	return answer("The TLS 1.3 policy is unresolved.");
+}
+
 export function renderPreparedTlsAuditAnswer(report: TlsAuditReport): string | undefined {
 	if (report.clientTelemetry) return report.clientTelemetry.reason;
 	if (report.inventory) return;
 	if (report.clarification && !report.configuration) return report.clarification;
+	const policyAnswer = listenerPolicyAnswer(report);
+	if (policyAnswer) return policyAnswer;
 	if (
 		!report.configuration ||
 		(report.configuration.route && !report.listenerBatch && !report.reusedListenerEvidence) ||

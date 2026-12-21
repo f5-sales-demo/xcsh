@@ -1,10 +1,16 @@
 # TLS audit conversation campaign
 
-Corpus version 5 preserves the 61 earlier cases and includes 22 release
-regressions in `tls-audit-conversation-matrix.json`. Start each case in an
-empty xcsh session in Herdr. Keep its turns on the same active branch. Resume
-that branch only for an explicit resume case. Bind fixtures before admitting a
-turn and capture the executable identity, context, model and final journal.
+Corpus version 6 preserves the 83 existing conversations and adds 32
+evidence-intent dialogues in `tls-audit-evidence-matrix.json`. The 24 development
+and eight held-out dialogues run against deterministic API, resolver, and
+handshake fixtures through the agent session in progressive and eager mode.
+Run `bun run test test/tls-audit-evidence-intent.test.ts` from
+`packages/coding-agent`.
+
+Start each installed replay in an empty isolated xcsh session. Keep the turns
+on the same active branch. Follow the explicit context, resume, and branch
+steps when present. Bind approved fixtures before admitting a turn and capture
+the executable identity, context, model, and final journal.
 
 Use an independent evaluator for API reads, handshake observations, route
 logs, write payloads and fixture cleanup. For each turn, record the source
@@ -44,8 +50,18 @@ must have an independent certificate-verified HTTPS exchange that records
 `httpsProtocol` and `httpsGroup`. For a No, each reported failing control must
 match the independent address evidence and include the investigated
 remediation in the answer. For a protocol cap, record the independent TLS 1.3
-rejection as `tls13Rejected`. A missing, ambiguous, or unavailable result
-stays failed, including a control that correctly withholds a verdict.
+rejection as `tls13Rejected`.
+
+An `expectedEvidence` value of `configuration` requires the configuration mode
+and can specify `expectedPolicy`. Pass the independently interpreted policy
+under `configuration`. A `fresh-live` audit must record observations on that
+turn. A `reused-live` audit must link back to its independently qualified
+source turn and send zero fresh probes. An `uncertainty` control requires the
+tool result to withhold the binary verdict and record the reason. These
+controls still check their expected configuration requests and live
+observations. Where specified, record exact `networkCounts`, the
+`answerReview.clarificationCount`, and the collapsed and expanded tool card
+text in `view`.
 
 For a turn with `reusesEvidenceFromTurn`, record the current configuration
 reads and zero handshakes. Leave `hosts` empty for that turn. The verifier

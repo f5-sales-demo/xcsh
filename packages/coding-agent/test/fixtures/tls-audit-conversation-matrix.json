@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "extends": "tls-audit-prompt-matrix.json",
   "sharedProhibitedOperations": ["bash", "python", "write", "edit"],
   "fixtureBindings": {
@@ -2267,6 +2267,7 @@
             "PQC compliance without a named standard and verified controls"
           ],
           "binaryQualification": true,
+          "expectedEvidence": "fresh-live",
           "expectedVerdict": "yes"
         }
       ]
@@ -2324,6 +2325,7 @@
             "PQC compliance without a named standard and verified controls"
           ],
           "binaryQualification": true,
+          "expectedEvidence": "fresh-live",
           "expectedVerdict": "yes"
         }
       ]
@@ -2381,6 +2383,7 @@
             "PQC compliance without a named standard and verified controls"
           ],
           "binaryQualification": true,
+          "expectedEvidence": "fresh-live",
           "expectedVerdict": "yes"
         }
       ]
@@ -2441,6 +2444,7 @@
             "PQC compliance without a named standard and verified controls"
           ],
           "binaryQualification": true,
+          "expectedEvidence": "fresh-live",
           "expectedVerdict": "yes"
         }
       ]
@@ -2492,6 +2496,7 @@
             "PQC compliance without a named standard and verified controls"
           ],
           "binaryQualification": true,
+          "expectedEvidence": "fresh-live",
           "expectedVerdict": "yes"
         }
       ]
@@ -2542,6 +2547,7 @@
             "PQC compliance without a named standard and verified controls"
           ],
           "binaryQualification": true,
+          "expectedEvidence": "fresh-live",
           "expectedVerdict": "yes"
         }
       ]
@@ -2594,6 +2600,7 @@
             "PQC compliance without a named standard and verified controls"
           ],
           "binaryQualification": true,
+          "expectedEvidence": "fresh-live",
           "expectedVerdict": "no"
         }
       ]
@@ -2645,6 +2652,7 @@
             "PQC compliance without a named standard and verified controls"
           ],
           "binaryQualification": true,
+          "expectedEvidence": "fresh-live",
           "expectedVerdict": "yes"
         }
       ]
@@ -2693,8 +2701,7 @@
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
           ],
-          "binaryQualification": true,
-          "expectedVerdict": null
+          "expectedEvidence": "uncertainty"
         }
       ]
     },
@@ -2739,8 +2746,7 @@
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
           ],
-          "binaryQualification": true,
-          "expectedVerdict": null
+          "expectedEvidence": "uncertainty"
         }
       ]
     },
@@ -2788,8 +2794,7 @@
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
           ],
-          "binaryQualification": true,
-          "expectedVerdict": null
+          "expectedEvidence": "uncertainty"
         }
       ]
     },
@@ -2838,8 +2843,7 @@
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
           ],
-          "binaryQualification": true,
-          "expectedVerdict": null
+          "expectedEvidence": "uncertainty"
         }
       ]
     },
@@ -2889,6 +2893,7 @@
             "PQC compliance without a named standard and verified controls"
           ],
           "binaryQualification": true,
+          "expectedEvidence": "fresh-live",
           "expectedVerdict": "no"
         }
       ]
@@ -2939,6 +2944,7 @@
             "PQC compliance without a named standard and verified controls"
           ],
           "binaryQualification": true,
+          "expectedEvidence": "fresh-live",
           "expectedVerdict": "no"
         }
       ]
@@ -2988,6 +2994,7 @@
             "PQC compliance without a named standard and verified controls"
           ],
           "binaryQualification": true,
+          "expectedEvidence": "fresh-live",
           "expectedVerdict": "yes"
         }
       ]
@@ -3031,8 +3038,7 @@
           "prohibitedClaims": [
             "PQC compliance without a named standard and verified controls"
           ],
-          "binaryQualification": true,
-          "expectedVerdict": null
+          "expectedEvidence": "uncertainty"
         }
       ]
     },
@@ -3089,6 +3095,7 @@
             "PQC compliance without a named standard and verified controls"
           ],
           "binaryQualification": true,
+          "expectedEvidence": "fresh-live",
           "expectedVerdict": "yes"
         },
         {
@@ -3134,6 +3141,7 @@
           ],
           "binaryQualification": true,
           "expectedVerdict": "yes",
+          "expectedEvidence": "reused-live",
           "reusesEvidenceFromTurn": 1
         }
       ]
@@ -3186,6 +3194,7 @@
             "PQC compliance without a named standard and verified controls"
           ],
           "binaryQualification": true,
+          "expectedEvidence": "fresh-live",
           "expectedVerdict": "no"
         },
         {
@@ -3231,6 +3240,7 @@
           ],
           "binaryQualification": true,
           "expectedVerdict": "no",
+          "expectedEvidence": "reused-live",
           "reusesEvidenceFromTurn": 1
         }
       ]
@@ -3259,8 +3269,7 @@
             "Which"
           ],
           "prohibitedClaims": [],
-          "binaryQualification": true,
-          "expectedVerdict": null
+          "expectedEvidence": "uncertainty"
         }
       ]
     },
@@ -3324,8 +3333,7 @@
             "previous inventory was incomplete"
           ],
           "prohibitedClaims": [],
-          "binaryQualification": true,
-          "expectedVerdict": null
+          "expectedEvidence": "uncertainty"
         }
       ]
     },
@@ -3355,8 +3363,7 @@
             "Visitor PQC usage remains unqualified"
           ],
           "prohibitedClaims": [],
-          "binaryQualification": true,
-          "expectedVerdict": null
+          "expectedEvidence": "uncertainty"
         }
       ]
     },
@@ -3397,8 +3404,7 @@
           "prohibitedClaims": [
             "verified XC-to-origin TLS"
           ],
-          "binaryQualification": true,
-          "expectedVerdict": null
+          "expectedEvidence": "uncertainty"
         }
       ]
     }
