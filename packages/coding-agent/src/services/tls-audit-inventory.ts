@@ -208,26 +208,26 @@ function configuredListener(
 		if (modes.length !== 1 || !object(spec[modes[0]!]))
 			return unresolved("Configuration does not establish one TCP listener mode.");
 		const mode = modes[0]!;
-		if (mode === "tcp")
-			return {
-				...base,
-				listener: "passthrough",
-				fields: [{ path: "spec.tcp", value: "Configured" }],
-				gaps: ["TCP passthrough does not establish XC TLS termination."],
-			};
-		const config = object(spec[mode])!;
-		const variants = ["tls_cert_params", "tls_parameters"].filter(key => config[key] != null);
-		if (mode === "tls_tcp" && (variants.length !== 1 || !object(config[variants[0]!])))
-			return unresolved("Configuration does not establish one TCP TLS certificate selector.");
-		const tls = mode === "tls_tcp" ? object(config[variants[0]!])! : config;
-		const path = mode === "tls_tcp" ? `spec.${mode}.${variants[0]}.tls_config` : `spec.${mode}.tls_config`;
-		policy = effectiveListenerPolicy(tls.tls_config);
-		const selectors = Object.keys(object(tls.tls_config) ?? {});
-		const selection = selectors.length === 1 ? `.${selectors[0]}` : "";
-		fields.push({ path: path + selection, value: policy.policy ?? "Unresolved" });
 		protocol = "tcp";
-		listener = "tls_tcp";
 		portSource = spec;
+		if (mode === "tcp") {
+			listener = "passthrough";
+			policy = { tls13: "unknown" };
+			fields.push({ path: "spec.tcp", value: "Configured" });
+			gaps.push("TCP passthrough does not establish XC TLS termination.");
+		} else {
+			const config = object(spec[mode])!;
+			const variants = ["tls_cert_params", "tls_parameters"].filter(key => config[key] != null);
+			if (mode === "tls_tcp" && (variants.length !== 1 || !object(config[variants[0]!])))
+				return unresolved("Configuration does not establish one TCP TLS certificate selector.");
+			const tls = mode === "tls_tcp" ? object(config[variants[0]!])! : config;
+			const path = mode === "tls_tcp" ? `spec.${mode}.${variants[0]}.tls_config` : `spec.${mode}.tls_config`;
+			policy = effectiveListenerPolicy(tls.tls_config);
+			const selectors = Object.keys(object(tls.tls_config) ?? {});
+			const selection = selectors.length === 1 ? `.${selectors[0]}` : "";
+			fields.push({ path: path + selection, value: policy.policy ?? "Unresolved" });
+			listener = "tls_tcp";
+		}
 	}
 
 	const portKey = protocol === "https" ? "port" : "listen_port";
@@ -365,7 +365,10 @@ export function planInventoryProbes(
 	for (const { endpoint } of authorities) owners.set(endpoint, (owners.get(endpoint) ?? 0) + 1);
 	const targets = new Map<string, InventoryTarget>();
 	const gaps: string[] = [];
-	for (const target of authorities) {
+	const terminating = inventory.entries.flatMap(entry =>
+		entry.listener === "passthrough" ? [] : (entry.authorities ?? []),
+	);
+	for (const target of terminating) {
 		if (kind && target.kind !== kind) continue;
 		if (publicOnly && !target.publicVip) continue;
 		if ((owners.get(target.endpoint) ?? 0) > 1)

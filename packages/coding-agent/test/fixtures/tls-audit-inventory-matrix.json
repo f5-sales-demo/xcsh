@@ -337,7 +337,7 @@
       "fixture": "basic",
       "turns": [
         {
-          "prompt": "Which load balancers are PQC compliant? Use configuration only.",
+          "prompt": "Which load balancers are PQC compliant? Use configuration-only evidence.",
           "expect": "assess",
           "wire": "none"
         },

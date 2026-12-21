@@ -56,7 +56,7 @@ export function inventoryTlsIntent(
 		hasInventory &&
 		(/^(?:the )?(?:public|all) (?:https |tls )?(?:ones|listeners|load balancers)[.!? ]*$/i.test(question) ||
 			(mode !== "live" &&
-				(tlsFollowUp(question) || /^configuration only\b/i.test(question)) &&
+				(tlsFollowUp(question) || /^configuration[- ]only\b/i.test(question)) &&
 				!!statedEvidenceMode(question) &&
 				!/\b(?:load balancer|origin)\b/i.test(question)));
 	if ((scopeAnswer || ((inventory || followUp) && (pqc || live))) && !endpointsIn(question).size) return intent;
@@ -399,7 +399,7 @@ export const hybridTlsQuestion =
 const tlsSubject =
 	/\b(?:tls|pqc|post[- ]quantum|ml[- ]?kem|handshake|cipher|listeners?|load balancers?|origin|upstream)\b/i;
 const configurationScope =
-	/\b(?:(?:configuration|config|configured) only|(?:stay|keep (?:it|this)) offline|no (?:live|network) evidence|(?:only|solely|exclusively|just) (?:\w+ ){0,6}(?:configuration|config|settings|policy)|(?:configuration|policy|settings|config)(?: data| read)? (?:alone|only)|(?:from|by|based on|according to) (?:the )?(?:(?:selected|active|current|namespace|xc|its) ){0,4}(?:configuration|config|configured policy)|without (?:a |any )?(?:live|network))\b/i;
+	/\b(?:(?:configuration|config|configured)[- ]only|(?:stay|keep (?:it|this)) offline|no (?:live|network) evidence|(?:only|solely|exclusively|just) (?:\w+ ){0,6}(?:configuration|config|settings|policy)|(?:configuration|policy|settings|config)(?: data| read)? (?:alone|only)|(?:from|by|based on|according to) (?:the )?(?:(?:selected|active|current|namespace|xc|its) ){0,4}(?:configuration|config|configured policy)|without (?:a |any )?(?:live|network))\b/i;
 const recordedEvidence =
 	/\b(?:use|reuse|from|rely on) (?:the )?(?:prior|previous|earlier|existing|recorded|cached) (?:live |listener )?(?:evidence|observations|results|capture)\b/i;
 const noTraffic =

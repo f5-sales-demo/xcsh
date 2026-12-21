@@ -58,7 +58,12 @@ function fixture(name: string) {
 				tcp_loadbalancers: {
 					edge: tcp("edge", 993, true),
 					relay: tcp("relay", 9443, false),
-					duplicate: tcp("duplicate", 443, true),
+					duplicate: {
+						domains: ["duplicate.example.test"],
+						listen_port: 443,
+						tcp: {},
+						advertise_on_public_default_vip: {},
+					},
 					raw: { tcp: {} },
 				},
 			};
