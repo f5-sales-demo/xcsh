@@ -52,6 +52,7 @@ import { createCustomToolContext } from "./extensibility/custom-tools/context";
 import { ProfileBuilder } from "./person-profile/builder";
 import { type MachineProfileService, machineProfileService } from "./person-profile/machine-profile";
 import { type PersonProfileService, personProfileService } from "./person-profile/service";
+import { isPinnedAnsibleGuide, projectOrdinaryAnsibleGuide } from "./routing/holmes-reads";
 import {
 	captureNextContextExecution,
 	connectedAccountForExecution,
@@ -168,6 +169,7 @@ import { collectDiscoverableTools } from "./tools/discoverable-tool-metadata";
 import { getGeminiImageTools } from "./tools/gemini-image";
 import { wrapToolWithMetaNotice } from "./tools/output-meta";
 import { queueResolveHandler } from "./tools/resolve";
+import { XcshApiTool } from "./tools/xcsh-api";
 import { EventBus } from "./utils/event-bus";
 import { buildNamedToolChoice } from "./utils/tool-choice";
 
@@ -1326,6 +1328,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			options.toolNames?.length === 0
 				? []
 				: await logger.time("createAllTools", createTools, toolSession, options.toolNames);
+		const xcshApi = builtinTools.find(tool => tool instanceof XcshApiTool);
 
 		profileMark("session: built-in tools registered");
 		const customTools: CustomTool[] = [];
@@ -1951,13 +1954,16 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 		// Final convertToLlm: chain block-images filter with secret obfuscation
 		const convertToLlmFinal = (messages: AgentMessage[]): Message[] => {
-			const converted = convertToLlmWithBlockImages(messages);
+			const converted = convertToLlmWithBlockImages(session?.projectHolmesIntentContext(messages) ?? messages);
 			if (!obfuscator?.hasSecrets()) return converted;
 			return obfuscateMessages(obfuscator, converted);
 		};
 		const transformContext = extensionRunner
 			? async (messages: AgentMessage[], _signal?: AbortSignal) => {
-					return await extensionRunner.emitContext(messages);
+					const context = await extensionRunner.emitContext(messages);
+					return await projectOrdinaryAnsibleGuide(context, () =>
+						isPinnedAnsibleGuide(extensionRunner.getAllRegisteredTools()),
+					);
 				}
 			: undefined;
 		const onPayload = extensionRunner
@@ -2111,6 +2117,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 		session = new AgentSession({
 			contextService: contextServiceRef,
+			cancelXcshRead: xcshApi?.cancelRead.bind(xcshApi),
 			taskDepth,
 			questionToolNames: options.toolNames,
 			allowedToolNames: options.toolNames,

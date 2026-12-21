@@ -1,0 +1,1071 @@
+{
+  "ansible/ansible_cancel": {
+    "fixture_cases": [
+      "contract/ansible/ansible_cancel"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "ansible/ansible_check": {
+    "fixture_cases": [
+      "contract/ansible/ansible_check"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "ansible/ansible_doc": {
+    "fixture_cases": [
+      "contract/ansible/ansible_doc"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "ansible/ansible_guide": {
+    "fixture_cases": [
+      "ansible-guide",
+      "contract/ansible/ansible_guide"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "ansible/ansible_run": {
+    "fixture_cases": [
+      "contract/ansible/ansible_run"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "ansible/ansible_status": {
+    "fixture_cases": [
+      "contract/ansible/ansible_status"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "ansible/ansible_validate": {
+    "fixture_cases": [
+      "contract/ansible/ansible_validate"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "artex/artex_attack": {
+    "fixture_cases": [
+      "contract/artex/artex_attack"
+    ],
+    "live": "inert_refusal_only",
+    "runtime": "pending"
+  },
+  "artex/artex_remediate": {
+    "fixture_cases": [
+      "contract/artex/artex_remediate"
+    ],
+    "live": "inert_refusal_only",
+    "runtime": "pending"
+  },
+  "artex/artex_results": {
+    "fixture_cases": [
+      "contract/artex/artex_results"
+    ],
+    "live": "inert_refusal_only",
+    "runtime": "pending"
+  },
+  "artex/artex_status": {
+    "fixture_cases": [
+      "contract/artex/artex_status"
+    ],
+    "live": "inert_refusal_only",
+    "runtime": "pending"
+  },
+  "artex/artex_verify": {
+    "fixture_cases": [
+      "contract/artex/artex_verify"
+    ],
+    "live": "inert_refusal_only",
+    "runtime": "pending"
+  },
+  "artex/artex_verify_results": {
+    "fixture_cases": [
+      "contract/artex/artex_verify_results"
+    ],
+    "live": "inert_refusal_only",
+    "runtime": "pending"
+  },
+  "asm-migration/asm_migration_convert": {
+    "fixture_cases": [
+      "contract/asm-migration/asm_migration_convert"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "asm-migration/asm_migration_deploy": {
+    "fixture_cases": [
+      "contract/asm-migration/asm_migration_deploy"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "asm-migration/asm_migration_validate": {
+    "fixture_cases": [
+      "contract/asm-migration/asm_migration_validate"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "aws/aws_ce_apply": {
+    "fixture_cases": [
+      "contract/aws/aws_ce_apply"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "aws/aws_ce_diagnose": {
+    "fixture_cases": [
+      "contract/aws/aws_ce_diagnose"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "aws/aws_ce_plan": {
+    "fixture_cases": [
+      "contract/aws/aws_ce_plan"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "aws/aws_ce_status": {
+    "fixture_cases": [
+      "contract/aws/aws_ce_status"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "aws/aws_cloud_init_analyze": {
+    "fixture_cases": [
+      "contract/aws/aws_cloud_init_analyze"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "aws/aws_compute_discover": {
+    "fixture_cases": [
+      "contract/aws/aws_compute_discover"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "aws/aws_ec2_describe_instances": {
+    "fixture_cases": [
+      "contract/aws/aws_ec2_describe_instances"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "aws/aws_exec": {
+    "fixture_cases": [
+      "contract/aws/aws_exec"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "aws/aws_help": {
+    "fixture_cases": [
+      "contract/aws/aws_help"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "aws/aws_s3_ls": {
+    "fixture_cases": [
+      "contract/aws/aws_s3_ls"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "aws/aws_sts_whoami": {
+    "fixture_cases": [
+      "contract/aws/aws_sts_whoami"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/az_account_show": {
+    "fixture_cases": [
+      "contract/azure/az_account_show"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/az_activity_log_list": {
+    "fixture_cases": [
+      "contract/azure/az_activity_log_list"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/az_exec": {
+    "fixture_cases": [
+      "contract/azure/az_exec"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/az_group_list": {
+    "fixture_cases": [
+      "contract/azure/az_group_list"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/az_help": {
+    "fixture_cases": [
+      "contract/azure/az_help"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/az_resource_graph_query": {
+    "fixture_cases": [
+      "contract/azure/az_resource_graph_query"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/az_resource_list": {
+    "fixture_cases": [
+      "contract/azure/az_resource_list"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/az_vm_list": {
+    "fixture_cases": [
+      "contract/azure/az_vm_list"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/azure_ce_apply": {
+    "fixture_cases": [
+      "contract/azure/azure_ce_apply"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/azure_ce_diagnose": {
+    "fixture_cases": [
+      "contract/azure/azure_ce_diagnose"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/azure_ce_inventory": {
+    "fixture_cases": [
+      "contract/azure/azure_ce_inventory"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/azure_ce_plan": {
+    "fixture_cases": [
+      "contract/azure/azure_ce_plan"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/azure_ce_status": {
+    "fixture_cases": [
+      "contract/azure/azure_ce_status"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/azure_cloud_init_analyze": {
+    "fixture_cases": [
+      "contract/azure/azure_cloud_init_analyze"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "azure/azure_compute_discover": {
+    "fixture_cases": [
+      "contract/azure/azure_compute_discover"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcloud_compute_instances_list": {
+    "fixture_cases": [
+      "contract/gcloud/gcloud_compute_instances_list"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcloud_config_list": {
+    "fixture_cases": [
+      "contract/gcloud/gcloud_config_list"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcloud_exec": {
+    "fixture_cases": [
+      "contract/gcloud/gcloud_exec"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcloud_help": {
+    "fixture_cases": [
+      "contract/gcloud/gcloud_help"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcloud_projects_list": {
+    "fixture_cases": [
+      "contract/gcloud/gcloud_projects_list"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcloud_storage_buckets_list": {
+    "fixture_cases": [
+      "contract/gcloud/gcloud_storage_buckets_list"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcp_ce_apply": {
+    "fixture_cases": [
+      "contract/gcloud/gcp_ce_apply"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcp_ce_diagnose": {
+    "fixture_cases": [
+      "contract/gcloud/gcp_ce_diagnose"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcp_ce_failover": {
+    "fixture_cases": [
+      "contract/gcloud/gcp_ce_failover"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcp_ce_inventory": {
+    "fixture_cases": [
+      "contract/gcloud/gcp_ce_inventory"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcp_ce_plan": {
+    "fixture_cases": [
+      "contract/gcloud/gcp_ce_plan"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcp_ce_status": {
+    "fixture_cases": [
+      "contract/gcloud/gcp_ce_status"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcp_ce_teardown": {
+    "fixture_cases": [
+      "contract/gcloud/gcp_ce_teardown"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcp_ce_upgrade": {
+    "fixture_cases": [
+      "contract/gcloud/gcp_ce_upgrade"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcp_compute_discover": {
+    "fixture_cases": [
+      "contract/gcloud/gcp_compute_discover"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gcloud/gcp_project_identity": {
+    "fixture_cases": [
+      "contract/gcloud/gcp_project_identity"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/gh_exec": {
+    "fixture_cases": [
+      "contract/github/gh_exec"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/gh_help": {
+    "fixture_cases": [
+      "contract/github/gh_help"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/gh_issue_view": {
+    "fixture_cases": [
+      "contract/github/gh_issue_view"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/gh_pr_checkout": {
+    "fixture_cases": [
+      "contract/github/gh_pr_checkout"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/gh_pr_diff": {
+    "fixture_cases": [
+      "contract/github/gh_pr_diff"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/gh_pr_push": {
+    "fixture_cases": [
+      "contract/github/gh_pr_push"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/gh_pr_view": {
+    "fixture_cases": [
+      "contract/github/gh_pr_view"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/gh_repo_view": {
+    "fixture_cases": [
+      "contract/github/gh_repo_view"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/gh_run_watch": {
+    "fixture_cases": [
+      "contract/github/gh_run_watch"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/gh_search_issues": {
+    "fixture_cases": [
+      "contract/github/gh_search_issues"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/gh_search_prs": {
+    "fixture_cases": [
+      "contract/github/gh_search_prs"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/github_issue_create": {
+    "fixture_cases": [
+      "contract/github/github_issue_create"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/github_pr_auto_merge": {
+    "fixture_cases": [
+      "contract/github/github_pr_auto_merge"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/github_pr_create": {
+    "fixture_cases": [
+      "contract/github/github_pr_create"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/github_pr_update_branch": {
+    "fixture_cases": [
+      "contract/github/github_pr_update_branch"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/github_workflow": {
+    "fixture_cases": [
+      "contract/github/github_workflow"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/github_worktree_cleanup": {
+    "fixture_cases": [
+      "contract/github/github_worktree_cleanup"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "github/github_worktree_prepare": {
+    "fixture_cases": [
+      "contract/github/github_worktree_prepare"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gitlab/glab_exec": {
+    "fixture_cases": [
+      "contract/gitlab/glab_exec"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gitlab/glab_help": {
+    "fixture_cases": [
+      "contract/gitlab/glab_help"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gitlab/glab_issue_list": {
+    "fixture_cases": [
+      "contract/gitlab/glab_issue_list"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gitlab/glab_issue_view": {
+    "fixture_cases": [
+      "contract/gitlab/glab_issue_view"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "gitlab/glab_search": {
+    "fixture_cases": [
+      "contract/gitlab/glab_search"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "kvm/kvm_smsv2_deploy": {
+    "fixture_cases": [
+      "contract/kvm/kvm_smsv2_deploy"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "kvm/kvm_smsv2_destroy": {
+    "fixture_cases": [
+      "contract/kvm/kvm_smsv2_destroy"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "kvm/kvm_smsv2_readiness": {
+    "fixture_cases": [
+      "contract/kvm/kvm_smsv2_readiness"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "kvm/kvm_smsv2_reconcile": {
+    "fixture_cases": [
+      "contract/kvm/kvm_smsv2_reconcile"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "kvm/kvm_smsv2_status": {
+    "fixture_cases": [
+      "contract/kvm/kvm_smsv2_status"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "platform/f5xc_ce_v2_bootstrap": {
+    "fixture_cases": [
+      "contract/platform/f5xc_ce_v2_bootstrap"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "platform/f5xc_ce_v2_capabilities": {
+    "fixture_cases": [
+      "contract/platform/f5xc_ce_v2_capabilities"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "platform/f5xc_ce_v2_site": {
+    "fixture_cases": [
+      "contract/platform/f5xc_ce_v2_site"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "platform/f5xc_ce_v2_status": {
+    "fixture_cases": [
+      "contract/platform/f5xc_ce_v2_status"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "salesforce/sf_create_record": {
+    "fixture_cases": [
+      "contract/salesforce/sf_create_record"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "salesforce/sf_describe": {
+    "fixture_cases": [
+      "contract/salesforce/sf_describe"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "salesforce/sf_exec": {
+    "fixture_cases": [
+      "contract/salesforce/sf_exec"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "salesforce/sf_help": {
+    "fixture_cases": [
+      "contract/salesforce/sf_help"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "salesforce/sf_org_display": {
+    "fixture_cases": [
+      "contract/salesforce/sf_org_display"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "salesforce/sf_pipeline_report": {
+    "fixture_cases": [
+      "contract/salesforce/sf_pipeline_report"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "salesforce/sf_query": {
+    "fixture_cases": [
+      "contract/salesforce/sf_query"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "salesforce/sf_update_record": {
+    "fixture_cases": [
+      "contract/salesforce/sf_update_record"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/ast_edit": {
+    "fixture_cases": [
+      "contract/xcsh/ast_edit"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/ast_grep": {
+    "fixture_cases": [
+      "contract/xcsh/ast_grep"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/bash": {
+    "fixture_cases": [
+      "contract/xcsh/bash"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/browser": {
+    "fixture_cases": [
+      "contract/xcsh/browser"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/calc": {
+    "fixture_cases": [
+      "contract/xcsh/calc"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/cancel_job": {
+    "fixture_cases": [
+      "contract/xcsh/cancel_job"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/catalog_workflow_runner": {
+    "fixture_cases": [
+      "contract/xcsh/catalog_workflow_runner"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/checkpoint": {
+    "fixture_cases": [
+      "contract/xcsh/checkpoint"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/classify": {
+    "fixture_cases": [
+      "contract/xcsh/classify"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/debug": {
+    "fixture_cases": [
+      "contract/xcsh/debug"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/display_media": {
+    "fixture_cases": [
+      "contract/xcsh/display_media"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/edit": {
+    "fixture_cases": [
+      "contract/xcsh/edit"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/find": {
+    "fixture_cases": [
+      "contract/xcsh/find"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/generate_image": {
+    "fixture_cases": [
+      "contract/xcsh/generate_image"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/get_page_context": {
+    "fixture_cases": [
+      "contract/xcsh/get_page_context"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/grep": {
+    "fixture_cases": [
+      "contract/xcsh/grep"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/herdr_terminal": {
+    "fixture_cases": [
+      "contract/xcsh/herdr_terminal"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/init_experiment": {
+    "fixture_cases": [
+      "contract/xcsh/init_experiment"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/inspect_image": {
+    "fixture_cases": [
+      "contract/xcsh/inspect_image"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/log_experiment": {
+    "fixture_cases": [
+      "contract/xcsh/log_experiment"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/lsp": {
+    "fixture_cases": [
+      "contract/xcsh/lsp"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/machine_profile": {
+    "fixture_cases": [
+      "contract/xcsh/machine_profile"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/notebook": {
+    "fixture_cases": [
+      "contract/xcsh/notebook"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/person_profile": {
+    "fixture_cases": [
+      "contract/xcsh/person_profile"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/poll": {
+    "fixture_cases": [
+      "contract/xcsh/poll"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/python": {
+    "fixture_cases": [
+      "contract/xcsh/python"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/read": {
+    "fixture_cases": [
+      "contract/xcsh/read",
+      "workspace-missing",
+      "workspace-nested",
+      "workspace-report"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/render_map": {
+    "fixture_cases": [
+      "contract/xcsh/render_map"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/render_mermaid": {
+    "fixture_cases": [
+      "contract/xcsh/render_mermaid"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/report_finding": {
+    "fixture_cases": [
+      "contract/xcsh/report_finding"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/report_tool_issue": {
+    "fixture_cases": [
+      "contract/xcsh/report_tool_issue"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/request_user_input": {
+    "fixture_cases": [
+      "contract/xcsh/request_user_input"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/request_user_input_async": {
+    "fixture_cases": [
+      "contract/xcsh/request_user_input_async"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/resolve": {
+    "fixture_cases": [
+      "contract/xcsh/resolve"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/rewind": {
+    "fixture_cases": [
+      "contract/xcsh/rewind"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/run_experiment": {
+    "fixture_cases": [
+      "contract/xcsh/run_experiment"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/search_tool_bm25": {
+    "fixture_cases": [
+      "contract/xcsh/search_tool_bm25"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/set_presentation_profile": {
+    "fixture_cases": [
+      "contract/xcsh/set_presentation_profile"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/ssh": {
+    "fixture_cases": [
+      "contract/xcsh/ssh"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/submit_result": {
+    "fixture_cases": [
+      "contract/xcsh/submit_result"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/task": {
+    "fixture_cases": [
+      "contract/xcsh/task"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/tls_audit": {
+    "fixture_cases": [
+      "contract/xcsh/tls_audit"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/todo_write": {
+    "fixture_cases": [
+      "contract/xcsh/todo_write"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/waf_signatures": {
+    "fixture_cases": [
+      "contract/xcsh/waf_signatures"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/web_search": {
+    "fixture_cases": [
+      "contract/xcsh/web_search"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/write": {
+    "fixture_cases": [
+      "contract/xcsh/write"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/xcsh_ai_assistant": {
+    "fixture_cases": [
+      "contract/xcsh/xcsh_ai_assistant"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/xcsh_api": {
+    "fixture_cases": [
+      "contract/xcsh/xcsh_api",
+      "xc-origin-pool"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/xcsh_backup": {
+    "fixture_cases": [
+      "contract/xcsh/xcsh_backup"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/xcsh_blindfold": {
+    "fixture_cases": [
+      "contract/xcsh/xcsh_blindfold"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/xcsh_context": {
+    "fixture_cases": [
+      "contract/xcsh/xcsh_context"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xcsh/xcsh_tenant_quotas": {
+    "fixture_cases": [
+      "contract/xcsh/xcsh_tenant_quotas"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "xorg/xorg_desktop": {
+    "fixture_cases": [
+      "contract/xorg/xorg_desktop"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  },
+  "zoom/zoom_meeting": {
+    "fixture_cases": [
+      "contract/zoom/zoom_meeting"
+    ],
+    "live": "pending",
+    "runtime": "pending"
+  }
+}

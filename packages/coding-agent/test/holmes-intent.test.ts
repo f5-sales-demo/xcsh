@@ -1,0 +1,561 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { StreamFn } from "@f5-sales-demo/pi-agent-core";
+import { type AssistantMessage, getBundledModel, type ToolResultMessage } from "@f5-sales-demo/pi-ai";
+import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
+import { Settings } from "../src/config/settings";
+import { evaluateHolmesIntent, holmesIntentContext, resumeHolmesIntent } from "../src/routing/holmes-intent";
+import { createAgentSession } from "../src/sdk";
+import { captureNextContextExecution } from "../src/services/context-execution";
+import { AuthStorage } from "../src/session/auth-storage";
+import { SessionManager } from "../src/session/session-manager";
+
+const question = "What differs between origin pool iris and origin pool orchid in namespace demo?";
+const proposal = {
+	recipe: "compare_origin_pools",
+	evidence: "differs between origin pool iris and origin pool orchid",
+	targets: ["iris", "orchid"],
+	namespace: "demo",
+};
+const execution = {
+	authority: "environment" as const,
+	environment: { XCSH_API_URL: "https://xc.example.test" },
+	sensitiveKeys: [],
+};
+const linkedHealthcheckQuestion = "Show the health check configuration linked from origin pool iris in namespace demo.";
+
+describe("Holmes initial intent", () => {
+	test("selects relevant product knowledge without preparing a tool or calling a model", async () => {
+		for (const [prompt, expected, unrelated] of [
+			["Why does inventory dns_info show VIRTUAL_HOST_READY?", "spec.host_name", "spec.cert_state"],
+			["Does the inventory certification_status show current validity?", "spec.cert_state", "spec.host_name"],
+			["Can Console global search find objects across namespaces?", "all_application_inventory", "spec.host_name"],
+		]) {
+			const intent = await evaluateHolmesIntent(
+				prompt,
+				"/tmp",
+				undefined,
+				() => false,
+				async () => {
+					throw new Error("Product orientation should resolve locally");
+				},
+			);
+			expect(intent).toMatchObject({ recipe: "xc_orientation", source: "rules", reads: [] });
+			const context = holmesIntentContext(intent!, []);
+			expect(context).toContain("kb-2026.12.3");
+			expect(context).toContain(expected);
+			expect(context).not.toContain(unrelated);
+			const { answerGuidance } = JSON.parse(context);
+			expect(answerGuidance.includes("explicitly say that global search makes no object-lookup API call")).toBe(
+				expected === "all_application_inventory",
+			);
+		}
+		for (const unrelated of ["Show dns_info.", "What is global search?", "Update inventory certification_status."])
+			expect(
+				await evaluateHolmesIntent(
+					unrelated,
+					"/tmp",
+					undefined,
+					() => false,
+					async () => undefined,
+				),
+			).toBeUndefined();
+	});
+
+	test("leaves explicit file selections to the ordinary read tool", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-file-selector-"));
+		try {
+			await writeFile(join(cwd, "board.txt"), "one\ntwo\nthree\nfour\n");
+			const classify = async () =>
+				JSON.stringify({ recipe: "workspace_file", evidence: "board.txt", targets: ["board.txt"] });
+			for (const text of [
+				"Use read on board.txt with sel L2-L3.",
+				"Read only lines 2 through 3 of board.txt.",
+				"Read board.txt:L2-L3.",
+				"Read the last two lines of board.txt.",
+				"Read the chunk selector 'overview' in board.txt.",
+			]) {
+				const intent = await evaluateHolmesIntent(text, cwd, undefined, () => true, classify);
+				expect(intent, text).toBeUndefined();
+			}
+			const full = await evaluateHolmesIntent("Read board.txt.", cwd, undefined, () => true, classify);
+			expect(full?.reads.map(read => read.arguments)).toEqual([{ path: "board.txt" }]);
+		} finally {
+			await rm(cwd, { recursive: true, force: true });
+		}
+	});
+
+	test("admits a classified Ansible guide request using the F5 XC product name", async () => {
+		const short = "Where do I find the F5 XC Ansible quickstart and example repository?";
+		const classify = async () => JSON.stringify({ recipe: "ansible_guide", evidence: "Ansible quickstart" });
+		const lookup = (text: string) =>
+			evaluateHolmesIntent(text, "/tmp", undefined, tool => tool === "ansible_guide", classify);
+		expect(await lookup(short)).toMatchObject({
+			recipe: "ansible_guide",
+			source: "model",
+			reads: [{ name: "ansible_guide", arguments: {} }],
+		});
+		expect(await lookup("Where do I find an Ansible quickstart and example repository?")).toBeUndefined();
+		expect(await lookup("Find the F5 XC Ansible quickstart and deploy an example.")).toBeUndefined();
+	});
+
+	test("selects a recipe from a validated paraphrase and binds each planned read", async () => {
+		const plan = await evaluateHolmesIntent(
+			question,
+			"/tmp",
+			execution,
+			() => true,
+			async () => JSON.stringify(proposal),
+		);
+		expect(plan?.recipe).toBe("compare_origin_pools");
+		expect(plan?.source).toBe("model");
+		expect(plan?.reads.map(read => read.arguments)).toEqual([
+			{ method: "GET", path: "/api/config/namespaces/demo/origin_pools/iris", expandDiscovery: false },
+			{ method: "GET", path: "/api/config/namespaces/demo/origin_pools/orchid", expandDiscovery: false },
+		]);
+		expect(
+			JSON.parse(
+				holmesIntentContext(plan!, [
+					{ id: "iris", name: "xcsh_api" },
+					{ id: "orchid", name: "xcsh_api" },
+				]),
+			),
+		).toMatchObject({
+			intent: "compare",
+			scope: "object",
+			shape: "configuration_comparison",
+			requiredEvidence: [
+				{ callId: "iris", status: "planned", target: { namespace: "demo", originPool: "iris" } },
+				{ callId: "orchid", status: "planned", target: { namespace: "demo", originPool: "orchid" } },
+			],
+		});
+	});
+
+	test("rejects invented scope and subjects, and clarifies a missing namespace", async () => {
+		for (const bad of [
+			{ ...proposal, namespace: "other" },
+			{ ...proposal, targets: ["iris", "example"] },
+			{ ...proposal, targets: ["demo", "iris"] },
+			{ ...proposal, evidence: "words outside the question" },
+		]) {
+			expect(
+				await evaluateHolmesIntent(
+					question,
+					"/tmp",
+					execution,
+					() => true,
+					async () => JSON.stringify(bad),
+				),
+			).toBeUndefined();
+		}
+		const missing = await evaluateHolmesIntent(
+			"What is configured for origin pool iris?",
+			"/tmp",
+			execution,
+			() => true,
+			async () =>
+				JSON.stringify({ recipe: "origin_pool", evidence: "configured for origin pool iris", targets: ["iris"] }),
+		);
+		expect(missing).toMatchObject({ missing: "namespace", reads: [], targets: ["iris"] });
+		if (missing?.missing !== "namespace") throw new Error("Expected a namespace clarification");
+		expect(resumeHolmesIntent(missing, "Use namespace demo.", execution)?.reads).toEqual([
+			expect.objectContaining({
+				arguments: {
+					method: "GET",
+					path: "/api/config/namespaces/demo/origin_pools/iris",
+					expandDiscovery: false,
+				},
+			}),
+		]);
+		expect(resumeHolmesIntent(missing, "Use namespace demo or other.", execution)).toBeUndefined();
+		expect(resumeHolmesIntent(missing, "Use namespace demo and delete iris.", execution)).toBeUndefined();
+		expect(
+			await evaluateHolmesIntent(
+				"Compare origin pools iris and orchid in namespace demo and delete iris.",
+				"/tmp",
+				execution,
+				() => true,
+				async () => {
+					throw new Error("Mutation request reached the classifier");
+				},
+			),
+		).toBeUndefined();
+	});
+
+	test("preserves receipt history and resumes only the adjacent, bound namespace clarification", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-intent-"));
+		const auth = await AuthStorage.create(":memory:");
+		auth.setRuntimeApiKey("openai", "synthetic-key");
+		const requests: string[] = [];
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch(request) {
+				const path = new URL(request.url).pathname;
+				if (path === "/api/web/namespaces") return Response.json({ items: [{ name: "demo" }] });
+				requests.push(`${request.method} ${path}`);
+				if (path.endsWith("/iris"))
+					return Response.json({ metadata: { name: "iris", namespace: "demo" }, spec: { port: 8443 } });
+				if (path.endsWith("/orchid"))
+					return Response.json({ metadata: { name: "wrong-object", namespace: "other" }, spec: { port: 31719 } });
+				return new Response("No fixture", { status: 404 });
+			},
+		});
+		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+		try {
+			const open = async (manager: SessionManager) =>
+				(
+					await createAgentSession({
+						cwd,
+						agentDir: join(cwd, "agent"),
+						sessionManager: manager,
+						useDefaultContext: false,
+						authStorage: auth,
+						model: getBundledModel("openai", "gpt-4o-mini"),
+						settings: Settings.isolated({
+							"routing.holmesReads": true,
+							"compaction.enabled": false,
+							"bash.environment": {
+								XCSH_API_URL: server.url.origin,
+								XCSH_API_TOKEN: "synthetic",
+								XCSH_NAMESPACE: "demo",
+							},
+						}),
+						disableExtensionDiscovery: true,
+						contextFiles: [],
+						skills: [],
+						rules: [],
+						promptTemplates: [],
+						slashCommands: [],
+						toolNames: ["xcsh_api"],
+					})
+				).session;
+			session = await open(SessionManager.create(cwd, join(cwd, "sessions")));
+			const missingQuestion = "What is configured for origin pool iris?";
+			const packets: Array<{ messages: string; toolResults: ToolResultMessage[] }> = [];
+			let classifications = 0;
+			const streamAnswer: StreamFn = (model, context) => {
+				const classifier = context.systemPrompt?.startsWith("Classify the question.");
+				const route = JSON.stringify(context.messages).includes(missingQuestion)
+					? {
+							recipe: "origin_pool",
+							targets: ["iris"],
+							evidence: "configured for origin pool iris",
+						}
+					: proposal;
+				if (classifier) classifications++;
+				else
+					packets.push({
+						messages: JSON.stringify(context.messages),
+						toolResults: context.messages.filter(message => message.role === "toolResult"),
+					});
+				const result: AssistantMessage = {
+					role: "assistant",
+					content: [{ type: "text", text: classifier ? JSON.stringify(route) : "Fixture answer." }],
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+					timestamp: Date.now(),
+					stopReason: "stop",
+					usage: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 0,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+				};
+				const stream = new AssistantMessageEventStream();
+				stream.push({ type: "done", reason: "stop", message: result });
+				return stream;
+			};
+
+			session.agent.streamFn = streamAnswer;
+
+			await session.prompt(question);
+			expect(classifications).toBe(1);
+			expect(packets).toHaveLength(1);
+			expect(packets[0].toolResults).toHaveLength(2);
+			const [verified, mismatch] = packets[0].toolResults;
+			expect(verified.isError).toBe(false);
+			expect(mismatch.isError).toBe(true);
+			const expectHistoricalReceipts = (packet: (typeof packets)[number]) => {
+				expect(packet.messages).not.toContain("configuration_comparison");
+				expect(packet.messages).not.toContain("8443");
+				expect(packet.messages).not.toContain("31719");
+				expect(
+					packet.toolResults.some(
+						result => result.toolCallId === verified.toolCallId || result.toolCallId === mismatch.toolCallId,
+					),
+				).toBe(false);
+				expect(packet.messages).toContain("holmes-history");
+				expect(packet.messages).toContain(
+					JSON.stringify({
+						callId: verified.toolCallId,
+						tool: "xcsh_api",
+						status: "completed",
+					}).replaceAll('"', String.raw`\"`),
+				);
+				expect(packet.messages).toContain(
+					JSON.stringify({
+						callId: mismatch.toolCallId,
+						tool: "xcsh_api",
+						status: "unverified",
+					}).replaceAll('"', String.raw`\"`),
+				);
+			};
+			expect(packets[0].messages).toContain("configuration_comparison");
+			expect(packets[0].messages).toContain("8443");
+			expect(packets[0].messages).toContain("did not yield verified evidence");
+			expect(packets[0].messages).not.toContain("31719");
+			expect(packets[0].messages).not.toContain("wrong-object");
+			expect(requests.sort()).toEqual([
+				"GET /api/config/namespaces/demo/origin_pools/iris",
+				"GET /api/config/namespaces/demo/origin_pools/orchid",
+			]);
+
+			await session.prompt("Say hello.");
+			expect(classifications).toBe(1);
+			expect(packets).toHaveLength(2);
+			expectHistoricalReceipts(packets[1]);
+			expect(requests).toHaveLength(2);
+
+			await session.prompt(missingQuestion);
+			expect(classifications).toBe(2);
+			expect(packets).toHaveLength(2);
+			expect(requests).toHaveLength(2);
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "assistant",
+				content: [{ type: "text", text: "Which XC namespace contains the origin pool?" }],
+			});
+
+			await session.prompt("Use namespace demo.");
+			expect(classifications).toBe(2);
+			expect(packets).toHaveLength(3);
+			expect(requests.slice(2)).toEqual(["GET /api/config/namespaces/demo/origin_pools/iris"]);
+			expect(packets[2].messages).toContain("configuration_summary");
+			expect(packets[2].toolResults.at(-1)).toMatchObject({
+				toolName: "xcsh_api",
+				isError: false,
+				content: [{ type: "text", text: expect.stringContaining("8443") }],
+			});
+
+			await session.prompt(missingQuestion);
+			await session.prompt("Tell me hello.");
+			await session.prompt("Use namespace demo.");
+			expect(requests).toHaveLength(3);
+
+			await session.prompt(missingQuestion);
+			await session.abort();
+			await session.prompt("Use namespace demo.");
+			expect(requests).toHaveLength(3);
+
+			await session.prompt(missingQuestion);
+			session.settings.override("bash.environment", {
+				XCSH_API_URL: server.url.origin,
+				XCSH_API_TOKEN: "changed-authorization",
+				XCSH_NAMESPACE: "demo",
+			});
+			expect(captureNextContextExecution(session.settings).environment.XCSH_API_TOKEN).toBe("changed-authorization");
+			await session.prompt("Use namespace demo.");
+			expect(requests).toHaveLength(3);
+
+			await session.prompt(missingQuestion);
+			session.settings.override("xcsh.contextAuthority", "context");
+			session.settings.override("bash.environment", {
+				XCSH_API_URL: server.url.origin,
+				XCSH_API_TOKEN: "changed-authorization",
+				XCSH_NAMESPACE: "demo",
+				XCSH_CONTEXT_NAME: "another-profile",
+			});
+			await session.prompt("Use namespace demo.");
+			expect(requests).toHaveLength(3);
+
+			const file = session.sessionFile;
+			if (!file) throw new Error("Expected a saved session");
+			await session.dispose();
+			session = await open(await SessionManager.open(file));
+			session.agent.streamFn = streamAnswer;
+			await session.prompt("Say hello after reopening.");
+			expectHistoricalReceipts(packets.at(-1)!);
+			expect(requests).toHaveLength(3);
+			const unknown: ToolResultMessage = {
+				role: "toolResult",
+				toolCallId: "call_holmes_legacy",
+				toolName: "xcsh_api",
+				content: [{ type: "text", text: "UNRECORDED-RAW-PAYLOAD" }],
+				isError: false,
+				timestamp: Date.now(),
+			};
+			const projected = session.projectHolmesIntentContext([...session.messages, unknown]);
+			expect(projected.some(item => item.role === "toolResult" && item.toolCallId === unknown.toolCallId)).toBe(
+				false,
+			);
+			const history = projected.find(item => item.role === "custom" && item.customType === "holmes-history");
+			expect(history).toMatchObject({
+				content: expect.stringContaining('"callId":"call_holmes_legacy","tool":"xcsh_api","status":"unknown"'),
+			});
+			expect(JSON.stringify(projected)).not.toContain("UNRECORDED-RAW-PAYLOAD");
+
+			await session.prompt("What does inventory dns_info describe?");
+			expect(packets.at(-1)?.messages).toContain("spec.host_name");
+			expect(packets.at(-1)?.toolResults).toEqual([]);
+			await session.prompt("Say hello after answering.");
+			expect(packets.at(-1)?.messages).not.toContain("spec.host_name");
+			expect(requests).toHaveLength(3);
+		} finally {
+			await session?.dispose();
+			auth.close();
+			server.stop(true);
+			await rm(cwd, { recursive: true, force: true });
+		}
+	}, 20_000);
+
+	test("reads only a single verified, same-scope health check after its origin pool", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-healthcheck-"));
+		const auth = await AuthStorage.create(":memory:");
+		auth.setRuntimeApiKey("openai", "synthetic-key");
+		const poolPath = "/api/config/namespaces/demo/origin_pools/iris";
+		const checkPath = "/api/config/namespaces/demo/healthchecks/readiness";
+		const reference = { name: "readiness", namespace: "demo" };
+		let references: unknown = [reference];
+		let poolName = "iris";
+		let checkName = "readiness";
+		const requests: string[] = [];
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch(request) {
+				const path = new URL(request.url).pathname;
+				if (path === "/api/web/namespaces") return Response.json({ items: [{ name: "demo" }] });
+				requests.push(`${request.method} ${path}`);
+				if (path === poolPath)
+					return Response.json({
+						metadata: { name: poolName, namespace: "demo" },
+						spec: { healthcheck: references },
+					});
+				if (path === checkPath)
+					return Response.json({
+						metadata: { name: checkName, namespace: "demo" },
+						spec: {
+							interval: 17,
+							http_health_check: { path: "/ready", headers: { Authorization: "fixture-secret" } },
+						},
+					});
+				return new Response("No fixture", { status: 404 });
+			},
+		});
+		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+		try {
+			const env = { XCSH_API_URL: server.url.origin, XCSH_API_TOKEN: "initial-token", XCSH_NAMESPACE: "demo" };
+			const settings = Settings.isolated({
+				"routing.holmesReads": true,
+				"compaction.enabled": false,
+				"bash.environment": env,
+			});
+			({ session } = await createAgentSession({
+				cwd,
+				agentDir: join(cwd, "agent"),
+				sessionManager: SessionManager.inMemory(cwd),
+				useDefaultContext: false,
+				authStorage: auth,
+				model: getBundledModel("openai", "gpt-4o-mini"),
+				settings,
+				disableExtensionDiscovery: true,
+				contextFiles: [],
+				skills: [],
+				rules: [],
+				promptTemplates: [],
+				slashCommands: [],
+				toolNames: ["xcsh_api"],
+			}));
+			const packets: Parameters<StreamFn>[1][] = [];
+			session.agent.streamFn = (model, context) => {
+				packets.push(context);
+				const stream = new AssistantMessageEventStream();
+				stream.push({
+					type: "done",
+					reason: "stop",
+					message: {
+						role: "assistant",
+						content: [{ type: "text", text: "Fixture answer." }],
+						api: model.api,
+						provider: model.provider,
+						model: model.id,
+						timestamp: Date.now(),
+						stopReason: "stop",
+						usage: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							totalTokens: 0,
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+						},
+					},
+				});
+				return stream;
+			};
+			const agentSession = session;
+			const replay = async (...paths: string[]) => {
+				requests.length = 0;
+				packets.length = 0;
+				await agentSession.prompt(linkedHealthcheckQuestion);
+				expect(requests).toEqual(paths.map(path => `GET ${path}`));
+				expect(packets).toHaveLength(1);
+				expect(packets[0].tools).toBeUndefined();
+				return packets[0].messages;
+			};
+			const answerContext = await replay(poolPath, checkPath);
+			expect(JSON.stringify(answerContext)).toContain("Configuration cannot establish current health.");
+			const results = answerContext.filter(message => message.role === "toolResult");
+			expect(results.map(result => result.isError)).toEqual([false, false]);
+			expect(JSON.stringify(results[1].content)).toContain("interval");
+			expect(JSON.stringify(answerContext)).not.toContain("fixture-secret");
+			references = [{ name: "readiness" }];
+			await replay(poolPath, checkPath);
+			for (const invalid of [
+				undefined,
+				[],
+				{ healthcheck: reference },
+				[reference, reference],
+				[reference, { ...reference, name: "another" }],
+				[{ ...reference, name: "../readiness" }],
+				[{ ...reference, namespace: "other" }],
+				[{ ...reference, tenant: "other" }],
+			]) {
+				references = invalid;
+				await replay(poolPath);
+			}
+			references = [reference];
+			poolName = "mismatched-pool";
+			await replay(poolPath);
+			poolName = "iris";
+			checkName = "mismatched-check";
+			const mismatched = await replay(poolPath, checkPath);
+			expect(mismatched.at(-1)).toMatchObject({ role: "toolResult", isError: true });
+			expect(JSON.stringify(mismatched)).not.toContain("mismatched-check");
+			checkName = "readiness";
+			const unsubscribe = session.agent.subscribe(event => {
+				if (event.type === "tool_execution_end" && event.toolName === "xcsh_api") {
+					settings.override("bash.environment", { ...env, XCSH_API_TOKEN: "changed-token" });
+				}
+			});
+			try {
+				const superseded = await replay(poolPath);
+				expect(captureNextContextExecution(settings).environment.XCSH_API_TOKEN).toBe("changed-token");
+				expect(superseded.at(-1)).toMatchObject({ role: "toolResult", isError: true });
+			} finally {
+				unsubscribe();
+			}
+		} finally {
+			await session?.dispose();
+			auth.close();
+			server.stop(true);
+			await rm(cwd, { recursive: true, force: true });
+		}
+	}, 30_000);
+});

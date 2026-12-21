@@ -220,7 +220,7 @@ const xcshApiSchema = Type.Object({
 	expandDiscovery: Type.Optional(
 		Type.Boolean({
 			description:
-				"Set false on a single-path GET to preserve the full response and skip namespace-wide discovery. Defaults to true.",
+				"Set true to expand a collection GET into namespace-wide discovery. A single-path GET stays on its supplied path by default.",
 		}),
 	),
 	fresh: Type.Optional(Type.Boolean({ description: "Use only the supplied GET paths and bypass the batch cache." })),
@@ -390,6 +390,19 @@ const XCSH_ERROR_CODES: Record<number, string> = {
 	16: "UNAUTHENTICATED",
 };
 
+const configurationRead = (details?: XcshApiToolDetails): boolean =>
+	details?.method === "GET" &&
+	/^\/api\/config\/(?:dns\/)?namespaces\/[^/?]+\/[^/?]+(?:\/[^/?]+)?\/?(?:\?.*)?$/.test(details.resolvedPath ?? "");
+
+const unavailableConfiguration = {
+	type: "text",
+	text: "Configuration unavailable from this request. State which requested values remain unverified. A count of zero or an empty list requires a successful response confirming it.",
+} as const;
+const verifiedConfiguration = {
+	type: "text",
+	text: "This response contains configured values. Live reachability remains unverified. Runtime listener state, health, and DNS resolution require separate observations.",
+} as const;
+
 export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolDetails> {
 	readonly name = "xcsh_api";
 	readonly label = "API";
@@ -397,6 +410,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	readonly parameters = xcshApiSchema;
 	#contextEnv: ContextEnv;
 	#readScope = XcApiReadScope.load();
+	readonly #pendingScopedReads = new Map<string, AbortController>();
 	#credentialObfuscator = new SecretObfuscator([]);
 	#getContextService?: ToolSession["getContextService"];
 	#getActiveTools?: () => string[];
@@ -452,7 +466,11 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	}
 
 	#errorResult(text: string, details?: XcshApiToolDetails): XcshApiResult {
-		return { content: [{ type: "text", text }], details, isError: true };
+		return {
+			content: [{ type: "text", text }, ...(configurationRead(details) ? [unavailableConfiguration] : [])],
+			details,
+			isError: true,
+		};
 	}
 
 	/** Lazily load namespace-scoped list operation paths from the embedded API catalog. */
@@ -1131,7 +1149,15 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 	}
 
-	async execute(_toolCallId: string, params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
+	/** Cancel an active scoped configuration read without aborting the conversation turn. */
+	cancelRead(toolCallId: string): boolean {
+		const controller = this.#pendingScopedReads.get(toolCallId);
+		if (!controller || controller.signal.aborted) return false;
+		controller.abort();
+		return true;
+	}
+
+	async execute(toolCallId: string, params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
 		const admitted = currentContextExecution() !== undefined;
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		const scope = this.#readScope;
@@ -1225,7 +1251,25 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					details: details && { ...details, audit: result.history },
 				});
 			}
-			const result = await this.#execute(params, validate, signal);
+			const controller =
+				params.method === "GET" &&
+				params.path?.startsWith("/api/config/namespaces/") &&
+				!params.paths?.length &&
+				params.expandDiscovery !== true &&
+				params.auth !== "scim" &&
+				toolCallId &&
+				!this.#pendingScopedReads.has(toolCallId)
+					? new AbortController()
+					: undefined;
+			if (controller) this.#pendingScopedReads.set(toolCallId, controller);
+			let result: XcshApiResult;
+			try {
+				const readSignal =
+					controller && signal ? AbortSignal.any([controller.signal, signal]) : (controller?.signal ?? signal);
+				result = await this.#execute(params, validate, readSignal);
+			} finally {
+				if (controller) this.#pendingScopedReads.delete(toolCallId);
+			}
 			const scope = result.details?.scope;
 			const resolvedPath = result.details?.resolvedPath;
 			if (
@@ -1479,10 +1523,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				'Error: `path` is required for single-resource operations. Use `paths: ["*"]` for namespace discovery.',
 			);
 		}
-		// Per-namespace auto-expand: when the model GETs a namespace list endpoint,
-		// batch ALL types for that namespace on first access. Each namespace expands once.
-		// File-based cache in #executeBatch prevents redundant API calls across sessions.
-		if (params.method === "GET" && !params.payload && params.expandDiscovery !== false) {
+		// Expand the namespace inventory only when the invocation requests discovery.
+		// The batch cache prevents redundant inventory requests across sessions.
+		if (params.method === "GET" && !params.payload && params.expandDiscovery === true) {
 			const listablePaths = this.#loadListablePaths();
 			// Use the auto-expand trigger list (excludes healthcheck) to decide WHETHER to expand.
 			// The batch itself uses the full listablePaths (includes healthcheck) for content.
@@ -1966,12 +2009,14 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			const continuationSummary = detail.auditContinuation
 				? `\n\n${auditContinuationLines(detail.auditContinuation).join("\n")}`
 				: "";
+			const configurationEvidence = response.ok && parsedBody ? verifiedConfiguration : unavailableConfiguration;
 			return {
 				content: [
 					{
 						type: "text",
 						text: `${statusLine}\n\n${bodyText}${itemCountSummary}${querySummary}${continuationSummary}${mutationSummary}`,
 					},
+					...(configurationRead(detail) ? [configurationEvidence] : []),
 				],
 				details: detail,
 				isError: response.status >= 400 || undefined,

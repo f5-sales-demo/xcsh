@@ -36,6 +36,126 @@ describe("XcshApiTool", () => {
 		expect(tool.label).toBe("API");
 	});
 
+	it.each([undefined, true])(
+		"keeps a single collection GET scoped unless discovery is explicit (%s)",
+		async discovery => {
+			const requested = "/api/config/namespaces/east-workshop/app_firewalls";
+			const paths: string[] = [];
+			const fixtureFetch = async (input: string | URL | Request, options?: RequestInit) => {
+				if (options?.method !== "HEAD") paths.push(new URL(String(input)).pathname);
+				return Response.json({ items: [] });
+			};
+			const fetchMock = spyOn(globalThis, "fetch").mockImplementation(
+				Object.assign(fixtureFetch, { preconnect: () => {} }),
+			);
+			try {
+				const tool = new XcshApiTool(
+					mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" }),
+					cacheDir,
+				);
+				const result = await tool.execute("collection-scope", {
+					method: "GET",
+					path: requested,
+					...(discovery ? { expandDiscovery: true } : {}),
+				});
+				expect(result.isError).not.toBe(true);
+				if (discovery) {
+					expect(paths).toContain(requested);
+					expect(paths.length).toBeGreaterThan(1);
+				} else {
+					expect(paths).toEqual([requested]);
+					expect(result.details?.resolvedPath).toBe(requested);
+				}
+			} finally {
+				fetchMock.mockRestore();
+			}
+		},
+	);
+
+	it.each([200, 404])("grounds a named configuration GET in its HTTP outcome (%s)", async status => {
+		const endpoint = "/api/config/namespaces/forge/http_loadbalancers/workshop";
+		const fixtureFetch = async (_input: string | URL | Request, options?: RequestInit) =>
+			options?.method === "HEAD" ? new Response(null) : Response.json({ fixture: true }, { status });
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(fixtureFetch, { preconnect: () => {} }),
+		);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" }),
+				cacheDir,
+			);
+			const result = await tool.execute("configuration-evidence", { method: "GET", path: endpoint });
+			expect(result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining(String(status)) });
+			expect(result.content[1]).toMatchObject({
+				type: "text",
+				text: expect.stringContaining(
+					status === 200 ? "Live reachability remains unverified" : "requested values remain unverified",
+				),
+			});
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it.each(["signal", "named read"])("cancels a scoped development GET after dispatch (%s)", async mode => {
+		const controller = new AbortController();
+		const started = Promise.withResolvers<void>();
+		const response = Promise.withResolvers<Response>();
+		const requests: Array<[string, string]> = [];
+		const resource = "/api/config/namespaces/cancel-fixture/origin_pools/amber";
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch(request) {
+				const target = new URL(request.url).pathname;
+				requests.push([request.method, target]);
+				if (request.method === "HEAD" && target === "/api/web/namespaces") return new Response(null);
+				if (request.method === "GET" && target === resource) {
+					started.resolve();
+					return response.promise;
+				}
+				return new Response(null, { status: 404 });
+			},
+		});
+		try {
+			const tool = new XcshApiTool(
+				mockSession({ XCSH_API_URL: server.url.origin, XCSH_API_TOKEN: "development-token-6e2d" }),
+			);
+			const read = tool.execute(
+				"fixture-cancel",
+				{
+					method: "GET",
+					path: "/api/config/namespaces/{namespace}/origin_pools/amber",
+					params: { namespace: "cancel-fixture" },
+					expandDiscovery: false,
+				},
+				AbortSignal.any([controller.signal, AbortSignal.timeout(3500)]),
+			);
+			expect(await Promise.race([started.promise.then(() => true), read.then(() => false)])).toBe(true);
+			if (mode === "named read") {
+				expect(tool.cancelRead("unrelated-call")).toBe(false);
+				expect(tool.cancelRead("fixture-cancel")).toBe(true);
+				expect(tool.cancelRead("fixture-cancel")).toBe(false);
+			} else controller.abort();
+			const result = await read;
+			expect(result.isError).toBe(true);
+			expect(result.details).toMatchObject({ resolvedPath: resource, status: 0 });
+			expect(result.content[0]).toMatchObject({ type: "text", text: "Request cancelled." });
+			expect(result.content[1]).toMatchObject({
+				type: "text",
+				text: expect.stringContaining("requested values remain unverified"),
+			});
+			expect(tool.cancelRead("fixture-cancel")).toBe(false);
+			expect(requests.filter(([method, target]) => method !== "HEAD" || target !== "/api/web/namespaces")).toEqual([
+				["GET", resource],
+			]);
+		} finally {
+			controller.abort();
+			response.resolve(new Response(null));
+			server.stop(true);
+		}
+	});
+
 	it.each([false, true])("reads bounded traffic with the exact LB filter (split=%s)", async split => {
 		process.env.XCSH_API_URL = "https://fixture.example.test";
 		process.env.XCSH_API_TOKEN = "fixture-token";

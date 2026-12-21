@@ -1,15 +1,16 @@
-Execute F5 Distributed Cloud API calls. Use catalog/schema evidence for examples and the shell for explicitly requested cURL execution. Example-only requests must not trigger resource operations.
+Execute documented F5 XC calls. Ground examples in schemas. Run cURL only on explicit requests to execute it.
 
-Use the active saved context or selected environment. Pass path placeholders in `params`. The context fills an omitted namespace and expands payload variables such as `$XCSH_NAMESPACE`. Non-GET methods send a supplied payload.
-On a context switch, finish `xcsh_context` activation and verify the target and connection. Require it with `contextName`.
+Use the active context or selected environment. Supply path placeholders in `params`. The context fills missing namespaces and expands payload variables. After `xcsh_context` activation, bind calls with `contextName`.
 
-Identify the standard credential with `GET /api/web/custom/namespaces/system/whoami`. For an explicit documented SCIM v2 GET, set `auth: "scim"` after configuring the active context via `xcsh context scim NAME set --token-stdin`. Keep tokens out of chat and tool inputs. Use standard auth for identity and inventory.
+Use `GET /api/web/custom/namespaces/system/whoami` for identity. For SCIM v2 reads, set `auth: "scim"` after `xcsh context scim NAME set --token-stdin`. Keep tokens private.
 
 For "my WAF policies", GET `/api/config/namespaces/{namespace}/app_firewalls` with `creator: "connected-account"`. Use the corresponding collection for other "my" inventory. Default to the active namespace. Report matches, scope and coverage. If WhoAmI fails, relay its explanation and wait.
 
 An explicit creator for this tenant takes precedence. Use `expandDiscovery: false` and exact creator matches. Follow documented pagination and fetch details for missing creator metadata. Report access, pagination and attribution gaps.
 
 Read schemas at `xcsh://api-catalog/?resource={resource_name}&compact=true`. Use documented `/api/…` paths.
+A configuration GET reads the given path. Set `expandDiscovery: true` for namespace discovery.
+Report observed configuration. Runtime listener state, health, DNS and reachability require separate observations. Mark requested values unverified after failed or cancelled reads. A successful empty response confirms zero.
 
 Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` and UTC.
 
