@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "a86a95076d44714855748ee069ba33098c10cb0c",
-  "fingerprint": "a0aea76b5cee8416c3903a42b75e2b96d948b6d2119c3e23d3a5d83d9a7da3d3",
+  "revision": "2f42daa773314d1834060f2899b3d75b4e99119f",
+  "fingerprint": "5ddc970ba382f7f1d65344d996d4a2fb80127295499cd7b269d9c51cfc069457",
   "counts": {
     "total": 277,
     "components": 121,
@@ -8418,7 +8418,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "f11eefce60d0d57027b15d33e3b4f0501f5fb4ace12b9561e2ad5d084b8d11bc",
+      "sha256": "5cf44b0fa5e0566bb2163e8f3ccf63748c1897833e31a8c62eed423f2ae3c8cd",
       "exports": [
         "TenantQuotaReportAction",
         "TenantQuotaReportComponent",

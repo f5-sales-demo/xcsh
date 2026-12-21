@@ -1,4 +1,92 @@
 {
+  "reported-pressure": {
+    "usage": {
+      "body": {
+        "objects": {
+          "aws_vpc_site": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 0
+            }
+          },
+          "azure_vnet_site": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 0
+            }
+          },
+          "gcp_vpc_site": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 0
+            }
+          },
+          "infraprotect_information": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 1
+            }
+          },
+          "secureshare_admin_policy": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 1
+            }
+          },
+          "shape_safe_analyst_station": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 1
+            }
+          },
+          "voltshare_admin_policy": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 1
+            }
+          },
+          "crl": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 2
+            }
+          },
+          "global_log_receiver": {
+            "usage": {
+              "current": 3
+            },
+            "limit": {
+              "maximum": 5
+            }
+          },
+          "infraprotect_firewall_ruleset": {
+            "usage": {
+              "current": 0
+            },
+            "limit": {
+              "maximum": 2
+            }
+          }
+        }
+      }
+    }
+  },
   "pressure-report": {
     "usage": {
       "body": {

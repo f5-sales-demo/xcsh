@@ -5,13 +5,21 @@ import {
 	quotaHeadroom,
 	quotaMetadataText,
 } from "@f5-sales-demo/xcsh-f5-core";
+import { parse as parseYaml } from "yaml";
 import type { ApiSpecIndex } from "../internal-urls/api-spec-types";
+import type { ConsoleCatalogData } from "../internal-urls/console-catalog-types";
 import { endpointStatus, formatInventory, type TenantQuotaReport } from "./tenant-quotas";
 
 export const quotaCategoryLabel: Record<QuotaCategory, string> = {
 	objects: "Object quotas",
 	resources: "Resource quotas",
 	apis: "API limits",
+};
+
+const quotaTypeLabel: Record<QuotaCategory, string> = {
+	objects: "Object quota",
+	resources: "Resource quota",
+	apis: "API limit",
 };
 
 const pressureStatuses = ["Usage above zero limit", "Exhausted", "Tight"] as const;
@@ -42,7 +50,48 @@ export function quotaStatus(row: QuotaRow): QuotaStatus {
 	if (row.used === 0) return "Available";
 	const remaining = remainingCapacity(row);
 	if (remaining === 0) return "Exhausted";
-	return (row.category === "objects" && remaining <= 2) || remaining <= row.maximum * 0.1 ? "Tight" : "Available";
+	if (row.category === "objects") {
+		return remaining <= Math.floor(row.maximum / 10) || (remaining <= 2 && row.used >= row.maximum / 2)
+			? "Tight"
+			: "Available";
+	}
+	// The decimal boundary can round down by one step after division (e.g. 0.99 / 1.1).
+	return row.used / row.maximum >= 0.9 - Number.EPSILON / 2 ? "Tight" : "Available";
+}
+
+const utilizationFormat = new Intl.NumberFormat("en", { style: "percent", maximumSignificantDigits: 4 });
+
+export function quotaTightDetails(row: QuotaRow, includeRemaining = true): string[] {
+	if (row.used == null || row.maximum == null || quotaStatus(row) !== "Tight") return [];
+	const utilization = utilizationFormat.format(row.used / row.maximum);
+	const remaining = remainingCapacity(row);
+	return [
+		`${utilization === "100%" ? ">99.99%" : utilization} used`,
+		...(includeRemaining
+			? [`${row.category === "resources" ? Number(remaining.toPrecision(4)) : remaining} remaining`]
+			: []),
+	];
+}
+
+let productDomains: ReadonlyMap<string, string | null> | undefined;
+
+export function quotaRowContext(row: QuotaRow, includeType = true): string | undefined {
+	if (!productDomains) {
+		const { CONSOLE_CATALOG_DATA } = require("../internal-urls/console-catalog.generated") as {
+			CONSOLE_CATALOG_DATA: ConsoleCatalogData;
+		};
+		const domains = new Map<string, string | null>();
+		for (const source of Object.values(CONSOLE_CATALOG_DATA.resources)) {
+			const resource = parseYaml(source) as { api?: { kind?: string }; console?: { workspace_label?: string } };
+			const kind = resource.api?.kind;
+			const label = resource.console?.workspace_label;
+			if (!kind || !label) continue;
+			const previous = domains.get(kind);
+			domains.set(kind, previous === undefined || previous === label ? label : null);
+		}
+		productDomains = domains;
+	}
+	return productDomains.get(row.key) ?? (includeType ? quotaTypeLabel[row.category] : undefined);
 }
 
 let criticalResources: ReadonlySet<string> | undefined;
@@ -50,7 +99,7 @@ let criticalResources: ReadonlySet<string> | undefined;
 function priorityGroup(row: QuotaRow, status: QuotaStatus): number {
 	if (status !== "Usage above zero limit" && status !== "Exhausted" && status !== "Tight") return 2;
 	if (!criticalResources) {
-		// The bundled catalog is large. Defer loading it until there is pressure to rank.
+		// The bundled API spec is large. Defer loading it until there is pressure to rank.
 		const { API_SPEC_INDEX } = require("../internal-urls/api-spec-index.generated") as {
 			API_SPEC_INDEX: ApiSpecIndex;
 		};
@@ -109,6 +158,11 @@ export function quotaPressureSummary(rows: QuotaRow[], compact = false): string 
 		...(!compact || exhausted ? [`${exhausted} exhausted`] : []),
 		...(!compact || tight ? [`${tight} tight`] : []),
 	].join(" · ");
+}
+
+export function quotaUnusedSummary(rows: QuotaRow[]): string | undefined {
+	const unused = rows.filter(row => row.used === 0 && quotaStatus(row) === "Available").length;
+	if (unused) return `Unused allocations · ${unused}`;
 }
 
 export function quotaReportFromToolResult(result: {
@@ -252,7 +306,16 @@ function formatRow(row: QuotaRow): string {
 			? [`rate ${quotaValue(row.rate)} ${row.unit ?? "(unit unknown)"}`, `burst ${quotaValue(row.burst)}`]
 			: quotaRowFields(row).map(([label, value]) => `${label.toLowerCase()} ${value}`);
 	const description = quotaMetadataText(row.description) ?? quotaMetadataText(row.displayName);
-	return [row.key, ...fields, quotaStatus(row), ...(description ? [description] : [])].join(" · ");
+	return [
+		row.key,
+		...fields,
+		quotaStatus(row),
+		...quotaTightDetails(row, row.category !== "objects"),
+		quotaRowContext(row),
+		description,
+	]
+		.filter(Boolean)
+		.join(" · ");
 }
 
 export function formatTenantQuotaSummary(report: TenantQuotaReport): string {
@@ -289,6 +352,8 @@ export function formatTenantQuotaSummary(report: TenantQuotaReport): string {
 			const count = neutral.get(status)?.length;
 			if (count) lines.push(`${status} · ${count}`);
 		}
+		const unused = quotaUnusedSummary(report.rows);
+		if (unused) lines.push(unused);
 		lines.push(...comparison);
 	}
 	lines.push(...quotaInventory(report));
