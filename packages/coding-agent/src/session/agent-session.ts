@@ -418,6 +418,7 @@ export interface AgentSessionConfig {
 	sessionManager: SessionManager;
 	settings: Settings;
 	contextService?: ContextService;
+	cancelXcshRead?: (toolCallId: string) => boolean;
 	/** Async background jobs launched by tools */
 	asyncJobManager?: AsyncJobManager;
 	/** Models to cycle through with Ctrl+P (from --models flag) */
@@ -675,6 +676,7 @@ export class AgentSession {
 	readonly sessionManager: SessionManager;
 	readonly settings: Settings;
 	readonly contextService?: ContextService;
+	readonly #cancelXcshRead?: (toolCallId: string) => boolean;
 	#powerAssertion: PowerAssertion | undefined;
 
 	readonly configWarnings: string[] = [];
@@ -883,6 +885,7 @@ export class AgentSession {
 		this.sessionManager = config.sessionManager;
 		this.settings = config.settings;
 		this.contextService = config.contextService;
+		this.#cancelXcshRead = config.cancelXcshRead;
 		this.#startPowerAssertion();
 		this.#asyncJobManager = config.asyncJobManager;
 		this.#pythonKernelOwnerId = config.pythonKernelOwnerId ?? `agent-session:${Snowflake.next()}`;
@@ -6585,6 +6588,11 @@ export class AgentSession {
 			clearTimeout(timer);
 		}
 		this.#todoClearTimers.clear();
+	}
+
+	/** Keep the current turn active so the answer model can observe the cancelled read. */
+	cancelXcshRead(toolCallId: string): boolean {
+		return this.#cancelXcshRead?.(toolCallId) ?? false;
 	}
 
 	/**

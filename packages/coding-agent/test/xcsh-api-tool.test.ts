@@ -36,7 +36,7 @@ describe("XcshApiTool", () => {
 		expect(tool.label).toBe("API");
 	});
 
-	it("cancels a scoped development GET after dispatch without another attempt", async () => {
+	it.each(["signal", "named read"])("cancels a scoped development GET after dispatch (%s)", async mode => {
 		const controller = new AbortController();
 		const started = Promise.withResolvers<void>();
 		const response = Promise.withResolvers<Response>();
@@ -71,11 +71,16 @@ describe("XcshApiTool", () => {
 				AbortSignal.any([controller.signal, AbortSignal.timeout(3500)]),
 			);
 			expect(await Promise.race([started.promise.then(() => true), read.then(() => false)])).toBe(true);
-			controller.abort();
+			if (mode === "named read") {
+				expect(tool.cancelRead("unrelated-call")).toBe(false);
+				expect(tool.cancelRead("fixture-cancel")).toBe(true);
+				expect(tool.cancelRead("fixture-cancel")).toBe(false);
+			} else controller.abort();
 			const result = await read;
 			expect(result.isError).toBe(true);
 			expect(result.details).toMatchObject({ resolvedPath: resource, status: 0 });
 			expect(result.content[0]).toMatchObject({ type: "text", text: "Request cancelled." });
+			expect(tool.cancelRead("fixture-cancel")).toBe(false);
 			expect(requests.filter(([method, target]) => method !== "HEAD" || target !== "/api/web/namespaces")).toEqual([
 				["GET", resource],
 			]);

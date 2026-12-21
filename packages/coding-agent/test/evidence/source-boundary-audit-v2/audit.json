@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "52640c2bbf587b0231f1fee46dbabaa790654e25",
-  "fingerprint": "33655315a3fe9450befd00f4ab3da819ae2cf2980c20355fce8a85364e70de7a",
+  "revision": "5b6cb90c19eb43cf7b18b7f5f47f7f963ecc0f87",
+  "fingerprint": "858ad0afa93eea919c2f4dbfdee750d76ebcae4507536c0889e5ce1f876880c5",
   "counts": {
     "total": 275,
     "components": 119,
@@ -9844,7 +9844,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "19b2f93d201c8afc37e97d2470f026fcc1b87837fbd65037da0062fa63717c27",
+      "sha256": "a3d436adb4b653ccccd51f0cf95859b3b01cc781a39adb3909ff651ef528ec9c",
       "exports": [
         "PendingExtensionRequest",
         "requestRpcEditor",
@@ -9868,7 +9868,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "db84217e6f0c38b18bd712c633ac33a0a75af80c8567e6e4281b326c3c0d2ecd",
+      "sha256": "5a15e46e11d9c271cb83b6821db1a55a8ce66d526ba0c4832e5b13a194c99ea7",
       "exports": [
         "RpcCommand",
         "RpcCommandType",
@@ -11067,7 +11067,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "6d992091e927554828321a8fea2ff9d1d64cb023cc45b762cd75d49a44273af5",
+      "sha256": "a367051d0a5ef6822f5a67d01bf2366e429eacb9d12c07fba4058d01ab8047a2",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",

@@ -383,6 +383,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	readonly parameters = xcshApiSchema;
 	#contextEnv: ContextEnv;
 	#readScope = XcApiReadScope.load();
+	readonly #pendingScopedReads = new Map<string, AbortController>();
 	#credentialObfuscator = new SecretObfuscator([]);
 	#getContextService?: ToolSession["getContextService"];
 	#getActiveTools?: () => string[];
@@ -1117,7 +1118,15 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 	}
 
-	async execute(_toolCallId: string, params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
+	/** Cancel an active scoped configuration read without aborting the conversation turn. */
+	cancelRead(toolCallId: string): boolean {
+		const controller = this.#pendingScopedReads.get(toolCallId);
+		if (!controller || controller.signal.aborted) return false;
+		controller.abort();
+		return true;
+	}
+
+	async execute(toolCallId: string, params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
 		const admitted = currentContextExecution() !== undefined;
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		const scope = this.#readScope;
@@ -1210,7 +1219,24 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					details: details && { ...details, audit: result.history },
 				});
 			}
-			const result = await this.#execute(params, validate, signal);
+			const controller =
+				params.method === "GET" &&
+				params.path?.startsWith("/api/config/namespaces/") &&
+				!params.paths?.length &&
+				params.auth !== "scim" &&
+				toolCallId &&
+				!this.#pendingScopedReads.has(toolCallId)
+					? new AbortController()
+					: undefined;
+			if (controller) this.#pendingScopedReads.set(toolCallId, controller);
+			let result: XcshApiResult;
+			try {
+				const readSignal =
+					controller && signal ? AbortSignal.any([controller.signal, signal]) : (controller?.signal ?? signal);
+				result = await this.#execute(params, validate, readSignal);
+			} finally {
+				if (controller) this.#pendingScopedReads.delete(toolCallId);
+			}
 			const scope = result.details?.scope;
 			const resolvedPath = result.details?.resolvedPath;
 			if (

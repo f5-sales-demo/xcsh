@@ -167,6 +167,7 @@ import { collectDiscoverableTools } from "./tools/discoverable-tool-metadata";
 import { getGeminiImageTools } from "./tools/gemini-image";
 import { wrapToolWithMetaNotice } from "./tools/output-meta";
 import { queueResolveHandler } from "./tools/resolve";
+import { XcshApiTool } from "./tools/xcsh-api";
 import { EventBus } from "./utils/event-bus";
 import { buildNamedToolChoice } from "./utils/tool-choice";
 
@@ -1317,6 +1318,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			options.toolNames?.length === 0
 				? []
 				: await logger.time("createAllTools", createTools, toolSession, options.toolNames);
+		const xcshApi = builtinTools.find(tool => tool instanceof XcshApiTool);
 
 		profileMark("session: built-in tools registered");
 		const customTools: CustomTool[] = [];
@@ -2116,6 +2118,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 		session = new AgentSession({
 			contextService: contextServiceRef,
+			cancelXcshRead: xcshApi?.cancelRead.bind(xcshApi),
 			taskDepth,
 			questionToolNames: options.toolNames,
 			allowedToolNames: options.toolNames,
