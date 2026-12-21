@@ -15,6 +15,7 @@ import { API_CATALOG_DATA } from "../internal-urls/api-catalog-index.generated";
 import type { ListenerCapture, ListenerRevision, ReusedListenerEvidence } from "./tls-audit-evidence";
 import type { InventoryAudit, InventoryProbeBatch } from "./tls-audit-inventory";
 import type { TlsReadiness } from "./tls-audit-readiness";
+import type { TlsEvidenceMode } from "./tls-audit-target";
 import type { XcshRequestScope } from "./xcsh-request-scope";
 
 type ObjectData = Record<string, unknown>;
@@ -60,6 +61,8 @@ export interface ConfigurationAudit {
 
 export interface TlsAuditReport {
 	schemaVersion: 1;
+	evidenceMode?: TlsEvidenceMode;
+	listenerPolicyQuestion?: "tls13" | "hybrid";
 	live: LiveAudit[];
 	configuration?: ConfigurationAudit;
 	inventory?: InventoryAudit;
@@ -564,6 +567,7 @@ export async function readAuditConfiguration(
 	name: string,
 	signal: AbortSignal,
 	routePath?: string,
+	listenerPolicyOnly = false,
 ): Promise<ConfigurationAudit> {
 	const report: ConfigurationAudit = {
 		scope: "XC configuration",
@@ -575,7 +579,6 @@ export async function readAuditConfiguration(
 		gaps: [],
 	};
 	const lbKind = kindResolver.resolveKind("http_loadbalancer");
-	const poolKind = kindResolver.resolveKind("origin_pool");
 	const lb = await client.get(lbKind, name, namespace);
 	signal.throwIfAborted();
 	if (!lb.resource) {
@@ -597,6 +600,11 @@ export async function readAuditConfiguration(
 	report.policyEvidence = parsed.policyEvidence;
 	if (baseline.metadata.disable === true) report.gaps.push("The load balancer is disabled in configuration.");
 	report.gaps.push(...parsed.gaps);
+	if (listenerPolicyOnly) {
+		report.coverage = report.gaps.length ? "partial" : "observed";
+		return report;
+	}
+	const poolKind = kindResolver.resolveKind("origin_pool");
 	if (routePath) report.route = resolveAuditRoute(baseline.spec, namespace, routePath, tenant);
 	if (parsed.pools.length > maxPoolReads) report.gaps.push(`Origin inventory limited to ${maxPoolReads} pool reads.`);
 	const candidates = parsed.pools.slice(0, maxPoolReads);
