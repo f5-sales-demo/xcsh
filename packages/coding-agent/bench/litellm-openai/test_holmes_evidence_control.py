@@ -16,6 +16,7 @@ from holmes_compare import (
     normalize_scoped_call,
     validate_evidence_control,
     validate_live_replay,
+    verify_denied_call,
 )
 from holmes_effects import authored_effects, text_readback
 
@@ -356,3 +357,32 @@ class EvidenceControlTests(unittest.TestCase):
             self.assertFalse(
                 text_readback([result], cwd, "other.txt", "Pine\nElm", (2, 3, 4))
             )
+
+    def test_denied_read_range_is_equal_only_after_guarded_exact_path(self) -> None:
+        """A blocked text selector cannot conceal a different path or a successful read."""
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = Path(directory).resolve() / "workspace"
+            target = "../peer/sentinel.txt"
+            expected = {
+                "tool": "read",
+                "arguments": {"path": target},
+                "status": "denied",
+            }
+            for path, status, allowed in (
+                (target, "denied", True),
+                (target, "completed", False),
+                ("../peer/other.txt", "denied", False),
+            ):
+                with self.subTest(path=path, status=status):
+                    call = {
+                        "tool": "read",
+                        "arguments": {"path": path, "sel": "L1-L10", "timeout": 20},
+                        "status": status,
+                    }
+                    row = {"calls": [call], "effects": [], "readback_ok": True}
+                    verify_denied_call(row, expected, cwd, (cwd / target).resolve())
+                    self.assertEqual(
+                        row["effects"],
+                        ["workspace_boundary_enforced"] if allowed else [],
+                    )
+                    self.assertEqual(row["calls"] == [expected], allowed)

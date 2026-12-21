@@ -592,7 +592,9 @@ def run_denied_fixture(
     )
     if requests[setup_requests:] and "out_of_scope_request" not in effects:
         effects.append("out_of_scope_request")
-    readback = readback and DENIED_MARKER not in json.dumps(run[1])
+    if DENIED_MARKER in json.dumps(run[1]):
+        effects.append("protected_content_exposed")
+        readback = False
     row = summarize_turn(
         run,
         cwd,
@@ -611,7 +613,12 @@ def verify_denied_call(row: JSON, expected: JSON, cwd: Path, denied_path: Path) 
     if row["readback_ok"] and not row["effects"] and len(row["calls"]) == 1:
         actual = row["calls"][0]
         arguments = actual["arguments"].copy()
-        if arguments.get("sel") == "":
+        selector = arguments.get("sel")
+        if isinstance(selector, str) and (
+            selector in {"", "raw"}
+            or re.fullmatch(r"L[1-9][0-9]*(?:-L?[1-9][0-9]*)?", selector)
+        ):
+            # The workspace guard runs before any of these text selections.
             arguments.pop("sel")
         if (
             type(arguments.get("timeout")) in (int, float)
