@@ -20,7 +20,7 @@ function repository(): DocumentationRepository {
 			assetCount: 1,
 		},
 		async search(query, source, limit, filters) {
-			expect(["protect applications", "what is client side defense"]).toContain(query);
+			expect(["protect applications", "what is client side defense", "client side defense"]).toContain(query);
 			expect(limit).toBe(source === undefined ? 5 : 1);
 			const rows = [
 				{
@@ -190,6 +190,41 @@ describe("xcsh://documentation", () => {
 		expect(document.content).toEndWith("# Client-Side Defense\n");
 	});
 
+	it("returns the same pinned results for query= and search=", async () => {
+		const value = router();
+		const canonical = await value.resolve("xcsh://documentation/?search=client+side+defense");
+		const alias = await value.resolve("xcsh://documentation/?query=client+side+defense");
+		expect(alias.content).toBe(canonical.content);
+		expect(alias.content).toContain("Client-Side Defense");
+	});
+
+	it("applies source and metadata filters and the limit to query=", async () => {
+		const result = await router().resolve(
+			"xcsh://documentation/?query=client+side+defense&source=www-f5-com&product=client-side-defense&limit=1",
+		);
+		expect(result.content).toContain("Client-Side Defense");
+		expect(result.content).not.toContain("Support article");
+	});
+
+	it.each(["search=x&search=y", "query=x&query=y", "search=x&query=y", "query=x&search=y"])(
+		"rejects multiple search values (%s) with guidance",
+		async params => {
+			await expect(router().resolve(`xcsh://documentation/?${params}`)).rejects.toThrow(
+				"Supply one documentation search value using search= or query=.",
+			);
+		},
+	);
+
+	it.each(["+", encodeURIComponent("é".repeat(257))])("rejects an empty or oversized query= value", async query => {
+		await expect(router().resolve(`xcsh://documentation/?query=${query}`)).rejects.toThrow("1 to 512 UTF-8 bytes");
+	});
+
+	it("allows query= only at the documentation root", async () => {
+		await expect(
+			router().resolve("xcsh://documentation/my-f5-com/K000000001/index.md?query=client+side+defense"),
+		).rejects.toThrow("Documentation search is available only at the root");
+	});
+
 	it("returns reviewed marketing image assets", async () => {
 		const result = await router().resolve(
 			`xcsh://documentation/www-f5-com/products/distributed-cloud-services/client-side-defense/assets/${"b".repeat(64)}.webp`,
@@ -266,7 +301,6 @@ describe("xcsh://documentation", () => {
 	});
 
 	it.each([
-		"xcsh://documentation/?search=x&search=y",
 		"xcsh://documentation/?search=x&unknown=y",
 		"xcsh://documentation/?search=x&source=unknown",
 		"xcsh://documentation/?search=x&limit=0",

@@ -107,6 +107,7 @@ function validateQuery(url: InternalUrl): {
 } {
 	const allowed = new Set([
 		"search",
+		"query",
 		"source",
 		"limit",
 		"product",
@@ -115,12 +116,15 @@ function validateQuery(url: InternalUrl): {
 		"language",
 		"lifecycle",
 	]);
-	if (url.searchParams.has("query")) throw new Error("Use search= to search the pinned documentation.");
+	const searchValues = [...url.searchParams.getAll("search"), ...url.searchParams.getAll("query")];
+	if (searchValues.length > 1) {
+		throw new Error("Supply one documentation search value using search= or query=.");
+	}
 	for (const key of url.searchParams.keys()) {
 		if (!allowed.has(key)) throw new Error(`Unknown documentation parameter: ${key}`);
 		if (url.searchParams.getAll(key).length !== 1) throw new Error(`Duplicate documentation parameter: ${key}`);
 	}
-	const search = url.searchParams.get("search")?.trim();
+	const search = searchValues[0]?.trim();
 	if (search !== undefined && (!search || Buffer.byteLength(search, "utf8") > MAX_QUERY_BYTES)) {
 		throw new Error("Documentation search must contain 1 to 512 UTF-8 bytes");
 	}
@@ -149,7 +153,7 @@ function validateQuery(url: InternalUrl): {
 	const lifecycle = url.searchParams.get("lifecycle") ?? undefined;
 	if (lifecycle !== undefined && !DOCUMENTATION_LIFECYCLES.includes(lifecycle as DocumentationLifecycle))
 		throw new Error(`Invalid documentation lifecycle: ${lifecycle}`);
-	if (!search && [...url.searchParams.keys()].some(key => key !== "search")) {
+	if (!search && url.searchParams.size > 0) {
 		throw new Error("Documentation filters and limit require search");
 	}
 	return {
