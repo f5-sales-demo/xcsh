@@ -1,4 +1,6 @@
 import type { CreateOutcome, CreateQuotaGuard } from "./create-outcome";
+import type { MutationEndpointContract } from "./mutation-contract";
+import type { MutationOutcome } from "./mutation-outcome";
 
 export interface ApiSpecDomainResource {
 	readonly name: string;
@@ -87,6 +89,7 @@ export interface ResolvedKind {
 		delete: string;
 	};
 	validation?: ApiSpecValidationResourceEntry;
+	mutationContract?: (operation: "create" | "update" | "delete") => MutationEndpointContract;
 	validateFields?: (object: Record<string, unknown>, operation: "create" | "update") => ValidationError[];
 }
 
@@ -143,7 +146,7 @@ export interface ResourceError {
 	resourceKind?: string;
 }
 
-export type OperationResult = { createOutcome?: CreateOutcome } & (
+export type OperationResult = { createOutcome?: CreateOutcome; mutationOutcome?: MutationOutcome } & (
 	| { status: "created"; resource: Record<string, unknown>; durationMs: number }
 	| { status: "updated"; resource: Record<string, unknown>; diff: ResourceDiff; durationMs: number }
 	| { status: "unchanged"; resource: Record<string, unknown> }
@@ -163,6 +166,10 @@ export interface HttpTransportRequest {
 export interface HttpTransportResponse {
 	httpStatus: number;
 	body?: Record<string, unknown>;
+	requestId?: string;
+	retryAfter?: string;
+	etag?: string;
+	location?: string;
 }
 
 export interface HttpTransport {
@@ -178,6 +185,8 @@ export interface ResourceClientOptions {
 	transport?: HttpTransport;
 	createQuota?: CreateQuotaGuard;
 	assertCurrent?: () => void;
+	signal?: AbortSignal;
+	tenant?: string;
 }
 
 export type ResourceOperation = "apply" | "create" | "update" | "get" | "delete" | "diff" | "export" | "validate";
@@ -190,6 +199,7 @@ export interface ManifestOperationInput {
 
 export interface ResourceOperationItem {
 	createOutcome?: CreateOutcome;
+	mutationOutcome?: MutationOutcome;
 	index: number;
 	sourcePath?: string;
 	kind?: string;

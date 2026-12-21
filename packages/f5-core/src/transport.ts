@@ -1,4 +1,9 @@
-import type { HttpTransport, HttpTransportRequest, HttpTransportResponse } from "@f5-sales-demo/pi-resource-management";
+import {
+	type HttpTransport,
+	type HttpTransportRequest,
+	type HttpTransportResponse,
+	mutationHttpResponse,
+} from "@f5-sales-demo/pi-resource-management";
 
 /** Every HTTP request gets one attempt. A mutation failure must be reconciled, never replayed. */
 export class SingleAttemptTransport implements HttpTransport {
@@ -18,28 +23,20 @@ export class SingleAttemptTransport implements HttpTransport {
 		const headers = new Headers(request.headers);
 		headers.set("Authorization", `APIToken ${this.token}`);
 		headers.set("Accept", "application/json");
+		const requestId = headers.get("X-Request-ID") ?? crypto.randomUUID();
+		headers.set("X-Request-ID", requestId);
 		if (request.body) headers.set("Content-Type", "application/json");
 		const response = await fetch(request.url, {
 			method: request.method,
-			redirect: "error",
+			redirect: "manual",
 			signal,
 			headers,
 			body: request.body ? JSON.stringify(request.body) : undefined,
 		});
 		if (response.status === 401 || response.status === 403) {
 			await response.body?.cancel();
-			return { httpStatus: response.status, body: {} };
+			return { httpStatus: response.status, body: {}, requestId };
 		}
-		const text = await response.text();
-		let body: unknown;
-		try {
-			body = JSON.parse(text);
-		} catch {
-			// Preserve the HTTP disposition even when the response has no JSON body.
-		}
-		return {
-			httpStatus: response.status,
-			body: body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined,
-		};
+		return mutationHttpResponse(response, requestId);
 	}
 }

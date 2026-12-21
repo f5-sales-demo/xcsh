@@ -83,6 +83,7 @@ describe("runResourceOperation", () => {
 			{ httpStatus: 200, body: { metadata: { name: "one", namespace: "demo" }, spec: manifest("one").spec } },
 			{ httpStatus: 404 },
 			{ httpStatus: 503, body: { message: "Unavailable" } },
+			{ httpStatus: 403 },
 		]);
 		const client = new ResourceClient({
 			apiUrl: "https://example.com",
@@ -104,6 +105,13 @@ describe("runResourceOperation", () => {
 		expect(report.results.map(result => result.name)).toEqual(["one", "two"]);
 		expect(report.results.map(result => result.status)).toEqual(["created", "error"]);
 		expect(report.counts).toEqual({ total: 2, succeeded: 1, failed: 1, created: 1, error: 1 });
+		expect(JSON.parse(formatResourceOperationReport(report, "json"))).toMatchObject({
+			schemaVersion: 1,
+			results: [
+				{ mutationOutcome: { outcome: "verified", verification: { status: 200 } } },
+				{ mutationOutcome: { outcome: "unverified", dispatch: { status: 503 }, verification: { status: 403 } } },
+			],
+		});
 	});
 
 	test("validates without a client or API calls", async () => {

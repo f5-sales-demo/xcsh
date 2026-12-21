@@ -1,14 +1,13 @@
-import { setTimeout as delay } from "node:timers/promises";
-import { configurationMismatch } from "@f5-sales-demo/pi-resource-management";
-import { createBody, type OpenAPISpec } from "@f5-sales-demo/pi-resource-management/immutable-selection";
+import {
+	catalogMutationContract,
+	compareMutationConfiguration,
+	jsonFields as fields,
+	validMutationSegment as pathSegment,
+} from "@f5-sales-demo/pi-resource-management";
+import type { OpenAPISpec } from "@f5-sales-demo/pi-resource-management/immutable-selection";
 import { normalizeApiPath } from "../internal-urls/api-spec-types";
 
-type Fields = Record<string, unknown>;
 type Operation = OpenAPISpec["paths"][string][string];
-
-function fields(value: unknown): Fields | undefined {
-	return value && typeof value === "object" && !Array.isArray(value) ? (value as Fields) : undefined;
-}
 
 type WriteMethod = "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -18,18 +17,12 @@ interface ReadbackRoute {
 	method: WriteMethod;
 	spec: OpenAPISpec;
 	write: Operation;
-	notFound: boolean;
+	read: Operation;
 }
 
 export interface MutationReadback {
 	outcome: "verified" | "mismatch" | "unavailable";
 	attempts: number;
-	status?: number;
-	reason?: string;
-}
-
-export interface MutationPreflight {
-	outcome: "present" | "absent" | "unavailable";
 	status?: number;
 	reason?: string;
 }
@@ -57,12 +50,11 @@ function routes(): ReadbackRoute[] {
 			if (!namespace || !placeholder.test(last) || namespace === last || !operations.get) continue;
 			const readCollection = readPath.slice(0, -1);
 			const create = normalized.get(readCollection.join("/"))?.post;
-			const notFound = Object.hasOwn(fields(operations.get.responses) ?? {}, "404");
-			if (create)
-				result.push({ writePath: readCollection, readPath, method: "POST", spec, write: create, notFound });
+			const read = operations.get;
+			if (create) result.push({ writePath: readCollection, readPath, method: "POST", spec, write: create, read });
 			for (const method of ["PUT", "PATCH", "DELETE"] as const) {
 				const write = operations[method.toLowerCase()];
-				if (write) result.push({ writePath: readPath, readPath, method, spec, write, notFound });
+				if (write) result.push({ writePath: readPath, readPath, method, spec, write, read });
 			}
 		}
 	}
@@ -70,14 +62,23 @@ function routes(): ReadbackRoute[] {
 	return result;
 }
 
-function pathSegment(value: string): boolean {
-	return Boolean(value) && !/[\\/\p{Cc}]/u.test(value) && value !== "." && value !== "..";
-}
-
-export function mutationReadbackTarget(method: string, url: string, resolvedPath: string, payload: string | undefined) {
+export function mutationReadbackTarget(
+	method: string,
+	apiBase: string,
+	resolvedPath: string,
+	payload: string | undefined,
+) {
 	const path = resolvedPath.split(/[?#]/, 1)[0]!.replace(/\/+$/, "");
 	const namespace = resourceNamespace.exec(path)?.[1];
-	if (method === "GET" || URL.parse(url)?.pathname.replace(/\/+$/, "") !== path) return;
+	const base = URL.parse(apiBase);
+	const url = URL.parse(apiBase + resolvedPath);
+	if (
+		method === "GET" ||
+		!base ||
+		url?.origin !== base.origin ||
+		url.pathname.replace(/\/+$/, "") !== base.pathname.replace(/\/+$/, "") + path
+	)
+		return;
 	if (method === "POST" && path === "/api/web/namespaces") {
 		const body = fields(JSON.parse(payload ?? "null"));
 		const name = fields(body?.metadata)?.name;
@@ -90,8 +91,7 @@ export function mutationReadbackTarget(method: string, url: string, resolvedPath
 			resource,
 			readPath: `${path}/${encodeURIComponent(identity.name)}`,
 			notFound: true,
-			body,
-			plainBody: true,
+			compare: compareMutationConfiguration(body),
 		};
 	}
 	if (!namespace) return;
@@ -126,161 +126,27 @@ export function mutationReadbackTarget(method: string, url: string, resolvedPath
 	if (route.spec.paths[readPath]?.get && route.readPath.join("/") !== readPath) {
 		return { identity, resource, problem: "A different documented GET occupies the resolved resource path." };
 	}
+	const contract = catalogMutationContract(route.spec, route.read, route.write);
 	if (method === "DELETE") {
-		return route.notFound
-			? { identity, resource, readPath, notFound: true }
+		return contract.notFound
+			? { identity, resource, readPath, notFound: true, ifMatch: contract.ifMatch }
 			: { identity, resource, problem: "The named GET has no documented HTTP 404 response." };
 	}
-	const content = fields(route.write.requestBody?.content);
-	const schema = fields(fields(content?.["application/json"])?.schema);
-	if (!body || !schema)
+	if (!body || !contract.compare)
 		return { identity, resource, problem: "The write has no readable configuration payload or schema." };
-	return { identity, resource, readPath, notFound: route.notFound, spec: route.spec, schema, body };
-}
-
-type Target = NonNullable<ReturnType<typeof mutationReadbackTarget>>;
-type NamedRead = (path: string, signal: AbortSignal) => Promise<Response>;
-const MAX_ATTEMPTS = 5;
-const READBACK_MS = 8_000;
-
-export async function inspectMutationState(
-	target: Target,
-	fetchRead: NamedRead,
-	signal: AbortSignal,
-): Promise<MutationPreflight> {
-	if (!target.readPath) return { outcome: "unavailable", reason: target.problem };
-	let status: number | undefined;
-	try {
-		signal.throwIfAborted();
-		const response = await fetchRead(target.readPath, signal);
-		status = response.status;
-		if (!response.ok || response.redirected) {
-			await response.body?.cancel().catch(() => {});
-			signal.throwIfAborted();
-			if (status === 404 && target.notFound && !response.redirected) return { outcome: "absent", status };
-			const reason = response.redirected
-				? "The named GET followed a redirect."
-				: `The named GET returned HTTP ${status}.`;
-			return { outcome: "unavailable", status, reason };
-		}
-		const metadata = fields(fields(await response.json())?.metadata);
-		signal.throwIfAborted();
-		if (
-			metadata?.name === target.identity.name &&
-			(target.identity.namespace === undefined || metadata?.namespace === target.identity.namespace)
-		)
-			return { outcome: "present", status };
-		return {
-			outcome: "unavailable",
-			status,
-			reason: "The named GET did not confirm the requested name and namespace.",
-		};
-	} catch {
-		const reason = signal.aborted
-			? "The named GET was cancelled or timed out."
-			: status === undefined
-				? "The named GET failed before an HTTP response."
-				: "The named GET did not return usable resource identity.";
-		return { outcome: "unavailable", status, reason };
-	}
-}
-
-export async function verifyMutation(
-	target: Target,
-	fetchRead: NamedRead,
-	deadline: AbortSignal,
-	callerSignal?: AbortSignal,
-): Promise<MutationReadback> {
-	if (!target.readPath) return { outcome: "unavailable", attempts: 0, reason: target.problem };
-	const signal = AbortSignal.any([deadline, AbortSignal.timeout(READBACK_MS)]);
-	const expires = performance.now() + READBACK_MS;
-	let status: number | undefined;
-	let attempts = 0;
-	let outcome: MutationReadback["outcome"] = "unavailable";
-	let reason = "Readback did not complete.";
-	try {
-		const expected = target.plainBody
-			? target.body
-			: target.schema && fields(createBody(target.body, target.schema, target.spec));
-		if (target.schema && !expected) {
-			return { outcome: "unavailable", attempts, reason: "The requested configuration could not be compared." };
-		}
-		while (attempts < MAX_ATTEMPTS) {
-			signal.throwIfAborted();
-			attempts++;
-			let waitMs = 400 * 2 ** (attempts - 1);
-			try {
-				status = undefined;
-				outcome = "unavailable";
-				const response = await fetchRead(target.readPath, signal);
-				status = response.status;
-				if (!response.ok) {
-					await response.body?.cancel().catch(() => {});
-					signal.throwIfAborted();
-					if (status === 404 && target.notFound) {
-						if (!expected) return { outcome: "verified", attempts, status };
-						outcome = "mismatch";
-						reason = "The named resource was absent.";
-					} else {
-						reason = `The named GET returned HTTP ${status}.`;
-						if (status !== 408 && status !== 429 && status < 500) break;
-						const retryAfter = response.headers.get("retry-after");
-						if (retryAfter) {
-							const serverDelay = /^\d+$/.test(retryAfter)
-								? Number(retryAfter) * 1000
-								: Date.parse(retryAfter) - Date.now();
-							if (Number.isFinite(serverDelay)) waitMs = Math.max(waitMs, serverDelay);
-						}
-					}
-				} else {
-					const object = fields(await response.json().catch(() => undefined));
-					signal.throwIfAborted();
-					const metadata = fields(object?.metadata);
-					if (
-						!object ||
-						typeof metadata?.name !== "string" ||
-						(target.identity.namespace !== undefined && typeof metadata.namespace !== "string")
-					) {
-						reason = "The named GET did not return usable resource identity.";
-						break;
-					}
-					outcome = "mismatch";
-					if (
-						metadata.name !== target.identity.name ||
-						(target.identity.namespace !== undefined && metadata.namespace !== target.identity.namespace)
-					) {
-						reason = "The returned name or namespace differed from the requested identity.";
-						break;
-					}
-					reason = "The named resource was still present.";
-					if (expected) {
-						const writable = target.schema
-							? createBody(object.create_form ?? object, target.schema, target.spec)
-							: object;
-						const mismatch = configurationMismatch(writable, expected);
-						if (!mismatch) return { outcome: "verified", attempts, status };
-						reason = `The requested writable field ${mismatch} differed or was missing.`;
-					}
-				}
-			} catch {
-				signal.throwIfAborted();
-				outcome = "unavailable";
-				reason =
-					status === undefined
-						? "The named GET failed before an HTTP response."
-						: "The returned configuration could not be compared.";
-				if (status !== undefined) break;
-			}
-			if (attempts === MAX_ATTEMPTS || performance.now() + waitMs >= expires) break;
-			await delay(waitMs, undefined, { signal });
-		}
-	} catch {
-		outcome = "unavailable";
-		reason = callerSignal?.aborted
-			? "Readback was cancelled."
-			: signal.aborted
-				? "Readback reached its deadline."
-				: "The requested configuration could not be compared.";
-	}
-	return { outcome, attempts, status, reason };
+	const form = resource === "certificates" ? "replace_form" : undefined;
+	return {
+		identity,
+		resource,
+		readPath: form ? readPath + "?response_format=2" : readPath,
+		notFound: contract.notFound,
+		ifMatch: contract.ifMatch,
+		compare: contract.compare(body, form),
+		prepareMerge:
+			contract.merge &&
+			((current: Record<string, unknown>) => {
+				const outgoing = contract.merge!(current, body);
+				return { outgoing, compare: contract.compare!(outgoing, form) };
+			}),
+	};
 }

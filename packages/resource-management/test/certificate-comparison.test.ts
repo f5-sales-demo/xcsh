@@ -27,16 +27,22 @@ const manifest: ResourceManifest = {
 };
 function fixture(options: { changed?: boolean; status?: number; wrapped?: boolean } = {}) {
 	const calls: Array<{ method: string; url: string }> = [];
+	let updated = false;
 	const transport: HttpTransport = {
 		async request(req) {
 			calls.push({ method: req.method, url: req.url });
 			if (options.status) return { httpStatus: options.status, body: {} };
+			if (req.method === "PUT") {
+				updated = true;
+				return { httpStatus: 200 };
+			}
 			const comparison = new URL(req.url).searchParams.get("response_format") === "2";
 			const complete = {
 				metadata,
-				spec: options.changed
-					? { ...spec, private_key: { blindfold_secret_info: { location: "string:///b2xk" } } }
-					: spec,
+				spec:
+					options.changed && !updated
+						? { ...spec, private_key: { blindfold_secret_info: { location: "string:///b2xk" } } }
+						: spec,
 			};
 			return {
 				httpStatus: 200,
@@ -73,7 +79,7 @@ describe("certificate manifest comparisons", () => {
 	test("a changed encrypted location still requires replacement", async () => {
 		const { client, calls } = fixture({ changed: true });
 		expect((await client.apply(manifest, resolved)).status).toBe("updated");
-		expect(calls.map(call => call.method)).toEqual(["GET", "PUT"]);
+		expect(calls.map(call => call.method)).toEqual(["GET", "PUT", "GET"]);
 	});
 	test("dry run and diff expose changed ciphertext without writing", async () => {
 		const { client, calls } = fixture({ changed: true });

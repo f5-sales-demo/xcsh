@@ -114,6 +114,7 @@ export async function runResourceCli(args: ResourceCliArgs): Promise<void> {
 			client = new ResourceClient({
 				apiUrl,
 				apiToken: env.apiToken,
+				tenant: tenant?.tenantId,
 				namespace: env.defaultNamespace ?? "",
 				transport,
 				createQuota: new CreateQuotaPreflight(apiUrl, quotaTransport),

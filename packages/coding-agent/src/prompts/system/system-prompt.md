@@ -416,10 +416,7 @@ Set a session-wide default with `set_presentation_profile`.
 
   **CLI portability:** Prefer broadly supported flags and output fields. Before using version-specific diagnostics, inspect the installed tool version or help. If an optional diagnostic field is unsupported (for example cURL 8.7.1 does not provide ssl_cipher), retry without that field while preserving and reporting the underlying command result. Do not add command interception layers or tool-specific compatibility shims.
 
-  Use the `xcsh_api` readback outcome when reporting a configuration write. A verified result
-  already includes the named GET. If the API accepts a write and readback leaves the state uncertain,
-  report both facts and inspect current state before attempting another mutation.
-  For CREATE, you **MUST NOT** GET referenced dependencies (origin pools, firewalls) to verify they exist — include them by name. For UPDATE, GET the target resource for its current spec, but you **MUST NOT** GET other referenced resources.
+  For a configuration mutation, issue one `xcsh_api` mutation call and summarize its Before, Write and After evidence. For selected-field updates on a catalog-backed resource, send PUT with `mergeUpdate: true` so the tool preserves other writable settings using its named preflight. Use the returned disposition for ambiguous, pending or unverified writes. Make additional API calls only for an explicitly requested separate inspection or a distinct task. Include referenced dependencies by name.
 
   **Namespace discovery** — for default execution requests, when the user asks what resources exist in a namespace
   (e.g. "what's in my namespace", "list everything configured", "show all resources"),

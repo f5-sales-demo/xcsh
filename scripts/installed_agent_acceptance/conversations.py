@@ -92,6 +92,14 @@ def check_calls(
         for entry in message["content"]
         if entry["type"] == "toolCall"
     ]
+    if turn.strict_mutation:
+        api_calls = [entry for entry in calls if entry["name"] == "xcsh_api"]
+        require(
+            len(api_calls) == 1
+            and api_calls[0]["arguments"].get("method")
+            == turn.calls[0].arguments["method"],
+            "mutation turn must issue one model mutation and zero model GETs",
+        )
     results = {
         message["toolCallId"]: message
         for message in messages
@@ -236,6 +244,7 @@ class ConversationRun:
             else ConversationFixture(self.private, options, self.case)
         )
         self.scripted = options.backend == "deterministic" and model is None
+        self.mutation_turns: list[Json] = []
         self.check = "profile"
         self.provider_diagnostic: Json | None = None
 
@@ -350,6 +359,8 @@ class ConversationRun:
             finally:
                 if not self.scripted:
                     shutil.rmtree(self.private)
+        if self.mutation_turns:
+            receipt["mutationTurns"] = self.mutation_turns
         if named_probe_turns:
             receipt["acceptedNamedProbeTurns"] = named_probe_turns
         return receipt
@@ -570,6 +581,21 @@ class ConversationRun:
             )
         self.check = "workspace-effects"
         check_workspace(cwd, before, turn, self.fixture.facts["file"])
+        if turn.strict_mutation:
+            self.mutation_turns.append(
+                {
+                    "turn": index,
+                    "modelMutationCalls": 1,
+                    "modelVerificationGets": 0,
+                    "requests": [
+                        {"method": event["method"], "status": event["status"]}
+                        for event in events
+                        if event["method"] != "HEAD"
+                    ],
+                    "collapsedCard": True,
+                    "expandedCard": True,
+                }
+            )
         return extra_read is not None
 
 
@@ -665,7 +691,9 @@ def check_exchanges(
         "request used the wrong context credential",
     )
     context_lookup = (
-        implicit_namespace_probe(turn, messages, events) if provider else None
+        implicit_namespace_probe(turn, messages, events)
+        if provider and not turn.strict_mutation
+        else None
     )
     transport = [
         (index, event)

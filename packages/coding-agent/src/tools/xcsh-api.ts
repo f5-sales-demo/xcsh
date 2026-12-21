@@ -3,10 +3,23 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentTool, AgentToolResult } from "@f5-sales-demo/pi-agent-core";
-import { type CreateOutcome, runVerifiedCreate } from "@f5-sales-demo/pi-resource-management";
+import {
+	type CreateOutcome,
+	type HttpTransportResponse,
+	jsonFields,
+	legacyCreateOutcome,
+	type MutationObservation,
+	type MutationOutcome,
+	type MutationPreflight,
+	mutationDisposition,
+	mutationHttpResponse,
+	mutationReadHeaders,
+	observeMutation,
+	runVerifiedMutation,
+} from "@f5-sales-demo/pi-resource-management";
 import { prompt } from "@f5-sales-demo/pi-utils";
 import { validateXcshApiCredentials } from "@f5-sales-demo/pi-utils/xcsh-auth";
-import { CreateQuotaPreflight, quotaKindForCreatePath } from "@f5-sales-demo/xcsh-f5-core";
+import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 import { type Static, Type } from "@sinclair/typebox";
 import { mutationContract, objectValue } from "../internal-urls/immutable-selection";
 import xcshApiDescription from "../prompts/tools/xcsh-api.md" with { type: "text" };
@@ -46,13 +59,7 @@ import type { ToolSession } from ".";
 import { humanizeResourceType } from "./render-utils";
 import { xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
 import { XcApiReadScope } from "./xcsh-api-read-scope";
-import {
-	inspectMutationState,
-	type MutationPreflight,
-	type MutationReadback,
-	mutationReadbackTarget,
-	verifyMutation,
-} from "./xcsh-api-readback";
+import { type MutationReadback, mutationReadbackTarget } from "./xcsh-api-readback";
 import { checkImmutableMutation } from "./xcsh-api-replacement";
 import {
 	CONNECTED_ACCOUNT_UNAVAILABLE,
@@ -178,6 +185,9 @@ const xcshApiSchema = Type.Object({
 		}),
 	),
 	payload: Type.Optional(Type.Unknown({ description: "JSON body for POST/PUT/PATCH/DELETE requests" })),
+	mergeUpdate: Type.Optional(
+		Type.Boolean({ description: "Merge PUT fields into current writable settings before dispatch." }),
+	),
 	trace: Type.Optional(
 		Type.Object(
 			{
@@ -272,6 +282,7 @@ export interface XcshApiToolDetails {
 	/** Human-readable resource label, e.g. "load balancer 'rm-headers'". */
 	resourceLabel?: string;
 	mutationPreflight?: MutationPreflight;
+	mutationOutcome?: MutationOutcome;
 	createOutcome?: CreateOutcome;
 	writeAttempted?: false;
 	mutationReadback?: MutationReadback;
@@ -1133,8 +1144,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				params.contextName !== undefined ||
 				params.creator !== undefined ||
 				params.auth === "scim" ||
-				(params.method !== "GET" && params.method !== "POST") ||
+				!scope.allowsMethod(params.method) ||
 				params.onImmutableSelectionChange ||
+				(params.mergeUpdate && !scope.healthcheck) ||
 				params.replacementId ||
 				[
 					params.params?.namespace,
@@ -1510,7 +1522,12 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		};
 		const timeoutSignal = AbortSignal.timeout(30_000);
 		const fetchSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-		const init: RequestInit = { method: params.method, headers, signal: fetchSignal };
+		const init: RequestInit = {
+			method: params.method,
+			headers,
+			signal: fetchSignal,
+			...(params.method !== "GET" && !query && { redirect: "manual" }),
+		};
 
 		let resolvedPayload: string | undefined;
 		if (params.payload && params.method !== "GET") {
@@ -1549,25 +1566,46 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			resolvedPath: resolvedDisplayPath,
 			scope,
 		};
+		const mutationPath = resolvedPath.split("?", 1)[0]!;
+		if (params.method !== "GET" && !query) {
+			const base = URL.parse(apiBase);
+			const parsed = URL.parse(url);
+			if (
+				!base ||
+				parsed?.origin !== base.origin ||
+				parsed.hash ||
+				parsed.pathname !== base.pathname.replace(/\/+$/, "") + mutationPath
+			)
+				return this.#errorResult("The write route did not resolve to the admitted API path. No write was sent.");
+		}
+
 		let target: ReturnType<typeof mutationReadbackTarget>;
 		if (params.method !== "GET" && !query) {
 			try {
-				target = mutationReadbackTarget(params.method, url, resolvedPath, resolvedPayload);
+				target = mutationReadbackTarget(params.method, apiBase, resolvedPath, resolvedPayload);
 			} catch {
 				return this.#errorResult(
 					"Could not resolve the named GET from the embedded API catalog. No write was sent.",
 				);
 			}
 		}
-		const fetchNamed = (path: string, signal: AbortSignal) =>
+		if (
+			params.mergeUpdate &&
+			(params.method !== "PUT" || !target?.prepareMerge || params.onImmutableSelectionChange || params.replacementId)
+		)
+			return this.#errorResult(
+				"Merging settings requires a catalog-backed PUT without replacement options. No write was sent.",
+			);
+		const fetchNamed = (path: string, signal: AbortSignal, requestId = crypto.randomUUID()) =>
 			this.#fetch(apiBase, `${apiBase}${path}`, {
 				method: "GET",
 				headers: {
 					Authorization: `APIToken ${apiToken}`,
 					Accept: "application/json",
-					"X-Request-ID": crypto.randomUUID(),
+					"X-Request-ID": requestId,
+					...mutationReadHeaders,
 				},
-				redirect: "error",
+				redirect: "manual",
 				signal,
 			});
 		const assertCurrent = () => {
@@ -1583,24 +1621,53 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			)
 				throw new Error("The active XC scope changed.");
 		};
+		const quotaReads: NonNullable<MutationOutcome["quotaReads"]> = [];
 		const createQuota = () =>
 			new CreateQuotaPreflight(
 				apiBase,
 				{
 					request: async request => {
-						const response = await fetchNamed(new URL(request.url).pathname, request.signal ?? fetchSignal);
-						return {
-							httpStatus: response.status,
-							body: await response
-								.json()
-								.then(objectValue)
-								.catch(() => undefined),
-						};
+						if (!request.url.startsWith(apiBase + "/api/"))
+							throw new Error("Quota request left the admitted tenant.");
+						const quotaId = crypto.randomUUID();
+						try {
+							const response = await fetchNamed(
+								request.url.slice(apiBase.length),
+								request.signal ?? fetchSignal,
+								quotaId,
+							);
+							quotaReads.push({ requestId: quotaId, status: response.status });
+							return {
+								httpStatus: response.status,
+								body: await response
+									.json()
+									.then(objectValue)
+									.catch(() => undefined),
+							};
+						} catch {
+							quotaReads.push({ requestId: quotaId, status: 0 });
+							throw new Error("The quota read failed.");
+						}
 					},
 				},
 				signal,
 			);
-		let mutationPreflight: MutationPreflight | undefined;
+		const operation = params.method === "POST" ? "create" : params.method === "DELETE" ? "delete" : "update";
+		const mutationTarget = {
+			tenant: tenant?.tenantId ?? scope.tenant ?? URL.parse(apiBase)?.hostname ?? "unknown",
+			path: mutationPath,
+			...(target?.identity ?? { namespace: xcshPathNamespace(resolvedPath) }),
+		};
+		let before: MutationObservation | undefined;
+		let merged: ReturnType<NonNullable<NonNullable<typeof target>["prepareMerge"]>> | undefined;
+		const prepareMerge = target?.prepareMerge;
+		const mergePayload =
+			params.mergeUpdate && prepareMerge
+				? (current: Record<string, unknown>) => {
+						merged = prepareMerge(current);
+						return merged.outgoing;
+					}
+				: undefined;
 		if (params.method === "PUT") {
 			try {
 				const { API_SPEC_DATA } = require("../internal-urls/api-spec-index.generated") as {
@@ -1622,8 +1689,14 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						headers,
 						signal,
 						createQuota: createQuota(),
-						onCurrentVerified: status => {
-							mutationPreflight = { outcome: "present", status };
+						mergePayload,
+						onCurrentVerified: (status, body, requestId, etag) => {
+							if (target?.readPath === resolvedPath)
+								before = observeMutation(
+									{ httpStatus: status, body, requestId, etag },
+									target.identity,
+									target.notFound ?? false,
+								);
 						},
 						stateDir: process.env.XCSH_REPLACEMENT_STATE_DIR,
 						contextMatches: () => {
@@ -1651,122 +1724,124 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			return this.#errorResult(
 				"Immutable replacement options require the original PUT resource path; no mutation was sent.",
 			);
+		const invalidateInventory = async () => {
+			const namespace = /^\/api\/config\/namespaces\/([^/]+)\//.exec(resolvedPath)?.[1];
+			if (namespace)
+				await Bun.write(
+					path.join(os.tmpdir(), "xcsh-batch-" + namespace + ".json"),
+					JSON.stringify({ ts: 0 }),
+				).catch(() => {});
+		};
+		const genericMutation = params.method !== "GET" && !query;
+		let genericDispatched = false;
 		try {
-			if (
-				params.method === "POST" &&
-				!query &&
-				(target ||
-					quotaKindForCreatePath(resolvedPath) ||
-					/^\/api\/config\/(?:dns\/)?namespaces\/[^/]+\/[^/]+$/.test(resolvedDisplayPath))
-			) {
-				const readTarget = target;
-				let mutationReadback: MutationReadback | undefined;
-				let raw = "";
-				let statusText = "";
-				const createOutcome = await runVerifiedCreate({
-					path: resolvedPath,
-					quota: createQuota(),
+			if (target) {
+				const verb = operation === "create" ? "Created" : operation === "delete" ? "Deleted" : "Updated";
+				const resourceLabel = target.identity.name
+					? humanizeResourceType(target.resource) + " " + target.identity.name
+					: resolvedDisplayPath;
+				let writeResponse: HttpTransportResponse | undefined;
+				const { evidence } = await runVerifiedMutation({
+					operation,
+					target: mutationTarget,
+					before,
+					signal,
 					assertCurrent,
-					probe: async () => {
-						const observation = readTarget
-							? await inspectMutationState(
-									readTarget,
-									fetchNamed,
-									signal ? AbortSignal.any([signal, AbortSignal.timeout(8_000)]) : AbortSignal.timeout(8_000),
-								)
-							: { outcome: "unavailable" as const, reason: "The catalog did not establish a named GET." };
-						mutationPreflight ??= observation;
-						return observation;
-					},
-					write: async () => {
-						const response = await this.#fetch(apiBase, url, { ...init, redirect: "error" });
-						statusText = response.statusText;
-						raw = await response.text().catch(() => "");
-						let body: Record<string, unknown> | undefined;
+					problem: target.problem,
+					ifMatch: target.ifMatch,
+					compare: target.compare && (resource => (merged?.compare ?? target.compare!)(resource)),
+					prepare:
+						mergePayload &&
+						(current => {
+							if (!merged) mergePayload(current);
+						}),
+					unchanged: mergePayload && (current => merged?.compare(current) === undefined),
+					quota: operation === "create" ? createQuota() : undefined,
+					writeRequestId: requestId,
+					read: async readSignal => {
+						const readId = crypto.randomUUID();
 						try {
-							body = objectValue(JSON.parse(raw));
-						} catch {}
-						return { httpStatus: response.redirected ? 0 : response.status, body };
+							const response = await mutationHttpResponse(
+								await fetchNamed(target.readPath!, readSignal, readId),
+								readId,
+							);
+							if (target.resource === "certificates")
+								response.body = jsonFields(response.body?.replace_form) ?? response.body;
+							return observeMutation(response, target.identity, target.notFound ?? false);
+						} catch {
+							return observeMutation({ httpStatus: 0, requestId: readId }, target.identity, false);
+						}
 					},
-					verify: async () => {
-						mutationReadback = await verifyMutation(
-							readTarget!,
-							fetchNamed,
-							signal ?? new AbortController().signal,
-							signal,
+					write: async conditions => {
+						writeResponse = await mutationHttpResponse(
+							await this.#fetch(apiBase, url, {
+								...init,
+								...(merged && { body: JSON.stringify(merged.outgoing) }),
+								headers: { ...headers, ...conditions },
+							}),
+							requestId,
 						);
-						return { verified: mutationReadback.outcome === "verified", reason: mutationReadback.reason };
+						return writeResponse;
 					},
 				});
-				const resourceLabel = readTarget?.identity.name
-					? `${humanizeResourceType(readTarget.resource)} ${readTarget.identity.name}`
-					: resolvedDisplayPath;
-				const created = createOutcome.outcome === "created";
-				if (createOutcome.attempted) {
-					const namespace = /^\/api\/config\/namespaces\/([^/]+)\//.exec(resolvedPath)?.[1];
-					if (namespace)
-						await Bun.write(`${os.tmpdir()}/xcsh-batch-${namespace}.json`, JSON.stringify({ ts: 0 })).catch(
-							() => {},
-						);
-				}
+				if (quotaReads.length) evidence.quotaReads = quotaReads;
+				if (evidence.dispatch.disposition !== "skipped") await invalidateInventory();
+				const verification = evidence.verification;
 				const detail: XcshApiToolDetails = {
 					...requestDetails,
-					status: createOutcome.status ?? 0,
+					status:
+						evidence.dispatch.status ??
+						(evidence.dispatch.disposition === "skipped" ? evidence.preflight?.status : undefined) ??
+						0,
 					durationMs: Math.round(performance.now() - startMs),
 					resourceLabel,
 					resolvedPayload,
-					createOutcome,
-					mutationPreflight,
-					mutationReadback,
-					...(!createOutcome.attempted && { writeAttempted: false }),
-					...(created && { mutationVerb: "Created" }),
+					mutationOutcome: evidence,
+					...(operation === "create" && { createOutcome: legacyCreateOutcome(evidence) }),
+					...(evidence.preflight && {
+						mutationPreflight: {
+							outcome: evidence.preflight.outcome,
+							status: evidence.preflight.status,
+							...(evidence.preflight.reason && { reason: evidence.preflight.reason }),
+						},
+					}),
+					...(verification && {
+						mutationReadback: {
+							outcome:
+								verification.outcome === "concurrent" || verification.outcome === "pending"
+									? "unavailable"
+									: verification.outcome,
+							attempts: verification.attempts,
+							status: verification.status,
+							...(verification.reason && { reason: verification.reason }),
+						},
+					}),
+					...(evidence.dispatch.disposition === "skipped" && { writeAttempted: false }),
+					...(evidence.outcome === "verified" && { mutationVerb: verb }),
 				};
-				const summary = created
-					? `Created ${resourceLabel}. Requested configuration verified by readback (HTTP ${mutationReadback?.status}).`
-					: createOutcome.message;
-				const text = created
-					? [
-							`${createOutcome.status} ${statusText}`,
-							raw,
-							[summary, ...(createOutcome.warnings ?? [])].join("\n"),
-						].join("\n\n")
-					: summary;
+				const summary =
+					evidence.outcome === "verified"
+						? (evidence.dispatch.disposition === "ambiguous" ? resourceLabel : verb + " " + resourceLabel) +
+							". " +
+							evidence.message
+						: evidence.message;
+				const diagnostics =
+					evidence.outcome === "rejected" && writeResponse?.body ? JSON.stringify(writeResponse.body) : "";
 				return {
-					content: [{ type: "text", text }],
+					content: [
+						{
+							type: "text",
+							text: [summary, diagnostics, ...(evidence.warnings ?? [])].filter(Boolean).join("\n\n"),
+						},
+					],
 					details: detail,
-					isError: (!created && createOutcome.outcome !== "duplicate") || undefined,
+					isError: (evidence.outcome !== "verified" && evidence.outcome !== "unchanged") || undefined,
 				};
 			}
-
-			if (target) {
-				mutationPreflight ??= await inspectMutationState(target, fetchNamed, fetchSignal);
-				const { outcome, status, reason } = mutationPreflight;
-				const skipped = {
-					...requestDetails,
-					status: status ?? 0,
-					durationMs: Math.round(performance.now() - startMs),
-					mutationPreflight,
-					writeAttempted: false as const,
-				};
-				if (outcome === "unavailable")
-					return this.#errorResult(
-						`Could not confirm the resource state. ${reason ?? ""} No write was sent.`,
-						skipped,
-					);
-				if (params.method !== "POST" && outcome === "absent") {
-					if (params.method === "DELETE")
-						return {
-							content: [
-								{
-									type: "text",
-									text: "Already absent. The named GET confirmed HTTP 404. No delete request was sent.",
-								},
-							],
-							details: skipped,
-						};
-					return this.#errorResult("The named resource does not exist. No update request was sent.", skipped);
-				}
+			if (genericMutation) {
+				assertCurrent();
 				fetchSignal.throwIfAborted();
+				genericDispatched = true;
 			}
 			let response = await this.#fetch(apiBase, url, init);
 
@@ -1783,9 +1858,8 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				}
 			}
 
-			const readbackProblem = target && response.redirected ? "The write response followed a redirect." : undefined;
 			const raw = await response.text().catch((error: unknown) => {
-				if (target || readbackProblem) return "";
+				if (genericMutation) return "";
 				throw error;
 			});
 			const durationMs = Math.round(performance.now() - startMs);
@@ -1817,9 +1891,31 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				contentType: contentType || undefined,
 				retried: retried || undefined,
 				resolvedPayload,
-				...(mutationPreflight && { mutationPreflight }),
 			};
 
+			if (genericMutation) {
+				const disposition = mutationDisposition(response.redirected ? undefined : response.status);
+				const message = "Verification unavailable. The catalog did not establish a named verification route.";
+				detail.mutationOutcome = {
+					operation,
+					target: mutationTarget,
+					outcome: "unavailable",
+					message,
+					dispatch: { disposition, status: response.status, requestId },
+				};
+				if (disposition === "acknowledged" || disposition === "accepted") {
+					await invalidateInventory();
+					detail.mutationVerb =
+						operation === "create" ? "Created" : operation === "delete" ? "Deleted" : "Updated";
+					const fields = resolvedDisplayPath.split("/").filter(Boolean);
+					const name = operation === "create" ? jsonFields(parsedBody?.metadata)?.name : fields.at(-1);
+					const kind = fields.at(operation === "create" ? -1 : -2);
+					detail.resourceLabel =
+						typeof name === "string" && kind ? humanizeResourceType(kind) + " " + name : resolvedDisplayPath;
+				}
+				if (response.redirected || (response.status >= 300 && response.status < 400))
+					return this.#errorResult(statusLine + "\n\nThe redirect was rejected. " + message, detail);
+			}
 			const invalidWindow =
 				query &&
 				(response.status === 400 || response.status === 422 || response.status >= 500) &&
@@ -1845,65 +1941,11 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				}
 				return this.#errorResult(`${statusLine}\n\n${bodyText}\n\n${errorCodePrefix}${guidance}`, detail);
 			}
-			if (response.ok && params.method !== "GET" && !query) {
-				// Invalidate batch cache so subsequent namespace queries reflect the mutation
-				const nsMatch = resolvedPath.match(/\/api\/config\/namespaces\/([^/]+)\//);
-				if (nsMatch?.[1]) {
-					const nsCachePath = `${os.tmpdir()}/xcsh-batch-${nsMatch[1]}.json`;
-					await Bun.write(nsCachePath, JSON.stringify({ ts: 0 })).catch(() => {});
-				}
-				const verb = params.method === "DELETE" ? "Deleted" : params.method === "POST" ? "Created" : "Updated";
-				const pathSegs = resolvedDisplayPath.split("/").filter(Boolean);
-				let resourceLabel: string;
-				if (params.method === "POST") {
-					const rawType = pathSegs.at(-1) ?? "";
-					const meta = parsedBody?.metadata as Record<string, unknown> | undefined;
-					const name = typeof meta?.name === "string" ? meta.name : null;
-					resourceLabel = name ? `${humanizeResourceType(rawType)} ${name}` : resolvedPath;
-				} else {
-					const name = pathSegs.at(-1) ?? "";
-					const rawType = pathSegs.at(-2) ?? "";
-					resourceLabel = name && rawType ? `${humanizeResourceType(rawType)} ${name}` : resolvedPath;
-				}
-				detail.mutationVerb = verb;
-				detail.resourceLabel = resourceLabel;
-
-				if (readbackProblem) {
-					detail.mutationReadback = { outcome: "unavailable", attempts: 0, reason: readbackProblem };
-				} else if (target) {
-					if (target.identity.name) {
-						detail.resourceLabel = `${humanizeResourceType(target.resource)} ${target.identity.name}`;
-					}
-					detail.mutationReadback = await verifyMutation(target, fetchNamed, fetchSignal, signal);
-				}
-				detail.durationMs = Math.round(performance.now() - startMs);
-				const verification = detail.mutationReadback;
-				if (verification && verification.outcome !== "verified") {
-					return this.#errorResult(
-						`${statusLine}\n\n${bodyText}\n\nF5 XC accepted the write to ${detail.resourceLabel}. ${verification.outcome === "mismatch" ? "Readback differed from the requested state." : "Readback could not establish the requested state."} ${verification.reason ?? ""} Inspect current state before attempting another mutation.`,
-						detail,
-					);
-				}
-				const summary = verification
-					? `${verb} ${detail.resourceLabel}. ${verb === "Deleted" ? "Absence" : "Requested configuration"} verified by readback (HTTP ${verification.status}). Use this result when summarizing the write.`
-					: `${verb} ${resourceLabel}. The API accepted the request.`;
-				const before = mutationPreflight
-					? `The named resource was ${mutationPreflight.outcome} before the write (HTTP ${mutationPreflight.status}).\n`
-					: "";
-
-				return {
-					content: [
-						{
-							type: "text",
-							text: `${statusLine}\n\n${bodyText}\n\n${before}${summary}`,
-						},
-					],
-					details: detail,
-				};
-			}
-
 			const itemCountSummary = itemCount === undefined ? "" : `\n\nItem count: ${itemCount}`;
 			if (query && response.ok) detail.queryCoverage = xcshQueryCollectionCoverage(query, objectValue(parsedBody));
+			const mutationSummary = detail.mutationOutcome
+				? "\n\n" + (response.ok ? "The API accepted the request. " : "") + detail.mutationOutcome.message
+				: "";
 			const querySummary =
 				query && response.ok ? `\n\n${["Query completed.", ...(detail.queryCoverage ?? [])].join("\n")}` : "";
 			if (response.ok && parsedBody && auditPath && auditScope) {
@@ -1935,9 +1977,23 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				...requestDetails,
 				status: 0,
 				durationMs,
-				...(mutationPreflight && { mutationPreflight }),
 				resolvedPayload,
 			};
+			if (genericMutation) {
+				const message = genericDispatched
+					? "The write ended without an HTTP response. Verification unavailable."
+					: "The target scope changed or the operation was cancelled before dispatch.";
+				return this.#errorResult(message, {
+					...detail,
+					mutationOutcome: {
+						operation,
+						target: mutationTarget,
+						message,
+						outcome: genericDispatched ? "unavailable" : "blocked",
+						dispatch: genericDispatched ? { disposition: "ambiguous", requestId } : { disposition: "skipped" },
+					},
+				});
+			}
 			const ctxLabel = contextLabel ? ` (context: \`${contextLabel}\`)` : "";
 			if (err instanceof Error && err.name === "AbortError") {
 				// User abort vs 30s timeout produce different AbortErrors

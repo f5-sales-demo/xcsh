@@ -70,6 +70,7 @@ class Turn:
     control: str = ""
     files: dict[str, str | None] = field(default_factory=dict)
     interrupt: bool = False
+    strict_mutation: bool = False
 
 
 @dataclass(frozen=True)

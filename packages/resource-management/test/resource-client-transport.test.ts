@@ -199,12 +199,20 @@ describe("ResourceClient with custom transport", () => {
 			if (callCount === 1) {
 				return {
 					httpStatus: 200,
-					body: { metadata: { name: "existing-lb" }, spec: { domains: ["old.example.com"] } },
+					body: {
+						metadata: { name: "existing-lb", namespace: "default" },
+						system_metadata: { uid: "original" },
+						spec: { domains: ["old.example.com"] },
+					},
 				};
 			}
 			return {
 				httpStatus: 200,
-				body: { metadata: { name: "existing-lb" }, spec: { domains: ["new.example.com"] } },
+				body: {
+					metadata: { name: "existing-lb", namespace: "default" },
+					system_metadata: { uid: "original" },
+					spec: { domains: ["new.example.com"] },
+				},
 			};
 		};
 		const client = new ResourceClient({
@@ -227,7 +235,7 @@ describe("ResourceClient with custom transport", () => {
 		const result = await client.update(manifest, dummyResolvedKind);
 
 		expect(result.status).toBe("updated");
-		expect(transport.calls.map(call => call.method)).toEqual(["GET", "PUT"]);
+		expect(transport.calls.map(call => call.method)).toEqual(["GET", "PUT", "GET"]);
 	});
 
 	test("delete client dry-run does not call the transport", async () => {
@@ -319,5 +327,81 @@ describe("ResourceClient apiUrl normalization", () => {
 		}
 
 		expect(await urlFor("https://host.example.com/api/")).toBe(await urlFor("https://host.example.com/api"));
+	});
+});
+
+describe("ResourceClient mutation evidence", () => {
+	const name = "example-lb";
+	const before = {
+		httpStatus: 200,
+		body: { metadata: { name, namespace: "default" }, system_metadata: { uid: "original" } },
+	};
+	const absent = { httpStatus: 404 };
+	const clientFor = (transport: HttpTransport) =>
+		new ResourceClient({
+			apiUrl: "https://test.xcsh.com",
+			apiToken: "fixture-token",
+			namespace: "default",
+			transport,
+		});
+
+	test("delete verifies absence and a repeat delete sends no write", async () => {
+		const transport = new MockTransport();
+		transport.responses = [before, { httpStatus: 200 }, absent, absent];
+		const client = clientFor(transport);
+		expect(await client.delete(dummyResolvedKind.kind, name, dummyResolvedKind)).toMatchObject({
+			status: "deleted",
+			mutationOutcome: {
+				outcome: "verified",
+				dispatch: { disposition: "acknowledged" },
+				verification: { status: 404 },
+			},
+		});
+		expect(await client.delete(dummyResolvedKind.kind, name, dummyResolvedKind)).toMatchObject({
+			status: "unchanged",
+			mutationOutcome: { outcome: "unchanged", dispatch: { disposition: "skipped" }, preflight: { status: 404 } },
+		});
+		expect(transport.calls.map(call => call.method)).toEqual(["GET", "DELETE", "GET", "GET"]);
+		expect(new Set(transport.calls.map(call => call.url))).toEqual(
+			new Set(["https://test.xcsh.com/api/config/namespaces/default/http_loadbalancers/example-lb"]),
+		);
+		expect(transport.calls[2]?.headers?.["Cache-Control"]).toBe("no-cache");
+	});
+
+	test("observed absence reconciles an ambiguous delete without replay", async () => {
+		const transport = new MockTransport();
+		transport.responses = [before, { httpStatus: 503 }, absent];
+		expect(await clientFor(transport).delete(dummyResolvedKind.kind, name, dummyResolvedKind)).toMatchObject({
+			status: "deleted",
+			mutationOutcome: { outcome: "verified", dispatch: { disposition: "ambiguous", status: 503 } },
+		});
+		expect(transport.calls.map(call => call.method)).toEqual(["GET", "DELETE", "GET"]);
+	});
+
+	test("a different UID at the same name is a concurrent change", async () => {
+		const transport = new MockTransport();
+		transport.responses = [
+			before,
+			{ httpStatus: 200 },
+			{
+				...before,
+				body: { ...before.body, system_metadata: { uid: "replacement" } },
+			},
+		];
+		expect(await clientFor(transport).delete(dummyResolvedKind.kind, name, dummyResolvedKind)).toMatchObject({
+			status: "error",
+			mutationOutcome: { outcome: "unverified", verification: { outcome: "concurrent", attempts: 1 } },
+		});
+		expect(transport.calls.map(call => call.method)).toEqual(["GET", "DELETE", "GET"]);
+	});
+
+	test("HTTP 202 without a completion contract stays pending", async () => {
+		const transport = new MockTransport();
+		transport.responses = [before, { httpStatus: 202 }, absent];
+		expect(await clientFor(transport).delete(dummyResolvedKind.kind, name, dummyResolvedKind)).toMatchObject({
+			status: "error",
+			mutationOutcome: { outcome: "pending", dispatch: { disposition: "accepted", status: 202 } },
+		});
+		expect(transport.calls.map(call => call.method)).toEqual(["GET", "DELETE"]);
 	});
 });

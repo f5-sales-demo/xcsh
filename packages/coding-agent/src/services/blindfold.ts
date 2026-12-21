@@ -257,6 +257,7 @@ export class BlindfoldService {
 					apiToken: token!,
 					namespace,
 					transport,
+					signal: runtime.signal,
 					assertCurrent: guard,
 					createQuota: new CreateQuotaPreflight(apiUrl!, transport, runtime.signal),
 				}),
@@ -299,26 +300,25 @@ export class BlindfoldService {
 			runtime.checkNamespace?.(namespace);
 			Object.assign(target, { name, namespace });
 			const { client, resolved } = await certificateClient(namespace);
-			const existing = await client.get(resolved, name, namespace);
+			const existing = await client.inspectForMutation(resolved, name, namespace);
 			guard();
 			report = { operation: args.operation, status: "absent", target, artifacts: [] };
 			if (existing.error?.kind !== "not_found") {
-				const metadata = existing.resource?.metadata as Record<string, unknown> | undefined;
-				if (!existing.resource || metadata?.name !== name || metadata.namespace !== namespace)
+				const metadata = existing.body?.metadata as Record<string, unknown> | undefined;
+				if (!existing.body || metadata?.name !== name || metadata.namespace !== namespace)
 					throw new Error("Cannot verify the identity of the named certificate");
 				if (args.operation === "delete") {
-					const deletion = await client.delete("certificate", name, resolved, namespace);
-					const verify = await client.get(resolved, name, namespace);
+					const deletion = await client.delete("certificate", name, resolved, namespace, undefined, existing);
 					guard();
-					if (verify.error?.kind !== "not_found")
+					if (deletion.status === "error")
 						throw new Error(
 							"Certificate deletion outcome unresolved; inspect the named certificate before retrying",
 						);
-					report.status = "deleted";
-					report.reconciled = deletion.status === "error";
+					report.status = deletion.status === "unchanged" ? "absent" : "deleted";
+					report.reconciled = deletion.mutationOutcome?.dispatch.disposition === "ambiguous";
 				} else {
 					report.status = "present";
-					const spec = existing.resource.spec as Record<string, unknown> | undefined;
+					const spec = existing.body.spec as Record<string, unknown> | undefined;
 					const certificateUrl = spec?.certificate_url;
 					if (typeof certificateUrl === "string" && certificateUrl.startsWith("string:///")) {
 						try {
@@ -438,17 +438,19 @@ export class BlindfoldService {
 					args.operation === "create" || args.operation === "replace"
 						? await certificateClient(target.namespace!)
 						: undefined;
-				if (deployment && args.operation === "replace") {
-					const { client, resolved } = deployment;
-					const existing = await client.get(resolved, target.name, target.namespace);
+				const existing =
+					deployment && args.operation === "replace"
+						? await deployment.client.inspectForMutation(deployment.resolved, target.name!, target.namespace)
+						: undefined;
+				if (existing) {
 					guard();
 					if (existing.error && existing.error.kind !== "not_found")
 						throw new Error("Cannot inspect certificate before deployment");
-					if (!existing.resource) throw new Error("Certificate does not exist; use create");
-					if (existing.resource) {
-						const oldMeta = (existing.resource.metadata ?? {}) as Record<string, unknown>;
+					if (!existing.body) throw new Error("Certificate does not exist; use create");
+					if (existing.body) {
+						const oldMeta = (existing.body.metadata ?? {}) as Record<string, unknown>;
 						metadata = { ...oldMeta, name: target.name, namespace: target.namespace };
-						const oldSpec = (existing.resource.spec ?? {}) as Record<string, unknown>;
+						const oldSpec = (existing.body.spec ?? {}) as Record<string, unknown>;
 						Object.assign(spec, {
 							...oldSpec,
 							certificate_url: prepared.certificateUrl,
@@ -476,11 +478,14 @@ export class BlindfoldService {
 						report.createOutcome = result.createOutcome;
 						report.status =
 							result.status === "created" ? "accepted" : result.status === "unchanged" ? "unchanged" : "error";
-						if (result.status === "created") report.readiness = "unverified";
+						if (result.status === "created") {
+							report.readiness = "unverified";
+							if (result.mutationOutcome?.dispatch.disposition === "ambiguous") report.reconciled = true;
+						}
 					} else {
-						const result = await client.update(manifest, resolved, target.namespace);
-						const verify = await client.get(resolved, target.name, target.namespace);
-						const current = (verify.resource?.spec ?? {}) as Record<string, unknown>;
+						const result = await client.update(manifest, resolved, target.namespace, undefined, existing);
+						guard();
+						const current = ("resource" in result ? (result.resource.spec ?? {}) : {}) as Record<string, unknown>;
 						const privateKey = current.private_key as
 							| { blindfold_secret_info?: { location?: string } }
 							| undefined;
@@ -493,7 +498,7 @@ export class BlindfoldService {
 							);
 						report.status = "accepted";
 						report.readiness = "unverified";
-						report.reconciled = result.status === "error";
+						report.reconciled = result.mutationOutcome?.dispatch.disposition === "ambiguous";
 					}
 				}
 			}

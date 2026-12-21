@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
-import { createCatalogKindResolver } from "@f5-sales-demo/pi-resource-management";
+import { createCatalogKindResolver, manifestMutationContracts } from "@f5-sales-demo/pi-resource-management";
 import { SPECIFICATION_BASE64, SPECIFICATION_RECEIPT, SPECIFICATION_SHA256 } from "./api-spec-index.generated.js";
 import type { CoreCapabilities, SpecificationData } from "./types.js";
 import { freezeJson } from "./util.js";
@@ -12,9 +12,18 @@ export const specification = freezeJson(JSON.parse(bytes.toString("utf8")) as Sp
 if (specification.version !== SPECIFICATION_RECEIPT.version || specification.index.version !== specification.version) {
 	throw new Error("Bundled specification provenance mismatch");
 }
-export const kindResolver = freezeJson(
-	createCatalogKindResolver(specification.index, specification.validation, specification.catalog),
+const catalogKindResolver = createCatalogKindResolver(
+	specification.index,
+	specification.validation,
+	specification.catalog,
 );
+export const kindResolver = freezeJson({
+	...catalogKindResolver,
+	resolveKind(kind: string) {
+		const resolved = catalogKindResolver.resolveKind(kind);
+		return { ...resolved, mutationContract: manifestMutationContracts(specification.specs, resolved.paths) };
+	},
+});
 export const specificationReceipt = freezeJson(SPECIFICATION_RECEIPT);
 export function getCapabilities(): CoreCapabilities {
 	return freezeJson({

@@ -92,6 +92,33 @@ class XcApiCatalogTest(unittest.TestCase):
                 for turn in case.turns
             )
 
+    def test_natural_mutations_pin_model_and_transport_counts_separately(self):
+        turns = catalog_case("mutation-one-call", "fixture").turns
+        assert [turn.calls[0].arguments["method"] for turn in turns] == [
+            "POST",
+            "POST",
+            "PUT",
+            "GET",
+            "DELETE",
+            "DELETE",
+        ]
+        assert [turn.strict_mutation for turn in turns] == [
+            True,
+            True,
+            True,
+            False,
+            True,
+            True,
+        ]
+        assert [(item.method, item.status) for item in turns[-2].exchanges] == [
+            ("GET", 200),
+            ("DELETE", 200),
+            ("GET", 404),
+        ]
+        assert [(item.method, item.status) for item in turns[-1].exchanges] == [
+            ("GET", 404)
+        ]
+
     def test_resume_uses_the_observed_id_in_prompt_and_tool_arguments(self):
         turn = catalog_case("resume-replacement", "fixture").turns[1]
         with self.assertRaises(ValueError):  # noqa: PT027 - keep the stdlib test runner

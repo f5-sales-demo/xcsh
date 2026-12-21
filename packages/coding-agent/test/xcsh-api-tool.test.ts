@@ -1265,72 +1265,85 @@ describe("XC API configuration readback", () => {
 	const spec = { http_health_check: { path: "/ready", use_origin_server_name: {} }, interval: 15 };
 	const matching = () => Response.json({ metadata, spec: { ...spec, timeout: 3 }, system_metadata: { uid: "uid" } });
 	const missing = () => Response.json({ code: 5, message: "fixture does not exist" }, { status: 404 });
-	const stale = () => Response.json({ metadata, spec: { ...spec, http_health_check: { path: "/old" } } });
+	const stale = () =>
+		Response.json({
+			metadata,
+			spec: { ...spec, http_health_check: { path: "/old" } },
+			system_metadata: { uid: "uid" },
+		});
 	const forbidden = () => Response.json({ message: "no access" }, { status: 403 });
 
-	it.each(["duplicate", "last-slot", "exhausted", "conflict", "unverified", "disconnected"] as const)(
-		"reports create disposition and exact request sequence for %s",
-		async scenario => {
-			const calls: string[] = [];
-			let sent = false;
-			const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
-				const path = new URL(String(input)).pathname;
-				if (init?.method === "HEAD") return Response.json({});
-				calls.push(`${init?.method} ${path}`);
-				if (path === QUOTA_USAGE_PATH)
-					return Response.json({
-						objects: {
-							healthcheck: { usage: { current: scenario === "exhausted" ? 5 : 4 }, limit: { maximum: 5 } },
-						},
-					});
-				if (init?.method === "POST") {
-					sent = true;
-					if (scenario === "disconnected") throw new Error("Disconnected");
-					if (scenario === "conflict") return Response.json({ code: 6 }, { status: 409 });
-					return new Response(null, { status: 201 });
-				}
-				if (scenario === "duplicate") return matching();
-				return !sent ? missing() : scenario === "unverified" ? forbidden() : matching();
-			}) as typeof fetch);
-			try {
-				const tool = new XcshApiTool(
-					mockSession({ XCSH_API_URL: "https://fixture.example.invalid", XCSH_API_TOKEN: "synthetic" }),
-				);
-				const result = await tool.execute("create", {
-					method: "POST",
-					path: collection,
-					payload: { metadata, spec },
+	it.each([
+		"duplicate",
+		"last-slot",
+		"exhausted",
+		"conflict",
+		"unverified",
+		"disconnected",
+		"lost-unverified",
+	] as const)("reports create disposition and exact request sequence for %s", async scenario => {
+		const calls: string[] = [];
+		let sent = false;
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+			const path = new URL(String(input)).pathname;
+			if (init?.method === "HEAD") return Response.json({});
+			calls.push(`${init?.method} ${path}`);
+			if (path === QUOTA_USAGE_PATH)
+				return Response.json({
+					objects: {
+						healthcheck: { usage: { current: scenario === "exhausted" ? 5 : 4 }, limit: { maximum: 5 } },
+					},
 				});
-				const outcome = (
-					{
-						duplicate: "duplicate",
-						"last-slot": "created",
-						exhausted: "blocked",
-						conflict: "duplicate",
-						unverified: "unverified",
-						disconnected: "unverified",
-					} as const
-				)[scenario];
-				expect(result.details?.createOutcome?.outcome).toBe(outcome);
-				expect(Boolean(result.isError)).toBe(outcome !== "duplicate" && outcome !== "created");
-				const wire = [`GET ${resource}`];
-				if (scenario !== "duplicate") wire.push(`GET ${QUOTA_USAGE_PATH}`);
-				if (scenario !== "duplicate" && scenario !== "exhausted") wire.push(`POST ${collection}`);
-				if (sent && scenario !== "disconnected") wire.push(`GET ${resource}`);
-				expect(calls).toEqual(wire);
-				if (scenario === "last-slot")
-					expect(result.details?.createOutcome?.warnings).toEqual([
-						expect.stringContaining("projected remaining 0"),
-					]);
-				if (outcome === "unverified")
-					expect(result.content[0]).toMatchObject({
-						text: expect.stringContaining("Inspect the named resource before retrying"),
-					});
-			} finally {
-				fetcher.mockRestore();
+			if (init?.method === "POST") {
+				sent = true;
+				if (scenario === "disconnected" || scenario === "lost-unverified") throw new Error("Disconnected");
+				if (scenario === "conflict") return Response.json({ code: 6 }, { status: 409 });
+				return new Response(null, { status: 201 });
 			}
-		},
-	);
+			if (scenario === "duplicate") return matching();
+			return !sent
+				? missing()
+				: scenario === "unverified" || scenario === "lost-unverified"
+					? forbidden()
+					: matching();
+		}) as typeof fetch);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({ XCSH_API_URL: "https://fixture.example.invalid", XCSH_API_TOKEN: "synthetic" }),
+			);
+			const result = await tool.execute("create", {
+				method: "POST",
+				path: collection,
+				payload: { metadata, spec },
+			});
+			const outcome = (
+				{
+					duplicate: "duplicate",
+					"last-slot": "created",
+					exhausted: "blocked",
+					conflict: "duplicate",
+					unverified: "unverified",
+					disconnected: "created",
+					"lost-unverified": "unverified",
+				} as const
+			)[scenario];
+			expect(result.details?.createOutcome?.outcome).toBe(outcome);
+			expect(Boolean(result.isError)).toBe(outcome !== "duplicate" && outcome !== "created");
+			const wire = [`GET ${resource}`];
+			if (scenario !== "duplicate") wire.push(`GET ${QUOTA_USAGE_PATH}`);
+			if (scenario !== "duplicate" && scenario !== "exhausted") wire.push(`POST ${collection}`);
+			if (sent) wire.push(`GET ${resource}`);
+			expect(calls).toEqual(wire);
+			if (scenario === "last-slot")
+				expect(result.details?.createOutcome?.warnings).toEqual([expect.stringContaining("projected remaining 0")]);
+			if (outcome === "unverified")
+				expect(result.content[0]).toMatchObject({
+					text: expect.stringContaining("Inspect the named resource before retrying"),
+				});
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
 
 	it.each([
 		{ method: "POST", before: matching, outcome: "present", status: 200, error: false, message: "already exists" },
@@ -1441,7 +1454,7 @@ describe("XC API configuration readback", () => {
 				expect(result.content).toHaveLength(1);
 				expect(result.details?.status).toBe(204);
 				expect(result.details?.scope?.namespaces).toEqual(["fixture-ns"]);
-				expect(result.details?.mutationPreflight).toEqual(
+				expect(result.details?.mutationPreflight).toMatchObject(
 					test.method === "POST" ? { outcome: "absent", status: 404 } : { outcome: "present", status: 200 },
 				);
 				expect(result.details?.mutationReadback).toMatchObject({
@@ -1452,7 +1465,7 @@ describe("XC API configuration readback", () => {
 				if ("reason" in test && test.reason) {
 					expect(result.isError).toBe(true);
 					expect(result.details?.mutationReadback?.reason).toContain(test.reason);
-					expect(result.content[0]).toMatchObject({ text: expect.stringContaining("Inspect current state") });
+					expect(result.content[0]).toMatchObject({ text: expect.stringContaining("Inspect the named resource") });
 				} else {
 					expect(result.isError).toBeUndefined();
 					expect(result.content[0]).toMatchObject({ text: expect.stringContaining("verified by readback") });
@@ -1463,6 +1476,51 @@ describe("XC API configuration readback", () => {
 		},
 		10_000,
 	);
+
+	it("merges partial PUT values into the writable form and verifies preserved settings", async () => {
+		const original = {
+			metadata,
+			spec: { ...spec, timeout: 3, healthy_threshold: 2 },
+			system_metadata: { uid: "uid" },
+		};
+		const calls: string[] = [];
+		let updated: typeof original | undefined;
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+			if (init?.method === "HEAD") return new Response();
+			const method = init?.method ?? "GET";
+			calls.push(method);
+			expect(new URL(String(input)).pathname).toBe(resource);
+			if (method === "PUT") {
+				updated = { ...JSON.parse(String(init?.body)), system_metadata: original.system_metadata };
+				return Response.json({});
+			}
+			expect(new Headers(init?.headers).get("cache-control")).toBe("no-cache");
+			return Response.json(updated ?? original);
+		}) as typeof fetch);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({
+					XCSH_API_URL: "https://fixture.example.invalid",
+					XCSH_API_TOKEN: "merge-fixture-token",
+				}),
+			);
+			const result = await tool.execute("merge", {
+				method: "PUT",
+				path: resource,
+				mergeUpdate: true,
+				payload: { spec: { interval: 23, http_health_check: { path: "/healthz" } } },
+			});
+			expect(result.details?.mutationOutcome).toMatchObject({ outcome: "verified", dispatch: { status: 200 } });
+			expect(calls).toEqual(["GET", "PUT", "GET"]);
+			expect(updated?.spec).toEqual({
+				...original.spec,
+				interval: 23,
+				http_health_check: { path: "/healthz", use_origin_server_name: {} },
+			});
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
 
 	it("preserves rejected DELETE and standalone GET errors", async () => {
 		const calls: string[] = [];
@@ -1502,7 +1560,7 @@ describe("XC API configuration readback", () => {
 				controller.abort();
 				init.signal?.throwIfAborted();
 			}
-			return new Response(null, { status: 202 });
+			return new Response(null, { status: 200 });
 		}) as typeof fetch);
 		try {
 			const tool = new XcshApiTool(
@@ -1513,7 +1571,7 @@ describe("XC API configuration readback", () => {
 			);
 			const result = await tool.execute("cancel", { method: "DELETE", path: resource }, controller.signal);
 			expect(result.isError).toBe(true);
-			expect(result.details?.status).toBe(202);
+			expect(result.details?.status).toBe(200);
 			expect(result.details?.mutationReadback).toEqual({
 				outcome: "unavailable",
 				attempts: 1,

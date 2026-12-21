@@ -27,8 +27,8 @@ Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` an
 Report returned records, bucket counts, `total_hits`, missing fields, and failed calls separately.
 **List**: `{"items": […], "errors": []}` with names, namespaces and UIDs.
 **Single resource**: `{"metadata": {…}, "system_metadata": {…}, "spec": {…}}`.
-**Mutation** with a documented named GET checks state before writing and verifies settings or absence afterward. Report the preflight and readback. An absent delete skips the write. If readback is inconclusive after acceptance, inspect before another mutation.
-For a create, relay any quota warning alongside verified success. An existing name is a successful no-op. For blocked, rejected, or unverified creates, report the tool disposition and any inspection step it supplies.
+**Mutation** checks a documented named target before dispatch and verifies settings or absence afterward. Issue one mutation call and report its evidence. For selected-field PUT changes, set `mergeUpdate: true` to preserve the current writable settings. An explicit inspection or distinct task gets its own call.
+For create, relay verified quota warnings and report an existing name as a successful no-op. Report an already absent delete, pending operation, ambiguous acknowledgement, or unverified state using the tool's disposition.
 **Error**: `{"code": <int>, "message": "…"}` includes details.
 For LB conversion, PUT with `onImmutableSelectionChange: "recreate"` without extra approval. Use `https_auto_cert` for HTTPS. Explain downtime and UID/VIP changes. Resume with the same `replacementId` and a corrected payload. Never DELETE again or restore. Require `replacement_complete`.
 

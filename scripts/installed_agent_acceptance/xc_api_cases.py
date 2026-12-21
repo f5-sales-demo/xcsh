@@ -127,6 +127,7 @@ CASE_NAMES = (
     "discover",
     "cancel",
     *CRUD_CASES,
+    "mutation-one-call",
     "pagination",
     "write-delayed",
     "write-denied",
@@ -771,6 +772,44 @@ def _crud_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
     )
 
 
+def _mutation_sequence(names: dict[str, str]) -> tuple[Turn, ...]:
+    """Use natural requests and require one model mutation call per action."""
+    create, duplicate, update, delete, repeated = (
+        replace(_crud_case(case, names)[0], strict_mutation=True)
+        for case in (
+            "create-healthcheck",
+            "duplicate-create",
+            "update-healthcheck",
+            "delete-healthcheck",
+            "absent-healthcheck",
+        )
+    )
+    duplicate = replace(
+        duplicate,
+        prompt="Create the same HTTP health check {hc} in {ns} with /ready, "
+        "a 23-second interval and a 3-second timeout.".format_map(names),
+    )
+    update = replace(
+        update,
+        calls=(
+            replace(
+                update.calls[0],
+                arguments={**update.calls[0].arguments, "mergeUpdate": True},
+            ),
+        ),
+    )
+    prompt = bind_prompt("mutation-one-call", names)
+    path = f"{HC.format_map(names)}/{names['hc']}"
+    inspect = Turn(
+        prompt.prompt,
+        (api("GET", path, r"/healthz"),),
+        _wire(prompt.request_sequence, (200,)),
+        answer="The health check uses /healthz and a 23-second interval.",
+        facts=(r"/healthz", r"\b23\b"),
+    )
+    return create, duplicate, update, inspect, delete, repeated
+
+
 def fixture_spec(name: str, names: dict[str, str]) -> Json:
     """Build the requested form using only fixture-scoped resource references."""
     if "pool" in name:
@@ -945,6 +984,8 @@ def catalog_case(name: str, owner: str) -> CatalogCase:
         turns = _scim_case(names)
     elif name in CRUD_CASES:
         turns = _crud_case(name, names)
+    elif name == "mutation-one-call":
+        turns = _mutation_sequence(names)
     elif name == "pagination":
         turns = _pagination(names, cursor)
     elif name in ("replace-lb", "resume-replacement"):

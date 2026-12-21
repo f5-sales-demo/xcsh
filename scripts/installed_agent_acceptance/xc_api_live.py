@@ -120,7 +120,7 @@ def compact(text):
     return " ".join(re.findall(r"\w+", labels.casefold()))
 
 
-def check_cards(pane, results, cursors):
+def check_cards(pane, results, cursors, *, mutation_label=None):
     """Toggle each new per-tool card from the newest card, inspecting its evidence."""
     for index, result in enumerate(reversed(results)):
         detail = result.get("details") or {}
@@ -144,7 +144,13 @@ def check_cards(pane, results, cursors):
             5,
             "expanded XC card not visible",
         )
-        require("▸" in before or index == 0, "collapsed XC card was not painted")
+        if mutation_label:
+            require(
+                "▸" in before and mutation_label in before,
+                "collapsed mutation outcome was not painted",
+            )
+        else:
+            require("▸" in before or index == 0, "collapsed XC card was not painted")
         if detail.get("batchOutcomes"):
             required = "Per-path inventory"
         elif detail.get("status"):
@@ -157,7 +163,10 @@ def check_cards(pane, results, cursors):
                 all(cursor not in seen for cursor in cursors),
                 "expanded XC card exposed a continuation value",
             )
-            if required in seen or "Request evidence" in seen:
+            if mutation_label:
+                if all(label in seen for label in ("Before", "Write", "After")):
+                    break
+            elif required in seen or "Request evidence" in seen:
                 break
             previous = screen(pane)
             herdr("pane", "send-keys", pane, "pagedown")
@@ -172,10 +181,16 @@ def check_cards(pane, results, cursors):
             except AcceptanceError:
                 break
             seen += changed
-        require(
-            required in seen or "Request evidence" in seen,
-            "expanded XC card omitted request evidence",
-        )
+        if mutation_label:
+            require(
+                all(label in seen for label in ("Before", "Write", "After")),
+                "expanded mutation evidence is missing",
+            )
+        else:
+            require(
+                required in seen or "Request evidence" in seen,
+                "expanded XC card omitted request evidence",
+            )
         herdr("pane", "send-keys", pane, "enter")
         closed = wait(
             lambda: (
@@ -443,6 +458,8 @@ def case_pane(args, lab, root):
         "namespace": lab.ns,
         "credential": hashlib.sha256(lab.auth.encode()).hexdigest(),
     }
+    if getattr(lab, "healthcheck", None):
+        policy["healthcheck"] = lab.healthcheck
     write_json(root / "policy.json", policy)
     agent_dir = root / "agent"
     agent_dir.mkdir(mode=0o700)

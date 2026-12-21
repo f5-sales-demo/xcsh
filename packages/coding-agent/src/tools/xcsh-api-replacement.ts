@@ -51,7 +51,8 @@ interface Options {
 	contextMatches: () => boolean;
 	stateDir?: string;
 	createQuota?: CreateQuotaGuard;
-	onCurrentVerified?: (status: number) => void;
+	onCurrentVerified?: (status: number, body: ObjectValue, requestId: string, etag?: string) => void;
+	mergePayload?: (current: ObjectValue) => ObjectValue;
 }
 class ReplacementError extends Error {
 	constructor(
@@ -198,6 +199,7 @@ export async function checkImmutableMutation(
 				...options.headers,
 				"X-Request-ID": request.requestId,
 				...(body ? { "Content-Type": "application/json" } : {}),
+				...(method === "GET" && { "Cache-Control": "no-cache" }),
 			},
 			signal,
 			redirect: "error",
@@ -210,7 +212,14 @@ export async function checkImmutableMutation(
 		try {
 			object = objectValue(JSON.parse(raw));
 		} catch {}
-		return { status: response.status, ok: response.ok, object, raw: safeRaw };
+		return {
+			status: response.status,
+			ok: response.ok,
+			object,
+			raw: safeRaw,
+			requestId: request.requestId,
+			etag: response.headers.get("etag") ?? undefined,
+		};
 	};
 	const pause = async (attempt: number) => {
 		options.signal?.throwIfAborted();
@@ -219,9 +228,14 @@ export async function checkImmutableMutation(
 	};
 	try {
 		const meta = objectValue(payload.metadata);
-		if (meta.name !== name || meta.namespace !== namespace)
+		if (
+			options.mergePayload
+				? (meta.name !== undefined && meta.name !== name) ||
+					(meta.namespace !== undefined && meta.namespace !== namespace)
+				: meta.name !== name || meta.namespace !== namespace
+		)
 			throw new ReplacementError("identity_mismatch", "Payload name and namespace must match the API path");
-		const target = contract.groups.map(g => selectedMember(payload, g));
+		let target = options.mergePayload ? [] : contract.groups.map(g => selectedMember(payload, g));
 		if (options.replacementId && !/^[0-9a-f-]{36}$/.test(options.replacementId))
 			throw new ReplacementError("invalid_replacement_id", "Invalid replacement ID");
 		await fs.mkdir(root, { recursive: true, mode: 0o700 });
@@ -278,8 +292,12 @@ export async function checkImmutableMutation(
 			if (metadata.name !== name || metadata.namespace !== namespace)
 				throw new ReplacementError("identity_mismatch", "The existing name or namespace differs from the request");
 			const source = contract.groups.map(g => selectedMember(current.object!, g));
+			if (options.mergePayload) {
+				const merged = options.mergePayload(current.object);
+				target = contract.groups.map(g => selectedMember(merged, g));
+			}
 			if (isDeepStrictEqual(source, target)) {
-				options.onCurrentVerified?.(current.status);
+				options.onCurrentVerified?.(current.status, current.object, current.requestId, current.etag);
 				return undefined;
 			}
 			if (!options.recreate)

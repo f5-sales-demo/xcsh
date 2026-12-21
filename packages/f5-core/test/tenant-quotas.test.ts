@@ -47,6 +47,7 @@ function fixture({
 } = {}) {
 	const calls: string[] = [];
 	const resources = new Map<string, Record<string, unknown>>();
+	const deleted = new Set<string>();
 	let wrote = false;
 	const transport: HttpTransport = {
 		async request(request) {
@@ -62,12 +63,20 @@ function fixture({
 				if (wrote && readbackStatus !== 200) return { httpStatus: readbackStatus };
 				const current =
 					resources.get(name) ??
-					(existing && name === "one"
+					(existing && name === "one" && !deleted.has(name)
 						? { metadata: { name, namespace: "fixture" }, spec: { http_health_check: { path: "/old" } } }
 						: undefined);
 				return current ? { httpStatus: 200, body: current } : { httpStatus: 404 };
 			}
-			if (request.method !== "POST") return { httpStatus: 200 };
+			if (request.method === "PUT" || request.method === "DELETE") {
+				const name = path.split("/").at(-1)!;
+				if (request.method === "PUT") resources.set(name, request.body!);
+				else {
+					resources.delete(name);
+					deleted.add(name);
+				}
+				return { httpStatus: 200 };
+			}
 			wrote = true;
 			if ((createStatus >= 200 && createStatus < 300) || concurrent) {
 				const metadata = request.body?.metadata as { name: string };
@@ -373,13 +382,16 @@ test("apply updates, reads, deletes and client dry runs send no quota reads", as
 	await client.apply(manifest("one"), resolved, undefined, "client");
 	expect((await client.apply(manifest("one"), resolved)).status).toBe("updated");
 	await client.get(resolved, "one");
-	await client.delete("healthcheck", "one", resolved);
+	expect((await client.delete("healthcheck", "one", resolved)).status).toBe("deleted");
 	expect(calls).toEqual([
 		named("one"),
 		named("one"),
 		`PUT ${healthchecks}/one`,
 		named("one"),
+		named("one"),
+		named("one"),
 		`DELETE ${healthchecks}/one`,
+		named("one"),
 	]);
 });
 

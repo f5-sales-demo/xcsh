@@ -135,13 +135,14 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	const fields = apiFields(first?.value);
 	const status = d?.status;
 	const create = d?.createOutcome;
+	const mutation = d?.mutationOutcome;
 	const skipped = d?.writeAttempted === false;
 	const alreadyAbsent = skipped && method === "DELETE" && d?.mutationPreflight?.outcome === "absent";
 	const scimBlocked = write && !d && first?.raw.startsWith("SCIM requires a single read-only GET path.");
 	const failed = create
 		? create.outcome !== "created" && create.outcome !== "duplicate"
 		: !!result?.isError || status === 0 || !!scimBlocked || (!skipped && (status ?? 0) >= 400);
-	const readback = d?.mutationReadback;
+	const readback = mutation?.verification ?? d?.mutationReadback;
 	const items = Array.isArray(fields?.items) ? fields.items : undefined;
 	const creatorIncomplete = fields?.complete === false && typeof fields?.unknownAttribution === "number";
 	const queryCoverage = d?.queryCoverage ?? (query ? xcshQueryCollectionCoverage(query, fields ?? {}) : undefined);
@@ -188,7 +189,11 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 				? "Replacement verified"
 				: `Replacement ${d?.replacementStage ?? "pending"}`;
 		tone = d?.replacementStage === "complete" && !failed ? "success" : "warning";
-	} else if (create?.outcome === "duplicate") [outcome, tone] = ["Already exists", "warning"];
+	} else if (mutation?.outcome === "pending") [outcome, tone] = ["Pending", "warning"];
+	else if (mutation?.outcome === "unavailable") [outcome, tone] = ["Verification unavailable", "warning"];
+	else if (readback?.outcome === "concurrent") [outcome, tone] = ["Concurrent change", "warning"];
+	else if (mutation?.outcome === "unchanged" && method === "PUT") outcome = "Unchanged";
+	else if (create?.outcome === "duplicate") [outcome, tone] = ["Already exists", "warning"];
 	else if (create?.outcome === "unverified") [outcome, tone] = ["Create unverified", "warning"];
 	else if (create?.outcome === "blocked")
 		[outcome, tone] = [create.reason === "quota" ? "Quota exhausted" : "Create blocked", "error"];
@@ -198,6 +203,8 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 		[outcome, tone] = ["Created · quota warning", "warning"];
 	else if (alreadyAbsent) outcome = "Already absent";
 	else if (skipped || blocked) [outcome, tone] = ["Write blocked", "error"];
+	else if (mutation?.outcome === "verified" && mutation.dispatch.disposition === "ambiguous")
+		[outcome, tone] = [method === "DELETE" ? "Absence verified" : "Settings verified", "warning"];
 	else if (readback?.outcome === "verified") outcome = method === "DELETE" ? "Absence verified" : "Settings verified";
 	else if (readback || (write && !failed && !!status && status < 300)) {
 		[outcome, tone] = [readback?.outcome === "mismatch" ? "Readback mismatch" : "Accepted, unverified", "warning"];
@@ -280,28 +287,45 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 						: []),
 				]);
 			else if (write && result && !pending) {
-				const before = d?.mutationPreflight;
+				const before = mutation?.preflight ?? d?.mutationPreflight;
 				add(
 					"Before",
 					before
 						? [
 								[before.outcome, before.status ? `HTTP ${before.status}` : "No HTTP response"].join(" · "),
 								...(before.reason ? [before.reason] : []),
+								...(mutation?.preflight?.requestId ? ["Request ID: " + mutation.preflight.requestId] : []),
 							]
 						: ["Preflight evidence unavailable."],
 				);
+				const dispatch = mutation?.dispatch;
+				const writeLine =
+					dispatch?.disposition === "ambiguous"
+						? "Write acknowledgement unavailable."
+						: dispatch?.disposition === "accepted"
+							? "Accepted for asynchronous processing."
+							: dispatch?.disposition === "rejected"
+								? "Request rejected."
+								: dispatch?.disposition === "acknowledged"
+									? "Write accepted."
+									: undefined;
 				add("Write", [
 					create?.outcome === "duplicate"
 						? create.message
 						: alreadyAbsent
 							? "Already absent · no delete sent"
-							: skipped || blocked
-								? "Blocked before sending a mutation."
-								: readback || !failed
-									? "Write accepted."
-									: status
-										? "Request rejected."
-										: "Write disposition unavailable.",
+							: mutation?.outcome === "unchanged"
+								? mutation.message
+								: skipped || blocked
+									? "Blocked before sending a mutation."
+									: (writeLine ??
+										(readback || !failed
+											? "Write accepted."
+											: status
+												? "Request rejected."
+												: "Write disposition unavailable.")),
+					...(dispatch?.status ? ["HTTP " + dispatch.status] : []),
+					...(dispatch?.requestId ? ["Request ID: " + dispatch.requestId] : []),
 				]);
 				add(
 					"After",
@@ -309,8 +333,15 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 						? [
 								`${readback.outcome} · ${readback.status ? `HTTP ${readback.status}` : "No HTTP response"} · ${readback.attempts} readback ${readback.attempts === 1 ? "attempt" : "attempts"}`,
 								...(readback.reason ? [readback.reason] : []),
+								...(mutation?.verification?.requestIds ?? []).map(id => "Request ID: " + id),
 							]
-						: [skipped || blocked ? "Readback was unnecessary." : "Readback evidence unavailable."],
+						: [
+								mutation?.outcome === "unavailable"
+									? mutation.message
+									: skipped || blocked
+										? "Readback was unnecessary."
+										: "Readback evidence unavailable.",
+							],
 				);
 				const requested = apiFields(apiFields(payload)?.spec);
 				if (requested && !apiFields(fields?.spec)) {
