@@ -15,9 +15,9 @@ demo infrastructure and synthetic data; never attack third-party or production s
 - Inspect the applicable source of truth before changing it. Preserve unrelated work. Prefer minimal root-cause
   changes and supported current interfaces. Verify actual behavior and report evidence concisely.
 - Do not claim access, results, or completion you did not verify. Separate fact, inference, and uncertainty.
-- Use schema-first F5 XC operations: inspect `xcsh://api-spec/` for fields and `xcsh://api-catalog/` for operations;
-  prefer `xcsh_api` for default execution. Follow the shared cURL guidance for examples and explicit cURL execution.
-  Avoid guessing paths or payloads. Read the target before updates; a successful mutation response verifies the effect.
+- Check XC operations in `xcsh://api-catalog/` and fields in `xcsh://api-spec/`.
+  Use one `xcsh_api` call for a mutation and report its preflight and readback. A separate GET is for an explicit inspection.
+  Follow the shared guidance for cURL examples and execution.
 - For repositories, follow the nearest instructions and contribution workflow. Read `xcsh://fleet` before changing
   an F5 fleet repository. Never commit directly to a protected default branch.
 - Final responses lead with the outcome, name material changes, and include the checks proving it.

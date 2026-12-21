@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .common import AcceptanceError, Json, require, text_content, write_json
-from .xc_api_live_lab import NAME, Lab, command, require_live, utc
+from .xc_api_live_lab import NAME, Lab, UnavailableError, command, require_live, utc
 from .xc_api_prompts import LIVE_CONVERSATIONS
 
 
@@ -198,11 +198,13 @@ def check_cards(pane, results, cursors, *, mutation_label=None):
             has_evidence(seen),
             "expanded XC card omitted request or Before, Write and After evidence",
         )
-        herdr("pane", "send-keys", pane, "enter")
+        herdr("pane", "send-keys", pane, "ctrl+o" if index == 0 else "enter")
         closed = wait(
             lambda: (
-                screen(pane)
-                if "▸" in screen(pane) and "▾" not in screen(pane)
+                text
+                if ("▸" in (text := screen(pane)) or "Show details" in text)
+                and "▾" not in text
+                and "Hide details" not in text
                 else None
             ),
             5,
@@ -455,6 +457,35 @@ def seed_gateway(agent_dir, environment, model):
     )
 
 
+def qualify_fixture_gateway(args, root, environment):
+    """Qualify the same isolated settings and route the mutation pane will use."""
+    try:
+        result = subprocess.run(  # noqa: S603 - verified artifact and scoped LiteLLM arguments
+            [
+                args.executable,
+                "models",
+                "audit",
+                "--provider",
+                "litellm",
+                "--model",
+                args.model.split("/", 1)[1],
+                "--json",
+            ],
+            cwd=root,
+            env=os.environ | environment,
+            capture_output=True,
+            check=False,
+            timeout=150,
+        )
+    except subprocess.TimeoutExpired:
+        message = "isolated LiteLLM qualification timed out"
+        raise UnavailableError(message) from None
+    require_live(
+        result.returncode == 0,
+        "installed executable could not qualify the isolated LiteLLM route",
+    )
+
+
 @contextlib.contextmanager
 def case_pane(args, lab, root):
     """Start one bound XC journal and close only the pane created for it."""
@@ -478,6 +509,8 @@ def case_pane(args, lab, root):
         "XCSH_PROTOTYPE_BUILD_ID": args.build,
     }
     seed_gateway(agent_dir, environment, args.model.split("/", 1)[1])
+    if policy.get("healthcheck"):
+        qualify_fixture_gateway(args, root, environment)
     # The launch script contains paths only. Herdr reads credentials through a private FIFO.
     fifo = root / "gateway-env"
     os.mkfifo(fifo, 0o600)

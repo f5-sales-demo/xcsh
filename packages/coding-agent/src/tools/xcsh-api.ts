@@ -1825,13 +1825,15 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 							". " +
 							evidence.message
 						: evidence.message;
+				const retained =
+					merged && evidence.outcome === "verified" ? "Readback confirmed the retained writable settings." : "";
 				const diagnostics =
 					evidence.outcome === "rejected" && writeResponse?.body ? JSON.stringify(writeResponse.body) : "";
 				return {
 					content: [
 						{
 							type: "text",
-							text: [summary, diagnostics, ...(evidence.warnings ?? [])].filter(Boolean).join("\n\n"),
+							text: [summary, retained, diagnostics, ...(evidence.warnings ?? [])].filter(Boolean).join("\n\n"),
 						},
 					],
 					details: detail,

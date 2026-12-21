@@ -180,9 +180,15 @@ export function compareMutationConfiguration(
 	project: (value: unknown) => unknown = value => value,
 	form = "create_form",
 ): (actual: Fields) => string | undefined {
-	const requested = jsonFields(project(expected));
+	const projectSettings = (value: unknown) => {
+		const projected = jsonFields(project(value));
+		if (!projected) return undefined;
+		const { resource_version: _precondition, ...settings } = projected;
+		return settings;
+	};
+	const requested = projectSettings(expected);
 	if (!requested) throw new Error("Invalid writable configuration");
-	return actual => configurationMismatch(project(actual[form] ?? actual), requested);
+	return actual => configurationMismatch(projectSettings(actual[form] ?? actual), requested);
 }
 
 export function observeMutation(

@@ -149,10 +149,30 @@ def evidence_for_turn(messages, requests, method, lab):
         for part in message.get("content", [])
         if part.get("type") == "toolCall" and part.get("name") == "xcsh_api"
     ]
-    require(
-        len(calls) == 1 and calls[0]["arguments"].get("method") == method,
-        "model issued extra or incorrect XC API calls",
-    )
+    methods = [
+        call["arguments"]["method"]
+        if call["arguments"].get("method") in ("GET", "POST", "PUT", "PATCH", "DELETE")
+        else "unknown"
+        for call in calls
+    ]
+    if methods != [method]:
+        outcomes = [
+            {
+                "state": mutation.get("outcome"),
+                "status": (mutation.get("dispatch") or {}).get("status"),
+                "verification": (mutation.get("verification") or {}).get("outcome"),
+                "reason": (mutation.get("verification") or {}).get("reason"),
+            }
+            for message in messages
+            if message.get("role") == "toolResult"
+            and (mutation := (message.get("details") or {}).get("mutationOutcome"))
+        ]
+        merged = [call["arguments"].get("mergeUpdate") is True for call in calls]
+        require(
+            False,
+            f"expected one model {method} call. Observed XC methods: {', '.join(methods) or 'none'}. "
+            f"Merge flags: {merged}. Mutation evidence: {outcomes}.",
+        )
     results = [
         message
         for message in messages
@@ -265,9 +285,10 @@ def replay(args, lab, directory, rows):
             17,
         ),
         (
-            "Create an HTTP health check named "
+            "Try creating another HTTP health check under the same name, "
             + target
-            + " for /ready every 29 seconds. Use a 3-second timeout and a threshold of three for both healthy and unhealthy.",
+            + ", to check /ready every 29 seconds with a 3-second timeout "
+            "and healthy and unhealthy thresholds of three. Leave the existing check unchanged if that name is taken.",
             "POST",
             [("GET", 200)],
             "Already exists",
@@ -297,7 +318,9 @@ def replay(args, lab, directory, rows):
             None,
         ),
         (
-            "Delete the HTTP health check " + target + " again.",
+            "Try deleting the HTTP health check "
+            + target
+            + " once more and tell me if it was already absent.",
             "DELETE",
             [("GET", 404)],
             "Already absent",
@@ -336,7 +359,6 @@ def replay(args, lab, directory, rows):
             results = evidence_for_turn(messages, requests, method, lab)
             check_wire_sequence(requests, expected, number)
             check_reply(pane, messages[-1], method)
-            check_cards(pane, results, set(), mutation_label=label)
             lab.expect_state(interval)
             rows.append(
                 {
@@ -351,11 +373,13 @@ def replay(args, lab, directory, rows):
                         }
                         for entry in requests
                     ],
-                    "collapsedCard": True,
-                    "expandedCard": True,
+                    "collapsedCard": False,
+                    "expandedCard": False,
                     "independentState": True,
                 }
             )
+            check_cards(pane, results, set(), mutation_label=label)
+            rows[-1].update(collapsedCard=True, expandedCard=True)
 
 
 def main(argv=None):

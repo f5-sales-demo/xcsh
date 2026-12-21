@@ -1,5 +1,5 @@
 import type { OpenAPISpec } from "./immutable-selection";
-import { createBody } from "./immutable-selection";
+import { createBody, resolveSchema } from "./immutable-selection";
 import {
 	compareMutationConfiguration,
 	jsonFields,
@@ -64,6 +64,14 @@ export function catalogMutationContract(
 	resourceKind?: string,
 ): MutationEndpointContract {
 	const schema = jsonFields(jsonFields(jsonFields(write?.requestBody?.content)?.["application/json"])?.schema);
+	const properties = schema && jsonFields(resolveSchema(schema, spec).properties);
+	const resourceVersion = jsonFields(properties?.resource_version);
+	const concurrency = jsonFields(resourceVersion?.["x-f5xc-concurrency-token"]);
+	const echoVersion =
+		concurrency?.server_assigned === true &&
+		Array.isArray(concurrency.echo_on_operations) &&
+		concurrency.echo_on_operations.includes("replace");
+
 	const parameters = Array.isArray(write?.parameters) ? write.parameters : [];
 	return {
 		notFound: Object.hasOwn(jsonFields(read?.responses) ?? {}, "404"),
@@ -76,6 +84,7 @@ export function catalogMutationContract(
 			? (current, changes, form = "replace_form") => {
 					const writable = jsonFields(createBody(current[form] ?? current, schema, spec));
 					if (!writable) throw new Error("Missing writable configuration");
+					if (!echoVersion) delete writable.resource_version;
 					return mergeConfig(writable, changes);
 				}
 			: undefined,

@@ -1482,16 +1482,20 @@ describe("XC API configuration readback", () => {
 			metadata,
 			spec: { ...spec, timeout: 3, healthy_threshold: 2 },
 			system_metadata: { uid: "uid" },
+			resource_version: "revision-1",
 		};
 		const calls: string[] = [];
 		let updated: typeof original | undefined;
+		let transmittedVersion: unknown;
 		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
 			if (init?.method === "HEAD") return new Response();
 			const method = init?.method ?? "GET";
 			calls.push(method);
 			expect(new URL(String(input)).pathname).toBe(resource);
 			if (method === "PUT") {
-				updated = { ...JSON.parse(String(init?.body)), system_metadata: original.system_metadata };
+				const payload = JSON.parse(String(init?.body));
+				transmittedVersion = payload.resource_version;
+				updated = { ...payload, resource_version: "revision-2", system_metadata: original.system_metadata };
 				return Response.json({});
 			}
 			expect(new Headers(init?.headers).get("cache-control")).toBe("no-cache");
@@ -1512,6 +1516,7 @@ describe("XC API configuration readback", () => {
 			});
 			expect(result.details?.mutationOutcome).toMatchObject({ outcome: "verified", dispatch: { status: 200 } });
 			expect(calls).toEqual(["GET", "PUT", "GET"]);
+			expect(transmittedVersion).toBe("revision-1");
 			expect(updated?.spec).toEqual({
 				...original.spec,
 				interval: 23,
