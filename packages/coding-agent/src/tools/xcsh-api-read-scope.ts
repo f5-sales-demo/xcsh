@@ -11,6 +11,9 @@ const QUERY_POSTS = new Set([
 	"audit_logs/scroll",
 ]);
 const QUERY_GETS = new Set(["alerts/history", "dns_load_balancers/health_status"]);
+const LIVE_MUTATION_NAMESPACE = /^xcsh-qa-mut-[a-f0-9]{12}$/;
+const LIVE_MUTATION_NAME = "xcsh-qa-healthcheck";
+const QUOTA_ROUTES = new Set(["/api/web/namespaces/system/quota/usage", "/api/web/namespaces/system/quota/limits"]);
 const NAMESPACE = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 
 function hasScope(value: unknown, namespace: string): boolean {
@@ -56,7 +59,30 @@ export function allowsScopedRead(method: string, url: URL, body: unknown, namesp
 	);
 }
 
-type ScopeConfig = { origin: string; profileId: string; namespace: string; credential: string };
+type ScopeConfig = { origin: string; profileId: string; namespace: string; credential: string; healthcheck?: string };
+
+export function allowsFixtureMutation(
+	method: string,
+	url: URL,
+	body: unknown,
+	namespace: string,
+	name: string,
+): boolean {
+	if (!LIVE_MUTATION_NAMESPACE.test(namespace) || name !== LIVE_MUTATION_NAME || url.search || url.hash) return false;
+	const collection = "/api/config/namespaces/" + namespace + "/healthchecks";
+	const named = collection + "/" + name;
+	if (method === "GET") return body === undefined && (url.pathname === named || QUOTA_ROUTES.has(url.pathname));
+	if (method === "DELETE") return body === undefined && url.pathname === named;
+	if (
+		(method === "PUT" ? url.pathname !== named : method !== "POST" || url.pathname !== collection) ||
+		!body ||
+		typeof body !== "object" ||
+		Array.isArray(body)
+	)
+		return false;
+	const metadata = (body as { metadata?: { name?: string; namespace?: string } }).metadata;
+	return metadata?.name === name && metadata.namespace === namespace && hasScope(body, namespace);
+}
 
 /** Restricts the real tool's transport in an owner-private installed acceptance session. */
 export class XcApiReadScope {
@@ -81,6 +107,8 @@ export class XcApiReadScope {
 			url.protocol !== "https:" ||
 			url.origin !== config.origin ||
 			!NAMESPACE.test(config.namespace) ||
+			(config.healthcheck !== undefined &&
+				(!LIVE_MUTATION_NAMESPACE.test(config.namespace) || config.healthcheck !== LIVE_MUTATION_NAME)) ||
 			!config.profileId ||
 			!/^[a-f0-9]{64}$/.test(config.credential)
 		) {
@@ -93,6 +121,7 @@ export class XcApiReadScope {
 
 	readonly #config: ScopeConfig;
 	readonly #wire: string;
+	readonly #writes = new Set<string>();
 
 	private constructor(config: ScopeConfig, wire: string) {
 		this.#config = config;
@@ -116,6 +145,14 @@ export class XcApiReadScope {
 
 	get namespace(): string {
 		return this.#config.namespace;
+	}
+
+	get healthcheck(): string | undefined {
+		return this.#config.healthcheck;
+	}
+
+	allowsMethod(method: string): boolean {
+		return method === "GET" || method === "POST" || (!!this.healthcheck && (method === "PUT" || method === "DELETE"));
 	}
 
 	get explanation(): string {
@@ -151,11 +188,14 @@ export class XcApiReadScope {
 			url.username ||
 			url.password ||
 			!this.#matchesCredential(headers.get("authorization") ?? "") ||
-			!allowsScopedRead(method, url, body, this.namespace)
+			!(this.healthcheck
+				? allowsFixtureMutation(method, url, body, this.namespace, this.healthcheck) && !this.#writes.has(method)
+				: allowsScopedRead(method, url, body, this.namespace))
 		) {
 			this.blocked();
 			return Response.json({ message: this.explanation }, { status: 403 });
 		}
+		if (this.healthcheck && method !== "GET") this.#writes.add(method);
 		const request = { method, path: url.pathname + url.search, body, requestId: headers.get("x-request-id") };
 		let response: Response;
 		try {

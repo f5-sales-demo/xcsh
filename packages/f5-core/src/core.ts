@@ -333,6 +333,11 @@ export class F5Core {
 			apiUrl: bound.snapshot.apiUrl,
 			apiToken: token,
 			namespace: bound.snapshot.namespace,
+			tenant: new URL(bound.snapshot.apiUrl).hostname,
+			signal,
+			assertCurrent: () => {
+				this.#bound(binding, signal);
+			},
 			transport: {
 				request: async (request: HttpTransportRequest) => {
 					try {
@@ -561,13 +566,24 @@ export class F5Core {
 				else {
 					await this.#save(plan.view, "dispatching", completed, undefined, active);
 					this.#bound(binding, active);
-					if (entry.view.action === "create") result = await client.create(entry.manifest, entry.resolved);
-					else if (entry.view.action === "update") result = await client.update(entry.manifest, entry.resolved);
-					else result = await client.delete(entry.manifest.kind, entry.manifest.metadata.name, entry.resolved);
+					if (entry.view.action === "create")
+						result = await client.create(entry.manifest, entry.resolved, undefined, undefined, before);
+					else if (entry.view.action === "update")
+						result = await client.update(entry.manifest, entry.resolved, undefined, undefined, before);
+					else
+						result = await client.delete(
+							entry.manifest.kind,
+							entry.manifest.metadata.name,
+							entry.resolved,
+							undefined,
+							undefined,
+							before,
+						);
 					if (attempt.blocked) throw attempt.blocked;
 					if (result.status === "error") {
 						if (
-							result.createOutcome?.outcome === "unverified" ||
+							result.mutationOutcome?.outcome === "unverified" ||
+							result.mutationOutcome?.outcome === "pending" ||
 							result.error.kind === "network" ||
 							result.error.httpStatus === 408 ||
 							result.error.httpStatus === 429 ||
@@ -579,24 +595,21 @@ export class F5Core {
 							completed,
 						);
 					}
-					const after =
-						result.status === "created"
-							? { status: 200, body: result.resource }
-							: await client.inspectForMutation(entry.resolved, entry.manifest.metadata.name);
-					const afterSystem = after.body?.system_metadata as Record<string, unknown> | undefined;
+					const after = "resource" in result ? result.resource : undefined;
+					const afterSystem = after?.system_metadata as Record<string, unknown> | undefined;
 					const beforeSystem = before.body?.system_metadata as Record<string, unknown> | undefined;
-					const afterVersion = after.body?.resource_version ?? afterSystem?.resource_version;
+					const afterVersion = after?.resource_version ?? afterSystem?.resource_version;
 					if (
 						entry.view.action === "delete"
-							? after.status !== 404
-							: after.status !== 200 ||
-								!after.body ||
+							? result.mutationOutcome?.verification?.status !== 404
+							: result.mutationOutcome?.outcome !== "verified" ||
+								!after ||
 								typeof afterSystem?.uid !== "string" ||
 								!afterSystem.uid ||
 								typeof afterVersion !== "string" ||
 								!afterVersion ||
 								(entry.view.action === "update" && beforeSystem?.uid !== afterSystem.uid) ||
-								computeManifestDiff(after.body, entry.manifest).hasDifferences
+								computeManifestDiff(after, entry.manifest).hasDifferences
 					) {
 						throw new F5CoreError("UNCERTAIN_MUTATION", completed);
 					}
@@ -608,6 +621,8 @@ export class F5Core {
 					name: entry.view.name,
 					namespace: entry.view.namespace,
 					status: result.status,
+					...(result.mutationOutcome && { mutationOutcome: result.mutationOutcome }),
+					...(result.createOutcome && { createOutcome: result.createOutcome }),
 					...("resource" in result ? { resource: result.resource } : {}),
 					...("diff" in result ? { diff: result.diff } : {}),
 				});

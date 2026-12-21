@@ -228,13 +228,15 @@ test("resource apply client dry-run produces a report without any remote mutatio
 
 test("confirmed resource apply updates an existing target only after its fresh review", async () => {
 	const h = await fixture([["\x1b[B", "\r"], ["\x1b"]], "present");
+	let written = false;
 	globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
 		const method = init?.method ?? "GET";
 		h.methods.push(method);
+		if (method === "PUT") written = true;
 		return new Response(
 			JSON.stringify({
 				metadata: { name: "reviewed-lb", namespace: "demo" },
-				spec: { domains: method === "PUT" ? ["reviewed.invalid"] : ["old.invalid"], routes: [], origin_pools: [] },
+				spec: { domains: written ? ["reviewed.invalid"] : ["old.invalid"], routes: [], origin_pools: [] },
 			}),
 			{ status: 200 },
 		);
@@ -301,10 +303,15 @@ test("resource delete is Cancel-first and confirmed deletion uses the exact revi
 	expect(cancelled.screens[0]).toContain("Permanently deletes 1 resolved remote resource");
 
 	const confirmed = await fixture([["\x1b[B", "\r"], ["\x1b"]], "present");
+	let deleted = false;
 	globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
 		const method = init?.method ?? "GET";
 		confirmed.methods.push(method);
-		if (method === "DELETE") return new Response(null, { status: 204 });
+		if (method === "DELETE") {
+			deleted = true;
+			return new Response(null, { status: 204 });
+		}
+		if (deleted) return new Response(null, { status: 404 });
 		return new Response(
 			JSON.stringify({ metadata: { name: "reviewed-lb", namespace: "demo" }, spec: { domains: [] } }),
 			{ status: 200 },
@@ -356,6 +363,7 @@ test("partial bulk failure retries only the unresolved resource", async () => {
 	const postNames: string[] = [];
 	const resources = new Map<string, Record<string, unknown>>();
 	let quotaReads = 0;
+	let denyReadback = false;
 	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
 		const method = init?.method ?? "GET";
 		const pathname = new URL(String(input)).pathname;
@@ -370,10 +378,16 @@ test("partial bulk failure retries only the unresolved resource", async () => {
 			const body = JSON.parse(String(init?.body));
 			const name = body.metadata.name;
 			postNames.push(name);
-			if (name === "retry-lb" && postNames.filter(value => value === name).length === 1)
+			if (name === "retry-lb" && postNames.filter(value => value === name).length === 1) {
+				denyReadback = true;
 				return new Response(JSON.stringify({ message: "synthetic partial failure" }), { status: 500 });
+			}
 			resources.set(name, body);
 			return new Response(null, { status: 201 });
+		}
+		if (denyReadback && pathname.endsWith("/retry-lb")) {
+			denyReadback = false;
+			return new Response(null, { status: 403 });
 		}
 		const current = resources.get(pathname.split("/").at(-1)!);
 		return current ? Response.json(current) : new Response(null, { status: 404 });

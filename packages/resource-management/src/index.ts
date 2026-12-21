@@ -13,6 +13,8 @@ export { applyMinimalExportFilter, formatManifestOutput, toManifest, toManifestL
 export { ManifestParseError, parseManifests } from "./manifest-parser";
 export { formatValidationErrors, validateManifest, validateManifests } from "./manifest-validator";
 export * from "./map-constraints";
+export * from "./mutation-contract";
+export * from "./mutation-outcome";
 export type { RunResourceOperationOptions } from "./operation-runner";
 export { formatResourceOperationReport, readManifestInputs, runResourceOperation } from "./operation-runner";
 export {

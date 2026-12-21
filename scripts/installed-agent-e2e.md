@@ -213,6 +213,27 @@ Installed protocol cases supply the requested tool arguments when the method,
 scope, or payload is part of the fixture. Pagination and audit-scroll prompts
 ask for the continuation from the preceding result.
 
+
+Use `--conversation-case xc-api-mutation-one-call` with `--xc-api-matrix` for
+the natural-language mutation sequence. It exercises create, duplicate create
+with changed settings, update, explicit inspection, delete, and repeat delete.
+The verifier checks model tool calls separately from HTTP requests. Each
+mutation turn requires one model-issued mutation and zero verification GETs.
+
+On the managed MacBook, run the live replay in the current Herdr session with a
+verified signed candidate or official Homebrew executable:
+
+```sh
+python3 -m scripts.installed_agent_acceptance.xc_mutation_live \
+  --executable "$XCSH_EXECUTABLE" --commit "$VERIFIED_SOURCE_COMMIT" \
+  --model "$QUALIFIED_LITELLM_MODEL" --receipt "$SANITIZED_RECEIPT"
+```
+
+For Homebrew, pass `--release-version` with the installed version. The runner
+creates a disposable namespace in `f5-sales-demo`, scopes the model session to
+one named health check, verifies the result independently after every turn,
+and confirms namespace and resource absence during cleanup.
+
 The production-catalog matrix includes the SCIM read-only rejection. To
 check a supported PATCH with named readback, use the fixture build. From
 an Ubuntu development worktree with the compiled-build inputs prepared:

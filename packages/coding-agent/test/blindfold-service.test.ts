@@ -18,17 +18,24 @@ const publicKey = {
 	data: { tenant: "example-tenant", key_version: 1, modulus_base64: "AQ==", public_exponent_base64: "AQAB" },
 };
 const policy = { data: { tenant: "example-tenant", policy_id: "101" } };
-function fixture(existing?: Record<string, unknown>, uncertain = false) {
+function fixture(existing?: Record<string, unknown>, uncertain: false | "applied" | "unknown" = false) {
 	const calls: string[] = [];
 	let saved = existing;
+	let disconnected = false;
 	const fetcher = async (url: string, init?: RequestInit) => {
 		const method = init?.method ?? "GET";
 		calls.push(`${method} ${url}`);
 		if (url.includes("get_public_key")) return Response.json(publicKey);
 		if (url.includes("get_policy_document")) return Response.json(policy);
-		if (method === "GET") return saved ? Response.json(saved) : Response.json({}, { status: 404 });
+		if (method === "GET") {
+			if (disconnected && uncertain === "unknown") return Response.json({}, { status: 403 });
+			return saved ? Response.json(saved) : Response.json({}, { status: 404 });
+		}
 		saved = JSON.parse(String(init?.body));
-		if (uncertain) throw new Error("private-token-marker encrypted-marker");
+		if (uncertain) {
+			disconnected = true;
+			throw new Error("private-token-marker encrypted-marker");
+		}
 		return Response.json({});
 	};
 	const service = new BlindfoldService({ env, fetch: fetcher, prepare: () => material });
@@ -86,19 +93,24 @@ describe("Blindfold service safety", () => {
 		expect(JSON.stringify(f.saved)).not.toContain("clear_secret_info");
 	});
 	test("replacement requests one certificate response format selector", async () => {
-		const f = fixture({ metadata: { name: "example-cert" }, spec: {} });
+		const f = fixture({ metadata: { name: "example-cert", namespace: env.XCSH_NAMESPACE }, spec: {} });
 		await f.service.run({ ...args, operation: "replace" });
 		for (const call of f.calls.filter(x => x.startsWith("GET ") && x.includes("/certificates/")))
 			expect(new URL(call.slice(4)).searchParams.getAll("response_format")).toEqual(["2"]);
 	});
 	test("uncertain create reports the inspection step without retrying", async () => {
-		const f = fixture(undefined, true);
+		const f = fixture(undefined, "unknown");
 		const r = await f.service.run(args);
 		expect(r).toMatchObject({
 			status: "error",
 			createOutcome: { outcome: "unverified", message: expect.stringContaining("Inspect the named resource") },
 		});
 		expect(f.calls.filter(x => x.startsWith("POST"))).toHaveLength(1);
+	});
+	test("an applied certificate create is reconciled after a lost response", async () => {
+		const f = fixture(undefined, "applied");
+		expect(await f.service.run(args)).toMatchObject({ status: "accepted", reconciled: true });
+		expect(f.calls.filter(call => call.startsWith("POST"))).toHaveLength(1);
 	});
 	test("missing credentials, tenant mismatch and cancellation fail closed", async () => {
 		await expect(new BlindfoldService({ env: {} }).run(args)).rejects.toThrow("credentials");

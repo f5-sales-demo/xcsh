@@ -290,15 +290,19 @@ function operationResultToItem(
 	options: RunResourceOperationOptions,
 	result: OperationResult,
 ): ResourceOperationItem {
-	const create = result.createOutcome ? { createOutcome: result.createOutcome } : {};
+	const evidence = {
+		...(result.createOutcome && { createOutcome: result.createOutcome }),
+		...(result.mutationOutcome && { mutationOutcome: result.mutationOutcome }),
+	};
 	if (result.status === "error")
-		return itemFromInput(input, options, { ...create, status: "error", error: result.error });
+		return itemFromInput(input, options, { ...evidence, status: "error", error: result.error });
 	if (result.status === "deleted")
-		return itemFromInput(input, options, { status: result.status, durationMs: result.durationMs });
+		return itemFromInput(input, options, { ...evidence, status: result.status, durationMs: result.durationMs });
 	if (result.status === "dry-run")
 		return itemFromInput(input, options, { status: result.status, action: result.action, diff: result.diff });
 	if (result.status === "updated")
 		return itemFromInput(input, options, {
+			...evidence,
 			status: result.status,
 			durationMs: result.durationMs,
 			resource: result.resource,
@@ -306,12 +310,12 @@ function operationResultToItem(
 		});
 	if (result.status === "created")
 		return itemFromInput(input, options, {
-			...create,
+			...evidence,
 			status: result.status,
 			durationMs: result.durationMs,
 			resource: result.resource,
 		});
-	return itemFromInput(input, options, { ...create, status: result.status, resource: result.resource });
+	return itemFromInput(input, options, { ...evidence, status: result.status, resource: result.resource });
 }
 
 function itemFromInput(
@@ -364,11 +368,18 @@ export function formatResourceOperationReport(
 				? `${result.kind}/${result.name}`
 				: (result.kind ?? result.sourcePath ?? "resource");
 		if (result.error) return `${identity} error: ${result.error.message}`;
+		const outcome = result.mutationOutcome;
+		const evidence =
+			outcome?.dispatch.disposition === "ambiguous" ||
+			(outcome?.outcome === "unchanged" && outcome.operation === "delete")
+				? " " + outcome.message
+				: "";
+
 		if (result.diff?.hasDifferences) {
-			return `${identity} ${result.status}\n${formatDiff(result.diff, result.kind ?? "resource", result.name ?? "unknown")}`;
+			return `${identity} ${result.status}${evidence}\n${formatDiff(result.diff, result.kind ?? "resource", result.name ?? "unknown")}`;
 		}
 		return [
-			`${identity} ${result.status}`,
+			`${identity} ${result.status}${evidence}`,
 			...(result.createOutcome?.warnings ?? []).map(warning => `  Warning: ${warning}`),
 		].join("\n");
 	});

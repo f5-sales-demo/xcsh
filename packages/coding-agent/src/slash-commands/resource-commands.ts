@@ -177,6 +177,7 @@ export async function handleResourceCommand(
 			client: new ResourceClient({
 				apiUrl,
 				apiToken,
+				tenant: delegatedTenant?.tenantId ?? status.activeContextTenant ?? undefined,
 				namespace: defaultNamespace,
 				transport,
 				createQuota: preflight,

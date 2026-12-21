@@ -92,6 +92,14 @@ def check_calls(
         for entry in message["content"]
         if entry["type"] == "toolCall"
     ]
+    if turn.strict_mutation:
+        api_calls = [entry for entry in calls if entry["name"] == "xcsh_api"]
+        require(
+            len(api_calls) == 1
+            and api_calls[0]["arguments"].get("method")
+            == turn.calls[0].arguments["method"],
+            "mutation turn must issue one model mutation and zero model GETs",
+        )
     results = {
         message["toolCallId"]: message
         for message in messages
@@ -202,6 +210,20 @@ def check_calls(
     return extra_read
 
 
+def mutation_receipt(turn: Turn, index: int) -> Json:
+    """Summarize the model, exact wire sequence and cards checked in a passed turn."""
+    return {
+        "turn": index,
+        "modelMutationCalls": 1,
+        "modelVerificationGets": 0,
+        "requests": [
+            {"method": item.method, "status": item.status} for item in turn.exchanges
+        ],
+        "collapsedCard": True,
+        "expandedCard": True,
+    }
+
+
 class ToolOutcomeMismatchError(AcceptanceError):
     """A tool result failed the conversation predicate."""
 
@@ -310,6 +332,10 @@ class ConversationRun:
                             ),
                             "resumed conversation history was unavailable",
                         )
+                if turn.strict_mutation:
+                    receipt.setdefault("mutationTurns", []).append(
+                        mutation_receipt(turn, index)
+                    )
                 receipt["turns"].append(index)
             self.check = "teardown"
             if isinstance(self.fixture, CatalogFixture):
@@ -665,7 +691,9 @@ def check_exchanges(
         "request used the wrong context credential",
     )
     context_lookup = (
-        implicit_namespace_probe(turn, messages, events) if provider else None
+        implicit_namespace_probe(turn, messages, events)
+        if provider and not turn.strict_mutation
+        else None
     )
     transport = [
         (index, event)

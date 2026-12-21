@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "2f42daa773314d1834060f2899b3d75b4e99119f",
-  "fingerprint": "5ddc970ba382f7f1d65344d996d4a2fb80127295499cd7b269d9c51cfc069457",
+  "revision": "2d8cdb73a723c70da2983f752bddf1587f89ef76",
+  "fingerprint": "148151720fff8cddb56ff8e065839f7927c60420860b2ef6472b55c0c71a08b7",
   "counts": {
     "total": 277,
     "components": 121,
@@ -11887,7 +11887,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "resources",
-      "sha256": "390170112ec92f56b452f1112ccdd406f50d70eb9063453caf2a89423d4ecc30",
+      "sha256": "af9badd5c809c5aaae77a65e41896ca2edd14715721e2d6f2fa40c39d878a4b8",
       "exports": [
         "getKindCompletions",
         "handleResourceCommand"
@@ -15275,7 +15275,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "fd045504d15ac9b3656b5cd0c465298927a42548f5312672905fa8013ed2af5a",
+      "sha256": "6012e5e9ee9758933c9e3696dc22abb89e939372290ea1839bfc9002abb6707c",
       "exports": [
         "xcshApiToolRenderer",
         "xcshApiTranscriptView"
@@ -17842,6 +17842,7 @@
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
         "packages/coding-agent/test/workflow-action-pins.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
+        "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-indicators.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",

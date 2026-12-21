@@ -18,6 +18,7 @@ from .conversation_cases import (
     Turn,
     api,
 )
+from .xc_api_mutation_cases import mutation_sequence
 from .xc_api_prompts import (
     GUARDED_FIXTURE_REPLIES,
     GUIDED_READ_FOLLOW_UP,
@@ -127,6 +128,7 @@ CASE_NAMES = (
     "discover",
     "cancel",
     *CRUD_CASES,
+    "mutation-one-call",
     "pagination",
     "write-delayed",
     "write-denied",
@@ -945,6 +947,8 @@ def catalog_case(name: str, owner: str) -> CatalogCase:
         turns = _scim_case(names)
     elif name in CRUD_CASES:
         turns = _crud_case(name, names)
+    elif name == "mutation-one-call":
+        turns = mutation_sequence(names, _crud_case)
     elif name == "pagination":
         turns = _pagination(names, cursor)
     elif name in ("replace-lb", "resume-replacement"):

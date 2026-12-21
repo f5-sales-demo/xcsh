@@ -150,7 +150,7 @@ class Turn:
 class Lab:
     """Use exact scoped routes and the saved tenant credential for independent reads."""
 
-    def __init__(self, args):
+    def __init__(self, args, *, require_existing_namespace=True):
         """Verify connected identity and explicit namespace membership first."""
         self.ns = args.namespace
         valid = json.loads(
@@ -161,7 +161,7 @@ class Lab:
             "saved context validation did not return HTTP 200",
         )
         require_live(
-            self.ns in valid.get("namespaces", []),
+            not require_existing_namespace or self.ns in valid.get("namespaces", []),
             "namespace absent from the verified tenant inventory",
         )
         profiles = json.loads(
@@ -236,13 +236,18 @@ class Lab:
             "window": f"{self.start} to {self.end}",
         }
 
+    def allows_request(self, method, path):
+        """Limit independent observations to the authenticated tenant and selected scope."""
+        return (
+            path == WHO
+            or path.startswith((self.config, self.data))
+            or path == f"/api/config/dns/namespaces/{self.ns}/dns_load_balancers"
+        )
+
     def request(self, method, path, *, query=None, body=None):
         """Return the bounded response and request expectation without writing credentials."""
         require(
-            path == WHO
-            or path.startswith((self.config, self.data))
-            or path == f"/api/config/dns/namespaces/{self.ns}/dns_load_balancers",
-            "independent read escaped its scope",
+            self.allows_request(method, path), "independent request escaped its scope"
         )
         token = Request(  # noqa: S310 - verified HTTPS origin, no redirects
             self.origin + path + ("?" + urlencode(query) if query else ""),
@@ -252,6 +257,7 @@ class Lab:
                 "Authorization": self.auth,
                 "Content-Type": "application/json",
                 "Accept": "application/json",
+                "Cache-Control": "no-cache",
             },
         )
         try:
@@ -261,7 +267,7 @@ class Lab:
                     len(raw) <= 8 * 1024 * 1024,
                     "independent read exceeded its response bound",
                 )
-                value, status = json.loads(raw), response.status
+                value, status = (json.loads(raw) if raw else {}), response.status
         except HTTPError as error:
             value, status = {}, error.code
         except (URLError, TimeoutError, ValueError):

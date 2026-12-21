@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .common import AcceptanceError, Json, require, text_content, write_json
-from .xc_api_live_lab import NAME, Lab, command, require_live, utc
+from .xc_api_live_lab import NAME, Lab, UnavailableError, command, require_live, utc
 from .xc_api_prompts import LIVE_CONVERSATIONS
 
 
@@ -120,7 +120,7 @@ def compact(text):
     return " ".join(re.findall(r"\w+", labels.casefold()))
 
 
-def check_cards(pane, results, cursors):
+def check_cards(pane, results, cursors, *, mutation_label=None):
     """Toggle each new per-tool card from the newest card, inspecting its evidence."""
     for index, result in enumerate(reversed(results)):
         detail = result.get("details") or {}
@@ -130,7 +130,11 @@ def check_cards(pane, results, cursors):
         else:
             herdr("pane", "send-keys", pane, "shift+tab")
             collapsed = wait(
-                lambda: screen(pane) if "▸" in screen(pane) else None,
+                lambda: (
+                    text
+                    if "▸" in (text := screen(pane)) or "Show details" in text
+                    else None
+                ),
                 5,
                 "collapsed XC card not visible",
             )
@@ -140,24 +144,42 @@ def check_cards(pane, results, cursors):
             )
             herdr("pane", "send-keys", pane, "enter")
         opened = wait(
-            lambda: screen(pane) if "▾" in screen(pane) else None,
+            lambda: (
+                text
+                if "▾" in (text := screen(pane)) or "Hide details" in text
+                else None
+            ),
             5,
             "expanded XC card not visible",
         )
-        require("▸" in before or index == 0, "collapsed XC card was not painted")
+        collapsed_painted = "▸" in before or "Show details" in before
+        require(
+            collapsed_painted and mutation_label in before
+            if mutation_label
+            else collapsed_painted or index == 0,
+            "collapsed XC card or its mutation outcome was not painted",
+        )
         if detail.get("batchOutcomes"):
             required = "Per-path inventory"
         elif detail.get("status"):
             required = f"HTTP {detail['status']}"
         else:
             required = "Requested operation"
+
+        def has_evidence(text, required=required):
+            return (
+                all(label in text for label in ("Before", "Write", "After"))
+                if mutation_label
+                else required in text or "Request evidence" in text
+            )
+
         seen = opened
         for _ in range(10):
             require(
                 all(cursor not in seen for cursor in cursors),
                 "expanded XC card exposed a continuation value",
             )
-            if required in seen or "Request evidence" in seen:
+            if has_evidence(seen):
                 break
             previous = screen(pane)
             herdr("pane", "send-keys", pane, "pagedown")
@@ -173,14 +195,16 @@ def check_cards(pane, results, cursors):
                 break
             seen += changed
         require(
-            required in seen or "Request evidence" in seen,
-            "expanded XC card omitted request evidence",
+            has_evidence(seen),
+            "expanded XC card omitted request or Before, Write and After evidence",
         )
-        herdr("pane", "send-keys", pane, "enter")
+        herdr("pane", "send-keys", pane, "ctrl+o" if index == 0 else "enter")
         closed = wait(
             lambda: (
-                screen(pane)
-                if "▸" in screen(pane) and "▾" not in screen(pane)
+                text
+                if ("▸" in (text := screen(pane)) or "Show details" in text)
+                and "▾" not in text
+                and "Hide details" not in text
                 else None
             ),
             5,
@@ -433,6 +457,35 @@ def seed_gateway(agent_dir, environment, model):
     )
 
 
+def qualify_fixture_gateway(args, root, environment):
+    """Qualify the same isolated settings and route the mutation pane will use."""
+    try:
+        result = subprocess.run(  # noqa: S603 - verified artifact and scoped LiteLLM arguments
+            [
+                args.executable,
+                "models",
+                "audit",
+                "--provider",
+                "litellm",
+                "--model",
+                args.model.split("/", 1)[1],
+                "--json",
+            ],
+            cwd=root,
+            env=os.environ | environment,
+            capture_output=True,
+            check=False,
+            timeout=150,
+        )
+    except subprocess.TimeoutExpired:
+        message = "isolated LiteLLM qualification timed out"
+        raise UnavailableError(message) from None
+    require_live(
+        result.returncode == 0,
+        "installed executable could not qualify the isolated LiteLLM route",
+    )
+
+
 @contextlib.contextmanager
 def case_pane(args, lab, root):
     """Start one bound XC journal and close only the pane created for it."""
@@ -443,6 +496,8 @@ def case_pane(args, lab, root):
         "namespace": lab.ns,
         "credential": hashlib.sha256(lab.auth.encode()).hexdigest(),
     }
+    if getattr(lab, "healthcheck", None):
+        policy["healthcheck"] = lab.healthcheck
     write_json(root / "policy.json", policy)
     agent_dir = root / "agent"
     agent_dir.mkdir(mode=0o700)
@@ -454,6 +509,8 @@ def case_pane(args, lab, root):
         "XCSH_PROTOTYPE_BUILD_ID": args.build,
     }
     seed_gateway(agent_dir, environment, args.model.split("/", 1)[1])
+    if policy.get("healthcheck"):
+        qualify_fixture_gateway(args, root, environment)
     # The launch script contains paths only. Herdr reads credentials through a private FIFO.
     fifo = root / "gateway-env"
     os.mkfifo(fifo, 0o600)

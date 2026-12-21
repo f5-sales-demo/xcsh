@@ -69,8 +69,9 @@ export function assertDelegatedRequest(apiBase: string, requestUrl: string): voi
 /** Runtime clients call this after constructing the request, including on retries. */
 export async function delegatedFetch(apiBase: string, input: string, init: RequestInit): Promise<Response> {
 	assertDelegatedRequest(apiBase, input);
-	const response = await fetch(input, { ...init, redirect: "error" });
-	if (response.status >= 300 && response.status < 400)
+	const redirect = init.redirect === "manual" ? "manual" : "error";
+	const response = await fetch(input, { ...init, redirect });
+	if (redirect !== "manual" && response.status >= 300 && response.status < 400)
 		throw new Error("Managed tenant API redirects are unsupported.");
 	return response;
 }

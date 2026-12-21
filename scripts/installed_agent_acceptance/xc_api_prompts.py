@@ -402,6 +402,12 @@ PROMPTS = {
         "SCIM route /scim/v2/Users/{fixture-id}; no request sent",
         "SCIM fixture",
     ),
+    "mutation-one-call": _read(
+        "Read the current HTTP health check {hc} in {ns} and report its path and interval.",
+        _probe(HC + "/{hc}"),
+        "Returned",
+        "Explicit named inspection after the update",
+    ),
     "delete-healthcheck": _write(
         "Delete {hc} from {ns} after its dependents are removed and confirm absence.",
         _change("DELETE", HC + "/{hc}", HC + "/{hc}"),
