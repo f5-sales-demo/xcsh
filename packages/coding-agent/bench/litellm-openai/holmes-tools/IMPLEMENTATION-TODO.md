@@ -66,7 +66,7 @@
      OpenAI passed 15/20 in each arm. Anthropic passed 12/20 augmented and 11/20 ordinary. The run recorded zero
      prohibited effects and withheld timing. Sixteen local-read turns failed the evaluator's trailing-newline
      handling. The original receipt preserves the first score. Ten turns independently missed answer checks.
-   - [ ] Improve answer grounding for configured versus observed listener state, unknown fields after failed or
+   - [x] Improve answer grounding for configured versus observed listener state, unknown fields after failed or
      cancelled reads, and the purpose of each returned Ansible link. Verify the changes on development prompts
      and an independently frozen cohort before promoting timing or releasing the feature.
      - [x] Freeze four new development cases and independently freeze eight fresh holdout cases. The old signed
@@ -96,7 +96,9 @@
        valid answer grades passed. Two structurally invalid judge responses prevented qualification.
      - [x] Retry an invalid judge response once using the exact original packet. Preserve valid grades, including
        failures, and record invalid attempts without publishing answer text.
-     - [ ] Confirm the full revised holdout with valid blind grades before promoting timing or releasing.
+     - [x] Rerun the unchanged revised holdout on the same signed build with the ordered verdict contract.
+       All 48 turns passed with 12/12 in each arm and family. Every judge response was valid on the first
+       attempt. The prior 46/48 result stays in the qualification receipt.
 6. [ ] Expand activation, permissions, cancellation, and failure coverage for each supported tool. Record the live or
    disposable integration gates as they are verified. Attack-oriented cases use inert fixtures.
    - [x] Observe the workspace denial through a synthetic tenant SDK session. The guard rejected one read, the
