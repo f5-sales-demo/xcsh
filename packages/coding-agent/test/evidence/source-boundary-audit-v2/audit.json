@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "cf5630b286e3904e1126dcbd94551a831a59d1dc",
-  "fingerprint": "c0e15c76ff6c956b3e548bf45168e0689416e1b63951cb33ebe4d45c4e323b26",
+  "revision": "5d026d8ee8e76206f47638669f1385910d923a5d",
+  "fingerprint": "2fa1182f4da5508eb33ae3e59b24b4b327d8fbed178409ba57ca43558eeee56c",
   "counts": {
     "total": 276,
     "components": 120,
@@ -666,6 +666,7 @@
         "packages/coding-agent/test/request-user-input-contract.test.ts",
         "packages/coding-agent/test/request-user-input-polish.test.ts",
         "packages/coding-agent/test/resource-management/integration/02-service-policy.integration.test.ts",
+        "packages/coding-agent/test/resource-management/resource-client.integration.test.ts",
         "packages/coding-agent/test/review-command-dialogs.test.ts",
         "packages/coding-agent/test/reviewed-action-dialog.test.ts",
         "packages/coding-agent/test/routing-state-machine.test.ts",
@@ -9126,7 +9127,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "9dbc99bf6d832f0994d48de15762123bb9cdb4a987079a30597a6b5e0fb3e24f",
+      "sha256": "5fd4412ce827a4b9724f69e62c21c2de0e572a45f4c02c80b31f61b5a501fdd2",
       "exports": [
         "NamespaceController",
         "namespaceGuidance"
@@ -11817,7 +11818,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "resources",
-      "sha256": "584406ecc7c4d84282c97a8cddab5bef8b396920eb6ba9dfa3e7e874fb7b40c3",
+      "sha256": "390170112ec92f56b452f1112ccdd406f50d70eb9063453caf2a89423d4ecc30",
       "exports": [
         "getKindCompletions",
         "handleResourceCommand"
@@ -13601,6 +13602,7 @@
         "packages/coding-agent/test/render-map.test.ts",
         "packages/coding-agent/test/request-user-input-contract.test.ts",
         "packages/coding-agent/test/resource-cli.test.ts",
+        "packages/coding-agent/test/resource-management/resource-client.integration.test.ts",
         "packages/coding-agent/test/routing-coordinator.test.ts",
         "packages/coding-agent/test/routing-delegation.test.ts",
         "packages/coding-agent/test/rpc-client.start.test.ts",
@@ -13967,7 +13969,6 @@
         "packages/coding-agent/test/bench-routing-matrix.test.ts",
         "packages/coding-agent/test/blindfold-certificate-routing.test.ts",
         "packages/coding-agent/test/blindfold-process.test.ts",
-        "packages/coding-agent/test/blindfold-service.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/browser/acquire-helpers.test.ts",
         "packages/coding-agent/test/browser/bridge-authenticated-client.test.ts",
@@ -15182,7 +15183,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "98a4203a5ed668b464385dfad65e67c4625648f10c2b163a8f4d0269655bc39f",
+      "sha256": "fd045504d15ac9b3656b5cd0c465298927a42548f5312672905fa8013ed2af5a",
       "exports": [
         "xcshApiToolRenderer",
         "xcshApiTranscriptView"
