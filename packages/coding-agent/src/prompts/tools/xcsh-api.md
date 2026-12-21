@@ -1,4 +1,4 @@
-Execute documented F5 XC calls. Ground examples in schemas. Run cURL only on explicit requests to execute it.
+For default execution requests, use documented F5 XC methods. Example-only requests must not trigger resource operations. Use the shell for explicitly requested cURL execution.
 
 Use the active context or selected environment. Supply path placeholders in `params`. The context fills missing namespaces and expands payload variables. After `xcsh_context` activation, bind calls with `contextName`.
 
