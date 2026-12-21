@@ -210,7 +210,7 @@ const xcshApiSchema = Type.Object({
 	expandDiscovery: Type.Optional(
 		Type.Boolean({
 			description:
-				"Set false on a single-path GET to preserve the full response and skip namespace-wide discovery. Defaults to true.",
+				"Set true to expand a collection GET into namespace-wide discovery. A single-path GET stays on its supplied path by default.",
 		}),
 	),
 	fresh: Type.Optional(Type.Boolean({ description: "Use only the supplied GET paths and bypass the batch cache." })),
@@ -1226,6 +1226,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				params.method === "GET" &&
 				params.path?.startsWith("/api/config/namespaces/") &&
 				!params.paths?.length &&
+				params.expandDiscovery !== true &&
 				params.auth !== "scim" &&
 				toolCallId &&
 				!this.#pendingScopedReads.has(toolCallId)
@@ -1493,10 +1494,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				'Error: `path` is required for single-resource operations. Use `paths: ["*"]` for namespace discovery.',
 			);
 		}
-		// Per-namespace auto-expand: when the model GETs a namespace list endpoint,
-		// batch ALL types for that namespace on first access. Each namespace expands once.
-		// File-based cache in #executeBatch prevents redundant API calls across sessions.
-		if (params.method === "GET" && !params.payload && params.expandDiscovery !== false) {
+		// Expand the namespace inventory only when the invocation requests discovery.
+		// The batch cache prevents redundant inventory requests across sessions.
+		if (params.method === "GET" && !params.payload && params.expandDiscovery === true) {
 			const listablePaths = this.#loadListablePaths();
 			// Use the auto-expand trigger list (excludes healthcheck) to decide WHETHER to expand.
 			// The batch itself uses the full listablePaths (includes healthcheck) for content.

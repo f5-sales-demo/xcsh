@@ -36,6 +36,42 @@ describe("XcshApiTool", () => {
 		expect(tool.label).toBe("API");
 	});
 
+	it.each([undefined, true])(
+		"keeps a single collection GET scoped unless discovery is explicit (%s)",
+		async discovery => {
+			const requested = "/api/config/namespaces/east-workshop/app_firewalls";
+			const paths: string[] = [];
+			const fixtureFetch = async (input: string | URL | Request, options?: RequestInit) => {
+				if (options?.method !== "HEAD") paths.push(new URL(String(input)).pathname);
+				return Response.json({ items: [] });
+			};
+			const fetchMock = spyOn(globalThis, "fetch").mockImplementation(
+				Object.assign(fixtureFetch, { preconnect: () => {} }),
+			);
+			try {
+				const tool = new XcshApiTool(
+					mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" }),
+					cacheDir,
+				);
+				const result = await tool.execute("collection-scope", {
+					method: "GET",
+					path: requested,
+					...(discovery ? { expandDiscovery: true } : {}),
+				});
+				expect(result.isError).not.toBe(true);
+				if (discovery) {
+					expect(paths).toContain(requested);
+					expect(paths.length).toBeGreaterThan(1);
+				} else {
+					expect(paths).toEqual([requested]);
+					expect(result.details?.resolvedPath).toBe(requested);
+				}
+			} finally {
+				fetchMock.mockRestore();
+			}
+		},
+	);
+
 	it.each(["signal", "named read"])("cancels a scoped development GET after dispatch (%s)", async mode => {
 		const controller = new AbortController();
 		const started = Promise.withResolvers<void>();
