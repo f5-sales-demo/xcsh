@@ -213,7 +213,7 @@ def replay(args, lab, directory, rows):
         (
             "Create an HTTP health check named "
             + target
-            + " for /ready every 17 seconds. Use a 3-second timeout.",
+            + " for /ready every 17 seconds. Use a 3-second timeout and a threshold of three for both healthy and unhealthy.",
             "POST",
             [("GET", 404), ("POST", 200), ("GET", 200)],
             "Settings verified",
@@ -222,7 +222,7 @@ def replay(args, lab, directory, rows):
         (
             "Create an HTTP health check named "
             + target
-            + " for /ready every 29 seconds. Use a 3-second timeout.",
+            + " for /ready every 29 seconds. Use a 3-second timeout and a threshold of three for both healthy and unhealthy.",
             "POST",
             [("GET", 200)],
             "Already exists",
@@ -393,7 +393,8 @@ def main(argv=None):
             receipt["sha256"] = hashlib.file_digest(artifact, "sha256").hexdigest()
         if args.release_version:
             require(
-                command(args.executable, "--version").strip() == args.release_version,
+                command(args.executable, "--version").strip().removeprefix("xcsh/")
+                == args.release_version.removeprefix("v"),
                 "Homebrew release version mismatch",
             )
             receipt["release"] = args.release_version

@@ -130,7 +130,11 @@ def check_cards(pane, results, cursors, *, mutation_label=None):
         else:
             herdr("pane", "send-keys", pane, "shift+tab")
             collapsed = wait(
-                lambda: screen(pane) if "▸" in screen(pane) else None,
+                lambda: (
+                    text
+                    if "▸" in (text := screen(pane)) or "Show details" in text
+                    else None
+                ),
                 5,
                 "collapsed XC card not visible",
             )
@@ -140,13 +144,18 @@ def check_cards(pane, results, cursors, *, mutation_label=None):
             )
             herdr("pane", "send-keys", pane, "enter")
         opened = wait(
-            lambda: screen(pane) if "▾" in screen(pane) else None,
+            lambda: (
+                text
+                if "▾" in (text := screen(pane)) or "Hide details" in text
+                else None
+            ),
             5,
             "expanded XC card not visible",
         )
         if mutation_label:
             require(
-                "▸" in before and mutation_label in before,
+                ("▸" in before or "Show details" in before)
+                and mutation_label in before,
                 "collapsed mutation outcome was not painted",
             )
         else:
