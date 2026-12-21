@@ -203,6 +203,7 @@ function selectorHarness(
 		antigravity?: boolean;
 		staticAnthropic?: boolean;
 		refreshProvider?: () => Promise<void>;
+		availabilityChecking?: () => boolean;
 		providerAllowlist?: string[];
 		ubuntuProviders?: boolean;
 	} = {},
@@ -286,7 +287,7 @@ function selectorHarness(
 			credentialSource: provider === "ollama" || provider === "vllm" ? "keyless" : "stored-oauth",
 			status: provider === "google-vertex" && options.staleVertex ? "unreachable" : "connected",
 			catalogFreshness: provider === "google-vertex" && options.staleVertex ? "stale" : "fresh",
-			selectable: !(provider === "google-vertex" && options.staleVertex),
+			selectable: !(provider === "google-vertex" && options.staleVertex) && !options.availabilityChecking?.(),
 		}),
 	} as unknown as ModelRegistry;
 	const onSelect = vi.fn();
@@ -679,7 +680,9 @@ it("keeps model rows and panel height fixed while the refresh spinner advances a
 	const { selector } = selectorHarness(undefined, {
 		refreshProvider: async () => {
 			await pending;
+			pending = undefined;
 		},
+		availabilityChecking: () => pending !== undefined,
 	});
 	await Bun.sleep(20);
 	const before = new Map([52, 120].map(width => [width, Bun.stripANSI(selector.render(width).join("\n"))]));

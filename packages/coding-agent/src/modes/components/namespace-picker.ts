@@ -98,7 +98,7 @@ export class NamespacePicker extends Container {
 					return selectorRow([label], [inner - 2], group === "results" && name === result);
 				}),
 			],
-			group === "actions" && result ? [result] : [],
+			[],
 			[
 				selectorNavigationHint(),
 				...(actions.length ? [matches.length ? "Tab: switch group" : "Tab: actions"] : []),

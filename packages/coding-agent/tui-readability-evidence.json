@@ -272,24 +272,24 @@
       "022bd6af"
     ],
     "packages/coding-agent/src/modes/components/model-selector.ts": [
-      "174896f2",
-      "3d818bb5",
-      "71563dd1",
-      "50be1339",
-      "ac5ad7e0",
-      "3436cb1b",
-      "2f5acb07",
-      "aa0340b8"
+      "e528ffc2",
+      "8adfd002",
+      "34769adb",
+      "10dee63c",
+      "cb52b148",
+      "f538b6c9",
+      "d5994b56",
+      "6bea74ab"
     ],
     "packages/coding-agent/src/modes/components/namespace-picker.ts": [
-      "514fc189",
-      "2f0e74b8",
-      "090ae5af",
-      "9eb4677a",
-      "2d92aa60",
-      "eb72f4a2",
-      "e94bf17a",
-      "f3641307"
+      "07c9a329",
+      "007bf36b",
+      "663b3ff6",
+      "1d15ce1c",
+      "bcb984e8",
+      "e272711c",
+      "84977c5d",
+      "3133f677"
     ],
     "packages/coding-agent/src/modes/components/oauth-selector.ts": [
       "0480c5e2",
@@ -1573,37 +1573,37 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 652,
+      "line": 655,
       "sink": "selectorProse",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 653,
+      "line": 656,
       "sink": "selectorProse",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 721,
+      "line": 729,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 736,
+      "line": 744,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 739,
+      "line": 747,
       "sink": "selectorProse",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 745,
+      "line": 753,
       "sink": "selectorFrame",
       "entry": "models-compact-rows"
     },

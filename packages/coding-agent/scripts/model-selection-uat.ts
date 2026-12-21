@@ -213,7 +213,15 @@ try {
 		? ""
 		: `env -i PATH=${quote([...new Set([resolve(Bun.which("bun")!, ".."), ...(Bun.which("xcsh") ? [resolve(Bun.which("xcsh")!, "..")] : []), "/usr/local/bin", "/usr/bin", "/bin"])].join(":"))} HOME=${quote(profile)} TERM=xterm-256color HERDR_ENV=1 PI_CODING_AGENT_DIR=${quote(agentDir)} `;
 	const launchCommand = `cd ${quote(root)} && ${environment}${launch} --no-lsp --no-extensions --no-skills --no-memories --no-title`;
-	await herdr("pane", "run", pane, launchCommand + (values.live ? " --no-session" : " --model uat-cloud-a/uat-model"));
+	await herdr(
+		"pane",
+		"run",
+		pane,
+		launchCommand +
+			(values.live ? " --no-session" : " --model uat-cloud-a/uat-model") +
+			"; printf '\nXCSH_MODEL_UAT_EXITED\n'",
+	);
+
 	await Bun.sleep(1500);
 	await wait("ready", text => text.includes("0%"), 45000);
 	await Bun.sleep(2500);
@@ -327,16 +335,15 @@ try {
 			await openPicker();
 		}
 		await keys("Escape");
+		const planActive = (text: string) => text.split("\n").some(line => /^╭─.*\bPlan\b/.test(line));
 		await command("/plan");
-		await wait("plan enabled", text => text.includes("Plan mode enabled"));
+		await wait("plan enabled", planActive);
 		const beforePlan = receipts.length;
 		await command("Say UAT_OK in planning mode.");
 		await wait("plan response", text => text.includes("UAT_OK") && receipts.length > beforePlan);
 		if (receipts.at(-1)?.provider !== "uat-cloud-b") throw new Error("Plan request used the wrong provider");
-		await command("/plan");
-		await wait("plan exit confirmation", text => text.includes("Exit plan mode?"));
-		await keys("Enter");
-		await wait("plan restored", text => text.includes("Plan mode disabled") || text.includes("Plan mode paused"));
+		await keys("Shift+Tab");
+		await wait("plan restored", text => !planActive(text));
 		const beforeRestore = receipts.length;
 		await command("Say UAT_OK after planning.");
 		await wait("restored response", text => text.includes("UAT_OK") && receipts.length > beforeRestore);
@@ -354,24 +361,37 @@ try {
 		fail = false;
 		empty = true;
 		await keys("ctrl+r");
-		await wait("empty", text => text.includes("empty catalog"));
+		await wait("empty", text => /empty catalog|provider reported no models/i.test(text));
 		empty = false;
 		await keys("ctrl+r");
-		await wait("recovery", text => text.includes("uat-model") && !text.includes("empty catalog"));
+		await wait(
+			"recovery",
+			text => text.includes("uat-model") && !/empty catalog|provider reported no models|Refreshing /i.test(text),
+		);
 		const persisted = Bun.YAML.parse(await Bun.file(join(agentDir, "config.yml")).text()) as {
 			modelRoles: { default: string };
 		};
 		if (persisted.modelRoles.default !== "uat-cloud-a/uat-model")
 			throw new Error("Conversation selection changed the default");
+		await keys("Escape");
+		const beforeRecoveryProbe = receipts.length;
+		await command("Say UAT_OK after the cancelled choice and failed refresh.");
+		await wait(
+			"active model after recovery",
+			text => text.includes("UAT_OK") && receipts.length > beforeRecoveryProbe,
+		);
+		if (receipts.at(-1)?.provider !== "uat-cloud-a" || receipts.at(-1)?.reasoning !== "low")
+			throw new Error("Cancellation or failed refresh changed the active model or reasoning");
+		await openPicker();
 		// Resume a conversation choice which differs from the saved default.
 		await herdr("pane", "send-text", pane, "uat-cloud-b/uat-model");
 		await keys("Enter");
 		await chooseLow();
 		await keys("Enter");
 		await wait("resume selection", text => text.includes("0%") && !reasoning(text));
-		await keys("ctrl+c", "ctrl+c");
-		await Bun.sleep(500);
-		await herdr("pane", "run", pane, `${launchCommand} --continue`);
+		await command("/exit");
+		await wait("shell after exit", text => text.split("\n").some(line => line.trim() === "XCSH_MODEL_UAT_EXITED"));
+		await herdr("pane", "run", pane, `${launchCommand} --continue; printf '\nXCSH_MODEL_UAT_EXITED\n'`);
 		await Bun.sleep(4000);
 		await wait("resumed", text => text.includes("0%"));
 		const beforeResume = receipts.length;
@@ -434,12 +454,9 @@ try {
 		for (const absent of ["LM Studio", "llama.cpp"]) {
 			if (login.includes(absent)) throw new Error(`Login management advertised absent ${absent}`);
 		}
-		await keys("Right");
-		await wait(
-			"login details",
-			text => text.includes("Manage ") && text.includes("Choose model") && text.includes("Edit connection"),
-		);
-		await keys("Escape", "Down", "Down", "Down", "Enter");
+		await keys("Down", "Down", "Right");
+		await wait("login details", text => text.includes("Manage uat-cloud-a") && text.includes("Choose model"));
+		await keys("Escape", "Home", "Enter");
 		await wait("provider catalog", text => text.includes("Connect a provider") && !text.includes("Add provider…"));
 		await herdr("pane", "send-text", pane, "lm-studio");
 		await wait("provider catalog search", text => text.includes("LM Studio") && text.includes("Local / proxy"));
@@ -448,11 +465,14 @@ try {
 		await wait("empty logout", text => text.includes("No stored provider credentials to remove"));
 	}
 	await keys("Escape");
+	await command("/exit");
+	await wait("shell after replay", text => text.split("\n").some(line => line.trim() === "XCSH_MODEL_UAT_EXITED"));
 	outcome = "passed";
 } catch (cause) {
 	error = String(cause);
 } finally {
 	server.stop(true);
+	if (outcome === "passed" || values.live) await rm(profile, { recursive: true, force: true });
 	await Bun.write(
 		values.report,
 		JSON.stringify(
@@ -461,7 +481,7 @@ try {
 				pane,
 				cwd: root,
 				live: values.live,
-				profile: values.live ? undefined : profile,
+				profile: values.live || outcome === "passed" ? undefined : profile,
 				outcome,
 				error,
 				receipts,

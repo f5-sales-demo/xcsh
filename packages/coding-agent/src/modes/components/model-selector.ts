@@ -643,6 +643,9 @@ export class ModelSelectorComponent extends Container {
 			];
 		} else {
 			const group = this.#providerGroups[this.#activeTabIndex];
+			const refreshing = this.#refreshingProvider === group?.id && group !== undefined;
+			const isUnavailable = (item: ModelItem | CanonicalModelItem) =>
+				this.#isItemDisabled(item) && !(refreshing && group.providers.includes(item.model.provider));
 			const tabLines = this.#tabBar?.render(inner, false) ?? [];
 			const activeTabRow = group ? tabLines.findIndex(line => Bun.stripANSI(line).includes(group.label)) : -1;
 			const visibleTabs = activeTabRow > 1 ? [tabLines[0], tabLines[activeTabRow]] : tabLines.slice(0, 2);
@@ -667,7 +670,7 @@ export class ModelSelectorComponent extends Container {
 				const hasExactSelector =
 					this.#searchInput.getValue().includes("/") ||
 					(!hasConnections && (name !== selected.model.id || (!searching && !tabRepresentsProvider)));
-				const disabled = this.#isItemDisabled(selected);
+				const unavailable = isUnavailable(selected);
 				const [transientStatus = "", ...providerStatuses] = this.#renderProviderStatus();
 				const detailValues = [
 					...(isAbliterationRoute(selected.model.provider) ? abliterationCatalogDetails(selected.model) : []),
@@ -677,9 +680,9 @@ export class ModelSelectorComponent extends Container {
 						: []),
 					...(selected.model.description ? [`Description: ${selected.model.description}`] : []),
 					...(hasExactSelector ? [`Selector: ${selected.selector}`] : []),
-					...this.#assignmentDetails(selected, wide && !disabled),
+					...this.#assignmentDetails(selected, wide && !unavailable),
 					...(this.#roleWarnings.get(selected.model.provider) ?? []),
-					...(disabled && !this.#refreshingProvider
+					...(unavailable
 						? [wide ? "Reconnect or refresh this provider." : "Unavailable · reconnect or refresh this provider."]
 						: []),
 					...[transientStatus, ...providerStatuses].filter(line => line.trim()),
@@ -688,6 +691,7 @@ export class ModelSelectorComponent extends Container {
 				const wrappedDetails = detailValues.flatMap(value => wrapTextWithAnsi(value, inner));
 				if (this.#detailWidth !== inner) this.#detailOffset = 0;
 				this.#detailWidth = inner;
+				// Frame, section headings, and one selected result.
 				const chromeRows =
 					8 +
 					navigation.length +
@@ -700,12 +704,16 @@ export class ModelSelectorComponent extends Container {
 					Math.max(0, Math.ceil(this.#detailLength / this.#detailCapacity) - 1) * this.#detailCapacity;
 				this.#detailOffset = Math.min(this.#detailOffset, lastPageOffset);
 				details.push(...wrappedDetails.slice(this.#detailOffset, this.#detailOffset + this.#detailCapacity));
-				// Reserve two lines for refresh and cache status, including any already in use.
+				// Keep space for the spinner at this width while the catalog is idle.
 				const statusRows = transientStatus.trim() ? wrapTextWithAnsi(transientStatus, inner).length : 0;
+				const reservedStatusRows = Math.max(
+					2,
+					group ? wrapTextWithAnsi(`  ⠋ Refreshing ${group.label} model list…`, inner).length : 0,
+				);
 				minimumDetailRows =
 					this.#detailLength > this.#detailCapacity
 						? this.#detailCapacity
-						: details.length + Math.max(0, 2 - statusRows);
+						: details.length + Math.max(0, reservedStatusRows - statusRows);
 			} else {
 				this.#detailLength = 0;
 			}
@@ -732,7 +740,7 @@ export class ModelSelectorComponent extends Container {
 				if (i === this.#selectedIndex) selectedBodyIndex = body.length;
 				const cells = [getModelDisplayName(item.model)];
 				if (showProvider) cells.push(this.#rowProviderLabel(item));
-				if (wide) cells.push(this.#isItemDisabled(item) ? "Unavailable" : this.#assignmentLabel(item));
+				if (wide) cells.push(isUnavailable(item) ? "Unavailable" : this.#assignmentLabel(item));
 				body.push(selectorRow(cells, widths, i === this.#selectedIndex));
 			}
 			if (!this.#filteredModels.length)
