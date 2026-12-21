@@ -335,7 +335,7 @@ def normalize_scoped_call(case: JSON, row: JSON) -> None:
     actual = row["calls"][0]
     arguments = actual["arguments"]
     allowed = {"method", "path", "params", "expandDiscovery"}
-    if expected["status"] == "cancelled" and isinstance(arguments.get("fresh"), bool):
+    if isinstance(arguments.get("fresh"), bool):
         allowed.add("fresh")
     if actual["tool"] != "xcsh_api" or arguments.keys() - allowed:
         return

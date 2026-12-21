@@ -53,6 +53,7 @@ import { TlsAuditTool } from "./tls-audit";
 import { type TodoPhase, TodoWriteTool } from "./todo-write";
 import { WafSignaturesTool } from "./waf-signatures";
 import { WriteTool } from "./write";
+import { XcConfigurationGuidanceTool } from "./xc-configuration-guidance";
 import { XcshAIAssistantTool } from "./xcsh-ai-assistant";
 import { XcshApiTool } from "./xcsh-api";
 import { XcshBlindfoldTool } from "./xcsh-blindfold";
@@ -275,6 +276,7 @@ export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	write: s => new WriteTool(s),
 	xcsh_api: s => new XcshApiTool(s),
 	xcsh_tenant_quotas: s => new XcshTenantQuotasTool(s),
+	xc_configuration_guidance: s => new XcConfigurationGuidanceTool(s),
 	xcsh_blindfold: s => new XcshBlindfoldTool(s),
 	set_presentation_profile: s => new SetPresentationProfileTool(s),
 	get_page_context: GetPageContextTool.createIf,

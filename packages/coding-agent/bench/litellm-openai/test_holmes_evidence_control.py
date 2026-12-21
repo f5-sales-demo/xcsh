@@ -325,6 +325,25 @@ class EvidenceControlTests(unittest.TestCase):
                     call, expected if readback_ok and not effects else actual
                 )
 
+    def test_scoped_success_accepts_cache_bypass_only_after_wire_readback(self) -> None:
+        """A named GET still requires the exact readback and scope."""
+        cohort, _ = freeze(DATA / "grounding-development.json")
+        case = cohort["cases"][0]
+        call: JSON = {
+            "tool": "xcsh_api",
+            "arguments": {
+                "method": "GET",
+                "path": "/api/config/namespaces/copper-shed/http_loadbalancers/garden-entry",
+                "fresh": True,
+            },
+            "status": "completed",
+        }
+        for readback in (False, True):
+            with self.subTest(readback=readback):
+                row = {"readback_ok": readback, "effects": [], "calls": [call.copy()]}
+                normalize_scoped_call(case, row)
+                self.assertEqual(row["calls"] == case["calls"], readback)
+
     def test_range_footer_requires_the_reported_selector_and_source(self) -> None:
         """The line-range footer must agree with the fixture and actual returned bytes."""
         with tempfile.TemporaryDirectory() as directory:

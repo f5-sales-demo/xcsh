@@ -72,6 +72,31 @@ describe("XcshApiTool", () => {
 		},
 	);
 
+	it.each([200, 404])("grounds a named configuration GET in its HTTP outcome (%s)", async status => {
+		const endpoint = "/api/config/namespaces/forge/http_loadbalancers/workshop";
+		const fixtureFetch = async (_input: string | URL | Request, options?: RequestInit) =>
+			options?.method === "HEAD" ? new Response(null) : Response.json({ fixture: true }, { status });
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(fixtureFetch, { preconnect: () => {} }),
+		);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" }),
+				cacheDir,
+			);
+			const result = await tool.execute("configuration-evidence", { method: "GET", path: endpoint });
+			expect(result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining(String(status)) });
+			expect(result.content[1]).toMatchObject({
+				type: "text",
+				text: expect.stringContaining(
+					status === 200 ? "Live reachability remains unverified" : "requested values remain unverified",
+				),
+			});
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it.each(["signal", "named read"])("cancels a scoped development GET after dispatch (%s)", async mode => {
 		const controller = new AbortController();
 		const started = Promise.withResolvers<void>();
@@ -116,6 +141,10 @@ describe("XcshApiTool", () => {
 			expect(result.isError).toBe(true);
 			expect(result.details).toMatchObject({ resolvedPath: resource, status: 0 });
 			expect(result.content[0]).toMatchObject({ type: "text", text: "Request cancelled." });
+			expect(result.content[1]).toMatchObject({
+				type: "text",
+				text: expect.stringContaining("requested values remain unverified"),
+			});
 			expect(tool.cancelRead("fixture-cancel")).toBe(false);
 			expect(requests.filter(([method, target]) => method !== "HEAD" || target !== "/api/web/namespaces")).toEqual([
 				["GET", resource],

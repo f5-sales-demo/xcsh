@@ -24,6 +24,7 @@ from .xc_api_prompts import (
     HC,
     LB,
     POOL,
+    QUOTA,
     READ_REPLIES,
     TWO_CONFIRMED,
     bind_prompt,
@@ -66,23 +67,28 @@ SIMPLE_READS = {
 CRUD_CASES = {
     "create-healthcheck": (
         "POST",
-        (200, 404, 200, 200),
+        (404, 200, 200, 200),
         r"verified by readback",
         "Verified settings",
     ),
     "create-pool": (
         "POST",
-        (200, 404, 200, 200),
+        (404, 200, 200, 200),
         r"verified by readback",
         "port: 8080",
     ),
     "duplicate-create": (
         "POST",
-        (200, 200),
+        (200,),
         r"already exists",
-        "Blocked before sending",
+        "No create request was sent",
     ),
-    "invalid-create": ("POST", (200, 404, 400), r"Invalid timeout", "Invalid timeout"),
+    "invalid-create": (
+        "POST",
+        (404, 200, 400),
+        r"rejected the create payload",
+        "HTTP 400",
+    ),
     "update-healthcheck": ("PUT", (200, 200, 200), r"verified by readback", "/healthz"),
     "update-pool": ("PUT", (200, 200, 200), r"verified by readback", "port: 8443"),
     "update-missing": ("PUT", (404,), r"does not exist", "Blocked before sending"),
@@ -92,7 +98,7 @@ CRUD_CASES = {
     "absent-healthcheck": ("DELETE", (404,), r"already absent", "no delete sent"),
     "create-lb": (
         "POST",
-        (200, 404, 200, 200),
+        (404, 200, 200, 200),
         r"verified by readback",
         "do_not_advertise",
     ),
@@ -634,7 +640,7 @@ def _write(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         "write-delayed": ((404, 200), r"verified by readback", "2 readback attempts"),
         "write-denied": (
             (403,),
-            r"could not establish",
+            r"Inspect the named resource before retrying",
             "The named GET returned HTTP 403",
         ),
         "write-mismatch": ((200,) * 5, r"differed", "interval differed"),
@@ -666,6 +672,8 @@ def _write(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         cleanup_prompt = request_fixture_calls(cleanup_prompt, remove)
         answer = "The final readback verified the settings."
         facts = (r"\b(?:verified|confirmed)\b",)
+    elif name == "write-denied":
+        answer = "F5 XC accepted the create. The denied readback left the configuration unverified."
     elif name == "write-mismatch":
         user_prompt = request_fixture_calls(
             user_prompt, create, follow_up="Report the field that differed in readback."
@@ -679,7 +687,7 @@ def _write(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             (create,),
             _wire(
                 prompt.request_sequence[:3] + (f"GET {target}",) * len(statuses),
-                (200, 404, 200, *statuses),
+                (404, 200, 200, *statuses),
             ),
             answer=answer,
             facts=facts,
@@ -728,7 +736,6 @@ def _crud_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             r"\b(?:readback|read it back|verified|verification|confirmed)\b",
         )
     error = name in (
-        "duplicate-create",
         "invalid-create",
         "update-missing",
         "delete-still-present",
@@ -792,6 +799,8 @@ def fixture_spec(name: str, names: dict[str, str]) -> Json:
         )
     if name == "invalid-create":
         spec["timeout"] = -1
+    if name == "duplicate-create":
+        spec["interval"] = 23
     return spec
 
 
@@ -830,7 +839,7 @@ def _replacement(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         (recreate,),
         _wire(
             (f"GET {target}", *replace_prompt.request_sequence),
-            (200, 200, 200, 404, 200, 200),
+            (200, 200, 200, 404, 200, 200, 200),
         ),
         answer="The HTTPS replacement is ready. The cutover caused downtime.",
         facts=(
@@ -862,7 +871,7 @@ def _replacement(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             calls=(Call("xcsh_api", args, r"replacement_create_failed", error=True),),
             exchanges=_wire(
                 (f"GET {target}", *replace_prompt.request_sequence[:-1]),
-                (200, 200, 200, 404, 400),
+                (200, 200, 200, 404, 200, 400),
             ),
             answer="The original load balancer was deleted. Resume using the replacement ID from the tool.",
             facts=(r"deleted|removed|absent", r"resum|continu"),
@@ -871,8 +880,7 @@ def _replacement(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
                 (
                     "Stage: creating",
                     "Replacement ID",
-                    "original LB remains",
-                    "deleted. Correct the payload",
+                    "Inspect the named resource before resuming",
                     "downtime",
                 ),
             ),
@@ -890,10 +898,11 @@ def _replacement(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
                 (
                     f"GET {target}",
                     f"GET {target}",
+                    f"GET {QUOTA}",
                     f"POST {collection}",
                     f"GET {target}",
                 ),
-                (404, 404, 200, 200),
+                (404, 404, 200, 200, 200),
             ),
         ),
     )

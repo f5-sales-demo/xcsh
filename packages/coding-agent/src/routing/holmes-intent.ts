@@ -34,7 +34,7 @@ const recipes = {
 		intent: "look_up",
 		scope: "product",
 		shape: "documentation_reference",
-		guide: "Give the verified guide and examples for this product.",
+		guide: "Give both exact verified URLs. Label the English quickstart and the repository for examples and the generator.",
 	},
 	xc_orientation: {
 		intent: "explain",
@@ -299,7 +299,12 @@ export function holmesReadContext(
 	status: "verified" | "unavailable",
 ): { type: "text"; text: string }[] {
 	if (status === "unavailable")
-		return [{ type: "text", text: "The prepared read did not yield verified evidence for this question." }];
+		return [
+			{
+				type: "text",
+				text: "The prepared read did not yield verified evidence for this question. State explicitly which values requested by the user remain unverified. An empty result requires a successful read confirming it.",
+			},
+		];
 	const data = content
 		.filter(part => part.type === "text")
 		.map(part => part.text ?? "")

@@ -261,7 +261,7 @@ class ConversationAcceptanceTest(unittest.TestCase):
             for index, exchange in enumerate(turn.exchanges)
         ]
         events[2]["payload"] = planned.arguments["payload"]
-        probe = {**events[1], "requestId": "explicit-probe"}
+        probe = {**events[0], "requestId": "explicit-probe"}
         events.insert(0, probe)
         messages: list[Json] = []
         for request, arguments, content in (

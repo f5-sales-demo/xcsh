@@ -202,9 +202,9 @@ import {
 import {
 	bindHolmesHealthcheck,
 	type HolmesRead,
-	holmesHealthcheckEvidence,
 	isPinnedAnsibleGuide,
 	matchesHolmesEvidence,
+	projectHolmesReadEvidence,
 } from "../routing/holmes-reads";
 import {
 	discoverLiteLLMOpenAIModels,
@@ -222,6 +222,7 @@ import {
 	preparedTlsAuditArguments,
 	requestsTlsAudit,
 } from "../services/tls-audit-target";
+import { guidanceIntent } from "../services/xc-guidance-intent";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
 import { createAsyncQuestionItem } from "../shared-interactions/contract";
 import {
@@ -249,6 +250,7 @@ import { isAutoQaEnabled } from "../tools/report-tool-issue";
 import { getLatestTodoPhasesFromEntries, type TodoItem, type TodoPhase } from "../tools/todo-write";
 import { ToolError } from "../tools/tool-errors";
 import { clampTimeout } from "../tools/tool-timeouts";
+import { guidanceExecutionScope, XC_GUIDANCE_NAME } from "../tools/xc-configuration-guidance";
 import { parseCommandArgs } from "../utils/command-args";
 import { type EditMode, resolveEditMode } from "../utils/edit-mode";
 import { resolveFileDisplayMode } from "../utils/file-display-mode";
@@ -3809,6 +3811,10 @@ export class AgentSession {
 		return this.#toolRegistry.get(name);
 	}
 
+	getPreparedTool(name: string): AgentTool | undefined {
+		return this.#toolAllowed(name) ? this.getToolByName(name) : undefined;
+	}
+
 	/**
 	 * Get all configured tool names (built-in via --tools or default, plus custom tools).
 	 */
@@ -5763,7 +5769,7 @@ export class AgentSession {
 					planned.read.name === message.toolName &&
 					!message.isError &&
 					matchesHolmesEvidence(planned.read, message)
-						? holmesHealthcheckEvidence(planned.read, message)
+						? projectHolmesReadEvidence(planned.read, message)
 						: undefined;
 				projected.push({
 					...message,
@@ -5909,8 +5915,12 @@ export class AgentSession {
 			const inventory = preparedLoadBalancerInventory(question, namespace);
 			if (inventory) return { name: "xcsh_api", arguments: inventory };
 		}
+		const branch = this.sessionManager.getBranch();
+		if (this.getPreparedTool(XC_GUIDANCE_NAME)) {
+			const guidance = guidanceIntent(question, branch, guidanceExecutionScope(execution, branch));
+			if (guidance) return { name: XC_GUIDANCE_NAME, arguments: { ...guidance } };
+		}
 		if (tools.includes("tls_audit")) {
-			const branch = this.sessionManager.getBranch();
 			if (requestsTlsAudit(question, branch))
 				return { name: "tls_audit", arguments: preparedTlsAuditArguments(question, branch, namespace) };
 		}

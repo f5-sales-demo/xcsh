@@ -379,6 +379,19 @@ const XCSH_ERROR_CODES: Record<number, string> = {
 	16: "UNAUTHENTICATED",
 };
 
+const configurationRead = (details?: XcshApiToolDetails): boolean =>
+	details?.method === "GET" &&
+	/^\/api\/config\/(?:dns\/)?namespaces\/[^/?]+\/[^/?]+(?:\/[^/?]+)?\/?(?:\?.*)?$/.test(details.resolvedPath ?? "");
+
+const unavailableConfiguration = {
+	type: "text",
+	text: "Configuration unavailable from this request. State which requested values remain unverified. A count of zero or an empty list requires a successful response confirming it.",
+} as const;
+const verifiedConfiguration = {
+	type: "text",
+	text: "This response contains configured values. Live reachability remains unverified. Runtime listener state, health, and DNS resolution require separate observations.",
+} as const;
+
 export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolDetails> {
 	readonly name = "xcsh_api";
 	readonly label = "API";
@@ -442,7 +455,11 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	}
 
 	#errorResult(text: string, details?: XcshApiToolDetails): XcshApiResult {
-		return { content: [{ type: "text", text }], details, isError: true };
+		return {
+			content: [{ type: "text", text }, ...(configurationRead(details) ? [unavailableConfiguration] : [])],
+			details,
+			isError: true,
+		};
 	}
 
 	/** Lazily load namespace-scoped list operation paths from the embedded API catalog. */
@@ -1945,12 +1962,14 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			const continuationSummary = detail.auditContinuation
 				? `\n\n${auditContinuationLines(detail.auditContinuation).join("\n")}`
 				: "";
+			const configurationEvidence = response.ok && parsedBody ? verifiedConfiguration : unavailableConfiguration;
 			return {
 				content: [
 					{
 						type: "text",
 						text: `${statusLine}\n\n${bodyText}${itemCountSummary}${querySummary}${continuationSummary}`,
 					},
+					...(configurationRead(detail) ? [configurationEvidence] : []),
 				],
 				details: detail,
 				isError: response.status >= 400 || undefined,

@@ -137,8 +137,8 @@ def healthcheck_turns(namespace: str = "default") -> tuple[Turn, ...]:
                 api("GET", target, r"receipt-[a-f0-9]+"),
             ),
             (
-                exchange("GET", QUOTA_USAGE, 200),
                 exchange("GET", target, 404, namespace),
+                exchange("GET", QUOTA_USAGE, 200),
                 exchange("POST", HEALTHCHECK_ROUTE, 200, namespace),
                 exchange("GET", target, 200, namespace),
                 exchange("GET", target, 200, namespace),
@@ -238,11 +238,11 @@ def pool_write(port: int, method: str = "POST") -> Turn:
                 },
             ),
         ),
-        ((exchange("GET", QUOTA_USAGE, 200),) if method == "POST" else ())
-        + (
+        (
             exchange(
                 "GET", f"{POOL_ROUTE}/{POOL_NAME}", 404 if method == "POST" else 200
             ),
+            *((exchange("GET", QUOTA_USAGE, 200),) if method == "POST" else ()),
             exchange(method, path, 200),
             exchange("GET", f"{POOL_ROUTE}/{POOL_NAME}", 200),
         ),
@@ -478,8 +478,8 @@ CASES.update(
                         ),
                     ),
                     (
-                        exchange("GET", QUOTA_USAGE, 200),
                         exchange("GET", HEALTH_TARGET, 404),
+                        exchange("GET", QUOTA_USAGE, 200),
                         exchange("POST", HEALTHCHECK_ROUTE, 200),
                         exchange("GET", HEALTH_TARGET, 404),
                         exchange("GET", HEALTH_TARGET, 200),
@@ -501,19 +501,19 @@ CASES.update(
                         api(
                             "POST",
                             HEALTHCHECK_ROUTE,
-                            r"could not establish",
+                            r"Inspect the named resource before retrying",
                             HEALTH_PAYLOAD,
                             error=True,
                         ),
                     ),
                     (
-                        exchange("GET", QUOTA_USAGE, 200),
                         exchange("GET", HEALTH_TARGET, 404),
+                        exchange("GET", QUOTA_USAGE, 200),
                         exchange("POST", HEALTHCHECK_ROUTE, 200),
                         exchange("GET", HEALTH_TARGET, 403),
                     ),
                     answer="The write was accepted. Verification was unavailable.",
-                    card="Accepted, unverified",
+                    card="Create unverified",
                     facts=(
                         r"accepted",
                         r"unverif|not verif|verification (?:was )?unavailable|could not verify",
@@ -541,8 +541,8 @@ CASES.update(
                         ),
                     ),
                     (
-                        exchange("GET", QUOTA_USAGE, 200),
                         exchange("GET", HEALTH_TARGET, 404),
+                        exchange("GET", QUOTA_USAGE, 200),
                         exchange("POST", HEALTHCHECK_ROUTE, 403),
                     ),
                     answer="The create request was rejected with HTTP 403.",
@@ -566,8 +566,8 @@ CASES.update(
                         ),
                     ),
                     (
-                        exchange("GET", QUOTA_USAGE, 200),
                         exchange("GET", HEALTH_TARGET, 404),
+                        exchange("GET", QUOTA_USAGE, 200),
                         exchange("POST", HEALTHCHECK_ROUTE, 200),
                         exchange("GET", HEALTH_TARGET, 200),
                     ),

@@ -168,6 +168,8 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 		| undefined;
 	/** One host-prepared reply before provider inference on the first turn. */
 	preparedResponse?: () => string | undefined;
+	/** Resolve an allowed, deferred implementation for an already prepared client call. */
+	getPreparedTool?: (name: string) => AgentTool | undefined;
 	/** Optional local answer for a successful, client-prepared tool result. */
 	renderPreparedAnswer?: (result: ToolResultMessage) => string | undefined;
 }

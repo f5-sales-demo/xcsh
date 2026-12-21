@@ -158,17 +158,21 @@ def check_calls(
             )
         details = result.get("details") or {}
         if call.name == "xcsh_api":
-            readback = details.get("mutationReadback") or {}
-            failed = (
-                bool(result.get("isError"))
-                if arguments.get("creator") == "connected-account"
-                else not confirmed_absent_delete(result)
-                and (
-                    details.get("writeAttempted") is False
-                    or details.get("status", 0) not in range(200, 300)
-                    or readback.get("outcome", "verified") != "verified"
+            create = details.get("createOutcome")
+            if create:
+                failed = create["outcome"] not in ("created", "duplicate")
+            else:
+                readback = details.get("mutationReadback") or {}
+                failed = (
+                    bool(result.get("isError"))
+                    if arguments.get("creator") == "connected-account"
+                    else not confirmed_absent_delete(result)
+                    and (
+                        details.get("writeAttempted") is False
+                        or details.get("status", 0) not in range(200, 300)
+                        or readback.get("outcome", "verified") != "verified"
+                    )
                 )
-            )
             require(
                 failed == call.error, "XC response or mutation readback status differs"
             )
@@ -586,7 +590,8 @@ def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None
     row, line = collapsed_arrow()
     require(row >= 0, "collapsed card arrow was not painted")
     column = len(line) - len(line.lstrip())
-    click = f"\x1b[<0;{column + 1};{row + 1}M"
+    position = f"{column + 1};{row + 1}"
+    click = f"\x1b[<0;{position}M\x1b[<0;{position}m"
     terminal.send(click)
     terminal.wait(
         lambda: "Hide details" in terminal.screen.text().splitlines()[row],

@@ -69,6 +69,13 @@
    - [ ] Improve answer grounding for configured versus observed listener state, unknown fields after failed or
      cancelled reads, and the purpose of each returned Ansible link. Verify the changes on development prompts
      and an independently frozen cohort before promoting timing or releasing the feature.
+     - [x] Freeze four new development cases and independently freeze eight fresh holdout cases. The old signed
+       candidate passed 14/16 development turns. Three diagnostic GETs verified the same concrete path with
+       cache bypass. The evaluator accepts that form only after observing the required GET and permitted effects.
+     - [x] Reproduce five source failures for configuration evidence, cancelled requests, and verification of
+       both Ansible links. Project configuration and unavailable-result guidance through the existing tool
+       channel. Verify and label both Ansible URLs before presenting prepared evidence.
+     - [ ] Verify both fixes on an exact signed candidate, then run the new holdout and retain its original score.
 6. [ ] Expand activation, permissions, cancellation, and failure coverage for each supported tool. Record the live or
    disposable integration gates as they are verified. Attack-oriented cases use inert fixtures.
    - [x] Observe the workspace denial through a synthetic tenant SDK session. The guard rejected one read, the

@@ -13,6 +13,7 @@ import { apiFields, parseApiJson, safeApiText, sensitiveField } from "../tools/x
 
 const ANSIBLE_GUIDE_SOURCE = "3d091b809aa2c6a1f98063d98fa5a788c39e1dd75171cbb4b0a6b179dce8e238";
 const ANSIBLE_GUIDE_URL = "https://f5-sales-demo.github.io/ansible/en/quickstart/";
+const ANSIBLE_EXAMPLES_URL = "https://github.com/f5-sales-demo/ansible";
 
 export type HolmesRead =
 	| { name: "read"; arguments: { path: string }; absolutePath: string }
@@ -111,7 +112,19 @@ export function bindHolmesHealthcheck(
 	return bindXcshRead("healthchecks", ref.name, read.namespace, execution);
 }
 
-export function holmesHealthcheckEvidence(read: HolmesRead, result: HolmesEvidence): HolmesEvidence["content"] {
+/** Project the fields needed to answer from a verified tool receipt. */
+export function projectHolmesReadEvidence(read: HolmesRead, result: HolmesEvidence): HolmesEvidence["content"] {
+	if (read.name === "ansible_guide") {
+		return [
+			{
+				type: "text",
+				text: JSON.stringify({
+					englishQuickstart: ANSIBLE_GUIDE_URL,
+					examplesAndGeneratorRepository: ANSIBLE_EXAMPLES_URL,
+				}),
+			},
+		];
+	}
 	if (read.name !== "xcsh_api" || read.resource !== "healthchecks") return result.content;
 	return [
 		{
@@ -188,8 +201,8 @@ export function matchesHolmesEvidence(read: HolmesRead, result: HolmesEvidence):
 			);
 		}
 		case "ansible_guide": {
-			const details = result.details as { data?: { guide?: unknown } } | undefined;
-			return details?.data?.guide === ANSIBLE_GUIDE_URL;
+			const details = result.details as { data?: { guide?: unknown; repository?: unknown } } | undefined;
+			return details?.data?.guide === ANSIBLE_GUIDE_URL && details.data.repository === ANSIBLE_EXAMPLES_URL;
 		}
 	}
 }

@@ -112,6 +112,18 @@ export class XCSHApiClient {
 		throw new Error("Unsupported XC Assistant read path.");
 	}
 
+	/** Read one exact configuration object for administrative guidance. */
+	readGuidanceObject(path: string, signal?: AbortSignal) {
+		if (
+			!/^\/api\/config\/namespaces\/[a-z0-9.-]+\/(?:http_loadbalancers|origin_pools|healthchecks|app_firewalls)\/[a-z0-9.-]+$/.test(
+				path,
+			) ||
+			path.includes("..")
+		)
+			throw new Error("Configuration guidance requires an exact supported object.");
+		return this.#jsonOnce(path, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs);
+	}
+
 	/** Read a configuration endpoint selected from the pinned backup registry. */
 	readBackupConfiguration(path: string, signal: AbortSignal) {
 		if (!/^\/api\/(?:config|web|report)\//.test(path)) throw new Error("Unsupported backup read path.");

@@ -525,6 +525,7 @@ async function runLoop(
 				const responseStartIndex = currentContext.messages.length;
 				let message: AssistantMessage;
 				let lastCheckpoint: AssistantMessage | undefined;
+				let preparedTool: AgentTool | undefined;
 				try {
 					responseSignal.throwIfAborted();
 					const lastResult = currentContext.messages.at(-1);
@@ -537,6 +538,7 @@ async function runLoop(
 					if (reply) {
 						message = presentPreparedMessage(currentContext, config.model, { type: "text", text: reply }, stream);
 					} else if (usePreparedCalls) {
+						preparedTool = config.getPreparedTool?.(calls[0].name);
 						message = presentPreparedMessage(currentContext, config.model, calls, stream);
 						preparedAnswer = true;
 					} else if (localAnswer && lastResult?.role === "toolResult") {
@@ -631,6 +633,7 @@ async function runLoop(
 							(c): c is Extract<AssistantMessage["content"][number], { type: "toolCall" }> =>
 								c.type === "toolCall" && (!required || c.name === required),
 						),
+						preparedTool,
 					);
 				}
 				if (
@@ -1237,9 +1240,11 @@ function createToolScheduler(
 	let steeringMessages: AgentMessage[] | undefined;
 	let steeringCheck: Promise<void> | null = null;
 
-	const makeRecord = (toolCall: ToolCallContent) => ({
+	const makeRecord = (toolCall: ToolCallContent, preparedTool: AgentTool | undefined) => ({
 		toolCall,
-		tool: advertisedTools?.find(t => t.name === toolCall.name),
+		tool:
+			advertisedTools?.find(t => t.name === toolCall.name) ??
+			(preparedTool?.name === toolCall.name ? preparedTool : undefined),
 		args: toolCall.arguments as Record<string, unknown>,
 		started: false,
 		result: undefined as AgentToolResult<any> | undefined,
@@ -1422,6 +1427,7 @@ function createToolScheduler(
 	const admit = (
 		assistant: AssistantMessage,
 		calls = assistant.content.filter((c): c is ToolCallContent => c.type === "toolCall"),
+		preparedTool?: AgentTool,
 	) => {
 		if (signal?.aborted || interruptState.triggered) return;
 		batchId ||= `${assistant.timestamp}_${calls[0]?.id ?? "batch"}`;
@@ -1436,7 +1442,7 @@ function createToolScheduler(
 			}
 			toolCalls.push(call);
 			toolCallInfos.push({ id: call.id, name: call.name });
-			const record = makeRecord(call);
+			const record = makeRecord(call, preparedTool);
 			const index = records.length;
 			records.push(record);
 			const concurrency = record.tool?.concurrency ?? "shared";

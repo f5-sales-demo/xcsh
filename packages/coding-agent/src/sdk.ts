@@ -646,7 +646,7 @@ function createCustomToolsExtension(tools: CustomTool[]): ExtensionFactory {
  * });
  * ```
  */
-const tenantWorkspaceNetworkTools = ["xcsh_api", "xcsh_tenant_quotas", "tls_audit"];
+const tenantWorkspaceNetworkTools = ["xcsh_api", "xcsh_tenant_quotas", "xc_configuration_guidance", "tls_audit"];
 
 export async function createAgentSession(options: CreateAgentSessionOptions = {}): Promise<CreateAgentSessionResult> {
 	const workspace = options.sessionManager?.tenantWorkspace;
@@ -2070,8 +2070,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			intentTracing: !!intentField,
 			getToolChoice: () => session?.nextToolChoice(),
 			getPreparedToolCall: () => session?.toolChoiceQueue.peekPreparedToolCall(),
+			getPreparedTool: name => session?.getPreparedTool(name),
 			renderPreparedAnswer: result => {
-				if (result.toolName === "xcsh_tenant_quotas")
+				if (result.toolName === "xcsh_tenant_quotas" || result.toolName === "xc_configuration_guidance")
 					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
 				if (result.toolName !== "tls_audit") return;
 				const report = result.details as TlsAuditReport | undefined;

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { matchesHolmesEvidence, planHolmesRead } from "../src/routing/holmes-reads";
+import { matchesHolmesEvidence, planHolmesRead, projectHolmesReadEvidence } from "../src/routing/holmes-reads";
 
 describe("Holmes prepared reads", () => {
 	test("plans one literal workspace text read and binds it to the resolved file", async () => {
@@ -71,6 +71,28 @@ describe("Holmes prepared reads", () => {
 			matchesHolmesEvidence(read, { ...result, details: { ...result.details, url: "https://other.test" } }),
 		).toBe(false);
 		expect(matchesHolmesEvidence(read, { ...result, content: [] })).toBe(false);
+	});
+
+	test("verifies both official Ansible links before using guide evidence", async () => {
+		const read = await planHolmesRead("Show the F5 Distributed Cloud Ansible guide.", "/tmp", undefined);
+		if (read?.name !== "ansible_guide") throw new Error("Expected Ansible guide");
+		const guide = "https://f5-sales-demo.github.io/ansible/en/quickstart/";
+		const repository = "https://github.com/f5-sales-demo/ansible";
+		const result = {
+			content: [{ type: "text", text: "Fixture extension body" }],
+			details: { data: { guide, repository } },
+		};
+		expect(projectHolmesReadEvidence(read, result)).toEqual([
+			{
+				type: "text",
+				text: JSON.stringify({ englishQuickstart: guide, examplesAndGeneratorRepository: repository }),
+			},
+		]);
+		expect(matchesHolmesEvidence(read, result)).toBe(true);
+		expect(matchesHolmesEvidence(read, { ...result, details: { data: { guide } } })).toBe(false);
+		expect(
+			matchesHolmesEvidence(read, { ...result, details: { data: { guide, repository: "https://other.test" } } }),
+		).toBe(false);
 	});
 
 	test("keeps Ansible guide lookups distinct from playbook actions", async () => {
