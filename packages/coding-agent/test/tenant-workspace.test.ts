@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -296,6 +297,8 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 		ContextService._resetForTest();
 		const settings = await Settings.init({ cwd: project, agentDir, inMemory: true });
 		settings.override("memories.enabled", true);
+		settings.override("web_search.enabled", true);
+		settings.override("web_search.mode", "live");
 		const svc = ContextService.init(path.join(agentDir, "config"));
 		const saved = await svc.createContext({
 			apiUrl: origin,
@@ -307,6 +310,11 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 		const configReads: string[] = [];
 		globalThis.fetch = (async input => {
 			const url = new URL(String(input));
+			if (url.hostname === "example.test") {
+				const response = new Response("Public web fixture", { headers: { "Content-Type": "text/plain" } });
+				Object.defineProperty(response, "url", { value: "https://example.test/final" });
+				return response;
+			}
 			if (url.pathname.endsWith("/namespaces/default/http_loadbalancers/default")) {
 				configReads.push(url.pathname);
 				return Response.json({
@@ -339,6 +347,29 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			fs.writeFileSync(path.join(a.cwd, "AGENTS.md"), "tenant-a-instruction marker");
 			fs.writeFileSync(path.join(b.cwd, "AGENTS.md"), "tenant-b-instruction marker");
 			fs.writeFileSync(path.join(a.cwd, "inside.txt"), "tenant-a-file marker");
+			const ordinaryFile = path.join(path.dirname(project), "ordinary.txt");
+			fs.writeFileSync(ordinaryFile, "ordinary-file marker");
+			const database = path.join(path.dirname(project), "ordinary.sqlite");
+			const db = new Database(database);
+			try {
+				db.run("CREATE TABLE records (marker TEXT)");
+				db.run("INSERT INTO records VALUES (?)", ["ordinary-database marker"]);
+			} finally {
+				db.close();
+			}
+			const otherProject = path.join(path.dirname(project), "other-project");
+			fs.mkdirSync(otherProject);
+			const foreign = prepareTenantWorkspace(createTenantSessionBinding(otherProject, saved.name, origin, second), {
+				agentDir,
+				delegated: true,
+				label: second.routeName,
+			});
+			const foreignFile = path.join(foreign.cwd, "protected.txt");
+			fs.writeFileSync(foreignFile, "tenant-b-file marker");
+			fs.linkSync(foreignFile, path.join(a.cwd, "alias.txt"));
+			fs.mkdirSync(path.join(a.cwd, "nested"));
+			fs.symlinkSync(foreignFile, path.join(a.cwd, "nested", "protected.txt"));
+			fs.symlinkSync(ordinaryFile, path.join(a.cwd, "ordinary-link.txt"));
 			fs.writeFileSync(path.join(b.cwd, "outside.txt"), "tenant-b-file marker");
 			fs.symlinkSync(path.join(b.cwd, "outside.txt"), path.join(a.cwd, "link.txt"));
 			for (const [workspace, label] of [
@@ -363,13 +394,15 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				model,
 				authStorage: auth,
 				modelRegistry: new ModelRegistry(auth),
-				toolNames: ["read", "write", "xcsh_api", "tls_audit", "bash", "xcsh_context", "python"],
+				toolNames: ["read", "write", "web_search", "xcsh_api", "tls_audit", "bash", "xcsh_context", "python"],
 			}));
 			const prompt = agent.state.systemPrompt;
 			expect(prompt).toContain("tenant-a-instruction marker");
 			expect(prompt).not.toContain("tenant-b-instruction marker");
 			expect(prompt).not.toContain("parent instruction marker");
 			for (const name of ["bash", "xcsh_context", "python"]) expect(agent.getToolByName(name)).toBeUndefined();
+			const search = agent.getToolByName("web_search")!;
+			expect(agent.getActiveToolNames().filter(name => name === "web_search")).toEqual(["web_search"]);
 			const tlsAudit = agent.getToolByName("tls_audit")!;
 			expect(tlsAudit).toBeDefined();
 			const read = agent.getToolByName("read")!;
@@ -379,16 +412,36 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			for (const [uri, expected] of [
 				["xcsh://api-catalog/", "API Catalog"],
 				["xcsh://api-spec/", "API"],
+				["xcsh://documentation/", "Offline F5 documentation"],
+				["xcsh://documentation/?search=client+side+defense", "Offline documentation search"],
 			]) {
 				expect(JSON.stringify((await read.execute("embedded", { path: uri })).content)).toContain(expected);
 			}
+			await expect(
+				read.execute("invalid-query", { path: "xcsh://documentation/?query=client+side+defense" }),
+			).rejects.toThrow("search=");
+			for (const input of [ordinaryFile, `file://${ordinaryFile}`, "ordinary-link.txt"]) {
+				expect(JSON.stringify((await read.execute("ordinary", { path: input, sel: "L1" })).content)).toContain(
+					"ordinary-file marker",
+				);
+			}
+			const result = await read.execute("public-web", { path: "https://example.test/redirect", sel: "raw" });
+			expect(result.details).toMatchObject({ finalUrl: "https://example.test/final" });
+			expect(JSON.stringify(result.content)).toContain("Public web fixture");
+			for (const input of [`${database}::records`, `file://${database}::records`]) {
+				expect(JSON.stringify((await read.execute("sqlite", { path: input })).content)).toContain(
+					"ordinary-database marker",
+				);
+			}
+			const listing = JSON.stringify((await read.execute("directory", { path: project })).content);
+			expect(listing).toContain("AGENTS.md");
+			expect(listing).not.toContain("tenants/");
 			for (const uri of [
 				"xcsh://api-catalog/namespace-inventory?ns=default",
 				"xcsh://api-catalog/namespace-inventory/",
 				"xcsh://api-catalog@user/",
 				"xcsh://user",
 				"memory://root/memory_summary.md",
-				"https://operator.example.test/api/web/namespaces",
 			]) {
 				await expect(read.execute("denied", { path: uri })).rejects.toThrow("active tenant workspace");
 			}
@@ -396,9 +449,19 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			await expect(write.execute("denied", { path: "xcsh://api-spec/", content: "synthetic" })).rejects.toThrow(
 				"active tenant workspace",
 			);
-			for (const forbidden of [path.join(project, "AGENTS.md"), path.join(b.cwd, "outside.txt"), "link.txt"]) {
+			for (const forbidden of [
+				path.join(b.cwd, "outside.txt"),
+				"link.txt",
+				"alias.txt",
+				"protected.txt",
+				foreignFile,
+				`file://${path.join(b.cwd, "outside.txt")}`,
+				b.stateDir,
+				bJournal.getSessionFile()!,
+				path.join(agentDir, "test-auth.db"),
+			]) {
 				await expect(read.execute("denied", { path: forbidden })).rejects.toThrow(
-					"outside the active tenant workspace",
+					"protected tenant or credential state",
 				);
 			}
 			const requests: string[] = [];
@@ -470,6 +533,9 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				await next.sessionManager.close();
 			}
 			await expect(read.execute("stale", { path: "inside.txt" })).rejects.toThrow(
+				"does not own this tenant session",
+			);
+			await expect(search.execute("stale", { query: "synthetic" })).rejects.toThrow(
 				"does not own this tenant session",
 			);
 			await expect(tlsAudit.execute("stale", { clientTelemetry: true })).rejects.toThrow(

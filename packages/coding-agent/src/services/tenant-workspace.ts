@@ -1,8 +1,15 @@
 import { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
-import { getSessionsDir, normalizePathForComparison, pathIsWithin } from "@f5-sales-demo/pi-utils";
+import {
+	getConfigRootDir,
+	getSessionsDir,
+	getXCSHConfigDir,
+	normalizePathForComparison,
+	pathIsWithin,
+} from "@f5-sales-demo/pi-utils";
 import type { TenantSessionBinding } from "./tenant-session-binding";
 
 export const MANAGED_TENANT_WORKSPACE_LAYOUT = "console-name";
@@ -86,7 +93,7 @@ function directoryIdentity(directory: string): string {
 }
 
 function reserveManagedDirectory(tenants: string, id: string, fullName: string, shortName: string): string {
-	const reservations = path.join(tenants, ".xcsh-workspaces");
+	const reservations = path.join(tenants, WORKSPACE_REGISTRY_DIR);
 	makeDirectory(reservations);
 	const registry = path.join(reservations, "reservations.sqlite");
 	const fd = fs.openSync(
@@ -185,7 +192,7 @@ export function prepareTenantWorkspace(
 			.slice(0, 48)
 			.replace(/^-+|-+$/g, "") || "tenant";
 	const name = reserveDirectoryName(stateDir, `${slug}--${suffix}`);
-	if (!/^[a-z0-9][a-z0-9-]{0,47}--[a-f0-9]{24}$/.test(name) || !name.endsWith(`--${suffix}`)) {
+	if (!LEGACY_WORKSPACE_NAME.test(name) || !name.endsWith(`--${suffix}`)) {
 		throw new Error("Invalid tenant workspace directory record.");
 	}
 	const cwd = path.join(tenants, name);
@@ -221,6 +228,88 @@ export function resolveTenantWorkspacePath(workspace: TenantWorkspace, input: st
 		}
 	}
 	return requested;
+}
+
+const WORKSPACE_REGISTRY_DIR = ".xcsh-workspaces";
+const LEGACY_WORKSPACE_NAME = /^[a-z0-9][a-z0-9-]{0,47}--[a-f0-9]{24}$/;
+
+function comparisonPath(file: string): string {
+	if (process.platform === "darwin") return file.normalize("NFC").toLowerCase();
+	return process.platform === "win32" ? file.toLowerCase() : file;
+}
+
+function isWithin(root: string, candidate: string): boolean {
+	const relative = path.relative(comparisonPath(root), comparisonPath(candidate));
+	return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+function isTenantDirectory(directory: string): boolean {
+	if (fs.existsSync(path.join(directory, WORKSPACE_REGISTRY_DIR))) return true;
+	// Older direct workspaces only reserved their names in the agent state directory.
+	try {
+		return fs.readdirSync(directory).some(name => LEGACY_WORKSPACE_NAME.test(name));
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code === "ENOENT" || code === "ENOTDIR") return false;
+		throw error;
+	}
+}
+
+/** Admit ordinary files while excluding tenant workspaces, state, and credential stores. */
+export function createTenantReadPathResolver(
+	workspace: TenantWorkspace,
+	operatorAgentDir: string,
+	contextConfigDir = getXCSHConfigDir(),
+): (absolutePath: string) => string {
+	const tenantDirectory = path.join(workspace.binding.projectRoot, "tenants");
+	const home = os.homedir();
+	const protectedRoots = [
+		operatorAgentDir,
+		getConfigRootDir(),
+		getXCSHConfigDir(),
+		contextConfigDir,
+		path.dirname(getSessionsDir(operatorAgentDir)),
+		workspace.stateDir,
+		path.join(home, ".ssh"),
+		path.join(home, ".aws"),
+		path.join(home, ".azure"),
+		path.join(home, ".kube"),
+		path.join(home, ".netrc"),
+		path.join(home, ".config", "gcloud"),
+		...(process.platform === "linux" ? ["/proc", "/sys", "/dev"] : []),
+	];
+	const denied = () => new Error("The path is in protected tenant or credential state.");
+	const check = (candidate: string) => {
+		if (
+			protectedRoots.some(root => isWithin(root, candidate) || isWithin(normalizePathForComparison(root), candidate))
+		) {
+			throw denied();
+		}
+		const own = workspace.cwd !== workspace.binding.projectRoot && isWithin(workspace.cwd, candidate);
+		for (let current = candidate; ; current = path.dirname(current)) {
+			const name = comparisonPath(path.basename(current));
+			if (name === ".tenant-workspaces" || name === ".env" || name.startsWith(".env.")) throw denied();
+			if (name === "tenants" && !(own && isWithin(tenantDirectory, current))) {
+				if (isWithin(tenantDirectory, current) || isTenantDirectory(current)) throw denied();
+			}
+			if (path.dirname(current) === current) break;
+		}
+	};
+
+	return absolutePath => {
+		requireRealDirectory(workspace.cwd);
+		check(path.resolve(absolutePath));
+		const resolved = normalizePathForComparison(absolutePath);
+		check(resolved);
+		try {
+			const stat = fs.lstatSync(resolved);
+			if ((!stat.isFile() && !stat.isDirectory()) || (stat.isFile() && stat.nlink > 1)) throw denied();
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+		}
+		return resolved;
+	};
 }
 
 /** Read project instruction files at the workspace root without ancestor discovery. */

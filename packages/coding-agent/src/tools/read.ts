@@ -25,6 +25,7 @@ import {
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { parseInternalUrl } from "../internal-urls/parse";
 import type { InternalUrl } from "../internal-urls/types";
+import { isTenantReadableDocumentation } from "../internal-urls/xcsh-protocol";
 import { getLanguageFromPath, type Theme } from "../modes/theme/theme";
 import readDescription from "../prompts/tools/read.md" with { type: "text" };
 import readChunkDescription from "../prompts/tools/read-chunk.md" with { type: "text" };
@@ -510,10 +511,20 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 					});
 	}
 
+	#resolveLocalReadPath(absolutePath: string): string {
+		return this.session.resolveTenantReadPath?.(absolutePath) ?? absolutePath;
+	}
+
+	async #findLocalSuffixMatch(rawPath: string, signal?: AbortSignal) {
+		const match = await findUniqueSuffixMatch(rawPath, this.session.cwd, signal);
+		if (match) match.absolutePath = this.#resolveLocalReadPath(match.absolutePath);
+		return match;
+	}
+
 	async #resolveArchiveReadPath(readPath: string, signal?: AbortSignal): Promise<ResolvedArchiveReadPath | null> {
 		const candidates = parseArchivePathCandidates(readPath);
 		for (const candidate of candidates) {
-			let absolutePath = resolveReadPath(candidate.archivePath, this.session.cwd);
+			let absolutePath = this.#resolveLocalReadPath(resolveReadPath(candidate.archivePath, this.session.cwd));
 			let suffixResolution: { from: string; to: string } | undefined;
 
 			try {
@@ -527,7 +538,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			} catch (error) {
 				if (!isNotFoundError(error) || isRemoteMountPath(absolutePath)) continue;
 
-				const suffixMatch = await findUniqueSuffixMatch(candidate.archivePath, this.session.cwd, signal);
+				const suffixMatch = await this.#findLocalSuffixMatch(candidate.archivePath, signal);
 				if (!suffixMatch) continue;
 
 				try {
@@ -555,7 +566,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 	async #resolveSqliteReadPath(readPath: string, signal?: AbortSignal): Promise<ResolvedSqliteReadPath | null> {
 		const candidates = parseSqlitePathCandidates(readPath);
 		for (const candidate of candidates) {
-			let absolutePath = resolveReadPath(candidate.sqlitePath, this.session.cwd);
+			let absolutePath = this.#resolveLocalReadPath(resolveReadPath(candidate.sqlitePath, this.session.cwd));
 			let suffixResolution: { from: string; to: string } | undefined;
 
 			try {
@@ -572,7 +583,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			} catch (error) {
 				if (!isNotFoundError(error) || isRemoteMountPath(absolutePath)) continue;
 
-				const suffixMatch = await findUniqueSuffixMatch(candidate.sqlitePath, this.session.cwd, signal);
+				const suffixMatch = await this.#findLocalSuffixMatch(candidate.sqlitePath, signal);
 				if (!suffixMatch) continue;
 
 				try {
@@ -826,6 +837,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		try {
 			db = new Database(resolvedSqlitePath.absolutePath, { readonly: true, strict: true });
 			db.run("PRAGMA busy_timeout = 3000");
+			if (this.session.resolveTenantReadPath) db.run("PRAGMA trusted_schema = OFF");
 			throwIfAborted(signal);
 
 			switch (selector.kind) {
@@ -902,7 +914,11 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 						.done();
 				}
 				case "raw": {
-					const result = executeReadQuery(db, selector.sql);
+					// Keep a scoped raw query inside a SELECT on this database.
+					const sql = this.session.resolveTenantReadPath
+						? `SELECT * FROM (${selector.sql.trimEnd().replace(/;$/, "")}\n)`
+						: selector.sql;
+					const result = executeReadQuery(db, sql);
 					return toolResult<ReadToolDetails>(details)
 						.text(
 							prependSuffixResolutionNotice(
@@ -940,21 +956,25 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		_toolContext?: AgentToolContext,
 	): Promise<AgentToolResult<ReadToolDetails>> {
 		let { path: readPath, sel, timeout } = params;
-		if (readPath.startsWith("file://")) {
-			readPath = expandPath(readPath);
-		}
+		const fileUrl = readPath.startsWith("file://");
+		if (fileUrl) readPath = expandPath(readPath);
 		const displayMode = resolveFileDisplayMode(this.session);
 		const chunkMode = resolveEditMode(this.session) === "chunk";
 
 		// Handle internal URLs (agent://, artifact://, memory://, skill://, rule://, local://)
 		const internalRouter = this.session.internalRouter;
-		if (internalRouter?.canHandle(readPath)) {
+		if (!fileUrl && internalRouter?.canHandle(readPath)) {
+			if (this.session.resolveTenantReadPath && !isTenantReadableDocumentation(readPath)) {
+				throw new ToolError(
+					"This reference is unavailable in the active tenant workspace. Use xcsh_api for authenticated XC reads.",
+				);
+			}
 			const parsed = parseSel(sel);
 			const { offset, limit } = selToOffsetLimit(parsed);
 			return this.#handleInternalUrl(readPath, offset, limit);
 		}
 
-		const parsedUrlTarget = parseReadUrlTarget(readPath, sel);
+		const parsedUrlTarget = fileUrl ? null : parseReadUrlTarget(readPath, sel);
 		if (parsedUrlTarget) {
 			if (!this.session.settings.get("fetch.enabled")) {
 				throw new ToolError("URL reads are disabled by settings.");
@@ -997,7 +1017,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			return this.#readSqlite(sel, sqlitePath, signal);
 		}
 
-		let absolutePath = resolveReadPath(localReadPath, this.session.cwd);
+		let absolutePath = this.#resolveLocalReadPath(resolveReadPath(localReadPath, this.session.cwd));
 		let suffixResolution: { from: string; to: string } | undefined;
 
 		let isDirectory = false;
@@ -1010,7 +1030,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			if (isNotFoundError(error)) {
 				// Attempt unique suffix resolution before falling back to fuzzy suggestions
 				if (!isRemoteMountPath(absolutePath)) {
-					const suffixMatch = await findUniqueSuffixMatch(localReadPath, this.session.cwd, signal);
+					const suffixMatch = await this.#findLocalSuffixMatch(localReadPath, signal);
 					if (suffixMatch) {
 						try {
 							const retryStat = await Bun.file(suffixMatch.absolutePath).stat();
@@ -1424,6 +1444,16 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		let entries: string[];
 		try {
 			entries = await fs.readdir(absolutePath);
+			if (this.session.resolveTenantReadPath) {
+				entries = entries.filter(entry => {
+					try {
+						this.#resolveLocalReadPath(path.join(absolutePath, entry));
+						return true;
+					} catch {
+						return false;
+					}
+				});
+			}
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			throw new ToolError(`Cannot read directory: ${message}`);
@@ -1446,7 +1476,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			let age = "";
 
 			try {
-				const entryStat = await fs.stat(fullPath);
+				const entryStat = await fs.stat(this.#resolveLocalReadPath(fullPath));
 				suffix = entryStat.isDirectory() ? "/" : "";
 				const ageSeconds = Math.floor((Date.now() - entryStat.mtimeMs) / 1000);
 				age = formatAge(ageSeconds);

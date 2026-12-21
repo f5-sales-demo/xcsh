@@ -128,6 +128,8 @@ export interface ToolSession {
 	machineProfileService?: import("../person-profile/machine-profile").MachineProfileService;
 	/** Current working directory */
 	cwd: string;
+	/** Resolve and admit the actual filesystem target of a tenant Read. */
+	resolveTenantReadPath?: (absolutePath: string) => string;
 	/** Whether UI is available */
 	hasUI: boolean;
 	/** Skip Python kernel availability check and warmup */
