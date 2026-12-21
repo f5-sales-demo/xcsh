@@ -38,9 +38,18 @@
      in each family.
    - [x] Rerun the same 32 frozen turns. OpenAI passed 7/8 augmented and 4/8 ordinary. Anthropic passed 8/8 augmented
      and 5/8 ordinary. The receipt records each failed checklist point or call separately.
-   - [ ] Make the Console search answer carry the API behavior from its selected note. Three OpenAI repeats selected
-     the note, answered about page and object search, and omitted the API behavior. Verify all checklist points on a
-     new signed candidate, then resolve the ordinary control failures before timing or opening the sealed holdout.
+   - [x] Make the Console search answer carry the API behavior from its selected note. On signed build
+     `20261221T010352Z-3cbc4ea6c144` from `3351479ca1`, all three augmented repeats per family passed. All six ordinary
+     repeats missed the API behavior criterion. Both families also passed the eight continuity checks.
+   - [x] Rerun the 32 frozen turns after the Console guidance correction. OpenAI passed 8/8 augmented and 4/8 ordinary.
+     Anthropic passed 8/8 augmented and 5/8 ordinary. The ordinary misses covered the three orientation answers in
+     both families and the OpenAI Markdown read call.
+   - [x] Diagnose ordinary orientation. The frozen control exposes zero tools. API catalog preflight selected zero
+     of the three questions even with `read` enabled. With product references supplied through
+     `--append-system-prompt`, the same signed candidate and questions passed all six ordinary diagnostic turns with
+     zero tool calls and zero Holmes intent events.
+   - [ ] Specify and freeze a separate evidence-backed ordinary control, and resolve the Markdown call contract.
+     Keep the original paired results and require a passing paired qualification before timing or opening the holdout.
 6. [ ] Expand activation, permissions, cancellation, and failure coverage for each supported tool. Record the live or
    disposable integration gates as they are verified. Attack-oriented cases use inert fixtures.
 7. [ ] Keep [#6238](https://github.com/f5-sales-demo/xcsh/issues/6238) open through the remaining acceptance gates.
