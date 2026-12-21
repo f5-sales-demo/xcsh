@@ -1522,6 +1522,33 @@ describe("XC API configuration readback", () => {
 		}
 	});
 
+	it("retains the HTTP result and explains unavailable verification on a generic write", async () => {
+		const calls: string[] = [];
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (_input, init) => {
+			if (init?.method !== "HEAD") calls.push(init?.method ?? "GET");
+			return Response.json({ ok: true });
+		}) as typeof fetch);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({
+					XCSH_API_URL: "https://fixture.example.invalid",
+					XCSH_API_TOKEN: "fixture-token",
+				}),
+			);
+			const result = await tool.execute("generic", {
+				method: "POST",
+				path: "/api/config/namespaces/fixture-ns/fixture_action",
+				payload: {},
+			});
+			expect(calls).toEqual(["POST"]);
+			expect(result.details?.mutationOutcome).toMatchObject({ outcome: "unavailable", dispatch: { status: 200 } });
+			expect(result.content[0]).toMatchObject({ text: expect.stringContaining("Verification unavailable") });
+			expect(result.isError).toBeUndefined();
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("preserves rejected DELETE and standalone GET errors", async () => {
 		const calls: string[] = [];
 		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (_input, init) => {

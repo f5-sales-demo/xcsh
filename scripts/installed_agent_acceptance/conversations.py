@@ -210,6 +210,20 @@ def check_calls(
     return extra_read
 
 
+def mutation_receipt(turn: Turn, index: int) -> Json:
+    """Summarize the model, exact wire sequence and cards checked in a passed turn."""
+    return {
+        "turn": index,
+        "modelMutationCalls": 1,
+        "modelVerificationGets": 0,
+        "requests": [
+            {"method": item.method, "status": item.status} for item in turn.exchanges
+        ],
+        "collapsedCard": True,
+        "expandedCard": True,
+    }
+
+
 class ToolOutcomeMismatchError(AcceptanceError):
     """A tool result failed the conversation predicate."""
 
@@ -244,7 +258,6 @@ class ConversationRun:
             else ConversationFixture(self.private, options, self.case)
         )
         self.scripted = options.backend == "deterministic" and model is None
-        self.mutation_turns: list[Json] = []
         self.check = "profile"
         self.provider_diagnostic: Json | None = None
 
@@ -319,6 +332,10 @@ class ConversationRun:
                             ),
                             "resumed conversation history was unavailable",
                         )
+                if turn.strict_mutation:
+                    receipt.setdefault("mutationTurns", []).append(
+                        mutation_receipt(turn, index)
+                    )
                 receipt["turns"].append(index)
             self.check = "teardown"
             if isinstance(self.fixture, CatalogFixture):
@@ -359,8 +376,6 @@ class ConversationRun:
             finally:
                 if not self.scripted:
                     shutil.rmtree(self.private)
-        if self.mutation_turns:
-            receipt["mutationTurns"] = self.mutation_turns
         if named_probe_turns:
             receipt["acceptedNamedProbeTurns"] = named_probe_turns
         return receipt
@@ -581,21 +596,6 @@ class ConversationRun:
             )
         self.check = "workspace-effects"
         check_workspace(cwd, before, turn, self.fixture.facts["file"])
-        if turn.strict_mutation:
-            self.mutation_turns.append(
-                {
-                    "turn": index,
-                    "modelMutationCalls": 1,
-                    "modelVerificationGets": 0,
-                    "requests": [
-                        {"method": event["method"], "status": event["status"]}
-                        for event in events
-                        if event["method"] != "HEAD"
-                    ],
-                    "collapsedCard": True,
-                    "expandedCard": True,
-                }
-            )
         return extra_read is not None
 
 

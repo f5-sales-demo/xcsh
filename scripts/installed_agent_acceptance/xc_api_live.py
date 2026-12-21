@@ -152,30 +152,34 @@ def check_cards(pane, results, cursors, *, mutation_label=None):
             5,
             "expanded XC card not visible",
         )
-        if mutation_label:
-            require(
-                ("▸" in before or "Show details" in before)
-                and mutation_label in before,
-                "collapsed mutation outcome was not painted",
-            )
-        else:
-            require("▸" in before or index == 0, "collapsed XC card was not painted")
+        collapsed_painted = "▸" in before or "Show details" in before
+        require(
+            collapsed_painted and mutation_label in before
+            if mutation_label
+            else collapsed_painted or index == 0,
+            "collapsed XC card or its mutation outcome was not painted",
+        )
         if detail.get("batchOutcomes"):
             required = "Per-path inventory"
         elif detail.get("status"):
             required = f"HTTP {detail['status']}"
         else:
             required = "Requested operation"
+
+        def has_evidence(text, required=required):
+            return (
+                all(label in text for label in ("Before", "Write", "After"))
+                if mutation_label
+                else required in text or "Request evidence" in text
+            )
+
         seen = opened
         for _ in range(10):
             require(
                 all(cursor not in seen for cursor in cursors),
                 "expanded XC card exposed a continuation value",
             )
-            if mutation_label:
-                if all(label in seen for label in ("Before", "Write", "After")):
-                    break
-            elif required in seen or "Request evidence" in seen:
+            if has_evidence(seen):
                 break
             previous = screen(pane)
             herdr("pane", "send-keys", pane, "pagedown")
@@ -190,16 +194,10 @@ def check_cards(pane, results, cursors, *, mutation_label=None):
             except AcceptanceError:
                 break
             seen += changed
-        if mutation_label:
-            require(
-                all(label in seen for label in ("Before", "Write", "After")),
-                "expanded mutation evidence is missing",
-            )
-        else:
-            require(
-                required in seen or "Request evidence" in seen,
-                "expanded XC card omitted request evidence",
-            )
+        require(
+            has_evidence(seen),
+            "expanded XC card omitted request or Before, Write and After evidence",
+        )
         herdr("pane", "send-keys", pane, "enter")
         closed = wait(
             lambda: (

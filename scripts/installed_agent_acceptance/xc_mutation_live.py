@@ -205,6 +205,51 @@ def evidence_for_turn(messages, requests, method, lab):
     return results
 
 
+def check_wire_sequence(requests, expected, number):
+    """Separate exact named reads and writes from quota checks."""
+    quotas, actual = [], []
+    for entry in requests:
+        if entry["path"] in (QUOTA_USAGE, QUOTA_LIMITS):
+            quotas.append(entry)
+        else:
+            actual.append((entry["method"], entry["status"]))
+    require(
+        actual == expected,
+        f"turn {number} did not produce the expected named HTTP sequence",
+    )
+    require(
+        not quotas
+        if number != 1
+        else bool(quotas)
+        and quotas[0]["path"] == QUOTA_USAGE
+        and all(entry["method"] == "GET" for entry in quotas),
+        "quota request did not follow the create preflight contract",
+    )
+
+
+def check_reply(pane, message, method):
+    """Match the settled assistant reply with the rendered transcript."""
+    answer = compact(text_content(message))
+    require(answer, "assistant response was empty")
+    tail = " ".join(answer.split()[-8:])
+    wait(
+        lambda: (
+            tail in compact(screen(pane))
+            or tail in compact(screen(pane, "recent-unwrapped"))
+        ),
+        8,
+        "assistant reply was not visible in Herdr",
+    )
+    if method == "GET":
+        require(
+            all(
+                re.search(pattern, answer)
+                for pattern in (r"\bhealthz\b", r"\b23\b", r"\b3\b")
+            ),
+            "explicit inspection answer did not report observed settings",
+        )
+
+
 def replay(args, lab, directory, rows):
     """Run each independent prompt and stop on the first invalid outcome."""
     target = f"{HEALTHCHECK} in namespace {lab.ns}"
@@ -260,10 +305,9 @@ def replay(args, lab, directory, rows):
         ),
     )
     with case_pane(args, lab, directory) as (pane, journal):
-        wire = directory / "wire"
         for number, (prompt, method, expected, label, interval) in enumerate(turns, 1):
             start = len(read_entries(journal))
-            wire_start = len(read_entries(wire))
+            wire_start = len(read_entries(directory / "wire"))
             herdr("pane", "run", pane, prompt)
             journal_turn = wait(
                 lambda start=start, prompt=prompt: settled_entries(
@@ -288,49 +332,10 @@ def replay(args, lab, directory, rows):
                 ),
                 "turn did not settle in its original bound context",
             )
-            requests = read_entries(wire)[wire_start:]
+            requests = read_entries(directory / "wire")[wire_start:]
             results = evidence_for_turn(messages, requests, method, lab)
-            actual = [
-                (entry["method"], entry["status"])
-                for entry in requests
-                if entry["path"] not in (QUOTA_USAGE, QUOTA_LIMITS)
-            ]
-            require(
-                actual == expected,
-                f"turn {number} did not produce the expected named HTTP sequence",
-            )
-            quotas = [
-                entry
-                for entry in requests
-                if entry["path"] in (QUOTA_USAGE, QUOTA_LIMITS)
-            ]
-            require(
-                not quotas
-                if number != 1
-                else bool(quotas)
-                and quotas[0]["path"] == QUOTA_USAGE
-                and all(entry["method"] == "GET" for entry in quotas),
-                "quota request did not follow the create preflight contract",
-            )
-            answer = compact(text_content(messages[-1]))
-            require(answer, "assistant response was empty")
-            tail = " ".join(answer.split()[-8:])
-            wait(
-                lambda tail=tail: (
-                    tail in compact(screen(pane))
-                    or tail in compact(screen(pane, "recent-unwrapped"))
-                ),
-                8,
-                "assistant reply was not visible in Herdr",
-            )
-            if method == "GET":
-                require(
-                    all(
-                        re.search(pattern, answer)
-                        for pattern in (r"\bhealthz\b", r"\b23\b", r"\b3\b")
-                    ),
-                    "explicit inspection answer did not report observed settings",
-                )
+            check_wire_sequence(requests, expected, number)
+            check_reply(pane, messages[-1], method)
             check_cards(pane, results, set(), mutation_label=label)
             lab.expect_state(interval)
             rows.append(

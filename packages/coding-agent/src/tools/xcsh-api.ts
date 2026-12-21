@@ -1916,6 +1916,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				if (response.redirected || (response.status >= 300 && response.status < 400))
 					return this.#errorResult(statusLine + "\n\nThe redirect was rejected. " + message, detail);
 			}
+			const mutationSummary = detail.mutationOutcome
+				? "\n\n" + (response.ok ? "The API accepted the request. " : "") + detail.mutationOutcome.message
+				: "";
 			const invalidWindow =
 				query &&
 				(response.status === 400 || response.status === 422 || response.status >= 500) &&
@@ -1939,13 +1942,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					errorCodePrefix = `[${codeLabel}] `;
 					detail.errorCodeLabel = codeLabel;
 				}
-				return this.#errorResult(`${statusLine}\n\n${bodyText}\n\n${errorCodePrefix}${guidance}`, detail);
+				return this.#errorResult(
+					`${statusLine}\n\n${bodyText}\n\n${errorCodePrefix}${guidance}${mutationSummary}`,
+					detail,
+				);
 			}
 			const itemCountSummary = itemCount === undefined ? "" : `\n\nItem count: ${itemCount}`;
 			if (query && response.ok) detail.queryCoverage = xcshQueryCollectionCoverage(query, objectValue(parsedBody));
-			const mutationSummary = detail.mutationOutcome
-				? "\n\n" + (response.ok ? "The API accepted the request. " : "") + detail.mutationOutcome.message
-				: "";
 			const querySummary =
 				query && response.ok ? `\n\n${["Query completed.", ...(detail.queryCoverage ?? [])].join("\n")}` : "";
 			if (response.ok && parsedBody && auditPath && auditScope) {
@@ -1965,7 +1968,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				content: [
 					{
 						type: "text",
-						text: `${statusLine}\n\n${bodyText}${itemCountSummary}${querySummary}${continuationSummary}`,
+						text: `${statusLine}\n\n${bodyText}${itemCountSummary}${querySummary}${continuationSummary}${mutationSummary}`,
 					},
 				],
 				details: detail,

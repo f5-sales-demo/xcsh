@@ -35,6 +35,7 @@ class Call:
     evidence: str = ""
     error: bool = False
     exit_code: int | None = None
+    strict_mutation: bool = False
 
 
 @dataclass(frozen=True)
@@ -70,7 +71,11 @@ class Turn:
     control: str = ""
     files: dict[str, str | None] = field(default_factory=dict)
     interrupt: bool = False
-    strict_mutation: bool = False
+
+    @property
+    def strict_mutation(self) -> bool:
+        """Require a single model mutation for the matching card and wire evidence."""
+        return len(self.calls) == 1 and self.calls[0].strict_mutation
 
 
 @dataclass(frozen=True)
