@@ -7,7 +7,8 @@ import {
 	blindfoldEncryptInput,
 	blindfoldPrepare,
 } from "@f5-sales-demo/pi-natives";
-import type { HttpTransport, ResourceManifest } from "@f5-sales-demo/pi-resource-management";
+import type { CreateOutcome, HttpTransport, ResourceManifest } from "@f5-sales-demo/pi-resource-management";
+import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 import {
 	canonicalBlindfoldDocument,
 	normalizeBlindfoldDocument,
@@ -42,7 +43,16 @@ export interface BlindfoldArgs {
 	dryRun?: "client";
 }
 export interface BlindfoldReport {
-	status: "material-retrieved" | "prepared" | "dry-run" | "accepted" | "unchanged" | "present" | "absent" | "deleted";
+	status:
+		| "error"
+		| "material-retrieved"
+		| "prepared"
+		| "dry-run"
+		| "accepted"
+		| "unchanged"
+		| "present"
+		| "absent"
+		| "deleted";
 	operation: BlindfoldOperation;
 	materialSource?: "retrieved" | "supplied";
 	target: { apiUrl?: string; tenant: string; namespace?: string; name?: string; contextName?: string };
@@ -52,6 +62,7 @@ export interface BlindfoldReport {
 	artifacts: string[];
 	readiness?: "unverified";
 	reconciled?: boolean;
+	createOutcome?: CreateOutcome;
 }
 export interface BlindfoldRuntime {
 	signal?: AbortSignal;
@@ -175,12 +186,18 @@ export class BlindfoldService {
 		const fetcher = this.#options.fetch ?? ((url, init) => fetch(url, init));
 		const target: BlindfoldReport["target"] = { apiUrl, tenant, contextName: env.XCSH_CONTEXT_NAME };
 
-		const request = async (method: string, url: string, body?: Record<string, unknown>) => {
+		const request = async (
+			method: string,
+			url: string,
+			body?: Record<string, unknown>,
+			requestSignal?: AbortSignal,
+		) => {
 			guard();
 			try {
-				const signal = runtime.signal
-					? AbortSignal.any([runtime.signal, AbortSignal.timeout(30_000)])
-					: AbortSignal.timeout(30_000);
+				const signal = AbortSignal.any([
+					AbortSignal.timeout(30_000),
+					...[runtime.signal, requestSignal].filter(value => value !== undefined),
+				]);
 				const response = await fetcher(url, {
 					method,
 					signal,
@@ -192,7 +209,15 @@ export class BlindfoldService {
 					},
 					body: body ? JSON.stringify(body) : undefined,
 				});
-				const parsed = response.ok && method !== "DELETE" ? await readBlindfoldResponse(response) : {};
+				const parsed =
+					response.ok && method !== "DELETE"
+						? await readBlindfoldResponse(response).catch(error => {
+								if (method !== "POST") throw error;
+								return {};
+							})
+						: method === "POST" && response.status !== 401 && response.status !== 403
+							? await readBlindfoldResponse(response).catch(() => ({}))
+							: {};
 				guard();
 				return { httpStatus: response.status, body: parsed as Record<string, unknown> };
 			} catch {
@@ -210,12 +235,12 @@ export class BlindfoldService {
 						const url = new URL(req.url);
 						if (req.method === "GET" && /\/certificates\/[^/]+$/.test(url.pathname))
 							url.searchParams.set("response_format", "2");
-						const r = await request(req.method, url.toString(), req.body);
+						const r = await request(req.method, url.toString(), req.body, req.signal);
 						const body = (r.body.replace_form ?? r.body) as Record<string, unknown>;
 						return {
 							httpStatus: r.httpStatus,
 							body:
-								r.httpStatus >= 200 && r.httpStatus < 300
+								(r.httpStatus >= 200 && r.httpStatus < 300) || req.method === "POST"
 									? body
 									: { message: `Blindfold tenant request failed (HTTP ${r.httpStatus})` },
 						};
@@ -232,6 +257,8 @@ export class BlindfoldService {
 					apiToken: token!,
 					namespace,
 					transport,
+					assertCurrent: guard,
+					createQuota: new CreateQuotaPreflight(apiUrl!, transport, runtime.signal),
 				}),
 			};
 		};
@@ -411,16 +438,13 @@ export class BlindfoldService {
 					args.operation === "create" || args.operation === "replace"
 						? await certificateClient(target.namespace!)
 						: undefined;
-				if (deployment) {
+				if (deployment && args.operation === "replace") {
 					const { client, resolved } = deployment;
 					const existing = await client.get(resolved, target.name, target.namespace);
 					guard();
 					if (existing.error && existing.error.kind !== "not_found")
 						throw new Error("Cannot inspect certificate before deployment");
-					if (args.operation === "create" && existing.resource)
-						throw new Error("Certificate already exists; use explicit replace to rotate");
-					if (args.operation === "replace" && !existing.resource)
-						throw new Error("Certificate does not exist; use create");
+					if (!existing.resource) throw new Error("Certificate does not exist; use create");
 					if (existing.resource) {
 						const oldMeta = (existing.resource.metadata ?? {}) as Record<string, unknown>;
 						metadata = { ...oldMeta, name: target.name, namespace: target.namespace };
@@ -447,28 +471,34 @@ export class BlindfoldService {
 				if (deployment && !args.dryRun) {
 					const { client, resolved } = deployment;
 					guard();
-					const result =
-						args.operation === "create"
-							? await client.create(manifest, resolved, target.namespace)
-							: await client.update(manifest, resolved, target.namespace);
-					// Re-read after both accepted and uncertain outcomes; never automatically retry a write.
-					const verify = await client.get(resolved, target.name, target.namespace);
-					const current = (verify.resource?.spec ?? {}) as Record<string, unknown>;
-					const privateKey = current.private_key as { blindfold_secret_info?: { location?: string } } | undefined;
-					if (
-						current.certificate_url !== prepared.certificateUrl ||
-						privateKey?.blindfold_secret_info?.location !== prepared.location
-					)
-						throw new Error(
-							`Certificate write outcome unresolved${result.status === "error" ? ` (HTTP ${result.error?.httpStatus ?? 0})` : ""}; inspect named certificate before retrying`,
-						);
-					report.status = "accepted";
-					report.readiness = "unverified";
-					report.reconciled = result.status === "error";
+					if (args.operation === "create") {
+						const result = await client.create(manifest, resolved, target.namespace);
+						report.createOutcome = result.createOutcome;
+						report.status =
+							result.status === "created" ? "accepted" : result.status === "unchanged" ? "unchanged" : "error";
+						if (result.status === "created") report.readiness = "unverified";
+					} else {
+						const result = await client.update(manifest, resolved, target.namespace);
+						const verify = await client.get(resolved, target.name, target.namespace);
+						const current = (verify.resource?.spec ?? {}) as Record<string, unknown>;
+						const privateKey = current.private_key as
+							| { blindfold_secret_info?: { location?: string } }
+							| undefined;
+						if (
+							current.certificate_url !== prepared.certificateUrl ||
+							privateKey?.blindfold_secret_info?.location !== prepared.location
+						)
+							throw new Error(
+								`Certificate write outcome unresolved${result.status === "error" ? ` (HTTP ${result.error?.httpStatus ?? 0})` : ""}; inspect named certificate before retrying`,
+							);
+						report.status = "accepted";
+						report.readiness = "unverified";
+						report.reconciled = result.status === "error";
+					}
 				}
 			}
 		}
-		if (args.outputFile || args.outfile) {
+		if ((args.outputFile || args.outfile) && report.status !== "error") {
 			const destination = path.resolve(this.#options.cwd ?? process.cwd(), (args.outputFile ?? args.outfile)!);
 			await writeBlindfoldArtifact(destination, artifact!, guard);
 			report.artifacts.push(destination);

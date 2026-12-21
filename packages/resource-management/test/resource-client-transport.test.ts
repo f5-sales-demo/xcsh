@@ -5,10 +5,11 @@ import type { HttpTransport, HttpTransportRequest, HttpTransportResponse } from 
 class MockTransport implements HttpTransport {
 	readonly calls: HttpTransportRequest[] = [];
 	response: HttpTransportResponse = { httpStatus: 200, body: {} };
+	responses: HttpTransportResponse[] = [];
 
 	async request(req: HttpTransportRequest): Promise<HttpTransportResponse> {
 		this.calls.push(req);
-		return this.response;
+		return this.responses.shift() ?? this.response;
 	}
 }
 
@@ -106,10 +107,14 @@ describe("ResourceClient with custom transport", () => {
 
 	test("passes POST body through transport for create", async () => {
 		const transport = new MockTransport();
-		transport.response = {
-			httpStatus: 200,
-			body: { metadata: { name: "new-lb" }, spec: {} },
-		};
+		transport.responses = [
+			{ httpStatus: 404 },
+			{ httpStatus: 201 },
+			{
+				httpStatus: 200,
+				body: { metadata: { name: "new-lb", namespace: "default" }, spec: { domains: ["new.example.com"] } },
+			},
+		];
 
 		const client = new ResourceClient({
 			apiUrl: "https://test.xcsh.com/api",
@@ -131,14 +136,17 @@ describe("ResourceClient with custom transport", () => {
 
 		const result = await client.create(manifest, dummyResolvedKind);
 		expect(result.status).toBe("created");
-		expect(transport.calls).toHaveLength(1);
-		expect(transport.calls[0].method).toBe("POST");
-		expect(transport.calls[0].body).toBeDefined();
+		expect(transport.calls.map(call => call.method)).toEqual(["GET", "POST", "GET"]);
+		expect(transport.calls[1]?.body).toBeDefined();
 	});
 
 	test("create preserves a 409 conflict instead of updating", async () => {
 		const transport = new MockTransport();
-		transport.response = { httpStatus: 409, body: { message: "Already exists" } };
+		transport.responses = [
+			{ httpStatus: 404 },
+			{ httpStatus: 409, body: { message: "Already exists" } },
+			{ httpStatus: 404 },
+		];
 		const client = new ResourceClient({
 			apiUrl: "https://test.xcsh.com/api",
 			apiToken: "test-token",
@@ -156,7 +164,7 @@ describe("ResourceClient with custom transport", () => {
 
 		expect(result.status).toBe("error");
 		expect(result.status === "error" ? result.error.kind : undefined).toBe("conflict");
-		expect(transport.calls.map(call => call.method)).toEqual(["POST"]);
+		expect(transport.calls.map(call => call.method)).toEqual(["GET", "POST", "GET"]);
 	});
 
 	test("strict update fails when the resource does not exist", async () => {
@@ -249,16 +257,11 @@ describe("ResourceClient with custom transport", () => {
 
 	test("apply detects resource as new when GET returns 404", async () => {
 		const transport = new MockTransport();
-		let callCount = 0;
-		transport.request = async _req => {
-			callCount++;
-			if (callCount === 1) {
-				// GET check returns 404
-				return { httpStatus: 404, body: { message: "Not found" } };
-			}
-			// POST create returns success
-			return { httpStatus: 200, body: { metadata: { name: "new-lb" }, spec: {} } };
-		};
+		transport.responses = [
+			{ httpStatus: 404 },
+			{ httpStatus: 201 },
+			{ httpStatus: 200, body: { metadata: { name: "new-lb", namespace: "default" }, spec: {} } },
+		];
 
 		const client = new ResourceClient({
 			apiUrl: "https://test.xcsh.com/api",

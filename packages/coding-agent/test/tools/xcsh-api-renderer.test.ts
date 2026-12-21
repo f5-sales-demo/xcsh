@@ -143,6 +143,46 @@ it("distinguishes a rejected write, a blocked preflight, and an accepted write w
 	}
 });
 
+it("surfaces structured create outcomes and warnings in persisted tool results", () => {
+	const duplicate = fixture(
+		named,
+		{},
+		{
+			method: "POST",
+			status: 409,
+			createOutcome: {
+				outcome: "duplicate",
+				attempted: true,
+				message: "A named read confirmed the resource already exists.",
+			},
+		},
+	);
+	expect(paint(duplicate, false)[0]).toContain("Already exists");
+	expect(paint(duplicate, true).join("\n")).toContain("A named read confirmed");
+	const result = fixture(
+		named,
+		{},
+		{
+			method: "POST",
+			mutationReadback: { outcome: "verified", status: 200, attempts: 1 },
+			createOutcome: {
+				outcome: "created",
+				attempted: true,
+				message: "Created",
+				warnings: ["observed usage 4 · limit 5 · projected remaining 0"],
+			},
+		},
+	);
+	for (const expanded of [false, true]) {
+		const rows = xcshApiToolRenderer
+			.renderResult(result, { expanded, isPartial: false }, theme)
+			.render(76)
+			.map(stripVTControlCharacters);
+		expect(rows[0]).toContain("Created · quota warning");
+		expect(rows.join("\n")).toContain("observed usage 4 · limit 5 · projected remaining 0");
+	}
+});
+
 it("explains legacy partial inventory and retains its evidence once", () => {
 	const result = fixture(
 		collection,

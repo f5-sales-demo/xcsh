@@ -38,6 +38,7 @@ let failDelete = false;
 let concurrent = false;
 let lostPost = false;
 let readsFail = false;
+let quotaUsage = 0;
 beforeEach(async () => {
 	nativeFetch = globalThis.fetch;
 	directory = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-replacement-"));
@@ -48,6 +49,7 @@ beforeEach(async () => {
 	concurrent = false;
 	lostPost = false;
 	readsFail = false;
+	quotaUsage = 0;
 	tool = new XcshApiTool({
 		settings: {
 			get: (k: string) =>
@@ -66,7 +68,9 @@ beforeEach(async () => {
 			const method = init?.method ?? "GET";
 			if (String(url).endsWith(QUOTA_USAGE_PATH)) {
 				methods.push("QUOTA");
-				return Response.json({ objects: { http_loadbalancer: { usage: { current: 1 }, limit: { maximum: 1 } } } });
+				return Response.json({
+					objects: { http_loadbalancer: { usage: { current: quotaUsage }, limit: { maximum: 1 } } },
+				});
 			}
 			if (!String(url).includes("http_loadbalancers")) return new Response("{}", { status: 200 });
 			methods.push(method);
@@ -118,10 +122,27 @@ afterEach(async () => {
 });
 const invoke = (p: any) => tool.execute("test", { method: "PUT", path: endpoint, ...p });
 describe("HTTP LB replacement safety", () => {
-	it("reuses the deleted object slot even when the quota counter still reports exhaustion", async () => {
+	it("blocks the replacement POST at full quota and resumes the same absent stage", async () => {
+		quotaUsage = 1;
 		const result = await invoke({ payload: payload("https"), onImmutableSelectionChange: "recreate" });
-		expect(result.isError).toBeFalsy();
-		expect(methods.filter(method => ["QUOTA", "DELETE", "POST"].includes(method))).toEqual(["DELETE", "POST"]);
+		expect(result.isError).toBeTrue();
+		expect(result.details?.replacementStage).toBe("absent");
+		expect(result.details?.replacementId).toBeString();
+		expect(methods.filter(method => ["QUOTA", "DELETE", "POST"].includes(method))).toEqual(["DELETE", "QUOTA"]);
+		quotaUsage = 0;
+		const resumed = await invoke({
+			payload: payload("https"),
+			onImmutableSelectionChange: "recreate",
+			replacementId: result.details?.replacementId,
+		});
+		expect(resumed.isError).toBeFalsy();
+		expect(resumed.details?.createOutcome?.warnings).toEqual([expect.stringContaining("projected remaining 0")]);
+		expect(methods.filter(method => ["QUOTA", "DELETE", "POST"].includes(method))).toEqual([
+			"DELETE",
+			"QUOTA",
+			"QUOTA",
+			"POST",
+		]);
 	});
 
 	it("observes a committed POST after a lost response without duplicate create", async () => {
@@ -168,7 +189,7 @@ describe("HTTP LB replacement safety", () => {
 					current = resource(from);
 					const result = await invoke({ payload: payload(to), onImmutableSelectionChange: "recreate" });
 					expect(result.isError).not.toBe(true);
-					expect(methods).toEqual(["GET", "GET", "DELETE", "GET", "POST", "GET"]);
+					expect(methods).toEqual(["GET", "GET", "DELETE", "GET", "QUOTA", "POST", "GET"]);
 					expect(current.spec[to]).toBeDefined();
 					expect(current.spec.domains).toEqual(["example.test"]);
 					expect(current.metadata.labels).toEqual({ team: "demo" });

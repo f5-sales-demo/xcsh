@@ -46,7 +46,7 @@ export class XcshBlindfoldTool implements AgentTool<typeof blindfoldSchema> {
 		_id: string,
 		args: Static<typeof blindfoldSchema>,
 		signal?: AbortSignal,
-	): Promise<AgentToolResult<unknown>> {
+	): Promise<AgentToolResult<unknown> & { isError?: boolean }> {
 		if (!Value.Check(blindfoldSchema, args))
 			throw new Error("Invalid Blindfold arguments; supply file paths and a passphrase environment name only");
 		const offline = validateBlindfoldToolArguments(args);
@@ -88,6 +88,10 @@ export class XcshBlindfoldTool implements AgentTool<typeof blindfoldSchema> {
 			checkNamespace,
 			planMode: this.session.getPlanModeState?.()?.enabled,
 		});
-		return { content: [{ type: "text", text: JSON.stringify(report) }], details: report };
+		return {
+			content: [{ type: "text", text: JSON.stringify(report) }],
+			details: report,
+			isError: report.status === "error" || undefined,
+		};
 	}
 }

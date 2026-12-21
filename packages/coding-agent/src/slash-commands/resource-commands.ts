@@ -178,7 +178,20 @@ export async function handleResourceCommand(
 				apiUrl,
 				apiToken,
 				namespace: defaultNamespace,
-				transport: preflight?.wrap(transport) ?? transport,
+				transport,
+				createQuota: preflight,
+				assertCurrent: () => {
+					const active = createContextEnv(settings);
+					if (
+						digest({
+							apiUrl: active.get("XCSH_API_URL"),
+							apiToken: active.get("XCSH_API_TOKEN"),
+							defaultNamespace: active.get("XCSH_NAMESPACE") ?? "",
+							status: svc.getStatus(),
+						}) !== credentialRevision
+					)
+						throw new Error("The active XC connection changed.");
+				},
 				resolvePayloadVars: (json: string) => contextEnv.resolvePayloadVars(json),
 			}),
 		};
@@ -305,6 +318,7 @@ export async function handleResourceCommand(
 			review: proposal.review,
 			resolve: prepare,
 			execute: async target => {
+				for (const quota of batchQuotas.values()) quota.reset();
 				let failures = 0;
 				for (const input of target.inputs) {
 					const report = await runResourceOperation({

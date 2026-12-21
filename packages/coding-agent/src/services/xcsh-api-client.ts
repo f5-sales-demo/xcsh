@@ -1,5 +1,6 @@
 import { logger } from "@f5-sales-demo/pi-utils";
 import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
+import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 
 import { assertDelegatedRequest, type DelegatedTenant } from "./xcsh-delegated-access";
 
@@ -139,7 +140,10 @@ export class XCSHApiClient {
 			body: body === undefined ? undefined : JSON.stringify(body),
 			signal: requestSignal,
 		});
-		if (!response.ok) {
+		if (
+			!response.ok &&
+			!(method === "POST" && path === NAMESPACE_PATH && response.status !== 401 && response.status !== 403)
+		) {
 			await response.body?.cancel().catch(() => {});
 			return { status: response.status, body: null, retryAfter: response.headers.get("retry-after") ?? undefined };
 		}
@@ -310,7 +314,31 @@ export class XCSHApiClient {
 		return namespace;
 	}
 
+	createQuota(signal: AbortSignal) {
+		return new CreateQuotaPreflight(
+			this.#apiUrl,
+			{
+				request: async request => {
+					const result = await this.#jsonOnce(
+						new URL(request.url).pathname,
+						"GET",
+						undefined,
+						request.signal,
+						4 * 1024 * 1024,
+						3_000,
+					);
+					return { httpStatus: result.status, body: result.body as Record<string, unknown> | undefined };
+				},
+			},
+			signal,
+		);
+	}
+
 	async writeNamespace(write: NamespaceWrite, body: unknown, signal?: AbortSignal) {
+		return (await this.writeNamespaceResponse(write, body, signal)).httpStatus;
+	}
+
+	async writeNamespaceResponse(write: NamespaceWrite, body: unknown, signal?: AbortSignal) {
 		if (!isNamespaceName(write.name)) throw new Error("Invalid namespace name.");
 		const path = `${NAMESPACE_PATH}/${write.name}`;
 		const result = await this.#jsonOnce(
@@ -321,7 +349,7 @@ export class XCSHApiClient {
 			4 * 1024 * 1024,
 			this.#timeoutMs,
 		);
-		return result.status;
+		return { httpStatus: result.status, body: result.body as Record<string, unknown> | undefined };
 	}
 
 	async listNamespaces(): Promise<XCSHNamespace[]> {
