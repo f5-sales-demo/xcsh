@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import type { RegisteredTool } from "../extensibility/extensions/types";
 import { type ContextExecutionSnapshot, contextExecutionScope } from "../services/context-execution";
 import { XCSH_API_URL, XCSH_CONTEXT_NAME } from "../services/xcsh-env";
@@ -112,19 +113,46 @@ export function bindHolmesHealthcheck(
 	return bindXcshRead("healthchecks", ref.name, read.namespace, execution);
 }
 
+function hasVerifiedAnsibleLinks(result: HolmesEvidence): boolean {
+	const details = result.details as { data?: { guide?: unknown; repository?: unknown } } | undefined;
+	return details?.data?.guide === ANSIBLE_GUIDE_URL && details.data.repository === ANSIBLE_EXAMPLES_URL;
+}
+
+function labeledAnsibleLinks(): Array<{ type: "text"; text: string }> {
+	return [
+		{
+			type: "text",
+			text: JSON.stringify({
+				"English quickstart": ANSIBLE_GUIDE_URL,
+				"Examples and generator repository": ANSIBLE_EXAMPLES_URL,
+			}),
+		},
+	];
+}
+
+/** Label current ordinary tool evidence after verifying both the registered extension and its result. */
+export async function projectOrdinaryAnsibleGuide(
+	messages: AgentMessage[],
+	verifyExtension: () => Promise<boolean>,
+): Promise<AgentMessage[]> {
+	const question = messages.findLastIndex(message => message.role === "user");
+	if (question < 0) return messages;
+	const isOrdinaryGuide = (message: AgentMessage, index: number) =>
+		index > question &&
+		message.role === "toolResult" &&
+		message.toolName === "ansible_guide" &&
+		!message.toolCallId.startsWith("call_holmes_") &&
+		!message.isError &&
+		hasVerifiedAnsibleLinks(message);
+	if (!messages.some(isOrdinaryGuide) || !(await verifyExtension())) return messages;
+	return messages.map((message, index) =>
+		isOrdinaryGuide(message, index) ? { ...message, content: labeledAnsibleLinks() } : message,
+	);
+}
+
 /** Project the fields needed to answer from a verified tool receipt. */
 export function projectHolmesReadEvidence(read: HolmesRead, result: HolmesEvidence): HolmesEvidence["content"] {
-	if (read.name === "ansible_guide") {
-		return [
-			{
-				type: "text",
-				text: JSON.stringify({
-					englishQuickstart: ANSIBLE_GUIDE_URL,
-					examplesAndGeneratorRepository: ANSIBLE_EXAMPLES_URL,
-				}),
-			},
-		];
-	}
+	if (read.name === "ansible_guide") return labeledAnsibleLinks();
 	if (read.name !== "xcsh_api" || read.resource !== "healthchecks") return result.content;
 	return [
 		{
@@ -200,9 +228,7 @@ export function matchesHolmesEvidence(read: HolmesRead, result: HolmesEvidence):
 				details.status < 300
 			);
 		}
-		case "ansible_guide": {
-			const details = result.details as { data?: { guide?: unknown; repository?: unknown } } | undefined;
-			return details?.data?.guide === ANSIBLE_GUIDE_URL && details.data.repository === ANSIBLE_EXAMPLES_URL;
-		}
+		case "ansible_guide":
+			return hasVerifiedAnsibleLinks(result);
 	}
 }

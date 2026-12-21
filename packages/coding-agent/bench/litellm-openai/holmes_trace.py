@@ -166,7 +166,9 @@ def executed_calls(
                     adapter == "denied"
                     and calls[call_id]["tool"] == "read"
                     and any(
-                        "outside the active tenant workspace" in text for text in texts
+                        "outside the active tenant workspace" in text
+                        or "protected tenant or credential state" in text
+                        for text in texts
                     )
                 ):
                     calls[call_id]["status"] = "denied"

@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -53,6 +52,7 @@ import { createCustomToolContext } from "./extensibility/custom-tools/context";
 import { ProfileBuilder } from "./person-profile/builder";
 import { type MachineProfileService, machineProfileService } from "./person-profile/machine-profile";
 import { type PersonProfileService, personProfileService } from "./person-profile/service";
+import { isPinnedAnsibleGuide, projectOrdinaryAnsibleGuide } from "./routing/holmes-reads";
 import {
 	captureNextContextExecution,
 	connectedAccountForExecution,
@@ -93,7 +93,6 @@ import {
 	ArtifactProtocolHandler,
 	InternalDocsProtocolHandler,
 	InternalUrlRouter,
-	isEmbeddedApiDocumentation,
 	JobsProtocolHandler,
 	LocalProtocolHandler,
 	MemoryProtocolHandler,
@@ -119,7 +118,11 @@ import {
 } from "./secrets";
 import { createContextEnv } from "./services/context-env";
 import { sameTenantSessionBinding } from "./services/tenant-session-binding";
-import { loadTenantInstructions, resolveTenantWorkspacePath } from "./services/tenant-workspace";
+import {
+	createTenantReadPathResolver,
+	loadTenantInstructions,
+	resolveTenantWorkspacePath,
+} from "./services/tenant-workspace";
 import type { TlsAuditReport } from "./services/tls-audit";
 import { renderPreparedTlsAuditAnswer } from "./services/tls-audit-summary";
 import { buildActiveModelSnapshot, type ModelResolutionSource } from "./session/active-model";
@@ -148,7 +151,6 @@ import {
 	EditTool,
 	FindTool,
 	GrepTool,
-	getSearchTools,
 	HIDDEN_TOOLS,
 	type LspStartupServerInfo,
 	loadSshTool,
@@ -661,7 +663,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		: undefined;
 	if (workspace) {
 		await assertWorkspaceContext!();
-		const allowed = ["read", "write", ...tenantWorkspaceNetworkTools];
+		const allowed = ["read", "write", "web_search", ...tenantWorkspaceNetworkTools];
 		options = {
 			...options,
 			cwd: workspace.cwd,
@@ -1162,6 +1164,13 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			personProfileService: profileService,
 			machineProfileService: deviceService,
 			cwd,
+			resolveTenantReadPath:
+				workspace &&
+				createTenantReadPathResolver(
+					workspace,
+					operatorAgentDir,
+					options.contextService && path.dirname(options.contextService.contextsDir),
+				),
 			hasUI: options.hasUI ?? false,
 			enableLsp,
 			get hasEditTool() {
@@ -1333,15 +1342,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			if (geminiImageTools.length > 0) {
 				customTools.push(...(geminiImageTools as unknown as CustomTool[]));
 			}
-		}
-
-		// Add web search tools
-		if (
-			options.toolNames?.includes("web_search") &&
-			settings.get("web_search.enabled") &&
-			settings.get("web_search.mode") !== "disabled"
-		) {
-			customTools.push(...getSearchTools(toolSession));
 		}
 
 		// Discover and load custom tools from .omp/tools/, .xcsh/tools/, etc.
@@ -1589,18 +1589,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			if (workspace) {
 				const execute: typeof tool.execute = async (id, params, ...rest) => {
 					await assertWorkspaceContext!();
-					if (tenantWorkspaceNetworkTools.includes(tool.name)) return tool.execute(id, params, ...rest);
+					if (tool.name !== "write") return tool.execute(id, params, ...rest);
 					const input = params.path;
-					if (tool.name === "read" && typeof input === "string" && isEmbeddedApiDocumentation(input)) {
-						return tool.execute(id, params, ...rest);
-					}
 					if (typeof input !== "string" || input.includes("::") || input.includes("://")) {
 						throw new Error("Provide a file path in the active tenant workspace.");
 					}
 					const file = resolveTenantWorkspacePath(workspace, input);
-					if (tool.name === "read" && !fs.lstatSync(file).isFile()) {
-						throw new Error("The scoped read tool requires a regular file.");
-					}
 					return tool.execute(id, { ...params, path: file }, ...rest);
 				};
 				toolRegistry.set(
@@ -1965,7 +1959,10 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		};
 		const transformContext = extensionRunner
 			? async (messages: AgentMessage[], _signal?: AbortSignal) => {
-					return await extensionRunner.emitContext(messages);
+					const context = await extensionRunner.emitContext(messages);
+					return await projectOrdinaryAnsibleGuide(context, () =>
+						isPinnedAnsibleGuide(extensionRunner.getAllRegisteredTools()),
+					);
 				}
 			: undefined;
 		const onPayload = extensionRunner

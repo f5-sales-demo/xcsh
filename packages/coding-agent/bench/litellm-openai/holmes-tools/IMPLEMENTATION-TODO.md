@@ -84,9 +84,13 @@
        separately in later runs.
      - [x] Reproduce and fix the planner's rejection of the F5 XC product name in classified Ansible guide
        requests. The prepared read still requires the verified first-party extension.
-     - [ ] Verify alias admission on a signed candidate. Make the examples and generator role visible to the
-       answer model on the ordinary guide path, then qualify answers and terminal outcomes on a fresh frozen
-       cohort.
+     - [x] Project the two verified guide links with their labels on the ordinary and prepared paths. Check the
+       extension pin and exact public URLs before projection. Keep failed and historical tool results in their
+       original form.
+     - [x] Reconcile the tenant-denial test with the protected-state rule on main. The fixture now points at
+       disposable protected state and checks that the denial reaches the provider without the protected text.
+     - [ ] Verify alias admission and labeled ordinary answers on a signed candidate, then qualify answers and
+       terminal outcomes on a fresh frozen cohort.
 6. [ ] Expand activation, permissions, cancellation, and failure coverage for each supported tool. Record the live or
    disposable integration gates as they are verified. Attack-oriented cases use inert fixtures.
    - [x] Observe the workspace denial through a synthetic tenant SDK session. The guard rejected one read, the

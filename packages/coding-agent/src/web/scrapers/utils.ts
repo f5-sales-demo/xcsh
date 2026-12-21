@@ -4,7 +4,7 @@ export { isRecord };
 
 import { ToolAbortError } from "../../tools/tool-errors";
 import { convertBufferWithMarkit } from "../../utils/markit";
-import { MAX_BYTES } from "./types";
+import { isHttpUrl, MAX_BYTES } from "./types";
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
 	return isRecord(value) ? value : null;
@@ -64,6 +64,7 @@ async function readResponseWithLimit(response: Response, maxBytes: number, signa
  * Fetch binary content from a URL
  */
 export async function fetchBinary(url: string, timeout: number = 20, signal?: AbortSignal): Promise<BinaryFetchResult> {
+	if (!isHttpUrl(url)) return { ok: false, error: "Expected an HTTP or HTTPS URL" };
 	const requestSignal = ptree.combineSignals(signal, timeout * 1000);
 	try {
 		const response = await fetch(url, {
@@ -74,6 +75,10 @@ export async function fetchBinary(url: string, timeout: number = 20, signal?: Ab
 			redirect: "follow",
 		});
 
+		if (response.url && !isHttpUrl(response.url)) {
+			await response.body?.cancel();
+			return { ok: false, error: "Expected an HTTP or HTTPS redirect" };
+		}
 		if (!response.ok) {
 			return { ok: false, error: `HTTP ${response.status}` };
 		}

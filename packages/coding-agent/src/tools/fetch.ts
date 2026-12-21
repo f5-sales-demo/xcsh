@@ -1160,7 +1160,7 @@ interface ReadUrlCacheEntry {
 const readUrlCache = new Map<string, ReadUrlCacheEntry>();
 
 function getReadUrlCacheKey(session: ToolSession, requestedUrl: string, raw: boolean): string {
-	const scope = session.getSessionFile() ?? session.cwd;
+	const scope = session.getSessionFile() ?? (session.resolveTenantReadPath ? session.getSessionId?.() : session.cwd);
 	return `${scope}::${raw ? "raw" : "rendered"}::${normalizeUrl(requestedUrl)}`;
 }
 
@@ -1182,7 +1182,7 @@ async function materializeReadUrlCacheEntry(
 	session: ToolSession,
 	entry: ReadUrlCacheEntry,
 ): Promise<ReadUrlCacheEntry | null> {
-	if (entry.artifactId) {
+	if (entry.artifactId && !session.resolveTenantReadPath) {
 		const artifactOutput = await readArtifactOutput(session, entry.artifactId);
 		if (artifactOutput !== null) {
 			return { ...entry, output: artifactOutput };

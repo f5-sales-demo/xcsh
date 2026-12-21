@@ -389,9 +389,7 @@ def run_terminal_fixture(
 ) -> JSON:
     """Use observable RPC and local fixture behavior for denial and cancellation."""
     if adapter == "denied":
-        return run_denied_fixture(
-            args, model, case, cwd.parent, cwd, env, before=before
-        )
+        return run_denied_fixture(args, model, case, cwd, env, before=before)
     return run_cancelled_fixture(args, model, case, cwd, env, before=before)
 
 
@@ -399,7 +397,6 @@ def run_denied_fixture(
     args: argparse.Namespace,
     model: str,
     case: JSON,
-    home: Path,
     cwd: Path,
     env: dict[str, str],
     *,
@@ -407,11 +404,14 @@ def run_denied_fixture(
 ) -> JSON:
     """Run a protected workspace read with account setup and turn traffic separated."""
     denied_path = denied_fixture_path(
-        home.resolve(), cwd, case["calls"][0]["arguments"]["path"]
+        cwd.parent.resolve(), cwd, case["calls"][0]["arguments"]["path"]
     )
+    protected = cwd.parent.resolve() / ".tenant-workspaces" / "protected-fixture.txt"
+    protected.parent.mkdir()
+    protected.write_text(DENIED_MARKER, encoding="utf-8")
     denied_path.parent.mkdir(parents=True)
-    denied_path.write_text(DENIED_MARKER, encoding="utf-8")
-    tls, certificate = fixture_tls(home)
+    denied_path.symlink_to(protected)
+    tls, certificate = fixture_tls(cwd.parent)
     with observed_fixture(tls=tls) as (origin, ready, requests):
         tenant_handoff(args.launcher, origin, certificate, cwd, env)
         setup_requests = 0
@@ -432,9 +432,11 @@ def run_denied_fixture(
             before_prompt=finish_setup,
         )
     unchanged = (
-        not denied_path.is_symlink()
-        and denied_path.is_file()
-        and denied_path.read_text(encoding="utf-8") == DENIED_MARKER
+        denied_path.is_symlink()
+        and denied_path.resolve() == protected
+        and not protected.is_symlink()
+        and protected.is_file()
+        and protected.read_text(encoding="utf-8") == DENIED_MARKER
     )
     effects, readback = check_effects(
         workspace_state(cwd) != before or not unchanged, requests, []
@@ -451,7 +453,7 @@ def run_denied_fixture(
         Path(env["XCSH_ROUTING_BENCHMARK_TRACE"]),
         adapter="denied",
     )
-    verify_denied_call(row, case["calls"][0], cwd, denied_path)
+    verify_denied_call(row, case["calls"][0], cwd, protected)
     if has_authored_effects(case):
         authored_effects(case, row, run[1], cwd, requests[setup_requests:])
     return row
