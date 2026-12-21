@@ -261,6 +261,11 @@ def paired_report(
                     if "terminal_details" in row
                     else {}
                 ),
+                **(
+                    {"invalid_judge_attempts": row["invalid_judge_attempts"]}
+                    if "invalid_judge_attempts" in row
+                    else {}
+                ),
                 "failed_answer_points": [
                     point for point, passed in (verdicts or {}).items() if not passed
                 ],

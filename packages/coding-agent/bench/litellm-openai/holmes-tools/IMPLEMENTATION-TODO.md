@@ -89,8 +89,14 @@
        original form.
      - [x] Reconcile the tenant-denial test with the protected-state rule on main. The fixture now points at
        disposable protected state and checks that the denial reaches the provider without the protected text.
-     - [ ] Verify alias admission and labeled ordinary answers on a signed candidate, then qualify answers and
-       terminal outcomes on a fresh frozen cohort.
+     - [x] Verify the revised signed build `20261221T094618Z-9b5a3395a96f`. All 16 development turns and 16
+       continuity checks passed. Three guide turns had verified prepared reads across both families. One
+       classifier abort reached an ordinary fallback that passed the same checks.
+     - [x] Score the revised six-case holdout. All 48 turns passed calls, effects, and publication. The 46
+       valid answer grades passed. Two structurally invalid judge responses prevented qualification.
+     - [x] Retry an invalid judge response once using the exact original packet. Preserve valid grades, including
+       failures, and record invalid attempts without publishing answer text.
+     - [ ] Confirm the full revised holdout with valid blind grades before promoting timing or releasing.
 6. [ ] Expand activation, permissions, cancellation, and failure coverage for each supported tool. Record the live or
    disposable integration gates as they are verified. Attack-oriented cases use inert fixtures.
    - [x] Observe the workspace denial through a synthetic tenant SDK session. The guard rejected one read, the

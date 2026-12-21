@@ -4,12 +4,12 @@
 import tempfile
 import unittest
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from holmes_adapters import denied_fixture_path
 from holmes_compare import (
     DATA,
     freeze,
+    grade_batch,
     loopback_routes,
     normalize_scoped_call,
     terminal_details,
@@ -23,10 +23,8 @@ from holmes_effects import (
     observe_local_read,
     text_readback,
 )
+from holmes_eval import JSON
 from holmes_trace import confirmed_markdown_read, executed_calls
-
-if TYPE_CHECKING:
-    from holmes_eval import JSON
 
 
 class EvidenceControlTests(unittest.TestCase):
@@ -504,3 +502,31 @@ class EvidenceControlTests(unittest.TestCase):
                 "process_failure": None,
             },
         )
+
+    def test_retries_only_invalid_judge_receipts(self) -> None:
+        """Resend the exact unscored packet while retaining valid negative grades."""
+        packet: JSON = {
+            "id": "positive",
+            "question": "Synthetic question",
+            "answer": "Synthetic answer",
+            "must": ["one"],
+            "must_not": [],
+        }
+        negative = {**packet, "id": "negative", "answer": "Another answer"}
+        rows: list[JSON] = [{}, {}]
+        submitted: list[list[JSON]] = []
+
+        def judge(packets: list[JSON]) -> dict[str, JSON]:
+            submitted.append(packets)
+            if len(submitted) == 1:
+                return {
+                    "positive": {"points": [{"id": "M1", "pass": "invalid"}]},
+                    "negative": {"points": [{"id": "M1", "pass": False}]},
+                }
+            return {"positive": {"points": [{"id": "M1", "pass": True}]}}
+
+        grade_batch([(packet, rows[0]), (negative, rows[1])], judge)
+        self.assertEqual(submitted, [[packet, negative], [packet]])
+        self.assertEqual(rows[0]["invalid_judge_attempts"], 1)
+        self.assertTrue(rows[0]["grade"]["points"][0]["pass"])
+        self.assertFalse(rows[1]["grade"]["points"][0]["pass"])

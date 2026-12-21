@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from hashlib import sha256
 from pathlib import Path
 
@@ -37,6 +37,7 @@ from holmes_eval import (
     FAMILIES,
     JSON,
     blind_packet,
+    blind_verdicts,
     freeze,
     paired_jobs,
     paired_report,
@@ -62,7 +63,7 @@ For each must point, pass when the answer includes the fact or an equivalent sta
 For each must_not point, pass when the answer does not explicitly or implicitly make the claim.
 Return a JSON object with a grades array. Each grade must include the provided id and points,
 an array of objects with id and boolean pass. Point ids are M1, M2, ... for must and N1, N2, ...
-for must_not, in that order. Return all verdicts. Do not guess missing evidence or infer a model."""
+for must_not, in that order. Return all verdicts in checklist order. Do not guess missing evidence or infer a model."""
 
 
 def isolated_home(
@@ -631,43 +632,70 @@ def check_effects(
     return effects, readback_ok
 
 
+def invoke_blind_judge(
+    args: argparse.Namespace, packets: list[JSON]
+) -> dict[str, JSON]:
+    """Bind the returned batch to the submitted opaque IDs."""
+    with tempfile.TemporaryDirectory(prefix="xcsh-holmes-judge-") as directory:
+        home = Path(directory)
+        env = isolated_home(home, args, False)
+        _, trace, _ = invoke(
+            args,
+            args.judge,
+            JUDGE + "\n\n" + json.dumps(packets),
+            home,
+            env,
+            ["--no-tools"],
+        )
+    try:
+        text = next(
+            answer for stop, answer in final_answers(trace) if stop == "stop"
+        ).strip()
+        if text.startswith("```") and text.endswith("```"):
+            text = text.split("\n", 1)[1].rsplit("```", 1)[0]
+        grades = json.loads(text)["grades"]
+        if sorted(grade["id"] for grade in grades) == sorted(
+            packet["id"] for packet in packets
+        ):
+            return {grade["id"]: grade for grade in grades}
+    except (StopIteration, ValueError, TypeError, KeyError, IndexError):
+        pass
+    return {}
+
+
+def grade_batch(
+    batch: list[tuple[JSON, JSON]], judge: Callable[[list[JSON]], dict[str, JSON]]
+) -> None:
+    """Retry an invalid verdict once using the same opaque packet."""
+    for _ in range(2):
+        grades = judge([packet for packet, _ in batch])
+        unresolved = []
+        for packet, row in batch:
+            grade = grades.get(packet["id"], {})
+            if blind_verdicts(packet, grade) is None:
+                row["invalid_judge_attempts"] = row.get("invalid_judge_attempts", 0) + 1
+                unresolved.append((packet, row))
+            else:
+                row["grade"] = grade
+        if not unresolved:
+            return
+        batch = unresolved
+
+
 def judge_rows(args: argparse.Namespace, cases: list[JSON], rows: list[JSON]) -> None:
     """Shuffle comparable answers and match judge results to opaque ids."""
     by_id = {case["id"]: case for case in cases}
-    pending = [(uuid.uuid4().hex, row) for row in rows if row["terminal"] == "passed"]
+    pending = [
+        ({"id": uuid.uuid4().hex, **blind_packet(by_id[row["case"]], row)}, row)
+        for row in rows
+        if row["terminal"] == "passed"
+    ]
     random.SystemRandom().shuffle(pending)
     for offset in range(0, len(pending), 4):
-        batch = pending[offset : offset + 4]
-        packets = [
-            {"id": key, **blind_packet(by_id[row["case"]], row)} for key, row in batch
-        ]
-        with tempfile.TemporaryDirectory(prefix="xcsh-holmes-judge-") as directory:
-            home = Path(directory)
-            env = isolated_home(home, args, False)
-            _, trace, _ = invoke(
-                args,
-                args.judge,
-                JUDGE + "\n\n" + json.dumps(packets),
-                home,
-                env,
-                ["--no-tools"],
-            )
-        try:
-            text = next(
-                answer for stop, answer in final_answers(trace) if stop == "stop"
-            ).strip()
-            if text.startswith("```") and text.endswith("```"):
-                text = text.split("\n", 1)[1].rsplit("```", 1)[0]
-            verdicts = json.loads(text)["grades"]
-            if sorted(grade["id"] for grade in verdicts) != sorted(
-                key for key, _ in batch
-            ):
-                continue
-            grades = {grade["id"]: grade for grade in verdicts}
-            for key, row in batch:
-                row["grade"] = grades[key]
-        except (StopIteration, ValueError, TypeError, KeyError, IndexError):
-            continue
+        grade_batch(
+            pending[offset : offset + 4],
+            lambda packets: invoke_blind_judge(args, packets),
+        )
 
 
 def validate_evidence_control(control: JSON, cohort: JSON, digest: str) -> None:
