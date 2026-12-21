@@ -17,6 +17,7 @@ export const credentials = {
 };
 export const modelIds = ["west-text", "east-text"];
 export const modelKey = "fixture-model-key";
+export const startupTranscriptToolPath = "/api/config/namespaces/default/http_loadbalancers/fixture-web";
 
 export const profileIds = {
 	delegated: "00000000-0000-4000-8000-000000000001",
@@ -56,6 +57,7 @@ export function namespaceFixture(cert: string, key: string) {
 	const failures: string[] = [];
 	const modelRequests: { method: string; path: string; model?: string }[] = [];
 	const options = {
+		startupTranscript: false,
 		discovery: "normal" as "normal" | "empty" | "denied" | "malformed" | "offline" | "paged",
 		inventory: "normal" as "normal" | "empty" | "builtins" | "partial" | "denied" | "malformed",
 		inventoryGate: undefined as Promise<void> | undefined,
@@ -79,18 +81,25 @@ export function namespaceFixture(cert: string, key: string) {
 					return Response.json({ object: "list", data: modelIds.map(id => ({ id, object: "model" })) });
 				}
 				if (request.method === "POST" && url.pathname === "/v1/chat/completions") {
-					const { model } = (await request.json()) as { model: string };
+					const { model, messages } = (await request.json()) as { model: string; messages: { role: string }[] };
 					modelRequests.push({ method: request.method, path: url.pathname, model });
 					if (!modelIds.includes(model)) return new Response(null, { status: 400 });
-					const choice = {
-						index: 0,
-						delta: { role: "assistant", content: "AUDIT_ROUTE_OK" },
-						finish_reason: "stop",
-					};
-					const response = { id: "audit-completion", object: "chat.completion.chunk", model, choices: [choice] };
-					return new Response(`data: ${JSON.stringify(response)}\n\ndata: [DONE]\n\n`, {
-						headers: { "Content-Type": "text/event-stream" },
-					});
+					if (options.startupTranscript && !messages.some(message => message.role === "tool")) {
+						const toolCall = {
+							index: 0,
+							id: "call_startup_transcript",
+							type: "function",
+							function: {
+								name: "xcsh_api",
+								arguments: JSON.stringify({ method: "GET", path: startupTranscriptToolPath }),
+							},
+						};
+						return modelResponse(model, { role: "assistant", tool_calls: [toolCall] }, "tool_calls");
+					}
+					const content = options.startupTranscript
+						? Array.from({ length: 80 }, (_, i) => `Reply row ${String(i + 1).padStart(3, "0")}`).join("\n\n")
+						: "AUDIT_ROUTE_OK";
+					return modelResponse(model, { role: "assistant", content }, "stop");
 				}
 				return new Response(null, { status: 404 });
 			}
@@ -136,8 +145,23 @@ export function namespaceFixture(cert: string, key: string) {
 			}
 			const inventory = objects.get(route)!;
 			const objectName = path.startsWith(`${NAMESPACE_PATH}/`) ? path.slice(NAMESPACE_PATH.length + 1) : undefined;
+			if (options.startupTranscript && request.method === "HEAD" && path === "/api/web/namespaces") {
+				return new Response(null, { status: 204 });
+			}
 			if (request.method === "GET") {
 				if (path === WHOAMI_PATH) return Response.json({});
+				if (options.startupTranscript) {
+					if (path === startupTranscriptToolPath) {
+						return Response.json({
+							metadata: { name: "fixture-web", namespace: "default" },
+							spec: {},
+						});
+					}
+					// Namespace selection prefetches collection counts for the active scope.
+					if (/^\/api\/config\/namespaces\/(default|app-common)\/[a-z_]+$/.test(path)) {
+						return Response.json({ items: [] });
+					}
+				}
 				if (/^\/api\/config\/namespaces\/[^/]+\/(http|tcp)_loadbalancers$/.test(path)) {
 					return Response.json({ items: [] });
 				}
@@ -219,6 +243,18 @@ export function namespaceFixture(cert: string, key: string) {
 		failures,
 		objects,
 	};
+}
+
+function modelResponse(model: string, delta: object, finish_reason: "stop" | "tool_calls") {
+	const response = {
+		id: "audit-completion",
+		object: "chat.completion.chunk",
+		model,
+		choices: [{ index: 0, delta, finish_reason }],
+	};
+	return new Response(`data: ${JSON.stringify(response)}\n\ndata: [DONE]\n\n`, {
+		headers: { "Content-Type": "text/event-stream" },
+	});
 }
 
 export function savedProfile(kind: keyof typeof profileIds, origin: string) {

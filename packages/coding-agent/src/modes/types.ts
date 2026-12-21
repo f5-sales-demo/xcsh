@@ -156,7 +156,7 @@ export interface InteractiveModeContext {
 	/** Instant, local check for whether a usable LLM provider is configured (no network). */
 	hasActiveLlmProvider(): boolean;
 	getModelPromptBlock(): string | undefined;
-	retireStartupContext(): void;
+	finishStartupGuidance(): void;
 	clearEditor(): void;
 	updatePendingMessagesDisplay(): void;
 	queueCompactionMessage(text: string, mode: "steer" | "followUp", historyCwd?: string): void;

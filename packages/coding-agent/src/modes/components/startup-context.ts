@@ -62,6 +62,9 @@ const NAMESPACE_HINTS: Record<NonNullable<ReturnType<typeof namespaceGuidance>>,
 };
 
 export class StartupGuidance implements Component {
+	#namespaceHint?: StartupHint;
+	#namespaceHintFrozen = false;
+
 	constructor(
 		private readonly modelState: () => StartupModelState | undefined,
 		private context?: StartupContextGuidance,
@@ -78,19 +81,29 @@ export class StartupGuidance implements Component {
 		this.context?.retire();
 	}
 
+	finishStartup(): void {
+		this.retireContext();
+		this.#namespaceHintFrozen = true;
+	}
+
 	render(width: number): string[] {
+		if (this.#namespaceHintFrozen && this.#namespaceHint)
+			return this.#renderNamespaceHint(width, this.#namespaceHint);
 		const state = this.modelState();
 		if (!state || width < visibleWidth(MODEL_COMMAND)) return [];
-		if (state.state !== "ready") return renderHint(width, MODEL_HINTS[state.state]);
-		const namespace = this.getNamespaceHint?.();
-		if (namespace && width >= visibleWidth("/namespace")) {
-			const hint = NAMESPACE_HINTS[namespace];
-			return renderHint(
-				width,
-				visibleWidth(hint.command ?? "") <= width ? hint : { ...hint, command: "/namespace" },
-			);
+		if (!this.#namespaceHintFrozen) {
+			const namespace = state.state === "ready" ? this.getNamespaceHint?.() : undefined;
+			this.#namespaceHint =
+				namespace && width >= visibleWidth("/namespace") ? NAMESPACE_HINTS[namespace] : undefined;
 		}
+		if (state.state !== "ready") return renderHint(width, MODEL_HINTS[state.state]);
+		if (this.#namespaceHint) return this.#renderNamespaceHint(width, this.#namespaceHint);
 		return this.context?.render(width) ?? [];
+	}
+
+	#renderNamespaceHint(width: number, hint: StartupHint): string[] {
+		if (width < visibleWidth("/namespace")) return [];
+		return renderHint(width, visibleWidth(hint.command ?? "") <= width ? hint : { ...hint, command: "/namespace" });
 	}
 }
 
