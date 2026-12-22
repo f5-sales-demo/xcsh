@@ -33,7 +33,7 @@ export function inventoryTlsIntent(
 	hasInventory: boolean,
 	mode = tlsEvidenceMode(question),
 ): InventoryIntent | undefined {
-	if (writesConfiguration(question)) return;
+	if (writesConfiguration(question) || barePqcBalancer(question)) return;
 	const inventory = /\b(?:load[ -]balancers|lbs|listeners)\b/i.test(question);
 	const pqc = hybridTlsQuestion.test(question);
 	const live = /\b(?:verify|test|probe|check live|measure|handshake on)\b/i.test(question);
@@ -200,12 +200,14 @@ export function requestsTlsAudit(
 	const target =
 		/\b(?:load balancer|listener|origin|endpoint|its|this|it)\b/i.test(question) ||
 		authorities.size > 0 ||
+		!!barePqcBalancer(question) ||
 		quotedBalancerNames(question).size > 0;
 	return task && diagnostic && (target || !!prior);
 }
 
 export function requestsTlsGroupTelemetry(question: string): boolean {
 	return (
+		!barePqcBalancer(question) &&
 		!writesConfiguration(question) &&
 		/\b(?:pqc|post[- ]quantum|ml[- ]?kem|tls[_ ]?group|key agreement group)\b/i.test(question) &&
 		/\b(?:visitors?|aggregate|telemetry|usage|how many clients|access logs)\b/i.test(question)
@@ -248,11 +250,12 @@ export function preparedTlsAuditArguments(
 	const route = tlsRouteIntent(question, branch, mode);
 	const verify =
 		mode === "live" &&
-		(/\b(?:pqc|post[- ]quantum|ml[- ]?kem|verify|probe|test|ready|readiness|handshake|negotiat\w*)\b/i.test(
-			question,
-		) ||
-			explicitLiveRequest(question)) &&
-		!/\b(?:origin|upstream)\b/i.test(question);
+		(!!barePqcBalancer(question) ||
+			((/\b(?:pqc|post[- ]quantum|ml[- ]?kem|verify|probe|test|ready|readiness|handshake|negotiat\w*)\b/i.test(
+				question,
+			) ||
+				explicitLiveRequest(question)) &&
+				!/\b(?:origin|upstream)\b/i.test(question)));
 	if (route && loadBalancer)
 		return {
 			loadBalancer,
@@ -315,6 +318,7 @@ export function tlsRouteIntent(
 	branch: readonly SessionEntry[],
 	mode = tlsEvidenceMode(question, branch),
 ) {
+	if (barePqcBalancer(question)) return;
 	const route = /\b(?:route|pool|origin|what happens)\b/i.test(question);
 	if (!route) return;
 	const path = routePathFromQuestion(question) ?? precedingTlsAudit(branch, question)?.configuration?.route?.path;
@@ -547,8 +551,25 @@ function quotedBalancerNames(text: string): Set<string> {
 	return new Set([...text.matchAll(/`([a-z0-9][a-z0-9-]{0,252})`/g)].map(match => match[1]!));
 }
 
+/** Bind an explicit resource-shaped name while leaving DNS names and pronouns to their existing paths. */
+export function barePqcBalancer(question: string): string | undefined {
+	const text = question.trim();
+	const match =
+		/^(?:please\s+)?is\s+([a-z0-9]+-[a-z0-9-]*[a-z0-9])\s+(?:pqc|post[- ]quantum)[-\s]+(?:compliant|ready)(?:\s+in (?:the )?namespace\s+[a-z0-9][a-z0-9.-]*)?(?=$|[.!?,]|\s)/i.exec(
+			text,
+		);
+	if (!match) return;
+	const name = match[1]!.toLowerCase();
+	const rest = text.slice(match[0].length).trim();
+	if (!resourceName(name) || mentionsAlternatives(question)) return;
+	const mode = statedEvidenceMode(rest);
+	if (/^[.!?]*$/.test(rest) || mode === "configuration" || mode === "recorded") return name;
+}
+
 function namedBalancersIn(text: string): Set<string> {
 	const names = new Set<string>();
+	const bare = barePqcBalancer(text);
+	if (bare) names.add(bare);
 	const patterns = [
 		/\bload balancer (?:named )?[`"'“”‘’]?([a-z0-9][a-z0-9.-]*)/gi,
 		/\b(?:looking at|switch to) [`"'“”‘’]?([a-z0-9][a-z0-9.-]*)\b(?=[`"'“”‘’]? (?:in|as)\b)/gi,
@@ -620,6 +641,8 @@ export function clarifyTlsAuditTarget(
 	branch: readonly SessionEntry[],
 	{ endpoint, origin, loadBalancer, namespace, activeNamespace, mode }: RequestedTargets,
 ): string | undefined {
+	const bare = barePqcBalancer(question);
+	if (bare && (loadBalancer !== bare || endpoint || origin)) return chooseLoadBalancer;
 	const current = endpointsIn(question);
 	if (requestsOtherTlsListener(question))
 		return endpoint && !loadBalancer && !origin && endpoint.authority === otherTlsAuthority(question, branch)

@@ -35,6 +35,7 @@ import {
 	summarizeTlsAudit,
 } from "../services/tls-audit-summary";
 import {
+	barePqcBalancer,
 	clarifyTlsAuditTarget,
 	explicitTlsAuthority,
 	hybridTlsQuestion,
@@ -810,13 +811,15 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			!selectedListener &&
 			!originFromListener &&
 			(!!continuation || (prepared ? prepared.verifyListener === true : args.verifyListener));
+		const namedPqcCheck = !!loadBalancer && !!question && barePqcBalancer(question) === loadBalancer;
 		const listenerPolicyOnly =
 			mode === "configuration" &&
 			!!loadBalancer &&
 			!route &&
 			!!question &&
-			(/\btls ?1\.3\b/i.test(question) || hybridTlsQuestion.test(question)) &&
-			!/\b(?:hsts|mtls|certificate|origin|upstream|pool|headers|redirect)\b/i.test(question);
+			(namedPqcCheck ||
+				((/\btls ?1\.3\b/i.test(question) || hybridTlsQuestion.test(question)) &&
+					!/\b(?:hsts|mtls|certificate|origin|upstream|pool|headers|redirect)\b/i.test(question)));
 		const report: TlsAuditReport = {
 			schemaVersion: 1,
 			evidenceMode: mode,
@@ -874,7 +877,14 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			const configPath = `/api/config/namespaces/${namespace}/http_loadbalancers/${loadBalancer}`;
 			report.configurationScope = xcshRequestScope(execution, [configPath]);
 			const client = auditResourceClient(execution, namespace, active, report)!;
-			return readAuditConfiguration(client, namespace, loadBalancer, active, route?.path, listenerPolicyOnly);
+			return readAuditConfiguration(
+				client,
+				namespace,
+				loadBalancer,
+				active,
+				route?.path,
+				listenerPolicyOnly ? "policy" : namedPqcCheck ? "listener" : "full",
+			);
 		};
 		const [lives, configuration] = await Promise.all([Promise.all(liveTasks), configTask()]);
 		report.configuration = configuration;
@@ -890,8 +900,8 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 					});
 				const pending = priorBatch?.remaining ?? configuration.probeEndpoints;
 				report.listenerBatch = {
-					targets: pending.slice(0, maxTlsAuditTargets),
-					remaining: pending.slice(maxTlsAuditTargets),
+					targets: namedPqcCheck ? pending : pending.slice(0, maxTlsAuditTargets),
+					remaining: namedPqcCheck ? [] : pending.slice(maxTlsAuditTargets),
 					configurationKey,
 				};
 				const path = priorBatch?.path ?? (question ? routePathFromQuestion(question) : args.routePath);
@@ -908,12 +918,14 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 				if (sessionId && binding)
 					report.listenerCapture = { sessionId, capturedAt: new Date().toISOString(), binding };
 				if (
+					!namedPqcCheck &&
 					lives.length > 0 &&
 					lives.every(live => live.addresses.length === 0) &&
 					lives.some(live => live.gaps.some(gap => gap.includes("non-public DNS")))
 				)
 					report.clarification = tlsListenerSelectionQuestion;
 			} else if (
+				!namedPqcCheck &&
 				configuration &&
 				configuration.coverage !== "unavailable" &&
 				!configuration.listener.some(row => row.path === "spec.http" && row.value === "Configured")
@@ -942,7 +954,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			}
 		}
 		report.findings.push(...lives.flatMap(live => classifyLive(live, !!args.headers)));
-		if (configuration && !listenerPolicyOnly) {
+		if (configuration && !listenerPolicyOnly && !namedPqcCheck) {
 			report.upstreamTelemetry =
 				!configurationOnly && route?.verify
 					? await auditUpstreamConnection(

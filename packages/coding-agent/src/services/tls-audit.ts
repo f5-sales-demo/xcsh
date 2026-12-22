@@ -574,7 +574,7 @@ export async function readAuditConfiguration(
 	name: string,
 	signal: AbortSignal,
 	routePath?: string,
-	listenerPolicyOnly = false,
+	scope: "full" | "listener" | "policy" = "full",
 ): Promise<ConfigurationAudit> {
 	const report: ConfigurationAudit = {
 		scope: "XC configuration",
@@ -607,25 +607,32 @@ export async function readAuditConfiguration(
 	report.policyEvidence = parsed.policyEvidence;
 	if (baseline.metadata.disable === true) report.gaps.push("The load balancer is disabled in configuration.");
 	report.gaps.push(...parsed.gaps);
-	if (listenerPolicyOnly) {
+	if (scope === "policy") {
 		report.coverage = report.gaps.length ? "partial" : "observed";
 		return report;
 	}
-	const poolKind = kindResolver.resolveKind("origin_pool");
 	if (routePath) report.route = resolveAuditRoute(baseline.spec, namespace, routePath, tenant);
-	if (parsed.pools.length > maxPoolReads) report.gaps.push(`Origin inventory limited to ${maxPoolReads} pool reads.`);
-	const candidates = parsed.pools.slice(0, maxPoolReads);
-	for (let start = 0; start < candidates.length; start += 4) {
-		const batch = await Promise.all(
-			candidates.slice(start, start + 4).map(async ref => {
-				const pool = await client.get(poolKind, ref.name, ref.namespace);
-				if (!pool.resource)
-					return { ...ref, evidence: [], gap: `Origin pool read failed (${pool.error?.kind ?? "unavailable"}).` };
-				return { ...ref, evidence: auditOriginConfiguration(toManifest(pool.resource, "origin_pool").spec) };
-			}),
-		);
-		signal.throwIfAborted();
-		report.pools.push(...batch);
+	if (scope === "full" && parsed.pools.length) {
+		const poolKind = kindResolver.resolveKind("origin_pool");
+		if (parsed.pools.length > maxPoolReads)
+			report.gaps.push(`Origin inventory limited to ${maxPoolReads} pool reads.`);
+		const candidates = parsed.pools.slice(0, maxPoolReads);
+		for (let start = 0; start < candidates.length; start += 4) {
+			const batch = await Promise.all(
+				candidates.slice(start, start + 4).map(async ref => {
+					const pool = await client.get(poolKind, ref.name, ref.namespace);
+					if (!pool.resource)
+						return {
+							...ref,
+							evidence: [],
+							gap: `Origin pool read failed (${pool.error?.kind ?? "unavailable"}).`,
+						};
+					return { ...ref, evidence: auditOriginConfiguration(toManifest(pool.resource, "origin_pool").spec) };
+				}),
+			);
+			signal.throwIfAborted();
+			report.pools.push(...batch);
+		}
 	}
 	if (parsed.certificates.length > maxCertificateReads)
 		report.gaps.push(`Certificate inventory limited to ${maxCertificateReads} resource reads.`);
