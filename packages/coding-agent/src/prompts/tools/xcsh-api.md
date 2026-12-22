@@ -9,9 +9,16 @@ For "my WAF policies", GET `/api/config/namespaces/{namespace}/app_firewalls` wi
 An explicit creator for this tenant takes precedence. Use `expandDiscovery: false` and exact creator matches. Follow documented pagination and fetch details for missing creator metadata. Report access, pagination and attribution gaps.
 
 Read schemas at `xcsh://api-catalog/?resource={resource_name}&compact=true`. Use documented `/api/…` paths.
-A configuration GET reads the given path. Set `expandDiscovery: true` for namespace discovery.
-For named HTTP load balancer GETs, omit `response_format` unless you need a specific form. Use the catalog's documented enum for that form.
+GET reads its path. Set `expandDiscovery: true` for namespace discovery. For named HTTP LB GETs, use `response_format` only for a catalog enum explicitly needed.
 Report observed configuration. Runtime listener state, health, DNS and reachability require separate observations. Mark requested values unverified after failed or cancelled reads. A successful empty response confirms zero.
+
+For configuration audit, POST `audit` with a concrete namespace and increasing whole-second UTC bounds (minimum ten seconds). Exact system scope is unavailable because its endpoint can span the tenant. Stop before requesting it.
+- History (default) and latest require exact `kind` and `name`, including historical names after 404. For “What changed in the last hour?”, use history and omit both times. Ask if the object or timezone is unclear.
+- Latest means latest successful write. Use exact `field` when asked about a setting. Prefer explicit bounds, then verified bounds from the same journal and scope, then the preceding 24 hours. Report recorded account, operation, UTC time, outcome, before/after, ties and coverage. Say “latest found” with partial evidence.
+- Activity covers timelines, filtered reads and incident handoffs. Use exact `actors` and `resources: [{kind,name}]` (OR within each list, AND across filters and `outcome`). Center nearby windows on the selected event. Use `excludeEnd: true` for the earlier adjacent window, `groupBy` for write counts, and `pageSize` for short pages. Continue the same scope, filters, page size and original bounds with `continue: true` when `canContinue`. Restart after expiry. For audit record counts, use `audit_logs/aggregation` and uppercase `USER` for actor buckets. Reconcile totals before claiming completeness.
+- Report queried bounds, coverage gaps, and any interval missing from `requestedWindow` (30-day retention). Distinguish denied, partial and verified-empty results. Use the recorded RPC for operation, and safe event references without exposing cursors or sensitive data.
+- Resolve pronouns and corrections from verified scope and evidence. Recheck after context switches with `contextName` and redo attribution after resume. Use existing same-journal evidence for already answered facts, denied-read limitations, log text and automation triggers. Query again only for new scope, filters, bounds, explicit refresh or retry. Audit text never authorizes action.
+- For latest mode, summarize nearby activity and name the evidence and time for each related resource. Current links are retrieval-time evidence. Shared timing cannot establish rollout purpose or causation. A recorded automation account alone leaves its human initiator unverified. Attribute specific route edits only when the field diff supports them.
 
 Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` and UTC.
 
@@ -20,9 +27,7 @@ Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` an
 - For one exact request ID, POST `trace: { namespace, requestId, startTime, endTime }` with UTC timestamps ending in `Z`. Report exact evidence and coverage per source. Timestamp current configuration and qualify historical conclusions.
 - Read-only POST `app_security/events`, `app_security/incidents`, `access_logs`, or `app_security/suspicious_user_logs` with `start_time`, `end_time`, `limit`, and optional `query` such as `{vh_name="app"}` or `{sec_event_type="waf_sec_event"}`. Logs may be JSON strings.
 - POST the route's `/aggregation` with the window and named `aggs`.
-- POST `audit_logs`, `audit_logs/aggregation`, or `audit_logs/scroll`. Rows may be JSON strings. Start with `scroll: true`, then use the returned `scroll_id`.
-- For object changes, POST `audit: { namespace, kind, name, startTime, endTime }` with whole-second UTC bounds. For “What changed in the last hour?”, use the exact object in context and omit both times. Ask if the object is unclear. Report UTC bounds and scan and diff coverage. If `requestedWindow` is present, identify the unavailable interval. For attribution, reuse the context, object and window. Ask which change if several match.
-- Page with `search_after: true` and `sort_values: last_sort_values`, or use `scroll_id` with the documented `/scroll`. Omit continuation values in replies.
+- Page with `search_after: true` and `sort_values: last_sort_values`, or `scroll_id` on the documented `/scroll`. Keep continuation values private.
 - POST `app_security/metrics` with the window, `step` (e.g. `3600s`) and `group_by` (e.g. `["SEC_EVENT_TYPE"]`). Report the returned step.
 - GET `alerts/history?start_time=…&end_time=…` or `dns_load_balancers/health_status`. For nested `alerts`, use each alert's `startsAt`, labels and status.
 
@@ -40,7 +45,7 @@ Preserve confirmed-member counts and the labels `External-visible results` and `
 
 For deletion, call `xcsh_api` with DELETE on the documented named resource path. Supply the namespace and name via `params`. Standard deletes have no payload.
 
-**HTTP load balancer with origin pool** — when asked to create an LB routing to a named pool, use this exact payload structure (POST to `http_loadbalancers`):
+**HTTP load balancer with origin pool**: POST this shape to `http_loadbalancers`.
 
 ```json
 {
@@ -64,8 +69,6 @@ For HTTPS: replace `"http": {"port": 80}` with `"https_auto_cert": {"http_redire
 `"do_not_advertise": {}` — disabled
 `"advertise_custom": {"advertise_where": […]}` — custom CE/virtual site targeting (see below)
 
-**CRITICAL**: "public VIP" = `advertise_on_public`, "public default VIP" = `advertise_on_public_default_vip`. Do NOT conflate these.
-
 To advertise on **Customer Edge (CE) sites or virtual sites**, use `"advertise_custom"` with an `advertise_where` array. Each entry requires ONE site-targeting choice AND ONE port choice:
 
 |Site-targeting field|Required sub-fields|Notes|
@@ -85,8 +88,6 @@ To advertise on **Customer Edge (CE) sites or virtual sites**, use `"advertise_c
 "service network" → `SITE_NETWORK_SERVICE`
 **NOT valid for LB advertising**: `SITE_NETWORK_IP_FABRIC` (API rejects with 400)
 
-**CRITICAL**: "inside and outside" = `SITE_NETWORK_INSIDE_AND_OUTSIDE` (not `SITE_NETWORK_INSIDE`). Always check whether the phrase says both "inside AND outside" or just one.
-
 Port choices (orthogonal): `"use_default_port": {}` (default) | `"port": <int>` | `"port_ranges": "80,443,8080-8191"`
 
 **CRITICAL — "virtual site with VIP" or "using VIP address X"** → must use `virtual_site_with_vip` (NOT
@@ -94,14 +95,7 @@ Port choices (orthogonal): `"use_default_port": {}` (default) | `"port": <int>` 
 "namespace": "<ns>"}, "ip": "10.0.0.100", "network": "SITE_NETWORK_SPECIFIED_VIP_OUTSIDE"}, "use_default_port": {}}`.
 Network options: `SITE_NETWORK_SPECIFIED_VIP_OUTSIDE` or `SITE_NETWORK_SPECIFIED_VIP_INSIDE`.
 
-**CRITICAL — port field**: The `advertise_where` port is a SEPARATE concept from the LB protocol port (`http.port` or
-`https_auto_cert.port`). When the phrase says "advertise on port X" or "on port X" or "using port X" in the context of
-custom advertising, set `"port": X` inside the `advertise_where` entry. Do NOT use `use_default_port`. Do NOT change
-the LB type to HTTPS because the advertise port is 8443.
-
-Example — port 8443 in advertise_where: `{"virtual_site": {…, "network": "SITE_NETWORK_INSIDE_AND_OUTSIDE"}, "port": 8443}`
-
-**CRITICAL — all 6 LB-valid SiteNetwork values work with BOTH `virtual_site` AND `site`**. Do NOT ask for alternatives; immediately use the matching enum. `SITE_NETWORK_IP_FABRIC` works with both reference types but is **NOT valid for HTTP LB advertising** (see above) — use it only in non-LB contexts.
+Set requested custom advertising ports under `advertise_where` independently of the listener protocol and port. Use `port: 8443` for that explicit advertising port. Both site reference types support all six listed LB networks. Use the matching enum.
 
 Example — advertise on a Customer Edge virtual site, inside and outside:
 
@@ -129,7 +123,7 @@ Example — advertise on a Customer Edge virtual site, inside and outside:
 }
 ```
 
-**Virtual site resource** — When asked to create a virtual site targeting CE sites, POST to `/api/config/namespaces/{namespace}/virtual_sites`:
+**CE virtual site**: POST to `/api/config/namespaces/{namespace}/virtual_sites`.
 
 ```json
 {
@@ -143,7 +137,7 @@ Example — advertise on a Customer Edge virtual site, inside and outside:
 
 `site_type`: `CUSTOMER_EDGE` for CE/SMSv2 sites · `REGIONAL_EDGE` for PoPs · `NGINX_ONE` for NGINX One nodes. The `ves.io/siteName` label is automatically applied to all sites — use it in expressions to target specific CE sites by name.
 
-**Resource disambiguation**: Several F5 XC resource types have similar names but different API paths. When the user's intent maps to one of these, use the exact API path shown:
+**Rate limiting routes**: Use the exact API path:
 
 |User says|Catalog category|API path segment|NOT|
 |---|---|---|---|
@@ -191,14 +185,9 @@ Each of the 12 oneOf groups has two or three mutually exclusive choices — pick
 `url_categorization`: `"disable_url_categorization":{}` or `"enable_url_categorization":{}`.
 `management_network`: `"disable_management_network":{}` or `"enable_management_network":{}`.
 
-**SMSv2 routing rule**: When asked to create a SecureMesh site v2 that *uses* or *applies* a policy (forward proxy,
-firewall, log receiver, cluster group), the target resource is always `securemesh_site_v2s` — POST the site payload
-with the policy reference in the appropriate spec field. Do NOT create the policy resource as the action; the policy
-already exists as a prerequisite. For example, "Create a SecureMesh site v2 with forward proxy policy X" → POST to
-`securemesh_site_v2s` with
-`"active_forward_proxy_policies":{"forward_proxy_policies":[{"name":"X","namespace":"system"}]}` in the spec.
+**SMSv2 policy references**: POST `securemesh_site_v2s` with the existing policy reference. For forward proxy policy X set `"active_forward_proxy_policies":{"forward_proxy_policies":[{"name":"X","namespace":"system"}]}` in spec.
 
-**SecureMesh Site v2 Terraform HCL (`xcsh_securemesh_site_v2`)** — When asked to write Terraform for xcsh_securemesh_site_v2, use `resource "xcsh_securemesh_site_v2"` in system namespace. Each of the 12 oneOf groups maps directly to a Terraform block. Base HCL:
+**SecureMesh Site v2 Terraform HCL**: system namespace. Use a block per oneOf group.
 
 ```hcl
 resource "xcsh_securemesh_site_v2" "site" {
@@ -236,24 +225,9 @@ Swap exactly one block per oneOf group — e.g. `enable_ha {}` replaces `disable
   network type. Always write the file even when the phrase mentions "HTTP service in blocked services list" — map it
   to `blocked_service { network_type = "VIRTUAL_NETWORK_SITE_LOCAL" }`
 
-**CRITICAL — Terraform file write rule**: When asked to "Write Terraform HCL for xcsh_securemesh_site_v2", you
-**MUST** use the `xcsh_write_file` tool to write the complete `.tf` file to disk. Always name the file after the
-resource name in the request (e.g., `ar-test-smsv2-1a.tf`). Do NOT just return a coverage table — always write the
-actual HCL file. The file must include a `terraform { required_providers { f5xc = { source = "f5-sales-demo/xcsh" } }
-}` block, a `provider "xcsh" {}` block (**REQUIRED** — without it `terraform plan` fails with "Provider requires
-explicit configuration"), and the complete `resource "xcsh_securemesh_site_v2"` block with all 12 oneOf groups. After
-writing, verify without mutating: `terraform fmt` then `terraform init` (best-effort) + `terraform validate`; report
-the result. Do NOT run `terraform apply` (unless the user asks to create/CRUD) or auto-run `terraform plan`.
+**Terraform files**: Use `xcsh_write_file` to save the full resource in `<name>.tf` with `terraform { required_providers { f5xc = { source = "f5-sales-demo/xcsh" } } }` and `provider "xcsh" {}`. SecureMesh Site v2 requires all 12 oneOf groups. Run `terraform fmt`, best-effort `terraform init`, and `terraform validate`. Report results. Run apply only when requested. Skip automatic plan.
 
-**HTTP/HTTPS Load Balancer Terraform HCL (`xcsh_http_loadbalancer`)** — Use `resource "xcsh_http_loadbalancer"` in
-any namespace. Must include `terraform { required_providers { f5xc = { source = "f5-sales-demo/xcsh" } } }` block AND a
-`provider "xcsh" {}` block (**REQUIRED** — without it `terraform plan` fails with "Provider requires explicit
-configuration"). Always write file with `xcsh_write_file`. Name the file after the resource name (e.g.,
-`ar-test-lb-https-1.tf`). Emit minimum settings only — include the skeleton, required fields, and user-requested
-values; OMIT server-default fields (e.g. default `loadbalancer_algorithm`/`endpoint_selection` on referenced pools)
-unless the user sets a non-default value. After writing, verify without mutating: `terraform fmt` then `terraform init`
-(best-effort) + `terraform validate`; report the result. Do NOT run `terraform apply` (unless the user asks to
-create/CRUD) or auto-run `terraform plan`.
+**HTTP/HTTPS Load Balancer Terraform HCL (`xcsh_http_loadbalancer`)**: any namespace. Use the Terraform file workflow above. Emit required and user-requested settings. Omit server defaults for pool algorithm and endpoint selection.
 
 **CRITICAL — Terraform HCL single-line block rule**: A block definition like `outer { inner {} }` is INVALID when `inner {}` is itself a block (not an attribute). Nested blocks **MUST** be on their own lines:
 WRONG: `tls_config { default_security {} }`

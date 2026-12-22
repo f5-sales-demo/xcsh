@@ -1,0 +1,14 @@
+{
+  "44": ["Did any of the recorded changes undo an earlier edit?", "Which exact value and account does the evidence support?"],
+  "04": ["Pull up the checkout pool and its network check.", "Can you identify the last editor of that object?", "I meant the health check."],
+  "32": ["Get the matching audit count and inspect the available pages.", "What can we conclude if the next page reported a different total?"],
+  "02": ["Check the current timeout on checkout-hc.", "Find the last edit to that parameter.", "Give the prior value if the record kept it."],
+  "20": ["Break the hour centered on 14:00 UTC into two 30-minute audit slices.", "Which slice includes an event timestamped exactly at the split?"],
+  "46": ["What evidence is there about the credential-setting edit?", "Can you paste the request that the audit trail captured?"],
+  "29": ["Was there a successful monitor change after the rejected attempt?", "Read back the current timeout."],
+  "05": ["Look up checkout-hc in shop.", "Correction, use staging's copy.", "Find its most recent recorded editor."],
+  "14": ["Find the activity associated with either the Alex account or the Priya account.", "Count distinct configuration changes across those two accounts."],
+  "27": ["Check whether this name went away and was reused.", "Which updates can be tied to the current object UID?"],
+  "35": ["Find any Tuesday writes for the checkout health check.", "What does that let us assert about the absence of changes?"],
+  "09": ["Identify the account on the last successful checkout health-check write.", "What did that account change within a quarter hour on either side?", "Limit the result to verified checkout resources."]
+}

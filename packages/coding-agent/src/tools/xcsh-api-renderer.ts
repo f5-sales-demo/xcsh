@@ -5,6 +5,7 @@ import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import type { Theme } from "../modes/theme/theme";
 import { WHOAMI_PATH, xcshPathname, xcshQueryKind } from "../services/xcsh-api-paths";
 import { auditContinuationLines } from "../services/xcsh-audit-cursors";
+import type { AuditChange } from "../services/xcsh-audit-history";
 import { formatXcshRequestScope, xcshPathIsTenantWide, xcshPathNamespace } from "../services/xcsh-request-scope";
 import { humanizeResourceType } from "./render-utils";
 import type { XcshApiToolDetails } from "./xcsh-api";
@@ -29,7 +30,7 @@ type Args = {
 	onImmutableSelectionChange?: string;
 	traffic?: { loadBalancer?: string };
 	trace?: { requestId?: string };
-	audit?: { kind?: string; name?: string };
+	audit?: { kind?: string; name?: string; mode?: string };
 };
 type Result = { content: Array<{ type: string; text?: string }>; details?: XcshApiToolDetails; isError?: boolean };
 type Section = { label?: string; lines?: string[]; columns?: string[]; rows?: string[][] };
@@ -39,6 +40,7 @@ type Card = {
 	warnings?: string[];
 	outcome: string;
 	tone: "muted" | "success" | "warning" | "error";
+	summary?: string[];
 	sections: () => Section[];
 };
 type Options = Pick<RenderResultOptions, "expanded" | "isPartial"> & { shortcut?: string; selected?: boolean };
@@ -81,6 +83,18 @@ const queryNames = {
 	"app-inventory": "Read application inventory",
 };
 
+function auditLine(change: AuditChange): string {
+	return [
+		change.time ?? "Time unavailable",
+		change.actor ?? "Actor unavailable",
+		change.operation,
+		change.resource && `${change.resource.kind}/${change.resource.name}`,
+		change.outcome,
+	]
+		.filter(Boolean)
+		.join(" · ");
+}
+
 function makeCard(args: Args, result?: Result, pending = false): Card {
 	const d = result?.details;
 	const method = d?.method ?? args.method ?? "";
@@ -98,7 +112,8 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	const traffic = d?.traffic;
 	const trace = d?.trace;
 	const audit = d?.audit;
-	const write = ["POST", "PUT", "PATCH", "DELETE"].includes(method) && !query && !traffic && !trace && !audit;
+	const write =
+		["POST", "PUT", "PATCH", "DELETE"].includes(method) && !query && !traffic && !trace && !audit && !args.audit;
 	const replace = !!(
 		d?.replacementStage ||
 		d?.replacementId ||
@@ -109,8 +124,11 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	if (traffic || args.traffic)
 		purpose = `Compare traffic ${traffic?.loadBalancer ?? args.traffic?.loadBalancer ?? ""}`;
 	else if (trace || args.trace) purpose = `Trace request ${trace?.requestId ?? args.trace?.requestId ?? ""}`;
-	else if (audit || args.audit) purpose = `Audit ${audit?.name ?? args.audit?.name ?? ""}`;
-	else if (batchSize) purpose = `Inventory ${batchSize} paths`;
+	else if (audit || args.audit) {
+		const target = audit?.name ?? args.audit?.name;
+		const mode = audit?.mode ?? args.audit?.mode;
+		purpose = mode === "latest" ? `Latest change · ${target ?? ""}` : target ? `Audit ${target}` : "Audit activity";
+	} else if (batchSize) purpose = `Inventory ${batchSize} paths`;
 	else if (query) purpose = queryNames[query];
 	else if (path === WHOAMI_PATH) purpose = "Identify XC account";
 	else if (path === "/api/web/namespaces" && method === "GET") purpose = "List namespaces";
@@ -219,6 +237,13 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 						? "Canceled"
 						: "Request failed";
 		tone = "error";
+	} else if (audit?.mode === "latest") {
+		outcome = audit.changes.length
+			? `${audit.coverage === "complete" && audit.fieldCoverage !== "partial" ? "Latest" : "Latest found"}${audit.changes.length > 1 ? ` · ${audit.changes.length} tied` : ""}`
+			: audit.coverage === "complete" && audit.fieldCoverage !== "partial"
+				? "No successful change found"
+				: "No confirmed change · Incomplete";
+		if (audit.coverage !== "complete" || audit.fieldCoverage === "partial") tone = "warning";
 	} else if (coverage) [outcome, tone] = [coverage, "warning"];
 	else if (d?.cacheHit) outcome = declaredCount === undefined ? "Cache hit" : `${declaredCount} cached`;
 	else if (batchSize && declaredCount !== undefined) outcome = `${declaredCount} confirmed`;
@@ -233,12 +258,21 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 		[outcome, tone] = ["Evidence unavailable", "warning"];
 	else outcome = "Completed";
 
+	const summary = audit && [
+		`${d?.scope ? formatXcshRequestScope(d.scope) : audit.namespace} · ${audit.coverage}`,
+		audit.changes[0] && audit.mode === "latest"
+			? auditLine(audit.changes[0])
+			: `${audit.startTime} to ${audit.endTime}`,
+		...(audit.mode === "latest" && audit.changes[0] ? [`${audit.startTime} to ${audit.endTime}`] : []),
+	];
+
 	return {
 		purpose,
 		compactPurpose: compactPurpose ? safeApiText(compactPurpose).replace(/\s+/g, " ") : purpose,
 		outcome: safeApiText(outcome),
 		tone,
 		warnings: create?.outcome === "created" ? create.warnings : undefined,
+		summary,
 		sections: () => {
 			const sections: Section[] = [];
 			const payload = d?.resolvedPayload ? parseApiJson(d.resolvedPayload) : args.payload;
@@ -415,14 +449,25 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 				add("Current configuration", fullApiEvidence(trace.configuration).concat(trace.configurationNote ?? []));
 			}
 			if (audit) {
+				const bounds = `${audit.startTime} to ${audit.endTime}${audit.filters?.excludeEnd ? " (end excluded)" : ""}`;
 				add("Audit scan", [
 					...(audit.requestedWindow
 						? [
 								`Requested ${audit.requestedWindow.startTime} to ${audit.requestedWindow.endTime}`,
-								`Queried ${audit.startTime} to ${audit.endTime}`,
+								`Queried ${bounds}`,
 							]
-						: [`${audit.startTime} to ${audit.endTime}`]),
+						: [bounds]),
 					`Scanned ${audit.scanned}/${audit.matching ?? "unknown"} · ${audit.coverage}`,
+					...(audit.previouslyScanned ? [`${audit.previouslyScanned} records were scanned on earlier pages`] : []),
+					...(audit.canContinue ? ["Continuation available in this session"] : []),
+					...(audit.omitted ? [`${audit.omitted} additional changes omitted from display`] : []),
+					...(audit.fieldCoverage ? [`Field evidence: ${audit.fieldCoverage}`] : []),
+					...(audit.nearbyOmitted ? [`Nearby summaries omitted for ${audit.nearbyOmitted} tied changes`] : []),
+					...(audit.outcomes
+						? [
+								`Successful ${audit.outcomes.successful} · Failed ${audit.outcomes.failed} · Unknown ${audit.outcomes.unknown}`,
+							]
+						: []),
 					...(audit.problems?.length
 						? [
 								`Coverage gaps: ${audit.problems.join(", ")}`,
@@ -430,13 +475,20 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 							]
 						: []),
 				]);
-				for (const change of audit.changes) {
-					add(
-						[change.time ?? "Time unavailable", change.operation, change.actor ?? "Actor unavailable"].join(
-							" · ",
-						),
-						[...(change.status ? [`Recorded status: ${change.status}`] : []), `Field diff: ${change.diff}`],
+				if (audit.filters || audit.field)
+					add("Audit filters", fullApiEvidence(audit.filters ?? { field: audit.field }));
+				if (audit.groups?.length)
+					table(
+						"Recorded activity counts",
+						["Group", "Changes"],
+						audit.groups.map(group => [group.key, String(group.count)]),
 					);
+				for (const change of audit.changes) {
+					add(auditLine(change), [
+						...(change.reference ? [`Event reference: ${change.reference}`] : []),
+						...(change.status ? [`Recorded status: ${change.status}`] : []),
+						`Field diff: ${change.diff}`,
+					]);
 					table(
 						"Changes",
 						["Field", "Before", "After"],
@@ -448,9 +500,40 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 						]),
 					);
 				}
+				for (const nearby of audit.nearby ?? []) {
+					add("Nearby activity", [
+						`Anchor ${nearby.anchor} · ${nearby.startTime} to ${nearby.endTime}`,
+						`Scanned ${nearby.scanned}/${nearby.matching ?? "unknown"} · ${nearby.coverage}`,
+						...(nearby.problems ?? []),
+						...(nearby.summaryLimited ? ["Some matches are omitted from the nearby summary."] : []),
+						...(nearby.relationships.limited ? ["Relationship evidence is partial."] : []),
+					]);
+					add(
+						"Recorded account's other activity",
+						nearby.sameActor.map(change => `${auditLine(change)} · ${change.reference}`),
+					);
+					add(
+						"Other accounts on related resources",
+						nearby.otherActors.map(change => `${auditLine(change)} · ${change.reference}`),
+					);
+					add(
+						"Resource links",
+						nearby.relationships.links.map(
+							link =>
+								`${link.via.kind}/${link.via.name} → ${link.resource.kind}/${link.resource.name} · ${link.evidence} · ${link.time}${link.event ? ` · ${link.event}` : ""}`,
+						),
+					);
+					add(
+						"Relationship reads",
+						nearby.relationships.reads.map(
+							receipt =>
+								`GET ${routePath(receipt.path)} · HTTP ${receipt.status || "unavailable"}${receipt.requestId ? ` · ${receipt.requestId}` : ""}`,
+						),
+					);
+				}
 				add(
 					"Audit reads",
-					audit.pages.map(
+					[...audit.pages, ...(audit.nearby ?? []).flatMap(nearby => nearby.pages)].map(
 						page =>
 							`POST ${routePath(page.path)} · HTTP ${page.status || "unavailable"}${page.requestId ? ` · ${page.requestId}` : ""}`,
 					),
@@ -691,6 +774,10 @@ function component(card: Card, options: Options, theme: Theme): Component {
 						line => `  ${line}`,
 					),
 				);
+			}
+			if (!options.expanded && card.summary && width > 2) {
+				for (const line of card.summary)
+					lines.push(`  ${theme.fg("dim", truncateToWidth(safeApiText(line), width - 2))}`);
 			}
 			if (options.expanded) {
 				const contentWidth = Math.max(1, width - 2);

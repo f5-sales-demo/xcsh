@@ -12,7 +12,6 @@ import os
 import platform
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,12 +22,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .common import AcceptanceError, Json, require, text_content, write_json
+from .quota import configure_litellm
 from .xc_api_live_lab import (
     NAME,
     Lab,
     UnavailableError,
     answer_fact_count,
     command,
+    exact,
     require_live,
     utc,
 )
@@ -128,64 +129,53 @@ def compact(text):
     return " ".join(re.findall(r"\w+", labels.casefold()))
 
 
+def card_has_evidence(visible, evidence):
+    """Match an exact receipt even when the terminal wraps it across rows."""
+    if evidence in visible:
+        return True
+    if re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", evidence):
+        return evidence in re.sub(r"[\s\u2500-\u257f]", "", visible)
+    return False
+
+
 def check_cards(pane, results, cursors, *, mutation_label=None):
-    """Toggle each new per-tool card from the newest card, inspecting its evidence."""
+    """Inspect collapsed and expanded cards by their painted disclosure controls."""
     for index, result in enumerate(reversed(results)):
         detail = result.get("details") or {}
-        before = screen(pane)
-        if index == 0:
-            herdr("pane", "send-keys", pane, "ctrl+o")
-        else:
-            herdr("pane", "send-keys", pane, "shift+tab")
-            collapsed = wait(
-                lambda: (
-                    text
-                    if "▸" in (text := screen(pane)) or "Show details" in text
-                    else None
-                ),
-                5,
-                "collapsed XC card not visible",
-            )
+        if index:
+            herdr("pane", "send-keys", pane, "up")
+        key = "ctrl+o" if index == 0 else "enter"
+        if mutation_label:
             require(
-                all(cursor not in collapsed for cursor in cursors),
-                "collapsed card exposed a cursor",
+                mutation_label in screen(pane),
+                "collapsed XC card omitted the mutation outcome",
             )
-            herdr("pane", "send-keys", pane, "enter")
+        herdr("pane", "send-keys", pane, key)
         opened = wait(
-            lambda: (
-                text
-                if "▾" in (text := screen(pane)) or "Hide details" in text
-                else None
-            ),
+            lambda: snapshot_with(pane, ("Hide details", "▾")),
             5,
             "expanded XC card not visible",
         )
-        collapsed_painted = "▸" in before or "Show details" in before
-        require(
-            collapsed_painted and mutation_label in before
-            if mutation_label
-            else collapsed_painted or index == 0,
-            "collapsed XC card or its mutation outcome was not painted",
-        )
-        if detail.get("batchOutcomes"):
-            required = "Per-path inventory"
-        elif detail.get("status"):
-            required = f"HTTP {detail['status']}"
-        else:
-            required = "Requested operation"
+        required = detail.get("requestId")
+        if not required:
+            required = (
+                "Per-path inventory"
+                if detail.get("batchOutcomes")
+                else "Requested operation"
+            )
 
-        def has_evidence(text, required=required):
+        def has_evidence(visible, required=required):
             return (
-                all(label in text for label in ("Before", "Write", "After"))
+                all(label in visible for label in ("Before", "Write", "After"))
                 if mutation_label
-                else required in text or "Request evidence" in text
+                else card_has_evidence(visible, required)
             )
 
         seen = opened
-        for _ in range(10):
+        for _ in range(12):
             require(
                 all(cursor not in seen for cursor in cursors),
-                "expanded XC card exposed a continuation value",
+                "expanded card exposed a continuation value",
             )
             if has_evidence(seen):
                 break
@@ -208,35 +198,43 @@ def check_cards(pane, results, cursors, *, mutation_label=None):
         )
         herdr("pane", "send-keys", pane, "ctrl+o" if index == 0 else "enter")
         closed = wait(
-            lambda: (
-                text
-                if ("▸" in (text := screen(pane)) or "Show details" in text)
-                and "▾" not in text
-                and "Hide details" not in text
-                else None
-            ),
+            lambda: snapshot_with(pane, ("Show details", "▸")),
             5,
             "XC card did not return to collapsed state",
         )
         require(
             all(cursor not in closed for cursor in cursors),
-            "collapsed XC card exposed a cursor",
+            "collapsed card exposed a cursor",
         )
     if results:
         herdr("pane", "send-keys", pane, "esc")
+
+
+def snapshot_with(pane, labels):
+    """Wait for an actual painted disclosure control."""
+    visible = screen(pane)
+    return visible if any(label in visible for label in labels) else None
 
 
 def dispatch_observed(entry, results):
     """Check direct, composed and batch observations against journal metadata."""
     for message in results:
         detail = message.get("details") or {}
+        audit = detail.get("audit") or {}
+        nearby = audit.get("nearby") or []
         sources = [
             detail,
             *(detail.get("batchOutcomes") or []),
             *((detail.get("traffic") or {}).get("sources") or []),
             *((detail.get("trace") or {}).get("sources") or []),
             *((detail.get("trace") or {}).get("configuration") or []),
-            *((detail.get("audit") or {}).get("pages") or []),
+            *(audit.get("pages") or []),
+            *(page for summary in nearby for page in summary.get("pages", [])),
+            *(
+                receipt
+                for summary in nearby
+                for receipt in summary.get("relationships", {}).get("reads", [])
+            ),
         ]
         for source in sources:
             if (
@@ -336,6 +334,38 @@ def retain_verified_requests(earlier, actual, results):
                     earlier.append({"auditComplete": int(page["total_hits"])})
 
 
+def audit_actor_verified(expected, answer, results):
+    """Accept the original account or its event-bound privacy label."""
+    for result in results:
+        audit = (result.get("details") or {}).get("audit") or {}
+        changes = (
+            audit.get("changes", [])
+            if expected.location == "changes"
+            else [
+                item
+                for nearby in audit.get("nearby", [])
+                for item in nearby.get(expected.location, [])
+            ]
+        )
+        for change in changes:
+            if (
+                change.get("reference") != expected.reference
+                or change.get("outcome") != "successful"
+            ):
+                continue
+            label = change.get("actor")
+            if not isinstance(label, str):
+                continue
+            if label != expected.account and not re.fullmatch(r"#[A-Z0-9]{4}#", label):
+                continue
+            if any(
+                re.search(exact(value), answer, re.IGNORECASE)
+                for value in (label, expected.account)
+            ):
+                return True
+    return False
+
+
 def turn_result(pane, prompt, turn, entries, wire, earlier):
     """Require a distinct, settled turn, verified requests, answer and rendered evidence."""
     messages = [entry["message"] for entry in entries if entry.get("type") == "message"]
@@ -373,6 +403,15 @@ def turn_result(pane, prompt, turn, entries, wire, earlier):
     )
     actual = [entry for entry in wire if not entry.get("blocked")]
     check_requests(turn, answer, actual, earlier, results)
+    if turn.scope:
+        require(
+            all(dispatch_observed(entry, results) for entry in actual),
+            "a scoped request receipt is missing",
+        )
+        require(
+            not any(entry.get("blocked") for entry in wire),
+            "the model attempted a request outside its admitted scope",
+        )
     retain_verified_requests(earlier, actual, results)
     tail = compact(answer).split()[-9:]
     wait(
@@ -390,7 +429,10 @@ def turn_result(pane, prompt, turn, entries, wire, earlier):
         if cursor
     }
     require(
-        all(cursor not in answer for cursor in cursors),
+        all(
+            cursor not in answer and cursor not in json.dumps(results)
+            for cursor in cursors
+        ),
         "answer exposed a continuation value",
     )
     check_cards(pane, results, cursors)
@@ -398,6 +440,13 @@ def turn_result(pane, prompt, turn, entries, wire, earlier):
     require(
         verified_facts == len(turn.facts),
         f"answer matched {verified_facts} of {len(turn.facts)} independently verified facts",
+    )
+    require(
+        all(
+            audit_actor_verified(expected, answer, results)
+            for expected in turn.audit_actors
+        ),
+        "answer omitted the account label bound to an independently verified audit event",
     )
     return {
         "result": "passed",
@@ -410,68 +459,6 @@ def turn_result(pane, prompt, turn, entries, wire, earlier):
         "requests": len(actual),
         "blockedBeforeDispatch": len(wire) - len(actual),
     }
-
-
-def seed_gateway(agent_dir, environment, model):
-    """Use the configured managed gateway and only the selected model's receipts."""
-    source = Path(
-        os.environ.get("PI_CODING_AGENT_DIR", str(Path.home() / ".xcsh/agent"))
-    )
-    providers = json.loads(
-        command(
-            "yq",
-            "-o=json",
-            '.providers | {"litellm": .litellm, "anthropic": .anthropic}',
-            source / "models.yml",
-        )
-    )
-    endpoint = urlsplit(providers["litellm"]["baseUrl"])
-    configured = urlsplit(os.environ["LITELLM_BASE_URL"])
-    require_live(
-        endpoint.scheme == configured.scheme == "https"
-        and endpoint.netloc == configured.netloc
-        and not (
-            endpoint.username
-            or endpoint.password
-            or endpoint.query
-            or endpoint.fragment
-        )
-        and bool(os.environ.get("LITELLM_API_KEY")),
-        "configured LiteLLM route does not match the managed gateway",
-    )
-    settings = {
-        name: {
-            **{
-                key: provider[key]
-                for key in ("api", "baseUrl", "discovery")
-                if key in provider
-            },
-            "apiKey": "LITELLM_API_KEY",
-        }
-        for name, provider in providers.items()
-        if provider
-    }
-    write_json(agent_dir / "models.yml", {"providers": settings})
-    audit = source / "litellm-audit"
-    qualified = False
-    for candidate in audit.glob("*/*.json"):
-        receipt = json.loads(candidate.read_text())
-        if receipt.get("id") == model and receipt.get("status") == "agent":
-            target = agent_dir / "litellm-audit" / candidate.relative_to(audit)
-            target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-            shutil.copyfile(candidate, target)
-            qualified = True
-    require_live(
-        qualified, "the managed LiteLLM model has no saved agent qualification"
-    )
-    environment.update(
-        {
-            key: value
-            for key, value in os.environ.items()
-            if key.startswith("LITELLM_")
-            or key in ("SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "NO_PROXY")
-        }
-    )
 
 
 def qualify_fixture_gateway(args, root, environment):
@@ -517,8 +504,9 @@ def selected_model(journal, selector):
 
 
 @contextlib.contextmanager
-def case_pane(args, lab, root):
+def case_pane(args, lab, root, *, profile_environment=None):
     """Start one bound XC journal and close only the pane created for it."""
+    root = root.resolve(strict=True)
     os.umask(0o077)
     policy = {
         "origin": lab.origin,
@@ -531,24 +519,29 @@ def case_pane(args, lab, root):
     if fixtures := getattr(lab, "fixtures", None):
         policy["fixtures"] = fixtures
     write_json(root / "policy.json", policy)
-    agent_dir = root / "agent"
-    agent_dir.mkdir(mode=0o700)
-    environment = {
-        "HOME": str(root),
-        "PATH": os.environ["PATH"],
-        "TERM": "xterm-256color",
-        "XDG_CONFIG_HOME": os.environ.get("XDG_CONFIG_HOME")
-        or str(Path.home() / ".config"),
-        "XDG_CACHE_HOME": str(root / "cache"),
-        "XDG_DATA_HOME": str(root / "data"),
-        "XDG_STATE_HOME": str(root / "state"),
-        "PI_CODING_AGENT_DIR": str(agent_dir),
-        "XCSH_LIVE_QA_POLICY": str(root / "policy.json"),
-        "TMPDIR": str(root),
-        "XCSH_PROTOTYPE_BUILD_ID": args.build,
-    }
-    seed_gateway(agent_dir, environment, args.model.split("/", 1)[1])
-    qualify_fixture_gateway(args, root, environment)
+    environment = dict(profile_environment or {})
+    environment.setdefault("PI_CODING_AGENT_DIR", str(root / "agent"))
+    environment.setdefault("PI_CONFIG_DIR", os.path.relpath(root / "xcsh", Path.home()))
+    environment.setdefault("TMPDIR", str(root))
+    environment.setdefault("PATH", os.environ["PATH"])
+    environment.update(
+        XCSH_LIVE_QA_POLICY=str(root / "policy.json"),
+        XCSH_PROTOTYPE_BUILD_ID=args.build,
+    )
+    agent_dir = Path(environment["PI_CODING_AGENT_DIR"])
+    require(
+        agent_dir.resolve().is_relative_to(root),
+        "acceptance profile escaped the task directory",
+    )
+    agent_dir.mkdir(mode=0o700, exist_ok=True)
+    configure_litellm(
+        agent_dir,
+        environment,
+        args.model.split("/", 1)[1],
+        qualify_with=args.executable,
+    )
+    if policy.get("healthcheck"):
+        qualify_fixture_gateway(args, root, environment)
     # The launch script contains paths only. Herdr reads credentials through a private FIFO.
     fifo = root / "gateway-env"
     os.mkfifo(fifo, 0o600)

@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import { PersonProfileService } from "../src/person-profile/service";
+import { captureContextExecution, runWithContextExecution } from "../src/services/context-execution";
 import { WHOAMI_PATH } from "../src/services/xcsh-api-paths";
 import { XcshApiTool } from "../src/tools/xcsh-api";
 
@@ -94,6 +95,70 @@ describe("XcshApiTool", () => {
 		const tool = new XcshApiTool(mockSession());
 		expect(tool.name).toBe("xcsh_api");
 		expect(tool.label).toBe("API");
+	});
+
+	it("blocks raw system audit reads before dispatch, including resolved namespaces and batches", async () => {
+		const tool = new XcshApiTool(
+			mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" }),
+		);
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(async () => Response.json({ total_hits: 0 }), { preconnect: () => {} }),
+		);
+		try {
+			for (const request of [
+				{ method: "POST", path: "/api/data/namespaces/system/audit_logs", payload: { limit: 1 } },
+				{
+					method: "POST",
+					path: "/api/data/namespaces/{namespace}/audit_logs/aggregation",
+					params: { namespace: "system" },
+					payload: { limit: 1 },
+				},
+				{ method: "GET", paths: ["/api/data/namespaces/system/audit_logs/scroll"] },
+			] satisfies Parameters<XcshApiTool["execute"]>[1][]) {
+				const result = await tool.execute("system-audit", request);
+				expect(result.isError).toBe(true);
+				expect(result.content[0]).toMatchObject({
+					text: expect.stringContaining("Exact system namespace coverage"),
+				});
+			}
+			expect(fetcher).not.toHaveBeenCalled();
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it("limits audit POSTs per namespace in the admitted turn", async () => {
+		const session = mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" });
+		const tool = new XcshApiTool(session);
+		const snapshot = captureContextExecution(session.settings);
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(async () => Response.json({ total_hits: 0 }), { preconnect: () => {} }),
+		);
+		const params = {
+			method: "POST",
+			audit: {
+				mode: "activity",
+				namespace: "demo",
+				startTime: "2026-12-18T08:00:00Z",
+				endTime: "2026-12-18T09:00:00Z",
+			},
+		} as const;
+		try {
+			await runWithContextExecution(snapshot, async () => {
+				for (let i = 0; i < 9; i++)
+					expect((await tool.execute(String(i), params)).details?.audit?.coverage).toBe("complete");
+				const capped = await tool.execute("cap", params);
+				expect(capped.content[0]).toMatchObject({ text: expect.stringContaining("request limit") });
+				expect(
+					(await tool.execute("another", { ...params, audit: { ...params.audit, namespace: "other" } })).details
+						?.audit?.coverage,
+				).toBe("complete");
+			});
+			expect((await tool.execute("new-turn", params)).details?.audit?.coverage).toBe("complete");
+			expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(11);
+		} finally {
+			fetcher.mockRestore();
+		}
 	});
 
 	it.each([undefined, true])(
@@ -514,6 +579,29 @@ describe("XcshApiTool", () => {
 			});
 			expect(result.isError).toBe(true);
 			expect(result.content[0]).toMatchObject({ text: expect.stringContaining("UTC") });
+			expect(fetcher).not.toHaveBeenCalled();
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it("rejects mixed or incomplete typed audit modes before dispatch", async () => {
+		const session = mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" });
+		const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ total_hits: 0, logs: [] }));
+		try {
+			const tool = new XcshApiTool(session);
+			const window = { namespace: "demo", startTime: "2026-12-18T00:00:00Z", endTime: "2026-12-19T00:00:00Z" };
+			const context = { kind: "http_loadbalancer", name: "shop" };
+			const cases: NonNullable<Parameters<XcshApiTool["execute"]>[1]["audit"]>[] = [
+				{ ...window, mode: "history", ...context, field: "port" },
+				{ ...window, mode: "latest", ...context, actors: ["operator"] },
+				{ ...window, mode: "latest", kind: context.kind },
+				{ ...window, mode: "activity", ...context },
+			];
+			for (const audit of cases) {
+				const result = await tool.execute("invalid-audit", { method: "POST", audit });
+				expect(result.isError).toBe(true);
+			}
 			expect(fetcher).not.toHaveBeenCalled();
 		} finally {
 			fetcher.mockRestore();
@@ -2010,6 +2098,8 @@ describe("XC API query outcomes", () => {
 					return created
 						? Response.json({ metadata: { name: "pool", namespace: "demo" } })
 						: Response.json({}, { status: 404 });
+				if (path.endsWith("/audit_logs") && route === "audit_logs/scroll")
+					return Response.json({ logs: [], total_hits: "2", scroll_id: "private-fixture-cursor" });
 				return Response.json(init?.body ? { events: [], total_hits: "0" } : {});
 			}) as typeof fetch;
 			try {
@@ -2020,11 +2110,27 @@ describe("XC API query outcomes", () => {
 						XCSH_NAMESPACE: "other-namespace",
 					}),
 				);
+				if (route === "audit_logs/scroll") {
+					await tool.execute("seed", {
+						method: "POST",
+						path: "/api/data/namespaces/demo/audit_logs",
+						payload: { namespace: "demo", start_time: "2026-12-18T00:00:00Z", end_time: "2026-12-19T00:00:00Z" },
+					});
+					requests.length = 0;
+				}
+
 				const query = await tool.execute("query", {
 					method: "POST",
 					path: `/api/data/namespaces/{namespace}/${route}?test=1`,
 					params: { namespace: "demo" },
-					payload: { limit: 3 },
+					payload:
+						route === "audit_logs/scroll"
+							? {
+									continue: true,
+									start_time: "2026-12-18T00:00:00Z",
+									end_time: "2026-12-19T00:00:00Z",
+								}
+							: { limit: 3 },
 				});
 				expect(requests).toEqual([`/api/data/namespaces/demo/${route}`]);
 				expect(query.details?.scope?.namespaces).toEqual(["demo"]);

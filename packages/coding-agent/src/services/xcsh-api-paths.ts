@@ -69,6 +69,7 @@ const POST_TELEMETRY: ReadonlyMap<string, XcshTelemetryKind> = new Map([
 ]);
 
 const GET_TELEMETRY: ReadonlyMap<string, XcshTelemetryKind> = new Map([
+	["audit_logs/scroll", "audit"],
 	["app_security/events/scroll", "events"],
 	["app_security/incidents/scroll", "incidents"],
 	["app_security/suspicious_user_logs/scroll", "suspicious"],
@@ -94,23 +95,29 @@ export function xcshPathname(path: string): string {
 	return xcshDisplayPath(path).replace(/\/+$/, "");
 }
 
-function normalizedOperationPath(path: string, base: string): string {
+function normalizedApiPath(path: string, base = "https://xcsh.invalid"): string {
 	const pathname = URL.parse(`${base}${path}`)?.pathname;
 	if (!pathname) return "";
 	// Decode ASCII escapes without depending on the validity of a namespace's UTF-8.
-	const decoded = pathname.replace(/%([0-7][\da-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-	return decoded.replace(/[/\\]+/g, "/");
+	return pathname
+		.replace(/%([0-7][\da-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+		.replace(/[/\\]+/g, "/");
 }
 
 /** Match reserved Assistant routes after the same URL normalization used for API requests. */
-export function isXcshAssistantQueryPath(path: string, base = "https://xcsh.invalid"): boolean {
-	return /^\/api\/gen-ai\/namespaces\/[^/]+\/(?:eval_)?query(?:_feedback)?\/?$/i.test(
-		normalizedOperationPath(path, base),
+export function isXcshAssistantQueryPath(path: string, base?: string): boolean {
+	return /^\/api\/gen-ai\/namespaces\/[^/]+\/(?:eval_)?query(?:_feedback)?\/?$/i.test(normalizedApiPath(path, base));
+}
+
+export function isXcshAuditQueryPath(path: string, base?: string): boolean {
+	return /^\/api\/data\/namespaces\/[^/]+\/audit_logs(?:\/(?:scroll|aggregation))?\/?$/i.test(
+		normalizedApiPath(path, base),
 	);
 }
 
-export function isXcshAuditQueryPath(path: string, base = "https://xcsh.invalid"): boolean {
-	return /^\/api\/data\/namespaces\/[^/]+\/audit_logs(?:\/(?:scroll|aggregation))?\/?$/i.test(
-		normalizedOperationPath(path, base),
+/** System audit routes can return tenant-wide evidence. */
+export function isXcshSystemAuditPath(path: string, base?: string): boolean {
+	return /^\/api\/data\/namespaces\/system\/audit_logs(?:\/(?:scroll|aggregation))?\/?$/.test(
+		normalizedApiPath(path, base),
 	);
 }

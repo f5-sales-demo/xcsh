@@ -319,3 +319,22 @@ class Terminal:
         self.io.files.close()
         self.io.selector.close()
         os.close(self.io.master)
+
+
+def wait_for_input(terminal: Terminal) -> None:
+    """Wait for the PTY input handler before entering a request."""
+    terminal.wait(lambda: "\x1b[?2004h" in terminal.raw, "conversation-input")
+
+
+def open_conversation_terminal(
+    args: list[str], env: dict[str, str], cwd: pathlib.Path, directory: pathlib.Path
+) -> Terminal:
+    """Open a new PTY and release it if its input handler fails to start."""
+    directory.mkdir()
+    opened = Terminal(args, env, cwd, directory, rows=60)
+    try:
+        wait_for_input(opened)
+    except BaseException:
+        opened.close()
+        raise
+    return opened

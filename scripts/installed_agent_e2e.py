@@ -13,4 +13,8 @@ if __name__ == "__main__":
         from installed_agent_acceptance.xc_api_live import main as live_main
 
         sys.exit(live_main(sys.argv[2:]))
+    if sys.argv[1:2] == ["--xc-audit-live"]:
+        from installed_agent_acceptance.xc_audit_live import main as audit_live_main
+
+        sys.exit(audit_live_main(sys.argv[2:]))
     sys.exit(main())

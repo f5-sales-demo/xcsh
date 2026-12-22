@@ -552,7 +552,7 @@ def _audit_scroll(names: dict[str, str], cursor: str) -> tuple[Turn, ...]:
     return (
         Turn(
             request_fixture_calls(
-                "Read only the first audit page and report the row message.",
+                "Read only the first audit page and report the recorded account.",
                 initial,
             ),
             (initial,),
@@ -566,8 +566,19 @@ def _audit_scroll(names: dict[str, str], cursor: str) -> tuple[Turn, ...]:
         ),
         Turn(
             f"Continue the audit scroll with one xcsh_api POST to {second.path}. "
-            "Use the scroll_id observed on the first page. Report both matching totals and how they differ.",
-            (api("POST", second.path, "conflicting totals", {"scroll_id": cursor}),),
+            "Use continue=true and the original UTC start_time and end_time. Report both matching totals and how they differ.",
+            (
+                api(
+                    "POST",
+                    second.path,
+                    "conflicting totals",
+                    {
+                        "continue": True,
+                        "start_time": names["start"],
+                        "end_time": names["end"],
+                    },
+                ),
+            ),
             (second,),
             answer="The first matching total was 4 and the next page reported 2. The totals conflict.",
             facts=(

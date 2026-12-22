@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readXcshAuditHistory } from "../src/services/xcsh-audit-history";
+import { type AuditInput, type AuditRead, XcshAuditInvestigation } from "../src/services/xcsh-audit-history";
 
 const NOW = Date.parse("2026-12-22T03:30:03Z");
 const INPUT = {
@@ -11,8 +11,12 @@ const INPUT = {
 };
 const PATH = "/api/data/namespaces/shop/audit_logs";
 
-function response(body: object) {
-	return { content: [{ type: "text" as const, text: `HTTP 200\n\n${JSON.stringify(body)}` }] };
+function response(body: Record<string, unknown>) {
+	return { status: 200, body };
+}
+
+function readHistory(input: AuditInput, read: AuditRead) {
+	return new XcshAuditInvestigation().read(input, "retention-fixture", read, NOW);
 }
 
 function write(time: string) {
@@ -28,16 +32,12 @@ function write(time: string) {
 describe("XC audit query limits", () => {
 	test("queries the retained part of a 31-day window and continues the same scan", async () => {
 		const requests: [string, unknown][] = [];
-		const result = await readXcshAuditHistory(
-			INPUT,
-			async (path, payload) => {
-				requests.push([path, payload]);
-				return path === PATH
-					? response({ total_hits: 2, logs: [write("2026-12-01T13:30:00Z")], scroll_id: "fixture-scroll" })
-					: response({ total_hits: 2, logs: [write("2026-11-30T13:30:00Z")] });
-			},
-			NOW,
-		);
+		const result = await readHistory(INPUT, async (_method, path, payload) => {
+			requests.push([path, payload]);
+			return path === PATH
+				? response({ total_hits: 2, logs: [write("2026-12-01T13:30:00Z")], scroll_id: "fixture-scroll" })
+				: response({ total_hits: 2, logs: [write("2026-11-30T13:30:00Z")] });
+		});
 		expect(requests).toEqual([
 			[
 				PATH,
@@ -69,27 +69,19 @@ describe("XC audit query limits", () => {
 
 	test("preserves a request at the exact 720-hour API limit", async () => {
 		const input = { ...INPUT, endTime: "2026-12-22T00:00:00Z" };
-		const result = await readXcshAuditHistory(
-			input,
-			async (_path, payload) => {
-				expect(payload).toMatchObject({ start_time: input.startTime, end_time: input.endTime });
-				return response({ total_hits: 0 });
-			},
-			NOW,
-		);
+		const result = await readHistory(input, async (_method, _path, payload) => {
+			expect(payload).toMatchObject({ start_time: input.startTime, end_time: input.endTime });
+			return response({ total_hits: 0 });
+		});
 		expect(result).toMatchObject({ history: { coverage: "complete", scanned: 0, matching: "0" } });
 	});
 
 	test("clips a 720-hour-plus-one-second request and preserves the in-range end", async () => {
 		const input = { ...INPUT, endTime: "2026-12-22T00:00:01Z" };
-		const result = await readXcshAuditHistory(
-			input,
-			async (_path, payload) => {
-				expect(payload).toMatchObject({ start_time: "2026-11-22T03:30:03Z", end_time: input.endTime });
-				return response({ total_hits: 0 });
-			},
-			NOW,
-		);
+		const result = await readHistory(input, async (_method, _path, payload) => {
+			expect(payload).toMatchObject({ start_time: "2026-11-22T03:30:03Z", end_time: input.endTime });
+			return response({ total_hits: 0 });
+		});
 		expect(result).toMatchObject({ history: { coverage: "partial", scanned: 0, matching: "0" } });
 	});
 
@@ -98,13 +90,34 @@ describe("XC audit query limits", () => {
 		["2026-12-23T00:00:00Z", "2027-02-01T00:00:00Z"],
 		["2026-10-01T00:00:00Z", "2026-11-22T03:30:12Z"],
 	])("explains an overlength window with no queryable overlap", async (startTime, endTime) => {
-		const result = await readXcshAuditHistory(
-			{ ...INPUT, startTime, endTime },
-			async () => {
-				throw new Error("The unqueryable window must not dispatch");
-			},
-			NOW,
-		);
+		const result = await readHistory({ ...INPUT, startTime, endTime }, async () => {
+			throw new Error("The unqueryable window must not dispatch");
+		});
 		expect(result).toHaveProperty("error", expect.stringContaining("30 days"));
+	});
+
+	test("resumes the same clipped activity bounds when the clock advances", async () => {
+		const audit = new XcshAuditInvestigation();
+		const { namespace, startTime, endTime } = INPUT;
+		const input = { namespace, startTime, endTime, mode: "activity", pageSize: 1 } as const;
+		const requests: [string, unknown][] = [];
+		const read: AuditRead = async (_method, path, payload) => {
+			requests.push([path, payload]);
+			const page = requests.length;
+			return response({ total_hits: 4, logs: [write(`2026-12-01T13:30:0${page}Z`)], scroll_id: `scroll-${page}` });
+		};
+		expect(await audit.read(input, "activity", read, NOW)).toMatchObject({
+			history: { canContinue: true, startTime: "2026-11-22T03:30:03Z", endTime: "2026-12-22T03:30:03Z" },
+		});
+		expect(await audit.read({ ...input, continue: true }, "activity", read, NOW + 60_000)).toMatchObject({
+			history: {
+				requestedWindow: { startTime, endTime },
+				startTime: "2026-11-22T03:30:03Z",
+				endTime: "2026-12-22T03:30:03Z",
+				coverage: "partial",
+				scanned: 4,
+			},
+		});
+		expect(requests.at(-1)).toEqual([`${PATH}/scroll`, { namespace, scroll_id: "scroll-3" }]);
 	});
 });

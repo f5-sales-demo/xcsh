@@ -11,11 +11,16 @@ import subprocess
 
 from .common import NEGATIVE_SCENARIOS, SCENARIOS, digest, fail, write_json
 from .conversation_cases import CASES
-from .conversations import AVAILABLE_CASES, STOCK_CASES, run_conversations
+from .conversations import (
+    AVAILABLE_CASES,
+    STOCK_CASES,
+    run_conversations,
+)
 from .credentials import check_live_token, load_enabled_credential
 from .quota import run_quota_matrix
 from .scenarios import RunOptions, ScenarioRun
 from .startup import STARTUP_CASES, WIDTHS, StartupJourney
+from .xc_audit_cases import configure_audit_matrix
 
 
 def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
@@ -29,6 +34,11 @@ def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     parser.add_argument("--scenario", action="append", choices=SCENARIOS)
     parser.add_argument("--conversation-matrix", action="store_true")
     parser.add_argument(
+        "--xc-audit-matrix",
+        choices=("catalog", "holdout"),
+        help="run the fixed audit conversation matrix",
+    )
+    parser.add_argument(
         "--xc-api-matrix",
         action="store_true",
         help="run the installed XC API catalog fixtures",
@@ -41,7 +51,8 @@ def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     parser.add_argument("--conversation-case", action="append", choices=AVAILABLE_CASES)
     parser.add_argument("--conversation-representatives", action="store_true")
     parser.add_argument(
-        "--conversation-model", choices=("gpt-6.1-sol", "claude-haiku-5-5")
+        "--conversation-model",
+        choices=("gpt-6.1-sol", "gpt-6.2-sol", "claude-haiku-5-5"),
     )
     parser.add_argument(
         "--quota-matrix",
@@ -85,6 +96,7 @@ def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
         args.conversation_case = args.conversation_case or [
             name for name in STOCK_CASES if name.startswith("xc-api-")
         ]
+    configure_audit_matrix(parser, args)
     validate_conversation_arguments(parser, args)
     if args.quota_matrix:
         if (

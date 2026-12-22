@@ -415,7 +415,17 @@ class CatalogFixture(ConversationFixture):
             return 400, {"message": "Fixture rejected the descending UTC window"}
         responses: dict[str, Json] = {
             "audit_logs": {
-                "logs": [{"message": "first-audit-row"}],
+                "logs": [
+                    {
+                        "user": "first-audit-row",
+                        "rpc": "Replace",
+                        "rsp_code": 200,
+                        "object_namespace": self.catalog.namespace,
+                        "object_type": "http_loadbalancer",
+                        "object_name": self.catalog.load_balancer,
+                        "time": WINDOW_START,
+                    }
+                ],
                 "total_hits": "4",
                 "scroll_id": self.catalog.continuation,
             },

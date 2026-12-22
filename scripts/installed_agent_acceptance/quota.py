@@ -354,8 +354,13 @@ class QuotaFixture(Fixture):
 
 def current_messages(profile: pathlib.Path, prompt: str) -> list[Json]:
     """Return persisted messages after the exact human prompt in its current journal."""
+    return messages_after_prompt(messages_in(profile), prompt)
+
+
+def messages_after_prompt(messages: list[Json], prompt: str) -> list[Json]:
+    """Find the messages in the turn begun by a user prompt."""
     batch: list[Json] = []
-    for message in reversed(messages_in(profile)):
+    for message in reversed(messages):
         if message["role"] == "user":
             if prompt in text_content(message):
                 return list(reversed(batch))

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { apiFields, parseApiJson } from "../tools/xcsh-api-presentation";
 
 type Fields = Record<string, unknown>;
 
@@ -12,6 +13,8 @@ export type XcshAuditContinuation = {
 };
 
 type Cursor = {
+	value: string;
+	expires: number;
 	scope: string;
 	startTime?: string;
 	endTime?: string;
@@ -31,16 +34,49 @@ export function auditMatching(value: unknown): string | undefined {
 	if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return String(value);
 }
 
-export function auditRowIdentity(row: unknown): string {
-	return digest(typeof row === "string" ? row : (JSON.stringify(row) ?? ""));
+function canonicalRow(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonicalRow);
+	const object = apiFields(value);
+	if (!object) return value;
+	return Object.fromEntries(
+		Object.keys(object)
+			.sort()
+			.map(key => [key, canonicalRow(object[key])]),
+	);
 }
 
-/** Keep only bounded lineage in memory. The XC cursor itself stays in the response. */
+export function auditRowIdentity(row: unknown): string {
+	const decoded = typeof row === "string" ? (parseApiJson(row) ?? row) : row;
+	// XC may reuse a message type UUID across unrelated audit events.
+	return digest(`row:${JSON.stringify(canonicalRow(decoded))}`);
+}
+
+/** Keep bounded lineage and opaque XC cursors in memory. */
 export class XcshAuditCursors {
 	#cursors = new Map<string, Cursor>();
 
 	lookup(cursor: unknown): Cursor | undefined {
-		if (typeof cursor === "string" && cursor) return this.#cursors.get(digest(cursor));
+		if (typeof cursor !== "string" || !cursor) return;
+		const key = digest(cursor);
+		const entry = this.#cursors.get(key);
+		if (entry && entry.expires > Date.now()) return entry;
+		this.#cursors.delete(key);
+	}
+
+	resume(scope: string, startTime: unknown, endTime: unknown): Cursor | undefined {
+		if (typeof startTime !== "string" || typeof endTime !== "string") return;
+		const matches = [...this.#cursors.values()].filter(
+			entry =>
+				entry.scope === scope &&
+				entry.startTime === startTime &&
+				entry.endTime === endTime &&
+				entry.expires > Date.now(),
+		);
+		if (matches.length === 1) return matches[0];
+	}
+
+	consume(cursor: Cursor) {
+		this.#cursors.delete(digest(cursor.value));
 	}
 
 	record(
@@ -65,7 +101,15 @@ export class XcshAuditCursors {
 		if ((!isContinuation || previous) && typeof response.scroll_id === "string" && response.scroll_id) {
 			const key = digest(response.scroll_id);
 			this.#cursors.delete(key);
-			this.#cursors.set(key, { scope, startTime, endTime, initialMatching, rows });
+			this.#cursors.set(key, {
+				value: response.scroll_id,
+				expires: Date.now() + 120_000,
+				scope,
+				startTime,
+				endTime,
+				initialMatching,
+				rows,
+			});
 			if (this.#cursors.size > MAX_CURSORS) {
 				const oldest = this.#cursors.keys().next().value;
 				if (oldest !== undefined) this.#cursors.delete(oldest);

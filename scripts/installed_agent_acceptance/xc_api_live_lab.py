@@ -4,6 +4,7 @@
 # ruff: noqa: ANN001, ANN002, ANN003, ANN201, ANN204, EM101, PLR2004, TRY003
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -136,6 +137,24 @@ class Expected:
 
 
 @dataclass(frozen=True)
+class AuditActor:
+    """Independently observed account and immutable event reference."""
+
+    account: str
+    reference: str
+    location: str = "changes"
+
+    @classmethod
+    def from_row(cls, row, location="changes") -> AuditActor:
+        """Fingerprint a row obtained from the separate, scoped XC read."""
+        canonical = json.dumps(
+            row, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        )
+        reference = hashlib.sha256(("row:" + canonical).encode()).hexdigest()[:16]
+        return cls(str(audit_field(row, "user")), reference, location)
+
+
+@dataclass(frozen=True)
 class Turn:
     """Facts and request evidence expected from one human prompt."""
 
@@ -148,6 +167,7 @@ class Turn:
     alternative_requests: tuple[Expected, ...] = ()
     scope: str | None = None
     traffic_totals: tuple[int, int] | None = None
+    audit_actors: tuple[AuditActor, ...] = ()
 
 
 def traffic_table_totals(answer: str) -> list[tuple[str, str]]:

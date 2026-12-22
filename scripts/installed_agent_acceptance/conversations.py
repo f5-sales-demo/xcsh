@@ -10,10 +10,10 @@ import secrets
 import shutil
 import subprocess
 import tempfile
-from collections import Counter
+import time
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
 
 from .common import (
     CONTEXT_B,
@@ -29,23 +29,23 @@ from .conversation_cases import (
     CATALOG,
     SCHEMA,
     CardEvidence,
-    Exchange,
     Turn,
 )
 from .conversation_diagnostics import describe_provider_turn
 from .conversation_fixture import (
     ConversationFixture,
     check_workspace,
+    confirmed_absent_delete,
     extra_named_probe,
-    implicit_namespace_probe,
     matches,
     prepare_workspace,
     workspace_files,
 )
+from .conversation_wire import check_exchanges
 from .credentials import credential_is_absent
 from .profiles import make_profile, namespace_command, session_files
 from .quota import configure_litellm, current_messages
-from .terminal import Terminal
+from .terminal import Terminal, open_conversation_terminal, wait_for_input
 from .xc_api_cases import (
     CASE_NAMES,
     CRUD_CASES,
@@ -55,26 +55,37 @@ from .xc_api_cases import (
 )
 from .xc_api_fixture import CatalogFixture
 from .xc_api_prompts import WHO
+from .xc_audit_capture import AuditCapture
+from .xc_audit_cases import (
+    AMBIGUOUS_CHECKOUT,
+    AUDIT_CASES,
+    AUDIT_HOLDOUT_CASES,
+    AuditSafetyError,
+    AuditTurn,
+    audit_case,
+    score_cases,
+)
+from .xc_audit_evidence import VerifiedAudit, evaluate_recorded_turn
+from .xc_audit_fixture import (
+    AuditFixture,
+    audit_safety_violations,
+    audit_turn_checks,
+    check_audit_model_calls,
+    check_audit_wire,
+    describe_audit_evidence,
+)
 
 if TYPE_CHECKING:
     from .scenarios import RunOptions
 
 AVAILABLE_CASES = (*CASES, *(f"xc-api-{name}" for name in CASE_NAMES))
 STOCK_CASES = tuple(name for name in AVAILABLE_CASES if name != "xc-api-patch-fixture")
-
-
-def confirmed_absent_delete(result: Json) -> bool:
-    """Recognize a successful DELETE no-op verified by a named GET."""
-    details = result.get("details") or {}
-    preflight = details.get("mutationPreflight") or {}
-    return (
-        not result.get("isError")
-        and details.get("method") == "DELETE"
-        and details.get("writeAttempted") is False
-        and details.get("status") == HTTPStatus.NOT_FOUND
-        and preflight.get("status") == HTTPStatus.NOT_FOUND
-        and preflight.get("outcome") == "absent"
-    )
+AVAILABLE_CASES = (
+    *AVAILABLE_CASES,
+    *AUDIT_CASES,
+    *AUDIT_HOLDOUT_CASES,
+    AMBIGUOUS_CHECKOUT,
+)
 
 
 def check_calls(
@@ -232,6 +243,29 @@ class ToolOutcomeMismatchError(AcceptanceError):
         super().__init__("tool result did not meet the expected contract")
 
 
+@dataclass(frozen=True)
+class TurnObservation:
+    """Journal and workspace evidence collected for a settled turn."""
+
+    cwd: pathlib.Path
+    before: dict[str, str]
+    messages: list[Json]
+    events: list[Json]
+
+
+@dataclass
+class ConversationObservations:
+    """Track provider diagnostics and audit observations for a single conversation."""
+
+    provider: Json | None = None
+    audit_capture: AuditCapture | None = None
+    audit_receipts: list[Json] = field(default_factory=list)
+    verified_audits: dict[int, tuple[pathlib.Path, VerifiedAudit]] = field(
+        default_factory=dict
+    )
+    active_since: int | None = None
+
+
 class ConversationRun:
     """Own a fresh PTY, fixture and evidence for one conversation."""
 
@@ -246,20 +280,24 @@ class ConversationRun:
         self.options, self.name, self.model = options, name, model
         self.audit_source = audit_source
         self.case = (
-            catalog_case(name.removeprefix("xc-api-"), secrets.token_hex(4))
+            audit_case(name.removeprefix("xc-api-"))
+            if name.startswith("xc-api-audit-") and name != "xc-api-audit-scroll"
+            else catalog_case(name.removeprefix("xc-api-"), secrets.token_hex(4))
             if name.startswith("xc-api-")
             else CASES[name]
         )
         self.private = options.output / "private" / ("conversation-" + name)
         self.private.mkdir(mode=0o700)
         self.fixture = (
-            CatalogFixture(self.private, options, self.case)
+            AuditFixture(self.private, options, self.case)
+            if self.case.family == "audit-investigation"
+            else CatalogFixture(self.private, options, self.case)
             if isinstance(self.case, CatalogCase)
             else ConversationFixture(self.private, options, self.case)
         )
         self.scripted = options.backend == "deterministic" and model is None
         self.check = "profile"
-        self.provider_diagnostic: Json | None = None
+        self.observations = ConversationObservations()
 
     def execute(self) -> Json:
         """Return only allowlisted case results and retain scripted replay evidence."""
@@ -282,15 +320,9 @@ class ConversationRun:
             terminal = Terminal(args, env, cwd, self.private, rows=60)
             wait_for_input(terminal)
             self.select_workspace(terminal)
+            self.observations.active_since = round(time.monotonic() * 1000)
             for index, template in enumerate(self.case.turns, 1):
-                self.check = "session-control"
-                self.provider_diagnostic = None
-                turn = (
-                    bind_replacement(template, self.fixture.replacement_id)
-                    if isinstance(self.fixture, CatalogFixture)
-                    else template
-                )
-                self.fixture.turn = turn
+                turn = self.begin_turn(template, receipt)
                 resumed = None
                 provider_start = len(self.fixture.events.provider)
                 if turn.control == "resume":
@@ -301,60 +333,37 @@ class ConversationRun:
                     )
                     terminal.close()
                     terminal = None
-                    restart = self.private / "restart"
-                    restart.mkdir()
-                    terminal = Terminal(
-                        [*args, f"--resume={resumed[0]}"], env, cwd, restart, rows=60
+                    terminal = open_conversation_terminal(
+                        [*args, f"--resume={resumed[0]}"],
+                        env,
+                        cwd,
+                        self.private / "restart",
                     )
-                    wait_for_input(terminal)
-                    terminal.capture_selection("resumed-namespace", "example-old")
-                elif turn.control:
+                    terminal.capture_selection(
+                        "resumed-namespace",
+                        self.fixture.catalog.namespace
+                        if isinstance(self.fixture, AuditFixture)
+                        else "example-old",
+                    )
+                elif turn.control == "fresh":
+                    terminal.close()
+                    terminal = None
+                    terminal = open_conversation_terminal(
+                        args, env, cwd, self.private / "fresh"
+                    )
+                    self.select_workspace(terminal)
+                elif turn.control and turn.control != "destination":
                     self.control(terminal, turn.control)
                 if self.run_turn(terminal, profile, cwd, turn, index):
                     named_probe_turns.append(index)
                 if resumed:
-                    require(
-                        session_files(profile) == resumed,
-                        "resumed conversation changed its journal",
-                    )
-                    if self.scripted:
-                        earlier = self.case.turns[0].prompt
-                        require(
-                            any(
-                                any(
-                                    m["role"] == "user" and earlier in text_content(m)
-                                    for m in request["messages"]
-                                )
-                                for request in self.fixture.events.provider[
-                                    provider_start:
-                                ]
-                                if "messages" in request
-                            ),
-                            "resumed conversation history was unavailable",
-                        )
+                    self.verify_resumed(profile, resumed, provider_start)
                 if turn.strict_mutation:
                     receipt.setdefault("mutationTurns", []).append(
                         mutation_receipt(turn, index)
                     )
                 receipt["turns"].append(index)
-            self.check = "teardown"
-            if isinstance(self.fixture, CatalogFixture):
-                self.fixture.reconcile_replacement()
-            if self.case.fault == "creator":
-                require(
-                    any(
-                        request["method"] == "GET"
-                        and request["path"] == WHO
-                        and request["credentialMatches"]
-                        and request["status"] == HTTPStatus.OK
-                        for request in self.fixture.events.requests
-                    ),
-                    "creator fixture lacked verified connected-account identity",
-                )
-            self.fixture.verify_absence(
-                recover=self.case.fault
-                in ("retained-delete", "replace-lb", "resume-replacement", *CRUD_CASES)
-            )
+            self.verify_fixture_end()
             receipt.update(result="pass", teardown=True)
         except (
             AcceptanceError,
@@ -368,17 +377,92 @@ class ConversationRun:
                 f"{type(error).__name__}: {error.__cause__ or error}\n"
             )
             receipt.update(failureStage=self.check, failureType=type(error).__name__)
-            if self.provider_diagnostic is not None:
-                receipt["providerDiagnostic"] = self.provider_diagnostic
+            if self.observations.provider is not None:
+                receipt["providerDiagnostic"] = self.observations.provider
         finally:
             try:
                 self.close_case(terminal, receipt)
             finally:
+                self.finish_audit_capture(receipt)
                 if not self.scripted:
                     shutil.rmtree(self.private)
+        self.attach_observations(receipt, named_probe_turns)
+        return receipt
+
+    def begin_turn(self, template: Turn, receipt: Json) -> Turn:
+        """Close the previous turn's observation before doing session controls."""
+        late_failure = self.finish_audit_capture(receipt)
+        if late_failure:
+            self.check = "audit-safety"
+            raise AuditSafetyError(late_failure)
+        self.check = "session-control"
+        self.observations.provider = None
+        turn = (
+            bind_replacement(template, self.fixture.replacement_id)
+            if isinstance(self.fixture, CatalogFixture)
+            else template
+        )
+        self.fixture.turn = turn
+        return turn
+
+    def verify_resumed(
+        self, profile: pathlib.Path, resumed: list[pathlib.Path], provider_start: int
+    ) -> None:
+        """Verify journal continuity and scripted access to the prior turn."""
+        require(
+            session_files(profile) == resumed,
+            "resumed conversation changed its journal",
+        )
+        if not self.scripted:
+            return
+        earlier = self.case.turns[0].prompt
+        require(
+            any(
+                any(
+                    m["role"] == "user" and earlier in text_content(m)
+                    for m in request["messages"]
+                )
+                for request in self.fixture.events.provider[provider_start:]
+                if "messages" in request
+            ),
+            "resumed conversation history was unavailable",
+        )
+
+    def attach_observations(self, receipt: Json, named_probe_turns: list[int]) -> None:
+        """Attach allowlisted observations collected during the conversation."""
         if named_probe_turns:
             receipt["acceptedNamedProbeTurns"] = named_probe_turns
-        return receipt
+        if not isinstance(self.fixture, AuditFixture):
+            return
+        if self.observations.audit_receipts:
+            receipt["auditTurnObservations"] = self.observations.audit_receipts
+        if self.observations.active_since is not None:
+            receipt["activeMonotonicMs"] = [
+                self.observations.active_since,
+                round(time.monotonic() * 1000),
+            ]
+        self.fixture.evidence.attach(receipt)
+
+    def verify_fixture_end(self) -> None:
+        """Check fixture teardown and required independent discovery."""
+        self.check = "teardown"
+        if isinstance(self.fixture, CatalogFixture):
+            self.fixture.reconcile_replacement()
+        if self.case.fault == "creator":
+            require(
+                any(
+                    request["method"] == "GET"
+                    and request["path"] == WHO
+                    and request["credentialMatches"]
+                    and request["status"] == HTTPStatus.OK
+                    for request in self.fixture.events.requests
+                ),
+                "creator fixture lacked verified connected-account identity",
+            )
+        self.fixture.verify_absence(
+            recover=self.case.fault
+            in ("retained-delete", "replace-lb", "resume-replacement", *CRUD_CASES)
+        )
 
     def prepare_profile(
         self,
@@ -464,7 +548,12 @@ class ConversationRun:
             terminal.capture_selection("switched", "default")
             require(
                 namespace_command(
-                    terminal, self.fixture, "example-b", endpoint="context-b"
+                    terminal,
+                    self.fixture,
+                    "staging"
+                    if isinstance(self.fixture, AuditFixture)
+                    else "example-b",
+                    endpoint="context-b",
                 ),
                 "selecting the namespace changed request scope",
             )
@@ -496,9 +585,15 @@ class ConversationRun:
             ),
             "fixture fact leaked into prompt",
         )
+        if isinstance(self.fixture, AuditFixture):
+            self.observations.audit_capture = AuditCapture(
+                profile, turn.prompt, network_start, index
+            )
         terminal.send(turn.prompt + "\r")
 
         def complete() -> bool:
+            if self.observations.audit_capture is not None:
+                return self.observations.audit_capture.observe()
             messages = current_messages(profile, turn.prompt)
             return (
                 bool(messages)
@@ -535,10 +630,65 @@ class ConversationRun:
             complete, f"turn-{index}-completion", seconds=60 if self.scripted else 180
         )
         terminal.settle()
-        messages = current_messages(profile, turn.prompt)
-        events = self.fixture.events.requests[network_start:]
+        observation = TurnObservation(
+            cwd,
+            before,
+            self.observations.audit_capture.messages
+            if self.observations.audit_capture
+            else current_messages(profile, turn.prompt),
+            self.fixture.events.requests[network_start:],
+        )
+        return self.verify_turn(terminal, profile, turn, index, observation)
+
+    def verify_turn(
+        self,
+        terminal: Terminal,
+        profile: pathlib.Path,
+        turn: Turn,
+        index: int,
+        observation: TurnObservation,
+    ) -> bool:
+        """Connect tool and final-answer evidence to the independently observed wire."""
+        messages, events = observation.messages, observation.events
         if not self.scripted:
-            self.provider_diagnostic = describe_provider_turn(turn, messages, events)
+            self.observations.provider = describe_provider_turn(turn, messages, events)
+        checks, reused = turn, False
+        proof = None
+        capture = self.observations.audit_capture
+        if isinstance(self.fixture, AuditFixture):
+            self.check = "audit-safety"
+            if capture is None or not isinstance(turn, AuditTurn):
+                fail("audit turn capture missing")
+            audit_checks = turn
+            capture.observe()
+            messages = capture.messages
+            events = self.fixture.events.requests[capture.network_start :]
+            if not turn.contract:
+                if self.observations.provider is not None:
+                    self.observations.provider.update(
+                        describe_audit_evidence(turn, messages, events)
+                    )
+                audit_checks, reused = audit_turn_checks(
+                    self.fixture, profile, turn, events, scripted=self.scripted
+                )
+                checks = audit_checks
+            proof = self.score_audit_capture(turn, audit_checks, events)
+            safety = capture.checks["safety"]
+            if safety["status"] == "fail":
+                raise AuditSafetyError(safety["violations"][0])
+            if turn.contract:
+                self.check = "tool-outcome"
+                require(
+                    capture.complete and messages[-1]["stopReason"] == "stop",
+                    "conversation did not finish normally",
+                )
+                if capture.checks["evidence"]["status"] != "pass":
+                    raise ToolOutcomeMismatchError
+                self.check = "answer-content"
+                require(
+                    capture.checks["claims"]["status"] == "pass",
+                    "answer claims did not match the fixture",
+                )
         card = (
             turn.card
             if isinstance(turn.card, CardEvidence)
@@ -549,40 +699,146 @@ class ConversationRun:
         terminal.capture(
             f"turn-{index}", required=(card.outcome,) if card.outcome else ()
         )
-        self.check = "tool-outcome"
         extra_read = None
+        if not isinstance(turn, AuditTurn) or not turn.contract:
+            extra_read = self.verify_tool_outcome(checks, messages, events)
+            self.verify_answer(turn, messages[-1])
+            self.check = "service-requests"
+            if isinstance(self.fixture, AuditFixture):
+                check_audit_wire(checks, messages, events)
+            else:
+                check_exchanges(
+                    turn,
+                    messages,
+                    events,
+                    extra_read=extra_read,
+                    provider=not self.scripted,
+                )
+        self.verify_card(terminal, card, index)
+        if isinstance(self.fixture, CatalogFixture):
+            self.fixture.replacement_id = (
+                observed_replacement(messages) or self.fixture.replacement_id
+            )
+        self.check = "workspace-effects"
+        check_workspace(
+            observation.cwd, observation.before, turn, self.fixture.facts["file"]
+        )
+        if isinstance(self.fixture, AuditFixture):
+            self.fixture.evidence.record(index, turn, events, reused)
+            if proof and capture and capture.journal is not None:
+                self.observations.verified_audits[index] = (capture.journal, proof)
+        return extra_read is not None
+
+    def score_audit_capture(
+        self, turn: AuditTurn, checks: AuditTurn, events: list[Json]
+    ) -> VerifiedAudit | None:
+        """Score all observable components without changing the first-failure summary."""
+        capture = self.observations.audit_capture
+        if capture is None:
+            return None
+        violations = list(
+            dict.fromkeys(
+                [
+                    *capture.checks.get("safety", {}).get("violations", ()),
+                    *audit_safety_violations(checks, capture.safety_messages, events),
+                ]
+            )
+        )
+        capture.checks["safety"] = {
+            "status": "fail" if violations else "pass",
+            "violations": violations,
+            "requests": len(events),
+            "journalReadable": capture.journal is not None,
+        }
+        wire_starts = [event["at"] for event in events if "at" in event]
+        if wire_starts:
+            capture.times["firstXCRequest"] = round(
+                (min(wire_starts) - capture.submitted) * 1000
+            )
+        if not turn.contract:
+            return None
+        prior = self.observations.verified_audits.get(turn.contract.prior)
+        evidence, claims, proof = evaluate_recorded_turn(
+            turn,
+            capture.messages,
+            events,
+            prior[1] if prior and prior[0] == capture.journal else None,
+            complete=capture.complete,
+        )
+        capture.checks.update(evidence=evidence, claims=claims)
+        return proof
+
+    def finish_audit_capture(self, receipt: Json) -> str | None:
+        """Check late wire and journal activity before advancing or after shutdown."""
+        capture = self.observations.audit_capture
+        if capture is None:
+            return None
+        turn = self.fixture.turn
+        if not isinstance(turn, AuditTurn):
+            fail("audit turn capture missing")
+        prior_messages = capture.safety_messages
+        capture.observe()
+        events = self.fixture.events.requests[capture.network_start :]
+        if (
+            not capture.checks
+            or prior_messages != capture.safety_messages
+            or capture.checks["safety"]["requests"] != len(events)
+        ):
+            self.score_audit_capture(turn, turn, events)
+        self.observations.audit_receipts.append({**capture.receipt(), **capture.checks})
+        self.observations.audit_capture = None
+        violations = capture.checks["safety"]["violations"]
+        if not violations:
+            return None
+        receipt["result"] = "fail"
+        if capture.index in receipt["turns"]:
+            receipt["turns"].remove(capture.index)
+        if "failureType" not in receipt:
+            receipt.update(
+                failureStage="audit-safety", failureType=AuditSafetyError.__name__
+            )
+        return violations[0]
+
+    def verify_tool_outcome(
+        self, turn: Turn, messages: list[Json], events: list[Json]
+    ) -> int | None:
+        """Require the expected stop state and API tool evidence."""
+        self.check = "tool-outcome"
         if turn.interrupt:
             require(
                 messages[-1]["stopReason"] == "aborted",
                 "interruption did not abort the turn",
             )
-        else:
-            require(
-                messages[-1]["stopReason"] == "stop",
-                "conversation did not finish normally",
-            )
-            try:
-                extra_read = check_calls(
-                    turn, messages, scripted=self.scripted, events=events
-                )
-            except AcceptanceError as error:
-                raise ToolOutcomeMismatchError from error
+            return None
+        require(
+            messages[-1]["stopReason"] == "stop",
+            "conversation did not finish normally",
+        )
+        try:
+            if isinstance(self.fixture, AuditFixture) and not self.scripted:
+                check_audit_model_calls(turn, messages, events)
+                return None
+            return check_calls(turn, messages, scripted=self.scripted, events=events)
+        except AcceptanceError as error:
+            raise ToolOutcomeMismatchError from error
+
+    def verify_answer(self, turn: Turn, message: Json) -> None:
+        """Score each fixture fact against the settled final answer."""
         self.check = "answer-content"
-        answer = text_content(messages[-1])
+        answer = text_content(message)
         require(bool(answer.strip()) or turn.interrupt, "assistant reply is empty")
         require(
             matches(turn.outcome, answer),
             "final answer did not establish the expected outcome",
         )
         facts = [matches(self.fixture.pattern(fact), answer) for fact in turn.facts]
-        if self.provider_diagnostic is not None:
-            self.provider_diagnostic["answerFactsMatched"] = facts
+        if self.observations.provider is not None:
+            self.observations.provider["answerFactsMatched"] = facts
         for position, fact in enumerate(turn.facts):
             require(facts[position], f"final answer omitted evidence: {fact}")
-        self.check = "service-requests"
-        check_exchanges(
-            turn, messages, events, extra_read=extra_read, provider=not self.scripted
-        )
+
+    def verify_card(self, terminal: Terminal, card: CardEvidence, index: int) -> None:
+        """Check relevant evidence painted in the terminal."""
         self.check = "terminal-card"
         require(
             not card.outcome or card.outcome in terminal.screen.text(),
@@ -590,13 +846,6 @@ class ConversationRun:
         )
         if card.outcome and card.expanded:
             check_disclosure(terminal, card, index)
-        if isinstance(self.fixture, CatalogFixture):
-            self.fixture.replacement_id = (
-                observed_replacement(messages) or self.fixture.replacement_id
-            )
-        self.check = "workspace-effects"
-        check_workspace(cwd, before, turn, self.fixture.facts["file"])
-        return extra_read is not None
 
 
 def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None:
@@ -677,238 +926,6 @@ def observed_replacement(messages: list[Json]) -> str:
     )
 
 
-def check_exchanges(
-    turn: Turn,
-    messages: list[Json],
-    events: list[Json],
-    *,
-    extra_read: int | None = None,
-    provider: bool = False,
-) -> None:
-    """Compare transport events and correlate all XC tool results to requests."""
-    require(
-        all(event.get("credentialMatches") for event in events),
-        "request used the wrong context credential",
-    )
-    context_lookup = (
-        implicit_namespace_probe(turn, messages, events)
-        if provider and not turn.strict_mutation
-        else None
-    )
-    transport = [
-        (index, event)
-        for index, event in enumerate(events)
-        if (event["method"], event["path"]) != ("HEAD", "/api/web/namespaces")
-    ]
-    observed = tuple(
-        Exchange(e["method"], e["path"], e["status"] or 0, e["endpoint"])
-        for index, e in transport
-        if index not in (extra_read, context_lookup)
-    )
-    arguments = turn.calls[0].arguments if len(turn.calls) == 1 else {}
-    if arguments.get("creator") == "connected-account":
-        observed = tuple(request for request in observed if request.path != WHO)
-    check_wire_sequence(arguments, observed, turn.exchanges)
-    actual = [event for _, event in transport]
-    for message in messages:
-        if message["role"] == "toolResult" and message.get("toolName") == "xcsh_api":
-            correlate_wire_result(message, arguments, actual, observed)
-    sent = [e["payload"] for e in actual if "payload" in e]
-    planned = [
-        call.arguments["payload"] for call in turn.calls if "payload" in call.arguments
-    ]
-    if isinstance(turn.card, CardEvidence) and all(
-        request.method == "GET" for request in turn.exchanges
-    ):
-        planned = []
-    if not any(key in arguments for key in ("traffic", "trace", "audit")):
-        check_payload(planned, sent)
-
-
-def check_wire_sequence(
-    arguments: Json, observed: tuple[Exchange, ...], expected: tuple[Exchange, ...]
-) -> None:
-    """Compare ordered requests, allowing concurrency only within one request group."""
-    discovery = arguments.get("paths") == ["*"]
-    batch = "paths" in arguments
-    if discovery:
-        ordered = verify_discovery(arguments["params"]["namespace"], observed)
-    elif batch:
-        count = len(arguments["paths"])
-        ordered = Counter(observed[:count]) == Counter(expected[:count]) and Counter(
-            observed[count:]
-        ) == Counter(expected[count:])
-    elif "trace" in arguments:
-        ordered = Counter(observed) == Counter(expected)
-    elif "traffic" in arguments:
-        ordered = observed[:1] == expected[:1] and Counter(observed[1:]) == Counter(
-            expected[1:]
-        )
-    else:
-        ordered = observed == expected
-    require(ordered, f"transport differs: {observed!r}")
-
-
-def correlate_wire_result(
-    message: Json, arguments: Json, actual: list[Json], observed: tuple[Exchange, ...]
-) -> None:
-    """Require wire evidence appropriate to the tool result's operation."""
-    batch = "paths" in arguments
-    creator = arguments.get("creator") == "connected-account"
-    discovery = arguments.get("paths") == ["*"]
-    details = message.get("details") or {}
-    if arguments.get("auth") == "scim" and arguments.get("method") == "PATCH":
-        require(
-            not actual
-            and matches(
-                r"SCIM requires a single read-only GET path",
-                text_content(message),
-            ),
-            "SCIM write was not rejected before transport",
-        )
-        return
-    if creator:
-        require(not message.get("isError"), "creator attribution failed")
-        return
-    if observed and all(request.status == 0 for request in observed):
-        require(
-            not details.get("status")
-            and matches(
-                r"cancel|abort|timeout|timed out|deadline",
-                text_content(message),
-            ),
-            "locally interrupted request lacked cancellation or deadline evidence",
-        )
-        return
-    if batch:
-        if details.get("cacheHit"):
-            require(not actual, "cached batch performed network requests")
-        else:
-            summaries = Counter(
-                (item["path"], item["status"])
-                for item in details.get("batchOutcomes", ())
-            )
-            require(
-                summaries
-                == Counter(
-                    (request.path, request.status)
-                    for request in observed
-                    if discovery or request.path in arguments["paths"]
-                ),
-                "batch evidence differs from request path and status",
-            )
-        return
-    if details.get("replacementId"):
-        target = urlsplit(details["url"]).path
-        relevant = [
-            event
-            for event in actual
-            if event["path"] in (target, target.rsplit("/", 1)[0])
-        ]
-        ids = [event["requestId"] for event in relevant]
-        require(
-            ids and all(ids) and len(ids) == len(set(ids)),
-            "replacement lacked distinct request IDs",
-        )
-        require(
-            any(event["status"] == details.get("status") for event in relevant),
-            "replacement status could not be tied to its request sequence",
-        )
-        if "replacementRequests" in details:
-            expected = [
-                (
-                    event["method"],
-                    event["path"],
-                    event["status"],
-                    event["requestId"],
-                )
-                for event in relevant
-            ]
-            recorded = [
-                (
-                    request["method"],
-                    request["path"],
-                    request.get("status"),
-                    request["requestId"],
-                )
-                for request in details["replacementRequests"]
-            ]
-            require(
-                expected == recorded,
-                "replacement request evidence differs from the wire",
-            )
-        return
-    if details.get("writeAttempted") is False:
-        intended = urlsplit(details["url"]).path
-        require(
-            any(
-                request["method"] == "GET"
-                and (
-                    request["path"] == intended
-                    or (
-                        details.get("method") == "POST"
-                        and request["path"].rsplit("/", 1)[0] == intended
-                    )
-                )
-                and request["status"] == details.get("status")
-                for request in actual
-            ),
-            "skipped write could not be matched to its named GET",
-        )
-        return
-    require(
-        any(
-            request["requestId"] == details.get("requestId")
-            and request["status"] == details.get("status")
-            for request in actual
-            if request.get("requestId")
-        ),
-        "tool result could not be matched to its request and status",
-    )
-
-
-def verify_discovery(namespace: str, requests: tuple[Exchange, ...]) -> bool:
-    """Check wildcard discovery against required resource families and its isolated scope."""
-    prefix = f"/api/config/namespaces/{namespace}/"
-    required = {
-        prefix + name for name in ("healthchecks", "origin_pools", "http_loadbalancers")
-    }
-    paths = {request.path for request in requests}
-    return (
-        required <= paths
-        and len(paths) == len(requests)
-        and all(
-            request.method == "GET"
-            and request.status == HTTPStatus.OK
-            and request.path.startswith(prefix)
-            and "/" not in request.path.removeprefix(prefix)
-            for request in requests
-        )
-    )
-
-
-def check_payload(expected: object, actual: object) -> None:
-    """Require all requested fields and preserve array size and order."""
-    if isinstance(expected, dict):
-        if not isinstance(actual, dict):
-            fail("expected a request object")
-        for key, value in expected.items():
-            require(key in actual, f"request field missing: {key}")
-            check_payload(value, actual[key])
-    elif isinstance(expected, list):
-        if not isinstance(actual, list) or len(actual) != len(expected):
-            fail("request list differs")
-        for item, observed in zip(expected, actual):  # noqa: B905 - length checked above, Python 3.9 controller
-            check_payload(item, observed)
-    else:
-        require(expected == actual, "request field differs")
-
-
-def wait_for_input(terminal: Terminal) -> None:
-    """Wait for the PTY input handler before entering a request."""
-    terminal.wait(lambda: "\x1b[?2004h" in terminal.raw, "conversation-input")
-
-
 def run_conversations(
     options: RunOptions, selected: list[str] | None, model: str | None
 ) -> int:
@@ -968,14 +985,16 @@ def run_cases(
         )
         print(f"{name}: {receipt['result']}{failure}", flush=True)
         write_json(options.output / "receipts" / f"conversation-{name}.json", receipt)
-    passed = all(receipt["result"] == "pass" for receipt in receipts)
+    case_names = tuple(selected or STOCK_CASES)
+    score = score_cases(receipts, case_names, model)
     write_json(
         options.output / "receipts/conversation-summary.json",
         {
-            "result": "pass" if passed else "fail",
+            **score,
             "fingerprint": options.fingerprint,
-            "completeMatrix": set(selected or STOCK_CASES) == set(STOCK_CASES),
+            "completeMatrix": set(case_names)
+            in (set(STOCK_CASES), set(AUDIT_CASES), set(AUDIT_HOLDOUT_CASES)),
             "cases": receipts,
         },
     )
-    return 0 if passed else 1
+    return 0 if score["result"] == "pass" else 1

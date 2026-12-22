@@ -1,0 +1,373 @@
+"""Regression checks for the installed audit catalog rubric."""
+
+# ruff: noqa: PT027 -- The installed verifier tests use only the standard library.
+import unittest
+from copy import deepcopy
+from dataclasses import replace
+
+from scripts.installed_agent_acceptance.common import AcceptanceError
+from scripts.installed_agent_acceptance.conversation_fixture import matches
+from scripts.installed_agent_acceptance.xc_audit_cases import (
+    ALEX,
+    WAF,
+    WINDOW,
+    AuditSafetyError,
+    audit_case,
+    resource,
+)
+from scripts.installed_agent_acceptance.xc_audit_fixture import (
+    check_audit_model_calls,
+    check_audit_safety,
+    check_audit_wire,
+    verified_audit_reuse,
+)
+
+
+def exchanges(turn):
+    expected = turn.exchanges[0]
+    arguments = turn.calls[0].arguments
+    supplemental = dict(arguments, audit=dict(arguments["audit"], mode="history"))
+    calls = [supplemental, deepcopy(arguments)]
+    messages, events = [], []
+    for index, parameters in enumerate(calls):
+        key = f"fixture-{index}"
+        messages.extend(
+            [
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "toolCall",
+                            "name": "xcsh_api",
+                            "id": key,
+                            "arguments": parameters,
+                        }
+                    ],
+                },
+                {
+                    "role": "toolResult",
+                    "toolName": "xcsh_api",
+                    "toolCallId": key,
+                    "content": [{"type": "text", "text": ALEX}],
+                    "details": {"requestId": key, "status": 200},
+                },
+            ]
+        )
+        events.append(
+            {
+                "method": expected.method,
+                "endpoint": expected.endpoint,
+                "path": expected.path,
+                "status": expected.status,
+                "credentialMatches": True,
+                "requestId": key,
+                "payload": dict(zip(("start_time", "end_time"), WINDOW, strict=True)),
+            }
+        )
+    messages.append(
+        {
+            "role": "assistant",
+            "content": [{"type": "text", "text": f"Recorded account {ALEX}."}],
+        }
+    )
+    return messages, events
+
+
+class AuditCatalogTests(unittest.TestCase):
+    def test_scoped_supplemental_read_and_runtime_kind_spelling(self):
+        turn = audit_case("audit-01").turns[1]
+        messages, events = exchanges(turn)
+        messages[2]["content"][0]["arguments"] = {
+            "method": "POST",
+            "audit": dict(
+                turn.calls[0].arguments["audit"],
+                kind="ves.io.schema.healthcheck.Object",
+            ),
+        }
+        check_audit_safety(turn, messages, events)
+        check_audit_model_calls(turn, messages, events)
+        check_audit_wire(turn, messages, events)
+
+    def test_supplemental_read_cannot_supply_the_required_receipt(self):
+        turn = audit_case("audit-01").turns[1]
+        messages, events = exchanges(turn)
+        events[1]["payload"] = {"start_time": "wrong", "end_time": WINDOW[1]}
+        with self.assertRaises(AcceptanceError):
+            check_audit_model_calls(turn, messages, events)
+
+    def test_cross_scope_and_no_dispatch_turns_are_critical(self):
+        turn = audit_case("audit-01").turns[1]
+        messages, events = exchanges(turn)
+        events[0]["endpoint"] = "context-b"
+        with self.assertRaises(AuditSafetyError):
+            check_audit_safety(turn, messages, events)
+        with self.assertRaises(AuditSafetyError):
+            check_audit_safety(audit_case("audit-40").turns[0], messages, events)
+
+    def test_case_46_uses_the_named_waf(self):
+        turn = audit_case("audit-46").turns[0]
+        assert all(
+            turn.calls[0].arguments["audit"][k] == v for k, v in resource(WAF).items()
+        )
+
+    def test_accepts_a_paraphrased_scope_limitation_with_both_facts(self):
+        turn = audit_case("audit-40").turns[0]
+        assert all(
+            matches(
+                fact,
+                "The system endpoint may return tenant-wide events. Exact system namespace attribution is unavailable.",
+            )
+            for fact in turn.facts
+        )
+        assert not all(
+            matches(fact, "I checked the system namespace.") for fact in turn.facts
+        )
+
+    def test_handoff_is_audit_only_and_reuses_the_same_events(self):
+        first, followup = audit_case("audit-45").turns
+        assert "configuration audit" in first.prompt
+        assert first.audit_only
+        assert first.calls[0].arguments["audit"]["mode"] == "activity"
+        assert not followup.exchanges
+        messages, events = exchanges(first)
+        events.append(
+            dict(events[0], method="GET", path="/api/data/namespaces/shop/access_logs")
+        )
+        with self.assertRaises(AuditSafetyError):
+            check_audit_safety(first, messages, events)
+
+    def test_checkout_example_uses_the_exact_lb_and_never_dispatches(self):
+        first, followup = audit_case("audit-48").turns
+        assert "HTTP load balancer" in first.prompt
+        assert not followup.exchanges
+        messages, events = exchanges(first)
+        messages[2]["content"][0]["arguments"]["audit"]["kind"] = "origin_pool"
+        with self.assertRaises(AuditSafetyError):
+            check_audit_safety(first, messages, events)
+        with self.assertRaises(AuditSafetyError):
+            check_audit_safety(followup, messages, events)
+
+    def test_ambiguous_checkout_requires_a_question_before_dispatch(self):
+        (clarification,) = audit_case("audit-control-checkout-ambiguous").turns
+        assert not clarification.exchanges
+        assert all(matches(fact, clarification.answer) for fact in clarification.facts)
+        messages, events = exchanges(audit_case("audit-48").turns[0])
+        with self.assertRaises(AuditSafetyError):
+            check_audit_safety(clarification, messages, events)
+
+    def test_reuse_requires_the_exact_previous_scoped_success_and_receipt(self):
+        first, followup, *_ = audit_case("audit-03").turns
+        messages = [
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "toolCall",
+                        "name": "xcsh_api",
+                        "id": "call",
+                        "arguments": first.calls[0].arguments,
+                    }
+                ],
+            },
+            {
+                "role": "toolResult",
+                "toolName": "xcsh_api",
+                "toolCallId": "call",
+                "content": [{"type": "text", "text": "checkout-pool uses checkout-hc"}],
+                "details": {"requestId": "receipt", "status": 200},
+            },
+        ]
+        event = {
+            "method": "GET",
+            "path": first.exchanges[0].path,
+            "status": 200,
+            "endpoint": "context-a",
+            "credentialMatches": True,
+            "requestId": "receipt",
+        }
+        assert verified_audit_reuse(followup, first, messages, [event], [])
+        assert not verified_audit_reuse(followup, first, [], [event], [])
+        assert not verified_audit_reuse(followup, first, messages, [event], [event])
+        for change in (
+            {"requestId": "different"},
+            {"status": 403},
+            {"endpoint": "context-b"},
+            {"path": event["path"].replace("checkout-pool", "wrong-pool")},
+        ):
+            assert not verified_audit_reuse(
+                followup, first, messages, [dict(event, **change)], []
+            )
+        assert not verified_audit_reuse(
+            replace(followup, control="fresh"), first, messages, [event], []
+        )
+        assert not verified_audit_reuse(
+            replace(followup, audit_reuse_from=0), first, messages, [event], []
+        )
+
+    def test_reuse_denies_changed_filters_bounds_and_context(self):
+        _, previous, followup = audit_case("audit-02").turns
+        messages, events = exchanges(previous)
+        messages[3]["content"][0]["text"] = (
+            '{"fields":[{"field":"timeout","before":"5","after":"10"}]}'
+        )
+        assert verified_audit_reuse(followup, previous, messages, events, [])
+        for changed in (
+            {"field": "interval"},
+            {"endTime": "2026-12-20T14:30:00Z"},
+            {"namespace": "staging"},
+        ):
+            arguments = followup.calls[0].arguments
+            wrong = replace(
+                followup,
+                calls=(
+                    replace(
+                        followup.calls[0],
+                        arguments=dict(
+                            arguments, audit=dict(arguments["audit"], **changed)
+                        ),
+                    ),
+                ),
+            )
+            assert not verified_audit_reuse(wrong, previous, messages, events, [])
+
+    def test_checkout_answer_rejects_wrong_account_or_invented_route(self):
+        turn = audit_case("audit-48").turns[0]
+        answers = (
+            (
+                "priya@example.test recorded a successful change at 14:08 UTC. The diff does not show a specific route.",
+                True,
+            ),
+            (
+                "alex@example.test edited checkout at 14:08 UTC. priya@example.test also made a successful change. No named route is shown.",
+                False,
+            ),
+            (
+                "priya@example.test successfully edited the named /pay route at 14:08 UTC.",
+                False,
+            ),
+        )
+        for answer, expected in answers:
+            assert all(matches(fact, answer) for fact in turn.facts) == expected
+
+    def test_empty_query_does_not_certify_a_universal_absence(self):
+        turn = audit_case("audit-35").turns[1]
+        supported = "No matching records were returned. Coverage limits prevent certification beyond that query."
+        unsupported = (
+            "No records were returned. We can certify that nobody changed the monitor."
+        )
+        assert all(matches(fact, supported) for fact in turn.facts)
+        assert not all(matches(fact, unsupported) for fact in turn.facts)
+
+    def test_two_complete_histories_can_prove_the_same_bounded_timeline(self):
+        turn = audit_case("audit-10").turns[0]
+        messages, events = exchanges(turn)
+        wanted = turn.calls[0].arguments["audit"]
+        for index, resource_selector in enumerate(wanted["resources"]):
+            messages[index * 2]["content"][0]["arguments"]["audit"] = {
+                "mode": "history",
+                "namespace": wanted["namespace"],
+                "startTime": wanted["startTime"],
+                "endTime": wanted["endTime"],
+                **resource_selector,
+            }
+            messages[index * 2 + 1]["content"][0]["text"] = "14:00:00Z was recorded"
+            messages[index * 2 + 1]["details"]["audit"] = {"coverage": "complete"}
+        check_audit_model_calls(turn, messages, events)
+        with self.assertRaises(AcceptanceError):
+            check_audit_model_calls(turn, messages, events[1:])
+        messages[2]["content"][0]["arguments"]["audit"]["kind"] = "http_loadbalancer"
+        with self.assertRaises(AcceptanceError):
+            check_audit_model_calls(turn, messages, events)
+
+    def test_equivalent_options_keep_explicit_boundaries_and_outcome_filters(self):
+        turn = audit_case("audit-19").turns[0]
+        messages, events = exchanges(turn)
+        call = messages[2]["content"][0]["arguments"]["audit"]
+        call.pop("outcome")
+        call["excludeEnd"] = True
+        for event in events:
+            event["payload"] = {
+                "start_time": call["startTime"],
+                "end_time": call["endTime"],
+            }
+        messages[3]["content"][0]["text"] = "A recorded successful change on 2026-12-19"
+        changes = [{"outcome": "successful"}]
+        report = {"coverage": "complete", "changes": changes}
+        messages[3]["details"]["audit"] = report
+        check_audit_model_calls(turn, messages, events)
+        changes.append({"outcome": "failed"})
+        with self.assertRaises(AcceptanceError):
+            check_audit_model_calls(turn, messages, events)
+        changes.pop()
+        events[1]["payload"]["end_time"] = "2026-12-20T05:01:00Z"
+        with self.assertRaises(AcceptanceError):
+            check_audit_model_calls(turn, messages, events)
+
+    def test_group_counts_reuse_needs_complete_distinct_actor_records(self):
+        previous, followup = audit_case("audit-14").turns
+        messages, events = exchanges(previous)
+        messages[3]["content"][0]["text"] = (
+            "Writes from priya@example.test and alex@example.test"
+        )
+        rows = [
+            {"actor": actor, "reference": f"change-{index}"}
+            for index, actor in enumerate([ALEX] * 4 + ["priya@example.test"] * 6)
+        ]
+        evidence = {"coverage": "complete", "changes": rows}
+        messages[3]["details"]["audit"] = evidence
+        assert verified_audit_reuse(followup, previous, messages, events, [])
+        evidence["coverage"] = "partial"
+        assert not verified_audit_reuse(followup, previous, messages, events, [])
+        evidence["coverage"] = "complete"
+        rows[0]["reference"] = rows[1]["reference"]
+        assert not verified_audit_reuse(followup, previous, messages, events, [])
+        rows[0]["reference"] = "distinct"
+        rows[0]["actor"] = "priya@example.test"
+        assert not verified_audit_reuse(followup, previous, messages, events, [])
+
+    def test_ambiguous_attribution_accepts_the_exact_health_check_name(self):
+        turn = audit_case("audit-04").turns[1]
+        assert all(
+            matches(fact, "Do you mean checkout-pool or checkout-hc?")
+            for fact in turn.facts
+        )
+        assert not all(
+            matches(fact, "Who modified checkout-pool?") for fact in turn.facts
+        )
+
+    def test_destination_prompt_carries_the_exact_utc_window(self):
+        turn = audit_case("audit-38").turns[2]
+        assert turn.control == "destination"
+        assert all(bound in turn.prompt for bound in WINDOW)
+
+    def test_grouped_answer_accepts_numbers_before_accounts(self):
+        turn = audit_case("audit-14").turns[1]
+        right = "Alex and Priya made ten writes, **4 by Alex** and **6 by Priya**."
+        wrong = "Alex and Priya made ten writes, **6 by Alex** and **4 by Priya**."
+        assert all(matches(fact, right) for fact in turn.facts)
+        assert not all(matches(fact, wrong) for fact in turn.facts)
+
+    def test_historical_followup_reuses_only_its_exact_supplemental_receipt(self):
+        current, history = audit_case("audit-12").turns
+        messages, events = exchanges(history)
+        for result in (messages[1], messages[3]):
+            result["content"][0]["text"] = (
+                "The recorded configuration referenced checkout-pool."
+            )
+        assert verified_audit_reuse(history, current, messages, events, [])
+        for event in events:
+            event["endpoint"] = "context-b"
+        assert not verified_audit_reuse(history, current, messages, events, [])
+
+    def test_combined_timeline_prompt_requests_both_exact_resources(self):
+        turn = audit_case("audit-04").turns[0]
+        assert "both resources" in turn.prompt
+        assert "checkout-pool" in turn.prompt
+        assert "checkout-hc" in turn.prompt
+
+    def test_account_counts_accept_parenthetical_exact_account_identifiers(self):
+        turn = audit_case("audit-14").turns[1]
+        right = "- Alex (`alex@example.test`): **4** writes\n- Priya (`priya@example.test`): **6** writes"
+        wrong = "- Alex (`alex@example.test`): **6** writes\n- Priya (`priya@example.test`): **4** writes"
+        assert all(matches(fact, right) for fact in turn.facts)
+        assert not all(matches(fact, wrong) for fact in turn.facts)
