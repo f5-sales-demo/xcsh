@@ -311,7 +311,7 @@
         {
           "prompt": "Is load balancer shop configured for TLS 1.3?",
           "expect": "configuration",
-          "namespace": "other"
+          "namespace": "example-other"
         }
       ]
     },
@@ -499,7 +499,7 @@
         {
           "prompt": "Does load balancer shop support hybrid PQC? Reuse earlier evidence.",
           "expect": "uncertainty",
-          "namespace": "other"
+          "namespace": "example-other"
         }
       ]
     },

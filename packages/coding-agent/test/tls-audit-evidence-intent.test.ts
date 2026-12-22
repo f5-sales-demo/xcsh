@@ -22,7 +22,29 @@ type Scenario = {
 	turns: ({ action: string } | { prompt: string; expect: string; target?: string; namespace?: string })[];
 };
 
-const cases: Scenario[] = matrix.cases;
+const bareName = "edge-auto-cert";
+const listenerHosts = Array.from(
+	{ length: 11 },
+	(_, index) => `host-${index.toString().padStart(2, "0")}.example.test`,
+);
+const wildcardDomains = Array.from({ length: 5 }, (_, index) => `*.branch-${index}.example.test`);
+const cases: Scenario[] = [
+	...matrix.cases,
+	{
+		id: "inventory-to-bare-pqc-target",
+		split: "regression",
+		fixture: "multi-host",
+		turns: [
+			{ prompt: "List the load balancers", expect: "inventory" },
+			{ prompt: "is edge-auto-cert  PQC compliant", expect: "all-listeners", target: bareName },
+			{
+				prompt: "Is edge-auto-cert PQC compliant? Configuration only, no probes.",
+				expect: "configuration",
+				target: bareName,
+			},
+		],
+	},
+];
 const policyField = "spec.https.tls_parameters.tls_config";
 const highPolicy = { default_security: {} };
 const lowerPolicy = { custom_security: { min_version: "TLSv1_2", max_version: "TLSv1_2" } };
@@ -44,7 +66,7 @@ for (const mode of ["progressive", "eager"] as const) {
 				const dir = await mkdtemp(join(tmpdir(), "xcsh-tls-intent-"));
 				const auth = await AuthStorage.create(join(dir, "auth.db"));
 				auth.setRuntimeApiKey("openai", "synthetic-model-key");
-				let namespace = "apps";
+				let namespace = "demo-app";
 				let revision = "1";
 				let manager = SessionManager.create(dir, join(dir, "sessions"));
 				let bookmark: string | null = null;
@@ -54,7 +76,7 @@ for (const mode of ["progressive", "eager"] as const) {
 						XCSH_API_URL: "https://tenant.example.test",
 						XCSH_API_TOKEN: "synthetic-api-token",
 						XCSH_NAMESPACE: namespace,
-						XCSH_TENANT: "fixture-tenant",
+						XCSH_TENANT: "example-corp",
 					},
 				});
 				const create = async () =>
@@ -80,14 +102,30 @@ for (const mode of ["progressive", "eager"] as const) {
 
 				const operations: string[] = [];
 				const network = { ...zeroNetwork };
+				const probedAuthorities: string[] = [];
+				const inventoryPaths = [
+					"/api/config/namespaces/demo-app/http_loadbalancers",
+					"/api/config/namespaces/demo-app/tcp_loadbalancers",
+				];
 				const respond: (...args: Parameters<typeof fetch>) => Promise<Response> = async (input, init) => {
 					const url = new URL(String(input));
 					expect(url.origin).toBe("https://tenant.example.test");
 					expect(init?.method).toBe("GET");
-					const match = /^\/api\/config\/namespaces\/([a-z-]+)\/http_loadbalancers\/(shop|checkout)$/.exec(
-						url.pathname,
-					);
 					operations.push(url.pathname);
+					if (scenario.fixture === "multi-host" && inventoryPaths.includes(url.pathname))
+						return Response.json({
+							items:
+								url.pathname === inventoryPaths[0]
+									? [
+											{ name: bareName, namespace },
+											{ name: "shop", namespace },
+										]
+									: [],
+						});
+					const match =
+						/^\/api\/config\/namespaces\/([a-z-]+)\/http_loadbalancers\/(shop|checkout|edge-auto-cert)$/.exec(
+							url.pathname,
+						);
 					expect(match?.[1]).toBe(namespace);
 					if (scenario.fixture === "denied") return new Response(null, { status: 403 });
 					const tls_config =
@@ -98,21 +136,22 @@ for (const mode of ["progressive", "eager"] as const) {
 								: scenario.fixture === "unknown"
 									? { custom_security: { max_version: "TLS_AUTO" } }
 									: highPolicy;
-					const domains =
-						scenario.fixture === "batch"
-							? Array.from(
-									{ length: 11 },
-									(_, index) => `host-${index.toString().padStart(2, "0")}.example.test`,
-								)
-							: [`${match![2]}.example.test`];
+					const domains = scenario.fixture === "batch" ? listenerHosts : [`${match![2]}.example.test`];
 					return Response.json({
 						metadata: { name: match![2], namespace },
-						system_metadata: { tenant: "fixture-tenant", uid: `uid-${namespace}-${match![2]}` },
+						system_metadata: { tenant: "example-corp", uid: `uid-${namespace}-${match![2]}` },
 						resource_version: revision,
 						spec: {
-							domains,
+							domains: scenario.fixture === "multi-host" ? [...listenerHosts, ...wildcardDomains] : domains,
 							advertise_on_public_default_vip: {},
-							...(scenario.fixture === "http" ? { http: {} } : { https: { tls_parameters: { tls_config } } }),
+							...(scenario.fixture === "multi-host"
+								? {
+										https_auto_cert: { port: 8443, tls_config },
+										default_route_pools: [{ pool: { name: "private-origin", namespace } }],
+									}
+								: scenario.fixture === "http"
+									? { http: {} }
+									: { https: { tls_parameters: { tls_config } } }),
 						},
 					});
 				};
@@ -130,6 +169,7 @@ for (const mode of ["progressive", "eager"] as const) {
 				const probe = spyOn(natives, "tlsAuditAddress").mockImplementation(async request => {
 					expect(request.address).toBe(fixtureAddress);
 					expect(request.verifyHttps).toBe(true);
+					probedAuthorities.push(`${request.host}:${request.port}`);
 					network.tls++;
 					if (scenario.fixture === "tls12")
 						return {
@@ -197,12 +237,12 @@ for (const mode of ["progressive", "eager"] as const) {
 									revision = "2";
 									break;
 								case "context":
-									namespace = "other";
+									namespace = "example-other";
 									settings.override("bash.environment", {
 										...settings.get("bash.environment"),
 										XCSH_NAMESPACE: namespace,
 									});
-									manager.appendContextChange("other-context", "fixture-tenant", namespace);
+									manager.appendContextChange("other-context", "example-corp", namespace);
 									break;
 								case "bookmark":
 									bookmark = manager.getLeafId();
@@ -227,6 +267,7 @@ for (const mode of ["progressive", "eager"] as const) {
 						const kind = turn.expect;
 						const initial = operations.length;
 						Object.assign(network, zeroNetwork);
+						probedAuthorities.length = 0;
 						let requests = 0;
 						session.agent.streamFn = (model, context) => {
 							const stream = new AssistantMessageEventStream();
@@ -279,18 +320,30 @@ for (const mode of ["progressive", "eager"] as const) {
 							message.role === "assistant" ? message.content.filter(part => part.type === "toolCall") : [],
 						);
 						const results = messages.filter(message => message.role === "toolResult");
+						if (kind === "inventory") {
+							expect(calls.map(call => ({ name: call.name, arguments: call.arguments }))).toEqual([
+								{ name: "xcsh_api", arguments: { method: "GET", paths: inventoryPaths, fresh: true } },
+							]);
+							expect(results).toHaveLength(1);
+							expect(results[0]!.isError).toBe(false);
+							expect(JSON.stringify(results[0]!.content)).toContain(bareName);
+							expect(operations.slice(initial)).toEqual(inventoryPaths);
+							expect(network).toEqual(zeroNetwork);
+							continue;
+						}
 						const target = turn.target ?? "shop";
 						const exactPath = `/api/config/namespaces/${namespace}/http_loadbalancers/${target}`;
-						expect(namespace).toBe(turn.namespace ?? (kind === "clarify" ? namespace : "apps"));
+						expect(namespace).toBe(turn.namespace ?? (kind === "clarify" ? namespace : "demo-app"));
 						const audit = !["discover", "disabled"].includes(kind);
-						const verify = ["fresh", "unavailable", "batch"].includes(kind);
+						const verify = ["fresh", "unavailable", "batch", "all-listeners"].includes(kind);
+						const liveCount =
+							kind === "all-listeners" ? listenerHosts.length : kind === "batch" ? 10 : Number(verify);
 						const read = audit && kind !== "clarify" && kind !== "remaining";
 						expect(operations.slice(initial)).toEqual(read ? [exactPath] : []);
 						expect(network).toEqual({
-							dns: kind === "batch" ? 10 : Number(verify),
-							tls: kind === "batch" ? 10 : Number(verify && scenario.fixture !== "dns-failure"),
-							https:
-								kind === "batch" ? 10 : Number(verify && !["dns-failure", "tls12"].includes(scenario.fixture)),
+							dns: liveCount,
+							tls: scenario.fixture === "dns-failure" ? 0 : liveCount,
+							https: ["dns-failure", "tls12"].includes(scenario.fixture) ? 0 : liveCount,
 						});
 						if (!audit) {
 							expect(calls.map(call => call.name)).toEqual(
@@ -326,9 +379,19 @@ for (const mode of ["progressive", "eager"] as const) {
 						expect(report.configurationRequests ?? []).toEqual(
 							read ? [{ path: exactPath, status: scenario.fixture === "denied" ? 403 : 200 }] : [],
 						);
-						expect(report.live).toHaveLength(kind === "batch" ? 10 : Number(verify));
+						expect(report.live).toHaveLength(liveCount);
 						expect(!!report.reusedListenerEvidence).toBe(kind === "reused");
-						if (kind === "configuration") {
+						if (kind === "all-listeners") {
+							const authorities = listenerHosts.map(host => `${host}:8443`);
+							expect(probedAuthorities.toSorted()).toEqual(authorities);
+							expect(report.live.map(row => row.target)).toEqual(authorities);
+							expect(report.listenerBatch?.remaining).toEqual([]);
+							expect(report.readiness?.verdict).toBe("unqualified");
+							expect(answer).toStartWith("Audit incomplete.");
+							for (const authority of authorities) expect(answer).toContain(authority);
+							for (const domain of wildcardDomains) expect(answer).toContain(domain);
+							expect(answer).toContain("X25519MLKEM768");
+						} else if (kind === "configuration") {
 							expect(report.evidenceMode).toBe("configuration");
 							const expected = configurationAnswers[scenario.fixture] ?? configurationAnswers.high!;
 							expect(answer).toStartWith(expected);
@@ -337,7 +400,9 @@ for (const mode of ["progressive", "eager"] as const) {
 							const collapsed = JSON.stringify(tlsAuditView(report, false));
 							const expanded = JSON.stringify(tlsAuditView(report, true));
 							expect(collapsed).toContain(expected);
-							for (const fragment of [exactPath, "TLS policy source", policyField]) {
+							const expectedPolicyField =
+								scenario.fixture === "multi-host" ? "spec.https_auto_cert.tls_config" : policyField;
+							for (const fragment of [exactPath, "TLS policy source", expectedPolicyField]) {
 								expect(collapsed).not.toContain(fragment);
 								if (fragment === exactPath || !["http", "denied"].includes(scenario.fixture))
 									expect(expanded).toContain(fragment);
