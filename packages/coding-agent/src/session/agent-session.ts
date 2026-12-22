@@ -236,7 +236,7 @@ import {
 	type PlanAction,
 } from "../shared-interactions/conversation-plan";
 import { resolveThinkingLevelForModel, toReasoningEffort } from "../thinking";
-import type { ToolSession } from "../tools";
+import type { ActiveHumanInput, ToolSession } from "../tools";
 import { wrapAsyncTool } from "../tools/async-tool";
 import { assertEditableFile } from "../tools/auto-generated-guard";
 import type { CheckpointState } from "../tools/checkpoint";
@@ -854,6 +854,7 @@ export class AgentSession {
 	#promptGeneration = 0;
 	#humanTaskText = new WeakMap<Extract<AgentMessage, { role: "user" }>, string>();
 	#activeHumanQuestion: string | null = null;
+	#activeHumanInput: ActiveHumanInput | undefined;
 	#pendingHolmesClarification?: PendingHolmesClarification;
 	#activeTlsEvidenceMode: TlsEvidenceMode | undefined;
 	#assistantRequest?: AbortController;
@@ -1850,6 +1851,11 @@ export class AgentSession {
 		// When a user message starts, check if it's from either queue and remove it BEFORE emitting
 		// This ensures the UI sees the updated queue state
 		if (event.type === "message_start" && event.message.role === "user") {
+			const text = this.#humanTaskText.get(event.message);
+			this.#activeHumanInput =
+				event.message.attribution === "user" && text !== undefined
+					? { text, timestamp: event.message.timestamp }
+					: undefined;
 			const messageText = this.#getUserMessageText(event.message);
 			if (messageText) {
 				// Check steering queue first
@@ -3751,6 +3757,10 @@ export class AgentSession {
 	/** Exact human input for tools in the active turn; never derived from model tool arguments. */
 	getActiveHumanQuestion(): string | null {
 		return this.isStreaming ? this.#activeHumanQuestion : null;
+	}
+
+	getActiveHumanInput(): ActiveHumanInput | undefined {
+		return this.isStreaming ? this.#activeHumanInput : undefined;
 	}
 
 	getActiveTlsEvidenceMode(): TlsEvidenceMode | undefined {
@@ -6139,8 +6149,8 @@ export class AgentSession {
 						.map(part => part.text)
 						.join("\n");
 		// Admission hooks may reprocess the same message before streaming.
-		if (userTaskText !== undefined) this.#humanTaskText.set(message, userTaskText);
-		const humanText = this.#humanTaskText.get(message) ?? taskText;
+		const humanText = userTaskText ?? this.#humanTaskText.get(message) ?? taskText;
+		this.#humanTaskText.set(message, humanText);
 		this.#activeHumanQuestion = message.attribution === "user" ? humanText : null;
 		this.#activeTlsEvidenceMode = this.#activeHumanQuestion
 			? tlsEvidenceMode(this.#activeHumanQuestion, this.sessionManager.getBranch())
@@ -6667,6 +6677,7 @@ export class AgentSession {
 	 */
 	async abort(): Promise<void> {
 		this.#assistantRequest?.abort();
+		this.#activeHumanInput = undefined;
 		this.#invalidatePlanReview();
 		this.userInteractions.cancelAll("interrupted");
 		this.abortRetry();
@@ -9151,6 +9162,7 @@ export class AgentSession {
 				// Agent.prompt acquires its streaming flag synchronously. A busy retry
 				// must leave the admitted turn's snapshot intact until it settles.
 				if (!this.agent.state.isStreaming) {
+					this.#activeHumanInput = undefined;
 					this.#realtimeContext.beginTurn(this.sessionId);
 					beforeAdmission?.();
 				}
