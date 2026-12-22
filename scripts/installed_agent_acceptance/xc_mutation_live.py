@@ -37,7 +37,7 @@ HEALTHCHECK = "xcsh-qa-healthcheck"
 class MutationLab(Lab):
     """Own exactly one disposable namespace and one HTTP health check."""
 
-    healthcheck = HEALTHCHECK
+    healthcheck: str | None = HEALTHCHECK
 
     def __init__(self, args, *, preserve_namespace=False):
         """Verify the saved tenant before provisioning a disposable scope."""
@@ -185,8 +185,8 @@ class DeclaredMutationLab(MutationLab):
     def targets(self):
         """Map named API routes to the exact fixture names."""
         routes = {self.target: self.check_name}
-        if self.pool:
-            routes[self.pool] = self.pool_name
+        if self.pool_name and (pool := self.pool):
+            routes[pool] = self.pool_name
         return routes
 
     def allows_request(self, method, path):
@@ -663,7 +663,7 @@ def main(argv=None):
         "turns": [],
         "cleanupConfirmed": False,
     }
-    lab = None
+    lab: MutationLab | None = None
     try:
         herdr("pane", "current", "--current")
         with args.executable.open("rb") as artifact:

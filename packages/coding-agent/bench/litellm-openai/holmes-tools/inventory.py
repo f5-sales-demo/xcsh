@@ -218,6 +218,41 @@ def registration_response(stdout: IO[bytes]) -> JSON:
     raise RuntimeError(msg)
 
 
+def verified_marketplace(
+    xcsh: Path, marketplace: Path, release: str
+) -> tuple[JSON, JSON]:
+    """Bind the embedded catalog to the pinned upstream Git object."""
+    provenance = json.loads(
+        show(xcsh, release, f"{CATALOG}/builtin-marketplace.provenance.json")
+    )
+    raw = git(marketplace, "show", f"{provenance['commit']}:{provenance['sourcePath']}")
+    embedded = embedded_catalog(
+        show(xcsh, release, f"{CATALOG}/builtin-marketplace-snapshot.ts")
+    )
+    if sha256(raw).hexdigest() != provenance["sha256"] or raw != embedded:
+        msg = "Marketplace pin differs from the embedded release catalog"
+        raise ValueError(msg)
+    return provenance, json.loads(raw)
+
+
+def source_delta(xcsh: Path, commit: str, release_factories: set[str]) -> JSON:
+    """Report source changes separately from installed observations."""
+    registry = show(xcsh, commit, FACTORIES)
+    current = set(factories(registry, "BUILTIN_TOOLS")) | set(
+        factories(registry, "HIDDEN_TOOLS")
+    )
+    marketplace = json.loads(
+        show(xcsh, commit, f"{CATALOG}/builtin-marketplace.provenance.json")
+    )
+    return {
+        "commit": commit,
+        "factories_added": sorted(current - release_factories),
+        "factories_removed": sorted(release_factories - current),
+        "marketplace_commit": marketplace["commit"],
+        "marketplace_catalog_sha256": marketplace["sha256"],
+    }
+
+
 def release_inventory(
     xcsh: Path, marketplace: Path, launcher: Path, release: str, source: str
 ) -> JSON:
@@ -233,18 +268,7 @@ def release_inventory(
     registry = show(xcsh, release_commit, FACTORIES)
     builtin = factories(registry, "BUILTIN_TOOLS")
     hidden = factories(registry, "HIDDEN_TOOLS")
-    provenance = json.loads(
-        show(xcsh, release_commit, f"{CATALOG}/builtin-marketplace.provenance.json")
-    )
-    marketplace_commit = provenance["commit"]
-    raw = git(marketplace, "show", f"{marketplace_commit}:{provenance['sourcePath']}")
-    embedded = embedded_catalog(
-        show(xcsh, release_commit, f"{CATALOG}/builtin-marketplace-snapshot.ts")
-    )
-    if sha256(raw).hexdigest() != provenance["sha256"] or raw != embedded:
-        msg = "Marketplace pin differs from the embedded release catalog"
-        raise ValueError(msg)
-    catalog = json.loads(raw)
+    provenance, catalog = verified_marketplace(xcsh, marketplace, release_commit)
     version = subprocess.check_output(  # noqa: S603 - Explicit release executable.
         [launcher, "--version"], text=True
     ).strip()
@@ -252,38 +276,22 @@ def release_inventory(
         msg = f"Expected the {release} release launcher, got {version}"
         raise ValueError(msg)
     observations = observe_release(launcher, builtin, hidden)
-    tools = core_tools(builtin, hidden, observations)
-    plugins = observe_plugins(
-        marketplace,
-        marketplace_commit,
-        launcher,
-        catalog["plugins"],
-        observations,
-    )
-    current_registry = show(xcsh, source_commit, FACTORIES)
-    current_factories = set(factories(current_registry, "BUILTIN_TOOLS")) | set(
-        factories(current_registry, "HIDDEN_TOOLS")
-    )
-    release_factories = set(builtin) | set(hidden)
-    current_marketplace = json.loads(
-        show(xcsh, source_commit, f"{CATALOG}/builtin-marketplace.provenance.json")
-    )
     return {
         "format": 2,
         "release": {"version": version, "commit": release_commit},
-        "source": {
-            "commit": source_commit,
-            "factories_added": sorted(current_factories - release_factories),
-            "factories_removed": sorted(release_factories - current_factories),
-            "marketplace_commit": current_marketplace["commit"],
-            "marketplace_catalog_sha256": current_marketplace["sha256"],
-        },
+        "source": source_delta(xcsh, source_commit, set(builtin) | set(hidden)),
         "marketplace": {
-            "commit": marketplace_commit,
+            "commit": provenance["commit"],
             "catalog_sha256": provenance["sha256"],
         },
-        "xcsh_tools": tools,
-        "plugins": plugins,
+        "xcsh_tools": core_tools(builtin, hidden, observations),
+        "plugins": observe_plugins(
+            marketplace,
+            provenance["commit"],
+            launcher,
+            catalog["plugins"],
+            observations,
+        ),
     }
 
 
@@ -428,7 +436,7 @@ def plugin_inventory(
     if not extensions:
         return {**record, "registration": "no_extension_entrypoints"}
     if name in SOURCE_ONLY:
-        names = {
+        source_names = {
             tool
             for file in (path / "src").rglob("*.ts")
             for tool in re.findall(
@@ -447,10 +455,51 @@ def plugin_inventory(
                 "description": {},
                 "schema_sha256": {},
             }
-            for tool in sorted(names)
+            for tool in sorted(source_names)
         ]
         return {**record, "registration": "inert_refusal_only"}
     entrypoints = tuple(path / extension for extension in extensions)
+    names, observed, failures = probe_plugin_profiles(launcher, entrypoints, baseline)
+    record["tools"] = [
+        {
+            "id": f"{name}/{tool}",
+            "name": tool,
+            "origin": "marketplace",
+            "source": entry["source"],
+            "activation": "extension registered; integration prerequisites apply to execution",
+            "active_in": [
+                profile
+                for profile, tools in observed.items()
+                if tool in tools["active"]
+            ],
+            "registered_in": [
+                profile
+                for profile, tools in observed.items()
+                if tool in tools["registered"]
+            ],
+            "description": {
+                profile: tools["descriptions"][tool]
+                for profile, tools in observed.items()
+                if tool in tools["descriptions"]
+            },
+            "schema_sha256": {
+                profile: tools["schemas"][tool]
+                for profile, tools in observed.items()
+                if tool in tools["schemas"]
+            },
+        }
+        for tool in sorted(names)
+    ]
+    registration = "observed"
+    if failures:
+        registration = "partial" if observed else "probe_failed"
+    return {**record, "registration": registration, "failed_profiles": failures}
+
+
+def probe_plugin_profiles(
+    launcher: Path, entrypoints: tuple[Path, ...], baseline: dict[str, JSON]
+) -> tuple[set[str], dict[str, JSON], list[str]]:
+    """Observe progressive registration, then explicitly activate the plugin names."""
     observed = {}
     failures = []
     names: set[str] = set()
@@ -474,40 +523,7 @@ def plugin_inventory(
             )
         except (RuntimeError, subprocess.TimeoutExpired):
             failures.append("explicit")
-    for tool in sorted(names):
-        record["tools"].append(
-            {
-                "id": f"{name}/{tool}",
-                "name": tool,
-                "origin": "marketplace",
-                "source": entry["source"],
-                "activation": "extension registered; integration prerequisites apply to execution",
-                "active_in": [
-                    profile
-                    for profile, tools in observed.items()
-                    if tool in tools["active"]
-                ],
-                "registered_in": [
-                    profile
-                    for profile, tools in observed.items()
-                    if tool in tools["registered"]
-                ],
-                "description": {
-                    profile: tools["descriptions"][tool]
-                    for profile, tools in observed.items()
-                    if tool in tools["descriptions"]
-                },
-                "schema_sha256": {
-                    profile: tools["schemas"][tool]
-                    for profile, tools in observed.items()
-                    if tool in tools["schemas"]
-                },
-            }
-        )
-    registration = "observed"
-    if failures:
-        registration = "partial" if observed else "probe_failed"
-    return {**record, "registration": registration, "failed_profiles": failures}
+    return names, observed, failures
 
 
 def main() -> None:

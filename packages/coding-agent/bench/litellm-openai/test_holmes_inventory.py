@@ -28,7 +28,8 @@ class InventoryTests(unittest.TestCase):
                 ),
             },
         )
-        browser, poll = rows[:2]
+        browser = rows[0]
+        poll = rows[1]
         self.assertEqual(browser["id"], "xcsh/browser")
         self.assertEqual(browser["name"], "puppeteer")
         self.assertEqual(browser["registered_in"], ["progressive", "eager"])
