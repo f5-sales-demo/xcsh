@@ -117,7 +117,10 @@ class CertificateLab(MutationLab):
                     (f"{field}.auto_cert_state", value.get("auto_cert_state"))
                     for field, value in (
                         ("spec.auto_cert_info", spec.get("auto_cert_info") or {}),
-                        ("get_spec.auto_cert_info", get_spec.get("auto_cert_info") or {}),
+                        (
+                            "get_spec.auto_cert_info",
+                            get_spec.get("auto_cert_info") or {},
+                        ),
                         ("auto_cert_info", body.get("auto_cert_info") or {}),
                     )
                 ),
