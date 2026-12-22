@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { AsyncJobManager } from "../src/async";
 import { CertificateDns } from "../src/services/certificate-dns";
 import type { DnsAnswer, DnsReply, DnsType } from "../src/services/certificate-dns-wire";
@@ -18,7 +18,7 @@ const host = "app.example.test";
 const owner = `_acme-challenge.${host}`;
 const target = namedHttpLoadBalancer("/api/config/namespaces/demo/http_loadbalancers/app")!;
 const zonePath = "/api/config/dns/namespaces/system/dns_zones/example.test";
-const groupPath = `${zonePath}/rrsets/acme`;
+const groupPath = `${zonePath}/rrsets/validation`;
 const rrsetPath = `${groupPath}/_acme-challenge.app/TXT`;
 const challenge = { type: "TXT", name: owner, value: "xc-thumbprint" };
 const state = (value = "AutoCertStarted", uid = "lb-uid", records: unknown[] = []) => ({
@@ -105,6 +105,38 @@ describe("certificate session workflow", () => {
 		expect(result.details?.summary).toContain("does not match");
 		expect(manager.getAllJobs()).toEqual([]);
 		manager.dispose();
+	});
+
+	it("reads an existing job when the model repeats the start budget and matching identity", async () => {
+		const { snapshot, session, manager } = harness({});
+		const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json(state()));
+		try {
+			const resource = state();
+			const handoff = certificateWorkflow(session).handoff(
+				snapshot,
+				target,
+				observeCertificate(target, resource)!,
+				resource,
+			)!;
+			const tool = new DomainChallengePendingTool(session);
+			const hints = { namespace: target.namespace, name: target.name, handoffId: handoff.id, maxMinutes: 10 };
+			const started = await tool.execute("start", { action: "start", ...hints });
+			const jobId = started.details?.jobId;
+			if (!jobId) throw new Error("Expected a running certificate job");
+			const checked = await tool.execute("check", { action: "check", ...hints });
+			const status = await tool.execute("status", { action: "status", jobId, ...hints });
+			expect(checked.details?.jobId).toBe(jobId);
+			expect(status.details?.jobId).toBe(jobId);
+			expect(status.content[0]).toMatchObject({ text: expect.stringContaining("Report this observation now") });
+			expect((await tool.execute("other", { action: "status", jobId, ...hints, name: "other" })).isError).toBe(true);
+			const cancelled = await tool.execute("cancel", { action: "cancel", jobId, ...hints });
+			expect(cancelled.details?.summary).toContain("cancelled");
+			expect(fetcher).toHaveBeenCalledTimes(1);
+			await manager.waitForAll();
+		} finally {
+			manager.dispose();
+			fetcher.mockRestore();
+		}
 	});
 
 	it("starts once, polls once per minute, and delivers an independent TLS observation", async () => {
@@ -216,14 +248,16 @@ describe("approved DNS changes", () => {
 					return response(200, {
 						metadata: { name: "example.test", namespace: "system" },
 						system_metadata: { uid: version },
-						spec: { primary: { rr_set_group: [{ metadata: { name: "acme" }, rr_set: saved ? [rrset()] : [] }] } },
+						spec: {
+							primary: { rr_set_group: [{ metadata: { name: "validation" }, rr_set: saved ? [rrset()] : [] }] },
+						},
 						status: [{ verification_status: { volterra_nameservers: ["ns.example.test"] } }],
 					});
 				if (path === rrsetPath)
 					return saved
 						? response(200, {
 								dns_zone_name: "example.test",
-								group_name: "acme",
+								group_name: "validation",
 								record_name: "_acme-challenge.app",
 								type: "TXT",
 								rrset: rrset(),
@@ -270,7 +304,7 @@ describe("approved DNS changes", () => {
 				);
 				expect(applied.visibility).toBe("present");
 				expect(writes).toEqual(
-					mode === "existing" ? [] : [{ dns_zone_name: "example.test", group_name: "acme", rrset: rrset() }],
+					mode === "existing" ? [] : [{ dns_zone_name: "example.test", group_name: "validation", rrset: rrset() }],
 				);
 				await expect(workflow.apply(snapshot, proposal.id)).rejects.toThrow("unavailable");
 			}
@@ -292,10 +326,10 @@ const reply = (answers: DnsAnswer[] = [], code: DnsReply["code"] = "NOERROR", au
 describe("DNS evidence", () => {
 	const recursive = "192.0.2.53";
 	const authorityIp = "8.8.8.8";
-	const canonical = "destination.acme.example.test";
+	const canonical = "destination.validation.example.test";
 	const ns = "ns.example.test";
 	const zone = "example.test";
-	const child = "acme.example.test";
+	const child = "validation.example.test";
 	function resolver(options: { txt?: string; stale?: boolean; dnssec?: boolean; wrongAlias?: boolean }) {
 		const query = async (server: string, name: string, type: DnsType, rd: boolean) => {
 			expect(server).toBe(rd ? recursive : authorityIp);

@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "9da536c04ac1919755072a8212f4ea90f71ba18b",
-  "fingerprint": "864e6f93ec43873a5a7084ce0c4cea96ddca5b5b638a1eeaba2c7490239eac82",
+  "revision": "2de74945657da82028f0344f58e55146c336f7f4",
+  "fingerprint": "5a68f1228702a43286d53598df65021ed6d07bb1b92e6973bbfe2bf8e7271845",
   "counts": {
-    "total": 278,
+    "total": 279,
     "components": 122,
-    "integrations": 156
+    "integrations": 157
   },
   "audits": [
     {
@@ -95,6 +95,7 @@
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/monorepo-skills.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/panel-harness.test.ts",
         "packages/coding-agent/test/embedded-specs-guard.test.ts",
         "packages/coding-agent/test/extensibility/custom-commands/ci-green.test.ts",
@@ -494,6 +495,7 @@
         "packages/coding-agent/test/deterministic-assessment.test.ts",
         "packages/coding-agent/test/discovery/plugin-summaries.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/extension-e2e.test.ts",
         "packages/coding-agent/test/e2e/extension-panel-e2e.test.ts",
         "packages/coding-agent/test/event-controller-warning-outcome.test.ts",
@@ -1314,6 +1316,7 @@
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/monorepo-skills.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/panel-harness.test.ts",
         "packages/coding-agent/test/embedded-specs-guard.test.ts",
         "packages/coding-agent/test/extensibility/custom-commands/ci-green.test.ts",
@@ -3033,6 +3036,7 @@
         "packages/coding-agent/test/discovery/xcsh-md-init-file.test.ts",
         "packages/coding-agent/test/display-media.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/extension-e2e.test.ts",
         "packages/coding-agent/test/e2e/extension-panel-e2e.test.ts",
         "packages/coding-agent/test/e2e/panel-harness.test.ts",
@@ -4079,6 +4083,7 @@
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/monorepo-skills.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/panel-harness.test.ts",
         "packages/coding-agent/test/embedded-specs-guard.test.ts",
         "packages/coding-agent/test/extensibility/custom-commands/ci-green.test.ts",
@@ -4966,6 +4971,7 @@
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/monorepo-skills.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/panel-harness.test.ts",
         "packages/coding-agent/test/embedded-specs-guard.test.ts",
         "packages/coding-agent/test/extensibility/custom-commands/ci-green.test.ts",
@@ -5844,6 +5850,7 @@
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/monorepo-skills.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/panel-harness.test.ts",
         "packages/coding-agent/test/embedded-specs-guard.test.ts",
         "packages/coding-agent/test/extensibility/custom-commands/ci-green.test.ts",
@@ -6522,6 +6529,7 @@
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/monorepo-skills.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/panel-harness.test.ts",
         "packages/coding-agent/test/embedded-specs-guard.test.ts",
         "packages/coding-agent/test/extensibility/custom-commands/ci-green.test.ts",
@@ -7918,6 +7926,7 @@
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/monorepo-skills.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/panel-harness.test.ts",
         "packages/coding-agent/test/embedded-specs-guard.test.ts",
         "packages/coding-agent/test/extensibility/custom-commands/ci-green.test.ts",
@@ -8555,7 +8564,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "70ffa55fc5e770251cb5f1fa61337216f081a5978d1ccd94d621a56c9fb75558",
+      "sha256": "f527e0cdbc9704ec3c1abb05f1403fa6e8aeae227a790445fbe58fd998daa4ba",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -9488,6 +9497,7 @@
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/monorepo-skills.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/panel-harness.test.ts",
         "packages/coding-agent/test/embedded-specs-guard.test.ts",
         "packages/coding-agent/test/extensibility/custom-commands/ci-green.test.ts",
@@ -10256,6 +10266,7 @@
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/monorepo-skills.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/panel-harness.test.ts",
         "packages/coding-agent/test/embedded-specs-guard.test.ts",
         "packages/coding-agent/test/extensibility/custom-commands/ci-green.test.ts",
@@ -11175,7 +11186,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "ee94a91e773edbc747f070f4e4f0a3168081533ccc06c467b4803364a2146bf0",
+      "sha256": "d12090c51af97d00baab6ca61664f644866496a10e512e26613a6be64d251f20",
       "exports": [
         "UiHelpers"
       ],
@@ -11199,7 +11210,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "546f1ee90fdf9ed8c62a4417105b243ea2148aa0d4cd18e8bf80ac6cb276c946",
+      "sha256": "5d8f91093938d121c21268e80349b5875cf49ec313fff2b20e7e57fb0655858d",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -12492,6 +12503,7 @@
         "packages/coding-agent/test/context-execution-snapshot.test.ts",
         "packages/coding-agent/test/curl-shell-execution.test.ts",
         "packages/coding-agent/test/directory-context.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/extension-bridge-tools.test.ts",
         "packages/coding-agent/test/headless-bridge.test.ts",
         "packages/coding-agent/test/highlight-languages.test.ts",
@@ -12697,6 +12709,26 @@
       "classification": "packages/coding-agent/src/tools/display-media-renderer.ts is individually classified as tool-authority-boundary in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/tools/domain-challenge-pending.ts",
+      "kind": "integration",
+      "ownership": "tool-authority-boundary",
+      "domain": "tools",
+      "sha256": "67511d08e2c586fc551cd9e5db7ad95d77f2a8ba4658841c0ba6838e5af99044",
+      "exports": [
+        "DOMAIN_CHALLENGE_TOOL",
+        "DomainChallengePendingTool",
+        "domainChallengeRenderer"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [
+        "session-persistence"
+      ],
+      "testCandidates": [
+        "packages/coding-agent/test/domain-challenge-pending.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/tools/domain-challenge-pending.ts is individually classified as tool-authority-boundary in the tools domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/tools/fetch.ts",
       "kind": "integration",
       "ownership": "tool-authority-boundary",
@@ -12750,6 +12782,7 @@
         "packages/coding-agent/test/core/python-kernel.test.ts",
         "packages/coding-agent/test/curl-shell-execution.test.ts",
         "packages/coding-agent/test/deterministic-assessment.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/extension-e2e.test.ts",
         "packages/coding-agent/test/e2e/extension-panel-e2e.test.ts",
         "packages/coding-agent/test/e2e/staging-crud.test.ts",
@@ -13505,6 +13538,7 @@
         "packages/coding-agent/test/discovery/plugin-summaries.test.ts",
         "packages/coding-agent/test/discovery/xcsh-md-init-file.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/bench/multi-resource-report.test.ts",
         "packages/coding-agent/test/e2e/extension-e2e.test.ts",
         "packages/coding-agent/test/e2e/extension-panel-e2e.test.ts",
@@ -14037,7 +14071,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "aec4774324f73f7da628e33775113aad6b32c525d21c37fb2014e5ed9f3a74be",
+      "sha256": "b5873d62cc702b77f35a7bedd138326bdea72044c07db534c280a766a217a0a5",
       "exports": [
         "toolRenderers"
       ],
@@ -14170,6 +14204,7 @@
         "packages/coding-agent/test/discovery/agents-md-walk.test.ts",
         "packages/coding-agent/test/discovery/pi-config-dir.test.ts",
         "packages/coding-agent/test/discovery/plugin-summaries.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/bench/multi-resource-report.test.ts",
         "packages/coding-agent/test/e2e/extension-e2e.test.ts",
         "packages/coding-agent/test/e2e/extension-panel-e2e.test.ts",
@@ -15001,6 +15036,7 @@
         "packages/coding-agent/test/discovery/plugin-summaries.test.ts",
         "packages/coding-agent/test/discovery/xcsh-md-init-file.test.ts",
         "packages/coding-agent/test/display-media.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/stealth-surfaces.e2e.test.ts",
         "packages/coding-agent/test/edit-diff.test.ts",
         "packages/coding-agent/test/extension-bridge-tools.test.ts",
@@ -15341,7 +15377,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "48e0524d5550c6445abdef0529a087ba08af55dfb9ea76ebfaeb549a6f11663b",
+      "sha256": "699edf669971d34fc2c7aa8497f41586c61b4792236c92aafa396799711f16fd",
       "exports": [
         "xcshApiToolRenderer",
         "xcshApiTranscriptView"
@@ -17055,6 +17091,7 @@
         "packages/coding-agent/test/deterministic-assessment.test.ts",
         "packages/coding-agent/test/deterministic-json.test.ts",
         "packages/coding-agent/test/directory-context.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/extension-bridge-tools.test.ts",
         "packages/coding-agent/test/extension-dashboard.test.ts",
         "packages/coding-agent/test/extension-loading-contract.test.ts",
@@ -18108,6 +18145,7 @@
         "packages/coding-agent/test/discovery/xcsh-md-init-file.test.ts",
         "packages/coding-agent/test/display-media.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/extension-e2e.test.ts",
         "packages/coding-agent/test/e2e/stealth-surfaces.e2e.test.ts",
         "packages/coding-agent/test/e2e/stealth-user-agent.e2e.test.ts",
@@ -19047,6 +19085,7 @@
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/monorepo-skills.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/panel-harness.test.ts",
         "packages/coding-agent/test/embedded-specs-guard.test.ts",
         "packages/coding-agent/test/extensibility/custom-commands/ci-green.test.ts",
@@ -20657,6 +20696,7 @@
         "packages/coding-agent/test/discovery/agents-monorepo-skills.test.ts",
         "packages/coding-agent/test/discovery/monorepo-skills.test.ts",
         "packages/coding-agent/test/documentation-measurement.test.ts",
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
         "packages/coding-agent/test/e2e/panel-harness.test.ts",
         "packages/coding-agent/test/embedded-specs-guard.test.ts",
         "packages/coding-agent/test/extensibility/custom-commands/ci-green.test.ts",

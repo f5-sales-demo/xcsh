@@ -1890,7 +1890,6 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			"edit",
 			"write",
 			"xcsh_api",
-			"domain_challenge_pending",
 			"xcsh_context",
 			"xcsh_tenant_quotas",
 			"tls_audit",

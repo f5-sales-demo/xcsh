@@ -17389,6 +17389,38 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/tools/domain-challenge-pending.ts",
+        "source": "packages/coding-agent/src/tools/domain-challenge-pending.ts",
+        "kind": "integration"
+      },
+      "status": "in-progress",
+      "adapter": "Certificate tool and session jobs render through the built-in disclosure and transcript components.",
+      "reviewPolicy": "Certificate reads use session and XC scope. DNS changes require separate human approval and verification.",
+      "states": [
+        "running",
+        "pending",
+        "valid",
+        "DNS action",
+        "unavailable",
+        "cancelled",
+        "deadline"
+      ],
+      "tests": [
+        "packages/coding-agent/test/domain-challenge-pending.test.ts",
+        "scripts/installed_agent_e2e.py --xc-api-matrix --conversation-case xc-api-auto-cert-job"
+      ],
+      "persistence": [
+        "Completion is journaled as a separate async result for the owning session."
+      ],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Signed disclosure and installed-release acceptance are tracked in xcsh #6402."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/tools/fetch.ts",
         "source": "packages/coding-agent/src/tools/fetch.ts",
         "kind": "integration"

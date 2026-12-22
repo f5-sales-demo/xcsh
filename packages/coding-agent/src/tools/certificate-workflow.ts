@@ -386,13 +386,30 @@ export class CertificateWorkflow {
 		return { target, admission, binding: previous?.binding };
 	}
 
-	job(snapshot: ContextExecutionSnapshot, id: string) {
+	job(
+		snapshot: ContextExecutionSnapshot,
+		id: string,
+		hints?: { namespace?: string; name?: string; handoffId?: string },
+	) {
 		const reference = this.#jobs.get(id);
-		return reference &&
-			this.#matches(reference.admission, this.#admission(snapshot)) &&
-			this.#current(reference.admission)
-			? this.session.certificateJobManager?.getJob(id)
-			: undefined;
+		const admission = this.#admission(snapshot);
+		if (!reference || !this.#matches(reference.admission, admission) || !this.#current(reference.admission)) return;
+		if (
+			(hints?.namespace && hints.namespace !== reference.target.namespace) ||
+			(hints?.name && hints.name !== reference.target.name)
+		)
+			return;
+		if (hints?.handoffId) {
+			const handoff = this.#handoffs.get(hints.handoffId);
+			if (
+				!handoff ||
+				!this.#matches(handoff.admission, admission) ||
+				handoff.binding.target.path !== reference.target.path ||
+				(reference.binding && !sameBinding(handoff.binding, reference.binding))
+			)
+				return;
+		}
+		return this.session.certificateJobManager?.getJob(id);
 	}
 
 	activeJob(reference: JobReference) {
