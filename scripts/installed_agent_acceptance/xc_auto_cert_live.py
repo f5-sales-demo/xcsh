@@ -91,11 +91,11 @@ class CertificateLab(MutationLab):
     def observe(self) -> tuple[dict, Expected]:
         """Verify the stored fixture identity and extract the platform's states."""
         body, response = self.get(self.target)
-        meta = body.get("metadata", {})
-        spec = body.get("spec", {})
-        get_spec = body.get("get_spec", {})
-        uid = body.get("system_metadata", {}).get("uid") or meta.get("uid")
-        configured = body.get("create_form", {}).get("spec", spec)
+        meta = body.get("metadata") or {}
+        spec = body.get("spec") or {}
+        get_spec = body.get("get_spec") or {}
+        uid = (body.get("system_metadata") or {}).get("uid") or meta.get("uid")
+        configured = (body.get("create_form") or {}).get("spec") or spec
         require(
             response.status == 200
             and meta.get("name") == self.name
@@ -116,9 +116,9 @@ class CertificateLab(MutationLab):
                 *(
                     (f"{field}.auto_cert_state", value.get("auto_cert_state"))
                     for field, value in (
-                        ("spec.auto_cert_info", spec.get("auto_cert_info", {})),
-                        ("get_spec.auto_cert_info", get_spec.get("auto_cert_info", {})),
-                        ("auto_cert_info", body.get("auto_cert_info", {})),
+                        ("spec.auto_cert_info", spec.get("auto_cert_info") or {}),
+                        ("get_spec.auto_cert_info", get_spec.get("auto_cert_info") or {}),
+                        ("auto_cert_info", body.get("auto_cert_info") or {}),
                     )
                 ),
             )
