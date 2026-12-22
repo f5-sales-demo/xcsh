@@ -432,6 +432,7 @@ async function runLoop(
 		const stopped = await runTurn(async () => {
 			let hasMoreToolCalls = true;
 			let preparedAnswer = false;
+			let singleToolResult: ToolResultMessage | undefined;
 
 			// Inner loop: process tool calls and steering messages
 			while (hasMoreToolCalls || pendingMessages.length > 0) {
@@ -529,9 +530,11 @@ async function runLoop(
 				try {
 					responseSignal.throwIfAborted();
 					const lastResult = currentContext.messages.at(-1);
-					const localAnswer =
-						preparedAnswer && lastResult?.role === "toolResult" && !lastResult.isError
-							? config.renderPreparedAnswer?.(lastResult)
+					const answer =
+						lastResult?.role === "toolResult" &&
+						!lastResult.isError &&
+						(preparedAnswer || lastResult === singleToolResult)
+							? config.renderPreparedAnswer?.(lastResult, preparedAnswer)
 							: undefined;
 					const reply = preparedResponse?.();
 					preparedResponse = undefined;
@@ -541,11 +544,11 @@ async function runLoop(
 						preparedTool = config.getPreparedTool?.(calls[0].name);
 						message = presentPreparedMessage(currentContext, config.model, calls, stream);
 						preparedAnswer = true;
-					} else if (localAnswer && lastResult?.role === "toolResult") {
+					} else if (typeof answer === "string" && answer && lastResult?.role === "toolResult") {
 						message = presentPreparedMessage(
 							currentContext,
 							config.model,
-							{ type: "text", text: localAnswer },
+							{ type: "text", text: answer },
 							stream,
 							lastResult.toolName,
 						);
@@ -570,7 +573,7 @@ async function runLoop(
 							stream,
 							streamFn,
 							streamingDispatch ? (partial, call) => scheduler.admit(partial, [call]) : undefined,
-							preparedAnswer,
+							typeof answer === "object" ? answer : preparedAnswer,
 						);
 					}
 				} catch (error) {
@@ -652,6 +655,8 @@ async function runLoop(
 				}
 				const executionResult = await scheduler.drain();
 				const dispatchedResults = executionResult.toolResults;
+				if (dispatchedResults.length > 0)
+					singleToolResult = dispatchedResults.length === 1 ? dispatchedResults[0] : undefined;
 				for (const result of dispatchedResults) {
 					if (currentContext.messages.includes(result)) continue;
 					currentContext.messages.push(result);
@@ -838,7 +843,7 @@ async function streamAssistantResponse(
 		message: AssistantMessage,
 		call: Extract<AssistantMessage["content"][number], { type: "toolCall" }>,
 	) => void,
-	preparedAnswer = false,
+	preparedAnswer: boolean | { instructions: string } = false,
 ): Promise<AssistantMessage> {
 	// Apply context transform if configured (AgentMessage[] → AgentMessage[])
 	let messages = context.messages;
@@ -873,7 +878,10 @@ async function streamAssistantResponse(
 
 	// Build LLM context
 	const llmContext: Context = {
-		systemPrompt: context.systemPrompt,
+		systemPrompt:
+			typeof preparedAnswer === "object"
+				? [context.systemPrompt, preparedAnswer.instructions].filter(Boolean).join("\n\n")
+				: context.systemPrompt,
 		messages: normalizedMessages,
 		tools: chatOnly
 			? undefined
@@ -908,7 +916,7 @@ async function streamAssistantResponse(
 	const dynamicToolChoice = config.getToolChoice?.();
 	const selectedToolChoice = dynamicToolChoice ?? config.toolChoice;
 	if (preparedAnswer) llmContext.tools = undefined;
-	const requiredToolName = exactToolName(selectedToolChoice);
+	const requiredToolName = preparedAnswer ? undefined : exactToolName(selectedToolChoice);
 	if (requiredToolName) {
 		// A named choice is a safety boundary, not a hint. Keep each attempt private until the
 		// requested call is complete so truncated prose and substituted tools cannot reach state,

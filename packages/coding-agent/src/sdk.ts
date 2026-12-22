@@ -59,6 +59,7 @@ import {
 	currentContextExecution,
 	registerContextExecutionSettingsAlias,
 } from "./services/context-execution";
+import { quotaCategories, quotaDecision, quotaReportFromToolResult } from "./services/tenant-quota-report";
 import { updateTenantQuotaScope } from "./services/tenant-quotas";
 import { asyncQuestionsSupported } from "./tools/question-eligibility";
 import "./discovery";
@@ -2081,8 +2082,27 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			getToolChoice: () => session?.nextToolChoice(),
 			getPreparedToolCall: () => session?.toolChoiceQueue.peekPreparedToolCall(),
 			getPreparedTool: name => session?.getPreparedTool(name),
-			renderPreparedAnswer: result => {
-				if (result.toolName === "xcsh_tenant_quotas" || result.toolName === "xc_configuration_guidance")
+			renderPreparedAnswer: (result, clientPrepared) => {
+				if (result.toolName === "xcsh_tenant_quotas") {
+					const report = quotaReportFromToolResult(result);
+					if (
+						report?.usage.status === 200 &&
+						quotaCategories(report).some(category => !report.missingCategories?.includes(category))
+					) {
+						const decision = quotaDecision(report);
+						return {
+							instructions:
+								"Assess the captured tenant quota evidence for the user's request. Explain the observed figures and any actual quota pressure or gaps in coverage. " +
+								"If capacity was requested, state the captured verdict, requested amount, available capacity, and any known shortfall. " +
+								"Preserve endpoint disagreements and unknowns. Treat zero usage with zero allocation as unallocated capacity. " +
+								"The user can see the report card, so give a concise assessment grounded in the captured evidence." +
+								(decision.length ? `\nCapacity verdict: ${decision.join(" · ")}` : ""),
+						};
+					}
+					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
+				}
+				if (!clientPrepared) return;
+				if (result.toolName === "xc_configuration_guidance")
 					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
 				if (result.toolName !== "tls_audit") return;
 				const report = result.details as TlsAuditReport | undefined;
