@@ -73,25 +73,64 @@ export function quotaTightDetails(row: QuotaRow, includeRemaining = true): strin
 	];
 }
 
-let productDomains: ReadonlyMap<string, string | null> | undefined;
+let catalogMetadata:
+	| { names: ReadonlyMap<string, string | null>; domains: ReadonlyMap<string, string | null> }
+	| undefined;
 
-export function quotaRowContext(row: QuotaRow, includeType = true): string | undefined {
-	if (!productDomains) {
+function quotaCatalogMetadata() {
+	if (!catalogMetadata) {
 		const { CONSOLE_CATALOG_DATA } = require("../internal-urls/console-catalog.generated") as {
 			CONSOLE_CATALOG_DATA: ConsoleCatalogData;
 		};
+		const names = new Map<string, string | null>();
 		const domains = new Map<string, string | null>();
 		for (const source of Object.values(CONSOLE_CATALOG_DATA.resources)) {
-			const resource = parseYaml(source) as { api?: { kind?: string }; console?: { workspace_label?: string } };
+			const resource = parseYaml(source) as {
+				label?: string;
+				api?: { kind?: string };
+				console?: { workspace_label?: string };
+			};
 			const kind = resource.api?.kind;
-			const label = resource.console?.workspace_label;
-			if (!kind || !label) continue;
-			const previous = domains.get(kind);
-			domains.set(kind, previous === undefined || previous === label ? label : null);
+			if (!kind) continue;
+			const label = quotaMetadataText(resource.label);
+			names.set(kind, names.has(kind) ? null : (label ?? null));
+			const domain = resource.console?.workspace_label;
+			if (domain) {
+				const previous = domains.get(kind);
+				domains.set(kind, previous === undefined || previous === domain ? domain : null);
+			}
 		}
-		productDomains = domains;
+		catalogMetadata = { names, domains };
 	}
-	return productDomains.get(row.key) ?? (includeType ? quotaTypeLabel[row.category] : undefined);
+	return catalogMetadata;
+}
+
+const missingDescription = "Description unavailable";
+
+type QuotaShortNameSource = NonNullable<QuotaRow["displayNameSource"]> | "captured" | "catalog" | "derived";
+
+export function quotaCounterMetadata(row: QuotaRow): {
+	shortName: string;
+	shortNameSource: QuotaShortNameSource;
+	description: string;
+} {
+	const description = quotaMetadataText(row.description) ?? missingDescription;
+	const displayName = quotaMetadataText(row.displayName);
+	if (displayName)
+		return { shortName: displayName, shortNameSource: row.displayNameSource ?? "captured", description };
+	const label = row.category === "objects" ? quotaCatalogMetadata().names.get(row.key) : undefined;
+	if (label) return { shortName: label, shortNameSource: "catalog", description };
+	const words = row.key
+		.replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+		.replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+		.replace(/[^A-Za-z0-9]+/g, " ")
+		.trim();
+	const shortName = words ? words.charAt(0).toUpperCase() + words.slice(1) : "Quota counter";
+	return { shortName, shortNameSource: "derived", description };
+}
+
+export function quotaRowContext(row: QuotaRow, includeType = true): string | undefined {
+	return quotaCatalogMetadata().domains.get(row.key) ?? (includeType ? quotaTypeLabel[row.category] : undefined);
 }
 
 let criticalResources: ReadonlySet<string> | undefined;
@@ -262,6 +301,7 @@ export function quotaMaximum(value: QuotaRow["maximum"], compact = false): strin
 export function quotaRowFields(row: QuotaRow, compact = false): [string, string][] {
 	if (row.category === "apis")
 		return [
+			["Used", row.used == null ? "unavailable" : String(row.used)],
 			["Rate", quotaValue(row.rate)],
 			["Burst", quotaValue(row.burst)],
 			["Unit", quotaValue(row.unit)],
@@ -331,16 +371,21 @@ export function quotaInventory(report: TenantQuotaReport): string[] {
 function formatRow(row: QuotaRow): string {
 	const fields =
 		row.category === "apis"
-			? [`rate ${quotaValue(row.rate)} ${row.unit ?? "(unit unknown)"}`, `burst ${quotaValue(row.burst)}`]
+			? [
+					`rate ${quotaValue(row.rate)} ${row.unit ?? "(unit unknown)"}`,
+					`burst ${quotaValue(row.burst)}`,
+					`used ${row.used ?? "unavailable"}`,
+				]
 			: quotaRowFields(row).map(([label, value]) => `${label.toLowerCase()} ${value}`);
-	const description = quotaMetadataText(row.description) ?? quotaMetadataText(row.displayName);
+	const { shortName, shortNameSource, description } = quotaCounterMetadata(row);
 	return [
 		row.key,
 		...fields,
 		quotaStatus(row),
 		...quotaTightDetails(row, row.category !== "objects"),
 		quotaRowContext(row),
-		description,
+		`Name ${shortName}${shortNameSource === "derived" ? " (derived)" : ""}`,
+		description === missingDescription ? description : `Description: ${description}`,
 	]
 		.filter(Boolean)
 		.join(" · ");
@@ -399,7 +444,13 @@ function csvCell(value: string | number | boolean | null | undefined): string {
 }
 
 export function serializeTenantQuotaReport(report: TenantQuotaReport, format: QuotaExportFormat): string {
-	if (format === "json") return `${JSON.stringify({ version: 1, report }, null, 2)}\n`;
+	if (format === "json") {
+		const rows = report.rows.map(row => {
+			const { shortName, shortNameSource } = quotaCounterMetadata(row);
+			return { ...row, shortName, shortNameSource };
+		});
+		return `${JSON.stringify({ version: 1, report: { ...report, rows } }, null, 2)}\n`;
+	}
 	const headers =
 		"tenant,selected_namespace,observed_at,completeness,category,key,status,used,maximum,remaining,rate,burst,unit";
 	const checks = report.checks && new Map(report.checks.map(check => [check.key, check.count]));
@@ -410,6 +461,7 @@ export function serializeTenantQuotaReport(report: TenantQuotaReport, format: Qu
 	const rows = exportRows.map(row => {
 		const requested = checks?.get(row.key);
 		const decision = requested === undefined ? undefined : capacityDecision(row, requested);
+		const { shortName, shortNameSource, description } = quotaCounterMetadata(row);
 		return [
 			report.tenant,
 			report.targetNamespace,
@@ -425,9 +477,13 @@ export function serializeTenantQuotaReport(report: TenantQuotaReport, format: Qu
 			row.burst,
 			row.unit,
 			...(decision ? [requested, decision.verdict, decision.shortfall ?? null] : []),
+			shortName,
+			shortNameSource,
+			description,
 		]
 			.map(csvCell)
 			.join(",");
 	});
-	return [checks ? `${headers},requested,capacity_verdict,shortfall` : headers, ...rows, ""].join("\r\n");
+	const figures = checks ? `${headers},requested,capacity_verdict,shortfall` : headers;
+	return [`${figures},short_name,short_name_source,description`, ...rows, ""].join("\r\n");
 }

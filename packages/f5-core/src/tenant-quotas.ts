@@ -27,6 +27,7 @@ export interface QuotaRow {
 	key: string;
 	description?: string;
 	displayName?: string;
+	displayNameSource?: "usage" | "limits";
 	used?: Field<number>;
 	maximum?: Field<number>;
 	rate?: Field<number>;
@@ -73,19 +74,34 @@ export function quotaMetadataText(value: unknown): string | undefined {
 	);
 }
 
-function quotaMetadata(reported?: QuotaRow, configured?: QuotaRow): Pick<QuotaRow, "description" | "displayName"> {
+function quotaMetadata(
+	reported?: QuotaRow,
+	configured?: QuotaRow,
+): Pick<QuotaRow, "description" | "displayName" | "displayNameSource"> {
+	const name = reported?.displayName !== undefined ? reported : configured;
 	return {
 		description: reported?.description ?? configured?.description,
-		displayName: reported?.displayName ?? configured?.displayName,
+		displayName: name?.displayName,
+		displayNameSource: name?.displayNameSource,
 	};
 }
 
-function normalizeRow(category: QuotaCategory, key: string, value: unknown, isLegacy: boolean): QuotaRow {
+function normalizeRow(
+	category: QuotaCategory,
+	key: string,
+	value: unknown,
+	isLegacy: boolean,
+	source: NonNullable<QuotaRow["displayNameSource"]>,
+): QuotaRow {
 	const entry = quotaObject(value);
+	const displayName = quotaMetadataText(entry?.display_name);
 	const metadata = {
 		description: quotaMetadataText(entry?.description),
-		displayName: quotaMetadataText(entry?.display_name),
+		displayName,
+		displayNameSource: displayName === undefined ? undefined : source,
 	};
+	const nestedField = (parent: unknown, child: string) =>
+		parent === undefined ? undefined : (quotaObject(parent) ?? { [child]: null })[child];
 	if (category === "apis") {
 		const limit = quotaObject(entry?.api_limit ?? (isLegacy ? entry : undefined));
 		const unit = limit?.unit;
@@ -93,6 +109,7 @@ function normalizeRow(category: QuotaCategory, key: string, value: unknown, isLe
 			category,
 			key,
 			...metadata,
+			used: source === "usage" ? field(nestedField(entry?.usage, "current"), number => number >= 0) : undefined,
 			rate: field(limit?.rate, number => number >= 0),
 			burst: field(limit?.burst, number => number >= 0),
 			unit: unit === undefined ? undefined : typeof unit === "string" && /^[a-z-]+$/.test(unit) ? unit : null,
@@ -101,8 +118,6 @@ function normalizeRow(category: QuotaCategory, key: string, value: unknown, isLe
 
 	const integer = category === "objects";
 	const valid = (number: number) => number >= 0 && (!integer || Number.isSafeInteger(number));
-	const nestedField = (parent: unknown, child: string) =>
-		parent === undefined ? undefined : (quotaObject(parent) ?? { [child]: null })[child];
 	const usage = field(nestedField(entry?.usage, "current"), valid);
 	return {
 		category,
@@ -113,7 +128,10 @@ function normalizeRow(category: QuotaCategory, key: string, value: unknown, isLe
 	};
 }
 
-function readRows(body: ObjectValue | undefined): { rows: QuotaRows; missing: QuotaCategory[] } {
+function readRows(
+	body: ObjectValue | undefined,
+	source: NonNullable<QuotaRow["displayNameSource"]>,
+): { rows: QuotaRows; missing: QuotaCategory[] } {
 	const rows: QuotaRows = { objects: new Map(), resources: new Map(), apis: new Map() };
 	const missing: QuotaCategory[] = [];
 	for (const category of QUOTA_CATEGORIES) {
@@ -122,7 +140,8 @@ function readRows(body: ObjectValue | undefined): { rows: QuotaRows; missing: Qu
 		if (!entries) missing.push(category);
 		for (const [key, value] of Object.entries(entries ?? {})) {
 			// Report only identifier-shaped keys so arbitrary response text cannot reach a terminal.
-			if (/^[A-Za-z0-9_./:{}-]+$/.test(key)) rows[category].set(key, normalizeRow(category, key, value, useLegacy));
+			if (/^[A-Za-z0-9_./:{}-]+$/.test(key))
+				rows[category].set(key, normalizeRow(category, key, value, useLegacy, source));
 		}
 	}
 	return { rows, missing };
@@ -187,20 +206,22 @@ export async function readTenantQuotas(
 ): Promise<QuotaEvidence> {
 	const usage = await readEndpoint(transport, apiBase, QUOTA_USAGE_PATH, options.signal);
 	const observedAt = new Date().toISOString();
-	const { rows, missing } = readRows(usage.body);
+	const { rows, missing } = readRows(usage.body, "usage");
 	const categories = options.category ? [options.category] : QUOTA_CATEGORIES;
 	const keys = options.keys ?? (options.key === undefined ? undefined : [options.key]);
-	const fallbackKeys = keys?.filter(key =>
-		categories.every(category => {
-			const row = rows[category].get(key);
-			return row === undefined || (category === "apis" ? row.rate === undefined : row.maximum === undefined);
-		}),
+	const fallbackKeys = new Set(
+		keys?.filter(key =>
+			categories.every(category => {
+				const row = rows[category].get(key);
+				return row === undefined || (category === "apis" ? row.rate === undefined : row.maximum === undefined);
+			}),
+		),
 	);
 	const result = { rows, usage: usage.endpoint, observedAt, missingCategories: missing } as QuotaEvidence;
-	if (!options.signal?.aborted && (options.verifyLimits || (fallbackKeys?.length && usage.endpoint.status === 200))) {
+	if (!options.signal?.aborted && (options.verifyLimits || (fallbackKeys.size && usage.endpoint.status === 200))) {
 		const limits = await readEndpoint(transport, apiBase, QUOTA_LIMITS_PATH, options.signal);
 		result.limits = limits.endpoint;
-		const configured = readRows(limits.body).rows;
+		const configured = readRows(limits.body, "limits").rows;
 		for (const category of categories) {
 			if (options.verifyLimits) {
 				const compared = keys ?? new Set([...rows[category].keys(), ...configured[category].keys()]);
@@ -211,18 +232,22 @@ export async function readTenantQuotas(
 				}
 				continue;
 			}
-			for (const key of fallbackKeys ?? []) {
+			for (const key of keys ?? []) {
 				const limit = configured[category].get(key);
 				if (!limit) continue;
-				const usage = rows[category].get(key);
+				const reported = rows[category].get(key);
+				if (!fallbackKeys.has(key)) {
+					if (reported) rows[category].set(key, { ...reported, ...quotaMetadata(reported, limit) });
+					continue;
+				}
 				rows[category].set(key, {
 					...limit,
-					...quotaMetadata(usage, limit),
-					used: usage?.used,
-					maximum: reconcile(usage?.maximum, limit.maximum),
-					rate: reconcile(usage?.rate, limit.rate),
-					burst: reconcile(usage?.burst, limit.burst),
-					unit: reconcile(usage?.unit, limit.unit),
+					...quotaMetadata(reported, limit),
+					used: reported?.used,
+					maximum: reconcile(reported?.maximum, limit.maximum),
+					rate: reconcile(reported?.rate, limit.rate),
+					burst: reconcile(reported?.burst, limit.burst),
+					unit: reconcile(reported?.unit, limit.unit),
 				});
 			}
 		}
@@ -314,7 +339,7 @@ export class CreateQuotaPreflight implements CreateQuotaGuard {
 				this.apiBase,
 				QUOTA_LIMITS_PATH,
 				quotaReadSignal(this.signal),
-			).then(result => readRows(result.body).rows);
+			).then(result => readRows(result.body, "limits").rows);
 			maximum = (await this.#limits).objects.get(kind)?.maximum;
 			this.signal?.throwIfAborted();
 		}

@@ -165,7 +165,7 @@ test("live quota card keeps complete evidence under its own control alongside a 
 	expect(transcript.render(100)).toEqual(complete);
 	const plain = Bun.stripANSI(complete.join("\n"));
 	expect(plain).toContain("Hide details");
-	expect(plain).toMatch(/healthcheck +14 +80 +66/);
+	expect(plain).toMatch(/Health Check +14 +80 +66[^\n]*\n\s*│\s+healthcheck\b/);
 	expect(plain).toContain("Health check configuration for a given cluster.");
 	expect(plain).toContain("Requested 3 · Available 66 · Shortfall 0");
 	expect(plain).toContain("Limits endpoint · HTTP 200");
@@ -197,7 +197,7 @@ test.each([
 		messages: [assistantCall, savedResult, makeReply(answer, stopReason)],
 	} as SessionContext);
 	const transcript = expandQuotaCard(children);
-	expect(transcript).toMatch(/healthcheck +14 +80 +66/);
+	expect(transcript).toMatch(/Health Check +14 +80 +66[^\n]*\n\s*│\s+healthcheck\b/);
 	expect(transcript).toContain("Health check configuration");
 });
 
@@ -208,7 +208,7 @@ test("an earlier quota report stays complete after a later user turn", () => {
 		messages: [sender, result, { role: "user", content: "Separate question", timestamp: 3 }, makeReply(repeated)],
 	} as SessionContext);
 	const transcript = expandQuotaCard(children);
-	expect(transcript).toMatch(/healthcheck +14 +80 +66/);
+	expect(transcript).toMatch(/Health Check +14 +80 +66[^\n]*\n\s*│\s+healthcheck\b/);
 });
 
 test("the local report completion neither flashes in live chat nor reappears on restore", async () => {
@@ -279,6 +279,8 @@ test("restored model evidence is regenerated without changing or reviving journa
 	expect(projected).toHaveLength(2);
 	expect(projected[1].content).toEqual([{ type: "text", text: formatTenantQuotaSummary(oldResult.details) }]);
 	expect(JSON.stringify(projected)).toContain("No quota allocated");
+	expect(JSON.stringify(projected)).toContain("Description unavailable");
+	expect(JSON.stringify(projected)).toMatch(/aws_vpc_site.*Name AWS VPC Sites/i);
 	expect(JSON.stringify(projected)).toContain("No pressure observed");
 	expect(JSON.stringify(projected)).not.toContain("1 exhausted");
 	expect(JSON.stringify(projected)).not.toContain("1 tight");
