@@ -1,16 +1,38 @@
 import type { AssistantMessage, ImageContent, Usage } from "@f5-sales-demo/pi-ai";
 import { Container, Image, Markdown, type MarkdownMediaOptions, Spacer, Text } from "@f5-sales-demo/pi-tui";
+import type { MarkdownTranscriptBlock, MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
 import { formatNumber, getProjectDir, logger } from "@f5-sales-demo/pi-utils";
 import { settings } from "../../config/settings";
 import { hasPendingMermaid, mermaidThemeSignature, prerenderMermaid } from "../../modes/theme/mermaid-cache";
 import { getMarkdownTheme, theme } from "../../modes/theme/theme";
 import { resolveImageOptions } from "../../tools/render-utils";
 import { PlanPreviewComponent, splitProposedPlan } from "./plan-preview";
+import { offsetTranscriptRow, safeTranscriptCopy } from "./transcript-selection";
 
 /**
  * Component that renders a complete assistant message
  */
 export class AssistantMessageComponent extends Container {
+	transcriptRows = new Map<number, MarkdownTranscriptRow>();
+	transcriptBlocks: MarkdownTranscriptBlock[] = [];
+	get transcriptCopyText(): string | undefined {
+		if (
+			this.#streaming ||
+			!this.#lastMessage ||
+			this.#lastMessage.stopReason === "aborted" ||
+			this.#lastMessage.stopReason === "error"
+		)
+			return undefined;
+		return (
+			this.#lastMessage.content
+				.flatMap(part => (part.type === "text" ? [part.text] : []))
+				.join("\n")
+				.trim() || undefined
+		);
+	}
+	get streaming(): boolean {
+		return this.#streaming;
+	}
 	#contentContainer: Container;
 	#lastMessage?: AssistantMessage;
 	#streaming = false;
@@ -121,6 +143,7 @@ export class AssistantMessageComponent extends Container {
 		this.#contentContainer.addChild(
 			new Markdown(text.trim(), 0, 0, getMarkdownTheme(), undefined, {
 				codeBlockIndent: 2,
+				trackTranscript: true,
 				mediaOptions: this.markdownMediaOptions,
 				linkBasePath: getProjectDir(),
 			}),
@@ -137,6 +160,9 @@ export class AssistantMessageComponent extends Container {
 
 	#renderBlocks(width: number, innerWidth: number, applyGutter: (lines: string[]) => string[]): string[] {
 		const result: string[] = [];
+		this.transcriptRows.clear();
+		this.transcriptBlocks = [];
+		const gutter = width - innerWidth === 0 ? 0 : 2;
 		let ordinaryLines: string[] = [];
 		for (const child of this.#contentContainer.children) {
 			if (child instanceof PlanPreviewComponent) {
@@ -144,7 +170,20 @@ export class AssistantMessageComponent extends Container {
 				result.push(...applyGutter(ordinaryLines), ...child.render(width), "");
 				ordinaryLines = [];
 			} else {
-				ordinaryLines.push(...child.render(innerWidth));
+				const rows = child.render(innerWidth);
+				if (child instanceof Markdown) {
+					const rowOffset = result.length + ordinaryLines.length;
+					const source = child.sourceText;
+					const passes = safeTranscriptCopy(source) === source;
+					for (let row = 0; row < rows.length; row++) {
+						const entry = child.transcriptRows[row];
+						if (entry) this.transcriptRows.set(rowOffset + row, offsetTranscriptRow(entry, gutter, passes));
+					}
+					for (const block of child.transcriptBlocks) {
+						this.transcriptBlocks.push({ ...block, start: block.start + rowOffset, end: block.end + rowOffset });
+					}
+				}
+				for (const row of rows) ordinaryLines.push(row);
 			}
 		}
 		if (ordinaryLines.length) result.push(...applyGutter(ordinaryLines));

@@ -1,11 +1,52 @@
-import { Container, type SgrMouseEvent } from "@f5-sales-demo/pi-tui";
+import {
+	type Component,
+	Container,
+	Input,
+	type SgrMouseEvent,
+	truncateToWidth,
+	visibleWidth,
+} from "@f5-sales-demo/pi-tui";
+import type { MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
+import { theme } from "../theme/theme";
+import { AssistantMessageComponent } from "./assistant-message";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
+import { safeToolText } from "./tool-evidence";
 import { ToolExecutionComponent } from "./tool-execution";
-import { TranscriptSelection, type TranscriptSelectionOptions } from "./transcript-selection";
+import {
+	findTranscriptRanges,
+	highlightTranscript,
+	type TranscriptPoint,
+	type TranscriptRange,
+	TranscriptSelection,
+	type TranscriptSelectionOptions,
+	transcriptText,
+} from "./transcript-selection";
+import { UserMessageComponent } from "./user-message";
 
 type Header = { row: number; start: number; end: number };
-type Anchor = { id: string; row: number };
+type Span = { component: Component; start: number; end: number };
+type ReadingPosition = { component: Component; row: number; logical?: number } | number | undefined;
+type CopyTarget = { component: Component; part: number; start: number; end: number; label: string; text: string };
+type FindHit = { component: Component; range: TranscriptRange; folded: boolean };
+type Control = Omit<Header, "row"> & { id: string; action: () => void; separate?: boolean; component?: Component };
+type Layout = {
+	lines: string[];
+	rows: Map<number, MarkdownTranscriptRow>;
+	headers: Map<string, Header>;
+	spans: Span[];
+	targets: CopyTarget[];
+	prompts: Span[];
+	streaming?: AssistantMessageComponent;
+};
+
+function layout(lines: string[] = []): Layout {
+	return { lines, rows: new Map(), headers: new Map(), spans: [], targets: [], prompts: [] };
+}
+
+const RETURN = "return";
+const PROMPT = "prompt";
+const LINK = "link:";
 
 export class TranscriptViewport extends DisposableContainer {
 	/** Startup output belongs to the viewport and survives clearing conversation rows. */
@@ -14,39 +55,62 @@ export class TranscriptViewport extends DisposableContainer {
 	#sessionExpansions = new Map<string, Set<string>>();
 	#expanded = new Set<string>();
 	#focused?: string;
-	#anchor?: Anchor;
-	#top?: number;
+	#anchor?: { id: string; row: number };
+	#position?: ReadingPosition;
 	#sourceTop = 0;
 	#height = 0;
-	#length = 0;
-	#headers = new Map<string, Header>();
-	#painted = new Map<number, Omit<Header, "row"> & { id: string }>();
-	#pressedControl?: string;
+	#available = 0;
+	#terminalHeight = 0;
+	#width = 0;
+	#layout = layout();
+	#pinned?: Layout;
+	#projected = this.#layout;
+	#painted = new Map<number, Control[]>();
+	#pressed?: { control: Control; row: number; col: number };
+	#hover?: string;
 	#selection: TranscriptSelection;
-	#sessionId: () => string;
-	#shortcut: () => string;
+	#tail?: { component?: Component; text?: string; length: number };
+	#newActivity = false;
+	#browser?: { before: ReadingPosition; compact: boolean; prompt: Component };
+	#find?: { before: ReadingPosition; editing: boolean; hits: FindHit[]; index: number };
+	#findInput = new Input();
+	#searchCard?: string;
+	#revealFind = false;
+	#copy?: { before: ReadingPosition; target: CopyTarget };
+	#selectionSeed?: TranscriptPoint;
+	#revealRow?: number;
+	#dragScroll?: ReturnType<typeof setInterval>;
+	#dragEdge?: { event: SgrMouseEvent; row: number; col: number };
 
-	constructor(sessionId: () => string, shortcut: () => string, selection: TranscriptSelectionOptions) {
+	constructor(
+		private readonly sessionId: () => string,
+		private readonly shortcut: () => string,
+		private readonly options: TranscriptSelectionOptions & { openLink?(url: string): void },
+	) {
 		super();
-		this.#sessionId = sessionId;
-		this.#shortcut = shortcut;
-		this.#selection = new TranscriptSelection(selection);
+		this.#selection = new TranscriptSelection(options);
 	}
 
 	#syncSession(): void {
-		const id = this.#sessionId();
+		const id = this.sessionId();
 		if (this.#session === id) return;
 		this.#session = id;
 		this.#expanded = this.#sessionExpansions.get(id) ?? new Set<string>();
-		this.#focused = this.#anchor = this.#top = undefined;
-		this.#length = this.#height = this.#sourceTop = 0;
-		this.#headers.clear();
-		this.#painted.clear();
+		this.cancelInteraction();
+		this.#focused = this.#anchor = this.#position = undefined;
+		this.#height = this.#sourceTop = 0;
+		this.#layout = this.#projected = layout();
+		this.#tail = undefined;
+		this.#newActivity = false;
+		this.#findInput.setValue("");
+	}
+
+	override clear(): void {
+		super.clear();
 		this.cancelInteraction();
 	}
 
-	#card(child: (typeof this.children)[number]): ToolExecutionComponent | undefined {
-		const component = child instanceof GutterBlock ? child.child : child;
+	#card(component: Component): ToolExecutionComponent | undefined {
 		return component instanceof ToolExecutionComponent && component.disclosureId ? component : undefined;
 	}
 
@@ -57,73 +121,411 @@ export class TranscriptViewport extends DisposableContainer {
 
 	override render(width: number): string[] {
 		this.#syncSession();
-		const shortcut = this.#shortcut();
-		const lines = this.startup.render(width);
-		this.#headers.clear();
+		const reflow = this.#width !== width;
+		if (reflow) {
+			this.#pressed = undefined;
+			this.#selection.reset();
+			this.#pinned = undefined;
+			this.#width = width;
+		}
+		const rendered = layout(this.startup.render(width));
+		const shortcut = this.shortcut();
 		for (const child of this.children) {
-			const card = this.#card(child);
+			const component = child instanceof GutterBlock ? child.child : child;
+			const card = this.#card(component);
 			try {
 				const id = card?.disclosureId;
-				if (card && id) card.setDisclosure(this.#expanded.has(id), this.#focused === id, shortcut);
+				if (card && id)
+					card.setDisclosure(this.#expanded.has(id) || id === this.#searchCard, this.#focused === id, shortcut);
 				const rows = child.render(width);
+				const start = rendered.lines.length;
+				for (const row of rows) rendered.lines.push(row);
+				if (!rows.length) continue;
+				const span = { component, start, end: rendered.lines.length };
+				rendered.spans.push(span);
+				const offset = child instanceof GutterBlock ? child.childColumnOffset : 0;
 				const control = card?.disclosureControl;
 				if (id && control && control.row < rows.length) {
-					const offset = child instanceof GutterBlock ? child.childColumnOffset : 0;
-					this.#headers.set(id, {
-						row: lines.length + control.row,
+					rendered.rows.set(start + control.row, {
+						start: offset + control.start,
+						text: transcriptText(rows[control.row]!).slice(offset + control.start),
+						after: "\n",
+						copy: false,
+					});
+					rendered.headers.set(id, {
+						row: start + control.row,
 						start: offset + control.start,
 						end: offset + control.end,
 					});
 				}
-				for (const row of rows) lines.push(row);
+				if (component instanceof AssistantMessageComponent || component instanceof UserMessageComponent) {
+					for (const [row, entry] of component.transcriptRows) rendered.rows.set(start + row, entry);
+					const text = component.transcriptCopyText;
+					const isPrompt = component instanceof UserMessageComponent && component.isPrompt;
+					if (isPrompt) rendered.prompts.push(span);
+					if (text) {
+						rendered.targets.push({
+							component,
+							part: 0,
+							start,
+							end: span.end,
+							label: isPrompt ? "Prompt" : "Response",
+							text,
+						});
+						if (component instanceof AssistantMessageComponent) {
+							for (const [part, block] of component.transcriptBlocks.entries()) {
+								rendered.targets.push({
+									component,
+									part: part + 1,
+									start: start + block.start,
+									end: start + block.end,
+									label: block.kind[0]!.toUpperCase() + block.kind.slice(1),
+									text: block.text,
+								});
+							}
+						}
+					}
+					if (component instanceof AssistantMessageComponent && component.streaming)
+						rendered.streaming = component;
+				} else if (offset) {
+					for (const [index, row] of rows.entries()) {
+						if (control?.row === index) continue;
+						const content = transcriptText(row);
+						rendered.rows.set(start + index, { start: offset, text: content.slice(offset), after: "\n" });
+					}
+				}
 			} catch {
 				// A transcript component may fail without affecting its neighbors.
 			}
 		}
-		return lines;
+		const latest = rendered.spans.at(-1);
+		const tail = {
+			component: latest?.component,
+			length: latest ? latest.end - latest.start : 0,
+			text: latest && rendered.lines.slice(latest.start, latest.end).map(transcriptText).findLast(Boolean),
+		};
+		if (
+			this.#position !== undefined &&
+			this.#tail &&
+			(tail.component !== this.#tail.component ||
+				tail.length > this.#tail.length ||
+				(tail.component === rendered.streaming && tail.text !== this.#tail.text))
+		) {
+			this.#newActivity = true;
+		}
+		this.#tail = tail;
+		if (
+			this.#selection.active &&
+			(rendered.streaming || this.#layout.streaming || rendered.lines.length > this.#layout.lines.length) &&
+			this.#layout.lines.length
+		) {
+			this.#pinned ??= this.#layout;
+		}
+		this.#layout = rendered;
+		this.#projected = this.#pinned ?? rendered;
+		if (reflow && this.#find) this.#findMatches(this.#find.index);
+		if (this.#browser?.compact) this.#projected = this.#compact(rendered);
+		return this.#projected.lines;
 	}
 
-	project(lines: string[], height: number): string[] {
-		this.#painted.clear();
-		this.#height = height;
-		this.#length = lines.length;
-		const bottom = Math.max(0, lines.length - height);
-		const header = this.#anchor && this.#headers.get(this.#anchor.id);
-		const anchored =
-			header && this.#anchor ? header.row - Math.min(this.#anchor.row, Math.max(0, height - 1)) : undefined;
-		const top = Math.max(0, Math.min(anchored ?? this.#top ?? bottom, Math.max(0, lines.length - 1)));
-		this.#sourceTop = top;
-		for (const [id, { row, start, end }] of this.#headers) {
-			if (row >= top && row < top + height) this.#painted.set(row - top, { id, start, end });
+	#compact(source: Layout): Layout {
+		const result = layout();
+		for (const prompt of source.prompts) {
+			const row = this.#textRow(source, prompt);
+			const start = result.lines.length;
+			const entry = source.rows.get(row);
+			if (entry) result.rows.set(start, entry);
+			result.lines.push(source.lines[row]!);
+			const span = { component: prompt.component, start, end: start + 1 };
+			result.spans.push(span);
+			result.prompts.push(span);
 		}
-		if (this.#top !== undefined || header) this.#top = top;
-		const visible = lines.slice(top, top + height);
-		if (this.#top !== undefined) while (visible.length < height) visible.push("");
+		return result;
+	}
+
+	#textRow(source: Layout, span: Span): number {
+		for (let row = span.start; row < span.end; row++) {
+			if (source.rows.get(row)?.text || transcriptText(source.lines[row]!)) return row;
+		}
+		return span.start;
+	}
+
+	#positionAt(row: number): ReadingPosition {
+		const source = this.#projected;
+		const span = source.spans.find(span => span.start <= row && row < span.end);
+		if (!span) return row;
+		let logical: number | undefined;
+		if (source.rows.has(row)) {
+			logical = 0;
+			for (let index = span.start; index < row; index++) {
+				const entry = source.rows.get(index);
+				logical += entry ? entry.text.length + entry.after.length : 1;
+			}
+		}
+		return { component: span.component, row: row - span.start, logical };
+	}
+
+	#resolve(position: ReadingPosition, bottom: number): number {
+		if (position === undefined) return bottom;
+		if (typeof position === "number") return position;
+		const source = this.#projected;
+		const span = source.spans.find(span => span.component === position.component);
+		if (!span) return this.#sourceTop;
+		if (position.logical !== undefined) {
+			let remaining = position.logical;
+			for (let row = span.start; row < span.end; row++) {
+				const entry = source.rows.get(row);
+				const size = entry ? entry.text.length + entry.after.length : 1;
+				if (remaining < size) return row;
+				remaining -= size;
+			}
+		}
+		return Math.min(span.start + position.row, span.end - 1);
+	}
+
+	#focusRow(top: number, row: number, height: number): number {
+		return Math.min(Math.max(top, row - Math.max(1, height) + 1), row);
+	}
+
+	project(lines: string[], height: number, width = this.#width): string[] {
+		this.#painted.clear();
+		this.#available = height;
+		const source = this.#projected;
+		const bottom = Math.max(0, lines.length - height);
+		const anchorHeader = this.#anchor && source.headers.get(this.#anchor.id);
+		const anchored =
+			anchorHeader && this.#anchor
+				? anchorHeader.row - Math.min(this.#anchor.row, Math.max(0, height - 1))
+				: undefined;
+		let top = anchored ?? this.#resolve(this.#position, bottom);
+		const target =
+			this.#copy &&
+			source.targets.find(
+				target => target.component === this.#copy?.target.component && target.part === this.#copy.target.part,
+			);
+		const hit = this.#activeFindRange();
+		const browserPrompt = this.#browser && source.prompts.find(prompt => prompt.component === this.#browser?.prompt);
+		const jump =
+			(this.#revealFind ? hit?.anchor.row : undefined) ??
+			this.#revealRow ??
+			(browserPrompt ? this.#textRow(source, browserPrompt) : undefined) ??
+			(target ? this.#textRow(source, targetToSpan(target)) : undefined);
+		this.#revealFind = false;
+		this.#revealRow = undefined;
+		const hasMode = !!(this.#find?.editing || this.#browser || this.#copy);
+		const roomForBar = height >= 2;
+		const showReturn = roomForBar && (top < bottom || (jump !== undefined && jump < bottom));
+		const bar = roomForBar && (hasMode || showReturn);
+		this.#height = Math.max(0, height - Number(bar));
+		if (jump !== undefined) top = this.#focusRow(top, jump, this.#height);
+		top = Math.max(0, Math.min(top, Math.max(0, lines.length - 1)));
+		this.#sourceTop = top;
+		if (this.#position !== undefined || anchorHeader || jump !== undefined) this.#position = this.#positionAt(top);
+		const visible = top === 0 && !bar && lines.length <= height ? lines : lines.slice(top, top + this.#height);
+		for (const [id, header] of source.headers) {
+			if (header.row >= top && header.row < top + visible.length) {
+				const row = header.row - top;
+				this.#addControl(row, { id, start: header.start, end: header.end, action: () => this.#toggle(id, row) });
+			}
+		}
+		let earlierPrompt: Component | undefined;
+		if (this.#position !== undefined && !this.#copy && !this.#find?.editing) {
+			const prompt = source.prompts.findLast(prompt => prompt.start <= top + this.#height - 1);
+			if (prompt) {
+				const row = this.#textRow(source, prompt) - top;
+				if (row >= 0 && row < visible.length && !this.#painted.has(row)) {
+					const start = source.rows.get(top + row)?.start ?? 0;
+					const end = visibleWidth(transcriptText(visible[row]!));
+					this.#addControl(row, {
+						id: PROMPT,
+						start,
+						end,
+						component: prompt.component,
+						action: () => this.openBrowser(prompt.component),
+					});
+				} else if (row < 0) earlierPrompt = prompt.component;
+			}
+		}
+		if (visible !== lines && this.#position !== undefined) while (visible.length < this.#height) visible.push("");
+		if (bar) visible.push(this.#bar(visible.length, width, showReturn, target, earlierPrompt));
 		return visible;
 	}
 
+	#bar(row: number, width: number, showReturn: boolean, target?: CopyTarget, prompt?: Component): string {
+		if (this.#find?.editing) {
+			const count = this.#find.hits.length;
+			const suffix = count ? ` ${this.#find.index + 1}/${count}` : this.#findInput.getValue() ? " · No matches" : "";
+			const prefix = "Find ";
+			return (
+				theme.fg("accent", prefix) +
+				this.#findInput.render(Math.max(1, width - prefix.length - suffix.length))[0] +
+				suffix
+			);
+		}
+		let text = "";
+		if (target) text = `${target.label} · ↑/↓ choose · enter copy · esc`;
+		else if (this.#browser)
+			text = `Transcript · ${this.#browser.compact ? "compact" : "detailed"} · ↑/↓ prompts · tab view · esc`;
+		else if (showReturn) {
+			const activity = this.#newActivity ? " · New activity" : "";
+			const full = `↓ Back to bottom · esc${activity}`;
+			const short = `↓ Bottom${activity}`;
+			text = visibleWidth(full) <= width ? full : visibleWidth(short) <= width ? short : "↓";
+		}
+		const label = truncateToWidth(text, width);
+		const start = Math.max(0, Math.floor((width - visibleWidth(label)) / 2));
+		if (!target && !this.#browser && showReturn) {
+			this.#addControl(row, {
+				id: RETURN,
+				start,
+				end: start + visibleWidth(label),
+				action: () => this.follow(),
+				separate: true,
+			});
+		}
+		const promptLabel = "↑ Prompt";
+		const promptWidth = visibleWidth(promptLabel);
+		const showPrompt = prompt && showReturn && !target && !this.#browser && start > promptWidth + 1;
+		if (showPrompt) {
+			this.#addControl(row, {
+				id: PROMPT,
+				component: prompt,
+				start: 0,
+				end: promptWidth,
+				separate: true,
+				action: () => this.openBrowser(prompt),
+			});
+		}
+		const prefix = showPrompt ? theme.fg("muted", promptLabel) + " ".repeat(start - promptWidth) : " ".repeat(start);
+		return prefix + theme.fg(this.#hover === RETURN ? "accent" : "muted", label);
+	}
+
 	paint(lines: string[], screenRow: number, width: number, height: number): string[] {
-		return this.#selection.paint({ lines, screenRow, width, height, sourceTop: this.#sourceTop });
+		if (height !== this.#terminalHeight) this.#pressed = undefined;
+		this.#terminalHeight = height;
+		const source = this.#projected;
+		let visible = Math.min(this.#height, Math.max(0, source.lines.length - this.#sourceTop));
+		if (visible === 0) visible = Math.min(lines.length, this.#height);
+		if (this.options.openLink && !this.#copy && !this.#find?.editing) this.#paintLinks(lines, visible);
+		const target =
+			this.#copy &&
+			source.targets.find(
+				target => target.component === this.#copy?.target.component && target.part === this.#copy.target.part,
+			);
+		const emphasis = target
+			? { anchor: { row: target.start, col: 0 }, end: { row: target.end - 1, col: width - 1 } }
+			: this.#activeFindRange();
+		let painted = this.#selection.paint(
+			lines,
+			{ lines: source.lines, rows: source.rows, sourceTop: this.#sourceTop, visible, screenRow, width, height },
+			emphasis,
+		);
+		if (!this.#selection.active) {
+			this.#pinned = undefined;
+			this.#stopDragScroll();
+		}
+		const hovered = [...this.#painted]
+			.flatMap(([row, controls]) => controls.map(control => ({ row, control })))
+			.find(({ control }) => control.id === this.#hover);
+		if (hovered && hovered.control.id !== RETURN && !this.#selection.hasMouseCapture) {
+			const { row, control } = hovered;
+			painted = painted.slice();
+			painted[row] = highlightTranscript(painted[row]!, control.start, control.end, width);
+		}
+		if (this.#pressed && !this.#sameControl(this.#hit(this.#pressed.row, this.#pressed.col), this.#pressed.control))
+			this.#pressed = undefined;
+		return painted;
+	}
+
+	#paintLinks(lines: string[], visible: number): void {
+		for (let row = 0; row < visible; row++) {
+			const line = lines[row]!;
+			for (const match of line.matchAll(
+				/\x1b\]8;[^;]*;(https?:\/\/[^\p{Cc}]+)(?:\x07|\x1b\\)(.*?)\x1b\]8;;(?:\x07|\x1b\\)/gu,
+			)) {
+				const url = match[1]!;
+				if (safeToolText(url) !== url || !URL.canParse(url)) continue;
+				const start = visibleWidth(line.slice(0, match.index));
+				const end = start + visibleWidth(match[2]!);
+				this.#addControl(row, { id: LINK + url, start, end, action: () => this.options.openLink?.(url) });
+			}
+		}
 	}
 
 	get hasMouseCapture(): boolean {
-		return this.#selection.hasMouseCapture;
+		return this.#pressed?.control.separate === true || this.#selection.hasMouseCapture;
+	}
+
+	leaveMouse(): void {
+		this.#hover = undefined;
 	}
 
 	cancelInteraction(): void {
-		this.#pressedControl = undefined;
+		if (this.#browser) this.#position = this.#browser.before;
+		else if (this.#copy) this.#position = this.#copy.before;
+		else if (this.#find?.editing) this.#position = this.#find.before;
+		this.#browser = this.#find = this.#copy = undefined;
+		this.#searchCard = this.#hover = undefined;
+		this.#pressed = this.#pinned = this.#selectionSeed = this.#revealRow = undefined;
+		this.#revealFind = false;
+		this.#painted.clear();
+		this.#selection.reset();
+		this.#stopDragScroll();
+	}
+
+	override unmount(): void {
+		this.cancelInteraction();
+		super.unmount();
+	}
+
+	#stopDragScroll(): void {
+		if (this.#dragScroll) clearInterval(this.#dragScroll);
+		this.#dragScroll = undefined;
+		this.#dragEdge = undefined;
+	}
+
+	#stopSelection(): void {
+		this.#stopDragScroll();
 		this.#selection.clear();
+		this.#pressed = this.#pinned = undefined;
+	}
+
+	follow(): void {
+		this.cancelInteraction();
+		this.#focused = this.#anchor = this.#position = undefined;
+		this.#newActivity = false;
 	}
 
 	handleSelectionKey(data: string): boolean {
 		this.#syncSession();
-		return this.#selection.handleKey(data);
+		const handled = this.#selection.handleKey(
+			data,
+			row => {
+				this.#anchor = undefined;
+				this.#revealRow = row;
+			},
+			() => this.follow(),
+		);
+		if (handled && !this.#selection.active) this.#pinned = undefined;
+		return handled;
+	}
+
+	startSelection(): boolean {
+		const seed = this.#activeFindRange()?.anchor ?? this.#selectionSeed;
+		if (!this.#selection.start(seed)) return false;
+		this.#holdStreamingFrame();
+		return true;
+	}
+
+	#holdStreamingFrame(): void {
+		if (this.#layout.streaming && !this.#browser && this.#selection.active) this.#pinned ??= this.#layout;
 	}
 
 	#toggle(id: string, row: number): void {
-		this.cancelInteraction();
+		this.#stopSelection();
 		this.#focused = id;
 		this.#anchor = { id, row };
+		if (id === this.#searchCard) this.#searchCard = undefined;
 		if (this.#expanded.has(id)) this.#expanded.delete(id);
 		else this.#expanded.add(id);
 		if (this.#session !== undefined) {
@@ -134,12 +536,39 @@ export class TranscriptViewport extends DisposableContainer {
 
 	toggleFocused(): boolean {
 		this.#syncSession();
-		const ids = this.children.flatMap(child => this.#card(child)?.disclosureId ?? []);
+		const ids = [...this.#layout.headers.keys()];
 		const id = this.#focused && ids.includes(this.#focused) ? this.#focused : ids.at(-1);
 		if (!id) return false;
-		const row = [...this.#painted].find(([, hit]) => hit.id === id)?.[0] ?? 1;
-		this.#toggle(id, row);
+		this.#toggle(id, this.#visibleHeader(id) ?? 1);
 		return true;
+	}
+
+	#visibleHeader(id: string): number | undefined {
+		return [...this.#painted].find(([, controls]) => controls.some(control => control.id === id))?.[0];
+	}
+
+	focusActivity(): boolean {
+		this.#syncSession();
+		const id = [...this.#layout.headers.keys()].at(-1);
+		if (!id) return false;
+		this.#stopSelection();
+		this.#focused = id;
+		this.#anchor = { id, row: this.#visibleHeader(id) ?? 1 };
+		return true;
+	}
+
+	#addControl(row: number, control: Control): void {
+		const controls = this.#painted.get(row);
+		if (controls) controls.push(control);
+		else this.#painted.set(row, [control]);
+	}
+
+	#hit(row: number, col: number): Control | undefined {
+		return this.#painted.get(row)?.find(hit => col >= hit.start && col < hit.end);
+	}
+
+	#sameControl(a?: Control, b?: Control): boolean {
+		return !!a && !!b && a.id === b.id && a.component === b.component;
 	}
 
 	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
@@ -148,53 +577,247 @@ export class TranscriptViewport extends DisposableContainer {
 			this.#scroll(event.wheel * 3);
 			return;
 		}
-		const hit = this.#painted.get(row);
-		const id = hit && col >= hit.start && col < hit.end ? hit.id : undefined;
-		if (event.leftClick && event.button === 0) this.#pressedControl = id;
-		const click = this.#selection.routeMouse(event, { row, col });
-		if (click && id && id === this.#pressedControl) this.#toggle(id, row);
+		const hit = this.#hit(row, col);
+		if (event.motion) this.#hover = (event.button & 3) === 3 ? hit?.id : undefined;
+		if (event.leftClick && event.button === 0) this.#pressed = hit ? { control: hit, row, col } : undefined;
+		const press = this.#pressed;
+		if (press?.control.separate || (hit?.separate && !this.#selection.hasMouseCapture)) {
+			if (event.release) {
+				this.#pressed = undefined;
+				if (event.button === 0 && this.#sameControl(press?.control, hit)) hit?.action();
+			}
+			return;
+		}
+		if (
+			event.motion &&
+			this.#selection.hasMouseCapture &&
+			(event.button & 3) === 0 &&
+			(row <= 0 || row >= this.#height - 1)
+		) {
+			this.#dragEdge = { event, row, col };
+			this.#dragScroll ??= setInterval(() => {
+				const edge = this.#dragEdge;
+				if (!edge) return;
+				this.#scroll(edge.row <= 0 ? -1 : 1, true);
+				this.#selection.routeMouse(edge.event, edge);
+				this.options.requestRender();
+			}, 75);
+		} else this.#stopDragScroll();
+		const click = this.#selection.routeMouse(event, { row, col }, !!press);
+		this.#holdStreamingFrame();
+		if (event.release) {
+			this.#pressed = undefined;
+			if (click && this.#sameControl(press?.control, hit)) hit?.action();
+		}
 	}
 
-	#scroll(delta: number): void {
-		this.cancelInteraction();
-		const bottom = Math.max(0, this.#length - this.#height);
-		const top = this.#top ?? bottom;
+	#scroll(delta: number, selecting = false): void {
+		if (!selecting) this.#stopSelection();
+		const bottom = Math.max(0, this.#projected.lines.length - this.#available);
+		const top = this.#sourceTop;
 		this.#anchor = undefined;
 		const next = Math.min(Math.max(top, bottom), Math.max(0, top + delta));
-		this.#top = next === bottom ? undefined : next;
+		if (next >= bottom && !selecting && !this.#find && !this.#browser && !this.#copy) {
+			this.#position = undefined;
+			this.#newActivity = false;
+		} else this.#position = this.#positionAt(next);
 	}
 
-	navigate(data: string): boolean {
+	openBrowser(prompt?: Component): boolean {
+		const prompts = this.#layout.prompts;
+		const initial =
+			prompt ?? prompts.findLast(prompt => prompt.start <= this.#sourceTop)?.component ?? prompts.at(-1)?.component;
+		if (!initial) return false;
+		const before = this.#position;
+		this.cancelInteraction();
+		this.#anchor = this.#focused = undefined;
+		this.#browser = { before, compact: true, prompt: initial };
+		return true;
+	}
+
+	openCopy(): boolean {
+		const target = this.#layout.targets.findLast(target => target.part === 0 && target.label === "Response");
+		if (!target) return false;
+		this.cancelInteraction();
+		this.#copy = { before: this.#position, target };
+		this.#anchor = this.#focused = undefined;
+		return true;
+	}
+
+	openFind(): void {
+		const before = this.#find ? this.#find.before : this.#position;
+		this.cancelInteraction();
+		this.#anchor = this.#focused = undefined;
+		this.#find = { before, editing: true, hits: [], index: 0 };
+		this.#findMatches();
+	}
+
+	#findMatches(previous?: number): void {
+		const search = this.#find;
+		if (!search) return;
+		const query = this.#findInput.getValue();
+		const hits: FindHit[] = [];
+		if (query.trim())
+			for (const span of this.#layout.spans) {
+				const rows = new Map<number, MarkdownTranscriptRow>();
+				const card = this.#card(span.component);
+				const id = card?.disclosureId;
+				const header = id ? this.#layout.headers.get(id) : undefined;
+				const temporary = id !== undefined && id === this.#searchCard;
+				const end =
+					temporary && card?.disclosureDetailsStart !== undefined
+						? span.start + card.disclosureDetailsStart
+						: span.end;
+				const lines = this.#layout.lines.slice(span.start, end);
+				for (let row = span.start; row < end; row++) {
+					const entry = this.#layout.rows.get(row);
+					if (entry) rows.set(row - span.start, entry);
+				}
+				if (header) rows.set(header.row - span.start, { start: 0, text: "", after: "\n" });
+				for (const range of findTranscriptRanges({ lines, rows }, query)) {
+					hits.push({ component: span.component, folded: false, range });
+				}
+				if (card && id && !this.#expanded.has(id) && header) {
+					const details = card.renderFoldedDetails(Math.max(1, this.#width - header.start));
+					for (const range of findTranscriptRanges({ lines: details }, query)) {
+						const map = (point: TranscriptPoint) => ({ row: point.row, col: point.col + header.start });
+						hits.push({
+							component: span.component,
+							folded: true,
+							range: { anchor: map(range.anchor), end: map(range.end) },
+						});
+					}
+				}
+			}
+		search.hits = hits;
+		search.index = Math.max(0, Math.min(hits.length - 1, previous ?? Infinity));
+		this.#applyFind();
+	}
+
+	#applyFind(): void {
+		const hit = this.#find?.hits[this.#find.index];
+		this.#searchCard = hit?.folded ? this.#card(hit.component)?.disclosureId : undefined;
+		this.#revealFind = !!hit;
+		if (!hit && this.#find) this.#position = this.#find.before;
+	}
+
+	#activeFindRange(): TranscriptRange | undefined {
+		const hit = this.#find?.hits[this.#find.index];
+		const span = hit && this.#projected.spans.find(span => span.component === hit.component);
+		if (!hit || !span) return;
+		const card = hit.folded ? this.#card(hit.component) : undefined;
+		const start = card?.disclosureDetailsStart === undefined ? span.start : span.start + card.disclosureDetailsStart;
+		const map = (point: TranscriptPoint) => ({ row: Math.min(span.end - 1, start + point.row), col: point.col });
+		return { anchor: map(hit.range.anchor), end: map(hit.range.end) };
+	}
+
+	handleModeKey(data: string): boolean {
+		if (this.#find && (matchesKey(data, "ctrl+p") || matchesKey(data, "ctrl+n"))) {
+			const count = this.#find.hits.length;
+			if (count) this.#find.index = (this.#find.index + count + (matchesKey(data, "ctrl+p") ? -1 : 1)) % count;
+			this.#applyFind();
+			return true;
+		}
+		if (this.#find?.editing) {
+			if (matchesKey(data, "escape")) this.cancelInteraction();
+			else if (matchesKey(data, "enter")) {
+				this.#find.editing = false;
+				this.#selectionSeed = this.#activeFindRange()?.anchor;
+			} else {
+				this.#findInput.handleInput(data);
+				this.#findMatches();
+			}
+			return true;
+		}
+		if (this.#browser) {
+			const browser = this.#browser;
+			if (matchesKey(data, "escape")) this.cancelInteraction();
+			else if (matchesKey(data, "tab")) browser.compact = !browser.compact;
+			else if (matchesKey(data, "enter")) {
+				const span = this.#layout.prompts.find(span => span.component === browser.prompt);
+				this.#browser = undefined;
+				if (span) this.#position = { component: span.component, row: 0 };
+			} else {
+				const direction = this.#step(data);
+				const prompts = this.#layout.prompts;
+				const index = prompts.findIndex(prompt => prompt.component === browser.prompt);
+				browser.prompt = prompts[index + direction]?.component ?? browser.prompt;
+			}
+			return true;
+		}
+		if (this.#copy) {
+			const active = this.#copy;
+			if (matchesKey(data, "escape")) this.cancelInteraction();
+			else if (matchesKey(data, "enter") || matchesKey(data, "y")) {
+				const follow = matchesKey(data, "enter");
+				this.#selection.copyText(
+					active.target.text,
+					() => this.#copy === active,
+					() => {
+						if (follow) this.follow();
+						this.options.requestRender();
+					},
+				);
+			} else {
+				const targets = this.#layout.targets;
+				const index = targets.findIndex(
+					target => target.component === active.target.component && target.part === active.target.part,
+				);
+				const target = targets[index + this.#step(data)];
+				if (target && target !== targets[index]) this.#copy = { ...active, target };
+			}
+			return true;
+		}
+		if (matchesKey(data, "escape") && this.#find) {
+			this.#find = undefined;
+			this.#searchCard = undefined;
+			this.#selectionSeed = undefined;
+			return true;
+		}
+		return false;
+	}
+
+	#step(data: string): number {
+		if (matchesKey(data, "up") || matchesKey(data, "left") || matchesKey(data, "k") || matchesKey(data, "h"))
+			return -1;
+		if (matchesKey(data, "down") || matchesKey(data, "right") || matchesKey(data, "j") || matchesKey(data, "l"))
+			return 1;
+		return 0;
+	}
+
+	navigate(data: string, composerEmpty = false): boolean {
 		this.#syncSession();
 		if (isKeyRelease(data)) return false;
 		if (
-			(this.#focused || this.#top !== undefined || this.#length > this.#height) &&
+			(this.#focused || this.#position !== undefined || this.#projected.lines.length > this.#height) &&
 			(matchesKey(data, "pageUp") || matchesKey(data, "pageDown"))
 		) {
 			this.#scroll((matchesKey(data, "pageUp") ? -1 : 1) * Math.max(1, this.#height - 1));
 			return true;
 		}
-		if (matchesKey(data, "escape") && (this.#focused || this.#top !== undefined)) {
-			this.cancelInteraction();
-			this.#focused = this.#anchor = this.#top = undefined;
+		if (
+			(this.#position !== undefined || this.#focused) &&
+			(matchesKey(data, "escape") ||
+				matchesKey(data, "ctrl+end") ||
+				(!this.#focused && composerEmpty && matchesKey(data, "enter")))
+		) {
+			this.follow();
 			return true;
 		}
-		if (!this.#focused || !this.#headers.has(this.#focused)) return false;
-		if (matchesKey(data, "enter")) {
-			return this.toggleFocused();
-		} else if (matchesKey(data, "up") || matchesKey(data, "down")) {
-			const ids = [...this.#headers.keys()];
-			const direction = matchesKey(data, "up") ? -1 : 1;
-			const next = ids[ids.indexOf(this.#focused) + direction];
-			if (next) {
-				this.cancelInteraction();
-				const row = [...this.#painted].find(([, hit]) => hit.id === next)?.[0] ?? 1;
-				this.#focused = next;
-				this.#anchor = { id: next, row };
-			}
-		} else {
-			return false;
+		if (!this.#focused || !this.#layout.headers.has(this.#focused)) return false;
+		if (matchesKey(data, "enter")) return this.toggleFocused();
+		if (!matchesKey(data, "up") && !matchesKey(data, "down")) return false;
+		const ids = [...this.#layout.headers.keys()];
+		const next = ids[ids.indexOf(this.#focused) + this.#step(data)];
+		if (next) {
+			this.#stopSelection();
+			this.#focused = next;
+			this.#anchor = { id: next, row: this.#visibleHeader(next) ?? 1 };
 		}
 		return true;
 	}
+}
+
+function targetToSpan(target: CopyTarget): Span {
+	return { component: target.component, start: target.start, end: target.end };
 }

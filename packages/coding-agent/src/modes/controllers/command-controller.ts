@@ -549,8 +549,9 @@ export class CommandController {
 	}
 
 	async handleCopyCommand(sub?: string): Promise<void> {
-		if (sub === undefined) {
-			this.ctx.showCopySelector();
+		if (sub === undefined || sub === "picker") {
+			if (sub === "picker") this.ctx.showCopySelector();
+			else if (!this.ctx.showTranscriptCopy()) this.ctx.showStatus("No complete response in the transcript.");
 			return;
 		}
 		const labels: Record<string, string> = {
@@ -595,6 +596,19 @@ export class CommandController {
 			current: () =>
 				this.ctx.session === session && this.ctx.sessionManager === manager && manager.getSessionId() === sessionId,
 			resolveText,
+		});
+	}
+
+	async handlePaintedLink(url: string): Promise<void> {
+		const manager = this.ctx.sessionManager;
+		const sessionId = manager.getSessionId();
+		await reviewExternalUrlAction(this.ctx, {
+			title: "external link",
+			identity: `painted-link:${sessionId}:${url}`,
+			scope: "External browser navigation from transcript",
+			current: () => this.ctx.sessionManager === manager && manager.getSessionId() === sessionId,
+			resolveUrl: () => url,
+			open: link => this.openHttpUrl(link),
 		});
 	}
 

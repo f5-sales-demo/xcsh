@@ -1,3 +1,4 @@
+import type { SgrMouseEvent } from "@f5-sales-demo/pi-tui";
 import {
 	Editor,
 	isKeyRepeat,
@@ -57,6 +58,8 @@ const DEFAULT_ACTION_KEYS: Record<ConfigurableEditorAction, KeyId[]> = {
  * Custom editor that handles configurable app-level shortcuts for coding-agent.
  */
 export class CustomEditor extends Editor {
+	override inlineMouseTracking = true;
+	#questionRows = 0;
 	onInput?: () => void;
 	onEscape?: () => void;
 	onNavigateBack?: () => void;
@@ -133,8 +136,13 @@ export class CustomEditor extends Editor {
 	override render(width: number): string[] {
 		if (this.inlineQuestion) return this.inlineQuestion.render(width, this.focused);
 		const prompt = super.render(width);
-		if (!this.questionHint) return prompt;
-		return [...wrapTextWithAnsi(theme.fg("muted", this.questionHint), width), ...prompt];
+		const hint = this.questionHint ? wrapTextWithAnsi(theme.fg("muted", this.questionHint), width) : [];
+		this.#questionRows = hint.length;
+		return [...hint, ...prompt];
+	}
+
+	override routeMouse(event: SgrMouseEvent, row: number, col: number): void {
+		if (!this.inlineQuestion) super.routeMouse(event, row - this.#questionRows, col);
 	}
 
 	override invalidate(): void {

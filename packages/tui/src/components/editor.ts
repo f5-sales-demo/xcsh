@@ -11,6 +11,7 @@ import { BracketedPasteHandler } from "../bracketed-paste";
 import { getKeybindings, type KeybindingsManager } from "../keybindings";
 import { extractPrintableText, matchesKey } from "../keys";
 import { KillRing } from "../kill-ring";
+import type { SgrMouseEvent } from "../mouse";
 import type { SymbolTheme } from "../symbols";
 import { type Component, CURSOR_MARKER, type Focusable } from "../tui";
 import {
@@ -301,6 +302,7 @@ export interface EditorSnapshot {
 
 interface LayoutLine {
 	text: string;
+	offset: number;
 	hasCursor: boolean;
 	cursorPos?: number;
 }
@@ -376,6 +378,11 @@ export class Editor implements Component, Focusable {
 	#paddingXOverride: number | undefined;
 	#maxHeight?: number;
 	#scrollOffset: number = 0;
+	inlineMouseTracking = false;
+	#mouseFrame?: { width: number; text: string; rows: LayoutLine[]; first: number; left: number; maxScroll: number };
+	#mouseAnchor?: number;
+	#mousePressed = false;
+	#manualScroll = false;
 
 	// Emacs-style kill ring
 	#killRing = new KillRing();
@@ -773,6 +780,11 @@ export class Editor implements Component, Focusable {
 			return;
 		}
 
+		if (this.#manualScroll) {
+			this.#scrollOffset = Math.min(this.#scrollOffset, layoutLines.length - visibleHeight);
+			return;
+		}
+
 		const visualLines = this.#buildVisualLineMap(layoutWidth);
 		const cursorLine = this.#findCurrentVisualLine(visualLines);
 		if (cursorLine < this.#scrollOffset) {
@@ -797,6 +809,7 @@ export class Editor implements Component, Focusable {
 		const promptGutter = this.#getPromptGutter(effectiveWidth, paddingX);
 		const contentAreaWidth = this.#getContentWidth(effectiveWidth, paddingX);
 		const layoutWidth = this.#getLayoutWidth(effectiveWidth, paddingX);
+		if (this.#mouseFrame?.width !== width && this.#mousePressed) this.cancelMouseInteraction();
 		this.#lastLayoutWidth = layoutWidth;
 
 		// Box-drawing characters for rounded corners
@@ -812,6 +825,7 @@ export class Editor implements Component, Focusable {
 		this.#updateScrollOffset(layoutWidth, layoutLines, visibleContentHeight);
 		const visibleLayoutLines = layoutLines.slice(this.#scrollOffset, this.#scrollOffset + visibleContentHeight);
 
+		const selected = this.#selectedMouseRange();
 		const result: string[] = [];
 
 		if (borderVisible) {
@@ -845,6 +859,13 @@ export class Editor implements Component, Focusable {
 		for (let visibleIndex = 0; visibleIndex < visibleLayoutLines.length; visibleIndex++) {
 			const layoutLine = visibleLayoutLines[visibleIndex]!;
 			let displayText = layoutLine.text;
+			if (selected) {
+				const start = Math.max(0, selected.start - layoutLine.offset);
+				const end = Math.min(displayText.length, selected.end - layoutLine.offset);
+				if (end > start) {
+					displayText = `${displayText.slice(0, start)}\x1b[7m${displayText.slice(start, end)}\x1b[27m${displayText.slice(end)}`;
+				}
+			}
 			let displayWidth = visibleWidth(layoutLine.text);
 			let cursorInPadding = false;
 			const showPromptGutter = promptGutter !== undefined && visibleIndex === 0;
@@ -852,7 +873,8 @@ export class Editor implements Component, Focusable {
 				promptGutter === undefined ? "" : showPromptGutter ? promptGutter.firstLine : promptGutter.continuation;
 
 			// Add cursor if this line has it
-			const hasCursor = layoutLine.hasCursor && layoutLine.cursorPos !== undefined;
+			const hasCursor =
+				!selected && !this.#manualScroll && layoutLine.hasCursor && layoutLine.cursorPos !== undefined;
 			const marker = emitCursorMarker ? CURSOR_MARKER : "";
 
 			if (!borderVisible && displayWidth > lineContentWidth) {
@@ -1007,6 +1029,17 @@ export class Editor implements Component, Focusable {
 			}
 		}
 
+		this.#mouseFrame = this.inlineMouseTracking
+			? {
+					width,
+					text: this.getText(),
+					rows: visibleLayoutLines,
+					first: borderVisible ? 1 : 0,
+					left: borderVisible ? visibleWidth(box.vertical) + paddingX : (promptGutter?.width ?? 0),
+					maxScroll: Math.max(0, layoutLines.length - visibleContentHeight),
+				}
+			: undefined;
+
 		// Add autocomplete list if active
 		if (this.#autocompleteState && this.#autocompleteList) {
 			const isSlashMenu = this.#autocompletePrefix.startsWith("/") && !this.#autocompletePrefix.includes(" ");
@@ -1015,6 +1048,7 @@ export class Editor implements Component, Focusable {
 					? Math.max(1, this.#viewportRows - result.length - 4)
 					: Number.POSITIVE_INFINITY;
 			const autocompleteResult = this.#autocompleteList.render(effectiveWidth, availableRows);
+			if (this.#mouseFrame) this.#mouseFrame = undefined;
 			if (isSlashMenu) result.unshift(...autocompleteResult);
 			else result.push(...autocompleteResult);
 		} else if (this.#fileMention) {
@@ -1049,8 +1083,92 @@ export class Editor implements Component, Focusable {
 		return result;
 	}
 
-	handleInput(data: string): void {
+	get hasMouseCapture(): boolean {
+		return this.#mousePressed;
+	}
+
+	cancelMouseInteraction(): void {
+		this.#mouseAnchor = undefined;
+		this.#mousePressed = false;
+		this.#manualScroll = false;
+	}
+
+	#selectedMouseRange(): { start: number; end: number } | undefined {
+		const end = this.#cursorOffset();
+		const anchor = this.#mouseAnchor;
+		return anchor !== undefined && anchor !== end
+			? { start: Math.min(anchor, end), end: Math.max(anchor, end) }
+			: undefined;
+	}
+
+	clearMouseSelection(): boolean {
+		if (this.#mouseAnchor === undefined) return false;
+		this.cancelMouseInteraction();
+		return true;
+	}
+
+	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
+		const frame = this.#mouseFrame;
+		if (!frame || frame.text !== this.getText() || !frame.rows.length) return;
+		const visualRow = row - frame.first;
+		const inside = visualRow >= 0 && visualRow < frame.rows.length;
+		if (event.wheel !== null && inside) {
+			this.#manualScroll = true;
+			this.#scrollOffset = Math.max(0, Math.min(frame.maxScroll, this.#scrollOffset + event.wheel * 3));
+			return;
+		}
+		const press = event.leftClick && inside;
+		if (!press && !(this.#mousePressed && (event.motion || event.release) && (event.button & 3) === 0)) return;
+		const line = frame.rows[Math.max(0, Math.min(frame.rows.length - 1, visualRow))]!;
+		let offset = line.offset;
+		const column = visualRow < 0 ? 0 : visualRow >= frame.rows.length ? Infinity : col - frame.left;
+		let cell = 0;
+		for (const { segment } of segmenter.segment(line.text)) {
+			const cells = visibleWidth(segment);
+			if (column < cell + cells / 2) break;
+			cell += cells;
+			offset += segment.length;
+		}
 		this.#syncElements();
+		const element = this.#state.elements?.find(element => element.start < offset && offset < element.end);
+		if (element) offset = offset - element.start < element.end - offset ? element.start : element.end;
+		if (press && !(event.button & 4)) this.#mouseAnchor = offset;
+		if (press) this.#mouseAnchor ??= this.#cursorOffset();
+		this.#mousePressed = !event.release;
+		this.#manualScroll = false;
+		this.#preferredVisualCol = null;
+		this.#setCursorOffset(offset);
+		if (event.release && this.#mouseAnchor === offset) this.#mouseAnchor = undefined;
+	}
+
+	handleInput(data: string): void {
+		if (matchesKey(data, "escape") && this.clearMouseSelection()) return;
+		this.#syncElements();
+		const selection = this.#selectedMouseRange();
+		this.cancelMouseInteraction();
+		const kb = getKeybindings();
+		if (
+			selection &&
+			(extractPrintableText(data) ||
+				kb.matches(data, "tui.editor.deleteCharBackward") ||
+				kb.matches(data, "tui.editor.deleteCharForward"))
+		) {
+			this.#recordUndoState();
+			this.#editRange = selection;
+			const text = this.getText();
+			this.#state.lines = (text.slice(0, selection.start) + text.slice(selection.end)).split("\n");
+			this.#setCursorOffset(selection.start);
+			this.#syncElements();
+			if (!extractPrintableText(data)) {
+				this.#refreshFileMention();
+				this.onChange?.(this.getText());
+				return;
+			}
+			this.#withUndoSuspended(() => this.#handleInput(data));
+			this.#syncElements();
+			this.#refreshFileMention();
+			return;
+		}
 		const before = this.#cursorOffset();
 		const previousLine = this.#state.cursorLine;
 		const previousCol = this.#state.cursorCol;
@@ -1478,6 +1596,7 @@ export class Editor implements Component, Focusable {
 			// Empty editor
 			layoutLines.push({
 				text: "",
+				offset: 0,
 				hasCursor: true,
 				cursorPos: 0,
 			});
@@ -1485,6 +1604,7 @@ export class Editor implements Component, Focusable {
 		}
 
 		// Process each logical line
+		let offset = 0;
 		for (let i = 0; i < this.#state.lines.length; i++) {
 			const line = this.#state.lines[i] || "";
 			const isCurrentLine = i === this.#state.cursorLine;
@@ -1495,12 +1615,14 @@ export class Editor implements Component, Focusable {
 				if (isCurrentLine) {
 					layoutLines.push({
 						text: line,
+						offset,
 						hasCursor: true,
 						cursorPos: this.#state.cursorCol,
 					});
 				} else {
 					layoutLines.push({
 						text: line,
+						offset,
 						hasCursor: false,
 					});
 				}
@@ -1543,17 +1665,20 @@ export class Editor implements Component, Focusable {
 					if (hasCursorInChunk) {
 						layoutLines.push({
 							text: chunk.text,
+							offset: offset + chunk.startIndex,
 							hasCursor: true,
 							cursorPos: adjustedCursorPos,
 						});
 					} else {
 						layoutLines.push({
 							text: chunk.text,
+							offset: offset + chunk.startIndex,
 							hasCursor: false,
 						});
 					}
 				}
 			}
+			offset += line.length + 1;
 		}
 
 		return layoutLines;

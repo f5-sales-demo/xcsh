@@ -231,6 +231,7 @@ export interface InteractiveModeContext {
 
 	// Selector handling
 	showSettingsSelector(): void;
+	showTranscriptCopy(): boolean;
 	showCopySelector(): void;
 	showHistorySearch(): void;
 	showExtensionsDashboard(): void;

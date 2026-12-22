@@ -1,36 +1,57 @@
-import { Input, matchesKey, truncateToWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
+import {
+	forwardsTerminalCopyShortcut,
+	Input,
+	matchesKey,
+	type SgrMouseEvent,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@f5-sales-demo/pi-tui";
 import type { ResumeTranscriptMessage } from "../../session/session-manager";
+import { copyToClipboardWithDelivery } from "../../utils/clipboard";
 import { theme } from "../theme/theme";
 import { matchesSelectorKey } from "./selector-frame";
+import { safeToolText } from "./tool-evidence";
+import { findTranscriptRanges, type TranscriptRange, TranscriptSelection } from "./transcript-selection";
 
 interface TranscriptRow {
 	text: string;
+	prefix?: string;
+	after?: string;
 	prompt?: number;
 }
 
 function safeText(text: string): string {
-	return Bun.stripANSI(text).replace(/[^\S\n\t]|\p{Cc}/gu, char => (char === "\n" || char === "\t" ? char : " "));
+	return safeToolText(text);
 }
 
 /** Read-only navigation over the selected session. Offsets refer to rendered terminal rows. */
 export class SessionTranscript {
 	#messages: ResumeTranscriptMessage[] = [];
 	#rows: TranscriptRow[] = [];
+	#lines: string[] = [];
+	#metadata = new Map<number, { start: number; text: string; after: string }>();
 	#width = 0;
 	#page = 1;
 	#offset = 0;
 	#prompt?: number;
-	#cursor?: number;
-	#anchor?: number;
+	#selection: TranscriptSelection;
 	#find = new Input();
 	#search: "editing" | "reading" | undefined;
-	#match?: number;
+	#match?: TranscriptRange;
 	#beforeFind = 0;
 
 	constructor(
 		private status: string,
 		private readonly close: () => void,
-	) {}
+		requestRender: () => void,
+	) {
+		this.#selection = new TranscriptSelection({
+			copyOnRelease: !forwardsTerminalCopyShortcut(),
+			copy: copyToClipboardWithDelivery,
+			requestRender,
+		});
+	}
 
 	setMessages(messages: ResumeTranscriptMessage[]): void {
 		this.#messages = messages;
@@ -46,21 +67,36 @@ export class SessionTranscript {
 		if (this.#width === width) return;
 		this.#width = width;
 		this.#rows = this.#messages.flatMap((message, index) => {
-			const lines = safeText(message.text)
+			const prefix = message.role === "user" ? theme.nav.cursor : "•";
+			const rows = safeText(message.text)
 				.split("\n")
-				.flatMap(line => wrapTextWithAnsi(line, Math.max(1, width - 4)));
-			return [
-				...lines.map(
-					(text, line): TranscriptRow => ({
-						text: line === 0 ? `${message.role === "user" ? theme.nav.cursor : "•"} ${text}` : `  ${text}`,
-						prompt: message.role === "user" && line === 0 ? index : undefined,
-					}),
-				),
-				{ text: "" },
-			];
+				.flatMap(line => {
+					let end = 0;
+					const wrapped = wrapTextWithAnsi(line, Math.max(1, width - 4));
+					return wrapped.map((text, row): TranscriptRow => {
+						const at = line.indexOf(text, end);
+						const endOfPiece = at < 0 ? end : at + text.length;
+						const next = wrapped[row + 1];
+						const atNext = next === undefined ? -1 : line.indexOf(next, endOfPiece);
+						end = endOfPiece;
+						return { text, after: next === undefined ? "\n" : atNext < 0 ? " " : line.slice(end, atNext) };
+					});
+				});
+			if (rows[0]) {
+				rows[0].prefix = `${prefix} `;
+				if (message.role === "user") rows[0].prompt = index;
+			}
+			return [...rows, { text: "" }];
 		});
+		this.#lines = this.#rows.map(row => ` ${row.prefix ?? "  "}${row.text}`);
+		this.#metadata = new Map(
+			this.#rows.map((row, index) => [
+				index,
+				{ start: 1 + visibleWidth(row.prefix ?? "  "), text: row.text, after: row.after ?? "\n" },
+			]),
+		);
 		this.#match = undefined;
-		this.#anchor = undefined;
+		this.#selection.reset();
 	}
 
 	render(width: number, height: number): string[] {
@@ -69,23 +105,25 @@ export class SessionTranscript {
 		const footer = [...this.#footer(), ""];
 		this.#page = Math.max(0, height - footer.length - 2);
 		if (this.#prompt !== undefined) this.#reveal(this.#rows.findIndex(row => row.prompt === this.#prompt));
-		if (this.#cursor !== undefined) this.#reveal(this.#cursor);
 		this.#offset = Math.max(0, Math.min(this.#offset, this.#rows.length - Math.max(1, this.#page)));
-		const rows = this.#rows.slice(this.#offset, this.#offset + this.#page).map((row, index) => {
-			const position = this.#offset + index;
-			const marked =
-				this.#cursor !== undefined &&
-				this.#anchor !== undefined &&
-				position >= Math.min(this.#cursor, this.#anchor) &&
-				position <= Math.max(this.#cursor, this.#anchor);
-			const text = ` ${row.text}`;
-			return marked ||
-				this.#cursor === position ||
-				this.#match === position ||
-				(this.#prompt !== undefined && row.prompt === this.#prompt)
-				? theme.inverse(theme.fg("accent", text))
-				: text;
-		});
+		const visible = this.#lines.slice(this.#offset, this.#offset + this.#page);
+		const rows = this.#selection.paint(
+			visible,
+			{
+				lines: this.#lines,
+				rows: this.#metadata,
+				sourceTop: this.#offset,
+				screenRow: 2,
+				visible: visible.length,
+				width,
+				height,
+			},
+			this.#match,
+		);
+		if (this.#prompt !== undefined) {
+			const row = this.#rows.findIndex(row => row.prompt === this.#prompt) - this.#offset;
+			if (row >= 0 && row < rows.length) rows[row] = theme.inverse(theme.fg("accent", rows[row]!));
+		}
 		if (!rows.length && this.status && this.#page) rows.push(` ${safeText(this.status)}`);
 		return [
 			theme.bold(theme.fg("border", heading + "─".repeat(Math.max(0, width - heading.length)))),
@@ -110,7 +148,8 @@ export class SessionTranscript {
 		if (this.#search === "reading")
 			return ["Find · ctrl+p older · ctrl+n newer", "f3 edit · esc return · q close", ""];
 		if (this.#prompt !== undefined) return ["Browse prompts", "↑/↓ choose · enter jump", "esc back · q close"];
-		if (this.#cursor !== undefined) return ["Select transcript", "↑/↓ move · v mark · esc clear", "q close · / find"];
+		if (this.#selection.active)
+			return ["Select transcript", "↑/↓ move · v mark · y copy · esc clear", "q close · / find"];
 		return ["⌃space select", "↑/↓ scroll · pgup/pgdn page · home/end", "q close · f3 find · esc browse prompts"];
 	}
 
@@ -120,16 +159,12 @@ export class SessionTranscript {
 	}
 
 	#findMatch(direction: -1 | 1, start: number): void {
-		const query = this.#find.getValue().trim().toLowerCase();
-		this.#match = undefined;
-		if (!query) return;
-		for (let row = start; row >= 0 && row < this.#rows.length; row += direction) {
-			if (this.#rows[row].text.toLowerCase().includes(query)) {
-				this.#match = row;
-				this.#reveal(row);
-				return;
-			}
-		}
+		const ranges = findTranscriptRanges({ lines: this.#lines, rows: this.#metadata }, this.#find.getValue());
+		this.#match =
+			direction === 1
+				? ranges.find(range => range.anchor.row >= start)
+				: ranges.findLast(range => range.anchor.row <= start);
+		if (this.#match) this.#reveal(this.#match.anchor.row);
 	}
 
 	#startFind(): void {
@@ -152,8 +187,8 @@ export class SessionTranscript {
 		if (this.#search === "editing") {
 			if (escaped || matchesKey(data, "ctrl+c")) this.#exitFind();
 			else if (enter) this.#search = "reading";
-			else if (matchesKey(data, "ctrl+p")) this.#findMatch(-1, (this.#match ?? this.#offset) - 1);
-			else if (matchesKey(data, "ctrl+n")) this.#findMatch(1, (this.#match ?? this.#offset) + 1);
+			else if (matchesKey(data, "ctrl+p")) this.#findMatch(-1, (this.#match?.anchor.row ?? this.#offset) - 1);
+			else if (matchesKey(data, "ctrl+n")) this.#findMatch(1, (this.#match?.anchor.row ?? this.#offset) + 1);
 			else {
 				this.#find.handleInput(data);
 				this.#findMatch(1, 0);
@@ -173,11 +208,11 @@ export class SessionTranscript {
 			return;
 		}
 		if (this.#search === "reading" && matchesKey(data, "ctrl+p")) {
-			this.#findMatch(-1, (this.#match ?? this.#offset) - 1);
+			this.#findMatch(-1, (this.#match?.anchor.row ?? this.#offset) - 1);
 			return;
 		}
 		if (this.#search === "reading" && matchesKey(data, "ctrl+n")) {
-			this.#findMatch(1, (this.#match ?? this.#offset) + 1);
+			this.#findMatch(1, (this.#match?.anchor.row ?? this.#offset) + 1);
 			return;
 		}
 		if (this.#prompt !== undefined) {
@@ -190,33 +225,28 @@ export class SessionTranscript {
 			}
 			return;
 		}
-		if (escaped) {
-			if (this.#cursor !== undefined) {
-				if (this.#anchor !== undefined) this.#anchor = undefined;
-				else this.#cursor = undefined;
-			} else {
-				this.#prompt =
-					this.#rows.slice(this.#offset).find(row => row.prompt !== undefined)?.prompt ??
-					this.#rows.findLast(row => row.prompt !== undefined)?.prompt;
-			}
-			return;
-		}
 		if (matchesKey(data, "ctrl+space") || data === "\x00") {
-			this.#cursor = this.#offset;
-			this.#anchor = this.#cursor;
+			this.#selection.start(this.#match?.anchor);
 			return;
 		}
-		if (this.#cursor !== undefined && (matchesKey(data, "v") || matchesKey(data, "space"))) {
-			this.#anchor = this.#anchor === undefined ? this.#cursor : undefined;
+		if (
+			this.#selection.handleKey(
+				data,
+				row => this.#reveal(row),
+				() => {
+					this.#offset = Math.max(0, this.#rows.length - this.#page);
+				},
+			)
+		)
 			return;
-		}
-		if (this.#cursor !== undefined && enter) {
-			this.#cursor = undefined;
-			this.#anchor = undefined;
+		if (escaped) {
+			this.#prompt =
+				this.#rows.slice(this.#offset).find(row => row.prompt !== undefined)?.prompt ??
+				this.#rows.findLast(row => row.prompt !== undefined)?.prompt;
 			return;
 		}
 
-		const row = this.#cursor ?? this.#offset;
+		const row = this.#offset;
 		let next = row;
 		if (up || matchesKey(data, "k")) next--;
 		else if (down || matchesKey(data, "j")) next++;
@@ -229,7 +259,13 @@ export class SessionTranscript {
 		else if (matchesKey(data, "home")) next = 0;
 		else if (matchesKey(data, "end")) next = this.#rows.length - 1;
 		next = Math.max(0, Math.min(next, this.#rows.length - 1));
-		if (this.#cursor !== undefined) this.#cursor = next;
-		else this.#offset = next;
+		this.#offset = next;
+	}
+
+	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
+		if (event.wheel !== null) {
+			this.#selection.clear();
+			this.#offset = Math.max(0, this.#offset + event.wheel * 3);
+		} else this.#selection.routeMouse(event, { row: row - 2, col });
 	}
 }

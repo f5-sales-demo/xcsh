@@ -1,9 +1,11 @@
 import type { ImageContent } from "@f5-sales-demo/pi-ai";
 import { Container, Image, Markdown, padding, Spacer, visibleWidth } from "@f5-sales-demo/pi-tui";
 import type { InspectionImage } from "@f5-sales-demo/pi-tui/components/image";
+import type { MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
 import { settings } from "../../config/settings";
 import { getMarkdownTheme, theme } from "../../modes/theme/theme";
 import { resolveImageOptions } from "../../tools/render-utils";
+import { offsetTranscriptRow, safeTranscriptCopy } from "./transcript-selection";
 
 // U+2503 BOX DRAWINGS HEAVY VERTICAL — continuation bar on wrapped lines.
 const CONTINUATION_BAR = "┃";
@@ -29,6 +31,13 @@ const GUTTER_PAD = "  ";
  * leading blank spacer separates the prompt from the preceding block.
  */
 export class UserMessageComponent extends Container {
+	transcriptRows = new Map<number, MarkdownTranscriptRow>();
+	get transcriptCopyText(): string {
+		return this.#text;
+	}
+	get isPrompt(): boolean {
+		return !this.#synthetic;
+	}
 	#text: string;
 	#synthetic: boolean;
 
@@ -60,7 +69,8 @@ export class UserMessageComponent extends Container {
 			? (value: string) => theme.fg("dim", value)
 			: (value: string) => `\x1b[3m${theme.fg("userMessageText", value)}\x1b[23m`;
 		this.addChild(new Spacer(1));
-		if (this.#text.trim()) this.addChild(new Markdown(this.#text, 0, 0, getMarkdownTheme(), { color }));
+		if (this.#text.trim())
+			this.addChild(new Markdown(this.#text, 0, 0, getMarkdownTheme(), { color }, { trackTranscript: true }));
 		for (const [index, image] of this.images.entries()) {
 			this.addChild(
 				new Image(
@@ -80,6 +90,7 @@ export class UserMessageComponent extends Container {
 	}
 
 	override render(width: number): string[] {
+		this.transcriptRows.clear();
 		const contPrefix = `${CONTINUATION_BAR} `;
 		// π lives in the fixed-width gutter (see the content map below), so it
 		// does not factor into innerWidth. Only contPrefix eats content budget.
@@ -88,6 +99,17 @@ export class UserMessageComponent extends Container {
 			return [];
 		}
 		const raw = super.render(innerWidth);
+		const markdown = this.children.find(child => child instanceof Markdown);
+		if (markdown) {
+			const safe = safeTranscriptCopy(this.#text) === this.#text;
+			markdown.transcriptRows.forEach((entry, row) => {
+				if (entry)
+					this.transcriptRows.set(
+						row + 1,
+						offsetTranscriptRow(entry, GUTTER_WIDTH + visibleWidth(contPrefix), safe),
+					);
+			});
+		}
 		if (raw.length === 0) {
 			return raw;
 		}
