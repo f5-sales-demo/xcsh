@@ -175,7 +175,16 @@ describe("SelectorController native login lifecycle", () => {
 			editorContainer,
 			editor: { render: () => [] },
 			settings: fixture.settings,
-			session: { model: fixture.active, modelRegistry: fixture.registry, scopedModels: [] },
+			session: {
+				model: fixture.active,
+				modelRegistry: fixture.registry,
+				scopedModels: [],
+				getModelPickerStatus: () => ({
+					model: fixture.active,
+					manualPin: `${fixture.active.provider}/${fixture.active.id}`,
+					savedFamily: "none",
+				}),
+			},
 			ui: { terminal: { rows: 30 }, requestRender: vi.fn(), setFocus: vi.fn() },
 			oauthManualInput: new OAuthManualInputManager(),
 			showStatus: vi.fn(),
@@ -188,6 +197,7 @@ describe("SelectorController native login lifecycle", () => {
 		};
 
 		new SelectorController(ctx).showModelSelector();
+		key("\r");
 		await Bun.sleep(0);
 		type("gpt");
 		key("\x1b[B");

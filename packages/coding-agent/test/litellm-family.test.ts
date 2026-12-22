@@ -3,15 +3,21 @@ import { join } from "node:path";
 import { Agent, type StreamFn, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import { type AssistantMessage, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
-import type { TUI } from "@f5-sales-demo/pi-tui";
+import type { Component, TUI } from "@f5-sales-demo/pi-tui";
 import { TempDir } from "@f5-sales-demo/pi-utils";
 import { ModelRegistry, type ProviderDiscoveryState } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import { ModelSelectorComponent } from "../src/modes/components/model-selector";
 import { applyModelSelection } from "../src/modes/controllers/model-selection";
-import { initTheme } from "../src/modes/theme/theme";
+import { SelectorController } from "../src/modes/controllers/selector-controller";
+import { initTheme, theme } from "../src/modes/theme/theme";
+import type { InteractiveModeContext } from "../src/modes/types";
 import { RoutingCoordinator } from "../src/routing/coordinator";
-import { discoverLiteLLMFamilyModels, type LiteLLMFamilyModels } from "../src/routing/litellm-family";
+import {
+	discoverLiteLLMFamilyModels,
+	type LiteLLMFamilyModels,
+	previewLiteLLMFamilyModels,
+} from "../src/routing/litellm-family";
 import { BUILTIN_ROUTING_PRESETS } from "../src/routing/presets";
 import { createAgentSession } from "../src/sdk";
 import { AgentSession } from "../src/session/agent-session";
@@ -222,30 +228,49 @@ test("authorization and persistence failures preserve the prior conversation and
 test("the model picker previews exact routes and cancellation leaves the model untouched", async () => {
 	await initTheme();
 	const apply = vi.fn(async () => {});
-	await withFamilyFixture(async ({ registry, settings }) => {
+	await withFamilyFixture(async ({ registry, settings, session, available }) => {
+		const terminal = { rows: 12 };
 		const selector = new ModelSelectorComponent(
-			{ terminal: { rows: 30 }, requestRender: vi.fn() } as unknown as TUI,
+			{ terminal, requestRender: vi.fn() } as unknown as TUI,
 			base,
 			settings,
 			registry,
 			[],
 			vi.fn(),
 			vi.fn(),
-			{ familyPicker: { prepare: async family => (family === anthropicFamily ? claude : models), apply } },
+			{
+				familyPicker: {
+					getStatus: () => session.getModelPickerStatus(),
+					isConfigured: () => true,
+					prepare: family => previewLiteLLMFamilyModels(registry, session.sessionId, family),
+					apply,
+				},
+			},
 		);
 		try {
-			await Bun.sleep(0);
-			selector.handleInput("\x06");
-			await Bun.sleep(0);
-			const choice = Bun.stripANSI(selector.render(100).join("\n"));
+			const entry = selector.render(55);
+			const choice = Bun.stripANSI(entry.join("\n"));
+			expect(entry.length).toBeLessThanOrEqual(12);
+			expect(choice).toContain("This conversation");
+			expect(choice).toContain("Saved for new conversations");
 			expect(choice).toContain("Anthropic · LiteLLM");
 			expect(choice).toContain("OpenAI · LiteLLM");
+			expect(choice).toContain("Browse individual models…");
+			terminal.rows = 7;
+			selector.handleInput("\x1b[A");
+			expect(Bun.stripANSI(selector.render(55).join("\n"))).toContain(
+				`${theme.nav.cursor} Browse individual models…`,
+			);
+			selector.handleInput("\x1b[B");
+			terminal.rows = 30;
 			selector.handleInput("\r");
 			await Bun.sleep(0);
 			const preview = Bun.stripANSI(selector.render(100).join("\n"));
 			for (const model of Object.values(claude)) expect(preview).toContain(`anthropic/${model.id}`);
 			expect(preview).toContain("anthropic-messages");
 			expect(preview).toContain("Haiku");
+			expect(preview).toContain("Classify intent when needed");
+			expect(preview).toContain("Apply to this conversation and save as default");
 			selector.handleInput("\x1b");
 			expect(apply).not.toHaveBeenCalled();
 			selector.handleInput("\x1b[B");
@@ -257,9 +282,126 @@ test("the model picker previews exact routes and cancellation leaves the model u
 			selector.handleInput("\r");
 			await Bun.sleep(0);
 			expect(apply).toHaveBeenCalledWith(openaiFamily, models);
+
+			selector.handleInput("\x1b");
+			available.splice(available.indexOf(models.utility), 1);
+			selector.handleInput("\r");
+			await Bun.sleep(0);
+			const rejected = Bun.stripANSI(selector.render(100).join("\n"));
+			expect(rejected).toContain("Luna · Handle quick requests");
+			expect(rejected).toContain("No qualified route");
+			expect(rejected).toContain("litellm/gpt-6.2-sol");
+			expect(rejected).toContain("Check routes again");
+			selector.handleInput("\r");
+			await Bun.sleep(0);
+			expect(apply).toHaveBeenCalledTimes(1);
+			selector.handleInput("\x1b");
+			selector.handleInput("\x1b[B");
+			selector.handleInput("\r");
+			await Bun.sleep(0);
+			selector.handleInput("\t");
+			for (const key of "sonnet") selector.handleInput(key);
+			const context = selector.getNavigationContext();
+			selector.handleInput("\x06");
+			expect(Bun.stripANSI(selector.render(100).join("\n"))).toContain("Browse individual models…");
+			selector.handleInput("\x1b[A");
+			selector.handleInput("\r");
+			expect(selector.getNavigationContext()).toEqual(context);
+			selector.handleInput("\x1b");
+			expect(Bun.stripANSI(selector.render(100).join("\n"))).toContain("Saved for new conversations");
 		} finally {
 			selector.dispose();
 		}
+	});
+});
+
+test("the controller shows the committed family and saved default across answer-model changes and pending apply", async () => {
+	await initTheme();
+	await withFamilyFixture(async ({ session, settings, manager }) => {
+		await session.applyLiteLLMFamily(anthropicFamily, claude, true);
+		settings.set("routing.defaultModelFamily", openaiFamily);
+		let active: Component;
+		const showStatus = vi.fn();
+		const controller = new SelectorController({
+			session,
+			settings,
+			editor: { render: () => [] },
+			editorContainer: {
+				clear() {},
+				addChild: (component: Component) => {
+					active = component;
+				},
+			},
+			ui: { terminal: { rows: 24 }, requestRender: vi.fn(), setFocus: vi.fn() },
+			statusLine: { invalidate: vi.fn() },
+			updateEditorBorderColor: vi.fn(),
+			showStatus,
+			showError: vi.fn(),
+		} as unknown as InteractiveModeContext);
+		const render = () => Bun.stripANSI(active.render(100).join("\n"));
+		const press = (key: string) => active.handleInput?.(key);
+		const open = () => controller.showModelSelector();
+		open();
+		expect(render()).toContain("This conversation · Anthropic · LiteLLM · Auto");
+		expect(render()).toContain("Saved for new conversations · OpenAI · LiteLLM");
+		press("\x1b");
+		await session.setModelTemporary(claude.frontier);
+		session.setRoutingMode("shadow");
+		open();
+		expect(render()).toContain("This conversation · Anthropic · LiteLLM · Shadow");
+		expect(render()).toContain(`${theme.nav.cursor} Anthropic · LiteLLM`);
+		press("\x1b");
+		session.setRoutingMode("off");
+		open();
+		expect(render()).toContain("This conversation · Anthropic · LiteLLM · Routing off");
+		press("\x1b[B");
+		press("\r");
+		await Bun.sleep(0);
+		expect(render()).toContain("Routing mode · Auto");
+
+		Object.defineProperty(session, "isStreaming", { value: true, configurable: true });
+		try {
+			press("\r");
+			await Bun.sleep(0);
+			expect(showStatus).toHaveBeenLastCalledWith("OpenAI · LiteLLM will apply after this turn.");
+			open();
+			expect(render()).toContain("This conversation · Anthropic · LiteLLM · Routing off");
+			expect(render()).toContain("Model selection pending");
+		} finally {
+			Reflect.deleteProperty(session, "isStreaming");
+		}
+
+		const enteredCommit = Promise.withResolvers<void>();
+		const finishCommit = Promise.withResolvers<void>();
+		const ensureOnDisk = manager.ensureOnDisk.bind(manager);
+		vi.spyOn(manager, "ensureOnDisk").mockImplementationOnce(async () => {
+			enteredCommit.resolve();
+			await finishCommit.promise;
+			await ensureOnDisk();
+		});
+		const applyPending = session.waitForIdle();
+		try {
+			await enteredCommit.promise;
+			expect(render()).toContain("This conversation · Anthropic · LiteLLM · Routing off");
+			expect(render()).toContain("Model selection pending");
+		} finally {
+			finishCommit.resolve();
+			await applyPending;
+		}
+		expect(render()).toContain("This conversation · OpenAI · LiteLLM · Auto");
+		expect(render()).not.toContain("Model selection pending");
+		press("\x1b");
+		await applyModelSelection(session, {
+			model: base,
+			selector: `anthropic/${base.id}`,
+			scope: "conversation",
+			thinkingLevel: ThinkingLevel.Inherit,
+		});
+		open();
+		expect(render()).toContain(`This conversation · Pinned · anthropic/${base.id}`);
+		expect(render()).toContain("Saved for new conversations · OpenAI · LiteLLM");
+		expect(render()).toContain(`${theme.nav.cursor} Browse individual models…`);
+		press("\x1b");
 	});
 });
 

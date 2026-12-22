@@ -456,6 +456,8 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		await app.ready();
 		await app.wait("east-text");
 		await app.command("/model");
+		await app.wait("Browse individual models…");
+		app.send(enter);
 		await app.wait("Search all providers");
 		await edit("model", "Search all providers: ", "w", "e", "st");
 		await app.wait("west-text");
@@ -464,15 +466,13 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		app.send(esc);
 		await app.wait("Search all providers");
 		app.send(esc);
-		await app.wait("clear model search", view => {
-			const lines = view.split("\n");
-			const search = lines.findIndex(line => line.includes("Search all providers"));
-			return search >= 0 && !lines[search]?.includes("Search all providers: west");
-		});
+		await app.wait("Browse individual models…");
 		app.send(esc);
-		await app.wait("closed model", view => !view.includes("Search all providers"));
+		await app.wait("closed model", view => !view.includes("Browse individual models…"));
 
 		await app.command("/model");
+		await app.wait("Browse individual models…");
+		app.send(enter);
 		await app.wait("Search all providers");
 		app.send("west");
 		await app.wait("Search all providers: west");

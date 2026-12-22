@@ -18,6 +18,9 @@ export const LITELLM_MODEL_FAMILIES = {
 export type LiteLLMFamilyId = keyof typeof LITELLM_MODEL_FAMILIES;
 export const LITELLM_FAMILY_IDS = Object.keys(LITELLM_MODEL_FAMILIES) as LiteLLMFamilyId[];
 export type LiteLLMFamilyModels = Record<RoutingTier, Model>;
+export type LiteLLMFamilyPreview =
+	| { models: LiteLLMFamilyModels; error?: undefined; unavailable?: undefined }
+	| { models: Partial<LiteLLMFamilyModels>; error: string; unavailable: RoutingTier[] };
 export interface LiteLLMFamilySelection {
 	id: LiteLLMFamilyId;
 	tiers: RoutingPoolTiers;
@@ -78,22 +81,51 @@ export async function discoverLiteLLMFamilyModels(
 	sessionId: string,
 	family: LiteLLMFamilyId,
 ): Promise<LiteLLMFamilyModels> {
+	const preview = await previewLiteLLMFamilyModels(registry, sessionId, family);
+	if (preview.error !== undefined) throw new Error(preview.error);
+	return preview.models;
+}
+
+export async function previewLiteLLMFamilyModels(
+	registry: ModelRegistry,
+	sessionId: string,
+	family: LiteLLMFamilyId,
+): Promise<LiteLLMFamilyPreview> {
 	const provider = liteLLMFamilyProvider(registry, family);
 	if (provider) await registry.refreshProvider(provider, "online");
 	const candidates = qualifiedLiteLLMFamilyModels(registry, family);
-	const resolved = {} as LiteLLMFamilyModels;
+	const models: Partial<LiteLLMFamilyModels> = {};
+	const unavailable: RoutingTier[] = [];
 	const missing: string[] = [];
+	const unauthorized: string[] = [];
 	for (const tier of LITELLM_FAMILY_TIERS) {
 		const model = provider && newestForTier(candidates, family, tier, provider);
-		if (model) resolved[tier] = model;
-		else missing.push(LITELLM_MODEL_FAMILIES[family].tiers[tier]);
+		const label = LITELLM_MODEL_FAMILIES[family].tiers[tier];
+		if (!model) {
+			missing.push(label);
+			unavailable.push(tier);
+			continue;
+		}
+		models[tier] = model;
+		if (!(await authorizeTier(registry, sessionId, model))) {
+			unauthorized.push(`${label} (${model.id})`);
+			unavailable.push(tier);
+		}
 	}
-	if (missing.length) {
-		throw new Error(
+	const errors = [];
+	if (missing.length)
+		errors.push(
 			`LiteLLM has no live agent-qualified route for ${missing.join(", ")}. Check the gateway catalog and model audit.`,
 		);
-	}
-	return validateLiteLLMFamilyModels(registry, sessionId, family, resolved);
+	if (unauthorized.length)
+		errors.push(`LiteLLM could not authorize ${unauthorized.join(", ")}. Refresh the selection and retry.`);
+	return unavailable.length
+		? { models, unavailable, error: errors.join(" ") }
+		: { models: models as LiteLLMFamilyModels };
+}
+
+function authorizeTier(registry: ModelRegistry, sessionId: string, model: Model) {
+	return registry.getApiKey(model, sessionId).catch(() => undefined);
 }
 
 export async function validateLiteLLMFamilyModels(
@@ -116,7 +148,7 @@ export async function validateLiteLLMFamilyModels(
 		const authorized =
 			current &&
 			newestForTier([current], family, tier, current.provider) &&
-			(await registry.getApiKey(current, sessionId).catch(() => undefined));
+			(await authorizeTier(registry, sessionId, current));
 		if (!current || !authorized) {
 			throw new Error(
 				`LiteLLM could not authorize ${LITELLM_MODEL_FAMILIES[family].tiers[tier]} (${selected.id}). Refresh the selection and retry.`,

@@ -30,7 +30,7 @@ test("Enter chooses reasoning before offering scope and preselects conversation 
 	expect(onSelect).not.toHaveBeenCalled();
 	selector.handleInput("\r");
 	const scope = Bun.stripANSI(selector.render(100).join("\n"));
-	expect(scope).toContain("Use in this conversation");
+	expect(scope).toContain("Pin this model for this conversation");
 	expect(scope).toContain("Save as default");
 	expect(scope).toContain("Assign to role");
 	selector.handleInput("\r");

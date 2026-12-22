@@ -68,7 +68,8 @@ export function prepareModelSelection(session: AgentSession, selection: ModelSel
 			changesRole ||
 			changesThinkingDisplay ||
 			currentModel !== selectedModel ||
-			(selection.scope === "default" && session.settings.get("routing.defaultModelFamily") !== "none") ||
+			(selection.scope === "default" &&
+				session.settings.inspectScopes("routing.defaultModelFamily").userValue !== "none") ||
 			session.getRoutingState().manualPin !== selector,
 	};
 }
@@ -109,7 +110,6 @@ async function commitModelSelection(
 	const previousThinking = session.thinkingLevel;
 	const previousAnthropicControls = structuredClone(session.agent.anthropicControls);
 	const previousThinkingDisplay = session.settings.get("anthropic.thinkingDisplay");
-	const previousFamily = session.settings.inspectScopes("routing.defaultModelFamily").userValue;
 	const previousRoles = { ...session.settings.get("modelRoles") };
 	const contextSetting = getContextSetting(selection);
 	const previousContextTier = contextSetting ? session.settings.get(contextSetting) : undefined;
@@ -122,6 +122,14 @@ async function commitModelSelection(
 		throw new Error(`No API key for ${selector}`);
 	}
 	assertCurrent();
+	const previousFamily = session.settings.inspectScopes("routing.defaultModelFamily").userValue;
+	if (
+		scope === "default" &&
+		selection.reviewedDefaultFamily !== undefined &&
+		selection.reviewedDefaultFamily !== previousFamily
+	) {
+		throw new Error("The saved family changed. Go back and review the default again.");
+	}
 	try {
 		if (scope !== "conversation" || contextSetting) {
 			if (scope === "default" && selection.thinkingDisplay)
