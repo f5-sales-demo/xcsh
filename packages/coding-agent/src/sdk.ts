@@ -2401,7 +2401,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			// Tests and SDK consumers that don't use contexts won't reach this branch.
 		}
 
-		if (options.inputReady && refreshProvider) {
+		await session.initializeModelFamily();
+		const familyStatus = session.getModelPickerStatus();
+		if (familyStatus.familyProblem) modelFallbackMessage = familyStatus.familyProblem;
+		else if (familyStatus.family) modelFallbackMessage = undefined;
+		if (options.inputReady && refreshProvider && !familyStatus.family && !familyStatus.familyProblem) {
 			const startupThinkingLevel =
 				options.thinkingLevel ??
 				(hasThinkingEntry ? requestedThinkingLevel : (parsedSelector?.thinkingLevel ?? requestedThinkingLevel));

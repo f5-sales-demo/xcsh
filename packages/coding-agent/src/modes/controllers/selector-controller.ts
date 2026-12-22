@@ -37,10 +37,11 @@ import {
 } from "../../modes/theme/theme";
 import type { InteractiveModeContext } from "../../modes/types";
 import {
-	LITELLM_MODEL_FAMILIES,
-	liteLLMFamilyProvider,
-	previewLiteLLMFamilyModels,
-} from "../../routing/litellm-family";
+	listModelFamilyProviders,
+	MODEL_FAMILIES,
+	MODEL_FAMILY_PROVIDERS,
+	reviewModelFamily,
+} from "../../routing/model-families";
 import { type SessionInfo, SessionManager } from "../../session/session-manager";
 import { FileSessionStorage } from "../../session/session-storage";
 import { setPreferredImageProvider } from "../../tools";
@@ -54,7 +55,7 @@ import { ExtensionDashboard } from "../components/extensions";
 import { GutterBlock } from "../components/gutter-block";
 import { HistorySearchComponent } from "../components/history-search";
 import { createLoginPromptInput } from "../components/login-prompt-input";
-import { ModelSelectorComponent } from "../components/model-selector";
+import { ModelFamilySelectorComponent } from "../components/model-family-selector";
 import { OAuthSelectorComponent } from "../components/oauth-selector";
 import { PluginDashboard } from "../components/plugins";
 import { ActionInterruptedError, runReviewedAction } from "../components/reviewed-action-dialog";
@@ -73,9 +74,8 @@ import { reviewExternalUrlAction } from "../utils/open-action";
 import { dashboardPluginReadiness, runDashboardPluginSetup } from "./dashboard-plugin-setup";
 import type { LoginRecoveryAction } from "./litellm-login-flow";
 import { commitLiteLLMLogin } from "./litellm-login-transaction";
-import { GOOGLE_VERTEX_LOGIN_MODEL_CHOICE, getLoginRecommendation, type ProviderConnectedResult } from "./login-model";
+import { GOOGLE_VERTEX_LOGIN_MODEL_CHOICE } from "./login-model";
 import { buildProviderManagementOptions, getLoginOptions } from "./login-options";
-import { applyModelSelection, prepareModelSelection } from "./model-selection";
 import { runProviderConnectionFlow } from "./provider-connection-flow";
 import { getProviderDisplayName } from "./provider-presentation";
 import {
@@ -101,8 +101,6 @@ const VERTEX_MANUAL_LOGIN_TIP = "Tip: After browser sign-in, complete pairing wi
 class LoginPromptCancelled extends Error {}
 
 interface ProviderSetupOptions {
-	initialCatalog?: boolean;
-	temporaryOnly?: boolean;
 	onReturn?: () => void;
 }
 
@@ -822,129 +820,57 @@ export class SelectorController {
 		}
 	}
 
-	showModelSelector(options?: {
-		temporaryOnly?: boolean;
-		initialProvider?: string;
-		initialSearchInput?: string;
-		initialSearchCursor?: number;
-		initialSelector?: string;
-		openInitialSelection?: boolean;
-		catalogEntry?: "direct" | "from-families";
-		onCancel?: () => void;
-	}): void {
+	#modelFamilyProviders() {
+		const registry = this.ctx.session.modelRegistry;
+		const allowed = this.ctx.settings.get("modelProviderAllowlist");
+		return listModelFamilyProviders(registry, this.ctx.settings.get("disabledProviders")).filter(
+			provider =>
+				!allowed.length ||
+				allowed.includes(provider.id) ||
+				(provider.id === "litellm" &&
+					allowed.includes(registry.getLiteLLMAnthropicMessagesRoute()?.provider ?? "")),
+		);
+	}
+
+	showModelSelector(options?: { initialProvider?: string; onCancel?: () => void }): void {
 		this.showSelector(done => {
 			const session = this.ctx.session;
 			const sessionId = session.sessionId;
-			const isSelectedSession = () => this.ctx.session === session && session.sessionId === sessionId;
-			const catalogEntry =
-				options?.catalogEntry ??
-				(options?.temporaryOnly || options?.initialProvider || options?.initialSelector ? "direct" : undefined);
-			const selector = new ModelSelectorComponent(
-				this.ctx.ui,
-				session.model,
-				this.ctx.settings,
-				session.modelRegistry,
-				session.scopedModels,
-				async selection => {
-					if (this.ctx.session !== session) {
-						throw new Error("The conversation changed. Reopen the model picker to apply a selection.");
-					}
-					const prepared = prepareModelSelection(session, selection, sessionId);
-					if (!prepared) throw new Error(`Model is no longer available: ${selection.selector}`);
-					if (!prepared.hasChanges) {
-						this.ctx.showStatus(`${selection.selector} is already applied at this scope. Nothing changed.`);
-						return false;
-					}
-					const result = await applyModelSelection(
-						session,
-						prepared.target,
-						isSelectedSession,
-						error => {
-							if (isSelectedSession())
-								this.ctx.showError(error instanceof Error ? error.message : String(error));
-						},
-						() => {
-							if (!isSelectedSession()) return;
+			const current = () => this.ctx.session === session && session.sessionId === sessionId;
+			const selector = new ModelFamilySelectorComponent(this.ctx.ui, {
+				providers: this.#modelFamilyProviders(),
+				initialProvider: options?.initialProvider,
+				scope: session.scopedModels.map(({ model }) => `${model.provider}/${model.id}`),
+				getStatus: () => session.getModelPickerStatus(),
+				getMode: id => session.settings.get(MODEL_FAMILIES[id].mode),
+				prepare: id => reviewModelFamily(session.modelRegistry, sessionId, id),
+				apply: async (id, review) => {
+					const label = MODEL_FAMILIES[id].label;
+					const result = await session.scheduleModelSelection(
+						async () => {
+							if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
+							await session.applyModelFamily(id, review, true);
+							if (!current()) return;
 							this.ctx.statusLine.invalidate();
 							this.ctx.updateEditorBorderColor();
-							this.ctx.ui.requestRender();
+							this.ctx.showStatus(`${label} applied and saved as default.`);
+						},
+						error => {
+							if (current()) this.ctx.showError(error instanceof Error ? error.message : String(error));
 						},
 					);
-					const scope =
-						selection.scope === "conversation"
-							? "This conversation"
-							: selection.scope === "default"
-								? "Saved default"
-								: `Role ${selection.role}`;
-					const label = result === "pending" ? "After this turn" : scope;
-					this.ctx.showStatus(`${label}: ${selection.selector} · reasoning ${selection.thinkingLevel}`);
-					if (selection.scope !== "role") {
-						selector.dispose();
-						done();
-					}
-					this.ctx.ui.requestRender();
-					return true;
+					if (result === "pending") this.ctx.showStatus(`${label} will apply after this turn.`);
+					if (current()) done();
 				},
-				() => {
-					selector.dispose();
+				onLogin: () => {
+					done();
+					void this.#showProviderSelector("login", { onReturn: () => this.showModelSelector(options) });
+				},
+				onCancel: () => {
 					done();
 					options?.onCancel?.();
-					this.ctx.ui.requestRender();
 				},
-				{
-					...options,
-					catalogEntry,
-					currentThinkingLevel: session.thinkingLevel,
-					familyPicker: !options?.temporaryOnly
-						? {
-								getStatus: () => session.getModelPickerStatus(),
-								isConfigured: family => {
-									const provider = liteLLMFamilyProvider(session.modelRegistry, family);
-									return !!provider && session.modelRegistry.getProviderAccessState(provider).configured;
-								},
-								prepare: family => previewLiteLLMFamilyModels(session.modelRegistry, sessionId, family),
-								apply: async (family, models) => {
-									const label = LITELLM_MODEL_FAMILIES[family].label;
-									const result = await session.scheduleModelSelection(
-										async () => {
-											if (!isSelectedSession())
-												throw new Error("The conversation changed. Reopen the model picker.");
-											await session.applyLiteLLMFamily(family, models, true);
-											if (!isSelectedSession()) return;
-											this.ctx.statusLine.invalidate();
-											this.ctx.updateEditorBorderColor();
-											this.ctx.showStatus(`${label} applied and saved as default.`);
-										},
-										error => {
-											if (isSelectedSession())
-												this.ctx.showError(error instanceof Error ? error.message : String(error));
-										},
-									);
-									if (result === "pending") this.ctx.showStatus(`${label} will apply after this turn.`);
-									selector.dispose();
-									done();
-									this.ctx.ui.requestRender();
-								},
-							}
-						: undefined,
-					onLogin: () => {
-						const context = selector.getNavigationContext();
-						selector.dispose();
-						done();
-						void this.#showProviderSelector("login", {
-							initialCatalog: true,
-							temporaryOnly: options?.temporaryOnly,
-							onReturn: () =>
-								this.showModelSelector({
-									...options,
-									...context,
-									catalogEntry: catalogEntry ?? "from-families",
-									openInitialSelection: false,
-								}),
-						});
-					},
-				},
-			);
+			});
 			return { component: selector, focus: selector };
 		});
 	}
@@ -956,105 +882,52 @@ export class SelectorController {
 		reloadConnection = false,
 	): Promise<void> {
 		this.ctx.showStatus("Credentials saved. Checking connection…");
-		let refreshed = false;
+		const registry = this.ctx.session.modelRegistry;
 		try {
-			// New proxy settings and grouped routes must be loaded from disk before discovery.
-			if (reloadConnection) await this.ctx.session.modelRegistry.refresh("online");
-			else await this.ctx.session.modelRegistry.refreshProvider(provider, "online");
-			refreshed = true;
-		} catch (error) {
-			discoveryError = error instanceof Error ? error.message : String(error);
+			if (reloadConnection) await registry.refresh("offline");
+			const messages = provider === "litellm" ? registry.getLiteLLMAnthropicMessagesRoute() : undefined;
+			if (messages && messages.provider !== provider)
+				await registry.refreshProviders([provider, messages.provider], "online");
+			else await registry.refreshProvider(provider, "online");
+			const access = registry.getProviderAccessState(provider);
+			discoveryError = access.selectable ? undefined : (access.failureReason ?? "Check connection");
+		} catch {
+			discoveryError = "The connection could not be verified.";
 		}
-		const discovery = this.ctx.session.modelRegistry.getProviderDiscoveryState?.(provider);
-		const needsAudit =
-			provider === "litellm" &&
-			discovery?.models.length === 0 &&
-			(this.ctx.session.modelRegistry.getLiteLLMCatalogCount?.() ?? 0) > 0;
-		if (refreshed && discovery?.status === "ok" && !discovery.stale && (discovery.models.length > 0 || needsAudit)) {
-			discoveryError = undefined;
-		} else if (discovery) {
-			discoveryError ??=
-				discovery.error ?? (discovery.models.length === 0 ? "No models returned" : "Connection unavailable");
+		const familyProvider = MODEL_FAMILY_PROVIDERS.some(candidate => candidate.id === provider);
+		if (familyProvider && !discoveryError) {
+			this.showModelSelector({ initialProvider: provider, onCancel: options.onReturn });
+			return;
 		}
-		if (
-			!discovery &&
-			(provider === "abliteration" ||
-				!this.ctx.session.modelRegistry
-					.getAll()
-					.some(model => model.provider === provider && model.visibility !== "hide"))
-		)
-			discoveryError ??= "Connection unavailable";
-		const noModels = discovery?.status === "ok" && !discovery.stale && discovery.models.length === 0;
-		const discoverySummary = noModels ? "no models returned" : "discovery unavailable";
-		const result: ProviderConnectedResult = {
-			provider,
-			recommendation: discoveryError ? undefined : getLoginRecommendation(this.ctx.session.modelRegistry, provider),
-			discoveryError,
-		};
-		const actions = [
-			...(discoveryError
-				? [
-						{
-							label: "Retry connection",
-							description: "Check this saved connection again without changing model settings.",
-						},
-					]
-				: []),
-			...(result.recommendation
-				? [
-						{
-							label: "Use recommended model",
-							description: `${result.recommendation.label} · choose scope and reasoning next.`,
-						},
-					]
-				: []),
-			...(!discoveryError && !needsAudit
-				? [{ label: "Browse models", description: "Choose from this provider's model catalog." }]
-				: []),
-			...(needsAudit || this.ctx.hasActiveLlmProvider()
-				? [{ label: "Done", description: "Keep this connection and your current model settings." }]
-				: []),
-		];
-		const showResult = () =>
-			this.showSelector(done => {
-				const selector = new ConnectionChoiceComponent(
-					discoveryError ? "Connection saved" : "Provider connected",
-					needsAudit
-						? "LiteLLM · Run xcsh models audit --provider litellm to qualify models."
-						: `${getProviderDisplayName(provider)} · Credentials saved${discoveryError ? `; ${discoverySummary}` : ""}`,
-					actions,
-					index => {
-						done();
-						const action = actions[index]?.label;
-						if (action === "Retry connection") {
-							void this.#showProviderConnected(provider, options, undefined, reloadConnection);
-							return;
-						}
-						if (action === "Done") {
-							options.onReturn?.();
-							return;
-						}
-						this.showModelSelector({
-							initialProvider: provider,
-							temporaryOnly: options.temporaryOnly,
-							...(action === "Use recommended model" && result.recommendation
-								? {
-										initialSelector: `${result.recommendation.provider}/${result.recommendation.modelId}`,
-										openInitialSelection: true,
-									}
-								: {}),
-							onCancel: showResult,
-						});
-					},
-					() => {
-						done();
-						options.onReturn?.();
-					},
-					() => this.ctx.ui.terminal?.rows ?? 24,
-				);
-				return { component: selector, focus: selector };
-			});
-		showResult();
+		const choices = discoveryError
+			? [
+					{ label: "Retry connection", description: "Check the saved connection again." },
+					{ label: "Open /login", description: "Review or update the provider credentials." },
+					{ label: "Done", description: "Keep the connection and current selection." },
+				]
+			: [{ label: "Done", description: "Provider credentials saved." }];
+		this.showSelector(done => {
+			const close = () => {
+				done();
+				options.onReturn?.();
+			};
+			const selector = new ConnectionChoiceComponent(
+				discoveryError ? "Connection saved" : "Provider connected",
+				`${getProviderDisplayName(provider)} · ${discoveryError ?? "Credentials saved"}`,
+				choices,
+				index => {
+					done();
+					const action = choices[index]?.label;
+					if (action === "Retry connection")
+						void this.#showProviderConnected(provider, options, undefined, reloadConnection);
+					else if (action === "Open /login") void this.#showProviderSelector("login", options);
+					else options.onReturn?.();
+				},
+				close,
+				() => this.ctx.ui.terminal?.rows ?? 24,
+			);
+			return { component: selector, focus: selector };
+		});
 	}
 
 	async #promptLoginValue(prompt: OAuthPrompt): Promise<string> {
@@ -2462,24 +2335,23 @@ export class SelectorController {
 						},
 						{
 							rows: () => this.ctx.ui.terminal?.rows ?? 24,
+							canChooseModel: selectedProvider =>
+								mode === "login" &&
+								MODEL_FAMILY_PROVIDERS.some(provider => provider.id === selectedProvider) &&
+								this.#modelFamilyProviders().some(provider => provider.id === selectedProvider),
 							onChooseModel: selectedProvider => {
 								closeSelector();
-								this.showModelSelector({
-									initialProvider: selectedProvider,
-									temporaryOnly: options.temporaryOnly,
-									onCancel: showProviderSelector,
-								});
+								this.showModelSelector({ initialProvider: selectedProvider, onCancel: showProviderSelector });
 							},
 							initialCatalog:
-								options.initialCatalog ||
-								(mode === "login" &&
-									registry.getConfiguredProviderIds().size === 0 &&
-									providers.every(
-										option =>
-											option.action === "add-provider" ||
-											(registry.getProviderAccessState(option.id).credentialSource === "keyless" &&
-												!registry.authStorage.hasAuth(option.id)),
-									)),
+								mode === "login" &&
+								registry.getConfiguredProviderIds().size === 0 &&
+								providers.every(
+									option =>
+										option.action === "add-provider" ||
+										(registry.getProviderAccessState(option.id).credentialSource === "keyless" &&
+											!registry.authStorage.hasAuth(option.id)),
+								),
 							providers,
 							catalogProviders: getLoginOptions().map(option => ({ ...option, providerIds: [option.id] })),
 							getAccessState: provider => this.ctx.session.modelRegistry.getProviderAccessState?.(provider),

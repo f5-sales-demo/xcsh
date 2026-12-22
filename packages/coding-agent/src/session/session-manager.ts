@@ -2229,7 +2229,7 @@ export class SessionManager {
 		);
 	}
 
-	async #writeEntriesAtomically(entries: FileEntry[]): Promise<void> {
+	async #writeEntriesAtomically(entries: FileEntry[], beforeCommit?: () => void): Promise<void> {
 		if (!this.#sessionFile) return;
 		const dir = path.resolve(this.#sessionFile, "..");
 		const tempPath = path.join(dir, `.${path.basename(this.#sessionFile)}.${Snowflake.next()}.tmp`);
@@ -2241,6 +2241,7 @@ export class SessionManager {
 			await writer.flush();
 			await writer.fsync();
 			await writer.close();
+			beforeCommit?.();
 			await this.storage.rename(tempPath, this.#sessionFile);
 		} catch (err) {
 			try {
@@ -3047,6 +3048,67 @@ export class SessionManager {
 		};
 		this.#appendEntry(entry);
 		return entry.id;
+	}
+
+	/** Persist an explicit family change as one journal update. */
+	async commitModelFamily(
+		model: string,
+		thinking: string | undefined,
+		state: unknown,
+		isCurrent: () => boolean,
+	): Promise<void> {
+		const entries: (ModelChangeEntry | ThinkingLevelChangeEntry | CustomEntry)[] = [];
+		const timestamp = new Date().toISOString();
+		const nextEntry = () => ({
+			id: generateId({ has: id => this.#byId.has(id) || entries.some(entry => entry.id === id) }),
+			parentId: entries.at(-1)?.id ?? this.#leafId,
+			timestamp,
+		});
+		const stage = () => {
+			entries.push({ ...nextEntry(), type: "model_change", model, role: "routing_switch" });
+			entries.push({ ...nextEntry(), type: "thinking_level_change", thinkingLevel: thinking ?? null });
+			entries.push({
+				...nextEntry(),
+				type: "custom",
+				customType: "routing_event",
+				data: { type: "routing_family_state", state },
+			});
+		};
+		const publish = () => {
+			for (const entry of entries) {
+				this.#fileEntries.push(entry);
+				this.#byId.set(entry.id, entry);
+				this.#leafId = entry.id;
+			}
+		};
+		if (!this.persist || !this.#sessionFile) {
+			stage();
+			publish();
+			return;
+		}
+		let failure: unknown;
+		await this.#queuePersistTask(async () => {
+			await this.#closePersistWriterInternal();
+			const originalLeaf = this.#leafId;
+			stage();
+			try {
+				const updated = await Promise.all(
+					[...this.#fileEntries, ...entries].map(entry => prepareEntryForPersistence(entry, this.#blobStore)),
+				);
+				await this.#writeEntriesAtomically(updated, () => {
+					if (!isCurrent() || this.#leafId !== originalLeaf)
+						throw new Error("The conversation changed. Reopen the model picker and try again.");
+				});
+				publish();
+				this.#needsFullRewriteOnNextPersist = false;
+				this.#flushed = true;
+				this.#ensuredOnDisk = true;
+			} catch (error) {
+				// An unsuccessful atomic replacement leaves the previous journal usable.
+				failure = error;
+			}
+		});
+		if (failure) throw failure;
 	}
 
 	/**

@@ -172,6 +172,29 @@
       "mergedPr": "#4358"
     },
     {
+      "id": "model-family-provider-choices",
+      "surface": "/model",
+      "source": "packages/coding-agent/src/modes/components/model-family-selector.ts",
+      "sinks": [
+        "selectorFrame",
+        "selectorRow",
+        "selectorProse"
+      ],
+      "category": "mixed prose and compact selections",
+      "policy": "truncate-with-full-detail",
+      "detailView": true,
+      "reproductionWidth": 55,
+      "fixture": "Grouped LiteLLM routes and two subscribed providers in a short terminal.",
+      "status": "verified",
+      "issue": "#6397",
+      "tests": [
+        "packages/coding-agent/test/model-family-selector.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-model-selection.test.ts"
+      ],
+      "terminalUat": "",
+      "mergedPr": ""
+    },
+    {
       "id": "models-compact-rows",
       "surface": "/models",
       "source": "packages/coding-agent/src/modes/components/model-selector.ts",
