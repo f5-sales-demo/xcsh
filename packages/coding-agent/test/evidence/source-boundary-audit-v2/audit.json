@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d43cafa24b5bd08038ac03f69292d3560ea27570",
-  "fingerprint": "7f5b3a3afc5be11d2cdd99e5d4d78cc0b3eeeee0ed3d41a9894c6c1221d753d9",
+  "revision": "9da536c04ac1919755072a8212f4ea90f71ba18b",
+  "fingerprint": "864e6f93ec43873a5a7084ce0c4cea96ddca5b5b638a1eeaba2c7490239eac82",
   "counts": {
-    "total": 277,
-    "components": 121,
+    "total": 278,
+    "components": 122,
     "integrations": 156
   },
   "audits": [
@@ -6211,6 +6211,27 @@
         "packages/coding-agent/test/slash-command-parity-ledger.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/media-message.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/modes/components/model-family-selector.ts",
+      "kind": "component",
+      "ownership": "caller-owned-draft",
+      "domain": "foundation",
+      "sha256": "60761f7d798095109c230031487d72ce2b29b602956ee25084de603f418786f9",
+      "exports": [
+        "ModelFamilySelectorComponent"
+      ],
+      "interactionSignals": [
+        "render",
+        "keyboard-input",
+        "cancellation-callback",
+        "terminal-control"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/model-family-selector.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/model-family-selector.ts is individually classified as caller-owned-draft in the foundation domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/components/model-selector.ts",
