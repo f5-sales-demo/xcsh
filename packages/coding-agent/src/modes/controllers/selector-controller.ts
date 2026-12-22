@@ -36,7 +36,11 @@ import {
 	theme,
 } from "../../modes/theme/theme";
 import type { InteractiveModeContext } from "../../modes/types";
-import { discoverLiteLLMFamilyModels, LITELLM_MODEL_FAMILIES } from "../../routing/litellm-family";
+import {
+	LITELLM_MODEL_FAMILIES,
+	liteLLMFamilyProvider,
+	previewLiteLLMFamilyModels,
+} from "../../routing/litellm-family";
 import { type SessionInfo, SessionManager } from "../../session/session-manager";
 import { FileSessionStorage } from "../../session/session-storage";
 import { setPreferredImageProvider } from "../../tools";
@@ -825,12 +829,16 @@ export class SelectorController {
 		initialSearchCursor?: number;
 		initialSelector?: string;
 		openInitialSelection?: boolean;
+		catalogEntry?: "direct" | "from-families";
 		onCancel?: () => void;
 	}): void {
 		this.showSelector(done => {
 			const session = this.ctx.session;
 			const sessionId = session.sessionId;
 			const isSelectedSession = () => this.ctx.session === session && session.sessionId === sessionId;
+			const catalogEntry =
+				options?.catalogEntry ??
+				(options?.temporaryOnly || options?.initialProvider || options?.initialSelector ? "direct" : undefined);
 			const selector = new ModelSelectorComponent(
 				this.ctx.ui,
 				session.model,
@@ -885,35 +893,40 @@ export class SelectorController {
 				},
 				{
 					...options,
+					catalogEntry,
 					currentThinkingLevel: session.thinkingLevel,
-					familyPicker:
-						!options?.temporaryOnly && !session.scopedModels.length
-							? {
-									prepare: family => discoverLiteLLMFamilyModels(session.modelRegistry, sessionId, family),
-									apply: async (family, models) => {
-										const label = LITELLM_MODEL_FAMILIES[family].label;
-										const result = await session.scheduleModelSelection(
-											async () => {
-												if (!isSelectedSession())
-													throw new Error("The conversation changed. Reopen the model picker.");
-												await session.applyLiteLLMFamily(family, models, true);
-												if (!isSelectedSession()) return;
-												this.ctx.statusLine.invalidate();
-												this.ctx.updateEditorBorderColor();
-												this.ctx.showStatus(`${label} applied and saved as default.`);
-											},
-											error => {
-												if (isSelectedSession())
-													this.ctx.showError(error instanceof Error ? error.message : String(error));
-											},
-										);
-										if (result === "pending") this.ctx.showStatus(`${label} will apply after this turn.`);
-										selector.dispose();
-										done();
-										this.ctx.ui.requestRender();
-									},
-								}
-							: undefined,
+					familyPicker: !options?.temporaryOnly
+						? {
+								getStatus: () => session.getModelPickerStatus(),
+								isConfigured: family => {
+									const provider = liteLLMFamilyProvider(session.modelRegistry, family);
+									return !!provider && session.modelRegistry.getProviderAccessState(provider).configured;
+								},
+								prepare: family => previewLiteLLMFamilyModels(session.modelRegistry, sessionId, family),
+								apply: async (family, models) => {
+									const label = LITELLM_MODEL_FAMILIES[family].label;
+									const result = await session.scheduleModelSelection(
+										async () => {
+											if (!isSelectedSession())
+												throw new Error("The conversation changed. Reopen the model picker.");
+											await session.applyLiteLLMFamily(family, models, true);
+											if (!isSelectedSession()) return;
+											this.ctx.statusLine.invalidate();
+											this.ctx.updateEditorBorderColor();
+											this.ctx.showStatus(`${label} applied and saved as default.`);
+										},
+										error => {
+											if (isSelectedSession())
+												this.ctx.showError(error instanceof Error ? error.message : String(error));
+										},
+									);
+									if (result === "pending") this.ctx.showStatus(`${label} will apply after this turn.`);
+									selector.dispose();
+									done();
+									this.ctx.ui.requestRender();
+								},
+							}
+						: undefined,
 					onLogin: () => {
 						const context = selector.getNavigationContext();
 						selector.dispose();
@@ -921,7 +934,13 @@ export class SelectorController {
 						void this.#showProviderSelector("login", {
 							initialCatalog: true,
 							temporaryOnly: options?.temporaryOnly,
-							onReturn: () => this.showModelSelector({ ...options, ...context, openInitialSelection: false }),
+							onReturn: () =>
+								this.showModelSelector({
+									...options,
+									...context,
+									catalogEntry: catalogEntry ?? "from-families",
+									openInitialSelection: false,
+								}),
 						});
 					},
 				},

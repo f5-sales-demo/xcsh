@@ -439,7 +439,7 @@ export class Settings {
 			[role]: modelId,
 		});
 		this.#modified.add(`modelRoles.${role}`);
-		if (role === "default" && this.get("routing.defaultModelFamily") !== "none") {
+		if (role === "default" && this.inspectScopes("routing.defaultModelFamily").userValue !== "none") {
 			this.set("routing.defaultModelFamily", "none");
 		}
 		this.#rebuildMerged();

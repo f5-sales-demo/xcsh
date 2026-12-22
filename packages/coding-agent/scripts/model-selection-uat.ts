@@ -177,12 +177,16 @@ async function command(text: string) {
 	await keys("Enter");
 }
 async function openPicker() {
-	// Escape first clears a search, then closes the current picker.
-	for (let attempt = 0; attempt < 2 && (await rendered()).includes("Models:"); attempt++) {
+	for (let attempt = 0; attempt < 3 && (await rendered()).includes("Choose a model"); attempt++) {
 		await keys("Escape");
 		await Bun.sleep(150);
 	}
 	await command("/model");
+	await wait("family choices", text => text.includes("Browse individual models…"));
+	for (let attempt = 0; attempt < 2 && !/[❯>] Browse individual models/.test(await rendered()); attempt++) {
+		await keys("Down");
+	}
+	await keys("Enter");
 	await wait("open picker", text => text.includes("Models:") && text.includes("Actions") && text.includes("Ctrl+R:"));
 }
 async function assertRefreshGeometry(label: string) {
@@ -271,7 +275,7 @@ try {
 			}
 			await wait("selected reasoning", text => /[❯>] Low/.test(text));
 			await keys("Enter");
-			await wait("scope", text => text.includes("Scope") && text.includes("Use in this conversation"));
+			await wait("scope", text => text.includes("Scope") && text.includes("Pin this model for this conversation"));
 		};
 		for (const provider of ["uat-cloud-a", "uat-cloud-b", "ollama", "uat-cloud-a"]) {
 			const selector = `${provider}/uat-model`;
@@ -433,7 +437,12 @@ try {
 		}
 		for (let i = 0; i < 6; i++) {
 			const text = await rendered();
-			if (!text.includes("Choose a model") && !reasoning(text) && !text.includes("Use in this conversation")) break;
+			if (
+				!text.includes("Choose a model") &&
+				!reasoning(text) &&
+				!text.includes("Pin this model for this conversation")
+			)
+				break;
 			await keys("Escape");
 		}
 		const beforeFailureProbe = receipts.length;
