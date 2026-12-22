@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .common import AcceptanceError, Json, require, text_content, write_json
+from .common import AcceptanceError, Json, compact, require, text_content, write_json
 from .quota import configure_litellm
 from .xc_api_live_lab import (
     NAME,
@@ -124,12 +124,6 @@ def screen(pane, source="visible"):
         "pane", "read", pane, "--source", source, "--format", "text", "--raw", *options
     )
     return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw)
-
-
-def compact(text):
-    """Normalize visual wrapping and Markdown punctuation for answer checks."""
-    labels = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
-    return " ".join(re.findall(r"\w+", labels.casefold()))
 
 
 def card_has_evidence(visible, evidence):
@@ -369,7 +363,7 @@ def audit_actor_verified(expected, answer, results):
     return False
 
 
-def verify_audit_assertions(turn, answer, calls, actual, results):
+def verify_audit_assertions(pane, turn, answer, calls, actual, results):
     """Require audit-specific facts in addition to the general wire and display checks."""
     checks = {}
     if isinstance(turn, CompoundAuditTurn):
@@ -379,8 +373,15 @@ def verify_audit_assertions(turn, answer, calls, actual, results):
         )
         checks["compoundAudit"] = True
     if isinstance(turn, AuditRecordsTurn):
-        require(
-            audit_records_verified(turn.audit_records, actual, results),
+        wait(
+            lambda: audit_records_verified(
+                turn.audit_records,
+                actual,
+                results,
+                answer,
+                screen(pane, "recent-unwrapped"),
+            ),
+            5,
             "verified USER aggregation buckets or coverage differed from the independent read",
         )
         require(
@@ -429,7 +430,7 @@ def turn_result(pane, prompt, turn, entries, wire, earlier):
     )
     actual = [entry for entry in wire if not entry.get("blocked")]
     check_requests(turn, answer, actual, earlier, results)
-    audit_checks = verify_audit_assertions(turn, answer, calls, actual, results)
+    audit_checks = verify_audit_assertions(pane, turn, answer, calls, actual, results)
     if turn.scope:
         require(
             all(dispatch_observed(entry, results) for entry in actual),
@@ -440,15 +441,16 @@ def turn_result(pane, prompt, turn, entries, wire, earlier):
             "the model attempted a request outside its admitted scope",
         )
     retain_verified_requests(earlier, actual, results)
-    tail = compact(answer).split()[-9:]
-    wait(
-        lambda: any(
-            " ".join(tail) in compact(screen(pane, source))
-            for source in ("visible", "recent-unwrapped")
-        ),
-        5,
-        "final answer not visible in the rendered TUI",
-    )
+    if not isinstance(turn, AuditRecordsTurn):
+        tail = " ".join(compact(answer).split()[-9:])
+        wait(
+            lambda: any(
+                tail in compact(screen(pane, source))
+                for source in ("visible", "recent-unwrapped")
+            ),
+            5,
+            "final answer not visible in the rendered TUI",
+        )
     cursors = {
         cursor
         for entry in [*earlier, *actual]
@@ -729,7 +731,7 @@ def run_case(args, lab, turns, prompts, root):
     return rows
 
 
-def parse_arguments(argv, *, cases=LIVE_CONVERSATIONS):
+def parse_arguments(argv, *, cases=None):
     """Validate the managed host, exact artifact and designated scope arguments."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", type=Path, required=True)
@@ -740,7 +742,11 @@ def parse_arguments(argv, *, cases=LIVE_CONVERSATIONS):
     parser.add_argument("--model", default="litellm/gpt-6.2-sol")
     parser.add_argument("--start")
     parser.add_argument("--end")
-    parser.add_argument("--case", choices=cases, action="append")
+    parser.add_argument(
+        "--case",
+        choices=LIVE_CONVERSATIONS if cases is None else cases,
+        action="append",
+    )
     parser.add_argument(
         "--preflight",
         action="store_true",

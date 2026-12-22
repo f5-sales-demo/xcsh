@@ -7,6 +7,10 @@ import contextlib
 import re
 from collections import Counter
 
+from .common import compact
+
+ACCOUNT_LABEL = re.compile(r"#[A-Z0-9]{4}#")
+
 
 def compound_scope_matches(expected, audit):
     """Require the exact window and scope in the requested or returned operation."""
@@ -118,7 +122,7 @@ def compound_call_filters_match(expected, audit, report):
     label = actors[0]
     return (
         isinstance(label, str)
-        and bool(re.fullmatch(r"#[a-zA-Z0-9]+#", label))
+        and bool(ACCOUNT_LABEL.fullmatch(label))
         and {change.get("actor") for change in report["changes"]} == {label}
         and (report.get("filters") or {}).get("actors") == actors
         and compound_filters_match(expected, audit, label)
@@ -155,29 +159,61 @@ def compound_events_match(expected, report):
     )
 
 
-def audit_buckets_match(expected, rows):
-    """Match visible labels exactly and reconcile the counts of distinct masked buckets."""
-    remaining = expected.copy()
-    masked = []
-    seen = set()
-    for row in rows:
-        label, count = row["key"], int(row["count"])
-        if label in seen:
-            return False
-        seen.add(label)
-        if label in remaining:
-            if remaining.pop(label) != count:
+def rendered_audit_buckets(expected, buckets, answer, rendered):
+    """Bind masked journal labels to the exact recorded users displayed in the answer."""
+    screen = compact(rendered)
+    if expected == buckets:
+        return compact(answer) in screen
+    if len(expected) != len(buckets):
+        return False
+    clear = expected.keys() & buckets.keys()
+    if any(expected[key] != buckets[key] for key in clear):
+        return False
+    masked = {key: buckets[key] for key in buckets.keys() - clear}
+    if any(not ACCOUNT_LABEL.fullmatch(key) for key in masked):
+        return False
+
+    recorded = sorted(expected.keys() - clear, key=lambda key: (-len(key), key))
+    markers = {key: f"xcshauditaccount{index}end" for index, key in enumerate(recorded)}
+    if any(marker in screen for marker in markers.values()):
+        return False
+    literals = "|".join(map(re.escape, recorded))
+    with_labels = re.sub(
+        rf"(?<![\w.@+/-])(?:{literals})(?![\w@+/-]|\.[\w-])",
+        lambda match: f" {markers[match.group()]} ",
+        rendered,
+    )
+    return masked_bucket_answer(expected, masked, markers, answer, compact(with_labels))
+
+
+def masked_bucket_answer(expected, masked, markers, answer, rendered):
+    """Check the whole answer and require a distinct displayed identity per label."""
+    names: dict[str, str] = {}
+    pattern = []
+    for piece in re.split(r"(#[A-Z0-9]{4}#)", answer):
+        if piece in names:
+            pattern.append(f"(?P={names[piece]})")
+        elif piece in masked:
+            choices = [
+                marker
+                for key, marker in markers.items()
+                if expected[key] == masked[piece]
+            ]
+            if not choices:
                 return False
-        elif re.fullmatch(r"#[A-Z0-9]{4}#", label):
-            masked.append(count)
-        else:
-            return False
-    return Counter(masked) == Counter(remaining.values())
+            names[piece] = f"account{len(names)}"
+            pattern.append(f"(?P<{names[piece]}>{'|'.join(sorted(choices))})")
+        elif words := compact(piece):
+            pattern.append(re.escape(words))
+    if names.keys() != masked.keys():
+        return False
+    match = re.search(rf"(?<!\w){' '.join(pattern)}(?!\w)", rendered)
+    return bool(match and len(set(match.groups())) == len(masked))
 
 
-def audit_records_verified(expected, actual, results):
-    """Correlate the canonical USER aggregation with its exact independently observed buckets."""
-    if len(actual) != 1:
+def audit_records_verified(expected, actual, results, answer, rendered):
+    """Correlate the canonical USER aggregation with its independent buckets."""
+    if len(actual) != 1 or len(results) != 1:
         return False
     wire = actual[0]
     groups = (wire.get("body") or {}).get("aggs") or {}
@@ -186,17 +222,18 @@ def audit_records_verified(expected, actual, results):
     name, request_group = next(iter(groups.items()))
     if request_group != {"field_aggregation": {"field": "USER", "topk": 100}}:
         return False
-    for result in results:
-        detail = result.get("details") or {}
-        if not wire.get("requestId") or wire["requestId"] != detail.get("requestId"):
-            continue
-        aggregate = detail.get("auditAggregation") or {}
-        group = (aggregate.get("aggs") or {}).get(name) or {}
-        with contextlib.suppress(ValueError, TypeError, KeyError):
-            if (
-                int(aggregate["total_hits"]) == expected.total
-                and group.get("coverage") == expected.coverage
-                and audit_buckets_match(expected.buckets, group["buckets"])
-            ):
-                return True
+    detail = results[0].get("details") or {}
+    if not wire.get("requestId") or wire["requestId"] != detail.get("requestId"):
+        return False
+    aggregate = detail.get("auditAggregation") or {}
+    group = (aggregate.get("aggs") or {}).get(name) or {}
+    with contextlib.suppress(ValueError, TypeError, KeyError):
+        rows = group["buckets"]
+        buckets = {bucket["key"]: int(bucket["count"]) for bucket in rows}
+        return (
+            len(buckets) == len(rows)
+            and (int(aggregate["total_hits"]), group.get("coverage"))
+            == (expected.total, expected.coverage)
+            and rendered_audit_buckets(expected.buckets, buckets, answer, rendered)
+        )
     return False

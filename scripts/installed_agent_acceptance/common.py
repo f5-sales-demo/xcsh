@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import pathlib
+import re
 from typing import Any, NoReturn
 
 
@@ -98,6 +99,12 @@ SCENARIOS = [
     "provider-missing-tool",
 ]
 NEGATIVE_SCENARIOS = set(SCENARIOS[-3:])
+
+
+def compact(text: str) -> str:
+    """Normalize visual wrapping and Markdown punctuation for answer checks."""
+    labels = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    return " ".join(re.findall(r"\w+", labels.casefold()))
 
 
 def text_content(message: Json) -> str:

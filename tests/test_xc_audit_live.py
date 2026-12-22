@@ -16,7 +16,9 @@ from scripts.installed_agent_acceptance.xc_api_live_lab import (
     Expected,
 )
 from scripts.installed_agent_acceptance.xc_audit_live import compound_evidence
-from scripts.installed_agent_acceptance.xc_audit_live_proof import audit_buckets_match
+from scripts.installed_agent_acceptance.xc_audit_live_proof import (
+    rendered_audit_buckets,
+)
 
 
 class AuditActorAcceptanceTest(unittest.TestCase):
@@ -218,28 +220,59 @@ class CompoundAuditAcceptanceTest(unittest.TestCase):
                 },
             }
         }
-        assert audit_records_verified(expected, wire, [result])
-        assert not audit_records_verified(expected, [*wire, *wire], [result])
+        answer = "4 records. Partial coverage. operator@example.test: 3."
+        assert audit_records_verified(expected, wire, [result], answer, answer)
         assert not audit_records_verified(
-            expected, [{**wire[0], "requestId": "unrelated"}], [result]
+            expected, [*wire, *wire], [result], answer, answer
         )
+        assert not audit_records_verified(
+            expected, [{**wire[0], "requestId": "unrelated"}], [result], answer, answer
+        )
+        group = result["details"]["auditAggregation"]["aggs"]["users"]
+        group["buckets"].append(group["buckets"][0])
+        assert not audit_records_verified(expected, wire, [result], answer, answer)
+        group["buckets"].pop()
         result["details"]["auditAggregation"]["aggs"]["users"]["coverage"] = "complete"
-        assert not audit_records_verified(expected, wire, [result])
+        assert not audit_records_verified(expected, wire, [result], answer, answer)
 
-    def test_reconciles_masked_buckets_while_binding_visible_labels(self):
-        expected = {"alex": 5, "priya": 3, "operator": 3}
-        alex = {"key": "alex", "count": "5"}
-        first = {"key": "#AB12#", "count": "3"}
-        second = {"key": "#CD34#", "count": "3"}
-        assert audit_buckets_match(expected, [alex, first, second])
-        assert not audit_buckets_match(expected, [alex, first, first])
-        assert not audit_buckets_match(expected, [alex, first])
-        assert not audit_buckets_match(
-            expected, [alex, first, {**second, "count": "4"}]
+    def test_masked_bucket_labels_must_resolve_in_the_settled_answer(self):
+        expected = {"first.last@example.test": 3, "worker@example.test": 1}
+        buckets = {"#AA11#": 3, "#BB22#": 1}
+        journal = "**4 records**, complete.\n#AA11#: 3, #BB22#: 1."
+        displayed = (
+            "4 records, complete.\nfirst.last@example.test: 3, worker@example.test: 1."
         )
-        assert not audit_buckets_match(
-            expected, [{**alex, "key": "unknown"}, first, second]
+        assert rendered_audit_buckets(expected, buckets, journal, displayed)
+        assert not rendered_audit_buckets(expected, buckets, journal, journal)
+        assert not rendered_audit_buckets(
+            expected, buckets, journal, displayed.replace("first.last", "first-last")
         )
-        assert not audit_buckets_match(
-            expected, [{**alex, "count": "3"}, {**first, "count": "5"}, second]
+        assert not rendered_audit_buckets(
+            expected,
+            buckets,
+            journal,
+            displayed.replace("first.last", "imposter.first.last"),
+        )
+        assert not rendered_audit_buckets(
+            expected, {"#AA11#": 1, "#BB22#": 3}, journal, displayed
+        )
+        assert not rendered_audit_buckets(
+            expected,
+            buckets,
+            journal,
+            displayed.replace("worker@example.test", "first.last@example.test"),
+        )
+
+    def test_distinct_labels_with_equal_counts_require_distinct_displayed_users(self):
+        expected = {"first@example.test": 2, "second@example.test": 2}
+        buckets = {"#AA11#": 2, "#BB22#": 2}
+        journal = "#AA11#: 2; #BB22#: 2."
+        assert rendered_audit_buckets(
+            expected, buckets, journal, "second@example.test: 2; first@example.test: 2."
+        )
+        assert not rendered_audit_buckets(
+            expected,
+            buckets,
+            journal,
+            "second@example.test: 2; second@example.test: 2.",
         )
