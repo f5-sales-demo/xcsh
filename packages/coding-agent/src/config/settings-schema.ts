@@ -618,11 +618,17 @@ export const SETTINGS_SCHEMA = {
 
 	"routing.defaultModelFamily": {
 		type: "enum",
-		values: ["none", "litellm/openai"] as const,
+		values: ["none", "litellm/openai", "litellm/anthropic"] as const,
 		default: "none",
 	},
 
 	"routing.litellmOpenAiMode": {
+		type: "enum",
+		values: ["off", "shadow", "auto"] as const,
+		default: "auto",
+	},
+
+	"routing.litellmAnthropicMode": {
 		type: "enum",
 		values: ["off", "shadow", "auto"] as const,
 		default: "auto",

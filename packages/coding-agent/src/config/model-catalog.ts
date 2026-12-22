@@ -29,18 +29,22 @@ export function parseAutomaticModelSelector(selector: string): { provider: strin
 	return { provider, family };
 }
 
+type CatalogModel = Pick<Model, "provider" | "id" | "litellmAudit">;
+
 export function findAutomaticModel<T>(
 	selector: string,
 	candidates: readonly T[],
-	describe: (candidate: T) => {
-		provider: string;
-		id: string;
-		litellmAudit?: Model["litellmAudit"];
-	},
+	describe: (candidate: T) => CatalogModel,
 ): T | undefined {
 	const parsed = parseAutomaticModelSelector(selector);
-	if (!parsed) return undefined;
-	const { provider, family } = parsed;
+	return parsed && findNewestFamilyModel(parsed, candidates, describe);
+}
+
+export function findNewestFamilyModel<T>(
+	{ provider, family }: { provider: string; family: string },
+	candidates: readonly T[],
+	describe: (candidate: T) => CatalogModel,
+): T | undefined {
 	let selected: { candidate: T; version: string; date: string } | undefined;
 	for (const candidate of candidates) {
 		const model = describe(candidate);

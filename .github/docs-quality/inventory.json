@@ -1415,9 +1415,9 @@
             "source-authority"
           ],
           "legacyConceptIds": [],
-          "purpose": "Explain how to inspect and save the LiteLLM OpenAI family and control routing.",
-          "readerQuestion": "How do I use the newest qualified Luna, Terra, and Sol routes as one family?",
-          "text": "How do I select the OpenAI family on LiteLLM?"
+          "purpose": "Explain how to preview and save the LiteLLM Anthropic and OpenAI families and control routing.",
+          "readerQuestion": "How do I select and control a family of qualified models on LiteLLM?",
+          "text": "How do I select a model family on LiteLLM?"
         },
         {
           "evidence": [

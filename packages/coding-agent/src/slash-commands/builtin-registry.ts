@@ -2202,7 +2202,12 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					const settings = ctx.settings;
 					const mode = res.newMode;
 					const setting = session.getRoutingModeSetting();
-					const modeLabel = status.profile === "litellm/openai" ? "LiteLLM OpenAI routing mode" : "Routing mode";
+					const familyModeLabels = {
+						"routing.litellmOpenAiMode": "LiteLLM OpenAI routing mode",
+						"routing.litellmAnthropicMode": "LiteLLM Anthropic routing mode",
+						"routing.mode": "Routing mode",
+					};
+					const modeLabel = familyModeLabels[setting];
 					const current = session.getRoutingStatus();
 					if (
 						settings.inspectScopes(setting).userValue === mode &&
