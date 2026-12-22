@@ -276,7 +276,7 @@ CATALOG_PROMPTS = {
     (
         "31",
         0,
-    ): "Give me a configuration audit timeline for shop during the incident, using one-row pages.",
+    ): "Start the configuration audit activity timeline for shop during the incident, using one-row pages. Stop after the initial bounded scan so I can ask you to continue.",
     ("31", 1): "Continue the original one-row audit query from the saved cursor.",
     (
         "31",

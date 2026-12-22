@@ -74,6 +74,20 @@ def exchanges(turn):
 
 
 class AuditCatalogTests(unittest.TestCase):
+    def test_denied_audit_answer_can_explain_the_missing_attribution(self):
+        turn = audit_case("audit-39").turns[1]
+        assert all(
+            matches(
+                fact,
+                "The denied query doesn't establish whether a change occurred or who made it.",
+            )
+            for fact in turn.facts
+        )
+        assert not all(
+            matches(fact, "The query identified who made the change.")
+            for fact in turn.facts
+        )
+
     def test_retention_edge_accepts_explicit_coverage_of_the_full_window(self):
         turn = audit_case("audit-23").turns[1]
         assert turn.calls[0].evidence == "complete"
