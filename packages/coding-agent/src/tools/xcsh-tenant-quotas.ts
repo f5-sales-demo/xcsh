@@ -1,21 +1,33 @@
 import type { AgentTool, AgentToolResult } from "@f5-sales-demo/pi-agent-core";
 import type { AssistantMessage, ToolResultMessage } from "@f5-sales-demo/pi-ai";
 import { Text } from "@f5-sales-demo/pi-tui";
-import { type Static, Type } from "@sinclair/typebox";
+import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { renderQuotaCard } from "../modes/components/tenant-quota-report";
 import { captureXcshToolExecution } from "../services/context-execution";
 import { constrainQuotaArguments } from "../services/tenant-quota-intent";
 import { formatTenantQuotaSummary } from "../services/tenant-quota-report";
-import { queryTenantQuotas, type TenantQuotaReport, tenantQuotaToolIntent } from "../services/tenant-quotas";
+import {
+	queryTenantQuotas,
+	type TenantQuotaQuery,
+	type TenantQuotaReport,
+	tenantQuotaToolIntent,
+} from "../services/tenant-quotas";
 import { XCSH_NAMESPACE } from "../services/xcsh-env";
 import type { ToolSession } from "./index";
+
+const objectCount = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 
 const schema = Type.Object(
 	{
 		key: Type.Optional(Type.String()),
 		category: Type.Optional(Type.Union([Type.Literal("objects"), Type.Literal("resources"), Type.Literal("apis")])),
-		count: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+		count: Type.Optional(objectCount),
+		checks: Type.Optional(
+			Type.Array(Type.Object({ key: Type.String(), count: objectCount }, { additionalProperties: false }), {
+				minItems: 2,
+			}),
+		),
 		followUp: Type.Optional(Type.Boolean()),
 		verifyLimits: Type.Optional(Type.Boolean()),
 		inventoryNamespace: Type.Optional(Type.String()),
@@ -29,14 +41,14 @@ export class XcshTenantQuotasTool implements AgentTool<typeof schema> {
 	readonly name = "xcsh_tenant_quotas";
 	readonly label = "Tenant quotas";
 	readonly description =
-		"F5 quota by exact key. count for capacity. followUp after /tenant-quotas or chat. inventoryNamespace on request.";
+		"F5 quota by exact key. Use count for one capacity check or checks for several object keys and counts. Follow up after /tenant-quotas or chat. Use inventoryNamespace on request.";
 	readonly parameters = schema;
 	readonly strict = false;
 	readonly concurrency = "exclusive";
 
 	constructor(private readonly session: ToolSession) {}
 
-	async execute(_id: string, params: Static<typeof schema>, signal?: AbortSignal): Promise<QuotaToolResult> {
+	async execute(_id: string, params: TenantQuotaQuery, signal?: AbortSignal): Promise<QuotaToolResult> {
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		const owner = this.session.getSessionManager?.();
 		const question = this.session.getActiveHumanQuestion?.();

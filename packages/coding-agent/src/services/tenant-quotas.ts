@@ -12,7 +12,13 @@ import { resolveTenantQuotaIntent, type TenantQuotaIntent } from "./tenant-quota
 import { assertDelegatedRequest } from "./xcsh-delegated-access";
 import { deriveTenantFromUrl, XCSH_API_TOKEN, XCSH_API_URL, XCSH_NAMESPACE } from "./xcsh-env";
 
+export interface TenantQuotaCheck {
+	key: string;
+	count: number;
+}
+
 export interface TenantQuotaQuery {
+	checks?: readonly TenantQuotaCheck[];
 	key?: string;
 	category?: QuotaCategory;
 	count?: number;
@@ -98,12 +104,29 @@ export interface TenantQuotaReport {
 	limits?: QuotaEndpoint;
 	verifyLimits?: boolean;
 	count?: number;
+	checks?: readonly TenantQuotaCheck[];
 	key?: string;
 	category?: QuotaCategory;
 	inventory?: { namespace: string; count?: number; more?: boolean; status?: number };
 }
 
 export function validateTenantQuotaQuery(query: TenantQuotaQuery): string | undefined {
+	if (query.checks !== undefined) {
+		if (
+			query.key !== undefined ||
+			query.count !== undefined ||
+			query.followUp ||
+			query.inventoryNamespace !== undefined ||
+			(query.category && query.category !== "objects") ||
+			query.checks.length < 2 ||
+			new Set(query.checks.map(check => check.key)).size !== query.checks.length ||
+			query.checks.some(check => !keyPattern.test(check.key))
+		)
+			return "Provide distinct exact object quota keys for the capacity checks.";
+		if (query.checks.some(check => !Number.isSafeInteger(check.count) || check.count < 1))
+			return "Use a positive safe integer for each requested object count.";
+	}
+
 	if (query.key !== undefined && !keyPattern.test(query.key)) return "Which exact quota key should I check?";
 	if (query.category !== undefined && !QUOTA_CATEGORIES.includes(query.category))
 		return "Choose objects, resources, or apis for the quota category.";
@@ -133,6 +156,8 @@ export async function queryTenantQuotas(
 	const previous = conversation?.last;
 	let query = input;
 	if (input.followUp && previous) {
+		if (previous.checks && !input.key && (!input.category || input.count !== undefined))
+			return { clarification: "Which exact object quota key should I check?" };
 		const newSelection =
 			(input.key !== undefined && input.key !== previous.key) ||
 			(input.category !== undefined && input.category !== previous.category);
@@ -141,7 +166,7 @@ export async function queryTenantQuotas(
 			: { key: previous.key, category: previous.category, count: previous.count, ...input, followUp: false };
 	}
 	if (query.followUp) return { clarification: "Which quota and quantity should I check in the active tenant?" };
-	if (query.count !== undefined) query = { ...query, category: query.category ?? "objects" };
+	if (query.count !== undefined || query.checks) query = { ...query, category: query.category ?? "objects" };
 	if (query.inventoryNamespace !== undefined) query = { ...query, category: query.category ?? "objects" };
 	const invalidQuery = validateTenantQuotaQuery(query);
 	if (invalidQuery) return { clarification: invalidQuery };
@@ -168,12 +193,14 @@ export async function queryTenantQuotas(
 					delegated ? url => assertDelegatedRequest(apiBase, url) : undefined,
 				)
 			: undefined;
-	const evidence = await readTenantQuotas(apiBase, transport, { ...query, signal });
+	const checks = query.checks;
+	const keys = checks && new Set(checks.map(check => check.key));
+	const evidence = await readTenantQuotas(apiBase, transport, { ...query, keys: keys && [...keys], signal });
 	signal?.throwIfAborted();
 	const categories = query.category ? [query.category] : QUOTA_CATEGORIES;
 	const rows = categories.flatMap(category =>
 		[...evidence.rows[category].values()]
-			.filter(row => query.key === undefined || row.key === query.key)
+			.filter(row => (keys ? keys.has(row.key) : query.key === undefined || row.key === query.key))
 			.sort((a, b) => a.key.localeCompare(b.key)),
 	);
 	if (query.key && !query.category && new Set(rows.map(row => row.category)).size > 1)
@@ -205,7 +232,7 @@ export async function queryTenantQuotas(
 	const completeness =
 		evidence.usage.status !== 200
 			? "Usage unavailable"
-			: absent.length || unknown || (query.key && rows.length === 0)
+			: absent.length || unknown || (query.key && rows.length === 0) || (keys && rows.length < keys.size)
 				? "Partial quota data"
 				: "Complete for the returned counters";
 	if (
@@ -233,6 +260,7 @@ export async function queryTenantQuotas(
 			limits: evidence.limits,
 			verifyLimits: query.verifyLimits,
 			count: query.count,
+			...(checks ? { checks } : {}),
 			key: query.key,
 			category: query.category,
 			inventory,

@@ -20,7 +20,7 @@ import { settings } from "../../config/settings";
 import { computeEditDiff, computeHashlineDiff, computePatchDiff, type DiffError, type DiffResult } from "../../edit";
 import { usablePluginView } from "../../extensibility/presentation-validity";
 import { theme } from "../../modes/theme/theme";
-import { quotaPressureSummary, quotaReportFromToolResult } from "../../services/tenant-quota-report";
+import { quotaDecision, quotaPressureSummary, quotaReportFromToolResult } from "../../services/tenant-quota-report";
 import { questionToolRecap } from "../../shared-interactions/answer-recap";
 import { BASH_DEFAULT_PREVIEW_LINES } from "../../tools/bash";
 import { stripInternalArgs } from "../../tools/json-tree";
@@ -728,7 +728,7 @@ export class ToolExecutionComponent extends Container {
 				: undefined;
 		const lines = quota
 			? [
-					`Tenant quotas · ${quotaPressureSummary(quota.rows, true)}`,
+					`Tenant quotas · ${quota.checks ? quotaDecision(quota)[0] : quotaPressureSummary(quota.rows, true)}`,
 					...(quota.completeness.startsWith("Complete") ? [] : [quota.completeness]),
 				].flatMap(text => wrapTextWithAnsi(safeToolText(text).replaceAll(" · ", theme.sep.dot), width))
 			: [truncateToWidth(summary, width)];

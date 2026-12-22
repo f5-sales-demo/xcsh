@@ -561,3 +561,67 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 		fetcher.mockRestore();
 	}
 });
+
+const compoundChecks = [
+	{ key: "healthcheck", count: 3 },
+	{ key: "origin_pool", count: 2 },
+];
+
+test("prepares multiple exact capacity checks without treating create instructions as quota checks", () => {
+	for (const question of [
+		"Can I add 3 health checks and 2 origin pools?",
+		"Would three healthchecks and two origin pools fit?",
+		"Check capacity for 3 healthchecks and 2 origin pools.",
+	]) {
+		expect(resolveTenantQuotaIntent(question, undefined, undefined)).toEqual({
+			query: { checks: compoundChecks, category: "objects" },
+		});
+	}
+	expect(resolveTenantQuotaIntent("Add 3 healthchecks and 2 origin pools.", undefined, undefined)).toBeUndefined();
+	expect(
+		resolveTenantQuotaIntent("Can I add 3 healthchecks and 2 origin pools, then create them?", undefined, undefined),
+	).toBeUndefined();
+	expect(resolveTenantQuotaIntent("Can I add 0 healthchecks and 2 origin pools?", undefined, undefined)).toMatchObject(
+		{ clarification: "Use a positive safe integer for the requested object count." },
+	);
+});
+
+test("a compound capacity report shares one observation and captures all requested verdicts", async () => {
+	const requests: string[] = [];
+	const original = spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+		const url = new URL(String(input));
+		requests.push(`${init?.method} ${url.pathname}`);
+		return Response.json({
+			objects: {
+				healthcheck: { usage: { current: 3 }, limit: { maximum: 6 } },
+				origin_pool: { usage: { current: 4 }, limit: { maximum: 5 } },
+				namespace: { usage: { current: 1 }, limit: { maximum: 10 } },
+			},
+		});
+	}) as typeof fetch);
+	try {
+		const query = { category: "objects", checks: compoundChecks } as const;
+		const report = await queryTenantQuotas(snapshot("alpha", "demo", "normal"), query);
+		expect(requests).toEqual([`GET ${QUOTA_USAGE_PATH}`]);
+		expect(report).toMatchObject({
+			report: { checks: compoundChecks, rows: [{ key: "healthcheck" }, { key: "origin_pool" }] },
+		});
+		if (!("report" in report)) throw new Error(report.clarification);
+		const summary = formatTenantQuotaSummary(report.report);
+		expect(summary).toContain("healthcheck · Fits · Requested 3 · Available 3 · Shortfall 0");
+		expect(summary).toContain("origin_pool · Insufficient capacity · Requested 2 · Available 1 · Shortfall 1");
+	} finally {
+		original.mockRestore();
+	}
+});
+
+test("keeps capacity, limits and the explicit inventory namespace in a single check", () => {
+	for (const question of [
+		"Can I add 3 healthchecks, compare usage against configured limits, and count healthchecks visible in Demo-A?",
+		"Can I add 3 health checks and compare against configured limits and show health check inventory in namespace Demo-A?",
+	]) {
+		expect(resolveTenantQuotaIntent(question, undefined, undefined, "different")).toEqual({
+			query: { key: "healthcheck", category: "objects", count: 3, verifyLimits: true, inventoryNamespace: "Demo-A" },
+		});
+	}
+});
