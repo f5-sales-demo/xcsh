@@ -57,7 +57,7 @@ function setup(configured: string[], initialProvider?: string, rows = 30, width 
 			providers,
 			initialProvider,
 			scope: [],
-			getStatus: () => ({ mode: "auto", savedFamily: "none", launchModel: false, pending: false }),
+			getStatus: () => ({ mode: "auto", savedFamily: "none", launchModel: false, pending: false, fastMode: false }),
 			getMode: () => "auto",
 			prepare,
 			apply,

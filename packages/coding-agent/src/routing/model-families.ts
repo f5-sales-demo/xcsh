@@ -12,7 +12,7 @@ import {
 	validateLiteLLMFamilyModels,
 } from "./litellm-family";
 import { SUBSCRIPTION_ROUTING_PROFILES, type SubscriptionRoutingProfile } from "./subscription-profiles";
-import type { RoutingPoolTiers } from "./types";
+import type { RoutingMode, RoutingPoolTiers } from "./types";
 
 export const MODEL_FAMILY_IDS = ["litellm/anthropic", "litellm/openai", "openai-codex/openai"] as const;
 export type ModelFamilyId = (typeof MODEL_FAMILY_IDS)[number];
@@ -35,6 +35,12 @@ export const MODEL_FAMILIES = {
 		subscription: SUBSCRIPTION_ROUTING_PROFILES["openai-codex"],
 	},
 } as const;
+
+export const ROUTING_MODE_LABELS = { auto: "Auto", shadow: "Shadow", off: "Off" } satisfies Record<RoutingMode, string>;
+
+export function formatModelFamily(family: ModelFamilyId, mode: RoutingMode): string {
+	return `${MODEL_FAMILIES[family].label} · ${ROUTING_MODE_LABELS[mode]}`;
+}
 
 export interface ModelFamilyProvider {
 	id: string;
