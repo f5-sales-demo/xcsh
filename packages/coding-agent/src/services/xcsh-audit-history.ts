@@ -305,6 +305,7 @@ async function scanAudit(
 	let details: XcshApiToolDetails | undefined;
 	let readable = progress.scanned > 0;
 	let exhausted = false;
+	let limited = false;
 	for (let page = 0; page < PAGE_LIMIT; page++) {
 		const cursor = progress.cursor;
 		const route = cursor ? `${path}/scroll` : path;
@@ -323,12 +324,16 @@ async function scanAudit(
 						scroll: true,
 					},
 		);
+		if (result.limited) {
+			limited = true;
+			break;
+		}
 		details ??= result.details;
 		const total = auditMatching(result.body?.total_hits);
 		pages.push({ path: route, status: result.status, requestId: result.details?.requestId, matching: total });
 		progress.cursor = undefined;
-		if (result.limited || !result.body || result.status < 200 || result.status >= 300) {
-			problems.add(result.limited ? "request limit" : readProblem(result.status, !!cursor));
+		if (!result.body || result.status < 200 || result.status >= 300) {
+			problems.add(readProblem(result.status, !!cursor));
 			break;
 		}
 		if (total === undefined) problems.add("unavailable total");
@@ -371,7 +376,9 @@ async function scanAudit(
 		progress.cursor = result.body.scroll_id;
 		progress.expires = Date.now() + CURSOR_LIFETIME;
 	}
-	const gaps = [...problems, ...(progress.cursor ? ["page limit" as const] : [])];
+	const gaps = [...problems];
+	if (limited) gaps.push("request limit");
+	else if (progress.cursor) gaps.push("page limit");
 	return {
 		details,
 		scan: {

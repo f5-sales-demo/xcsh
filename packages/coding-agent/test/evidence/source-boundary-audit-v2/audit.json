@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "f94e7a9508b78788fb592c4edc2204f2e343ac52",
-  "fingerprint": "f6968703e8a05bc119a51d70d99aa8c32486f867c1a8e80812b3d5e42897a0ea",
+  "revision": "34dfebe2330d86bedce60854b440cfe28b576359",
+  "fingerprint": "6004f22a596c84ff2c17ab18e7bd614960002e47de335e5a9c07fcbf4c381427",
   "counts": {
     "total": 277,
     "components": 121,
@@ -8446,7 +8446,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "825eb180438d6179b6e424c45fd3711db9fe7759aff98ab09758b0be422814b6",
+      "sha256": "8e243dcdf5d06ad5728aaa99ffd06647e228e3a161942a16bc9e3fac622c329a",
       "exports": [
         "TenantQuotaReportAction",
         "TenantQuotaReportComponent",
@@ -11182,7 +11182,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "4940651735f5c1421faea3ed46e6edd2099e2ac8754deb9801fd4f1f7f4682df",
+      "sha256": "90106d0698d3b10bc492a0437d3ad554080ca094b1d1b40ce4ce0746ae9edc2e",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -17868,7 +17868,6 @@
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
         "packages/coding-agent/test/system-prompt-templates.test.ts",
         "packages/coding-agent/test/system-prompt-workspace-boundary.test.ts",
-        "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/terraform-skill.test.ts",
         "packages/coding-agent/test/theme-auto-detection.test.ts",

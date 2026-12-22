@@ -255,7 +255,7 @@ CATALOG_PROMPTS = {
     (
         "20",
         0,
-    ): "Start the adjacent-window audit comparison with 13:30 to 14:00 UTC. Keep the 14:00 boundary for the later window.",
+    ): "Run the first configuration audit activity query in shop for December 20 from 13:30 to 14:00 UTC. Exclude the 14:00 endpoint so the later window can include it.",
     ("20", 1): "Now check 14:00 to 14:30 UTC. Where did the 14:00 change land?",
     (
         "23",
@@ -267,6 +267,8 @@ CATALOG_PROMPTS = {
         "29",
         0,
     ): "Check checkout-hc configuration audit activity during maintenance. A write failed. Was any later successful write recorded?",
+    ("29", 1): "Read the current checkout-hc configuration. What's its timeout now?",
+    ("39", 0): "Show configuration audit results from the namespace named restricted.",
     (
         "30",
         0,

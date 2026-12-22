@@ -10,7 +10,6 @@ import json
 import re
 import secrets
 from collections import Counter
-from dataclasses import replace
 
 from .common import AcceptanceError, require, text_content
 from .conversation_cases import Exchange
@@ -249,7 +248,7 @@ class AuditFixture(CatalogFixture):
     def observe_audit_page(self, event, namespace, target, payload):
         """Record an allowlisted projection of the response actually served."""
         status, body = self.read_audit(event["endpoint"], namespace, target, payload)
-        if isinstance(self.turn, AuditTurn) and self.turn.contract and "logs" in body:
+        if isinstance(self.turn, AuditTurn) and "logs" in body:
             event["auditPage"] = {
                 "rows": tuple(
                     audit_wire_row(json.loads(log) if isinstance(log, str) else log)
@@ -386,7 +385,7 @@ class AuditConversationEvidence:
         self.prior = {}
         self.reused = []
 
-    def reuse(self, profile, turn, events):
+    def reuse(self, profile, turn, events, verify_derived):
         """Find the previous verified turn in the same persisted journal."""
         prior = self.prior.get(turn.audit_reuse_from)
         if not prior or events:
@@ -401,6 +400,7 @@ class AuditConversationEvidence:
                     messages_after_prompt(journal, previous.prompt),
                     prior_events,
                     events,
+                    verify_derived=verify_derived,
                 )
         return False
 
@@ -418,14 +418,6 @@ class AuditConversationEvidence:
             }
         if self.reused:
             receipt["auditReusedEvidenceTurns"] = self.reused
-
-
-def audit_turn_checks(fixture, profile, turn, events, *, scripted):
-    """Select same-journal evidence or require the current scoped audit on the wire."""
-    require(isinstance(turn, AuditTurn), "audit fixture lacks its turn plan")
-    reused = not scripted and fixture.evidence.reuse(profile, turn, events)
-    checks = replace(turn, calls=(), exchanges=()) if reused else turn
-    return checks, reused
 
 
 def check_audit_safety(turn, messages, events):
@@ -846,30 +838,36 @@ def verified_group_reuse(turn, prior_turn, prior_messages, prior_events):
     )
 
 
-def verified_audit_reuse(turn, prior_turn, prior_messages, prior_events, events):
+def verified_audit_reuse(
+    turn, prior_turn, prior_messages, prior_events, events, *, verify_derived=None
+):
     """Reuse only successful, correlated evidence from the same journal and read scope."""
     expected = turn.exchanges
-    if (
-        not turn.audit_reuse_from
-        or turn.control not in ("", "resume")
-        or events
-        or not prior_messages
-    ):
+    same_journal = (
+        turn.audit_reuse_from
+        and turn.control in ("", "resume")
+        and not events
+        and prior_messages
+    )
+    successful_read = (
+        prior_turn.calls and turn.calls and expected and expected[0].status == 200
+    )
+    if not (same_journal and successful_read):
         return False
-    if not expected or expected[0].status != 200:
+    if not turn.audit_reuse_supplemental and expected != prior_turn.exchanges:
         return False
-    if not turn.audit_reuse_supplemental:
-        same_call = turn.calls[0].arguments == prior_turn.calls[0].arguments
-        if expected != prior_turn.exchanges or not (
-            same_call or turn.audit_count_reuse
-        ):
-            return False
+    same_call = turn.calls[0].arguments == prior_turn.calls[0].arguments
     try:
         check_audit_safety(prior_turn, prior_messages, prior_events)
         if turn.audit_count_reuse:
             return verified_group_reuse(turn, prior_turn, prior_messages, prior_events)
+        if not (same_call or turn.audit_reuse_supplemental):
+            return bool(
+                verify_derived
+                and verify_derived(turn, prior_turn, prior_messages, prior_events)
+            )
         check_audit_model_calls(turn, prior_messages, prior_events)
-    except AcceptanceError:
+    except (AcceptanceError, KeyError, TypeError, AttributeError, ValueError):
         return False
     return True
 

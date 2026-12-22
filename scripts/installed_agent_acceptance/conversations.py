@@ -65,11 +65,10 @@ from .xc_audit_cases import (
     audit_case,
     score_cases,
 )
-from .xc_audit_evidence import VerifiedAudit, evaluate_recorded_turn
+from .xc_audit_evidence import VerifiedAudit, audit_turn_checks, evaluate_recorded_turn
 from .xc_audit_fixture import (
     AuditFixture,
     audit_safety_violations,
-    audit_turn_checks,
     check_audit_model_calls,
     check_audit_wire,
     describe_audit_evidence,

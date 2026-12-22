@@ -274,7 +274,7 @@ class AuditCatalogTests(unittest.TestCase):
         assert not all(matches(fact, unsupported) for fact in turn.facts)
 
     def test_two_complete_histories_can_prove_the_same_bounded_timeline(self):
-        turn = audit_case("audit-10").turns[0]
+        turn = audit_case("audit-04").turns[0]
         messages, events = exchanges(turn)
         wanted = turn.calls[0].arguments["audit"]
         for index, resource_selector in enumerate(wanted["resources"]):
@@ -285,7 +285,7 @@ class AuditCatalogTests(unittest.TestCase):
                 "endTime": wanted["endTime"],
                 **resource_selector,
             }
-            messages[index * 2 + 1]["content"][0]["text"] = "14:00:00Z was recorded"
+            messages[index * 2 + 1]["content"][0]["text"] = "checkout-hc was recorded"
             messages[index * 2 + 1]["details"]["audit"] = {"coverage": "complete"}
         check_audit_model_calls(turn, messages, events)
         with self.assertRaises(AcceptanceError):

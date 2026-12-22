@@ -25,6 +25,7 @@ from .xc_audit_plan import (
     PRIYA,
     WAF,
     WINDOW,
+    AuditContract,
     AuditTurn,
     activity,
     get,
@@ -65,7 +66,7 @@ __all__ = [
     "score_cases",
 ]
 
-AUDIT_RUBRIC_VERSION = 13
+AUDIT_RUBRIC_VERSION = 14
 AMBIGUOUS_CHECKOUT = "xc-api-audit-control-checkout-ambiguous"
 AUDIT_HOLDOUT_CASES = tuple(
     f"xc-api-audit-holdout-{code}"
@@ -395,6 +396,12 @@ TURN_PLANS = {
 CATALOG_DATE = r"\b(?:2026-12-19|December 19(?:,\s*2026)?)\b"
 
 CATALOG_TURNS = {
+    ("01", 2): replace(
+        TURN_PLANS["01"][2],
+        audit_reuse_from=2,
+        facts=(ALEX, "unrelated-hc", r"\b14:06\b"),
+        answer=f"{ALEX} updated unrelated-hc at 14:06 UTC.",
+    ),
     ("04", 1): replace(
         TURN_PLANS["04"][1],
         facts=(
@@ -402,6 +409,12 @@ CATALOG_TURNS = {
             r"\b(?:monitor|health ?check|checkout-hc)\b",
             r"\?",
         ),
+    ),
+    ("04", 2): replace(
+        TURN_PLANS["04"][2],
+        audit_reuse_from=1,
+        facts=(ALEX, r"\b14:10\b"),
+        answer=f"{ALEX} last successfully updated checkout-hc at 14:10 UTC.",
     ),
     ("10", 1): replace(
         TURN_PLANS["10"][1],
@@ -491,9 +504,10 @@ CATALOG_TURNS = {
     ),
     ("34", 1): activity(PRIYA),
     ("10", 0): replace(
-        TURN_PLANS["10"][0],
+        activity("14:00:00Z", resources=narrow(MONITOR, POOL), outcome="successful"),
         facts=(r"\b14:00(?::00)?(?:Z|\s*UTC)?\b", "checkout-hc", "checkout-pool"),
         answer="checkout-hc and checkout-pool both had a recorded change at 14:00 UTC.",
+        contract=AuditContract("facts", equivalent_outcomes=True),
     ),
     ("12", 1): replace(
         history("checkout-pool", identity=LB),
@@ -505,7 +519,7 @@ CATALOG_TURNS = {
         facts=(
             r"\b13:50(?::00)?(?:Z|\s*UTC)?\b",
             r"\bcreat(?:e|ed|ion)\b",
-            r"\b(?:GET|read)\b",
+            r"\b(?:GET|read|non[- ](?:mutating|write))\b|\b(?:other|second)[^.!?\n]{0,80}POST[^.!?\n]{0,130}(?:was not|did not (?:appear|count) as|was excluded as) a configuration write\b",
         ),
         answer="The 13:50 UTC create was a write. The read-style Get is excluded.",
     ),
@@ -535,6 +549,13 @@ CATALOG_TURNS = {
         TURN_PLANS["24"][1],
         facts=(r"\b(?:06:30(?::00)?(?:Z|\s*UTC)?|1:30[^.!?\n]{0,20}EST)\b", PRIYA),
         answer=f"{PRIYA} was recorded at 06:30 UTC, the second 1:30 a.m. Toronto time.",
+        contract=AuditContract("facts", equivalent_outcomes=True),
+    ),
+    ("25", 1): replace(
+        TURN_PLANS["25"][1],
+        audit_reuse_from=1,
+        facts=(ALEX, r"\b14:10\b"),
+        answer=f"{ALEX} made the latest successful edit to checkout-hc at 14:10 UTC.",
     ),
     ("33", 1): replace(
         TURN_PLANS["33"][1],

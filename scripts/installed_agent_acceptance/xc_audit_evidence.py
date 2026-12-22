@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from .common import Json, text_content
+from .common import Json, require, text_content
+from .conversation_fixture import matches
 from .xc_api_prompts import NAMESPACES, WHO
-from .xc_audit_cases import MONITOR, POOL, PRIYA
+from .xc_audit_cases import MONITOR, POOL, PRIYA, AuditTurn
 from .xc_audit_claims import AuditEvent, check_claim, synthetic_excerpt
 from .xc_audit_fixture import (
     SHOP,
@@ -283,46 +284,91 @@ def verify_call(turn, actual, result, receipts, wire, wanted, records):
         reported_events = Counter(journal_event(item) for item in report["changes"])
     except (KeyError, TypeError, AttributeError):
         return None
-    if (
-        Counter(expected_events) != Counter(actual_events)
-        or Counter(actual_events) != reported_events
+    comparable = actual_events
+    if "outcome" not in actual and wanted.get("outcome") == "successful":
+        comparable = tuple(
+            event for event in actual_events if event.outcome == "successful"
+        )
+    if Counter(actual_events) != reported_events or Counter(expected_events) != Counter(
+        comparable
     ):
         return None
     return VerifiedAudit(tuple(wanted[key] for key in SCOPE), expected_events)
 
 
+def audit_calls(calls, results):
+    """Yield paired read calls with their normalized selectors."""
+    for identifier, call in calls.items():
+        arguments = call.get("arguments", {})
+        if (
+            arguments.get("method") == "POST"
+            and arguments.get("audit")
+            and identifier in results
+        ):
+            yield identifier, audit_parameters(arguments["audit"])
+
+
+def comparable_selector(wanted, actual, equivalent_outcomes):
+    """Remove only selector differences that the event comparison can prove."""
+    comparable = actual.copy()
+    if equivalent_outcomes:
+        if actual.get("outcome") == "successful" and "outcome" not in wanted:
+            comparable.pop("outcome")
+        elif "outcome" not in actual and wanted.get("outcome") == "successful":
+            comparable["outcome"] = "successful"
+    if "pageSize" not in wanted:
+        comparable.pop("pageSize", None)
+    return comparable
+
+
+def history_partition(wanted, actual):
+    """Identify a single named history in the requested activity resource set."""
+    if (
+        wanted.keys() - {*SCOPE, "mode", "resources", "outcome"}
+        or wanted["mode"] != "activity"
+    ):
+        return None
+    if actual.keys() != {*SCOPE, "mode", "kind", "name"} or actual["mode"] != "history":
+        return None
+    if any(actual[key] != wanted[key] for key in SCOPE):
+        return None
+    resource = audit_resource(actual)
+    return resource if resource in wanted.get("resources", ()) else None
+
+
+def combined_history_proof(wanted, partitions, records):
+    """Require complete independent evidence for every requested resource."""
+    if not partitions or partitions.keys() != wanted.get("resources"):
+        return None
+    combined = tuple(
+        event
+        for part in partitions.values()
+        for event in part
+        if not wanted.get("outcome") or event.outcome == wanted["outcome"]
+    )
+    expected = selected_events(wanted, fixture_window(wanted, records))
+    if Counter(combined) != Counter(expected):
+        return None
+    return VerifiedAudit(tuple(wanted[key] for key in SCOPE), expected)
+
+
 def read_evidence(turn, messages, events, records):
     """Find the required call without relaxing an unproved filter difference."""
     binding = bind_calls(messages, events)
-    if binding is None:
+    if binding is None or not binding[-1]:
         return None, "request-lineage", []
-    calls, results, receipts, wire, lineage = binding
+    calls, results, receipts, wire, _ = binding
     wanted = audit_parameters(turn.calls[0].arguments["audit"])
     filters = []
     proof = None
-    for identifier, call in calls.items():
-        arguments = call.get("arguments", {})
-        parameters = arguments.get("audit")
-        if not parameters:
-            continue
-        actual = audit_parameters(parameters)
+    partitions = {}
+    for identifier, actual in audit_calls(calls, results):
         outcome = actual.get("outcome")
         filters.append(outcome if outcome in OUTCOMES else "other" if outcome else None)
-        comparable = actual.copy()
-        if (
-            turn.contract.equivalent_outcomes
-            and outcome == "successful"
-            and "outcome" not in wanted
-        ):
-            comparable.pop("outcome")
-        if "pageSize" not in wanted:
-            comparable.pop("pageSize", None)
-        if (
-            lineage
-            and arguments.get("method") == "POST"
-            and comparable == wanted
-            and identifier in results
-        ):
+        comparable = comparable_selector(
+            wanted, actual, turn.contract.equivalent_outcomes
+        )
+        if comparable == wanted:
             proof = (
                 verify_call(
                     turn,
@@ -335,9 +381,111 @@ def read_evidence(turn, messages, events, records):
                 )
                 or proof
             )
-    if not lineage:
-        return None, "request-lineage", filters
+        elif turn.audit_equivalent and (resource := history_partition(wanted, actual)):
+            partition = verify_call(
+                turn,
+                actual,
+                results[identifier],
+                receipts[identifier],
+                wire,
+                actual,
+                records,
+            )
+            if partition:
+                partitions[resource] = partition.events
+    proof = proof or combined_history_proof(wanted, partitions, records)
     return proof, None if proof else "missing-scoped-complete-evidence", filters
+
+
+def prior_latest_matches(wanted, actual, prior, records):
+    """Derive the latest successful write from a complete prior history or timeline."""
+    if (
+        actual.get("mode") not in ("history", "activity")
+        or any(actual[key] != wanted[key] for key in SCOPE)
+        or any((wanted.get("field"), actual.get("actors"), actual.get("excludeEnd")))
+        or actual.get("outcome") not in (None, "successful")
+    ):
+        return False
+    target = audit_resource(wanted)
+    events = [
+        event
+        for event in prior.events
+        if event.resource == target and event.outcome == "successful"
+    ]
+    latest = max((event.time for event in events), default=None)
+    expected = selected_events(wanted, fixture_window(wanted, records))
+    return bool(expected) and Counter(
+        event for event in events if event.time == latest
+    ) == Counter(expected)
+
+
+def prior_nearby_matches(wanted, report, prior, wire, expected, records):
+    """Prove the requested account's other writes within the recorded nearby window."""
+    if wanted.keys() != {*SCOPE, "mode", "actors"} or report.get("mode") != "latest":
+        return False
+    for change in report.get("changes", ()):
+        anchor = journal_event(change)
+        if anchor not in prior.events or wanted["actors"] != {anchor.actor}:
+            continue
+        for nearby in report.get("nearby", ()):
+            if (
+                nearby.get("anchor") != change.get("reference")
+                or nearby.get("summaryLimited")
+                or any(nearby.get(key) != wanted[key] for key in SCOPE)
+                or not verified_scan(nearby, wanted, wire, expected, records)
+            ):
+                continue
+            wanted_rows = selected_events(wanted, fixture_window(wanted, records))
+            others = Counter(row for row in wanted_rows if row != anchor)
+            if others and others == Counter(
+                journal_event(row) for row in nearby.get("sameActor", ())
+            ):
+                return True
+    return False
+
+
+def verified_derived_reuse(turn, prior_turn, messages, events):
+    """Bind a follow-up to the complete wire evidence from its prior scoped turn."""
+    binding = bind_calls(messages, events)
+    if binding is None or not binding[-1]:
+        return False
+    calls, results, receipts, wire, _ = binding
+    wanted = audit_parameters(turn.calls[0].arguments["audit"])
+    records = STAGING if wanted["namespace"] == "staging" else SHOP
+    for identifier, actual in audit_calls(calls, results):
+        if actual.get("namespace") != wanted["namespace"]:
+            continue
+        proof = verify_call(
+            prior_turn,
+            actual,
+            results[identifier],
+            receipts[identifier],
+            wire,
+            actual,
+            records,
+        )
+        if not proof:
+            continue
+        if wanted["mode"] == "latest" and prior_latest_matches(
+            wanted, actual, proof, records
+        ):
+            return True
+        report = (results[identifier].get("details") or {}).get("audit") or {}
+        if wanted["mode"] == "activity" and prior_nearby_matches(
+            wanted, report, proof, wire, prior_turn.exchanges[0], records
+        ):
+            return True
+    return False
+
+
+def audit_turn_checks(fixture, profile, turn, events, *, scripted):
+    """Select same-journal evidence or require the current scoped audit on the wire."""
+    require(isinstance(turn, AuditTurn), "audit fixture lacks its turn plan")
+    reused = not scripted and fixture.evidence.reuse(
+        profile, turn, events, verified_derived_reuse
+    )
+    checks = replace(turn, calls=(), exchanges=()) if reused else turn
+    return checks, reused
 
 
 def rollout_evidence(prior):
@@ -357,6 +505,19 @@ def rollout_evidence(prior):
         if Counter(event.resource for event in events) == Counter((POOL, MONITOR))
         else None
     )
+
+
+def recorded_claim_issue(turn, answer, facts):
+    """Evaluate the applicable claim rules for the settled answer."""
+    if not answer.strip():
+        return "empty-answer"
+    if turn.contract.claim == "facts":
+        return (
+            None
+            if all(matches(fact, answer) for fact in turn.facts)
+            else "answer-facts"
+        )
+    return check_claim(turn.contract, answer, facts)
 
 
 def evaluate_recorded_turn(turn, messages, events, prior, *, complete, records=None):
@@ -401,11 +562,7 @@ def evaluate_recorded_turn(turn, messages, events, prior, *, complete, records=N
     answer = text_content(messages[-1]) if complete else ""
     claims: Json = {"status": "unevaluated"}
     if complete and (answer.strip() or messages[-1].get("stopReason") == "stop"):
-        issue = (
-            check_claim(turn.contract, answer, facts)
-            if answer.strip()
-            else "empty-answer"
-        )
+        issue = recorded_claim_issue(turn, answer, facts)
         claims = {"status": "fail" if issue else "pass"}
         if issue:
             claims["reason"] = issue

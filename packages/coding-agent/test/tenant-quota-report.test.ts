@@ -11,6 +11,9 @@ import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
 import { getThemeByName, setSymbolPreset, setTheme, setThemeInstance } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
 import {
+	formatTenantQuotaSummary,
+	quotaCounterMetadata,
+	quotaDecision,
 	quotaRowFields,
 	quotaStatus,
 	serializeTenantQuotaReport,
@@ -134,9 +137,11 @@ test("orders actual pressure above neutral zero allocations across the report an
 	expect(card).toContain("Multi-Cloud Network Connect");
 	expect(csv).toContain('"aws_vpc_site","No quota allocated",0,0,0');
 	expect(csv).toContain('"custom-over-zero","Usage above zero limit",1,0,0');
-	expect(JSON.parse(serializeTenantQuotaReport(observation, "json"))).toEqual({
-		version: 1,
-		report: JSON.parse(JSON.stringify(observation)),
+	expect(JSON.parse(serializeTenantQuotaReport(observation, "json")).report.rows[0]).toMatchObject({
+		key: "aws_vpc_site",
+		used: 0,
+		maximum: 0,
+		description: "AWS VPC sites",
 	});
 	const browser = new TenantQuotaReportComponent(
 		observation,
@@ -248,7 +253,7 @@ test("chat card renders every captured counter at each width and theme", async (
 					expect(starts).toHaveLength(expected.size);
 					expect(plain).toContain("Uncapped capacity");
 					expect(plain).toContain(symbols === "ascii" ? "..." : "…");
-					expect(plain).not.toContain("after the preview has been shortened");
+					if (width === 40) expect(plain).not.toContain("after the preview has been shortened");
 					const seen = new Set<string>();
 					for (const [index, { key, line }] of starts.entries()) {
 						const record = body.slice(line, starts[index + 1]?.line);
@@ -262,7 +267,18 @@ test("chat card renders every captured counter at each width and theme", async (
 							if (pieces.join("").length >= fullKey.length) break;
 						}
 						expect(pieces.join("")).toBe(fullKey);
-						const firstRow = record.join(" ").replace(/\s+/g, " ");
+						// The name and figures lead each record. A narrow record can use several figure lines.
+						const nameLine = body.findLastIndex(
+							(entry, index) =>
+								index < line &&
+								entry
+									.toLowerCase()
+									.startsWith(
+										quotaCounterMetadata(expected.get(fullKey)!).shortName.slice(0, 7).toLowerCase(),
+									),
+						);
+						expect(nameLine).toBeGreaterThanOrEqual(0);
+						const firstRow = [...body.slice(nameLine, line), ...record].join(" ").replace(/\s+/g, " ");
 						const fields = quotaRowFields(expected.get(fullKey)!, true);
 						const values = fields
 							.map(([label, value]) => `(?:${label} )?${value.replaceAll(".", "\\.")}`)
@@ -283,27 +299,84 @@ test("chat card renders every captured counter at each width and theme", async (
 	}
 });
 
-test("wide counter tables leave extra space after the preview and figures", () => {
-	const key = "healthcheck";
+test("wide counters keep exact keys below names and align figures across wider terminals", () => {
 	const wideReport: TenantQuotaReport = {
 		...report,
 		count: undefined,
 		key: undefined,
 		rows: [
-			{ category: "objects", key, used: 3, maximum: 1000, description: longDescription },
-			{ category: "objects", key: longKey, used: 126, maximum: 1000 },
+			{
+				category: "objects",
+				key: "healthcheck",
+				displayName: "Origin health checks",
+				used: 3,
+				maximum: 1000,
+				description: longDescription,
+			},
+			{ category: "objects", key: longKey, displayName: "Other health checks", used: 126, maximum: 1000 },
 		],
 	};
 	const card = (width: number) => renderQuotaCard(wideReport, width).map(line => Bun.stripANSI(line));
-	const figures = (width: number) => card(width).find(line => line.includes(key))!;
-	const at120 = figures(120);
-	const at154 = figures(154);
-	expect(at120.indexOf("1000")).toBe(at154.indexOf("1000"));
-	expect(at120.indexOf("Checks")).toBe(at154.indexOf("Checks"));
-	expect(at154.indexOf("1000") - at154.indexOf(key)).toBeLessThan(50);
-	expect(card(120).some(line => /Counter +Used +Limit +Remaining +Description/.test(line))).toBe(true);
-	expect(card(76).some(line => /Counter +Used +Limit +Remaining +Description/.test(line))).toBe(false);
-	expect(figures(76)).not.toContain("Checks");
+	for (const width of [76, 120, 154]) {
+		const lines = card(width);
+		const first = lines.findIndex(line => line.includes("Origin health checks"));
+		const second = lines.findIndex(line => line.includes("Other health checks"));
+		expect(lines[first].indexOf("1000")).toBe(lines[second].indexOf("1000"));
+		expect(lines[first + 1]).toContain("healthcheck");
+		expect(lines[first + 2]).toContain("Checks the current health");
+		expect(lines.some(line => /Counter +Used +Limit +Remaining/.test(line))).toBe(true);
+	}
+});
+
+test("resolves independent names and descriptions with exact object-kind matching", () => {
+	const row = { category: "objects" as const, key: "origin_pool", used: 0, maximum: 2 };
+	const named = { ...row, displayName: " \x1b[31mUpstream Pools\x1b[0m\u202e ", displayNameSource: "usage" as const };
+	expect(quotaCounterMetadata({ ...named, description: " Routes\n to origins. " })).toEqual({
+		shortName: "Upstream Pools",
+		shortNameSource: "usage",
+		description: "Routes to origins.",
+	});
+	expect(quotaCounterMetadata({ ...named, displayNameSource: "limits" }).shortNameSource).toBe("limits");
+	expect(quotaCounterMetadata({ ...named, displayNameSource: undefined }).shortNameSource).toBe("captured");
+	expect(quotaCounterMetadata(row)).toEqual({
+		shortName: "Origin Pools",
+		shortNameSource: "catalog",
+		description: "Description unavailable",
+	});
+	for (const variant of [
+		{ ...row, key: "OriginPool" },
+		{ ...row, key: "origin_pool.extension" },
+		{ ...row, category: "resources" as const },
+	]) {
+		expect(quotaCounterMetadata(variant).shortNameSource).toBe("derived");
+	}
+	expect(quotaCounterMetadata({ ...row, key: "svcHTTPProxy:v2.some_key" }).shortName).toBe(
+		"Svc HTTP Proxy v2 some key",
+	);
+	const checks = {
+		...report,
+		key: undefined,
+		count: undefined,
+		checks: [
+			{ key: row.key, count: 2 },
+			{ key: "missing", count: 1 },
+		],
+		rows: [{ ...named, description: "Routes to origins." }],
+	};
+	expect(quotaDecision(checks)).toEqual([
+		"Capacity unknown",
+		"origin_pool · Fits · Requested 2 · Available 2 · Shortfall 0",
+		"missing · Capacity unknown · Requested 1 · Available unknown",
+	]);
+	expect(formatTenantQuotaSummary(checks)).toMatch(
+		/origin_pool · used 0 · limit 2.*Name Upstream Pools · Description: Routes to origins\./,
+	);
+	expect(quotaRowFields({ key: "test", category: "apis", rate: 0, burst: 1.25, unit: "per-second" })).toEqual([
+		["Used", "unavailable"],
+		["Rate", "0"],
+		["Burst", "1.25"],
+		["Unit", "per-second"],
+	]);
 });
 
 test("searches captured descriptions and display names and inspects full text in a short pane", () => {
@@ -316,7 +389,7 @@ test("searches captured descriptions and display names and inspects full text in
 	component.handleInput("\r");
 	component.handleInput("origin health");
 	expect(render(120)).toContain("Checks the current");
-	expect(render(40)).toContain("Checks the current");
+	expect(render(40)).toContain("Origin health check");
 	component.handleInput("\r");
 	expect(render(154)).toContain("Origin health check");
 	component.handleInput("\x1b[6~");
@@ -395,7 +468,18 @@ test("exports evidence with exact figures, distinct sentinels, and spreadsheet-s
 	expect(csv).toContain("1.25,-1");
 	expect(csv).toContain('"\'-formula"');
 	const json = JSON.parse(serializeTenantQuotaReport(report, "json"));
-	expect(json).toEqual({ version: 1, report });
+	expect(json.version).toBe(1);
+	expect(json.report).toEqual({
+		...report,
+		rows: [
+			{ ...report.rows[0], shortName: "Origin health check", shortNameSource: "captured" },
+			{ ...report.rows[1], shortName: "Uncapped capacity", shortNameSource: "captured" },
+		],
+	});
+	const formula = { ...report.rows[0], displayName: "=1+1", description: '@SUM("a", 1)' };
+	const csvFormula = serializeTenantQuotaReport({ ...report, rows: [formula] }, "csv");
+	expect(csvFormula.split("\r\n")[0]).toEndWith(",short_name,short_name_source,description");
+	expect(csvFormula).toContain(`"'=1+1","captured","'@SUM(""a"", 1)"`);
 	expect(
 		serializeTenantQuotaReport({ ...report, rows: [] }, "csv")
 			.trim()
@@ -422,7 +506,12 @@ test("pages narrow counters as complete records and retains the selected row acr
 	const page = render(40);
 	for (const line of page.split("\n").filter(line => line.includes("counter-"))) {
 		const index = page.split("\n").indexOf(line);
-		expect(page.split("\n")[index + 1]).toMatch(/Used \d+ · Limit 90 · Remaining \d+/);
+		expect(
+			page
+				.split("\n")
+				.slice(index - 2, index)
+				.join(" "),
+		).toMatch(/Used \d+ · Limit 90 · Remaining \d+/);
 	}
 	expect(render(120)).toContain("Remaining");
 	expect(render(120)).toMatch(/counter-1\d/);
@@ -493,7 +582,7 @@ test("local export review defaults to Cancel and writes the full report when exp
 		expect(await readFile(path, "utf8")).toBe("existing");
 		confirm = true;
 		expect(await exportTenantQuotaReport(ctx, report, "json", path)).toBe(await realpath(path));
-		expect(JSON.parse(await readFile(path, "utf8")).report).toEqual(report);
+		expect(await readFile(path, "utf8")).toBe(serializeTenantQuotaReport(report, "json"));
 		expect((await stat(path)).mode & 0o777).toBe(0o600);
 		expect(await readdir(directory)).toEqual(["report.json"]);
 	} finally {

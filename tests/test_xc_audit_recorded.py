@@ -4,6 +4,7 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -27,6 +28,7 @@ from scripts.installed_agent_acceptance.xc_audit_evidence import (
     evaluate_recorded_turn,
     fixture_window,
     selected_events,
+    verified_derived_reuse,
 )
 from scripts.installed_agent_acceptance.xc_audit_fixture import (
     SHOP,
@@ -34,6 +36,7 @@ from scripts.installed_agent_acceptance.xc_audit_fixture import (
     audit_safety_violations,
     check_audit_model_calls,
     row,
+    verified_audit_reuse,
 )
 
 
@@ -131,6 +134,130 @@ def prior_evidence(turn):
 
 
 class RecordedAuditTests(unittest.TestCase):
+    def test_the_tie_can_be_proven_by_two_complete_scoped_histories(self):
+        turn = audit_case("audit-10").turns[0]
+        call = turn.calls[0]
+        audit = call.arguments["audit"]
+        messages, wire = [], []
+        for index, resource in enumerate(audit["resources"]):
+            history = {
+                **{key: audit[key] for key in ("namespace", "startTime", "endTime")},
+                **resource,
+                "mode": "history",
+            }
+            observed = replace(
+                turn,
+                calls=(replace(call, arguments={"method": "POST", "audit": history}),),
+            )
+            pair, requests = audit_observation(observed)
+            request_id = f"partition-{index}"
+            tool_id = f"tool-{index}"
+            pair[0]["content"][0]["id"] = tool_id
+            pair[1]["toolCallId"] = tool_id
+            pair[1]["details"]["requestId"] = request_id
+            pair[1]["details"]["audit"]["pages"][0]["requestId"] = request_id
+            requests[0]["requestId"] = request_id
+            messages.extend(pair[:2])
+            wire.extend(requests)
+        evidence, claims, _ = evaluate_recorded_turn(
+            turn, [*messages, final_answer(turn.answer)], wire, None, complete=True
+        )
+        assert evidence["status"] == claims["status"] == "pass"
+        evidence, _, _ = evaluate_recorded_turn(
+            turn,
+            [*messages[:2], final_answer(turn.answer)],
+            wire[:1],
+            None,
+            complete=True,
+        )
+        assert evidence["status"] == "fail"
+
+    def test_latest_attribution_reuses_only_complete_correlated_history(self):
+        history, turn = audit_case("audit-25").turns
+        messages, wire = audit_observation(history)
+        assert verified_audit_reuse(
+            turn, history, messages, wire, [], verify_derived=verified_derived_reuse
+        )
+        assert not verified_audit_reuse(
+            turn, history, messages, wire, wire, verify_derived=verified_derived_reuse
+        )
+        messages[1]["details"]["audit"]["omitted"] = 1
+        assert not verified_audit_reuse(
+            turn, history, messages, wire, [], verify_derived=verified_derived_reuse
+        )
+
+    def test_nearby_reuse_requires_the_scoped_scan_and_the_recorded_account(self):
+        _, latest, turn = audit_case("audit-01").turns
+        messages, wire = audit_observation(latest)
+        activity, extra = audit_observation(turn)
+        report = messages[1]["details"]["audit"]
+        anchor = report["changes"][0]
+        anchor["reference"] = "fixture-anchor"
+        nearby = activity[1]["details"]["audit"]
+        nearby["pages"][0]["requestId"] = "nearby-wire"
+        extra[0]["requestId"] = "nearby-wire"
+        nearby["anchor"] = anchor["reference"]
+        nearby["sameActor"] = [
+            event for event in nearby.pop("changes") if event["time"] != anchor["time"]
+        ]
+        report["nearby"] = [nearby]
+        prior_wire = [*wire, *extra]
+        assert verified_audit_reuse(
+            turn,
+            latest,
+            messages,
+            prior_wire,
+            [],
+            verify_derived=verified_derived_reuse,
+        )
+        nearby["sameActor"][0]["actor"] = "unknown@example.test"
+        assert not verified_audit_reuse(
+            turn,
+            latest,
+            messages,
+            prior_wire,
+            [],
+            verify_derived=verified_derived_reuse,
+        )
+
+    def test_applied_changes_can_be_verified_from_a_complete_unfiltered_read(self):
+        turn = audit_case("audit-10").turns[0]
+        call = turn.calls[0]
+        arguments = {**call.arguments, "audit": dict(call.arguments["audit"])}
+        del arguments["audit"]["outcome"]
+        messages, wire = audit_observation(
+            replace(turn, calls=(replace(call, arguments=arguments),))
+        )
+        evidence, claims, _ = evaluate_recorded_turn(
+            turn, messages, wire, None, complete=True
+        )
+        assert evidence["status"] == claims["status"] == "pass"
+
+        report = messages[1]["details"]["audit"]
+        assert any(change["outcome"] == "failed" for change in report["changes"])
+        report["changes"] = [
+            change for change in report["changes"] if change["outcome"] != "failed"
+        ]
+        evidence, _, _ = evaluate_recorded_turn(
+            turn, messages, wire, None, complete=True
+        )
+        assert evidence["status"] == "fail"
+
+    def test_an_added_outcome_filter_cannot_drop_an_expected_event(self):
+        turn = audit_case("audit-24").turns[1]
+        messages, wire = audit_observation(turn, outcome="successful")
+        evidence, claims, _ = evaluate_recorded_turn(
+            turn, messages, wire, None, complete=True
+        )
+        assert evidence["status"] == claims["status"] == "pass"
+
+        records = (*SHOP, row(MONITOR, "2026-11-01T06:32:00Z", ALEX, status=403))
+        messages, wire = audit_observation(turn, changes=records, outcome="successful")
+        evidence, _, _ = evaluate_recorded_turn(
+            turn, messages, wire, None, complete=True, records=records
+        )
+        assert evidence["status"] == "fail"
+
     def test_each_rendered_prompt_uses_its_single_catalog_declaration(self):
         for code, planned in RECORDED_TURNS.items():
             turns = audit_case(f"audit-{code}").turns

@@ -31,6 +31,29 @@ function response(logs: unknown[], total = logs.length, cursor?: string) {
 }
 
 describe("XC audit investigations", () => {
+	it("resumes an unconsumed cursor after a local request limit", async () => {
+		const service = new XcshAuditInvestigation();
+		const input = { ...scope, mode: "activity", pageSize: 1 } as const;
+		const first = await service.read(input, "fixture", async (_method, path) =>
+			path.endsWith("/scroll") ? { status: 0, limited: true } : response([row("first")], 2, "unconsumed"),
+		);
+		expect(first).toMatchObject({
+			history: { coverage: "partial", scanned: 1, canContinue: true, problems: ["request limit"] },
+		});
+		if (!("history" in first)) throw new Error(first.error);
+		expect(first.history.pages).toHaveLength(1);
+		expect(JSON.stringify(first)).not.toContain("unconsumed");
+
+		const second = await service.read({ ...input, continue: true }, "fixture", async (_method, path, body) => {
+			expect(path).toBe("/api/data/namespaces/shop/audit_logs/scroll");
+			expect(body).toEqual({ namespace: "shop", scroll_id: "unconsumed" });
+			return response([row("second")], 2);
+		});
+		expect(second).toMatchObject({
+			history: { coverage: "complete", scanned: 2, previouslyScanned: 1, canContinue: false },
+		});
+	});
+
 	it("applies compound activity filters to each event, including clock bounds", async () => {
 		const second = { object_type: "ves.io.schema.origin_pool.Object", object_name: pool.name, user: priya };
 		const logs = [
