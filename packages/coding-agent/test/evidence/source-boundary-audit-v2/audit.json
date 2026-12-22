@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "c96aca7ca2e8c1cb8feee499453fd39b670b1e65",
-  "fingerprint": "dd203f92274a7bb86eada0504ff3ea0a280799ea4bc87fd3caf220d62c6aa69d",
+  "revision": "c84a3f9203b7ea9447a802b3230f6f786dd71fd1",
+  "fingerprint": "86f2623fa069875226093cf070eccbd1558d357fbf160899828744ef12cb6747",
   "counts": {
     "total": 277,
     "components": 121,
@@ -4841,6 +4841,7 @@
         "packages/coding-agent/test/system-prompt-dedup.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/tls-audit-upstream.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tools.test.ts",
@@ -8443,7 +8444,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "5cf44b0fa5e0566bb2163e8f3ccf63748c1897833e31a8c62eed423f2ae3c8cd",
+      "sha256": "825eb180438d6179b6e424c45fd3711db9fe7759aff98ab09758b0be422814b6",
       "exports": [
         "TenantQuotaReportAction",
         "TenantQuotaReportComponent",
@@ -8536,7 +8537,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "4a25031949f17f74311266b5c416f011741de5745d99c0dbf8859554cd87d2b4",
+      "sha256": "70ffa55fc5e770251cb5f1fa61337216f081a5978d1ccd94d621a56c9fb75558",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -15356,7 +15357,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "2ef5550e53cc74167e04dbe674e75f6d1c0dca90e0b5552e9e3b623105448785",
+      "sha256": "2d84ed9b62e29e5046e4e2737fb8d0146364cbe9cb9f98d336562fe08f3a7e9a",
       "exports": [
         "TenantQuotaTranscript",
         "XcshTenantQuotasTool",
@@ -17892,7 +17893,6 @@
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
         "packages/coding-agent/test/workflow-action-pins.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
-        "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-indicators.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
