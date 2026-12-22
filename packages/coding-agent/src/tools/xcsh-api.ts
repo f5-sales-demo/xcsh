@@ -65,6 +65,7 @@ import { readXcshRequestTrace, type XcshRequestTrace } from "../services/xcsh-re
 import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } from "../services/xcsh-scim";
 import { readXcshTraffic, type XcshTrafficReport } from "../services/xcsh-traffic";
 import type { ToolSession } from ".";
+import { certificateWorkflow } from "./certificate-workflow";
 import { humanizeResourceType } from "./render-utils";
 import {
 	type CertificateProvisioning,
@@ -153,6 +154,12 @@ function loadAllowedNamespaceTypes(domain?: string): ReadonlySet<NamespaceType> 
 }
 
 const xcshApiSchema = Type.Object({
+	certificateDnsProposalId: Type.Optional(
+		Type.String({
+			description:
+				"Apply one exact certificate DNS proposal after the human confirms it. Use only with method POST.",
+		}),
+	),
 	creator: Type.Optional(
 		Type.Literal("connected-account", {
 			description: "Filter a namespace collection GET to objects created by the active API-key principal.",
@@ -313,6 +320,7 @@ export interface XcshApiToolDetails {
 	mutationPreflight?: MutationPreflight;
 	mutationOutcome?: MutationOutcome;
 	certificateProvisioning?: CertificateProvisioning;
+	certificateDnsChange?: Awaited<ReturnType<ReturnType<typeof certificateWorkflow>["apply"]>>;
 	createOutcome?: CreateOutcome;
 	writeAttempted?: false;
 	invalidQueryParameter?: "response_format";
@@ -1196,6 +1204,36 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		const scope = this.#readScope;
 		const env = snapshot.environment;
+		if (params.certificateDnsProposalId !== undefined) {
+			const { certificateDnsProposalId, method, ...other } = params;
+			if (
+				method !== "POST" ||
+				Object.values(other).some(value => value !== undefined) ||
+				scope ||
+				this.session.getPlanModeState?.()?.enabled ||
+				isRemoteAsk(this.session.settings)
+			)
+				return this.#errorResult(
+					"Use only method POST and certificateDnsProposalId in a mutation-capable session.",
+				);
+			try {
+				const change = await certificateWorkflow(this.session).apply(snapshot, certificateDnsProposalId, signal);
+				const text = `DNS configuration ${change.configuration.replaceAll("_", " ")}. Public DNS visibility ${change.visibility.replaceAll("_", " ")}.`;
+				return this.#maskOutput({
+					content: [{ type: "text" as const, text }],
+					details: {
+						method: "POST",
+						url: "",
+						status: change.requests.at(-1)?.status ?? 0,
+						requestId: change.requests.at(-1)?.requestId ?? "",
+						certificateDnsChange: change,
+					},
+					isError: ["unverified", "rejected"].includes(change.configuration) || undefined,
+				});
+			} catch (error) {
+				return this.#errorResult(error instanceof Error ? error.message : "DNS proposal could not be applied.");
+			}
+		}
 		if (
 			scope &&
 			(snapshot.authority !== "context" ||
@@ -1929,6 +1967,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 								verifiedAutomaticCreate: evidence.outcome === "verified",
 							})
 						: undefined;
+				if (certificate && loadBalancer && resource && evidence.outcome === "verified")
+					certificate.handoff = certificateWorkflow(this.session).handoff(
+						admitted,
+						loadBalancer,
+						certificate,
+						resource,
+					);
 				const detail: XcshApiToolDetails = {
 					...requestDetails,
 					status:

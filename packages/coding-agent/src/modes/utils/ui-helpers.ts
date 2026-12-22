@@ -31,6 +31,8 @@ import { readRecaps } from "../../session/recap";
 import type { SessionContext } from "../../session/session-manager";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
 import type { AsyncQuestionItem } from "../../shared-interactions/contract";
+import { type CertificateResult, certificateReport, certificateSummary } from "../../tools/certificate-workflow";
+import { DOMAIN_CHALLENGE_TOOL } from "../../tools/domain-challenge-pending";
 import { formatBytes, formatDuration } from "../../tools/render-utils";
 import { WAF_SIGNATURE_TITLE, WAF_SIGNATURE_TOOL_NAME } from "../../tools/waf-signatures";
 import { TenantQuotaTranscript } from "../../tools/xcsh-tenant-quotas";
@@ -151,11 +153,37 @@ export class UiHelpers {
 						const details = (
 							message as CustomMessage<{
 								jobId?: string;
-								type?: "bash" | "task";
+								type?: "bash" | "task" | "certificate";
+								certificate?: CertificateResult;
 								label?: string;
 								durationMs?: number;
 							}>
 						).details;
+						if (details?.certificate) {
+							const component = new ToolExecutionComponent(
+								DOMAIN_CHALLENGE_TOOL,
+								{},
+								{},
+								undefined,
+								this.ctx.ui,
+								this.ctx.sessionManager.getCwd(),
+								details.jobId,
+							);
+							component.updateResult(
+								{
+									content: [{ type: "text", text: certificateReport(details.certificate) }],
+									details: {
+										summary: certificateSummary(details.certificate),
+										certificate: details.certificate,
+									},
+									isError: false,
+								},
+								false,
+							);
+							component.setExpanded(this.ctx.toolOutputExpanded);
+							this.ctx.chatContainer.addChild(createTextGutter(this.ctx.ui, component));
+							break;
+						}
 						const jobId = details?.jobId ?? "unknown";
 						const typeLabel = details?.type ? `[${details.type}]` : "[job]";
 						const duration =

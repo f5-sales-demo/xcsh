@@ -2,10 +2,11 @@ import { jsonFields, mutationUid, validMutationSegment } from "@f5-sales-demo/pi
 
 type Fields = Record<string, unknown>;
 type Observation = { field: string; value: string };
-type DnsRecord = { type: string; name: string; value: string };
+export type DnsRecord = { type: "CNAME" | "TXT"; name: string; value: string };
 
 export interface CertificateProvisioning {
 	status: "valid" | "pending" | "attention" | "unknown";
+	handoff?: { id: string; namespace: string; name: string; uid: string; domains: string[] };
 	observations: Observation[];
 	uid?: string;
 	reason?: string;
@@ -19,7 +20,7 @@ export interface CertificateProvisioning {
 	};
 }
 
-const pending = new Set([
+export const pendingCertificateStates = new Set([
 	"DnsDomainVerification",
 	"AutoCertStarted",
 	"PreDomainChallengePending",
@@ -29,9 +30,17 @@ const pending = new Set([
 	"AutoCertFinalize",
 	"AutoCertGenerationRetry",
 ]);
-const dnsWaiting = new Set(["DnsDomainVerification", "PreDomainChallengePending", "DomainChallengePending"]);
-const rateLimited = new Set(["AutoCertRateLimited", "AutoCertAccountRateLimited", "AutoCertDomainRateLimited"]);
-const certificateError = new Set(["AutoCertError", "CertificateInvalid", "CertificateExpired"]);
+export const certificateDnsWaiting = new Set([
+	"DnsDomainVerification",
+	"PreDomainChallengePending",
+	"DomainChallengePending",
+]);
+export const certificateRateLimited = new Set([
+	"AutoCertRateLimited",
+	"AutoCertAccountRateLimited",
+	"AutoCertDomainRateLimited",
+]);
+export const certificateErrors = new Set(["AutoCertError", "CertificateInvalid", "CertificateExpired"]);
 
 export function namedHttpLoadBalancer(path: string) {
 	const match = /^\/api\/config\/namespaces\/([^/?#]+)\/http_loadbalancers\/([^/?#]+)\/?(?:\?[^#]*)?$/.exec(path);
@@ -105,8 +114,8 @@ export function observeCertificate(
 		!fields.some(
 			([field, value]) =>
 				typeof value === "string" &&
-				(pending.has(value) ||
-					rateLimited.has(value) ||
+				(pendingCertificateStates.has(value) ||
+					certificateRateLimited.has(value) ||
 					value === "AutoCertError" ||
 					(field.endsWith(".auto_cert_state") && value === "CertificateValid")),
 		)
@@ -123,8 +132,8 @@ export function observeCertificate(
 	}
 	if (state === "CertificateValid") {
 		evidence.status = "valid";
-	} else if (pending.has(state)) {
-		if (dnsWaiting.has(state)) {
+	} else if (pendingCertificateStates.has(state)) {
+		if (certificateDnsWaiting.has(state)) {
 			for (const [, value] of info) {
 				if (!Array.isArray(value?.dns_records)) continue;
 				for (const entry of value.dns_records) {
@@ -154,9 +163,9 @@ export function observeCertificate(
 			evidence.recheck.guidance =
 				"Recheck in about one minute. DNS validation and CA processing can take several minutes.";
 		}
-	} else if (rateLimited.has(state) || certificateError.has(state)) {
+	} else if (certificateRateLimited.has(state) || certificateErrors.has(state)) {
 		evidence.status = "attention";
-		evidence.recheck.guidance = rateLimited.has(state)
+		evidence.recheck.guidance = certificateRateLimited.has(state)
 			? "Check the CA rate limit and recheck after the limit clears."
 			: "Review the certificate error in XC and recheck after it is addressed.";
 	} else {
@@ -179,7 +188,12 @@ export function certificateEvidenceLines(evidence: CertificateProvisioning): str
 		...observations.map(({ field, value }) => `${field} = ${value}`),
 		...(reason ? [reason] : []),
 		...(uid ? [`Observed resource UID ${uid}.`] : []),
-		...dnsRecords.map(({ type, name, value }) => `Publish ${type} ${name} → ${value}`),
+		...dnsRecords.map(({ type, name, value }) => `XC supplied ${type} ${name} → ${value}`),
+		...(evidence.handoff
+			? [
+					`Certificate handoff ${evidence.handoff.id}. Use domain_challenge_pending with action start and this handoffId unless the user requested create-only.`,
+				]
+			: []),
 		recheck.guidance,
 		`Next check in the same XC context: ${recheck.method} ${recheck.path}${
 			recheck.expectedCertificateUid ? ` with expectedCertificateUid "${recheck.expectedCertificateUid}"` : ""

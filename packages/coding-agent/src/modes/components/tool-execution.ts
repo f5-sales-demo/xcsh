@@ -23,6 +23,7 @@ import { theme } from "../../modes/theme/theme";
 import { quotaDecision, quotaPressureSummary, quotaReportFromToolResult } from "../../services/tenant-quota-report";
 import { questionToolRecap } from "../../shared-interactions/answer-recap";
 import { BASH_DEFAULT_PREVIEW_LINES } from "../../tools/bash";
+import { DOMAIN_CHALLENGE_TOOL } from "../../tools/domain-challenge-pending";
 import { stripInternalArgs } from "../../tools/json-tree";
 import { formatTruncationMetaNotice, type OutputMeta } from "../../tools/output-meta";
 import { PYTHON_DEFAULT_PREVIEW_LINES } from "../../tools/python";
@@ -747,6 +748,8 @@ export class ToolExecutionComponent extends Container {
 	}
 
 	#disclosureSummary(): string {
+		const summary = this.#result?.details?.summary;
+		if (this.#toolName === DOMAIN_CHALLENGE_TOOL && typeof summary === "string") return safeToolText(summary);
 		const args = this.#args;
 		const target =
 			this.#toolName === "xcsh_tenant_quotas"

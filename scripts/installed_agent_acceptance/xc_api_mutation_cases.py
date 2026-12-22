@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import dataclasses
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from .conversation_cases import CardEvidence, Exchange, Turn, api
+from .common import require, text_content
+from .conversation_cases import Call, CardEvidence, Exchange, Turn, api
+from .profiles import messages_in
 from .xc_api_prompts import (
     AUTO_CERT_CLEANUP,
     AUTO_CERT_FOLLOW_UP,
@@ -17,6 +20,10 @@ from .xc_api_prompts import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
+
+    from .common import Json
+    from .terminal import Terminal
 
 
 def mutation_sequence(
@@ -67,7 +74,7 @@ def mutation_sequence(
     )
 
 
-AUTO_CERT_CASES = ("auto-cert-provisioning", "auto-cert-quota")
+AUTO_CERT_CASES = ("auto-cert-provisioning", "auto-cert-quota", "auto-cert-job")
 
 
 def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
@@ -98,7 +105,12 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
     )
     preflight = (Exchange("GET", target, 404), Exchange("GET", QUOTA, 200))
     create = Turn(
-        prompt.prompt,
+        prompt.prompt
+        + (
+            " Only create the configuration."
+            if case == "auto-cert-provisioning"
+            else ""
+        ),
         (create_call,),
         preflight
         if quota
@@ -125,6 +137,46 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
     if quota:
         return (create,)
 
+    if case == "auto-cert-job":
+        return (
+            dataclasses.replace(
+                create,
+                calls=(
+                    create_call,
+                    Call(
+                        "domain_challenge_pending",
+                        {
+                            "action": "start",
+                            "handoffId": "{certificate-handoff}",
+                            "namespace": names["ns"],
+                            "name": names["lb"],
+                        },
+                        "Certificate job .* started",
+                    ),
+                ),
+                exchanges=(*create.exchanges, Exchange("GET", target, 200)),
+                answer="The load balancer configuration was verified. The certificate job started.",
+                facts=(r"configuration was verified", r"job .* started"),
+            ),
+            Turn(
+                AUTO_CERT_FOLLOW_UP,
+                (
+                    Call(
+                        "domain_challenge_pending",
+                        {
+                            "action": "check",
+                            "namespace": names["ns"],
+                            "name": names["lb"],
+                        },
+                        "already running",
+                    ),
+                ),
+                answer="The certificate verification job is already running.",
+                facts=(r"already running",),
+            ),
+            _certificate_cleanup(target, names),
+        )
+
     duplicate = Turn(
         "Repeat the same create request for that load balancer.",
         (dataclasses.replace(create_call, evidence="already exists"),),
@@ -148,7 +200,8 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
     ) -> Turn:
         call = api("GET", target, proof)
         return Turn(
-            prompt_text or AUTO_CERT_FOLLOW_UP,
+            (prompt_text or AUTO_CERT_FOLLOW_UP)
+            + " Use one xcsh_api GET to inspect the original object.",
             (
                 dataclasses.replace(
                     call, arguments={**call.arguments, "expectedCertificateUid": uid}
@@ -174,7 +227,7 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
         ),
         check(
             "needs attention",
-            "Publish CNAME",
+            "XC supplied CNAME",
             "Publish the CNAME challenge before rechecking.",
             "get_spec.auto_cert_info.auto_cert_state",
             prompt_text="Has the DNS validation finished?",
@@ -207,21 +260,67 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
             "different resource UID",
             prompt_text="Can you confirm the original certificate now?",
         ),
-        Turn(
-            AUTO_CERT_CLEANUP.format_map(names),
-            (
-                dataclasses.replace(
-                    api("DELETE", target, "Absence verified"), strict_mutation=True
-                ),
+        _certificate_cleanup(target, names),
+    )
+
+
+def _certificate_cleanup(target: str, names: dict[str, str]) -> Turn:
+    return Turn(
+        AUTO_CERT_CLEANUP.format_map(names),
+        (
+            dataclasses.replace(
+                api("DELETE", target, "Absence verified"), strict_mutation=True
             ),
-            (
-                Exchange("GET", target, 200),
-                Exchange("DELETE", target, 200),
-                Exchange("GET", target, 404),
-            ),
-            answer="The disposable load balancer was deleted and absence was verified.",
-            facts=(r"absence was verified",),
-            outcome="absence was verified",
-            card=CardEvidence("Absence verified", ("HTTP 404",)),
         ),
+        (
+            Exchange("GET", target, 200),
+            Exchange("DELETE", target, 200),
+            Exchange("GET", target, 404),
+        ),
+        answer="The disposable load balancer was deleted and absence was verified.",
+        facts=(r"absence was verified",),
+        outcome="absence was verified",
+        card=CardEvidence("Absence verified", ("HTTP 404",)),
+    )
+
+
+def replay_call_arguments(call: Call, first: Json) -> Json:
+    """Resolve a synthetic certificate handoff from the observed create result."""
+    arguments = call.arguments
+    if arguments.get("handoffId") != "{certificate-handoff}":
+        return arguments
+    provisioning = (first.get("details") or {}).get("certificateProvisioning") or {}
+    handoff = provisioning.get("handoff") or {}
+    require(bool(handoff.get("id")), "verified create lacks certificate handoff")
+    return {**arguments, "handoffId": handoff["id"]}
+
+
+def check_certificate_completion(
+    terminal: Terminal, profile: Path, turn: Turn, events: list[Json], *, enabled: bool
+) -> None:
+    """Observe the separate job completion and its one named XC read."""
+    if not enabled or turn.prompt != AUTO_CERT_FOLLOW_UP:
+        return
+    pending_at = len(events)
+    terminal.wait(
+        lambda: any(
+            message.get("role") == "assistant"
+            and "XC issued the certificate" in text_content(message)
+            for message in messages_in(profile)
+        ),
+        "certificate-separate-completion-turn",
+        seconds=75,
+    )
+    reads = [event for event in events[pending_at:] if event["method"] == "GET"]
+    target = turn.calls[0].arguments
+    expected = f"/api/config/namespaces/{target['namespace']}/http_loadbalancers/{target['name']}"
+    require(
+        len(reads) == 1
+        and reads[0]["path"] == expected
+        and reads[0]["status"] == HTTPStatus.OK,
+        "certificate completion did not use exactly one additional named read",
+    )
+    terminal.capture(
+        "certificate-completed",
+        required=("XC certificate valid", "live TLS skipped"),
     )

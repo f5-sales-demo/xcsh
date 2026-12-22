@@ -166,6 +166,7 @@ import {
 	WriteTool,
 } from "./tools";
 import { wrapAsyncTool } from "./tools/async-tool";
+import { certificateWorkflow } from "./tools/certificate-workflow";
 import { ToolContextStore } from "./tools/context";
 import { collectDiscoverableTools } from "./tools/discoverable-tool-metadata";
 import { getGeminiImageTools } from "./tools/gemini-image";
@@ -177,6 +178,8 @@ import { buildNamedToolChoice } from "./utils/tool-choice";
 
 // Types
 export interface CreateAgentSessionOptions {
+	/** Allow certificate jobs to deliver completion turns in a persistent session. */
+	enableCertificateJobs?: boolean;
 	/** Trusted embedding/test override; never selected by the model, cwd, provider or transport. */
 	personProfileService?: PersonProfileService;
 	machineProfileService?: MachineProfileService;
@@ -652,7 +655,13 @@ function createCustomToolsExtension(tools: CustomTool[]): ExtensionFactory {
  * });
  * ```
  */
-const tenantWorkspaceNetworkTools = ["xcsh_api", "xcsh_tenant_quotas", "xc_configuration_guidance", "tls_audit"];
+const tenantWorkspaceNetworkTools = [
+	"xcsh_api",
+	"domain_challenge_pending",
+	"xcsh_tenant_quotas",
+	"xc_configuration_guidance",
+	"tls_audit",
+];
 
 export async function createAgentSession(options: CreateAgentSessionOptions = {}): Promise<CreateAgentSessionResult> {
 	const workspace = options.sessionManager?.tenantWorkspace;
@@ -1112,38 +1121,41 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 		return preview;
 	};
-	const asyncJobManager = backgroundJobsEnabled
-		? new AsyncJobManager({
-				maxRunningJobs: asyncMaxJobs,
-				getOwnerId: () => session?.sessionId,
-				onJobCancelled: job => session?.recordCancelledAsyncJob(job),
-				onJobProgress: (jobId, details) => session?.reportAsyncJobProgress(jobId, details),
-				onJobComplete: async (jobId, result, job) => {
-					if (!session || asyncJobManager!.isDeliverySuppressed(jobId)) return;
-					const formattedResult = await formatAsyncResultForFollowUp(result);
-					if (asyncJobManager!.isDeliverySuppressed(jobId)) return;
+	const certificateJobsEnabled = options.enableCertificateJobs ?? sessionManager.isPersisted();
+	const asyncJobManager =
+		backgroundJobsEnabled || certificateJobsEnabled
+			? new AsyncJobManager({
+					maxRunningJobs: asyncMaxJobs,
+					getOwnerId: () => session?.sessionId,
+					onJobCancelled: job => session?.recordCancelledAsyncJob(job),
+					onJobProgress: (jobId, details) => session?.reportAsyncJobProgress(jobId, details),
+					onJobComplete: async (jobId, result, job) => {
+						if (!session || asyncJobManager!.isDeliverySuppressed(jobId)) return;
+						const formattedResult = await formatAsyncResultForFollowUp(result);
+						if (asyncJobManager!.isDeliverySuppressed(jobId)) return;
 
-					const message = prompt.render(asyncResultTemplate, { jobId, result: formattedResult });
-					const durationMs = job ? Math.max(0, Date.now() - job.startTime) : undefined;
-					await session.sendCustomMessage(
-						{
-							customType: "async-result",
-							content: message,
-							display: true,
-							attribution: "agent",
-							details: {
-								jobId,
-								type: job?.type,
-								label: job?.label,
-								durationMs,
-								execution: job?.resultDetails?.execution,
+						const message = prompt.render(asyncResultTemplate, { jobId, result: formattedResult });
+						const durationMs = job ? Math.max(0, Date.now() - job.startTime) : undefined;
+						await session.sendCustomMessage(
+							{
+								customType: "async-result",
+								content: message,
+								display: true,
+								attribution: "agent",
+								details: {
+									jobId,
+									type: job?.type,
+									label: job?.label,
+									durationMs,
+									execution: job?.resultDetails?.execution,
+									certificate: job?.resultDetails?.certificate,
+								},
 							},
-						},
-						{ deliverAs: "followUp", triggerTurn: true },
-					);
-				},
-			})
-		: undefined;
+							{ deliverAs: "followUp", triggerTurn: true },
+						);
+					},
+				})
+			: undefined;
 
 	const pythonKernelOwnerId = `agent-session:${Snowflake.next()}`;
 
@@ -1255,7 +1267,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			getContextService: async () => contextServiceRef,
 			authStorage,
 			modelRegistry,
-			asyncJobManager,
+			asyncJobManager: backgroundJobsEnabled ? asyncJobManager : undefined,
+			certificateJobManager: certificateJobsEnabled ? asyncJobManager : undefined,
 		};
 
 		// Initialize the internal URL router for built-in protocols.
@@ -1877,6 +1890,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			"edit",
 			"write",
 			"xcsh_api",
+			"domain_challenge_pending",
 			"xcsh_context",
 			"xcsh_tenant_quotas",
 			"tls_audit",
@@ -2220,6 +2234,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					: undefined;
 
 			const listener: Parameters<typeof service.onContextChange>[0] = (ctx, restored) => {
+				certificateWorkflow(toolSession).scopeChanged();
 				updateTenantQuotaScope(captureNextContextExecution(settings), session.sessionManager);
 				// Role 1: obfuscator refresh on credential change.
 				const newValues: string[] = ctx ? [ctx.apiToken] : [];
