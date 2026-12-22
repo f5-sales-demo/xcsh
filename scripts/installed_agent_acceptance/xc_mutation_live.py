@@ -13,7 +13,6 @@ import re
 import secrets
 import tempfile
 import time
-from copy import copy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,6 +24,7 @@ from .xc_api_live import (
     check_cards,
     compact,
     herdr,
+    require_reply_model,
     screen,
     submit_turn,
     turn_result,
@@ -35,12 +35,11 @@ from .xc_api_live_lab import (
     Lab,
     Turn,
     UnavailableError,
-    audit_field,
     command,
     exact,
-    json_rows,
     utc,
 )
+from .xc_remediation_audit import verify_remediation_audit
 
 QUOTA_USAGE = "/api/web/namespaces/system/quota/usage"
 QUOTA_LIMITS = "/api/web/namespaces/system/quota/limits"
@@ -758,170 +757,8 @@ def verify_linked_readback(args, lab, pane, journal, wire, prior):
     }
 
 
-REMEDIATED_FIELDS = {
-    "path": ('"/ready"', '"/healthz"'),
-    "interval": ("17", "23"),
-}
-
-
-def independent_update(row, namespace, name):
-    """Match both recorded field changes in one successful update to the owned check."""
-    operation = (audit_field(row, "rpc") or audit_field(row, "oper_name") or "").split(
-        "."
-    )[-1]
-    kind = str(audit_field(row, "object_type")).removesuffix(".Object").split(".")[-1]
-    if (
-        audit_field(row, "object_namespace") != namespace
-        or audit_field(row, "object_name") != name
-        or kind != "healthcheck"
-        or operation.casefold() not in ("update", "replace", "patch")
-        or str(audit_field(row, "rsp_code")) != "200"
-    ):
-        return False
-    diff = audit_field(row, "oper_diff")
-    return isinstance(diff, str) and all(
-        re.search(
-            rf'^{re.escape(sign)}\s*"{field}"\s*:\s*{re.escape(value)},?\s*$',
-            diff,
-            re.MULTILINE,
-        )
-        for field, values in REMEDIATED_FIELDS.items()
-        for sign, value in zip("-+", values, strict=True)
-    )
-
-
-def require_reply_model(entries, selector):
-    """Reject a terminal reply from another provider or model."""
-    reply = next(
-        entry["message"]
-        for entry in reversed(entries)
-        if entry.get("type") == "message"
-    )
-    require(
-        f"{reply.get('provider')}/{reply.get('model')}" == selector,
-        "terminal reply used a different model than the bound session",
-    )
-
-
-def matches_audit_change(change):
-    """Verify the normalized update fields together in one audit result."""
-    fields = {
-        field.get("field"): (field.get("before"), field.get("after"))
-        for field in change.get("fields", [])
-    }
-    return (
-        str(change.get("operation")).casefold() in ("update", "replace", "patch")
-        and str(change.get("status")) == "200"
-        and all(
-            fields.get(field) == values for field, values in REMEDIATED_FIELDS.items()
-        )
-    )
-
-
-def verify_remediation_audit(args, lab, start, directory):
-    """Read the audit in a new read-only pane after independently observing its update."""
-    audit_args = copy(args)
-    audit_args.start = start
-    audit_args.end = utc(datetime.now(UTC) + timedelta(seconds=1))
-    audit_lab = Lab(audit_args)
-
-    def recorded() -> Expected | None:
-        data, observation = audit_lab.post("audit_logs", limit=100, sort="DESCENDING")
-        if observation.status == 200 and any(
-            independent_update(row, lab.ns, lab.check_name)
-            for row in json_rows(data.get("logs", []))
-        ):
-            return observation
-        return None
-
-    try:
-        expected = wait(
-            recorded,
-            60,
-            "independent audit has not published the exact successful update",
-            interval=4,
-        )
-    except AcceptanceError as error:
-        raise UnavailableError(str(error)) from None
-    turn = Turn(
-        (
-            r"(?:before|from)[^\n]{0,100}\bready\b[^\n]{0,60}\b17\b",
-            r"(?:after|to)[^\n]{0,100}\bhealthz\b[^\n]{0,60}\b23\b",
-        ),
-        (
-            Expected(
-                "POST",
-                expected.path,
-                200,
-                {
-                    **(expected.filters or {}),
-                    "namespace": lab.ns,
-                    "limit": 100,
-                    "sort": "DESCENDING",
-                    "scroll": True,
-                },
-            ),
-        ),
-        scope=lab.ns,
-        exact_requests=True,
-    )
-    prompt = (
-        f"Use the named-object audit scan for the HTTP health check {lab.check_name} "
-        f"in namespace {lab.ns}, from {audit_args.start} to {audit_args.end} UTC. "
-        "Using the successful update's audit record, give the path then interval on "
-        "two lines labeled Before and After. Keep the actor and other objects private."
-    )
-    with case_pane(audit_args, audit_lab, directory) as (pane, journal):
-        entries, requests = submit_turn(pane, journal, directory / "wire", prompt)
-        require_reply_model(entries, args.model)
-        histories = [
-            audit
-            for entry in entries
-            if (message := entry.get("message", {})).get("role") == "toolResult"
-            and (audit := (message.get("details") or {}).get("audit"))
-        ]
-        require(
-            len(histories) == 1
-            and all(
-                histories[0].get(key) == value
-                for key, value in {
-                    "namespace": lab.ns,
-                    "kind": "healthcheck",
-                    "name": lab.check_name,
-                    "startTime": audit_args.start,
-                    "endTime": audit_args.end,
-                    "coverage": "complete",
-                }.items()
-            )
-            and any(
-                matches_audit_change(change)
-                for change in histories[0].get("changes", [])
-            ),
-            "audit result did not bind the successful before and after values to the owned check",
-        )
-        answer = text_content(
-            next(
-                entry["message"]
-                for entry in reversed(entries)
-                if entry.get("type") == "message"
-            )
-        ).casefold()
-        require(
-            all(
-                not re.search(exact(alias), answer)
-                for alias in audit_lab.actor_aliases
-                if alias
-            ),
-            "audit answer disclosed the actor",
-        )
-        return {
-            "stage": "remediation-audit",
-            **turn_result(pane, prompt, turn, entries, requests, []),
-        }
-
-
-def main(argv=None):
-    """Run a verified candidate or official executable directly in this Herdr session."""
+def parse_arguments(argv):
+    """Validate the managed session and the allowed fixture selection."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", type=Path, required=True)
     parser.add_argument("--commit", required=True)
@@ -975,6 +812,12 @@ def main(argv=None):
     args.tenant = args.context
     args.start = args.end = None
     args.build = ""
+    return args
+
+
+def main(argv=None):
+    """Run a verified candidate or official executable directly in Herdr."""
+    args = parse_arguments(argv)
     receipt = {
         "owner": "xcsh #6238" if args.declared_fixtures else "xcsh #6310",
         "purpose": "Record installed mutation verification and disposable scope cleanup",

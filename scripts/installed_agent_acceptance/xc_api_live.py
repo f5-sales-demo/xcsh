@@ -592,6 +592,19 @@ def submit_turn(pane, journal, wire, prompt):
     return entries, read_entries(wire)[wire_start:]
 
 
+def require_reply_model(entries, selector):
+    """Reject a terminal reply from another provider or model."""
+    reply = next(
+        entry["message"]
+        for entry in reversed(entries)
+        if entry.get("type") == "message"
+    )
+    require(
+        f"{reply.get('provider')}/{reply.get('model')}" == selector,
+        "terminal reply used a different model than the bound session",
+    )
+
+
 @contextlib.contextmanager
 def case_pane(args, lab, root):
     """Start one bound XC journal and close only the pane created for it."""
@@ -753,15 +766,7 @@ def run_case(args, lab, turns, prompts, root):
                 rows.append({"turn": number, "result": "failed", "reason": str(error)})
                 break
             try:
-                reply = next(
-                    entry["message"]
-                    for entry in reversed(entries)
-                    if entry.get("type") == "message"
-                )
-                require(
-                    f"{reply.get('provider')}/{reply.get('model')}" == args.model,
-                    "terminal reply used a different model than the bound session",
-                )
+                require_reply_model(entries, args.model)
                 result = turn_result(pane, prompt, turn, entries, observed, earlier)
                 rows.append({"turn": number, **result})
             except AcceptanceError as error:
