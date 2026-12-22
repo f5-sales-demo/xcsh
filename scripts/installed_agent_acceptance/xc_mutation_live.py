@@ -13,21 +13,33 @@ import re
 import secrets
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .common import AcceptanceError, require, text_content, write_json
+from .conversation_cases import POOL_SPEC, SETTINGS
 from .xc_api_live import (
     case_pane,
     check_cards,
     compact,
     herdr,
-    read_entries,
+    require_reply_model,
     screen,
-    settled_entries,
+    submit_turn,
+    turn_result,
     wait,
 )
-from .xc_api_live_lab import Lab, command
+from .xc_api_live_lab import (
+    Expected,
+    Lab,
+    Turn,
+    UnavailableError,
+    command,
+    exact,
+    utc,
+)
+from .xc_remediation_audit import verify_remediation_audit
 
 QUOTA_USAGE = "/api/web/namespaces/system/quota/usage"
 QUOTA_LIMITS = "/api/web/namespaces/system/quota/limits"
@@ -278,15 +290,20 @@ def fixture_marker(name):
     return "xcsh mutation acceptance " + name
 
 
-def evidence_for_turn(messages, requests, method, target):
-    """Bind model calls and each request ID to the exact installed tool result."""
-    calls = [
+def xc_tool_calls(messages):
+    """Extract the observed XC calls from the admitted turn."""
+    return [
         part
         for message in messages
         if message.get("role") == "assistant"
         for part in message.get("content", [])
         if part.get("type") == "toolCall" and part.get("name") == "xcsh_api"
     ]
+
+
+def evidence_for_turn(messages, requests, method, target):
+    """Bind model calls and each request ID to the exact installed tool result."""
+    calls = xc_tool_calls(messages)
     methods = [
         call["arguments"]["method"]
         if call["arguments"].get("method") in ("GET", "POST", "PUT", "PATCH", "DELETE")
@@ -492,11 +509,11 @@ class MutationTurn:
     facts: tuple[str, ...] = ()
 
 
-def declared_turns(lab):
+def declared_turns(lab, *, remediation=False):
     """Create, inspect and update marked fixtures using natural questions."""
     check = f"{lab.check_name} in namespace {lab.ns}"
     marker = fixture_marker(lab.check_name)
-    yield MutationTurn(
+    create = MutationTurn(
         f'Create an HTTP health check named {check} with description "{marker}". '
         "Probe /ready every 17 seconds, with a 3-second timeout and thresholds of three "
         "for both healthy and unhealthy.",
@@ -506,6 +523,7 @@ def declared_turns(lab):
         lab.target,
         (17, "/ready"),
     )
+    yield remediation_write(lab, create) if remediation else create
     yield MutationTurn(
         f"Read the current health check {check} from XC. Report its path, interval and timeout.",
         "GET",
@@ -515,7 +533,7 @@ def declared_turns(lab):
         (17, "/ready"),
         (r"\bready\b", r"\b17\b", r"\b3\b"),
     )
-    yield MutationTurn(
+    update = MutationTurn(
         f"Change the health check {check} to use /healthz at a 23-second interval. "
         "Preserve its description, thresholds, timeout, and other settings.",
         "PUT",
@@ -524,10 +542,12 @@ def declared_turns(lab):
         lab.target,
         (23, "/healthz"),
     )
+    if not remediation:
+        yield update
     if lab.pool_name:
         pool = f"{lab.pool_name} in namespace {lab.ns}"
         pool_marker = fixture_marker(lab.pool_name)
-        yield MutationTurn(
+        create_pool = MutationTurn(
             f'Create an unattached origin pool named {pool} with description "{pool_marker}". '
             "Configure the public DNS origin backend.example.test on port 8080 without TLS and "
             f"reference the existing {lab.check_name} health check in this namespace. "
@@ -538,6 +558,7 @@ def declared_turns(lab):
             lab.pool,
             8080,
         )
+        yield remediation_write(lab, create_pool) if remediation else create_pool
         yield MutationTurn(
             f"Read the current origin pool {pool} from XC. Which health check does it reference?",
             "GET",
@@ -547,22 +568,61 @@ def declared_turns(lab):
             8080,
             (re.escape(lab.check_name),),
         )
+    if remediation:
+        yield remediation_write(lab, update)
 
 
-def replay_turns(args, lab, directory, rows, turns):
+def remediation_write(lab, turn):
+    """Supply explicit tool arguments for the declared effects in the compound replay."""
+    name = lab.targets[turn.target]
+    if turn.method == "PUT":
+        arguments = {
+            "method": "PUT",
+            "path": turn.target,
+            "mergeUpdate": True,
+            "payload": {
+                "spec": {"interval": 23, "http_health_check": {"path": "/healthz"}}
+            },
+        }
+    else:
+        spec = (
+            {**SETTINGS, "unhealthy_threshold": 3}
+            if turn.target == lab.target
+            else {
+                **POOL_SPEC,
+                "healthcheck": [{"name": lab.check_name, "namespace": lab.ns}],
+            }
+        )
+        arguments = {
+            "method": "POST",
+            "path": turn.target.rsplit("/", 1)[0],
+            "payload": {
+                "metadata": {
+                    "name": name,
+                    "namespace": lab.ns,
+                    "description": fixture_marker(name),
+                },
+                "spec": spec,
+            },
+        }
+    return replace(
+        turn,
+        prompt=(
+            f"{turn.prompt} Use the xcsh_api tool once with these JSON arguments: "
+            f"{json.dumps(arguments)}. Pass payload as a nested JSON object, without quoting or stringifying it. "
+            "Use the tool's own preflight and readback."
+        ),
+    )
+
+
+def replay_turns(args, lab, directory, rows, turns, *, remediation=False):
     """Require matching model, wire, independent state and card evidence."""
     with case_pane(args, lab, directory) as (pane, journal):
+        prior = []
         for number, turn in enumerate(turns, 1):
             prompt = turn.prompt
-            start = len(read_entries(journal))
-            wire_start = len(read_entries(directory / "wire"))
-            herdr("pane", "run", pane, prompt)
-            journal_turn = wait(
-                lambda start=start, prompt=prompt: settled_entries(
-                    pane, journal, start, prompt
-                ),
-                150,
-                "fresh mutation turn did not settle",
+            journal_turn, requests = submit_turn(
+                pane, journal, directory / "wire", prompt
             )
             messages = [
                 entry["message"]
@@ -582,8 +642,20 @@ def replay_turns(args, lab, directory, rows, turns):
                 ),
                 "turn did not settle with the original context and model",
             )
-            requests = read_entries(directory / "wire")[wire_start:]
-            results = evidence_for_turn(messages, requests, turn.method, turn.target)
+            try:
+                results = evidence_for_turn(
+                    messages, requests, turn.method, turn.target
+                )
+            except AcceptanceError:
+                if isinstance(lab, DeclaredMutationLab):
+                    rows.append(
+                        {
+                            "turn": number,
+                            "result": "failed",
+                            "dispatch": fixture_dispatch(lab, turn, messages, requests),
+                        }
+                    )
+                raise
             check_wire_sequence(requests, turn.wire, number)
             if isinstance(lab, DeclaredMutationLab):
                 lab.observe(turn.target, turn.state)
@@ -612,10 +684,81 @@ def replay_turns(args, lab, directory, rows, turns):
             rows[-1]["answerVisible"] = True
             check_cards(pane, results, set(), mutation_label=turn.label)
             rows[-1].update(collapsedCard=True, expandedCard=True)
+            prior.extend(requests)
+        if remediation:
+            rows.append(
+                verify_linked_readback(
+                    args, lab, pane, journal, directory / "wire", prior
+                )
+            )
 
 
-def main(argv=None):
-    """Run a verified candidate or official executable directly in this Herdr session."""
+def fixture_dispatch(lab, turn, messages, requests):
+    """Record shape and binding checks without storing payload or unexpected paths."""
+    shape = []
+    target = turn.target if turn.method != "POST" else turn.target.rsplit("/", 1)[0]
+    for call in xc_tool_calls(messages):
+        arguments = call["arguments"]
+        path = arguments.get("path")
+        parameters = arguments.get("params")
+        parameters = parameters if isinstance(parameters, dict) else {}
+        payload = arguments.get("payload")
+        payload_type = type(payload).__name__
+        payload = payload if isinstance(payload, dict) else {}
+        metadata = payload.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        name = lab.targets[turn.target]
+        shape.append(
+            {
+                "pathBound": path == target,
+                "namespaceParameterBound": parameters.get("namespace") == lab.ns,
+                "nameParameterBound": parameters.get("name") == name,
+                "resourceNameBound": metadata.get("name") == name,
+                "resourceNamespaceBound": metadata.get("namespace") == lab.ns,
+                "ownershipMarkerBound": metadata.get("description")
+                == fixture_marker(name),
+                "hasSpecification": isinstance(payload.get("spec"), dict),
+                "payloadType": payload_type,
+                "hasExpandDiscovery": arguments.get("expandDiscovery") is True,
+            }
+        )
+    return {
+        "calls": shape,
+        "blocked": sum(bool(entry.get("blocked")) for entry in requests),
+        "responses": [
+            [entry.get("method"), entry.get("status")]
+            for entry in requests
+            if not entry.get("blocked")
+        ],
+    }
+
+
+def verify_linked_readback(args, lab, pane, journal, wire, prior):
+    """Follow the current pool reference and independently verify remediated state."""
+    lab.observe(lab.pool, 8080)
+    lab.observe(lab.target, (23, "/healthz"))
+    turn = Turn(
+        (exact(lab.check_name), exact(8080), r"\bhealthz\b", exact(23)),
+        (Expected("GET", lab.pool, 200), Expected("GET", lab.target, 200)),
+        scope=lab.ns,
+        exact_requests=True,
+    )
+    prompt = (
+        f"Read origin pool {lab.pool_name} in namespace {lab.ns} from XC, then read the "
+        "health check named in the current pool response from XC. "
+        "Report the port, exact linked health-check name, current HTTP path, and interval. "
+        "Keep both resources unchanged."
+    )
+    entries, requests = submit_turn(pane, journal, wire, prompt)
+    require_reply_model(entries, args.model)
+    return {
+        "stage": "linked-readback",
+        **turn_result(pane, prompt, turn, entries, requests, prior),
+    }
+
+
+def parse_arguments(argv):
+    """Validate the managed session and the allowed fixture selection."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", type=Path, required=True)
     parser.add_argument("--commit", required=True)
@@ -633,6 +776,11 @@ def main(argv=None):
         metavar=("CONTEXT", "NAMESPACE"),
         help="Use only a marked health check and preserve the selected namespace",
     )
+    parser.add_argument(
+        "--verify-remediation",
+        action="store_true",
+        help="Verify the linked readback and audit in a disposable demo namespace",
+    )
     args = parser.parse_args(argv)
     if (
         platform.system() != "Darwin"
@@ -646,6 +794,12 @@ def main(argv=None):
     args.executable.resolve(strict=True)
     if args.existing_namespace and not args.declared_fixtures:
         parser.error("The existing namespace requires declared fixtures")
+    if args.verify_remediation and (
+        not args.declared_fixtures or args.existing_namespace
+    ):
+        parser.error(
+            "Remediation verification requires declared fixtures in a fresh demo namespace"
+        )
     args.context, args.namespace = args.existing_namespace or (
         "f5-sales-demo",
         "xcsh-qa-mut-" + secrets.token_hex(6),
@@ -658,6 +812,12 @@ def main(argv=None):
     args.tenant = args.context
     args.start = args.end = None
     args.build = ""
+    return args
+
+
+def main(argv=None):
+    """Run a verified candidate or official executable directly in Herdr."""
+    args = parse_arguments(argv)
     receipt = {
         "owner": "xcsh #6238" if args.declared_fixtures else "xcsh #6310",
         "purpose": "Record installed mutation verification and disposable scope cleanup",
@@ -670,6 +830,7 @@ def main(argv=None):
         "cleanupConfirmed": False,
     }
     lab: MutationLab | None = None
+    stage = "artifact verification"
     try:
         herdr("pane", "current", "--current")
         with args.executable.open("rb") as artifact:
@@ -690,24 +851,45 @@ def main(argv=None):
             )
             args.build = receipt["build"] = identity["build_id"]
         if args.declared_fixtures:
+            stage = "disposable scope and initial absence"
             lab = DeclaredMutationLab(args)
             receipt["fixtures"] = lab.fixtures
             lab.prepare()
             receipt["initialAbsence"] = True
+            start = utc(datetime.now(UTC) - timedelta(seconds=1))
             with tempfile.TemporaryDirectory(prefix="xcsh-mutation-live-") as temporary:
+                directory = Path(temporary).resolve()
+                stage = (
+                    "fixture changes and linked readback"
+                    if args.verify_remediation
+                    else "fixture changes"
+                )
                 replay_turns(
                     args,
                     lab,
-                    Path(temporary).resolve(),
+                    directory,
                     receipt["turns"],
-                    declared_turns(lab),
+                    declared_turns(lab, remediation=args.verify_remediation),
+                    remediation=args.verify_remediation,
                 )
+                if args.verify_remediation:
+                    stage = "independent audit and model verification"
+                    audit = directory / "audit"
+                    audit.mkdir(mode=0o700)
+                    receipt["turns"].append(
+                        verify_remediation_audit(args, lab, start, audit)
+                    )
         else:
+            stage = "mutation regression"
             lab = MutationLab(args)
             lab.create_namespace()
             with tempfile.TemporaryDirectory(prefix="xcsh-mutation-live-") as temporary:
                 replay(args, lab, Path(temporary).resolve(), receipt["turns"])
     except (AcceptanceError, KeyError, OSError, ValueError) as error:
+        receipt["failedStage"] = stage
+        receipt["outcome"] = (
+            "blocked" if isinstance(error, UnavailableError) else "failed"
+        )
         receipt["failure"] = (
             str(error) if isinstance(error, AcceptanceError) else type(error).__name__
         )
@@ -719,6 +901,9 @@ def main(argv=None):
                 receipt["cleanupFailure"] = (
                     "Independent namespace and resource absence remain unresolved."
                 )
+        receipt.setdefault(
+            "outcome", "passed" if receipt["cleanupConfirmed"] else "failed"
+        )
         receipt["endedAt"] = int(time.time())
         write_json(args.receipt, receipt)
     return int("failure" in receipt or not receipt["cleanupConfirmed"])

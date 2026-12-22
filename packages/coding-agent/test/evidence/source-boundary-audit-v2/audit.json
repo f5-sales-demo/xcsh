@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "5cdb0d10c7b191d7bd22a5c54510a739a0479384",
+  "revision": "f94e7a9508b78788fb592c4edc2204f2e343ac52",
   "fingerprint": "f6968703e8a05bc119a51d70d99aa8c32486f867c1a8e80812b3d5e42897a0ea",
   "counts": {
     "total": 277,
@@ -17897,7 +17897,6 @@
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
         "packages/coding-agent/test/workflow-action-pins.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
-        "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-indicators.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",

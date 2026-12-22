@@ -211,6 +211,7 @@ class Turn:
     alternative_requests: tuple[Expected, ...] = ()
     scope: str | None = None
     traffic_totals: tuple[int, int] | None = None
+    exact_requests: bool = False
     audit_actors: tuple[AuditActor, ...] = ()
 
 

@@ -125,6 +125,14 @@ function reversedTelemetryTimeRange(payload: string | undefined): boolean {
 	}
 }
 
+function configurationWritePayload(method: string, path: string, payload: unknown): unknown {
+	if (typeof payload !== "string") return payload;
+	const configured = /^\/api\/config\/namespaces\/[^/]+\/(?:healthchecks|origin_pools)(\/[^/]+)?$/.exec(path);
+	if (!configured || method !== (configured[1] ? "PUT" : "POST")) return payload;
+	const decoded = objectValue(parseApiJson(payload));
+	return objectValue(decoded?.spec) ? decoded : payload;
+}
+
 // Namespace filtering driven by x-f5xc-namespace-profile from enriched API specs.
 type NamespaceType = "system" | "shared" | "default" | "custom";
 
@@ -1771,7 +1779,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		let resolvedPayload: string | undefined;
 		if (params.payload && params.method !== "GET") {
 			headers["Content-Type"] = "application/json";
-			const payloadJson = JSON.stringify(params.payload);
+			const payloadJson = JSON.stringify(
+				configurationWritePayload(params.method, resolvedDisplayPath, params.payload),
+			);
 			const resolved = this.#contextEnv.resolvePayloadVars(payloadJson);
 			init.body = resolved;
 			resolvedPayload = resolved;
