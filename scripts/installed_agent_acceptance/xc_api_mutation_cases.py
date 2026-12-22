@@ -6,7 +6,14 @@ import dataclasses
 from typing import TYPE_CHECKING
 
 from .conversation_cases import CardEvidence, Exchange, Turn, api
-from .xc_api_prompts import HC, LB, QUOTA, bind_prompt
+from .xc_api_prompts import (
+    AUTO_CERT_CLEANUP,
+    AUTO_CERT_FOLLOW_UP,
+    HC,
+    LB,
+    QUOTA,
+    bind_prompt,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -78,7 +85,7 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
         "do_not_advertise": {},
     }
     quota = case == "auto-cert-quota"
-    prompt = bind_prompt("auto-cert-provisioning", names)
+    prompt = bind_prompt(case, names)
     create_call = dataclasses.replace(
         api(
             "POST",
@@ -108,7 +115,7 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
         else (r"configuration was verified", r"certificate is pending", r"one minute"),
         outcome="quota exhausted" if quota else "configuration was verified",
         card=CardEvidence(
-            "Quota exhausted" if quota else prompt.collapsed,
+            prompt.collapsed,
             ("No create request was sent",)
             if quota
             else ("spec.cert_state", target, "about one minute"),
@@ -139,10 +146,9 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
         *,
         prompt_text: str | None = None,
     ) -> Turn:
-        follow_up = bind_prompt("auto-cert-follow-up", names)
         call = api("GET", target, proof)
         return Turn(
-            prompt_text or follow_up.prompt,
+            prompt_text or AUTO_CERT_FOLLOW_UP,
             (
                 dataclasses.replace(
                     call, arguments={**call.arguments, "expectedCertificateUid": uid}
@@ -157,7 +163,6 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
             ),
         )
 
-    cleanup = bind_prompt("auto-cert-cleanup", names)
     return (
         create,
         duplicate,
@@ -203,7 +208,7 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
             prompt_text="Can you confirm the original certificate now?",
         ),
         Turn(
-            cleanup.prompt,
+            AUTO_CERT_CLEANUP.format_map(names),
             (
                 dataclasses.replace(
                     api("DELETE", target, "Absence verified"), strict_mutation=True
@@ -217,6 +222,6 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
             answer="The disposable load balancer was deleted and absence was verified.",
             facts=(r"absence was verified",),
             outcome="absence was verified",
-            card=CardEvidence(cleanup.collapsed, ("HTTP 404",)),
+            card=CardEvidence("Absence verified", ("HTTP 404",)),
         ),
     )

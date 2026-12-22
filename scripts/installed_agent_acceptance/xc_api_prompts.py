@@ -30,6 +30,14 @@ QUOTA = "/api/web/namespaces/system/quota/usage"
 WHO = "/api/web/custom/namespaces/system/whoami"
 NAMESPACES = "/api/web/namespaces"
 SETTINGS = "/api/web/namespaces/system/tenant/settings"
+AUTO_CERT_CREATE = (
+    "Set up a non-advertised HTTPS load balancer named {lb} in {ns} for {lb}.example.test. "
+    "Use an automatic certificate and leave it without an origin pool."
+)
+AUTO_CERT_FOLLOW_UP = "Is the certificate ready now?"
+AUTO_CERT_CLEANUP = (
+    "Delete the disposable load balancer {lb} from {ns} and confirm it is gone."
+)
 
 LIVE_CONVERSATIONS = {
     "inventory": (
@@ -409,25 +417,17 @@ PROMPTS = {
         "Explicit named inspection after the update",
     ),
     "auto-cert-provisioning": _write(
-        "Set up a non-advertised HTTPS load balancer named {lb} in {ns} for {lb}.example.test. "
-        "Use an automatic certificate and leave it without an origin pool.",
+        AUTO_CERT_CREATE,
         _change("POST", LB, LB + "/{lb}"),
         "Settings verified · Certificate pending",
         "Certificate state source and scoped recheck in about one minute",
         "{lb}",
     ),
-    "auto-cert-follow-up": _read(
-        "Is the certificate ready now?",
-        _probe(LB + "/{lb}"),
-        "Configuration read · Certificate valid",
-        "Fresh certificate state and matching UID",
-    ),
-    "auto-cert-cleanup": _write(
-        "Delete the disposable load balancer {lb} from {ns} and confirm it is gone.",
-        _change("DELETE", LB + "/{lb}", LB + "/{lb}"),
-        "Absence verified",
-        "Named read before DELETE and confirmed absence afterward",
-        "{lb}",
+    "auto-cert-quota": _read(
+        AUTO_CERT_CREATE,
+        _probe(LB + "/{lb}", QUOTA),
+        "Quota exhausted",
+        "Named absence and quota denial before dispatch",
     ),
     "delete-healthcheck": _write(
         "Delete {hc} from {ns} after its dependents are removed and confirm absence.",

@@ -501,7 +501,7 @@ class CatalogFixture(ConversationFixture):
             if self.turn in self.catalog.turns
             else 0
         )
-        response_fields = {
+        response_fields: dict[int, Json] = {
             3: {
                 "get_spec": {
                     "auto_cert_info": {
@@ -519,7 +519,7 @@ class CatalogFixture(ConversationFixture):
             4: {"auto_cert_info": {"auto_cert_state": "AutoCertDomainRateLimited"}},
             7: {"system_metadata": {"uid": "replacement-" + self.catalog.owner}},
         }
-        spec_fields = {
+        spec_fields: dict[int, Json] = {
             0: {"cert_state": "AutoCertStarted"},
             1: {"cert_state": "AutoCertStarted"},
             2: {"cert_state": "CertificateValid"},

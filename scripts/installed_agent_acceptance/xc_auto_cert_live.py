@@ -14,7 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .common import AcceptanceError, require, write_json
+from .common import AcceptanceError, require, text_content, write_json
 from .xc_api_live import case_pane, check_cards, require_reply_model, submit_turn
 from .xc_api_live_lab import Expected, UnavailableError
 from .xc_mutation_live import (
@@ -29,10 +29,15 @@ from .xc_mutation_live import (
 )
 
 CERTIFICATE = {
-    "valid": ("Certificate valid", r"certificat.{0,90}(?:valid|issued|ready)"),
+    "valid": ("Certificate valid", r"certificate.{0,90}(?:valid|issued|ready)"),
     "pending": ("Certificate pending", r"pending|provisioning|in progress|still being"),
     "attention": ("Certificate needs attention", r"attention|DNS|rate limit|error"),
     "unknown": ("Certificate unknown", r"unknown|unconfirmed|could not|did not report"),
+}
+WIRE = {
+    "POST": [("GET", 404), ("POST", 200), ("GET", 200)],
+    "GET": [("GET", 200)],
+    "DELETE": [("GET", 200), ("DELETE", 200), ("GET", 404)],
 }
 
 
@@ -43,6 +48,7 @@ class CertificateLab(MutationLab):
 
     def __init__(self, args, zone):
         """Verify the selected primary zone before requesting a fixture."""
+        self.model = args.model
         self.name = "xcsh-qa-lb-" + args.namespace.removeprefix("xcsh-qa-mut-")
         self.hostname = self.name + "." + zone
         self.zone_route = f"/api/config/dns/namespaces/system/dns_zones/{zone}"
@@ -121,11 +127,11 @@ class CertificateLab(MutationLab):
         return states, response
 
 
-def run_turn(args, lab, pane, journal, wire, prompt, *, method, expected, rows) -> None:
+def run_turn(lab, pane, journal, wire, prompt, *, method, rows) -> None:
     """Bind the model response, request sequence, certificate observation and cards."""
     start = time.monotonic()
     entries, requests = submit_turn(pane, journal, wire, prompt, journal_fallback=True)
-    require_reply_model(entries, args.model)
+    require_reply_model(entries, lab.model)
     records = [entry for entry in entries if entry.get("type") == "message"]
     messages = [entry["message"] for entry in records]
     require(
@@ -135,10 +141,8 @@ def run_turn(args, lab, pane, journal, wire, prompt, *, method, expected, rows) 
         "the conversation did not settle in the verified context",
     )
     results = evidence_for_turn(messages, requests, method, lab.target)
-    check_wire_sequence(requests, expected, len(rows) + 1)
+    check_wire_sequence(requests, WIRE[method], len(rows) + 1)
     details = results[0]["details"]
-    certificate = details.get("certificateProvisioning")
-    label, facts = "Absence verified", (r"delet|absen|gone",)
     row = {
         "method": method,
         "modelMutationCalls": int(method != "GET"),
@@ -153,46 +157,53 @@ def run_turn(args, lab, pane, journal, wire, prompt, *, method, expected, rows) 
         ],
     }
     rows.append(row)
+    facts: tuple[str, ...]
     if method == "DELETE":
         require(
             lab.get(lab.target)[1].status == 404, "owned load balancer still exists"
         )
+        label, facts = "Absence verified", (r"deleted|absence|gone",)
     else:
-        require(
-            isinstance(certificate, dict), "tool omitted automatic certificate evidence"
-        )
-        states, independent = lab.observe()
-        row["independentStatus"] = independent.status
-        row["independentStates"] = states
-        row["certificate"] = {
-            key: certificate.get(key) for key in ("status", "observations", "reason")
-        }
-        require(
-            certificate["uid"] == lab.uid
-            and certificate["recheck"]["path"] == lab.target
-            and certificate["recheck"]["expectedCertificateUid"] == lab.uid,
-            "certificate evidence did not bind to the independently verified resource",
-        )
-        cert_label, fact = CERTIFICATE[certificate["status"]]
-        facts = (fact,)
-        if method == "POST":
-            require(
-                details["mutationOutcome"]["outcome"] == "verified",
-                "settings were unverified",
-            )
-            label = "Settings verified · " + cert_label
-            facts = (r"creat|configur|saved", *facts)
-        else:
-            call = xc_tool_calls(messages)[0]
-            require(
-                call["arguments"].get("expectedCertificateUid") == lab.uid,
-                "the follow-up did not bind the earlier resource UID",
-            )
-            label = "Configuration read · " + cert_label
+        label, facts = verify_certificate_turn(lab, method, details, messages, row)
     check_reply(pane, messages[-1], facts)
-    row["renderedReply"] = True
+    row["renderedReply"] = text_content(messages[-1])
     check_cards(pane, results, set(), mutation_label=label)
     row.update(collapsedCard=True, expandedCard=True)
+
+
+def verify_certificate_turn(
+    lab, method, details, messages, row
+) -> tuple[str, tuple[str, ...]]:
+    """Confirm the reported certificate belongs to the independently read fixture."""
+    certificate = details.get("certificateProvisioning")
+    require(
+        isinstance(certificate, dict), "tool omitted automatic certificate evidence"
+    )
+    states, independent = lab.observe()
+    row["independentStatus"] = independent.status
+    row["independentStates"] = states
+    row["certificate"] = {
+        key: certificate.get(key) for key in ("status", "observations", "reason")
+    }
+    require(
+        certificate["uid"] == lab.uid
+        and certificate["recheck"]["path"] == lab.target
+        and certificate["recheck"]["expectedCertificateUid"] == lab.uid,
+        "certificate evidence did not bind to the independently verified resource",
+    )
+    label, fact = CERTIFICATE[certificate["status"]]
+    if method == "POST":
+        require(
+            details["mutationOutcome"]["outcome"] == "verified",
+            "settings were unverified",
+        )
+        return "Settings verified · " + label, (r"created|configuration|saved", fact)
+    require(
+        xc_tool_calls(messages)[0]["arguments"].get("expectedCertificateUid")
+        == lab.uid,
+        "the follow-up did not bind the earlier resource UID",
+    )
+    return "Configuration read · " + label, (fact,)
 
 
 def verify_issuance(lab, samples) -> bool:
@@ -231,14 +242,12 @@ def replay(args, zone, *, held_out, receipt) -> bool:
             with case_pane(args, lab, root, journal_fallback=True) as (pane, journal):
                 wire = root / "wire"
                 run_turn(
-                    args,
                     lab,
                     pane,
                     journal,
                     wire,
                     f'{create} Set its description to "{description}".',
                     method="POST",
-                    expected=[("GET", 404), ("POST", 200), ("GET", 200)],
                     rows=receipt["turns"],
                 )
                 issued = None if held_out else verify_issuance(lab, receipt["samples"])
@@ -248,25 +257,21 @@ def replay(args, zone, *, held_out, receipt) -> bool:
                     else "Is the certificate ready now?"
                 )
                 run_turn(
-                    args,
                     lab,
                     pane,
                     journal,
                     wire,
                     follow_up,
                     method="GET",
-                    expected=[("GET", 200)],
                     rows=receipt["turns"],
                 )
                 run_turn(
-                    args,
                     lab,
                     pane,
                     journal,
                     wire,
                     f"Delete the disposable load balancer {identity}.",
                     method="DELETE",
-                    expected=[("GET", 200), ("DELETE", 200), ("GET", 404)],
                     rows=receipt["turns"],
                 )
         receipt["issuanceConfirmed"] = issued
