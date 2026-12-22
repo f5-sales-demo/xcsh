@@ -237,15 +237,18 @@ export function completedTitleExchanges(entries: SessionEntry[]): CompletedTitle
 	const exchanges: CompletedTitleExchange[] = [];
 	let user: { id: string; text: string } | undefined;
 	let delegated = false;
+	let quotaTurn = false;
 	for (const entry of entries) {
 		let role: string | undefined;
 		let text = "";
 		if (entry.type === "message") {
 			const message = entry.message;
 			role = message.role;
+			if (message.role === "toolResult" && message.toolName === "xcsh_tenant_quotas") quotaTurn = true;
 			if (message.role !== "user" && message.role !== "assistant") continue;
 			if (message.role === "user" && message.attribution === "agent") continue;
-			if (message.role === "assistant" && message.preparedAnswerFor === "xcsh_tenant_quotas") continue;
+			if (message.role === "user") quotaTurn = false;
+			else if (quotaTurn || message.preparedAnswerFor === "xcsh_tenant_quotas") continue;
 			text = messageText(message);
 			if (role === "user") delegated = text.trim().startsWith("<realtime_delegation>");
 			if (delegated) continue;
@@ -346,13 +349,15 @@ export function coordinateSessionTitle(
 			message,
 		}));
 	const entries = history();
-	const latestAssistant = entries.findLast(entry => entry.type === "message" && entry.message.role === "assistant");
-	if (
-		latestAssistant?.type === "message" &&
-		latestAssistant.message.role === "assistant" &&
-		latestAssistant.message.preparedAnswerFor === "xcsh_tenant_quotas"
-	)
-		return Promise.resolve(null);
+	// Keep a quota round trip on its single assessment request, including on resume.
+	const turnBoundary = entries.findLast(
+		entry =>
+			entry.type === "message" &&
+			((entry.message.role === "user" && entry.message.attribution !== "agent") ||
+				(entry.message.role === "assistant" && entry.message.preparedAnswerFor === "xcsh_tenant_quotas") ||
+				(entry.message.role === "toolResult" && entry.message.toolName === "xcsh_tenant_quotas")),
+	);
+	if (turnBoundary?.type === "message" && turnBoundary.message.role !== "user") return Promise.resolve(null);
 	const exchanges = completedTitleExchanges(entries);
 	const latest = exchanges.at(-1);
 	if (!latest || automatic?.exchangeId === latest.id || !manager.setAutomaticSessionName) return Promise.resolve(null);

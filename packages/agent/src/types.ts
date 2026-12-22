@@ -170,8 +170,11 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	preparedResponse?: () => string | undefined;
 	/** Resolve an allowed, deferred implementation for an already prepared client call. */
 	getPreparedTool?: (name: string) => AgentTool | undefined;
-	/** Optional local answer for a successful, client-prepared tool result. */
-	renderPreparedAnswer?: (result: ToolResultMessage) => string | undefined;
+	/** Optional local answer or instructions for a tools-disabled response after a tool result. */
+	renderPreparedAnswer?: (
+		result: ToolResultMessage,
+		clientPrepared: boolean,
+	) => string | { instructions: string } | undefined;
 }
 
 export interface ToolCallContext {

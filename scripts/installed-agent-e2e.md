@@ -131,15 +131,16 @@ parent acceptance issue open until all of those gates pass.
 ## Tenant quota conversations
 
 Use `--quota-matrix` with the deterministic backend to run the 60 original quota
-conversations and 125 turns, plus two two-turn report card regressions, with the installed CLI. The runner uses the same prompts and F5 responses
+conversations and 125 turns, plus three two-turn report card regressions, with the installed CLI. The runner uses the same prompts and F5 responses
 as the source tests. It submits slash reports, profile activations, and namespace
 changes through the PTY. Each conversation starts in a fresh synthetic profile.
 The runner checks the quota verdict, resolved arguments, request order, selected tenant,
 and absence of tenant writes. Scripted replies use observed tool output, and the
 five regression conversations challenge admission with incorrect fallback arguments.
-Each report card case requires one quota read and zero provider requests,
-then an interpretation using the captured report with no tenant requests.
-The scripted backend checks that each interpretation uses one provider request.
+Each report card case requires one quota read and one tools-disabled provider
+request with the captured evidence. It also checks that a later interpretation
+uses one provider request and no tenant reads. Use `--quota-case quota-assessment-empty`
+or `--quota-case quota-assessment-provider-failure` for the extra edge cases.
 
 ```bash
 python3 scripts/installed_agent_e2e.py \
@@ -150,8 +151,8 @@ python3 scripts/installed_agent_e2e.py \
 
 Keep the tenant-quota fixtures beside the repository's Python runner. Use
 `--quota-case` to select a diagnostic conversation. On the managed Mac,
-`--quota-model gpt-6.1-sol` or `--quota-model claude-haiku-5-5` replays the five
-original regression conversations and both report card cases through the configured
+`--quota-model gpt-6.2-sol`, `gpt-6.1-sol`, or `claude-haiku-5-5` replays the five
+original regression conversations and the three report card cases through the configured
 LiteLLM provider with controlled F5 responses.
 Pass `LITELLM_BASE_URL` and `LITELLM_API_KEY` through the environment. Set
 `LITELLM_API_BASE_PATH` when the configured gateway uses a path other than `/v1`.

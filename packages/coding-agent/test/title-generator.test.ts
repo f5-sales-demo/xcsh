@@ -350,11 +350,23 @@ test("does not name failed or interrupted first exchanges", async () => {
 	}
 });
 
-test("a prepared quota report does not trigger model-generated naming", async () => {
+test.each([false, true])("a prepared quota report does not trigger model-generated naming (local: %p)", async local => {
 	const { target, manager } = titleTarget();
 	const entries = exchangeEntries("can you show me the tenant quota report", "Quota evidence");
 	manager.appendMessage(entries[0]!.message as never);
-	manager.appendMessage({ ...entries[1]!.message, preparedAnswerFor: "xcsh_tenant_quotas" } as never);
+	if (!local)
+		manager.appendMessage({
+			role: "toolResult",
+			toolName: "xcsh_tenant_quotas",
+			toolCallId: "quota-call",
+			content: [{ type: "text", text: "Captured quota evidence" }],
+			isError: false,
+			timestamp: Date.now(),
+		});
+	manager.appendMessage({
+		...entries[1]!.message,
+		...(local ? { preparedAnswerFor: "xcsh_tenant_quotas" } : {}),
+	} as never);
 	let calls = 0;
 	await coordinateSessionTitle(target as never, async () => {
 		calls++;

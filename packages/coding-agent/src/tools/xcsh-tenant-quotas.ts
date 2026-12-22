@@ -66,11 +66,11 @@ export class XcshTenantQuotasTool implements AgentTool<typeof schema> {
 
 /** Coordinates a quota result with a later assistant answer in the same user turn. */
 export class TenantQuotaTranscript {
-	#quota?: { hasReport: boolean; text: string };
+	#quotaText?: string;
 	#toolCount = 0;
 
 	reset(): void {
-		this.#quota = undefined;
+		this.#quotaText = undefined;
 		this.#toolCount = 0;
 	}
 
@@ -81,34 +81,29 @@ export class TenantQuotaTranscript {
 	): void {
 		this.#toolCount++;
 		if (name === "xcsh_tenant_quotas" && !result.isError && hasCard)
-			this.#quota = {
-				hasReport: Boolean(result.details),
-				text: result.content
-					.flatMap(part => (part.type === "text" ? [part.text] : []))
-					.join(" ")
-					.trim(),
-			};
+			this.#quotaText = result.content
+				.flatMap(part => (part.type === "text" ? [part.text] : []))
+				.join(" ")
+				.trim();
 	}
 
 	isDuplicate(message: AssistantMessage): boolean {
-		const quota = this.#quota;
+		const text = this.#quotaText;
 		return Boolean(
-			quota &&
+			text &&
 				this.#toolCount === 1 &&
 				message.stopReason === "stop" &&
-				(quota.hasReport || message.preparedAnswerFor === "xcsh_tenant_quotas") &&
-				quota.text &&
+				message.preparedAnswerFor === "xcsh_tenant_quotas" &&
 				message.content.every(part => part.type === "text") &&
 				message.content
 					.map(part => part.text)
 					.join(" ")
-					.trim() === quota.text,
+					.trim() === text,
 		);
 	}
 
 	onAssistantReply(message: AssistantMessage): boolean {
-		const quota = this.#quota;
-		if (!quota || this.#toolCount !== 1 || message.stopReason !== "stop") return false;
+		if (!this.#quotaText || this.#toolCount !== 1 || message.stopReason !== "stop") return false;
 		if (message.content.some(part => part.type === "toolCall")) return false;
 		const duplicate = this.isDuplicate(message);
 		this.reset();

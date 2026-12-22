@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "9f7c16191febdcbd7087368cff4a3400c23c6ecd",
-  "fingerprint": "a53b90351f491e8f8ac9c0a09735e1dd41f4cee55ae90643d1524a50f3061acd",
+  "revision": "9a4c08935c5523d45c839c43f33dc5c8713c2d88",
+  "fingerprint": "0e79a4f5ddb89216d9b9414e53c038299e23dbf83bdd4d3fe65be428d89a4741",
   "counts": {
     "total": 277,
     "components": 121,
@@ -11177,7 +11177,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "601dcfd14937cc3387eed632c55ed228f65a7423aa4772071a49455a2a26e3da",
+      "sha256": "0e6a9bac450d8f694498ffd2e01c2c7249b3fecba1b49f87af90ce89cfe614ab",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -15349,7 +15349,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "df6161a6502723be6b125e4b1c14463d22c06ff4b015572bb85d7ea57f251746",
+      "sha256": "2ef5550e53cc74167e04dbe674e75f6d1c0dca90e0b5552e9e3b623105448785",
       "exports": [
         "TenantQuotaTranscript",
         "XcshTenantQuotasTool",
