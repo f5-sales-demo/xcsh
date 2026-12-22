@@ -119,9 +119,11 @@ afterEach(() => {
 describe("interactive marketplace refresh surfaces", () => {
 	// Tests below launch up to four fresh CLI processes. Each child has a 10s deadline;
 	// the 60s outer budget lets the helper stop/reap it before afterEach removes fixtures.
-	it("discovers manifest-only integrations immediately after an in-process marketplace install", async () => {
-		const { home, source } = makeEnvironment();
-		const extensionSource = `export default async function (pi) {
+	it.each(["user", "project"] as const)(
+		"discovers manifest-only integrations after first %s install with a cached registry miss",
+		async scope => {
+			const { home, source } = makeEnvironment();
+			const extensionSource = `export default async function (pi) {
   pi.integrations.register({
     id: "hello_ready",
     name: "Hello readiness",
@@ -137,10 +139,11 @@ describe("interactive marketplace refresh surfaces", () => {
     async probe() { return { state: "ready", value: true }; },
   });
 }`;
-		const result = await runScript(
-			`${ADD_MARKETPLACE}
-			 import { invalidate as invalidateFsCache } from "./src/capability/fs";
-			 import { getPreloadedPluginRoots, preloadPluginRoots } from "./src/discovery/helpers";
+			const result = await runScript(
+				`${ADD_MARKETPLACE}
+			 import { getProjectDir } from "@f5-sales-demo/pi-utils";
+			 import { readFile } from "./src/capability/fs";
+			 import { getPreloadedPluginRoots, preloadPluginRoots, resolveOrDefaultProjectRegistryPath } from "./src/discovery/helpers";
 			 import { discoverAndLoadExtensions } from "./src/extensibility/extensions/loader";
 			 const pluginRoot = process.env.TEST_MARKETPLACE_SOURCE + "/plugins/hello-plugin";
 				 await Bun.write(pluginRoot + "/package.json", JSON.stringify({
@@ -154,10 +157,24 @@ describe("interactive marketplace refresh surfaces", () => {
 				   lifecycle: { integrations: ["hello_ready"] },
 			 }));
 			 await Bun.write(pluginRoot + "/src/index.ts", ${JSON.stringify(extensionSource)});
-			 await preloadPluginRoots(process.env.HOME, process.cwd());
-			 await manager.installPlugin("hello-plugin", "test-marketplace");
-			 invalidateFsCache(process.env.HOME + "/.xcsh/plugins/installed_plugins.json");
-			 const loaded = await discoverAndLoadExtensions([], process.cwd());
+			 const cwd = getProjectDir();
+			 const scope = ${JSON.stringify(scope)};
+			 const projectInstalledRegistryPath = await resolveOrDefaultProjectRegistryPath(cwd);
+			 const installedRegistryPath = getInstalledPluginsRegistryPath();
+			 const installManager = new MarketplaceManager({
+			   marketplacesRegistryPath: getMarketplacesRegistryPath(),
+			   installedRegistryPath,
+			   projectInstalledRegistryPath,
+			   marketplacesCacheDir: getMarketplacesCacheDir(),
+			   pluginsCacheDir: getPluginsCacheDir(),
+			 });
+			 const registryPath = scope === "project" ? projectInstalledRegistryPath : installedRegistryPath;
+			 if (!registryPath || (await readFile(registryPath)) !== null) {
+			   throw new Error("Fixture did not establish a cached registry miss");
+			 }
+			 await preloadPluginRoots(process.env.HOME, cwd);
+			 await installManager.installPlugin("hello-plugin", "test-marketplace", { scope });
+			 const loaded = await discoverAndLoadExtensions([], cwd);
 			 const integrations = loaded.extensions.flatMap(extension => [...extension.integrations.keys()]);
 			 const setup = loaded.extensions.flatMap(extension => [...extension.integrations.values()]).find(handle => handle.id === "hello_ready")?.setupPlan;
 			 if (!integrations.includes("hello_ready") || !setup) {
@@ -165,15 +182,17 @@ describe("interactive marketplace refresh surfaces", () => {
 			     integrations,
 			     hasSetupPlan: Boolean(setup),
 			     roots: getPreloadedPluginRoots(),
-			     registry: await Bun.file(process.env.HOME + "/.xcsh/plugins/installed_plugins.json").text(),
+			     registry: await Bun.file(registryPath).text(),
 			     errors: loaded.errors,
 			   }));
 			 }`,
-			home,
-			source,
-		);
-		if (result.code !== 0) throw new Error(result.stderr || result.stdout);
-	}, 60_000);
+				home,
+				source,
+			);
+			if (result.code !== 0) throw new Error(result.stderr || result.stdout);
+		},
+		60_000,
+	);
 
 	it("reaps a stalled fixture subprocess before reporting its deadline", async () => {
 		const { home, source } = makeEnvironment();

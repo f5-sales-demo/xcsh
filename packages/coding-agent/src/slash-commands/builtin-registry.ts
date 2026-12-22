@@ -1585,7 +1585,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 						const lines = await Promise.all(
 							selected.map(async handle => {
 								const snapshot = await handle.get();
-								const summary = `${handle.plugin ?? handle.id}: ${snapshot.state}${snapshot.reason ? ` (${snapshot.reason})` : ""}`;
+								const summary = `${handle.name}: ${snapshot.state}${snapshot.reason ? ` (${snapshot.reason})` : ""}`;
 								return snapshot.state === "setup_required"
 									? `${summary}\n  next: /plugins setup ${handle.id}`
 									: summary;
