@@ -389,9 +389,10 @@ def check_wire_sequence(requests, expected, number):
 
 def check_reply(pane, message, facts):
     """Match the settled assistant reply with the rendered transcript."""
-    answer = compact(text_content(message))
-    require(answer, "assistant response was empty")
-    tail = " ".join(answer.split()[-8:])
+    answer = text_content(message)
+    visible = compact(answer)
+    require(visible, "assistant response was empty")
+    tail = " ".join(visible.split()[-8:])
     wait(
         lambda: (
             tail in compact(screen(pane))
@@ -401,7 +402,7 @@ def check_reply(pane, message, facts):
         "assistant reply was not visible in Herdr",
     )
     require(
-        all(re.search(pattern, answer) for pattern in facts),
+        all(re.search(pattern, answer, re.IGNORECASE) for pattern in facts),
         "explicit inspection answer did not report observed settings",
     )
 

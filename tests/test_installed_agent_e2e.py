@@ -5,14 +5,16 @@ import copy
 import hashlib
 import json
 import pathlib
+import re
 import sqlite3
+import sys
 import tempfile
 import time
 import unittest
 from collections import Counter
 from contextlib import closing, contextmanager
 from typing import TYPE_CHECKING
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from scripts import installed_agent_acceptance as e2e
 from scripts.installed_agent_acceptance.common import CONTEXT_IDS, PROJECT_CONTEXT_ID
@@ -81,6 +83,24 @@ def expected_rejection():
 
 
 class XcApiCatalogTest(unittest.TestCase):
+    @unittest.skipUnless(
+        sys.version_info >= (3, 11), "live driver requires Python 3.11"
+    )
+    def test_live_reply_preserves_the_hyphenated_fixture_identity(self):
+        from scripts.installed_agent_acceptance.xc_mutation_live import check_reply  # noqa: PLC0415
+
+        name = "xcsh-qa-healthcheck-0123456789ab"
+        reply = f"The origin pool references `{name}` in this namespace."
+        with patch(
+            "scripts.installed_agent_acceptance.xc_mutation_live.screen",
+            return_value=reply,
+        ):
+            check_reply(
+                "fixture-pane",
+                {"content": [{"type": "text", "text": reply}]},
+                (re.escape(name),),
+            )
+
     def test_every_catalog_prompt_can_construct_an_installed_case(self):
         assert set(CASE_NAMES) == set(PROMPTS)
         for name in CASE_NAMES:
