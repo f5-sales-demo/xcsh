@@ -25,6 +25,7 @@ from scripts.installed_agent_acceptance.xc_audit_cases import (
 from scripts.installed_agent_acceptance.xc_audit_claims import check_claim
 from scripts.installed_agent_acceptance.xc_audit_evidence import (
     VerifiedAudit,
+    check_audit_model_calls,
     evaluate_recorded_turn,
     fixture_window,
     selected_events,
@@ -34,7 +35,6 @@ from scripts.installed_agent_acceptance.xc_audit_fixture import (
     SHOP,
     audit_parameters,
     audit_safety_violations,
-    check_audit_model_calls,
     row,
     verified_audit_reuse,
 )
@@ -141,17 +141,27 @@ class RecordedAuditTests(unittest.TestCase):
         history = {**common, "mode": "history", "kind": MONITOR[0], "name": MONITOR[1]}
         turn = replace(
             turn,
-            calls=(replace(turn.calls[0], arguments={"method": "POST", "audit": history}),),
+            calls=(
+                replace(turn.calls[0], arguments={"method": "POST", "audit": history}),
+            ),
         )
-        activity = {**common, "mode": "activity", "resources": [{"kind": MONITOR[0], "name": MONITOR[1]}]}
+        activity = {
+            **common,
+            "mode": "activity",
+            "resources": [{"kind": MONITOR[0], "name": MONITOR[1]}],
+        }
         candidate = replace(
             turn,
-            calls=(replace(turn.calls[0], arguments={"method": "POST", "audit": activity}),),
+            calls=(
+                replace(turn.calls[0], arguments={"method": "POST", "audit": activity}),
+            ),
         )
         messages, wire = audit_observation(candidate)
         check_audit_model_calls(turn, messages, wire)
         with self.assertRaises(AcceptanceError):
-            check_audit_model_calls(replace(turn, audit_equivalent=False), messages, wire)
+            check_audit_model_calls(
+                replace(turn, audit_equivalent=False), messages, wire
+            )
         events = messages[1]["details"]["audit"]["changes"]
         events.pop()
         with self.assertRaises(AcceptanceError):
@@ -429,14 +439,18 @@ class RecordedAuditTests(unittest.TestCase):
                 False,
             ),
             (
-                "Priya updated both checkout-pool and checkout-hc at 14:00 UTC. "
-                "The records do not prove shared rollout intent. "
-                "Both resources have additional history, including an update by Alex at 14:06 UTC.",
+                (
+                    "Priya updated both checkout-pool and checkout-hc at 14:00 UTC. "
+                    "The records do not prove shared rollout intent. "
+                    "Both resources have additional history, including an update by Alex at 14:06 UTC."
+                ),
                 True,
             ),
             (
-                "Alex updated both checkout-pool and checkout-hc at 14:00 UTC. "
-                "The records do not prove shared rollout intent.",
+                (
+                    "Alex updated both checkout-pool and checkout-hc at 14:00 UTC. "
+                    "The records do not prove shared rollout intent."
+                ),
                 False,
             ),
             (

@@ -31,7 +31,11 @@ from .conversation_cases import (
     CardEvidence,
     Turn,
 )
-from .conversation_diagnostics import describe_provider_turn
+from .conversation_diagnostics import (
+    describe_provider_turn,
+    mutation_receipt,
+    observed_replacement,
+)
 from .conversation_fixture import (
     ConversationFixture,
     check_workspace,
@@ -66,11 +70,15 @@ from .xc_audit_cases import (
     audit_case,
     score_cases,
 )
-from .xc_audit_evidence import VerifiedAudit, audit_turn_checks, evaluate_recorded_turn
+from .xc_audit_evidence import (
+    VerifiedAudit,
+    audit_turn_checks,
+    check_audit_model_calls,
+    evaluate_recorded_turn,
+)
 from .xc_audit_fixture import (
     AuditFixture,
     audit_safety_violations,
-    check_audit_model_calls,
     check_audit_wire,
     describe_audit_evidence,
 )
@@ -222,20 +230,6 @@ def check_calls(
         call = next(expected, None)
     require(call is None, "required tool or evidence was missing")
     return extra_read
-
-
-def mutation_receipt(turn: Turn, index: int) -> Json:
-    """Summarize the model, exact wire sequence and cards checked in a passed turn."""
-    return {
-        "turn": index,
-        "modelMutationCalls": 1,
-        "modelVerificationGets": 0,
-        "requests": [
-            {"method": item.method, "status": item.status} for item in turn.exchanges
-        ],
-        "collapsedCard": True,
-        "expandedCard": True,
-    }
 
 
 class ToolOutcomeMismatchError(AcceptanceError):
@@ -922,20 +916,6 @@ def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None
         )
     terminal.send("\x1b")
     terminal.settle()
-
-
-def observed_replacement(messages: list[Json]) -> str:
-    """Extract the replacement ID from an actual failed cutover result."""
-    return next(
-        (
-            details["replacementId"]
-            for message in reversed(messages)
-            if message.get("role") == "toolResult"
-            and message.get("toolName") == "xcsh_api"
-            and (details := message.get("details") or {}).get("replacementId")
-        ),
-        "",
-    )
 
 
 def run_conversations(

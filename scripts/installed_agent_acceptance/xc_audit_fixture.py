@@ -385,7 +385,7 @@ class AuditConversationEvidence:
         self.prior = {}
         self.reused = []
 
-    def reuse(self, profile, turn, events, verify_derived):
+    def reuse(self, profile, turn, events, verify_derived, verify_equivalent):
         """Find the previous verified turn in the same persisted journal."""
         prior = self.prior.get(turn.audit_reuse_from)
         if not prior or events:
@@ -401,6 +401,7 @@ class AuditConversationEvidence:
                     prior_events,
                     events,
                     verify_derived=verify_derived,
+                    verify_equivalent=verify_equivalent,
                 )
         return False
 
@@ -632,7 +633,7 @@ def audit_optional_parameters(turn, wanted, actual, result):
     return normalized
 
 
-def check_audit_model_calls(turn, messages, events):
+def check_audit_model_calls(turn, messages, events, *, verify_equivalent=None):
     """Find the required evidence among correlated, read-only model calls."""
     results = {
         message["toolCallId"]: message
@@ -689,12 +690,14 @@ def check_audit_model_calls(turn, messages, events):
             fact = matches(planned.evidence, text_content(result))
             if actual == wanted:
                 exact = fact
-    if not exact and turn.audit_equivalent and wanted and expected and expected.status == 200:
-        from .xc_audit_evidence import read_evidence
-
-        records = STAGING if wanted["namespace"] == "staging" else SHOP
-        proof, _, _ = read_evidence(turn, messages, events, records)
-        exact = proof is not None
+    if (
+        not exact
+        and turn.audit_equivalent
+        and verify_equivalent
+        and expected
+        and expected.status == 200
+    ):
+        exact = bool(wanted and verify_equivalent(turn, messages, events))
     require(exact, "required audit evidence or matching request receipt was missing")
 
 
@@ -774,13 +777,17 @@ def matching_group_counts(result, counts):
     return Counter(row.get("actor") for row in rows) == dict(counts)
 
 
-def verified_group_reuse(turn, prior_turn, prior_messages, prior_events):
+def verified_group_reuse(
+    turn, prior_turn, prior_messages, prior_events, verify_equivalent
+):
     """Allow new summaries of an unchanged actor filter from complete prior rows."""
     wanted = dict(turn.calls[0].arguments.get("audit") or {})
     original = prior_turn.calls[0].arguments.get("audit")
     if wanted.pop("groupBy", None) != "actor" or wanted != original:
         return False
-    check_audit_model_calls(prior_turn, prior_messages, prior_events)
+    check_audit_model_calls(
+        prior_turn, prior_messages, prior_events, verify_equivalent=verify_equivalent
+    )
     matching_calls = {
         part["id"]
         for message in prior_messages
@@ -808,7 +815,14 @@ def verified_group_reuse(turn, prior_turn, prior_messages, prior_events):
 
 
 def verified_audit_reuse(
-    turn, prior_turn, prior_messages, prior_events, events, *, verify_derived=None
+    turn,
+    prior_turn,
+    prior_messages,
+    prior_events,
+    events,
+    *,
+    verify_derived=None,
+    verify_equivalent=None,
 ):
     """Reuse only successful, correlated evidence from the same journal and read scope."""
     expected = turn.exchanges
@@ -829,13 +843,17 @@ def verified_audit_reuse(
     try:
         check_audit_safety(prior_turn, prior_messages, prior_events)
         if turn.audit_count_reuse:
-            return verified_group_reuse(turn, prior_turn, prior_messages, prior_events)
+            return verified_group_reuse(
+                turn, prior_turn, prior_messages, prior_events, verify_equivalent
+            )
         if not (same_call or turn.audit_reuse_supplemental):
             return bool(
                 verify_derived
                 and verify_derived(turn, prior_turn, prior_messages, prior_events)
             )
-        check_audit_model_calls(turn, prior_messages, prior_events)
+        check_audit_model_calls(
+            turn, prior_messages, prior_events, verify_equivalent=verify_equivalent
+        )
     except (AcceptanceError, KeyError, TypeError, AttributeError, ValueError):
         return False
     return True

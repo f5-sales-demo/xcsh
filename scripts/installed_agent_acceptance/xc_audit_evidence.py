@@ -18,6 +18,7 @@ from .xc_audit_fixture import (
     audit_parameters,
     audit_resource,
     audit_wire_row,
+    check_audit_model_calls as check_audit_calls,
     request_receipts,
 )
 
@@ -323,18 +324,14 @@ def comparable_selector(wanted, actual, equivalent_outcomes):
 
 def equivalent_object_window(wanted, actual):
     """Allow another read shape with the same UTC window and object selection."""
-    if (
-        wanted["mode"] not in ("history", "activity")
-        or actual["mode"] not in ("history", "activity")
-        or any(wanted[key] != actual.get(key) for key in SCOPE)
-        or wanted.get("continue")
-        or actual.get("continue")
-        or "field" in wanted
-        or "field" in actual
-    ):
+    if not {wanted["mode"], actual["mode"]} <= {"history", "activity"}:
+        return False
+    if any(wanted[key] != actual.get(key) for key in SCOPE):
+        return False
+    if any(query.get("continue") or "field" in query for query in (wanted, actual)):
         return False
 
-    def resources(query):
+    def resources(query: Json) -> set[tuple[str, str]]:
         if "kind" in query:
             return {audit_resource(query)}
         return query.get("resources", set())
@@ -424,6 +421,19 @@ def read_evidence(turn, messages, events, records):
     return proof, None if proof else "missing-scoped-complete-evidence", filters
 
 
+def verify_equivalent_read(turn, messages, events):
+    """Prove a read with the same scope and exact returned event set."""
+    namespace = turn.calls[0].arguments["audit"]["namespace"]
+    records = STAGING if namespace == "staging" else SHOP
+    proof, _, _ = read_evidence(turn, messages, events, records)
+    return proof is not None
+
+
+def check_audit_model_calls(turn, messages, events):
+    """Require the expected read or a fully verified equivalent read."""
+    check_audit_calls(turn, messages, events, verify_equivalent=verify_equivalent_read)
+
+
 def prior_latest_matches(wanted, actual, prior, records):
     """Derive the latest successful write from a complete prior history or timeline."""
     if (
@@ -509,7 +519,7 @@ def audit_turn_checks(fixture, profile, turn, events, *, scripted):
     """Select same-journal evidence or require the current scoped audit on the wire."""
     require(isinstance(turn, AuditTurn), "audit fixture lacks its turn plan")
     reused = not scripted and fixture.evidence.reuse(
-        profile, turn, events, verified_derived_reuse
+        profile, turn, events, verified_derived_reuse, verify_equivalent_read
     )
     checks = replace(turn, calls=(), exchanges=()) if reused else turn
     return checks, reused

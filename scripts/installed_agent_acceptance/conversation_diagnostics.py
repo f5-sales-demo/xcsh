@@ -125,3 +125,31 @@ def describe_api_call(call: Json, result: Json, events: list[Json]) -> Json:
             if request_id and event.get("requestId") == request_id
         ],
     }
+
+
+def mutation_receipt(turn: Turn, index: int) -> Json:
+    """Summarize the model, exact wire sequence and cards checked in a passed turn."""
+    return {
+        "turn": index,
+        "modelMutationCalls": 1,
+        "modelVerificationGets": 0,
+        "requests": [
+            {"method": item.method, "status": item.status} for item in turn.exchanges
+        ],
+        "collapsedCard": True,
+        "expandedCard": True,
+    }
+
+
+def observed_replacement(messages: list[Json]) -> str:
+    """Extract the replacement ID from an actual failed cutover result."""
+    return next(
+        (
+            details["replacementId"]
+            for message in reversed(messages)
+            if message.get("role") == "toolResult"
+            and message.get("toolName") == "xcsh_api"
+            and (details := message.get("details") or {}).get("replacementId")
+        ),
+        "",
+    )

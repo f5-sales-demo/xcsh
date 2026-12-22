@@ -15,12 +15,13 @@ from scripts.installed_agent_acceptance.xc_audit_cases import (
     audit_case,
     resource,
 )
+from scripts.installed_agent_acceptance.xc_audit_evidence import check_audit_model_calls
 from scripts.installed_agent_acceptance.xc_audit_fixture import (
-    check_audit_model_calls,
     check_audit_safety,
     check_audit_wire,
     verified_audit_reuse,
 )
+from tests.test_xc_audit_recorded import audit_observation
 
 
 def exchanges(turn):
@@ -288,20 +289,25 @@ class AuditCatalogTests(unittest.TestCase):
         assert not all(matches(fact, unsupported) for fact in turn.facts)
 
     def test_two_complete_histories_can_prove_the_same_bounded_timeline(self):
-        from tests.test_xc_audit_recorded import audit_observation
-
         turn = audit_case("audit-04").turns[0]
         wanted = turn.calls[0].arguments["audit"]
         messages, events = [], []
-        for index, resource in enumerate(wanted["resources"]):
+        for index, selector in enumerate(wanted["resources"]):
             audit = {
-                **{field: wanted[field] for field in ("namespace", "startTime", "endTime")},
+                **{
+                    field: wanted[field]
+                    for field in ("namespace", "startTime", "endTime")
+                },
                 "mode": "history",
-                **resource,
+                **selector,
             }
             candidate = replace(
                 turn,
-                calls=(replace(turn.calls[0], arguments={"method": "POST", "audit": audit}),),
+                calls=(
+                    replace(
+                        turn.calls[0], arguments={"method": "POST", "audit": audit}
+                    ),
+                ),
             )
             journal, wire = audit_observation(candidate)
             identifier = f"history-{index}"
