@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { AsyncJobManager } from "../src/async";
 import { CertificateDns } from "../src/services/certificate-dns";
 import type { DnsAnswer, DnsReply, DnsType } from "../src/services/certificate-dns-wire";
@@ -105,6 +105,38 @@ describe("certificate session workflow", () => {
 		expect(result.details?.summary).toContain("does not match");
 		expect(manager.getAllJobs()).toEqual([]);
 		manager.dispose();
+	});
+
+	it("reads an existing job when the model repeats the start budget and matching identity", async () => {
+		const { snapshot, session, manager } = harness({});
+		const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json(state()));
+		try {
+			const resource = state();
+			const handoff = certificateWorkflow(session).handoff(
+				snapshot,
+				target,
+				observeCertificate(target, resource)!,
+				resource,
+			)!;
+			const tool = new DomainChallengePendingTool(session);
+			const hints = { namespace: target.namespace, name: target.name, handoffId: handoff.id, maxMinutes: 10 };
+			const started = await tool.execute("start", { action: "start", ...hints });
+			const jobId = started.details?.jobId;
+			if (!jobId) throw new Error("Expected a running certificate job");
+			const checked = await tool.execute("check", { action: "check", ...hints });
+			const status = await tool.execute("status", { action: "status", jobId, ...hints });
+			expect(checked.details?.jobId).toBe(jobId);
+			expect(status.details?.jobId).toBe(jobId);
+			expect(status.content[0]).toMatchObject({ text: expect.stringContaining("Report this observation now") });
+			expect((await tool.execute("other", { action: "status", jobId, ...hints, name: "other" })).isError).toBe(true);
+			const cancelled = await tool.execute("cancel", { action: "cancel", jobId, ...hints });
+			expect(cancelled.details?.summary).toContain("cancelled");
+			expect(fetcher).toHaveBeenCalledTimes(1);
+			await manager.waitForAll();
+		} finally {
+			manager.dispose();
+			fetcher.mockRestore();
+		}
 	});
 
 	it("starts once, polls once per minute, and delivers an independent TLS observation", async () => {

@@ -165,6 +165,7 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
                         "domain_challenge_pending",
                         {
                             "action": "check",
+                            "maxMinutes": 10,
                             "namespace": names["ns"],
                             "name": names["lb"],
                         },

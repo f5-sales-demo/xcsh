@@ -24,7 +24,11 @@ const schema = Type.Object({
 	name: Type.Optional(Type.String({ description: "Exact HTTP load balancer name when no handoff is available." })),
 	jobId: Type.Optional(Type.String({ description: "Certificate job ID for status or cancel." })),
 	maxMinutes: Type.Optional(
-		Type.Integer({ minimum: 1, maximum: 30, description: "Start budget, defaults to 10 minutes." }),
+		Type.Integer({
+			minimum: 1,
+			maximum: 30,
+			description: "Start budget, defaults to 10 minutes. Other actions use the current observation.",
+		}),
 	),
 });
 
@@ -56,7 +60,12 @@ export class DomainChallengePendingTool implements AgentTool<typeof schema, Deta
 			const summary = `Certificate job ${job.id} ${reused ? "already " : ""}${job.status}`;
 			return result(
 				summary,
-				[summary, job.resultText ?? job.errorText ?? (certificate && certificateReport(certificate))]
+				[
+					summary,
+					job.resultText ?? job.errorText ?? (certificate && certificateReport(certificate)),
+					job.status === "running" &&
+						"Report this observation now. The job will deliver its completion separately.",
+				]
 					.filter(Boolean)
 					.join("\n"),
 				{ jobId: job.id, certificate },
@@ -65,17 +74,17 @@ export class DomainChallengePendingTool implements AgentTool<typeof schema, Deta
 		try {
 			signal?.throwIfAborted();
 			if (action === "status" || action === "cancel") {
-				if (!jobId || handoffId || namespace || name || maxMinutes !== undefined)
-					throw new Error("Use just the job ID with status or cancel.");
-				const job = workflow.job(snapshot, jobId);
+				if (!jobId) throw new Error("Provide the certificate job ID with status or cancel.");
+				const job = workflow.job(snapshot, jobId, { namespace, name, handoffId });
 				if (!job) throw new Error("Certificate job unavailable in the active session and XC scope.");
 				if (action === "cancel") this.session.certificateJobManager?.cancel(jobId);
 				return describeJob(job);
 			}
 			if (
 				jobId ||
-				(action === "check" && maxMinutes !== undefined) ||
-				(maxMinutes !== undefined && (!Number.isInteger(maxMinutes) || maxMinutes < 1 || maxMinutes > 30))
+				(action === "start" &&
+					maxMinutes !== undefined &&
+					(!Number.isInteger(maxMinutes) || maxMinutes < 1 || maxMinutes > 30))
 			)
 				throw new Error(
 					"Provide a handoff ID or namespace and name. Only start accepts a budget of 1 to 30 minutes.",
