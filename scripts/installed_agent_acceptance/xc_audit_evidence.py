@@ -258,7 +258,7 @@ def nearby_matches(report, query, wire, expected):
     return allowed
 
 
-def verify_call(turn, actual, result, receipts, wire, wanted, records):
+def verify_call(turn, actual, result, wire, wanted, records, *, same_events=False):
     """Verify one complete report against its exact wire scope and fixture events."""
     expected = turn.exchanges[0]
     details = result.get("details") or {}
@@ -276,7 +276,11 @@ def verify_call(turn, actual, result, receipts, wire, wanted, records):
         return None
     owned = {page["requestId"] for page in pages}
     supplemental = nearby_matches(report, actual, wire, expected)
-    if supplemental is None or owned & supplemental or owned | supplemental != receipts:
+    if (
+        supplemental is None
+        or owned & supplemental
+        or owned | supplemental != request_receipts(result)
+    ):
         return None
     rows = fixture_window(wanted, records)
     expected_events = selected_events(wanted, rows)
@@ -286,7 +290,11 @@ def verify_call(turn, actual, result, receipts, wire, wanted, records):
     except (KeyError, TypeError, AttributeError):
         return None
     comparable = actual_events
-    if "outcome" not in actual and wanted.get("outcome") == "successful":
+    if (
+        not same_events
+        and "outcome" not in actual
+        and wanted.get("outcome") == "successful"
+    ):
         comparable = tuple(
             event for event in actual_events if event.outcome == "successful"
         )
@@ -336,9 +344,11 @@ def equivalent_object_window(wanted, actual):
             return {audit_resource(query)}
         return query.get("resources", set())
 
+    if wanted.get("outcome") and actual.get("outcome") not in (None, wanted["outcome"]):
+        return False
     return resources(wanted) == resources(actual) and all(
         actual.get(key) == wanted[key]
-        for key in ("actors", "outcome", "groupBy", "excludeEnd", "pageSize")
+        for key in ("actors", "groupBy", "excludeEnd", "pageSize")
         if key in wanted
     )
 
@@ -379,7 +389,7 @@ def read_evidence(turn, messages, events, records):
     binding = bind_calls(messages, events)
     if binding is None or not binding[-1]:
         return None, "request-lineage", []
-    calls, results, receipts, wire, _ = binding
+    calls, results, _, wire, _ = binding
     wanted = audit_parameters(turn.calls[0].arguments["audit"])
     filters = []
     proof = None
@@ -398,10 +408,10 @@ def read_evidence(turn, messages, events, records):
                     turn,
                     actual,
                     results[identifier],
-                    receipts[identifier],
                     wire,
                     wanted,
                     records,
+                    same_events=comparable != wanted,
                 )
                 or proof
             )
@@ -410,7 +420,6 @@ def read_evidence(turn, messages, events, records):
                 turn,
                 actual,
                 results[identifier],
-                receipts[identifier],
                 wire,
                 actual,
                 records,
@@ -431,6 +440,18 @@ def verify_equivalent_read(turn, messages, events):
 
 def check_audit_model_calls(turn, messages, events):
     """Require the expected read or a fully verified equivalent read."""
+    if len(turn.calls) == len(turn.exchanges) and len(turn.calls) > 1:
+        for call, exchange in zip(turn.calls, turn.exchanges, strict=True):
+            planned = replace(turn, calls=(call,), exchanges=(exchange,))
+            check_audit_calls(
+                planned, messages, events, verify_equivalent=verify_equivalent_read
+            )
+            if call.arguments.get("audit"):
+                require(
+                    verify_equivalent_read(planned, messages, events),
+                    "compound audit evidence was incomplete",
+                )
+        return
     check_audit_calls(turn, messages, events, verify_equivalent=verify_equivalent_read)
 
 
@@ -486,7 +507,7 @@ def verified_derived_reuse(turn, prior_turn, messages, events):
     binding = bind_calls(messages, events)
     if binding is None or not binding[-1]:
         return False
-    calls, results, receipts, wire, _ = binding
+    calls, results, _, wire, _ = binding
     wanted = audit_parameters(turn.calls[0].arguments["audit"])
     records = STAGING if wanted["namespace"] == "staging" else SHOP
     for identifier, actual in audit_calls(calls, results):
@@ -496,7 +517,6 @@ def verified_derived_reuse(turn, prior_turn, messages, events):
             prior_turn,
             actual,
             results[identifier],
-            receipts[identifier],
             wire,
             actual,
             records,

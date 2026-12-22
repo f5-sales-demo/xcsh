@@ -228,7 +228,7 @@ import {
 	tlsEvidenceMode,
 } from "../services/tls-audit-target";
 import { guidanceIntent } from "../services/xc-guidance-intent";
-import { auditInstructionAnswer } from "../services/xcsh-audit-followup";
+import { auditEvidenceAnswer, auditInstructionAnswer } from "../services/xcsh-audit-followup";
 import { ambiguousNamedAuditTarget, NAMED_AUDIT_CLARIFICATION } from "../services/xcsh-audit-target";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
 import { createAsyncQuestionItem } from "../shared-interactions/contract";
@@ -429,6 +429,9 @@ export interface AgentSessionConfig {
 	contextService?: ContextService;
 	cancelXcshRead?: (toolCallId: string) => boolean;
 	prepareXcshAuditRead?: (question: string) => Omit<ToolCall, "type"> | undefined;
+	prepareXcshCompoundAudit?: (
+		question: string,
+	) => { reads: ToolCall[]; history: () => ToolCall | undefined } | undefined;
 	/** Async background jobs launched by tools */
 	asyncJobManager?: AsyncJobManager;
 	/** Models to cycle through with Ctrl+P (from --models flag) */
@@ -703,6 +706,7 @@ export class AgentSession {
 	readonly contextService?: ContextService;
 	readonly #cancelXcshRead?: (toolCallId: string) => boolean;
 	readonly #prepareXcshAuditRead?: AgentSessionConfig["prepareXcshAuditRead"];
+	readonly #prepareXcshCompoundAudit?: AgentSessionConfig["prepareXcshCompoundAudit"];
 	#powerAssertion: PowerAssertion | undefined;
 
 	readonly configWarnings: string[] = [];
@@ -918,6 +922,7 @@ export class AgentSession {
 		this.contextService = config.contextService;
 		this.#cancelXcshRead = config.cancelXcshRead;
 		this.#prepareXcshAuditRead = config.prepareXcshAuditRead;
+		this.#prepareXcshCompoundAudit = config.prepareXcshCompoundAudit;
 		this.#startPowerAssertion();
 		this.#asyncJobManager = config.asyncJobManager;
 		this.#pythonKernelOwnerId = config.pythonKernelOwnerId ?? `agent-session:${Snowflake.next()}`;
@@ -5455,18 +5460,25 @@ export class AgentSession {
 			const nativeAuditAnswer =
 				humanQuestion && this.getActiveToolNames().includes("xcsh_api")
 					? (auditInstructionAnswer(humanQuestion) ??
+						auditEvidenceAnswer(humanQuestion, this.sessionManager.getBranch()) ??
 						(ambiguousNamedAuditTarget(humanQuestion) ? NAMED_AUDIT_CLARIFICATION : undefined))
 					: undefined;
-			const nativeRead = humanQuestion && !nativeAuditAnswer ? this.#prepareNativeRead(humanQuestion) : undefined;
+			const compoundAudit =
+				humanQuestion && !nativeAuditAnswer && this.getActiveToolNames().includes("xcsh_api")
+					? this.#prepareXcshCompoundAudit?.(humanQuestion)
+					: undefined;
+			const nativeRead =
+				humanQuestion && !nativeAuditAnswer && !compoundAudit ? this.#prepareNativeRead(humanQuestion) : undefined;
 			const holmes =
 				humanQuestion &&
 				!nativeRead &&
 				!nativeAuditAnswer &&
+				!compoundAudit &&
 				(options?.holmesClassifier || this.settings.get("routing.holmesReads"))
 					? await this.#prepareHolmesIntent(humanQuestion, generation, pendingHolmes, options?.holmesClassifier)
 					: undefined;
 			const planned = holmes?.plan.reads ?? [];
-			const prepared = nativeRead ? [nativeRead] : planned;
+			const prepared = compoundAudit?.reads ?? (nativeRead ? [nativeRead] : planned);
 
 			// Classified F5 XC API/schema intent is discovered locally before any
 			// compaction or provider inference. A QMD/index error is deliberately
@@ -5640,9 +5652,12 @@ export class AgentSession {
 				return;
 			}
 
-			const calls = (holmes && !holmes.isCurrent() ? [] : prepared).map(read => ({
+			const calls = (holmes && !holmes.isCurrent() ? [] : prepared).map((read, index) => ({
 				type: "toolCall" as const,
-				id: nativeRead?.id ?? `call_${holmes ? "holmes_" : ""}${crypto.randomUUID().replaceAll("-", "")}`,
+				id:
+					compoundAudit?.reads[index]?.id ??
+					nativeRead?.id ??
+					`call_${holmes ? "holmes_" : ""}${crypto.randomUUID().replaceAll("-", "")}`,
 				name: read.name,
 				arguments: read.arguments,
 			}));
@@ -5689,6 +5704,8 @@ export class AgentSession {
 				const register = this.#registerHolmesRead.bind(this);
 				const choices = (function* () {
 					if (!holmes || holmes.isCurrent()) yield choice;
+					const history = compoundAudit?.history();
+					if (history) yield { choice, preparedCall: history };
 					if (holmes?.isCurrent() && dependentRead) {
 						const call: ToolCall = {
 							type: "toolCall",

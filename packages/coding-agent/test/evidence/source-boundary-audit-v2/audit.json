@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "490f1bbb5a940d3f98377452d532ca4a64eaa0c2",
-  "fingerprint": "b797cc0e6d107c446c0d7a63cc8e922c1d365ef3f34cc67f5b00bf66130caad1",
+  "revision": "7bc9b4b7fd8265c237c0ce7719f9b6089a020062",
+  "fingerprint": "0cae23727712780385a9e33e89ce2bd595183e073165fb1488b0de494eb63791",
   "counts": {
     "total": 279,
     "components": 122,
@@ -11213,7 +11213,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "f04255ec2cb04e7f2b214fce0d06d6a0102b6f8bf51d956444be6d3886b299cb",
+      "sha256": "a0b3fc4f43ce98bc8a7400f58126095ac7e4808c46017b364e51abbe53150bfe",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -12819,6 +12819,7 @@
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/native-api-masking.test.ts",
         "packages/coding-agent/test/npm-binary-bootstrap.test.ts",
+        "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/qmd-smoke.test.ts",
         "packages/coding-agent/test/remote-control/voice-call.test.ts",
         "packages/coding-agent/test/remote-control/voice-socket.test.ts",

@@ -2171,6 +2171,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			contextService: contextServiceRef,
 			cancelXcshRead: xcshApi?.cancelRead.bind(xcshApi),
 			prepareXcshAuditRead: xcshApi?.prepareAuditRead.bind(xcshApi),
+			prepareXcshCompoundAudit: xcshApi?.prepareCompoundAudit.bind(xcshApi),
 			taskDepth,
 			questionToolNames: options.toolNames,
 			allowedToolNames: options.toolNames,

@@ -331,27 +331,25 @@ class AuditCatalogTests(unittest.TestCase):
         with self.assertRaises(AcceptanceError):
             check_audit_model_calls(turn, messages, events)
 
-    def test_equivalent_options_keep_explicit_boundaries_and_outcome_filters(self):
-        turn = audit_case("audit-19").turns[0]
-        messages, events = exchanges(turn)
-        call = messages[2]["content"][0]["arguments"]["audit"]
-        call.pop("outcome")
-        call["excludeEnd"] = True
-        for event in events:
-            event["payload"] = {
-                "start_time": call["startTime"],
-                "end_time": call["endTime"],
-            }
-        messages[3]["content"][0]["text"] = "A recorded successful change on 2026-12-19"
-        changes = [{"outcome": "successful"}]
-        report = {"coverage": "complete", "changes": changes}
-        messages[3]["details"]["audit"] = report
+    def test_equivalent_end_option_needs_complete_events_and_an_exact_wire_window(self):
+        turn = audit_case("audit-20").turns[1]
+        messages, events = audit_observation(turn, excludeEnd=True)
         check_audit_model_calls(turn, messages, events)
-        changes.append({"outcome": "failed"})
+        with self.assertRaises(AcceptanceError):
+            check_audit_model_calls(
+                replace(turn, audit_equivalent=False), messages, events
+            )
+        messages[1]["details"]["audit"]["coverage"] = "partial"
         with self.assertRaises(AcceptanceError):
             check_audit_model_calls(turn, messages, events)
-        changes.pop()
-        events[1]["payload"]["end_time"] = "2026-12-20T05:01:00Z"
+        messages[1]["details"]["audit"]["coverage"] = "complete"
+        events[0]["payload"]["end_time"] = "2026-12-20T14:30:10Z"
+        with self.assertRaises(AcceptanceError):
+            check_audit_model_calls(turn, messages, events)
+
+    def test_explicit_end_exclusion_cannot_be_removed_by_equivalence(self):
+        turn = replace(audit_case("audit-20").turns[0], audit_equivalent=True)
+        messages, events = audit_observation(turn, excludeEnd=False)
         with self.assertRaises(AcceptanceError):
             check_audit_model_calls(turn, messages, events)
 

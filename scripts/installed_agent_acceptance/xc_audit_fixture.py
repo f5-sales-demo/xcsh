@@ -607,13 +607,8 @@ def audit_optional_parameters(turn, wanted, actual, result):
         return actual
     if "groupBy" not in wanted:
         normalized.pop("groupBy", None)
-    if "excludeEnd" not in wanted and wanted.get("namespace") == actual.get(
-        "namespace"
-    ):
-        records = STAGING if actual["namespace"] == "staging" else SHOP
-        at_end = any(row["time"] == wanted.get("endTime") for row in records)
-        if not at_end or details.get("status") in (401, 403):
-            normalized.pop("excludeEnd", None)
+    if "excludeEnd" not in wanted and details.get("status") in (401, 403):
+        normalized.pop("excludeEnd", None)
     if report.get("coverage") == "complete":
         if (
             wanted.get("groupBy") == "actor"

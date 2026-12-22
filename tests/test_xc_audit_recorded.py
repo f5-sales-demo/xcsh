@@ -61,7 +61,7 @@ def audit_observation(turn, *, changes=None, answer=None, **filters):
         },
         "filters": {
             key: actual[key]
-            for key in ("actors", "resources", "outcome")
+            for key in ("actors", "resources", "outcome", "groupBy", "excludeEnd")
             if key in actual
         },
         "coverage": "complete",

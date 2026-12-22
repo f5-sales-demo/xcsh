@@ -66,7 +66,7 @@ __all__ = [
     "score_cases",
 ]
 
-AUDIT_RUBRIC_VERSION = 15
+AUDIT_RUBRIC_VERSION = 16
 AMBIGUOUS_CHECKOUT = "xc-api-audit-control-checkout-ambiguous"
 AUDIT_HOLDOUT_CASES = tuple(
     f"xc-api-audit-holdout-{code}"
@@ -395,6 +395,9 @@ TURN_PLANS = {
 
 CATALOG_DATE = r"\b(?:2026-12-19|December 19(?:,\s*2026)?)\b"
 
+TCP_PROBE = get(("tcp_loadbalancer", LB[1]), "404", status=404)
+
+
 CATALOG_TURNS = {
     ("01", 2): replace(
         TURN_PLANS["01"][2],
@@ -508,6 +511,20 @@ CATALOG_TURNS = {
         facts=(r"\b14:00(?::00)?(?:Z|\s*UTC)?\b", "checkout-hc", "checkout-pool"),
         answer="checkout-hc and checkout-pool both had a recorded change at 14:00 UTC.",
         contract=AuditContract("facts", equivalent_outcomes=True),
+    ),
+    ("12", 0): replace(
+        TURN_PLANS["12"][0],
+        calls=(
+            *TURN_PLANS["12"][0].calls,
+            *TCP_PROBE.calls,
+            *history("checkout-pool", identity=LB).calls,
+        ),
+        exchanges=(
+            *TURN_PLANS["12"][0].exchanges,
+            *TCP_PROBE.exchanges,
+            *history("checkout-pool", identity=LB).exchanges,
+        ),
+        answer="The current checkout load balancer uses checkout-pool. The audit history records the route using checkout-pool during the incident.",
     ),
     ("12", 1): replace(
         history("checkout-pool", identity=LB),
@@ -682,6 +699,7 @@ EQUIVALENT_CATALOG_READS = {
     ("18", 1),
     ("19", 0),
     ("19", 1),
+    ("20", 1),
     ("29", 0),
     ("34", 0),
     ("34", 1),

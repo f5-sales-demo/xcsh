@@ -11,15 +11,15 @@ export const EMBEDDED_TERRAFORM_DOCUMENTATION = {
 				size_bytes: 46322493,
 			},
 			"canonical-manifest.json": {
-				sha256: "89bfe5a0614911dcb51bf4d829f3e5bc0e979b528bc65885248ddbf036926eb1",
+				sha256: "64d7539d4850b114d7c4d65bfaded5630a304c79b97912cbda1cc991b06db694",
 				size_bytes: 7565729,
 			},
 			"manifest.json": {
-				sha256: "ca9cae2809700056ab21b01194be12c76b7033b3259cf1fb6daca08676aeac92",
+				sha256: "418b8bab7359d53afe43dc78c9bdd4a6e48248b36128aa7a55ee6ed410937f6d",
 				size_bytes: 70478861,
 			},
 			"publication.json": {
-				sha256: "9ddd4b550688ac8373771eebf842121d294b4aa52a4f5dd7ebbbaec296257063",
+				sha256: "d1c4c033fa3de86d4253d41e35f28a5ff2b054ff6b58736a447e9cf6bc0803c1",
 				size_bytes: 1382,
 			},
 			"registry-documentation.tar.gz": {
@@ -27,14 +27,14 @@ export const EMBEDDED_TERRAFORM_DOCUMENTATION = {
 				size_bytes: 9982254,
 			},
 			"registry-manifest.json": {
-				sha256: "0c7a462848cbfd88b9e5c13c80988ddebf302d95a65ee5002f99250edbfb7ee7",
+				sha256: "4120ef5e8cc4a9ed9b0cb0c0256cfa04ef68d2f5fcb1b68385be209c1a73b617",
 				size_bytes: 237499,
 			},
 			"registry-projection-manifest.json": {
 				sha256: "581badafac5bcd5911c57a84d7516298850e5b7da4797adff0bd35405ce90d1d",
 				size_bytes: 276722,
 			},
-			SHA256SUMS: { sha256: "be33ac2242a9e183e305bbd8f40a82a0a00022be14de6d013abc404ee02275c7", size_bytes: 723 },
+			SHA256SUMS: { sha256: "14ea3e71fcf2fb4d26779ab87ead101049a833286f105f6bd6bf608488e6a1dd", size_bytes: 723 },
 			"terraform-docs.tar.gz": {
 				sha256: "68e0b5510ad97f0a057caedf81dd9e54c36f8f115007d19ceb94b3c3a805d48c",
 				size_bytes: 9857727,
@@ -42,20 +42,20 @@ export const EMBEDDED_TERRAFORM_DOCUMENTATION = {
 		},
 		document_count: 16403,
 		provider_schema_digest: "sha256:e62318985676da5dc8f5d2d35ccc26c58c5f11f463e5627995ce95f8658f6b43",
-		provider_version: "v15.17.21",
-		release_tag: "documentation-v15.17.21",
+		provider_version: "v15.17.22",
+		release_tag: "documentation-v15.17.22",
 		retrieval_metadata_version: 1,
 		schema_version: 2,
-		source_commit: "d4874db521d2c0483f05213a5e1bb4a48f91ed7b",
+		source_commit: "5cf845bd4736d6901ac87a346cb526a9af983114",
 		source_repository: "f5-sales-demo/terraform-provider-xcsh",
 		source_root: "documentation",
 		spec_pin_digest: "sha256:b750ce4b9c0ad9c90dad992a893773bacfb3aeff7598bc37194f3037f353c949",
-		receipt_sha256: "9ddd4b550688ac8373771eebf842121d294b4aa52a4f5dd7ebbbaec296257063",
+		receipt_sha256: "d1c4c033fa3de86d4253d41e35f28a5ff2b054ff6b58736a447e9cf6bc0803c1",
 		index: {
-			sha256: "504eaf456b31daf4b9754202e6cd89fe28c0c16674fd9b0e9dcc793dc9f7714d",
+			sha256: "29e9e0d44308000a051c0f8c944b0c2cac8f6e0b30c7ec1de015648ad190f49b",
 			size_bytes: 668291072,
-			gzip_sha256: "ddbb72278910e24ba6b23ad9be70d2319ce23049e8d19b39608d6ed8c727511a",
-			gzip_size_bytes: 62677831,
+			gzip_sha256: "26615fcb91253f792c4e6ac39786af486f6782253baab31aa27cbc4f1fabc821",
+			gzip_size_bytes: 62677826,
 		},
 	},
 } satisfies TerraformEmbeddedAssets;

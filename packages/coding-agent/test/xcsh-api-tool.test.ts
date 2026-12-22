@@ -626,6 +626,87 @@ describe("XcshApiTool", () => {
 		}
 	});
 
+	it("verifies a unique current load balancer before the same-object historical read", async () => {
+		const env = {
+			XCSH_API_URL: "https://fixture.example.test",
+			XCSH_API_TOKEN: "fixture-token",
+			XCSH_NAMESPACE: "shop",
+		};
+		const session = mockSession(env);
+		const question = [
+			"The incident ran on 2026-12-20 from 13:30 to 15:00 UTC.",
+			"Show which pool the checkout load balancer uses now.",
+			"Is there evidence it used that pool during the incident?",
+		].join(" ");
+		session.getActiveHumanInput = () => ({ text: question, timestamp: 2000 });
+		const tool = new XcshApiTool(session);
+		let tcpStatus = 404;
+		let name = "checkout";
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (url, options) => {
+			if (options?.method === "HEAD") return new Response();
+			if (options?.method === "POST") return Response.json({ total_hits: 0, logs: [] });
+			const status = String(url).includes("tcp_loadbalancers") ? tcpStatus : 200;
+			return Response.json({ metadata: { namespace: "shop", name }, spec: {} }, { status });
+		}) as typeof fetch);
+
+		try {
+			const plan = tool.prepareCompoundAudit(question)!;
+			expect(plan.reads.map(read => read.arguments.path)).toEqual([
+				"/api/config/namespaces/shop/http_loadbalancers/checkout",
+				"/api/config/namespaces/shop/tcp_loadbalancers/checkout",
+			]);
+			expect(plan.history()).toBeUndefined();
+			expect(
+				(await tool.execute("unscheduled", { method: "POST", path: "/api/data/namespaces/shop/audit_logs" }))
+					.isError,
+			).toBe(true);
+			expect(
+				(
+					await tool.execute(plan.reads[0]!.id, {
+						method: "GET",
+						path: "/api/config/namespaces/other/http_loadbalancers/checkout",
+					})
+				).isError,
+			).toBe(true);
+			expect(fetcher).not.toHaveBeenCalled();
+			expect(tool.prepareCompoundAudit("Delete that object. " + question)).toBeUndefined();
+			expect(
+				tool
+					.prepareCompoundAudit(question.replace("13:30 to 15:00 UTC.", "13:30 to 15:00 Toronto time."))
+					?.history(),
+			).toBeUndefined();
+
+			for (const scenario of [
+				{ status: 200, name: "checkout", history: false },
+				{ status: 403, name: "checkout", history: false },
+				{ status: 404, name: "different", history: false },
+				{ status: 404, name: "checkout", history: true },
+			]) {
+				tcpStatus = scenario.status;
+				name = scenario.name;
+				const candidate = tool.prepareCompoundAudit(question)!;
+				for (const call of candidate.reads)
+					await tool.execute(call.id, call.arguments as Parameters<typeof tool.execute>[1]);
+				const history = candidate.history();
+				expect(!!history).toBe(scenario.history);
+				if (!history) continue;
+				expect(history.arguments.audit).toEqual({
+					mode: "history",
+					kind: "http_loadbalancer",
+					name: "checkout",
+					namespace: "shop",
+					startTime: "2026-12-20T13:30:00Z",
+					endTime: "2026-12-20T15:00:00Z",
+				});
+				const result = await tool.execute(history.id, history.arguments as Parameters<typeof tool.execute>[1]);
+				expect(result.details?.audit?.coverage).toBe("complete");
+			}
+			expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("prepares explicit object audit scopes and rejects a changed target or credentials before dispatch", async () => {
 		const env = {
 			XCSH_API_URL: "https://fixture.example.test",

@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { AgentTool, AgentToolResult } from "@f5-sales-demo/pi-agent-core";
-import { StringEnum } from "@f5-sales-demo/pi-ai";
+import { StringEnum, type ToolCall } from "@f5-sales-demo/pi-ai";
 import {
 	type CreateOutcome,
 	type HttpTransportResponse,
@@ -82,6 +83,7 @@ import {
 	namedAuditTarget,
 } from "../services/xcsh-audit-target";
 import { type AuditWindow, isExpiredAuditQuestion, lastHourAuditWindow } from "../services/xcsh-audit-window";
+import { compoundAuditRequest } from "../services/xcsh-compound-audit";
 import { nonblankString } from "../services/xcsh-connected-account";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
@@ -434,6 +436,19 @@ export interface XcshApiToolDetails {
 
 type XcshApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
 
+type ResponseBodyReceipt = {
+	observe: (body: Record<string, unknown>) => void;
+	evidenceOnly?: true;
+};
+
+type PreparedCompoundRead = {
+	question: string;
+	scope: string;
+	args: XcshApiParams;
+	record?: (state: "verified" | "absent" | "unverified") => void;
+};
+
+const PREPARED_COMPOUND_AUDIT = "call_xc_compound_audit_";
 const PREPARED_NAMED_AUDIT = "call_xc_named_audit_";
 const BATCH_CACHE_VERSION = 5;
 const BATCH_CACHE_DIR = path.join(os.tmpdir(), "xcsh", `batch-cache-v${BATCH_CACHE_VERSION}`);
@@ -562,6 +577,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	#auditInvestigation = new XcshAuditInvestigation();
 	#nearbyAuditEvidence = new NearbyAuditEvidence();
 	readonly #preparedNamedAudits = new Map<string, string>();
+	readonly #preparedCompoundReads = new Map<string, PreparedCompoundRead>();
 	#auditBudget = new WeakMap<ContextExecutionSnapshot, Map<string, { posts: number; throttled: boolean }>>();
 
 	constructor(
@@ -1311,6 +1327,50 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return true;
 	}
 
+	prepareCompoundAudit(question: string) {
+		const snapshot = captureXcshToolExecution(this.session.settings);
+		const request = compoundAuditRequest(question, snapshot.environment[XCSH_NAMESPACE]);
+		if (!request) return;
+		const scope = runWithContextExecution(snapshot, () => this.#auditScopeKey(snapshot));
+		const prepare = (args: XcshApiParams, record?: PreparedCompoundRead["record"]): ToolCall => {
+			const id = `${PREPARED_COMPOUND_AUDIT}${crypto.randomUUID().replaceAll("-", "")}`;
+			this.#preparedCompoundReads.set(id, { question, scope, args, record });
+			while (this.#preparedCompoundReads.size > 16)
+				this.#preparedCompoundReads.delete(this.#preparedCompoundReads.keys().next().value!);
+			return { id, type: "toolCall", name: this.name, arguments: args };
+		};
+		const states = new Map<string, "verified" | "absent" | "unverified">();
+		const reads = request.probes.map(({ kind, path }) =>
+			prepare({ method: "GET", path }, state => states.set(kind, state)),
+		);
+		let historyPrepared = false;
+		return {
+			reads,
+			history: () => {
+				if (
+					historyPrepared ||
+					!request.window ||
+					states.size !== request.probes.length ||
+					[...states.values()].includes("unverified")
+				)
+					return;
+				const verified = request.probes.filter(probe => states.get(probe.kind) === "verified");
+				if (verified.length !== 1) return;
+				historyPrepared = true;
+				return prepare({
+					method: "POST",
+					audit: {
+						...request.window,
+						namespace: request.namespace,
+						kind: verified[0]!.kind,
+						name: request.name,
+						mode: "history",
+					},
+				});
+			},
+		};
+	}
+
 	prepareAuditRead(question: string) {
 		const named = namedAuditTarget(question);
 		if (!named) return this.prepareNearbyRead(question);
@@ -1409,6 +1469,22 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return runWithContextExecution(snapshot, async () => {
 			const validate = admitted || snapshot.delegatedTenant !== undefined;
 			const humanInput = this.session.getActiveHumanInput?.();
+			const compound = compoundAuditRequest(humanInput?.text, env[XCSH_NAMESPACE]);
+			const preparedCompound = this.#preparedCompoundReads.get(toolCallId);
+			if (compound || toolCallId.startsWith(PREPARED_COMPOUND_AUDIT)) {
+				this.#preparedCompoundReads.delete(toolCallId);
+				if (
+					!compound ||
+					!preparedCompound ||
+					preparedCompound.question !== humanInput?.text ||
+					preparedCompound.scope !== this.#auditScopeKey(snapshot) ||
+					!isDeepStrictEqual(preparedCompound.args, params)
+				) {
+					return this.#errorResult(
+						"Use only the planned configuration and audit reads for the requested object and namespace.",
+					);
+				}
+			}
 			const aboutInstructions = auditInstructionAnswer(humanInput?.text);
 			if (aboutInstructions) return this.#errorResult(aboutInstructions);
 			if (isExpiredAuditQuestion(humanInput))
@@ -1527,8 +1603,11 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						validate,
 						signal,
 						turn ?? snapshot,
-						value => {
-							body = value;
+						{
+							evidenceOnly: true,
+							observe: value => {
+								body = value;
+							},
 						},
 					);
 					const limited = result.content[0]?.type === "text" && result.content[0].text === AUDIT_LIMIT_MESSAGE;
@@ -1551,6 +1630,10 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				return this.#maskOutput({
 					content: [
 						{ type: "text", text: JSON.stringify(result.history) },
+						{
+							type: "text",
+							text: `Audit coverage: ${result.history.coverage}. Scoped UTC window: ${result.history.startTime} to ${result.history.endTime}.`,
+						},
 						...(scope ? [{ type: "text" as const, text: formatXcshRequestScope(scope) }] : []),
 					],
 					details: details && { ...details, audit: result.history, ...(anchor && { nearbyAnchor: anchor.event }) },
@@ -1568,6 +1651,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					: undefined;
 			if (controller) this.#pendingScopedReads.set(toolCallId, controller);
 			let result: XcshApiResult;
+			let compoundBody: Record<string, unknown> | undefined;
 			try {
 				const readSignal =
 					controller && signal ? AbortSignal.any([controller.signal, signal]) : (controller?.signal ?? signal);
@@ -1576,7 +1660,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					validate,
 					readSignal,
 					turn ?? snapshot,
-					undefined,
+					preparedCompound?.record
+						? {
+								observe: body => {
+									compoundBody = body;
+								},
+							}
+						: undefined,
 					ambiguous
 						? NAMED_AUDIT_CLARIFICATION
 						: named
@@ -1590,6 +1680,17 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			}
 			const scope = result.details?.scope;
 			const resolvedPath = result.details?.resolvedPath;
+			if (compound && preparedCompound?.record) {
+				const metadata = compoundBody?.metadata as Record<string, unknown> | undefined;
+				const status = result.details?.status;
+				const samePath = resolvedPath === params.path;
+				const verified =
+					samePath &&
+					status === 200 &&
+					metadata?.name === compound.name &&
+					metadata.namespace === compound.namespace;
+				preparedCompound.record(verified ? "verified" : samePath && status === 404 ? "absent" : "unverified");
+			}
 			if (
 				scope &&
 				((resolvedPath && xcshQueryKind(params.method, resolvedPath)) ||
@@ -1718,7 +1819,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		validateAdmitted: boolean,
 		signal?: AbortSignal,
 		auditTurn?: ContextExecutionSnapshot,
-		receiveBody?: (body: Record<string, unknown> | undefined) => void,
+		receiveBody?: ResponseBodyReceipt,
 		typedAuditGuidance?: string,
 	): Promise<XcshApiResult> {
 		const effectivePaths = params.paths?.filter(p => p.trim().length > 0);
@@ -2371,8 +2472,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			if (certificate) detail.certificateProvisioning = certificate;
 
 			if (auditBudget && response.status === 429) auditBudget.throttled = true;
-			if (receiveBody) {
-				if (response.ok) receiveBody(objectValue(parsedBody));
+			if (receiveBody && response.ok && parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody))
+				receiveBody.observe(objectValue(parsedBody));
+			if (receiveBody?.evidenceOnly) {
 				return {
 					content: [{ type: "text", text: statusLine }],
 					details: detail,

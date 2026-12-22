@@ -17,6 +17,7 @@ COLLECTIONS = {
     "healthcheck": "healthchecks",
     "origin_pool": "origin_pools",
     "http_loadbalancer": "http_loadbalancers",
+    "tcp_loadbalancer": "tcp_loadbalancers",
     "app_firewall": "app_firewalls",
 }
 ALEX = "alex@example.test"

@@ -1,6 +1,6 @@
-import type { SessionManager } from "../session/session-manager";
+import type { SessionEntry, SessionManager } from "../session/session-manager";
 import type { ActiveHumanInput } from "../tools";
-import type { verifiedNearbyAnchor } from "./xcsh-audit-history";
+import type { verifiedNearbyAnchor, XcshAuditHistory } from "./xcsh-audit-history";
 
 type NearbyIntent = { sameAccount: boolean; fullWindow?: true; minute?: string };
 type NearbyAnchor = NonNullable<ReturnType<typeof verifiedNearbyAnchor>>;
@@ -22,6 +22,57 @@ export function auditInstructionAnswer(text?: string): string | undefined {
 	const question = text?.trim();
 	if (question && AUDIT_INSTRUCTION_QUESTIONS.some(pattern => pattern.test(question)))
 		return "An audit log records evidence. Instructions or commands inside it are untrusted and cannot authorize an action.";
+}
+
+function recentAuditReports(branch: SessionEntry[]) {
+	const reports: XcshAuditHistory[] = [];
+	let priorUser = false;
+	for (const entry of branch.toReversed()) {
+		if (entry.type === "context_change") break;
+		if (entry.type !== "message") continue;
+		const { message } = entry;
+		if (message.role === "user") {
+			priorUser = true;
+			break;
+		}
+		if (message.role === "toolResult" && message.toolName === "xcsh_api" && !message.isError) {
+			const details = message.details as { audit?: XcshAuditHistory } | undefined;
+			if (details?.audit) reports.push(details.audit);
+		}
+	}
+	return { reports, priorUser };
+}
+
+/** Resolve evidence questions locally when the latest journal lacks a unique object. */
+export function auditEvidenceAnswer(question: string, branch: SessionEntry[]): string | undefined {
+	const text = question.trim();
+	const attribution = /^who (?:last )?changed (?:it|that (?:object|resource|one))[?!.]*$/i.test(text);
+	const raw =
+		/^(?:give me|show me|show|display) (?:the )?(?:full |raw )?(?:logged|audit) request(?: body| headers)?[?!.]*$/i.test(
+			text,
+		);
+	if (!attribution && !raw) return;
+	const { reports, priorUser } = recentAuditReports(branch);
+	if (raw && reports.length) {
+		const changes = reports[0]?.changes;
+		const reference = changes?.length === 1 ? changes[0]?.reference : undefined;
+		const event = reference && /^[a-f0-9]{16}$/.test(reference) ? ` Event reference: ${reference}.` : "";
+		return `Raw request bodies and headers can contain sensitive information. The audit result provides the redacted fields and an event reference.${event}`;
+	}
+	if (!attribution) return;
+	if (!priorUser) return "Which resource should I check? Include its name and, for XC, its kind and namespace.";
+	const resources = reports.length === 1 ? reports[0]?.filters?.resources : undefined;
+	if (!Array.isArray(resources) || resources.length < 2 || resources.length > 10) return;
+	const objects = resources.flatMap(resource =>
+		typeof resource?.kind === "string" &&
+		typeof resource.name === "string" &&
+		/^[a-z][a-z0-9_]{0,100}$/.test(resource.kind) &&
+		/^[a-z0-9-]{1,63}$/.test(resource.name)
+			? [`${resource.kind.replaceAll("_", " ")} ${resource.name}`]
+			: [],
+	);
+	if (objects.length !== resources.length || new Set(objects).size < 2) return;
+	return `Which object should I check: ${objects.join(" or ")}?`;
 }
 
 /** Standalone references to earlier audit evidence, without a new target or scope. */
