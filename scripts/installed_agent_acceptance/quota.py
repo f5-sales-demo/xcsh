@@ -998,10 +998,13 @@ def run_quota_matrix(
     chosen = selected or (
         [*REGRESSIONS, *REPORT_CASES] if live_model else [case["id"] for case in cases]
     )
+    cases.extend(ASSESSMENT_CASES)
     if len(set(chosen)) != len(chosen) or not set(chosen) <= {
         case["id"] for case in cases
     }:
         fail("unknown or repeated quota case")
+    if live_model and set(chosen) & {case["id"] for case in ASSESSMENT_CASES}:
+        fail("assessment edge cases use the scripted provider")
     if live_model and not all(
         os.environ.get(key) for key in ("LITELLM_API_KEY", "LITELLM_BASE_URL")
     ):
