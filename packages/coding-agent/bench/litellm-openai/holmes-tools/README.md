@@ -13,6 +13,8 @@ To refresh the audit, pass the verified Homebrew launcher, its immutable tag, an
 It records the tool description and schema digest from each model-visible session profile. Pass the refreshed
 inventory to `holmes_eval.py --inventory PATH replay` or `coverage`. Registration receipts come from an isolated
 RPC session. Use the separate Herdr discovery replay for provider wire and terminal disclosure evidence.
+Marketplace probes compare progressive, eager, and explicit selection in disposable profiles. The explicit run
+selects only the names observed from that extension. Probe failures stay in the inventory.
 
 `packages/coding-agent/scripts/tool_discovery_herdr.py` accepts an audited `--model` and matching `--transport`
 for each LiteLLM family. Its receipt identifies the exact suite digest, launcher, model, and transport. Explicit

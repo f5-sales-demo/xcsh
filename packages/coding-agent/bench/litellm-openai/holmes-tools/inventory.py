@@ -258,7 +258,7 @@ def release_inventory(
         marketplace_commit,
         launcher,
         catalog["plugins"],
-        observations["eager"],
+        observations,
     )
     current_registry = show(xcsh, source_commit, FACTORIES)
     current_factories = set(factories(current_registry, "BUILTIN_TOOLS")) | set(
@@ -370,7 +370,11 @@ def core_tools(
 
 
 def observe_plugins(
-    marketplace: Path, commit: str, launcher: Path, entries: list[JSON], baseline: JSON
+    marketplace: Path,
+    commit: str,
+    launcher: Path,
+    entries: list[JSON],
+    baseline: dict[str, JSON],
 ) -> list[JSON]:
     """Run each catalog entry in its own isolated registration session."""
     with tempfile.TemporaryDirectory(prefix="xcsh-marketplace-source-") as directory:
@@ -386,7 +390,9 @@ def observe_plugins(
             return [job.result() for job in pending]
 
 
-def plugin_inventory(root: Path, entry: JSON, launcher: Path, baseline: JSON) -> JSON:
+def plugin_inventory(
+    root: Path, entry: JSON, launcher: Path, baseline: dict[str, JSON]
+) -> JSON:
     """Observe registration from the catalogued plugin entrypoints in isolation."""
     name = entry["name"]
     path = root / entry["source"].removeprefix("./")
@@ -444,15 +450,31 @@ def plugin_inventory(root: Path, entry: JSON, launcher: Path, baseline: JSON) ->
             for tool in sorted(names)
         ]
         return {**record, "registration": "inert_refusal_only"}
-    try:
-        observed = session(
-            launcher,
-            extensions=tuple(path / extension for extension in extensions),
-            config={"context": {"loadingMode": "eager"}},
-        )
-    except (RuntimeError, subprocess.TimeoutExpired):
-        return {**record, "registration": "probe_failed"}
-    for tool in sorted(set(observed["registered"]) - set(baseline["registered"])):
+    entrypoints = tuple(path / extension for extension in extensions)
+    observed = {}
+    failures = []
+    names: set[str] = set()
+    for profile in ("eager", "progressive"):
+        try:
+            observed[profile] = session(
+                launcher,
+                extensions=entrypoints,
+                config={"context": {"loadingMode": profile}},
+            )
+            names.update(
+                set(observed[profile]["registered"])
+                - set(baseline[profile]["registered"])
+            )
+        except (RuntimeError, subprocess.TimeoutExpired):
+            failures.append(profile)
+    if names:
+        try:
+            observed["explicit"] = session(
+                launcher, extensions=entrypoints, tools=sorted(names)
+            )
+        except (RuntimeError, subprocess.TimeoutExpired):
+            failures.append("explicit")
+    for tool in sorted(names):
         record["tools"].append(
             {
                 "id": f"{name}/{tool}",
@@ -460,17 +482,32 @@ def plugin_inventory(root: Path, entry: JSON, launcher: Path, baseline: JSON) ->
                 "origin": "marketplace",
                 "source": entry["source"],
                 "activation": "extension registered; integration prerequisites apply to execution",
-                "active_in": ["eager"] if tool in observed["active"] else [],
-                "registered_in": ["eager"],
-                "description": {"eager": observed["descriptions"][tool]}
-                if tool in observed["descriptions"]
-                else {},
-                "schema_sha256": {"eager": observed["schemas"][tool]}
-                if tool in observed["schemas"]
-                else {},
+                "active_in": [
+                    profile
+                    for profile, tools in observed.items()
+                    if tool in tools["active"]
+                ],
+                "registered_in": [
+                    profile
+                    for profile, tools in observed.items()
+                    if tool in tools["registered"]
+                ],
+                "description": {
+                    profile: tools["descriptions"][tool]
+                    for profile, tools in observed.items()
+                    if tool in tools["descriptions"]
+                },
+                "schema_sha256": {
+                    profile: tools["schemas"][tool]
+                    for profile, tools in observed.items()
+                    if tool in tools["schemas"]
+                },
             }
         )
-    return {**record, "registration": "observed"}
+    registration = "observed"
+    if failures:
+        registration = "partial" if observed else "probe_failed"
+    return {**record, "registration": registration, "failed_profiles": failures}
 
 
 def main() -> None:

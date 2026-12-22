@@ -2,11 +2,13 @@
 """Regression tests for the shipped tool audit."""
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).with_name("holmes-tools")))
-from inventory import core_tools, embedded_catalog, observe_state
+from inventory import core_tools, embedded_catalog, observe_state, plugin_inventory
 
 
 class InventoryTests(unittest.TestCase):
@@ -62,6 +64,56 @@ class InventoryTests(unittest.TestCase):
                 "const builtinMarketplaceSnapshot = load();\n"
                 "export default builtinMarketplaceSnapshot;\n"
             )
+
+    def test_plugin_profiles_bind_deferred_tool_to_selected_schema(self) -> None:
+        """Check progressive registration and exact-name activation separately."""
+        empty = observe_state(
+            {"registeredToolNames": [], "activeToolNames": [], "dumpTools": []}
+        )
+        deferred = {**empty, "registered": ["fixture_lookup"]}
+        active = observe_state(
+            {
+                "registeredToolNames": ["fixture_lookup"],
+                "activeToolNames": ["fixture_lookup"],
+                "dumpTools": [
+                    {
+                        "name": "fixture_lookup",
+                        "description": "Look up a fixture SKU",
+                        "parameters": {"type": "object"},
+                    }
+                ],
+            }
+        )
+        entry = {
+            "name": "fixture",
+            "source": "./plugins/fixture",
+            "version": "1.0.0",
+            "extensions": ["index.ts"],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin = root / "plugins/fixture"
+            plugin.mkdir(parents=True)
+            (plugin / "package.json").write_text("{}", encoding="utf-8")
+            (plugin / "index.ts").write_text(
+                "export default () => {};\n", encoding="utf-8"
+            )
+            with patch(
+                "inventory.session", side_effect=[active, deferred, active]
+            ) as probe:
+                row = plugin_inventory(
+                    root, entry, Path("/xcsh"), {"eager": empty, "progressive": empty}
+                )
+            self.assertEqual(probe.call_args.kwargs["tools"], ["fixture_lookup"])
+        self.assertEqual(row["registration"], "observed")
+        self.assertEqual(row["failed_profiles"], [])
+        tool = row["tools"][0]
+        self.assertEqual(tool["registered_in"], ["eager", "progressive", "explicit"])
+        self.assertEqual(tool["active_in"], ["eager", "explicit"])
+        self.assertEqual(
+            tool["schema_sha256"],
+            dict.fromkeys(("eager", "explicit"), active["schemas"]["fixture_lookup"]),
+        )
 
 
 if __name__ == "__main__":
