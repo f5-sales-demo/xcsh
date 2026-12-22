@@ -45,6 +45,7 @@ import {
 	resolveWhoamiPath,
 	WHOAMI_NAMESPACE_GUIDANCE,
 	WHOAMI_PATH,
+	xcshPathname,
 	xcshQueryKind,
 } from "../services/xcsh-api-paths";
 import { auditContinuationLines, type XcshAuditContinuation, XcshAuditCursors } from "../services/xcsh-audit-cursors";
@@ -271,6 +272,8 @@ export interface XcshApiBatchOutcome {
 	morePages?: boolean;
 }
 
+type XcshApiReadOutcome = "unimplemented" | "access-denied" | "not-found" | "visibility-unknown";
+
 export interface XcshApiToolDetails {
 	replacementId?: string;
 	replacementStage?: string;
@@ -299,6 +302,7 @@ export interface XcshApiToolDetails {
 	contentType?: string;
 	/** F5 XC gRPC error code label (e.g. NOT_FOUND, ALREADY_EXISTS) when present in response body. */
 	errorCodeLabel?: string;
+	readOutcome?: XcshApiReadOutcome;
 	/** Whether the request was automatically retried after a transient error (429/503). */
 	retried?: boolean;
 	/** Batch mode: total paths executed concurrently. */
@@ -424,10 +428,32 @@ const XCSH_ERROR_CODES: Record<number, string> = {
 	7: "PERMISSION_DENIED",
 	8: "RESOURCE_EXHAUSTED",
 	9: "FAILED_PRECONDITION",
+	12: "UNIMPLEMENTED",
 	13: "INTERNAL",
 	14: "UNAVAILABLE",
 	16: "UNAUTHENTICATED",
 };
+
+function classifyReadOutcome(
+	status: number,
+	path: string,
+	managed: boolean,
+	body: Record<string, unknown> | null,
+): XcshApiReadOutcome | undefined {
+	if (status === 501) return "unimplemented";
+	if (status === 403 && managed) return "access-denied";
+	if (status !== 404 || body?.code !== 5 || typeof body.message !== "string") return;
+	if (
+		/^\/api\/web\/custom\/namespaces\/shared\/addon_services\/[^/?]+\/?$/.test(path) &&
+		/restricted from tenant view or not found/i.test(body.message)
+	)
+		return "visibility-unknown";
+	if (
+		/^\/api\/web\/namespaces\/[^/]+\/addon_services\/[^/?]+\/?$/.test(path) &&
+		/does not exist in namespace\b/i.test(body.message)
+	)
+		return "not-found";
+}
 
 const configurationRead = (details?: XcshApiToolDetails): boolean =>
 	details?.method === "GET" &&
@@ -1160,21 +1186,28 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		};
 	}
 
-	#statusGuidance(status: number, path: string, method: XcshApiParams["method"]): string | null {
+	#statusGuidance(details: XcshApiToolDetails, managed: boolean): string | null {
+		const { status, method, readOutcome, resolvedPath = "" } = details;
 		const ctx = this.#contextEnv.getContextName();
 		const ctxHint = ctx ? ` (context: \`${ctx}\`)` : "";
 		switch (status) {
 			case 401:
 				return `Token may be expired or invalid${ctxHint}. Run \`/context validate\` to check credentials, or \`/context create\` to set up a new context with fresh credentials.`;
 			case 403:
+				if (managed)
+					return "The selected managed tenant context was denied this operation. Verify delegated access for this operation in the requested scope.";
 				return `Access denied${ctxHint}. The API token may lack the required role or permission for this operation. Check the token's role assignments in the F5 XC console.`;
 			case 404: {
-				const namespace = xcshPathNamespace(path);
+				if (readOutcome === "visibility-unknown")
+					return "The catalog lookup could not distinguish restricted visibility from an absent add-on. Subscription status remains unverified.";
+				const namespace = xcshPathNamespace(resolvedPath);
+				if (readOutcome === "not-found")
+					return "F5 XC found no add-on service record in the requested namespace. Subscription status remains unverified.";
 				const location = namespace ? ` in namespace \`${namespace}\`` : "";
 				return `Endpoint or resource not found${location}${ctxHint}. Verify the API path and resource name.`;
 			}
 			case 409:
-				if (method === "GET" || xcshQueryKind(method, path))
+				if (method === "GET" || xcshQueryKind(method, resolvedPath))
 					return "Check the query parameters and retry with a valid request.";
 				return `Resource already exists${ctxHint}. Use PUT to replace the existing resource, or DELETE it first before creating a new one.`;
 			case 400:
@@ -1185,6 +1218,8 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				return `Validation failed${ctxHint}. The request payload has field-level errors — check the message above.`;
 			case 429:
 				return `API rate limit exceeded${ctxHint}. Wait briefly and retry the request.`;
+			case 501:
+				return "F5 XC does not implement this operation for the request. Check the API catalog for a supported operation.";
 			default:
 				if (status >= 500) return `Server error (${status})${ctxHint}. This may be transient — retry the request.`;
 				return null;
@@ -2087,6 +2122,15 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				bodySize,
 				itemCount,
 				contentType: contentType || undefined,
+				readOutcome:
+					params.method === "GET"
+						? classifyReadOutcome(
+								response.status,
+								xcshPathname(resolvedDisplayPath),
+								tenant !== undefined,
+								parsedBody,
+							)
+						: undefined,
 				retried: retried || undefined,
 				resolvedPayload,
 			};
@@ -2131,7 +2175,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				reversedTelemetryTimeRange(resolvedPayload);
 			const guidance = invalidWindow
 				? "Set start_time at or before end_time."
-				: this.#statusGuidance(response.status, resolvedDisplayPath, params.method);
+				: this.#statusGuidance(detail, tenant !== undefined);
 			if (guidance) {
 				if (
 					params.method === "PUT" &&
