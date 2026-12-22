@@ -16,6 +16,7 @@ from scripts.installed_agent_acceptance.xc_api_live_lab import (
     Expected,
 )
 from scripts.installed_agent_acceptance.xc_audit_live import compound_evidence
+from scripts.installed_agent_acceptance.xc_audit_live_proof import audit_buckets_match
 
 
 class AuditActorAcceptanceTest(unittest.TestCase):
@@ -224,3 +225,21 @@ class CompoundAuditAcceptanceTest(unittest.TestCase):
         )
         result["details"]["auditAggregation"]["aggs"]["users"]["coverage"] = "complete"
         assert not audit_records_verified(expected, wire, [result])
+
+    def test_reconciles_masked_buckets_while_binding_visible_labels(self):
+        expected = {"alex": 5, "priya": 3, "operator": 3}
+        alex = {"key": "alex", "count": "5"}
+        first = {"key": "#AB12#", "count": "3"}
+        second = {"key": "#CD34#", "count": "3"}
+        assert audit_buckets_match(expected, [alex, first, second])
+        assert not audit_buckets_match(expected, [alex, first, first])
+        assert not audit_buckets_match(expected, [alex, first])
+        assert not audit_buckets_match(
+            expected, [alex, first, {**second, "count": "4"}]
+        )
+        assert not audit_buckets_match(
+            expected, [{**alex, "key": "unknown"}, first, second]
+        )
+        assert not audit_buckets_match(
+            expected, [{**alex, "count": "3"}, {**first, "count": "5"}, second]
+        )

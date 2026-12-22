@@ -155,6 +155,26 @@ def compound_events_match(expected, report):
     )
 
 
+def audit_buckets_match(expected, rows):
+    """Match visible labels exactly and reconcile the counts of distinct masked buckets."""
+    remaining = expected.copy()
+    masked = []
+    seen = set()
+    for row in rows:
+        label, count = row["key"], int(row["count"])
+        if label in seen:
+            return False
+        seen.add(label)
+        if label in remaining:
+            if remaining.pop(label) != count:
+                return False
+        elif re.fullmatch(r"#[A-Z0-9]{4}#", label):
+            masked.append(count)
+        else:
+            return False
+    return Counter(masked) == Counter(remaining.values())
+
+
 def audit_records_verified(expected, actual, results):
     """Correlate the canonical USER aggregation with its exact independently observed buckets."""
     if len(actual) != 1:
@@ -173,13 +193,10 @@ def audit_records_verified(expected, actual, results):
         aggregate = detail.get("auditAggregation") or {}
         group = (aggregate.get("aggs") or {}).get(name) or {}
         with contextlib.suppress(ValueError, TypeError, KeyError):
-            buckets = {
-                bucket["key"]: int(bucket["count"]) for bucket in group["buckets"]
-            }
-            if (int(aggregate["total_hits"]), buckets, group.get("coverage")) == (
-                expected.total,
-                expected.buckets,
-                expected.coverage,
+            if (
+                int(aggregate["total_hits"]) == expected.total
+                and group.get("coverage") == expected.coverage
+                and audit_buckets_match(expected.buckets, group["buckets"])
             ):
                 return True
     return False
