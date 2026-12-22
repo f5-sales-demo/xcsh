@@ -241,6 +241,7 @@ def run_turn(lab, pane, journal, wire, prompt, *, method, rows) -> None:
             require(not certificate_calls, "teardown invoked certificate verification")
         results = evidence_for_turn(messages, requests, method, lab.target)
         check_wire_sequence(requests, WIRE[method], len(rows))
+        facts: tuple[str, ...]
         if method == "DELETE":
             require(
                 lab.get(lab.target)[1].status == 404, "owned load balancer still exists"
@@ -300,7 +301,7 @@ def verify_public_tls(hostname) -> dict:
     try:
         addresses = list(
             dict.fromkeys(
-                address[4][0]
+                str(address[4][0])
                 for address in socket.getaddrinfo(
                     hostname, 443, type=socket.SOCK_STREAM
                 )
@@ -321,7 +322,13 @@ def verify_public_tls(hostname) -> dict:
                 ) as connection,
             ):
                 certificate = connection.getpeercert()
-                rows.append({"status": "verified", "expires": certificate["notAfter"]})
+                expiry = certificate.get("notAfter") if certificate else None
+                if not isinstance(expiry, str):
+                    rows.append(
+                        {"status": "failed", "error": "peer expiry unavailable"}
+                    )
+                    continue
+                rows.append({"status": "verified", "expires": expiry})
         except OSError as error:
             rows.append({"status": "failed", "error": type(error).__name__})
     verified = sum(row["status"] == "verified" for row in rows)

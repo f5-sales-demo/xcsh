@@ -85,9 +85,7 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
         "do_not_advertise": {},
     }
     quota = case == "auto-cert-quota"
-    prompt = bind_prompt(
-        "auto-cert-provisioning" if case == "auto-cert-job" else case, names
-    )
+    prompt = bind_prompt(case, names)
     create_call = dataclasses.replace(
         api(
             "POST",

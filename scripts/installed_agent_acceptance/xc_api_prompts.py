@@ -423,6 +423,13 @@ PROMPTS = {
         "Certificate state source and scoped recheck in about one minute",
         "{lb}",
     ),
+    "auto-cert-job": _write(
+        AUTO_CERT_CREATE,
+        _change("POST", LB, LB + "/{lb}"),
+        "Settings verified · Certificate pending",
+        "One certificate job across create and readiness follow-up, with a separate completion turn",
+        "{lb}",
+    ),
     "auto-cert-quota": _read(
         AUTO_CERT_CREATE,
         _probe(LB + "/{lb}", QUOTA),

@@ -9,7 +9,7 @@ import ssl
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from .common import Json, digest, require, text_content
+from .common import Json, digest, fail, require, text_content
 from .conversation_cases import (
     HEALTHCHECK,
     PLUGIN_ROUTE,
@@ -474,10 +474,8 @@ class ConversationFixture(Fixture):
                 handoff = re.search(
                     r"Certificate handoff ([a-f0-9-]{36})", text_content(results[-1])
                 )
-                require(
-                    handoff is not None,
-                    "verified create returned no certificate handoff",
-                )
+                if handoff is None:
+                    fail("verified create returned no certificate handoff")
                 arguments = {**arguments, "handoffId": handoff[1]}
             return message_events(body["model"], name=call.name, arguments=arguments)
         observed = "\n".join(text_content(result) for result in results)
