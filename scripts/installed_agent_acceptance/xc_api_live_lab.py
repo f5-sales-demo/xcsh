@@ -212,11 +212,17 @@ class Turn:
     scope: str | None = None
     traffic_totals: tuple[int, int] | None = None
     exact_requests: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class AuditAttributionTurn(Turn):
+    """An audit turn that verifies recorded accounts against independent events."""
+
     audit_actors: tuple[AuditActor, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
-class CompoundAuditTurn(Turn):
+class CompoundAuditTurn(AuditAttributionTurn):
     """An activity turn requiring the entire verified conjunction."""
 
     compound_audit: CompoundAudit

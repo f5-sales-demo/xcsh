@@ -15,6 +15,7 @@ from .common import AcceptanceError, require, write_json
 from .xc_api_live import parse_arguments, run_case
 from .xc_api_live_lab import (
     AuditActor,
+    AuditAttributionTurn,
     AuditRecordCounts,
     AuditRecordsTurn,
     CompoundAudit,
@@ -299,7 +300,9 @@ def build_cases(lab, now, explicit_window=None):
             ),
             (
                 Turn((exact(anchor_name),), (get or expected,), scope=scope),
-                Turn((), (expected,), scope=scope, audit_actors=(account,)),
+                AuditAttributionTurn(
+                    (), (expected,), scope=scope, audit_actors=(account,)
+                ),
             ),
         )
         cases["field"] = (
@@ -307,7 +310,7 @@ def build_cases(lab, now, explicit_window=None):
                 f"Who last changed the {observed_field} setting on {target} during {time_window}? Give the exact field name and recorded account label.",
             ),
             (
-                Turn(
+                AuditAttributionTurn(
                     (exact(observed_field),),
                     (expected,),
                     scope=scope,
@@ -321,7 +324,7 @@ def build_cases(lab, now, explicit_window=None):
                     f"Who last successfully changed {target} during {time_window}? Include the other configuration changes by the same account within 15 minutes of the last write. Include the recorded account label.",
                 ),
                 (
-                    Turn(
+                    AuditAttributionTurn(
                         (exact(audit_field(same_actor, "object_name")),),
                         (expected,),
                         scope=scope,
@@ -342,7 +345,7 @@ def build_cases(lab, now, explicit_window=None):
                     f"Who last successfully changed {target} during {time_window}, and what did another account change on a linked resource around then? Include both recorded account labels.",
                 ),
                 (
-                    Turn(
+                    AuditAttributionTurn(
                         (exact(audit_field(other, "object_name")),),
                         (expected,),
                         scope=scope,

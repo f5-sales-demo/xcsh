@@ -31,7 +31,14 @@ from .xc_api_live import (
     turn_result,
     wait,
 )
-from .xc_api_live_lab import AuditActor, Expected, Turn, command, exact, json_rows
+from .xc_api_live_lab import (
+    AuditActor,
+    AuditAttributionTurn,
+    Expected,
+    command,
+    exact,
+    json_rows,
+)
 from .xc_audit_cases import (
     ALEX,
     MONITOR,
@@ -93,7 +100,7 @@ def create_certificate(directory: Path) -> None:
     )
 
 
-def mock_turn(fixture: AuditFixture) -> Turn:
+def mock_turn(fixture: AuditFixture) -> AuditAttributionTurn:
     """Bind the expected writes to the two independent fixture records."""
     filters = {
         "namespace": NAMESPACE,
@@ -121,7 +128,7 @@ def mock_turn(fixture: AuditFixture) -> Turn:
         (anchor["user"], related["user"]) == (ALEX, PRIYA),
         "fixture actor identities changed",
     )
-    return Turn(
+    return AuditAttributionTurn(
         (exact(MONITOR[1]), exact(POOL[1])),
         (Expected("POST", route(), 200, filters), Expected("GET", path(POOL), 200)),
         scope=NAMESPACE,
@@ -132,7 +139,9 @@ def mock_turn(fixture: AuditFixture) -> Turn:
     )
 
 
-def check_links(entries: list[dict], turn: Turn, wire: list[dict]) -> None:
+def check_links(
+    entries: list[dict], turn: AuditAttributionTurn, wire: list[dict]
+) -> None:
     """Verify the recorded relationship, attribution, and exclusion in the observed result."""
     messages = [entry["message"] for entry in entries if entry.get("type") == "message"]
     api_results = [

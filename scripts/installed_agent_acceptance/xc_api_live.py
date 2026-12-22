@@ -25,6 +25,7 @@ from .common import AcceptanceError, Json, compact, require, text_content, write
 from .quota import configure_litellm
 from .xc_api_live_lab import (
     NAME,
+    AuditAttributionTurn,
     AuditRecordsTurn,
     CompoundAuditTurn,
     Lab,
@@ -534,13 +535,14 @@ def turn_result(pane, prompt, turn, entries, wire, earlier):
         verified_facts == len(turn.facts),
         f"answer matched {verified_facts} of {len(turn.facts)} independently verified facts",
     )
-    require(
-        all(
-            audit_actor_verified(expected, answer, results)
-            for expected in turn.audit_actors
-        ),
-        "answer omitted the account label bound to an independently verified audit event",
-    )
+    if isinstance(turn, AuditAttributionTurn):
+        require(
+            all(
+                audit_actor_verified(expected, answer, results)
+                for expected in turn.audit_actors
+            ),
+            "answer omitted the account label bound to an independently verified audit event",
+        )
     return {
         "result": "passed",
         "checks": {
