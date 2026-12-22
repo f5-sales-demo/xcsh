@@ -12,6 +12,7 @@ import { hasFsCode, isEacces, isEnoent, logger } from "@f5-sales-demo/pi-utils";
 import type { TSchema } from "@sinclair/typebox";
 import * as TypeBox from "@sinclair/typebox";
 import { type ExtensionModule, extensionModuleCapability } from "../../capability/extension-module";
+import { clearCache as clearCapabilityFsCache } from "../../capability/fs";
 import { loadCapability } from "../../discovery";
 import {
 	clearXcshPluginRootsCache,
@@ -653,8 +654,9 @@ export async function discoverAndLoadExtensions(
 	pluginHome: string = os.homedir(),
 ): Promise<LoadExtensionsResult> {
 	// Plugin lifecycle operations can change the registry while this process is
-	// running. Rebuild the synchronous plugin-root view before consuming it so
-	// an install, enable, or reload is visible immediately in the same session.
+	// running. Clear cached registry misses before rebuilding the synchronous
+	// plugin-root view for an install, enable, or reload in the same session.
+	clearCapabilityFsCache();
 	clearXcshPluginRootsCache({ rewarm: false });
 	await preloadPluginRoots(pluginHome, cwd);
 	const allPaths: string[] = [];

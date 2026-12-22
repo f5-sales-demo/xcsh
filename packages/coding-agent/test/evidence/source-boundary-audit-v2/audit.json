@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "cc8522bba404c7547edf0a998ebc1e0d66d397ee",
-  "fingerprint": "92c1aea0358cda80c88d7a371f5461ed61eea4d8b7c9208365d5cf8c193c88ca",
+  "revision": "6a6915e7a114b28caeacab93a5c655b24f3eac40",
+  "fingerprint": "94631747087f52eccd71b2d6b89a37166162ceec2bbf3e19623d37e41f9e0850",
   "counts": {
     "total": 277,
     "components": 121,
@@ -796,6 +796,7 @@
         "packages/coding-agent/test/xc-guidance.test.ts",
         "packages/coding-agent/test/xcsh-api-auth-routing.test.ts",
         "packages/coding-agent/test/xcsh-api-client.test.ts",
+        "packages/coding-agent/test/xcsh-api-read-scope.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-audit-window.test.ts",
         "packages/coding-agent/test/xcsh-connection.test.ts",
@@ -1955,7 +1956,7 @@
       "kind": "integration",
       "ownership": "public-extension-contract",
       "domain": "reports",
-      "sha256": "9d570e31810cbcd82adad2ddfccd0e19ea4f77bd6bedc42e1b2a82d704871fc3",
+      "sha256": "493fc298c68ebfda20bb111ba3db5189dcb138ad8c5f3ab4ae490f7ba9fef248",
       "exports": [
         "ExtensionRuntime",
         "ExtensionRuntimeNotInitializedError",
@@ -11769,7 +11770,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "96fe1e51c910266802cc769597e47e2a5c8c4da6fae71234e9462eca27278c36",
+      "sha256": "ff3653fa07af0864c35af2872c0941cd3dc78866a277dad6c0bd08dc10c1661c",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
