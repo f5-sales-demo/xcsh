@@ -414,6 +414,40 @@ function nearbyBounds(input: Window, anchor: AuditChange): Window {
 	};
 }
 
+export function verifiedNearbyAnchor(history: XcshAuditHistory) {
+	if (
+		auditNamespaceError(history.namespace) ||
+		history.coverage !== "complete" ||
+		history.omitted ||
+		history.changes.length !== 1 ||
+		!history.pages.length ||
+		history.pages.some(page => page.status !== 200 || !page.requestId)
+	)
+		return;
+	const change = history.changes[0]!;
+	const time = timestamp(change.time);
+	const start = timestamp(history.startTime);
+	const end = timestamp(history.endTime);
+	if (
+		time === undefined ||
+		start === undefined ||
+		end === undefined ||
+		!change.resource ||
+		!change.reference ||
+		time < start ||
+		time > end
+	)
+		return;
+	const window = nearbyBounds(history, change);
+	if (Date.parse(window.endTime) - Date.parse(window.startTime) < MIN_AUDIT_WINDOW_MS) return;
+	return {
+		window,
+		event: change.reference,
+		actor: change.actor,
+		minute: new Date(Number(time / 1_000_000n)).toISOString().slice(11, 16),
+	};
+}
+
 async function readNearby(
 	input: Window,
 	anchors: AuditChange[],

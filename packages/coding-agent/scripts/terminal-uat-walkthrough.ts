@@ -2521,201 +2521,34 @@ try {
 		await openLiteLlmReview(false);
 		send("\x1b[B\r", "Confirm the reviewed LiteLLM connection");
 		await wait(
-			() =>
-				(screen().includes("Provider connected") || screen().includes("Connection saved")) &&
-				screen().includes("LiteLLM"),
-			"saved LiteLLM connection",
+			() => screen().includes("LiteLLM") && screen().includes("Anthropic") && screen().includes("OpenAI"),
+			"LiteLLM family handoff",
 		);
 		await capture("login-litellm-saved", true);
 		const connectedModels = await modelsFile.text();
 		if (connectedModels === initialModels || !connectedModels.includes("litellm"))
 			throw new Error("Confirmed LiteLLM connection was not persisted");
+		send("\x1b", "Keep the connection without applying a family");
+		await wait(() => !screen().includes("Esc: back"), "editor after family handoff");
 		if ((await configFile.text()) !== initialConfig || (await sessionBytes()) !== liteLlmSessionBefore)
-			throw new Error("Connection-only LiteLLM persistence changed model roles or the active session");
-		await escapeUntil(
-			() => !screen().includes("Provider connected") && !screen().includes("Connection saved"),
-			"editor after provider connection",
-			"Close the provider-connected handoff without selecting a model",
-		);
+			throw new Error("Cancelled family handoff changed model roles or the active session");
 
-		const browseModels = async () => {
-			await wait(() => screen().includes("Browse individual models…"), "model family choices");
-			for (let attempt = 0; attempt < 2 && !/[❯>] Browse individual models/.test(screen()); attempt++) {
-				send("\x1b[B", "Move toward the individual catalog");
-				await writes;
-			}
-			send("\r", "Open the individual catalog");
-		};
-
-		const openModelReview = async (command: "/model", query: string, scope: "conversation" | "default" | "smol") => {
-			const requestsBeforeOpen = providerRequests.length;
-			send(`${command}\r`, `Open the model picker through ${command}`);
-			await browseModels();
-			await wait(
-				() => screen().includes("Choose a model") && screen().includes("Search all providers"),
-				"model browser",
-			);
-			send(`\x1b[200~${query}\x1b[201~`, `Search models for ${query}`);
-			await wait(
-				() => providerRequests.length > requestsBeforeOpen || screen().includes(`anthropic/claude-${query}`),
-				`${query} model refresh or cached availability`,
-			);
-			await Bun.sleep(250);
-			await writes;
-			await wait(
-				() =>
-					screen().includes(`anthropic/claude-${query}`) &&
-					!screen().includes("Unavailable") &&
-					!screen().includes("Refreshing"),
-				`available exact ${query} model identity`,
-			);
-			await capture(`model-${query}-search`);
-			send("\r", "Open explicit model scope choices");
-			await wait(() => screen().includes("Choose where this model applies"), "model scope choices");
-			if (scope === "default") send("\x1b[B", "Select saved-default scope");
-			else if (scope === "smol") send("\x1b[B\x1b[B", "Select role-assignment scope");
-			await capture(`model-${query}-${scope}-scope`);
-			send("\r", `Continue with ${scope} scope`);
-			if (scope === "smol") {
-				await wait(() => screen().includes("Choose a specialist role"), "specialist role choices");
-				send("\x1b[B", "Select the stable smol role identity");
-				await capture(`model-${query}-smol-role`);
-				send("\r", "Continue with the smol role");
-			}
-			await wait(() => screen().includes("Reasoning"), "model reasoning choices");
-			await capture(`model-${query}-${scope}-reasoning`);
-			send("\r", "Use the explicitly selected provider-default reasoning");
-			await wait(() => screen().includes("Review model selection"), "model selection review");
-		};
-
-		const conversationBefore = await sessionBytes();
-		await openModelReview("/model", "haiku-4-5", "conversation");
-		await capture("model-conversation-review");
-		await pageReview("model-conversation-review", "active-model");
-		send("\r", "Cancel the initially selected conversation model change");
-		await wait(
-			() => screen().includes("Choose a model") && screen().includes("haiku-4-5"),
-			"model browse context after cancel",
-		);
-		if ((await sessionBytes()) !== conversationBefore)
-			throw new Error("Cancelled conversation model review changed session bytes");
-		send("\r\r\r", "Reopen scope and reasoning for the retained exact model");
-		await wait(() => screen().includes("Review model selection"), "conversation model review again");
-		send("\x1b[B\r", "Confirm the reviewed conversation model change");
-		await wait(() => screen().includes("This conversation: anthropic/claude-haiku-4-5"), "conversation model saved");
-		await capture("model-conversation-saved", true);
-		const conversationSaved = await sessionBytes();
-		if (
-			!conversationSaved ||
-			conversationSaved === conversationBefore ||
-			!conversationSaved.includes("claude-haiku-4-5")
-		)
-			throw new Error("Confirmed conversation model and routing pin were not persisted");
-
-		const requestsBeforeNoopBrowser = providerRequests.length;
-		send("/model\r", "Reopen the model picker for an exact conversation no-op");
-		await browseModels();
-		await wait(
-			() => screen().includes("Choose a model") && screen().includes("Search all providers"),
-			"model browser for no-op",
-		);
-		send("\x1b[200~haiku-4-5\x1b[201~", "Search the exact active model for a no-op");
-		await wait(
-			() => providerRequests.length > requestsBeforeNoopBrowser || screen().includes("anthropic/claude-haiku-4-5"),
-			"active-model refresh or cached availability",
-		);
-		await Bun.sleep(250);
-		await writes;
-		await wait(
-			() =>
-				screen().includes("anthropic/claude-haiku-4-5") &&
-				screen().includes("Active") &&
-				!screen().includes("Unavailable") &&
-				!screen().includes("Refreshing"),
-			"active model no-op target",
-		);
-		send("\r", "Open scope for the exact active model");
-		await wait(() => screen().includes("Choose where this model applies"), "no-op scope choices");
-		send("\r", "Retain conversation scope for the exact active model");
-		await wait(() => screen().includes("Reasoning · This conversation"), "no-op reasoning choices");
-		send("\r", "Retain the exact active reasoning level");
-		await wait(
-			() =>
-				(screen().includes("already applied at this") && screen().includes("Nothing changed")) ||
-				// At 60x20 the status line is rendered and immediately replaced by
-				// the restored model browser before the terminal viewport sampler can
-				// observe it. The PTY transcript is the authoritative receipt for
-				// that transient no-op outcome; navigation and byte checks below
-				// still prove that the browser remained usable and state unchanged.
-				(stream.includes("is already applied at this") && stream.includes("Nothing changed")),
-			"exact conversation model no-op",
-		);
-		await capture("model-conversation-noop", true);
-		if ((await sessionBytes()) !== conversationSaved) throw new Error("Exact model no-op changed session bytes");
-		await escapeUntil(
-			() =>
-				screen().includes("Choose a model") &&
-				screen().includes("Search all providers") &&
-				!screen().includes("> haiku-4-5"),
-			"cleared model search after exact no-op",
-			"Clear model search after exact no-op",
-		);
-		await escapeUntil(
-			() => !screen().includes("Choose a model"),
-			"editor after model no-op",
-			"Close model browser after exact no-op",
-		);
-
-		const defaultConfigBefore = await configFile.text();
-		const defaultSessionBefore = await sessionBytes();
-		await openModelReview("/model", "opus-5", "default");
-		await capture("model-default-review");
-		await pageReview("model-default-review", "model-role:default");
-		send("\r", "Cancel the initially selected saved-default change");
-		await wait(
-			() => screen().includes("Choose a model") && screen().includes("opus-5"),
-			"default browse context after cancel",
-		);
-		if ((await configFile.text()) !== defaultConfigBefore || (await sessionBytes()) !== defaultSessionBefore)
-			throw new Error("Cancelled saved-default review changed state");
-		send("\r\x1b[B\r\r", "Reopen and retain the saved-default scope and reasoning");
-		await wait(() => screen().includes("Review model selection"), "saved-default review again");
-		send("\x1b[B\r", "Confirm the reviewed saved-default change");
-		await wait(() => screen().includes("Saved default: anthropic/claude-opus-5"), "saved default applied");
-		await capture("model-default-saved", true);
-		const defaultConfigSaved = await configFile.text();
-		const defaultSessionSaved = await sessionBytes();
-		const parsedDefault = Bun.YAML.parse(defaultConfigSaved) as { modelRoles?: Record<string, string> };
-		if (parsedDefault.modelRoles?.default !== "anthropic/claude-opus-5")
-			throw new Error("Reopened settings do not contain the reviewed default model");
-		if (!defaultSessionSaved?.includes("claude-opus-5"))
-			throw new Error("Saved-default action did not persist the resulting active model and routing pin");
-
-		const roleSessionBefore = await sessionBytes();
-		await openModelReview("/model", "haiku-4-5", "smol");
-		await capture("model-smol-review");
-		await pageReview("model-smol-review", "model-role:smol");
-		send("\x1b[B\r", "Confirm the reviewed smol-role assignment");
-		await wait(() => screen().includes("Role smol: anthropic/claude-haiku-4-5"), "smol role saved");
-		await capture("model-smol-saved", true);
-		const roleConfigSaved = await configFile.text();
-		const parsedRole = Bun.YAML.parse(roleConfigSaved) as { modelRoles?: Record<string, string> };
-		if (parsedRole.modelRoles?.smol !== "anthropic/claude-haiku-4-5:low")
-			throw new Error("Reopened settings do not contain the reviewed smol role");
-		if (parsedRole.modelRoles?.default !== "anthropic/claude-opus-5")
-			throw new Error("The later role save overwrote the previously reviewed default model");
-		if ((await sessionBytes()) !== roleSessionBefore)
-			throw new Error("Role-only model assignment changed the active session");
-		await escapeUntil(
-			() => screen().includes("Choose a model") && !screen().includes("> haiku-4-5"),
-			"cleared model search after role assignment",
-			"Clear model search after role assignment",
-		);
-		await escapeUntil(
-			() => !screen().includes("Choose a model"),
-			"editor after role assignment",
-			"Close model browser after role assignment",
-		);
+		send("/model\r", "Open the provider-level family picker");
+		await wait(() => screen().includes("Model providers") && screen().includes("LiteLLM"), "family picker");
+		await capture("model-provider-choices", true);
+		send("\r", "Choose the configured LiteLLM gateway");
+		await wait(() => screen().includes("Anthropic") && screen().includes("OpenAI"), "LiteLLM family choices");
+		send("\r", "Check the Anthropic routes in the unaudited fixture");
+		await wait(() => screen().includes("Check routes again"), "unqualified family review");
+		await capture("model-family-review", true);
+		send("\x1b", "Return to the two LiteLLM families");
+		await wait(() => !screen().includes("Check routes again"), "family submenu");
+		send("\x1b", "Return to provider choices");
+		await wait(() => screen().includes("Model providers"), "provider choices after review");
+		send("\x1b", "Close the family picker");
+		await wait(() => !screen().includes("Model providers"), "editor after family picker");
+		if ((await configFile.text()) !== initialConfig || (await sessionBytes()) !== liteLlmSessionBefore)
+			throw new Error("Unqualified family review changed persisted state");
 
 		send("/logout\r", "Open stored-credential removal");
 		await wait(
@@ -2749,29 +2582,14 @@ try {
 		await wait(() => screen().includes("No OAuth login is waiting"), "typed login recovery warning");
 		await capture("login-manual-callback-unavailable");
 
-		const sessionFile = sessionFiles()[0];
-		if (!sessionFile) throw new Error("Foundation model changes did not create a session file");
-		const reopened = await SessionManager.open(join(sessionDir, sessionFile));
-		try {
-			const entries = reopened.getEntries();
-			if (!JSON.stringify(entries).includes("user_model_pin") || !JSON.stringify(entries).includes("claude-opus-5"))
-				throw new Error("Reopened session is missing reviewed model routing state");
-		} finally {
-			await reopened.close();
-		}
 		persistence = {
 			providerReviewCancelPreservedConfig: true,
 			providerReviewCancelPreservedCredential: true,
 			liteLlmCancelBytesUnchanged: true,
 			liteLlmConnectionPersisted: connectedModels.includes("litellm"),
 			liteLlmConnectionLeftAssignmentsUnchanged: true,
-			conversationReviewCancelBytesUnchanged: true,
-			conversationModelAndPinReopened: true,
-			conversationNoopBytesUnchanged: true,
-			defaultReviewCancelBytesUnchanged: true,
-			defaultModelReopened: parsedDefault.modelRoles?.default,
-			smolRoleReopened: parsedRole.modelRoles?.smol,
-			roleOnlySessionBytesUnchanged: true,
+			familyReviewCancelBytesUnchanged: true,
+			unqualifiedFamilyReviewBytesUnchanged: true,
 			logoutCancelPreservedCredential: true,
 			logoutRemovalReopened: !(await hasAnthropicCredential()),
 			providerRequests,

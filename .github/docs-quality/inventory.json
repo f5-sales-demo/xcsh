@@ -1417,7 +1417,7 @@
           "legacyConceptIds": [],
           "purpose": "Explain how to preview and save the LiteLLM Anthropic and OpenAI families and control routing.",
           "readerQuestion": "How do I select and control a family of qualified models on LiteLLM?",
-          "text": "How do I select a model family on LiteLLM?"
+          "text": "How do I choose a model family?"
         },
         {
           "evidence": [
@@ -1428,7 +1428,7 @@
           "legacyConceptIds": [],
           "purpose": "Explain provider navigation, explicit selection scope, reasoning, persistence and resume.",
           "readerQuestion": "How do I change this conversation without changing saved defaults?",
-          "text": "How do I select a model in a conversation?"
+          "text": "How do I choose an exact model?"
         },
         {
           "evidence": [

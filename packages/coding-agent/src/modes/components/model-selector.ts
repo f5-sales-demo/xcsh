@@ -46,6 +46,7 @@ import {
 	type LiteLLMFamilyModels,
 	type LiteLLMFamilyPreview,
 } from "../../routing/litellm-family";
+import { isLiteLLMFamily, MODEL_FAMILIES, type ModelFamilyId } from "../../routing/model-families";
 import type { AgentSession } from "../../session/agent-session";
 import { fuzzyFilter } from "../../utils/fuzzy";
 import { getProviderDisplayName } from "../controllers/provider-presentation";
@@ -460,7 +461,7 @@ export interface ModelSelection {
 	/** Provider-wide context policy, present only for supported OpenAI routes. */
 	contextTier?: CodexContextTier;
 	role?: string;
-	reviewedDefaultFamily?: LiteLLMFamilyId | "none";
+	reviewedDefaultFamily?: ModelFamilyId | "none";
 }
 type FamilyPreview = { family: LiteLLMFamilyId; loading: boolean; result?: LiteLLMFamilyPreview; error?: string };
 
@@ -890,7 +891,7 @@ export class ModelSelectorComponent extends Container {
 	#familyDetails = new SelectorDetailPager();
 	#catalogEntry?: "direct" | "from-families";
 	#catalogOpened = false;
-	#defaultReview?: LiteLLMFamilyId;
+	#defaultReview?: ModelFamilyId;
 	#onLogin?: () => void;
 	#currentThinkingLevel: ThinkingLevel = ThinkingLevel.Inherit;
 	#menuSelectedRole: string | null = null;
@@ -1697,7 +1698,7 @@ export class ModelSelectorComponent extends Container {
 		const picker = this.#familyPicker!;
 		const { family, manualPin } = picker.getStatus();
 		if (manualPin || this.#scopedModels.length) return LITELLM_FAMILY_IDS.length;
-		if (family) return LITELLM_FAMILY_IDS.indexOf(family);
+		if (family && isLiteLLMFamily(family)) return LITELLM_FAMILY_IDS.indexOf(family);
 		const configured = LITELLM_FAMILY_IDS.findIndex(candidate => picker.isConfigured(candidate));
 		return configured < 0 ? LITELLM_FAMILY_IDS.length : configured;
 	}
@@ -1715,10 +1716,9 @@ export class ModelSelectorComponent extends Container {
 				: launchModel
 					? `--model launch · ${modelId}`
 					: family
-						? `${LITELLM_MODEL_FAMILIES[family].label} · ${ROUTING_MODE_LABELS[mode]}`
+						? `${MODEL_FAMILIES[family].label} · ${ROUTING_MODE_LABELS[mode]}`
 						: modelId;
-		const saved =
-			savedFamily === "none" ? (savedModel ?? "Automatic selection") : LITELLM_MODEL_FAMILIES[savedFamily].label;
+		const saved = savedFamily === "none" ? (savedModel ?? "Automatic selection") : MODEL_FAMILIES[savedFamily].label;
 		const summary = [`This conversation · ${conversation}`, `Saved for new conversations · ${saved}`];
 		if (pending) summary.push("Model selection pending");
 		const wrapped = summary.flatMap(line => wrapTextWithAnsi(line, inner));
@@ -1783,7 +1783,7 @@ export class ModelSelectorComponent extends Container {
 	}
 
 	#renderDefaultReview(width: number, height: number, item: ModelItem | CanonicalModelItem): string[] {
-		const family = LITELLM_MODEL_FAMILIES[this.#defaultReview!].label;
+		const family = MODEL_FAMILIES[this.#defaultReview!].label;
 		return selectorFrame(
 			width,
 			height,

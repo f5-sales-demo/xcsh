@@ -1,4 +1,5 @@
 import { THINKING_EFFORTS } from "@f5-sales-demo/pi-ai";
+import { MODEL_FAMILY_IDS } from "../routing/model-families";
 import type { RoutingSettings } from "../routing/types";
 
 /** Unified settings schema - single source of truth for all settings.
@@ -618,7 +619,7 @@ export const SETTINGS_SCHEMA = {
 
 	"routing.defaultModelFamily": {
 		type: "enum",
-		values: ["none", "litellm/openai", "litellm/anthropic"] as const,
+		values: ["none", ...MODEL_FAMILY_IDS] as const,
 		default: "none",
 	},
 

@@ -626,6 +626,132 @@ describe("XcshApiTool", () => {
 		}
 	});
 
+	it("stops a nearby follow-up after an unavailable system audit before dispatch", async () => {
+		const session = mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" });
+		const human = { text: "What else happened nearby?", timestamp: 2000 };
+		session.getActiveHumanInput = () => human;
+		session.getSessionManager = () => ({
+			getSessionId: () => "fixture-journal",
+			getBranch: () => [
+				{
+					type: "message",
+					message: { role: "user", timestamp: 1000, content: "Who changed the system load balancer?" },
+				},
+				{ type: "message", message: { role: "assistant", content: [], stopReason: "stop" } },
+				{ type: "message", message: { ...human, role: "user" } },
+			],
+		});
+		const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ total_hits: 0, logs: [] }));
+		try {
+			const tool = new XcshApiTool(session);
+			const result = await tool.execute("unbound", {
+				method: "POST",
+				audit: {
+					mode: "activity",
+					namespace: "shop",
+					startTime: "2026-12-20T13:30:00Z",
+					endTime: "2026-12-20T15:00:00Z",
+				},
+			});
+			expect(result.isError).toBe(true);
+			expect(result.content[0]).toMatchObject({ text: expect.stringContaining("without a verified event") });
+			expect(fetcher).not.toHaveBeenCalled();
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it("binds nearby activity to the journal event and its original credentials and namespace", async () => {
+		const env = { XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" };
+		const session = mockSession(env);
+		let human = { text: "Show the audit history for checkout-hc.", timestamp: 1000 };
+		const entry = (message: Record<string, unknown>) => ({ type: "message", message });
+		const branch: Array<{ type: string; message?: Record<string, unknown> }> = [entry({ ...human, role: "user" })];
+		session.getActiveHumanInput = () => human;
+		session.getSessionManager = () => ({ getSessionId: () => "fixture-journal", getBranch: () => branch });
+		const bodies: unknown[] = [];
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (_url, init) => {
+			if (init?.method === "HEAD") return new Response();
+			bodies.push(JSON.parse(String(init?.body)));
+			if (bodies.length > 1) return Response.json({ total_hits: 0, logs: [] });
+			return Response.json({
+				total_hits: 1,
+				logs: [
+					{
+						object_namespace: "shop",
+						object_type: "ves.io.schema.healthcheck.Object",
+						object_name: "checkout-hc",
+						rpc: "ves.io.schema.healthcheck.API.Replace",
+						time: "2026-12-20T14:10:00Z",
+						user: "alex@example.test",
+						rsp_code: 200,
+					},
+				],
+			});
+		}) as typeof fetch);
+		try {
+			const tool = new XcshApiTool(session);
+			const prior = {
+				method: "POST",
+				audit: {
+					mode: "history",
+					namespace: "shop",
+					kind: "healthcheck",
+					name: "checkout-hc",
+					startTime: "2026-12-20T13:30:00Z",
+					endTime: "2026-12-20T15:00:00Z",
+				},
+			} as const;
+			const result = await tool.execute("prior", prior);
+			expect(result.details?.audit?.coverage).toBe("complete");
+			branch.push(
+				entry({
+					role: "assistant",
+					content: [{ type: "toolCall", name: "xcsh_api", id: "prior", arguments: prior }],
+				}),
+				entry({ role: "toolResult", toolName: "xcsh_api", toolCallId: "prior", isError: false }),
+			);
+			human = { text: "What else were they doing around then?", timestamp: 2000 };
+			branch.push(entry({ ...human, role: "user" }));
+			const suggested = {
+				mode: "activity",
+				namespace: "shop",
+				actors: ["other@example.test"],
+				startTime: "2026-12-20T12:00:00Z",
+				endTime: "2026-12-20T15:00:00Z",
+			} as const;
+			const audit = { ...suggested, actors: [...suggested.actors] };
+			expect(
+				(await tool.execute("wrong", { method: "POST", audit: { ...audit, namespace: "other" } })).isError,
+			).toBe(true);
+			expect(
+				(await tool.execute("raw", { method: "POST", path: "/api/data/namespaces/shop/audit_logs" })).isError,
+			).toBe(true);
+			env.XCSH_API_TOKEN = "different-fixture-credential";
+			expect((await tool.execute("credential", { method: "POST", audit })).isError).toBe(true);
+			env.XCSH_API_TOKEN = "fixture-token";
+			branch.splice(-1, 0, { type: "context_change" });
+			expect((await tool.execute("changed", { method: "POST", audit })).isError).toBe(true);
+			branch.splice(-2, 1);
+			expect(bodies).toHaveLength(1);
+
+			const nearby = await tool.execute("scoped", { method: "POST", audit });
+			expect(nearby.details?.audit).toMatchObject({
+				namespace: "shop",
+				startTime: "2026-12-20T13:55:00Z",
+				endTime: "2026-12-20T14:25:00Z",
+				filters: { actors: ["alex@example.test"] },
+			});
+			expect(bodies[1]).toMatchObject({
+				namespace: "shop",
+				start_time: "2026-12-20T13:55:00Z",
+				end_time: "2026-12-20T14:25:00Z",
+			});
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("constructs and verifies the canonical audit record counts request", async () => {
 		const session = mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" });
 		const path = "/api/data/namespaces/demo/audit_logs/aggregation";

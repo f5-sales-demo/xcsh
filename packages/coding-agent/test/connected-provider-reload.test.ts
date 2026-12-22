@@ -66,6 +66,7 @@ test.each([false, true])("a saved LiteLLM connection honors model qualification 
 				modelRegistry: registry,
 				settings: fixture.settings,
 				model: fixture.active,
+				getModelPickerStatus: () => ({ model: fixture.active, savedFamily: "none" }),
 				thinkingLevel: "high",
 				setModel,
 				setThinkingLevel: vi.fn(),
@@ -97,27 +98,24 @@ test.each([false, true])("a saved LiteLLM connection honors model qualification 
 		expect(reviewScreens[0]).toContain("API credential: Not stored → Stored (masked)");
 		expect(reviewScreens[0]).not.toContain("synthetic-uat-key");
 		const connected = Bun.stripANSI(active!.render(100).join("\n"));
-		expect(connected).toContain("Provider connected");
-		expect(connected).toContain("Done");
+		expect(connected).toContain("LiteLLM");
+		expect(connected).toContain("Anthropic");
+		expect(connected).toContain("OpenAI");
 		expect(registry.getConfiguredProviderIds().has("litellm")).toBe(true);
 		expect(registry.getLiteLLMCatalogCount()).toBe(fixture.models.length);
-		if (audited) {
-			expect(connected).toContain("Browse models");
-			for (const model of fixture.models) expect(registry.find(model.provider, model.id)).toBeDefined();
-			if (connected.includes("Use recommended model")) active!.handleInput?.("\x1b[B");
-			active!.handleInput?.("\r");
-			await Bun.sleep(0);
-			const rendered = Bun.stripANSI(active!.render(100).join("\n"));
-			expect(rendered).toContain("LiteLLM");
-			expect(rendered).toContain("Opus");
-			expect(rendered).toContain("gpt-5.6");
-			active!.handleInput?.("\x1b");
-		} else {
-			expect(connected).toContain("xcsh models audit --provider litellm");
-			expect(connected).not.toContain("Browse models");
-			for (const model of fixture.models) expect(registry.find(model.provider, model.id)).toBeUndefined();
-			active!.handleInput?.("\r");
+		for (const model of fixture.models) {
+			if (audited) expect(registry.find(model.provider, model.id)).toBeDefined();
+			else expect(registry.find(model.provider, model.id)).toBeUndefined();
 		}
+		active!.handleInput?.("\r");
+		const expected = audited ? "Apply to this conversation" : "Check routes again";
+		const render = () => Bun.stripANSI(active!.render(100).join("\n"));
+		for (let i = 0; i < 100 && !render().includes(expected); i++) await Bun.sleep(10);
+		const review = render();
+		expect(review).toContain(expected);
+		if (!audited) expect(review).toContain("agent-qualified route");
+		active!.handleInput?.("\x1b");
+		active!.handleInput?.("\x1b");
 		await Bun.sleep(0);
 		expect(readFileSync(configPath, "utf8")).toBe(config);
 		expect(setModel).not.toHaveBeenCalled();
@@ -128,19 +126,20 @@ test.each([false, true])("a saved LiteLLM connection honors model qualification 
 		await reconnect;
 		const failed = Bun.stripANSI(active!.render(100).join("\n"));
 		expect(failed).toContain("Connection saved");
-		expect(failed).toContain("discovery unavailable");
+		expect(failed).toContain("synthetic unavailable gateway");
 		expect(failed).toContain("Retry connection");
 		unreachable = false;
 		active!.handleInput?.("\r");
-		for (let i = 0; i < 100 && !Bun.stripANSI(active!.render(100).join("\n")).includes("Provider connected"); i++)
+		for (let i = 0; i < 100 && !Bun.stripANSI(active!.render(100).join("\n")).includes("Anthropic"); i++)
 			await Bun.sleep(10);
-		expect(Bun.stripANSI(active!.render(100).join("\n"))).toContain("Provider connected");
+		expect(Bun.stripANSI(active!.render(100).join("\n"))).toContain("Anthropic");
+		active!.handleInput?.("\x1b");
 		empty = true;
 		const reconnectEmpty = new SelectorController(ctx).showOAuthSelector("login", "litellm");
 		await submit("");
 		await submit("");
 		await reconnectEmpty;
-		expect(Bun.stripANSI(active!.render(100).join("\n"))).toContain("no models returned");
+		expect(Bun.stripANSI(active!.render(100).join("\n"))).toContain("Anthropic");
 		expect(readFileSync(configPath, "utf8")).toBe(config);
 		expect(setModel).not.toHaveBeenCalled();
 	} finally {

@@ -58,11 +58,13 @@ import {
 	type XcshAuditContinuation,
 	XcshAuditCursors,
 } from "../services/xcsh-audit-cursors";
+import { NEARBY_AUDIT_UNVERIFIED, NearbyAuditEvidence, nearbyAuditFollowup } from "../services/xcsh-audit-followup";
 import {
 	AUDIT_SYSTEM_SCOPE_MESSAGE,
 	type AuditInput,
 	auditChange,
 	auditString,
+	verifiedNearbyAnchor,
 	type XcshAuditHistory,
 	XcshAuditInvestigation,
 } from "../services/xcsh-audit-history";
@@ -535,6 +537,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	#expandedNamespaces = new Set<string>();
 	#auditCursors = new XcshAuditCursors();
 	#auditInvestigation = new XcshAuditInvestigation();
+	#nearbyAuditEvidence = new NearbyAuditEvidence();
 	#auditBudget = new WeakMap<ContextExecutionSnapshot, Map<string, { posts: number; throttled: boolean }>>();
 
 	constructor(
@@ -552,6 +555,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			(this.#contextEnv.get("XCSH_API_URL") ?? "").replace(/\/+$/, ""),
 			this.#contextEnv.get("XCSH_API_TOKEN") ?? "",
 		];
+	}
+
+	#auditScopeKey(snapshot: ContextExecutionSnapshot): string {
+		const [origin, token] = this.#resolveCredentials();
+		return sha256(
+			JSON.stringify([origin, token, snapshot.environment[XCSH_CONTEXT_NAME], snapshot.delegatedTenant?.tenantId]),
+		);
 	}
 
 	#fetch(apiBase: string, url: string, init: RequestInit): Promise<Response> {
@@ -1310,6 +1320,21 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			const humanInput = this.session.getActiveHumanInput?.();
 			if (isExpiredAuditQuestion(humanInput))
 				return this.#errorResult("The requested date is outside XC's 30-day audit retention.");
+			const nearby = nearbyAuditFollowup(humanInput?.text);
+			const journal = humanInput && (nearby || params.audit) ? this.session.getSessionManager?.() : undefined;
+			const anchor =
+				nearby && journal && humanInput
+					? this.#nearbyAuditEvidence.resolve(journal, humanInput, this.#auditScopeKey(snapshot), nearby)
+					: undefined;
+			if (
+				nearby &&
+				(!anchor || params.method !== "POST" || params.audit?.mode !== "activity" || params.audit.continue)
+			)
+				return this.#errorResult(NEARBY_AUDIT_UNVERIFIED);
+			if (anchor && params.audit?.namespace !== anchor.window.namespace)
+				return this.#errorResult(
+					"Nearby audit activity must use the namespace of the verified event. Request a new scoped audit to change namespaces.",
+				);
 			const relativeWindow = lastHourAuditWindow(humanInput);
 			if (params.traffic !== undefined) {
 				const { traffic, method, contextName, ...options } = params;
@@ -1359,7 +1384,10 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					return this.#errorResult("Use audit with method POST and an optional contextName.");
 				}
 				if (relativeWindow && "error" in relativeWindow) return this.#errorResult(relativeWindow.error);
-				const input = prepareAudit(audit, relativeWindow);
+				const boundAudit = anchor
+					? { ...audit, ...anchor.window, ...(nearby?.sameAccount && { actors: [anchor.actor!] }) }
+					: audit;
+				const input = prepareAudit(boundAudit, relativeWindow);
 				if ("error" in input) return this.#errorResult(input.error);
 				if (input.mode === "recordsByUser") {
 					const request = auditUserCountsRequest(input.namespace, input);
@@ -1378,10 +1406,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					}
 					return this.#maskOutput(result);
 				}
-				const [origin, token] = this.#resolveCredentials();
-				const scopeKey = sha256(
-					JSON.stringify([origin, token, env[XCSH_CONTEXT_NAME], snapshot.delegatedTenant?.tenantId]),
-				);
+				const scopeKey = this.#auditScopeKey(snapshot);
 				let expectedContext = contextName;
 				let admissionError: XcshApiResult | undefined;
 				const result = await this.#auditInvestigation.read(input, scopeKey, async (method, path, payload) => {
@@ -1409,6 +1434,10 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				if ("error" in result) return this.#errorResult(result.error);
 				const details = result.details;
 				if (admissionError && !details) return this.#maskOutput(admissionError);
+				if (journal && humanInput && details?.status === 200 && result.history.coverage !== "unavailable") {
+					const verified = anchor ?? verifiedNearbyAnchor(result.history);
+					if (verified) this.#nearbyAuditEvidence.record(journal, toolCallId, humanInput, scopeKey, verified);
+				}
 				const scope = details?.scope;
 				return this.#maskOutput({
 					content: [

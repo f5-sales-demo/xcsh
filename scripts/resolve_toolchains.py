@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 STABLE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 GITHUB_RATE_LIMIT_STATUS = 403
 PROJECT_PACKAGE_JSON = Path(__file__).resolve().parents[1] / "package.json"
+PROJECT_NODE_VERSION = PROJECT_PACKAGE_JSON.with_name(".node-version")
 BUN_RELEASE_TAG_PATH = re.compile(
     r"/repos/oven-sh/bun/releases/tags/bun-v[0-9]+\.[0-9]+\.[0-9]+"
 )
@@ -32,12 +33,15 @@ def stable_version(value: str) -> tuple[int, ...]:
     return tuple(int(part) for part in match.groups())
 
 
-def latest_node(releases: list[dict[str, Any]]) -> str:
-    """Choose the newest stable Node release from the public catalog."""
-    candidates = [
-        item["version"] for item in releases if STABLE.fullmatch(item["version"])
-    ]
-    return max(candidates, key=stable_version).removeprefix("v")
+def project_node_version(version_file: Path = PROJECT_NODE_VERSION) -> str:
+    """Read the approved Node.js release for new toolchain selections."""
+    version = version_file.read_text().strip()
+    if not re.fullmatch(
+        r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version
+    ):
+        msg = ".node-version must contain one exact final Node.js release"
+        raise ValueError(msg)
+    return version
 
 
 def latest_zig(index: dict[str, Any]) -> str:
@@ -194,8 +198,8 @@ def resolve_nextest(fetch: Callable[[str], bytes]) -> tuple[str, dict[str, Any]]
 
 
 def resolve_node(fetch: Callable[[str], bytes]) -> tuple[str, dict[str, str]]:
-    """Select the stable Node release with its platform archive checksums."""
-    node = latest_node(json.loads(fetch("https://nodejs.org/dist/index.json")))
+    """Read platform archive checksums for the selected Node release."""
+    node = project_node_version()
     node_checksums = {}
     for line in (
         fetch("https://nodejs.org/dist/v" + node + "/SHASUMS256.txt")
@@ -313,7 +317,9 @@ def load_or_resolve(
     bun = bun if bun is not None else project_bun_version()
     if path.exists() and not refresh:
         existing = validate(json.loads(path.read_text()))
-        if existing["bun"] == bun:
+        if existing["bun"] == bun and (
+            require_existing or existing["node"] == project_node_version()
+        ):
             return existing
         if require_existing:
             msg = "The shared Bun selection differs from package.json"
