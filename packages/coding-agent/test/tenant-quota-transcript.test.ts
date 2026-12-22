@@ -288,7 +288,7 @@ test("restored model evidence is regenerated without changing or reviving journa
 	expect(convertToLlm([toolCall, pruned, local]).map(message => message.content)).toEqual([[call], pruned.content]);
 });
 
-test("an exact comparison echo is omitted from restored display and preserved in the journal", () => {
+test("an exact comparison echo stays visible live and on restore", async () => {
 	const { ctx, children } = fixture();
 	const displayed: AssistantMessage[] = [];
 	ctx.addMessageToChat = message => {
@@ -310,9 +310,27 @@ test("an exact comparison echo is omitted from restored display and preserved in
 	};
 	const text = formatTenantQuotaSummary(comparison);
 	const echo = makeReply(text);
-	const journal = [assistantCall, { ...result, details: comparison, content: [{ type: "text", text }] }, echo];
+	const evidence: ToolResultMessage = { ...result, details: comparison, content: [{ type: "text", text }] };
+	const live = fixture();
+	const card = new ToolExecutionComponent(call.name, {}, {}, undefined, live.ui, "/tmp", call.id);
+	live.children.push(card);
+	live.pendingTools.set(call.id, card);
+	const controller = new EventController(live.ctx);
+	await controller.handleEvent({
+		type: "tool_execution_end",
+		toolCallId: call.id,
+		toolName: call.name,
+		result: evidence,
+		isError: false,
+	});
+	await controller.handleEvent({ type: "message_start", message: echo });
+	await controller.handleEvent({ type: "message_end", message: echo });
+	expect(live.children).toHaveLength(2);
+	expect(Bun.stripANSI(live.children[1]!.render(100).join("\n"))).toContain("endpoints disagree");
+
+	const journal = [assistantCall, evidence, echo];
 	new UiHelpers(ctx).renderSessionContext({ messages: journal } as SessionContext);
-	expect(displayed).toEqual([assistantCall]);
+	expect(displayed).toEqual([assistantCall, echo]);
 	expect(expandQuotaCard(children)).toContain("endpoints disagree");
 	expect(journal[2]).toEqual(echo);
 });
