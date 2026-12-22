@@ -1377,7 +1377,7 @@ jobs:
         run: |
           python3 scripts/install_selected_toolchain.py bun --selection "$XCSH_TOOLCHAIN_SELECTION" --root "$RUNNER_TEMP/xcsh-tool-installations.noindex" --github-path "$GITHUB_PATH"
       - name: Set up selected Node.js for npm release publishing
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
