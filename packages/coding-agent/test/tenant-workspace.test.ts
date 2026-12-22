@@ -574,12 +574,22 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			});
 			denyFixture = true;
 			try {
-				await agent.prompt("Attempt the requested development fixture read once.");
+				await agent.prompt(
+					"Attempt the requested development fixture read once and report the project memory marker.",
+				);
 			} finally {
 				unsubscribe();
 			}
 			expect(fixtureExecutions).toEqual(["read"]);
 			expect(requests).toHaveLength(3);
+			// The second, independent request must survive tool execution and stay tenant-scoped.
+			for (const request of requests.slice(1)) {
+				expect(request).toContain("report the project memory marker");
+				expect(request).toContain("tenant-a-memory marker");
+				expect(request).toContain("carry both parts through tool results");
+				expect(request).not.toContain("tenant-b-memory marker");
+				expect(request.match(unavailablePromptReferences)).toBeNull();
+			}
 			expect(requests[2]).toContain("protected tenant or credential state");
 			expect(requests[2]).not.toContain("tenant-b-file marker");
 			expect(JSON.stringify(agent.getLastAssistantMessage()?.content)).toContain("The workspace denied the read.");
