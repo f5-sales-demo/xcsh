@@ -1194,6 +1194,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			getSessionFile: () => sessionManager.getSessionFile() ?? null,
 			getSessionManager: () => sessionManager,
 			getActiveHumanQuestion: () => session.getActiveHumanQuestion(),
+			getActiveHumanInput: () => session.getActiveHumanInput(),
 			getActiveTlsEvidenceMode: () => session.getActiveTlsEvidenceMode(),
 			getActiveAIAssistantAdmission: () => session.getActiveAIAssistantAdmission(),
 			mediaBlobStore: sessionManager.getBlobStore(),

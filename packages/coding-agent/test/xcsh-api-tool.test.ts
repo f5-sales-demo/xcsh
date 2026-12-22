@@ -421,6 +421,105 @@ describe("XcshApiTool", () => {
 		},
 	);
 
+	it("binds a last-hour audit to the admitted human turn and keeps its scope", async () => {
+		const log = {
+			object_type: "http_loadbalancer",
+			object_namespace: "demo",
+			object_name: "shop",
+			rpc: "ves.io.schema.views.http_loadbalancer.API.Replace",
+		};
+		const route = "/api/data/namespaces/demo/audit_logs";
+		const requests: { path: string; payload: unknown }[] = [];
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (url, init) => {
+			if (init?.method === "HEAD") return new Response();
+			const pathname = new URL(String(url)).pathname;
+			requests.push({ path: pathname, payload: JSON.parse(String(init?.body)) });
+			return pathname === route
+				? Response.json({ total_hits: 2, logs: [log], scroll_id: "fixture-cursor" })
+				: Response.json({ total_hits: 2, logs: [{ ...log, object_name: "other" }] });
+		}) as typeof fetch);
+		try {
+			const question = "What changed in the last hour?";
+			const timestamp = Date.parse("2026-12-21T09:06:04.124Z");
+			const session = mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" });
+			session.getActiveHumanInput = () => ({ text: question, timestamp });
+			const tool = new XcshApiTool(session);
+			const audit = {
+				namespace: "demo",
+				kind: "http_loadbalancer",
+				name: "shop",
+				startTime: "2026-12-20T09:00:00Z",
+				endTime: "2026-12-22T12:00:00Z",
+			};
+			const result = await tool.execute("changes", { method: "POST", audit });
+			const window = { startTime: "2026-12-21T08:06:04Z", endTime: "2026-12-21T09:06:04Z" };
+			expect(result.details?.audit).toMatchObject({
+				...window,
+				namespace: "demo",
+				kind: "http_loadbalancer",
+				name: "shop",
+				coverage: "complete",
+				changes: [{ operation: "Replace" }],
+			});
+			expect(result.details?.audit?.changes).toHaveLength(1);
+			expect(result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining(window.startTime) });
+			expect(result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining(window.endTime) });
+			expect(requests).toEqual([
+				{
+					path: route,
+					payload: {
+						namespace: "demo",
+						query: "{}",
+						start_time: window.startTime,
+						end_time: window.endTime,
+						limit: 100,
+						sort: "DESCENDING",
+						scroll: true,
+					},
+				},
+				{ path: `${route}/scroll`, payload: { namespace: "demo", scroll_id: "fixture-cursor" } },
+			]);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it("rejects unbound audit requests for the last-hour turn before dispatch", async () => {
+		const session = mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" });
+		let timestamp = Date.parse("2026-12-21T09:06:04Z");
+		session.getActiveHumanInput = () => ({ text: "What changed in the last hour?", timestamp });
+		const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ total_hits: 0, logs: [] }));
+		try {
+			const tool = new XcshApiTool(session);
+			const route = "/api/data/namespaces/{namespace}/audit_logs";
+			for (const suffix of ["", "/scroll", "/aggregation"]) {
+				const result = await tool.execute("raw", {
+					method: "POST",
+					path: route + suffix,
+					params: { namespace: "demo" },
+				});
+				expect(result.isError).toBe(true);
+				expect(result.content[0]).toMatchObject({ text: expect.stringContaining("typed audit") });
+			}
+			timestamp = Number.NaN;
+			const result = await tool.execute("clock-unavailable", {
+				method: "POST",
+				audit: {
+					namespace: "demo",
+					kind: "http_loadbalancer",
+					name: "shop",
+					startTime: "2026-12-20T09:00:00Z",
+					endTime: "2026-12-22T12:00:00Z",
+				},
+			});
+			expect(result.isError).toBe(true);
+			expect(result.content[0]).toMatchObject({ text: expect.stringContaining("UTC") });
+			expect(fetcher).not.toHaveBeenCalled();
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it.each([false, true])("scans scoped change history and reports coverage (capped=%s)", async capped => {
 		process.env.XCSH_API_URL = "https://fixture.example.test";
 		process.env.XCSH_API_TOKEN = "fixture-token";

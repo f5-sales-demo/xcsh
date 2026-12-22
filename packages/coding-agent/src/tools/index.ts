@@ -110,6 +110,8 @@ export type ContextFileEntry = {
 export type { DiscoverableTool } from "./discoverable-tool-metadata";
 
 /** Session context for tool factories */
+export type ActiveHumanInput = Readonly<{ text: string; timestamp: number }>;
+
 export interface ToolSession {
 	getModel?: () => import("@f5-sales-demo/pi-ai").Model | undefined;
 	getThinkingLevel?: () => string | undefined;
@@ -162,6 +164,8 @@ export interface ToolSession {
 	getSessionManager?: () => import("../session/session-manager").SessionManager;
 	/** Exact human input for the active turn; model tool arguments are not its authority. */
 	getActiveHumanQuestion?: () => string | null;
+	/** Original human input and its admission clock for the running turn. */
+	getActiveHumanInput?: () => ActiveHumanInput | undefined;
 	getActiveTlsEvidenceMode?: () => import("../services/tls-audit-target").TlsEvidenceMode | undefined;
 	getActiveAIAssistantAdmission?: () => import("../services/ai-assistant").AIAssistantQuestion | undefined;
 	/** Get Python kernel owner ID for session-scoped retained-kernel cleanup */

@@ -623,6 +623,7 @@ describe("progressive context loading", () => {
 		const { session } = await create("progressive");
 		const command = "/docs-tools:review-mdx fixture.mdx";
 		const requests: Array<{ question: string | null; input: string }> = [];
+		const activeInputs: Array<ReturnType<typeof session.getActiveHumanInput>> = [];
 		let heldTurn: { started: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> } | undefined;
 		try {
 			session.setSlashCommands([
@@ -637,6 +638,7 @@ describe("progressive context loading", () => {
 			session.addBeforeUserInputHook(async () => {});
 			session.agent.streamFn = (model, context) => {
 				const stream = new AssistantMessageEventStream();
+				activeInputs.push(session.getActiveHumanInput());
 				requests.push({
 					question: session.getActiveHumanQuestion(),
 					input: JSON.stringify(context.messages.at(-1)?.content),
@@ -671,6 +673,10 @@ describe("progressive context loading", () => {
 			};
 
 			await session.prompt(command);
+			expect(activeInputs[0]).toEqual({ text: command, timestamp: expect.any(Number) });
+			expect(activeInputs[0]?.timestamp).toBe(
+				session.messages.findLast(message => message.role === "user")?.timestamp,
+			);
 			expect(
 				session.messages.some(
 					message => message.role === "toolResult" && message.toolName === "xc_configuration_guidance",
@@ -685,7 +691,7 @@ describe("progressive context loading", () => {
 
 			heldTurn = { started: Promise.withResolvers(), release: Promise.withResolvers() };
 			const { started, release } = heldTurn;
-			const running = session.prompt("Start a synthetic turn.");
+			const running = session.prompt("Start a synthetic turn.", { synthetic: true });
 			try {
 				await Promise.race([started.promise, running]);
 				await session.prompt(command, { streamingBehavior: "followUp" });
@@ -694,6 +700,12 @@ describe("progressive context loading", () => {
 				await running;
 			}
 			expect(requests.at(-1)).toEqual(requests[0]);
+			expect(activeInputs[1]).toBeUndefined();
+			expect(activeInputs[2]).toEqual({ text: command, timestamp: expect.any(Number) });
+			expect(activeInputs[2]?.timestamp).toBe(
+				session.messages.findLast(message => message.role === "user")?.timestamp,
+			);
+			expect(session.getActiveHumanInput()).toBeUndefined();
 		} finally {
 			await session.dispose();
 		}

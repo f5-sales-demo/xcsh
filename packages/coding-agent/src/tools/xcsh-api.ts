@@ -41,6 +41,7 @@ import {
 } from "../services/context-execution";
 import {
 	isXcshAssistantQueryPath,
+	isXcshAuditQueryPath,
 	resolveWhoamiPath,
 	WHOAMI_NAMESPACE_GUIDANCE,
 	WHOAMI_PATH,
@@ -48,6 +49,7 @@ import {
 } from "../services/xcsh-api-paths";
 import { auditContinuationLines, type XcshAuditContinuation, XcshAuditCursors } from "../services/xcsh-audit-cursors";
 import { readXcshAuditHistory, type XcshAuditHistory } from "../services/xcsh-audit-history";
+import { lastHourAuditWindow } from "../services/xcsh-audit-window";
 import { nonblankString } from "../services/xcsh-connected-account";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
@@ -215,12 +217,11 @@ const xcshApiSchema = Type.Object({
 				namespace: Type.String(),
 				kind: Type.String(),
 				name: Type.String(),
-				startTime: Type.String(),
-				endTime: Type.String(),
+				startTime: Type.Optional(Type.String()),
+				endTime: Type.Optional(Type.String()),
 			},
 			{
-				description:
-					"POST to read an object's changes in an exact namespace and UTC window. Optional contextName only.",
+				description: "POST for object changes. Use UTC bounds for absolute windows. Optional contextName only.",
 			},
 		),
 	),
@@ -1197,6 +1198,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 		return runWithContextExecution(snapshot, async () => {
 			const validate = admitted || snapshot.delegatedTenant !== undefined;
+			const relativeWindow = lastHourAuditWindow(this.session.getActiveHumanInput?.());
 			if (params.traffic !== undefined) {
 				const { traffic, method, contextName, ...options } = params;
 				if (method !== "POST" || Object.values(options).some(value => value !== undefined)) {
@@ -1244,7 +1246,10 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				if (method !== "POST" || Object.values(options).some(value => value !== undefined)) {
 					return this.#errorResult("Use audit with method POST and an optional contextName.");
 				}
-				const result = await readXcshAuditHistory(audit, (path, payload) =>
+				if (relativeWindow && "error" in relativeWindow) return this.#errorResult(relativeWindow.error);
+				const { startTime, endTime } = relativeWindow ?? audit;
+				if (!startTime || !endTime) return this.#errorResult("Supply the audit start and end in UTC.");
+				const result = await readXcshAuditHistory({ ...audit, startTime, endTime }, (path, payload) =>
 					this.#execute(
 						{ method: "POST", path, payload, contextName },
 						admitted || snapshot.delegatedTenant !== undefined,
@@ -1277,7 +1282,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			try {
 				const readSignal =
 					controller && signal ? AbortSignal.any([controller.signal, signal]) : (controller?.signal ?? signal);
-				result = await this.#execute(params, validate, readSignal);
+				result = await this.#execute(params, validate, readSignal, relativeWindow !== undefined);
 			} finally {
 				if (controller) this.#pendingScopedReads.delete(toolCallId);
 			}
@@ -1406,11 +1411,25 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return { content: [{ type: "text", text: JSON.stringify(result) }], details: undefined };
 	}
 
-	async #execute(params: XcshApiParams, validateAdmitted: boolean, signal?: AbortSignal): Promise<XcshApiResult> {
+	async #execute(
+		params: XcshApiParams,
+		validateAdmitted: boolean,
+		signal?: AbortSignal,
+		requiresTypedAudit = false,
+	): Promise<XcshApiResult> {
 		const effectivePaths = params.paths?.filter(p => p.trim().length > 0);
 		const requestPaths = effectivePaths?.length ? effectivePaths : params.path ? [params.path] : [];
 		const resolvePath = (path: string) => this.#contextEnv.resolvePath(path, params.params);
 		const [apiBase, apiToken] = this.#resolveCredentials();
+		if (
+			requiresTypedAudit &&
+			params.method === "POST" &&
+			requestPaths.some(path => isXcshAuditQueryPath(resolvePath(path), apiBase || undefined))
+		) {
+			return this.#errorResult(
+				"Use typed audit with the exact namespace, kind, and name to bind the last hour to this turn. Ask which object if its scope is unclear.",
+			);
+		}
 		if (
 			requestPaths.some(
 				path => isXcshAssistantQueryPath(path) || isXcshAssistantQueryPath(resolvePath(path), apiBase || undefined),
