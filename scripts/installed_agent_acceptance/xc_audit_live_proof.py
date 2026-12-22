@@ -86,9 +86,7 @@ def compound_audit_verified(expected, calls, actual, results):
         or arguments.get("method") != "POST"
     ):
         return False
-    if not compound_scope_matches(expected, audit) or not compound_filters_match(
-        expected, audit, expected.actor
-    ):
+    if not compound_scope_matches(expected, audit):
         return False
     details = result.get("details") or {}
     report = details.get("audit") or {}
@@ -105,7 +103,26 @@ def compound_audit_verified(expected, calls, actual, results):
         or details.get("requestId") != pages[0]["requestId"]
     ):
         return False
-    return compound_events_match(expected, report)
+    return compound_events_match(expected, report) and compound_call_filters_match(
+        expected, audit, report
+    )
+
+
+def compound_call_filters_match(expected, audit, report):
+    """Recognize a masked account only when the verified events carry the same label."""
+    if compound_filters_match(expected, audit, expected.actor):
+        return True
+    actors = audit.get("actors") or []
+    if len(actors) != 1:
+        return False
+    label = actors[0]
+    return (
+        isinstance(label, str)
+        and bool(re.fullmatch(r"#[a-zA-Z0-9]+#", label))
+        and {change.get("actor") for change in report["changes"]} == {label}
+        and (report.get("filters") or {}).get("actors") == actors
+        and compound_filters_match(expected, audit, label)
+    )
 
 
 def compound_events_match(expected, report):

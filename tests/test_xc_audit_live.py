@@ -161,6 +161,7 @@ class CompoundAuditAcceptanceTest(unittest.TestCase):
             )
 
         assert verify(audit)
+        self.check_masked_call(verify, call, audit)
         for key in filters:
             altered = deepcopy(call)
             altered["arguments"]["audit"].pop(key)
@@ -185,6 +186,18 @@ class CompoundAuditAcceptanceTest(unittest.TestCase):
         bad_timestamp = deepcopy(audit)
         bad_timestamp["changes"][0]["time"] = "2026-12-20T14:08:00Z"
         assert not verify(bad_timestamp)
+
+    @staticmethod
+    def check_masked_call(verify, call, audit):
+        masked_call = deepcopy(call)
+        masked_call["arguments"]["audit"]["actors"] = ["#AB12#"]
+        assert verify(audit, calls=[masked_call])
+        mismatched_call = deepcopy(masked_call)
+        mismatched_call["arguments"]["audit"]["actors"] = ["#CD34#"]
+        assert not verify(audit, calls=[mismatched_call])
+        wrong_masked_event = deepcopy(audit)
+        wrong_masked_event["changes"][0]["reference"] = "another-actor-event"
+        assert not verify(wrong_masked_event, calls=[masked_call])
 
     def test_record_group_evidence_must_match_the_correlated_response(self):
         expected = AuditRecordCounts(4, {"operator@example.test": 3}, "partial")
