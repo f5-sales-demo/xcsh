@@ -3,7 +3,7 @@
 import type { ApiCatalogCategory, ApiCatalogCategorySummary, ApiCatalogIndex } from "./api-catalog-types";
 
 export const API_CATALOG_INDEX: ApiCatalogIndex = {
-	version: "12.5.10",
+	version: "12.5.11",
 	displayName: "F5 Distributed Cloud",
 	service: "f5xc",
 	categoryCount: 906,
