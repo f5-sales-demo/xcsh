@@ -19,6 +19,8 @@ from .xc_api_prompts import WHO
 
 NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}\Z")
 IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9-]{7,99}\Z", re.IGNORECASE)
+PIPE_TABLE = re.compile(r"(?m)(?:^[ \t]*\|[^\r\n]*\|[ \t]*(?:\r?\n|$)){3,}")
+TRAFFIC_PERIODS = (r"(?:before|first half)\b", r"(?:after|second half)\b")
 COUNT_WORDS = (
     "zero",
     "one",
@@ -145,6 +147,56 @@ class Turn:
     audit_total: int | None = None
     alternative_requests: tuple[Expected, ...] = ()
     scope: str | None = None
+    traffic_totals: tuple[int, int] | None = None
+
+
+def traffic_table_totals(answer: str) -> list[tuple[str, str]]:
+    """Read only total rows with unambiguous before and after headers."""
+    totals: list[tuple[str, str]] = []
+    for table in PIPE_TABLE.findall(answer):
+        header, separator, *body = (
+            [
+                cell.strip(" \t*").casefold()
+                for cell in row.strip().strip("|").split("|")
+            ]
+            for row in table.splitlines()
+        )
+        if len(header) != len(separator) or not all(
+            re.fullmatch(r":?-{3,}:?", cell) for cell in separator
+        ):
+            continue
+        before, after = (
+            [index for index, cell in enumerate(header) if re.match(period, cell)]
+            for period in TRAFFIC_PERIODS
+        )
+        if len(before) != 1 or len(after) != 1 or 0 in (before[0], after[0]):
+            continue
+        totals.extend(
+            (row[before[0]], row[after[0]])
+            for row in body
+            if len(row) == len(header)
+            and row[0] in ("total", "total requests", "total matches")
+        )
+    return totals
+
+
+def answer_fact_count(turn: Turn, answer: str) -> int:
+    """Count independently verified answer facts."""
+    passages = [answer]
+    if turn.traffic_totals is not None:
+        totals = traffic_table_totals(answer)
+        if totals:
+            matches = all(
+                re.fullmatch(exact(count), value)
+                for pair in totals
+                for value, count in zip(pair, turn.traffic_totals, strict=True)
+            )
+            return len(turn.facts) if matches else 0
+        passages = PIPE_TABLE.split(answer)
+    return sum(
+        any(re.search(fact, passage, re.IGNORECASE) for passage in passages)
+        for fact in turn.facts
+    )
 
 
 class Lab:
@@ -506,7 +558,9 @@ class Lab:
             Turn(
                 (r"HTTP|response code", *codes, *coverage, *empty), (whole,), reuse=True
             ),
-            Turn(split_facts, (before[3], after[3])),
+            Turn(
+                split_facts, (before[3], after[3]), traffic_totals=(before[0], after[0])
+            ),
         )
 
     def security(self):

@@ -23,7 +23,15 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .common import AcceptanceError, Json, require, text_content, write_json
-from .xc_api_live_lab import NAME, Lab, UnavailableError, command, require_live, utc
+from .xc_api_live_lab import (
+    NAME,
+    Lab,
+    UnavailableError,
+    answer_fact_count,
+    command,
+    require_live,
+    utc,
+)
 from .xc_api_prompts import LIVE_CONVERSATIONS
 
 
@@ -386,9 +394,7 @@ def turn_result(pane, prompt, turn, entries, wire, earlier):
         "answer exposed a continuation value",
     )
     check_cards(pane, results, cursors)
-    verified_facts = sum(
-        bool(re.search(fact, answer, re.IGNORECASE)) for fact in turn.facts
-    )
+    verified_facts = answer_fact_count(turn, answer)
     require(
         verified_facts == len(turn.facts),
         f"answer matched {verified_facts} of {len(turn.facts)} independently verified facts",
