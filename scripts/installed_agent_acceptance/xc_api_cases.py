@@ -952,10 +952,12 @@ def catalog_case(name: str, owner: str) -> CatalogCase:
         turns = _scim_case(names)
     elif name in CRUD_CASES:
         turns = _crud_case(name, names)
-    elif name == "mutation-one-call":
-        turns = mutation_sequence(names, _crud_case)
-    elif name in AUTO_CERT_CASES:
-        turns = auto_cert_sequence(name, names)
+    elif name in ("mutation-one-call", *AUTO_CERT_CASES):
+        turns = (
+            mutation_sequence(names, _crud_case)
+            if name == "mutation-one-call"
+            else auto_cert_sequence(name, names)
+        )
     elif name == "pagination":
         turns = _pagination(names, cursor)
     elif name in ("replace-lb", "resume-replacement"):
