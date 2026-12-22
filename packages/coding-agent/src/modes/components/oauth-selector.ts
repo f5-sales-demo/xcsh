@@ -23,6 +23,7 @@ export class OAuthSelectorComponent extends Container {
 
 	#rows: () => number = () => process.stdout.rows || 24;
 	#actionIndex = 0;
+	#canChooseModel?: (provider: string) => boolean;
 	#onChooseModel?: (provider: string) => void;
 	#directCatalog = false;
 	#allProviders: LoginOption[] = [];
@@ -56,6 +57,7 @@ export class OAuthSelectorComponent extends Container {
 		options?: {
 			rows?: () => number;
 			initialCatalog?: boolean;
+			canChooseModel?: (provider: string) => boolean;
 			onChooseModel?: (provider: string) => void;
 			providers?: LoginOption[];
 			catalogProviders?: LoginOption[];
@@ -81,6 +83,7 @@ export class OAuthSelectorComponent extends Container {
 		this.#loadProviders(options?.providers, options?.catalogProviders);
 		this.#searchInput = new Input();
 		this.#rows = options?.rows ?? this.#rows;
+		this.#canChooseModel = options?.canChooseModel;
 		this.#onChooseModel = options?.onChooseModel;
 		if (
 			mode === "login" &&
@@ -281,7 +284,7 @@ export class OAuthSelectorComponent extends Container {
 		const provider = this.#detailsProvider;
 		if (!provider) return [];
 		return [
-			...(this.#onChooseModel ? ["Choose model"] : []),
+			...(this.#onChooseModel && (this.#canChooseModel?.(provider.id) ?? true) ? ["Choose model family"] : []),
 			...(provider.available && provider.action !== "manage-only"
 				? [providerPresentation(provider.id).access === "Subscription" ? "Sign in again" : "Edit connection"]
 				: []),
@@ -415,7 +418,7 @@ export class OAuthSelectorComponent extends Container {
 			} else if (matchesSelectorKey(keyData, "confirm")) {
 				const provider = this.#detailsProvider;
 				this.stopValidation();
-				if (actions[this.#actionIndex] === "Choose model") this.#onChooseModel?.(provider.id);
+				if (actions[this.#actionIndex] === "Choose model family") this.#onChooseModel?.(provider.id);
 				else if (actions[this.#actionIndex]) this.#onSelectCallback(provider.id);
 			}
 			this.#updateList();

@@ -90,19 +90,19 @@ export const KEYBINDINGS = {
 	},
 	"app.model.cycleForward": {
 		defaultKeys: "ctrl+p",
-		description: "Cycle to next model",
+		description: "Choose a model family",
 	},
 	"app.model.cycleBackward": {
 		defaultKeys: "shift+ctrl+p",
-		description: "Cycle to previous model",
+		description: "Choose a model family",
 	},
 	"app.model.select": {
 		defaultKeys: "ctrl+l",
-		description: "Select model",
+		description: "Choose a model family",
 	},
 	"app.model.selectTemporary": {
 		defaultKeys: "alt+p",
-		description: "Select temporary model for current session",
+		description: "Choose a model family",
 	},
 	"app.context.actions": { defaultKeys: "ctrl+o", description: "Open selected context actions in the context picker" },
 	"app.tools.expand": {

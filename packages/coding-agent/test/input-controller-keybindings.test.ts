@@ -101,7 +101,7 @@ async function createContext() {
 }
 
 describe("InputController keybinding setup", () => {
-	it("registers temporary and persisted model selector actions separately", async () => {
+	it("opens the family picker from every model shortcut", async () => {
 		const { InputController, ctx, editor, spies } = await createContext();
 		const controller = new InputController(ctx);
 
@@ -111,12 +111,14 @@ describe("InputController keybinding setup", () => {
 		expect(spies.setActionKeys).toHaveBeenCalledWith("app.model.select", ["ctrl+l"]);
 		expect(editor.onSelectModelTemporary).toBeDefined();
 		expect(editor.onSelectModel).toBeDefined();
-		expect(editor.onSelectModelTemporary).not.toBe(editor.onSelectModel);
+		expect(editor.onCycleModelForward).toBeDefined();
+		expect(editor.onCycleModelBackward).toBeDefined();
 
 		editor.onSelectModelTemporary?.();
 		editor.onSelectModel?.();
+		editor.onCycleModelForward?.();
+		editor.onCycleModelBackward?.();
 
-		expect(spies.showModelSelector).toHaveBeenNthCalledWith(1, { temporaryOnly: true });
-		expect(spies.showModelSelector).toHaveBeenNthCalledWith(2);
+		expect(spies.showModelSelector.mock.calls).toEqual([[], [], [], []]);
 	});
 });

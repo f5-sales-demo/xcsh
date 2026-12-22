@@ -1,4 +1,4 @@
-import type { LiteLLMFamilySelection } from "./litellm-family";
+import type { ModelFamilySelection } from "./model-families";
 import type { RoutingTier } from "./types";
 
 export interface RoutingState {
@@ -6,7 +6,7 @@ export interface RoutingState {
 	downshiftStreak: number;
 	escalationFloor?: RoutingTier;
 	manualPin?: string;
-	liteLLMFamily?: LiteLLMFamilySelection;
+	modelFamily?: ModelFamilySelection;
 }
 
 const TIER_RANK: Record<RoutingTier, number> = {
@@ -24,7 +24,7 @@ export class RoutingStateMachine {
 			downshiftStreak: initialState?.downshiftStreak ?? 0,
 			escalationFloor: initialState?.escalationFloor,
 			manualPin: initialState?.manualPin,
-			liteLLMFamily: initialState?.liteLLMFamily,
+			modelFamily: initialState?.modelFamily,
 		};
 	}
 
@@ -34,7 +34,7 @@ export class RoutingStateMachine {
 
 	public restoreState(state: Partial<RoutingState>): void {
 		if ("currentTier" in state) this.state.currentTier = state.currentTier;
-		if ("liteLLMFamily" in state) this.state.liteLLMFamily = state.liteLLMFamily;
+		if ("modelFamily" in state) this.state.modelFamily = state.modelFamily;
 		if (typeof state.downshiftStreak === "number") this.state.downshiftStreak = state.downshiftStreak;
 		this.state.escalationFloor = state.escalationFloor;
 		this.state.manualPin = state.manualPin;

@@ -47,6 +47,7 @@ import { findConfigFile } from "./config";
 import { ModelRegistry, ModelsConfigFile } from "./config/model-registry";
 import {
 	getDefaultModelRefreshProvider,
+	parseModelString,
 	resolveCliModel,
 	resolveModelRoleValue,
 	resolveModelScope,
@@ -1064,6 +1065,15 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		usageOrder: settings.getStorage()?.getModelUsageOrder(),
 	};
 	if (modelPatterns && modelPatterns.length > 0) {
+		const providers = [
+			...new Set(
+				modelPatterns.flatMap(pattern => {
+					const provider = parseModelString(pattern)?.provider;
+					return provider && modelRegistry.getProviderAccessState(provider).configured ? [provider] : [];
+				}),
+			),
+		];
+		if (providers.length) await modelRegistry.refreshProviders(providers, "online-if-uncached");
 		scopedModels = await logger.time(
 			"resolveModelScope",
 			resolveModelScope,
@@ -1101,6 +1111,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		sessionOptions.startupScopePatterns = modelPatterns;
 		sessionOptions.modelPattern = modelPatterns[0];
 	}
+	sessionOptions.launchModelScope = parsedArgs.models;
 	sessionOptions.authStorage = authStorage;
 	sessionOptions.modelRegistry = modelRegistry;
 	sessionOptions.hasUI = isInteractive;

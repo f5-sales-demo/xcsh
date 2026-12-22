@@ -1649,8 +1649,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		void this.#selectorController.showAgentsDashboard();
 	}
 
-	showModelSelector(options?: { temporaryOnly?: boolean }): void {
-		this.#selectorController.showModelSelector(options);
+	showModelSelector(): void {
+		this.#selectorController.showModelSelector();
 	}
 
 	showPluginDashboard(initialTab?: "installed" | "discover"): void {
@@ -1734,10 +1734,6 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	cycleThinkingLevel(): void {
 		this.#inputController.cycleThinkingLevel();
-	}
-
-	cycleRoleModel(options?: { temporary?: boolean }): Promise<void> {
-		return this.#inputController.cycleRoleModel(options);
 	}
 
 	toggleToolOutputExpansion(): void {

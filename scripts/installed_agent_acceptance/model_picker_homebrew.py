@@ -35,9 +35,7 @@ FLAGS = [
 ]
 APPLY = "Apply to this conversation and save as default"
 MARKER = "PICKER_PASSTHROUGH_OK"
-SELECTED = re.compile(
-    r"[\u276f>\uf054] +(Anthropic · LiteLLM|OpenAI · LiteLLM|Browse individual models…)"
-)
+SELECTED = re.compile(r"[\u276f>\uf054] +(Anthropic|OpenAI)(?:\s|$)")
 ANTHROPIC = "Anthropic · LiteLLM"
 OPENAI = "OpenAI · LiteLLM"
 PROVIDERS = """
@@ -210,24 +208,36 @@ def has_summary(screen: str, label: str) -> bool:
 
 
 def open_picker(terminal: Terminal) -> None:
-    """Use the slash command from the editor and wait for the family choices."""
+    """Use the slash command from the editor and wait for the provider choices."""
     terminal.send("/model")
     terminal.settle(0.15)
     terminal.send("\r")
     terminal.wait(
         lambda: (
-            "Browse individual models…" in terminal.screen.text()
+            "Model providers" in terminal.screen.text()
+            and "Open /login" in terminal.screen.text()
+            and "LiteLLM" in terminal.screen.text()
             and "Saved for new conversations" in terminal.screen.text()
         ),
-        "/model family choices",
+        "/model provider choices",
     )
 
 
 def preview(terminal: Terminal, label: str) -> str:
-    """Navigate visible choices and return the selected family's current preview."""
+    """Open the gateway row and inspect one curated family."""
+    terminal.send("\r")
+    terminal.wait(
+        lambda: (
+            "Anthropic" in terminal.screen.text()
+            and "OpenAI" in terminal.screen.text()
+            and "Model providers" not in terminal.screen.text()
+        ),
+        "LiteLLM family choices",
+    )
+    family_name = label.split(" · ", maxsplit=1)[0]
     for _ in range(3):
         selected = SELECTED.search(terminal.screen.text())
-        if selected and selected[1] == label:
+        if selected and selected[1] == family_name:
             break
         terminal.send("\x1b[B")
         terminal.settle(0.15)
@@ -263,7 +273,7 @@ def verify_persistence(profile: Path, family: str) -> None:
     journals = list((profile / "sessions").rglob("*.jsonl"))
     require(len(journals) == 1, "Expected exactly one conversation journal")
     events = [
-        entry["data"]["state"].get("liteLLMFamily")
+        entry["data"]["state"].get("modelFamily")
         for line in journals[0].read_text().splitlines()
         if (entry := json.loads(line)).get("customType") == "routing_event"
         and entry["data"].get("type") == "routing_family_state"
@@ -280,7 +290,7 @@ def apply_family(terminal: Terminal, label: str) -> None:
     terminal.wait(
         lambda: (
             f"{label} applied and saved as default." in terminal.screen.text()
-            and "Browse individual models…" not in terminal.screen.text()
+            and "Model providers" not in terminal.screen.text()
         ),
         f"{label} Apply",
         seconds=40,
@@ -291,9 +301,9 @@ def apply_family(terminal: Terminal, label: str) -> None:
     )
 
 
-def check_picker(profile: Path, root: Path, env: dict[str, str]) -> str:
+def check_picker(profile: Path, root: Path, env: dict[str, str], launcher: Path) -> str:
     """Verify both Apply flows, durable settings and a fresh process resume."""
-    terminal_args = [str(LAUNCHER), *FLAGS]
+    terminal_args = [str(launcher), *FLAGS]
     with contextlib.closing(
         Terminal(terminal_args, env, root, root, columns=110, rows=36)
     ) as terminal:
@@ -347,7 +357,7 @@ def check_picker(profile: Path, root: Path, env: dict[str, str]) -> str:
     return str(sonnet)
 
 
-def check_litellm(source: Path) -> None:
+def check_litellm(source: Path, launcher: Path = LAUNCHER) -> None:
     """Run live smoke against an isolated session and remove private output afterwards."""
     with tempfile.TemporaryDirectory(prefix="xcsh-homebrew-model-picker-") as scratch:
         root = Path(scratch)
@@ -371,10 +381,10 @@ def check_litellm(source: Path) -> None:
             if key in allowed or key.startswith("LITELLM_")
         }
         env.update(TERM="xterm-256color", PI_CODING_AGENT_DIR=str(profile))
-        sonnet = check_picker(profile, root, env)
+        sonnet = check_picker(profile, root, env, launcher)
         answer = checked(
             [
-                str(LAUNCHER),
+                str(launcher),
                 *FLAGS,
                 "--no-session",
                 "--model",
