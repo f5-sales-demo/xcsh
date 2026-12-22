@@ -17,7 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .common import AcceptanceError, require, text_content, write_json
+from .common import AcceptanceError, Json, require, text_content, write_json
 from .xc_api_live import (
     case_pane,
     check_cards,
@@ -195,48 +195,9 @@ def run_turn(lab, pane, journal, wire, prompt, *, method, rows) -> None:
         )
     else:
         if method == "POST":
-            api_result = next(
-                message for message in messages if message.get("toolName") == "xcsh_api"
+            requests = inspect_created_job(
+                lab, messages, requests, certificate_calls, row
             )
-            handoff = api_result["details"]["certificateProvisioning"].get("handoff")
-            if handoff:
-                require(
-                    len(certificate_calls) == 1
-                    and certificate_calls[0]["arguments"]
-                    == {
-                        "action": "start",
-                        "handoffId": handoff["id"],
-                    },
-                    "expected one certificate start using the verified create handoff",
-                )
-                job_result = next(
-                    message
-                    for message in messages
-                    if message.get("toolCallId") == certificate_calls[0]["id"]
-                )
-                require(not job_result.get("isError"), "certificate start failed")
-                row["jobId"] = job_result["details"]["jobId"]
-                mutation = api_result["details"]["mutationOutcome"]
-                last = mutation["verification"]["requests"][-1]["requestId"]
-                cutoff = next(
-                    index + 1
-                    for index, request in enumerate(requests)
-                    if request["requestId"] == last
-                )
-                extra = requests[cutoff:]
-                require(
-                    len(extra) <= 1
-                    and all(
-                        item["method"] == "GET"
-                        and item["path"] == lab.target
-                        and item["status"] == 200
-                        for item in extra
-                    ),
-                    "unexpected transport after the create readback",
-                )
-                requests = requests[:cutoff]
-            else:
-                require(not certificate_calls, "create without handoff started a job")
         else:
             require(not certificate_calls, "teardown invoked certificate verification")
         results = evidence_for_turn(messages, requests, method, lab.target)
@@ -257,6 +218,53 @@ def run_turn(lab, pane, journal, wire, prompt, *, method, rows) -> None:
         for entry in requests
     ]
     row["renderedReply"] = text_content(messages[-1])
+
+
+def inspect_created_job(lab, messages, requests, certificate_calls, row) -> list[Json]:
+    """Bind the sole certificate start to the verified create handoff and wire sequence."""
+    api_result = next(
+        message for message in messages if message.get("toolName") == "xcsh_api"
+    )
+    handoff = api_result["details"]["certificateProvisioning"].get("handoff")
+    if handoff:
+        require(
+            len(certificate_calls) == 1
+            and certificate_calls[0]["arguments"]
+            == {
+                "action": "start",
+                "handoffId": handoff["id"],
+            },
+            "expected one certificate start using the verified create handoff",
+        )
+        job_result = next(
+            message
+            for message in messages
+            if message.get("toolCallId") == certificate_calls[0]["id"]
+        )
+        require(not job_result.get("isError"), "certificate start failed")
+        row["jobId"] = job_result["details"]["jobId"]
+        mutation = api_result["details"]["mutationOutcome"]
+        last = mutation["verification"]["requests"][-1]["requestId"]
+        cutoff = next(
+            index + 1
+            for index, request in enumerate(requests)
+            if request["requestId"] == last
+        )
+        extra = requests[cutoff:]
+        require(
+            len(extra) <= 1
+            and all(
+                item["method"] == "GET"
+                and item["path"] == lab.target
+                and item["status"] == 200
+                for item in extra
+            ),
+            "unexpected transport after the create readback",
+        )
+        requests = requests[:cutoff]
+    else:
+        require(not certificate_calls, "create without handoff started a job")
+    return requests
 
 
 def verify_certificate_turn(lab, details, row) -> tuple[str, tuple[str, ...]]:

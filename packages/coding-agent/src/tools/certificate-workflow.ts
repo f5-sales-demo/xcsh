@@ -258,7 +258,7 @@ export function certificateReport(result: CertificateResult) {
 				`${row.source} · ${row.type} ${row.owner} · ${row.result}` +
 				(row.values.length ? ` · ${JSON.stringify(row.values)}` : "") +
 				(row.negativeTtl !== undefined ? ` · SOA negative TTL ${row.negativeTtl}s` : "") +
-				(row.extendedErrors?.length ? ` · EDE ${row.extendedErrors.join(", ")}` : ""),
+				(row.extendedErrors?.length ? ` · EDE ${row.extendedErrors.join(", ")}` : ""), // codespell:ignore ede
 		) ?? []),
 		...(result.tls?.map(
 			row =>

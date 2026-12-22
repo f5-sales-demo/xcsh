@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import dataclasses
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+from .common import require, text_content
 from .conversation_cases import Call, CardEvidence, Exchange, Turn, api
+from .profiles import messages_in
 from .xc_api_prompts import (
     AUTO_CERT_CLEANUP,
     AUTO_CERT_FOLLOW_UP,
@@ -17,6 +20,10 @@ from .xc_api_prompts import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
+
+    from .common import Json
+    from .terminal import Terminal
 
 
 def mutation_sequence(
@@ -269,4 +276,46 @@ def _certificate_cleanup(target: str, names: dict[str, str]) -> Turn:
         facts=(r"absence was verified",),
         outcome="absence was verified",
         card=CardEvidence("Absence verified", ("HTTP 404",)),
+    )
+
+
+def replay_call_arguments(call: Call, first: Json) -> Json:
+    """Resolve a synthetic certificate handoff from the observed create result."""
+    arguments = call.arguments
+    if arguments.get("handoffId") != "{certificate-handoff}":
+        return arguments
+    provisioning = (first.get("details") or {}).get("certificateProvisioning") or {}
+    handoff = provisioning.get("handoff") or {}
+    require(bool(handoff.get("id")), "verified create lacks certificate handoff")
+    return {**arguments, "handoffId": handoff["id"]}
+
+
+def check_certificate_completion(
+    terminal: Terminal, profile: Path, turn: Turn, events: list[Json], *, enabled: bool
+) -> None:
+    """Observe the separate job completion and its one named XC read."""
+    if not enabled or turn.prompt != AUTO_CERT_FOLLOW_UP:
+        return
+    pending_at = len(events)
+    terminal.wait(
+        lambda: any(
+            message.get("role") == "assistant"
+            and "XC issued the certificate" in text_content(message)
+            for message in messages_in(profile)
+        ),
+        "certificate-separate-completion-turn",
+        seconds=75,
+    )
+    reads = [event for event in events[pending_at:] if event["method"] == "GET"]
+    target = turn.calls[0].arguments
+    expected = f"/api/config/namespaces/{target['namespace']}/http_loadbalancers/{target['name']}"
+    require(
+        len(reads) == 1
+        and reads[0]["path"] == expected
+        and reads[0]["status"] == HTTPStatus.OK,
+        "certificate completion did not use exactly one additional named read",
+    )
+    terminal.capture(
+        "certificate-completed",
+        required=("XC certificate valid", "live TLS skipped"),
     )
