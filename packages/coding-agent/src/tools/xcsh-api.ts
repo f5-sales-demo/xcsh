@@ -66,6 +66,13 @@ import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } f
 import { readXcshTraffic, type XcshTrafficReport } from "../services/xcsh-traffic";
 import type { ToolSession } from ".";
 import { humanizeResourceType } from "./render-utils";
+import {
+	type CertificateProvisioning,
+	certificateEvidenceLines,
+	namedHttpLoadBalancer,
+	observeCertificate,
+	requestsAutomaticCertificate,
+} from "./xcsh-api-certificate";
 import { parseApiJson, xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
 import { XcApiReadScope } from "./xcsh-api-read-scope";
 import { type MutationReadback, mutationReadbackTarget } from "./xcsh-api-readback";
@@ -162,6 +169,12 @@ const xcshApiSchema = Type.Object({
 	replacementId: Type.Optional(
 		Type.String({
 			description: "Resume this cutover.",
+		}),
+	),
+	expectedCertificateUid: Type.Optional(
+		Type.String({
+			minLength: 1,
+			description: "For a named HTTP load balancer certificate recheck, use the UID from the earlier result.",
 		}),
 	),
 	contextName: Type.Optional(
@@ -299,6 +312,7 @@ export interface XcshApiToolDetails {
 	resourceLabel?: string;
 	mutationPreflight?: MutationPreflight;
 	mutationOutcome?: MutationOutcome;
+	certificateProvisioning?: CertificateProvisioning;
 	createOutcome?: CreateOutcome;
 	writeAttempted?: false;
 	invalidQueryParameter?: "response_format";
@@ -1430,6 +1444,19 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const resolvePath = (path: string) => this.#contextEnv.resolvePath(path, params.params);
 		const [apiBase, apiToken] = this.#resolveCredentials();
 		if (
+			params.expectedCertificateUid !== undefined &&
+			(!params.expectedCertificateUid.trim() ||
+				params.method !== "GET" ||
+				!params.path ||
+				effectivePaths?.length ||
+				params.expandDiscovery ||
+				params.auth ||
+				params.creator ||
+				!namedHttpLoadBalancer(resolvePath(params.path)))
+		) {
+			return this.#errorResult("An expected certificate UID requires one named HTTP load balancer GET.");
+		}
+		if (
 			requiresTypedAudit &&
 			params.method === "POST" &&
 			requestPaths.some(path => isXcshAuditQueryPath(resolvePath(path), apiBase || undefined))
@@ -1846,7 +1873,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					? humanizeResourceType(target.resource) + " " + target.identity.name
 					: resolvedDisplayPath;
 				let writeResponse: HttpTransportResponse | undefined;
-				const { evidence } = await runVerifiedMutation({
+				const { evidence, resource } = await runVerifiedMutation({
 					operation,
 					target: mutationTarget,
 					before,
@@ -1892,6 +1919,16 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				if (quotaReads.length) evidence.quotaReads = quotaReads;
 				if (evidence.dispatch.disposition !== "skipped") await invalidateInventory();
 				const verification = evidence.verification;
+				const loadBalancer = operation === "create" && target.readPath && namedHttpLoadBalancer(target.readPath);
+				const certificate =
+					loadBalancer &&
+					resource &&
+					requestsAutomaticCertificate(resolvedPayload) &&
+					(evidence.outcome === "verified" || evidence.outcome === "unchanged")
+						? observeCertificate(loadBalancer, resource, {
+								verifiedAutomaticCreate: evidence.outcome === "verified",
+							})
+						: undefined;
 				const detail: XcshApiToolDetails = {
 					...requestDetails,
 					status:
@@ -1902,6 +1939,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					resourceLabel,
 					resolvedPayload,
 					mutationOutcome: evidence,
+					...(certificate && { certificateProvisioning: certificate }),
 					...(operation === "create" && { createOutcome: legacyCreateOutcome(evidence) }),
 					...(evidence.preflight && {
 						mutationPreflight: {
@@ -1938,7 +1976,15 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					content: [
 						{
 							type: "text",
-							text: [summary, retained, diagnostics, ...(evidence.warnings ?? [])].filter(Boolean).join("\n\n"),
+							text: [
+								summary,
+								retained,
+								diagnostics,
+								...(evidence.warnings ?? []),
+								certificate && certificateEvidenceLines(certificate).join("\n"),
+							]
+								.filter(Boolean)
+								.join("\n\n"),
 						},
 					],
 					details: detail,
@@ -1999,6 +2045,14 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				retried: retried || undefined,
 				resolvedPayload,
 			};
+			const loadBalancer = params.method === "GET" && namedHttpLoadBalancer(resolvedPath);
+			const certificate =
+				loadBalancer && response.status === 200 && !response.redirected
+					? observeCertificate(loadBalancer, jsonFields(parsedBody), {
+							expectedUid: params.expectedCertificateUid,
+						})
+					: undefined;
+			if (certificate) detail.certificateProvisioning = certificate;
 
 			if (genericMutation) {
 				const disposition = mutationDisposition(response.redirected ? undefined : response.status);
@@ -2104,6 +2158,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						type: "text",
 						text: `${statusLine}\n\n${bodyText}${itemCountSummary}${querySummary}${continuationSummary}${mutationSummary}`,
 					},
+					...(certificate
+						? [{ type: "text" as const, text: certificateEvidenceLines(certificate).join("\n") }]
+						: []),
 					...(configurationRead(detail) ? [configurationEvidence] : []),
 				],
 				details: detail,
