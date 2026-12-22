@@ -380,6 +380,18 @@ function renderCatalogDetail(cat: ApiCatalogCategory, options?: { compact?: bool
 		`Source: ${PUBLIC_CITATION_SOURCES.api.version}; archive SHA-256: ${PUBLIC_CITATION_SOURCES.api.digest}`,
 		`${cat.operations.length} operations.`,
 	];
+	if (
+		HTTP_LOAD_BALANCER_RESPONSE_FORMATS.length &&
+		cat.operations.some(
+			op => op.method.toUpperCase() === "GET" && normalizeApiPath(op.path) === HTTP_LOAD_BALANCER_GET_PATH,
+		)
+	) {
+		const values = HTTP_LOAD_BALANCER_RESPONSE_FORMATS.map(value => `\`${value}\``).join(", ");
+		sections.push(
+			"",
+			`For a named HTTP load balancer GET, omit \`response_format\` for a standard configuration read. Supported names: ${values}.`,
+		);
+	}
 	let fieldConstraintsRenderedForOp: string | null = null;
 	let fieldConstraintsFingerprint: string | null = null;
 
@@ -398,15 +410,6 @@ function renderCatalogDetail(cat: ApiCatalogCategory, options?: { compact?: bool
 			for (const p of op.parameters) {
 				sections.push(`| ${p.name} | ${p.in} | ${p.required ? "yes" : "no"} | ${p.type} | ${p.default ?? ""} |`);
 			}
-		}
-
-		if (
-			op.method.toUpperCase() === "GET" &&
-			normalizeApiPath(op.path) === HTTP_LOAD_BALANCER_GET_PATH &&
-			HTTP_LOAD_BALANCER_RESPONSE_FORMATS.length
-		) {
-			const values = HTTP_LOAD_BALANCER_RESPONSE_FORMATS.map(value => `\`${value}\``).join(", ");
-			sections.push("", `Omit \`response_format\` for a standard configuration read. Supported names: ${values}.`);
 		}
 
 		if (!op.minimumPayload && op.bodySchema) {

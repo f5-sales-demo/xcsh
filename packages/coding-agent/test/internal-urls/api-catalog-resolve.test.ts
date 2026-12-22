@@ -162,6 +162,7 @@ describe("API Catalog Resolver", () => {
 		const result = await resolver.resolve(parseUrl("xcsh://api-catalog/http-loadbalancer?compact=true"));
 		expect(result.content).toContain("GET_RSP_FORMAT_READ");
 		expect(result.content).toContain("GET_RSP_FORMAT_FOR_REPLACE");
+		expect(result.content.indexOf("GET_RSP_FORMAT_READ")).toBeLessThan(result.content.indexOf("## GET "));
 		expect(result.content).not.toContain("GET_RSP_FORMAT_GET_SPEC");
 	});
 
