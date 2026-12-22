@@ -964,7 +964,11 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 		// Handle internal URLs (agent://, artifact://, memory://, skill://, rule://, local://)
 		const internalRouter = this.session.internalRouter;
 		if (!fileUrl && internalRouter?.canHandle(readPath)) {
-			if (this.session.resolveTenantReadPath && !isTenantReadableDocumentation(readPath)) {
+			if (
+				this.session.resolveTenantReadPath &&
+				!/^artifact:\/\//i.test(readPath) &&
+				!isTenantReadableDocumentation(readPath)
+			) {
 				throw new ToolError(
 					"This reference is unavailable in the active tenant workspace. Use xcsh_api for authenticated XC reads.",
 				);

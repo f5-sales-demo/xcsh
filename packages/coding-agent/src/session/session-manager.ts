@@ -20,6 +20,7 @@ import {
 	getTerminalSessionsDir,
 	isEnoent,
 	logger,
+	normalizePathForComparison,
 	parseJsonlLenient,
 	pathIsWithin,
 	resolveEquivalentPath,
@@ -2786,18 +2787,32 @@ export class SessionManager {
 		if (memory !== undefined) return memory;
 		const artifact = await this.getArtifactPath(id);
 		if (!artifact || sessionId !== this.#sessionId) return undefined;
-		const directory = await fs.promises.lstat(path.dirname(artifact));
-		if (!directory.isDirectory()) return undefined;
-		const file = await fs.promises.open(
-			artifact,
-			fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
-		);
+		const directory = path.dirname(artifact);
+		const workspace = this.tenantWorkspace;
+		if (
+			workspace &&
+			(path.dirname(directory) !== path.join(workspace.stateDir, "sessions") ||
+				normalizePathForComparison(directory) !== directory)
+		) {
+			return undefined;
+		}
+		let file: fs.promises.FileHandle | undefined;
 		try {
-			if (!(await file.stat()).isFile()) return undefined;
+			if (!(await fs.promises.lstat(directory)).isDirectory()) return undefined;
+			file = await fs.promises.open(
+				artifact,
+				fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+			);
+			const stat = await file.stat();
+			if (!stat.isFile() || (workspace && stat.nlink !== 1)) return undefined;
 			const text = await file.readFile("utf8");
 			return sessionId === this.#sessionId ? text : undefined;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (workspace && (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP")) return undefined;
+			throw error;
 		} finally {
-			await file.close();
+			await file?.close();
 		}
 	}
 

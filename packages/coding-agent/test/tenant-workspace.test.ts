@@ -385,7 +385,15 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			const bJournal = await SessionManager.forTenantWorkspace(b, false);
 			bJournal.appendMessage({ role: "user", content: "tenant-b-journal marker", timestamp: Date.now() });
 			await bJournal.ensureOnDisk();
+			await bJournal.saveArtifact("tenant-b-output-zero", "read");
+			await bJournal.saveArtifact("tenant-b-output-one", "read");
+			expect(await bJournal.saveArtifact("tenant-b-only-output", "read")).toBe("2");
 			await bJournal.close();
+			await journal.ensureOnDisk();
+			for (const id of ["0", "1"]) {
+				const body = [1, 2, 3, 4].map(line => `tenant-a-output-${id}-line-${line}`).join("\n");
+				expect(await journal.saveArtifact(body, "read")).toBe(id);
+			}
 			({ session: agent } = await createAgentSession({
 				agentDir,
 				contextService: svc,
@@ -406,6 +414,19 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			const tlsAudit = agent.getToolByName("tls_audit")!;
 			expect(tlsAudit).toBeDefined();
 			const read = agent.getToolByName("read")!;
+			for (const id of ["0", "1"]) {
+				const result = await read.execute("artifact", { path: `artifact://${id}`, sel: "L1-L3", timeout: 20 });
+				const content = JSON.stringify(result.content);
+				for (const line of [1, 2, 3]) expect(content).toContain(`tenant-a-output-${id}-line-${line}`);
+				expect(content).not.toContain(`tenant-a-output-${id}-line-4`);
+				expect(content).not.toContain("tenant-b-output");
+			}
+			await expect(read.execute("foreign-artifact", { path: "artifact://2" })).rejects.toThrow(
+				"Artifact 2 is unavailable in this session",
+			);
+			await expect(read.execute("invalid-artifact", { path: "artifact://wrong" })).rejects.toThrow(
+				"ID must be numeric",
+			);
 			expect(JSON.stringify((await read.execute("allowed", { path: "inside.txt" })).content)).toContain(
 				"tenant-a-file marker",
 			);
@@ -461,6 +482,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				`file://${path.join(b.cwd, "outside.txt")}`,
 				b.stateDir,
 				bJournal.getSessionFile()!,
+				(await journal.getArtifactPath("0"))!,
 				path.join(agentDir, "test-auth.db"),
 			]) {
 				await expect(read.execute("denied", { path: forbidden })).rejects.toThrow(
@@ -578,6 +600,9 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				await next.sessionManager.close();
 			}
 			await expect(read.execute("stale", { path: "inside.txt" })).rejects.toThrow(
+				"does not own this tenant session",
+			);
+			await expect(read.execute("stale", { path: "artifact://0" })).rejects.toThrow(
 				"does not own this tenant session",
 			);
 			await expect(search.execute("stale", { query: "synthetic" })).rejects.toThrow(
