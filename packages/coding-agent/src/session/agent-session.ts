@@ -479,6 +479,16 @@ export interface AgentSessionConfig {
 	pythonKernelOwnerId?: string;
 }
 
+interface ModelPickerSelection {
+	family?: LiteLLMFamilyId;
+	mode: RoutingMode;
+	manualPin?: string;
+	launchModel: boolean;
+	model?: Model;
+	savedFamily: LiteLLMFamilyId | "none";
+	savedModel?: string;
+}
+
 // Enable a family only after the direct, baseline and augmented comparison passes.
 const qualifiedAssistantSynthesisFamilies: ReadonlySet<AIAssistantFamily | "follow-up"> = new Set();
 
@@ -836,6 +846,7 @@ export class AgentSession {
 	#streamingEditFileCache = new Map<string, string>();
 	#pendingModelSelection?: { apply: () => Promise<void>; onError?: (error: unknown) => void };
 	#applyingModelSelection?: Promise<void>;
+	#modelPickerBeforeApply?: ModelPickerSelection;
 	#promptInFlightCount = 0;
 	#obfuscator: SecretObfuscator | undefined;
 	#checkpointState: CheckpointState | undefined = undefined;
@@ -2429,6 +2440,7 @@ export class AgentSession {
 	public getRoutingStatus(): {
 		mode: RoutingMode;
 		profile: string;
+		family?: LiteLLMFamilyId;
 		currentTier?: RoutingTier;
 		downshiftStreak: number;
 		manualPin?: string;
@@ -2436,9 +2448,11 @@ export class AgentSession {
 	} {
 		const mode = this.settings.get(this.getRoutingModeSetting());
 		const state = this.#routingCoordinator.getStateMachine().getState();
+		const family = this.#activeLiteLLMFamily()?.id;
 		return {
 			mode,
-			profile: this.#activeLiteLLMFamily()?.id ?? this.settings.get("routing.profile"),
+			profile: family ?? this.settings.get("routing.profile"),
+			family,
 			currentTier: state.currentTier,
 			downshiftStreak: state.downshiftStreak,
 			manualPin: state.manualPin,
@@ -6897,6 +6911,26 @@ export class AgentSession {
 		return !!(this.#pendingModelSelection || this.#applyingModelSelection);
 	}
 
+	getModelPickerStatus(): ModelPickerSelection & { pending: boolean } {
+		return {
+			...(this.#modelPickerBeforeApply ?? this.#readModelPickerSelection()),
+			pending: this.hasPendingModelSelection,
+		};
+	}
+
+	#readModelPickerSelection(): ModelPickerSelection {
+		const { family, mode, manualPin } = this.getRoutingStatus();
+		return {
+			family,
+			mode,
+			manualPin,
+			launchModel: this.#explicitLaunchModel,
+			model: this.model,
+			savedFamily: this.settings.inspectScopes("routing.defaultModelFamily").userValue,
+			savedModel: this.settings.inspectScopes("modelRoles").userValue.default,
+		};
+	}
+
 	async scheduleModelSelection(
 		apply: () => Promise<void>,
 		onError?: (error: unknown) => void,
@@ -6917,10 +6951,12 @@ export class AgentSession {
 	}
 
 	#runModelSelection(apply: () => Promise<void>): Promise<void> {
+		this.#modelPickerBeforeApply = this.#readModelPickerSelection();
 		const applying = Promise.resolve()
 			.then(apply)
 			.finally(() => {
 				this.#applyingModelSelection = undefined;
+				this.#modelPickerBeforeApply = undefined;
 			});
 		this.#applyingModelSelection = applying;
 		return applying;
