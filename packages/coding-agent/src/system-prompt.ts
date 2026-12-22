@@ -908,6 +908,8 @@ export function assertPreparedSystemPromptCwd(snapshot: PreparedSystemPromptInpu
 }
 
 export interface RenderSystemPromptOptions extends BuildSystemPromptOptions {
+	/** Omit operator-level capabilities unavailable to tenant workspace tools. */
+	tenantWorkspace?: boolean;
 	/** Already resolved dynamic source. Presence overrides the prepared value, including with undefined. */
 	resolvedCustomPrompt?: string;
 	/** Already resolved dynamic append text. Presence overrides the prepared value, including with undefined. */
@@ -1020,6 +1022,7 @@ export function renderSystemPrompt(
 	const environment = prepared.environment;
 	const startFolder = prepared.startFolder;
 	const data = {
+		tenantWorkspace: options.tenantWorkspace ?? false,
 		questionPolicy: prompt.render(questionPolicyTemplate, {
 			hasAsyncQuestions: toolNames.includes("request_user_input_async"),
 			hasWaitingQuestions: toolNames.includes("request_user_input"),
@@ -1077,7 +1080,7 @@ export function renderSystemPrompt(
 		result = result.includes(DEPRECATION_GUARDRAILS_MARKER)
 			? result.replace(DEPRECATION_GUARDRAILS_MARKER, deprecationGuardrails)
 			: `${result}\n\n## Deprecation guardrails\n\n${deprecationGuardrails}`;
-		if (!result.includes(personAwareness)) result += `\n\n${personAwareness}`;
+		if (!options.tenantWorkspace && !result.includes(personAwareness)) result += `\n\n${personAwareness}`;
 		return result;
 	};
 
