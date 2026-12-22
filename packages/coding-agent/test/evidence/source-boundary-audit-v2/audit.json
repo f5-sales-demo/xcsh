@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "9a4c08935c5523d45c839c43f33dc5c8713c2d88",
-  "fingerprint": "0e79a4f5ddb89216d9b9414e53c038299e23dbf83bdd4d3fe65be428d89a4741",
+  "revision": "6a039bf0f9f2d21877eed3c52c7c299ddcccdebe",
+  "fingerprint": "89d51ebbffc5c2db862675cf5f20e7e1a6b8eb80b36436c3365d499016d6e154",
   "counts": {
     "total": 277,
     "components": 121,
@@ -11177,7 +11177,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "0e6a9bac450d8f694498ffd2e01c2c7249b3fecba1b49f87af90ce89cfe614ab",
+      "sha256": "afe9614d690898b62e0ad7e98ef3f4998fa6e05cf8e00c303aae8d295820c9bd",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -11964,6 +11964,7 @@
         "packages/coding-agent/test/services/ai-assistant-operations.test.ts",
         "packages/coding-agent/test/session-manager/signature-persistence.test.ts",
         "packages/coding-agent/test/session/messages-sanitize.test.ts",
+        "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/waf-evidence.test.ts",
         "packages/coding-agent/test/waf-qualification.test.ts",
         "packages/coding-agent/test/waf-research.test.ts",
@@ -13788,6 +13789,7 @@
         "packages/coding-agent/test/sdk-context-integration.test.ts",
         "packages/coding-agent/test/sdk-model-selection.test.ts",
         "packages/coding-agent/test/sdk-package-assets.test.ts",
+        "packages/coding-agent/test/sdk-system-prompt.test.ts",
         "packages/coding-agent/test/sdk-tool-activation.test.ts",
         "packages/coding-agent/test/services/ai-assistant-admission.test.ts",
         "packages/coding-agent/test/services/ai-assistant-operations.test.ts",
@@ -15172,6 +15174,7 @@
         "packages/coding-agent/test/sdk-profile-builder.test.ts",
         "packages/coding-agent/test/sdk-session-isolation.test.ts",
         "packages/coding-agent/test/sdk-skills.test.ts",
+        "packages/coding-agent/test/sdk-system-prompt.test.ts",
         "packages/coding-agent/test/secrets-obfuscator.test.ts",
         "packages/coding-agent/test/session-context-foundation.int.test.ts",
         "packages/coding-agent/test/session-manager/breadcrumb-isolation.test.ts",

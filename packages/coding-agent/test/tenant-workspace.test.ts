@@ -17,6 +17,9 @@ import { ContextService } from "../src/services/xcsh-context";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 
+const unavailablePromptReferences =
+	/(?:memory|rule|skill|agent|jobs):\/\/|xcsh:\/\/(?:fleet|about|changes|source|user|computer|registry|terraform-release)\b|search_tool_bm25|\bwaf_signatures\b/;
+
 const origin = "https://operator.example.test";
 const connection = "613d9e06-1dd0-427d-866e-a3c5e1047d07";
 const first = { kind: "managed", routeName: "first-customer", tenantId: "customer-A" } as const;
@@ -547,6 +550,8 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				expect(requests[0]).toContain(marker);
 			}
 			expect(requests[0]).not.toMatch(/tenant-b-(instruction|journal|memory|file)|parent instruction marker/);
+			expect(requests[0].match(unavailablePromptReferences)).toBeNull();
+			expect(requests[0]).toContain("artifact://<id>");
 			await agent.prompt("Show aggregate PQC usage from TLS group telemetry.");
 			expect(requests).toHaveLength(1);
 			expect(JSON.stringify(agent.getLastAssistantMessage()?.content)).toContain(
@@ -613,6 +618,29 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			);
 			await expect(agent.prompt("Check the old tenant")).rejects.toThrow("does not own this tenant session");
 			expect(requests).toHaveLength(3);
+
+			settings.override("context.loadingMode", "eager");
+			const resumed = await SessionManager.forTenantWorkspace(b, true);
+			const { session: destination } = await createAgentSession({
+				agentDir,
+				contextService: svc,
+				sessionManager: resumed,
+				settings,
+				interactiveStartup: "restore",
+				model,
+				authStorage: auth,
+				modelRegistry: new ModelRegistry(auth),
+				toolNames: ["read"],
+			});
+			try {
+				const destinationPrompt = destination.state.systemPrompt;
+				expect(destinationPrompt.includes("tenant-b-memory marker")).toBe(true);
+				expect(destinationPrompt).not.toContain("tenant-a-memory marker");
+				expect(destinationPrompt).toContain("artifact://<id>");
+				expect(destinationPrompt.match(unavailablePromptReferences)).toBeNull();
+			} finally {
+				await destination.dispose();
+			}
 		} finally {
 			await agent?.dispose();
 			auth.close();

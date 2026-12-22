@@ -151,12 +151,14 @@ export async function buildMemoryToolDeveloperInstructions(
 	agentDir: string,
 	settings: Settings,
 	projectCwd = settings.getCwd(),
+	access: "read" | "inline" = "read",
 ): Promise<string | undefined> {
 	const summary = await readMemorySummary(agentDir, settings, projectCwd);
 	if (!summary) return undefined;
 
 	return prompt.render(readPathTemplate, {
 		memory_summary: summary,
+		inlineSummary: access === "inline",
 	});
 }
 

@@ -1709,7 +1709,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			const memoryInstructions = await buildMemoryToolDeveloperInstructions(
 				agentDir,
 				settings,
-				getEffectivePromptCwd(),
+				currentCwd,
+				workspace ? "inline" : "read",
 			);
 
 			// Resolve F5 XC context for the prompt. Read fresh each rebuild so tool-triggered
@@ -1802,6 +1803,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			hasRenderedSystemPrompt = true;
 			const defaultPrompt = renderSystemPrompt(prepared, {
 				loadingMode: contextLoadingMode,
+				tenantWorkspace: Boolean(workspace),
 				onProfileComponents: components => contextProfileCollector.setAttributedComponents(components),
 				cwd: currentCwd,
 				tools: promptTools,
@@ -1829,6 +1831,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			}
 			return renderSystemPrompt(prepared, {
 				loadingMode: contextLoadingMode,
+				tenantWorkspace: Boolean(workspace),
 				onProfileComponents: components => contextProfileCollector.setAttributedComponents(components),
 				cwd: currentCwd,
 				tools: promptTools,
