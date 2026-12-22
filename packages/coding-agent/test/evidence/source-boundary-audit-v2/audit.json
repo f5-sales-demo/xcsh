@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "a85e488cb2bce0755d41b4c3669c6cdfd15b5c77",
-  "fingerprint": "2ffedce1171f06adb2d94fc41c44d3fc0f01b5a49191747808c9ad4a5bb0a02b",
+  "revision": "b37da311969ac33692357723be144e6c3d1495fb",
+  "fingerprint": "92c1aea0358cda80c88d7a371f5461ed61eea4d8b7c9208365d5cf8c193c88ca",
   "counts": {
     "total": 277,
     "components": 121,
@@ -9315,7 +9315,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "0a7884cd4e00e31f502a691189f9f006e73e3f30ef3b2b397456ddef3012ddf3",
+      "sha256": "7da378150bcad43ba0c7b0a647a6a9bece9aa7b7975889cd013289044fa3cca0",
       "exports": [
         "TenantSelectionController",
         "activeTenantScope"
