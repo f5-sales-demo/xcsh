@@ -18,7 +18,7 @@ const host = "app.example.test";
 const owner = `_acme-challenge.${host}`;
 const target = namedHttpLoadBalancer("/api/config/namespaces/demo/http_loadbalancers/app")!;
 const zonePath = "/api/config/dns/namespaces/system/dns_zones/example.test";
-const groupPath = `${zonePath}/rrsets/acme`;
+const groupPath = `${zonePath}/rrsets/validation`;
 const rrsetPath = `${groupPath}/_acme-challenge.app/TXT`;
 const challenge = { type: "TXT", name: owner, value: "xc-thumbprint" };
 const state = (value = "AutoCertStarted", uid = "lb-uid", records: unknown[] = []) => ({
@@ -248,14 +248,16 @@ describe("approved DNS changes", () => {
 					return response(200, {
 						metadata: { name: "example.test", namespace: "system" },
 						system_metadata: { uid: version },
-						spec: { primary: { rr_set_group: [{ metadata: { name: "acme" }, rr_set: saved ? [rrset()] : [] }] } },
+						spec: {
+							primary: { rr_set_group: [{ metadata: { name: "validation" }, rr_set: saved ? [rrset()] : [] }] },
+						},
 						status: [{ verification_status: { volterra_nameservers: ["ns.example.test"] } }],
 					});
 				if (path === rrsetPath)
 					return saved
 						? response(200, {
 								dns_zone_name: "example.test",
-								group_name: "acme",
+								group_name: "validation",
 								record_name: "_acme-challenge.app",
 								type: "TXT",
 								rrset: rrset(),
@@ -302,7 +304,7 @@ describe("approved DNS changes", () => {
 				);
 				expect(applied.visibility).toBe("present");
 				expect(writes).toEqual(
-					mode === "existing" ? [] : [{ dns_zone_name: "example.test", group_name: "acme", rrset: rrset() }],
+					mode === "existing" ? [] : [{ dns_zone_name: "example.test", group_name: "validation", rrset: rrset() }],
 				);
 				await expect(workflow.apply(snapshot, proposal.id)).rejects.toThrow("unavailable");
 			}
@@ -324,10 +326,10 @@ const reply = (answers: DnsAnswer[] = [], code: DnsReply["code"] = "NOERROR", au
 describe("DNS evidence", () => {
 	const recursive = "192.0.2.53";
 	const authorityIp = "8.8.8.8";
-	const canonical = "destination.acme.example.test";
+	const canonical = "destination.validation.example.test";
 	const ns = "ns.example.test";
 	const zone = "example.test";
-	const child = "acme.example.test";
+	const child = "validation.example.test";
 	function resolver(options: { txt?: string; stale?: boolean; dnssec?: boolean; wrongAlias?: boolean }) {
 		const query = async (server: string, name: string, type: DnsType, rd: boolean) => {
 			expect(server).toBe(rd ? recursive : authorityIp);
