@@ -19,6 +19,8 @@ export interface ArtifactProtocolOptions {
 	 * Returns the artifacts directory path, or null if no session.
 	 */
 	getArtifactsDir: () => string | null;
+	/** Read through the verified session's artifact store without exposing its path. */
+	readArtifact?: (id: string) => Promise<string | undefined>;
 }
 
 /**
@@ -49,7 +51,7 @@ export class ArtifactProtocolHandler implements ProtocolHandler {
 
 	async resolve(url: InternalUrl): Promise<InternalResource> {
 		const artifactsDir = this.options.getArtifactsDir();
-		if (!artifactsDir) {
+		if (!artifactsDir && !this.options.readArtifact) {
 			throw new Error("No session - artifacts unavailable");
 		}
 
@@ -64,6 +66,24 @@ export class ArtifactProtocolHandler implements ProtocolHandler {
 			throw new Error(`artifact:// ID must be numeric, got: ${id}`);
 		}
 
+		let artifact: Pick<InternalResource, "content" | "sourcePath">;
+		if (this.options.readArtifact) {
+			const content = await this.options.readArtifact(id);
+			if (content === undefined) throw new Error(`Artifact ${id} is unavailable in this session.`);
+			artifact = { content };
+		} else {
+			artifact = await this.#readArtifactFile(artifactsDir!, id);
+		}
+
+		return {
+			...artifact,
+			url: url.href,
+			contentType: "text/plain",
+			size: Buffer.byteLength(artifact.content, "utf-8"),
+		};
+	}
+
+	async #readArtifactFile(artifactsDir: string, id: string): Promise<{ content: string; sourcePath: string }> {
 		// Check directory exists and find file matching ID prefix
 		let files: string[];
 		try {
@@ -84,14 +104,6 @@ export class ArtifactProtocolHandler implements ProtocolHandler {
 		}
 
 		const filePath = path.join(artifactsDir, match);
-		const content = await Bun.file(filePath).text();
-
-		return {
-			url: url.href,
-			content,
-			contentType: "text/plain",
-			size: Buffer.byteLength(content, "utf-8"),
-			sourcePath: filePath,
-		};
+		return { content: await Bun.file(filePath).text(), sourcePath: filePath };
 	}
 }

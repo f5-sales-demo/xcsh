@@ -1257,7 +1257,19 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		const internalRouter = new InternalUrlRouter();
 		const getArtifactsDir = () => sessionManager.getArtifactsDir();
 		internalRouter.register(new AgentProtocolHandler({ getArtifactsDir }));
-		internalRouter.register(new ArtifactProtocolHandler({ getArtifactsDir }));
+		internalRouter.register(
+			new ArtifactProtocolHandler({
+				getArtifactsDir,
+				readArtifact: assertWorkspaceContext
+					? async id => {
+							await assertWorkspaceContext();
+							const text = await sessionManager.readToolOutputArtifact(id, sessionManager.getSessionId());
+							await assertWorkspaceContext();
+							return text;
+						}
+					: undefined,
+			}),
+		);
 		internalRouter.register(
 			new MemoryProtocolHandler({
 				getMemoryRoot: () => getMemoryRoot(agentDir, sessionManager.getCwd()),
