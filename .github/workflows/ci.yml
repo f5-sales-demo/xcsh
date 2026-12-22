@@ -301,7 +301,7 @@ jobs:
       - name: Verify pre-commit TypeScript contract
         run: python3 -m unittest tests.test_pre_commit_ts_gate
       - name: Verify installed-agent acceptance rejects false evidence
-        run: python3 -m unittest tests.test_installed_agent_e2e
+        run: python3 -m unittest tests.test_installed_agent_e2e tests.test_model_picker_homebrew
       - name: Test selected-tool reader ownership and cleanup
         run: python3 -m unittest tests.test_cleanup_selected_toolchains
       - name: Test dependency cache prewarming
