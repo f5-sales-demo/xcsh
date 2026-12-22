@@ -104,6 +104,7 @@ import { createLiveCwdGetter } from "./internal-urls/fleet-resolve";
 import { disposeAllKernelSessions, disposeKernelSessionsByOwner } from "./ipy/executor";
 import { buildMemoryToolDeveloperInstructions, getMemoryRoot, startMemoryStartupTask } from "./memories";
 import asyncResultTemplate from "./prompts/tools/async-result.md" with { type: "text" };
+import quotaAssessmentPrompt from "./prompts/tools/quota-assessment.md" with { type: "text" };
 import { containmentStatus } from "./sandbox/containment";
 import { resolveSessionFence } from "./sandbox/session-fence";
 import {
@@ -2095,12 +2096,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					) {
 						const decision = quotaDecision(report);
 						return {
-							instructions:
-								"Assess the captured tenant quota evidence for the user's request. Explain the observed figures and any actual quota pressure or gaps in coverage. " +
-								"If capacity was requested, state the captured verdict, requested amount, available capacity, and any known shortfall. " +
-								"Preserve endpoint disagreements and unknowns. Treat zero usage with zero allocation as unallocated capacity. " +
-								"The user can see the report card, so give a concise assessment grounded in the captured evidence." +
-								(decision.length ? `\nCapacity verdict: ${decision.join(" · ")}` : ""),
+							instructions: prompt.render(quotaAssessmentPrompt, { capacityVerdict: decision.join(" · ") }),
 						};
 					}
 					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
