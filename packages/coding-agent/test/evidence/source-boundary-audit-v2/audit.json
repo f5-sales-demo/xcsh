@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d623c849445f1aa0a5e680810e94193aac35f237",
+  "revision": "8a6964dcd1e6d9d93a508ca7b78ad08a559851cd",
   "fingerprint": "2ffedce1171f06adb2d94fc41c44d3fc0f01b5a49191747808c9ad4a5bb0a02b",
   "counts": {
     "total": 277,
@@ -14676,6 +14676,7 @@
         "packages/coding-agent/test/plugin-presentation.test.ts",
         "packages/coding-agent/test/plugin-settings-drafts.test.ts",
         "packages/coding-agent/test/plugin-setup-presentation.test.ts",
+        "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/provider-connection-preservation.test.ts",
         "packages/coding-agent/test/public-citation-generator.test.ts",
@@ -16417,6 +16418,7 @@
         "packages/coding-agent/test/mcp-removal-contract.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
+        "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/prompt-action-autocomplete.test.ts",
         "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",
