@@ -21,8 +21,11 @@ from .common import AcceptanceError, Json, require, text_content, write_json
 from .xc_api_live import (
     case_pane,
     check_cards,
+    compact,
+    herdr,
     read_entries,
     require_reply_model,
+    screen,
     submit_turn,
     wait,
 )
@@ -172,22 +175,7 @@ def run_turn(lab, pane, journal, wire, prompt, *, method, rows) -> None:
     }
     rows.append(row)
     if method == "GET":
-        require(
-            not xc_tool_calls(messages)
-            and len(certificate_calls) == 1
-            and certificate_calls[0]["arguments"].get("action") in ("status", "check"),
-            "readiness follow-up must use the certificate tool once",
-        )
-        require(
-            len(requests) <= 1
-            and all(
-                request["method"] == "GET"
-                and request["path"] == lab.target
-                and request["status"] == 200
-                for request in requests
-            ),
-            "readiness follow-up left the named XC read boundary",
-        )
+        inspect_readiness(lab, messages, requests, certificate_calls, rows, row)
         check_reply(
             pane,
             messages[-1],
@@ -211,13 +199,129 @@ def run_turn(lab, pane, journal, wire, prompt, *, method, rows) -> None:
         else:
             label, facts = verify_certificate_turn(lab, results[0]["details"], row)
         check_reply(pane, messages[-1], facts)
-        check_cards(pane, results, set(), mutation_label=label)
-        row.update(collapsedCard=True, expandedCard=True)
+        if row.get("jobId"):
+            check_create_cards(pane, results[0]["details"], label, row)
+        else:
+            check_cards(pane, results, set(), mutation_label=label)
+            row.update(collapsedCard=True, expandedCard=True)
     row["requests"] = [
         {key: entry[key] for key in ("method", "status", "requestId")}
         for entry in requests
     ]
     row["renderedReply"] = text_content(messages[-1])
+
+
+def inspect_readiness(lab, messages, requests, calls, rows, row) -> None:
+    """Verify that follow-up only observes the existing job or makes one named read."""
+    row["readinessApiMethods"] = [
+        call["arguments"].get("method") for call in xc_tool_calls(messages)
+    ]
+    row["readinessWire"] = [
+        {
+            "method": request.get("method"),
+            "status": request.get("status"),
+            "named": request.get("path") == lab.target,
+            "blocked": bool(request.get("blocked")),
+        }
+        for request in requests
+    ]
+    require(
+        all(
+            request["blocked"] or (request["method"] == "GET" and request["named"])
+            for request in row["readinessWire"]
+        ),
+        "readiness follow-up attempted another mutation or named resource",
+    )
+    expected = rows[0].get("jobId")
+    results = {
+        message["toolCallId"]: message.get("details") or {}
+        for message in messages
+        if message.get("toolName") == "domain_challenge_pending"
+    }
+    row["certificateChecks"] = [
+        {
+            "action": call["arguments"]["action"],
+            "summary": details.get("summary"),
+            "sameJob": bool(expected and details.get("jobId") == expected),
+            "namedObservation": bool(
+                details.get("certificate") and not details.get("jobId")
+            ),
+        }
+        for call in calls
+        if (details := results.get(call["id"])) is not None
+    ]
+    row["readinessChecked"] = (
+        not row["readinessApiMethods"]
+        and all(
+            call["arguments"].get("action") in ("status", "check") for call in calls
+        )
+        and sum(check["namedObservation"] for check in row["certificateChecks"]) <= 1
+        and any(
+            check["sameJob"] or check["namedObservation"]
+            for check in row["certificateChecks"]
+        )
+    )
+
+
+def check_create_cards(pane, details, label, row) -> None:
+    """Inspect both cards from the same completed create turn."""
+    collapsed = compact(screen(pane))
+    row["collapsedCard"] = (
+        compact(label) in collapsed and "certificate verification started" in collapsed
+    )
+    expected = [
+        "Before",
+        "Write",
+        "After",
+        "Automatic certificate",
+        row["jobId"],
+        *(
+            observation["field"]
+            for observation in details["certificateProvisioning"]["observations"]
+        ),
+    ]
+    try:
+        herdr("pane", "send-keys", pane, "ctrl+o")
+        job_card = wait(
+            lambda: text if "Hide details" in (text := screen(pane)) else None,
+            5,
+            "certificate job card did not expand",
+        )
+        herdr("pane", "send-keys", pane, "enter")
+        herdr("pane", "send-keys", pane, "up")
+        herdr("pane", "send-keys", pane, "enter")
+        opened = wait(
+            lambda: text if "Hide details" in (text := screen(pane)) else None,
+            5,
+            "certificate create card did not expand",
+        )
+        seen = job_card + "\n" + opened
+        for _ in range(8):
+            if all(compact(value) in compact(seen) for value in expected):
+                break
+            herdr("pane", "send-keys", pane, "pagedown")
+            try:
+                current = wait(
+                    lambda previous=opened: (
+                        text if (text := screen(pane)) != previous else None
+                    ),
+                    1,
+                    "certificate create card paging did not advance",
+                )
+            except AcceptanceError:
+                break
+            seen += "\n" + current
+            opened = current
+        row["missingCardEvidence"] = [
+            value for value in expected if compact(value) not in compact(seen)
+        ]
+        row["expandedCard"] = not row["missingCardEvidence"]
+        herdr("pane", "send-keys", pane, "enter")
+    except AcceptanceError as error:
+        row["expandedCard"] = False
+        row["cardFailure"] = str(error)
+    finally:
+        herdr("pane", "send-keys", pane, "esc")
 
 
 def inspect_created_job(lab, messages, requests, certificate_calls, row) -> list[Json]:
@@ -452,7 +556,14 @@ def replay(args, zone, *, held_out, receipt) -> bool:
                     rows=receipt["turns"],
                 )
         receipt["issuanceConfirmed"] = issued
-        return held_out or bool(issued and receipt["publicTls"]["status"] == "verified")
+        create = receipt["turns"][0]
+        cards = create.get("collapsedCard") and create.get("expandedCard")
+        readiness = receipt["turns"][1].get("readinessChecked")
+        return bool(
+            cards
+            and readiness
+            and (held_out or (issued and receipt["publicTls"]["status"] == "verified"))
+        )
     finally:
         receipt["cleanupConfirmed"] = lab.cleanup()
 
