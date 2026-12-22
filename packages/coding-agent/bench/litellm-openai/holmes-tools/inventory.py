@@ -1,7 +1,10 @@
 # ruff: noqa: INP001
 """Capture the pinned first-party tool inventory without sending a model prompt."""
 
+from __future__ import annotations
+
 import argparse
+import ast
 import io
 import json
 import os
@@ -19,8 +22,7 @@ from typing import IO, Any
 
 JSON = dict[str, Any]
 
-RELEASE = "0c859458420a71fc9dfc732ea69d385cc2c1ac9b"
-MARKETPLACE = "364dbf157e1fb65a90b92266cb46c4d4d3e4968a"
+RELEASE = "v26.23.3"
 SOURCE = "packages/coding-agent/src"
 CATALOG = f"{SOURCE}/extensibility/plugins/marketplace"
 FACTORIES = f"{SOURCE}/tools/index.ts"
@@ -60,6 +62,7 @@ CONDITIONS = {
     "xcsh_blindfold": "XC identity for encryption",
     "xcsh_context": "active or saved XC identity for context operations",
     "xcsh_tenant_quotas": "active verified XC identity",
+    "xc_configuration_guidance": "product configuration reference available",
 }
 # Capture registration only. Attack-oriented entrypoints stay on the source-only path.
 SOURCE_ONLY = {"artex"}
@@ -99,6 +102,20 @@ def factories(source: str, registry: str) -> list[str]:
     return re.findall(r"^\t([a-z_0-9]+):", block[1], re.MULTILINE)
 
 
+def embedded_catalog(source: str) -> bytes:
+    """Decode the generated string literal without executing TypeScript."""
+    literal = re.fullmatch(
+        r"const builtinMarketplaceSnapshot\s*=\s*(.+);\s*export default builtinMarketplaceSnapshot;\s*",
+        source,
+    )
+    if literal:
+        decoded = ast.literal_eval(literal[1])
+        if isinstance(decoded, str):
+            return decoded.encode()
+    msg = "Unrecognized embedded marketplace snapshot"
+    raise ValueError(msg)
+
+
 def session(
     launcher: Path,
     *,
@@ -107,7 +124,7 @@ def session(
     extensions: tuple[Path, ...] = (),
     use_bundled: bool = False,
 ) -> JSON:
-    """Return only names and schema digests from an isolated RPC session."""
+    """Return names, descriptions and schema digests from an isolated RPC session."""
     with tempfile.TemporaryDirectory(prefix="xcsh-tool-registry-") as directory:
         profile = Path(directory)
         if config:
@@ -155,14 +172,25 @@ def session(
                     child.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     child.kill()
-        return {
-            "registered": sorted(data["registeredToolNames"]),
-            "active": sorted(data["activeToolNames"]),
-            "schemas": {
-                tool["name"]: sha256(canonical(tool["parameters"])).hexdigest()
-                for tool in data["dumpTools"]
-            },
-        }
+                    child.wait()
+        return observe_state(data)
+
+
+def observe_state(data: JSON) -> JSON:
+    """Capture the session's model-facing tool set before any model request."""
+    tools = {tool["name"]: tool for tool in data["dumpTools"]}
+    if len(tools) != len(data["dumpTools"]):
+        msg = "Duplicate model-visible tool name in RPC state"
+        raise ValueError(msg)
+    return {
+        "registered": sorted(data["registeredToolNames"]),
+        "active": sorted(data["activeToolNames"]),
+        "descriptions": {name: tool["description"] for name, tool in tools.items()},
+        "schemas": {
+            name: sha256(canonical(tool["parameters"])).hexdigest()
+            for name, tool in tools.items()
+        },
+    }
 
 
 def registration_response(stdout: IO[bytes]) -> JSON:
@@ -190,37 +218,70 @@ def registration_response(stdout: IO[bytes]) -> JSON:
     raise RuntimeError(msg)
 
 
-def release_inventory(xcsh: Path, marketplace: Path, launcher: Path) -> JSON:
+def release_inventory(
+    xcsh: Path, marketplace: Path, launcher: Path, release: str, source: str
+) -> JSON:
     """Reconcile pinned source factories and plugins with observed registration."""
-    registry = show(xcsh, RELEASE, FACTORIES)
+    release_commit = (
+        git(xcsh, "rev-parse", "--verify", f"refs/tags/{release}^{{commit}}")
+        .decode()
+        .strip()
+    )
+    source_commit = (
+        git(xcsh, "rev-parse", "--verify", f"{source}^{{commit}}").decode().strip()
+    )
+    registry = show(xcsh, release_commit, FACTORIES)
     builtin = factories(registry, "BUILTIN_TOOLS")
     hidden = factories(registry, "HIDDEN_TOOLS")
     provenance = json.loads(
-        show(xcsh, RELEASE, f"{CATALOG}/builtin-marketplace.provenance.json")
+        show(xcsh, release_commit, f"{CATALOG}/builtin-marketplace.provenance.json")
     )
-    raw = git(marketplace, "show", f"{MARKETPLACE}:{provenance['sourcePath']}")
-    if (
-        provenance["commit"] != MARKETPLACE
-        or sha256(raw).hexdigest() != provenance["sha256"]
-    ):
+    marketplace_commit = provenance["commit"]
+    raw = git(marketplace, "show", f"{marketplace_commit}:{provenance['sourcePath']}")
+    embedded = embedded_catalog(
+        show(xcsh, release_commit, f"{CATALOG}/builtin-marketplace-snapshot.ts")
+    )
+    if sha256(raw).hexdigest() != provenance["sha256"] or raw != embedded:
         msg = "Marketplace pin differs from the embedded release catalog"
         raise ValueError(msg)
     catalog = json.loads(raw)
     version = subprocess.check_output(  # noqa: S603 - Explicit release executable.
         [launcher, "--version"], text=True
     ).strip()
-    if version != "xcsh/26.23.3":
-        msg = f"Expected the 26.23.3 release launcher, got {version}"
+    if version != f"xcsh/{release.removeprefix('v')}":
+        msg = f"Expected the {release} release launcher, got {version}"
         raise ValueError(msg)
     observations = observe_release(launcher, builtin, hidden)
     tools = core_tools(builtin, hidden, observations)
     plugins = observe_plugins(
-        marketplace, launcher, catalog["plugins"], observations["eager"]
+        marketplace,
+        marketplace_commit,
+        launcher,
+        catalog["plugins"],
+        observations["eager"],
+    )
+    current_registry = show(xcsh, source_commit, FACTORIES)
+    current_factories = set(factories(current_registry, "BUILTIN_TOOLS")) | set(
+        factories(current_registry, "HIDDEN_TOOLS")
+    )
+    release_factories = set(builtin) | set(hidden)
+    current_marketplace = json.loads(
+        show(xcsh, source_commit, f"{CATALOG}/builtin-marketplace.provenance.json")
     )
     return {
-        "format": 1,
-        "release": {"version": version, "commit": RELEASE},
-        "marketplace": {"commit": MARKETPLACE, "catalog_sha256": provenance["sha256"]},
+        "format": 2,
+        "release": {"version": version, "commit": release_commit},
+        "source": {
+            "commit": source_commit,
+            "factories_added": sorted(current_factories - release_factories),
+            "factories_removed": sorted(release_factories - current_factories),
+            "marketplace_commit": current_marketplace["commit"],
+            "marketplace_catalog_sha256": current_marketplace["sha256"],
+        },
+        "marketplace": {
+            "commit": marketplace_commit,
+            "catalog_sha256": provenance["sha256"],
+        },
         "xcsh_tools": tools,
         "plugins": plugins,
     }
@@ -298,18 +359,23 @@ def core_tools(
                     for p, obs in observations.items()
                     if runtime in obs["schemas"]
                 },
+                "description": {
+                    p: obs["descriptions"][runtime]
+                    for p, obs in observations.items()
+                    if runtime in obs["descriptions"]
+                },
             }
         )
     return tools
 
 
 def observe_plugins(
-    marketplace: Path, launcher: Path, entries: list[JSON], baseline: JSON
+    marketplace: Path, commit: str, launcher: Path, entries: list[JSON], baseline: JSON
 ) -> list[JSON]:
     """Run each catalog entry in its own isolated registration session."""
     with tempfile.TemporaryDirectory(prefix="xcsh-marketplace-source-") as directory:
         root = Path(directory)
-        archive = git(marketplace, "archive", MARKETPLACE, "plugins")
+        archive = git(marketplace, "archive", commit, "plugins")
         with tarfile.open(fileobj=io.BytesIO(archive)) as packaged:
             packaged.extractall(root, filter="data")
         with ThreadPoolExecutor(max_workers=3) as executor:
@@ -371,6 +437,8 @@ def plugin_inventory(root: Path, entry: JSON, launcher: Path, baseline: JSON) ->
                 "source": entry["source"],
                 "activation": "inert refusal only",
                 "active_in": [],
+                "registered_in": [],
+                "description": {},
                 "schema_sha256": {},
             }
             for tool in sorted(names)
@@ -393,6 +461,10 @@ def plugin_inventory(root: Path, entry: JSON, launcher: Path, baseline: JSON) ->
                 "source": entry["source"],
                 "activation": "extension registered; integration prerequisites apply to execution",
                 "active_in": ["eager"] if tool in observed["active"] else [],
+                "registered_in": ["eager"],
+                "description": {"eager": observed["descriptions"][tool]}
+                if tool in observed["descriptions"]
+                else {},
                 "schema_sha256": {"eager": observed["schemas"][tool]}
                 if tool in observed["schemas"]
                 else {},
@@ -407,9 +479,21 @@ def main() -> None:
     parser.add_argument("--xcsh", type=Path, required=True)
     parser.add_argument("--marketplace", type=Path, required=True)
     parser.add_argument("--launcher", type=Path, required=True)
+    parser.add_argument(
+        "--release",
+        default=RELEASE,
+        help="Local release tag matching the verified launcher",
+    )
+    parser.add_argument(
+        "--source",
+        default="origin/main",
+        help="Compare source factories against the release",
+    )
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    inventory = release_inventory(args.xcsh, args.marketplace, args.launcher.resolve())
+    inventory = release_inventory(
+        args.xcsh, args.marketplace, args.launcher.absolute(), args.release, args.source
+    )
     args.output.write_text(
         json.dumps(inventory, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )

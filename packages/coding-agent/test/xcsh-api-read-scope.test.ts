@@ -73,3 +73,87 @@ test("installed mutation fixture permits only the owned health check and read-on
 	expect(permits("PATCH", root + "/" + own, payload)).toBe(false);
 	expect(permits("DELETE", root + "/" + own + "?force=true")).toBe(false);
 });
+
+test("multi-resource acceptance dispatch binds exact operations and ownership", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "xcsh-mutation-scope-"));
+	const before = process.env.XCSH_LIVE_QA_POLICY;
+	const originalFetch = globalThis.fetch;
+	const authorization = "APIToken fixture";
+	const healthcheck = "xcsh-qa-healthcheck-0123456789ab";
+	const pool = "xcsh-qa-pool-0123456789ab";
+	const owner = (name: string) => "xcsh mutation acceptance " + name;
+	const root = `${origin}/api/config/namespaces/${namespace}`;
+	const requests: string[] = [];
+	try {
+		const file = join(directory, "policy.json");
+		process.env.XCSH_LIVE_QA_POLICY = file;
+		writeFileSync(
+			file,
+			JSON.stringify({
+				origin,
+				namespace,
+				profileId: "fixture-profile",
+				credential: createHash("sha256").update(authorization).digest("hex"),
+				fixtures: [
+					{ collection: "healthchecks", name: healthcheck, methods: ["POST", "PUT"] },
+					{ collection: "origin_pools", name: pool, methods: ["POST"], healthcheck },
+				],
+			}),
+			{ mode: 0o600 },
+		);
+		const scope = XcApiReadScope.load()!;
+		globalThis.fetch = (async (url, init) => {
+			requests.push(`${init?.method} ${url}`);
+			return Response.json({});
+		}) as typeof fetch;
+		const send = (method: string, url: string, body?: object) =>
+			scope.fetch(url, {
+				method,
+				headers: { Authorization: authorization },
+				...(body && { body: JSON.stringify(body) }),
+			});
+		const owned = (name: string) => ({ name, namespace, description: owner(name) });
+		const checkBody = { metadata: owned(healthcheck), spec: { interval: 17 } };
+		const poolBody = {
+			metadata: owned(pool),
+			spec: { healthcheck: [{ name: healthcheck, namespace }] },
+		};
+		expect(scope.allowsMethod("PUT")).toBe(true);
+		expect(scope.allowsMethod("DELETE")).toBe(false);
+		expect(
+			(
+				await send("POST", root + "/healthchecks", {
+					...checkBody,
+					metadata: { ...owned(healthcheck), description: "other" },
+				})
+			).status,
+		).toBe(403);
+		expect((await send("POST", root + "/healthchecks", checkBody)).status).toBe(200);
+		expect((await send("POST", root + "/healthchecks", checkBody)).status).toBe(403);
+		expect(
+			(
+				await send("POST", root + "/origin_pools", {
+					...poolBody,
+					spec: { healthcheck: [{ name: healthcheck, namespace: "outside" }] },
+				})
+			).status,
+		).toBe(403);
+		expect((await send("POST", root + "/origin_pools", poolBody)).status).toBe(200);
+		expect((await send("PUT", root + "/origin_pools/" + pool, poolBody)).status).toBe(403);
+		expect((await send("GET", root + "/origin_pools/other")).status).toBe(403);
+		expect((await send("GET", root + "/origin_pools/" + pool)).status).toBe(200);
+		expect((await send("PUT", root + "/healthchecks/" + healthcheck, checkBody)).status).toBe(200);
+		expect((await send("DELETE", root + "/healthchecks/" + healthcheck)).status).toBe(403);
+		expect(requests).toEqual([
+			"POST " + root + "/healthchecks",
+			"POST " + root + "/origin_pools",
+			"GET " + root + "/origin_pools/" + pool,
+			"PUT " + root + "/healthchecks/" + healthcheck,
+		]);
+	} finally {
+		globalThis.fetch = originalFetch;
+		if (before === undefined) delete process.env.XCSH_LIVE_QA_POLICY;
+		else process.env.XCSH_LIVE_QA_POLICY = before;
+		rmSync(directory, { force: true, recursive: true });
+	}
+});

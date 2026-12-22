@@ -1180,7 +1180,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				params.auth === "scim" ||
 				!scope.allowsMethod(params.method) ||
 				params.onImmutableSelectionChange ||
-				(params.mergeUpdate && !scope.healthcheck) ||
+				(params.mergeUpdate && !scope.allowsMergeUpdate) ||
 				params.replacementId ||
 				[
 					params.params?.namespace,

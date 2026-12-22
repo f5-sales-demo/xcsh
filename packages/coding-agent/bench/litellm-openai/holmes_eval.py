@@ -326,6 +326,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cohort", default=DATA / "development.json", type=Path)
     parser.add_argument("--cohort-sha256")
+    parser.add_argument(
+        "--inventory", default=DATA / "inventory-v26.23.3.json", type=Path
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("coverage")
     commands.add_parser("replay")
@@ -339,7 +342,7 @@ def main() -> None:
         parser.error("A sealed cohort requires the author's digest")
     cases = validate_cohort(cohort)
     if args.command in {"coverage", "replay"}:
-        inventory, _ = freeze(DATA / "inventory-v26.23.3.json")
+        inventory, inventory_digest = freeze(args.inventory)
         fixtures = [*cases, *contract_cases(inventory)]
         if args.command == "coverage":
             value = coverage(inventory, fixtures)
@@ -353,6 +356,7 @@ def main() -> None:
                     raise ValueError(msg)
             value = {
                 "cohort_sha256": digest,
+                "inventory_sha256": inventory_digest,
                 "fixture_contracts_replayed": len(fixtures),
             }
     else:

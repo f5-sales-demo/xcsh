@@ -498,6 +498,8 @@ def case_pane(args, lab, root):
     }
     if getattr(lab, "healthcheck", None):
         policy["healthcheck"] = lab.healthcheck
+    if fixtures := getattr(lab, "fixtures", None):
+        policy["fixtures"] = fixtures
     write_json(root / "policy.json", policy)
     agent_dir = root / "agent"
     agent_dir.mkdir(mode=0o700)
@@ -509,7 +511,7 @@ def case_pane(args, lab, root):
         "XCSH_PROTOTYPE_BUILD_ID": args.build,
     }
     seed_gateway(agent_dir, environment, args.model.split("/", 1)[1])
-    if policy.get("healthcheck"):
+    if policy.get("healthcheck") or fixtures:
         qualify_fixture_gateway(args, root, environment)
     # The launch script contains paths only. Herdr reads credentials through a private FIFO.
     fifo = root / "gateway-env"
@@ -536,7 +538,7 @@ def case_pane(args, lab, root):
         "--session-dir",
         str(root / "sessions"),
         "--tools",
-        "xcsh_api,read",
+        "xcsh_api" if fixtures else "xcsh_api,read",
         "--no-extensions",
         "--no-lsp",
         "--no-mcp",
