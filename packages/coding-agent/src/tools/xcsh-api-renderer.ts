@@ -416,7 +416,12 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 			}
 			if (audit) {
 				add("Audit scan", [
-					`${audit.startTime} to ${audit.endTime}`,
+					...(audit.requestedWindow
+						? [
+								`Requested ${audit.requestedWindow.startTime} to ${audit.requestedWindow.endTime}`,
+								`Queried ${audit.startTime} to ${audit.endTime}`,
+							]
+						: [`${audit.startTime} to ${audit.endTime}`]),
 					`Scanned ${audit.scanned}/${audit.matching ?? "unknown"} · ${audit.coverage}`,
 					...(audit.problems?.length
 						? [
