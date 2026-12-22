@@ -66,7 +66,7 @@ import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } f
 import { readXcshTraffic, type XcshTrafficReport } from "../services/xcsh-traffic";
 import type { ToolSession } from ".";
 import { humanizeResourceType } from "./render-utils";
-import { xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
+import { parseApiJson, xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
 import { XcApiReadScope } from "./xcsh-api-read-scope";
 import { type MutationReadback, mutationReadbackTarget } from "./xcsh-api-readback";
 import { checkImmutableMutation } from "./xcsh-api-replacement";
@@ -89,6 +89,14 @@ function reversedTelemetryTimeRange(payload: string | undefined): boolean {
 	} catch {
 		return false;
 	}
+}
+
+function configurationWritePayload(method: string, path: string, payload: unknown): unknown {
+	if (typeof payload !== "string") return payload;
+	const configured = /^\/api\/config\/namespaces\/[^/]+\/(?:healthchecks|origin_pools)(\/[^/]+)?$/.exec(path);
+	if (!configured || method !== (configured[1] ? "PUT" : "POST")) return payload;
+	const decoded = objectValue(parseApiJson(payload));
+	return objectValue(decoded?.spec) ? decoded : payload;
 }
 
 // Namespace filtering driven by x-f5xc-namespace-profile from enriched API specs.
@@ -1627,7 +1635,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		let resolvedPayload: string | undefined;
 		if (params.payload && params.method !== "GET") {
 			headers["Content-Type"] = "application/json";
-			const payloadJson = JSON.stringify(params.payload);
+			const payloadJson = JSON.stringify(
+				configurationWritePayload(params.method, resolvedDisplayPath, params.payload),
+			);
 			const resolved = this.#contextEnv.resolvePayloadVars(payloadJson);
 			init.body = resolved;
 			resolvedPayload = resolved;

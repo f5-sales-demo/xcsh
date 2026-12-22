@@ -1624,6 +1624,7 @@ describe("XC API configuration readback", () => {
 	it.each([
 		"duplicate",
 		"last-slot",
+		"encoded-payload",
 		"exhausted",
 		"conflict",
 		"unverified",
@@ -1643,6 +1644,7 @@ describe("XC API configuration readback", () => {
 					},
 				});
 			if (init?.method === "POST") {
+				expect(JSON.parse(String(init.body))).toEqual({ metadata, spec });
 				sent = true;
 				if (scenario === "disconnected" || scenario === "lost-unverified") throw new Error("Disconnected");
 				if (scenario === "conflict") return Response.json({ code: 6 }, { status: 409 });
@@ -1662,12 +1664,13 @@ describe("XC API configuration readback", () => {
 			const result = await tool.execute("create", {
 				method: "POST",
 				path: collection,
-				payload: { metadata, spec },
+				payload: scenario === "encoded-payload" ? JSON.stringify({ metadata, spec }) : { metadata, spec },
 			});
 			const outcome = (
 				{
 					duplicate: "duplicate",
 					"last-slot": "created",
+					"encoded-payload": "created",
 					exhausted: "blocked",
 					conflict: "duplicate",
 					unverified: "unverified",
@@ -1825,7 +1828,7 @@ describe("XC API configuration readback", () => {
 		10_000,
 	);
 
-	it("merges partial PUT values into the writable form and verifies preserved settings", async () => {
+	it.each([false, true])("verifies a partial PUT with encoded payload: %s", async encoded => {
 		const original = {
 			metadata,
 			spec: { ...spec, timeout: 3, healthy_threshold: 2 },
@@ -1856,11 +1859,12 @@ describe("XC API configuration readback", () => {
 					XCSH_API_TOKEN: "merge-fixture-token",
 				}),
 			);
+			const payload = { spec: { interval: 23, http_health_check: { path: "/healthz" } } };
 			const result = await tool.execute("merge", {
 				method: "PUT",
 				path: resource,
 				mergeUpdate: true,
-				payload: { spec: { interval: 23, http_health_check: { path: "/healthz" } } },
+				payload: encoded ? JSON.stringify(payload) : payload,
 			});
 			expect(result.details?.mutationOutcome).toMatchObject({ outcome: "verified", dispatch: { status: 200 } });
 			expect(calls).toEqual(["GET", "PUT", "GET"]);
@@ -1875,10 +1879,13 @@ describe("XC API configuration readback", () => {
 		}
 	});
 
-	it("retains the HTTP result and explains unavailable verification on a generic write", async () => {
+	it.each([{}, '{"spec":{"text":"literal"}}'])("preserves generic write payload %p", async payload => {
 		const calls: string[] = [];
 		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (_input, init) => {
-			if (init?.method !== "HEAD") calls.push(init?.method ?? "GET");
+			if (init?.method !== "HEAD") {
+				calls.push(init?.method ?? "GET");
+				expect(JSON.parse(String(init?.body))).toEqual(payload);
+			}
 			return Response.json({ ok: true });
 		}) as typeof fetch);
 		try {
@@ -1891,10 +1898,13 @@ describe("XC API configuration readback", () => {
 			const result = await tool.execute("generic", {
 				method: "POST",
 				path: "/api/config/namespaces/fixture-ns/fixture_action",
-				payload: {},
+				payload,
 			});
 			expect(calls).toEqual(["POST"]);
-			expect(result.details?.mutationOutcome).toMatchObject({ outcome: "unavailable", dispatch: { status: 200 } });
+			expect(result.details?.mutationOutcome).toMatchObject({
+				outcome: "unavailable",
+				dispatch: { status: 200 },
+			});
 			expect(result.content[0]).toMatchObject({ text: expect.stringContaining("Verification unavailable") });
 			expect(result.isError).toBeUndefined();
 		} finally {
