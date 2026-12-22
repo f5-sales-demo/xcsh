@@ -53,7 +53,7 @@ def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     )
     parser.add_argument(
         "--quota-model",
-        choices=("gpt-6.1-sol", "claude-haiku-5-5"),
+        choices=("gpt-6.1-sol", "gpt-6.2-sol", "claude-haiku-5-5"),
         help="use this configured LiteLLM model for controlled quota regression cases",
     )
     parser.add_argument(
