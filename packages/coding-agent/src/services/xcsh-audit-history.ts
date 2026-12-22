@@ -2,8 +2,9 @@ import type { AgentToolResult } from "@f5-sales-demo/pi-agent-core";
 import type { XcshApiToolDetails } from "../tools/xcsh-api";
 import { apiFields, displayApiText, parseApiJson } from "../tools/xcsh-api-presentation";
 import { auditMatching, auditRowIdentity } from "./xcsh-audit-cursors";
+import { type AuditWindow, boundAuditWindow } from "./xcsh-audit-window";
 
-type AuditInput = { namespace: string; kind: string; name: string; startTime: string; endTime: string };
+type AuditInput = AuditWindow & { namespace: string; kind: string; name: string };
 type ApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
 type Read = (path: string, payload: unknown) => Promise<ApiResult>;
 type FieldChange = { field: string; before?: string; after?: string };
@@ -17,10 +18,17 @@ type Change = {
 };
 
 export type XcshAuditHistory = AuditInput & {
+	requestedWindow?: AuditWindow;
 	scanned: number;
 	matching?: string;
 	coverage: "complete" | "partial" | "unavailable";
-	problems?: ("conflicting totals" | "repeated evidence" | "unavailable total" | "inconsistent row count")[];
+	problems?: (
+		| "conflicting totals"
+		| "repeated evidence"
+		| "unavailable total"
+		| "inconsistent row count"
+		| "requested window exceeds searchable history"
+	)[];
 	changes: Change[];
 	pages: { path: string; status: number; requestId?: string; matching?: string }[];
 };
@@ -108,6 +116,7 @@ function auditChange(record: Record<string, unknown>, input: AuditInput): Change
 export async function readXcshAuditHistory(
 	input: AuditInput,
 	read: Read,
+	now = Date.now(),
 ): Promise<{ history: XcshAuditHistory; details?: XcshApiToolDetails } | { error: string }> {
 	const { namespace, kind, name, startTime, endTime } = input;
 	const identity = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -127,9 +136,13 @@ export async function readXcshAuditHistory(
 		return { error: "Use increasing UTC timestamps (YYYY-MM-DDTHH:mm:ssZ)." };
 	}
 
+	const window = boundAuditWindow({ startTime, endTime }, now);
+	if ("error" in window) return window;
+
 	const path = `/api/data/namespaces/${namespace}/audit_logs`;
 	const history: XcshAuditHistory = {
 		...input,
+		...window,
 		kind: auditKind(kind),
 		scanned: 0,
 		coverage: "unavailable",
@@ -141,6 +154,7 @@ export async function readXcshAuditHistory(
 	let unreadable = 0;
 	const seen = new Set<string>();
 	const problems = new Set<NonNullable<XcshAuditHistory["problems"]>[number]>();
+	if (window.requestedWindow) problems.add("requested window exceeds searchable history");
 	for (let page = 0; page < PAGE_LIMIT; page++) {
 		const route = cursor ? `${path}/scroll` : path;
 		const result = await read(
@@ -150,8 +164,8 @@ export async function readXcshAuditHistory(
 				: {
 						namespace,
 						query: "{}",
-						start_time: startTime,
-						end_time: endTime,
+						start_time: window.startTime,
+						end_time: window.endTime,
 						limit: PAGE_SIZE,
 						sort: "DESCENDING",
 						scroll: true,
