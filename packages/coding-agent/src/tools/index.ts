@@ -28,6 +28,7 @@ import { ClassifyTool } from "./classify";
 import { DebugTool } from "./debug";
 import type { DiscoverableTool, DiscoverableToolSearchIndex } from "./discoverable-tool-metadata";
 import { DisplayMediaTool } from "./display-media";
+import { DomainChallengePendingTool } from "./domain-challenge-pending";
 import { FindTool } from "./find";
 import { GetPageContextTool } from "./get-page-context";
 import { GrepTool } from "./grep";
@@ -198,6 +199,8 @@ export interface ToolSession {
 	agentOutputManager?: AgentOutputManager;
 	/** Async background job manager for bash/task async execution */
 	asyncJobManager?: AsyncJobManager;
+	/** Shared async manager when the session supports certificate completion turns. */
+	certificateJobManager?: AsyncJobManager;
 	/** Settings instance for passing to subagents */
 	settings: Settings;
 	/** Blob store used for durable media descriptors. */
@@ -282,6 +285,7 @@ export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	search_tool_bm25: SearchToolBm25Tool.createIf,
 	write: s => new WriteTool(s),
 	xcsh_api: s => new XcshApiTool(s),
+	domain_challenge_pending: s => new DomainChallengePendingTool(s),
 	xcsh_tenant_quotas: s => new XcshTenantQuotasTool(s),
 	xc_configuration_guidance: s => new XcConfigurationGuidanceTool(s),
 	xcsh_blindfold: s => new XcshBlindfoldTool(s),

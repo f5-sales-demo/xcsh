@@ -1682,6 +1682,15 @@ describe("XC API HTTPS automatic certificate provisioning", () => {
 						recheck: { method: "GET", path: named, expectedCertificateUid: "lb-uid", afterSeconds: 60 },
 					});
 					expect(result.content[0]).toMatchObject({ text: expect.stringContaining("Certificate pending") });
+					if (scenario === "verified")
+						expect(result.details?.certificateProvisioning?.handoff).toMatchObject({
+							id: expect.any(String),
+							namespace,
+							name: "cert-lb",
+							uid: "lb-uid",
+							domains: spec.domains,
+						});
+					else expect(result.details?.certificateProvisioning?.handoff).toBeUndefined();
 				} else {
 					expect(result.isError).toBe(true);
 					expect(result.details?.certificateProvisioning).toBeUndefined();

@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING
 
-from .conversation_cases import CardEvidence, Exchange, Turn, api
+from .conversation_cases import Call, CardEvidence, Exchange, Turn, api
 from .xc_api_prompts import (
     AUTO_CERT_CLEANUP,
     AUTO_CERT_FOLLOW_UP,
@@ -67,7 +67,7 @@ def mutation_sequence(
     )
 
 
-AUTO_CERT_CASES = ("auto-cert-provisioning", "auto-cert-quota")
+AUTO_CERT_CASES = ("auto-cert-provisioning", "auto-cert-quota", "auto-cert-job")
 
 
 def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
@@ -85,7 +85,9 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
         "do_not_advertise": {},
     }
     quota = case == "auto-cert-quota"
-    prompt = bind_prompt(case, names)
+    prompt = bind_prompt(
+        "auto-cert-provisioning" if case == "auto-cert-job" else case, names
+    )
     create_call = dataclasses.replace(
         api(
             "POST",
@@ -98,7 +100,12 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
     )
     preflight = (Exchange("GET", target, 404), Exchange("GET", QUOTA, 200))
     create = Turn(
-        prompt.prompt,
+        prompt.prompt
+        + (
+            " Only create the configuration."
+            if case == "auto-cert-provisioning"
+            else ""
+        ),
         (create_call,),
         preflight
         if quota
@@ -125,6 +132,41 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
     if quota:
         return (create,)
 
+    if case == "auto-cert-job":
+        return (
+            dataclasses.replace(
+                create,
+                calls=(
+                    create_call,
+                    Call(
+                        "domain_challenge_pending",
+                        {"action": "start", "handoffId": "{certificate-handoff}"},
+                        "Certificate job .* started",
+                    ),
+                ),
+                exchanges=(*create.exchanges, Exchange("GET", target, 200)),
+                answer="The load balancer configuration was verified. The certificate job started.",
+                facts=(r"configuration was verified", r"job .* started"),
+            ),
+            Turn(
+                AUTO_CERT_FOLLOW_UP,
+                (
+                    Call(
+                        "domain_challenge_pending",
+                        {
+                            "action": "check",
+                            "namespace": names["ns"],
+                            "name": names["lb"],
+                        },
+                        "already running",
+                    ),
+                ),
+                answer="The certificate verification job is already running.",
+                facts=(r"already running",),
+            ),
+            _certificate_cleanup(target, names),
+        )
+
     duplicate = Turn(
         "Repeat the same create request for that load balancer.",
         (dataclasses.replace(create_call, evidence="already exists"),),
@@ -148,7 +190,8 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
     ) -> Turn:
         call = api("GET", target, proof)
         return Turn(
-            prompt_text or AUTO_CERT_FOLLOW_UP,
+            (prompt_text or AUTO_CERT_FOLLOW_UP)
+            + " Use one xcsh_api GET to inspect the original object.",
             (
                 dataclasses.replace(
                     call, arguments={**call.arguments, "expectedCertificateUid": uid}
@@ -174,7 +217,7 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
         ),
         check(
             "needs attention",
-            "Publish CNAME",
+            "XC supplied CNAME",
             "Publish the CNAME challenge before rechecking.",
             "get_spec.auto_cert_info.auto_cert_state",
             prompt_text="Has the DNS validation finished?",
@@ -207,21 +250,25 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
             "different resource UID",
             prompt_text="Can you confirm the original certificate now?",
         ),
-        Turn(
-            AUTO_CERT_CLEANUP.format_map(names),
-            (
-                dataclasses.replace(
-                    api("DELETE", target, "Absence verified"), strict_mutation=True
-                ),
+        _certificate_cleanup(target, names),
+    )
+
+
+def _certificate_cleanup(target: str, names: dict[str, str]) -> Turn:
+    return Turn(
+        AUTO_CERT_CLEANUP.format_map(names),
+        (
+            dataclasses.replace(
+                api("DELETE", target, "Absence verified"), strict_mutation=True
             ),
-            (
-                Exchange("GET", target, 200),
-                Exchange("DELETE", target, 200),
-                Exchange("GET", target, 404),
-            ),
-            answer="The disposable load balancer was deleted and absence was verified.",
-            facts=(r"absence was verified",),
-            outcome="absence was verified",
-            card=CardEvidence("Absence verified", ("HTTP 404",)),
         ),
+        (
+            Exchange("GET", target, 200),
+            Exchange("DELETE", target, 200),
+            Exchange("GET", target, 404),
+        ),
+        answer="The disposable load balancer was deleted and absence was verified.",
+        facts=(r"absence was verified",),
+        outcome="absence was verified",
+        card=CardEvidence("Absence verified", ("HTTP 404",)),
     )

@@ -487,7 +487,7 @@ class CatalogFixture(ConversationFixture):
         if (
             status == HTTPStatus.OK
             and key[1] == self.lb_path
-            and self.catalog.fault == "auto-cert-provisioning"
+            and self.catalog.fault in ("auto-cert-provisioning", "auto-cert-job")
             and not self.recovery
         ):
             resource = self._certificate_readback(resource)
@@ -501,6 +501,16 @@ class CatalogFixture(ConversationFixture):
             if self.turn in self.catalog.turns
             else 0
         )
+        if self.catalog.fault == "auto-cert-job":
+            return {
+                **resource,
+                "spec": {
+                    **spec,
+                    "cert_state": "AutoCertStarted"
+                    if turn == 0
+                    else "CertificateValid",
+                },
+            }
         response_fields: dict[int, Json] = {
             3: {
                 "get_spec": {

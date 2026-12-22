@@ -709,7 +709,7 @@ def case_pane(args, lab, root, *, journal_fallback=False):
         "--session-dir",
         str(root / "sessions"),
         "--tools",
-        "xcsh_api" if fixtures else "xcsh_api,read",
+        getattr(lab, "tools", "xcsh_api" if fixtures else "xcsh_api,read"),
         "--no-extensions",
         "--no-lsp",
         "--no-mcp",

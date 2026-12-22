@@ -138,6 +138,26 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	const create = d?.createOutcome;
 	const mutation = d?.mutationOutcome;
 	const certificate = d?.certificateProvisioning;
+	const dnsChange = d?.certificateDnsChange;
+	if (dnsChange) {
+		const { proposal } = dnsChange;
+		return {
+			purpose: "Apply approved certificate DNS record",
+			compactPurpose: "Certificate DNS",
+			outcome: `DNS configuration ${dnsChange.configuration.replaceAll("_", " ")}`,
+			tone: result?.isError ? "warning" : "success",
+			sections: () => [
+				{
+					lines: [
+						`Zone ${proposal.zone} · group ${proposal.group}`,
+						`${proposal.type} ${proposal.owner} → ${proposal.value} · TTL ${proposal.ttl}s`,
+						`Public DNS visibility ${dnsChange.visibility.replaceAll("_", " ")}`,
+						...dnsChange.requests.map(request => `HTTP ${request.status} · request ${request.requestId}`),
+					],
+				},
+			],
+		};
+	}
 	const skipped = d?.writeAttempted === false;
 	const alreadyAbsent = skipped && method === "DELETE" && d?.mutationPreflight?.outcome === "absent";
 	const scimBlocked = write && !d && first?.raw.startsWith("SCIM requires a single read-only GET path.");

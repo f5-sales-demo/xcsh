@@ -43,7 +43,7 @@ from .conversation_fixture import (
     workspace_files,
 )
 from .credentials import credential_is_absent
-from .profiles import make_profile, namespace_command, session_files
+from .profiles import make_profile, messages_in, namespace_command, session_files
 from .quota import configure_litellm, current_messages
 from .terminal import Terminal
 from .xc_api_cases import (
@@ -54,7 +54,7 @@ from .xc_api_cases import (
     catalog_case,
 )
 from .xc_api_fixture import CatalogFixture
-from .xc_api_prompts import WHO
+from .xc_api_prompts import AUTO_CERT_FOLLOW_UP, WHO
 
 if TYPE_CHECKING:
     from .scenarios import RunOptions
@@ -147,7 +147,18 @@ def check_calls(
             )
             continue
         if scripted and call.name != "xcsh_tenant_quotas":
-            require(arguments == call.arguments, "scripted tool arguments differ")
+            planned = call.arguments
+            if planned.get("handoffId") == "{certificate-handoff}":
+                first = results[calls[0]["id"]]
+                provisioning = (first.get("details") or {}).get(
+                    "certificateProvisioning"
+                ) or {}
+                handoff = provisioning.get("handoff") or {}
+                require(
+                    bool(handoff.get("id")), "verified create lacks certificate handoff"
+                )
+                planned = {**planned, "handoffId": handoff["id"]}
+            require(arguments == planned, "scripted tool arguments differ")
         elif call.name == "xcsh_api":
             require(
                 arguments.get("method") == call.arguments["method"],
@@ -312,6 +323,39 @@ class ConversationRun:
                     self.control(terminal, turn.control)
                 if self.run_turn(terminal, profile, cwd, turn, index):
                     named_probe_turns.append(index)
+                if (
+                    self.scripted
+                    and self.case.fault == "auto-cert-job"
+                    and turn.prompt == AUTO_CERT_FOLLOW_UP
+                ):
+                    self.check = "certificate-completion"
+                    pending_at = len(self.fixture.events.requests)
+                    terminal.wait(
+                        lambda: any(
+                            message.get("role") == "assistant"
+                            and "XC issued the certificate" in text_content(message)
+                            for message in messages_in(profile)
+                        ),
+                        "certificate-separate-completion-turn",
+                        seconds=75,
+                    )
+                    bare = [
+                        event
+                        for event in self.fixture.events.requests[pending_at:]
+                        if event["method"] == "GET"
+                    ]
+                    job_get = turn.calls[0].arguments
+                    expected = f"/api/config/namespaces/{job_get['namespace']}/http_loadbalancers/{job_get['name']}"
+                    require(
+                        len(bare) == 1
+                        and bare[0]["path"] == expected
+                        and bare[0]["status"] == HTTPStatus.OK,
+                        "certificate completion did not use exactly one additional named read",
+                    )
+                    terminal.capture(
+                        "certificate-completed",
+                        required=("XC certificate valid", "live TLS skipped"),
+                    )
                 if resumed:
                     require(
                         session_files(profile) == resumed,
@@ -395,6 +439,8 @@ class ConversationRun:
         index = args.index("--tools")
         if isinstance(self.fixture, CatalogFixture):
             args[index + 1] = "xcsh_api,read,xcsh_context"
+            if self.case.fault == "auto-cert-job":
+                args[index + 1] += ",domain_challenge_pending"
         else:
             del args[index : index + 2]
         if self.model:

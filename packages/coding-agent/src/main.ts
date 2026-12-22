@@ -1115,6 +1115,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	sessionOptions.authStorage = authStorage;
 	sessionOptions.modelRegistry = modelRegistry;
 	sessionOptions.hasUI = isInteractive;
+	sessionOptions.enableCertificateJobs = isInteractive || mode === "rpc" || mode === "acp";
 	sessionOptions.contextService = ContextService.instance;
 	sessionOptions.useDefaultContext =
 		editorContext === undefined && !isInteractive && process.env.XCSH_BROWSER_PROVIDER?.toLowerCase() !== "extension";
