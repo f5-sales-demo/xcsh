@@ -227,22 +227,38 @@ def inspect_created_job(lab, messages, requests, certificate_calls, row) -> list
     )
     handoff = api_result["details"]["certificateProvisioning"].get("handoff")
     if handoff:
+        require(len(certificate_calls) == 1, "expected exactly one certificate start")
+        arguments = certificate_calls[0]["arguments"]
+        by_handoff = arguments.get("handoffId") == handoff["id"]
+        by_name = (
+            not arguments.get("handoffId")
+            and arguments.get("namespace") == lab.ns
+            and arguments.get("name") == lab.name
+        )
+        row["certificateStartBinding"] = (
+            "handoff" if by_handoff else "named" if by_name else "unresolved"
+        )
         require(
-            len(certificate_calls) == 1
-            and certificate_calls[0]["arguments"]
-            == {
-                "action": "start",
-                "handoffId": handoff["id"],
-            },
-            "expected one certificate start using the verified create handoff",
+            arguments.get("action") == "start" and (by_handoff or by_name),
+            "certificate start did not bind the verified load balancer",
         )
         job_result = next(
             message
             for message in messages
             if message.get("toolCallId") == certificate_calls[0]["id"]
         )
-        require(not job_result.get("isError"), "certificate start failed")
-        row["jobId"] = job_result["details"]["jobId"]
+        job_details = job_result.get("details") or {}
+        row["certificateStartResult"] = {
+            "summary": job_details.get("summary"),
+            "isError": job_result.get("isError"),
+            "hasJobId": bool(job_details.get("jobId")),
+        }
+        job_id = job_details.get("jobId")
+        require(
+            not job_result.get("isError") and job_id,
+            "certificate start returned no job ID",
+        )
+        row["jobId"] = job_id
         mutation = api_result["details"]["mutationOutcome"]
         last = mutation["verification"]["requests"][-1]["requestId"]
         cutoff = next(

@@ -604,7 +604,7 @@ class CatalogFixture(ConversationFixture):
         elif collection == case.load_balancers:
             if case.fault in AUTO_CERT_CASES:
                 valid = (
-                    case.fault == "auto-cert-provisioning"
+                    case.fault in ("auto-cert-provisioning", "auto-cert-job")
                     and set(spec) == {"https_auto_cert", "domains", "do_not_advertise"}
                     and spec["domains"] == [f"{case.load_balancer}.example.test"]
                     and isinstance(spec["https_auto_cert"], dict)
