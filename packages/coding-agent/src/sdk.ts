@@ -2154,6 +2154,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		session = new AgentSession({
 			contextService: contextServiceRef,
 			cancelXcshRead: xcshApi?.cancelRead.bind(xcshApi),
+			prepareXcshNearbyRead: xcshApi?.prepareNearbyRead.bind(xcshApi),
 			taskDepth,
 			questionToolNames: options.toolNames,
 			allowedToolNames: options.toolNames,

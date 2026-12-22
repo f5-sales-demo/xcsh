@@ -426,6 +426,7 @@ export interface AgentSessionConfig {
 	settings: Settings;
 	contextService?: ContextService;
 	cancelXcshRead?: (toolCallId: string) => boolean;
+	prepareXcshNearbyRead?: (question: string) => Omit<ToolCall, "type"> | undefined;
 	/** Async background jobs launched by tools */
 	asyncJobManager?: AsyncJobManager;
 	/** Models to cycle through with Ctrl+P (from --models flag) */
@@ -699,6 +700,7 @@ export class AgentSession {
 	readonly settings: Settings;
 	readonly contextService?: ContextService;
 	readonly #cancelXcshRead?: (toolCallId: string) => boolean;
+	readonly #prepareXcshNearbyRead?: AgentSessionConfig["prepareXcshNearbyRead"];
 	#powerAssertion: PowerAssertion | undefined;
 
 	readonly configWarnings: string[] = [];
@@ -913,6 +915,7 @@ export class AgentSession {
 		this.settings = config.settings;
 		this.contextService = config.contextService;
 		this.#cancelXcshRead = config.cancelXcshRead;
+		this.#prepareXcshNearbyRead = config.prepareXcshNearbyRead;
 		this.#startPowerAssertion();
 		this.#asyncJobManager = config.asyncJobManager;
 		this.#pythonKernelOwnerId = config.pythonKernelOwnerId ?? `agent-session:${Snowflake.next()}`;
@@ -5627,11 +5630,11 @@ export class AgentSession {
 				return;
 			}
 
-			const calls = (holmes && !holmes.isCurrent() ? [] : prepared).map(({ name, arguments: args }) => ({
+			const calls = (holmes && !holmes.isCurrent() ? [] : prepared).map(read => ({
 				type: "toolCall" as const,
-				id: `call_${holmes ? "holmes_" : ""}${crypto.randomUUID().replaceAll("-", "")}`,
-				name,
-				arguments: args,
+				id: nativeRead?.id ?? `call_${holmes ? "holmes_" : ""}${crypto.randomUUID().replaceAll("-", "")}`,
+				name: read.name,
+				arguments: read.arguments,
 			}));
 			if (holmes?.isCurrent()) {
 				recordRoutingBenchmark({
@@ -6013,7 +6016,7 @@ export class AgentSession {
 		};
 	}
 
-	#prepareNativeRead(question: string): { name: string; arguments: Record<string, unknown> } | undefined {
+	#prepareNativeRead(question: string): (Omit<ToolCall, "id" | "type"> & { id?: string }) | undefined {
 		// Discovery queries can contain quota keys and search limits.
 		if (
 			/^\s*(?:please\s+)?(?:call|use|run|invoke)\s+(?:the\s+)?(?:`?search_tool_bm25|(?:deferred\s+)?tool\s+(?:search|discovery))\b/i.test(
@@ -6029,6 +6032,8 @@ export class AgentSession {
 		}
 		const namespace = execution.environment.XCSH_NAMESPACE;
 		if (tools.includes("xcsh_api")) {
+			const nearby = this.#prepareXcshNearbyRead?.(question);
+			if (nearby) return nearby;
 			const inventory = preparedLoadBalancerInventory(question, namespace);
 			if (inventory) return { name: "xcsh_api", arguments: inventory };
 		}

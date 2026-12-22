@@ -711,7 +711,20 @@ describe("XcshApiTool", () => {
 				}),
 				entry({ role: "toolResult", toolName: "xcsh_api", toolCallId: "prior", isError: false }),
 			);
-			human = { text: "What else were they doing around then?", timestamp: 2000 };
+			const question = "What did that account change 15 minutes before and after the 14:10 UTC event?";
+			expect(tool.prepareNearbyRead("What else were they doing around then?")).toBeUndefined();
+			expect(tool.prepareNearbyRead(question.replace("14:10", "14:09"))).toBeUndefined();
+			expect(tool.prepareNearbyRead("What did that actor do 15 minutes before and after?")).toBeDefined();
+			const prepared = tool.prepareNearbyRead(question)!;
+			expect(prepared.arguments.audit).toEqual({
+				mode: "activity",
+				namespace: "shop",
+				startTime: "2026-12-20T13:55:00Z",
+				endTime: "2026-12-20T14:25:00Z",
+				actors: ["alex@example.test"],
+			});
+			expect((await tool.execute(prepared.id, prepared.arguments)).isError).toBe(true);
+			human = { text: question, timestamp: 2000 };
 			branch.push(entry({ ...human, role: "user" }));
 			const suggested = {
 				mode: "activity",
@@ -735,7 +748,7 @@ describe("XcshApiTool", () => {
 			branch.splice(-2, 1);
 			expect(bodies).toHaveLength(1);
 
-			const nearby = await tool.execute("scoped", { method: "POST", audit });
+			const nearby = await tool.execute(prepared.id, { method: "POST", audit });
 			expect(nearby.details?.audit).toMatchObject({
 				namespace: "shop",
 				startTime: "2026-12-20T13:55:00Z",

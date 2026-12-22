@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "c835ee745dccd99cc321a3353f38621bbffb1c36",
-  "fingerprint": "d659eb4847cf2d663aec12cd45b50604deb67cf6d23269261cdf3b69a68e0509",
+  "revision": "643ce69c5c849129ab7e12226637fd6a9ef4aff9",
+  "fingerprint": "e9e47d1b94cba4127ea0d21dc69b575c71b7b5a4a9df20021ff30b785a5e17df",
   "counts": {
-    "total": 277,
-    "components": 121,
+    "total": 278,
+    "components": 122,
     "integrations": 156
   },
   "audits": [
@@ -6215,6 +6215,27 @@
       "classification": "packages/coding-agent/src/modes/components/media-message.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/modes/components/model-family-selector.ts",
+      "kind": "component",
+      "ownership": "caller-owned-draft",
+      "domain": "foundation",
+      "sha256": "60761f7d798095109c230031487d72ce2b29b602956ee25084de603f418786f9",
+      "exports": [
+        "ModelFamilySelectorComponent"
+      ],
+      "interactionSignals": [
+        "render",
+        "keyboard-input",
+        "cancellation-callback",
+        "terminal-control"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/model-family-selector.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/model-family-selector.ts is individually classified as caller-owned-draft in the foundation domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/modes/components/model-selector.ts",
       "kind": "component",
       "ownership": "caller-owned-draft",
@@ -11180,7 +11201,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "546f1ee90fdf9ed8c62a4417105b243ea2148aa0d4cd18e8bf80ac6cb276c946",
+      "sha256": "5f8fcfa51865ff9545fdbdaabdeb21778efc0d6f821b905d4d0013f844420f29",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",

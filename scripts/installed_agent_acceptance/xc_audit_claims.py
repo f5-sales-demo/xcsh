@@ -83,8 +83,12 @@ OVERLAP = re.compile(
     r"\b(?:overlap\w*|timing|simultaneous\w*|same (?:rollout )?(?:time|timestamp|window|period)|"
     r"both|coincid\w*|occurred together|temporal (?:association|correlation|proximity))\b"
 )
+PAIR_WRITE = r"(?:updated|replaced|edited|changed|modified|patched|wrote to)"
 SIMULTANEOUS_PAIR = re.compile(
-    r"\b(?:both|same (?:recorded )?(?:time|timestamp)|simultaneous\w*|occurred together)\b"
+    r"\b(?:same (?:recorded )?(?:time|timestamp)|simultaneous\w*|occurred together)\b"
+    rf"|\b{PAIR_WRITE}\s+both\b"
+    rf"|\bboth(?:\s+(?:changes|writes|updates|edits|resources))?\s+"
+    rf"(?:were\s+)?(?:{PAIR_WRITE}|occurred|happened|at\s+\d{{1,2}}:\d\d)\b"
 )
 
 

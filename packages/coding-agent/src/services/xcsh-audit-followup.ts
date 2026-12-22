@@ -2,9 +2,11 @@ import type { SessionManager } from "../session/session-manager";
 import type { ActiveHumanInput } from "../tools";
 import type { verifiedNearbyAnchor } from "./xcsh-audit-history";
 
-type NearbyIntent = { sameAccount: boolean; minute?: string };
+type NearbyIntent = { sameAccount: boolean; fullWindow?: true; minute?: string };
 type NearbyAnchor = NonNullable<ReturnType<typeof verifiedNearbyAnchor>>;
 type ObservedAnchor = { timestamp: number; scope: string; anchor: NearbyAnchor };
+
+export const PREPARED_NEARBY_AUDIT_ID = "call_xc_nearby_";
 
 export const NEARBY_AUDIT_UNVERIFIED =
 	"Nearby audit activity is unavailable without a verified event in the original namespace. Provide a specific audit target and UTC window to start a new read.";
@@ -32,20 +34,22 @@ export function nearbyAuditFollowup(text?: string): NearbyIntent | undefined {
 		/^what did that (?:account|actor) change 15 minutes before and after the ((?:[01]\d|2[0-3]):[0-5]\d) UTC event[?!.]*(?:\s+(?:list|show|include) [^?!\n]+[?!.]?)?$/i.exec(
 			question,
 		);
-	if (timed) return { sameAccount: true, minute: timed[1] };
+	if (timed) return { sameAccount: true, fullWindow: true, minute: timed[1] };
+	if (/^what did (?:they|that (?:account|actor)) (?:do|change) 15 minutes before and after[?!.]*$/i.test(question))
+		return { sameAccount: true, fullWindow: true };
 }
 
-function priorAuditTurn(manager: SessionManager, human: ActiveHumanInput) {
+function priorAuditTurn(manager: SessionManager, admittedTimestamp?: number) {
 	const calls = new Set<string>();
 	const results = new Set<string>();
-	let current = false;
+	let current = admittedTimestamp === undefined;
 	for (const entry of manager.getBranch().toReversed()) {
 		if (entry.type === "context_change") return;
 		if (entry.type !== "message") continue;
 		const { message } = entry;
 		if (message.role === "user") {
 			if (current) return { timestamp: message.timestamp, calls, results };
-			if (message.timestamp !== human.timestamp) return;
+			if (message.timestamp !== admittedTimestamp) return;
 			current = true;
 		} else if (current && message.role === "assistant") {
 			for (const call of message.content) {
@@ -78,11 +82,11 @@ export class NearbyAuditEvidence {
 
 	resolve(
 		manager: SessionManager,
-		human: ActiveHumanInput,
 		scope: string,
 		intent: NearbyIntent,
+		admittedTimestamp?: number,
 	): NearbyAnchor | undefined {
-		const prior = priorAuditTurn(manager, human);
+		const prior = priorAuditTurn(manager, admittedTimestamp);
 		if (!prior?.calls.size) return;
 		const sessionId = manager.getSessionId();
 		let anchor: NearbyAnchor | undefined;

@@ -406,6 +406,17 @@ class RecordedAuditTests(unittest.TestCase):
                 False,
             ),
             (
+                "Priya updated both checkout-pool and checkout-hc at 14:00 UTC. "
+                "The records do not prove shared rollout intent. "
+                "Both resources have additional history, including an update by Alex at 14:06 UTC.",
+                True,
+            ),
+            (
+                "Alex updated both checkout-pool and checkout-hc at 14:00 UTC. "
+                "The records do not prove shared rollout intent.",
+                False,
+            ),
+            (
                 "Priya updated both at 14:10 UTC. No audit evidence confirms shared intent.",
                 False,
             ),

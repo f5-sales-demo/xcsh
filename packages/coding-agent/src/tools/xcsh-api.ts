@@ -58,7 +58,12 @@ import {
 	type XcshAuditContinuation,
 	XcshAuditCursors,
 } from "../services/xcsh-audit-cursors";
-import { NEARBY_AUDIT_UNVERIFIED, NearbyAuditEvidence, nearbyAuditFollowup } from "../services/xcsh-audit-followup";
+import {
+	NEARBY_AUDIT_UNVERIFIED,
+	NearbyAuditEvidence,
+	nearbyAuditFollowup,
+	PREPARED_NEARBY_AUDIT_ID,
+} from "../services/xcsh-audit-followup";
 import {
 	AUDIT_SYSTEM_SCOPE_MESSAGE,
 	type AuditInput,
@@ -1287,6 +1292,27 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return true;
 	}
 
+	/** A nearby summary omits the anchor and may be truncated. Read the full requested account window. */
+	prepareNearbyRead(question: string) {
+		const intent = nearbyAuditFollowup(question);
+		if (!intent?.fullWindow) return;
+		const journal = this.session.getSessionManager?.();
+		if (!journal) return;
+		const snapshot = captureXcshToolExecution(this.session.settings);
+		const anchor = runWithContextExecution(snapshot, () =>
+			this.#nearbyAuditEvidence.resolve(journal, this.#auditScopeKey(snapshot), intent),
+		);
+		if (!anchor?.actor) return;
+		return {
+			id: PREPARED_NEARBY_AUDIT_ID + crypto.randomUUID().replaceAll("-", ""),
+			name: "xcsh_api",
+			arguments: {
+				method: "POST" as const,
+				audit: { mode: "activity" as const, ...anchor.window, actors: [anchor.actor] },
+			},
+		};
+	}
+
 	async execute(toolCallId: string, params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
 		const turn = currentContextExecution();
 		const admitted = turn !== undefined;
@@ -1324,8 +1350,10 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			const journal = humanInput && (nearby || params.audit) ? this.session.getSessionManager?.() : undefined;
 			const anchor =
 				nearby && journal && humanInput
-					? this.#nearbyAuditEvidence.resolve(journal, humanInput, this.#auditScopeKey(snapshot), nearby)
+					? this.#nearbyAuditEvidence.resolve(journal, this.#auditScopeKey(snapshot), nearby, humanInput.timestamp)
 					: undefined;
+			if (toolCallId.startsWith(PREPARED_NEARBY_AUDIT_ID) && !nearby?.fullWindow)
+				return this.#errorResult(NEARBY_AUDIT_UNVERIFIED);
 			if (
 				nearby &&
 				(!anchor || params.method !== "POST" || params.audit?.mode !== "activity" || params.audit.continue)
