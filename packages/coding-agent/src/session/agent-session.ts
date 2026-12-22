@@ -852,6 +852,7 @@ export class AgentSession {
 	#checkpointState: CheckpointState | undefined = undefined;
 	#pendingRewindReport: string | undefined = undefined;
 	#promptGeneration = 0;
+	#humanTaskText = new WeakMap<Extract<AgentMessage, { role: "user" }>, string>();
 	#activeHumanQuestion: string | null = null;
 	#pendingHolmesClarification?: PendingHolmesClarification;
 	#activeTlsEvidenceMode: TlsEvidenceMode | undefined;
@@ -4395,8 +4396,8 @@ export class AgentSession {
 		reviewed?: { messages: CustomMessage[]; admit: () => void },
 		assistantEvidence?: CustomMessage,
 	): Promise<void> {
+		const humanText = options?.userTaskText ?? text;
 		if (!reviewed && !assistantEvidence && !options?.synthetic && (options?.attribution ?? "user") === "user") {
-			const humanText = options?.userTaskText ?? text;
 			const attachments = !!(options?.images?.length || options?.responseMedia?.length);
 			const conversation = getAIAssistantConversation(this.sessionManager);
 			let admitted = admitAIAssistantQuestion(humanText, { attachments });
@@ -4465,11 +4466,7 @@ export class AgentSession {
 			if (!options?.streamingBehavior) {
 				throw new AgentBusyError();
 			}
-			if (options.streamingBehavior === "followUp") {
-				await this.#queueFollowUp(expandedText, options?.images);
-			} else {
-				await this.#queueSteer(expandedText, options?.images);
-			}
+			await this.#queueUserMessage(options.streamingBehavior, expandedText, humanText, options?.images);
 			return;
 		}
 
@@ -4485,7 +4482,7 @@ export class AgentSession {
 				options?.toolChoice == null &&
 				this.#toolChoiceQueue.inspect().length === 0 &&
 				this.getActiveToolNames().includes("xcsh_context") &&
-				requestsContextActivation(expandedText)
+				requestsContextActivation(humanText)
 			) {
 				const contextChoice = buildNamedToolChoice("xcsh_context", this.model);
 				if (contextChoice && typeof contextChoice !== "string") {
@@ -4513,7 +4510,7 @@ export class AgentSession {
 			if (message.role === "user") {
 				await this.#initializeSavedRoutingFamily();
 				if (!this.#isPromptCurrent(generation)) return;
-				await this.#prepareUserInput(message, options?.userTaskText);
+				await this.#prepareUserInput(message, humanText);
 			}
 
 			if (!reviewed) await this.#maybeRestoreRetryFallbackPrimary();
@@ -6141,11 +6138,14 @@ export class AgentSession {
 						.filter(part => part.type === "text")
 						.map(part => part.text)
 						.join("\n");
-		this.#activeHumanQuestion = message.attribution === "user" ? (userTaskText ?? taskText) : null;
+		// Admission hooks may reprocess the same message before streaming.
+		if (userTaskText !== undefined) this.#humanTaskText.set(message, userTaskText);
+		const humanText = this.#humanTaskText.get(message) ?? taskText;
+		this.#activeHumanQuestion = message.attribution === "user" ? humanText : null;
 		this.#activeTlsEvidenceMode = this.#activeHumanQuestion
 			? tlsEvidenceMode(this.#activeHumanQuestion, this.sessionManager.getBranch())
 			: undefined;
-		this.#blindfoldTaskIntent.admit(message, userTaskText ?? taskText, this.sessionId);
+		this.#blindfoldTaskIntent.admit(message, humanText, this.sessionId);
 		const assertCurrent = this.#sessionTransitions.checkpoint();
 		const generation = this.#promptGeneration;
 		for (const hook of [...this.#beforeUserInputHooks]) {
@@ -6167,7 +6167,7 @@ export class AgentSession {
 		}
 
 		const expandedText = expandPromptTemplate(text, [...this.#promptTemplates]);
-		await this.#queueSteer(expandedText, images);
+		await this.#queueUserMessage("steer", expandedText, text, images);
 	}
 
 	/**
@@ -6180,21 +6180,15 @@ export class AgentSession {
 		}
 
 		const expandedText = expandPromptTemplate(text, [...this.#promptTemplates]);
-		await this.#queueFollowUp(expandedText, images);
+		await this.#queueUserMessage("followUp", expandedText, text, images);
 	}
 
-	/**
-	 * Internal: Queue a steering message (already expanded, no extension command check).
-	 */
-	async #queueSteer(text: string, images?: ImageContent[]): Promise<void> {
-		await this.#queueUserMessage("steer", text, images);
-	}
-
-	async #queueFollowUp(text: string, images?: ImageContent[]): Promise<void> {
-		await this.#queueUserMessage("followUp", text, images);
-	}
-
-	async #queueUserMessage(delivery: "steer" | "followUp", text: string, images?: ImageContent[]): Promise<void> {
+	async #queueUserMessage(
+		delivery: "steer" | "followUp",
+		text: string,
+		humanText: string,
+		images?: ImageContent[],
+	): Promise<void> {
 		if (this.#planDecisionInFlight) throw new AgentBusyError();
 		this.#invalidatePlanReview();
 		this.#pendingPlanInputs++;
@@ -6207,7 +6201,7 @@ export class AgentSession {
 				attribution: "user" as const,
 				timestamp: Date.now(),
 			};
-			await this.#prepareUserInput(message);
+			await this.#prepareUserInput(message, humanText);
 			(delivery === "steer" ? this.#steeringMessages : this.#followUpMessages).push(displayText);
 			this.agent[delivery](message);
 		} finally {

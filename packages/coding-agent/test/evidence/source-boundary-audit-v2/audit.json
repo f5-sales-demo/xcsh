@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "fdf2afb839dbfc701806f8669c757c7998a975af",
-  "fingerprint": "28ba234642ef0e8fce93329816530be906ab654b3c31614c9ad9e40f002f103a",
+  "revision": "6a039bf0f9f2d21877eed3c52c7c299ddcccdebe",
+  "fingerprint": "89d51ebbffc5c2db862675cf5f20e7e1a6b8eb80b36436c3365d499016d6e154",
   "counts": {
     "total": 277,
     "components": 121,
@@ -11177,7 +11177,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "fa7ecf35d4df39c6ed751fc1525cbb7a8f829921b205ca0b125df014f5015d1f",
+      "sha256": "afe9614d690898b62e0ad7e98ef3f4998fa6e05cf8e00c303aae8d295820c9bd",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -14674,6 +14674,7 @@
         "packages/coding-agent/test/plugin-presentation.test.ts",
         "packages/coding-agent/test/plugin-settings-drafts.test.ts",
         "packages/coding-agent/test/plugin-setup-presentation.test.ts",
+        "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/prompts/review-request.test.ts",
         "packages/coding-agent/test/provider-connection-preservation.test.ts",
         "packages/coding-agent/test/public-citation-generator.test.ts",
@@ -15351,7 +15352,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "df6161a6502723be6b125e4b1c14463d22c06ff4b015572bb85d7ea57f251746",
+      "sha256": "2ef5550e53cc74167e04dbe674e75f6d1c0dca90e0b5552e9e3b623105448785",
       "exports": [
         "TenantQuotaTranscript",
         "XcshTenantQuotasTool",
@@ -16414,6 +16415,7 @@
         "packages/coding-agent/test/mcp-removal-contract.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
+        "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/prompt-action-autocomplete.test.ts",
         "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/prompt-templates.test.ts",

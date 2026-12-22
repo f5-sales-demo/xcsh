@@ -619,6 +619,86 @@ describe("progressive context loading", () => {
 		}
 	});
 
+	it("keeps an expanded marketplace command out of the native XC guidance route", async () => {
+		const { session } = await create("progressive");
+		const command = "/docs-tools:review-mdx fixture.mdx";
+		const requests: Array<{ question: string | null; input: string }> = [];
+		let heldTurn: { started: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> } | undefined;
+		try {
+			session.setSlashCommands([
+				{
+					name: "docs-tools:review-mdx",
+					description: "Review MDX files",
+					source: "synthetic marketplace fixture",
+					content: "Review MDX content for f5-sales-demo. Follow the instructions and report any unmatched scope.",
+				},
+			]);
+			session.modelRegistry.authStorage.setRuntimeApiKey("openai", "synthetic-key");
+			session.addBeforeUserInputHook(async () => {});
+			session.agent.streamFn = (model, context) => {
+				const stream = new AssistantMessageEventStream();
+				requests.push({
+					question: session.getActiveHumanQuestion(),
+					input: JSON.stringify(context.messages.at(-1)?.content),
+				});
+				const message: AssistantMessage = {
+					role: "assistant",
+					content: [{ type: "text", text: "Reviewed the MDX fixture." }],
+					stopReason: "stop",
+					model: model.id,
+					provider: model.provider,
+					api: model.api,
+					timestamp: Date.now(),
+					usage: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 0,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+				};
+				const complete = () => stream.push({ type: "done", reason: "stop", message });
+				const hold = heldTurn;
+				heldTurn = undefined;
+				if (hold) {
+					hold.started.resolve();
+					void hold.release.promise.then(complete);
+				} else {
+					queueMicrotask(complete);
+				}
+				return stream;
+			};
+
+			await session.prompt(command);
+			expect(
+				session.messages.some(
+					message => message.role === "toolResult" && message.toolName === "xc_configuration_guidance",
+				),
+			).toBe(false);
+			expect(requests).toEqual([
+				{
+					question: command,
+					input: expect.stringMatching(/Review MDX content.*unmatched scope.*fixture\.mdx/),
+				},
+			]);
+
+			heldTurn = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+			const { started, release } = heldTurn;
+			const running = session.prompt("Start a synthetic turn.");
+			try {
+				await Promise.race([started.promise, running]);
+				await session.prompt(command, { streamingBehavior: "followUp" });
+			} finally {
+				release.resolve();
+				await running;
+			}
+			expect(requests.at(-1)).toEqual(requests[0]);
+		} finally {
+			await session.dispose();
+		}
+	});
+
 	it("executes prepared XC guidance without offering or activating its schema", async () => {
 		const { session } = await create("progressive");
 		try {
