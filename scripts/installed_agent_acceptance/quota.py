@@ -33,6 +33,7 @@ from .quota_assessment import (
     verify_interpretation,
     verify_quota_completion,
 )
+from .quota_compound import COMPOUND_RESPONSES, compound_cases, verify_compound_card
 from .terminal import Terminal
 
 if TYPE_CHECKING:
@@ -150,6 +151,7 @@ REGRESSIONS: dict[str, dict[int, Json]] = {
     "verify-agreement": {1: {}},
 }
 ARGUMENTS = (
+    "checks",
     "key",
     "category",
     "count",
@@ -233,6 +235,7 @@ class QuotaFixture(Fixture):
         self.responses: dict[str, dict[str, Json]] = json.loads(
             (DIALOGUES / "responses.json").read_text()
         )
+        self.responses.update(COMPOUND_RESPONSES)
         normal = self.responses["normal"]["usage"]["body"]
         self.responses[REPORT_CASE] = {
             "usage": {
@@ -370,7 +373,7 @@ def verify_resolved(turn: Json, details: Json) -> None:
     query = turn["action"].get("query", {})
     if not details:
         return  # Clarifications and their lack of network traffic are checked separately.
-    for key in ("key", "category", "count", "verifyLimits"):
+    for key in ("key", "category", "count", "verifyLimits", "checks"):
         if key in query and details.get(key) != query[key]:
             fail("resolved quota argument disagreed: " + key)
     if (
@@ -448,7 +451,8 @@ def verify_report_card(terminal: Terminal, result: Json, turn: Json) -> int:
 def verify_report_turn(
     terminal: Terminal, result: Json, turn: Json, live_model: str | None
 ) -> int | None:
-    """Check that the plain report card and its completion are visible."""
+    """Check that a quota report card and its completion are visible."""
+    verify_compound_card(terminal, result, turn, live_model)
     if turn["user"] in (REPORT_PROMPT, PRESSURE_PROMPT):
         if turn["action"].get("providerFailure"):
             terminal.wait(
@@ -576,7 +580,7 @@ def chat_turn(
         },
         "resolved": {
             key: details[key]
-            for key in ("key", "category", "count", "verifyLimits")
+            for key in ("key", "category", "count", "verifyLimits", "checks")
             if key in details
         },
         "inventory": details.get("inventory"),
@@ -735,7 +739,8 @@ def replay_conversation(
             profile,
             fixture,
             live_model,
-            require_prepared=index in REGRESSIONS.get(case["id"], {}),
+            require_prepared=bool(turn.get("compoundEvidence"))
+            or index in REGRESSIONS.get(case["id"], {}),
         )
         outcome["turn"] = index
         yield outcome
@@ -924,6 +929,7 @@ def run_quota_matrix(
         fail("original quota corpus must contain 60 conversations and 125 turns")
     original_ids = {case["id"] for case in cases}
     cases.extend((REPORT_CONVERSATION, PRESSURE_CONVERSATION, REPORTED_CONVERSATION))
+    cases.extend(compound_cases(USAGE, LIMITS))
     chosen = selected or (
         [*REGRESSIONS, *REPORT_CASES] if live_model else [case["id"] for case in cases]
     )

@@ -177,38 +177,43 @@ async function readEndpoint(
 export async function readTenantQuotas(
 	apiBase: string,
 	transport: HttpTransport | undefined,
-	options: { key?: string; category?: QuotaCategory; verifyLimits?: boolean; signal?: AbortSignal } = {},
+	options: {
+		key?: string;
+		keys?: readonly string[];
+		category?: QuotaCategory;
+		verifyLimits?: boolean;
+		signal?: AbortSignal;
+	} = {},
 ): Promise<QuotaEvidence> {
 	const usage = await readEndpoint(transport, apiBase, QUOTA_USAGE_PATH, options.signal);
 	const observedAt = new Date().toISOString();
 	const { rows, missing } = readRows(usage.body);
 	const categories = options.category ? [options.category] : QUOTA_CATEGORIES;
-	const needsLimit =
-		options.key !== undefined &&
+	const keys = options.keys ?? (options.key === undefined ? undefined : [options.key]);
+	const fallbackKeys = keys?.filter(key =>
 		categories.every(category => {
-			const row = rows[category].get(options.key!);
+			const row = rows[category].get(key);
 			return row === undefined || (category === "apis" ? row.rate === undefined : row.maximum === undefined);
-		});
+		}),
+	);
 	const result = { rows, usage: usage.endpoint, observedAt, missingCategories: missing } as QuotaEvidence;
-	if (!options.signal?.aborted && (options.verifyLimits || (needsLimit && usage.endpoint.status === 200))) {
+	if (!options.signal?.aborted && (options.verifyLimits || (fallbackKeys?.length && usage.endpoint.status === 200))) {
 		const limits = await readEndpoint(transport, apiBase, QUOTA_LIMITS_PATH, options.signal);
 		result.limits = limits.endpoint;
 		const configured = readRows(limits.body).rows;
 		for (const category of categories) {
 			if (options.verifyLimits) {
-				const keys =
-					options.key === undefined
-						? new Set([...rows[category].keys(), ...configured[category].keys()])
-						: [options.key];
-				for (const key of keys) {
+				const compared = keys ?? new Set([...rows[category].keys(), ...configured[category].keys()]);
+				for (const key of compared) {
 					const reported = rows[category].get(key);
 					const limit = configured[category].get(key);
 					if (reported || limit) rows[category].set(key, compareQuotaRows(reported, limit));
 				}
 				continue;
 			}
-			for (const [key, limit] of configured[category]) {
-				if (options.key !== undefined && options.key !== key) continue;
+			for (const key of fallbackKeys ?? []) {
+				const limit = configured[category].get(key);
+				if (!limit) continue;
 				const usage = rows[category].get(key);
 				rows[category].set(key, {
 					...limit,

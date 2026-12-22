@@ -142,6 +142,12 @@ request with the captured evidence. It also checks that a later interpretation
 uses one provider request and no tenant reads. Use `--quota-case quota-assessment-empty`
 or `--quota-case quota-assessment-provider-failure` for the extra edge cases.
 
+The deterministic matrix also covers multi-counter capacity and combinations of
+capacity, configured-limit comparison, and namespace inventory. Select
+`compound-capacity` or `compound-capacity-verified-inventory` with `--quota-case`
+to check the shared usage read, per-counter verdicts, and inventory page boundary.
+
+
 ```bash
 python3 scripts/installed_agent_e2e.py \
   --executable /opt/homebrew/bin/xcsh \
