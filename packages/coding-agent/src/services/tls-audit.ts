@@ -63,7 +63,7 @@ export interface ConfigurationAudit {
 	route?: AuditRoute;
 	pools: { name: string; namespace: string; paths: string[]; evidence: Evidence[]; gap?: string }[];
 	gaps: string[];
-	remediation?: { diff: ResourceDiff; path: string; guidance: string };
+	remediation?: { diff: ResourceDiff; path: string; guidance: string; reason?: "tls13-cap" | "obsolete-profile" };
 }
 
 export interface TlsAuditReport {
@@ -78,6 +78,7 @@ export interface TlsAuditReport {
 	listenerCapture?: ListenerCapture;
 	reusedListenerEvidence?: ReusedListenerEvidence;
 	readiness?: TlsReadiness;
+	remediationVerification?: "verified" | "still failing" | "inconclusive";
 	/** Older journals may have a text-only compliance annotation. */
 	compliance?: string;
 	clientTelemetry?: { scope: "XC client traffic"; coverage: "unavailable"; reason: string };
@@ -309,7 +310,7 @@ function namedReference(
 }
 
 type PoolReference = { name: string; namespace: string; paths: string[] };
-type ObsoleteProfile = { path: string[]; choice: string };
+type ProfileChange = { path: string[]; choice: "low_security" | "medium_security" | "custom_security" };
 
 export type AuditRoute = {
 	path: string;
@@ -410,7 +411,7 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 	let effectivePolicy: ReturnType<typeof effectiveListenerPolicy> = {
 		tls13: mode === "http" ? "excluded" : "unknown",
 	};
-	let obsoleteProfile: ObsoleteProfile | undefined;
+	let profileChange: ProfileChange | undefined;
 	let policyEvidence: ListenerPolicyEvidence | undefined;
 	let listenerResolved = false;
 	const certificates: PoolReference[] = [];
@@ -449,8 +450,12 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 		if (port === undefined) gaps.push(`${path} does not establish a single HTTPS port.`);
 		if (port === 443 && listener.port == null && listener.port_ranges == null)
 			evidence.push({ path: `${path}.port`, value: "443 (inherited)" });
-		if (choice === "low_security" || choice === "medium_security")
-			obsoleteProfile = { path: [...(variant ? [mode, variant] : [mode]), "tls_config"], choice };
+		if (
+			choice === "low_security" ||
+			choice === "medium_security" ||
+			(choice === "custom_security" && effectivePolicy.tls13 === "excluded")
+		)
+			profileChange = { path: [...(variant ? [mode, variant] : [mode]), "tls_config"], choice };
 		certificateCount(tls, tlsPath, "certificates", "referenced", evidence);
 		if (tls.certificates != null && !Array.isArray(tls.certificates)) certificateReferencesComplete = false;
 		certificateCount(tls, tlsPath, "tls_certificates", "inline", evidence);
@@ -524,7 +529,8 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 		certificateReferencesComplete,
 		concreteDomains:
 			Array.isArray(spec.domains) && domains.every(domain => typeof domain === "string" && isDnsName(domain)),
-		obsoleteProfile,
+		obsoleteProfile: profileChange?.choice === "custom_security" ? undefined : profileChange,
+		cappedProfile: profileChange?.choice === "custom_security" ? profileChange : undefined,
 		configurationDomains,
 		configuredEndpoint,
 		policyEvidence,
@@ -682,34 +688,38 @@ export async function readAuditConfiguration(
 	}
 	if (loadBalancer && typeof tenant === "string" && parsed.concreteDomains && referencesComplete)
 		report.listenerRevision = { tenant, loadBalancer, certificates: certificateRevisions };
-	const obsolete = parsed.obsoleteProfile;
-	if (obsolete) {
+	const change = parsed.cappedProfile ?? parsed.obsoleteProfile;
+	if (change) {
 		const proposal = structuredClone(baseline);
-		const current = obsolete.path.reduce((node, key) => object(node[key]), baseline.spec);
-		const desired = obsolete.path.reduce((node, key) => object(node[key]), proposal.spec);
-		delete desired[obsolete.choice];
+		const current = change.path.reduce((node, key) => object(node[key]), baseline.spec);
+		const desired = change.path.reduce((node, key) => object(node[key]), proposal.spec);
+		const previous = object(current[change.choice]);
+		const capped = change.choice === "custom_security";
+		delete desired[change.choice];
 		desired.default_security = {};
-		const validation = validateManifest(
-			{
-				kind: proposal.kind,
-				metadata: { name, namespace },
-				spec: proposal.spec,
-				rawObject: { ...proposal },
-			},
-			kindResolver,
-			namespace,
-			{ operation: "update" },
-		);
+		const valid = (manifest: typeof baseline) =>
+			validateManifest(
+				{
+					kind: manifest.kind,
+					metadata: { name, namespace },
+					spec: manifest.spec,
+					rawObject: { ...manifest },
+				},
+				kindResolver,
+				namespace,
+				{ operation: "update" },
+			).result.valid;
 		if (
-			validation.result.valid &&
+			valid(proposal) &&
 			baseline.metadata.name === name &&
 			baseline.metadata.namespace === namespace &&
-			Object.keys(object(current[obsolete.choice])).length === 0
+			(capped ? valid(baseline) : Object.keys(previous).length === 0)
 		) {
-			const path = `spec.${obsolete.path.join(".")}`;
+			const path = `spec.${change.path.join(".")}`;
 			report.remediation = {
 				path,
-				diff: computeResourceDiff({ [path]: { [obsolete.choice]: {} } }, { [path]: { default_security: {} } }),
+				diff: computeResourceDiff({ [path]: { [change.choice]: previous } }, { [path]: { default_security: {} } }),
+				reason: capped ? "tls13-cap" : "obsolete-profile",
 				guidance:
 					"Export the latest resource and change only this TLS profile. Use xcsh update --dry-run client to review the diff, then re-read the resource before applying the reviewed update.",
 			};

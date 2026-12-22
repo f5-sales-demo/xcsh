@@ -16,7 +16,7 @@ import {
 	type TlsAuditReport,
 	validAuditRoutePath,
 } from "../services/tls-audit";
-import { bindListenerEvidence, reuseListenerEvidence } from "../services/tls-audit-evidence";
+import { bindListenerEvidence, reuseListenerEvidence, sameRemediationListener } from "../services/tls-audit-evidence";
 import {
 	auditInventory,
 	type InventoryIntent,
@@ -31,6 +31,7 @@ import { qualifyTlsReadiness } from "../services/tls-audit-readiness";
 import {
 	listenerPolicyAnswer,
 	readinessStatement,
+	remediationVerificationStatement,
 	reusedListenerStatement,
 	summarizeTlsAudit,
 } from "../services/tls-audit-summary";
@@ -48,11 +49,13 @@ import {
 	preparedTlsAuditArguments,
 	previousTlsInventory,
 	priorTlsTarget,
+	requestedListenerChecks,
 	requestsTlsGroupTelemetry,
 	resumesTlsListenerSelection,
 	routePathFromQuestion,
 	tlsEvidenceMode,
 	tlsListenerSelectionQuestion,
+	tlsRemediationBaseline,
 	tlsRouteIntent,
 } from "../services/tls-audit-target";
 import { auditUpstreamConnection } from "../services/tls-audit-upstream";
@@ -354,6 +357,8 @@ function presentTlsSummary(
 	const sections: Section[] = [];
 	const { listener, config, origin, upstream } = summary;
 	const titleStyle = interactive ? "divider" : undefined;
+	const verification = remediationVerificationStatement(report);
+	if (verification) sections.push(fields({ Result: verification }, "TLS remediation verification", titleStyle));
 	if (report.readiness) {
 		const reused = reusedListenerStatement(report);
 		sections.push(
@@ -811,13 +816,22 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			!selectedListener &&
 			!originFromListener &&
 			(!!continuation || (prepared ? prepared.verifyListener === true : args.verifyListener));
-		const namedPqcCheck = !!loadBalancer && !!question && barePqcBalancer(question) === loadBalancer;
+		const remediation = question ? tlsRemediationBaseline(question, branch)?.listenerCapture : undefined;
+		const checks = question ? requestedListenerChecks(question) : {};
+		const verifyConfiguredAuthorities =
+			!!loadBalancer &&
+			!!question &&
+			(barePqcBalancer(question) === loadBalancer ||
+				!!remediation ||
+				((checks.headers || checks.mtls) && !route && !/\b(?:origin|upstream|pool)\b/i.test(question)));
 		const listenerPolicyOnly =
 			mode === "configuration" &&
 			!!loadBalancer &&
 			!route &&
 			!!question &&
-			(namedPqcCheck ||
+			!checks.headers &&
+			!checks.mtls &&
+			(barePqcBalancer(question) === loadBalancer ||
 				((/\btls ?1\.3\b/i.test(question) || hybridTlsQuestion.test(question)) &&
 					!/\b(?:hsts|mtls|certificate|origin|upstream|pool|headers|redirect)\b/i.test(question)));
 		const report: TlsAuditReport = {
@@ -829,7 +843,12 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 			live: [],
 			findings: [],
 			references,
-			checks: configurationOnly ? undefined : { headers: args.headers, mtls: args.mtls },
+			checks:
+				configurationOnly && !checks.headers && !checks.mtls
+					? undefined
+					: configurationOnly
+						? checks
+						: { headers: args.headers, mtls: args.mtls },
 		};
 		if (question && !continuation) {
 			report.clarification = clarifyTlsAuditTarget(question, branch, {
@@ -883,7 +902,7 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 				loadBalancer,
 				active,
 				route?.path,
-				listenerPolicyOnly ? "policy" : namedPqcCheck ? "listener" : "full",
+				listenerPolicyOnly ? "policy" : verifyConfiguredAuthorities ? "listener" : "full",
 			);
 		};
 		const [lives, configuration] = await Promise.all([Promise.all(liveTasks), configTask()]);
@@ -891,6 +910,16 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		if (verifyListener && !endpoint) {
 			if (configuration?.probeEndpoints?.length) {
 				const configurationKey = listenerConfigurationKey(configuration);
+				const binding = sessionId ? bindListenerEvidence(report, execution, configurationKey) : undefined;
+				if (
+					remediation &&
+					(remediation.sessionId !== sessionId || !sameRemediationListener(remediation.binding, binding))
+				) {
+					configuration.gaps.push(
+						"Remediation verification requires the original scoped listener and HTTPS authorities.",
+					);
+					return this.#finish({ ...report, remediationVerification: "inconclusive" });
+				}
 				const priorBatch = continuation?.prior.listenerBatch;
 				if (priorBatch && priorBatch.configurationKey !== configurationKey)
 					return this.#finish({
@@ -900,8 +929,8 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 					});
 				const pending = priorBatch?.remaining ?? configuration.probeEndpoints;
 				report.listenerBatch = {
-					targets: namedPqcCheck ? pending : pending.slice(0, maxTlsAuditTargets),
-					remaining: namedPqcCheck ? [] : pending.slice(maxTlsAuditTargets),
+					targets: verifyConfiguredAuthorities ? pending : pending.slice(0, maxTlsAuditTargets),
+					remaining: verifyConfiguredAuthorities ? [] : pending.slice(maxTlsAuditTargets),
 					configurationKey,
 				};
 				const path = priorBatch?.path ?? (question ? routePathFromQuestion(question) : args.routePath);
@@ -914,18 +943,17 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 						report.listenerBatch.path,
 					)),
 				);
-				const binding = sessionId && bindListenerEvidence(report, execution, configurationKey);
 				if (sessionId && binding)
 					report.listenerCapture = { sessionId, capturedAt: new Date().toISOString(), binding };
 				if (
-					!namedPqcCheck &&
+					!verifyConfiguredAuthorities &&
 					lives.length > 0 &&
 					lives.every(live => live.addresses.length === 0) &&
 					lives.some(live => live.gaps.some(gap => gap.includes("non-public DNS")))
 				)
 					report.clarification = tlsListenerSelectionQuestion;
 			} else if (
-				!namedPqcCheck &&
+				!verifyConfiguredAuthorities &&
 				configuration &&
 				configuration.coverage !== "unavailable" &&
 				!configuration.listener.some(row => row.path === "spec.http" && row.value === "Configured")
@@ -936,9 +964,10 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 		report.live = lives;
 		if (
 			mode !== "configuration" &&
+			(!remediation || mode === "live") &&
 			configuration &&
 			question &&
-			(hybridTlsQuestion.test(question) || /\bcomplian(?:ce|t)\b/i.test(question))
+			(remediation || hybridTlsQuestion.test(question) || /\bcomplian(?:ce|t)\b/i.test(question))
 		) {
 			report.readiness = qualifyTlsReadiness(report);
 			if (sessionId && mode === "recorded") {
@@ -953,8 +982,19 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 				}
 			}
 		}
+		if (remediation) {
+			const freshRevision = report.listenerCapture?.binding.loadBalancer.version;
+			report.remediationVerification =
+				report.readiness?.verdict === "no" && mode === "live"
+					? "still failing"
+					: report.readiness?.verdict === "yes" &&
+							freshRevision &&
+							freshRevision !== remediation.binding.loadBalancer.version
+						? "verified"
+						: "inconclusive";
+		}
 		report.findings.push(...lives.flatMap(live => classifyLive(live, !!args.headers)));
-		if (configuration && !listenerPolicyOnly && !namedPqcCheck) {
+		if (configuration && !listenerPolicyOnly && !verifyConfiguredAuthorities) {
 			report.upstreamTelemetry =
 				!configurationOnly && route?.verify
 					? await auditUpstreamConnection(
@@ -972,10 +1012,13 @@ export class TlsAuditTool implements AgentTool<typeof schema, TlsAuditReport> {
 						};
 			if (configuration.remediation)
 				report.findings.push({
-					id: "XC_TLS_OBSOLETE_PROFILE",
+					id: configuration.remediation.reason === "tls13-cap" ? "XC_TLS_VERSION_CAP" : "XC_TLS_OBSOLETE_PROFILE",
 					severity: "high",
 					scope: "XC configuration",
-					evidence: `${configuration.remediation.path} selects an obsolete TLS profile.`,
+					evidence:
+						configuration.remediation.reason === "tls13-cap"
+							? `${configuration.remediation.path} caps TLS below version 1.3.`
+							: `${configuration.remediation.path} selects an obsolete TLS profile.`,
 					guidance: "Review the expanded High TLS profile preview.",
 				});
 			for (const pool of configuration.pools) {
