@@ -3,6 +3,7 @@
 import unittest
 from copy import deepcopy
 
+from scripts.installed_agent_acceptance.common import Json
 from scripts.installed_agent_acceptance.xc_api_live import (
     audit_actor_verified,
     audit_records_verified,
@@ -12,8 +13,9 @@ from scripts.installed_agent_acceptance.xc_api_live import (
 from scripts.installed_agent_acceptance.xc_api_live_lab import (
     AuditActor,
     AuditRecordCounts,
-    CompoundAudit,
+    Expected,
 )
+from scripts.installed_agent_acceptance.xc_audit_live import compound_evidence
 
 
 class AuditActorAcceptanceTest(unittest.TestCase):
@@ -64,57 +66,131 @@ class AuditActorAcceptanceTest(unittest.TestCase):
 
 
 class CompoundAuditAcceptanceTest(unittest.TestCase):
-    def test_requires_all_filters_on_the_same_scan_with_exact_matches(self):
-        expected = CompoundAudit(
-            "shop",
-            "operator@example.test",
-            "healthcheck",
-            "monitor",
-            "2026-12-20T14:00:00Z",
-            "2026-12-20T14:30:00Z",
-            frozenset({"first", "second"}),
+    def test_requires_the_exact_call_and_each_scoped_page_for_all_events(self):
+        path = "/api/data/namespaces/shop/audit_logs"
+        start, end = "2026-12-20T14:00:00Z", "2026-12-20T14:30:00Z"
+        bounds = {"start_time": start, "end_time": end, "query": "{}"}
+        row = {
+            "object_namespace": "shop",
+            "object_name": "monitor",
+            "object_type": "ves.io.schema.healthcheck.Object",
+            "user": "operator@example.test",
+            "time": "2026-12-20T14:05:00Z",
+            "rpc": "ves.io.schema.healthcheck.API.Replace",
+            "rsp_code": 200,
+        }
+        rows = [
+            row,
+            {**row, "time": "2026-12-20T14:15:00Z", "rsp_code": 204},
+            {**row, "user": "different@example.test"},
+            {**row, "object_name": "other"},
+            {**row, "rsp_code": 403},
+            {**row, "time": end},
+        ]
+        expected = compound_evidence(
+            "shop", row, rows, Expected("POST", path, 200, bounds)
         )
-        wire = [{"requestId": "observed", "status": 200}]
-        audit = {
-            "mode": "activity",
-            "namespace": expected.namespace,
-            "startTime": expected.start,
-            "endTime": expected.end,
-            "coverage": "complete",
-            "filters": {
-                "actors": [expected.actor],
-                "resources": [{"kind": expected.kind, "name": expected.name}],
-                "outcome": "successful",
-                "excludeEnd": True,
+        assert len(expected.events) == 2
+        filters: Json = {
+            "actors": [expected.actor],
+            "resources": [{"kind": expected.kind, "name": expected.name}],
+            "outcome": "successful",
+            "excludeEnd": True,
+        }
+        wire: list[Json] = [
+            {
+                "requestId": "initial",
+                "path": path,
+                "method": "POST",
+                "status": 200,
+                "body": {**bounds, "namespace": "shop"},
+                "cursor": "continuation",
             },
-            "pages": wire,
-            "changes": [{"reference": event} for event in expected.events],
+            {
+                "requestId": "next",
+                "path": f"{path}/scroll",
+                "method": "POST",
+                "status": 200,
+                "body": {"namespace": "shop", "scroll_id": "continuation"},
+            },
+        ]
+        scope = {
+            "mode": "activity",
+            "namespace": "shop",
+            "startTime": start,
+            "endTime": end,
+        }
+        call: Json = {
+            "id": "call",
+            "arguments": {"method": "POST", "audit": {**scope, **filters}},
+        }
+        audit: Json = {
+            **scope,
+            "coverage": "complete",
+            "filters": {**filters, "actors": ["#AB12#"]},
+            "scanned": len(rows),
+            "matching": str(len(rows)),
+            "pages": [
+                {key: entry[key] for key in ("path", "requestId", "status")}
+                for entry in wire
+            ],
+            "changes": [
+                {
+                    "reference": reference,
+                    "time": time,
+                    "operation": op,
+                    "status": status,
+                    "resource": filters["resources"][0],
+                    "actor": "#AB12#",
+                    "outcome": "successful",
+                }
+                for reference, time, op, status in expected.events
+            ],
         }
 
-        def verify(value):
+        def verify(value, *, calls=None, dispatch=None, result_id="call"):
+            result = {
+                "toolCallId": result_id,
+                "details": {"requestId": "initial", "audit": value},
+            }
             return compound_audit_verified(
-                expected, wire, [{"details": {"audit": value}}]
+                expected,
+                [call] if calls is None else calls,
+                wire if dispatch is None else dispatch,
+                [result],
             )
 
         assert verify(audit)
-        for key in audit["filters"]:
-            weakened = deepcopy(audit)
-            weakened["filters"].pop(key)
-            assert not verify(weakened)
+        for key in filters:
+            altered = deepcopy(call)
+            altered["arguments"]["audit"].pop(key)
+            assert not verify(audit, calls=[altered])
+            invalid_result = deepcopy(audit)
+            invalid_result["filters"].pop(key)
+            assert not verify(invalid_result)
+        assert not verify(audit, result_id="unrelated")
+        assert not verify(audit, dispatch=[*wire, wire[0]])
+        wrong_receipt = deepcopy(wire)
+        wrong_receipt[1]["body"]["scroll_id"] = "unrelated"
+        assert not verify(audit, dispatch=wrong_receipt)
         for key, wrong in {
             "mode": "history",
-            "startTime": "2026-12-20T13:00:00Z",
+            "endTime": "2026-12-20T13:00:00Z",
             "coverage": "partial",
-            "pages": [{"requestId": "unrelated", "status": 200}],
-            "changes": [{"reference": "first"}],
+            "matching": "2",
+            "pages": audit["pages"][:1],
+            "changes": audit["changes"][:1],
         }.items():
             assert not verify({**audit, key: wrong})
+        bad_timestamp = deepcopy(audit)
+        bad_timestamp["changes"][0]["time"] = "2026-12-20T14:08:00Z"
+        assert not verify(bad_timestamp)
 
     def test_record_group_evidence_must_match_the_correlated_response(self):
         expected = AuditRecordCounts(4, {"operator@example.test": 3}, "partial")
         group = {"field_aggregation": {"field": "USER", "topk": 100}}
         wire = [{"requestId": "observed", "body": {"aggs": {"users": group}}}]
-        result = {
+        result: Json = {
             "details": {
                 "requestId": "observed",
                 "auditAggregation": {

@@ -16,7 +16,9 @@ from .xc_api_live import parse_arguments, run_case
 from .xc_api_live_lab import (
     AuditActor,
     AuditRecordCounts,
+    AuditRecordsTurn,
     CompoundAudit,
+    CompoundAuditTurn,
     Expected,
     Lab,
     Turn,
@@ -186,7 +188,7 @@ def compound_evidence(namespace, anchor, rows, expected):
     account = actor(anchor)
     start, end = (expected.filters[key] for key in ("start_time", "end_time"))
     bounds = datetime.fromisoformat(start), datetime.fromisoformat(end)
-    events = set()
+    events = []
     for row in rows:
         if (
             audit_field(row, "object_namespace") != namespace
@@ -199,9 +201,24 @@ def compound_evidence(namespace, anchor, rows, expected):
         with contextlib.suppress(ValueError, TypeError):
             when = datetime.fromisoformat(audit_field(row, "time"))
             if bounds[0] <= when < bounds[1]:
-                events.add(AuditActor.from_row(row).reference)
-    require_live(events, "no independently verified compound audit match")
-    return CompoundAudit(namespace, account, *resource, start, end, frozenset(events))
+                operation = str(
+                    audit_field(row, "rpc") or audit_field(row, "oper_name")
+                ).rsplit(".", 1)[-1]
+                events.append(
+                    (
+                        AuditActor.from_row(row).reference,
+                        audit_field(row, "time"),
+                        operation,
+                        str(status(row)),
+                    )
+                )
+    require_live(
+        0 < len(events) <= 25,
+        "compound audit events do not fit a complete installed result",
+    )
+    return CompoundAudit(
+        namespace, account, *resource, start, end, tuple(events), len(rows)
+    )
 
 
 def related_actor(lab, anchor, rows):
@@ -345,7 +362,7 @@ def build_cases(lab, now, explicit_window=None):
                 f"Show successful writes by {actor(anchor)} to {target} during {time_window}. Apply actor, resource, outcome and time together. Include the start, exclude the end, and include the recorded account label.",
             ),
             (
-                Turn(
+                CompoundAuditTurn(
                     (exact(anchor_name), r"success|200|201|204"),
                     (expected,),
                     scope=scope,
@@ -418,7 +435,7 @@ def add_counting_cases(lab, now, explicit_window, cases, blocked):
                     f"Count audit log records by recorded USER in {scope} during {time_window}. Include all audit log records in the total and report whether bucket coverage is complete or partial.",
                 ),
                 (
-                    Turn(
+                    AuditRecordsTurn(
                         (exact(counts.total),),
                         (group,),
                         scope=scope,

@@ -25,6 +25,8 @@ from .common import AcceptanceError, Json, require, text_content, write_json
 from .quota import configure_litellm
 from .xc_api_live_lab import (
     NAME,
+    AuditRecordsTurn,
+    CompoundAuditTurn,
     Lab,
     UnavailableError,
     answer_fact_count,
@@ -34,6 +36,7 @@ from .xc_api_live_lab import (
     utc,
 )
 from .xc_api_prompts import LIVE_CONVERSATIONS
+from .xc_audit_live_proof import audit_records_verified, compound_audit_verified
 
 
 def herdr(*args):
@@ -366,90 +369,16 @@ def audit_actor_verified(expected, answer, results):
     return False
 
 
-def compound_audit_verified(expected, actual, results):
-    """Bind the full conjunction and matched records to the scoped scan receipt."""
-    for result in results:
-        details = result.get("details") or {}
-        audit = details.get("audit") or {}
-        if (
-            audit.get("mode"),
-            audit.get("namespace"),
-            audit.get("startTime"),
-            audit.get("endTime"),
-            audit.get("coverage"),
-        ) != (
-            "activity",
-            expected.namespace,
-            expected.start,
-            expected.end,
-            "complete",
-        ):
-            continue
-        filters = audit.get("filters") or {}
-        if filters != {
-            "actors": [expected.actor],
-            "resources": [{"kind": expected.kind, "name": expected.name}],
-            "outcome": "successful",
-            "excludeEnd": True,
-        }:
-            continue
-        pages = audit.get("pages") or []
-        if not pages or not all(
-            any(
-                entry.get("requestId")
-                and entry["requestId"] == page.get("requestId")
-                and entry["status"] == page.get("status") == 200
-                for entry in actual
-            )
-            for page in pages
-        ):
-            continue
-        events = [item.get("reference") for item in audit.get("changes", [])]
-        if len(events) == len(expected.events) and set(events) == expected.events:
-            return True
-    return False
-
-
-def audit_records_verified(expected, actual, results):
-    """Correlate the canonical USER aggregation with its exact independently observed buckets."""
-    if len(actual) != 1:
-        return False
-    wire = actual[0]
-    groups = (wire.get("body") or {}).get("aggs") or {}
-    if len(groups) != 1:
-        return False
-    name, request_group = next(iter(groups.items()))
-    if request_group != {"field_aggregation": {"field": "USER", "topk": 100}}:
-        return False
-    for result in results:
-        detail = result.get("details") or {}
-        if not wire.get("requestId") or wire["requestId"] != detail.get("requestId"):
-            continue
-        aggregate = detail.get("auditAggregation") or {}
-        group = (aggregate.get("aggs") or {}).get(name) or {}
-        with contextlib.suppress(ValueError, TypeError, KeyError):
-            buckets = {
-                bucket["key"]: int(bucket["count"]) for bucket in group["buckets"]
-            }
-            if (int(aggregate["total_hits"]), buckets, group.get("coverage")) == (
-                expected.total,
-                expected.buckets,
-                expected.coverage,
-            ):
-                return True
-    return False
-
-
-def verify_audit_assertions(turn, answer, actual, results):
+def verify_audit_assertions(turn, answer, calls, actual, results):
     """Require audit-specific facts in addition to the general wire and display checks."""
     checks = {}
-    if turn.compound_audit:
+    if isinstance(turn, CompoundAuditTurn):
         require(
-            compound_audit_verified(turn.compound_audit, actual, results),
+            compound_audit_verified(turn.compound_audit, calls, actual, results),
             "structured activity did not prove the full compound filter and expected matching events",
         )
         checks["compoundAudit"] = True
-    if turn.audit_records:
+    if isinstance(turn, AuditRecordsTurn):
         require(
             audit_records_verified(turn.audit_records, actual, results),
             "verified USER aggregation buckets or coverage differed from the independent read",
@@ -486,20 +415,21 @@ def turn_result(pane, prompt, turn, entries, wire, earlier):
         for message in messages
         if message.get("role") == "toolResult" and message.get("toolName") == "xcsh_api"
     ]
-    calls = {
-        part["id"]
+    calls = [
+        part
         for message in messages
         if message.get("role") == "assistant"
         for part in message.get("content", [])
         if part.get("type") == "toolCall" and part.get("name") == "xcsh_api"
-    }
+    ]
     require(
-        calls == {message["toolCallId"] for message in results},
+        {part["id"] for part in calls}
+        == {message["toolCallId"] for message in results},
         "XC tool calls and results did not correlate",
     )
     actual = [entry for entry in wire if not entry.get("blocked")]
     check_requests(turn, answer, actual, earlier, results)
-    audit_checks = verify_audit_assertions(turn, answer, actual, results)
+    audit_checks = verify_audit_assertions(turn, answer, calls, actual, results)
     if turn.scope:
         require(
             all(dispatch_observed(entry, results) for entry in actual),

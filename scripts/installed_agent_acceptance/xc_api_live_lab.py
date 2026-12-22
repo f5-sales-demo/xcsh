@@ -164,7 +164,8 @@ class CompoundAudit:
     name: str
     start: str
     end: str
-    events: frozenset[str]
+    events: tuple[tuple[str, str, str, str], ...]
+    scanned: int
 
 
 @dataclass(frozen=True)
@@ -211,8 +212,20 @@ class Turn:
     scope: str | None = None
     traffic_totals: tuple[int, int] | None = None
     audit_actors: tuple[AuditActor, ...] = ()
-    compound_audit: CompoundAudit | None = None
-    audit_records: AuditRecordCounts | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class CompoundAuditTurn(Turn):
+    """An activity turn requiring the entire verified conjunction."""
+
+    compound_audit: CompoundAudit
+
+
+@dataclass(frozen=True, kw_only=True)
+class AuditRecordsTurn(Turn):
+    """An aggregation turn requiring exact independent bucket counts."""
+
+    audit_records: AuditRecordCounts
 
 
 def traffic_table_totals(answer: str) -> list[tuple[str, str]]:
