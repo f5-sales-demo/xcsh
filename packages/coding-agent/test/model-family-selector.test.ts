@@ -3,7 +3,11 @@ import { getBundledModel } from "@f5-sales-demo/pi-ai";
 import type { ProviderAccessState } from "../src/config/model-registry";
 import { ModelFamilySelectorComponent } from "../src/modes/components/model-family-selector";
 import { initTheme } from "../src/modes/theme/theme";
-import { listModelFamilyProviders, MODEL_FAMILY_PROVIDERS } from "../src/routing/model-families";
+import {
+	listModelFamilyProviders,
+	MODEL_FAMILY_PROVIDERS,
+	type ModelFamilyReview,
+} from "../src/routing/model-families";
 
 beforeAll(() => initTheme());
 
@@ -15,7 +19,7 @@ const extra = {
 } as const;
 const sol = getBundledModel("openai-codex", "gpt-6-sol") ?? getBundledModel("anthropic", "claude-sonnet-4-5")!;
 
-function setup(configured: string[], initialProvider?: string, rows = 30) {
+function setup(configured: string[], initialProvider?: string, rows = 30, width = 100) {
 	const providers = listModelFamilyProviders(
 		{
 			getLiteLLMAnthropicMessagesRoute: () => ({
@@ -34,13 +38,16 @@ function setup(configured: string[], initialProvider?: string, rows = 30) {
 		[],
 		[...MODEL_FAMILY_PROVIDERS, extra],
 	);
-	const prepare = vi.fn(async () => ({
-		models: { balanced: sol, utility: sol, frontier: sol },
-		plan: sol,
-		fallback: ["utility"] as const,
-	}));
+	const prepare = vi.fn(
+		async (): Promise<ModelFamilyReview> => ({
+			models: { balanced: sol, utility: sol, frontier: sol },
+			plan: sol,
+			fallback: ["utility"] as const,
+		}),
+	);
 	const apply = vi.fn(async () => {});
 	const onCancel = vi.fn();
+	const onLogin = vi.fn();
 	const selector = new ModelFamilySelectorComponent(
 		{
 			terminal: { rows } as never,
@@ -54,16 +61,17 @@ function setup(configured: string[], initialProvider?: string, rows = 30) {
 			getMode: () => "auto",
 			prepare,
 			apply,
-			onLogin: vi.fn(),
+			onLogin,
 			onCancel,
 		},
 	);
 	return {
 		selector,
-		render: () => Bun.stripANSI(selector.render(100).join("\n")),
+		render: () => Bun.stripANSI(selector.render(width).join("\n")),
 		prepare,
 		apply,
 		onCancel,
+		onLogin,
 		providers,
 	};
 }
@@ -106,4 +114,49 @@ test("two subscriptions have distinct rows alongside the grouped gateway", () =>
 	h.selector.handleInput("\x1b[B");
 	expect(h.render()).toContain("Synthetic subscription");
 	expect(h.prepare).not.toHaveBeenCalled();
+});
+
+test("compact provider choices advertise navigation and an always available login shortcut", () => {
+	const h = setup(["litellm", "anthropic"], undefined, 11, 64);
+	const screen = h.render();
+	expect(screen).toContain("LiteLLM");
+	expect(screen).toContain("move");
+	expect(screen).toContain("Enter: select");
+	expect(screen).toContain("Esc: close");
+	expect(screen).toContain("Ctrl+L: Open /login");
+	h.selector.handleInput("\x0c");
+	expect(h.onLogin).toHaveBeenCalledOnce();
+});
+
+test("a compact family review pages to Apply and always describes the available keys", async () => {
+	const h = setup(["openai-codex"], "openai-codex", 11, 64);
+	await Bun.sleep(0);
+	const first = h.render();
+	expect(first).toContain("Review more");
+	expect(first).toMatch(/PgUp\/PgDn|Pageup\/Pagedown/);
+	expect(first).not.toContain("Apply to this conversation");
+	for (let n = 0; n < 20; n++) {
+		const screen = h.render();
+		if (screen.includes("Apply")) break;
+		expect(screen.split("\n").length).toBeLessThanOrEqual(8);
+		h.selector.handleInput("\r");
+		expect(h.apply).not.toHaveBeenCalled();
+	}
+	expect(h.render()).toContain("Apply");
+	h.selector.handleInput("\r");
+	expect(h.apply).toHaveBeenCalledOnce();
+});
+
+test("a compact failed review exposes its reason and login recovery", async () => {
+	const h = setup(["openai-codex"], undefined, 11, 64);
+	h.prepare.mockResolvedValueOnce({ models: {}, error: "The approved default is unavailable." });
+	h.render();
+	h.selector.handleInput("\r");
+	await Bun.sleep(0);
+	const screen = h.render();
+	expect(screen).toContain("The approved default is unavailable.");
+	expect(screen).toContain("Check routes again");
+	expect(screen).toContain("Ctrl+L: Open /login");
+	h.selector.handleInput("\x0c");
+	expect(h.onLogin).toHaveBeenCalledOnce();
 });

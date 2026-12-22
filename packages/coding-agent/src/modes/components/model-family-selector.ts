@@ -1,4 +1,4 @@
-import { Container, matchesKey, type TUI, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
+import { Container, matchesKey, type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { LITELLM_MODEL_FAMILIES } from "../../routing/litellm-family";
 import {
 	completeFamilyReview,
@@ -14,26 +14,27 @@ import type { AgentSession } from "../../session/agent-session";
 import {
 	matchesSelectorKey,
 	SelectorDetailPager,
-	type SelectorFrameLine,
 	selectorCancelHint,
 	selectorFrame,
 	selectorFrameContentWidth,
 	selectorKeys,
-	selectorNavigationHint,
 	selectorProse,
 	selectorRow,
 } from "./selector-frame";
 
 const APPLY = "Apply to this conversation and save as default";
+const OPEN_LOGIN = "Open /login";
+const LOGIN_HINT = `Ctrl+L: ${OPEN_LOGIN}`;
 const ROUTING_MODES = { auto: "Auto", shadow: "Shadow", off: "Off" } as const;
 type Providers = ReturnType<typeof listModelFamilyProviders>;
 type Provider = Providers[number];
-type Review = { id: ModelFamilyId; pending: boolean; result?: ModelFamilyReview; error?: string };
+type Review = { id: ModelFamilyId; pending: boolean; rendered?: boolean; result?: ModelFamilyReview; error?: string };
 
 interface FamilySelectorOptions {
 	providers: Providers;
 	initialProvider?: string;
 	scope: readonly string[];
+	scopeUnavailable?: boolean;
 	getStatus: AgentSession["getModelPickerStatus"];
 	getMode: (id: ModelFamilyId) => keyof typeof ROUTING_MODES;
 	prepare: (id: ModelFamilyId) => Promise<ModelFamilyReview>;
@@ -96,7 +97,7 @@ export class ModelFamilySelectorComponent extends Container {
 					? modelSelector(status.model)
 					: "No model selected";
 		const saved =
-			status.savedFamily !== "none" ? MODEL_FAMILIES[status.savedFamily].label : (status.savedModel ?? "None");
+			status.savedFamily !== "none" ? MODEL_FAMILIES[status.savedFamily].label : (status.savedModel ?? "Automatic");
 		const summary = [
 			`This conversation · ${active}${status.launchModel ? " · --model" : ""}`,
 			`Saved for new conversations · ${saved}`,
@@ -107,9 +108,14 @@ export class ModelFamilySelectorComponent extends Container {
 			return this.#renderChoices(
 				width,
 				height,
-				"Model providers",
+				this.options.scopeUnavailable ? "Launch restriction · --models" : "Model providers",
 				summary,
-				["Launch restriction · --models", ...scope],
+				[
+					this.options.scopeUnavailable
+						? "No qualified models match the launch scope"
+						: "Launch restriction · --models",
+					...scope,
+				],
 				-1,
 			);
 		}
@@ -122,7 +128,7 @@ export class ModelFamilySelectorComponent extends Container {
 				...providers.map(provider =>
 					provider.problem ? `${provider.label} · ${provider.problem}` : provider.label,
 				),
-				"Open /login",
+				OPEN_LOGIN,
 			],
 			this.#cursor,
 		);
@@ -137,15 +143,27 @@ export class ModelFamilySelectorComponent extends Container {
 		selected: number,
 	): string[] {
 		const inner = selectorFrameContentWidth(width);
+		const providerList = selected >= 0 && !this.#provider;
+		const back = selectorCancelHint(providerList || selected < 0 ? "close" : "back");
+		const arrows = `${selectorKeys("up")}/${selectorKeys("down")}`;
+		const move = `${arrows === "Up/Down" ? "↑↓" : arrows}: move`;
+		const choose = `${selectorKeys("confirm")}: select`;
+		const controls = [move, choose, back].join(" · ");
+		const compact = providerList && height < 7 + summary.length + choices.length;
+		const footer = selected < 0 ? [back] : compact ? [`${controls} · ${LOGIN_HINT}`] : [controls];
+		if (compact && visibleWidth(footer[0]) > inner) {
+			footer[0] = `${selectorKeys("up")}/${selectorKeys("down")} · ${selectorKeys("confirm")} · ${LOGIN_HINT} · ${selectorKeys("cancel")}`;
+		}
+		const navigation = height < 7 ? summary.slice(0, Math.max(0, height - 6)) : summary;
 		return selectorFrame(
 			width,
 			height,
 			title,
 			"",
-			summary,
+			navigation,
 			choices.map((choice, index) => selectorRow([choice], [inner - 2], index === selected)),
 			[],
-			selected < 0 ? [selectorCancelHint("close")] : [selectorNavigationHint(), selectorCancelHint()],
+			footer,
 		);
 	}
 
@@ -153,28 +171,43 @@ export class ModelFamilySelectorComponent extends Container {
 		const { id, pending, result, error } = review;
 		const policy = MODEL_FAMILIES[id];
 		const issue = error ?? result?.error;
-		const actions = pending
-			? []
-			: [`${selectorKeys("confirm")}: ${result?.error || !result ? "Check routes again" : APPLY}`];
-		if (issue) actions.push("Ctrl+L: Open /login");
-		actions.push(selectorCancelHint());
+		const inner = selectorFrameContentWidth(width);
+		const confirmKey = selectorKeys("confirm");
+		const back = selectorCancelHint();
+		const recovery = `${confirmKey}: Check routes again · ${LOGIN_HINT}`;
+		const apply = `${confirmKey}: ${APPLY}`;
+		const action = issue
+			? visibleWidth(recovery) <= inner
+				? recovery
+				: `${confirmKey}: Recheck · ${LOGIN_HINT}`
+			: visibleWidth(apply) <= inner
+				? apply
+				: `${confirmKey}: Apply and save`;
 		const rows = pending
 			? [result ? "Saving this family…" : "Checking approved routes…"]
-			: this.#assignmentDetails(id, result);
-		if (issue) rows.unshift(issue);
-		const inner = selectorFrameContentWidth(width);
-		const reserved = 6 + actions.flatMap(action => wrapTextWithAnsi(action, inner)).length;
-		const page = this.#details.render(rows, inner, height - reserved);
-		const body: SelectorFrameLine[] = page.map(line => selectorProse(line));
+			: issue
+				? [issue]
+				: this.#assignmentDetails(id, result);
+		// Title, routing mode, divider and borders take five lines. The two
+		// footer lines preserve both the action and the paging cue on a short pane.
+		const purpose = height >= 8 ? `Routing mode · ${ROUTING_MODES[this.options.getMode(id)]}` : "";
+		const available = height - (purpose ? 5 : 4) - 2;
+		const page = this.#details.render(rows, inner, available);
+		const pageKeys = `${selectorKeys("pageUp")}/${selectorKeys("pageDown")}`;
+		const paging = this.#details.pagingHint(pageKeys === "Pageup/Pagedown" ? "PgUp/PgDn" : pageKeys)[0];
+		const more = `${confirmKey}: Review more${issue ? ` · ${LOGIN_HINT}` : ""}`;
+		const nextAction = this.#details.hasNext ? more : action;
+		const footer = pending ? [back] : [nextAction, paging ? `${paging.replace(": details ", " ")} · ${back}` : back];
+		review.rendered = !pending;
 		return selectorFrame(
 			width,
 			height,
 			this.#provider ? `${policy.name} · ${this.#provider.label}` : policy.label,
-			`Routing mode · ${ROUTING_MODES[this.options.getMode(id)]}`,
+			purpose,
 			[],
-			body,
+			page.map(line => selectorProse(line)),
 			[],
-			[...actions, ...(height > reserved + 1 ? this.#details.hint : [])],
+			footer,
 		);
 	}
 
@@ -242,8 +275,10 @@ export class ModelFamilySelectorComponent extends Container {
 				this.options.onLogin();
 			} else if (matchesSelectorKey(data, "pageUp") || matchesSelectorKey(data, "pageDown")) {
 				this.#details.page(matchesSelectorKey(data, "pageUp") ? -1 : 1);
-			} else if (!review.pending && matchesSelectorKey(data, "confirm")) {
-				if (!review.result || !completeFamilyReview(review.result)) void this.#prepare(review.id);
+			} else if (review.rendered && !review.pending && matchesSelectorKey(data, "confirm")) {
+				if (this.#details.hasNext) this.#details.page(1);
+				else if (review.error || !review.result || !completeFamilyReview(review.result))
+					void this.#prepare(review.id);
 				else {
 					review.pending = true;
 					review.error = undefined;
@@ -258,6 +293,10 @@ export class ModelFamilySelectorComponent extends Container {
 			if (this.#provider && !this.options.initialProvider) this.#provider = undefined;
 			else this.options.onCancel();
 		} else if (!this.options.scope.length) {
+			if (!this.#provider && matchesKey(data, "ctrl+l")) {
+				this.options.onLogin();
+				return;
+			}
 			const step = matchesSelectorKey(data, "up") ? -1 : matchesSelectorKey(data, "down") ? 1 : 0;
 			if (step) {
 				if (this.#provider) {

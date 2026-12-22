@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "6291c19690828fe99b5379b398138ae22afedcd2",
-  "fingerprint": "b0bc41f34ffea1e537782bc58eb45f4f82bae621f417bdb3abaffa167e8adfa8",
+  "revision": "90a1440308c62da042b8b1d4178292bd8253d2d4",
+  "fingerprint": "878eb16d6164d3f9b409716e28ff3b71920b54d3813866cf83aa0a24e5248201",
   "counts": {
     "total": 277,
     "components": 121,
@@ -7497,7 +7497,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "cca1b36702beae5206a282be0eff33ea3df2a6f137021358b31f0fc572cd2632",
+      "sha256": "ced0fd9641cc425c3a979f5f98713a728955277750ba8b6112be4294232f33a3",
       "exports": [
         "ConnectionChoiceComponent",
         "ConnectionInputComponent",
@@ -9260,7 +9260,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "72f9b1a6d7c2027a79a49e560a1f0ce7648bb856b164e70c7fa0ccef1e16e266",
+      "sha256": "461657a941066b34d49f5793cdab8ba6bca6d4963ee44c830c0fca29c9d428d7",
       "exports": [
         "SelectorController"
       ],
@@ -11176,7 +11176,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "aa0b4a5af6aa7f4718c2c9226f28cf4120adcd1b3dcc0f80a8d7a4a996cf28f9",
+      "sha256": "546f1ee90fdf9ed8c62a4417105b243ea2148aa0d4cd18e8bf80ac6cb276c946",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -19392,6 +19392,7 @@
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/marketplace/discovery.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
+        "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/model-registry-runtime-provider.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
         "packages/coding-agent/test/model-selector-provider-tabs.test.ts",

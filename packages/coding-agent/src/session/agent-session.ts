@@ -430,6 +430,7 @@ export interface AgentSessionConfig {
 	asyncJobManager?: AsyncJobManager;
 	/** Models to cycle through with Ctrl+P (from --models flag) */
 	scopedModels?: Array<{ model: Model; thinkingLevel?: ThinkingLevel }>;
+	launchModelScope?: readonly string[];
 	allowSavedRoutingFamily?: boolean;
 	/** Whether the session already existed before the SDK recorded startup selections. */
 	hasExistingSession?: boolean;
@@ -485,6 +486,7 @@ interface ModelPickerSelection {
 	mode: RoutingMode;
 	manualPin?: string;
 	launchModel: boolean;
+	launchScope?: readonly string[];
 	model?: Model;
 	savedFamily: ModelFamilyId | "none";
 	familyProblem?: string;
@@ -706,6 +708,7 @@ export class AgentSession {
 
 	#asyncJobManager: AsyncJobManager | undefined = undefined;
 	#scopedModels: Array<{ model: Model; thinkingLevel?: ThinkingLevel }>;
+	#launchModelScope?: readonly string[];
 	#thinkingLevel: ThinkingLevel | undefined;
 	/**
 	 * Where the active model came from. Reported by xcsh://about so a mid-session switch is
@@ -914,6 +917,7 @@ export class AgentSession {
 		this.#asyncJobManager = config.asyncJobManager;
 		this.#pythonKernelOwnerId = config.pythonKernelOwnerId ?? `agent-session:${Snowflake.next()}`;
 		this.#scopedModels = config.scopedModels ?? [];
+		this.#launchModelScope = config.launchModelScope;
 		this.#allowSavedRoutingFamily = config.allowSavedRoutingFamily ?? false;
 		this.#explicitLaunchModel = config.modelResolutionSource === "launch-flag";
 		this.#thinkingLevel = config.thinkingLevel;
@@ -2481,14 +2485,18 @@ export class AgentSession {
 		return family ? MODEL_FAMILIES[family.id].mode : "routing.mode";
 	}
 
+	#hasModelScope(): boolean {
+		return this.#scopedModels.length > 0 || !!this.#launchModelScope?.length;
+	}
+
 	#activeModelFamily() {
-		if (this.#explicitLaunchModel || this.#scopedModels.length) return undefined;
+		if (this.#explicitLaunchModel || this.#hasModelScope()) return undefined;
 		return this.getRoutingState().modelFamily;
 	}
 
 	/** Apply the reviewed assignments and publish the selection after persistence. */
 	async applyModelFamily(family: ModelFamilyId, review: ModelFamilyReview, saveDefault: boolean): Promise<void> {
-		if (this.#scopedModels.length) throw new Error("The model scope controls this conversation.");
+		if (this.#hasModelScope()) throw new Error("The model scope controls this conversation.");
 		const sourceSession = this.sessionId;
 		const ownsModel = () => this.sessionId === sourceSession && !this.isDisposing;
 		const isCurrent = this.#modelChangeGuard(true);
@@ -2587,7 +2595,7 @@ export class AgentSession {
 
 	/** Resolve the saved preference on a fresh conversation or verify the journal's committed routes. */
 	async initializeModelFamily(): Promise<void> {
-		if (this.#explicitLaunchModel || this.#scopedModels.length || this.getRoutingState().manualPin) return;
+		if (this.#explicitLaunchModel || this.#hasModelScope() || this.getRoutingState().manualPin) return;
 		const existing = this.#activeModelFamily();
 		const family = existing?.id ?? this.settings.get("routing.defaultModelFamily");
 		if (family === "none" || (existing ? !this.#pendingFamilyRestore : !this.#pendingSavedRoutingFamily)) return;
@@ -5014,7 +5022,7 @@ export class AgentSession {
 		const family = this.getRoutingState().manualPin ? undefined : this.#activeModelFamily();
 		const familyTiers = family?.tiers;
 		const routingMode = this.settings.get(this.getRoutingModeSetting());
-		if (this.#explicitLaunchModel) return undefined;
+		if (this.#explicitLaunchModel || (this.#hasModelScope() && !this.#scopedModels.length)) return undefined;
 		if (!this.model || (!familyTiers && (routingMode === "off" || this.model.litellmAudit?.capability === "chat")))
 			return undefined;
 
@@ -6971,15 +6979,17 @@ export class AgentSession {
 
 	#readModelPickerSelection(): ModelPickerSelection {
 		const { family, mode, manualPin } = this.getRoutingStatus();
+		const roles = this.settings.inspectScopes("modelRoles");
 		return {
 			family,
 			mode,
 			manualPin,
 			launchModel: this.#explicitLaunchModel,
+			launchScope: this.#launchModelScope,
 			model: this.model,
 			savedFamily: this.settings.get("routing.defaultModelFamily"),
 			familyProblem: this.#familyProblem,
-			savedModel: this.settings.inspectScopes("modelRoles").userValue.default,
+			savedModel: roles.userExplicit ? roles.userValue.default : undefined,
 		};
 	}
 

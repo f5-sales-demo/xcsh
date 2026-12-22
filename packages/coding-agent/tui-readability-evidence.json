@@ -272,14 +272,14 @@
       "022bd6af"
     ],
     "packages/coding-agent/src/modes/components/model-family-selector.ts": [
-      "445bfcfc",
-      "34f6b58d",
-      "4cf7cceb",
-      "89fc7ad9",
-      "8a0899fc",
-      "101d27a0",
-      "eda0b424",
-      "267d6a1c"
+      "60761f7d",
+      "79809510",
+      "9c230031",
+      "487d72ce",
+      "2b29b602",
+      "956ee250",
+      "84de603f",
+      "418786f9"
     ],
     "packages/coding-agent/src/modes/components/model-selector.ts": [
       "5d93b184",
@@ -402,14 +402,14 @@
       "8af00280"
     ],
     "packages/coding-agent/src/modes/components/selector-frame.ts": [
-      "cca1b367",
-      "02beae52",
-      "06a282be",
-      "0eff33ea",
-      "3df2a6f1",
-      "37021358",
-      "b31f0fc5",
-      "72cd2632"
+      "ced0fd96",
+      "41cc425c",
+      "3a979f5f",
+      "98713a72",
+      "89552777",
+      "50ba8b61",
+      "12be4294",
+      "232f33a3"
     ],
     "packages/coding-agent/src/modes/components/session-observer-overlay.ts": [
       "66275459",
@@ -1553,26 +1553,26 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 140,
+      "line": 158,
       "sink": "selectorFrame",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 146,
+      "line": 164,
       "sink": "selectorRow",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 168,
-      "sink": "selectorProse",
+      "line": 202,
+      "sink": "selectorFrame",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 169,
-      "sink": "selectorFrame",
+      "line": 208,
+      "sink": "selectorProse",
       "entry": "model-family-provider-choices"
     },
     {
@@ -1997,25 +1997,25 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 598,
+      "line": 602,
       "sink": "selectorFrame",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 604,
+      "line": 608,
       "sink": "selectorRow",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 634,
+      "line": 638,
       "sink": "selectorFrame",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 640,
+      "line": 644,
       "sink": "selectorProse",
       "entry": "shared-selector-frame"
     },

@@ -837,10 +837,13 @@ export class SelectorController {
 			const session = this.ctx.session;
 			const sessionId = session.sessionId;
 			const current = () => this.ctx.session === session && session.sessionId === sessionId;
+			const resolvedScope = session.scopedModels.map(({ model }) => `${model.provider}/${model.id}`);
+			const launchScope = session.getModelPickerStatus().launchScope;
 			const selector = new ModelFamilySelectorComponent(this.ctx.ui, {
 				providers: this.#modelFamilyProviders(),
 				initialProvider: options?.initialProvider,
-				scope: session.scopedModels.map(({ model }) => `${model.provider}/${model.id}`),
+				scope: resolvedScope.length ? resolvedScope : (launchScope ?? []),
+				scopeUnavailable: !resolvedScope.length && !!launchScope?.length,
 				getStatus: () => session.getModelPickerStatus(),
 				getMode: id => session.settings.get(MODEL_FAMILIES[id].mode),
 				prepare: id => reviewModelFamily(session.modelRegistry, sessionId, id),

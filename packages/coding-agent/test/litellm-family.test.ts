@@ -437,7 +437,11 @@ test("family routing uses prior evidence without a classifier or speculative sta
 test("an explicit launch choice and scoped models suppress a restored family", async () => {
 	await withFamilyFixture(async ({ session, settings, registry, manager }) => {
 		await session.applyModelFamily(openaiFamily, { models }, true);
-		for (const config of [{ modelResolutionSource: "launch-flag" as const }, { scopedModels: [{ model: base }] }]) {
+		for (const config of [
+			{ modelResolutionSource: "launch-flag" as const },
+			{ scopedModels: [{ model: base }] },
+			{ launchModelScope: ["litellm/unavailable"] },
+		]) {
 			const reopened = await SessionManager.open(manager.getSessionFile()!);
 			const explicit = new AgentSession({
 				...config,
@@ -450,7 +454,7 @@ test("an explicit launch choice and scoped models suppress a restored family", a
 				expect(explicit.getRoutingStatus().profile).toBe("none");
 				expect(explicit.getRoutingModeSetting()).toBe("routing.mode");
 				expect(explicit.model).toBe(base);
-				if ("scopedModels" in config) {
+				if ("scopedModels" in config || "launchModelScope" in config) {
 					await expect(explicit.applyModelFamily(openaiFamily, { models }, true)).rejects.toThrow("scope");
 				} else {
 					await explicit.applyModelFamily(openaiFamily, { models }, true);
@@ -679,5 +683,13 @@ test("ChatGPT reviews entitled policy routes, commits the family, and resumes th
 				await fresh.dispose();
 			}
 		}
+	});
+});
+
+test("the picker reports a saved fixed default only when the user has configured one", async () => {
+	await withFamilyFixture(async ({ session, settings }) => {
+		expect(session.getModelPickerStatus().savedModel).toBeUndefined();
+		settings.setModelRole("default", "openai-codex/gpt-6-sol");
+		expect(session.getModelPickerStatus().savedModel).toBe("openai-codex/gpt-6-sol");
 	});
 });

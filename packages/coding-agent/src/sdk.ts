@@ -188,6 +188,8 @@ export interface CreateAgentSessionOptions {
 	startupModelSelector?: string;
 	/** CLI scope patterns whose models were absent from the local registry. */
 	startupScopePatterns?: string[];
+	/** The model scope explicitly requested by the CLI, even if discovery yields no matches. */
+	launchModelScope?: readonly string[];
 	/** Working directory for project-local discovery. Default: getProjectDir() */
 	cwd?: string;
 	/** Global config directory. Default: ~/.omp/agent */
@@ -2163,6 +2165,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			settings,
 			pythonKernelOwnerId,
 			scopedModels,
+			launchModelScope: options.launchModelScope,
 			allowSavedRoutingFamily: !hasExplicitModel && !options.startupScopePatterns && taskDepth === 0,
 			hasExistingSession,
 			promptTemplates,
