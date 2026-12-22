@@ -182,6 +182,7 @@ def traffic_table_totals(answer: str) -> list[tuple[str, str]]:
 
 def answer_fact_count(turn: Turn, answer: str) -> int:
     """Count independently verified answer facts."""
+    passages = [answer]
     if turn.traffic_totals is not None:
         totals = traffic_table_totals(answer)
         if totals:
@@ -191,8 +192,11 @@ def answer_fact_count(turn: Turn, answer: str) -> int:
                 for value, count in zip(pair, turn.traffic_totals, strict=True)
             )
             return len(turn.facts) if matches else 0
-        answer = PIPE_TABLE.sub("", answer)
-    return sum(bool(re.search(fact, answer, re.IGNORECASE)) for fact in turn.facts)
+        passages = PIPE_TABLE.split(answer)
+    return sum(
+        any(re.search(fact, passage, re.IGNORECASE) for passage in passages)
+        for fact in turn.facts
+    )
 
 
 class Lab:

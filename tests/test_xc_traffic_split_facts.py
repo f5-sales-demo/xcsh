@@ -38,3 +38,12 @@ class TrafficSplitFactsTests(unittest.TestCase):
         for answer, expected in examples:
             with self.subTest(answer=answer):
                 assert lab.answer_fact_count(turn, answer) == expected
+
+    def test_prose_label_does_not_bind_a_number_across_a_table(self) -> None:
+        """Keep excluded response breakdowns from joining unrelated prose."""
+        lab = importlib.import_module(
+            "scripts.installed_agent_acceptance.xc_api_live_lab"
+        )
+        turn = lab.Turn((r"before[\s\S]{0,50}23",), traffic_totals=(23, 91))
+        answer = "Before:\n| Code | Count |\n| --- | --- |\n| 200 | 4 |\n23 is the run number."
+        assert lab.answer_fact_count(turn, answer) == 0
