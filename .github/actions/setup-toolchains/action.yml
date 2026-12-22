@@ -67,6 +67,6 @@ runs:
         key: selected-zig-noindex-${{ runner.os }}-${{ runner.arch }}-${{ steps.selection.outputs.zig }}${{ env.XCSH_TOOLCHAIN_CACHE_SCOPE && format('-{0}-{1}', runner.environment, env.XCSH_TOOLCHAIN_CACHE_SCOPE) || (runner.os == 'macOS' && runner.arch == 'X64' && runner.environment == 'self-hosted' && '-rosetta' || '') }}
     - name: Set up Node
       if: contains(inputs.tools, 'node')
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: ${{ steps.selection.outputs.node }}
