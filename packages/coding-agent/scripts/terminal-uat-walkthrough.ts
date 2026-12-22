@@ -2538,9 +2538,19 @@ try {
 			"Close the provider-connected handoff without selecting a model",
 		);
 
+		const browseModels = async () => {
+			await wait(() => screen().includes("Browse individual models…"), "model family choices");
+			for (let attempt = 0; attempt < 2 && !/[❯>] Browse individual models/.test(screen()); attempt++) {
+				send("\x1b[B", "Move toward the individual catalog");
+				await writes;
+			}
+			send("\r", "Open the individual catalog");
+		};
+
 		const openModelReview = async (command: "/model", query: string, scope: "conversation" | "default" | "smol") => {
 			const requestsBeforeOpen = providerRequests.length;
-			send(`${command}\r`, `Open model browser through ${command}`);
+			send(`${command}\r`, `Open the model picker through ${command}`);
+			await browseModels();
 			await wait(
 				() => screen().includes("Choose a model") && screen().includes("Search all providers"),
 				"model browser",
@@ -2603,7 +2613,8 @@ try {
 			throw new Error("Confirmed conversation model and routing pin were not persisted");
 
 		const requestsBeforeNoopBrowser = providerRequests.length;
-		send("/model\r", "Reopen the model browser for an exact conversation no-op");
+		send("/model\r", "Reopen the model picker for an exact conversation no-op");
+		await browseModels();
 		await wait(
 			() => screen().includes("Choose a model") && screen().includes("Search all providers"),
 			"model browser for no-op",

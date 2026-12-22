@@ -56,6 +56,12 @@ async function harness() {
 			return "applied";
 		}),
 		getRoutingState: () => routingCoordinator.getStateMachine().getState(),
+		getModelPickerStatus: () => ({
+			model: session.model,
+			manualPin: session.getRoutingState().manualPin,
+			savedFamily: settings.inspectScopes("routing.defaultModelFamily").userValue,
+			savedModel: settings.inspectScopes("modelRoles").userValue.default,
+		}),
 		restoreRoutingState: vi.fn(),
 	};
 	let active: Component | undefined;
@@ -94,7 +100,7 @@ async function harness() {
 	const render = () => Bun.stripANSI(selector.render(100).join("\n"));
 	const chooseScope = () => {
 		press(enter, enter);
-		expect(render()).toContain("Use in this conversation");
+		expect(render()).toContain("Pin this model for this conversation");
 		expect(getApiKey).not.toHaveBeenCalled();
 	};
 	return {
@@ -111,6 +117,8 @@ async function harness() {
 		setModelTemporary,
 		showStatus,
 		showHookCustom,
+		controller,
+		getActive: () => active!,
 		openPicker,
 		press,
 		render,
@@ -122,6 +130,55 @@ async function harness() {
 const enter = "\r";
 const down = "\x1b[B";
 const escapeKey = "\x1b";
+
+test("scoped launches keep the family screen and disable both family previews", async () => {
+	const h = await harness();
+	h.controller.showModelSelector();
+	const selector = h.getActive();
+	const render = () => Bun.stripANSI(selector.render(55).join("\n"));
+	expect(render()).toContain("Anthropic · LiteLLM · Unavailable (--models)");
+	expect(render()).toContain("OpenAI · LiteLLM · Unavailable (--models)");
+	selector.handleInput?.(down);
+	selector.handleInput?.(enter);
+	expect(render()).toContain("Browse individual models…");
+	selector.handleInput?.("\x1b[A");
+	selector.handleInput?.(enter);
+	await Bun.sleep(0);
+	expect(render()).toContain("Showing models from --models scope");
+	selector.handleInput?.("\x06");
+	expect(render()).toContain("Search all providers");
+	selector.handleInput?.(escapeKey);
+	expect(render()).toContain("Saved for new conversations");
+	selector.handleInput?.(escapeKey);
+	expect(h.getActive()).not.toBe(selector);
+});
+
+test("the temporary picker opens directly on the individual catalog", async () => {
+	const h = await harness();
+	h.controller.showModelSelector({ temporaryOnly: true });
+	const selector = h.getActive();
+	await Bun.sleep(0);
+	selector.handleInput?.("\x06");
+	expect(Bun.stripANSI(selector.render(100).join("\n"))).toContain("Search all providers");
+});
+
+test.each([{ keys: [down] }, { keys: [down, down, enter] }])(
+	"reviews the saved family from either default action",
+	async ({ keys }) => {
+		const h = await harness();
+		h.settings.set("routing.defaultModelFamily", "litellm/anthropic");
+		h.chooseScope();
+		h.press(...keys, enter);
+		expect(h.render()).toContain("Anthropic · LiteLLM is saved for new conversations");
+		expect(h.getApiKey).not.toHaveBeenCalled();
+		h.press(escapeKey);
+		expect(h.settings.get("routing.defaultModelFamily")).toBe("litellm/anthropic");
+		h.press(enter, enter);
+		await Bun.sleep(0);
+		expect(h.settings.get("routing.defaultModelFamily")).toBe("none");
+		expect(h.settings.getModelRole("default")).toBe("google-vertex/gemini-2.5-pro");
+	},
+);
 
 test("one conversation choice persists once and preserves saved roles", async () => {
 	const h = await harness();

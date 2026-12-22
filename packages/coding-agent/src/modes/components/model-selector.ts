@@ -44,7 +44,9 @@ import {
 	LITELLM_MODEL_FAMILIES,
 	type LiteLLMFamilyId,
 	type LiteLLMFamilyModels,
+	type LiteLLMFamilyPreview,
 } from "../../routing/litellm-family";
+import type { AgentSession } from "../../session/agent-session";
 import { fuzzyFilter } from "../../utils/fuzzy";
 import { getProviderDisplayName } from "../controllers/provider-presentation";
 import { getTabBarTheme } from "../shared";
@@ -458,13 +460,31 @@ export interface ModelSelection {
 	/** Provider-wide context policy, present only for supported OpenAI routes. */
 	contextTier?: CodexContextTier;
 	role?: string;
+	reviewedDefaultFamily?: LiteLLMFamilyId | "none";
 }
-type FamilyPreview = { family: LiteLLMFamilyId; loading?: boolean; models?: LiteLLMFamilyModels; error?: string };
+type FamilyPreview = { family: LiteLLMFamilyId; loading: boolean; result?: LiteLLMFamilyPreview; error?: string };
 
 interface ModelFamilyPicker {
-	prepare(family: LiteLLMFamilyId): Promise<LiteLLMFamilyModels>;
+	getStatus(): ReturnType<AgentSession["getModelPickerStatus"]>;
+	isConfigured(family: LiteLLMFamilyId): boolean;
+	prepare(family: LiteLLMFamilyId): Promise<LiteLLMFamilyPreview>;
 	apply(family: LiteLLMFamilyId, models: LiteLLMFamilyModels): Promise<void>;
 }
+
+const FAMILY_CHOICES = [...LITELLM_FAMILY_IDS, "catalog"] as const;
+const ROUTING_MODE_LABELS = { auto: "Auto", shadow: "Shadow", off: "Routing off" } as const;
+const FAMILY_TIER_JOBS = {
+	"litellm/anthropic": {
+		utility: "Classify intent when needed",
+		balanced: "Answer ordinary requests",
+		frontier: "Handle complex turns",
+	},
+	"litellm/openai": {
+		utility: "Handle quick requests",
+		balanced: "Handle routine tasks",
+		frontier: "Handle complex turns",
+	},
+} as const;
 
 type RoleSelectCallback = (selection: ModelSelection) => boolean | undefined | Promise<boolean | undefined>;
 type CancelCallback = () => void;
@@ -524,50 +544,9 @@ export class ModelSelectorComponent extends Container {
 	}
 	override render(width: number): string[] {
 		const height = this.#tui.terminal?.rows ?? 24;
-		if (this.#familyPreview) {
-			const { family, models, error, loading } = this.#familyPreview;
-			const info = LITELLM_MODEL_FAMILIES[family];
-			const details = models
-				? LITELLM_FAMILY_TIERS.map(tier => {
-						const model = models[tier];
-						return selectorProse(`${info.tiers[tier]} · ${model.provider}/${model.id} · ${model.api}`);
-					})
-				: [];
-			return selectorFrame(
-				width,
-				height,
-				info.label,
-				loading ? "Checking the live LiteLLM catalog…" : "Apply to this conversation and save as the default.",
-				[],
-				details,
-				error ? [error] : [],
-				[selectorCancelHint()],
-				{
-					detailHeading: "Details",
-					actions: loading ? [] : [selectorProse(`${selectorKeys("confirm")}: ${models ? "apply" : "retry"}`)],
-				},
-			);
-		}
-		if (this.#familyIndex !== undefined) {
-			const inner = selectorFrameContentWidth(width);
-			const rows = LITELLM_FAMILY_IDS.map((family, i) =>
-				selectorRow([LITELLM_MODEL_FAMILIES[family].label], [inner - 2], i === this.#familyIndex),
-			);
-			return selectorFrame(
-				width,
-				height,
-				"Model families",
-				"Choose a family to preview its routes.",
-				[],
-				rows,
-				[],
-				[selectorCancelHint()],
-				{
-					actions: [selectorProse(`${selectorKeys("confirm")}: preview`)],
-					selectedBodyIndex: this.#familyIndex,
-				},
-			);
-		}
+		if (this.#familyPreview) return this.#renderFamilyPreview(width, height, this.#familyPreview);
+		if (this.#familyIndex !== undefined) return this.#renderFamilyChoices(width, height, this.#familyIndex);
+		if (this.#defaultReview && this.#menuItem) return this.#renderDefaultReview(width, height, this.#menuItem);
 		const inner = selectorFrameContentWidth(width);
 		const selected = this.#menuItem ?? this.#getSelectedItem();
 		const wide = width >= 80;
@@ -676,7 +655,7 @@ export class ModelSelectorComponent extends Container {
 			bodyHeading = wide ? "" : "Models";
 			actions = [
 				selectorProse(`Ctrl+R: refresh${this.#onLogin ? " · Ctrl+L: add provider" : ""}`),
-				...(this.#familyPicker ? [selectorProse("Ctrl+F: Model families")] : []),
+				...(this.#familyPicker && !this.#scopedModels.length ? [selectorProse("Ctrl+F: Model families")] : []),
 			];
 			const showProvider = wide && searching;
 			const widths = showProvider ? [inner - 42, 18, 18] : wide ? [inner - 24, 20] : [inner - 2];
@@ -908,6 +887,10 @@ export class ModelSelectorComponent extends Container {
 	#familyPicker?: ModelFamilyPicker;
 	#familyIndex?: number;
 	#familyPreview?: FamilyPreview;
+	#familyDetails = new SelectorDetailPager();
+	#catalogEntry?: "direct" | "from-families";
+	#catalogOpened = false;
+	#defaultReview?: LiteLLMFamilyId;
 	#onLogin?: () => void;
 	#currentThinkingLevel: ThinkingLevel = ThinkingLevel.Inherit;
 	#menuSelectedRole: string | null = null;
@@ -930,6 +913,7 @@ export class ModelSelectorComponent extends Container {
 			initialProvider?: string;
 			initialSelector?: string;
 			openInitialSelection?: boolean;
+			catalogEntry?: "direct" | "from-families";
 			currentThinkingLevel?: ThinkingLevel;
 			onLogin?: () => void;
 			familyPicker?: ModelFamilyPicker;
@@ -945,7 +929,8 @@ export class ModelSelectorComponent extends Container {
 		this.#onCancelCallback = onCancel;
 		this.#temporaryOnly = options?.temporaryOnly ?? false;
 		this.#onLogin = options?.onLogin;
-		this.#familyPicker = options?.familyPicker;
+		this.#familyPicker = this.#temporaryOnly ? undefined : options?.familyPicker;
+		this.#catalogEntry = options?.catalogEntry;
 		this.#initialProvider = options?.initialProvider;
 		this.#initialSelector = options?.initialSelector;
 		this.#openInitialSelection = options?.openInitialSelection ?? false;
@@ -971,7 +956,14 @@ export class ModelSelectorComponent extends Container {
 				this.#openMenu();
 			}
 		};
-		// Load models and do initial render
+		if (this.#familyPicker && !this.#catalogEntry) this.#familyIndex = this.#initialFamilyIndex();
+		else this.#openCatalog();
+	}
+
+	#openCatalog(): void {
+		this.#familyIndex = undefined;
+		if (this.#catalogOpened) return;
+		this.#catalogOpened = true;
 		this.#loadModels().then(() => {
 			if (this.#disposed) return;
 			this.#buildProviderTabs();
@@ -1693,6 +1685,7 @@ export class ModelSelectorComponent extends Container {
 		this.#menuItem = undefined;
 		this.#menuConnections = [];
 		this.#menuContextTier = undefined;
+		this.#defaultReview = undefined;
 		this.#updateList();
 	}
 
@@ -1700,14 +1693,118 @@ export class ModelSelectorComponent extends Container {
 		this.invalidate();
 	}
 
+	#initialFamilyIndex(): number {
+		const picker = this.#familyPicker!;
+		const { family, manualPin } = picker.getStatus();
+		if (manualPin || this.#scopedModels.length) return LITELLM_FAMILY_IDS.length;
+		if (family) return LITELLM_FAMILY_IDS.indexOf(family);
+		const configured = LITELLM_FAMILY_IDS.findIndex(candidate => picker.isConfigured(candidate));
+		return configured < 0 ? LITELLM_FAMILY_IDS.length : configured;
+	}
+
+	#renderFamilyChoices(width: number, height: number, selected: number): string[] {
+		const inner = selectorFrameContentWidth(width);
+		const { family, manualPin, launchModel, mode, model, pending, savedFamily, savedModel } =
+			this.#familyPicker!.getStatus();
+		const modelId = model ? `${model.provider}/${model.id}` : "No model";
+		const scoped = this.#scopedModels.length > 0;
+		const conversation = scoped
+			? `--models scope · ${modelId}`
+			: manualPin
+				? `Pinned · ${modelId}`
+				: launchModel
+					? `--model launch · ${modelId}`
+					: family
+						? `${LITELLM_MODEL_FAMILIES[family].label} · ${ROUTING_MODE_LABELS[mode]}`
+						: modelId;
+		const saved =
+			savedFamily === "none" ? (savedModel ?? "Automatic selection") : LITELLM_MODEL_FAMILIES[savedFamily].label;
+		const summary = [`This conversation · ${conversation}`, `Saved for new conversations · ${saved}`];
+		if (pending) summary.push("Model selection pending");
+		const wrapped = summary.flatMap(line => wrapTextWithAnsi(line, inner));
+		const summaryRows = Math.max(0, height - (height >= 12 ? 8 : 6));
+		const navigation = (wrapped.length <= summaryRows ? wrapped : summary).slice(0, summaryRows);
+		const rows = FAMILY_CHOICES.map((choice, index) => {
+			const label =
+				choice === "catalog"
+					? "Browse individual models…"
+					: `${LITELLM_MODEL_FAMILIES[choice].label}${scoped ? " · Unavailable (--models)" : ""}`;
+			return selectorRow([label], [inner - 2], index === selected);
+		});
+		return selectorFrame(
+			width,
+			height,
+			"Choose a model",
+			"",
+			navigation,
+			rows,
+			[],
+			height >= 6 ? [selectorCancelHint(this.#catalogEntry === "direct" ? "back" : "close")] : [],
+			{ selectedBodyIndex: selected },
+		);
+	}
+
+	#renderFamilyPreview(width: number, height: number, preview: FamilyPreview): string[] {
+		const { family, result, loading } = preview;
+		const info = LITELLM_MODEL_FAMILIES[family];
+		const mode = ROUTING_MODE_LABELS[this.#settings.get(info.mode)];
+		const inner = selectorFrameContentWidth(width);
+		const error = preview.error ?? result?.error;
+		const action = loading
+			? ""
+			: `${selectorKeys("confirm")}: ${error ? "Check routes again" : "Apply to this conversation and save as default"}`;
+		const footer = [action, selectorCancelHint()].filter(Boolean);
+		const details = loading
+			? ["Checking the live LiteLLM catalog…"]
+			: LITELLM_FAMILY_TIERS.flatMap(tier => {
+					const model = result?.models[tier];
+					const unavailable = result?.unavailable?.includes(tier) || !model;
+					return [
+						`${info.tiers[tier]} · ${FAMILY_TIER_JOBS[family][tier]}`,
+						model
+							? `${model.provider}/${model.id} · ${model.api}${unavailable ? " · Unqualified" : ""}`
+							: "No qualified route",
+					];
+				});
+		if (error) details.unshift(error);
+		const reserved = 5 + footer.flatMap(line => wrapTextWithAnsi(line, inner)).length;
+		const page = this.#familyDetails.render(details, inner, height - reserved - 1);
+		if (height > reserved + 1) footer.unshift(...this.#familyDetails.hint);
+		return selectorFrame(
+			width,
+			height,
+			info.label,
+			`Routing mode · ${mode}`,
+			[],
+			page.map(line => selectorProse(line)),
+			[],
+			footer,
+		);
+	}
+
+	#renderDefaultReview(width: number, height: number, item: ModelItem | CanonicalModelItem): string[] {
+		const family = LITELLM_MODEL_FAMILIES[this.#defaultReview!].label;
+		return selectorFrame(
+			width,
+			height,
+			"Replace the saved model family?",
+			`${family} is saved for new conversations.`,
+			[],
+			[selectorProse(`Save ${item.selector} as the fixed default and pin it for this conversation.`)],
+			this.#errorMessage ? [String(this.#errorMessage)] : [],
+			[`${selectorKeys("confirm")}: Replace saved family`, selectorCancelHint()],
+		);
+	}
+
 	async #prepareFamily(family: LiteLLMFamilyId): Promise<void> {
 		const picker = this.#familyPicker;
 		if (!picker) return;
 		const preview: FamilyPreview = { family, loading: true };
 		this.#familyPreview = preview;
+		this.#familyDetails.reset();
 		this.#tui.requestRender();
 		try {
-			preview.models = await picker.prepare(family);
+			preview.result = await picker.prepare(family);
 		} catch (error) {
 			preview.error = error instanceof Error ? error.message : String(error);
 		} finally {
@@ -1720,10 +1817,10 @@ export class ModelSelectorComponent extends Container {
 		const preview = this.#familyPreview;
 		if (!preview || !this.#familyPicker) return;
 		this.#applying = true;
+		this.#tui.requestRender();
 		try {
 			await this.#familyPicker.apply(preview.family, models);
 		} catch (error) {
-			preview.models = undefined;
 			preview.error = error instanceof Error ? error.message : String(error);
 			if (!this.#disposed) this.#tui.requestRender();
 		} finally {
@@ -1738,25 +1835,32 @@ export class ModelSelectorComponent extends Container {
 				this.#familyPreview = undefined;
 				this.#tui.requestRender();
 			} else if (!this.#familyPreview.loading && matchesSelectorKey(keyData, "confirm")) {
-				if (this.#familyPreview.models) void this.#applyFamily(this.#familyPreview.models);
-				else void this.#prepareFamily(this.#familyPreview.family);
+				const { family, result, error } = this.#familyPreview;
+				if (result && result.error === undefined && !error) void this.#applyFamily(result.models);
+				else void this.#prepareFamily(family);
+			} else if (matchesSelectorKey(keyData, "pageUp") || matchesSelectorKey(keyData, "pageDown")) {
+				this.#familyDetails.page(matchesSelectorKey(keyData, "pageUp") ? -1 : 1);
+				this.#tui.requestRender();
 			}
 			return;
 		}
 		if (this.#familyIndex !== undefined) {
 			if (getKeybindings().matches(keyData, "tui.select.cancel")) {
-				this.#familyIndex = undefined;
+				if (this.#catalogEntry === "direct") this.#openCatalog();
+				else this.#onCancelCallback();
 			} else if (matchesSelectorKey(keyData, "confirm")) {
-				void this.#prepareFamily(LITELLM_FAMILY_IDS[this.#familyIndex]);
+				const choice = FAMILY_CHOICES[this.#familyIndex];
+				if (choice === "catalog") this.#openCatalog();
+				else if (!this.#scopedModels.length) void this.#prepareFamily(choice);
 			} else if (matchesSelectorKey(keyData, "up") || matchesSelectorKey(keyData, "down")) {
 				const step = matchesSelectorKey(keyData, "up") ? -1 : 1;
-				this.#familyIndex = (this.#familyIndex + step + LITELLM_FAMILY_IDS.length) % LITELLM_FAMILY_IDS.length;
+				this.#familyIndex = (this.#familyIndex + step + FAMILY_CHOICES.length) % FAMILY_CHOICES.length;
 			}
 			this.#tui.requestRender();
 			return;
 		}
-		if (this.#familyPicker && !this.#isMenuOpen && matchesKey(keyData, "ctrl+f")) {
-			this.#familyIndex = 0;
+		if (this.#familyPicker && !this.#scopedModels.length && !this.#isMenuOpen && matchesKey(keyData, "ctrl+f")) {
+			this.#familyIndex = this.#initialFamilyIndex();
 			this.#tui.requestRender();
 			return;
 		}
@@ -1834,6 +1938,11 @@ export class ModelSelectorComponent extends Container {
 
 		// Escape or Ctrl+C - close selector
 		if (getKeybindings().matches(keyData, "tui.select.cancel")) {
+			if (this.#familyPicker && this.#catalogEntry !== "direct") {
+				this.#familyIndex = FAMILY_CHOICES.length - 1;
+				this.#tui.requestRender();
+				return;
+			}
 			if (this.#searchInput.getValue()) {
 				this.#searchInput.setValue("");
 				this.#applyTabFilter();
@@ -1852,6 +1961,15 @@ export class ModelSelectorComponent extends Container {
 	#handleMenuInput(keyData: string): void {
 		const selectedItem = this.#menuItem;
 		if (!selectedItem) return;
+		if (this.#defaultReview) {
+			if (matchesSelectorKey(keyData, "confirm")) void this.#handleSelect(selectedItem, this.#menuThinkingLevel);
+			else if (matchesSelectorKey(keyData, "cancel")) {
+				this.#defaultReview = undefined;
+				this.#errorMessage = undefined;
+				this.#updateMenu();
+			}
+			return;
+		}
 		if (
 			this.#menuStep === "thinking" &&
 			selectedItem.model.api === "anthropic-messages" &&
@@ -1931,7 +2049,7 @@ export class ModelSelectorComponent extends Container {
 					this.#menuStep = "role";
 					this.#menuSelectedIndex = 0;
 					this.#updateMenu();
-				} else void this.#handleSelect(selectedItem, this.#menuThinkingLevel);
+				} else this.#reviewOrSelect(selectedItem);
 				return;
 			}
 			if (this.#menuStep === "role") {
@@ -1939,7 +2057,7 @@ export class ModelSelectorComponent extends Container {
 				const action = this.#menuRoleActions[this.#menuSelectedIndex];
 				if (!action) return;
 				this.#menuSelectedRole = action.role;
-				void this.#handleSelect(selectedItem, this.#menuThinkingLevel);
+				this.#reviewOrSelect(selectedItem);
 				return;
 			}
 		}
@@ -1992,9 +2110,25 @@ export class ModelSelectorComponent extends Container {
 	}
 
 	#scopeActions(): string[] {
-		return this.#temporaryOnly
-			? ["Use in this conversation"]
-			: ["Use in this conversation", "Save as default", "Assign to role…"];
+		const pin = "Pin this model for this conversation";
+		return this.#temporaryOnly ? [pin] : [pin, "Save as default", "Assign to role…"];
+	}
+
+	#isChoosingDefault(): boolean {
+		return this.#menuScope === "default" || (this.#menuScope === "role" && this.#menuSelectedRole === "default");
+	}
+
+	#reviewOrSelect(item: ModelItem | CanonicalModelItem): void {
+		if (this.#isChoosingDefault()) {
+			const family = this.#settings.inspectScopes("routing.defaultModelFamily").userValue;
+			if (family !== "none") {
+				this.#defaultReview = family;
+				this.#errorMessage = undefined;
+				this.#updateMenu();
+				return;
+			}
+		}
+		void this.#handleSelect(item, this.#menuThinkingLevel);
 	}
 
 	#recoverUnavailableConnection(item: ModelItem | CanonicalModelItem): boolean {
@@ -2013,13 +2147,14 @@ export class ModelSelectorComponent extends Container {
 			return;
 		}
 		const selection: ModelSelection = {
-			scope: this.#menuScope === "role" && this.#menuSelectedRole === "default" ? "default" : this.#menuScope,
+			scope: this.#isChoosingDefault() ? "default" : this.#menuScope,
 			model: item.model,
 			selector: item.selector,
 			thinkingLevel,
 			...(item.model.api === "anthropic-messages" ? { thinkingDisplay: this.#menuThinkingDisplay } : {}),
 			...(this.#menuContextTier ? { contextTier: this.#menuContextTier } : {}),
 			...(this.#menuScope === "role" ? { role: this.#menuSelectedRole! } : {}),
+			...(this.#isChoosingDefault() ? { reviewedDefaultFamily: this.#defaultReview ?? "none" } : {}),
 		};
 		this.#applying = true;
 		try {
