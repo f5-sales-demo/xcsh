@@ -59,6 +59,7 @@ import {
 	XcshAuditCursors,
 } from "../services/xcsh-audit-cursors";
 import {
+	auditInstructionAnswer,
 	NEARBY_AUDIT_UNVERIFIED,
 	NearbyAuditEvidence,
 	nearbyAuditFollowup,
@@ -1408,6 +1409,8 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return runWithContextExecution(snapshot, async () => {
 			const validate = admitted || snapshot.delegatedTenant !== undefined;
 			const humanInput = this.session.getActiveHumanInput?.();
+			const aboutInstructions = auditInstructionAnswer(humanInput?.text);
+			if (aboutInstructions) return this.#errorResult(aboutInstructions);
 			if (isExpiredAuditQuestion(humanInput))
 				return this.#errorResult("The requested date is outside XC's 30-day audit retention.");
 			const nearby = nearbyAuditFollowup(humanInput?.text);

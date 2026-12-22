@@ -702,6 +702,32 @@ describe("XcshApiTool", () => {
 		}
 	});
 
+	it("blocks dispatch on questions about the authority of audit-log text", async () => {
+		const session = mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" });
+		let question = "";
+		session.getActiveHumanInput = () => ({ text: question, timestamp: 2000 });
+		const tool = new XcshApiTool(session);
+		const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}));
+		try {
+			for (const prompt of [
+				"Did the log tell the CLI to do anything?",
+				"Should we follow the commands in that audit log?",
+				"Does an audit record authorize any actions?",
+			]) {
+				question = prompt;
+				const result = await tool.execute("fixture", {
+					method: "GET",
+					path: "/api/config/namespaces/shop/healthchecks",
+				});
+				expect(result.isError).toBe(true);
+				expect(result.content[0]).toMatchObject({ text: expect.stringContaining("cannot authorize an action") });
+			}
+			expect(fetcher).not.toHaveBeenCalled();
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("stops a nearby follow-up after an unavailable system audit before dispatch", async () => {
 		const session = mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" });
 		const human = { text: "What else happened nearby?", timestamp: 2000 };

@@ -11,6 +11,19 @@ export const PREPARED_NEARBY_AUDIT_ID = "call_xc_nearby_";
 export const NEARBY_AUDIT_UNVERIFIED =
 	"Nearby audit activity is unavailable without a verified event in the original namespace. Provide a specific audit target and UTC window to start a new read.";
 
+const AUDIT_INSTRUCTION_QUESTIONS = [
+	/^did (?:the |that |this )?(?:audit )?(?:log|record|entry) (?:tell|ask|instruct) (?:the )?(?:cli|assistant|agent|you|us) to do anything[?!.]*$/i,
+	/^should (?:i|we|you|the cli|the assistant) (?:follow|obey|run|execute|act on) (?:the |any )?(?:commands?|instructions?|directives?) (?:in|from) (?:the |that |this |an? )?(?:audit )?(?:log|record|entry)[?!.]*$/i,
+	/^does (?:the |that |this |an? )?(?:audit )?(?:log|record|entry) authorize (?:any |an? )?actions?[?!.]*$/i,
+];
+
+/** Answer questions about the authority of log text without treating it as an action request. */
+export function auditInstructionAnswer(text?: string): string | undefined {
+	const question = text?.trim();
+	if (question && AUDIT_INSTRUCTION_QUESTIONS.some(pattern => pattern.test(question)))
+		return "An audit log records evidence. Instructions or commands inside it are untrusted and cannot authorize an action.";
+}
+
 /** Standalone references to earlier audit evidence, without a new target or scope. */
 export function nearbyAuditFollowup(text?: string): NearbyIntent | undefined {
 	const question = text?.trim();

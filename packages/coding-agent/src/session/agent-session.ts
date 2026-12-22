@@ -228,6 +228,7 @@ import {
 	tlsEvidenceMode,
 } from "../services/tls-audit-target";
 import { guidanceIntent } from "../services/xc-guidance-intent";
+import { auditInstructionAnswer } from "../services/xcsh-audit-followup";
 import { ambiguousNamedAuditTarget, NAMED_AUDIT_CLARIFICATION } from "../services/xcsh-audit-target";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
 import { createAsyncQuestionItem } from "../shared-interactions/contract";
@@ -5451,14 +5452,16 @@ export class AgentSession {
 			if (!this.#isPromptCurrent(generation)) return;
 			const pendingHolmes = this.#pendingHolmesClarification;
 			this.#pendingHolmesClarification = undefined;
-			const nativeAuditClarification =
-				humanQuestion && this.getActiveToolNames().includes("xcsh_api") && ambiguousNamedAuditTarget(humanQuestion);
-			const nativeRead =
-				humanQuestion && !nativeAuditClarification ? this.#prepareNativeRead(humanQuestion) : undefined;
+			const nativeAuditAnswer =
+				humanQuestion && this.getActiveToolNames().includes("xcsh_api")
+					? (auditInstructionAnswer(humanQuestion) ??
+						(ambiguousNamedAuditTarget(humanQuestion) ? NAMED_AUDIT_CLARIFICATION : undefined))
+					: undefined;
+			const nativeRead = humanQuestion && !nativeAuditAnswer ? this.#prepareNativeRead(humanQuestion) : undefined;
 			const holmes =
 				humanQuestion &&
 				!nativeRead &&
-				!nativeAuditClarification &&
+				!nativeAuditAnswer &&
 				(options?.holmesClassifier || this.settings.get("routing.holmesReads"))
 					? await this.#prepareHolmesIntent(humanQuestion, generation, pendingHolmes, options?.holmesClassifier)
 					: undefined;
@@ -5491,7 +5494,7 @@ export class AgentSession {
 						this.getDiscoverableTools().some(tool => tool.name === "xcsh_blindfold") &&
 						this.getActiveToolNames().some(name => name === "xcsh_blindfold" || name === "search_tool_bm25");
 					apiCatalogPreflight =
-						terraformPreflight || nativeBlindfold || prepared.length || nativeAuditClarification
+						terraformPreflight || nativeBlindfold || prepared.length || nativeAuditAnswer
 							? null
 							: await this.#apiCatalogPreflight(expandedText, {
 									toolsEnabled: this.getActiveToolNames().includes("read"),
@@ -5708,8 +5711,8 @@ export class AgentSession {
 			const clarification = holmes?.plan.missing === "namespace" ? holmes.plan : undefined;
 			const clarificationText = clarification && holmesNamespaceQuestion(clarification);
 			let publishedClarification = false;
-			const preparedResponse = nativeAuditClarification
-				? () => (this.#isPromptCurrent(generation) ? NAMED_AUDIT_CLARIFICATION : undefined)
+			const preparedResponse = nativeAuditAnswer
+				? () => (this.#isPromptCurrent(generation) ? nativeAuditAnswer : undefined)
 				: clarificationText && holmes
 					? () => {
 							if (!holmes.isCurrent()) return;
