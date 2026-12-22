@@ -21,6 +21,10 @@ import { prompt } from "@f5-sales-demo/pi-utils";
 import { validateXcshApiCredentials } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 import { type Static, Type } from "@sinclair/typebox";
+import {
+	HTTP_LOAD_BALANCER_RESPONSE_FORMATS,
+	hasInvalidHttpLoadBalancerResponseFormat,
+} from "../internal-urls/http-load-balancer-get";
 import { mutationContract, objectValue } from "../internal-urls/immutable-selection";
 import xcshApiDescription from "../prompts/tools/xcsh-api.md" with { type: "text" };
 import { SecretObfuscator } from "../secrets";
@@ -285,6 +289,7 @@ export interface XcshApiToolDetails {
 	mutationOutcome?: MutationOutcome;
 	createOutcome?: CreateOutcome;
 	writeAttempted?: false;
+	invalidQueryParameter?: "response_format";
 	mutationReadback?: MutationReadback;
 	queryCoverage?: string[];
 	traffic?: XcshTrafficReport;
@@ -1121,7 +1126,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		};
 	}
 
-	#statusGuidance(status: number, path: string, readOnly: boolean): string | null {
+	#statusGuidance(status: number, path: string, method: XcshApiParams["method"]): string | null {
 		const ctx = this.#contextEnv.getContextName();
 		const ctxHint = ctx ? ` (context: \`${ctx}\`)` : "";
 		switch (status) {
@@ -1135,10 +1140,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				return `Endpoint or resource not found${location}${ctxHint}. Verify the API path and resource name.`;
 			}
 			case 409:
-				if (readOnly) return "Check the query parameters and retry with a valid request.";
+				if (method === "GET" || xcshQueryKind(method, path))
+					return "Check the query parameters and retry with a valid request.";
 				return `Resource already exists${ctxHint}. Use PUT to replace the existing resource, or DELETE it first before creating a new one.`;
 			case 400:
-				return `Bad request${ctxHint}. Check the payload for missing required fields or invalid values.`;
+				return method === "GET"
+					? `Bad request${ctxHint}. Check the query parameters for invalid values.`
+					: `Bad request${ctxHint}. Check the payload for missing required fields or invalid values.`;
 			case 422:
 				return `Validation failed${ctxHint}. The request payload has field-level errors — check the message above.`;
 			case 429:
@@ -1454,6 +1462,28 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				}
 			} catch {
 				return this.#errorResult("Request path is outside the supported managed tenant API scope.");
+			}
+		}
+		if (params.method === "GET" || effectivePaths?.length) {
+			for (const requested of requestPaths) {
+				const resolved = resolvePath(requested);
+				const url = URL.parse(resolved, "https://xcsh.invalid");
+				if (!url || !hasInvalidHttpLoadBalancerResponseFormat(url)) continue;
+				return this.#errorResult(
+					"Invalid response_format for an HTTP load balancer GET. Omit it for a standard read or supply exactly one supported value: " +
+						HTTP_LOAD_BALANCER_RESPONSE_FORMATS.join(", ") +
+						". No request was sent.",
+					{
+						method: "GET",
+						status: 0,
+						requestId: "",
+						url: apiBase + resolved,
+						resolvedPath: xcshDisplayPath(resolved),
+						contextScope: contextLabel,
+						scope: xcshRequestScope(admitted, [resolved]),
+						invalidQueryParameter: "response_format",
+					},
+				);
 			}
 		}
 		if (params.contextName !== undefined && validateAdmitted) {
@@ -1970,7 +2000,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				reversedTelemetryTimeRange(resolvedPayload);
 			const guidance = invalidWindow
 				? "Set start_time at or before end_time."
-				: this.#statusGuidance(response.status, resolvedDisplayPath, params.method === "GET" || !!query);
+				: this.#statusGuidance(response.status, resolvedDisplayPath, params.method);
 			if (guidance) {
 				if (
 					params.method === "PUT" &&

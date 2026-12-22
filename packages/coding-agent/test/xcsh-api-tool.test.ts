@@ -72,7 +72,70 @@ describe("XcshApiTool", () => {
 		},
 	);
 
-	it.each([200, 404])("grounds a named configuration GET in its HTTP outcome (%s)", async status => {
+	it("blocks invalid named load balancer response formats before any single or batch dispatch", async () => {
+		const named = "/api/config/namespaces/{namespace}/http_loadbalancers/shop";
+		const fixtureFetch = spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(async () => Response.json({ fixture: true }), { preconnect: () => {} }),
+		);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" }),
+				cacheDir,
+			);
+			const settings = { method: "GET", params: { namespace: "lab" }, fresh: true } as const;
+			for (const value of ["REPLACE", "GET_RSP_FORMAT_GET_SPEC", "", "GET_RSP_FORMAT_READ&response_format=4"]) {
+				const path = `${named}?response_format=${value}`;
+				for (const input of [{ path }, { paths: [named, path] }]) {
+					const result = await tool.execute("bad-load-balancer-format", { ...settings, ...input });
+					expect(result.isError).toBe(true);
+					expect(result.details).toMatchObject({
+						invalidQueryParameter: "response_format",
+						requestId: "",
+						status: 0,
+					});
+					expect(result.content[0]).toMatchObject({
+						type: "text",
+						text: expect.stringContaining("GET_RSP_FORMAT_READ"),
+					});
+				}
+			}
+			expect(fixtureFetch).not.toHaveBeenCalled();
+		} finally {
+			fixtureFetch.mockRestore();
+		}
+	});
+
+	it("preserves valid forms and leaves other route contracts on their existing dispatch path", async () => {
+		const named = "/api/config/namespaces/lab/http_loadbalancers/shop";
+		const dispatched: string[] = [];
+		const fetch = async (input: string | URL | Request) => {
+			const url = new URL(String(input));
+			dispatched.push(url.pathname + url.search);
+			return Response.json({ metadata: { namespace: "lab", name: "shop" }, spec: {} });
+		};
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation(Object.assign(fetch, { preconnect: () => {} }));
+		try {
+			const tool = new XcshApiTool(
+				mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" }),
+				cacheDir,
+			);
+			const paths = [
+				named,
+				`${named}?response_format=GET_RSP_FORMAT_READ`,
+				`${named}?response_format=4`,
+				"/api/config/namespaces/lab/origin_pools/shop?response_format=REPLACE",
+			];
+			for (const path of paths) {
+				const result = await tool.execute("load-balancer-format", { method: "GET", path, fresh: true });
+				expect(result.details?.status).toBe(200);
+			}
+			expect(dispatched).toEqual(paths);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it.each([200, 400, 404])("grounds a named configuration GET in its HTTP outcome (%s)", async status => {
 		const endpoint = "/api/config/namespaces/forge/http_loadbalancers/workshop";
 		const fixtureFetch = async (_input: string | URL | Request, options?: RequestInit) =>
 			options?.method === "HEAD" ? new Response(null) : Response.json({ fixture: true }, { status });
@@ -86,6 +149,12 @@ describe("XcshApiTool", () => {
 			);
 			const result = await tool.execute("configuration-evidence", { method: "GET", path: endpoint });
 			expect(result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining(String(status)) });
+			if (status === 400) {
+				expect(result.content[0]).toMatchObject({
+					type: "text",
+					text: expect.stringContaining("Check the query parameters"),
+				});
+			}
 			expect(result.content[1]).toMatchObject({
 				type: "text",
 				text: expect.stringContaining(

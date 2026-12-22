@@ -147,6 +147,24 @@ describe("API Catalog Resolver", () => {
 		expect(result.content).toContain("$XCSH_NAMESPACE");
 	});
 
+	it("shows the pinned load balancer response formats in compact catalog output", async () => {
+		const category = testCatalogData["http-loadbalancer"];
+		const operation = {
+			...category.operations[0],
+			method: "GET",
+			path: "/api/config/namespaces/{namespace}/http_loadbalancers/{name}",
+			parameters: [{ name: "response_format", in: "query" as const, required: false, type: "string" }],
+		};
+		const resolver = createApiCatalogResolver(testCatalogIndex, testCategorySummaries, {
+			...testCatalogData,
+			"http-loadbalancer": { ...category, operations: [operation] },
+		});
+		const result = await resolver.resolve(parseUrl("xcsh://api-catalog/http-loadbalancer?compact=true"));
+		expect(result.content).toContain("GET_RSP_FORMAT_READ");
+		expect(result.content).toContain("GET_RSP_FORMAT_FOR_REPLACE");
+		expect(result.content).not.toContain("GET_RSP_FORMAT_GET_SPEC");
+	});
+
 	it("renders minimum payload when present", async () => {
 		const cat: ApiCatalogCategory = {
 			name: "test-resources",

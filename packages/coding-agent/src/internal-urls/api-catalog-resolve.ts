@@ -18,6 +18,7 @@ import type {
 } from "./api-catalog-types";
 import { API_SPEC_DATA } from "./api-spec-index.generated";
 import { type ApiSpecDomainResource, type ApiSpecIndex, normalizeApiPath } from "./api-spec-types";
+import { HTTP_LOAD_BALANCER_GET_PATH, HTTP_LOAD_BALANCER_RESPONSE_FORMATS } from "./http-load-balancer-get";
 import { formatImmutableGroups, mutationContract } from "./immutable-selection";
 import { formatMapConstraints, type MapConstraints } from "./map-constraints";
 import { PUBLIC_CITATION_SOURCES } from "./public-citation-destinations.generated";
@@ -397,6 +398,15 @@ function renderCatalogDetail(cat: ApiCatalogCategory, options?: { compact?: bool
 			for (const p of op.parameters) {
 				sections.push(`| ${p.name} | ${p.in} | ${p.required ? "yes" : "no"} | ${p.type} | ${p.default ?? ""} |`);
 			}
+		}
+
+		if (
+			op.method.toUpperCase() === "GET" &&
+			normalizeApiPath(op.path) === HTTP_LOAD_BALANCER_GET_PATH &&
+			HTTP_LOAD_BALANCER_RESPONSE_FORMATS.length
+		) {
+			const values = HTTP_LOAD_BALANCER_RESPONSE_FORMATS.map(value => `\`${value}\``).join(", ");
+			sections.push("", `Omit \`response_format\` for a standard configuration read. Supported names: ${values}.`);
 		}
 
 		if (!op.minimumPayload && op.bodySchema) {

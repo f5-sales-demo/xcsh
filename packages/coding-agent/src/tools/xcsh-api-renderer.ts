@@ -203,6 +203,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 		[outcome, tone] = ["Created · quota warning", "warning"];
 	else if (alreadyAbsent) outcome = "Already absent";
 	else if (skipped || blocked) [outcome, tone] = ["Write blocked", "error"];
+	else if (d?.invalidQueryParameter) [outcome, tone] = ["Invalid query", "error"];
 	else if (mutation?.outcome === "verified" && mutation.dispatch.disposition === "ambiguous")
 		[outcome, tone] = [method === "DELETE" ? "Absence verified" : "Settings verified", "warning"];
 	else if (readback?.outcome === "verified") outcome = method === "DELETE" ? "Absence verified" : "Settings verified";
@@ -596,7 +597,13 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 			} else {
 				add(d ? "Request evidence" : "Requested operation", [
 					...(method && path ? [`${method} ${path}`] : []),
-					...(status && !skipped ? [`HTTP ${status}`] : d && !skipped ? ["No HTTP response"] : []),
+					...(d?.invalidQueryParameter
+						? ["Blocked before sending"]
+						: status && !skipped
+							? [`HTTP ${status}`]
+							: d && !skipped
+								? ["No HTTP response"]
+								: []),
 					...(d?.requestId && !skipped ? [`Request ID: ${d.requestId}`] : []),
 					...(d?.errorCodeLabel ? [`Error code: ${d.errorCodeLabel}`] : []),
 					...(d?.retried ? ["Retries: 1"] : d?.cacheHit ? ["Cache hit"] : []),
