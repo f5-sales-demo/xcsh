@@ -10,6 +10,7 @@ An explicit creator for this tenant takes precedence. Use `expandDiscovery: fals
 
 Read schemas at `xcsh://api-catalog/?resource={resource_name}&compact=true`. Use documented `/api/…` paths.
 A configuration GET reads the given path. Set `expandDiscovery: true` for namespace discovery.
+For named HTTP load balancer GETs, omit `response_format` unless you need a specific form. Use the catalog's documented enum for that form.
 Report observed configuration. Runtime listener state, health, DNS and reachability require separate observations. Mark requested values unverified after failed or cancelled reads. A successful empty response confirms zero.
 
 Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` and UTC.

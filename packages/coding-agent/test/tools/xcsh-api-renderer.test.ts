@@ -41,6 +41,26 @@ function paint(result: Result, expanded: boolean, width = 120): string[] {
 	return rows;
 }
 
+it("shows bounded response-format evidence on failed GETs", () => {
+	const path = "/api/config/namespaces/lab/http_loadbalancers/shop";
+	const failed = fixture(`${path}?response_format=GET_RSP_FORMAT_GET_SPEC&token=query-secret`, {}, { status: 400 });
+	const expanded = paint(failed, true).join("\n");
+	expect(expanded).toContain("response_format: GET_RSP_FORMAT_GET_SPEC");
+	expect(expanded).not.toContain("query-secret");
+
+	const blocked = fixture(
+		`${path}?response_format=REPLACE`,
+		{},
+		{ status: 0, requestId: "", invalidQueryParameter: "response_format" },
+		true,
+	);
+	expect(paint(blocked, false).join("\n")).toContain("Invalid query");
+	const evidence = paint(blocked, true).join("\n");
+	expect(evidence).toContain("Blocked before sending");
+	expect(evidence).toContain("response_format: REPLACE");
+	expect(evidence).not.toContain("No HTTP response");
+});
+
 describe.each([36, 76, 120])("XC API at %i columns", width => {
 	it("keeps one line before and after a write and surfaces its verified outcome", () => {
 		const args = { method: "POST", path: collection, payload: { metadata: { name: "checkout-ready" } } };

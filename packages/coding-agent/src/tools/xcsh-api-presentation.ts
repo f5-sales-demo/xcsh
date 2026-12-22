@@ -180,6 +180,16 @@ export function apiRequestEvidence(url: string | undefined, payload: unknown): s
 		if (value !== undefined && value !== null && (key !== "search_after" || typeof value === "boolean"))
 			request[key] = value;
 	}
+	const formats = params?.getAll("response_format") ?? [];
+	const [format] = formats;
+	if (format !== undefined) {
+		request.response_format =
+			formats.length > 1
+				? "Multiple values supplied"
+				: /^(?:[A-Z][A-Z0-9_]{0,63}|[0-9]{1,10})$/.test(format)
+					? format
+					: "Invalid value";
+	}
 	const filter = scalar(fields?.query ?? fields?.filter ?? params?.get("filter") ?? params?.get("query"));
 	if (filter) {
 		const recognized = [
