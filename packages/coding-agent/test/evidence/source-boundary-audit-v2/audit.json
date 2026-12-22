@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "bb8886307180b4ea1a1946269f53498d3fdbe351",
-  "fingerprint": "5c5f92dc963deeb4b0deb5ac856f0087282caac74bccc9a82a88e770df48bec0",
+  "revision": "531b4b2ea63bbfaa1012c87d73095d49944e6861",
+  "fingerprint": "0ddaa273bc202fc6b4504203cdca102e3739cbcea200d971252b5fd26f502688",
   "counts": {
     "total": 277,
     "components": 121,
@@ -11168,7 +11168,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "3298246936a54c1864692ce3077b53b20a5b35646549c8ede16b252468e8ca43",
+      "sha256": "c6b43543d52bed0b8eefe34af4a48bfba2af8bae78a9fce42eca8bfebf4082fb",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -11498,7 +11498,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "sessions",
-      "sha256": "712c33eb5b288215657a84cce735ba3dac91e628302dc7bcf70b0f3155042461",
+      "sha256": "2d5e14cef4d7663f35691c669fb2979dd963b466c725dcb1f196ab83a6c60357",
       "exports": [
         "AssistantCheckpointEntry",
         "AutomaticTitleState",
@@ -13344,7 +13344,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "e94df405b6904b3862aab974b8eee3067ea758fc8a010384b511f41ebf625967",
+      "sha256": "52e7f49353628b6d5888a1df392a80348f2449cf4157a00fc471daef3f684bbc",
       "exports": [
         "ReadTool",
         "ReadToolDetails",
