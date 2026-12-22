@@ -432,7 +432,7 @@ def add_counting_cases(lab, now, explicit_window, cases, blocked):
             counts = AuditRecordCounts.from_response(aggregation, "qa")
             cases["aggregation"] = (
                 (
-                    f"Count audit log records by recorded USER in {scope} during {time_window}. Include all audit log records in the total and report whether bucket coverage is complete or partial.",
+                    f"Count audit log records by recorded USER in {scope} during {time_window}. Show every returned bucket with its recorded account label and count in a compact table. Include the total and report whether bucket coverage is complete or partial.",
                 ),
                 (
                     AuditRecordsTurn(
