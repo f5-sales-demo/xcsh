@@ -283,7 +283,7 @@ describe("release npm backfill workflow contract", () => {
 		expect(publishJob).toContain("runs-on: ubuntu-22.04");
 		expect(publishJob).toContain("timeout-minutes: 90");
 		expect(publishJob).toContain("id-token: write");
-		expect(publishJob).toContain("actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1");
+		expect(publishJob).toContain("actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce");
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
 		expect(publishJob).toContain("node-version: ${{ env.NODE_VERSION }}");
 		expect(publishJob).toContain("bash scripts/ci-install-release-npm.sh");
@@ -295,7 +295,7 @@ describe("release npm backfill workflow contract", () => {
 		expect(backfillWorkflow).toContain("runs-on: ubuntu-22.04");
 		expect(backfillWorkflow).toContain("timeout-minutes: 90");
 		expect(backfillWorkflow).toContain("id-token: write");
-		expect(backfillWorkflow).toContain("actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1");
+		expect(backfillWorkflow).toContain("actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce");
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
 		expect(backfillWorkflow).toContain("node-version: ${{ env.NODE_VERSION }}");
 		expect(backfillWorkflow).toContain("bash scripts/ci-install-release-npm.sh");

@@ -215,17 +215,18 @@ class ToolchainSelectionTests(unittest.TestCase):
         self.assertIn(archive, assets)
         self.assertEqual(len(urls), 2)
 
-    def test_latest_stable_excludes_prereleases(self):
-        self.assertEqual(
-            MODULE.latest_node(
-                [
-                    {"version": "v27.0.0-alpha.2"},
-                    {"version": "v26.14.0"},
-                    {"version": "v26.13.0"},
-                ]
-            ),
-            "26.14.0",
-        )
+    def test_node_resolves_the_declared_release_without_querying_latest(self):
+        version = MODULE.project_node_version()
+        digest = "a" * 64
+        archive = f"node-v{version}-linux-x64.tar.xz"
+
+        def fetch(url):
+            self.assertEqual(url, f"https://nodejs.org/dist/v{version}/SHASUMS256.txt")
+            return f"{digest}  {archive}\n".encode()
+
+        self.assertEqual(MODULE.resolve_node(fetch), (version, {archive: digest}))
+
+    def test_latest_stable_zig_excludes_prereleases(self):
         self.assertEqual(
             MODULE.latest_zig({"master": {}, "0.17.1": {}, "0.16.0": {}}), "0.17.1"
         )
@@ -289,7 +290,7 @@ class ToolchainSelectionTests(unittest.TestCase):
         selection = {
             "schemaVersion": 1,
             "bun": "1.4.5",
-            "node": "26.14.0",
+            "node": MODULE.project_node_version(),
             "rust": "1.100.1",
             "zig": "0.17.1",
             "assets": {
@@ -328,6 +329,18 @@ class ToolchainSelectionTests(unittest.TestCase):
                 )
                 resolve.assert_called_once_with(forbidden, "1.5.0")
             self.assertEqual(json.loads(path.read_text()), refreshed)
+
+            path.write_text(json.dumps(selection))
+            with patch.object(MODULE, "project_node_version", return_value="99.0.0"):
+                self.assertEqual(
+                    MODULE.load_or_resolve(
+                        path, forbidden, bun="1.4.5", require_existing=True
+                    ),
+                    selection,
+                )
+                with patch.object(MODULE, "resolve", return_value=refreshed) as resolve:
+                    MODULE.load_or_resolve(path, forbidden, bun="1.4.5")
+                    resolve.assert_called_once_with(forbidden, "1.4.5")
 
     def test_modified_selection_is_rejected(self):
         with self.assertRaises(ValueError):
