@@ -587,22 +587,24 @@ def case_pane(args, lab, root):
         "os.execve(sys.argv[2], sys.argv[2:], launch_environment)\n"
     )
     (root / ".zshrc").write_text("print -r -- 'xcsh QA shell ready'\n")
+    workspace = json.loads(herdr("pane", "current", "--current"))["result"]["pane"][
+        "workspace_id"
+    ]
     pane = json.loads(
         herdr(
-            "pane",
-            "split",
-            "--current",
-            "--direction",
-            "right",
-            "--ratio",
-            "0.44",
+            "tab",
+            "create",
+            "--workspace",
+            workspace,
             "--cwd",
             str(root),
+            "--label",
+            "XC acceptance",
             "--env",
             f"ZDOTDIR={root}",
             "--no-focus",
         )
-    )["result"]["pane"]["pane_id"]
+    )["result"]["root_pane"]["pane_id"]
     try:
         wait(
             lambda: "xcsh QA shell ready" in screen(pane),

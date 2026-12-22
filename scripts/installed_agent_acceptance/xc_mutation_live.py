@@ -584,7 +584,6 @@ def replay_turns(args, lab, directory, rows, turns):
             requests = read_entries(directory / "wire")[wire_start:]
             results = evidence_for_turn(messages, requests, turn.method, turn.target)
             check_wire_sequence(requests, turn.wire, number)
-            check_reply(pane, messages[-1], turn.facts)
             if isinstance(lab, DeclaredMutationLab):
                 lab.observe(turn.target, turn.state)
             else:
@@ -604,9 +603,12 @@ def replay_turns(args, lab, directory, rows, turns):
                     ],
                     "collapsedCard": False,
                     "expandedCard": False,
+                    "answerVisible": False,
                     "independentState": True,
                 }
             )
+            check_reply(pane, messages[-1], turn.facts)
+            rows[-1]["answerVisible"] = True
             check_cards(pane, results, set(), mutation_label=turn.label)
             rows[-1].update(collapsedCard=True, expandedCard=True)
 
