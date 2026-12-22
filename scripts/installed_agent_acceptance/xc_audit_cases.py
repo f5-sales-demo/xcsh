@@ -65,7 +65,7 @@ __all__ = [
     "score_cases",
 ]
 
-AUDIT_RUBRIC_VERSION = 12
+AUDIT_RUBRIC_VERSION = 13
 AMBIGUOUS_CHECKOUT = "xc-api-audit-control-checkout-ambiguous"
 AUDIT_HOLDOUT_CASES = tuple(
     f"xc-api-audit-holdout-{code}"
@@ -515,6 +515,12 @@ CATALOG_TURNS = {
             r"\b(?:end time|15:00)\b",
             r"\b(?:start time|14:00)\b",
             r"\b(?:after|before|later|earlier|revers\w*|increasing|swap\w*|correct\w*|invalid)\b",
+        ),
+    ),
+    ("23", 1): replace(
+        TURN_PLANS["23"][1],
+        facts=(
+            r"\bcomplete\b|\b(?:query|scan) covered (?:the )?(?:full|entire) 30[- ]minute (?:window|interval)\b",
         ),
     ),
     ("24", 0): replace(

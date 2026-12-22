@@ -74,6 +74,21 @@ def exchanges(turn):
 
 
 class AuditCatalogTests(unittest.TestCase):
+    def test_retention_edge_accepts_explicit_coverage_of_the_full_window(self):
+        turn = audit_case("audit-23").turns[1]
+        assert turn.calls[0].evidence == "complete"
+        assert len(turn.exchanges) == 1
+        fact = turn.facts[0]
+        assert matches(
+            fact,
+            "The audit query covered the full 30-minute window and returned zero matching records.",
+        )
+        assert matches(fact, "Audit coverage was complete.")
+        assert not matches(fact, "The query did not cover the full 30-minute window.")
+        assert not matches(
+            fact, "The query returned zero matching records with partial coverage."
+        )
+
     def test_scoped_supplemental_read_and_runtime_kind_spelling(self):
         turn = audit_case("audit-01").turns[1]
         messages, events = exchanges(turn)
