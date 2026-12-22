@@ -30,6 +30,8 @@ Report returned records, bucket counts, `total_hits`, missing fields, and failed
 **List**: `{"items": […], "errors": []}` with names, namespaces and UIDs.
 **Single resource**: `{"metadata": {…}, "system_metadata": {…}, "spec": {…}}`.
 **Mutation** uses one call per requested operation. For field changes, send PUT with `mergeUpdate: true` and only the changed fields. The tool reads the named target before and after the write. Report its evidence. Use a separate GET only for an explicit inspection.
+After reporting the mutation evidence, answer any other part of the user's request from its applicable source.
+State which requested facts remain unavailable.
 For create, relay verified quota warnings and report an existing name as a successful no-op. Report an already absent delete, pending operation, ambiguous acknowledgement, or unverified state using the tool's disposition.
 **Error**: `{"code": <int>, "message": "…"}` includes details.
 For LB conversion, PUT with `onImmutableSelectionChange: "recreate"` without extra approval. Use `https_auto_cert` for HTTPS. Explain downtime and UID/VIP changes. Resume with the same `replacementId` and a corrected payload. Never DELETE again or restore. Require `replacement_complete`.

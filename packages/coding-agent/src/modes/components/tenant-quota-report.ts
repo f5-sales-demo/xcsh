@@ -378,8 +378,12 @@ export class TenantQuotaReportComponent extends Container {
 		const row = rows[this.#selected];
 		const reportScope = quotaReportScope(this.report);
 		const shortCounterView = this.#view === "counters" && height < 18;
+		const decisions = quotaDecision(this.report);
 		const scope = wrap(
-			[...(shortCounterView ? reportScope.slice(0, -1) : reportScope), ...quotaDecision(this.report)],
+			[
+				...(shortCounterView ? reportScope.slice(0, -1) : reportScope),
+				...(this.report.checks ? decisions.slice(0, 1) : decisions),
+			],
 			inner,
 		);
 		let title = "Tenant quotas";

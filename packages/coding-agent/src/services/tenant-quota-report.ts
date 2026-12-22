@@ -195,15 +195,43 @@ export function quotaReportScope(report: TenantQuotaReport): string[] {
 	];
 }
 
-export function quotaDecision(report: TenantQuotaReport): string[] {
+function capacityDecision(row: QuotaRow | undefined, requested: number) {
+	const available = quotaHeadroom(row);
+	return {
+		verdict: available === undefined ? "Capacity unknown" : available >= requested ? "Fits" : "Insufficient capacity",
+		available,
+		shortfall: available === undefined ? undefined : Math.max(0, requested - available),
+	};
+}
+
+function capacityFigures(requested: number, decision: ReturnType<typeof capacityDecision>): string {
+	const { available, shortfall } = decision;
+	return `Requested ${requested} · Available ${available ?? "unknown"}${shortfall === undefined ? "" : ` · Shortfall ${shortfall}`}`;
+}
+
+export function quotaDecision(report: TenantQuotaReport, key?: string): string[] {
+	if (report.checks) {
+		const rows = new Map(report.rows.map(row => [row.key, row]));
+		const decisions = report.checks.map(check => ({
+			...check,
+			...capacityDecision(rows.get(check.key), check.count),
+		}));
+		const verdict = decisions.some(decision => decision.verdict === "Insufficient capacity")
+			? "Insufficient capacity"
+			: decisions.some(decision => decision.verdict === "Capacity unknown")
+				? "Capacity unknown"
+				: "All requests fit";
+		const relevant = key === undefined ? decisions : decisions.filter(decision => decision.key === key);
+		return [
+			...(key === undefined ? [verdict] : []),
+			...relevant.map(
+				decision => `${decision.key} · ${decision.verdict} · ${capacityFigures(decision.count, decision)}`,
+			),
+		];
+	}
 	if (report.count === undefined) return [];
-	const available = quotaHeadroom(report.rows[0]);
-	const verdict =
-		available === undefined ? "Capacity unknown" : available >= report.count ? "Fits" : "Insufficient capacity";
-	return [
-		verdict,
-		`Requested ${report.count} · Available ${available ?? "unknown"}${available === undefined ? "" : ` · Shortfall ${Math.max(0, report.count - available)}`}`,
-	];
+	const decision = capacityDecision(report.rows[0], report.count);
+	return [decision.verdict, capacityFigures(report.count, decision)];
 }
 
 export function quotaCategoryCoverage(report: TenantQuotaReport, category: QuotaCategory, total: number): string {
@@ -321,7 +349,11 @@ function formatRow(row: QuotaRow): string {
 export function formatTenantQuotaSummary(report: TenantQuotaReport): string {
 	const lines = [...quotaReportScope(report), report.completeness];
 	const comparison = quotaComparisonSummary(report);
-	if (report.key) {
+	if (report.checks) {
+		lines.push(`Usage endpoint · ${endpointStatus(report.usage)}`, ...quotaDecision(report));
+		for (const row of report.rows) lines.push(formatRow(row));
+		lines.push(...comparison);
+	} else if (report.key) {
 		const row = report.rows[0];
 		const [verdict] = quotaDecision(report);
 		if (verdict) lines.push(`${verdict} · requested ${report.count}`);
@@ -370,8 +402,15 @@ export function serializeTenantQuotaReport(report: TenantQuotaReport, format: Qu
 	if (format === "json") return `${JSON.stringify({ version: 1, report }, null, 2)}\n`;
 	const headers =
 		"tenant,selected_namespace,observed_at,completeness,category,key,status,used,maximum,remaining,rate,burst,unit";
-	const rows = sortQuotaRows(report.rows, "Priority").map(row =>
-		[
+	const checks = report.checks && new Map(report.checks.map(check => [check.key, check.count]));
+	const capturedRows = sortQuotaRows(report.rows, "Priority");
+	const exportRows: QuotaRow[] = checks
+		? [...checks.keys()].map(key => capturedRows.find(row => row.key === key) ?? { key, category: "objects" })
+		: capturedRows;
+	const rows = exportRows.map(row => {
+		const requested = checks?.get(row.key);
+		const decision = requested === undefined ? undefined : capacityDecision(row, requested);
+		return [
 			report.tenant,
 			report.targetNamespace,
 			report.observedAt,
@@ -385,9 +424,10 @@ export function serializeTenantQuotaReport(report: TenantQuotaReport, format: Qu
 			row.rate,
 			row.burst,
 			row.unit,
+			...(decision ? [requested, decision.verdict, decision.shortfall ?? null] : []),
 		]
 			.map(csvCell)
-			.join(","),
-	);
-	return [headers, ...rows, ""].join("\r\n");
+			.join(",");
+	});
+	return [checks ? `${headers},requested,capacity_verdict,shortfall` : headers, ...rows, ""].join("\r\n");
 }
