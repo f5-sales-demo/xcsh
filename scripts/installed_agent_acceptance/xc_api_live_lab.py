@@ -155,7 +155,10 @@ def traffic_table_totals(answer: str) -> list[tuple[str, str]]:
     totals: list[tuple[str, str]] = []
     for table in PIPE_TABLE.findall(answer):
         header, separator, *body = (
-            [cell.strip(" \t*").casefold() for cell in row.strip().strip("|").split("|")]
+            [
+                cell.strip(" \t*").casefold()
+                for cell in row.strip().strip("|").split("|")
+            ]
             for row in table.splitlines()
         )
         if len(header) != len(separator) or not all(
