@@ -145,7 +145,12 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
                     create_call,
                     Call(
                         "domain_challenge_pending",
-                        {"action": "start", "handoffId": "{certificate-handoff}"},
+                        {
+                            "action": "start",
+                            "handoffId": "{certificate-handoff}",
+                            "namespace": names["ns"],
+                            "name": names["lb"],
+                        },
                         "Certificate job .* started",
                     ),
                 ),

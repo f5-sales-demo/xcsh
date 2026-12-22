@@ -8,7 +8,9 @@ import {
 	type CertificateRequest,
 	type CertificateResult,
 	CertificateWorkflow,
+	certificateWorkflow,
 } from "../src/tools/certificate-workflow";
+import { DomainChallengePendingTool } from "../src/tools/domain-challenge-pending";
 import type { ToolSession } from "../src/tools/index";
 import { namedHttpLoadBalancer, observeCertificate } from "../src/tools/xcsh-api-certificate";
 
@@ -83,6 +85,28 @@ function harness(deps: CertificateDependencies) {
 }
 
 describe("certificate session workflow", () => {
+	it("blocks name hints that disagree with a trusted handoff before starting the job", async () => {
+		const { snapshot, session, manager } = harness({});
+		const resource = state();
+		const handoff = certificateWorkflow(session).handoff(
+			snapshot,
+			target,
+			observeCertificate(target, resource)!,
+			resource,
+		)!;
+		const tool = new DomainChallengePendingTool(session);
+		const result = await tool.execute("certificate", {
+			action: "start",
+			handoffId: handoff.id,
+			namespace: target.namespace,
+			name: "other",
+		});
+		expect(result.isError).toBe(true);
+		expect(result.details?.summary).toContain("does not match");
+		expect(manager.getAllJobs()).toEqual([]);
+		manager.dispose();
+	});
+
 	it("starts once, polls once per minute, and delivers an independent TLS observation", async () => {
 		let reads = 0;
 		const { workflow, snapshot, manager, completions, handoff } = harness({

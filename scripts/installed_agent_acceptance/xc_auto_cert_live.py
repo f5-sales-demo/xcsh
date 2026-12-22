@@ -238,6 +238,7 @@ def inspect_created_job(lab, messages, requests, certificate_calls, row) -> list
         row["certificateStartBinding"] = (
             "handoff" if by_handoff else "named" if by_name else "unresolved"
         )
+        row["certificateStartFields"] = sorted(arguments)
         require(
             arguments.get("action") == "start" and (by_handoff or by_name),
             "certificate start did not bind the verified load balancer",

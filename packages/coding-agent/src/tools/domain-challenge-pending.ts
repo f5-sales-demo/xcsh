@@ -45,7 +45,8 @@ export class DomainChallengePendingTool implements AgentTool<typeof schema, Deta
 	async execute(_callId: string, params: Params, signal?: AbortSignal): Promise<Result> {
 		const workflow = certificateWorkflow(this.session);
 		const snapshot = captureXcshToolExecution(this.session.settings);
-		const { action, handoffId, namespace, name, jobId, maxMinutes } = params;
+		const { action, handoffId, namespace, name, jobId } = params;
+		const maxMinutes = params.maxMinutes ?? undefined;
 		const result = (summary: string, text = summary, details?: Omit<Details, "summary">): Result => ({
 			content: [{ type: "text", text }],
 			details: { summary, ...details },
@@ -73,7 +74,6 @@ export class DomainChallengePendingTool implements AgentTool<typeof schema, Deta
 			}
 			if (
 				jobId ||
-				(handoffId && (namespace || name)) ||
 				(action === "check" && maxMinutes !== undefined) ||
 				(maxMinutes !== undefined && (!Number.isInteger(maxMinutes) || maxMinutes < 1 || maxMinutes > 30))
 			)
@@ -86,7 +86,9 @@ export class DomainChallengePendingTool implements AgentTool<typeof schema, Deta
 				namedHttpLoadBalancer(
 					`/api/config/namespaces/${encodeURIComponent(namespace)}/http_loadbalancers/${encodeURIComponent(name)}`,
 				);
-			const reference = workflow.resolve(snapshot, target || undefined, handoffId);
+			const reference = workflow.resolve(snapshot, target || undefined, handoffId || undefined);
+			if ((namespace && namespace !== reference.target.namespace) || (name && name !== reference.target.name))
+				throw new Error("The load balancer name or namespace does not match the certificate handoff.");
 			const existing = workflow.activeJob(reference);
 			if (existing) return describeJob(existing, true);
 			if (action === "start") {
