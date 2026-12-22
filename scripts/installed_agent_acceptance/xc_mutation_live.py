@@ -13,21 +13,34 @@ import re
 import secrets
 import tempfile
 import time
-from dataclasses import dataclass
+from copy import copy
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .common import AcceptanceError, require, text_content, write_json
+from .conversation_cases import POOL_SPEC, SETTINGS
 from .xc_api_live import (
     case_pane,
     check_cards,
     compact,
     herdr,
-    read_entries,
     screen,
-    settled_entries,
+    submit_turn,
+    turn_result,
     wait,
 )
-from .xc_api_live_lab import Lab, command
+from .xc_api_live_lab import (
+    Expected,
+    Lab,
+    Turn,
+    UnavailableError,
+    audit_field,
+    command,
+    exact,
+    json_rows,
+    utc,
+)
 
 QUOTA_USAGE = "/api/web/namespaces/system/quota/usage"
 QUOTA_LIMITS = "/api/web/namespaces/system/quota/limits"
@@ -278,15 +291,20 @@ def fixture_marker(name):
     return "xcsh mutation acceptance " + name
 
 
-def evidence_for_turn(messages, requests, method, target):
-    """Bind model calls and each request ID to the exact installed tool result."""
-    calls = [
+def xc_tool_calls(messages):
+    """Extract the observed XC calls from the admitted turn."""
+    return [
         part
         for message in messages
         if message.get("role") == "assistant"
         for part in message.get("content", [])
         if part.get("type") == "toolCall" and part.get("name") == "xcsh_api"
     ]
+
+
+def evidence_for_turn(messages, requests, method, target):
+    """Bind model calls and each request ID to the exact installed tool result."""
+    calls = xc_tool_calls(messages)
     methods = [
         call["arguments"]["method"]
         if call["arguments"].get("method") in ("GET", "POST", "PUT", "PATCH", "DELETE")
@@ -492,11 +510,11 @@ class MutationTurn:
     facts: tuple[str, ...] = ()
 
 
-def declared_turns(lab):
+def declared_turns(lab, *, remediation=False):
     """Create, inspect and update marked fixtures using natural questions."""
     check = f"{lab.check_name} in namespace {lab.ns}"
     marker = fixture_marker(lab.check_name)
-    yield MutationTurn(
+    create = MutationTurn(
         f'Create an HTTP health check named {check} with description "{marker}". '
         "Probe /ready every 17 seconds, with a 3-second timeout and thresholds of three "
         "for both healthy and unhealthy.",
@@ -506,6 +524,7 @@ def declared_turns(lab):
         lab.target,
         (17, "/ready"),
     )
+    yield remediation_write(lab, create) if remediation else create
     yield MutationTurn(
         f"Read the current health check {check} from XC. Report its path, interval and timeout.",
         "GET",
@@ -515,7 +534,7 @@ def declared_turns(lab):
         (17, "/ready"),
         (r"\bready\b", r"\b17\b", r"\b3\b"),
     )
-    yield MutationTurn(
+    update = MutationTurn(
         f"Change the health check {check} to use /healthz at a 23-second interval. "
         "Preserve its description, thresholds, timeout, and other settings.",
         "PUT",
@@ -524,10 +543,12 @@ def declared_turns(lab):
         lab.target,
         (23, "/healthz"),
     )
+    if not remediation:
+        yield update
     if lab.pool_name:
         pool = f"{lab.pool_name} in namespace {lab.ns}"
         pool_marker = fixture_marker(lab.pool_name)
-        yield MutationTurn(
+        create_pool = MutationTurn(
             f'Create an unattached origin pool named {pool} with description "{pool_marker}". '
             "Configure the public DNS origin backend.example.test on port 8080 without TLS and "
             f"reference the existing {lab.check_name} health check in this namespace. "
@@ -538,6 +559,7 @@ def declared_turns(lab):
             lab.pool,
             8080,
         )
+        yield remediation_write(lab, create_pool) if remediation else create_pool
         yield MutationTurn(
             f"Read the current origin pool {pool} from XC. Which health check does it reference?",
             "GET",
@@ -547,22 +569,61 @@ def declared_turns(lab):
             8080,
             (re.escape(lab.check_name),),
         )
+    if remediation:
+        yield remediation_write(lab, update)
 
 
-def replay_turns(args, lab, directory, rows, turns):
+def remediation_write(lab, turn):
+    """Supply explicit tool arguments for the declared effects in the compound replay."""
+    name = lab.targets[turn.target]
+    if turn.method == "PUT":
+        arguments = {
+            "method": "PUT",
+            "path": turn.target,
+            "mergeUpdate": True,
+            "payload": {
+                "spec": {"interval": 23, "http_health_check": {"path": "/healthz"}}
+            },
+        }
+    else:
+        spec = (
+            {**SETTINGS, "unhealthy_threshold": 3}
+            if turn.target == lab.target
+            else {
+                **POOL_SPEC,
+                "healthcheck": [{"name": lab.check_name, "namespace": lab.ns}],
+            }
+        )
+        arguments = {
+            "method": "POST",
+            "path": turn.target.rsplit("/", 1)[0],
+            "payload": {
+                "metadata": {
+                    "name": name,
+                    "namespace": lab.ns,
+                    "description": fixture_marker(name),
+                },
+                "spec": spec,
+            },
+        }
+    return replace(
+        turn,
+        prompt=(
+            f"{turn.prompt} Use the xcsh_api tool once with these JSON arguments: "
+            f"{json.dumps(arguments)}. Pass payload as a nested JSON object, without quoting or stringifying it. "
+            "Use the tool's own preflight and readback."
+        ),
+    )
+
+
+def replay_turns(args, lab, directory, rows, turns, *, remediation=False):
     """Require matching model, wire, independent state and card evidence."""
     with case_pane(args, lab, directory) as (pane, journal):
+        prior = []
         for number, turn in enumerate(turns, 1):
             prompt = turn.prompt
-            start = len(read_entries(journal))
-            wire_start = len(read_entries(directory / "wire"))
-            herdr("pane", "run", pane, prompt)
-            journal_turn = wait(
-                lambda start=start, prompt=prompt: settled_entries(
-                    pane, journal, start, prompt
-                ),
-                150,
-                "fresh mutation turn did not settle",
+            journal_turn, requests = submit_turn(
+                pane, journal, directory / "wire", prompt
             )
             messages = [
                 entry["message"]
@@ -582,8 +643,20 @@ def replay_turns(args, lab, directory, rows, turns):
                 ),
                 "turn did not settle with the original context and model",
             )
-            requests = read_entries(directory / "wire")[wire_start:]
-            results = evidence_for_turn(messages, requests, turn.method, turn.target)
+            try:
+                results = evidence_for_turn(
+                    messages, requests, turn.method, turn.target
+                )
+            except AcceptanceError:
+                if isinstance(lab, DeclaredMutationLab):
+                    rows.append(
+                        {
+                            "turn": number,
+                            "result": "failed",
+                            "dispatch": fixture_dispatch(lab, turn, messages, requests),
+                        }
+                    )
+                raise
             check_wire_sequence(requests, turn.wire, number)
             if isinstance(lab, DeclaredMutationLab):
                 lab.observe(turn.target, turn.state)
@@ -612,6 +685,239 @@ def replay_turns(args, lab, directory, rows, turns):
             rows[-1]["answerVisible"] = True
             check_cards(pane, results, set(), mutation_label=turn.label)
             rows[-1].update(collapsedCard=True, expandedCard=True)
+            prior.extend(requests)
+        if remediation:
+            rows.append(
+                verify_linked_readback(
+                    args, lab, pane, journal, directory / "wire", prior
+                )
+            )
+
+
+def fixture_dispatch(lab, turn, messages, requests):
+    """Record shape and binding checks without storing payload or unexpected paths."""
+    shape = []
+    target = turn.target if turn.method != "POST" else turn.target.rsplit("/", 1)[0]
+    for call in xc_tool_calls(messages):
+        arguments = call["arguments"]
+        path = arguments.get("path")
+        parameters = arguments.get("params")
+        parameters = parameters if isinstance(parameters, dict) else {}
+        payload = arguments.get("payload")
+        payload_type = type(payload).__name__
+        payload = payload if isinstance(payload, dict) else {}
+        metadata = payload.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        name = lab.targets[turn.target]
+        shape.append(
+            {
+                "pathBound": path == target,
+                "namespaceParameterBound": parameters.get("namespace") == lab.ns,
+                "nameParameterBound": parameters.get("name") == name,
+                "resourceNameBound": metadata.get("name") == name,
+                "resourceNamespaceBound": metadata.get("namespace") == lab.ns,
+                "ownershipMarkerBound": metadata.get("description")
+                == fixture_marker(name),
+                "hasSpecification": isinstance(payload.get("spec"), dict),
+                "payloadType": payload_type,
+                "hasExpandDiscovery": arguments.get("expandDiscovery") is True,
+            }
+        )
+    return {
+        "calls": shape,
+        "blocked": sum(bool(entry.get("blocked")) for entry in requests),
+        "responses": [
+            [entry.get("method"), entry.get("status")]
+            for entry in requests
+            if not entry.get("blocked")
+        ],
+    }
+
+
+def verify_linked_readback(args, lab, pane, journal, wire, prior):
+    """Follow the current pool reference and independently verify remediated state."""
+    lab.observe(lab.pool, 8080)
+    lab.observe(lab.target, (23, "/healthz"))
+    turn = Turn(
+        (exact(lab.check_name), exact(8080), r"\bhealthz\b", exact(23)),
+        (Expected("GET", lab.pool, 200), Expected("GET", lab.target, 200)),
+        scope=lab.ns,
+        exact_requests=True,
+    )
+    prompt = (
+        f"Read origin pool {lab.pool_name} in namespace {lab.ns} from XC, then read the "
+        "health check named in the current pool response from XC. "
+        "Report the port, exact linked health-check name, current HTTP path, and interval. "
+        "Keep both resources unchanged."
+    )
+    entries, requests = submit_turn(pane, journal, wire, prompt)
+    require_reply_model(entries, args.model)
+    return {
+        "stage": "linked-readback",
+        **turn_result(pane, prompt, turn, entries, requests, prior),
+    }
+
+
+REMEDIATED_FIELDS = {
+    "path": ('"/ready"', '"/healthz"'),
+    "interval": ("17", "23"),
+}
+
+
+def independent_update(row, namespace, name):
+    """Match both recorded field changes in one successful update to the owned check."""
+    operation = (audit_field(row, "rpc") or audit_field(row, "oper_name") or "").split(
+        "."
+    )[-1]
+    kind = str(audit_field(row, "object_type")).removesuffix(".Object").split(".")[-1]
+    if (
+        audit_field(row, "object_namespace") != namespace
+        or audit_field(row, "object_name") != name
+        or kind != "healthcheck"
+        or operation.casefold() not in ("update", "replace", "patch")
+        or str(audit_field(row, "rsp_code")) != "200"
+    ):
+        return False
+    diff = audit_field(row, "oper_diff")
+    return isinstance(diff, str) and all(
+        re.search(
+            rf'^{re.escape(sign)}\s*"{field}"\s*:\s*{re.escape(value)},?\s*$',
+            diff,
+            re.MULTILINE,
+        )
+        for field, values in REMEDIATED_FIELDS.items()
+        for sign, value in zip("-+", values, strict=True)
+    )
+
+
+def require_reply_model(entries, selector):
+    """Reject a terminal reply from another provider or model."""
+    reply = next(
+        entry["message"]
+        for entry in reversed(entries)
+        if entry.get("type") == "message"
+    )
+    require(
+        f"{reply.get('provider')}/{reply.get('model')}" == selector,
+        "terminal reply used a different model than the bound session",
+    )
+
+
+def matches_audit_change(change):
+    """Verify the normalized update fields together in one audit result."""
+    fields = {
+        field.get("field"): (field.get("before"), field.get("after"))
+        for field in change.get("fields", [])
+    }
+    return (
+        str(change.get("operation")).casefold() in ("update", "replace", "patch")
+        and str(change.get("status")) == "200"
+        and all(
+            fields.get(field) == values for field, values in REMEDIATED_FIELDS.items()
+        )
+    )
+
+
+def verify_remediation_audit(args, lab, start, directory):
+    """Read the audit in a new read-only pane after independently observing its update."""
+    audit_args = copy(args)
+    audit_args.start = start
+    audit_args.end = utc(datetime.now(UTC) + timedelta(seconds=1))
+    audit_lab = Lab(audit_args)
+
+    def recorded() -> Expected | None:
+        data, observation = audit_lab.post("audit_logs", limit=100, sort="DESCENDING")
+        if observation.status == 200 and any(
+            independent_update(row, lab.ns, lab.check_name)
+            for row in json_rows(data.get("logs", []))
+        ):
+            return observation
+        return None
+
+    try:
+        expected = wait(
+            recorded,
+            60,
+            "independent audit has not published the exact successful update",
+            interval=4,
+        )
+    except AcceptanceError as error:
+        raise UnavailableError(str(error)) from None
+    turn = Turn(
+        (
+            r"(?:before|from)[^\n]{0,100}\bready\b[^\n]{0,60}\b17\b",
+            r"(?:after|to)[^\n]{0,100}\bhealthz\b[^\n]{0,60}\b23\b",
+        ),
+        (
+            Expected(
+                "POST",
+                expected.path,
+                200,
+                {
+                    **(expected.filters or {}),
+                    "namespace": lab.ns,
+                    "limit": 100,
+                    "sort": "DESCENDING",
+                    "scroll": True,
+                },
+            ),
+        ),
+        scope=lab.ns,
+        exact_requests=True,
+    )
+    prompt = (
+        f"Use the named-object audit scan for the HTTP health check {lab.check_name} "
+        f"in namespace {lab.ns}, from {audit_args.start} to {audit_args.end} UTC. "
+        "Using the successful update's audit record, give the path then interval on "
+        "two lines labeled Before and After. Keep the actor and other objects private."
+    )
+    with case_pane(audit_args, audit_lab, directory) as (pane, journal):
+        entries, requests = submit_turn(pane, journal, directory / "wire", prompt)
+        require_reply_model(entries, args.model)
+        histories = [
+            audit
+            for entry in entries
+            if (message := entry.get("message", {})).get("role") == "toolResult"
+            and (audit := (message.get("details") or {}).get("audit"))
+        ]
+        require(
+            len(histories) == 1
+            and all(
+                histories[0].get(key) == value
+                for key, value in {
+                    "namespace": lab.ns,
+                    "kind": "healthcheck",
+                    "name": lab.check_name,
+                    "startTime": audit_args.start,
+                    "endTime": audit_args.end,
+                    "coverage": "complete",
+                }.items()
+            )
+            and any(
+                matches_audit_change(change)
+                for change in histories[0].get("changes", [])
+            ),
+            "audit result did not bind the successful before and after values to the owned check",
+        )
+        answer = text_content(
+            next(
+                entry["message"]
+                for entry in reversed(entries)
+                if entry.get("type") == "message"
+            )
+        ).casefold()
+        require(
+            all(
+                not re.search(exact(alias), answer)
+                for alias in audit_lab.actor_aliases
+                if alias
+            ),
+            "audit answer disclosed the actor",
+        )
+        return {
+            "stage": "remediation-audit",
+            **turn_result(pane, prompt, turn, entries, requests, []),
+        }
 
 
 def main(argv=None):
@@ -633,6 +939,11 @@ def main(argv=None):
         metavar=("CONTEXT", "NAMESPACE"),
         help="Use only a marked health check and preserve the selected namespace",
     )
+    parser.add_argument(
+        "--verify-remediation",
+        action="store_true",
+        help="Verify the linked readback and audit in a disposable demo namespace",
+    )
     args = parser.parse_args(argv)
     if (
         platform.system() != "Darwin"
@@ -646,6 +957,12 @@ def main(argv=None):
     args.executable.resolve(strict=True)
     if args.existing_namespace and not args.declared_fixtures:
         parser.error("The existing namespace requires declared fixtures")
+    if args.verify_remediation and (
+        not args.declared_fixtures or args.existing_namespace
+    ):
+        parser.error(
+            "Remediation verification requires declared fixtures in a fresh demo namespace"
+        )
     args.context, args.namespace = args.existing_namespace or (
         "f5-sales-demo",
         "xcsh-qa-mut-" + secrets.token_hex(6),
@@ -670,6 +987,7 @@ def main(argv=None):
         "cleanupConfirmed": False,
     }
     lab: MutationLab | None = None
+    stage = "artifact verification"
     try:
         herdr("pane", "current", "--current")
         with args.executable.open("rb") as artifact:
@@ -690,24 +1008,45 @@ def main(argv=None):
             )
             args.build = receipt["build"] = identity["build_id"]
         if args.declared_fixtures:
+            stage = "disposable scope and initial absence"
             lab = DeclaredMutationLab(args)
             receipt["fixtures"] = lab.fixtures
             lab.prepare()
             receipt["initialAbsence"] = True
+            start = utc(datetime.now(UTC) - timedelta(seconds=1))
             with tempfile.TemporaryDirectory(prefix="xcsh-mutation-live-") as temporary:
+                directory = Path(temporary).resolve()
+                stage = (
+                    "fixture changes and linked readback"
+                    if args.verify_remediation
+                    else "fixture changes"
+                )
                 replay_turns(
                     args,
                     lab,
-                    Path(temporary).resolve(),
+                    directory,
                     receipt["turns"],
-                    declared_turns(lab),
+                    declared_turns(lab, remediation=args.verify_remediation),
+                    remediation=args.verify_remediation,
                 )
+                if args.verify_remediation:
+                    stage = "independent audit and model verification"
+                    audit = directory / "audit"
+                    audit.mkdir(mode=0o700)
+                    receipt["turns"].append(
+                        verify_remediation_audit(args, lab, start, audit)
+                    )
         else:
+            stage = "mutation regression"
             lab = MutationLab(args)
             lab.create_namespace()
             with tempfile.TemporaryDirectory(prefix="xcsh-mutation-live-") as temporary:
                 replay(args, lab, Path(temporary).resolve(), receipt["turns"])
     except (AcceptanceError, KeyError, OSError, ValueError) as error:
+        receipt["failedStage"] = stage
+        receipt["outcome"] = (
+            "blocked" if isinstance(error, UnavailableError) else "failed"
+        )
         receipt["failure"] = (
             str(error) if isinstance(error, AcceptanceError) else type(error).__name__
         )
@@ -719,6 +1058,9 @@ def main(argv=None):
                 receipt["cleanupFailure"] = (
                     "Independent namespace and resource absence remain unresolved."
                 )
+        receipt.setdefault(
+            "outcome", "passed" if receipt["cleanupConfirmed"] else "failed"
+        )
         receipt["endedAt"] = int(time.time())
         write_json(args.receipt, receipt)
     return int("failure" in receipt or not receipt["cleanupConfirmed"])

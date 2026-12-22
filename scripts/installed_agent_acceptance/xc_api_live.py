@@ -40,13 +40,13 @@ def herdr(*args):
     return command("herdr", *args)
 
 
-def wait(predicate, seconds, reason):
+def wait(predicate, seconds, reason, *, interval=0.2):
     """Wait for an observable result within one stage."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if result := predicate():
             return result
-        time.sleep(0.2)
+        time.sleep(interval)
     raise AcceptanceError(reason)
 
 
@@ -174,7 +174,13 @@ def check_cards(pane, results, cursors, *, mutation_label=None):
         else:
             required = "Requested operation"
 
-        def has_evidence(text, required=required):
+        audit = bool(detail.get("audit"))
+
+        def has_evidence(text, required=required, audit=audit):
+            if audit:
+                return all(
+                    label in text for label in ("Audit scan", "Audit reads", required)
+                )
             return (
                 all(label in text for label in ("Before", "Write", "After"))
                 if mutation_label
@@ -226,7 +232,7 @@ def check_cards(pane, results, cursors, *, mutation_label=None):
         herdr("pane", "send-keys", pane, "esc")
 
 
-def dispatch_observed(entry, results):
+def dispatch_observed(entry, results, *, exact_path=False):
     """Check direct, composed and batch observations against journal metadata."""
     for message in results:
         detail = message.get("details") or {}
@@ -239,11 +245,18 @@ def dispatch_observed(entry, results):
             *((detail.get("audit") or {}).get("pages") or []),
         ]
         for source in sources:
+            path = urlsplit(
+                source.get("resolvedPath")
+                or source.get("path")
+                or source.get("url")
+                or ""
+            ).path
             if (
                 entry.get("requestId")
                 and (source.get("requestId") or source.get("readId"))
                 == entry["requestId"]
                 and source.get("status", source.get("httpStatus")) == entry["status"]
+                and (not exact_path or path == urlsplit(entry["path"]).path)
             ):
                 return True
             if (
@@ -272,8 +285,34 @@ def check_requests(turn, answer, actual, earlier, results):
             ),
             "request left the verified namespace",
         )
+    if turn.exact_requests:
+        require(
+            len(actual) == len(turn.requests)
+            and all(
+                expected.matches(entry)
+                for expected, entry in zip(turn.requests, actual, strict=True)
+            ),
+            "compound request sequence, filters or status differed from the independent reads",
+        )
+        identities = {entry.get("requestId") for entry in actual}
+        require(
+            None not in identities
+            and "" not in identities
+            and len(identities) == len(actual)
+            and not identities.intersection(
+                entry.get("requestId") for entry in earlier
+            ),
+            "compound requests must have distinct fresh wire IDs",
+        )
+        require(
+            all(dispatch_observed(entry, results, exact_path=True) for entry in actual),
+            "compound wire evidence did not match the journal path, result and request ID",
+        )
+        for index, entry in enumerate(actual):
+            check_audit_cursor(entry, [*earlier, *actual[:index]])
+        return
+    pool = [*actual, *earlier] if turn.reuse else list(actual)
     for expected in turn.requests:
-        pool = [*actual, *earlier] if turn.reuse else actual
         accepted = (expected, *turn.alternative_requests)
         observed = next(
             (
@@ -303,12 +342,33 @@ def check_requests(turn, answer, actual, earlier, results):
                 dispatch_observed(observed, results),
                 "XC wire result did not correlate with the journal",
             )
-        if expected.path.endswith("/audit_logs/scroll"):
-            cursor = (observed.get("body") or {}).get("scroll_id")
-            require(
-                cursor and any(entry.get("cursor") == cursor for entry in earlier),
-                "audit continuation did not use the previous scoped cursor",
+        pool = [
+            entry
+            for entry in pool
+            if entry is not observed
+            and (
+                not observed.get("requestId")
+                or entry.get("requestId") != observed["requestId"]
             )
+        ]
+        check_audit_cursor(observed, earlier)
+
+
+def check_audit_cursor(observation, prior):
+    """Require a continuation to use a cursor issued in the same namespace."""
+    path = urlsplit(observation["path"]).path
+    if path.endswith("/audit_logs/scroll"):
+        cursor = (observation.get("body") or {}).get("scroll_id")
+        require(
+            cursor
+            and any(
+                entry.get("cursor") == cursor
+                and urlsplit(entry.get("path", "")).path
+                in (path.removesuffix("/scroll"), path)
+                for entry in prior
+            ),
+            "audit continuation did not use the previous scoped cursor",
+        )
 
 
 def retain_verified_requests(earlier, actual, results):
@@ -372,6 +432,10 @@ def turn_result(pane, prompt, turn, entries, wire, earlier):
         "XC tool calls and results did not correlate",
     )
     actual = [entry for entry in wire if not entry.get("blocked")]
+    require(
+        not turn.exact_requests or len(actual) == len(wire),
+        "compound turn attempted a request outside its fixture scope",
+    )
     check_requests(turn, answer, actual, earlier, results)
     retain_verified_requests(earlier, actual, results)
     tail = compact(answer).split()[-9:]
@@ -516,6 +580,18 @@ def selected_model(journal, selector):
     return active == selector
 
 
+def submit_turn(pane, journal, wire, prompt):
+    """Wait for the submitted prompt to settle and collect only its new exchanges."""
+    journal_start, wire_start = len(read_entries(journal)), len(read_entries(wire))
+    herdr("pane", "run", pane, prompt)
+    entries = wait(
+        lambda: settled_entries(pane, journal, journal_start, prompt),
+        150,
+        "fresh Herdr turn did not settle",
+    )
+    return entries, read_entries(wire)[wire_start:]
+
+
 @contextlib.contextmanager
 def case_pane(args, lab, root):
     """Start one bound XC journal and close only the pane created for it."""
@@ -630,6 +706,16 @@ def case_pane(args, lab, root):
             75,
             "installed XC API dispatch guard did not load",
         )
+        wait(
+            lambda: (
+                json.loads(herdr("pane", "get", pane))["result"]["pane"].get(
+                    "agent_status"
+                )
+                in ("idle", "done")
+            ),
+            30,
+            "Herdr did not report an idle xcsh pane before namespace selection",
+        )
         herdr("pane", "run", pane, f"/namespace {lab.ns}")
         wait(lambda: lab.ns in screen(pane), 20, "selected namespace is not visible")
         journal = wait(
@@ -661,25 +747,12 @@ def run_case(args, lab, turns, prompts, root):
                     {"turn": number, "result": "blocked", "reason": turn.blocked}
                 )
                 continue
-            wire = root / "wire"
-            journal_start, wire_start = (
-                len(read_entries(journal)),
-                len(read_entries(wire)),
-            )
-            herdr("pane", "run", pane, prompt)
             try:
-                entries = wait(
-                    lambda offset=journal_start, submitted=prompt: settled_entries(
-                        pane, journal, offset, submitted
-                    ),
-                    150,
-                    "fresh Herdr turn did not settle",
-                )
+                entries, observed = submit_turn(pane, journal, root / "wire", prompt)
             except AcceptanceError as error:
                 rows.append({"turn": number, "result": "failed", "reason": str(error)})
                 break
             try:
-                observed = read_entries(wire)[wire_start:]
                 reply = next(
                     entry["message"]
                     for entry in reversed(entries)
