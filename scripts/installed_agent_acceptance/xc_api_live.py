@@ -112,7 +112,7 @@ def settled_entries(pane, journal, offset, submitted, *, journal_fallback=False)
     state = json.loads(herdr("pane", "get", pane))["result"]["pane"].get("agent_status")
     if (
         journal_fallback
-        and state == "unknown"
+        and state in (None, "unknown")
         and sum(message.get("role") == "user" for message in messages) == 1
     ):
         # Match the terminal assistant record to the exact submitted user record.
@@ -607,6 +607,21 @@ def selected_model(journal, selector):
     return active == selector
 
 
+def model_prompt_ready(pane, selector, *, journal_fallback=False):
+    """Wait for an active editor when Herdr cannot classify the startup pane."""
+    state = json.loads(herdr("pane", "get", pane))["result"]["pane"].get("agent_status")
+    if state in ("idle", "done"):
+        return True
+    if not journal_fallback or state not in (None, "unknown"):
+        return False
+    model = selector.split("/", 1)[1]
+    return any(
+        compact(model) in compact(line)
+        for line in screen(pane).splitlines()
+        if "--model" not in line
+    )
+
+
 def submit_turn(pane, journal, wire, prompt, *, journal_fallback=False):
     """Wait for the submitted prompt to settle and collect only its new exchanges."""
     journal_start, wire_start = len(read_entries(journal)), len(read_entries(wire))
@@ -748,26 +763,13 @@ def case_pane(args, lab, root, *, journal_fallback=False):
             75,
             "installed XC API dispatch guard did not load",
         )
-        if not journal_fallback:
-            wait(
-                lambda: (
-                    json.loads(herdr("pane", "get", pane))["result"]["pane"].get(
-                        "agent_status"
-                    )
-                    in ("idle", "done")
-                ),
-                30,
-                "Herdr did not report an idle xcsh pane before namespace selection",
-            )
-        else:
-            wait(
-                lambda: any(
-                    selected_model(path, args.model)
-                    for path in (root / "sessions").rglob("*.jsonl")
-                ),
-                30,
-                "xcsh did not bind the requested model before namespace selection",
-            )
+        wait(
+            lambda: model_prompt_ready(
+                pane, args.model, journal_fallback=journal_fallback
+            ),
+            30,
+            "xcsh did not show the requested model before namespace selection",
+        )
         herdr("pane", "run", pane, f"/namespace {lab.ns}")
         wait(lambda: lab.ns in screen(pane), 20, "selected namespace is not visible")
         journal = wait(
