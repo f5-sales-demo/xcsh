@@ -124,6 +124,33 @@ export class XCSHApiClient {
 		return this.#jsonOnce(path, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs);
 	}
 
+	/** Certificate workflow transport. Every request is exact, bounded, and sent once. */
+	async certificateRequest(path: string, signal: AbortSignal, payload?: unknown) {
+		const loadBalancer = /^\/api\/config\/namespaces\/[a-z0-9_.-]+\/http_loadbalancers\/[a-z0-9_.-]+$/;
+		const zone = "/api/config/dns/namespaces/system/dns_zones/";
+		const group = `${zone}[a-z0-9.-]+/rrsets/[a-z0-9_-]+`;
+		const zoneRead = new RegExp(`^${zone}[a-z0-9.-]+$`);
+		const rrsetRead = new RegExp(`^${group}/[a-z0-9_.-]+/(?:CNAME|TXT)$`);
+		if (
+			path.split("/").some(segment => segment === "." || segment === "..") ||
+			(payload === undefined
+				? !loadBalancer.test(path) && !zoneRead.test(path) && !rrsetRead.test(path)
+				: !new RegExp(`^${group}$`).test(path))
+		)
+			throw new Error("Unsupported certificate workflow endpoint.");
+		const requestId = crypto.randomUUID();
+		const response = await this.#jsonOnce(
+			path,
+			payload === undefined ? "GET" : "POST",
+			payload,
+			signal,
+			4 * 1024 * 1024,
+			this.#timeoutMs,
+			requestId,
+		);
+		return { ...response, requestId };
+	}
+
 	/** Read a configuration endpoint selected from the pinned backup registry. */
 	readBackupConfiguration(path: string, signal: AbortSignal) {
 		if (!/^\/api\/(?:config|web|report)\//.test(path)) throw new Error("Unsupported backup read path.");
@@ -137,6 +164,7 @@ export class XCSHApiClient {
 		signal: AbortSignal | undefined,
 		limit: number,
 		timeoutMs: number,
+		requestId?: string,
 	): Promise<{ status: number; body: unknown; invalidBody?: boolean; retryAfter?: string }> {
 		const requestSignal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
 		const url = `${this.#apiUrl}${path}`;
@@ -147,6 +175,7 @@ export class XCSHApiClient {
 			headers: {
 				Authorization: `APIToken ${this.#apiToken}`,
 				Accept: "application/json",
+				...(requestId && { "X-Request-ID": requestId, "Cache-Control": "no-cache" }),
 				...(body !== undefined ? { "Content-Type": "application/json" } : {}),
 			},
 			body: body === undefined ? undefined : JSON.stringify(body),

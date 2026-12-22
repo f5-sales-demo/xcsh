@@ -134,6 +134,29 @@ def prior_evidence(turn):
 
 
 class RecordedAuditTests(unittest.TestCase):
+    def test_single_object_equivalence_requires_the_same_complete_scoped_events(self):
+        turn = audit_case("audit-04").turns[0]
+        requested = turn.calls[0].arguments["audit"]
+        common = {key: requested[key] for key in ("namespace", "startTime", "endTime")}
+        history = {**common, "mode": "history", "kind": MONITOR[0], "name": MONITOR[1]}
+        turn = replace(
+            turn,
+            calls=(replace(turn.calls[0], arguments={"method": "POST", "audit": history}),),
+        )
+        activity = {**common, "mode": "activity", "resources": [{"kind": MONITOR[0], "name": MONITOR[1]}]}
+        candidate = replace(
+            turn,
+            calls=(replace(turn.calls[0], arguments={"method": "POST", "audit": activity}),),
+        )
+        messages, wire = audit_observation(candidate)
+        check_audit_model_calls(turn, messages, wire)
+        with self.assertRaises(AcceptanceError):
+            check_audit_model_calls(replace(turn, audit_equivalent=False), messages, wire)
+        events = messages[1]["details"]["audit"]["changes"]
+        events.pop()
+        with self.assertRaises(AcceptanceError):
+            check_audit_model_calls(turn, messages, wire)
+
     def test_the_tie_can_be_proven_by_two_complete_scoped_histories(self):
         turn = audit_case("audit-10").turns[0]
         call = turn.calls[0]

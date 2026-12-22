@@ -288,22 +288,39 @@ class AuditCatalogTests(unittest.TestCase):
         assert not all(matches(fact, unsupported) for fact in turn.facts)
 
     def test_two_complete_histories_can_prove_the_same_bounded_timeline(self):
+        from tests.test_xc_audit_recorded import audit_observation
+
         turn = audit_case("audit-04").turns[0]
-        messages, events = exchanges(turn)
         wanted = turn.calls[0].arguments["audit"]
-        for index, resource_selector in enumerate(wanted["resources"]):
-            messages[index * 2]["content"][0]["arguments"]["audit"] = {
+        messages, events = [], []
+        for index, resource in enumerate(wanted["resources"]):
+            audit = {
+                **{field: wanted[field] for field in ("namespace", "startTime", "endTime")},
                 "mode": "history",
-                "namespace": wanted["namespace"],
-                "startTime": wanted["startTime"],
-                "endTime": wanted["endTime"],
-                **resource_selector,
+                **resource,
             }
-            messages[index * 2 + 1]["content"][0]["text"] = "checkout-hc was recorded"
-            messages[index * 2 + 1]["details"]["audit"] = {"coverage": "complete"}
+            candidate = replace(
+                turn,
+                calls=(replace(turn.calls[0], arguments={"method": "POST", "audit": audit}),),
+            )
+            journal, wire = audit_observation(candidate)
+            identifier = f"history-{index}"
+            journal[0]["content"][0]["id"] = identifier
+            summary = journal[1]
+            summary["toolCallId"] = identifier
+            summary["details"]["requestId"] = identifier
+            summary["details"]["audit"]["pages"][0]["requestId"] = identifier
+            wire[0]["requestId"] = identifier
+            messages.extend(journal[:2])
+            events.extend(wire)
         check_audit_model_calls(turn, messages, events)
         with self.assertRaises(AcceptanceError):
             check_audit_model_calls(turn, messages, events[1:])
+        second_history = messages[3]["details"]["audit"]
+        second_history["coverage"] = "partial"
+        with self.assertRaises(AcceptanceError):
+            check_audit_model_calls(turn, messages, events)
+        second_history["coverage"] = "complete"
         messages[2]["content"][0]["arguments"]["audit"]["kind"] = "http_loadbalancer"
         with self.assertRaises(AcceptanceError):
             check_audit_model_calls(turn, messages, events)

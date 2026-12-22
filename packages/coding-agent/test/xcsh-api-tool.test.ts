@@ -626,6 +626,82 @@ describe("XcshApiTool", () => {
 		}
 	});
 
+	it("prepares explicit object audit scopes and rejects a changed target or credentials before dispatch", async () => {
+		const env = {
+			XCSH_API_URL: "https://fixture.example.test",
+			XCSH_API_TOKEN: "fixture-token",
+			XCSH_NAMESPACE: "active",
+		};
+		const session = mockSession(env);
+		const startTime = "2026-12-20T13:30:00Z";
+		const endTime = "2026-12-20T15:00:00Z";
+		const window = `from ${startTime} to ${endTime}`;
+		let question = `Show audit history for the HTTP load balancer edge in namespace shop ${window}.`;
+		session.getActiveHumanInput = () => ({ text: question, timestamp: 2000 });
+		const tool = new XcshApiTool(session);
+		const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ total_hits: 0, logs: [] }));
+		try {
+			const prepared = tool.prepareAuditRead(question)!;
+			expect(prepared.arguments.audit).toEqual({
+				namespace: "shop",
+				kind: "http_loadbalancer",
+				name: "edge",
+				mode: "history",
+				startTime,
+				endTime,
+			});
+			const audit = {
+				...prepared.arguments.audit,
+				mode: "history" as const,
+				kind: "http_loadbalancer",
+				name: "edge",
+			};
+			for (const changes of [
+				{ kind: "tcp_loadbalancer" },
+				{ name: "other" },
+				{ namespace: "active" },
+				{ startTime: "2026-12-20T13:40:00Z" },
+			]) {
+				expect((await tool.execute("unbound", { method: "POST", audit: { ...audit, ...changes } })).isError).toBe(
+					true,
+				);
+			}
+			expect(
+				(await tool.execute("raw", { method: "POST", path: "/api/data/namespaces/shop/audit_logs" })).isError,
+			).toBe(true);
+			env.XCSH_API_TOKEN = "other-fixture-token";
+			expect((await tool.execute(prepared.id, prepared.arguments)).isError).toBe(true);
+			env.XCSH_API_TOKEN = "fixture-token";
+			const original = question;
+			question = `Who changed the load balancer named edge in namespace shop ${window}?`;
+			expect(tool.prepareAuditRead(question)).toBeUndefined();
+			expect((await tool.execute("ambiguous", { method: "POST", audit })).isError).toBe(true);
+			question = `Who changed the HTTP load balancer edge or the TCP load balancer edge in namespace shop ${window}?`;
+			expect((await tool.execute("ambiguous-pair", { method: "POST", audit })).isError).toBe(true);
+			expect(fetcher).not.toHaveBeenCalled();
+
+			question = original;
+			const current = tool.prepareAuditRead(question)!;
+			expect((await tool.execute(current.id, current.arguments)).details?.audit).toMatchObject({
+				namespace: "shop",
+				kind: "http_loadbalancer",
+				name: "edge",
+				startTime,
+				endTime,
+				coverage: "complete",
+			});
+			const request = fetcher.mock.calls.find(([, options]) => options?.method === "POST");
+			expect(request?.[0]).toBe("https://fixture.example.test/api/data/namespaces/shop/audit_logs");
+			expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
+				namespace: "shop",
+				start_time: startTime,
+				end_time: endTime,
+			});
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("stops a nearby follow-up after an unavailable system audit before dispatch", async () => {
 		const session = mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" });
 		const human = { text: "What else happened nearby?", timestamp: 2000 };
@@ -1995,6 +2071,15 @@ describe("XC API HTTPS automatic certificate provisioning", () => {
 						recheck: { method: "GET", path: named, expectedCertificateUid: "lb-uid", afterSeconds: 60 },
 					});
 					expect(result.content[0]).toMatchObject({ text: expect.stringContaining("Certificate pending") });
+					if (scenario === "verified")
+						expect(result.details?.certificateProvisioning?.handoff).toMatchObject({
+							id: expect.any(String),
+							namespace,
+							name: "cert-lb",
+							uid: "lb-uid",
+							domains: spec.domains,
+						});
+					else expect(result.details?.certificateProvisioning?.handoff).toBeUndefined();
 				} else {
 					expect(result.isError).toBe(true);
 					expect(result.details?.certificateProvisioning).toBeUndefined();

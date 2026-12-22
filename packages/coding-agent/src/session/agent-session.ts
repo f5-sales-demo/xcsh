@@ -228,6 +228,7 @@ import {
 	tlsEvidenceMode,
 } from "../services/tls-audit-target";
 import { guidanceIntent } from "../services/xc-guidance-intent";
+import { ambiguousNamedAuditTarget, NAMED_AUDIT_CLARIFICATION } from "../services/xcsh-audit-target";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
 import { createAsyncQuestionItem } from "../shared-interactions/contract";
 import {
@@ -426,7 +427,7 @@ export interface AgentSessionConfig {
 	settings: Settings;
 	contextService?: ContextService;
 	cancelXcshRead?: (toolCallId: string) => boolean;
-	prepareXcshNearbyRead?: (question: string) => Omit<ToolCall, "type"> | undefined;
+	prepareXcshAuditRead?: (question: string) => Omit<ToolCall, "type"> | undefined;
 	/** Async background jobs launched by tools */
 	asyncJobManager?: AsyncJobManager;
 	/** Models to cycle through with Ctrl+P (from --models flag) */
@@ -700,7 +701,7 @@ export class AgentSession {
 	readonly settings: Settings;
 	readonly contextService?: ContextService;
 	readonly #cancelXcshRead?: (toolCallId: string) => boolean;
-	readonly #prepareXcshNearbyRead?: AgentSessionConfig["prepareXcshNearbyRead"];
+	readonly #prepareXcshAuditRead?: AgentSessionConfig["prepareXcshAuditRead"];
 	#powerAssertion: PowerAssertion | undefined;
 
 	readonly configWarnings: string[] = [];
@@ -915,7 +916,7 @@ export class AgentSession {
 		this.settings = config.settings;
 		this.contextService = config.contextService;
 		this.#cancelXcshRead = config.cancelXcshRead;
-		this.#prepareXcshNearbyRead = config.prepareXcshNearbyRead;
+		this.#prepareXcshAuditRead = config.prepareXcshAuditRead;
 		this.#startPowerAssertion();
 		this.#asyncJobManager = config.asyncJobManager;
 		this.#pythonKernelOwnerId = config.pythonKernelOwnerId ?? `agent-session:${Snowflake.next()}`;
@@ -5450,9 +5451,15 @@ export class AgentSession {
 			if (!this.#isPromptCurrent(generation)) return;
 			const pendingHolmes = this.#pendingHolmesClarification;
 			this.#pendingHolmesClarification = undefined;
-			const nativeRead = humanQuestion ? this.#prepareNativeRead(humanQuestion) : undefined;
+			const nativeAuditClarification =
+				humanQuestion && this.getActiveToolNames().includes("xcsh_api") && ambiguousNamedAuditTarget(humanQuestion);
+			const nativeRead =
+				humanQuestion && !nativeAuditClarification ? this.#prepareNativeRead(humanQuestion) : undefined;
 			const holmes =
-				humanQuestion && !nativeRead && (options?.holmesClassifier || this.settings.get("routing.holmesReads"))
+				humanQuestion &&
+				!nativeRead &&
+				!nativeAuditClarification &&
+				(options?.holmesClassifier || this.settings.get("routing.holmesReads"))
 					? await this.#prepareHolmesIntent(humanQuestion, generation, pendingHolmes, options?.holmesClassifier)
 					: undefined;
 			const planned = holmes?.plan.reads ?? [];
@@ -5484,7 +5491,7 @@ export class AgentSession {
 						this.getDiscoverableTools().some(tool => tool.name === "xcsh_blindfold") &&
 						this.getActiveToolNames().some(name => name === "xcsh_blindfold" || name === "search_tool_bm25");
 					apiCatalogPreflight =
-						terraformPreflight || nativeBlindfold || prepared.length
+						terraformPreflight || nativeBlindfold || prepared.length || nativeAuditClarification
 							? null
 							: await this.#apiCatalogPreflight(expandedText, {
 									toolsEnabled: this.getActiveToolNames().includes("read"),
@@ -5701,8 +5708,9 @@ export class AgentSession {
 			const clarification = holmes?.plan.missing === "namespace" ? holmes.plan : undefined;
 			const clarificationText = clarification && holmesNamespaceQuestion(clarification);
 			let publishedClarification = false;
-			const preparedResponse =
-				clarificationText && holmes
+			const preparedResponse = nativeAuditClarification
+				? () => (this.#isPromptCurrent(generation) ? NAMED_AUDIT_CLARIFICATION : undefined)
+				: clarificationText && holmes
 					? () => {
 							if (!holmes.isCurrent()) return;
 							publishedClarification = true;
@@ -6032,7 +6040,7 @@ export class AgentSession {
 		}
 		const namespace = execution.environment.XCSH_NAMESPACE;
 		if (tools.includes("xcsh_api")) {
-			const nearby = this.#prepareXcshNearbyRead?.(question);
+			const nearby = this.#prepareXcshAuditRead?.(question);
 			if (nearby) return nearby;
 			const inventory = preparedLoadBalancerInventory(question, namespace);
 			if (inventory) return { name: "xcsh_api", arguments: inventory };

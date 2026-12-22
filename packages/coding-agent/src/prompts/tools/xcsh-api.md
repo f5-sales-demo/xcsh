@@ -39,7 +39,7 @@ Report returned records, bucket counts, `total_hits`, missing fields, and failed
 After reporting the mutation evidence, answer any other part of the user's request from its applicable source.
 State which requested facts remain unavailable.
 For create, relay verified quota warnings and report an existing name as a successful no-op. Report an already absent delete, pending operation, ambiguous acknowledgement, or unverified state using the tool's disposition.
-Report HTTPS auto-cert configuration and XC issuance status separately. Use the tool's certificate evidence and next-check guidance. End creation without another GET or waiting. An existing LB's status belongs to that object. On explicit recheck, GET the previous named path and context once. Send the earlier UID as `expectedCertificateUid` when known. A changed UID or unknown result leaves the earlier status unconfirmed. Prefer the tool's classification to conflicting raw fields.
+Report saved HTTPS auto-cert settings and issuance separately. Start `domain_challenge_pending` once from the create handoff unless asked for create-only. Discover it by name when deferred. A valid or duplicate create ends with CRUD. For readiness use the existing job or one named check. Apply DNS only after exact human approval using POST with `certificateDnsProposalId`. Start again after a verified DNS change when requested.
 **Error**: `{"code": <int>, "message": "…"}` includes details.
 For LB conversion, PUT with `onImmutableSelectionChange: "recreate"` without extra approval. Use `https_auto_cert` for HTTPS. Explain downtime and UID/VIP changes. Resume with the same `replacementId` and a corrected payload. Never DELETE again or restore. Require `replacement_complete`.
 

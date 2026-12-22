@@ -632,31 +632,6 @@ def audit_optional_parameters(turn, wanted, actual, result):
     return normalized
 
 
-def equivalent_resource_read(wanted, actual, result):
-    """Identify one exact resource in a complete equivalent history or activity read."""
-    if (result.get("details") or {}).get("audit", {}).get("coverage") != "complete":
-        return None
-    scope = ("namespace", "startTime", "endTime")
-    if any(wanted[key] != actual.get(key) for key in scope):
-        return None
-    if (
-        wanted["mode"] == "activity"
-        and actual["mode"] == "history"
-        and actual.keys() == {*scope, "mode", "kind", "name"}
-        and wanted.keys() == {*scope, "mode", "resources"}
-    ):
-        return audit_resource(actual)
-    if (
-        wanted["mode"] == "history"
-        and actual["mode"] == "activity"
-        and wanted.keys() == {*scope, "mode", "kind", "name"}
-        and actual.keys() == {*scope, "mode", "resources"}
-        and actual["resources"] == {audit_resource(wanted)}
-    ):
-        return audit_resource(wanted)
-    return None
-
-
 def check_audit_model_calls(turn, messages, events):
     """Find the required evidence among correlated, read-only model calls."""
     results = {
@@ -669,8 +644,6 @@ def check_audit_model_calls(turn, messages, events):
     required_audit = planned.arguments.get("audit") if planned else None
     wanted = audit_parameters(required_audit) if required_audit else {}
     exact = planned is None
-    related = set()
-    fact_present = False
     for message in messages:
         if message.get("role") != "assistant":
             continue
@@ -716,17 +689,13 @@ def check_audit_model_calls(turn, messages, events):
             fact = matches(planned.evidence, text_content(result))
             if actual == wanted:
                 exact = fact
-            elif turn.audit_equivalent:
-                selector = equivalent_resource_read(wanted, actual, result)
-                if selector in wanted.get("resources", ()):
-                    related.add(selector)
-                    fact_present |= fact
-                elif selector is not None and wanted["mode"] == "history":
-                    exact = fact
-    require(
-        exact or (fact_present and related == wanted.get("resources")),
-        "required audit evidence or matching request receipt was missing",
-    )
+    if not exact and turn.audit_equivalent and wanted and expected and expected.status == 200:
+        from .xc_audit_evidence import read_evidence
+
+        records = STAGING if wanted["namespace"] == "staging" else SHOP
+        proof, _, _ = read_evidence(turn, messages, events, records)
+        exact = proof is not None
+    require(exact, "required audit evidence or matching request receipt was missing")
 
 
 def describe_audit_evidence(turn, messages, events):

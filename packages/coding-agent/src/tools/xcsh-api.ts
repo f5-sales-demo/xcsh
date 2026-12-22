@@ -73,6 +73,13 @@ import {
 	type XcshAuditHistory,
 	XcshAuditInvestigation,
 } from "../services/xcsh-audit-history";
+import {
+	ambiguousNamedAuditTarget,
+	NAMED_AUDIT_CLARIFICATION,
+	namedAuditArguments,
+	namedAuditMismatch,
+	namedAuditTarget,
+} from "../services/xcsh-audit-target";
 import { type AuditWindow, isExpiredAuditQuestion, lastHourAuditWindow } from "../services/xcsh-audit-window";
 import { nonblankString } from "../services/xcsh-connected-account";
 import { ContextError } from "../services/xcsh-context";
@@ -89,6 +96,7 @@ import { readXcshRequestTrace, type XcshRequestTrace } from "../services/xcsh-re
 import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } from "../services/xcsh-scim";
 import { readXcshTraffic, type XcshTrafficReport } from "../services/xcsh-traffic";
 import type { ToolSession } from ".";
+import { certificateWorkflow } from "./certificate-workflow";
 import { humanizeResourceType } from "./render-utils";
 import {
 	type CertificateProvisioning,
@@ -199,6 +207,12 @@ const AUDIT_POST_LIMIT = 9;
 const AUDIT_LIMIT_MESSAGE = "Audit request limit reached for this namespace and turn.";
 
 const xcshApiSchema = Type.Object({
+	certificateDnsProposalId: Type.Optional(
+		Type.String({
+			description:
+				"Apply one exact certificate DNS proposal after the human confirms it. Use only with method POST.",
+		}),
+	),
 	creator: Type.Optional(
 		Type.Literal("connected-account", {
 			description: "Filter a namespace collection GET to objects created by the active API-key principal.",
@@ -403,6 +417,7 @@ export interface XcshApiToolDetails {
 	mutationPreflight?: MutationPreflight;
 	mutationOutcome?: MutationOutcome;
 	certificateProvisioning?: CertificateProvisioning;
+	certificateDnsChange?: Awaited<ReturnType<ReturnType<typeof certificateWorkflow>["apply"]>>;
 	createOutcome?: CreateOutcome;
 	writeAttempted?: false;
 	invalidQueryParameter?: "response_format";
@@ -418,6 +433,7 @@ export interface XcshApiToolDetails {
 
 type XcshApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
 
+const PREPARED_NAMED_AUDIT = "call_xc_named_audit_";
 const BATCH_CACHE_VERSION = 5;
 const BATCH_CACHE_DIR = path.join(os.tmpdir(), "xcsh", `batch-cache-v${BATCH_CACHE_VERSION}`);
 
@@ -544,6 +560,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	#auditCursors = new XcshAuditCursors();
 	#auditInvestigation = new XcshAuditInvestigation();
 	#nearbyAuditEvidence = new NearbyAuditEvidence();
+	readonly #preparedNamedAudits = new Map<string, string>();
 	#auditBudget = new WeakMap<ContextExecutionSnapshot, Map<string, { posts: number; throttled: boolean }>>();
 
 	constructor(
@@ -1293,6 +1310,22 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return true;
 	}
 
+	prepareAuditRead(question: string) {
+		const named = namedAuditTarget(question);
+		if (!named) return this.prepareNearbyRead(question);
+		const snapshot = captureXcshToolExecution(this.session.settings);
+		const audit = namedAuditArguments(named, snapshot.environment[XCSH_NAMESPACE]);
+		if (!audit) return;
+		const id = `${PREPARED_NAMED_AUDIT}${crypto.randomUUID().replaceAll("-", "")}`;
+		this.#preparedNamedAudits.set(
+			id,
+			runWithContextExecution(snapshot, () => this.#auditScopeKey(snapshot)),
+		);
+		while (this.#preparedNamedAudits.size > 16)
+			this.#preparedNamedAudits.delete(this.#preparedNamedAudits.keys().next().value!);
+		return { id, name: "xcsh_api", arguments: { method: "POST" as const, audit } };
+	}
+
 	/** A nearby summary omits the anchor and may be truncated. Read the full requested account window. */
 	prepareNearbyRead(question: string) {
 		const intent = nearbyAuditFollowup(question);
@@ -1320,6 +1353,36 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		const scope = this.#readScope;
 		const env = snapshot.environment;
+		if (params.certificateDnsProposalId !== undefined) {
+			const { certificateDnsProposalId, method, ...other } = params;
+			if (
+				method !== "POST" ||
+				Object.values(other).some(value => value !== undefined) ||
+				scope ||
+				this.session.getPlanModeState?.()?.enabled ||
+				isRemoteAsk(this.session.settings)
+			)
+				return this.#errorResult(
+					"Use only method POST and certificateDnsProposalId in a mutation-capable session.",
+				);
+			try {
+				const change = await certificateWorkflow(this.session).apply(snapshot, certificateDnsProposalId, signal);
+				const text = `DNS configuration ${change.configuration.replaceAll("_", " ")}. Public DNS visibility ${change.visibility.replaceAll("_", " ")}.`;
+				return this.#maskOutput({
+					content: [{ type: "text" as const, text }],
+					details: {
+						method: "POST",
+						url: "",
+						status: change.requests.at(-1)?.status ?? 0,
+						requestId: change.requests.at(-1)?.requestId ?? "",
+						certificateDnsChange: change,
+					},
+					isError: ["unverified", "rejected"].includes(change.configuration) || undefined,
+				});
+			} catch (error) {
+				return this.#errorResult(error instanceof Error ? error.message : "DNS proposal could not be applied.");
+			}
+		}
 		if (
 			scope &&
 			(snapshot.authority !== "context" ||
@@ -1365,6 +1428,20 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					"Nearby audit activity must use the namespace of the verified event. Request a new scoped audit to change namespaces.",
 				);
 			const relativeWindow = lastHourAuditWindow(humanInput);
+			const named = namedAuditTarget(humanInput?.text);
+			const ambiguous = !named && ambiguousNamedAuditTarget(humanInput?.text);
+			const preparedNamed = toolCallId.startsWith(PREPARED_NAMED_AUDIT);
+			if (preparedNamed) {
+				const scope = this.#preparedNamedAudits.get(toolCallId);
+				this.#preparedNamedAudits.delete(toolCallId);
+				if (!named || !params.audit || scope !== this.#auditScopeKey(snapshot))
+					return this.#errorResult(
+						"The prepared audit scope changed. Retry with the original context and object.",
+					);
+			}
+			if (params.audit && ambiguous) return this.#errorResult(NAMED_AUDIT_CLARIFICATION);
+			if (params.audit && named && namedAuditMismatch(named, params.audit, env[XCSH_NAMESPACE]))
+				return this.#errorResult("Use the requested audit namespace, kind, name and UTC bounds.");
 			if (params.traffic !== undefined) {
 				const { traffic, method, contextName, ...options } = params;
 				if (method !== "POST" || Object.values(options).some(value => value !== undefined)) {
@@ -1497,7 +1574,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					readSignal,
 					turn ?? snapshot,
 					undefined,
-					relativeWindow !== undefined,
+					ambiguous
+						? NAMED_AUDIT_CLARIFICATION
+						: named
+							? "Use typed audit with the requested namespace, kind, name and UTC bounds."
+							: relativeWindow
+								? "Use typed audit with the exact namespace, kind, and name to bind the last hour to this turn. Ask which object if its scope is unclear."
+								: undefined,
 				);
 			} finally {
 				if (controller) this.#pendingScopedReads.delete(toolCallId);
@@ -1633,7 +1716,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		signal?: AbortSignal,
 		auditTurn?: ContextExecutionSnapshot,
 		receiveBody?: (body: Record<string, unknown> | undefined) => void,
-		requiresTypedAudit = false,
+		typedAuditGuidance?: string,
 	): Promise<XcshApiResult> {
 		const effectivePaths = params.paths?.filter(p => p.trim().length > 0);
 		const requestPaths = effectivePaths?.length ? effectivePaths : params.path ? [params.path] : [];
@@ -1653,13 +1736,10 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			return this.#errorResult("An expected certificate UID requires one named HTTP load balancer GET.");
 		}
 		if (
-			requiresTypedAudit &&
+			typedAuditGuidance &&
 			requestPaths.some(path => isXcshAuditQueryPath(resolvePath(path), apiBase || undefined))
-		) {
-			return this.#errorResult(
-				"Use typed audit with the exact namespace, kind, and name to bind the last hour to this turn. Ask which object if its scope is unclear.",
-			);
-		}
+		)
+			return this.#errorResult(typedAuditGuidance);
 		if (
 			requestPaths.some(
 				path => isXcshAssistantQueryPath(path) || isXcshAssistantQueryPath(resolvePath(path), apiBase || undefined),
@@ -2155,6 +2235,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 								verifiedAutomaticCreate: evidence.outcome === "verified",
 							})
 						: undefined;
+				if (certificate && loadBalancer && resource && evidence.outcome === "verified")
+					certificate.handoff = certificateWorkflow(this.session).handoff(
+						admitted,
+						loadBalancer,
+						certificate,
+						resource,
+					);
 				const detail: XcshApiToolDetails = {
 					...requestDetails,
 					status:

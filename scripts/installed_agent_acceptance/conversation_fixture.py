@@ -9,7 +9,7 @@ import ssl
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
-from .common import Json, digest, require, text_content
+from .common import Json, digest, fail, require, text_content
 from .conversation_cases import (
     HEALTHCHECK,
     PLUGIN_ROUTE,
@@ -448,6 +448,16 @@ class ConversationFixture(Fixture):
 
     def provider_response(self, body: Json) -> list[tuple[str, Json]]:
         """Drive production tools sequentially and use only observed output for facts."""
+        incoming = text_content(body["messages"][-1])
+        if (
+            self.case.fault == "auto-cert-job"
+            and "Background job " in incoming
+            and "XC certificate valid" in incoming
+        ):
+            return message_events(
+                body["model"], text="XC issued the certificate. Live TLS was skipped."
+            )
+
         turn = self.turn
         if turn is None:
             return message_events(body["model"], text="No conversation turn is active.")
@@ -473,9 +483,15 @@ class ConversationFixture(Fixture):
                 return message_events(
                     body["model"], text=f"Tool {call.name} was unavailable."
                 )
-            return message_events(
-                body["model"], name=call.name, arguments=call.arguments
-            )
+            arguments = call.arguments
+            if arguments.get("handoffId") == "{certificate-handoff}":
+                handoff = re.search(
+                    r"Certificate handoff ([a-f0-9-]{36})", text_content(results[-1])
+                )
+                if handoff is None:
+                    fail("verified create returned no certificate handoff")
+                arguments = {**arguments, "handoffId": handoff[1]}
+            return message_events(body["model"], name=call.name, arguments=arguments)
         observed = "\n".join(text_content(result) for result in results)
         answer = [turn.answer]
         for fact in turn.facts:

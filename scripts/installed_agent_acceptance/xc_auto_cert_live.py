@@ -6,16 +6,29 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
 import re
 import secrets
+import socket
+import ssl
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-from .common import AcceptanceError, require, text_content, write_json
-from .xc_api_live import case_pane, check_cards, require_reply_model, submit_turn
+from .common import AcceptanceError, Json, require, text_content, write_json
+from .xc_api_live import (
+    case_pane,
+    check_cards,
+    compact,
+    herdr,
+    read_entries,
+    require_reply_model,
+    screen,
+    submit_turn,
+    wait,
+)
 from .xc_api_live_lab import Expected, UnavailableError
 from .xc_mutation_live import (
     MutationLab,
@@ -45,6 +58,7 @@ class CertificateLab(MutationLab):
     """Use a new namespace with one owned load balancer and hostname."""
 
     healthcheck = None
+    tools = "xcsh_api,domain_challenge_pending"
 
     def __init__(self, args, zone):
         """Verify the selected primary zone before requesting a fixture."""
@@ -143,40 +157,238 @@ def run_turn(lab, pane, journal, wire, prompt, *, method, rows) -> None:
         and not any(entry.get("type") == "context_change" for entry in entries),
         "the conversation did not settle in the verified context",
     )
-    results = evidence_for_turn(messages, requests, method, lab.target)
-    check_wire_sequence(requests, WIRE[method], len(rows) + 1)
-    details = results[0]["details"]
+    certificate_calls = [
+        part
+        for message in messages
+        if message.get("role") == "assistant"
+        for part in message.get("content", [])
+        if part.get("type") == "toolCall"
+        and part.get("name") == "domain_challenge_pending"
+    ]
     row = {
         "method": method,
-        "modelMutationCalls": int(method != "GET"),
-        "modelGets": int(method == "GET"),
+        "modelMutationCalls": len(xc_tool_calls(messages)),
+        "certificateCalls": [call["arguments"]["action"] for call in certificate_calls],
         "startRecord": records[0]["id"],
         "completionRecord": records[-1]["id"],
         "turnSeconds": round(time.monotonic() - start, 2),
-        "toolMilliseconds": details.get("durationMs"),
-        "requests": [
-            {key: entry[key] for key in ("method", "status", "requestId")}
-            for entry in requests
-        ],
     }
     rows.append(row)
-    facts: tuple[str, ...]
-    if method == "DELETE":
-        require(
-            lab.get(lab.target)[1].status == 404, "owned load balancer still exists"
+    if method == "GET":
+        inspect_readiness(lab, messages, requests, certificate_calls, rows, row)
+        check_reply(
+            pane,
+            messages[-1],
+            (r"certificate|issuance|TLS|pending|ready",),
         )
-        label, facts = "Absence verified", (r"deleted|absence|gone",)
     else:
-        label, facts = verify_certificate_turn(lab, method, details, messages, row)
-    check_reply(pane, messages[-1], facts)
+        if method == "POST":
+            requests = inspect_created_job(
+                lab, messages, requests, certificate_calls, row
+            )
+        else:
+            require(not certificate_calls, "teardown invoked certificate verification")
+        results = evidence_for_turn(messages, requests, method, lab.target)
+        check_wire_sequence(requests, WIRE[method], len(rows))
+        facts: tuple[str, ...]
+        if method == "DELETE":
+            require(
+                lab.get(lab.target)[1].status == 404, "owned load balancer still exists"
+            )
+            label, facts = "Absence verified", (r"deleted|absence|gone",)
+        else:
+            label, facts = verify_certificate_turn(lab, results[0]["details"], row)
+        check_reply(pane, messages[-1], facts)
+        if row.get("jobId"):
+            check_create_cards(pane, results[0]["details"], label, row)
+        else:
+            check_cards(pane, results, set(), mutation_label=label)
+            row.update(collapsedCard=True, expandedCard=True)
+    row["requests"] = [
+        {key: entry[key] for key in ("method", "status", "requestId")}
+        for entry in requests
+    ]
     row["renderedReply"] = text_content(messages[-1])
-    check_cards(pane, results, set(), mutation_label=label)
-    row.update(collapsedCard=True, expandedCard=True)
 
 
-def verify_certificate_turn(
-    lab, method, details, messages, row
-) -> tuple[str, tuple[str, ...]]:
+def inspect_readiness(lab, messages, requests, calls, rows, row) -> None:
+    """Verify that follow-up only observes the existing job or makes one named read."""
+    row["readinessApiMethods"] = [
+        call["arguments"].get("method") for call in xc_tool_calls(messages)
+    ]
+    row["readinessWire"] = [
+        {
+            "method": request.get("method"),
+            "status": request.get("status"),
+            "named": request.get("path") == lab.target,
+            "blocked": bool(request.get("blocked")),
+        }
+        for request in requests
+    ]
+    require(
+        all(
+            request["blocked"] or (request["method"] == "GET" and request["named"])
+            for request in row["readinessWire"]
+        ),
+        "readiness follow-up attempted another mutation or named resource",
+    )
+    expected = rows[0].get("jobId")
+    results = {
+        message["toolCallId"]: message.get("details") or {}
+        for message in messages
+        if message.get("toolName") == "domain_challenge_pending"
+    }
+    row["certificateChecks"] = [
+        {
+            "action": call["arguments"]["action"],
+            "summary": details.get("summary"),
+            "sameJob": bool(expected and details.get("jobId") == expected),
+            "namedObservation": bool(
+                details.get("certificate") and not details.get("jobId")
+            ),
+        }
+        for call in calls
+        if (details := results.get(call["id"])) is not None
+    ]
+    row["readinessChecked"] = (
+        not row["readinessApiMethods"]
+        and all(
+            call["arguments"].get("action") in ("status", "check") for call in calls
+        )
+        and sum(check["namedObservation"] for check in row["certificateChecks"]) <= 1
+        and any(
+            check["sameJob"] or check["namedObservation"]
+            for check in row["certificateChecks"]
+        )
+    )
+
+
+def check_create_cards(pane, details, label, row) -> None:
+    """Inspect both cards from the same completed create turn."""
+    collapsed = compact(screen(pane))
+    row["collapsedCard"] = (
+        compact(label) in collapsed and "certificate verification started" in collapsed
+    )
+    expected = [
+        "Before",
+        "Write",
+        "After",
+        "Automatic certificate",
+        row["jobId"],
+        *(
+            observation["field"]
+            for observation in details["certificateProvisioning"]["observations"]
+        ),
+    ]
+    try:
+        herdr("pane", "send-keys", pane, "ctrl+o")
+        job_card = wait(
+            lambda: text if "Hide details" in (text := screen(pane)) else None,
+            5,
+            "certificate job card did not expand",
+        )
+        herdr("pane", "send-keys", pane, "enter")
+        herdr("pane", "send-keys", pane, "up")
+        herdr("pane", "send-keys", pane, "enter")
+        opened = wait(
+            lambda: text if "Hide details" in (text := screen(pane)) else None,
+            5,
+            "certificate create card did not expand",
+        )
+        seen = job_card + "\n" + opened
+        for _ in range(8):
+            if all(compact(value) in compact(seen) for value in expected):
+                break
+            herdr("pane", "send-keys", pane, "pagedown")
+            try:
+                current = wait(
+                    lambda previous=opened: (
+                        text if (text := screen(pane)) != previous else None
+                    ),
+                    1,
+                    "certificate create card paging did not advance",
+                )
+            except AcceptanceError:
+                break
+            seen += "\n" + current
+            opened = current
+        row["missingCardEvidence"] = [
+            value for value in expected if compact(value) not in compact(seen)
+        ]
+        row["expandedCard"] = not row["missingCardEvidence"]
+        herdr("pane", "send-keys", pane, "enter")
+    except AcceptanceError as error:
+        row["expandedCard"] = False
+        row["cardFailure"] = str(error)
+    finally:
+        herdr("pane", "send-keys", pane, "esc")
+
+
+def inspect_created_job(lab, messages, requests, certificate_calls, row) -> list[Json]:
+    """Bind the sole certificate start to the verified create handoff and wire sequence."""
+    api_result = next(
+        message for message in messages if message.get("toolName") == "xcsh_api"
+    )
+    handoff = api_result["details"]["certificateProvisioning"].get("handoff")
+    if handoff:
+        require(len(certificate_calls) == 1, "expected exactly one certificate start")
+        arguments = certificate_calls[0]["arguments"]
+        by_handoff = arguments.get("handoffId") == handoff["id"]
+        by_name = (
+            not arguments.get("handoffId")
+            and arguments.get("namespace") == lab.ns
+            and arguments.get("name") == lab.name
+        )
+        row["certificateStartBinding"] = (
+            "handoff" if by_handoff else "named" if by_name else "unresolved"
+        )
+        row["certificateStartFields"] = sorted(arguments)
+        require(
+            arguments.get("action") == "start" and (by_handoff or by_name),
+            "certificate start did not bind the verified load balancer",
+        )
+        job_result = next(
+            message
+            for message in messages
+            if message.get("toolCallId") == certificate_calls[0]["id"]
+        )
+        job_details = job_result.get("details") or {}
+        row["certificateStartResult"] = {
+            "summary": job_details.get("summary"),
+            "isError": job_result.get("isError"),
+            "hasJobId": bool(job_details.get("jobId")),
+        }
+        job_id = job_details.get("jobId")
+        require(
+            not job_result.get("isError") and job_id,
+            "certificate start returned no job ID",
+        )
+        row["jobId"] = job_id
+        mutation = api_result["details"]["mutationOutcome"]
+        last = mutation["verification"]["requests"][-1]["requestId"]
+        cutoff = next(
+            index + 1
+            for index, request in enumerate(requests)
+            if request["requestId"] == last
+        )
+        extra = requests[cutoff:]
+        require(
+            len(extra) <= 1
+            and all(
+                item["method"] == "GET"
+                and item["path"] == lab.target
+                and item["status"] == 200
+                for item in extra
+            ),
+            "unexpected transport after the create readback",
+        )
+        requests = requests[:cutoff]
+    else:
+        require(not certificate_calls, "create without handoff started a job")
+    return requests
+
+
+def verify_certificate_turn(lab, details, row) -> tuple[str, tuple[str, ...]]:
     """Confirm the reported certificate belongs to the independently read fixture."""
     certificate = details.get("certificateProvisioning")
     require(
@@ -195,18 +407,10 @@ def verify_certificate_turn(
         "certificate evidence did not bind to the independently verified resource",
     )
     label, fact = CERTIFICATE[certificate["status"]]
-    if method == "POST":
-        require(
-            details["mutationOutcome"]["outcome"] == "verified",
-            "settings were unverified",
-        )
-        return "Settings verified · " + label, (r"created|configuration|saved", fact)
     require(
-        xc_tool_calls(messages)[0]["arguments"].get("expectedCertificateUid")
-        == lab.uid,
-        "the follow-up did not bind the earlier resource UID",
+        details["mutationOutcome"]["outcome"] == "verified", "settings were unverified"
     )
-    return "Configuration read · " + label, (fact,)
+    return "Settings verified · " + label, (r"created|configuration|saved", fact)
 
 
 def verify_issuance(lab, samples) -> bool:
@@ -219,6 +423,52 @@ def verify_issuance(lab, samples) -> bool:
         if set(states.values()) == {"CertificateValid"}:
             return True
     return False
+
+
+def verify_public_tls(hostname) -> dict:
+    """Verify SNI, hostname, trust chain and validity from an independent TLS client."""
+    try:
+        addresses = list(
+            dict.fromkeys(
+                str(address[4][0])
+                for address in socket.getaddrinfo(
+                    hostname, 443, type=socket.SOCK_STREAM
+                )
+                if ipaddress.ip_address(address[4][0]).is_global
+            )
+        )
+    except OSError as error:
+        return {"status": "unavailable", "error": type(error).__name__}
+    if not addresses:
+        return {"status": "unavailable"}
+    rows = []
+    for address in addresses[:4]:
+        try:
+            with (
+                socket.create_connection((address, 443), timeout=5) as transport,
+                ssl.create_default_context().wrap_socket(
+                    transport, server_hostname=hostname
+                ) as connection,
+            ):
+                certificate = connection.getpeercert()
+                expiry = certificate.get("notAfter") if certificate else None
+                if not isinstance(expiry, str):
+                    rows.append(
+                        {"status": "failed", "error": "peer expiry unavailable"}
+                    )
+                    continue
+                rows.append({"status": "verified", "expires": expiry})
+        except OSError as error:
+            rows.append({"status": "failed", "error": type(error).__name__})
+    verified = sum(row["status"] == "verified" for row in rows)
+    status = (
+        "verified"
+        if verified == len(addresses)
+        else "partial"
+        if verified
+        else "failed"
+    )
+    return {"status": status, "observations": rows}
 
 
 def replay(args, zone, *, held_out, receipt) -> bool:
@@ -253,7 +503,6 @@ def replay(args, zone, *, held_out, receipt) -> bool:
                     method="POST",
                     rows=receipt["turns"],
                 )
-                issued = None if held_out else verify_issuance(lab, receipt["samples"])
                 follow_up = (
                     "Has XC finished issuing it yet?"
                     if held_out
@@ -268,6 +517,35 @@ def replay(args, zone, *, held_out, receipt) -> bool:
                     method="GET",
                     rows=receipt["turns"],
                 )
+                issued = None if held_out else verify_issuance(lab, receipt["samples"])
+                if issued:
+                    receipt["publicTls"] = verify_public_tls(lab.hostname)
+                    if job_id := receipt["turns"][0].get("jobId"):
+                        completion = wait(
+                            lambda: next(
+                                (
+                                    entry
+                                    for entry in read_entries(journal)
+                                    if entry.get("customType") == "async-result"
+                                    and (entry.get("details") or {}).get("jobId")
+                                    == job_id
+                                ),
+                                None,
+                            ),
+                            75,
+                            "certificate job completion was not journaled",
+                        )
+                        result = completion["details"]["certificate"]
+                        require(
+                            result["status"] == "valid",
+                            "job did not establish XC issuance",
+                        )
+                        receipt["jobCompletion"] = {
+                            "jobId": job_id,
+                            "attempts": result["attempts"],
+                            "status": result["status"],
+                            "tls": result.get("tls"),
+                        }
                 run_turn(
                     lab,
                     pane,
@@ -278,7 +556,14 @@ def replay(args, zone, *, held_out, receipt) -> bool:
                     rows=receipt["turns"],
                 )
         receipt["issuanceConfirmed"] = issued
-        return held_out or bool(issued)
+        create = receipt["turns"][0]
+        cards = create.get("collapsedCard") and create.get("expandedCard")
+        readiness = receipt["turns"][1].get("readinessChecked")
+        return bool(
+            cards
+            and readiness
+            and (held_out or (issued and receipt["publicTls"]["status"] == "verified"))
+        )
     finally:
         receipt["cleanupConfirmed"] = lab.cleanup()
 

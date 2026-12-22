@@ -321,6 +321,31 @@ def comparable_selector(wanted, actual, equivalent_outcomes):
     return comparable
 
 
+def equivalent_object_window(wanted, actual):
+    """Allow another read shape with the same UTC window and object selection."""
+    if (
+        wanted["mode"] not in ("history", "activity")
+        or actual["mode"] not in ("history", "activity")
+        or any(wanted[key] != actual.get(key) for key in SCOPE)
+        or wanted.get("continue")
+        or actual.get("continue")
+        or "field" in wanted
+        or "field" in actual
+    ):
+        return False
+
+    def resources(query):
+        if "kind" in query:
+            return {audit_resource(query)}
+        return query.get("resources", set())
+
+    return resources(wanted) == resources(actual) and all(
+        actual.get(key) == wanted[key]
+        for key in ("actors", "outcome", "groupBy", "excludeEnd", "pageSize")
+        if key in wanted
+    )
+
+
 def history_partition(wanted, actual):
     """Identify a single named history in the requested activity resource set."""
     if (
@@ -366,9 +391,11 @@ def read_evidence(turn, messages, events, records):
         outcome = actual.get("outcome")
         filters.append(outcome if outcome in OUTCOMES else "other" if outcome else None)
         comparable = comparable_selector(
-            wanted, actual, turn.contract.equivalent_outcomes
+            wanted, actual, bool(turn.contract and turn.contract.equivalent_outcomes)
         )
-        if comparable == wanted:
+        if comparable == wanted or (
+            turn.audit_equivalent and equivalent_object_window(wanted, actual)
+        ):
             proof = (
                 verify_call(
                     turn,

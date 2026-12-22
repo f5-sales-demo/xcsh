@@ -146,7 +146,7 @@ function validResource(resource: AuditResource): boolean {
 	return typeof resource?.kind === "string" && KIND.test(auditKind(resource.kind)) && NAME.test(resource.name);
 }
 
-function sameResource(a: AuditResource | undefined, b: AuditResource): boolean {
+export function sameAuditResource(a: AuditResource | undefined, b: AuditResource): boolean {
 	return a?.name === b.name && a.kind === auditKind(b.kind);
 }
 
@@ -495,7 +495,7 @@ async function readNearby(
 			read,
 		);
 		const otherActors = others.filter(change =>
-			relationships.links.some(link => sameResource(change.resource, link.resource)),
+			relationships.links.some(link => sameAuditResource(change.resource, link.resource)),
 		);
 		nearby.push({
 			...window,
@@ -590,9 +590,9 @@ export class XcshAuditInvestigation {
 			(record, identity) => {
 				if (auditString(record, "object_namespace") !== namespace) return;
 				const change = auditChange(record, identity, field);
-				if (!change || (target && !sameResource(change.resource, target))) return;
+				if (!change || (target && !sameAuditResource(change.resource, target))) return;
 				if (filters?.actors && !filters.actors.some(actor => actor === change.actor)) return;
-				if (filters?.resources && !filters.resources.some(resource => sameResource(change.resource, resource)))
+				if (filters?.resources && !filters.resources.some(resource => sameAuditResource(change.resource, resource)))
 					return;
 				if (filters?.outcome && change.outcome !== filters.outcome) return;
 				if (activity && !change.time) {

@@ -6,6 +6,7 @@ import type {
 } from "@f5-sales-demo/pi-agent-core";
 import { prompt } from "@f5-sales-demo/pi-utils";
 import { type Static, Type } from "@sinclair/typebox";
+import type { AsyncJob } from "../async";
 import { isBackgroundJobSupportEnabled } from "../async";
 import pollDescription from "../prompts/tools/poll.md" with { type: "text" };
 import type { ToolSession } from "./index";
@@ -22,7 +23,7 @@ type PollParams = Static<typeof pollSchema>;
 
 interface PollResult {
 	id: string;
-	type: "bash" | "task";
+	type: AsyncJob["type"];
 	status: "running" | "completed" | "failed" | "cancelled";
 	label: string;
 	durationMs: number;
@@ -122,7 +123,7 @@ export class PollTool implements AgentTool<typeof pollSchema, PollToolDetails> {
 		manager: NonNullable<ToolSession["asyncJobManager"]>,
 		jobs: {
 			id: string;
-			type: "bash" | "task";
+			type: AsyncJob["type"];
 			status: string;
 			label: string;
 			startTime: number;
