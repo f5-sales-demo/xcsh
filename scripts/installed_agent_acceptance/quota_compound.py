@@ -20,8 +20,18 @@ COMPOUND_RESPONSES: dict[str, dict[str, Json]] = {
         "usage": {
             "body": {
                 "objects": {
-                    "healthcheck": {"usage": {"current": 3}, "limit": {"maximum": 6}},
-                    "origin_pool": {"usage": {"current": 4}, "limit": {"maximum": 5}},
+                    "healthcheck": {
+                        "display_name": "Health Check Policies",
+                        "description": "Checks the readiness of origins.",
+                        "usage": {"current": 3},
+                        "limit": {"maximum": 6},
+                    },
+                    "origin_pool": {
+                        "display_name": "Upstream Origin Pools",
+                        "description": "Groups origins for application traffic.",
+                        "usage": {"current": 4},
+                        "limit": {"maximum": 5},
+                    },
                     "namespace": {"usage": {"current": 1}, "limit": {"maximum": 10}},
                 },
             },
@@ -33,7 +43,12 @@ COMPOUND_RESPONSES: dict[str, dict[str, Json]] = {
         "usage": {
             "body": {
                 "objects": {
-                    "healthcheck": {"usage": {"current": 3}, "limit": {"maximum": 6}},
+                    "healthcheck": {
+                        "display_name": "Health Check Policies",
+                        "description": "Checks the readiness of origins.",
+                        "usage": {"current": 3},
+                        "limit": {"maximum": 6},
+                    },
                 },
             },
         },
@@ -85,7 +100,8 @@ def compound_cases(usage: str, limits: str) -> tuple[Json, ...]:
                     usage_call,
                     [
                         healthcheck,
-                        "origin_pool · Insufficient capacity · Requested 2 · Available 1 · Shortfall 1",
+                        "origin_pool · Insufficient capacity"
+                        " · Requested 2 · Available 1 · Shortfall 1",
                     ],
                 ),
                 compound_turn(
@@ -175,6 +191,13 @@ def verify_compound_card(
     for line in expected:
         if line not in evidence:
             fail("compound assessment omitted evidence: " + line)
+    if turn["allowedCalls"] and not any(
+        line.startswith("healthcheck · used 3 ·")
+        and "Name Health Check Policies · Description: Checks the readiness of origins."
+        in line
+        for line in evidence.splitlines()
+    ):
+        fail("compound assessment omitted the captured quota name or description")
     if turn["allowedCalls"] and not live_model:
         terminal.wait(
             lambda: (

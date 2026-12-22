@@ -56,8 +56,11 @@ def verify_assessment_request(payload: Json, result: Json) -> None:
     ]
     if not tool_results or text_content(tool_results[-1]) != text_content(result):
         fail("quota assessment did not receive the captured quota evidence")
-    if not has_assessment_instruction(payload):
-        fail("quota request omitted the assessment instruction")
+    instruction = text_content({"content": payload.get("system", "")})
+    if not has_assessment_instruction(payload) or (
+        "Use the captured short name alongside the exact quota key" not in instruction
+    ):
+        fail("quota request omitted the assessment or counter naming instruction")
 
 
 def verify_quota_completion(
@@ -113,7 +116,10 @@ def verify_interpretation(
     for name, remaining in counters.items():
         counter = re.escape(name)
         direct_value = rf"{counter}[^\d\n]*\b{remaining}\b"
-        labeled_value = rf"{counter}[^\n]*\b{remaining}\b(?:\s+(?:slots|objects))?\s+(?:remaining|left|available)\b"
+        labeled_value = (
+            rf"{counter}[^\n]*\b{remaining}\b"
+            r"(?:\s+(?:slots|objects))?\s+(?:remaining|left|available)\b"
+        )
         if not re.search(direct_value, answer) and not re.search(labeled_value, answer):
             fail(
                 "provider interpretation omitted a tight counter or its exact headroom"
