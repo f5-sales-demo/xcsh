@@ -14,7 +14,7 @@ const QUERY_POSTS = new Set([
 const QUERY_GETS = new Set(["alerts/history", "dns_load_balancers/health_status"]);
 const LIVE_MUTATION_NAMESPACE = /^xcsh-qa-mut-[a-f0-9]{12}$/;
 const LIVE_MUTATION_NAME = "xcsh-qa-healthcheck";
-const FIXTURE_NAME = /^xcsh-qa-(healthcheck|pool)-[a-f0-9]{12}$/;
+const FIXTURE_NAME = /^xcsh-qa-(healthcheck|pool|lb)-[a-f0-9]{12}$/;
 const QUOTA_ROUTES = new Set(["/api/web/namespaces/system/quota/usage", "/api/web/namespaces/system/quota/limits"]);
 const NAMESPACE = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 
@@ -62,10 +62,11 @@ export function allowsScopedRead(method: string, url: URL, body: unknown, namesp
 }
 
 type Fixture = {
-	collection: "healthchecks" | "origin_pools";
+	collection: "healthchecks" | "origin_pools" | "http_loadbalancers";
 	name: string;
-	methods: Array<"POST" | "PUT">;
+	methods: Array<"POST" | "PUT" | "DELETE">;
 	healthcheck?: string;
+	domain?: string;
 };
 
 type ScopeConfig = {
@@ -77,7 +78,7 @@ type ScopeConfig = {
 	fixtures?: Fixture[];
 };
 
-function validFixtures(fixtures: Fixture[]): boolean {
+function validFixtures(fixtures: Fixture[], namespace: string): boolean {
 	return (
 		Array.isArray(fixtures) &&
 		fixtures.length >= 1 &&
@@ -85,11 +86,25 @@ function validFixtures(fixtures: Fixture[]): boolean {
 		new Set(fixtures.map(fixture => fixture?.collection)).size === fixtures.length &&
 		fixtures.every(fixture => {
 			const kind = FIXTURE_NAME.exec(fixture?.name)?.[1];
+			if (fixture?.collection === "http_loadbalancers") {
+				return (
+					kind === "lb" &&
+					fixtures.length === 1 &&
+					LIVE_MUTATION_NAMESPACE.test(namespace) &&
+					fixture.healthcheck === undefined &&
+					Array.isArray(fixture.methods) &&
+					fixture.methods.join(",") === "POST,DELETE" &&
+					typeof fixture.domain === "string" &&
+					fixture.domain.startsWith(`${fixture.name}.`) &&
+					/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/.test(fixture.domain)
+				);
+			}
 			return (
 				Array.isArray(fixture?.methods) &&
 				fixture.methods.length >= 1 &&
 				new Set(fixture.methods).size === fixture.methods.length &&
 				fixture.methods.every(method => method === "POST" || method === "PUT") &&
+				fixture.domain === undefined &&
 				((fixture.collection === "healthchecks" && kind === "healthcheck" && fixture.healthcheck === undefined) ||
 					(fixture.collection === "origin_pools" &&
 						kind === "pool" &&
@@ -115,11 +130,17 @@ function allowsDeclaredFixture(
 		const collection = `/api/config/namespaces/${namespace}/${fixture.collection}`;
 		const named = `${collection}/${fixture.name}`;
 		if (method === "GET") return url.pathname === named && body === undefined;
+		if (method === "DELETE") return fixture.methods.includes(method) && url.pathname === named && body === undefined;
 		if (method !== "POST" && method !== "PUT") return false;
 		if (!fixture.methods.includes(method) || url.pathname !== (method === "POST" ? collection : named)) return false;
 		const object = body as {
 			metadata?: { name?: string; namespace?: string; description?: string };
-			spec?: { healthcheck?: Array<{ name?: string; namespace?: string }> };
+			spec?: {
+				healthcheck?: Array<{ name?: string; namespace?: string }>;
+				domains?: string[];
+				https_auto_cert?: unknown;
+				advertise_on_public_default_vip?: unknown;
+			};
 		} | null;
 		if (
 			!object?.spec ||
@@ -132,6 +153,22 @@ function allowsDeclaredFixture(
 		)
 			return false;
 		if (fixture.collection === "healthchecks") return true;
+		if (fixture.collection === "http_loadbalancers") {
+			const { domains, https_auto_cert, advertise_on_public_default_vip } = object.spec;
+			return (
+				Array.isArray(domains) &&
+				domains.length === 1 &&
+				domains[0] === fixture.domain &&
+				!!https_auto_cert &&
+				typeof https_auto_cert === "object" &&
+				!Array.isArray(https_auto_cert) &&
+				!!advertise_on_public_default_vip &&
+				typeof advertise_on_public_default_vip === "object" &&
+				!Array.isArray(advertise_on_public_default_vip) &&
+				Object.keys(advertise_on_public_default_vip).length === 0 &&
+				Object.keys(object.spec).length === 3
+			);
+		}
 		const checks = object.spec.healthcheck;
 		return (
 			Array.isArray(checks) &&
@@ -190,7 +227,8 @@ export class XcApiReadScope {
 			!NAMESPACE.test(config.namespace) ||
 			(config.healthcheck !== undefined &&
 				(!LIVE_MUTATION_NAMESPACE.test(config.namespace) || config.healthcheck !== LIVE_MUTATION_NAME)) ||
-			(config.fixtures !== undefined && (config.healthcheck !== undefined || !validFixtures(config.fixtures))) ||
+			(config.fixtures !== undefined &&
+				(config.healthcheck !== undefined || !validFixtures(config.fixtures, config.namespace))) ||
 			!config.profileId ||
 			!/^[a-f0-9]{64}$/.test(config.credential)
 		) {
@@ -238,7 +276,9 @@ export class XcApiReadScope {
 			method === "GET" ||
 			method === "POST" ||
 			(method === "PUT" && this.allowsMergeUpdate) ||
-			(method === "DELETE" && !!this.#config.healthcheck)
+			(method === "DELETE" &&
+				(!!this.#config.healthcheck ||
+					!!this.#config.fixtures?.some(fixture => fixture.methods.includes("DELETE"))))
 		);
 	}
 

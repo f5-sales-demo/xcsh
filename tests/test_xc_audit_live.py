@@ -7,13 +7,14 @@ from scripts.installed_agent_acceptance.common import Json
 from scripts.installed_agent_acceptance.xc_api_live import (
     audit_actor_verified,
     audit_records_verified,
-    card_has_evidence,
     compound_audit_verified,
 )
 from scripts.installed_agent_acceptance.xc_api_live_lab import (
     AuditActor,
     AuditRecordCounts,
     Expected,
+    card_has_evidence,
+    expanded_card_has_evidence,
 )
 from scripts.installed_agent_acceptance.xc_audit_live import compound_evidence
 from scripts.installed_agent_acceptance.xc_audit_live_proof import (
@@ -22,6 +23,22 @@ from scripts.installed_agent_acceptance.xc_audit_live_proof import (
 
 
 class AuditActorAcceptanceTest(unittest.TestCase):
+    def test_certificate_card_requires_the_observed_fields_and_request_receipt(self):
+        certificate = {"observations": [{"field": "provisioning_state"}]}
+        body = "Automatic certificate • Next check in the same XC context • provisioning_state"
+        options = {
+            "required": "fixture-request",
+            "audit": False,
+            "certificate": certificate,
+            "write": False,
+        }
+        assert expanded_card_has_evidence(body + " • fixture-request", **options)
+        assert not expanded_card_has_evidence(body, **options)
+        assert not expanded_card_has_evidence(
+            body.replace("provisioning_state", "unrelated") + " • fixture-request",
+            **options,
+        )
+
     def test_uses_only_the_account_label_bound_to_the_independent_event(self):
         expected = AuditActor.from_row(
             {"user": "operator@example.test", "time": "2026-12-20T14:00:00Z"}

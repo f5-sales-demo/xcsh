@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "34dfebe2330d86bedce60854b440cfe28b576359",
-  "fingerprint": "6004f22a596c84ff2c17ab18e7bd614960002e47de335e5a9c07fcbf4c381427",
+  "revision": "8c25b9b4cc3233c5c7ef7c79d1c9b256820352de",
+  "fingerprint": "d77f68241cc832df227392c8abce9467b1418c7ea3855c871681d1245bbe6fe5",
   "counts": {
     "total": 277,
     "components": 121,
@@ -3577,6 +3577,7 @@
         "packages/coding-agent/test/xc-guidance.test.ts",
         "packages/coding-agent/test/xcsh-api-auth-routing.test.ts",
         "packages/coding-agent/test/xcsh-api-client-integration.test.ts",
+        "packages/coding-agent/test/xcsh-api-read-scope.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-bash-env-injection.test.ts",
@@ -10143,6 +10144,7 @@
         "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
         "packages/coding-agent/test/waf-research.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
+        "packages/coding-agent/test/xcsh-api-read-scope.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-env.test.ts",
@@ -15324,7 +15326,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "d67b8c0cca14e655681564e6be1cfa2eaf1427de02d1f3db52f414fe44f29591",
+      "sha256": "5d92f933b7166d2a1889d273257a994d3dfd3fc3e68bbc642a4c7b9cf11dc1ae",
       "exports": [
         "xcshApiToolRenderer",
         "xcshApiTranscriptView"

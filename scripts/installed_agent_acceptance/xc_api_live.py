@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -33,6 +34,7 @@ from .xc_api_live_lab import (
     answer_fact_count,
     command,
     exact,
+    expanded_card_has_evidence,
     require_live,
     utc,
 )
@@ -96,7 +98,7 @@ def bound_journal(root, lab):
     return matches[0] if len(matches) == 1 else None
 
 
-def settled_entries(pane, journal, offset, submitted):
+def settled_entries(pane, journal, offset, submitted, *, journal_fallback=False):
     """Require the fresh journal outcome and a settled Herdr pane."""
     entries = read_entries(journal)[offset:]
     messages = [entry["message"] for entry in entries if entry.get("type") == "message"]
@@ -115,6 +117,22 @@ def settled_entries(pane, journal, offset, submitted):
     ):
         return None
     state = json.loads(herdr("pane", "get", pane))["result"]["pane"].get("agent_status")
+    if (
+        journal_fallback
+        and state in (None, "unknown")
+        and sum(message.get("role") == "user" for message in messages) == 1
+    ):
+        # Match the terminal assistant record to the exact submitted user record.
+        records = [entry for entry in entries if entry.get("type") == "message"]
+        start, end = records[0], records[-1]
+        ancestry = {
+            entry["id"]: entry.get("parentId") for entry in entries if "id" in entry
+        }
+        cursor = end.get("parentId")
+        while cursor in ancestry:
+            if cursor == start.get("id"):
+                return entries
+            cursor = ancestry.pop(cursor)
     return entries if state in ("idle", "done") else None
 
 
@@ -127,23 +145,20 @@ def screen(pane, source="visible"):
     return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw)
 
 
-def card_has_evidence(visible, evidence):
-    """Match an exact receipt even when the terminal wraps it across rows."""
-    if evidence in visible:
-        return True
-    if re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", evidence):
-        return evidence in re.sub(r"[\s\u2500-\u257f]", "", visible)
-    return False
-
-
 def check_cards(pane, results, cursors, *, mutation_label=None):
     """Inspect collapsed and expanded cards by their painted disclosure controls."""
+    certificate_cards = any(
+        (result.get("details") or {}).get("certificateProvisioning")
+        for result in results
+    )
     for index, result in enumerate(reversed(results)):
         detail = result.get("details") or {}
+        certificate = detail.get("certificateProvisioning")
+        write = mutation_label and detail.get("method") != "GET"
         if index:
-            herdr("pane", "send-keys", pane, "up")
+            herdr("pane", "send-keys", pane, "shift+tab" if certificate_cards else "up")
         key = "ctrl+o" if index == 0 else "enter"
-        if mutation_label:
+        if write:
             require(
                 mutation_label in screen(pane),
                 "collapsed XC card omitted the mutation outcome",
@@ -164,17 +179,13 @@ def check_cards(pane, results, cursors, *, mutation_label=None):
 
         audit = bool(detail.get("audit"))
 
-        def has_evidence(visible, required=required, audit=audit):
-            if audit:
-                return all(
-                    label in visible for label in ("Audit scan", "Audit reads")
-                ) and card_has_evidence(visible, required)
-            return (
-                all(label in visible for label in ("Before", "Write", "After"))
-                if mutation_label
-                else card_has_evidence(visible, required)
-            )
-
+        has_evidence = partial(
+            expanded_card_has_evidence,
+            required=required,
+            audit=audit,
+            certificate=certificate,
+            write=write,
+        )
         seen = opened
         for _ in range(12):
             require(
@@ -599,12 +610,29 @@ def selected_model(journal, selector):
     return active == selector
 
 
-def submit_turn(pane, journal, wire, prompt):
+def model_prompt_ready(pane, selector, *, journal_fallback=False):
+    """Wait for an active editor when Herdr cannot classify the startup pane."""
+    state = json.loads(herdr("pane", "get", pane))["result"]["pane"].get("agent_status")
+    if state in ("idle", "done"):
+        return True
+    if not journal_fallback or state not in (None, "unknown"):
+        return False
+    model = selector.split("/", 1)[1]
+    return any(
+        compact(model) in compact(line)
+        for line in screen(pane).splitlines()
+        if "--model" not in line
+    )
+
+
+def submit_turn(pane, journal, wire, prompt, *, journal_fallback=False):
     """Wait for the submitted prompt to settle and collect only its new exchanges."""
     journal_start, wire_start = len(read_entries(journal)), len(read_entries(wire))
     herdr("pane", "run", pane, prompt)
     entries = wait(
-        lambda: settled_entries(pane, journal, journal_start, prompt),
+        lambda: settled_entries(
+            pane, journal, journal_start, prompt, journal_fallback=journal_fallback
+        ),
         150,
         "fresh Herdr turn did not settle",
     )
@@ -625,7 +653,7 @@ def require_reply_model(entries, selector):
 
 
 @contextlib.contextmanager
-def case_pane(args, lab, root, *, profile_environment=None):
+def case_pane(args, lab, root, *, profile_environment=None, journal_fallback=False):
     """Start one bound XC journal and close only the pane created for it."""
     root = root.resolve(strict=True)
     os.umask(0o077)
@@ -745,14 +773,11 @@ def case_pane(args, lab, root, *, profile_environment=None):
             "installed XC API dispatch guard did not load",
         )
         wait(
-            lambda: (
-                json.loads(herdr("pane", "get", pane))["result"]["pane"].get(
-                    "agent_status"
-                )
-                in ("idle", "done")
+            lambda: model_prompt_ready(
+                pane, args.model, journal_fallback=journal_fallback
             ),
             30,
-            "Herdr did not report an idle xcsh pane before namespace selection",
+            "xcsh did not show the requested model before namespace selection",
         )
         model_label = compact(args.model.split("/", 1)[1])
         wait(

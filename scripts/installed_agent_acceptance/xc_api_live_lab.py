@@ -265,6 +265,32 @@ def traffic_table_totals(answer: str) -> list[tuple[str, str]]:
     return totals
 
 
+def card_has_evidence(visible, evidence):
+    """Match an exact receipt even when the terminal wraps it across rows."""
+    if evidence in visible:
+        return True
+    if re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", evidence):
+        return evidence in re.sub(r"[\s\u2500-\u257f]", "", visible)
+    return False
+
+
+def expanded_card_has_evidence(visible, *, required, audit, certificate, write):
+    """Verify the disclosure for the operation and its typed evidence."""
+    if certificate and not (
+        "Automatic certificate" in visible
+        and "Next check in the same XC context" in visible
+        and all(item["field"] in visible for item in certificate["observations"])
+    ):
+        return False
+    if audit:
+        return all(
+            label in visible for label in ("Audit scan", "Audit reads")
+        ) and card_has_evidence(visible, required)
+    if write:
+        return all(label in visible for label in ("Before", "Write", "After"))
+    return card_has_evidence(visible, required)
+
+
 def answer_fact_count(turn: Turn, answer: str) -> int:
     """Count independently verified answer facts."""
     passages = [answer]

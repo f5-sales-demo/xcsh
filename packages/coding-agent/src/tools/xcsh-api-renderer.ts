@@ -9,6 +9,7 @@ import type { AuditChange } from "../services/xcsh-audit-history";
 import { formatXcshRequestScope, xcshPathIsTenantWide, xcshPathNamespace } from "../services/xcsh-request-scope";
 import { humanizeResourceType } from "./render-utils";
 import type { XcshApiToolDetails } from "./xcsh-api";
+import { certificateEvidenceLines, certificateStatusLabel } from "./xcsh-api-certificate";
 import {
 	apiFields,
 	apiRequestEvidence,
@@ -161,6 +162,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	const status = d?.status;
 	const create = d?.createOutcome;
 	const mutation = d?.mutationOutcome;
+	const certificate = d?.certificateProvisioning;
 	const skipped = d?.writeAttempted === false;
 	const alreadyAbsent = skipped && method === "DELETE" && d?.mutationPreflight?.outcome === "absent";
 	const scimBlocked = write && !d && first?.raw.startsWith("SCIM requires a single read-only GET path.");
@@ -264,6 +266,11 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	} else if (query && (!fields || (!records && matching === undefined && !fields.aggs && query !== "dns")))
 		[outcome, tone] = ["Evidence unavailable", "warning"];
 	else outcome = "Completed";
+	if (certificate) {
+		if (method === "GET") outcome = "Configuration read";
+		outcome += ` · ${certificateStatusLabel[certificate.status]}`;
+		if (tone === "success" && certificate.status !== "valid") tone = "warning";
+	}
 
 	const summary = audit && [
 		`${d?.scope ? formatXcshRequestScope(d.scope) : audit.namespace} · ${audit.coverage}`,
@@ -306,6 +313,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 				...(scopeLine ? [scopeLine] : [d?.batchTenant, d?.batchNamespace].filter((x): x is string => !!x)),
 				...(context && context !== scopeSelector ? [`Context ${context}`] : []),
 			]);
+			if (certificate) add("Automatic certificate", certificateEvidenceLines(certificate));
 			if (coverage)
 				add("Coverage", [
 					...(creatorIncomplete
