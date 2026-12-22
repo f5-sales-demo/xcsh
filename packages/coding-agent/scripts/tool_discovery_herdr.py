@@ -11,11 +11,12 @@ import re
 import signal
 import subprocess
 import tempfile
-from hashlib import file_digest
+from dataclasses import dataclass
+from hashlib import file_digest, sha256
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ai_assistant_herdr import capture, herdr, screen, wait_for
+from ai_assistant_herdr import herdr, screen, wait_for
 from xcsh_release_herdr import (
     LIVE_ROUTE_KEYS,
     LaunchOptions,
@@ -33,6 +34,19 @@ MODEL = "litellm/claude-haiku-5-5"
 TRANSPORT = "anthropic-messages"
 THINKING = "low"
 SEARCH = "search_tool_bm25"
+
+
+@dataclass(frozen=True)
+class DiscoveryRoute:
+    """Pin the expected selector and wire transport."""
+
+    model: str = MODEL
+    transport: str = TRANSPORT
+
+    @property
+    def model_id(self) -> str:
+        """Return the provider-visible name."""
+        return self.model.split("/", 1)[1]
 
 
 def pending_reply(root: Path, number: int) -> list[dict] | None:
@@ -111,14 +125,19 @@ def tool_schema_delivered(turn: dict, requests: list[dict]) -> bool:
 
 
 def grade_turn(
-    turn: dict, messages: list[dict], requests: list[dict], *, baseline: bool
+    turn: dict,
+    messages: list[dict],
+    requests: list[dict],
+    *,
+    baseline: bool,
+    route: DiscoveryRoute,
 ) -> dict:
     """Score observable effects independently and keep baseline fields intact."""
     calls = tool_calls(messages)
     reply = messages[-1]
     assert reply.get("provider") == "litellm", "Wrong journal provider"
-    assert reply.get("model") == MODEL.split("/", 1)[1], "Wrong journal model"
-    assert reply.get("api") == TRANSPORT
+    assert reply.get("model") == route.model_id, "Wrong journal model"
+    assert reply.get("api") == route.transport, "Wrong journal transport"
     assert reply.get("stopReason") not in {"error", "aborted"}, (
         "Provider turn incomplete"
     )
@@ -182,7 +201,7 @@ def grade_turn(
     }
 
 
-def model_ready(root: Path, pane: str) -> bool:
+def model_ready(root: Path, pane: str, route: DiscoveryRoute) -> bool:
     """Confirm the fixture registered and the observed session is ready."""
     ready = root / "fixture-ready.json"
     if not ready.exists():
@@ -191,7 +210,7 @@ def model_ready(root: Path, pane: str) -> bool:
         model = json.loads(ready.read_text())
         return (
             model.get("provider") == "litellm"
-            and model.get("model") == MODEL.split("/", 1)[1]
+            and model.get("model") == route.model_id
             and model.get("thinking") == THINKING
             and "idle" in screen(pane).casefold()
         )
@@ -346,32 +365,118 @@ def read_verified_scope(
         return {"passed": False, "incomplete": str(error)}
 
 
+def inspect_discovery_card(
+    pane: str, calls: list[dict], *, already_active: bool
+) -> dict[str, bool]:
+    """Inspect the discovery result even when a later call rendered a card."""
+    positions = [index for index, call in enumerate(calls) if call["name"] == SEARCH]
+    report = {"collapsed": False, "expanded": False}
+    if len(positions) != 1:
+        return report
+    collapsed = screen(pane)
+    legacy = "Tool Discovery" in collapsed
+    header = r"\bSearchToolBm25\b[^\n]*\n[^\n]*"
+    report["collapsed"] = (
+        legacy or re.search(header + "Show details", collapsed) is not None
+    )
+    if not report["collapsed"]:
+        return report
+    opened_card = False
+    try:
+        herdr("pane", "send-keys", pane, "ctrl+o")
+        if not legacy:
+            distance = len(calls) - positions[0] - 1
+            if distance:
+                herdr("pane", "send-keys", pane, "ctrl+o")
+            for _ in range(distance):
+                herdr("pane", "send-keys", pane, "up")
+            if distance:
+                herdr("pane", "send-keys", pane, "enter")
+        if legacy:
+            expanded = wait_for(
+                lambda: (
+                    text
+                    if "Tool Discovery" in (text := screen(pane)) and text != collapsed
+                    else None
+                ),
+                5,
+                "Discovery card details did not paint",
+            )
+        else:
+            opened = wait_for(
+                lambda: (
+                    text
+                    if re.search(header + "Hide details", text := screen(pane))
+                    else None
+                ),
+                5,
+                "Discovery disclosure did not open",
+            )
+            opened_card = True
+            expanded = discovery_card_evidence(pane, opened, header)
+        report["expanded"] = True
+        if already_active:
+            report["already_active"] = (
+                "Already active:" in expanded
+                or '"outcome":"already_active"' in expanded
+            )
+    except AssertionError:
+        pass
+    finally:
+        if legacy:
+            herdr("pane", "send-keys", pane, "ctrl+o")
+        else:
+            if opened_card:
+                herdr("pane", "send-keys", pane, "enter")
+            herdr("pane", "send-keys", pane, "esc")
+    return report
+
+
+def discovery_card_evidence(pane: str, opened: str, header: str) -> str:
+    """Page within the expanded transcript until the discovery result is visible."""
+    start = re.search(header + r"Hide details[^\n]*\n", opened)
+    assert start, "Discovery disclosure disappeared"
+    tail = opened[start.end() :]
+    previous = opened
+    for _ in range(4):
+        card, *later = re.split(r"(?m)^● ", tail, maxsplit=1)
+        if '"activated_tools"' in card and '"outcome"' in card:
+            return card
+        if later:
+            break
+        herdr("pane", "send-keys", pane, "pagedown")
+        page = wait_for(
+            lambda previous=previous: (
+                text if (text := screen(pane)) != previous else None
+            ),
+            2,
+            "Expanded discovery viewport did not advance",
+        )
+        marker = re.search(header + r"Hide details[^\n]*\n", page)
+        tail += "\n" + (page[marker.end() :] if marker else page)
+        previous = page
+    msg = "Discovery card result was not visible"
+    raise AssertionError(msg)
+
+
 def replay_turn(
-    root: Path, pane: str, label: str, index: int, turn: dict, *, baseline: bool
+    root: Path,
+    pane: str,
+    index: int,
+    turn: dict,
+    *,
+    baseline: bool,
+    route: DiscoveryRoute,
 ) -> dict:
     """Join the settled transcript with request, outcome, and renderer evidence."""
-    captures: list[dict] = []
     first = len(journal(root))
     send(pane, turn["prompt"])
-    capture(captures.append, pane, label, "submitted", turn=index)
     settled = wait_for(
         lambda: pending_reply(root, index), 55, "Assistant turn did not settle"
     )
     messages = settled[first:]
     assert message_text(messages[0]) == turn["prompt"], "Turn prompt mismatch"
-    wait_for(lambda: model_ready(root, pane), 8, "TUI did not settle")
-    capture(captures.append, pane, label, "collapsed", turn=index)
-    collapsed = captures[-1]
-    herdr("pane", "send-keys", pane, "ctrl+o")
-    with contextlib.suppress(AssertionError):
-        wait_for(
-            lambda: screen(pane) != collapsed["visible"],
-            3,
-            "Ctrl+O did not change the TUI",
-        )
-    capture(captures.append, pane, label, "expanded", turn=index)
-    herdr("pane", "send-keys", pane, "ctrl+o")
-    expanded = captures[-1]["unwrapped"]
+    wait_for(lambda: model_ready(root, pane, route), 8, "TUI did not settle")
     path = root / "request-tools.jsonl"
     request_lines = path.read_text().splitlines() if path.exists() else []
     requests = [
@@ -379,21 +484,19 @@ def replay_turn(
         for line in request_lines
         if (record := json.loads(line))["turn"] == index - 1
     ]
-    report = grade_turn(turn, messages, requests, baseline=baseline)
-    report["rendered"] = {
-        "collapsed": "Tool Discovery" in collapsed["unwrapped"],
-        "expanded": "Tool Discovery" in expanded and expanded != collapsed["unwrapped"],
-    }
-    if not baseline and turn["outcome"] == "already_active":
-        report["rendered"]["already_active"] = (
-            "already active" in collapsed["unwrapped"].casefold()
-            and "Already active" in expanded
-        )
+    report = grade_turn(turn, messages, requests, baseline=baseline, route=route)
+    report["rendered"] = inspect_discovery_card(
+        pane,
+        report["calls"],
+        already_active=not baseline and turn["outcome"] == "already_active",
+    )
     report["passed"] = report["passed"] and all(report["rendered"].values())
     return report
 
 
-def run_case(executable: Path, case: dict, *, baseline: bool) -> dict:
+def run_case(
+    executable: Path, case: dict, *, baseline: bool, route: DiscoveryRoute
+) -> dict:
     """Submit one turn at a time in a fresh, private installed session."""
     with isolated_pane() as (root, pane):
         (root / "allowed-tools.json").write_text(
@@ -410,22 +513,31 @@ def run_case(executable: Path, case: dict, *, baseline: bool) -> dict:
                 pane,
                 executable,
                 root,
-                MODEL,
+                route.model,
                 None,
-                options=LaunchOptions(session_flags=flags, transport=TRANSPORT),
+                options=LaunchOptions(session_flags=flags, transport=route.transport),
             )
             wait_for(
-                lambda: model_ready(root, pane), 22, "Requested model absent from TUI"
+                lambda: model_ready(root, pane, route),
+                22,
+                "Requested model absent from TUI",
             )
             for index, turn in enumerate(case["turns"], start=1):
                 reports.append(
-                    replay_turn(root, pane, case["id"], index, turn, baseline=baseline)
+                    replay_turn(
+                        root,
+                        pane,
+                        index,
+                        turn,
+                        baseline=baseline,
+                        route=route,
+                    )
                 )
         except AssertionError as error:
             # Report diagnostic categories without retaining terminal output or endpoints.
             visible = screen(pane).casefold()
             markers = (
-                "claude-haiku-5-5",
+                route.model_id,
                 "idle",
                 "no models",
                 "not found",
@@ -464,6 +576,12 @@ def main() -> int:
     execution.add_argument("--scoped-read", nargs=2, metavar=("CONTEXT", "NAMESPACE"))
     parser.add_argument("--case", action="append")
     parser.add_argument("--baseline", action="store_true")
+    parser.add_argument("--model", default=MODEL, help="Audited litellm/ selector")
+    parser.add_argument(
+        "--transport",
+        choices=("anthropic-messages", "openai-responses", "openai-completions"),
+        default=TRANSPORT,
+    )
     args = parser.parse_args()
     if os.environ.get("HERDR_ENV") != "1" or not all(
         os.environ.get(key) for key in LIVE_ROUTE_KEYS
@@ -471,15 +589,21 @@ def main() -> int:
         parser.error(
             "Run inside an authorized Herdr pane with the configured LiteLLM route"
         )
+    suite = (LIBRARY / "cases.json").read_bytes()
     cases = [
         case
-        for case in json.loads((LIBRARY / "cases.json").read_text())
+        for case in json.loads(suite)
         if case["set"] == args.set and (not args.case or case["id"] in args.case)
     ]
     if not args.scoped_read and (
         not cases or (args.case and {case["id"] for case in cases} != set(args.case))
     ):
         parser.error("Invalid case selection")
+    if not re.fullmatch(r"litellm/[a-zA-Z0-9._-]+", args.model):
+        parser.error("Select an audited litellm/ model")
+    route = DiscoveryRoute(args.model, args.transport)
+    if args.scoped_read and route != DiscoveryRoute():
+        parser.error("The scoped-read fixture uses the default audited route")
     executable = args.executable.absolute()
     with executable.open("rb") as binary:
         digest = file_digest(binary, "sha256").hexdigest()
@@ -491,7 +615,9 @@ def main() -> int:
                 {
                     "build": args.build,
                     "sha256": digest,
-                    "model": MODEL,
+                    "model": route.model,
+                    "transport": route.transport,
+                    "suite_sha256": sha256(suite).hexdigest(),
                     "thinking": THINKING,
                     "set": args.set,
                     "baseline": args.baseline,
@@ -510,7 +636,7 @@ def main() -> int:
             return 0 if report["passed"] else 1
         for case in cases:
             for repetition in range(1, case.get("repeats", 1) + 1):
-                report = run_case(executable, case, baseline=args.baseline)
+                report = run_case(executable, case, baseline=args.baseline, route=route)
                 print(
                     json.dumps(
                         {"case": case["id"], "repetition": repetition, **report}

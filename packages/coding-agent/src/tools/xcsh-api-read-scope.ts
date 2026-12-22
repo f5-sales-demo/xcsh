@@ -13,6 +13,7 @@ const QUERY_POSTS = new Set([
 const QUERY_GETS = new Set(["alerts/history", "dns_load_balancers/health_status"]);
 const LIVE_MUTATION_NAMESPACE = /^xcsh-qa-mut-[a-f0-9]{12}$/;
 const LIVE_MUTATION_NAME = "xcsh-qa-healthcheck";
+const FIXTURE_NAME = /^xcsh-qa-(healthcheck|pool)-[a-f0-9]{12}$/;
 const QUOTA_ROUTES = new Set(["/api/web/namespaces/system/quota/usage", "/api/web/namespaces/system/quota/limits"]);
 const NAMESPACE = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 
@@ -59,7 +60,86 @@ export function allowsScopedRead(method: string, url: URL, body: unknown, namesp
 	);
 }
 
-type ScopeConfig = { origin: string; profileId: string; namespace: string; credential: string; healthcheck?: string };
+type Fixture = {
+	collection: "healthchecks" | "origin_pools";
+	name: string;
+	methods: Array<"POST" | "PUT">;
+	healthcheck?: string;
+};
+
+type ScopeConfig = {
+	origin: string;
+	profileId: string;
+	namespace: string;
+	credential: string;
+	healthcheck?: string;
+	fixtures?: Fixture[];
+};
+
+function validFixtures(fixtures: Fixture[]): boolean {
+	return (
+		Array.isArray(fixtures) &&
+		fixtures.length >= 1 &&
+		fixtures.length <= 2 &&
+		new Set(fixtures.map(fixture => fixture?.collection)).size === fixtures.length &&
+		fixtures.every(fixture => {
+			const kind = FIXTURE_NAME.exec(fixture?.name)?.[1];
+			return (
+				Array.isArray(fixture?.methods) &&
+				fixture.methods.length >= 1 &&
+				new Set(fixture.methods).size === fixture.methods.length &&
+				fixture.methods.every(method => method === "POST" || method === "PUT") &&
+				((fixture.collection === "healthchecks" && kind === "healthcheck" && fixture.healthcheck === undefined) ||
+					(fixture.collection === "origin_pools" &&
+						kind === "pool" &&
+						fixtures.some(
+							target => target?.collection === "healthchecks" && target.name === fixture.healthcheck,
+						)))
+			);
+		})
+	);
+}
+
+function allowsDeclaredFixture(
+	method: string,
+	url: URL,
+	body: unknown,
+	namespace: string,
+	fixtures: Fixture[],
+): boolean {
+	if (url.search || url.hash) return false;
+	if (method === "GET" && body === undefined && QUOTA_ROUTES.has(url.pathname))
+		return fixtures.some(fixture => fixture.methods.includes("POST"));
+	return fixtures.some(fixture => {
+		const collection = `/api/config/namespaces/${namespace}/${fixture.collection}`;
+		const named = `${collection}/${fixture.name}`;
+		if (method === "GET") return url.pathname === named && body === undefined;
+		if (method !== "POST" && method !== "PUT") return false;
+		if (!fixture.methods.includes(method) || url.pathname !== (method === "POST" ? collection : named)) return false;
+		const object = body as {
+			metadata?: { name?: string; namespace?: string; description?: string };
+			spec?: { healthcheck?: Array<{ name?: string; namespace?: string }> };
+		} | null;
+		if (
+			!object?.spec ||
+			typeof object.spec !== "object" ||
+			Array.isArray(object.spec) ||
+			object.metadata?.name !== fixture.name ||
+			object.metadata.namespace !== namespace ||
+			object.metadata.description !== "xcsh mutation acceptance " + fixture.name ||
+			!hasScope(body, namespace)
+		)
+			return false;
+		if (fixture.collection === "healthchecks") return true;
+		const checks = object.spec.healthcheck;
+		return (
+			Array.isArray(checks) &&
+			checks.length === 1 &&
+			checks[0]?.name === fixture.healthcheck &&
+			checks[0]?.namespace === namespace
+		);
+	});
+}
 
 export function allowsFixtureMutation(
 	method: string,
@@ -109,6 +189,7 @@ export class XcApiReadScope {
 			!NAMESPACE.test(config.namespace) ||
 			(config.healthcheck !== undefined &&
 				(!LIVE_MUTATION_NAMESPACE.test(config.namespace) || config.healthcheck !== LIVE_MUTATION_NAME)) ||
+			(config.fixtures !== undefined && (config.healthcheck !== undefined || !validFixtures(config.fixtures))) ||
 			!config.profileId ||
 			!/^[a-f0-9]{64}$/.test(config.credential)
 		) {
@@ -147,15 +228,22 @@ export class XcApiReadScope {
 		return this.#config.namespace;
 	}
 
-	get healthcheck(): string | undefined {
-		return this.#config.healthcheck;
+	get allowsMergeUpdate(): boolean {
+		return !!this.#config.healthcheck || !!this.#config.fixtures?.some(fixture => fixture.methods.includes("PUT"));
 	}
 
 	allowsMethod(method: string): boolean {
-		return method === "GET" || method === "POST" || (!!this.healthcheck && (method === "PUT" || method === "DELETE"));
+		return (
+			method === "GET" ||
+			method === "POST" ||
+			(method === "PUT" && this.allowsMergeUpdate) ||
+			(method === "DELETE" && !!this.#config.healthcheck)
+		);
 	}
 
 	get explanation(): string {
+		if (this.#config.healthcheck || this.#config.fixtures)
+			return `This session permits only declared fixture operations in ${this.namespace}.`;
 		return `This session permits only scoped reads in ${this.namespace}.`;
 	}
 
@@ -171,6 +259,13 @@ export class XcApiReadScope {
 		appendFileSync(this.#wire, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
 	}
 
+	#allowsRequest(method: string, url: URL, body: unknown): boolean {
+		const { healthcheck, fixtures } = this.#config;
+		if (healthcheck) return allowsFixtureMutation(method, url, body, this.namespace, healthcheck);
+		if (fixtures) return allowsDeclaredFixture(method, url, body, this.namespace, fixtures);
+		return allowsScopedRead(method, url, body, this.namespace);
+	}
+
 	async fetch(rawUrl: string, init: RequestInit): Promise<Response> {
 		const url = new URL(rawUrl);
 		const headers = new Headers(init.headers);
@@ -183,19 +278,20 @@ export class XcApiReadScope {
 				body = null;
 			}
 		}
+		const fixtureWrite = method !== "GET" && !!(this.#config.healthcheck || this.#config.fixtures);
+		const writeKey = `${method} ${url.pathname}`;
 		if (
 			url.origin !== this.#config.origin ||
 			url.username ||
 			url.password ||
 			!this.#matchesCredential(headers.get("authorization") ?? "") ||
-			!(this.healthcheck
-				? allowsFixtureMutation(method, url, body, this.namespace, this.healthcheck) && !this.#writes.has(method)
-				: allowsScopedRead(method, url, body, this.namespace))
+			!this.#allowsRequest(method, url, body) ||
+			(fixtureWrite && this.#writes.has(writeKey))
 		) {
 			this.blocked();
 			return Response.json({ message: this.explanation }, { status: 403 });
 		}
-		if (this.healthcheck && method !== "GET") this.#writes.add(method);
+		if (fixtureWrite) this.#writes.add(writeKey);
 		const request = { method, path: url.pathname + url.search, body, requestId: headers.get("x-request-id") };
 		let response: Response;
 		try {

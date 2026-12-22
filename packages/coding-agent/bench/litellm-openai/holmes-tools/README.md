@@ -8,6 +8,18 @@ entrypoints and a clean profile, so integration activation and execution remain 
 
 The coverage ledger distinguishes replay contracts from runtime and live acceptance. Generated unavailable-tool cases exercise fail-closed fixture behavior. Positive tool behavior requires its own case and observed execution. ARTEX entries use inert refusal contracts.
 
+To refresh the audit, pass the verified Homebrew launcher, its immutable tag, and the full source commit to
+`inventory.py`. The collector compares the exact embedded snapshot bytes with the pinned marketplace object.
+It records the tool description and schema digest from each model-visible session profile. Pass the refreshed
+inventory to `holmes_eval.py --inventory PATH replay` or `coverage`. Registration receipts come from an isolated
+RPC session. Use the separate Herdr discovery replay for provider wire and terminal disclosure evidence.
+Marketplace probes compare progressive, eager, and explicit selection in disposable profiles. The explicit run
+selects only the names observed from that extension. Probe failures stay in the inventory.
+
+`packages/coding-agent/scripts/tool_discovery_herdr.py` accepts an audited `--model` and matching `--transport`
+for each LiteLLM family. Its receipt identifies the exact suite digest, launcher, model, and transport. Explicit
+tool-name cases diagnose activation. The natural cases measure selection and reject unexpected calls.
+
 Run the companion commands from the parent directory.
 
 ```sh
@@ -103,3 +115,10 @@ Use `--dependent-healthcheck` to add two turns that verify GET ordering, bounded
 the answer model's use of the linked read.
 
 Live integration qualification requires a bound, authorized environment for each tool. For XC mutations, verify both the result and cleanup by independent reads against task-owned resources. The comparison runner uses disposable filesystem and read-only loopback fixtures.
+
+Run `python3 -B -m installed_agent_acceptance.xc_mutation_live` with `PYTHONPATH=scripts` from the repository
+root on the managed MacBook. Pass `--declared-fixtures` on a verified signed build to exercise a unique health
+check and a linked, unattached origin pool in a fresh demo namespace. Add
+`--existing-namespace CONTEXT NAMESPACE` for the health check lifecycle in an existing authorized namespace.
+This mode verifies the namespace after independently removing the marked resource. Each replay preserves the
+journal-to-wire join and records cleanup separately.
