@@ -234,7 +234,7 @@ export class TenantSelectionController {
 				});
 			}
 			if (!selected) return false;
-			if (discovered && !connection.delegatedAccess) {
+			if (selected.kind === "managed" && discovered && !connection.delegatedAccess) {
 				assertCurrent();
 				const { context, raw } = service.reviewTarget(target);
 				await saveVerifiedConnection(service, target, { ...context, delegatedAccess: true }, raw);

@@ -963,6 +963,41 @@ test("context and tenant share the initial discovery page and cancel without a h
 	}
 });
 
+test.each(["operating", "managed"] as const)(
+	"%s selection uses the chosen scope after successful delegation discovery",
+	async kind => {
+		const service = ContextService.instance;
+		const profile = await service.createContext({
+			apiUrl: "https://operator.example.test",
+			apiToken: "synthetic-operating-key",
+			defaultNamespace: "default",
+		});
+		const target = { name: profile.name };
+		const original = service.reviewTarget(target).raw;
+		const h = harness([[]]);
+		const switchTenantContext = vi.fn(async () => {});
+		Object.assign(h.ctx, { switchTenantContext });
+		const fixtureFetch = async () =>
+			Response.json({ access_config: [{ name: "alpha-id", link: { name: "alpha" } }] });
+		const fetch = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(Object.assign(fixtureFetch, { preconnect: () => {} }));
+		try {
+			const selecting = TenantSelectionController.for(h.ctx).applyProfile(service, target);
+			await waitFor(() => h.text().includes("alpha"));
+			if (kind === "managed") h.input("\x1b[B");
+			h.input("\r");
+			expect(await selecting).toBe(true);
+			const scope = kind === "managed" ? { kind, routeName: "alpha", tenantId: "alpha-id" } : { kind };
+			expect(switchTenantContext).toHaveBeenLastCalledWith({ target, scope, expectedOrigin: profile.apiUrl });
+			if (kind === "operating") expect(service.reviewTarget(target).raw).toBe(original);
+			else expect(service.resolveTarget(target).delegatedAccess).toBe(true);
+		} finally {
+			fetch.mockRestore();
+		}
+	},
+);
+
 test("discovery failure offers retry and explicit operating selection while empty discovery applies operating", async () => {
 	const service = ContextService.instance;
 	const profile = await service.createContext({
