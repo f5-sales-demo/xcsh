@@ -1068,7 +1068,7 @@ export function renderSystemPrompt(
 	const workspaceBoundary = workspaceBoundaryTemplate.trimEnd();
 	const startFolderBlock = prompt.render(startFolderTemplate, data).trimEnd();
 	const deprecationGuardrails = renderDeprecationGuardrails();
-	const personAwareness = personAwarenessTemplate.trimEnd();
+	const personAwareness = prompt.render(personAwarenessTemplate, data).trimEnd();
 	const applyMandatoryBlocks = (candidate: string): string => {
 		let result = candidate;
 		result = result.includes(WORKSPACE_BOUNDARY_MARKER)
@@ -1080,7 +1080,7 @@ export function renderSystemPrompt(
 		result = result.includes(DEPRECATION_GUARDRAILS_MARKER)
 			? result.replace(DEPRECATION_GUARDRAILS_MARKER, deprecationGuardrails)
 			: `${result}\n\n## Deprecation guardrails\n\n${deprecationGuardrails}`;
-		if (!options.tenantWorkspace && !result.includes(personAwareness)) result += `\n\n${personAwareness}`;
+		if (!result.includes(personAwareness)) result += `\n\n${personAwareness}`;
 		return result;
 	};
 

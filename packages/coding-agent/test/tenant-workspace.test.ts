@@ -552,6 +552,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			expect(requests[0]).not.toMatch(/tenant-b-(instruction|journal|memory|file)|parent instruction marker/);
 			expect(requests[0].match(unavailablePromptReferences)).toBeNull();
 			expect(requests[0]).toContain("artifact://<id>");
+			expect(requests[0]).toContain("use the authenticated F5 XC account from WhoAmI as evidence");
 			await agent.prompt("Show aggregate PQC usage from TLS group telemetry.");
 			expect(requests).toHaveLength(1);
 			expect(JSON.stringify(agent.getLastAssistantMessage()?.content)).toContain(
@@ -637,6 +638,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				expect(destinationPrompt.includes("tenant-b-memory marker")).toBe(true);
 				expect(destinationPrompt).not.toContain("tenant-a-memory marker");
 				expect(destinationPrompt).toContain("artifact://<id>");
+				expect(destinationPrompt).toContain("use the authenticated F5 XC account from WhoAmI as evidence");
 				expect(destinationPrompt.match(unavailablePromptReferences)).toBeNull();
 			} finally {
 				await destination.dispose();

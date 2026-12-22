@@ -3,6 +3,8 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
+import { PersonProfileService } from "../src/person-profile/service";
+import { WHOAMI_PATH } from "../src/services/xcsh-api-paths";
 import { XcshApiTool } from "../src/tools/xcsh-api";
 
 function mockSession(bashEnv?: Record<string, string>, authority = "environment"): any {
@@ -30,6 +32,64 @@ describe("XcshApiTool", () => {
 		}
 		await fs.rm(cacheDir, { recursive: true, force: true });
 	});
+	it("records a successful authenticated user as scoped account evidence", async () => {
+		const profile = new PersonProfileService(path.join(cacheDir, "person.json"));
+		const session = mockSession({
+			XCSH_API_URL: "https://fixture.console.ves.volterra.io",
+			XCSH_API_TOKEN: "synthetic-token",
+		});
+		session.personProfileService = profile;
+		let body = { type: "USER", user_uuid: "synthetic-user-id", name: "synthetic-login" };
+		let status = 200;
+		let planMode = false;
+		session.getPlanModeState = () => ({ enabled: planMode });
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(async () => Response.json(body, { status }), { preconnect: () => {} }),
+		);
+		try {
+			const tool = new XcshApiTool(session, cacheDir);
+			const identify = () => tool.execute("identity", { method: "GET", path: WHOAMI_PATH, fresh: true });
+			expect((await identify()).details?.status).toBe(200);
+			const identity = {
+				provider: "f5-xc",
+				principalType: "user" as const,
+				identifier: "synthetic-user-id",
+				username: "synthetic-login",
+				tenantId: "fixture",
+			};
+			const learned = await profile.get();
+			expect(learned.facts).toEqual({ accounts: [identity] });
+			expect(Object.values(learned.accountProvenance ?? {})).toMatchObject([
+				{ owner: "xc-whoami", source: "xc-whoami" },
+			]);
+
+			const confirmed = { ...identity, username: "operator-confirmed" };
+			await profile.update({ accounts: [confirmed] }, learned.revision);
+			await identify();
+			expect((await profile.get()).facts.accounts).toEqual([confirmed]);
+
+			body = { type: "SERVICE", user_uuid: "service-id", name: "service-login" };
+			await identify();
+			body = { type: "USER", user_uuid: "failed-id", name: "failed-login" };
+			status = 403;
+			await identify();
+			status = 200;
+			planMode = true;
+			body = { type: "USER", user_uuid: "plan-id", name: "plan-login" };
+			await identify();
+			expect((await profile.get()).facts.accounts).toEqual([confirmed]);
+
+			const beforeForget = await profile.get();
+			await profile.forget(["accounts"], beforeForget.revision);
+			planMode = false;
+			body = { type: "USER", user_uuid: "synthetic-user-id", name: "synthetic-login" };
+			await identify();
+			expect((await profile.get()).facts.accounts).toBeUndefined();
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("has correct name and label", () => {
 		const tool = new XcshApiTool(mockSession());
 		expect(tool.name).toBe("xcsh_api");
