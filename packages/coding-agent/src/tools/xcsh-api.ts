@@ -411,6 +411,7 @@ export interface XcshApiToolDetails {
 	traffic?: XcshTrafficReport;
 	trace?: XcshRequestTrace;
 	audit?: XcshAuditHistory;
+	nearbyAnchor?: string;
 	auditAggregation?: ReturnType<typeof safeAuditAggregation>;
 	auditContinuation?: XcshAuditContinuation;
 }
@@ -1472,7 +1473,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						{ type: "text", text: JSON.stringify(result.history) },
 						...(scope ? [{ type: "text" as const, text: formatXcshRequestScope(scope) }] : []),
 					],
-					details: details && { ...details, audit: result.history },
+					details: details && { ...details, audit: result.history, ...(anchor && { nearbyAnchor: anchor.event }) },
 				});
 			}
 			const controller =

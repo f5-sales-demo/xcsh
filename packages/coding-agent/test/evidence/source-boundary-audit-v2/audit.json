@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "643ce69c5c849129ab7e12226637fd6a9ef4aff9",
-  "fingerprint": "e9e47d1b94cba4127ea0d21dc69b575c71b7b5a4a9df20021ff30b785a5e17df",
+  "revision": "0db95e7115341125a2479bbd89e90af05d977006",
+  "fingerprint": "e31cc83fd07d7a02d300f0c39977b596f5bbb09f571ef0f7c04a6af7b3d28445",
   "counts": {
     "total": 278,
     "components": 122,
@@ -4857,6 +4857,7 @@
         "packages/coding-agent/test/tools/web-scrapers/stackexchange.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/wikipedia.test.ts",
         "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
+        "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
         "packages/coding-agent/test/truncate-to-width.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-message-hotswap.test.ts",
@@ -11201,7 +11202,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "5f8fcfa51865ff9545fdbdaabdeb21778efc0d6f821b905d4d0013f844420f29",
+      "sha256": "2fd3c431bb90ea92aa33cab7486a5fc03b593238975f558723241bc5fe8db96d",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -15345,8 +15346,9 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "5d92f933b7166d2a1889d273257a994d3dfd3fc3e68bbc642a4c7b9cf11dc1ae",
+      "sha256": "2ee4a6488aaa3e2a73ff6064cb0d434eabc7defdc4e7d9f7643ccfda5db55bdb",
       "exports": [
+        "renderPreparedNearbyAudit",
         "xcshApiToolRenderer",
         "xcshApiTranscriptView"
       ],
@@ -18895,6 +18897,7 @@
         "packages/coding-agent/test/tools/review.test.ts",
         "packages/coding-agent/test/tools/submit-result-extraction.test.ts",
         "packages/coding-agent/test/tools/web-search-codex.test.ts",
+        "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
         "packages/coding-agent/test/turn-phase.test.ts",
         "packages/coding-agent/test/user-interactions.test.ts",
         "packages/coding-agent/test/waf-evidence.test.ts",

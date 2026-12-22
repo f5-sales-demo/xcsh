@@ -96,6 +96,29 @@ function auditLine(change: AuditChange): string {
 		.join(" · ");
 }
 
+export function renderPreparedNearbyAudit(details?: XcshApiToolDetails): string | undefined {
+	const audit = details?.audit;
+	const anchor = details?.nearbyAnchor;
+	if (audit?.mode !== "activity" || !anchor || audit.filters?.actors?.length !== 1) return;
+	const account = audit.filters.actors[0]!;
+	const safeLine = (text: string) =>
+		safeApiText(text)
+			.replace(/\s+/g, " ")
+			.replace(/[\\`*_<>[\]]/g, "\\$&");
+	return [
+		safeLine(`Audit activity for ${account} in ${audit.namespace}`),
+		`${audit.startTime} to ${audit.endTime} · Coverage ${audit.coverage}`,
+		"",
+		...audit.changes.map(
+			change => `- ${safeLine(auditLine(change))}${change.reference === anchor ? " · anchor event" : ""}`,
+		),
+		...(audit.changes.length === 0 ? ["No matching activity was returned."] : []),
+		...(audit.omitted ? [`${audit.omitted} matching events omitted from this result.`] : []),
+		...(audit.problems?.length ? [`Coverage gaps include ${audit.problems.join(", ")}.`] : []),
+		...(audit.canContinue ? ["More records are available with audit continuation."] : []),
+	].join("\n");
+}
+
 function makeCard(args: Args, result?: Result, pending = false): Card {
 	const d = result?.details;
 	const method = d?.method ?? args.method ?? "";

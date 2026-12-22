@@ -3,7 +3,7 @@ import { stripVTControlCharacters } from "node:util";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { getThemeByName, initTheme, type Theme } from "../../src/modes/theme/theme";
 import type { XcshApiToolDetails } from "../../src/tools/xcsh-api";
-import { xcshApiToolRenderer } from "../../src/tools/xcsh-api-renderer";
+import { renderPreparedNearbyAudit, xcshApiToolRenderer } from "../../src/tools/xcsh-api-renderer";
 
 let theme: Theme;
 beforeAll(async () => {
@@ -40,6 +40,54 @@ function paint(result: Result, expanded: boolean, width = 120): string[] {
 	if (!expanded) expect(rows).toHaveLength(1);
 	return rows;
 }
+
+it("renders the verified anchor and nearby records with the actual audit coverage", () => {
+	const path = "/api/data/namespaces/lab/audit_logs";
+	const audit = {
+		namespace: "lab",
+		mode: "activity",
+		startTime: "2026-12-20T13:55:00Z",
+		endTime: "2026-12-20T14:25:00Z",
+		filters: { actors: ["alex@example.test"] },
+		coverage: "partial",
+		omitted: 1,
+		canContinue: true,
+		pages: [],
+		scanned: 3,
+		changes: [
+			{
+				time: "2026-12-20T14:10:00Z",
+				actor: "alex@example.test",
+				operation: "Replace",
+				resource: { kind: "healthcheck", name: "checkout-hc" },
+				outcome: "successful",
+				reference: "anchor",
+				fields: [],
+				diff: "unavailable",
+			},
+			{
+				time: "2026-12-20T14:06:00Z",
+				actor: "alex@example.test",
+				operation: "Replace",
+				resource: { kind: "healthcheck", name: "unrelated-hc" },
+				outcome: "successful",
+				reference: "nearby",
+				fields: [],
+				diff: "unavailable",
+			},
+		],
+	} satisfies NonNullable<XcshApiToolDetails["audit"]>;
+	const result = fixture(path, {}, { method: "POST", audit });
+	expect(renderPreparedNearbyAudit(result.details)).toBeUndefined();
+	const answer = renderPreparedNearbyAudit({ ...result.details!, nearbyAnchor: "anchor" });
+	expect(answer).toContain(
+		"14:10:00Z · alex@example.test · Replace · healthcheck/checkout-hc · successful · anchor event",
+	);
+	expect(answer).toContain("14:06:00Z · alex@example.test · Replace · healthcheck/unrelated-hc · successful");
+	expect(answer).toContain("Coverage partial");
+	expect(answer).toContain("1 matching events omitted");
+	expect(answer).toContain("audit continuation");
+});
 
 it("shows bounded response-format evidence on failed GETs", () => {
 	const path = "/api/config/namespaces/lab/http_loadbalancers/shop";
