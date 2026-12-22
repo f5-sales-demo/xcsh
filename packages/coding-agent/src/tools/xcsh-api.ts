@@ -50,7 +50,7 @@ import {
 	WHOAMI_PATH,
 	xcshQueryKind,
 } from "../services/xcsh-api-paths";
-import { safeAuditAggregation } from "../services/xcsh-audit-aggregation";
+import { auditUserCountsRequest, safeAuditAggregation } from "../services/xcsh-audit-aggregation";
 import {
 	auditContinuationLines,
 	auditMatching,
@@ -93,8 +93,7 @@ import {
 	listConnectedAccountResources,
 } from "./xcsh-creator-inventory";
 
-function safeAuditEvidence(body: Record<string, unknown>, namespace: string, aggregation: boolean) {
-	if (aggregation) return safeAuditAggregation(body);
+function safeAuditEvidence(body: Record<string, unknown>, namespace: string) {
 	const rows = Array.isArray(body.logs) ? body.logs : [];
 	const changes = rows.flatMap(row => {
 		const entry = apiFields(typeof row === "string" ? parseApiJson(row) : row);
@@ -257,7 +256,7 @@ const xcshApiSchema = Type.Object({
 				namespace: Type.String(),
 				startTime: Type.Optional(Type.String()),
 				endTime: Type.Optional(Type.String()),
-				mode: Type.Optional(StringEnum(["history", "latest", "activity"])),
+				mode: Type.Optional(StringEnum(["history", "latest", "activity", "recordsByUser"])),
 				kind: Type.Optional(auditResource.kind),
 				name: Type.Optional(auditResource.name),
 				field: Type.Optional(Type.String()),
@@ -269,7 +268,7 @@ const xcshApiSchema = Type.Object({
 				pageSize: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
 				continue: Type.Optional(Type.Boolean()),
 			},
-			{ description: "POST audit history, latest successful write, or namespace activity." },
+			{ description: "POST audit history, latest write, activity, or record counts by USER." },
 		),
 	),
 	expandDiscovery: Type.Optional(
@@ -283,10 +282,12 @@ const xcshApiSchema = Type.Object({
 
 type XcshApiParams = Static<typeof xcshApiSchema>;
 
+type AuditRecordsInput = AuditWindow & { namespace: string; mode: "recordsByUser" };
+
 function prepareAudit(
 	audit: NonNullable<XcshApiParams["audit"]>,
 	window?: AuditWindow,
-): AuditInput | { error: string } {
+): AuditInput | AuditRecordsInput | { error: string } {
 	const { namespace, mode, kind, name, field, ...activity } = audit;
 	const { actors, resources, outcome, groupBy, excludeEnd, pageSize, continue: resume } = activity;
 	const { startTime, endTime } = window ?? audit;
@@ -298,6 +299,15 @@ function prepareAudit(
 		if (kind !== undefined || name !== undefined || field !== undefined)
 			return { error: "Use resources for object filters in audit activity." };
 		return { ...bounds, mode, actors, resources, outcome, groupBy, excludeEnd, pageSize, continue: resume };
+	}
+	if (mode === "recordsByUser") {
+		if (
+			[kind, name, field, actors, resources, outcome, groupBy, excludeEnd, pageSize, resume].some(
+				value => value !== undefined,
+			)
+		)
+			return { error: "Use only the namespace and UTC bounds for audit record counts by USER." };
+		return { ...bounds, mode };
 	}
 	if (mode !== undefined && mode !== "history" && mode !== "latest")
 		return { error: "Choose audit history, latest, or activity." };
@@ -372,6 +382,7 @@ export interface XcshApiToolDetails {
 	traffic?: XcshTrafficReport;
 	trace?: XcshRequestTrace;
 	audit?: XcshAuditHistory;
+	auditAggregation?: ReturnType<typeof safeAuditAggregation>;
 	auditContinuation?: XcshAuditContinuation;
 }
 
@@ -1325,6 +1336,23 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				if (relativeWindow && "error" in relativeWindow) return this.#errorResult(relativeWindow.error);
 				const input = prepareAudit(audit, relativeWindow);
 				if ("error" in input) return this.#errorResult(input.error);
+				if (input.mode === "recordsByUser") {
+					const request = auditUserCountsRequest(input.namespace, input);
+					if ("error" in request) return this.#errorResult(request.error);
+					const result = await this.#execute(
+						{ method, path: request.path, payload: request.payload, contextName },
+						validate,
+						signal,
+						turn ?? snapshot,
+					);
+					if (request.requestedWindow && !result.isError) {
+						result.content.push({
+							type: "text",
+							text: `Queried ${request.payload.start_time} to ${request.payload.end_time} UTC. The rest of the requested interval is outside searchable history.`,
+						});
+					}
+					return this.#maskOutput(result);
+				}
 				const [origin, token] = this.#resolveCredentials();
 				const scopeKey = sha256(
 					JSON.stringify([origin, token, env[XCSH_CONTEXT_NAME], snapshot.delegatedTenant?.tenantId]),
@@ -2149,7 +2177,8 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					);
 					if (auditRoute === "scroll") detail.auditContinuation = continuation;
 				}
-				const evidence = safeAuditEvidence(parsedBody, auditPath[1]!, auditRoute === "aggregation");
+				if (auditRoute === "aggregation") detail.auditAggregation = safeAuditAggregation(parsedBody);
+				const evidence = detail.auditAggregation ?? safeAuditEvidence(parsedBody, auditPath[1]!);
 				const continuation = detail.auditContinuation
 					? `\n\n${auditContinuationLines(detail.auditContinuation).join("\n")}`
 					: "";

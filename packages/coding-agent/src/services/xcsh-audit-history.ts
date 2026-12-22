@@ -2,11 +2,16 @@ import type { XcshApiToolDetails } from "../tools/xcsh-api";
 import { apiFields, displayApiText, parseApiJson, safeApiText, sensitiveField } from "../tools/xcsh-api-presentation";
 import { auditMatching, auditRowIdentity } from "./xcsh-audit-cursors";
 import { auditRecordedReferences, readAuditRelationships } from "./xcsh-audit-relationships";
-import { type AuditWindow, boundAuditWindow } from "./xcsh-audit-window";
+import {
+	type AuditWindow,
+	boundAuditWindow,
+	MIN_AUDIT_WINDOW_MS,
+	type SearchableAuditWindow,
+	wholeUtc,
+} from "./xcsh-audit-window";
 
 export type AuditResource = { kind: string; name: string };
 type Window = AuditWindow & { namespace: string };
-type SearchableWindow = AuditWindow & { requestedWindow?: AuditWindow };
 type Outcome = "successful" | "failed" | "unknown";
 export type AuditInput = Window &
 	(
@@ -44,6 +49,7 @@ type Problem =
 	| "unavailable total"
 	| "inconsistent row count"
 	| "unreadable records"
+	| "unavailable event time"
 	| "missing continuation"
 	| "page limit"
 	| "request limit"
@@ -100,7 +106,7 @@ export type AuditRead = (
 ) => Promise<{ body?: Record<string, unknown>; status: number; details?: XcshApiToolDetails; limited?: boolean }>;
 
 type Progress = {
-	window?: SearchableWindow;
+	window?: SearchableAuditWindow;
 	cursor?: string;
 	scanned: number;
 	matching?: string;
@@ -112,7 +118,6 @@ type Progress = {
 export const AUDIT_SYSTEM_SCOPE_MESSAGE =
 	"The system audit endpoint can span the tenant. Exact system namespace coverage is unavailable.";
 
-const MIN_WINDOW_MS = 10_000;
 const PAGE_LIMIT = 3;
 const PAGE_SIZE = 100;
 const CHANGE_LIMIT = 25;
@@ -145,12 +150,9 @@ function sameResource(a: AuditResource | undefined, b: AuditResource): boolean {
 	return a?.name === b.name && a.kind === auditKind(b.kind);
 }
 
-function wholeUtc(value: string): boolean {
-	return (
-		/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value) &&
-		Number.isFinite(Date.parse(value)) &&
-		new Date(value).toISOString().replace(".000Z", "Z") === value
-	);
+export function auditNamespaceError(namespace: string): string | undefined {
+	if (!NAME.test(namespace)) return "Provide a concrete namespace.";
+	if (namespace === "system") return AUDIT_SYSTEM_SCOPE_MESSAGE;
 }
 
 function timestamp(value: string | undefined): bigint | undefined {
@@ -477,14 +479,14 @@ export class XcshAuditInvestigation {
 		now = Date.now(),
 	): Promise<{ history: XcshAuditHistory; details?: XcshApiToolDetails } | { error: string }> {
 		const { namespace, startTime: requestedStart, endTime: requestedEnd } = input;
-		if (!NAME.test(namespace)) return { error: "Provide a concrete namespace." };
-		if (namespace === "system") return { error: AUDIT_SYSTEM_SCOPE_MESSAGE };
+		const namespaceError = auditNamespaceError(namespace);
+		if (namespaceError) return { error: namespaceError };
 		if (!wholeUtc(requestedStart) || !wholeUtc(requestedEnd) || requestedStart >= requestedEnd) {
 			return { error: "Use increasing UTC timestamps (YYYY-MM-DDTHH:mm:ssZ)." };
 		}
 		if (
 			(input.mode === "latest" || input.mode === "activity") &&
-			Date.parse(requestedEnd) - Date.parse(requestedStart) < MIN_WINDOW_MS
+			Date.parse(requestedEnd) - Date.parse(requestedStart) < MIN_AUDIT_WINDOW_MS
 		) {
 			return { error: "XC audit queries require a window of at least ten seconds." };
 		}
@@ -552,6 +554,10 @@ export class XcshAuditInvestigation {
 				if (filters?.resources && !filters.resources.some(resource => sameResource(change.resource, resource)))
 					return;
 				if (filters?.outcome && change.outcome !== filters.outcome) return;
+				if (activity && !change.time) {
+					progress.problems.add("unavailable event time");
+					return;
+				}
 				if (input.mode && input.mode !== "history" && !inWindow(change, start, end, filters?.excludeEnd)) return;
 				changes.push(change);
 				if (input.mode === "latest") rememberReferences(change, record, namespace, recorded);

@@ -127,7 +127,14 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	else if (audit || args.audit) {
 		const target = audit?.name ?? args.audit?.name;
 		const mode = audit?.mode ?? args.audit?.mode;
-		purpose = mode === "latest" ? `Latest change · ${target ?? ""}` : target ? `Audit ${target}` : "Audit activity";
+		purpose =
+			mode === "recordsByUser"
+				? "Audit records by user"
+				: mode === "latest"
+					? `Latest change · ${target ?? ""}`
+					: target
+						? `Audit ${target}`
+						: "Audit activity";
 	} else if (batchSize) purpose = `Inventory ${batchSize} paths`;
 	else if (query) purpose = queryNames[query];
 	else if (path === WHOAMI_PATH) purpose = "Identify XC account";

@@ -155,6 +155,49 @@ class AuditActor:
 
 
 @dataclass(frozen=True)
+class CompoundAudit:
+    """The conjunction observed by a scoped independent read."""
+
+    namespace: str
+    actor: str
+    kind: str
+    name: str
+    start: str
+    end: str
+    events: frozenset[str]
+
+
+@dataclass(frozen=True)
+class AuditRecordCounts:
+    """The independent total, per-account counts and bucket coverage."""
+
+    total: int
+    buckets: dict[str, int]
+    coverage: str
+
+    @classmethod
+    def from_response(cls, response, field_group) -> AuditRecordCounts:
+        """Read XC bucket counts in either its array or keyed representation."""
+        field = response["aggs"][field_group]["field_aggregation"]
+        raw = field["buckets"]
+        pairs = raw.items() if isinstance(raw, dict) else ((None, item) for item in raw)
+        buckets: dict[str, int] = {}
+        seen = 0
+        for key, item in pairs:
+            label = str(item.get("key_as_string", item.get("key", key)))
+            count = int(item.get("doc_count", item.get("count")))
+            buckets[label] = count
+            seen += 1
+        total = int(response["total_hits"])
+        complete = (
+            len(buckets) == seen
+            and int(field.get("sum_other_doc_count", 0)) == 0
+            and sum(buckets.values()) == total
+        )
+        return cls(total, buckets, "complete" if complete else "partial")
+
+
+@dataclass(frozen=True)
 class Turn:
     """Facts and request evidence expected from one human prompt."""
 
@@ -168,6 +211,8 @@ class Turn:
     scope: str | None = None
     traffic_totals: tuple[int, int] | None = None
     audit_actors: tuple[AuditActor, ...] = ()
+    compound_audit: CompoundAudit | None = None
+    audit_records: AuditRecordCounts | None = None
 
 
 def traffic_table_totals(answer: str) -> list[tuple[str, str]]:

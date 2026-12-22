@@ -31,6 +31,44 @@ function response(logs: unknown[], total = logs.length, cursor?: string) {
 }
 
 describe("XC audit investigations", () => {
+	it("applies compound activity filters to each event, including clock bounds", async () => {
+		const second = { object_type: "ves.io.schema.origin_pool.Object", object_name: pool.name, user: priya };
+		const logs = [
+			row("first", { time: scope.startTime }),
+			row("second", second),
+			row("wrong-actor", { user: "other@example.test" }),
+			row("wrong-type", { object_type: "ves.io.schema.origin_pool.Object" }),
+			row("wrong-object", { object_name: "other" }),
+			row("failed", { rsp_code: 403 }),
+			row("boundary", { time: scope.endTime }),
+			row("too-early", { time: "2026-12-20T12:59:59Z" }),
+			row("wrong-namespace", { object_namespace: "other" }),
+			row("unverified-time", { time: undefined }),
+		];
+		const result = await new XcshAuditInvestigation().read(
+			{
+				...scope,
+				mode: "activity",
+				actors: [alex, priya],
+				resources: [monitor, pool],
+				outcome: "successful",
+				excludeEnd: true,
+			},
+			"fixture",
+			async () => response(logs),
+		);
+		expect(result).toMatchObject({
+			history: {
+				coverage: "partial",
+				problems: ["unavailable event time"],
+				changes: [
+					{ actor: priya, resource: pool },
+					{ actor: alex, resource: monitor },
+				],
+			},
+		});
+	});
+
 	it("chooses the latest successful field change and preserves nanosecond ties", async () => {
 		const logs = [
 			row("failed", { rsp_code: 403, time: "2026-12-20T14:05:00Z" }),

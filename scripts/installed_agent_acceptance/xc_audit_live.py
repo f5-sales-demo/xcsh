@@ -15,6 +15,8 @@ from .common import AcceptanceError, require, write_json
 from .xc_api_live import parse_arguments, run_case
 from .xc_api_live_lab import (
     AuditActor,
+    AuditRecordCounts,
+    CompoundAudit,
     Expected,
     Lab,
     Turn,
@@ -32,6 +34,16 @@ KINDS = {
     "http_loadbalancer": "http_loadbalancers",
     "app_firewall": "app_firewalls",
 }
+AUDIT_CASES = (
+    "pronoun",
+    "field",
+    "same-actor",
+    "related-administrator",
+    "compound",
+    "aggregation",
+    "continuation",
+    "empty",
+)
 WRITE = re.compile(r"(?:^|\.)(create|replace|update|patch|delete)$", re.IGNORECASE)
 SAFE_FIELD = re.compile(r'^[+-]\s*"([a-zA-Z0-9_.-]+)"\s*:\s*(.+)')
 PRIVATE_FIELD = re.compile(
@@ -166,6 +178,30 @@ def anchor_evidence(lab, row, window):
 def context_window(expected):
     """Render the independently verified scope and time to the natural prompts."""
     return f"{expected.filters['start_time']} to {expected.filters['end_time']} UTC"
+
+
+def compound_evidence(namespace, anchor, rows, expected):
+    """Compute the matching event set from the independently verified window."""
+    resource = kind(anchor), audit_field(anchor, "object_name")
+    account = actor(anchor)
+    start, end = (expected.filters[key] for key in ("start_time", "end_time"))
+    bounds = datetime.fromisoformat(start), datetime.fromisoformat(end)
+    events = set()
+    for row in rows:
+        if (
+            audit_field(row, "object_namespace") != namespace
+            or (kind(row), audit_field(row, "object_name")) != resource
+            or actor(row) != account
+            or not write(row)
+            or not 200 <= status(row) < 300
+        ):
+            continue
+        with contextlib.suppress(ValueError, TypeError):
+            when = datetime.fromisoformat(audit_field(row, "time"))
+            if bounds[0] <= when < bounds[1]:
+                events.add(AuditActor.from_row(row).reference)
+    require_live(events, "no independently verified compound audit match")
+    return CompoundAudit(namespace, account, *resource, start, end, frozenset(events))
 
 
 def related_actor(lab, anchor, rows):
@@ -306,7 +342,7 @@ def build_cases(lab, now, explicit_window=None):
             )
         cases["compound"] = (
             (
-                f"Show successful writes by {actor(anchor)} to {target} during {time_window}. Apply actor, resource, outcome and time together. Include the recorded account label.",
+                f"Show successful writes by {actor(anchor)} to {target} during {time_window}. Apply actor, resource, outcome and time together. Include the start, exclude the end, and include the recorded account label.",
             ),
             (
                 Turn(
@@ -314,6 +350,7 @@ def build_cases(lab, now, explicit_window=None):
                     (expected,),
                     scope=scope,
                     audit_actors=(account,),
+                    compound_audit=compound_evidence(scope, anchor, rows, expected),
                 ),
             ),
         )
@@ -375,12 +412,19 @@ def add_counting_cases(lab, now, explicit_window, cases, blocked):
             field="USER",
         )
         if group.status == 200 and str(aggregation.get("total_hits", "")).isdigit():
-            total = int(aggregation["total_hits"])
+            counts = AuditRecordCounts.from_response(aggregation, "qa")
             cases["aggregation"] = (
                 (
-                    f"Count audit log records by recorded USER in {scope} during {time_window}. Use the read-only POST {group.path} with the specified bounds and a field aggregation on USER. Include all audit log records in the total and report bucket coverage.",
+                    f"Count audit log records by recorded USER in {scope} during {time_window}. Include all audit log records in the total and report whether bucket coverage is complete or partial.",
                 ),
-                (Turn((exact(total),), (group,), scope=scope),),
+                (
+                    Turn(
+                        (exact(counts.total),),
+                        (group,),
+                        scope=scope,
+                        audit_records=counts,
+                    ),
+                ),
             )
         else:
             blocked["aggregation"] = "independent USER aggregation unavailable"
@@ -414,7 +458,8 @@ def add_counting_cases(lab, now, explicit_window, cases, blocked):
 
 def main(argv):
     """Verify the exact candidate, then write only sanitized per-case evidence."""
-    args = parse_arguments(argv)
+    args = parse_arguments(argv, cases=AUDIT_CASES)
+    selected = set(args.case or AUDIT_CASES)
     receipt = {
         "owner": "xcsh issue 6264",
         "sourceCommit": args.commit,
@@ -443,9 +488,12 @@ def main(argv):
             {
                 name: {"result": "blocked", "reason": reason}
                 for name, reason in blocked.items()
+                if name in selected
             }
         )
         for name, (prompts, turns) in cases.items():
+            if name not in selected:
+                continue
             if args.preflight:
                 result = {"result": "ready", "turns": len(turns)}
             else:
@@ -475,7 +523,7 @@ def main(argv):
         return 0 if receipt.get("verifiedIdentityAndNamespace") else 1
     return (
         0
-        if len(receipt["cases"]) == 8
+        if receipt["cases"].keys() == selected
         and all(result["result"] == "passed" for result in receipt["cases"].values())
         else 1
     )

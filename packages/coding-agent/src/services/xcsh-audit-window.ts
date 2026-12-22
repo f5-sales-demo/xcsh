@@ -1,13 +1,22 @@
 import type { ActiveHumanInput } from "../tools";
 
 export type AuditWindow = { startTime: string; endTime: string };
+export type SearchableAuditWindow = AuditWindow & { requestedWindow?: AuditWindow };
 
 const HOUR_MS = 60 * 60 * 1000;
 const RETENTION_MS = 720 * HOUR_MS;
-const MIN_WINDOW_MS = 10_000;
+export const MIN_AUDIT_WINDOW_MS = 10_000;
 
 function utc(value: number): string {
 	return new Date(value).toISOString().replace(".000Z", "Z");
+}
+
+export function wholeUtc(value: string): boolean {
+	return (
+		/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value) &&
+		Number.isFinite(Date.parse(value)) &&
+		utc(Date.parse(value)) === value
+	);
 }
 
 export function lastHourAuditWindow(input?: ActiveHumanInput): AuditWindow | { error: string } | undefined {
@@ -25,10 +34,7 @@ export function lastHourAuditWindow(input?: ActiveHumanInput): AuditWindow | { e
 	return { startTime: utc(start), endTime: utc(end) };
 }
 
-export function boundAuditWindow(
-	window: AuditWindow,
-	now: number,
-): (AuditWindow & { requestedWindow?: AuditWindow }) | { error: string } {
+export function boundAuditWindow(window: AuditWindow, now: number): SearchableAuditWindow | { error: string } {
 	const start = Date.parse(window.startTime);
 	const end = Date.parse(window.endTime);
 	if (end - start <= RETENTION_MS) return window;
@@ -36,7 +42,7 @@ export function boundAuditWindow(
 	const current = Math.floor(now / 1000) * 1000;
 	const searchableStart = Math.max(start, current - RETENTION_MS);
 	const searchableEnd = Math.min(end, current);
-	if (searchableEnd - searchableStart < MIN_WINDOW_MS) {
+	if (searchableEnd - searchableStart < MIN_AUDIT_WINDOW_MS) {
 		return {
 			error: "XC accepts up to 720 hours per audit request. This window overlaps the last 30 days by less than ten seconds. Choose a window with at least ten seconds of retained history.",
 		};

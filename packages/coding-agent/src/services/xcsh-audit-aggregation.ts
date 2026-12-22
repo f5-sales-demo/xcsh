@@ -1,8 +1,32 @@
 import { apiFields, safeApiText } from "../tools/xcsh-api-presentation";
 import { auditMatching } from "./xcsh-audit-cursors";
+import { auditNamespaceError } from "./xcsh-audit-history";
+import { type AuditWindow, boundAuditWindow, MIN_AUDIT_WINDOW_MS, wholeUtc } from "./xcsh-audit-window";
 
 type Bucket = { key: string; count: string };
 const MAX_BUCKETS = 100;
+
+export function auditUserCountsRequest(namespace: string, window: AuditWindow, now = Date.now()) {
+	const error = auditNamespaceError(namespace);
+	if (error) return { error };
+	if (!wholeUtc(window.startTime) || !wholeUtc(window.endTime) || window.startTime >= window.endTime)
+		return { error: "Use increasing UTC timestamps (YYYY-MM-DDTHH:mm:ssZ)." };
+	if (Date.parse(window.endTime) - Date.parse(window.startTime) < MIN_AUDIT_WINDOW_MS)
+		return { error: "XC audit queries require a window of at least ten seconds." };
+	const bounded = boundAuditWindow(window, now);
+	if ("error" in bounded) return bounded;
+	return {
+		path: `/api/data/namespaces/${namespace}/audit_logs/aggregation`,
+		payload: {
+			namespace,
+			query: "{}",
+			start_time: bounded.startTime,
+			end_time: bounded.endTime,
+			aggs: { by_user: { field_aggregation: { field: "USER", topk: MAX_BUCKETS } } },
+		},
+		requestedWindow: bounded.requestedWindow,
+	};
+}
 
 function bucketKey(value: unknown): string | undefined {
 	const text = typeof value === "number" && Number.isFinite(value) ? String(value) : value;

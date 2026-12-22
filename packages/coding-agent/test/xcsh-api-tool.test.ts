@@ -585,6 +585,50 @@ describe("XcshApiTool", () => {
 		}
 	});
 
+	it("constructs and verifies the canonical audit record counts request", async () => {
+		const session = mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" });
+		const path = "/api/data/namespaces/demo/audit_logs/aggregation";
+		const startTime = "2026-12-18T00:00:00Z";
+		const endTime = "2026-12-19T00:00:00Z";
+		const requests: unknown[] = [];
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (url, init) => {
+			if (init?.method === "HEAD") return new Response();
+			expect(new URL(String(url)).pathname).toBe(path);
+			requests.push(JSON.parse(String(init?.body)));
+			return Response.json({
+				total_hits: "3",
+				aggs: { by_user: { field_aggregation: { buckets: [{ key: "operator@example.test", doc_count: 3 }] } } },
+			});
+		}) as typeof fetch);
+		try {
+			const result = await new XcshApiTool(session).execute("user-records", {
+				method: "POST",
+				audit: { mode: "recordsByUser", namespace: "demo", startTime, endTime },
+			});
+			expect(requests).toEqual([
+				{
+					namespace: "demo",
+					query: "{}",
+					start_time: startTime,
+					end_time: endTime,
+					aggs: { by_user: { field_aggregation: { field: "USER", topk: 100 } } },
+				},
+			]);
+			expect(result.details).toMatchObject({
+				resolvedPath: path,
+				status: 200,
+				auditAggregation: {
+					total_hits: "3",
+					aggs: {
+						by_user: { buckets: [{ key: "operator@example.test", count: "3" }], coverage: "complete" },
+					},
+				},
+			});
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("rejects mixed or incomplete typed audit modes before dispatch", async () => {
 		const session = mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" });
 		const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ total_hits: 0, logs: [] }));
@@ -597,6 +641,7 @@ describe("XcshApiTool", () => {
 				{ ...window, mode: "latest", ...context, actors: ["operator"] },
 				{ ...window, mode: "latest", kind: context.kind },
 				{ ...window, mode: "activity", ...context },
+				{ ...window, mode: "recordsByUser", outcome: "successful" },
 			];
 			for (const audit of cases) {
 				const result = await tool.execute("invalid-audit", { method: "POST", audit });
