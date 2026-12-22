@@ -27,6 +27,7 @@ import {
 } from "../internal-urls/http-load-balancer-get";
 import { mutationContract, objectValue } from "../internal-urls/immutable-selection";
 import xcshApiDescription from "../prompts/tools/xcsh-api.md" with { type: "text" };
+import { isRemoteAsk } from "../sandbox/remote-permissions";
 import { SecretObfuscator } from "../secrets";
 import { type ContextEnv, createContextEnv } from "../services/context-env";
 import {
@@ -42,10 +43,12 @@ import {
 	isXcshAssistantQueryPath,
 	resolveWhoamiPath,
 	WHOAMI_NAMESPACE_GUIDANCE,
+	WHOAMI_PATH,
 	xcshQueryKind,
 } from "../services/xcsh-api-paths";
 import { auditContinuationLines, type XcshAuditContinuation, XcshAuditCursors } from "../services/xcsh-audit-cursors";
 import { readXcshAuditHistory, type XcshAuditHistory } from "../services/xcsh-audit-history";
+import { nonblankString } from "../services/xcsh-connected-account";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
 import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME, XCSH_NAMESPACE } from "../services/xcsh-env";
@@ -2021,6 +2024,32 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					`${statusLine}\n\n${bodyText}\n\n${errorCodePrefix}${guidance}${mutationSummary}`,
 					detail,
 				);
+			}
+			if (
+				response.ok &&
+				!response.redirected &&
+				!tenant &&
+				params.method === "GET" &&
+				resolvedDisplayPath === WHOAMI_PATH &&
+				parsedBody?.type === "USER"
+			) {
+				const profile = this.session.personProfileService;
+				const username = nonblankString(parsedBody.name);
+				const identifier = nonblankString(parsedBody.user_uuid) ?? username;
+				const tenantId = detail.scope?.tenant;
+				const canCommit = () => !this.session.getPlanModeState?.()?.enabled && !isRemoteAsk(this.session.settings);
+				if (profile && identifier && tenantId && canCommit() && !fetchSignal.aborted) {
+					try {
+						await profile.observeAccount(
+							{ provider: "f5-xc", principalType: "user", identifier, username, tenantId },
+							"xc-whoami",
+							fetchSignal,
+							canCommit,
+						);
+					} catch {
+						// The authenticated read still succeeds when profile storage is unavailable.
+					}
+				}
 			}
 			const itemCountSummary = itemCount === undefined ? "" : `\n\nItem count: ${itemCount}`;
 			if (query && response.ok) detail.queryCoverage = xcshQueryCollectionCoverage(query, objectValue(parsedBody));

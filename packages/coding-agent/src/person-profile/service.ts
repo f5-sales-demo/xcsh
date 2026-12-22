@@ -17,6 +17,7 @@ import {
 	PersonFactsSchema,
 	type PersonProfile,
 	PropertyIdSchema,
+	type ProviderAccount,
 	type UserProfile,
 	type UserProfileObservation,
 	validateFacts,
@@ -354,6 +355,39 @@ export class PersonProfileService {
 				}
 			},
 			revision,
+			signal,
+			canCommit,
+		);
+	}
+
+	async observeAccount(
+		account: ProviderAccount,
+		source: string,
+		signal?: AbortSignal,
+		canCommit?: () => boolean,
+	): Promise<PersonProfile> {
+		validateFacts({ accounts: [account] });
+		const key = accountKey(account);
+		return this.#mutate(
+			profile => {
+				if (
+					profile.suppressed.accounts ||
+					Object.hasOwn(profile.suppressedAccounts ?? {}, key) ||
+					profile.accountProvenance?.[key]?.owner === "user"
+				)
+					return;
+
+				const accounts = profile.facts.accounts ?? [];
+				const index = accounts.findIndex(entry => accountKey(entry) === key);
+				if (index < 0 && accounts.length >= PersonFactsSchema.properties.accounts.maxItems!) return;
+				const updated = [...accounts];
+				if (index < 0) updated.push(account);
+				else updated[index] = account;
+				profile.facts.accounts = updated;
+				profile.accountProvenance ??= {};
+				profile.accountProvenance[key] = { owner: source, source, observedAt: new Date().toISOString() };
+			},
+			undefined,
 			signal,
 			canCommit,
 		);
