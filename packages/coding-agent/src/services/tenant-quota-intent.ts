@@ -1,5 +1,5 @@
 import { kindResolver, type QuotaCategory } from "@f5-sales-demo/xcsh-f5-core";
-import type { TenantQuotaQuery } from "./tenant-quotas";
+import type { TenantQuotaCheck, TenantQuotaQuery } from "./tenant-quotas";
 
 export type TenantQuotaIntent = { query: TenantQuotaQuery } | { clarification: string; pendingCount?: number };
 
@@ -72,6 +72,8 @@ function names(): KindNames {
 			key,
 		);
 	}
+	add("health check", "healthcheck");
+	add("health checks", "healthcheck");
 	for (const key of new Set(kindResolver.getKindsWithApiPaths())) {
 		try {
 			const list = kindResolver.resolveKind(key).paths.list.split("/").at(-1);
@@ -120,23 +122,23 @@ function requestedCategory(text: string): QuotaCategory | undefined {
 function namedInventory(text: string, selectedNamespace: string | undefined) {
 	const explicit = [
 		...text.matchAll(
-			/\b(?:in |for |from )?(?:(?:the )?namespace ([\w.-]+)|in (?:the )?([\w.-]+)(?=\s+(?:namespace|inventory)\b)|visible in ([\w.-]+))/g,
+			/\b(?:in |for |from )?(?:(?:the )?namespace ([\w.-]+)|in (?:the )?([\w.-]+)(?=\s+(?:namespace|inventory)\b)|visible in ([\w.-]+))/gi,
 		),
 	];
-	const scope = explicit[0] ?? text.match(/\b([\w.-]+) inventory\b/);
+	const scope = explicit[0] ?? text.match(/\b([\w.-]+) inventory\b/i);
 	if (explicit.length > 1) return { target: text };
 
 	const name = scope?.slice(1).find(Boolean)?.replace(/[.]+$/, "");
-	const namespace = /\b(?:selected|current|active) namespace\b/.test(text)
+	const namespace = /\b(?:selected|current|active) namespace\b/i.test(text)
 		? selectedNamespace
-		: name && !["the", "and", "namespace", "show", "first", "page", "list"].includes(name)
+		: name && !["the", "and", "namespace", "show", "first", "page", "list"].includes(name.toLowerCase())
 			? name
 			: undefined;
 	return { namespace, target: scope ? text.replace(scope[0], " ") : text };
 }
 
 function inventoryRequest(text: string, selectedNamespace: string | undefined) {
-	return /\binventory\b|\b(?:count|how many)\b.*\bvisible in\b/.test(text)
+	return /\binventory\b|\b(?:count|how many)\b.*\bvisible in\b/i.test(text)
 		? namedInventory(text, selectedNamespace)
 		: undefined;
 }
@@ -148,7 +150,90 @@ function quotaTarget(text: string): string {
 		.replace(/\b(?:quota|quotas|counter|counters)\b/g, " ");
 }
 
+function exactQuotaKeys(label: string): string[] {
+	const { exact, aliases } = names();
+	return exact.has(label) ? [label] : [...(aliases.get(label.replace(/[_-]+/g, " ")) ?? [])];
+}
+
+function multiCounterCapacity(text: string): TenantQuotaIntent | undefined {
+	const match =
+		text.match(
+			/^(?:please )?(?:(?:can|could|may) (?:i|we) (?:add|create|provision)|check capacity for|check (?:if|whether) (?:i|we) can (?:add|create|provision)) (.+)$/,
+		) ?? text.match(/^would (.+) fit$/);
+	const items = match?.[1].split(/,\s+(?:and\s+)?|\s+and\s+/);
+	if (!items || items.length < 2) return;
+	const demand = new RegExp(`^(${amount}|an?)\\s+(.+)$`);
+	const checks = new Map<string, TenantQuotaCheck>();
+	for (const item of items) {
+		const part = item.match(demand);
+		if (!part) return;
+		const [, quantity, label] = part;
+		const candidates = exactQuotaKeys(label.replace(/^`|`$/g, ""));
+		if (candidates.length !== 1)
+			return { clarification: "Provide an exact object quota key and quantity for each capacity check." };
+		const canonical = candidates[0];
+		const count = /^an?$/.test(quantity) ? 1 : countValue(quantity);
+		const total = count + (checks.get(canonical)?.count ?? 0);
+		if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(total))
+			return { clarification: "Use a positive safe integer for the requested object count." };
+		checks.set(canonical, { key: canonical, count: total });
+	}
+	const demands = [...checks.values()];
+	if (demands.length === 1) return { query: { ...demands[0], category: "objects" } };
+	return { query: { category: "objects", checks: demands } };
+}
+
+function combinedCounterEvidence(question: string, selectedNamespace?: string): TenantQuotaIntent | undefined {
+	const [capacity, ...clauses] = question.split(
+		/(?:,\s*(?:and\s+)?|\s+and\s+|;\s*|\s+then\s+)(?=(?:compare|verify|check|show|count|list|include)\b)/i,
+	);
+	if (!clauses.length) return;
+	const base = resolveSingleQuotaIntent(capacity, undefined, undefined, selectedNamespace);
+	if (!base || !("query" in base) || !base.query.key || base.query.count === undefined) return;
+	const query = { ...base.query };
+	for (const clause of clauses) {
+		const text = clause.toLowerCase();
+		const scope = inventoryRequest(clause, selectedNamespace);
+		const verifiesLimits = /^(?:compare|verify|check)\b.*\b(?:configured limits?|both (?:quota )?endpoints)\b/.test(
+			text,
+		);
+		const readsInventory = scope && /^(?:show|count|list|include|check)\b/.test(text);
+		if (!verifiesLimits && !readsInventory) return;
+		const { keys, ambiguous } = catalogQuotaKinds(quotaTarget((scope?.target ?? text).toLowerCase()));
+		if (ambiguous || keys.some(key => key !== query.key))
+			return { clarification: "Use the same exact object quota key for capacity, limits, and inventory." };
+		if (verifiesLimits) {
+			query.verifyLimits = true;
+		} else if (readsInventory && !query.inventoryNamespace) {
+			if (!scope.namespace) return { clarification: needInventory };
+			query.inventoryNamespace = scope.namespace;
+		} else {
+			return;
+		}
+	}
+	return { query };
+}
+
 export function resolveTenantQuotaIntent(
+	question: string,
+	last: TenantQuotaQuery | undefined,
+	pendingCount: number | undefined,
+	selectedNamespace?: string,
+): TenantQuotaIntent | undefined {
+	const text = question.trim().toLowerCase();
+	if (!text || text.startsWith("/") || /[\n"'“”]/.test(text)) return;
+	if (last?.checks && /^(?:refresh|recheck|retry)(?: (?:that|the (?:same )?(?:checks|request)))?[.!?]*$/.test(text))
+		return { query: last };
+	if (!/\b(?:then|also|and)\s+(?:create|provision|deploy|delete|remove|update|write|run)\b/.test(text)) {
+		const compound =
+			multiCounterCapacity(text.replace(/[.!?]+$/, "")) ??
+			combinedCounterEvidence(question.trim(), selectedNamespace);
+		if (compound) return compound;
+	}
+	return resolveSingleQuotaIntent(question, last, pendingCount, selectedNamespace);
+}
+
+function resolveSingleQuotaIntent(
 	question: string,
 	last: TenantQuotaQuery | undefined,
 	pendingCount: number | undefined,
@@ -288,7 +373,7 @@ export function constrainQuotaArguments(
 		.trim()
 		.replace(/[.?!]+$/g, "")
 		.replace(/^the | please$/g, "");
-	const canonical = names().exact.has(bare) ? [bare] : [...(names().aliases.get(bare.replace(/[_-]+/g, " ")) ?? [])];
+	const canonical = exactQuotaKeys(bare);
 	if (canonical.length === 1 && query.key) return { key: canonical[0], category: "objects" };
 	const scope = inventoryRequest(text, selectedNamespace);
 	if (scope?.namespace && query.key && (!query.category || query.category === "objects")) {

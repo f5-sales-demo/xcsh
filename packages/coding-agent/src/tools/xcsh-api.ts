@@ -66,7 +66,7 @@ import {
 	type XcshAuditHistory,
 	XcshAuditInvestigation,
 } from "../services/xcsh-audit-history";
-import { type AuditWindow, lastHourAuditWindow } from "../services/xcsh-audit-window";
+import { type AuditWindow, isExpiredAuditQuestion, lastHourAuditWindow } from "../services/xcsh-audit-window";
 import { nonblankString } from "../services/xcsh-connected-account";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
@@ -1285,7 +1285,10 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 		return runWithContextExecution(snapshot, async () => {
 			const validate = admitted || snapshot.delegatedTenant !== undefined;
-			const relativeWindow = lastHourAuditWindow(this.session.getActiveHumanInput?.());
+			const humanInput = this.session.getActiveHumanInput?.();
+			if (isExpiredAuditQuestion(humanInput))
+				return this.#errorResult("The requested date is outside XC's 30-day audit retention.");
+			const relativeWindow = lastHourAuditWindow(humanInput);
 			if (params.traffic !== undefined) {
 				const { traffic, method, contextName, ...options } = params;
 				if (method !== "POST" || Object.values(options).some(value => value !== undefined)) {

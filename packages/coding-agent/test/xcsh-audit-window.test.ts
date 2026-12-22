@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type AuditInput, type AuditRead, XcshAuditInvestigation } from "../src/services/xcsh-audit-history";
+import { isExpiredAuditQuestion } from "../src/services/xcsh-audit-window";
 
 const NOW = Date.parse("2026-12-22T03:30:03Z");
 const INPUT = {
@@ -30,6 +31,22 @@ function write(time: string) {
 }
 
 describe("XC audit query limits", () => {
+	test.each([
+		["Who last changed shop 31 days ago?", true],
+		["What configuration changed in shop five weeks ago?", true],
+		["The active namespace is shop. Who changed checkout-hc two months ago?", true],
+		["Who changed shop 30 days ago?", false],
+		["Who changed shop one month ago?", false],
+		["What changed in shop over the last two months?", false],
+		["What changed between 60 days ago and yesterday?", false],
+		["Who changed the monitor that was created two months ago?", false],
+		["What changed in shop yesterday? Who changed shop 8 weeks ago?", false],
+		["Show the current configuration. Who changed shop 8 weeks ago?", false],
+		["Who changed checkout-hc two months ago? Show checkout-hc now.", false],
+	])("recognizes only a wholly expired attribution question: %s", (text, expected) => {
+		expect(isExpiredAuditQuestion({ text, timestamp: NOW })).toBe(expected);
+	});
+
 	test("queries the retained part of a 31-day window and continues the same scan", async () => {
 		const requests: [string, unknown][] = [];
 		const result = await readHistory(INPUT, async (_method, path, payload) => {

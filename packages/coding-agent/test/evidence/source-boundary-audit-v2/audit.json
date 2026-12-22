@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "fd4f191064fd3a86d0bcdbb6be1fe3047d1b3e57",
-  "fingerprint": "e6a88f75d22414d8d2d93d7b2a8b5a8ead0a56362a194ee13b5c4575fdf3f294",
+  "revision": "5cdb0d10c7b191d7bd22a5c54510a739a0479384",
+  "fingerprint": "f6968703e8a05bc119a51d70d99aa8c32486f867c1a8e80812b3d5e42897a0ea",
   "counts": {
     "total": 277,
     "components": 121,
@@ -4842,6 +4842,7 @@
         "packages/coding-agent/test/system-prompt-dedup.test.ts",
         "packages/coding-agent/test/system-prompt-preparation.test.ts",
         "packages/coding-agent/test/task/worktree.test.ts",
+        "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/coding-agent/test/tls-audit-upstream.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tools.test.ts",
@@ -8445,7 +8446,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "5cf44b0fa5e0566bb2163e8f3ccf63748c1897833e31a8c62eed423f2ae3c8cd",
+      "sha256": "825eb180438d6179b6e424c45fd3711db9fe7759aff98ab09758b0be422814b6",
       "exports": [
         "TenantQuotaReportAction",
         "TenantQuotaReportComponent",
@@ -8538,7 +8539,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "4a25031949f17f74311266b5c416f011741de5745d99c0dbf8859554cd87d2b4",
+      "sha256": "70ffa55fc5e770251cb5f1fa61337216f081a5978d1ccd94d621a56c9fb75558",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -8864,7 +8865,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "42fc8271a44421a384f9ed916f4bcac2d5f08bb5898a6a3d7d083c1bcb92af02",
+      "sha256": "2b764584d35f002d5eb0b2895dbd147cde01e80634dc44960fd50b5fa074a739",
       "exports": [
         "CommandController",
         "renderProviderSection",
@@ -15359,7 +15360,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "2ef5550e53cc74167e04dbe674e75f6d1c0dca90e0b5552e9e3b623105448785",
+      "sha256": "2d84ed9b62e29e5046e4e2737fb8d0146364cbe9cb9f98d336562fe08f3a7e9a",
       "exports": [
         "TenantQuotaTranscript",
         "XcshTenantQuotasTool",
@@ -18679,6 +18680,7 @@
         "packages/coding-agent/test/xcsh-api-client-integration.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
+        "packages/coding-agent/test/xcsh-audit-window.test.ts",
         "packages/coding-agent/test/xcsh-connection.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-display.test.ts",

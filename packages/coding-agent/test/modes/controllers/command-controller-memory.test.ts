@@ -284,3 +284,56 @@ test("enqueue/rebuild cancellation creates no database; confirmed request persis
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("tenant memory commands use the workspace store and preserve the operator store", async () => {
+	const root = await mkdtemp(join(tmpdir(), "xcsh-tenant-memory-command-"));
+	try {
+		const cwd = join(root, "project");
+		const operatorDir = join(root, "operator");
+		const stateDir = join(root, "tenant-state");
+		const operatorMemory = getMemoryRoot(operatorDir, cwd);
+		const tenantMemory = getMemoryRoot(stateDir, cwd);
+		const operatorSummary = join(operatorMemory, "memory_summary.md");
+		const tenantSummary = join(tenantMemory, "memory_summary.md");
+		await mkdir(operatorMemory, { recursive: true });
+		await mkdir(tenantMemory, { recursive: true });
+		await Bun.write(operatorSummary, "Operator qualification label");
+		await Bun.write(tenantSummary, "Tenant qualification label");
+		const screens: string[] = [];
+		const ctx = {
+			settings: { getAgentDir: () => operatorDir, get: () => true },
+			sessionManager: { getCwd: () => cwd, tenantWorkspace: { stateDir } },
+			session: { refreshBaseSystemPrompt: vi.fn(async () => {}) },
+			showStatus: vi.fn(),
+			showError: vi.fn(),
+			showHookCustom: (
+				factory: (ui: unknown, theme: unknown, keys: unknown, done: (value: unknown) => void) => Component,
+			) =>
+				new Promise(resolve => {
+					const component = factory({ terminal: { rows: 40 }, requestRender() {} }, {}, {}, resolve);
+					screens.push(Bun.stripANSI(component.render(100).join("\n")));
+					if (component instanceof ReportDetailsComponent) {
+						component.handleInput?.("\x1b");
+					} else {
+						component.handleInput?.("\x1b[B");
+						component.handleInput?.("\r");
+					}
+				}),
+		} as unknown as InteractiveModeContext;
+		const controller = new CommandController(ctx);
+		await controller.handleMemoryCommand("/memory view");
+		expect(screens[0]).toContain("Tenant qualification label");
+		expect(screens[0]).not.toContain("Operator qualification label");
+		await controller.handleMemoryCommand("/memory enqueue");
+		expect(inspectMemoryConsolidation(stateDir, cwd).state).toContain("pending");
+		expect(await Bun.file(getAgentDbPath(operatorDir)).exists()).toBe(false);
+		await controller.handleMemoryCommand("/memory clear");
+		expect(screens[2]).toContain("Tenant workspace memory");
+		expect(ctx.showError).not.toHaveBeenCalled();
+		expect(await Bun.file(tenantSummary).exists()).toBe(false);
+		expect(await Bun.file(operatorSummary).text()).toBe("Operator qualification label");
+		expect(ctx.session.refreshBaseSystemPrompt).toHaveBeenCalledTimes(1);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

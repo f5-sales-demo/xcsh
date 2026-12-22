@@ -585,6 +585,47 @@ describe("XcshApiTool", () => {
 		}
 	});
 
+	it("keeps a wholly expired audit question local and allows the next scoped audit", async () => {
+		const session = mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" });
+		let text = "The selected namespace is demo. Who changed checkout-hc two months ago?";
+		session.getActiveHumanInput = () => ({ text, timestamp: Date.parse("2026-12-20T15:00:00Z") });
+		const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ total_hits: 0, logs: [] }));
+		const route = "/api/data/namespaces/demo/audit_logs";
+		const audit = {
+			namespace: "demo",
+			kind: "healthcheck",
+			name: "checkout-hc",
+			startTime: "2026-10-20T04:00:00Z",
+			endTime: "2026-10-21T04:00:00Z",
+		};
+		try {
+			const tool = new XcshApiTool(session);
+			for (const call of [
+				{ method: "POST", audit },
+				{ method: "POST", path: route, payload: { namespace: "demo" } },
+				{ method: "GET", path: "/api/config/namespaces/demo/healthchecks/checkout-hc" },
+			] as const) {
+				const result = await tool.execute("expired", call);
+				expect(result.isError).toBe(true);
+				expect(result.content[0]).toMatchObject({
+					text: expect.stringContaining("outside XC's 30-day audit retention"),
+				});
+			}
+			expect(fetcher).not.toHaveBeenCalled();
+			text = "Check checkout-hc history at the retention edge.";
+			const result = await tool.execute("retained", {
+				method: "POST",
+				audit: { ...audit, startTime: "2026-11-20T15:00:00Z", endTime: "2026-11-20T15:30:00Z" },
+			});
+			expect(result.details?.audit).toMatchObject({ coverage: "complete", matching: "0" });
+			expect(fetcher.mock.calls.some(([url, init]) => String(url).endsWith(route) && init?.method === "POST")).toBe(
+				true,
+			);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("constructs and verifies the canonical audit record counts request", async () => {
 		const session = mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" });
 		const path = "/api/data/namespaces/demo/audit_logs/aggregation";

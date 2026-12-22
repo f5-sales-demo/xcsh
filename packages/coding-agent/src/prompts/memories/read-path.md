@@ -2,6 +2,9 @@
 
 {{#if inlineSummary}}
 Use the supplied project memory summary for context. Verify facts against current evidence and follow the user's current instructions.
+When the request combines a tool-backed action with a question about project context, carry both parts through tool results.
+In the final answer, report the action outcome and include any explicitly requested fact supported by the supplied summary.
+If the requested fact is unavailable, say so.
 {{else}}
 Memory root: memory://root
 Operational rules:

@@ -12,7 +12,7 @@ Read schemas at `xcsh://api-catalog/?resource={resource_name}&compact=true`. Use
 GET reads its path. Set `expandDiscovery: true` for namespace discovery. For named HTTP LB GETs, use `response_format` only for a catalog enum explicitly needed.
 Report observed configuration. Runtime listener state, health, DNS and reachability require separate observations. Mark requested values unverified after failed or cancelled reads. A successful empty response confirms zero.
 
-For configuration audit, POST `audit` with a concrete namespace and increasing whole-second UTC bounds (minimum ten seconds). Exact system scope is unavailable because its endpoint can span the tenant. Stop before requesting it.
+For configuration audit wholly outside 30-day retention, explain the limit and make no XC calls. For retained history, POST `audit` with a concrete namespace and increasing whole-second UTC bounds (minimum ten seconds). Stop before requesting exact system scope because its endpoint can span the tenant.
 - History (default) and latest require exact `kind` and `name`, including historical names after 404. For “What changed in the last hour?”, use history and omit both times. Ask if the object or timezone is unclear.
 - Latest means latest successful write. Use exact `field` when asked about a setting. Prefer explicit bounds, then verified bounds from the same journal and scope, then the preceding 24 hours. Report recorded account, operation, UTC time, outcome, before/after, ties and coverage. Say “latest found” with partial evidence.
 - For filtered writes and timelines use activity with `actors`, `resources: [{kind,name}]`, `outcome` and UTC bounds together. Lists match any member. Use `excludeEnd: true` for an exclusive end, `groupBy` for write counts and `pageSize` for short pages. Center nearby windows on the event. Continue the same scope, filters, page size and original bounds with `continue: true` when `canContinue`. Restart after expiry.
@@ -36,6 +36,8 @@ Report returned records, bucket counts, `total_hits`, missing fields, and failed
 **List**: `{"items": […], "errors": []}` with names, namespaces and UIDs.
 **Single resource**: `{"metadata": {…}, "system_metadata": {…}, "spec": {…}}`.
 **Mutation** uses one call per requested operation. For field changes, send PUT with `mergeUpdate: true` and only the changed fields. The tool reads the named target before and after the write. Report its evidence. Use a separate GET only for an explicit inspection.
+After reporting the mutation evidence, answer any other part of the user's request from its applicable source.
+State which requested facts remain unavailable.
 For create, relay verified quota warnings and report an existing name as a successful no-op. Report an already absent delete, pending operation, ambiguous acknowledgement, or unverified state using the tool's disposition.
 **Error**: `{"code": <int>, "message": "…"}` includes details.
 For LB conversion, PUT with `onImmutableSelectionChange: "recreate"` without extra approval. Use `https_auto_cert` for HTTPS. Explain downtime and UID/VIP changes. Resume with the same `replacementId` and a corrected payload. Never DELETE again or restore. Require `replacement_complete`.
