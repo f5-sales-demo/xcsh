@@ -570,6 +570,8 @@ def replay_turns(args, lab, directory, rows, turns):
             ]
             require(
                 messages[-1].get("stopReason") == "stop"
+                and f"{messages[-1].get('provider')}/{messages[-1].get('model')}"
+                == args.model
                 and len(
                     [message for message in messages if message.get("role") == "user"]
                 )
@@ -577,7 +579,7 @@ def replay_turns(args, lab, directory, rows, turns):
                 and not any(
                     entry.get("type") == "context_change" for entry in journal_turn
                 ),
-                "turn did not settle in its original bound context",
+                "turn did not settle with the original context and model",
             )
             requests = read_entries(directory / "wire")[wire_start:]
             results = evidence_for_turn(messages, requests, turn.method, turn.target)
@@ -637,7 +639,8 @@ def main(argv=None):
         parser.error("run from a managed MacBook Herdr pane using LiteLLM")
     if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
         parser.error("provide the full verified source commit")
-    args.executable = args.executable.resolve(strict=True)
+    args.executable = args.executable.absolute()
+    args.executable.resolve(strict=True)
     if args.existing_namespace and not args.declared_fixtures:
         parser.error("The existing namespace requires declared fixtures")
     args.context, args.namespace = args.existing_namespace or (

@@ -411,10 +411,15 @@ def seed_gateway(agent_dir, environment, model):
     source = Path(
         os.environ.get("PI_CODING_AGENT_DIR", str(Path.home() / ".xcsh/agent"))
     )
-    provider = json.loads(
-        command("yq", "-o=json", ".providers.litellm", source / "models.yml")
+    providers = json.loads(
+        command(
+            "yq",
+            "-o=json",
+            '.providers | {"litellm": .litellm, "anthropic": .anthropic}',
+            source / "models.yml",
+        )
     )
-    endpoint = urlsplit(provider["baseUrl"])
+    endpoint = urlsplit(providers["litellm"]["baseUrl"])
     configured = urlsplit(os.environ["LITELLM_BASE_URL"])
     require_live(
         endpoint.scheme == configured.scheme == "https"
@@ -429,12 +434,18 @@ def seed_gateway(agent_dir, environment, model):
         "configured LiteLLM route does not match the managed gateway",
     )
     settings = {
-        key: provider[key]
-        for key in ("api", "baseUrl", "discovery", "modelOverrides")
-        if key in provider
+        name: {
+            **{
+                key: provider[key]
+                for key in ("api", "baseUrl", "discovery")
+                if key in provider
+            },
+            "apiKey": "LITELLM_API_KEY",
+        }
+        for name, provider in providers.items()
+        if provider
     }
-    settings["apiKey"] = "LITELLM_API_KEY"
-    write_json(agent_dir / "models.yml", {"providers": {"litellm": settings}})
+    write_json(agent_dir / "models.yml", {"providers": settings})
     audit = source / "litellm-audit"
     qualified = False
     for candidate in audit.glob("*/*.json"):
@@ -458,7 +469,7 @@ def seed_gateway(agent_dir, environment, model):
 
 
 def qualify_fixture_gateway(args, root, environment):
-    """Qualify the same isolated settings and route the mutation pane will use."""
+    """Qualify the isolated profile that will actually select the model."""
     try:
         result = subprocess.run(  # noqa: S603 - verified artifact and scoped LiteLLM arguments
             [
@@ -472,7 +483,7 @@ def qualify_fixture_gateway(args, root, environment):
                 "--json",
             ],
             cwd=root,
-            env=os.environ | environment,
+            env=environment,
             capture_output=True,
             check=False,
             timeout=150,
@@ -484,6 +495,19 @@ def qualify_fixture_gateway(args, root, environment):
         result.returncode == 0,
         "installed executable could not qualify the isolated LiteLLM route",
     )
+
+
+def selected_model(journal, selector):
+    """Check the latest recorded model in the exact bound session."""
+    active = next(
+        (
+            entry.get("model")
+            for entry in reversed(read_entries(journal))
+            if entry.get("type") == "model_change"
+        ),
+        None,
+    )
+    return active == selector
 
 
 @contextlib.contextmanager
@@ -504,15 +528,21 @@ def case_pane(args, lab, root):
     agent_dir = root / "agent"
     agent_dir.mkdir(mode=0o700)
     environment = {
+        "HOME": str(root),
+        "PATH": os.environ["PATH"],
+        "TERM": "xterm-256color",
+        "XDG_CONFIG_HOME": os.environ.get("XDG_CONFIG_HOME")
+        or str(Path.home() / ".config"),
+        "XDG_CACHE_HOME": str(root / "cache"),
+        "XDG_DATA_HOME": str(root / "data"),
+        "XDG_STATE_HOME": str(root / "state"),
         "PI_CODING_AGENT_DIR": str(agent_dir),
-        "PI_CONFIG_DIR": os.path.relpath(root / "xcsh", Path.home()),
         "XCSH_LIVE_QA_POLICY": str(root / "policy.json"),
         "TMPDIR": str(root),
         "XCSH_PROTOTYPE_BUILD_ID": args.build,
     }
     seed_gateway(agent_dir, environment, args.model.split("/", 1)[1])
-    if policy.get("healthcheck") or fixtures:
-        qualify_fixture_gateway(args, root, environment)
+    qualify_fixture_gateway(args, root, environment)
     # The launch script contains paths only. Herdr reads credentials through a private FIFO.
     fifo = root / "gateway-env"
     os.mkfifo(fifo, 0o600)
@@ -535,6 +565,8 @@ def case_pane(args, lab, root):
         args.context,
         "--model",
         args.model,
+        f"--cd={root}",
+        "--thinking=low",
         "--session-dir",
         str(root / "sessions"),
         "--tools",
@@ -551,7 +583,7 @@ def case_pane(args, lab, root):
     script.write_text(
         "import json, os, sys\n"
         "with open(sys.argv[1]) as pipe:\n"
-        "    launch_environment = os.environ | json.load(pipe)\n"
+        "    launch_environment = json.load(pipe)\n"
         "os.execve(sys.argv[2], sys.argv[2:], launch_environment)\n"
     )
     (root / ".zshrc").write_text("print -r -- 'xcsh QA shell ready'\n")
@@ -590,18 +622,16 @@ def case_pane(args, lab, root):
             75,
             "installed XC API dispatch guard did not load",
         )
-        model = args.model.split("/", 1)[1].casefold()
-        wait(
-            lambda: model in screen(pane).casefold(),
-            35,
-            "selected LiteLLM model is not visible",
-        )
         herdr("pane", "run", pane, f"/namespace {lab.ns}")
         wait(lambda: lab.ns in screen(pane), 20, "selected namespace is not visible")
         journal = wait(
             lambda: bound_journal(root, lab),
             20,
             "journal binding or namespace selection could not be verified",
+        )
+        require(
+            selected_model(journal, args.model),
+            "requested LiteLLM model is not active in the fresh bound journal",
         )
         require(
             not any(entry.get("type") == "message" for entry in read_entries(journal)),
@@ -642,6 +672,15 @@ def run_case(args, lab, turns, prompts, root):
                 break
             try:
                 observed = read_entries(wire)[wire_start:]
+                reply = next(
+                    entry["message"]
+                    for entry in reversed(entries)
+                    if entry.get("type") == "message"
+                )
+                require(
+                    f"{reply.get('provider')}/{reply.get('model')}" == args.model,
+                    "terminal reply used a different model than the bound session",
+                )
                 result = turn_result(pane, prompt, turn, entries, observed, earlier)
                 rows.append({"turn": number, **result})
             except AcceptanceError as error:
@@ -702,7 +741,8 @@ def parse_arguments(argv):
                 "UTC bounds must be ordered whole-second timestamps ending in Z"
             )
     command("herdr", "pane", "current", "--current")
-    args.executable = args.executable.resolve(strict=True)
+    args.executable = args.executable.absolute()
+    args.executable.resolve(strict=True)
     return args
 
 
