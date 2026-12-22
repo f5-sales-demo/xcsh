@@ -548,12 +548,8 @@ def _audit_scroll(names: dict[str, str], cursor: str) -> tuple[Turn, ...]:
     prompt = bind_prompt("audit-scroll", names)
     requests = _wire(prompt.request_sequence, (200, 200))
     first, second = requests[0], requests[1]
-    initial = api(
-        "POST",
-        first.path,
-        "first-audit-row",
-        {"start_time": names["start"], "end_time": names["end"]},
-    )
+    window = {"start_time": names["start"], "end_time": names["end"]}
+    initial = api("POST", first.path, "first-audit-row", window)
     return (
         Turn(
             request_fixture_calls(
@@ -577,11 +573,7 @@ def _audit_scroll(names: dict[str, str], cursor: str) -> tuple[Turn, ...]:
                     "POST",
                     second.path,
                     "conflicting totals",
-                    {
-                        "continue": True,
-                        "start_time": names["start"],
-                        "end_time": names["end"],
-                    },
+                    {**window, "continue": True},
                 ),
             ),
             (second,),
