@@ -227,6 +227,21 @@ with changed settings, update, explicit inspection, delete, and repeat delete.
 The verifier checks model tool calls separately from HTTP requests. Each
 mutation turn requires one model-issued mutation and zero verification GETs.
 
+The `xc-api-auto-cert-provisioning` and `xc-api-auto-cert-quota` cases cover
+automatic HTTPS creation, named certificate reads, and guarded cleanup. The
+fixture keeps issuance outside the create request and changes the named GET
+evidence across the conversation.
+
+On the managed MacBook, run the same acceptance against an approved primary
+zone in the demo tenant with a verified signed or Homebrew executable.
+
+```sh
+python3 -m scripts.installed_agent_acceptance.xc_auto_cert_live \
+  --executable "$XCSH_EXECUTABLE" --commit "$VERIFIED_SOURCE_COMMIT" \
+  --model "$QUALIFIED_LITELLM_MODEL" --zone "$APPROVED_QA_ZONE" \
+  --receipt "$SANITIZED_RECEIPT"
+```
+
 On the managed MacBook, run the live replay in the current Herdr session with a
 verified signed candidate or official Homebrew executable:
 

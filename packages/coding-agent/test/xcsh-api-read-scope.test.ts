@@ -157,3 +157,54 @@ test("multi-resource acceptance dispatch binds exact operations and ownership", 
 		rmSync(directory, { force: true, recursive: true });
 	}
 });
+
+test("automatic certificate acceptance binds the exact disposable frontend and hostname", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "xcsh-auto-cert-scope-"));
+	const before = process.env.XCSH_LIVE_QA_POLICY;
+	const originalFetch = globalThis.fetch;
+	const authorization = "APIToken fixture";
+	const ns = "xcsh-qa-mut-aabbccddeeff";
+	const name = "xcsh-qa-lb-aabbccddeeff";
+	const domain = `${name}.example.test`;
+	const collection = `${origin}/api/config/namespaces/${ns}/http_loadbalancers`;
+	const named = `${collection}/${name}`;
+	const config = {
+		origin,
+		namespace: ns,
+		profileId: "fixture",
+		credential: createHash("sha256").update(authorization).digest("hex"),
+		fixtures: [{ collection: "http_loadbalancers", name, domain, methods: ["POST", "DELETE"] }],
+	};
+	const payload = {
+		metadata: { name, namespace: ns, description: `xcsh mutation acceptance ${name}` },
+		spec: { domains: [domain], https_auto_cert: {}, advertise_on_public_default_vip: {} },
+	};
+	try {
+		const file = join(directory, "policy.json");
+		process.env.XCSH_LIVE_QA_POLICY = file;
+		writeFileSync(file, JSON.stringify({ ...config, namespace: "shared" }), { mode: 0o600 });
+		expect(() => XcApiReadScope.load()).toThrow("Invalid XC API read scope policy");
+		writeFileSync(file, JSON.stringify(config));
+		const scope = XcApiReadScope.load()!;
+		globalThis.fetch = Object.assign(async () => Response.json({}), { preconnect: () => {} });
+		const send = (method: string, url: string, body?: object) =>
+			scope.fetch(url, { method, headers: { Authorization: authorization }, body: JSON.stringify(body) });
+		expect(
+			(await send("POST", collection, { ...payload, spec: { ...payload.spec, domains: ["outside.test"] } })).status,
+		).toBe(403);
+		expect(
+			(await send("POST", collection, { ...payload, spec: { ...payload.spec, default_route_pools: [] } })).status,
+		).toBe(403);
+		expect((await send("GET", collection)).status).toBe(403);
+		expect((await send("DELETE", collection + "/another")).status).toBe(403);
+		expect((await send("POST", collection, payload)).status).toBe(200);
+		expect((await send("POST", collection, payload)).status).toBe(403);
+		expect((await send("GET", named)).status).toBe(200);
+		expect((await send("DELETE", named)).status).toBe(200);
+	} finally {
+		globalThis.fetch = originalFetch;
+		if (before === undefined) delete process.env.XCSH_LIVE_QA_POLICY;
+		else process.env.XCSH_LIVE_QA_POLICY = before;
+		rmSync(directory, { force: true, recursive: true });
+	}
+});

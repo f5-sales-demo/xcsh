@@ -33,6 +33,7 @@ Report returned records, bucket counts, `total_hits`, missing fields, and failed
 After reporting the mutation evidence, answer any other part of the user's request from its applicable source.
 State which requested facts remain unavailable.
 For create, relay verified quota warnings and report an existing name as a successful no-op. Report an already absent delete, pending operation, ambiguous acknowledgement, or unverified state using the tool's disposition.
+For HTTPS automatic certificate creation, report saved configuration and XC's certificate status separately. Use the returned certificate evidence and next-check guidance. End the create without another GET or waiting for issuance. An existing load balancer's status describes that object. On an explicit follow-up such as "Is the certificate ready now?", make one named GET using the previous path and context. Pass the observed UID as `expectedCertificateUid` when available. If the UID differs or the tool reports unknown, say the earlier certificate's status is unconfirmed. Use the tool's certificate classification when the raw response fields disagree.
 **Error**: `{"code": <int>, "message": "…"}` includes details.
 For LB conversion, PUT with `onImmutableSelectionChange: "recreate"` without extra approval. Use `https_auto_cert` for HTTPS. Explain downtime and UID/VIP changes. Resume with the same `replacementId` and a corrected payload. Never DELETE again or restore. Require `replacement_complete`.
 
