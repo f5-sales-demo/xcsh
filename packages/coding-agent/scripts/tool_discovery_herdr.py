@@ -381,6 +381,7 @@ def inspect_discovery_card(
     )
     if not report["collapsed"]:
         return report
+    opened_card = False
     try:
         herdr("pane", "send-keys", pane, "ctrl+o")
         if not legacy:
@@ -391,11 +392,28 @@ def inspect_discovery_card(
                 herdr("pane", "send-keys", pane, "up")
             if distance:
                 herdr("pane", "send-keys", pane, "enter")
-        expanded = wait_for(
-            lambda: expanded_discovery(screen(pane), collapsed, header, legacy=legacy),
-            5,
-            "Discovery card details did not paint",
-        )
+        if legacy:
+            expanded = wait_for(
+                lambda: (
+                    text
+                    if "Tool Discovery" in (text := screen(pane)) and text != collapsed
+                    else None
+                ),
+                5,
+                "Discovery card details did not paint",
+            )
+        else:
+            opened = wait_for(
+                lambda: (
+                    text
+                    if re.search(header + "Hide details", text := screen(pane))
+                    else None
+                ),
+                5,
+                "Discovery disclosure did not open",
+            )
+            opened_card = True
+            expanded = discovery_card_evidence(pane, opened, header)
         report["expanded"] = True
         if already_active:
             report["already_active"] = (
@@ -408,24 +426,37 @@ def inspect_discovery_card(
         if legacy:
             herdr("pane", "send-keys", pane, "ctrl+o")
         else:
-            if report["expanded"]:
+            if opened_card:
                 herdr("pane", "send-keys", pane, "enter")
             herdr("pane", "send-keys", pane, "esc")
     return report
 
 
-def expanded_discovery(
-    text: str, collapsed: str, header: str, *, legacy: bool
-) -> str | None:
-    """Require evidence inside the expanded discovery card on this build."""
-    if legacy:
-        return text if text != collapsed and "Tool Discovery" in text else None
-    match = re.search(header + r"Hide details[^\n]*\n", text)
-    if match:
-        card = re.split(r"(?m)^● ", text[match.end() :], maxsplit=1)[0]
+def discovery_card_evidence(pane: str, opened: str, header: str) -> str:
+    """Page within the expanded transcript until the discovery result is visible."""
+    start = re.search(header + r"Hide details[^\n]*\n", opened)
+    assert start, "Discovery disclosure disappeared"
+    tail = opened[start.end() :]
+    previous = opened
+    for _ in range(4):
+        card, *later = re.split(r"(?m)^● ", tail, maxsplit=1)
         if '"activated_tools"' in card and '"outcome"' in card:
             return card
-    return None
+        if later:
+            break
+        herdr("pane", "send-keys", pane, "pagedown")
+        page = wait_for(
+            lambda previous=previous: (
+                text if (text := screen(pane)) != previous else None
+            ),
+            2,
+            "Expanded discovery viewport did not advance",
+        )
+        marker = re.search(header + r"Hide details[^\n]*\n", page)
+        tail += "\n" + (page[marker.end() :] if marker else page)
+        previous = page
+    msg = "Discovery card result was not visible"
+    raise AssertionError(msg)
 
 
 def replay_turn(
