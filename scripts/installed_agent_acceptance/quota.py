@@ -25,6 +25,14 @@ from .common import (
 from .fixtures import Fixture
 from .profiles import make_profile, messages_in, namespace_command
 from .provider import message_events
+from .quota_assessment import (
+    EMPTY_CASE,
+    QUOTA_TOOL,
+    assessment_cases,
+    has_assessment_instruction,
+    verify_interpretation,
+    verify_quota_completion,
+)
 from .terminal import Terminal
 
 if TYPE_CHECKING:
@@ -34,7 +42,6 @@ if TYPE_CHECKING:
 
 CONVERSATION_COUNT = 60
 TURN_COUNT = 125
-QUOTA_TOOL = "xcsh_tenant_quotas"
 USAGE = "/api/web/namespaces/system/quota/usage"
 LIMITS = "/api/web/namespaces/system/quota/limits"
 REPORT_CASE = "polite-report-card"
@@ -42,8 +49,6 @@ REPORT_PROMPT = "can you show me the tenant quota report"
 PRESSURE_CASE = "quota-capacity-pressure"
 PRESSURE_PROMPT = "give me a quota report"
 REPORTED_CASE = "reported-pressure"
-EMPTY_CASE = "quota-assessment-empty"
-FAILURE_CASE = "quota-assessment-provider-failure"
 TIGHT_COUNTERS = {"tight-cert": 1, "tight-http": 2, "tight-tcp": 3}
 PRESSURE_TIGHT_COUNTERS = {"origin_pool": 1, "global_log_receiver": 2}
 REPORTED_TIGHT_COUNTERS = {"global_log_receiver": 2}
@@ -120,28 +125,7 @@ REPORTED_CONVERSATION: Json = {
         },
     ],
 }
-ASSESSMENT_CASES: tuple[Json, ...] = (
-    {
-        "id": EMPTY_CASE,
-        "turns": [
-            {
-                "user": PRESSURE_PROMPT,
-                "action": {**REPORT_ACTION, "fixture": EMPTY_CASE, "query": {}},
-                "verdict": "0 objects · 0 resources · 0 API limits",
-                "allowedCalls": [f"GET {USAGE}"],
-            },
-        ],
-    },
-    {
-        "id": FAILURE_CASE,
-        "turns": [
-            {
-                **REPORTED_CONVERSATION["turns"][0],
-                "action": {**REPORTED_ACTION, "query": {}, "providerFailure": True},
-            },
-        ],
-    },
-)
+ASSESSMENT_CASES = assessment_cases(REPORTED_CONVERSATION["turns"][0])
 REPORT_CASES = (REPORT_CASE, PRESSURE_CASE, REPORTED_CASE)
 REPORT_FIXTURES = (REPORT_CASE, PRESSURE_ACTION["fixture"], REPORTED_CASE)
 PROFILE_ROUTES = {"/api/web/namespaces", "/api/web/custom/namespaces/system/whoami"}
@@ -406,32 +390,6 @@ def verify_resolved(turn: Json, details: Json) -> None:
         fail("quota report disagreed with the selected conversation namespace")
 
 
-def verify_interpretation(
-    final: Json, messages: list[Json], counters: dict[str, int]
-) -> None:
-    """Require model output with exact named evidence and a recommendation."""
-    if (
-        final.get("preparedAnswerFor")
-        or final.get("stopReason") != "stop"
-        or final.get("usage", {}).get("output", 0) <= 0
-    ):
-        fail("quota interpretation did not return a model response")
-    if any(message["role"] == "toolResult" for message in messages):
-        fail("quota interpretation accessed a tool instead of using captured evidence")
-    answer = text_content(final)
-    for name, remaining in counters.items():
-        if not re.search(rf"{re.escape(name)}[^\d\n]*{remaining}\b", answer):
-            fail(
-                "provider interpretation omitted a tight counter or its exact headroom"
-            )
-    if not re.search(
-        r"\b(?:recommend|request|increase|free|prioriti[sz]e|monitor)\b",
-        answer,
-        re.IGNORECASE,
-    ):
-        fail("provider interpretation omitted an actionable recommendation")
-
-
 def verify_report_card(terminal: Terminal, result: Json, turn: Json) -> int:
     """Open the quota card and account for every captured row while scrolling."""
     keys = [row["key"] for row in result["details"]["rows"]]
@@ -487,6 +445,37 @@ def verify_report_card(terminal: Terminal, result: Json, turn: Json) -> int:
     return len(keys)
 
 
+def verify_report_turn(
+    terminal: Terminal, result: Json, turn: Json, live_model: str | None
+) -> int | None:
+    """Check that the plain report card and its completion are visible."""
+    if turn["user"] in (REPORT_PROMPT, PRESSURE_PROMPT):
+        if turn["action"].get("providerFailure"):
+            terminal.wait(
+                lambda: (
+                    "Show details" in terminal.screen.text()
+                    and "Synthetic provider failure" in terminal.screen.text()
+                ),
+                "quota-card-with-provider-error",
+            )
+        elif turn["action"]["fixture"] == EMPTY_CASE:
+            terminal.wait(
+                lambda: (
+                    "Show details" in terminal.screen.text()
+                    and turn["verdict"] in normalized(terminal.screen.text())
+                ),
+                "empty-quota-card-with-assessment",
+            )
+        else:
+            if not live_model:
+                terminal.wait(
+                    lambda: turn["verdict"] in normalized(terminal.screen.text()),
+                    "visible-quota-model-assessment",
+                )
+            return verify_report_card(terminal, result, turn)
+    return None
+
+
 def chat_turn(
     terminal: Terminal,
     profile: pathlib.Path,
@@ -512,7 +501,6 @@ def chat_turn(
     assistant = [m for m in messages if m["role"] == "assistant"]
     final = assistant[-1]
     provider_calls = len(fixture.events.provider) - provider_start
-    local = final.get("preparedAnswerFor") == QUOTA_TOOL
     results = [
         m
         for m in messages
@@ -532,10 +520,7 @@ def chat_turn(
         counters = interpretation_counters(turn)
         verify_interpretation(final, messages, counters)
         if not live_model:
-            payload = fixture.events.provider[provider_start]
-            if "Assess the captured tenant quota evidence" in text_content(
-                {"content": payload.get("system", "")}
-            ):
+            if has_assessment_instruction(fixture.events.provider[provider_start]):
                 fail("quota assessment instructions leaked into a later turn")
             terminal.wait(
                 lambda: (
@@ -549,7 +534,7 @@ def chat_turn(
             "providerCalls": None if live_model else provider_calls,
             "namedTightCounters": len(counters),
         }
-    provider_failure = turn["action"].get("providerFailure")
+    provider_failure = bool(turn["action"].get("providerFailure"))
     if (
         len(calls) != 1
         or len(results) != 1
@@ -557,79 +542,23 @@ def chat_turn(
     ):
         fail("missing single quota tool execution or expected assistant completion")
     result = results[0]
-    admission_calls = int(fixture.provider_used)
-    if not live_model and require_prepared and admission_calls:
+    if not live_model and require_prepared and fixture.provider_used:
         fail("expected a prepared quota read before contacting the provider")
-    details = result.get("details") or {}
-    categories = (
-        [details["category"]]
-        if details.get("category")
-        else ["objects", "resources", "apis"]
+    verify_quota_completion(
+        result,
+        final,
+        None if live_model else fixture.events.provider[provider_start:],
+        fixture.provider_used,
+        provider_failure=provider_failure,
     )
-    eligible = details.get("usage", {}).get("status") == HTTPStatus.OK and any(
-        category not in details["missingCategories"] for category in categories
-    )
-    if eligible:
-        if local or (
-            not provider_failure and final.get("usage", {}).get("output", 0) <= 0
-        ):
-            fail("eligible quota report did not receive a same-turn model assessment")
-        if not live_model:
-            if provider_calls != admission_calls + 1:
-                fail("eligible quota report did not use one assessment request")
-            payload = fixture.events.provider[provider_start + admission_calls]
-            if payload.get("tools") or payload.get("tool_choice"):
-                fail("quota assessment advertised tools")
-            tool_results = [
-                part
-                for message in payload["messages"]
-                if isinstance(message["content"], list)
-                for part in message["content"]
-                if part.get("type") == "tool_result"
-            ]
-            if not tool_results or text_content(tool_results[-1]) != text_content(
-                result
-            ):
-                fail("quota assessment did not receive the captured quota evidence")
-            if "Assess the captured tenant quota evidence" not in text_content(
-                {"content": payload.get("system", "")}
-            ):
-                fail("quota request omitted the assessment instruction")
-    elif (
-        not local
-        or provider_calls != admission_calls
-        or text_content(final) != text_content(result)
+    if turn["user"] in (REPORT_PROMPT, PRESSURE_PROMPT) and (
+        calls[0]["arguments"] or fixture.provider_used
     ):
-        fail("unavailable quota evidence did not keep the local answer")
-    rendered_rows = None
-    if turn["user"] in (REPORT_PROMPT, PRESSURE_PROMPT):
-        if calls[0]["arguments"] or admission_calls:
-            fail("plain report did not use the argument-free prepared quota read")
-        if provider_failure:
-            terminal.wait(
-                lambda: (
-                    "Show details" in terminal.screen.text()
-                    and "Synthetic provider failure" in terminal.screen.text()
-                ),
-                "quota-card-with-provider-error",
-            )
-        elif turn["action"]["fixture"] == EMPTY_CASE:
-            terminal.wait(
-                lambda: (
-                    "Show details" in terminal.screen.text()
-                    and turn["verdict"] in normalized(terminal.screen.text())
-                ),
-                "empty-quota-card-with-assessment",
-            )
-        else:
-            if not live_model:
-                terminal.wait(
-                    lambda: turn["verdict"] in normalized(terminal.screen.text()),
-                    "visible-quota-model-assessment",
-                )
-            rendered_rows = verify_report_card(terminal, result, turn)
+        fail("plain report did not use the argument-free prepared quota read")
+    rendered_rows = verify_report_turn(terminal, result, turn, live_model)
     if result.get("isError"):
         fail("quota tool returned an error")
+    details = result.get("details") or {}
     verify_resolved(turn, details)
     if not verdict_matches(turn["verdict"], text_content(result)):
         fail("quota tool verdict disagreed with the dialogue fixture")
@@ -653,7 +582,7 @@ def chat_turn(
         "inventory": details.get("inventory"),
         **({"inlineRows": rendered_rows} if rendered_rows is not None else {}),
         "prepared": None if live_model else not fixture.provider_used,
-        "localAnswer": local,
+        "localAnswer": final.get("preparedAnswerFor") == QUOTA_TOOL,
         "providerCalls": None if live_model else provider_calls,
     }
 
