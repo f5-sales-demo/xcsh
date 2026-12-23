@@ -53,20 +53,27 @@ describe("OAuthSelectorComponent provider search", () => {
 				],
 			});
 			const rendered = selector.render(width);
-			const reconstructed = rendered
-				.map(line => Bun.stripANSI(line).slice(1, -1).trim())
-				.join(" ")
-				.replace(/\s+/g, " ");
+			const read = (lines: string[]) =>
+				lines
+					.map(line => Bun.stripANSI(line).slice(1, -1).trim())
+					.join(" ")
+					.replace(/\s+/g, " ");
 			expect(rendered.every(line => visibleWidth(line) === width)).toBe(true);
-			expect(reconstructed).toContain(name);
-			expect(reconstructed).toContain(description);
+			expect(read(rendered)).toContain(name);
+			const pages = [read(rendered)];
+			for (let i = 0; i < 4; i++) {
+				selector.handleInput("\x1b[6~");
+				pages.push(read(selector.render(width)));
+			}
+			for (const phrase of ["Read the ANSI café 東京", "synthetic authentication flow."])
+				expect(pages.some(page => page.includes(phrase))).toBe(true);
 		});
 	}
 
 	it("opens the A–Z catalog on Abliteration and shows its action even in a narrow pane", () => {
 		const { selector, onSelect } = createSelector("login", false, { rows: () => 20 });
 		const screen = () => Bun.stripANSI(selector.render(60).join("\n"));
-		expect(screen()).toContain(`Search providers (1/${getLoginOptions().length})`);
+		expect(screen()).toContain("Search providers:");
 		expect(screen()).toMatch(/Abliteration +API key/);
 		expect(screen()).toContain("Enter: connect");
 		selector.handleInput("\x1b[C");
@@ -75,21 +82,16 @@ describe("OAuthSelectorComponent provider search", () => {
 		expect(onSelect).toHaveBeenCalledWith("abliteration");
 	});
 
-	it("pages by the number of provider rows in the rendered viewport", () => {
-		const { selector } = createSelector("login", false, { rows: () => 20 });
-		const screen = Bun.stripANSI(selector.render(60).join("\n"));
-		const visibleProviders = screen
-			.split("\n")
-			.filter(line => / {2,}(API key|API \/ account|Subscription) +[│|]$/.test(line)).length;
-		expect(visibleProviders).toBeGreaterThan(0);
+	it("pages provider details without changing the highlighted provider", () => {
+		const { selector, onSelect } = createSelector("login", false, { rows: () => 13 });
+		const screen = () => Bun.stripANSI(selector.render(40).join("\n"));
+		expect(screen()).toMatch(/[❯>] Abliteration/);
 		selector.handleInput("\x1b[6~");
-		expect(Bun.stripANSI(selector.render(60).join("\n"))).toContain(
-			`Search providers (${visibleProviders + 1}/${getLoginOptions().length})`,
-		);
-		selector.handleInput("\x1b[5~");
-		expect(Bun.stripANSI(selector.render(60).join("\n"))).toContain("Search providers (1/");
+		expect(screen()).toMatch(/[❯>] Abliteration/);
+		selector.handleInput("\r");
+		expect(onSelect).toHaveBeenCalledTimes(1);
+		expect(onSelect).toHaveBeenCalledWith("abliteration");
 	});
-
 	it("ranks exact display names and IDs ahead of prefixes and description matches", () => {
 		const { selector, onSelect } = createSelector("login", false, {
 			catalogProviders: [
@@ -101,20 +103,31 @@ describe("OAuthSelectorComponent provider search", () => {
 		for (const key of "focus") selector.handleInput(key);
 		selector.handleInput("\r");
 		expect(onSelect).toHaveBeenCalledWith("focus");
+		selector.resumeValidation();
 		selector.handleInput("\x1b[B");
 		selector.handleInput("\r");
 		expect(onSelect).toHaveBeenLastCalledWith("focus-extra");
 	});
 
-	it("opens Manage for a configured catalog provider", () => {
-		const { selector, onSelect } = createSelector("login", true);
+	it("Enter chooses a connected family and Tab exposes reconnect separately", () => {
+		const onChooseModel = vi.fn();
+		const { selector, onSelect } = createSelector("login", true, {
+			canChooseModel: id => id === "openai-codex",
+			onChooseModel,
+		});
 		for (const key of "chatgpt") selector.handleInput(key);
-		expect(renderText(selector)).toContain("Enter: manage");
+		expect(renderText(selector)).toContain("Enter: choose family");
+		expect(renderText(selector)).toContain("Reconnect");
 		selector.handleInput("\r");
-		expect(renderText(selector)).toContain("Manage ChatGPT");
+		expect(onChooseModel).toHaveBeenCalledTimes(1);
+		expect(onChooseModel).toHaveBeenCalledWith("openai-codex");
 		expect(onSelect).not.toHaveBeenCalled();
+		selector.resumeValidation();
+		selector.handleInput("\t");
+		selector.handleInput("\r");
+		expect(onSelect).toHaveBeenCalledTimes(1);
+		expect(onSelect).toHaveBeenCalledWith("openai-codex");
 	});
-
 	it("exposes exactly one canonical ChatGPT provider", () => {
 		expect(getOAuthProviders().filter(provider => provider.id.startsWith("openai-codex"))).toEqual([
 			expect.objectContaining({ id: "openai-codex", name: "ChatGPT Plus/Pro (Codex Subscription)" }),
@@ -250,6 +263,7 @@ describe("OAuthSelectorComponent provider search", () => {
 		expect(rendered).not.toContain("Ollama");
 
 		expect(providers[0]?.id).toBe(ADD_PROVIDER_ID);
+		selector.handleInput("\t");
 		selector.handleInput("\n");
 		for (const character of "lm-studio") selector.handleInput(character);
 		expect(renderText(selector)).toContain("LM Studio");
@@ -283,7 +297,7 @@ describe("OAuthSelectorComponent provider search", () => {
 
 		selector.handleInput("\r");
 		expect(onSelect).toHaveBeenCalledWith("abliteration");
-		expect(management).toContain("Choose Add provider… to search the full catalog.");
+		expect(management).toContain("Actions");
 	});
 
 	it("opens a searchable catalog when no connections exist", () => {
@@ -353,7 +367,7 @@ describe("OAuthSelectorComponent provider search", () => {
 		selector.handleInput("\x1b[B");
 		selector.handleInput("\x1b[C");
 		const details = renderText(selector);
-		expect(details).toContain("Manage LiteLLM");
+		expect(details).toContain("Edit connection");
 		expect(details).toContain("Local / proxy");
 		expect(details).toContain("Unreachable");
 		expect(details).toContain("401 Bearer [redacted]");
@@ -430,16 +444,15 @@ describe("OAuthSelectorComponent provider search", () => {
 		});
 		selector.handleInput("\x1b[B");
 		selector.handleInput("\n");
-		expect(renderText(selector)).toContain("Manage private-gateway");
+		expect(renderText(selector)).toContain("private-gateway");
 		expect(onSelect).not.toHaveBeenCalled();
 	});
 
 	it("renders a bounded provider viewport with position and input guidance", () => {
 		const { selector } = createSelector();
-		const providerCount = getLoginOptions().length;
 		const rendered = renderText(selector);
 
-		expect(rendered).toContain(`Search providers (1/${providerCount})`);
+		expect(rendered).toContain("Search providers:");
 		expect(rendered).toContain("Search providers");
 		expect(rendered).not.toContain("Enter: select");
 		expect(rendered).toContain("Abliteration");
@@ -454,7 +467,7 @@ describe("OAuthSelectorComponent provider search", () => {
 		expect(rendered).toContain("ChatGPT");
 		expect(rendered).not.toContain("ChatGPT Plus/Pro (Browser callback)");
 		expect(rendered).not.toContain("Anthropic");
-		expect(rendered).toContain("Search providers (1/1)");
+		expect(rendered).toContain("Search providers: openai-codex");
 
 		selector.handleInput("\n");
 		expect(onSelect).toHaveBeenCalledWith("openai-codex");
@@ -476,7 +489,7 @@ describe("OAuthSelectorComponent provider search", () => {
 
 		selector.handleInput("\x1b");
 		expect(onCancel).not.toHaveBeenCalled();
-		expect(renderText(selector)).toContain(`Search providers (1/${getLoginOptions().length})`);
+		expect(renderText(selector)).toContain("Search providers:");
 
 		selector.handleInput("\x1b");
 		expect(onCancel).toHaveBeenCalledTimes(1);
@@ -489,7 +502,7 @@ describe("OAuthSelectorComponent provider search", () => {
 		const rendered = renderText(selector);
 		expect(rendered).not.toContain("Enter: select");
 		expect(rendered).not.toContain("Anthropic");
-		expect(rendered).toContain(`Search providers (21/${getLoginOptions().length})`);
+		expect(rendered).toMatch(/[❯>] /);
 	});
 
 	it("keeps generic and Enterprise Antigravity credentials as distinct routes", () => {
@@ -502,6 +515,6 @@ describe("OAuthSelectorComponent provider search", () => {
 		const rendered = renderText(logout);
 		expect(rendered).toContain("Antigravity");
 		expect(rendered).toContain("Google Antigravity Enterprise");
-		expect(rendered).toContain("Search providers (1/2)");
+		expect(rendered).toContain("Search providers: antigravity");
 	});
 });

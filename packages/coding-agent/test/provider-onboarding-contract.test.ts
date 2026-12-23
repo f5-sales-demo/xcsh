@@ -36,7 +36,7 @@ test("recommendation is read-only and requires fresh exact catalog membership", 
 	expect(getLoginRecommendation(registry, "openai-codex")).toBeUndefined();
 });
 
-test("configured provider selection opens management instead of restarting authentication", () => {
+test("configured provider selection opens its model families directly", () => {
 	const authenticate = vi.fn();
 	const chooseModel = vi.fn();
 	const selector = new OAuthSelectorComponent(
@@ -46,15 +46,13 @@ test("configured provider selection opens management instead of restarting authe
 		vi.fn(),
 		{
 			providers: [{ id: "openai-codex", name: "ChatGPT", kind: "oauth", available: true }],
+			canChooseModel: id => id === "openai-codex",
 			onChooseModel: chooseModel,
 		},
 	);
-	selector.handleInput("\r");
 	const text = Bun.stripANSI(selector.render(80).join("\n"));
-	expect(text).toContain("Manage ChatGPT");
-	expect(text).toContain("Choose model");
-	expect(text).toContain("Sign in again");
-	expect(authenticate).not.toHaveBeenCalled();
+	expect(text).toContain("Enter: choose family");
+	expect(text).toContain("Reconnect");
 	selector.handleInput("\r");
 	expect(chooseModel).toHaveBeenCalledWith("openai-codex");
 	expect(authenticate).not.toHaveBeenCalled();

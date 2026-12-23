@@ -33,7 +33,7 @@ FLAGS = [
     "--no-rules",
     "--no-title",
 ]
-APPLY = "Apply to this conversation and save as default"
+APPLY = "Enter: apply and save"
 MARKER = "PICKER_PASSTHROUGH_OK"
 SELECTED = re.compile(r"[\u276f>\uf054] +(Anthropic|OpenAI)(?:\s|$)")
 ANTHROPIC = "Anthropic · LiteLLM"
@@ -205,13 +205,13 @@ def has_summary(screen: str, label: str) -> bool:
 
 
 def open_picker(terminal: Terminal) -> None:
-    """Use the slash command from the editor and wait for the provider choices."""
+    """Use the slash command from the editor and wait for the family choices."""
     terminal.send("/model")
     terminal.settle(0.15)
     terminal.send("\r")
     terminal.wait(
         lambda: (
-            "Model providers" in terminal.screen.text()
+            "Model families" in terminal.screen.text()
             and "Open /login" in terminal.screen.text()
             and "LiteLLM" in terminal.screen.text()
             and (
@@ -219,39 +219,21 @@ def open_picker(terminal: Terminal) -> None:
                 or "default" in terminal.screen.text()
             )
         ),
-        "/model provider choices",
+        "/model family choices",
     )
 
 
-def preview(terminal: Terminal, label: str) -> str:
-    """Open the gateway row and inspect one curated family."""
-    terminal.send("\r")
-    terminal.wait(
-        lambda: (
-            "Anthropic" in terminal.screen.text()
-            and "OpenAI" in terminal.screen.text()
-            and "Model providers" not in terminal.screen.text()
-        ),
-        "LiteLLM family choices",
-    )
+def highlight(terminal: Terminal, label: str) -> str:
+    """Inspect the highlighted family and wait for its apply control."""
     family_name = label.split(" · ", maxsplit=1)[0]
-    for _ in range(3):
-        selected = SELECTED.search(terminal.screen.text())
-        if selected and selected[1] == family_name:
-            break
-        terminal.send("\x1b[B")
-        terminal.settle(0.15)
-    else:
-        fail(f"{label} did not receive picker focus")
-    terminal.send("\r")
+    terminal.send(family_name.lower())
 
     def ready() -> bool:
         text = terminal.screen.text()
-        if "Check routes again" in text:
-            fail(f"{label} has a route qualification error")
-        return APPLY in text and "Preview" in text
+        selected = SELECTED.search(text)
+        return bool(selected and selected[1] == family_name and APPLY in text)
 
-    terminal.wait(ready, f"{label} preview", seconds=40)
+    terminal.wait(ready, f"{label} assignments", seconds=40)
     return terminal.screen.text()
 
 
@@ -285,12 +267,12 @@ def verify_persistence(profile: Path, family: str) -> None:
 
 
 def apply_family(terminal: Terminal, label: str) -> None:
-    """Confirm the preview and reopen the picker after the committed acknowledgement."""
+    """Apply the highlighted family and reopen the picker after acknowledgement."""
     terminal.send("\r")
     terminal.wait(
         lambda: (
             "Model family saved." in terminal.screen.text()
-            and "Model providers" not in terminal.screen.text()
+            and "Model families" not in terminal.screen.text()
         ),
         f"{label} Apply",
         seconds=40,
@@ -302,7 +284,7 @@ def apply_family(terminal: Terminal, label: str) -> None:
 
 
 def check_picker(profile: Path, root: Path, env: dict[str, str], launcher: Path) -> str:
-    """Verify both Apply flows, durable settings and a fresh process resume."""
+    """Verify one-step selection, durable settings and a fresh process resume."""
     terminal_args = [str(launcher), *FLAGS]
     with contextlib.closing(
         Terminal(terminal_args, env, root, root, columns=110, rows=36)
@@ -316,7 +298,7 @@ def check_picker(profile: Path, root: Path, env: dict[str, str], launcher: Path)
             (ANTHROPIC, "litellm/anthropic"),
             (OPENAI, "litellm/openai"),
         ):
-            screen = preview(terminal, label)
+            screen = highlight(terminal, label)
             if label == ANTHROPIC:
                 route = re.search(
                     r"((?:anthropic|litellm)/claude-sonnet-[\w.-]+)\s*·\s*anthropic-messages",
@@ -324,9 +306,9 @@ def check_picker(profile: Path, root: Path, env: dict[str, str], launcher: Path)
                 )
                 require(
                     route
-                    and "Classification and brief answers" in screen
+                    and "Haiku" in screen
                     and "Opus" in screen,
-                    "Anthropic tier preview is incomplete",
+                    "Anthropic tier assignments are incomplete",
                 )
                 sonnet = route[1] if route else None
             else:
@@ -336,11 +318,11 @@ def check_picker(profile: Path, root: Path, env: dict[str, str], launcher: Path)
                 )
                 require(
                     set(tiers) == {"luna", "terra", "sol"},
-                    "OpenAI tier preview is incomplete",
+                    "OpenAI tier assignments are incomplete",
                 )
             apply_family(terminal, label)
             verify_persistence(profile, family)
-            print(f"PASS {label} preview, Apply, and persistence", flush=True)
+            print(f"PASS {label} one-step selection and persistence", flush=True)
     with contextlib.closing(
         Terminal([*terminal_args, "--continue"], env, root, root, columns=110, rows=36)
     ) as terminal:
@@ -381,14 +363,14 @@ def check_litellm(source: Path, launcher: Path = LAUNCHER) -> None:
             if key in allowed or key.startswith("LITELLM_")
         }
         env.update(TERM="xterm-256color", PI_CODING_AGENT_DIR=str(profile))
-        sonnet = check_picker(profile, root, env, launcher)
+        check_picker(profile, root, env, launcher)
         answer = checked(
             [
                 str(launcher),
                 *FLAGS,
                 "--no-session",
-                "--model",
-                sonnet,
+                "--model-family",
+                "litellm/anthropic",
                 "--print",
                 f"Reply with exactly {MARKER}.",
             ],

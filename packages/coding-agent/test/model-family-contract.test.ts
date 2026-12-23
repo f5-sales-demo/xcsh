@@ -20,6 +20,7 @@ function fixture() {
 		group: { id: "fixture", label: "Fixture" },
 		provider: () => "fixture",
 		available: () => available,
+		inspect: () => ({ models, plan: models.frontier }),
 		review: async () => ({ models, plan: models.frontier }),
 	} satisfies ModelFamilyDefinition;
 	return { ...createModelFamilyRegistry({ "fixture/new": family }), registry, models, available, foreign, authorize };

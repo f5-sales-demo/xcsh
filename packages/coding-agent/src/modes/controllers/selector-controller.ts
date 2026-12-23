@@ -36,7 +36,13 @@ import {
 	theme,
 } from "../../modes/theme/theme";
 import type { InteractiveModeContext } from "../../modes/types";
-import { listModelFamilyProviders, MODEL_FAMILY_PROVIDERS, reviewModelFamily } from "../../routing/model-families";
+import {
+	inspectModelFamily,
+	listModelFamilyProviders,
+	MODEL_FAMILY_PROVIDERS,
+	modelFamilyProvider,
+	reviewModelFamily,
+} from "../../routing/model-families";
 import { type SessionInfo, SessionManager } from "../../session/session-manager";
 import { FileSessionStorage } from "../../session/session-storage";
 import { setPreferredImageProvider } from "../../tools";
@@ -97,6 +103,9 @@ class LoginPromptCancelled extends Error {}
 
 interface ProviderSetupOptions {
 	onReturn?: () => void;
+	onConnected?: (provider: string) => void;
+	initialProvider?: string;
+	status?: string;
 }
 
 export class SelectorController {
@@ -814,13 +823,19 @@ export class SelectorController {
 	#modelFamilyProviders() {
 		const registry = this.ctx.session.modelRegistry;
 		const allowed = this.ctx.settings.get("modelProviderAllowlist");
-		return listModelFamilyProviders(registry, this.ctx.settings.get("disabledProviders")).filter(
-			provider =>
-				!allowed.length ||
-				allowed.includes(provider.id) ||
-				(provider.id === "litellm" &&
-					allowed.includes(registry.getLiteLLMAnthropicMessagesRoute()?.provider ?? "")),
-		);
+		const disabled = this.ctx.settings.get("disabledProviders");
+		return listModelFamilyProviders(registry, disabled)
+			.map(provider => ({
+				...provider,
+				families: provider.families.filter(id => {
+					const route = modelFamilyProvider(registry, id);
+					return (
+						(!route || !disabled.includes(route)) &&
+						(!allowed.length || allowed.includes(provider.id) || (!!route && allowed.includes(route)))
+					);
+				}),
+			}))
+			.filter(provider => provider.families.length);
 	}
 
 	modelSelectorOpen = false;
@@ -838,12 +853,19 @@ export class SelectorController {
 			const resolvedScope = session.scopedModels.map(({ model }) => `${model.provider}/${model.id}`);
 			const launchScope = session.getModelPickerStatus().launchScope;
 			const selector = new ModelFamilySelectorComponent(this.ctx.ui, {
-				providers: this.#modelFamilyProviders(),
+				providers: () => this.#modelFamilyProviders(),
 				initialProvider: options?.initialProvider,
 				scope: resolvedScope.length ? resolvedScope : (launchScope ?? []),
 				scopeUnavailable: !resolvedScope.length && !!launchScope?.length,
 				getStatus: () => session.getModelPickerStatus(),
+				inspect: id => inspectModelFamily(session.modelRegistry, id),
 				prepare: id => reviewModelFamily(session.modelRegistry, sessionId, id),
+				refresh: async () => {
+					const routes = this.#modelFamilyProviders()
+						.flatMap(provider => provider.families.map(id => modelFamilyProvider(session.modelRegistry, id)))
+						.filter(route => route !== undefined);
+					await session.modelRegistry.refreshProviders([...new Set(routes)], "online");
+				},
 				apply: async (id, review) => {
 					const result = await session.scheduleModelSelection(
 						async () => {
@@ -899,6 +921,10 @@ export class SelectorController {
 			discoveryError = access.selectable ? undefined : (access.failureReason ?? "Check connection");
 		} catch {
 			discoveryError = "The connection could not be verified.";
+		}
+		if (!discoveryError && options.onConnected) {
+			options.onConnected(provider);
+			return;
 		}
 		const familyProvider = MODEL_FAMILY_PROVIDERS.some(candidate => candidate.id === provider);
 		if (familyProvider && !discoveryError) {
@@ -2318,17 +2344,24 @@ export class SelectorController {
 							if (mode === "login") {
 								const needsReview = this.#usesStandaloneCredentialReview(selectedProviderId);
 								if (needsReview && !(await this.#reviewProviderLogin(selectedProviderId))) {
-									if (onReturn) {
-										selector?.resumeValidation();
-										return;
-									}
-									selector?.stopValidation();
-									closeSelector();
+									selector?.resumeValidation();
 									return;
 								}
 								selector?.stopValidation();
 								closeSelector();
-								if (!(await this.#handleOAuthLogin(selectedProviderId, options, needsReview)) && onReturn)
+								const setupOptions = {
+									onReturn: showProviderSelector,
+									onConnected: (provider: string) => {
+										const status = `${getProviderDisplayName(provider)} connected.`;
+										if (onReturn) {
+											this.ctx.showStatus(status);
+											onReturn();
+										} else {
+											void this.#showProviderSelector("login", { initialProvider: provider, status });
+										}
+									},
+								};
+								if (!(await this.#handleOAuthLogin(selectedProviderId, setupOptions, needsReview)))
 									showProviderSelector();
 							} else {
 								if (!(await this.#handleOAuthLogout(selectedProviderId))) {
@@ -2349,8 +2382,9 @@ export class SelectorController {
 							rows: () => this.ctx.ui.terminal?.rows ?? 24,
 							canChooseModel: selectedProvider =>
 								mode === "login" &&
-								MODEL_FAMILY_PROVIDERS.some(provider => provider.id === selectedProvider) &&
-								this.#modelFamilyProviders().some(provider => provider.id === selectedProvider),
+								this.#modelFamilyProviders().some(
+									provider => provider.id === selectedProvider && provider.usable,
+								),
 							onChooseModel: selectedProvider => {
 								closeSelector();
 								this.showModelSelector({ initialProvider: selectedProvider, onCancel: showProviderSelector });
@@ -2365,6 +2399,8 @@ export class SelectorController {
 											!registry.authStorage.hasAuth(option.id)),
 								),
 							providers,
+							initialProvider: options.initialProvider,
+							status: options.status,
 							catalogProviders: getLoginOptions().map(option => ({ ...option, providerIds: [option.id] })),
 							getAccessState: provider => this.ctx.session.modelRegistry.getProviderAccessState?.(provider),
 							getDiscoveryState: provider =>

@@ -59,6 +59,7 @@ export function namespaceFixture(cert: string, key: string) {
 	const modelRequests: { method: string; path: string; model?: string }[] = [];
 	const options = {
 		startupTranscript: false,
+		familyCatalog: false,
 		discovery: "normal" as "normal" | "empty" | "denied" | "malformed" | "offline" | "paged",
 		inventory: "normal" as "normal" | "empty" | "builtins" | "partial" | "denied" | "malformed",
 		inventoryGate: undefined as Promise<void> | undefined,
@@ -75,7 +76,7 @@ export function namespaceFixture(cert: string, key: string) {
 		async fetch(request: Request) {
 			const url = new URL(request.url);
 			if (url.pathname.startsWith("/v1/")) {
-				const availableModels = options.startupTranscript ? startupModelIds : modelIds;
+				const availableModels = options.startupTranscript || options.familyCatalog ? startupModelIds : modelIds;
 				if (request.headers.get("authorization") !== `Bearer ${modelKey}`)
 					return new Response(null, { status: 401 });
 				if (request.method === "GET" && url.pathname === "/v1/models") {

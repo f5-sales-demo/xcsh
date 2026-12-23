@@ -36,13 +36,8 @@ export interface ModelFamilyDefinition {
 	group: { id: string; label: string; subscription?: boolean };
 	provider(registry: ModelRegistry): string | undefined;
 	available(registry: ModelRegistry): Model[];
+	inspect(registry: ModelRegistry): FamilyReview;
 	review(registry: ModelRegistry, sessionId: string, refresh: boolean): Promise<FamilyReview>;
-	revalidate?(
-		registry: ModelRegistry,
-		sessionId: string,
-		review: FamilyReview & { models: FamilyModels },
-		refresh: boolean,
-	): Promise<FamilyReview>;
 	checkAssignments?(routes: FamilyRoutes): boolean;
 	bindCredential?(registry: ModelRegistry, sessionId: string, routes: FamilyRoutes): Promise<string | undefined>;
 	balancedEffort?: "medium" | "high";
@@ -132,10 +127,7 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 		refresh: boolean,
 	) => {
 		if (!isCompleteFamilyReview(reviewed)) throw new Error(reviewed.error ?? "The family review is incomplete.");
-		const definition = definitions[id];
-		const checked = definition.revalidate
-			? await definition.revalidate(registry, sessionId, reviewed, refresh)
-			: await review(registry, sessionId, id, refresh);
+		const checked = await review(registry, sessionId, id, refresh);
 		if (!isCompleteFamilyReview(checked)) throw new Error(checked.error ?? "The family review is incomplete.");
 		if (
 			!MODEL_FAMILY_TIERS.every(tier => sameModelRoute(reviewed.models[tier], checked.models[tier])) ||

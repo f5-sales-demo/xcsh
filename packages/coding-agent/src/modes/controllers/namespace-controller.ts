@@ -220,14 +220,19 @@ export class NamespaceController {
 			if (!load || !this.#isCurrent(scope)) return null;
 			return load.settled ? (load.inventory?.names ?? null) : undefined;
 		};
-		const current = service.getStatus().activeContextNamespace;
+		const status = service.getStatus();
+		const tenant =
+			scope.binding.tenant.kind === "managed"
+				? `Managed tenant · ${status.activeManagedTenant ?? scope.binding.tenant.tenantId}`
+				: `Operating tenant · ${status.activeContextTenant ?? new URL(scope.binding.origin).host}`;
 		let state: NamespacePickerState | undefined;
+		let message: string | undefined;
 		for (;;) {
 			const choice = await this.ctx.showHookCustom<NamespacePickerChoice | undefined>(
 				(ui, _theme, _keys, done) => {
 					const picker = new NamespacePicker(
 						inventory,
-						current,
+						service.getStatus().activeContextNamespace,
 						refresh,
 						result => {
 							state = picker.state;
@@ -236,6 +241,8 @@ export class NamespaceController {
 						() => ui.terminal.rows,
 						query,
 						state,
+						tenant,
+						message,
 					);
 					return picker;
 				},
@@ -243,26 +250,28 @@ export class NamespaceController {
 			);
 			if (!choice) return;
 			this.#assertCurrent(scope);
-			if (choice !== "manual") {
-				await this.#verifyAndSelect(scope, service, client, choice.name);
-				return;
-			}
-			const name = await this.ctx.showHookCustom<string | undefined>(
-				(ui, _theme, _keys, done) =>
-					new ContextInput(
-						"Enter exact namespace name",
-						"Verify and apply to this session",
-						"",
-						false,
-						done,
-						() => ui.terminal.rows,
-					),
-			);
-			if (name !== undefined) {
+			const name =
+				choice === "manual"
+					? await this.ctx.showHookCustom<string | undefined>(
+							(ui, _theme, _keys, done) =>
+								new ContextInput(
+									"Enter exact namespace name",
+									"Verify and apply to this session",
+									"",
+									false,
+									done,
+									() => ui.terminal.rows,
+								),
+						)
+					: choice.name;
+			if (name === undefined) continue;
+			try {
 				await this.#verifyAndSelect(scope, service, client, name.trim());
 				return;
+			} catch (error) {
+				this.#assertCurrent(scope);
+				message = error instanceof Error ? error.message : "Could not verify the namespace.";
 			}
-			this.#assertCurrent(scope);
 		}
 	}
 
@@ -276,11 +285,10 @@ export class NamespaceController {
 		if (!isNamespaceName(name)) throw new Error("Enter a valid exact namespace name, such as app-prod.");
 		const namespace = await client.readNamespace(name, this.#lifetime.signal).catch(() => {
 			this.#assertCurrent(scope);
-			throw new Error(`Could not verify namespace ${name}. Check access or reopen /namespace to refresh.`);
+			throw new Error(`Could not verify namespace ${name}. Check access or refresh the namespace list.`);
 		});
 		this.#assertCurrent(scope);
-		if (!namespace)
-			throw new Error(`Namespace ${name} was not found. Edit the name or reopen /namespace to refresh.`);
+		if (!namespace) throw new Error(`Namespace ${name} was not found. Edit the name or refresh the namespace list.`);
 		await this.#commitSelection(scope, service, name);
 	}
 

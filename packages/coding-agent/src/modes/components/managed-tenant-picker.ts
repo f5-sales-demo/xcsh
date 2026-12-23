@@ -5,18 +5,23 @@ import {
 	matchesSelectorKey,
 	SelectorDetailPager,
 	SelectorGroupSelection,
-	selectorCancelHint,
 	selectorFrame,
 	selectorFrameContentWidth,
-	selectorNavigationHint,
-	selectorProse,
+	selectorPickerHints,
 	selectorRow,
 } from "./selector-frame";
 
 type LoadPage = (query: string, cursor: string | undefined, signal: AbortSignal) => Promise<ManagedTenantPage>;
 const operatingTenant = Symbol("operating tenant");
-const actionLabels = { next: "Next page", previous: "Previous page", retry: "Retry discovery" } as const;
+const actionLabels = {
+	next: "Next page",
+	previous: "Previous page",
+	refresh: "Refresh tenants",
+	retry: "Retry discovery",
+	manual: "Enter exact tenant route",
+} as const;
 type TenantAction = keyof typeof actionLabels;
+export type ManagedTenantChoice = XcTenantScope | "manual";
 
 export class ManagedTenantPicker extends Container {
 	#query = new Input();
@@ -39,10 +44,11 @@ export class ManagedTenantPicker extends Container {
 	constructor(
 		private readonly title: string,
 		private readonly loadPage: LoadPage,
-		private readonly done: (scope?: XcTenantScope) => void,
+		private readonly done: (scope?: ManagedTenantChoice) => void,
 		private readonly requestRender: () => void,
 		private readonly rows: () => number,
 		initialPage: ManagedTenantPage,
+		private readonly message?: string,
 	) {
 		super();
 		this.#page = initialPage;
@@ -71,7 +77,7 @@ export class ManagedTenantPicker extends Container {
 		this.requestRender();
 	}
 
-	#select(scope?: XcTenantScope): void {
+	#select(scope?: ManagedTenantChoice): void {
 		this.dispose();
 		this.done(scope);
 	}
@@ -86,6 +92,8 @@ export class ManagedTenantPicker extends Container {
 		if (next) actions.push("next");
 		if (page && page.kind !== "available") actions.push("retry");
 		if (!this.#pending && this.#cursors.length > 1) actions.push("previous");
+		if (page?.kind === "available") actions.push("refresh");
+		if (!this.#pending) actions.push("manual");
 		const status =
 			page?.kind === "unavailable"
 				? "Managed tenants are unavailable for this connection."
@@ -107,17 +115,17 @@ export class ManagedTenantPicker extends Container {
 		const tenant = tenants.find(tenant => tenant.tenantId === result);
 		const inner = selectorFrameContentWidth(width);
 		const rows = this.rows();
-		const details = this.#details.render(
-			tenant ? [`Full name: ${tenant.tenantId}`] : [],
-			inner,
-			Math.max(1, Math.floor(rows / 5)),
-		);
+		const details = [
+			...[this.message, status].filter((value): value is string => !!value),
+			...(tenant
+				? [`Managed tenant · ${tenant.routeName}`, `Full name: ${tenant.tenantId}`]
+				: ["Operating tenant · Use the profile's own tenant."]),
+		];
 		const body = [
 			selectorRow(["Operating tenant"], [inner - 2], group === "results" && result === operatingTenant),
 			...tenants.map(value =>
 				selectorRow([value.routeName], [inner - 2], group === "results" && value.tenantId === result),
 			),
-			...(status ? [selectorProse(status, "muted")] : []),
 		];
 		return selectorFrame(
 			width,
@@ -127,15 +135,14 @@ export class ManagedTenantPicker extends Container {
 			this.#query.render(inner, "Search managed tenants: "),
 			body,
 			details,
-			[
-				selectorNavigationHint("use tenant"),
-				...(actions.length ? ["Tab: switch group"] : []),
-				selectorCancelHint(this.#query.getValue() ? "clear search" : "back"),
-				...this.#details.hint,
-			],
+			selectorPickerHints(
+				group === "results" ? "use tenant" : action ? "select" : undefined,
+				actions.length > 0,
+				this.#query.getValue() ? "clear search" : "back",
+			),
 			{
 				bodyHeading: "Tenants",
-				detailHeading: "Details",
+				detailPager: this.#details,
 				stickyBodyRows: 1,
 				selectedBodyIndex: ids.indexOf(result ?? operatingTenant),
 				actions: actions.map(id =>
@@ -169,12 +176,10 @@ export class ManagedTenantPicker extends Container {
 			const action = this.#selection.action(actions);
 			if (action === "next" && next) this.#cursors.push(next);
 			if (action === "previous") this.#cursors.pop();
-			if (action) void this.#load();
-		} else if (matchesSelectorKey(data, "pageUp")) {
-			this.#details.page(-1);
-		} else if (matchesSelectorKey(data, "pageDown")) {
-			this.#details.page(1);
-		} else {
+			if (action === "refresh") this.#cursors = [undefined];
+			if (action === "manual") this.#select("manual");
+			else if (action) void this.#load();
+		} else if (!this.#details.handleInput(data)) {
 			const previous = this.#query.getValue();
 			this.#query.handleInput(data);
 			if (previous !== this.#query.getValue()) this.#search();

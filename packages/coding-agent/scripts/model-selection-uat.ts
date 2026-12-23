@@ -176,11 +176,8 @@ async function command(text: string) {
 async function openPicker() {
 	await command("/model");
 	return wait(
-		"provider choices",
-		text =>
-			text.includes("Model providers") &&
-			text.includes("Saved for new conversations") &&
-			text.includes("Open /login"),
+		"family choices",
+		text => text.includes("Model families") && text.includes("Search families:") && text.includes("Open /login"),
 	);
 }
 
@@ -204,14 +201,13 @@ try {
 	if (values.live) {
 		await keys("Escape");
 	} else {
-		if (!screen.includes("This conversation · uat-cloud-a/uat-model") || !screen.includes("--model"))
-			throw new Error("The exact launch override is missing");
+		if (!screen.includes("Current · uat-cloud-a/uat-model")) throw new Error("The exact launch override is missing");
 		if (/LiteLLM|ChatGPT Plus\/Pro|LM Studio/.test(screen))
 			throw new Error("The family picker advertised an unconfigured provider");
 		await keys("Enter");
-		await wait("provider management", text => text.includes("Your providers") && text.includes("Add provider…"));
+		await wait("provider catalog", text => text.includes("Connect a provider") || text.includes("Your providers"));
 		await keys("Escape");
-		await wait("back to family picker", text => text.includes("Model providers"));
+		await wait("back to family picker", text => text.includes("Model families"));
 		await keys("Escape");
 		await command("Reply with the fixture marker.");
 		await wait("exact launch model reply", text => text.includes("UAT_OK") && receipts.length > 0);

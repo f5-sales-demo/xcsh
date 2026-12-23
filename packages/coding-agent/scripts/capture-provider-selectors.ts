@@ -63,6 +63,7 @@ for (const themeName of ["xcsh-dark", "xcsh-light"])
 				{
 					rows: () => rows,
 					providers: [{ id: "openai-codex", name: "ChatGPT", kind: "oauth", available: true }],
+					canChooseModel: (id: string) => id === "openai-codex",
 					onChooseModel() {},
 					getAccessState: (providerId: string) => ({
 						provider: providerId,
@@ -74,7 +75,7 @@ for (const themeName of ["xcsh-dark", "xcsh-light"])
 					}),
 				},
 			);
-			management.handleInput("\r");
+			management.handleInput("\t");
 			const connection = new ConnectionChoiceComponent(
 				"Connection saved",
 				"LiteLLM · Credentials saved; discovery unavailable",

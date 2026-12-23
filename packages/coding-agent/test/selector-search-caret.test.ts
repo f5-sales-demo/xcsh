@@ -2,10 +2,9 @@ import { beforeAll, expect, test } from "bun:test";
 import { CURSOR_MARKER, getKeybindings, setKeybindings, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { KeybindingsManager } from "../src/config/keybindings";
 import { ContextPicker } from "../src/modes/components/context-picker";
-import { ManagedTenantPicker } from "../src/modes/components/managed-tenant-picker";
+import { type ManagedTenantChoice, ManagedTenantPicker } from "../src/modes/components/managed-tenant-picker";
 import { NamespacePicker } from "../src/modes/components/namespace-picker";
 import { initTheme, theme } from "../src/modes/theme/theme";
-import type { XcTenantScope } from "../src/services/tenant-session-binding";
 
 beforeAll(() => initTheme());
 
@@ -84,7 +83,7 @@ for (const [label, create] of pickers) {
 test("only the highlighted managed tenant shows its wrapped full name and Enter uses its binding", () => {
 	const routeName = "short-route";
 	const tenantId = "FullTenantNameWithSeveralComponentsAndAnImmutableSuffix";
-	let selected: XcTenantScope | undefined;
+	let selected: ManagedTenantChoice | undefined;
 	const picker = new ManagedTenantPicker(
 		"Tenant",
 		async () => ({ kind: "available", tenants: [] }),
@@ -136,6 +135,8 @@ test("namespace keeps both identities across narrow resize, refresh, and remappe
 		picker.handleInput("\x0a");
 		expect(frame()).toContain(marked("app-b"));
 		picker.handleInput("\x0a");
+		expect(frame()).toContain(marked("app-b"));
+		picker.handleInput("\t");
 		expect(frame()).toContain(marked("Refresh namespaces"));
 		expect(frame()).toContain("Ctrl+P/Ctrl+J");
 		expect(frame()).toContain("Actions");

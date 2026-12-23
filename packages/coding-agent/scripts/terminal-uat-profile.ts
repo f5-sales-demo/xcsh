@@ -17,7 +17,7 @@ export function parseTerminalUatVariant(args: string[]): TerminalUatVariant {
 			value = args[index + 1];
 		if (seen.has(flag)) throw new Error(`Duplicate UAT option: ${flag}`);
 		seen.add(flag);
-		if (flag === "--size" && ["60x20", "80x24", "100x32", "140x40"].includes(value)) {
+		if (flag === "--size" && ["60x20", "80x24", "100x32", "120x40", "140x40"].includes(value)) {
 			[variant.columns, variant.rows] = value.split("x").map(Number);
 		} else if (flag === "--theme" && (value === "dark" || value === "light")) variant.theme = value;
 		else if (flag === "--symbols" && (value === "unicode" || value === "ascii")) variant.symbols = value;

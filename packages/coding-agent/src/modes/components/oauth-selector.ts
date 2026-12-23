@@ -1,4 +1,4 @@
-import { Container, Input, matchesKey } from "@f5-sales-demo/pi-tui";
+import { Container, Input } from "@f5-sales-demo/pi-tui";
 import type { ProviderAccessState } from "../../config/model-registry";
 import { theme } from "../../modes/theme/theme";
 import { matchesSelectCancel } from "../../modes/utils/keybinding-matchers";
@@ -7,22 +7,25 @@ import { getLoginOptions, type LoginOption } from "../controllers/login-options"
 import { providerPresentation } from "../controllers/provider-presentation";
 import {
 	matchesSelectorKey,
-	type SelectorFrameLine,
-	selectorCancelHint,
+	SelectorDetailPager,
+	SelectorGroupSelection,
 	selectorFrame,
 	selectorFrameContentWidth,
-	selectorKeys,
+	selectorPickerHints,
 	selectorProse,
 	selectorRow,
 } from "./selector-frame";
-/**
- * Component that renders an OAuth provider selector.
- */
+
+const actionLabels = { add: "Add provider…", edit: "Edit connection", reconnect: "Reconnect" } as const;
+type ProviderAction = keyof typeof actionLabels;
+
+/** Component that renders an OAuth provider selector. */
 export class OAuthSelectorComponent extends Container {
-	#visibleProviderRows = 1;
+	#selection: SelectorGroupSelection<string, ProviderAction>;
+	#details = new SelectorDetailPager();
+	#dispatching = false;
 
 	#rows: () => number = () => process.stdout.rows || 24;
-	#actionIndex = 0;
 	#canChooseModel?: (provider: string) => boolean;
 	#onChooseModel?: (provider: string) => void;
 	#directCatalog = false;
@@ -31,9 +34,7 @@ export class OAuthSelectorComponent extends Container {
 	#managementProviders: LoginOption[] = [];
 	#catalogProviders: LoginOption[] = [];
 	#catalogMode = false;
-	#detailsProvider?: LoginOption;
 	#searchInput: Input;
-	#selectedIndex: number = 0;
 	#mode: "login" | "logout";
 	#authStorage: AuthStorage;
 	#onSelectCallback: (providerId: string) => void;
@@ -57,6 +58,8 @@ export class OAuthSelectorComponent extends Container {
 		options?: {
 			rows?: () => number;
 			initialCatalog?: boolean;
+			initialProvider?: string;
+			status?: string;
 			canChooseModel?: (provider: string) => boolean;
 			onChooseModel?: (provider: string) => void;
 			providers?: LoginOption[];
@@ -85,18 +88,15 @@ export class OAuthSelectorComponent extends Container {
 		this.#rows = options?.rows ?? this.#rows;
 		this.#canChooseModel = options?.canChooseModel;
 		this.#onChooseModel = options?.onChooseModel;
-		if (
-			mode === "login" &&
-			(options?.initialCatalog ||
-				!options?.providers ||
-				this.#allProviders.every(provider => provider.action === "add-provider"))
-		) {
+		if (mode === "login" && (options?.initialCatalog || !options?.providers || this.#allProviders.length === 0)) {
 			this.#directCatalog = true;
 			this.#catalogMode = true;
 			this.#allProviders = this.#catalogProviders;
 			this.#filteredProviders = this.#allProviders;
 		}
 
+		this.#statusMessage = options?.status;
+		this.#selection = new SelectorGroupSelection({ group: "results", result: options?.initialProvider });
 		this.#startValidation();
 	}
 
@@ -108,6 +108,7 @@ export class OAuthSelectorComponent extends Container {
 		}
 	}
 	resumeValidation(): void {
+		this.#dispatching = false;
 		this.#startValidation();
 	}
 	#loadProviders(providers?: LoginOption[], catalogProviders?: LoginOption[]): void {
@@ -123,7 +124,7 @@ export class OAuthSelectorComponent extends Container {
 		this.#catalogProviders = [...(catalogProviders ?? getLoginOptions())].sort(
 			(a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.id.localeCompare(b.id),
 		);
-		this.#allProviders = this.#managementProviders;
+		this.#allProviders = this.#managementProviders.filter(provider => provider.action !== "add-provider");
 		this.#filteredProviders = this.#allProviders;
 	}
 
@@ -147,7 +148,6 @@ export class OAuthSelectorComponent extends Container {
 		this.#filteredProviders = this.#allProviders;
 		if (normalizedQuery) {
 			const ranked = this.#allProviders.flatMap(provider => {
-				if (provider.action === "add-provider") return [{ provider, rank: -1 }];
 				const names = [provider.name.toLowerCase(), provider.id.toLowerCase()];
 				if (names.includes(normalizedQuery)) return [{ provider, rank: 0 }];
 				if (names.some(name => name.startsWith(normalizedQuery))) return [{ provider, rank: 1 }];
@@ -158,7 +158,7 @@ export class OAuthSelectorComponent extends Container {
 			if (this.#catalogMode) ranked.sort((a, b) => a.rank - b.rank);
 			this.#filteredProviders = ranked.map(({ provider }) => provider);
 		}
-		this.#selectedIndex = 0;
+		this.#selection = new SelectorGroupSelection({ group: "results" });
 		this.#statusMessage = undefined;
 		this.#updateList();
 	}
@@ -280,256 +280,164 @@ export class OAuthSelectorComponent extends Container {
 		return "Set up";
 	}
 
-	#managementActions(): string[] {
-		const provider = this.#detailsProvider;
-		if (!provider) return [];
-		return [
-			...(this.#onChooseModel && (this.#canChooseModel?.(provider.id) ?? true) ? ["Choose model family"] : []),
-			...(provider.available && provider.action !== "manage-only"
-				? [providerPresentation(provider.id).access === "Subscription" ? "Sign in again" : "Edit connection"]
-				: []),
-		];
+	get focused(): boolean {
+		return this.#searchInput.focused;
 	}
+
+	set focused(value: boolean) {
+		this.#searchInput.focused = value;
+	}
+
+	#canOpenModels(provider: LoginOption): boolean {
+		return this.#canManage(provider) && !!this.#onChooseModel && !!this.#canChooseModel?.(provider.id);
+	}
+
+	#view() {
+		const ids = this.#filteredProviders.map(provider => provider.id);
+		const id = this.#selection.result(ids);
+		const provider = this.#filteredProviders.find(option => option.id === id);
+		const actions: ProviderAction[] = [];
+		if (this.#mode === "login" && !this.#catalogMode) actions.push("add");
+		if (provider?.available && provider.action !== "manage-only" && this.#canManage(provider)) {
+			const subscription = providerPresentation(provider.id).access === "Subscription";
+			actions.push(subscription ? "reconnect" : "edit");
+		}
+		if (!ids.length && actions.length) this.#selection.focusActions();
+		return { ids, provider, actions };
+	}
+
 	#updateList(): void {
 		this.invalidate();
 	}
+
 	override render(width: number): string[] {
+		const { ids, provider, actions } = this.#view();
 		const rows = this.#rows();
 		const inner = selectorFrameContentWidth(width);
-		const wide = width >= 80;
-		const canAddProvider = this.#allProviders.some(provider => provider.action === "add-provider");
-		const selected = this.#detailsProvider ?? this.#filteredProviders[this.#selectedIndex];
-		const presentation = selected ? providerPresentation(selected.id) : undefined;
-		const title = this.#detailsProvider
-			? `Manage ${selected?.name}`
-			: this.#mode === "logout"
+		const inResults = this.#selection.state.group === "results";
+		const action = this.#selection.action(actions);
+		const presentation = provider && providerPresentation(provider.id);
+		const canOpen = provider && this.#canOpenModels(provider);
+		const canConnect = provider?.available && provider.action !== "manage-only" && !this.#canManage(provider);
+		const title =
+			this.#mode === "logout"
 				? "Disconnect a provider"
 				: this.#catalogMode
 					? "Connect a provider"
 					: "Your providers";
-		const details: string[] =
-			selected?.action === "add-provider"
-				? [selected.description ?? "Search the full provider catalog"]
-				: selected
-					? [
-							`${selected.id} · ${presentation?.access}`,
-							this.#getStatusText(selected),
-							...(this.#detailsProvider
-								? []
-								: [
-										this.#mode === "logout"
-											? "Disconnect connection"
-											: this.#canManage(selected)
-												? "Manage connection"
-												: "Connect provider",
-									]),
-							selected.description ?? presentation?.description,
-						].filter((value): value is string => Boolean(value))
-					: [];
-		let body: SelectorFrameLine[] = [];
-		let selectedBodyIndex: number | undefined;
-		let stickyBodyRows = 0;
-		if (this.#detailsProvider) {
-			body = this.#managementActions().map((label, i) => selectorRow([label], [inner - 2], i === this.#actionIndex));
-			selectedBodyIndex = this.#actionIndex;
-			const access = this.#getCombinedAccess(this.#detailsProvider);
-			const verification =
-				access?.failureReason ??
-				(access?.status === "connected"
-					? undefined
-					: access?.lastCheckedAt
-						? "Connection checked; refresh from model selection with Ctrl+R."
-						: "Live availability has not been verified.");
-			if (verification) details.push(verification);
-			if (this.#providerIds(this.#detailsProvider).every(id => this.#isExcluded?.(id)))
-				details.push("Models hidden by the configured provider filter.");
-		} else {
-			if (wide) {
-				body.push(selectorRow(["Provider", "Access", "Status"], [inner - 42, 16, 20], false, "muted"));
-				stickyBodyRows = 1;
-			}
-			for (let i = 0; i < this.#filteredProviders.length; i++) {
-				const provider = this.#filteredProviders[i];
-				const access = provider.action === "add-provider" ? "" : providerPresentation(provider.id).access;
-				if (i === this.#selectedIndex) selectedBodyIndex = body.length;
-				body.push(
-					selectorRow(
-						wide ? [provider.name, access, this.#getStatusText(provider)] : [provider.name, access],
-						wide ? [inner - 42, 16, 20] : [inner - 20, 16],
-						i === this.#selectedIndex,
-					),
-				);
-			}
-			if (!this.#filteredProviders.length) body.push(selectorProse("No matching providers"));
-		}
-		if (this.#statusMessage) details.push(this.#statusMessage);
-		const confirm = this.#detailsProvider
-			? "select"
-			: selected?.action === "add-provider"
-				? "open catalog"
-				: selected && this.#canManage(selected)
-					? "manage"
-					: this.#mode === "logout"
-						? "disconnect"
-						: "connect";
-		const cancel = !this.#detailsProvider && this.#searchInput.getValue() ? "clear search" : "back";
+		const primary =
+			!inResults && action
+				? "select"
+				: this.#mode === "logout" && provider
+					? "disconnect"
+					: canOpen
+						? "choose family"
+						: canConnect
+							? "connect"
+							: undefined;
+		const details = [
+			...(this.#statusMessage ? [this.#statusMessage] : []),
+			...(provider
+				? [
+						`${provider.name} · ${presentation?.access}`,
+						this.#getStatusText(provider),
+						this.#getCombinedAccess(provider)?.failureReason,
+						...(canOpen ? ["Choose a model family for this provider."] : []),
+						provider.description ?? presentation?.description,
+						...(this.#providerIds(provider).every(id => this.#isExcluded?.(id))
+							? ["Models hidden by the configured provider filter."]
+							: []),
+					]
+				: []),
+		].filter((value): value is string => !!value);
+		const body = this.#filteredProviders.map(option => {
+			const access = providerPresentation(option.id).access;
+			const wide = inner >= 70;
+			return selectorRow(
+				wide ? [option.name, access, this.#getStatusText(option)] : [option.name, access],
+				wide ? [inner - 42, 16, 20] : [Math.max(1, inner - 20), 16],
+				inResults && option === provider,
+			);
+		});
 		return selectorFrame(
 			width,
 			rows,
 			title,
-			this.#detailsProvider
-				? "Choose what to do with this connection."
-				: canAddProvider
-					? "Choose Add provider… to search the full catalog."
-					: "",
-			this.#detailsProvider
-				? []
-				: [
-						`Search providers (${this.#filteredProviders.length ? this.#selectedIndex + 1 : 0}/${this.#filteredProviders.length}) · type to search`,
-						...this.#searchInput.render(inner),
-					],
-			body,
+			"",
+			this.#searchInput.render(inner, "Search providers: "),
+			body.length ? body : [selectorProse("No matching providers.", "muted")],
 			details,
-			[
-				`${selectorKeys("up")}/${selectorKeys("down")}: move · ${selectorKeys("confirm")}: ${confirm} · ${selectorCancelHint(cancel)}`,
-			],
+			selectorPickerHints(
+				primary,
+				actions.length > 0,
+				this.#searchInput.getValue()
+					? "clear search"
+					: this.#catalogMode && !this.#directCatalog
+						? "back"
+						: "close",
+			),
 			{
-				selectedBodyIndex,
-				stickyBodyRows,
-				onBodyViewport: count => {
-					if (!this.#detailsProvider) this.#visibleProviderRows = Math.max(1, count);
-				},
-				overflowHint: this.#detailsProvider
-					? undefined
-					: `${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: page`,
+				selectedBodyIndex: provider ? ids.indexOf(provider.id) : undefined,
+				detailPager: this.#details,
+				selectedDetail: "provided",
+				actions: actions.map(value =>
+					selectorRow([actionLabels[value]], [inner - 2], !inResults && value === action),
+				),
 			},
 		);
 	}
 
-	handleInput(keyData: string): void {
-		if (this.#detailsProvider) {
-			const actions = this.#managementActions();
-			if (matchesSelectCancel(keyData) || matchesKey(keyData, "left")) {
-				this.#detailsProvider = undefined;
-				this.#actionIndex = 0;
-			} else if (actions.length && (matchesSelectorKey(keyData, "up") || matchesSelectorKey(keyData, "down"))) {
-				this.#actionIndex =
-					(this.#actionIndex + (matchesSelectorKey(keyData, "up") ? -1 : 1) + actions.length) % actions.length;
-			} else if (matchesSelectorKey(keyData, "confirm")) {
-				const provider = this.#detailsProvider;
-				this.stopValidation();
-				if (actions[this.#actionIndex] === "Choose model family") this.#onChooseModel?.(provider.id);
-				else if (actions[this.#actionIndex]) this.#onSelectCallback(provider.id);
-			}
-			this.#updateList();
-			return;
-		}
-
-		// Up arrow
-		if (matchesSelectorKey(keyData, "up")) {
-			if (this.#filteredProviders.length > 0) {
-				this.#selectedIndex =
-					this.#selectedIndex === 0 ? this.#filteredProviders.length - 1 : this.#selectedIndex - 1;
-			}
-			this.#statusMessage = undefined;
-			this.#updateList();
-		}
-		// Down arrow
-		else if (matchesSelectorKey(keyData, "down")) {
-			if (this.#filteredProviders.length > 0) {
-				this.#selectedIndex =
-					this.#selectedIndex === this.#filteredProviders.length - 1 ? 0 : this.#selectedIndex + 1;
-			}
-			this.#statusMessage = undefined;
-			this.#updateList();
-		}
-		// Page up
-		else if (matchesSelectorKey(keyData, "pageUp")) {
-			this.#selectedIndex = Math.max(0, this.#selectedIndex - this.#visibleProviderRows);
-			this.#statusMessage = undefined;
-			this.#updateList();
-		}
-		// Page down
-		else if (matchesSelectorKey(keyData, "pageDown")) {
-			this.#selectedIndex = Math.min(
-				Math.max(0, this.#filteredProviders.length - 1),
-				this.#selectedIndex + this.#visibleProviderRows,
-			);
-			this.#statusMessage = undefined;
-			this.#updateList();
-		}
-		// Home
-		else if (matchesKey(keyData, "home")) {
-			this.#selectedIndex = 0;
-			this.#statusMessage = undefined;
-			this.#updateList();
-		}
-		// End
-		else if (matchesKey(keyData, "end")) {
-			this.#selectedIndex = Math.max(0, this.#filteredProviders.length - 1);
-			this.#statusMessage = undefined;
-			this.#updateList();
-		}
-		// Enter
-		else if (matchesSelectorKey(keyData, "confirm") || matchesKey(keyData, "right")) {
-			const selectedProvider = this.#filteredProviders[this.#selectedIndex];
-			if (matchesKey(keyData, "right")) {
-				if (selectedProvider && this.#canManage(selectedProvider)) {
-					this.#detailsProvider = selectedProvider;
-					this.#updateList();
-				} else {
-					this.#searchInput.handleInput(keyData);
-				}
-				return;
-			}
-			if (selectedProvider?.action === "add-provider") {
-				this.stopValidation();
-				this.#catalogMode = true;
-				this.#allProviders = this.#catalogProviders;
-				const query = this.#searchInput.getValue();
-				if (selectedProvider.name.toLowerCase().includes(query.trim().toLowerCase())) {
-					this.#searchInput.setValue("");
-				}
-				this.#filterProviders(this.#searchInput.getValue());
-				this.#startValidation();
-			} else if (selectedProvider && this.#canManage(selectedProvider)) {
-				this.#detailsProvider = selectedProvider;
-				this.#updateList();
-			} else if (selectedProvider?.available) {
-				this.#statusMessage = undefined;
-				this.stopValidation();
-				this.#onSelectCallback(selectedProvider.id);
-			} else if (selectedProvider) {
-				this.#statusMessage = "Provider unavailable in this environment.";
-				this.#updateList();
-			}
-		}
-		// Escape or Ctrl+C
-		else if (matchesSelectCancel(keyData)) {
+	handleInput(data: string): void {
+		if (this.#dispatching) return;
+		const { ids, provider, actions } = this.#view();
+		if (matchesSelectCancel(data)) {
 			if (this.#searchInput.getValue()) {
 				this.#searchInput.setValue("");
 				this.#filterProviders("");
-				return;
-			}
-			if (this.#catalogMode && !this.#directCatalog) {
+			} else if (this.#catalogMode && !this.#directCatalog) {
 				this.stopValidation();
 				this.#catalogMode = false;
-				this.#allProviders = this.#managementProviders;
-				this.#filteredProviders = this.#allProviders;
-				this.#selectedIndex = 0;
+				this.#allProviders = this.#managementProviders.filter(option => option.action !== "add-provider");
+				this.#filterProviders("");
 				this.#startValidation();
-				this.#updateList();
-				return;
+			} else {
+				this.#dispatching = true;
+				this.stopValidation();
+				this.#onCancelCallback();
 			}
-			this.stopValidation();
-			this.#onCancelCallback();
-		}
-		// Everything else edits the provider filter.
-		else {
-			const previousQuery = this.#searchInput.getValue();
-			this.#searchInput.handleInput(keyData);
-			const nextQuery = this.#searchInput.getValue();
-			if (nextQuery !== previousQuery) this.#filterProviders(nextQuery);
+		} else if (this.#details.handleInput(data)) {
+			this.#updateList();
+		} else if (this.#selection.handleInput(data, ids, actions)) {
+			this.#statusMessage = undefined;
+			this.#updateList();
+		} else if (matchesSelectorKey(data, "confirm")) {
+			const action = this.#selection.state.group === "actions" ? this.#selection.action(actions) : undefined;
+			if (action === "add") {
+				this.stopValidation();
+				this.#catalogMode = true;
+				this.#allProviders = this.#catalogProviders;
+				this.#filterProviders(this.#searchInput.getValue());
+				this.#startValidation();
+			} else if (provider && !action && this.#canOpenModels(provider)) {
+				this.#dispatching = true;
+				this.stopValidation();
+				this.#onChooseModel?.(provider.id);
+			} else if (
+				provider?.available &&
+				provider.action !== "manage-only" &&
+				(action || this.#mode === "logout" || !this.#canManage(provider))
+			) {
+				this.#dispatching = true;
+				this.stopValidation();
+				this.#onSelectCallback(provider.id);
+			} else if (provider && !provider.available) {
+				this.#statusMessage = "Provider unavailable in this environment.";
+				this.#updateList();
+			}
+		} else {
+			const previous = this.#searchInput.getValue();
+			this.#searchInput.handleInput(data);
+			if (this.#searchInput.getValue() !== previous) this.#filterProviders(this.#searchInput.getValue());
 		}
 	}
 }
