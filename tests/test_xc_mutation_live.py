@@ -4,6 +4,7 @@ import importlib
 import re
 import sys
 import unittest
+from typing import Any
 from unittest.mock import patch
 
 
@@ -61,7 +62,7 @@ class LiveMutationReplyTests(unittest.TestCase):
             "scripts.installed_agent_acceptance.xc_auto_cert_live"
         )
         tls = [{"host": "app.example.test", "status": "verified"}]
-        details = {
+        details: dict[str, Any] = {
             "jobId": "bg_1",
             "certificate": {
                 "attempts": 4,
@@ -77,7 +78,7 @@ class LiveMutationReplyTests(unittest.TestCase):
             {"customType": "async-result", "details": {**details, "jobId": "bg_2"}},
             {"customType": "async-result", "details": details},
         ]
-        receipt = {}
+        receipt: dict[str, Any] = {}
         with (
             patch.object(runner.time, "monotonic", return_value=200),
             patch.object(runner, "read_entries", return_value=journal),
