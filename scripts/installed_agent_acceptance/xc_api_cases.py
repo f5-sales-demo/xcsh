@@ -233,18 +233,22 @@ def _read_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
     for request in (
         exchanges[1:] if name in ("retry", "selected-context") else exchanges
     ):
-        body = None
+        body: Json | None = None
         if request.method == "POST":
             start, end = names["start"], names["end"]
             if name == "reversed-window":
                 start, end = end, start
             body = {"start_time": start, "end_time": end}
             if name == "metrics":
-                body.update({
-                    "step": "3600s",
-                    "group_by": ["SEC_EVENT_TYPE"],
-                    "label_filter": [{"label": "VH_NAME", "op": "EQ", "value": "metric-fixture"}],
-                })
+                body.update(
+                    {
+                        "step": "3600s",
+                        "group_by": ["SEC_EVENT_TYPE"],
+                        "label_filter": [
+                            {"label": "VH_NAME", "op": "EQ", "value": "metric-fixture"}
+                        ],
+                    }
+                )
         call = api(
             request.method,
             request.path,
