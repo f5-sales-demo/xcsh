@@ -172,7 +172,8 @@ import { collectDiscoverableTools } from "./tools/discoverable-tool-metadata";
 import { getGeminiImageTools } from "./tools/gemini-image";
 import { wrapToolWithMetaNotice } from "./tools/output-meta";
 import { queueResolveHandler } from "./tools/resolve";
-import { XcshApiTool } from "./tools/xcsh-api";
+import { XcshApiTool, type XcshApiToolDetails } from "./tools/xcsh-api";
+import { renderPreparedAudit } from "./tools/xcsh-api-renderer";
 import { EventBus } from "./utils/event-bus";
 import { buildNamedToolChoice } from "./utils/tool-choice";
 
@@ -2117,6 +2118,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
 				}
 				if (!clientPrepared) return;
+				if (result.toolName === "xcsh_api")
+					return renderPreparedAudit(result.details as XcshApiToolDetails | undefined);
 				if (result.toolName === "xc_configuration_guidance")
 					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
 				if (result.toolName !== "tls_audit") return;
@@ -2167,6 +2170,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		session = new AgentSession({
 			contextService: contextServiceRef,
 			cancelXcshRead: xcshApi?.cancelRead.bind(xcshApi),
+			prepareXcshAuditRead: xcshApi?.prepareAuditRead.bind(xcshApi),
+			prepareXcshCompoundAudit: xcshApi?.prepareCompoundAudit.bind(xcshApi),
 			taskDepth,
 			questionToolNames: options.toolNames,
 			allowedToolNames: options.toolNames,

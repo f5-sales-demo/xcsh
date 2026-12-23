@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { AgentTool, AgentToolResult } from "@f5-sales-demo/pi-agent-core";
+import { StringEnum, type ToolCall } from "@f5-sales-demo/pi-ai";
 import {
 	type CreateOutcome,
 	type HttpTransportResponse,
@@ -31,6 +33,7 @@ import { isRemoteAsk } from "../sandbox/remote-permissions";
 import { SecretObfuscator } from "../secrets";
 import { type ContextEnv, createContextEnv } from "../services/context-env";
 import {
+	type ContextExecutionSnapshot,
 	captureContextExecution,
 	captureNextContextExecution,
 	captureXcshToolExecution,
@@ -42,15 +45,50 @@ import {
 import {
 	isXcshAssistantQueryPath,
 	isXcshAuditQueryPath,
+	isXcshSystemAuditPath,
 	resolveWhoamiPath,
 	WHOAMI_NAMESPACE_GUIDANCE,
 	WHOAMI_PATH,
 	xcshPathname,
 	xcshQueryKind,
 } from "../services/xcsh-api-paths";
-import { auditContinuationLines, type XcshAuditContinuation, XcshAuditCursors } from "../services/xcsh-audit-cursors";
-import { readXcshAuditHistory, type XcshAuditHistory } from "../services/xcsh-audit-history";
-import { lastHourAuditWindow } from "../services/xcsh-audit-window";
+import { auditUserCountsRequest, safeAuditAggregation } from "../services/xcsh-audit-aggregation";
+import {
+	auditContinuationLines,
+	auditMatching,
+	auditRowIdentity,
+	type XcshAuditContinuation,
+	XcshAuditCursors,
+} from "../services/xcsh-audit-cursors";
+import {
+	AUDIT_REFERENCE_SCOPE_REQUIRED,
+	auditInstructionAnswer,
+	auditReferenceQuestion,
+	NEARBY_AUDIT_UNVERIFIED,
+	NearbyAuditEvidence,
+	nearbyAuditArguments,
+	nearbyAuditFollowup,
+	PREPARED_NEARBY_AUDIT_ID,
+} from "../services/xcsh-audit-followup";
+import {
+	AUDIT_SYSTEM_SCOPE_MESSAGE,
+	type AuditInput,
+	auditChange,
+	auditString,
+	verifiedNearbyAnchor,
+	type XcshAuditHistory,
+	XcshAuditInvestigation,
+} from "../services/xcsh-audit-history";
+import {
+	ambiguousNamedAuditTarget,
+	NAMED_AUDIT_CLARIFICATION,
+	namedAuditArguments,
+	namedAuditMismatch,
+	namedAuditTarget,
+	requestsSystemAudit,
+} from "../services/xcsh-audit-target";
+import { type AuditWindow, isExpiredAuditQuestion, lastHourAuditWindow } from "../services/xcsh-audit-window";
+import { compoundAuditRequest } from "../services/xcsh-compound-audit";
 import { nonblankString } from "../services/xcsh-connected-account";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
@@ -75,7 +113,7 @@ import {
 	observeCertificate,
 	requestsAutomaticCertificate,
 } from "./xcsh-api-certificate";
-import { parseApiJson, xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
+import { apiFields, parseApiJson, xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
 import { XcApiReadScope } from "./xcsh-api-read-scope";
 import { type MutationReadback, mutationReadbackTarget } from "./xcsh-api-readback";
 import { checkImmutableMutation } from "./xcsh-api-replacement";
@@ -84,6 +122,23 @@ import {
 	CREATOR_COLLECTION_PATH,
 	listConnectedAccountResources,
 } from "./xcsh-creator-inventory";
+
+function safeAuditEvidence(body: Record<string, unknown>, namespace: string) {
+	const rows = Array.isArray(body.logs) ? body.logs : [];
+	const changes = rows.flatMap(row => {
+		const entry = apiFields(typeof row === "string" ? parseApiJson(row) : row);
+		if (!entry || auditString(entry, "object_namespace") !== namespace) return [];
+		const change = auditChange(entry, auditRowIdentity(row));
+		return change ? [change] : [];
+	});
+	return {
+		total_hits: auditMatching(body.total_hits),
+		returnedRecords: rows.length,
+		changes: changes.slice(0, 25),
+		has_more: !!body.scroll_id || (Array.isArray(body.last_sort_values) && body.last_sort_values.length > 0),
+		...(changes.length > 25 && { omittedChanges: changes.length - 25 }),
+	};
+}
 
 function reversedTelemetryTimeRange(payload: string | undefined): boolean {
 	if (!payload) return false;
@@ -153,6 +208,11 @@ function loadAllowedNamespaceTypes(domain?: string): ReadonlySet<NamespaceType> 
 	}
 	return DEFAULT_ALLOWED_NS_TYPES;
 }
+
+const auditResource = { kind: Type.String(), name: Type.String() };
+const auditScopePath = /^\/api\/data\/namespaces\/([^/]+)\/audit_logs(?:\/(scroll|aggregation))?\/?$/;
+const AUDIT_POST_LIMIT = 9;
+const AUDIT_LIMIT_MESSAGE = "Audit request limit reached for this namespace and turn.";
 
 const xcshApiSchema = Type.Object({
 	certificateDnsProposalId: Type.Optional(
@@ -244,14 +304,21 @@ const xcshApiSchema = Type.Object({
 		Type.Object(
 			{
 				namespace: Type.String(),
-				kind: Type.String(),
-				name: Type.String(),
 				startTime: Type.Optional(Type.String()),
 				endTime: Type.Optional(Type.String()),
+				mode: Type.Optional(StringEnum(["history", "latest", "activity", "recordsByUser"])),
+				kind: Type.Optional(auditResource.kind),
+				name: Type.Optional(auditResource.name),
+				field: Type.Optional(Type.String()),
+				actors: Type.Optional(Type.Array(Type.String(), { minItems: 1, maxItems: 10 })),
+				resources: Type.Optional(Type.Array(Type.Object(auditResource), { minItems: 1, maxItems: 10 })),
+				outcome: Type.Optional(StringEnum(["successful", "failed", "unknown"])),
+				groupBy: Type.Optional(StringEnum(["actor", "resource", "outcome"])),
+				excludeEnd: Type.Optional(Type.Boolean()),
+				pageSize: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+				continue: Type.Optional(Type.Boolean()),
 			},
-			{
-				description: "POST for object changes. Use UTC bounds for absolute windows. Optional contextName only.",
-			},
+			{ description: "POST audit history, latest write, activity, or record counts by USER." },
 		),
 	),
 	expandDiscovery: Type.Optional(
@@ -264,6 +331,43 @@ const xcshApiSchema = Type.Object({
 });
 
 type XcshApiParams = Static<typeof xcshApiSchema>;
+
+type AuditRecordsInput = AuditWindow & { namespace: string; mode: "recordsByUser" };
+
+function prepareAudit(
+	audit: NonNullable<XcshApiParams["audit"]>,
+	window?: AuditWindow,
+): AuditInput | AuditRecordsInput | { error: string } {
+	const { namespace, mode, kind, name, field, ...activity } = audit;
+	const { actors, resources, outcome, groupBy, excludeEnd, pageSize, continue: resume } = activity;
+	const { startTime, endTime } = window ?? audit;
+	if (!startTime || !endTime) return { error: "Supply the audit start and end in UTC." };
+	const bounds = { namespace, startTime, endTime };
+	if (window && mode !== undefined && mode !== "history")
+		return { error: "Use typed audit history for the exact object to bind the last hour to this turn." };
+	if (mode === "activity") {
+		if (kind !== undefined || name !== undefined || field !== undefined)
+			return { error: "Use resources for object filters in audit activity." };
+		return { ...bounds, mode, actors, resources, outcome, groupBy, excludeEnd, pageSize, continue: resume };
+	}
+	if (mode === "recordsByUser") {
+		if (
+			[kind, name, field, actors, resources, outcome, groupBy, excludeEnd, pageSize, resume].some(
+				value => value !== undefined,
+			)
+		)
+			return { error: "Use only the namespace and UTC bounds for audit record counts by USER." };
+		return { ...bounds, mode };
+	}
+	if (mode !== undefined && mode !== "history" && mode !== "latest")
+		return { error: "Choose audit history, latest, or activity." };
+	if ([actors, resources, outcome, groupBy, excludeEnd, pageSize, resume].some(value => value !== undefined))
+		return { error: "Use audit activity for timeline filters, grouping, or continuation." };
+	if (!kind || !name) return { error: "Provide the exact object kind and name." };
+	if (mode === "latest") return { ...bounds, mode, kind, name, field };
+	if (field !== undefined) return { error: "Use latest mode for a field-specific audit." };
+	return { ...bounds, mode, kind, name };
+}
 
 export interface XcshApiBatchOutcome {
 	path: string;
@@ -333,11 +437,27 @@ export interface XcshApiToolDetails {
 	traffic?: XcshTrafficReport;
 	trace?: XcshRequestTrace;
 	audit?: XcshAuditHistory;
+	nearbyAnchor?: string;
+	auditAggregation?: ReturnType<typeof safeAuditAggregation>;
 	auditContinuation?: XcshAuditContinuation;
 }
 
 type XcshApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
 
+type ResponseBodyReceipt = {
+	observe: (body: Record<string, unknown>) => void;
+	evidenceOnly?: true;
+};
+
+type PreparedCompoundRead = {
+	question: string;
+	scope: string;
+	args: XcshApiParams;
+	record?: (state: "verified" | "absent" | "unverified") => void;
+};
+
+const PREPARED_COMPOUND_AUDIT = "call_xc_compound_audit_";
+const PREPARED_NAMED_AUDIT = "call_xc_named_audit_";
 const BATCH_CACHE_VERSION = 5;
 const BATCH_CACHE_DIR = path.join(os.tmpdir(), "xcsh", `batch-cache-v${BATCH_CACHE_VERSION}`);
 
@@ -484,6 +604,11 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	#autoExpandPathsCache: string[] | null = null;
 	#expandedNamespaces = new Set<string>();
 	#auditCursors = new XcshAuditCursors();
+	#auditInvestigation = new XcshAuditInvestigation();
+	#nearbyAuditEvidence = new NearbyAuditEvidence();
+	readonly #preparedNamedAudits = new Map<string, string>();
+	readonly #preparedCompoundReads = new Map<string, PreparedCompoundRead>();
+	#auditBudget = new WeakMap<ContextExecutionSnapshot, Map<string, { posts: number; throttled: boolean }>>();
 
 	constructor(
 		private readonly session: ToolSession,
@@ -500,6 +625,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			(this.#contextEnv.get("XCSH_API_URL") ?? "").replace(/\/+$/, ""),
 			this.#contextEnv.get("XCSH_API_TOKEN") ?? "",
 		];
+	}
+
+	#auditScopeKey(snapshot: ContextExecutionSnapshot): string {
+		const [origin, token] = this.#resolveCredentials();
+		return sha256(
+			JSON.stringify([origin, token, snapshot.environment[XCSH_CONTEXT_NAME], snapshot.delegatedTenant?.tenantId]),
+		);
 	}
 
 	#fetch(apiBase: string, url: string, init: RequestInit): Promise<Response> {
@@ -1234,8 +1366,90 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return true;
 	}
 
+	prepareCompoundAudit(question: string) {
+		const snapshot = captureXcshToolExecution(this.session.settings);
+		const request = compoundAuditRequest(question, snapshot.environment[XCSH_NAMESPACE]);
+		if (!request) return;
+		const scope = runWithContextExecution(snapshot, () => this.#auditScopeKey(snapshot));
+		const prepare = (args: XcshApiParams, record?: PreparedCompoundRead["record"]): ToolCall => {
+			const id = `${PREPARED_COMPOUND_AUDIT}${crypto.randomUUID().replaceAll("-", "")}`;
+			this.#preparedCompoundReads.set(id, { question, scope, args, record });
+			while (this.#preparedCompoundReads.size > 16)
+				this.#preparedCompoundReads.delete(this.#preparedCompoundReads.keys().next().value!);
+			return { id, type: "toolCall", name: this.name, arguments: args };
+		};
+		const states = new Map<string, "verified" | "absent" | "unverified">();
+		const reads = request.probes.map(({ kind, path }) =>
+			prepare({ method: "GET", path }, state => states.set(kind, state)),
+		);
+		let historyPrepared = false;
+		return {
+			reads,
+			history: () => {
+				if (
+					historyPrepared ||
+					!request.window ||
+					states.size !== request.probes.length ||
+					[...states.values()].includes("unverified")
+				)
+					return;
+				const verified = request.probes.filter(probe => states.get(probe.kind) === "verified");
+				if (verified.length !== 1) return;
+				historyPrepared = true;
+				return prepare({
+					method: "POST",
+					audit: {
+						...request.window,
+						namespace: request.namespace,
+						kind: verified[0]!.kind,
+						name: request.name,
+						mode: "history",
+					},
+				});
+			},
+		};
+	}
+
+	prepareAuditRead(question: string) {
+		const named = namedAuditTarget(question);
+		if (!named) return this.prepareNearbyRead(question);
+		const snapshot = captureXcshToolExecution(this.session.settings);
+		const audit = namedAuditArguments(named, snapshot.environment[XCSH_NAMESPACE]);
+		if (!audit) return;
+		const id = `${PREPARED_NAMED_AUDIT}${crypto.randomUUID().replaceAll("-", "")}`;
+		this.#preparedNamedAudits.set(
+			id,
+			runWithContextExecution(snapshot, () => this.#auditScopeKey(snapshot)),
+		);
+		while (this.#preparedNamedAudits.size > 16)
+			this.#preparedNamedAudits.delete(this.#preparedNamedAudits.keys().next().value!);
+		return { id, name: "xcsh_api", arguments: { method: "POST" as const, audit } };
+	}
+
+	/** Use the prior verified event to prepare a scoped activity read. */
+	prepareNearbyRead(question: string) {
+		const intent = nearbyAuditFollowup(question);
+		if (!intent) return;
+		const journal = this.session.getSessionManager?.();
+		if (!journal) return;
+		const snapshot = captureXcshToolExecution(this.session.settings);
+		const anchor = runWithContextExecution(snapshot, () =>
+			this.#nearbyAuditEvidence.resolve(journal, this.#auditScopeKey(snapshot), intent),
+		);
+		if (!anchor) return;
+		return {
+			id: PREPARED_NEARBY_AUDIT_ID + crypto.randomUUID().replaceAll("-", ""),
+			name: "xcsh_api",
+			arguments: {
+				method: "POST" as const,
+				audit: nearbyAuditArguments(intent, anchor),
+			},
+		};
+	}
+
 	async execute(toolCallId: string, params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
-		const admitted = currentContextExecution() !== undefined;
+		const turn = currentContextExecution();
+		const admitted = turn !== undefined;
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		const scope = this.#readScope;
 		const env = snapshot.environment;
@@ -1274,7 +1488,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			(snapshot.authority !== "context" ||
 				snapshot.delegatedTenant ||
 				!scope.matches(env[XCSH_API_URL], env[XCSH_CONTEXT_NAME], env[XCSH_NAMESPACE], env[XCSH_API_TOKEN]) ||
-				params.contextName !== undefined ||
+				(params.contextName !== undefined && params.contextName !== env[XCSH_CONTEXT_NAME]) ||
 				params.creator !== undefined ||
 				params.auth === "scim" ||
 				!scope.allowsMethod(params.method) ||
@@ -1293,7 +1507,62 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 		return runWithContextExecution(snapshot, async () => {
 			const validate = admitted || snapshot.delegatedTenant !== undefined;
-			const relativeWindow = lastHourAuditWindow(this.session.getActiveHumanInput?.());
+			const humanInput = this.session.getActiveHumanInput?.();
+			const compound = compoundAuditRequest(humanInput?.text, env[XCSH_NAMESPACE]);
+			const preparedCompound = this.#preparedCompoundReads.get(toolCallId);
+			if (compound || toolCallId.startsWith(PREPARED_COMPOUND_AUDIT)) {
+				this.#preparedCompoundReads.delete(toolCallId);
+				if (
+					!compound ||
+					!preparedCompound ||
+					preparedCompound.question !== humanInput?.text ||
+					preparedCompound.scope !== this.#auditScopeKey(snapshot) ||
+					!isDeepStrictEqual(preparedCompound.args, params)
+				) {
+					return this.#errorResult(
+						"Use only the planned configuration and audit reads for the requested object and namespace.",
+					);
+				}
+			}
+			const aboutInstructions = auditInstructionAnswer(humanInput?.text);
+			if (aboutInstructions) return this.#errorResult(aboutInstructions);
+			if (requestsSystemAudit(humanInput?.text)) return this.#errorResult(AUDIT_SYSTEM_SCOPE_MESSAGE);
+			if (isExpiredAuditQuestion(humanInput))
+				return this.#errorResult("The requested date is outside XC's 30-day audit retention.");
+			const nearby = nearbyAuditFollowup(humanInput?.text);
+			const journal = humanInput && (nearby || params.audit) ? this.session.getSessionManager?.() : undefined;
+			const anchor =
+				nearby && journal && humanInput
+					? this.#nearbyAuditEvidence.resolve(journal, this.#auditScopeKey(snapshot), nearby, humanInput.timestamp)
+					: undefined;
+			if (toolCallId.startsWith(PREPARED_NEARBY_AUDIT_ID) && !nearby)
+				return this.#errorResult(NEARBY_AUDIT_UNVERIFIED);
+			if (
+				nearby &&
+				(!anchor || params.method !== "POST" || params.audit?.mode !== "activity" || params.audit.continue)
+			)
+				return this.#errorResult(NEARBY_AUDIT_UNVERIFIED);
+			if (anchor && params.audit?.namespace !== anchor.window.namespace)
+				return this.#errorResult(
+					"Nearby audit activity must use the namespace of the verified event. Request a new scoped audit to change namespaces.",
+				);
+			const relativeWindow = lastHourAuditWindow(humanInput);
+			const evidenceOnly = auditReferenceQuestion(humanInput?.text, true);
+			const named = namedAuditTarget(humanInput?.text);
+			const ambiguous = !named && ambiguousNamedAuditTarget(humanInput?.text);
+			const preparedNamed = toolCallId.startsWith(PREPARED_NAMED_AUDIT);
+			if (preparedNamed) {
+				const scope = this.#preparedNamedAudits.get(toolCallId);
+				this.#preparedNamedAudits.delete(toolCallId);
+				if (!named || !params.audit || scope !== this.#auditScopeKey(snapshot))
+					return this.#errorResult(
+						"The prepared audit scope changed. Retry with the original context and object.",
+					);
+			}
+			if (params.audit && ambiguous) return this.#errorResult(NAMED_AUDIT_CLARIFICATION);
+			if (params.audit && evidenceOnly) return this.#errorResult(AUDIT_REFERENCE_SCOPE_REQUIRED);
+			if (params.audit && named && namedAuditMismatch(named, params.audit, env[XCSH_NAMESPACE]))
+				return this.#errorResult("Use the requested audit namespace, kind, name and UTC bounds.");
 			if (params.traffic !== undefined) {
 				const { traffic, method, contextName, ...options } = params;
 				if (method !== "POST" || Object.values(options).some(value => value !== undefined)) {
@@ -1342,24 +1611,80 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					return this.#errorResult("Use audit with method POST and an optional contextName.");
 				}
 				if (relativeWindow && "error" in relativeWindow) return this.#errorResult(relativeWindow.error);
-				const { startTime, endTime } = relativeWindow ?? audit;
-				if (!startTime || !endTime) return this.#errorResult("Supply the audit start and end in UTC.");
-				const result = await readXcshAuditHistory({ ...audit, startTime, endTime }, (path, payload) =>
-					this.#execute(
-						{ method: "POST", path, payload, contextName },
-						admitted || snapshot.delegatedTenant !== undefined,
+				const boundAudit = anchor && nearby ? nearbyAuditArguments(nearby, anchor) : audit;
+				const input = prepareAudit(boundAudit, relativeWindow);
+				if ("error" in input) return this.#errorResult(input.error);
+				if (input.mode === "recordsByUser") {
+					const request = auditUserCountsRequest(input.namespace, input);
+					if ("error" in request) return this.#errorResult(request.error);
+					const result = await this.#execute(
+						{ method, path: request.path, payload: request.payload, contextName },
+						validate,
 						signal,
-					),
+						turn ?? snapshot,
+					);
+					if (request.requestedWindow && !result.isError) {
+						result.content.push({
+							type: "text",
+							text: `Queried ${request.payload.start_time} to ${request.payload.end_time} UTC. The rest of the requested interval is outside searchable history.`,
+						});
+					}
+					return this.#maskOutput(result);
+				}
+				const scopeKey = this.#auditScopeKey(snapshot);
+				let expectedContext = contextName;
+				let admissionError: XcshApiResult | undefined;
+				const investigation =
+					named?.calendarDay && (input.mode === undefined || input.mode === "history")
+						? { ...input, excludeEnd: true as const }
+						: input;
+				const result = await this.#auditInvestigation.read(
+					investigation,
+					scopeKey,
+					async (method, path, payload) => {
+						let body: Record<string, unknown> | undefined;
+						const contextName = expectedContext;
+						expectedContext = undefined;
+						const result = await this.#execute(
+							{ method, path, payload, contextName, expandDiscovery: false },
+							validate,
+							signal,
+							turn ?? snapshot,
+							{
+								evidenceOnly: true,
+								observe: value => {
+									body = value;
+								},
+							},
+						);
+						const limited = result.content[0]?.type === "text" && result.content[0].text === AUDIT_LIMIT_MESSAGE;
+						if (result.isError && !result.details && !limited) admissionError ??= result;
+						return {
+							body,
+							status: result.details?.status ?? 0,
+							details: result.details,
+							limited,
+						};
+					},
 				);
 				if ("error" in result) return this.#errorResult(result.error);
 				const details = result.details;
+				if (admissionError && !details) return this.#maskOutput(admissionError);
+				if (journal && humanInput && details?.status === 200 && result.history.coverage !== "unavailable") {
+					const verified = anchor ?? verifiedNearbyAnchor(result.history);
+					if (verified) this.#nearbyAuditEvidence.record(journal, toolCallId, humanInput, scopeKey, verified);
+				}
 				const scope = details?.scope;
 				return this.#maskOutput({
 					content: [
 						{ type: "text", text: JSON.stringify(result.history) },
+						{
+							type: "text",
+							text: `Audit coverage: ${result.history.coverage}. Scoped UTC window: ${result.history.startTime} to ${result.history.endTime}.`,
+						},
 						...(scope ? [{ type: "text" as const, text: formatXcshRequestScope(scope) }] : []),
 					],
-					details: details && { ...details, audit: result.history },
+					details: details && { ...details, audit: result.history, ...(anchor && { nearbyAnchor: anchor.event }) },
 				});
 			}
 			const controller =
@@ -1374,15 +1699,48 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					: undefined;
 			if (controller) this.#pendingScopedReads.set(toolCallId, controller);
 			let result: XcshApiResult;
+			let compoundBody: Record<string, unknown> | undefined;
 			try {
 				const readSignal =
 					controller && signal ? AbortSignal.any([controller.signal, signal]) : (controller?.signal ?? signal);
-				result = await this.#execute(params, validate, readSignal, relativeWindow !== undefined);
+				result = await this.#execute(
+					params,
+					validate,
+					readSignal,
+					turn ?? snapshot,
+					preparedCompound?.record
+						? {
+								observe: body => {
+									compoundBody = body;
+								},
+							}
+						: undefined,
+					evidenceOnly
+						? AUDIT_REFERENCE_SCOPE_REQUIRED
+						: ambiguous
+							? NAMED_AUDIT_CLARIFICATION
+							: named
+								? "Use typed audit with the requested namespace, kind, name and UTC bounds."
+								: relativeWindow
+									? "Use typed audit with the exact namespace, kind, and name to bind the last hour to this turn. Ask which object if its scope is unclear."
+									: undefined,
+				);
 			} finally {
 				if (controller) this.#pendingScopedReads.delete(toolCallId);
 			}
 			const scope = result.details?.scope;
 			const resolvedPath = result.details?.resolvedPath;
+			if (compound && preparedCompound?.record) {
+				const metadata = compoundBody?.metadata as Record<string, unknown> | undefined;
+				const status = result.details?.status;
+				const samePath = resolvedPath === params.path;
+				const verified =
+					samePath &&
+					status === 200 &&
+					metadata?.name === compound.name &&
+					metadata.namespace === compound.namespace;
+				preparedCompound.record(verified ? "verified" : samePath && status === 404 ? "absent" : "unverified");
+			}
 			if (
 				scope &&
 				((resolvedPath && xcshQueryKind(params.method, resolvedPath)) ||
@@ -1510,7 +1868,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		params: XcshApiParams,
 		validateAdmitted: boolean,
 		signal?: AbortSignal,
-		requiresTypedAudit = false,
+		auditTurn?: ContextExecutionSnapshot,
+		receiveBody?: ResponseBodyReceipt,
+		typedAuditGuidance?: string,
 	): Promise<XcshApiResult> {
 		const effectivePaths = params.paths?.filter(p => p.trim().length > 0);
 		const requestPaths = effectivePaths?.length ? effectivePaths : params.path ? [params.path] : [];
@@ -1530,20 +1890,18 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			return this.#errorResult("An expected certificate UID requires one named HTTP load balancer GET.");
 		}
 		if (
-			requiresTypedAudit &&
-			params.method === "POST" &&
+			typedAuditGuidance &&
 			requestPaths.some(path => isXcshAuditQueryPath(resolvePath(path), apiBase || undefined))
-		) {
-			return this.#errorResult(
-				"Use typed audit with the exact namespace, kind, and name to bind the last hour to this turn. Ask which object if its scope is unclear.",
-			);
-		}
+		)
+			return this.#errorResult(typedAuditGuidance);
 		if (
 			requestPaths.some(
 				path => isXcshAssistantQueryPath(path) || isXcshAssistantQueryPath(resolvePath(path), apiBase || undefined),
 			)
 		)
 			return this.#errorResult("Use /ai-assistant <question> to ask the F5 XC AI Assistant.");
+		if (requestPaths.some(path => isXcshSystemAuditPath(resolvePath(path), apiBase || undefined)))
+			return this.#errorResult(AUDIT_SYSTEM_SCOPE_MESSAGE);
 		const admitted = captureContextExecution(this.session.settings);
 		const contextLabel = contextExecutionScope(admitted);
 		const profileNote = contextLabel ? ` This request uses \`${contextLabel}\`.` : "";
@@ -1715,6 +2073,11 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 		const url = `${apiBase}${resolvedPath}`;
 		const resolvedDisplayPath = xcshDisplayPath(resolvedPath);
+		const normalizedPath = new URL(url).pathname.replace(/%([0-7][\da-f])/gi, (_, hex: string) =>
+			String.fromCharCode(parseInt(hex, 16)),
+		);
+		if (auditScopePath.test(normalizedPath) && !auditScopePath.test(resolvedDisplayPath))
+			return this.#errorResult("Use the canonical audit API path.");
 		const query = xcshQueryKind(params.method, resolvedDisplayPath);
 		const scope = xcshRequestScope(admitted, [resolvedPath]);
 		const requestId = crypto.randomUUID();
@@ -1743,27 +2106,51 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			resolvedPayload = resolved;
 		}
 		const auditPath =
-			params.method === "POST"
-				? /^\/api\/data\/namespaces\/([^/]+)\/audit_logs(\/scroll)?\/?$/.exec(resolvedDisplayPath)
-				: undefined;
+			params.method === "POST" || params.method === "GET" ? auditScopePath.exec(resolvedDisplayPath) : null;
+		const auditRoute = auditPath?.[2];
 		const auditPayload = auditPath ? objectValue(JSON.parse(resolvedPayload ?? "null")) : undefined;
-		const auditScope =
-			auditPath &&
-			sha256(JSON.stringify([apiBase, apiToken, this.#contextEnv.getContextName(), tenant?.tenantId, auditPath[1]]));
-		const previousCursor = auditPath?.[2] ? this.#auditCursors.lookup(auditPayload?.scroll_id) : undefined;
+		const auditScope = auditPath
+			? sha256(
+					JSON.stringify([apiBase, apiToken, this.#contextEnv.getContextName(), tenant?.tenantId, auditPath[1]]),
+				)
+			: undefined;
+		const resumeAudit = auditRoute === "scroll" && params.method === "POST" && auditPayload?.continue === true;
+		const previousCursor =
+			auditRoute === "scroll" && auditScope
+				? resumeAudit
+					? this.#auditCursors.resume(auditScope, auditPayload?.start_time, auditPayload?.end_time)
+					: this.#auditCursors.lookup(auditPayload?.scroll_id ?? new URL(url).searchParams.get("scroll_id"))
+				: undefined;
 		if (
 			auditPath &&
 			((auditPayload?.namespace !== undefined && auditPayload.namespace !== auditPath[1]) ||
-				(previousCursor && previousCursor.scope !== auditScope))
+				(auditRoute === "scroll" && !receiveBody && (!previousCursor || previousCursor.scope !== auditScope)))
 		) {
-			return this.#errorResult(
-				"Audit continuation scope differs from the request. Start a fresh audit query in the intended namespace.",
-			);
+			return this.#errorResult("Audit continuation could not be verified in this scope. Start a fresh audit query.");
+		}
+		let auditBudget: { posts: number; throttled: boolean } | undefined;
+		if (auditScope && params.method === "POST" && auditTurn) {
+			let scopes = this.#auditBudget.get(auditTurn);
+			if (!scopes) {
+				scopes = new Map();
+				this.#auditBudget.set(auditTurn, scopes);
+			}
+			auditBudget = scopes.get(auditScope) ?? { posts: 0, throttled: false };
+			if (auditBudget.throttled)
+				return this.#errorResult("Audit API throttled this namespace. Retry in a later turn.");
+			if (auditBudget.posts >= AUDIT_POST_LIMIT) return this.#errorResult(AUDIT_LIMIT_MESSAGE);
+			auditBudget.posts++;
+			scopes.set(auditScope, auditBudget);
+		}
+		if (auditPath || receiveBody) init.redirect = "error";
+		if (previousCursor) {
+			this.#auditCursors.consume(previousCursor);
+			if (resumeAudit) init.body = JSON.stringify({ namespace: auditPath?.[1], scroll_id: previousCursor.value });
 		}
 
 		const startMs = performance.now();
 		const requestDetails = {
-			url,
+			url: auditPath ? `${apiBase}${resolvedDisplayPath}` : url,
 			method: params.method,
 			requestId,
 			contextName: this.#contextEnv.getContextName(),
@@ -2132,7 +2519,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 							)
 						: undefined,
 				retried: retried || undefined,
-				resolvedPayload,
+				resolvedPayload: auditPath ? undefined : resolvedPayload,
 			};
 			const loadBalancer = params.method === "GET" && namedHttpLoadBalancer(resolvedPath);
 			const certificate =
@@ -2142,6 +2529,45 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						})
 					: undefined;
 			if (certificate) detail.certificateProvisioning = certificate;
+
+			if (auditBudget && response.status === 429) auditBudget.throttled = true;
+			if (receiveBody && response.ok && parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody))
+				receiveBody.observe(objectValue(parsedBody));
+			if (receiveBody?.evidenceOnly) {
+				return {
+					content: [{ type: "text", text: statusLine }],
+					details: detail,
+					isError: !response.ok || undefined,
+				};
+			}
+			if (auditPath && auditScope) {
+				if (!response.ok || !parsedBody)
+					return this.#errorResult(`Audit read returned HTTP ${response.status}.`, detail);
+				if (auditRoute !== "aggregation") {
+					const continuation = this.#auditCursors.record(
+						auditScope,
+						auditPayload,
+						parsedBody,
+						auditRoute === "scroll",
+						previousCursor,
+					);
+					if (auditRoute === "scroll") detail.auditContinuation = continuation;
+				}
+				if (auditRoute === "aggregation") detail.auditAggregation = safeAuditAggregation(parsedBody);
+				const evidence = detail.auditAggregation ?? safeAuditEvidence(parsedBody, auditPath[1]!);
+				const continuation = detail.auditContinuation
+					? `\n\n${auditContinuationLines(detail.auditContinuation).join("\n")}`
+					: "";
+				return {
+					content: [
+						{
+							type: "text",
+							text: `${statusLine}\n\n${JSON.stringify(evidence)}\n\nQuery completed.${continuation}`,
+						},
+					],
+					details: detail,
+				};
+			}
 
 			if (genericMutation) {
 				const disposition = mutationDisposition(response.redirected ? undefined : response.status);
@@ -2227,25 +2653,12 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			if (query && response.ok) detail.queryCoverage = xcshQueryCollectionCoverage(query, objectValue(parsedBody));
 			const querySummary =
 				query && response.ok ? `\n\n${["Query completed.", ...(detail.queryCoverage ?? [])].join("\n")}` : "";
-			if (response.ok && parsedBody && auditPath && auditScope) {
-				const continuation = this.#auditCursors.record(
-					auditScope,
-					auditPayload,
-					parsedBody,
-					Boolean(auditPath[2]),
-					previousCursor,
-				);
-				if (auditPath[2]) detail.auditContinuation = continuation;
-			}
-			const continuationSummary = detail.auditContinuation
-				? `\n\n${auditContinuationLines(detail.auditContinuation).join("\n")}`
-				: "";
 			const configurationEvidence = response.ok && parsedBody ? verifiedConfiguration : unavailableConfiguration;
 			return {
 				content: [
 					{
 						type: "text",
-						text: `${statusLine}\n\n${bodyText}${itemCountSummary}${querySummary}${continuationSummary}${mutationSummary}`,
+						text: `${statusLine}\n\n${bodyText}${itemCountSummary}${querySummary}${mutationSummary}`,
 					},
 					...(certificate
 						? [{ type: "text" as const, text: certificateEvidenceLines(certificate).join("\n") }]
@@ -2261,8 +2674,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				...requestDetails,
 				status: 0,
 				durationMs,
-				resolvedPayload,
+				resolvedPayload: auditPath ? undefined : resolvedPayload,
 			};
+			if (auditPath || receiveBody) return this.#errorResult("The evidence request did not complete.", detail);
 			if (genericMutation) {
 				const message = genericDispatched
 					? "The write ended without an HTTP response. Verification unavailable."

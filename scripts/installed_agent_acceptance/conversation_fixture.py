@@ -141,6 +141,20 @@ def matches(pattern: str, evidence: str) -> bool:
     )
 
 
+def confirmed_absent_delete(result: Json) -> bool:
+    """Recognize a successful DELETE no-op verified by a named GET."""
+    details = result.get("details") or {}
+    preflight = details.get("mutationPreflight") or {}
+    return (
+        not result.get("isError")
+        and details.get("method") == "DELETE"
+        and details.get("writeAttempted") is False
+        and details.get("status") == HTTPStatus.NOT_FOUND
+        and preflight.get("status") == HTTPStatus.NOT_FOUND
+        and preflight.get("outcome") == "absent"
+    )
+
+
 def planned_mutation_probe(turn: Turn) -> tuple[Exchange | None, Exchange] | None:
     """Resolve a single guarded mutation and its named preflight."""
     writes = [

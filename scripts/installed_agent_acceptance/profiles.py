@@ -41,19 +41,32 @@ def session_files(profile: pathlib.Path) -> list[pathlib.Path]:
     )
 
 
+def journal_messages(file: pathlib.Path, *, partial: bool = False) -> list[Json]:
+    """Read complete message records from one journal."""
+    records = []
+    for line in file.read_bytes().splitlines(keepends=True):
+        if not line.endswith(b"\n"):
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            if partial:
+                continue
+            raise
+        if partial and (
+            not isinstance(record, dict) or not isinstance(record.get("message"), dict)
+        ):
+            continue
+        if record.get("type") == "message":
+            records.append(record["message"])
+    return records
+
+
 def messages_in(profile: pathlib.Path) -> list[Json]:
     """Read complete persisted messages while a session writer may still be active."""
-    records = []
-    for file in session_files(profile):
-        data = file.read_bytes()
-        # A partial writer record is not completion evidence. Retry until its newline appears.
-        for line in data.splitlines(keepends=True):
-            if not line.endswith(b"\n"):
-                continue
-            record = json.loads(line)
-            if record.get("type") == "message":
-                records.append(record["message"])
-    return records
+    return [
+        message for file in session_files(profile) for message in journal_messages(file)
+    ]
 
 
 def persisted_entries(profile: pathlib.Path) -> list[Json]:

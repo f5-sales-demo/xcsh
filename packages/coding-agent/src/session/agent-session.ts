@@ -228,6 +228,19 @@ import {
 	tlsEvidenceMode,
 } from "../services/tls-audit-target";
 import { guidanceIntent } from "../services/xc-guidance-intent";
+import {
+	auditEvidenceAnswer,
+	auditInstructionAnswer,
+	followsAuditTurn,
+	NEARBY_AUDIT_UNVERIFIED,
+	nearbyAuditFollowup,
+} from "../services/xcsh-audit-followup";
+import { AUDIT_SYSTEM_SCOPE_MESSAGE } from "../services/xcsh-audit-history";
+import {
+	ambiguousNamedAuditTarget,
+	NAMED_AUDIT_CLARIFICATION,
+	requestsSystemAudit,
+} from "../services/xcsh-audit-target";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
 import { createAsyncQuestionItem } from "../shared-interactions/contract";
 import {
@@ -426,6 +439,10 @@ export interface AgentSessionConfig {
 	settings: Settings;
 	contextService?: ContextService;
 	cancelXcshRead?: (toolCallId: string) => boolean;
+	prepareXcshAuditRead?: (question: string) => Omit<ToolCall, "type"> | undefined;
+	prepareXcshCompoundAudit?: (
+		question: string,
+	) => { reads: ToolCall[]; history: () => ToolCall | undefined } | undefined;
 	/** Async background jobs launched by tools */
 	asyncJobManager?: AsyncJobManager;
 	/** Models to cycle through with Ctrl+P (from --models flag) */
@@ -701,6 +718,8 @@ export class AgentSession {
 	readonly settings: Settings;
 	readonly contextService?: ContextService;
 	readonly #cancelXcshRead?: (toolCallId: string) => boolean;
+	readonly #prepareXcshAuditRead?: AgentSessionConfig["prepareXcshAuditRead"];
+	readonly #prepareXcshCompoundAudit?: AgentSessionConfig["prepareXcshCompoundAudit"];
 	#powerAssertion: PowerAssertion | undefined;
 
 	readonly configWarnings: string[] = [];
@@ -915,6 +934,8 @@ export class AgentSession {
 		this.settings = config.settings;
 		this.contextService = config.contextService;
 		this.#cancelXcshRead = config.cancelXcshRead;
+		this.#prepareXcshAuditRead = config.prepareXcshAuditRead;
+		this.#prepareXcshCompoundAudit = config.prepareXcshCompoundAudit;
 		this.#startPowerAssertion();
 		this.#asyncJobManager = config.asyncJobManager;
 		this.#pythonKernelOwnerId = config.pythonKernelOwnerId ?? `agent-session:${Snowflake.next()}`;
@@ -5449,13 +5470,33 @@ export class AgentSession {
 			if (!this.#isPromptCurrent(generation)) return;
 			const pendingHolmes = this.#pendingHolmesClarification;
 			this.#pendingHolmesClarification = undefined;
-			const nativeRead = humanQuestion ? this.#prepareNativeRead(humanQuestion) : undefined;
+			const auditQuestion =
+				humanQuestion && this.getActiveToolNames().includes("xcsh_api") ? humanQuestion : undefined;
+			const localAuditAnswer = auditQuestion
+				? (auditInstructionAnswer(auditQuestion) ??
+					auditEvidenceAnswer(auditQuestion, this.sessionManager.getBranch()) ??
+					(requestsSystemAudit(auditQuestion) ? AUDIT_SYSTEM_SCOPE_MESSAGE : undefined) ??
+					(ambiguousNamedAuditTarget(auditQuestion) ? NAMED_AUDIT_CLARIFICATION : undefined))
+				: undefined;
+			const compoundAudit =
+				auditQuestion && !localAuditAnswer ? this.#prepareXcshCompoundAudit?.(auditQuestion) : undefined;
+			const nativeRead =
+				humanQuestion && !localAuditAnswer && !compoundAudit ? this.#prepareNativeRead(humanQuestion) : undefined;
+			const nativeAuditAnswer =
+				localAuditAnswer ??
+				(!nativeRead && nearbyAuditFollowup(auditQuestion) && followsAuditTurn(this.sessionManager)
+					? NEARBY_AUDIT_UNVERIFIED
+					: undefined);
 			const holmes =
-				humanQuestion && !nativeRead && (options?.holmesClassifier || this.settings.get("routing.holmesReads"))
+				humanQuestion &&
+				!nativeRead &&
+				!nativeAuditAnswer &&
+				!compoundAudit &&
+				(options?.holmesClassifier || this.settings.get("routing.holmesReads"))
 					? await this.#prepareHolmesIntent(humanQuestion, generation, pendingHolmes, options?.holmesClassifier)
 					: undefined;
 			const planned = holmes?.plan.reads ?? [];
-			const prepared = nativeRead ? [nativeRead] : planned;
+			const prepared = compoundAudit?.reads ?? (nativeRead ? [nativeRead] : planned);
 
 			// Classified F5 XC API/schema intent is discovered locally before any
 			// compaction or provider inference. A QMD/index error is deliberately
@@ -5483,7 +5524,7 @@ export class AgentSession {
 						this.getDiscoverableTools().some(tool => tool.name === "xcsh_blindfold") &&
 						this.getActiveToolNames().some(name => name === "xcsh_blindfold" || name === "search_tool_bm25");
 					apiCatalogPreflight =
-						terraformPreflight || nativeBlindfold || prepared.length
+						terraformPreflight || nativeBlindfold || prepared.length || nativeAuditAnswer
 							? null
 							: await this.#apiCatalogPreflight(expandedText, {
 									toolsEnabled: this.getActiveToolNames().includes("read"),
@@ -5629,11 +5670,14 @@ export class AgentSession {
 				return;
 			}
 
-			const calls = (holmes && !holmes.isCurrent() ? [] : prepared).map(({ name, arguments: args }) => ({
+			const calls = (holmes && !holmes.isCurrent() ? [] : prepared).map((read, index) => ({
 				type: "toolCall" as const,
-				id: `call_${holmes ? "holmes_" : ""}${crypto.randomUUID().replaceAll("-", "")}`,
-				name,
-				arguments: args,
+				id:
+					compoundAudit?.reads[index]?.id ??
+					nativeRead?.id ??
+					`call_${holmes ? "holmes_" : ""}${crypto.randomUUID().replaceAll("-", "")}`,
+				name: read.name,
+				arguments: read.arguments,
 			}));
 			if (holmes?.isCurrent()) {
 				recordRoutingBenchmark({
@@ -5678,6 +5722,8 @@ export class AgentSession {
 				const register = this.#registerHolmesRead.bind(this);
 				const choices = (function* () {
 					if (!holmes || holmes.isCurrent()) yield choice;
+					const history = compoundAudit?.history();
+					if (history) yield { choice, preparedCall: history };
 					if (holmes?.isCurrent() && dependentRead) {
 						const call: ToolCall = {
 							type: "toolCall",
@@ -5700,8 +5746,9 @@ export class AgentSession {
 			const clarification = holmes?.plan.missing === "namespace" ? holmes.plan : undefined;
 			const clarificationText = clarification && holmesNamespaceQuestion(clarification);
 			let publishedClarification = false;
-			const preparedResponse =
-				clarificationText && holmes
+			const preparedResponse = nativeAuditAnswer
+				? () => (this.#isPromptCurrent(generation) ? nativeAuditAnswer : undefined)
+				: clarificationText && holmes
 					? () => {
 							if (!holmes.isCurrent()) return;
 							publishedClarification = true;
@@ -6015,7 +6062,7 @@ export class AgentSession {
 		};
 	}
 
-	#prepareNativeRead(question: string): { name: string; arguments: Record<string, unknown> } | undefined {
+	#prepareNativeRead(question: string): (Omit<ToolCall, "id" | "type"> & { id?: string }) | undefined {
 		// Discovery queries can contain quota keys and search limits.
 		if (
 			/^\s*(?:please\s+)?(?:call|use|run|invoke)\s+(?:the\s+)?(?:`?search_tool_bm25|(?:deferred\s+)?tool\s+(?:search|discovery))\b/i.test(
@@ -6031,6 +6078,8 @@ export class AgentSession {
 		}
 		const namespace = execution.environment.XCSH_NAMESPACE;
 		if (tools.includes("xcsh_api")) {
+			const nearby = this.#prepareXcshAuditRead?.(question);
+			if (nearby) return nearby;
 			const inventory = preparedLoadBalancerInventory(question, namespace);
 			if (inventory) return { name: "xcsh_api", arguments: inventory };
 		}

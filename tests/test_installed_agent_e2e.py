@@ -25,13 +25,13 @@ from scripts.installed_agent_acceptance.conversation_cases import (
 from scripts.installed_agent_acceptance.conversation_diagnostics import (
     describe_provider_turn,
 )
-from scripts.installed_agent_acceptance.conversations import (
-    ConversationFixture,
-    check_calls,
+from scripts.installed_agent_acceptance.conversation_fixture import ConversationFixture
+from scripts.installed_agent_acceptance.conversation_wire import (
     check_exchanges,
     check_payload,
     verify_discovery,
 )
+from scripts.installed_agent_acceptance.conversations import check_calls
 from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
 from scripts.installed_agent_acceptance.profiles import make_profile
 from scripts.installed_agent_acceptance.terminal import Screen, Terminal

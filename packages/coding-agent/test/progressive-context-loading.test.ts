@@ -39,7 +39,12 @@ describe("progressive context loading", () => {
 		for (const tempDir of tempDirs.splice(0)) fs.rmSync(tempDir, { recursive: true, force: true });
 	});
 
-	async function create(mode: "eager" | "progressive", manager = SessionManager.inMemory(), toolNames?: string[]) {
+	async function create(
+		mode: "eager" | "progressive",
+		manager = SessionManager.inMemory(),
+		toolNames?: string[],
+		settings = Settings.isolated({ "context.loadingMode": mode }),
+	) {
 		const tempDir = path.join(os.tmpdir(), `xcsh-progressive-${Snowflake.next()}`);
 		tempDirs.push(tempDir);
 		fs.mkdirSync(tempDir, { recursive: true });
@@ -47,7 +52,7 @@ describe("progressive context loading", () => {
 			cwd: tempDir,
 			agentDir: tempDir,
 			sessionManager: manager,
-			settings: Settings.isolated({ "context.loadingMode": mode }),
+			settings,
 			model: {
 				...getBundledModel("openai", "gpt-4o-mini"),
 				experimentalSupportedTools: ["request_user_input_async"],
@@ -707,6 +712,123 @@ describe("progressive context loading", () => {
 			);
 			expect(session.getActiveHumanInput()).toBeUndefined();
 		} finally {
+			await session.dispose();
+		}
+	});
+
+	it("answers system audit and unanchored nearby activity questions without dispatch", async () => {
+		const { session } = await create("progressive", SessionManager.inMemory(), ["xcsh_api"]);
+		const execute = spyOn(session.agent.state.tools.find(tool => tool.name === "xcsh_api")!, "execute");
+		try {
+			session.modelRegistry.authStorage.setRuntimeApiKey("openai", "synthetic-key");
+			session.agent.streamFn = () => {
+				throw new Error("Unavailable audit scope should be explained locally");
+			};
+			await session.prompt("Who changed the system-scoped DNS load balancer?");
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "assistant",
+				content: [{ type: "text", text: expect.stringContaining("can span the tenant") }],
+			});
+			await session.prompt("What else happened nearby?");
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "assistant",
+				content: [{ type: "text", text: expect.stringContaining("without a verified event") }],
+			});
+			await session.prompt(
+				"For this investigation, use lab as the active namespace. " +
+					"The edge monitor is edge-ready. The origin pool is west-pool. " +
+					"Did any of the audited writes restore an earlier value?",
+			);
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "assistant",
+				content: [{ type: "text", text: expect.stringContaining("Which audit result or XC resource") }],
+			});
+			expect(execute).not.toHaveBeenCalled();
+		} finally {
+			execute.mockRestore();
+			await session.dispose();
+		}
+	});
+
+	it("executes only the verified compound audit plan before asking the provider to answer", async () => {
+		const settings = Settings.isolated({
+			"context.loadingMode": "progressive",
+			"xcsh.contextAuthority": "environment",
+			"bash.environment": {
+				XCSH_API_URL: "https://fixture.example.test",
+				XCSH_API_TOKEN: "fixture-token",
+				XCSH_NAMESPACE: "shop",
+			},
+		});
+		const { session } = await create("progressive", SessionManager.inMemory(), ["xcsh_api"], settings);
+		const wire: Array<{ method: string; path: string }> = [];
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (url, options) => {
+			const parsed = new URL(String(url));
+			expect(parsed.origin).toBe("https://fixture.example.test");
+			const method = options?.method ?? "GET";
+			if (method === "HEAD") return new Response();
+			wire.push({ method, path: parsed.pathname });
+			if (method === "POST") return Response.json({ total_hits: 0, logs: [] });
+			if (parsed.pathname.includes("tcp_loadbalancers")) return Response.json({}, { status: 404 });
+			return Response.json({ metadata: { name: "web-edge", namespace: "shop" }, spec: { origin_pool: "app" } });
+		}) as typeof fetch);
+		try {
+			session.modelRegistry.authStorage.setRuntimeApiKey("openai", "synthetic-key");
+			let answers = 0;
+			session.agent.streamFn = (model, context, options) => {
+				answers++;
+				expect(options?.toolChoice).toBe("none");
+				expect(context.messages.filter(message => message.role === "toolResult")).toHaveLength(3);
+				const message: AssistantMessage = {
+					role: "assistant",
+					content: [
+						{ type: "text", text: "The current pool is app. The complete audit returned no matching changes." },
+					],
+					stopReason: "stop",
+					model: model.id,
+					provider: model.provider,
+					api: model.api,
+					timestamp: Date.now(),
+					usage: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 0,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+				};
+				const stream = new AssistantMessageEventStream();
+				queueMicrotask(() => stream.push({ type: "done", reason: "stop", message }));
+				return stream;
+			};
+			await session.prompt(
+				"For this investigation, use December 20, 2026 at 15:00 UTC as now. " +
+					"Maintenance, rollout, and incident refer to December 20 from 13:30 to 15:00 UTC. " +
+					"The recorded accounts Alex, Priya, and the automation account are alex@example.test, priya@example.test, and bot@example.test. " +
+					"Show which origin pool the web-edge load balancer uses currently. Is there audit evidence that it referenced that pool during the incident?",
+			);
+			expect(answers).toBe(1);
+			expect(wire.slice(0, 2)).toEqual(
+				expect.arrayContaining([
+					{ method: "GET", path: "/api/config/namespaces/shop/http_loadbalancers/web-edge" },
+					{ method: "GET", path: "/api/config/namespaces/shop/tcp_loadbalancers/web-edge" },
+				]),
+			);
+			expect(wire.slice(2)).toEqual([{ method: "POST", path: "/api/data/namespaces/shop/audit_logs" }]);
+			expect(session.messages.findLast(message => message.role === "toolResult")).toMatchObject({
+				details: {
+					audit: {
+						kind: "http_loadbalancer",
+						name: "web-edge",
+						namespace: "shop",
+						startTime: "2026-12-20T13:30:00Z",
+						endTime: "2026-12-20T15:00:00Z",
+					},
+				},
+			});
+		} finally {
+			fetcher.mockRestore();
 			await session.dispose();
 		}
 	});

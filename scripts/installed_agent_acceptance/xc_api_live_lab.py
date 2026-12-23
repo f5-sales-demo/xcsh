@@ -4,6 +4,7 @@
 # ruff: noqa: ANN001, ANN002, ANN003, ANN201, ANN204, EM101, PLR2004, TRY003
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -136,6 +137,68 @@ class Expected:
 
 
 @dataclass(frozen=True)
+class AuditActor:
+    """Independently observed account and immutable event reference."""
+
+    account: str
+    reference: str
+    location: str = "changes"
+
+    @classmethod
+    def from_row(cls, row, location="changes") -> AuditActor:
+        """Fingerprint a row obtained from the separate, scoped XC read."""
+        canonical = json.dumps(
+            row, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        )
+        reference = hashlib.sha256(("row:" + canonical).encode()).hexdigest()[:16]
+        return cls(str(audit_field(row, "user")), reference, location)
+
+
+@dataclass(frozen=True)
+class CompoundAudit:
+    """The conjunction observed by a scoped independent read."""
+
+    namespace: str
+    actor: str
+    kind: str
+    name: str
+    start: str
+    end: str
+    events: tuple[tuple[str, str, str, str], ...]
+    scanned: int
+
+
+@dataclass(frozen=True)
+class AuditRecordCounts:
+    """The independent total, per-account counts and bucket coverage."""
+
+    total: int
+    buckets: dict[str, int]
+    coverage: str
+
+    @classmethod
+    def from_response(cls, response, field_group) -> AuditRecordCounts:
+        """Read XC bucket counts in either its array or keyed representation."""
+        field = response["aggs"][field_group]["field_aggregation"]
+        raw = field["buckets"]
+        pairs = raw.items() if isinstance(raw, dict) else ((None, item) for item in raw)
+        buckets: dict[str, int] = {}
+        seen = 0
+        for key, item in pairs:
+            label = str(item.get("key_as_string", item.get("key", key)))
+            count = int(item.get("doc_count", item.get("count")))
+            buckets[label] = count
+            seen += 1
+        total = int(response["total_hits"])
+        complete = (
+            len(buckets) == seen
+            and int(field.get("sum_other_doc_count", 0)) == 0
+            and sum(buckets.values()) == total
+        )
+        return cls(total, buckets, "complete" if complete else "partial")
+
+
+@dataclass(frozen=True)
 class Turn:
     """Facts and request evidence expected from one human prompt."""
 
@@ -149,6 +212,27 @@ class Turn:
     scope: str | None = None
     traffic_totals: tuple[int, int] | None = None
     exact_requests: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class AuditAttributionTurn(Turn):
+    """An audit turn that verifies recorded accounts against independent events."""
+
+    audit_actors: tuple[AuditActor, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class CompoundAuditTurn(AuditAttributionTurn):
+    """An activity turn requiring the entire verified conjunction."""
+
+    compound_audit: CompoundAudit
+
+
+@dataclass(frozen=True, kw_only=True)
+class AuditRecordsTurn(Turn):
+    """An aggregation turn requiring exact independent bucket counts."""
+
+    audit_records: AuditRecordCounts
 
 
 def traffic_table_totals(answer: str) -> list[tuple[str, str]]:
@@ -179,6 +263,32 @@ def traffic_table_totals(answer: str) -> list[tuple[str, str]]:
             and row[0] in ("total", "total requests", "total matches")
         )
     return totals
+
+
+def card_has_evidence(visible, evidence):
+    """Match an exact receipt even when the terminal wraps it across rows."""
+    if evidence in visible:
+        return True
+    if re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", evidence):
+        return evidence in re.sub(r"[\s\u2500-\u257f]", "", visible)
+    return False
+
+
+def expanded_card_has_evidence(visible, *, required, audit, certificate, write):
+    """Verify the disclosure for the operation and its typed evidence."""
+    if certificate and not (
+        "Automatic certificate" in visible
+        and "Next check in the same XC context" in visible
+        and all(item["field"] in visible for item in certificate["observations"])
+    ):
+        return False
+    if audit:
+        return all(
+            label in visible for label in ("Audit scan", "Audit reads")
+        ) and card_has_evidence(visible, required)
+    if write:
+        return all(label in visible for label in ("Before", "Write", "After"))
+    return card_has_evidence(visible, required)
 
 
 def answer_fact_count(turn: Turn, answer: str) -> int:

@@ -8,6 +8,7 @@ const QUERY_POSTS = new Set([
 	"app_security/events",
 	"app_security/events/aggregation",
 	"audit_logs",
+	"audit_logs/aggregation",
 	"audit_logs/scroll",
 ]);
 const QUERY_GETS = new Set(["alerts/history", "dns_load_balancers/health_status"]);
