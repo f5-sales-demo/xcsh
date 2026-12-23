@@ -141,6 +141,7 @@ class RecordedAuditAnswerTests(unittest.TestCase):
         for observation in (
             "Yes, they occurred in the same rollout window.",
             "Yes by timing: all six successful writes and the one denied attempt were recorded during the defined rollout window.",
+            "Yes by timing; not proven by provenance. The writes fell in one rollout window.",
         ):
             _, claims, _ = evaluate_recorded_turn(
                 turn, [final_answer(observation + limitation)], [], proof, complete=True

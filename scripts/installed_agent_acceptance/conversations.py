@@ -854,36 +854,43 @@ class ConversationRun:
             "XC card missing from viewport",
         )
         if card.outcome and card.expanded:
-            check_disclosure(terminal, card, index)
+            check_disclosure(
+                terminal, card, index, keyboard=isinstance(self.fixture, AuditFixture)
+            )
 
 
-def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None:
-    """Click the painted arrow and verify the same row can collapse again."""
+def check_disclosure(
+    terminal: Terminal, card: CardEvidence, index: int, *, keyboard: bool = False
+) -> None:
+    """Open the painted card and verify its visible evidence and collapse."""
 
-    def collapsed_arrow() -> tuple[int, str]:
+    def locate_control(label: str) -> tuple[int, str]:
         lines = terminal.screen.text().splitlines()
         return next(
             (
                 (i, line)
                 for i, line in reversed(list(enumerate(lines)))
-                if i and "Show details" in line and card.outcome in lines[i - 1]
+                if i and label in line and card.outcome in lines[i - 1]
             ),
             (-1, ""),
         )
 
-    row, line = collapsed_arrow()
+    row, line = locate_control("Show details")
     require(row >= 0, "collapsed card arrow was not painted")
     column = len(line) - len(line.lstrip())
     position = f"{column + 1};{row + 1}"
     click = f"\x1b[<0;{position}M\x1b[<0;{position}m"
-    terminal.send(click)
+    terminal.send("\x0f" if keyboard else click)
     terminal.wait(
-        lambda: "Hide details" in terminal.screen.text().splitlines()[row],
+        lambda: (
+            locate_control("Hide details")[0] >= 0
+            if keyboard
+            else "Hide details" in terminal.screen.text().splitlines()[row]
+        ),
         "expanded-anchored-card",
     )
     terminal.settle()
     remaining = set(card.expanded)
-    scrolled = False
     for page in range(12):
         screen = terminal.screen.text()
         visible = tuple(
@@ -903,20 +910,17 @@ def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None
             break
         terminal.send("\x1b[6~")
         terminal.settle()
-        scrolled = True
     require(not remaining, f"expanded card omitted {sorted(remaining)!r}")
-    if scrolled:
-        terminal.send("\x0f")
-        terminal.wait(
-            lambda: collapsed_arrow()[0] >= 0,
-            "collapsed-after-scrolling",
-        )
-    else:
-        terminal.send(click)
-        terminal.wait(
-            lambda: "Show details" in terminal.screen.text().splitlines()[row],
-            "collapsed-anchored-card",
-        )
+    use_focus = page > 0 or keyboard
+    terminal.send("\x0f" if use_focus else click)
+    terminal.wait(
+        lambda: (
+            locate_control("Show details")[0] >= 0
+            if use_focus
+            else "Show details" in terminal.screen.text().splitlines()[row]
+        ),
+        "collapsed-anchored-card",
+    )
     terminal.send("\x1b")
     terminal.settle()
 

@@ -157,6 +157,20 @@ class AuditAnswerCatalogTests(unittest.TestCase):
             for fact in turn.facts
         )
 
+    def test_empty_history_distinguishes_scanned_rows_from_returned_writes(self):
+        turn = audit_case("audit-35").turns[0]
+        assert all(
+            matches(
+                fact,
+                "The audit query reported 1 matching record, but its change list was empty.",
+            )
+            for fact in turn.facts
+        )
+        assert not all(
+            matches(fact, "The query reported one matching write.")
+            for fact in turn.facts
+        )
+
     def test_retention_edge_accepts_explicit_coverage_of_the_full_window(self):
         turn = audit_case("audit-23").turns[1]
         assert turn.calls[0].evidence == "complete"
@@ -170,6 +184,9 @@ class AuditAnswerCatalogTests(unittest.TestCase):
         assert matches(
             fact,
             "The audit query covered the full requested window and returned 0 matching records.",
+        )
+        assert matches(
+            fact, "The query succeeded and covered the full requested window."
         )
         assert not matches(fact, "The query did not cover the full 30-minute window.")
         assert not matches(

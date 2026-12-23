@@ -94,6 +94,7 @@ OVERLAP = re.compile(
 WINDOW_ONLY_YES = re.compile(
     r"\byes(?:,| by timing:)\s+(?=(?:they|both (?:changes|writes)|all [a-z ]{1,80})\s+"
     r"(?:occurred|were recorded)\s+(?:in|during|within) the (?:same|defined) rollout window(?:[.!?;]|$))"
+    r"|\byes by timing(?=;\s*not (?:proven|established) by (?:provenance|audit evidence)\b)"
 )
 PAIR_WRITE = r"(?:updated|replaced|edited|changed|modified|patched|wrote to)"
 SIMULTANEOUS_PAIR = re.compile(

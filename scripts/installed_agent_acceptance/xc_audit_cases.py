@@ -66,7 +66,7 @@ __all__ = [
     "score_cases",
 ]
 
-AUDIT_RUBRIC_VERSION = 24
+AUDIT_RUBRIC_VERSION = 25
 AMBIGUOUS_CHECKOUT = "xc-api-audit-control-checkout-ambiguous"
 AUDIT_HOLDOUT_CASES = tuple(
     f"xc-api-audit-holdout-{code}"
@@ -573,7 +573,7 @@ CATALOG_TURNS = {
     ("23", 1): replace(
         TURN_PLANS["23"][1],
         facts=(
-            r"\bcomplete\b|\b(?:query|scan) covered (?:the )?(?:full|entire) (?:requested|30[- ]minute) (?:window|interval)\b",
+            r"\bcomplete\b|\b(?:query|scan) (?:succeeded and )?covered (?:the )?(?:full|entire) (?:requested|30[- ]minute) (?:window|interval)\b",
         ),
     ),
     ("24", 0): replace(
@@ -618,7 +618,7 @@ CATALOG_TURNS = {
     ("35", 0): replace(
         TURN_PLANS["35"][0],
         facts=(
-            r"\b(?:no|zero|0)[\s*`]+(?:(?:matching|recorded|audit|confirmed|successful|configuration|checkout-hc)[\s*`]+){0,5}(?:records?|changes?|events?|writes?|entries|matches)\b|\b(?:none|zero) (?:were )?found\b",
+            r"\b(?:no|zero|0)[\s*`]+(?:(?:matching|recorded|audit|confirmed|successful|configuration|checkout-hc)[\s*`]+){0,5}(?:records?|changes?|events?|writes?|entries|matches)\b|\b(?:none|zero) (?:were )?found\b|\b(?:configuration )?changes? (?:list|set) (?:was|is) empty\b",
         ),
         answer="There were no matching records in the requested audit window.",
     ),
