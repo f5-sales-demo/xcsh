@@ -2,6 +2,7 @@ import { Container, matchesKey, type TUI, visibleWidth } from "@f5-sales-demo/pi
 import { LITELLM_MODEL_FAMILIES } from "../../routing/litellm-family";
 import {
 	completeFamilyReview,
+	formatModelFamily,
 	isLiteLLMFamily,
 	type listModelFamilyProviders,
 	MODEL_FAMILIES,
@@ -9,6 +10,7 @@ import {
 	type ModelFamilyId,
 	type ModelFamilyReview,
 	modelSelector,
+	ROUTING_MODE_LABELS,
 } from "../../routing/model-families";
 import type { AgentSession } from "../../session/agent-session";
 import {
@@ -25,7 +27,6 @@ import {
 const APPLY = "Apply to this conversation and save as default";
 const OPEN_LOGIN = "Open /login";
 const LOGIN_HINT = `Ctrl+L: ${OPEN_LOGIN}`;
-const ROUTING_MODES = { auto: "Auto", shadow: "Shadow", off: "Off" } as const;
 type Providers = ReturnType<typeof listModelFamilyProviders>;
 type Provider = Providers[number];
 type Review = { id: ModelFamilyId; pending: boolean; rendered?: boolean; result?: ModelFamilyReview; error?: string };
@@ -36,7 +37,7 @@ interface FamilySelectorOptions {
 	scope: readonly string[];
 	scopeUnavailable?: boolean;
 	getStatus: AgentSession["getModelPickerStatus"];
-	getMode: (id: ModelFamilyId) => keyof typeof ROUTING_MODES;
+	getMode: (id: ModelFamilyId) => keyof typeof ROUTING_MODE_LABELS;
 	prepare: (id: ModelFamilyId) => Promise<ModelFamilyReview>;
 	apply: (id: ModelFamilyId, review: ModelFamilyReview) => Promise<void>;
 	onLogin: () => void;
@@ -91,8 +92,8 @@ export class ModelFamilySelectorComponent extends Container {
 		const { scope, providers } = this.options;
 		const status = this.options.getStatus();
 		const active =
-			status.family && !status.manualPin
-				? `${MODEL_FAMILIES[status.family].label} · ${ROUTING_MODES[status.mode]}`
+			status.family && !status.manualPin && !status.familyProblem
+				? formatModelFamily(status.family, status.mode)
 				: status.model
 					? modelSelector(status.model)
 					: "No model selected";
@@ -190,7 +191,7 @@ export class ModelFamilySelectorComponent extends Container {
 				: this.#assignmentDetails(id, result);
 		// Title, routing mode, divider and borders take five lines. The two
 		// footer lines preserve both the action and the paging cue on a short pane.
-		const purpose = height >= 8 ? `Routing mode · ${ROUTING_MODES[this.options.getMode(id)]}` : "";
+		const purpose = height >= 8 ? `Routing mode · ${ROUTING_MODE_LABELS[this.options.getMode(id)]}` : "";
 		const available = height - (purpose ? 5 : 4) - 2;
 		const page = this.#details.render(rows, inner, available);
 		const pageKeys = `${selectorKeys("pageUp")}/${selectorKeys("pageDown")}`;

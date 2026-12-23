@@ -16,6 +16,7 @@ import { StartupContextGuidance } from "../src/modes/components/startup-context"
 import { WelcomeComponent } from "../src/modes/components/welcome";
 import { InteractiveMode } from "../src/modes/interactive-mode";
 import { initTheme, theme } from "../src/modes/theme/theme";
+import type { ModelFamilyId } from "../src/routing/model-families";
 import { validateInteractiveStartupContext } from "../src/services/directory-context";
 import { ContextService } from "../src/services/xcsh-context";
 import { AgentSession } from "../src/session/agent-session";
@@ -114,7 +115,126 @@ describe("InteractiveMode welcome banner status checks", () => {
 		return children[index + 1]!.render(width).map(line => Bun.stripANSI(line).trim());
 	}
 
-	it("keeps the initial model below the splash and lets both scroll out of the viewport", async () => {
+	function restoreFamily(id: ModelFamilyId, selector: string) {
+		session.restoreRoutingState({
+			modelFamily: { id, tiers: { utility: selector, balanced: selector, frontier: selector } },
+			downshiftStreak: 0,
+		});
+	}
+
+	it.each([
+		["litellm/openai", "auto", "OpenAI · LiteLLM · Auto"],
+		["litellm/anthropic", "shadow", "Anthropic · LiteLLM · Shadow"],
+		["openai-codex/openai", "off", "OpenAI · ChatGPT Plus/Pro · Off"],
+	] as const)("renders the active %s family in %s mode beside the transcript", async (id, routingMode, label) => {
+		const original = session.model!;
+		const selector = `${original.provider}/${original.id}`;
+		restoreFamily(id, selector);
+		session.setRoutingMode(routingMode);
+		await mode.init();
+		expect(startupBanner()).toEqual([label]);
+
+		expect(mode.editor.focused).toBe(true);
+		mode.showModelSelector();
+		expect(mode.editor.focused).toBe(false);
+		expect(startupBanner()).toEqual([label]);
+		mode.editorContainer.children[0].handleInput?.("\x1b");
+
+		await session.setModelTemporary({ ...original, name: "Routed tier" }, ThinkingLevel.High);
+		expect(startupBanner()).toEqual([label]);
+		expect(startupBanner(12).join("").replace(/ /g, "")).toBe(label.replace(/ /g, ""));
+	});
+
+	it("keeps the committed exact model during a provider change and displays the family after Apply", async () => {
+		const original = session.model!;
+		const target = { ...original, id: "gpt-6.2-sol", name: "GPT-6.2 Sol", provider: "litellm" };
+		let connected = false;
+		const hasAuth = authStorage.hasAuth.bind(authStorage);
+		vi.spyOn(authStorage, "hasAuth").mockImplementation(provider =>
+			provider === target.provider ? connected : hasAuth(provider),
+		);
+		await mode.init();
+		const exact = startupBanner();
+		const started = Promise.withResolvers<void>();
+		const commit = Promise.withResolvers<void>();
+		const applied = vi.fn(() => {
+			expect(startupBanner()).toEqual(["OpenAI · LiteLLM · Auto"]);
+		});
+		const apply = session.scheduleModelSelection(
+			async () => {
+				session.agent.setModel(target);
+				started.resolve();
+				await commit.promise;
+				connected = true;
+				restoreFamily("litellm/openai", `${target.provider}/${target.id}`);
+			},
+			undefined,
+			applied,
+		);
+		try {
+			await started.promise;
+			expect(mode.hasActiveLlmProvider()).toBe(false);
+			expect(startupBanner()).toEqual(exact);
+			expect(applied).not.toHaveBeenCalled();
+		} finally {
+			commit.resolve();
+			await apply;
+		}
+		expect(applied).toHaveBeenCalledTimes(1);
+	});
+
+	it("updates the family mode after /route is confirmed", async () => {
+		const model = session.model!;
+		restoreFamily("litellm/anthropic", `${model.provider}/${model.id}`);
+		await mode.init();
+		expect(startupBanner()).toEqual(["Anthropic · LiteLLM · Auto"]);
+		vi.spyOn(mode, "showHookCustom").mockImplementation(
+			factory =>
+				new Promise((resolve, reject) => {
+					void Promise.resolve(factory(mode.ui, theme, mode.keybindings, resolve))
+						.then(component => {
+							expect(startupBanner()).toEqual(["Anthropic · LiteLLM · Auto"]);
+							component.handleInput?.("\x1b[B");
+							component.handleInput?.("\r");
+						})
+						.catch(reject);
+				}),
+		);
+		await executeBuiltinSlashCommand("/route shadow", {
+			ctx: mode,
+			historyCwd: tempDir.path(),
+			handleBackgroundCommand: () => {},
+		});
+		expect(render()).toContain("Effective mode: shadow");
+		expect(startupBanner()).toEqual(["Anthropic · LiteLLM · Shadow"]);
+	});
+
+	it("uses the exact model name with a scoped model or a manual pin", async () => {
+		const model = session.model!;
+		const selector = `${model.provider}/${model.id}`;
+		restoreFamily("litellm/anthropic", selector);
+		await mode.init();
+		expect(startupBanner()).toEqual(["Anthropic · LiteLLM · Auto"]);
+		scopedModels.push({ model });
+		expect(startupBanner()[0]).toStartWith(model.name);
+		scopedModels.pop();
+		session.routingCoordinator.getStateMachine().setManualPin(selector);
+		expect(startupBanner()[0]).toStartWith(model.name);
+	});
+
+	it("uses an available exact fallback after family restoration fails", async () => {
+		const model = session.model!;
+		restoreFamily("litellm/openai", "litellm/unavailable");
+		vi.spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
+		await session.initializeModelFamily();
+		expect(session.getModelPickerStatus().familyProblem).toContain("A committed route is unavailable.");
+		await mode.init();
+		expect(startupBanner()[0]).toStartWith(model.name);
+		vi.spyOn(registry, "isModelAvailable").mockReturnValue(false);
+		expect(startupBanner()).toEqual([]);
+	});
+
+	it("keeps the active model below the splash and lets both scroll out of the viewport", async () => {
 		const original = session.model!;
 		const model = { ...original, id: "gpt-6.2-sol", name: "GPT-6.2 Sol" };
 		await session.setModelTemporary(model, ThinkingLevel.High);
@@ -127,8 +247,9 @@ describe("InteractiveMode welcome banner status checks", () => {
 		await session.setModelTemporary(original, ThinkingLevel.Low);
 		mode.chatContainer.addChild(new Text("Fixture transcript\n".repeat(60), 0, 0));
 		const lines = render(76).split("\n");
-		expect(lines.filter(line => line.trim() === "GPT-6.2-Sol high fast")).toHaveLength(1);
-		const modelLine = lines.findIndex(line => line.trim() === "GPT-6.2-Sol high fast");
+		expect(startupBanner(76)[0]).toStartWith(original.name);
+		const modelLine = lines.findIndex(line => line.trim().startsWith(original.name));
+		expect(modelLine).toBeGreaterThanOrEqual(0);
 		expect(modelLine).toBeLessThan(lines.findIndex(line => line.trim() === "Fixture transcript"));
 		const viewport = lines.slice(-24).join("\n");
 		expect(viewport).toContain("Fixture transcript");
@@ -137,7 +258,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(viewport).not.toContain(original.name);
 		mode.rebuildChatFromMessages();
 		expect(render(76)).toContain("xcsh vtest");
-		expect(startupBanner(76)).toEqual(["GPT-6.2-Sol high fast"]);
+		expect(startupBanner(76)[0]).toStartWith(original.name);
 	});
 
 	function delayDiscovery() {
@@ -393,7 +514,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 			);
 			await mode.showOAuthSelector("logout", current.provider);
 			expect(loggedOut).toBe(true);
-			expect(startupBanner()[0]).toStartWith(current.name);
+			expect(startupBanner()).toEqual([]);
 			expect(render()).toContain(alternate ? "Choose a model" : "Connect a model provider");
 			expect(mode.editor.focused).toBe(true);
 		},
