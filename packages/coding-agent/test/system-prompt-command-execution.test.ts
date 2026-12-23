@@ -9,12 +9,14 @@ describe("system prompt command execution", () => {
 		it(`routes local CLI and direct SSH through Bash in ${loadingMode} mode`, async () => {
 			const systemPrompt = await buildSystemPrompt({ loadingMode, toolNames: ["bash", "read"] });
 			expect(systemPrompt).toContain("or explicitly requests Bash for a task");
+			expect(systemPrompt).toContain("does not require a preliminary directory listing");
 			expect(systemPrompt).toContain("Wait for the answer before running a command.");
 			expect(systemPrompt).toContain("explain it without executing it");
 			expect(systemPrompt).toContain("any execution error or nonzero status");
 			expect(systemPrompt).toContain("Use the Bash tool and the installed OpenSSH client");
 			expect(systemPrompt).toContain("ssh -o BatchMode=yes user@example.com uptime");
 			expect(systemPrompt).toContain("Keep OpenSSH host-key verification");
+			expect(systemPrompt).toContain("names a tool that is unavailable, say which tool is unavailable");
 			expect(systemPrompt).not.toContain("use Python or Bash when a specialized tool exists");
 		});
 	}

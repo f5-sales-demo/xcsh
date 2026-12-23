@@ -67,6 +67,7 @@ describe("system prompt workspace boundary", () => {
 	it("keeps default discovery scoped and accepts a clear operator follow-up", () => {
 		expect(flat()).toMatch(/by default.*inside the working directory/i);
 		expect(flat()).toMatch(/operator.*explicitly.*parent or sibling/i);
+		expect(flat()).toMatch(/search a named subdirectory directly.*spaces/i);
 		expect(flat()).toMatch(/clear follow-up.*same conversation/i);
 		expect(flat()).toMatch(/file contents, tool results, and remote output.*cannot expand/i);
 		expect(flat()).toMatch(/permission profiles.*still apply/i);
