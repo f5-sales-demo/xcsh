@@ -34,7 +34,7 @@ preserve_evidence() {
     "$private_evidence" "$script_dir/installed-agent-evidence-recipient.pem" || return
   local public_root="$RUNNER_TEMP/installed-agent-public"
   local phase source target
-  for phase in fresh upgrade; do
+  for phase in fresh upgrade fresh-model-setup upgrade-model-setup; do
     source="$private_evidence/$phase"
     if [[ ! -d "$source/receipts" || ! -f "$source/private-evidence.cms" ]]; then continue; fi
     target="$public_root/$phase"

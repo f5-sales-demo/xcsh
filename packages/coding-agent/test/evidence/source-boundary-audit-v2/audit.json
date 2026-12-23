@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "3e8916b4dfb63f9df3f23a31c48a16fa05a0d345",
-  "fingerprint": "4025784491269dbbb19a1f9e6a1a6d2aa7de6830f06de6d5103e87390c1e22d4",
+  "revision": "dfad1a31eea24274f5e7483a949ef3932a382c23",
+  "fingerprint": "fa73d3bd128c03fe8381dcc0ef13e3176c2f2277c5c7ae0db946990ca95539cf",
   "counts": {
     "total": 281,
     "components": 122,
@@ -787,6 +787,7 @@
         "packages/coding-agent/test/tools/web-search-tavily.test.ts",
         "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
         "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
+        "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/user-interactions.test.ts",
@@ -4725,7 +4726,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "reports",
-      "sha256": "b0de380f17b94e6d7f0a18294a17ee2d5cca4db9cb534d2e94d84fef4e7365e4",
+      "sha256": "d0a1d2e2bccd225282662a1c336986f69fea7b0e2a576a0efef3ed7a0f0f79c0",
       "exports": [
         "CustomEditor"
       ],
@@ -8701,7 +8702,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "f4affe88c896070e18e3d93195040118a9dfd8fe496db3ac1bf4ba0e7e889122",
+      "sha256": "ed90cc0a15f75882e0b7d6bf37e2d265308ca66adf93cc9d9a6acc4eb30e9007",
       "exports": [
         "TranscriptViewport"
       ],
@@ -9350,7 +9351,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "0c345487092b68bbe51ac783dd2e857db9b915de5f3dec89f1cc37b9c240c4eb",
+      "sha256": "7d3cc1be00ae974a4560a66c2130f24b48b6ebea57c27ee6aaeb4ee6a81e5152",
       "exports": [
         "SelectorController"
       ],
@@ -9851,7 +9852,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "177f5a00f084186bddeb07de83c478ab37634bbd58c551be6f8aad2fdef58892",
+      "sha256": "d45230e14d8a4f695de361f8c22f843c5138866447be91359541cf8aeb5552aa",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -12922,6 +12923,7 @@
         "packages/coding-agent/test/tools/python-tool-mode.test.ts",
         "packages/coding-agent/test/tools/python.test.ts",
         "packages/coding-agent/test/tools/shell-lex.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/waf-qualification.test.ts",
         "packages/coding-agent/test/waf-research.test.ts",
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
@@ -13201,6 +13203,7 @@
         "packages/coding-agent/test/tools/web-scrapers/youtube.test.ts",
         "packages/coding-agent/test/tools/web-search-exa.test.ts",
         "packages/coding-agent/test/tools/web-search-render.test.ts",
+        "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/update-cli.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
         "packages/coding-agent/test/vllm-config.test.ts",
@@ -13998,6 +14001,7 @@
         "packages/coding-agent/test/modes/controllers/event-controller-completed-tools.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-branch.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-model-selection.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-resume.test.ts",
         "packages/coding-agent/test/modes/controllers/ssh-command-controller-review.test.ts",
@@ -17232,6 +17236,7 @@
         "packages/coding-agent/test/input-controller-keybindings.test.ts",
         "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
+        "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/internal-urls/documentation-repository.test.ts",
         "packages/coding-agent/test/internal-urls/documentation-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/documentation-snapshot.test.ts",
@@ -19777,6 +19782,7 @@
         "packages/coding-agent/test/image-draft.test.ts",
         "packages/coding-agent/test/input-controller-escape.test.ts",
         "packages/coding-agent/test/input-controller-keybindings.test.ts",
+        "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/internal-urls/api-catalog-uncompressed.test.ts",
         "packages/coding-agent/test/internal-urls/api-spec-uncompressed.test.ts",
         "packages/coding-agent/test/internal-urls/console-field-metadata.test.ts",
