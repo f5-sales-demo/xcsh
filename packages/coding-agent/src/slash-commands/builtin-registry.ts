@@ -742,6 +742,30 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
+		name: "ps",
+		description: "List running terminal sessions",
+		handle: async (_command, { ctx }) => {
+			await ctx.handleJobsCommand(true);
+			ctx.editor.setText("");
+		},
+	},
+	{
+		name: "stop",
+		description: "Stop running terminals or a named terminal or telemetry watch",
+		allowArgs: true,
+		inlineHint: "[job-id]",
+		handle: (command, { ctx }) => {
+			const id = command.args.trim();
+			const stopped = ctx.session.stopSessionJobs(id || undefined);
+			if (stopped.length) ctx.showStatus(`Stopping ${stopped.join(", ")}.`);
+			else
+				ctx.showWarning(
+					id ? `No running terminal or telemetry watch with ID ${id}.` : "No running terminal sessions.",
+				);
+			ctx.editor.setText("");
+		},
+	},
+	{
 		name: "usage",
 		description: t("commands.usage.description"),
 		handle: async (_command, runtime) => {

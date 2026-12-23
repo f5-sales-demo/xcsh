@@ -1456,8 +1456,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		return this.#commandController.handleSessionCommand();
 	}
 
-	handleJobsCommand(): Promise<void> {
-		return this.#commandController.handleJobsCommand();
+	handleJobsCommand(terminalsOnly?: boolean): Promise<void> {
+		return this.#commandController.handleJobsCommand(terminalsOnly);
 	}
 
 	handleUsageCommand(reports?: UsageReport[] | null): Promise<void> {

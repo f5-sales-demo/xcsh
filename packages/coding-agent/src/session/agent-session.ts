@@ -1534,6 +1534,47 @@ export class AgentSession {
 		return { running, recent };
 	}
 
+	stopSessionJobs(id?: string): string[] {
+		const manager = this.#asyncJobManager;
+		const jobs =
+			manager
+				?.getRunningJobs()
+				.filter(job =>
+					id ? job.id === id && (job.type === "terminal" || job.type === "telemetry") : job.type === "terminal",
+				) ?? [];
+		return jobs.filter(job => manager?.cancel(job.id)).map(job => job.id);
+	}
+
+	#publishedBackgroundOutcomes = new WeakSet<AsyncJob>();
+
+	/** Display and persist asynchronously observed outcomes without starting a model turn. */
+	async recordBackgroundOutcome(job: AsyncJob, outcome: string): Promise<void> {
+		if (job.ownerId !== this.sessionId || this.#publishedBackgroundOutcomes.has(job)) return;
+		const customType = `async-result-${job.id}`;
+		const existing = this.sessionManager
+			.getBranch()
+			.find(entry => entry.type === "custom_message" && entry.customType === customType);
+		const timestamp = existing ? Date.parse(existing.timestamp) : Date.now();
+		const details = { jobId: job.id, type: job.type, status: job.status, ...job.resultDetails };
+		if (!existing)
+			this.sessionManager.appendCustomMessageEntry(customType, outcome, true, details, "agent", timestamp);
+		await this.sessionManager.flush();
+		if (job.ownerId !== this.sessionId || this.#publishedBackgroundOutcomes.has(job)) return;
+		this.#publishedBackgroundOutcomes.add(job);
+		await this.#emitSessionEvent({
+			type: "message_start",
+			message: {
+				role: "custom",
+				customType,
+				content: outcome,
+				details,
+				display: true,
+				attribution: "agent",
+				timestamp,
+			},
+		});
+	}
+
 	// =========================================================================
 	// Event Subscription
 	// =========================================================================
@@ -1541,6 +1582,11 @@ export class AgentSession {
 	#notifiedCancelledJobs = new WeakSet<AsyncJob>();
 	/** Persist cancellation as an execution fact, without submitting another model prompt. */
 	async recordCancelledAsyncJob(job: AsyncJob): Promise<void> {
+		if (job.type === "terminal" || job.type === "telemetry") {
+			const result = job.resultText ?? `Background ${job.type} job ${job.id} cancelled.`;
+			await this.recordBackgroundOutcome(job, job.type === "telemetry" ? `${job.id} · ${result}` : result);
+			return;
+		}
 		if (job.type !== "bash" || job.status !== "cancelled" || !job.resultDetails?.execution) return;
 		if (job.ownerId !== this.sessionId) throw new Error("Cancelled job belongs to a different session");
 		const existing = this.sessionManager.getBranch().find(entry => {
@@ -7471,7 +7517,7 @@ export class AgentSession {
 			throw new Error("No matching generated handoff is available for recovery.");
 		if (this.sessionManager.getSessionId() === preview.sourceSessionId) {
 			await this.sessionManager.flush();
-			this.#asyncJobManager?.cancelAll();
+			await this.#settleBackgroundJobsForTransition();
 			await this.sessionManager.newSession(undefined, preview);
 			this.agent.reset();
 			this.#terraformPreflightContext = false;

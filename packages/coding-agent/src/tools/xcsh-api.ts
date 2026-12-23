@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentTool, AgentToolResult } from "@f5-sales-demo/pi-agent-core";
+import type { AgentTool, AgentToolResult, AgentToolUpdateCallback } from "@f5-sales-demo/pi-agent-core";
 import {
 	type CreateOutcome,
 	type HttpTransportResponse,
@@ -31,12 +31,13 @@ import { isRemoteAsk } from "../sandbox/remote-permissions";
 import { SecretObfuscator } from "../secrets";
 import { type ContextEnv, createContextEnv } from "../services/context-env";
 import {
+	type ContextExecutionSnapshot,
 	captureContextExecution,
-	captureNextContextExecution,
 	captureXcshToolExecution,
 	connectedAccountForExecution,
 	contextExecutionScope,
 	currentContextExecution,
+	isCurrentXcshExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
 import {
@@ -62,8 +63,14 @@ import {
 	xcshPathNamespace,
 	xcshRequestScope,
 } from "../services/xcsh-request-scope";
-import { readXcshRequestTrace, type XcshRequestTrace } from "../services/xcsh-request-trace";
+import { readXcshRequestTrace, type XcshRequestTrace, xcshReadJsonBody } from "../services/xcsh-request-trace";
 import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } from "../services/xcsh-scim";
+import {
+	formatTelemetryWatch,
+	type TelemetryWatchResult,
+	validateTelemetryWatch,
+	watchXcTelemetry,
+} from "../services/xcsh-telemetry-watch";
 import { readXcshTraffic, type XcshTrafficReport } from "../services/xcsh-traffic";
 import type { ToolSession } from ".";
 import { certificateWorkflow } from "./certificate-workflow";
@@ -240,6 +247,29 @@ const xcshApiSchema = Type.Object({
 			},
 		),
 	),
+	watch: Type.Optional(
+		Type.Object(
+			{
+				namespace: Type.String(),
+				loadBalancer: Type.String(),
+				source: Type.Union([Type.Literal("access"), Type.Literal("security"), Type.Literal("both")]),
+				filter: Type.Union([
+					Type.Object({ requestId: Type.String() }, { additionalProperties: false }),
+					Type.Object({ path: Type.String() }, { additionalProperties: false }),
+				]),
+				match: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("any")])),
+				intervalMs: Type.Optional(Type.Integer({ minimum: 1_000, maximum: 1_800_000 })),
+				timeoutMs: Type.Optional(Type.Integer({ minimum: 1_000, maximum: 1_800_000 })),
+				initialDelayMs: Type.Optional(Type.Integer({ minimum: 0, maximum: 1_799_999 })),
+				mode: Type.Optional(Type.Union([Type.Literal("foreground"), Type.Literal("background")])),
+			},
+			{
+				description:
+					"Read-only POST watch for an exact request ID or path on one HTTP load balancer in the active namespace. Defaults to immediate reads every 30s for five minutes. Use background to let the user keep working.",
+				additionalProperties: false,
+			},
+		),
+	),
 	audit: Type.Optional(
 		Type.Object(
 			{
@@ -278,6 +308,8 @@ export interface XcshApiToolDetails {
 	replacementId?: string;
 	replacementStage?: string;
 	replacementRequests?: { method: string; path: string; status?: number; requestId: string }[];
+	watch?: TelemetryWatchResult;
+	watchJobId?: string;
 	status: number;
 	url: string;
 	method: string;
@@ -1234,7 +1266,12 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return true;
 	}
 
-	async execute(toolCallId: string, params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
+	async execute(
+		toolCallId: string,
+		params: XcshApiParams,
+		signal?: AbortSignal,
+		onUpdate?: AgentToolUpdateCallback<XcshApiToolDetails>,
+	): Promise<XcshApiResult> {
 		const admitted = currentContextExecution() !== undefined;
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		const scope = this.#readScope;
@@ -1286,6 +1323,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					params.traffic?.namespace,
 					params.trace?.namespace,
 					params.audit?.namespace,
+					params.watch?.namespace,
 				].some(namespace => namespace !== undefined && namespace !== scope.namespace))
 		) {
 			scope.blocked();
@@ -1294,6 +1332,12 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return runWithContextExecution(snapshot, async () => {
 			const validate = admitted || snapshot.delegatedTenant !== undefined;
 			const relativeWindow = lastHourAuditWindow(this.session.getActiveHumanInput?.());
+			if (params.watch !== undefined) {
+				const { watch, method, contextName, ...options } = params;
+				if (method !== "POST" || Object.values(options).some(value => value !== undefined))
+					return this.#errorResult("Use watch with method POST and an optional contextName.");
+				return this.#watchTelemetry(watch, contextName, snapshot, validate, signal, onUpdate);
+			}
 			if (params.traffic !== undefined) {
 				const { traffic, method, contextName, ...options } = params;
 				if (method !== "POST" || Object.values(options).some(value => value !== undefined)) {
@@ -1377,7 +1421,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			try {
 				const readSignal =
 					controller && signal ? AbortSignal.any([controller.signal, signal]) : (controller?.signal ?? signal);
-				result = await this.#execute(params, validate, readSignal, relativeWindow !== undefined);
+				result = await this.#execute(params, validate, readSignal, {
+					requiresTypedAudit: relativeWindow !== undefined,
+				});
 			} finally {
 				if (controller) this.#pendingScopedReads.delete(toolCallId);
 			}
@@ -1506,11 +1552,91 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return { content: [{ type: "text", text: JSON.stringify(result) }], details: undefined };
 	}
 
+	async #watchTelemetry(
+		watch: NonNullable<XcshApiParams["watch"]>,
+		contextName: string | undefined,
+		snapshot: ContextExecutionSnapshot,
+		validate: boolean,
+		signal?: AbortSignal,
+		onUpdate?: AgentToolUpdateCallback<XcshApiToolDetails>,
+	): Promise<XcshApiResult> {
+		const env = snapshot.environment;
+		const method = "POST" as const;
+		const error = validateTelemetryWatch(watch);
+		if (error) return this.#errorResult(error);
+		if (
+			!contextExecutionScope(snapshot) ||
+			!env[XCSH_API_TOKEN] ||
+			watch.namespace !== env[XCSH_NAMESPACE] ||
+			(contextName !== undefined && contextName !== env[XCSH_CONTEXT_NAME])
+		)
+			return this.#errorResult("Select the watch's XC context and namespace before starting it.");
+		const manager = this.session.asyncJobManager;
+		const background = watch.mode === "background";
+		if (background && (!manager || !this.session.settings.get("async.enabled")))
+			return this.#errorResult("Background watches require async.enabled. A foreground watch is available.");
+		const owner = this.session.getSessionId?.();
+		const isCurrent = () =>
+			owner === this.session.getSessionId?.() && isCurrentXcshExecution(this.session.settings, snapshot);
+		const contextService = await this.#getContextService?.();
+		const makeResult = (text: string, facts: { watch?: TelemetryWatchResult; watchJobId?: string }): XcshApiResult =>
+			this.#maskOutput({
+				content: [{ type: "text", text }],
+				details: { method, url: "", status: 0, requestId: "", ...facts },
+			});
+		const run = async (runSignal?: AbortSignal, report?: (result: TelemetryWatchResult) => void) => {
+			const scopeChange = new AbortController();
+			const onContextChange = () => {
+				if (!isCurrent()) scopeChange.abort();
+			};
+			contextService?.onContextChange(onContextChange);
+			try {
+				return await watchXcTelemetry(watch, {
+					isCurrent: () => !scopeChange.signal.aborted && isCurrent(),
+					signal: runSignal ? AbortSignal.any([runSignal, scopeChange.signal]) : scopeChange.signal,
+					read: async (_source, path, payload, readSignal) => {
+						const response = await this.#execute({ method, path, payload, fresh: true }, validate, readSignal, {
+							literalWatch: true,
+						});
+						return {
+							status: response.details?.status ?? 0,
+							body: xcshReadJsonBody(response),
+							readId: response.details?.requestId,
+						};
+					},
+					onProgress: report,
+				});
+			} finally {
+				contextService?.offContextChange(onContextChange);
+			}
+		};
+		if (signal?.aborted || !isCurrent())
+			return this.#errorResult("The watch scope changed or the turn was cancelled.");
+		if (background && manager) {
+			const jobId = manager.register("telemetry", `${watch.namespace}/${watch.loadBalancer}`, async job => {
+				const result = await run(job.signal, progress => {
+					void job.reportProgress("", { watch: progress });
+				});
+				const text = formatTelemetryWatch(result);
+				await job.reportProgress("", { watch: result });
+				return text;
+			});
+			return makeResult(
+				`Started telemetry watch ${jobId}. Completion will appear separately. Use /stop ${jobId} to cancel.`,
+				{ watchJobId: jobId },
+			);
+		}
+		const result = await run(signal, progress =>
+			onUpdate?.(makeResult(formatTelemetryWatch(progress), { watch: progress })),
+		);
+		return makeResult(formatTelemetryWatch(result), { watch: result });
+	}
+
 	async #execute(
 		params: XcshApiParams,
 		validateAdmitted: boolean,
 		signal?: AbortSignal,
-		requiresTypedAudit = false,
+		execution?: { requiresTypedAudit?: boolean; literalWatch?: boolean },
 	): Promise<XcshApiResult> {
 		const effectivePaths = params.paths?.filter(p => p.trim().length > 0);
 		const requestPaths = effectivePaths?.length ? effectivePaths : params.path ? [params.path] : [];
@@ -1530,7 +1656,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			return this.#errorResult("An expected certificate UID requires one named HTTP load balancer GET.");
 		}
 		if (
-			requiresTypedAudit &&
+			execution?.requiresTypedAudit &&
 			params.method === "POST" &&
 			requestPaths.some(path => isXcshAuditQueryPath(resolvePath(path), apiBase || undefined))
 		) {
@@ -1729,7 +1855,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			method: params.method,
 			headers,
 			signal: fetchSignal,
-			...(params.method !== "GET" && !query && { redirect: "manual" }),
+			...((execution?.literalWatch || (params.method !== "GET" && !query)) && { redirect: "manual" }),
 		};
 
 		let resolvedPayload: string | undefined;
@@ -1738,7 +1864,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			const payloadJson = JSON.stringify(
 				configurationWritePayload(params.method, resolvedDisplayPath, params.payload),
 			);
-			const resolved = this.#contextEnv.resolvePayloadVars(payloadJson);
+			const resolved = execution?.literalWatch ? payloadJson : this.#contextEnv.resolvePayloadVars(payloadJson);
 			init.body = resolved;
 			resolvedPayload = resolved;
 		}
@@ -1815,16 +1941,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			});
 		const assertCurrent = () => {
 			signal?.throwIfAborted();
-			const current = captureNextContextExecution(this.session.settings);
-			const expected = admitted.environment;
-			if (
-				current.authority !== admitted.authority ||
-				current.delegatedTenant?.tenantId !== admitted.delegatedTenant?.tenantId ||
-				[XCSH_API_URL, XCSH_API_TOKEN, XCSH_CONTEXT_NAME, XCSH_NAMESPACE].some(
-					key => current.environment[key] !== expected[key],
-				)
-			)
-				throw new Error("The active XC scope changed.");
+			if (!isCurrentXcshExecution(this.session.settings, admitted)) throw new Error("The active XC scope changed.");
 		};
 		const quotaReads: NonNullable<MutationOutcome["quotaReads"]> = [];
 		const createQuota = () =>

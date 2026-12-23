@@ -33,7 +33,7 @@ const NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const RECORD_LIMIT = 5;
 const REFERENCE_LIMIT = 6;
 
-function jsonBody(result: ApiResult) {
+export function xcshReadJsonBody(result: ApiResult) {
 	const block = result.content[0];
 	if (result.isError || block?.type !== "text" || !result.details || result.details.status >= 300) return;
 	return apiFields(parseApiJson(block.text.split("\n\n", 3)[1] ?? ""));
@@ -80,7 +80,7 @@ export async function readXcshRequestTrace(
 			sort: "DESCENDING",
 			scroll: false,
 		});
-		const body = jsonBody(response);
+		const body = xcshReadJsonBody(response);
 		const raw = body?.[field];
 		const total = body?.total_hits === undefined ? NaN : Number(body.total_hits);
 		const rows = Array.isArray(raw) ? raw : [];
@@ -129,7 +129,7 @@ export async function readXcshRequestTrace(
 		const path = `/api/config/namespaces/${ref.namespace}/${ref.kind}/${ref.name}`;
 		const result = await read("GET", path);
 		const retrievedAt = new Date().toISOString();
-		const body = jsonBody(result);
+		const body = xcshReadJsonBody(result);
 		const identity = apiFields(body?.metadata);
 		const verified = identity?.namespace === ref.namespace && identity?.name === ref.name;
 		return {

@@ -602,24 +602,24 @@
       "43928c16"
     ],
     "packages/coding-agent/src/tools/bash-interactive.ts": [
-      "37980795",
-      "cbae545c",
-      "2450a73d",
-      "59dabcd9",
-      "8b3ff75b",
-      "fd7a2b24",
-      "f1b2987d",
-      "55e3e429"
+      "ad7f2716",
+      "d1960bf6",
+      "183d5399",
+      "c80b222d",
+      "8460507b",
+      "4be011c3",
+      "d67b67b0",
+      "97dd93ec"
     ],
     "packages/coding-agent/src/tools/bash.ts": [
-      "4564151e",
-      "5ff17347",
-      "e6f1a696",
-      "d195024c",
-      "28a92105",
-      "ded1a3da",
-      "e0c18338",
-      "201db62e"
+      "bce90926",
+      "2e6e7d3f",
+      "f7a35053",
+      "82a6bc95",
+      "1c44a755",
+      "a402f01e",
+      "81625d80",
+      "dd10ce65"
     ],
     "packages/coding-agent/src/tools/calculator.ts": [
       "eab664e8",
@@ -732,14 +732,14 @@
       "823b9507"
     ],
     "packages/coding-agent/src/tools/xcsh-api-renderer.ts": [
-      "49a92ebf",
-      "26ccbb99",
-      "f5148fb1",
-      "1a2772bb",
-      "c810383a",
-      "2e318c8e",
-      "cce22da9",
-      "1cbe0f30"
+      "972390d2",
+      "91c3c9a0",
+      "18d971c7",
+      "b3371bfd",
+      "7b47530e",
+      "0f61dc70",
+      "c1784b30",
+      "94ba192f"
     ],
     "packages/coding-agent/src/tools/xcsh-context-renderer.ts": [
       "e9b11edb",
@@ -2505,7 +2505,7 @@
     },
     {
       "file": "packages/coding-agent/src/tools/bash.ts",
-      "line": 1061,
+      "line": 1124,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
@@ -2853,19 +2853,19 @@
     },
     {
       "file": "packages/coding-agent/src/tools/xcsh-api-renderer.ts",
-      "line": 720,
+      "line": 753,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/xcsh-api-renderer.ts",
-      "line": 721,
+      "line": 754,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },
     {
       "file": "packages/coding-agent/src/tools/xcsh-api-renderer.ts",
-      "line": 768,
+      "line": 801,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },

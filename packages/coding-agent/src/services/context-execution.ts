@@ -155,6 +155,21 @@ export function captureNextContextExecution(
 	return execution.exit(() => captureContextExecution(settings));
 }
 
+/** Compare the current credentials and scope to an admitted snapshot without using its async-local state. */
+export function isCurrentXcshExecution(
+	settings: Parameters<typeof captureContextExecution>[0],
+	admitted: ContextExecutionSnapshot,
+): boolean {
+	const current = captureNextContextExecution(settings);
+	return (
+		current.authority === admitted.authority &&
+		current.delegatedTenant?.tenantId === admitted.delegatedTenant?.tenantId &&
+		[XCSH_API_URL, XCSH_API_TOKEN, XCSH_CONTEXT_NAME, XCSH_NAMESPACE].every(
+			key => current.environment[key] === admitted.environment[key],
+		)
+	);
+}
+
 /** A validated conversational selection applies to tools admitted after selection. */
 export function recordConversationalContextSelection(settings: Parameters<typeof captureContextExecution>[0]): void {
 	const turn = execution.getStore();

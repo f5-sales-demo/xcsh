@@ -12,6 +12,8 @@
 
 ### Added
 
+- Added interruptible in-turn waits, resumable Bash terminals with `write_stdin`, and bounded XC telemetry watches. Use `/ps` to list terminals and `/stop` to stop a terminal or a named watch ([#6474](https://github.com/f5-sales-demo/xcsh/issues/6474)).
+
 - Added data-only plugin presentation descriptors, shared wrapped tables for tool and Markdown output, complete expanded fallback results, and themed plugin lifecycle messages with readable setup commands ([#4871](https://github.com/f5-sales-demo/xcsh/issues/4871)).
 
 - Added shared host-aware software setup with live management probes, reviewed package-manager routes, checksum-verified per-user archives, and asynchronous CLI/TUI setup preparation ([#4598](https://github.com/f5-sales-demo/xcsh/issues/4598)).

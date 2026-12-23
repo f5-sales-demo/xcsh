@@ -743,19 +743,27 @@ export class CommandController {
 		this.ctx.ui.requestRender();
 	}
 
-	async handleJobsCommand(): Promise<void> {
-		const snapshot = this.ctx.session.getAsyncJobSnapshot({ recentLimit: 5 });
-		if (!snapshot) {
+	async handleJobsCommand(terminalsOnly = false): Promise<void> {
+		const jobs = this.ctx.session.getAsyncJobSnapshot({ recentLimit: 5 });
+		if (!jobs) {
 			this.ctx.showWarning(t("controller.jobs.unavailable"));
 			return;
 		}
 
+		const snapshot = terminalsOnly
+			? { running: jobs.running.filter(job => job.type === "terminal"), recent: [] }
+			: jobs;
+		const title = terminalsOnly ? "Terminal sessions" : t("controller.jobs.title");
 		const now = Date.now();
 		const lineWidth = Math.max(24, Math.min(96, (this.ctx.ui.terminal.columns ?? 100) - 8));
 		let info = "";
 
 		if (snapshot.running.length === 0 && snapshot.recent.length === 0) {
-			await this.showReport(t("controller.jobs.title"), "Current session · empty", t("controller.jobs.noJobs"));
+			await this.showReport(
+				title,
+				"Current session · empty",
+				terminalsOnly ? "No running terminal sessions." : t("controller.jobs.noJobs"),
+			);
 			return;
 		}
 
@@ -776,7 +784,7 @@ export class CommandController {
 		}
 
 		await this.showReport(
-			t("controller.jobs.title"),
+			title,
 			`Current session · ${snapshot.running.length} running · ${snapshot.recent.length} recent`,
 			info.trimEnd(),
 		);

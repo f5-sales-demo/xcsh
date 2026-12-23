@@ -329,3 +329,5 @@ resource "xcsh_virtual_site" "vsite" {
 `terraform import xcsh_http_loadbalancer.lb <namespace>/<lb-name>`
 `terraform import xcsh_virtual_site.vsite <namespace>/<vsite-name>`
 `terraform import xcsh_site_mesh_group.smg system/<smg-name>`
+
+Use `watch` with method POST to repeat a read-only lookup for an exact request ID or path in access logs, security events, or both. Use the active namespace and exact HTTP load balancer. The defaults check immediately and then every 30 seconds for five minutes. Set `mode: "background"` when the user wants to keep working. For both sources, wait for both unless the user wants the first match from either. Report observation order and coverage per source.
