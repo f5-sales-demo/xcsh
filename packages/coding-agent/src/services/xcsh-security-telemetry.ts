@@ -181,10 +181,10 @@ export function securityTelemetryRows(columns: readonly string[], rows: string[]
 	return rows.map(row => columns.map((heading, i) => `${heading}: ${row[i]}`).join(" · ")).join("\n");
 }
 
-export function legacySecurityEventArtifact(text: string): string | undefined {
+export function legacySecurityEventArtifact(text: string): string {
 	const body = apiFields(parseApiJson(text.replace(/^\d{3}[^\n]*\n\n/, "").split("\n\n", 1)[0] ?? ""));
-	if (!body || !Object.hasOwn(body, "events")) return;
 	const page = projectSecurityEvents(body);
+	if (page.returned === undefined) return "Security event records are unavailable in the retained response.";
 	const rows = securityTelemetryRows(SECURITY_EVENT_COLUMNS, page.rows);
 	return [
 		rows || securityEventCoverage(page),

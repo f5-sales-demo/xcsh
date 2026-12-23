@@ -180,19 +180,38 @@ it.each([
 	safe(JSON.stringify(result));
 });
 
-it("projects an older XC event artifact before returning it", async () => {
+it("projects a legacy page by its journaled endpoint and preserves other event artifacts", async () => {
 	const f = await setup(() => Response.json({}));
-	const id = await f
-		.manager()
-		.saveArtifact(
-			`200 OK\n\n${JSON.stringify({ events: [JSON.stringify(event(9))], scroll_id: cursor })}\n\nQuery completed.`,
-			"xcsh_api",
-		);
-	const text = (await f.manager().readToolOutputArtifact(id!, f.manager().getSessionId()))!;
-	safe(text);
-	expect(text).toContain("Request ID: request-9");
-	expect(text).toContain("Signature IDs: 200001001");
-	expect(await f.manager().readToolOutputArtifact(id!, "another-session")).toBeUndefined();
+	const manager = f.manager();
+	const bind = async (route: string, content: string) => {
+		const id = await manager.saveArtifact(content, "xcsh_api");
+		manager.appendMessage({
+			role: "toolResult",
+			toolName: "xcsh_api",
+			toolCallId: `legacy-${id}`,
+			content: [],
+			details: { resolvedPath: route, meta: { truncation: { artifactId: id } } },
+			isError: false,
+			timestamp: Date.now(),
+		});
+		return id!;
+	};
+	const raw = `200 OK\n\n${JSON.stringify({ events: [JSON.stringify(event(9))], scroll_id: cursor })}\n\nQuery completed.`;
+	const id = await bind(path, raw);
+	const unrelated = await bind("/api/data/namespaces/lab/l7_ddos/incidents", raw);
+	const malformed = await bind(path, `200 OK\n\n{${cookie}`);
+	await manager.ensureOnDisk();
+	await manager.close();
+	await f.resume();
+	const read = (id: string) => f.manager().readToolOutputArtifact(id, f.manager().getSessionId());
+	const projected = (await read(id)) ?? "";
+	safe(projected);
+	expect(projected).toContain("Request ID: request-9");
+	expect(projected).toContain("Signature IDs: 200001001");
+	expect(await read(unrelated)).toBe(raw);
+	expect(await read(malformed)).toContain("records are unavailable");
+	safe((await read(malformed)) ?? "");
+	expect(await f.manager().readToolOutputArtifact(id, "another-session")).toBeUndefined();
 });
 
 it("redeems each continuation once and rejects an expired or displaced continuation before any request", async () => {

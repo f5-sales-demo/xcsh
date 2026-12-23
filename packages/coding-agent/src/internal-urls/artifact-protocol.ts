@@ -12,7 +12,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { isEnoent } from "@f5-sales-demo/pi-utils";
-import { legacySecurityEventArtifact } from "../services/xcsh-security-telemetry";
 import type { InternalResource, InternalUrl, ProtocolHandler } from "./types";
 
 export interface ArtifactProtocolOptions {
@@ -91,7 +90,7 @@ export class ArtifactProtocolHandler implements ProtocolHandler {
 		};
 	}
 
-	async #readArtifactFile(artifactsDir: string, id: string): Promise<{ content: string; sourcePath?: string }> {
+	async #readArtifactFile(artifactsDir: string, id: string): Promise<{ content: string; sourcePath: string }> {
 		// Check directory exists and find file matching ID prefix
 		let files: string[];
 		try {
@@ -112,8 +111,6 @@ export class ArtifactProtocolHandler implements ProtocolHandler {
 		}
 
 		const filePath = path.join(artifactsDir, match);
-		const text = await Bun.file(filePath).text();
-		const projected = match.endsWith(".xcsh_api.log") ? legacySecurityEventArtifact(text) : undefined;
-		return projected === undefined ? { content: text, sourcePath: filePath } : { content: projected };
+		return { content: await Bun.file(filePath).text(), sourcePath: filePath };
 	}
 }
