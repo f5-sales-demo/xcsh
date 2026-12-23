@@ -78,13 +78,11 @@ def exchanges(turn):
 class AuditCatalogTests(unittest.TestCase):
     def test_denied_audit_answer_can_explain_the_missing_attribution(self):
         turn = audit_case("audit-39").turns[1]
-        assert all(
-            matches(
-                fact,
-                "The denied query doesn't establish whether a change occurred or who made it.",
-            )
-            for fact in turn.facts
-        )
+        for answer in (
+            "The denied query doesn't establish whether a change occurred or who made it.",
+            "The 403 response establishes neither that a change occurred nor who made it.",
+        ):
+            assert all(matches(fact, answer) for fact in turn.facts)
         assert not all(
             matches(fact, "The query identified who made the change.")
             for fact in turn.facts

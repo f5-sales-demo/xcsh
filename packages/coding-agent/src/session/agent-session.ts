@@ -231,6 +231,7 @@ import { guidanceIntent } from "../services/xc-guidance-intent";
 import {
 	auditEvidenceAnswer,
 	auditInstructionAnswer,
+	followsAuditTurn,
 	NEARBY_AUDIT_UNVERIFIED,
 	nearbyAuditFollowup,
 } from "../services/xcsh-audit-followup";
@@ -5483,7 +5484,9 @@ export class AgentSession {
 				humanQuestion && !localAuditAnswer && !compoundAudit ? this.#prepareNativeRead(humanQuestion) : undefined;
 			const nativeAuditAnswer =
 				localAuditAnswer ??
-				(!nativeRead && nearbyAuditFollowup(auditQuestion) ? NEARBY_AUDIT_UNVERIFIED : undefined);
+				(!nativeRead && nearbyAuditFollowup(auditQuestion) && followsAuditTurn(this.sessionManager)
+					? NEARBY_AUDIT_UNVERIFIED
+					: undefined);
 			const holmes =
 				humanQuestion &&
 				!nativeRead &&

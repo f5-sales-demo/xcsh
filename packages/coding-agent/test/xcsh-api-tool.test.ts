@@ -6,6 +6,7 @@ import { QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import { PersonProfileService } from "../src/person-profile/service";
 import { captureContextExecution, runWithContextExecution } from "../src/services/context-execution";
 import { WHOAMI_PATH } from "../src/services/xcsh-api-paths";
+import { followsAuditTurn } from "../src/services/xcsh-audit-followup";
 import { XcshApiTool } from "../src/tools/xcsh-api";
 
 function mockSession(bashEnv?: Record<string, string>, authority = "environment"): any {
@@ -884,7 +885,8 @@ describe("XcshApiTool", () => {
 		const session = mockSession(env);
 		let human = { text: "Show the audit history for checkout-hc.", timestamp: 1000 };
 		const entry = (message: Record<string, unknown>) => ({ type: "message", message });
-		const branch: Array<{ type: string; message?: Record<string, unknown> }> = [entry({ ...human, role: "user" })];
+		const userEntry = () => entry({ role: "user", content: human.text, timestamp: human.timestamp });
+		const branch: Array<{ type: string; message?: Record<string, unknown> }> = [userEntry()];
 		session.getActiveHumanInput = () => human;
 		session.getSessionManager = () => ({ getSessionId: () => "fixture-journal", getBranch: () => branch });
 		const bodies: unknown[] = [];
@@ -922,6 +924,7 @@ describe("XcshApiTool", () => {
 			} as const;
 			const result = await tool.execute("prior", prior);
 			expect(result.details?.audit?.coverage).toBe("complete");
+			expect(followsAuditTurn(session.getSessionManager())).toBe(false);
 			branch.push(
 				entry({
 					role: "assistant",
@@ -929,6 +932,7 @@ describe("XcshApiTool", () => {
 				}),
 				entry({ role: "toolResult", toolName: "xcsh_api", toolCallId: "prior", isError: false }),
 			);
+			expect(followsAuditTurn(session.getSessionManager())).toBe(true);
 			const question = "What did that account change 15 minutes before and after the 14:10 UTC event?";
 			expect(tool.prepareNearbyRead("What else were they doing around then?")?.arguments.audit.actors).toEqual([
 				"alex@example.test",
@@ -951,7 +955,7 @@ describe("XcshApiTool", () => {
 			});
 			expect((await tool.execute(prepared.id, prepared.arguments)).isError).toBe(true);
 			human = { text: question, timestamp: 2000 };
-			branch.push(entry({ ...human, role: "user" }));
+			branch.push(userEntry());
 			const suggested = {
 				mode: "activity",
 				namespace: "shop",

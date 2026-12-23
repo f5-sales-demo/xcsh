@@ -1,6 +1,7 @@
 import type { SessionEntry, SessionManager } from "../session/session-manager";
 import type { ActiveHumanInput } from "../tools";
 import type { verifiedNearbyAnchor, XcshAuditHistory } from "./xcsh-audit-history";
+import { requestsSystemAudit } from "./xcsh-audit-target";
 
 type NearbyIntent = { sameAccount: boolean; minute?: string };
 type NearbyAnchor = NonNullable<ReturnType<typeof verifiedNearbyAnchor>>;
@@ -120,7 +121,13 @@ function priorAuditTurn(manager: SessionManager, admittedTimestamp?: number) {
 		if (entry.type !== "message") continue;
 		const { message } = entry;
 		if (message.role === "user") {
-			if (current) return { timestamp: message.timestamp, calls, results };
+			if (current) {
+				const question =
+					typeof message.content === "string"
+						? message.content
+						: message.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+				return { timestamp: message.timestamp, question, calls, results };
+			}
 			if (message.timestamp !== admittedTimestamp) return;
 			current = true;
 		} else if (current && message.role === "assistant") {
@@ -137,6 +144,11 @@ function priorAuditTurn(manager: SessionManager, admittedTimestamp?: number) {
 			results.add(message.toolCallId);
 		}
 	}
+}
+
+export function followsAuditTurn(manager: SessionManager): boolean {
+	const prior = priorAuditTurn(manager);
+	return !!prior && (prior.calls.size > 0 || requestsSystemAudit(prior.question));
 }
 
 /** This tool instance records only anchors it obtained from a successful read. */
