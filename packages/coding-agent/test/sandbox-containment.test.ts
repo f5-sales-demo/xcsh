@@ -47,19 +47,19 @@ function realTmp(suffix: string): string {
 }
 
 describe("buildContainmentFence", () => {
-	it("denies parent enumeration while preserving named sibling access on Seatbelt", () => {
+	it("allows parent enumeration and named sibling access on Seatbelt", () => {
 		const home = realTmp("home");
 		const workspace = path.join(home, "GIT", "custA");
 		fs.mkdirSync(workspace, { recursive: true });
 		const fence = buildContainmentFence({ workspace, home });
 
-		// Home and the shared container remain usable by name (#2637). Only the scanning step is refused.
+		// The ordinary parent carries no independent listing restriction.
 		expect(fence.deny).not.toContain(home);
 		expect(fence.deny).not.toContain(path.join(home, "GIT"));
-		expect(fence.denyEnumerate).toContain(path.join(home, "GIT"));
+		expect(fence.denyEnumerate).not.toContain(path.join(home, "GIT"));
 		expect(fence.denyOnSeatbelt).not.toContain(path.join(home, "GIT"));
 		expect(fence.allow).toContain(workspace);
-		expect(fenceVerdict(fence, path.join(home, "GIT"), "enumerate")).toBe("deny");
+		expect(fenceVerdict(fence, path.join(home, "GIT"), "enumerate")).toBe("allow");
 		expect(fenceVerdict(fence, path.join(home, "GIT", "custB", "secret"), "read")).toBe("allow");
 		expect(fenceVerdict(fence, path.join(home, "GIT", "custB", "secret"), "write")).toBe("allow");
 		expect(seatbeltFenceVerdict(fence, path.join(home, "GIT", "custB", "secret"), "read")).toBe("allow");
@@ -112,15 +112,16 @@ describe("buildContainmentFence", () => {
 		expect(fenceVerdict(fence, path.join(fs.realpathSync(os.tmpdir()), "scratch"), "write")).toBe("allow");
 	});
 
-	it("lets an explicit read grant restore parent enumeration", () => {
+	it("preserves an independent private-store restriction on a workspace parent", () => {
 		const home = realTmp("enumeration-override");
 		const parent = path.join(home, "customers");
 		const workspace = path.join(parent, "example-a");
 		fs.mkdirSync(workspace, { recursive: true });
 
-		const defaultFence = buildContainmentFence({ workspace, home });
-		const readGranted = buildContainmentFence({ workspace, home, readOnlyRoots: [parent] });
-		const writeGranted = buildContainmentFence({ workspace, home, writeOnlyRoots: [parent] });
+		const options = { workspace, home, leakRoots: [parent] };
+		const defaultFence = buildContainmentFence(options);
+		const readGranted = buildContainmentFence({ ...options, readOnlyRoots: [parent] });
+		const writeGranted = buildContainmentFence({ ...options, writeOnlyRoots: [parent] });
 
 		expect(fenceVerdict(defaultFence, parent, "enumerate")).toBe("deny");
 		expect(fenceVerdict(readGranted, parent, "enumerate")).toBe("allow");
@@ -356,18 +357,18 @@ describe("buildContainmentFence — the operator's home is theirs (#2637)", () =
 		expect(fence.deny).not.toContain(home);
 	});
 
-	it("refuses scanning the session folder's parent without refusing a named sibling", () => {
+	it("allows listing the workspace parent and using a named sibling", () => {
 		const { home, container, workspace, sibling } = customerSession("sibling");
 		const fence = buildContainmentFence({ workspace, home });
 
-		expect(fenceVerdict(fence, container, "enumerate")).toBe("deny");
+		expect(fenceVerdict(fence, container, "enumerate")).toBe("allow");
 		expect(fenceVerdict(fence, path.join(sibling, "notes.md"), "read")).toBe("allow");
 		expect(fenceVerdict(fence, path.join(sibling, "notes.md"), "write")).toBe("allow");
-		expect(fence.denyEnumerate).toContain(container);
+		expect(fence.denyEnumerate).not.toContain(container);
 		expect(fenceVerdict(fence, path.join(workspace, "mine.md"), "write")).toBe("allow");
 	});
 
-	it("keeps the enumeration deny exact when the workspace is nested deeper", () => {
+	it("allows listing the parent of a deeper workspace", () => {
 		const home = realTmp("nested");
 		const container = path.join(home, "MEDDPICC");
 		const workspace = path.join(container, "CUSTOMER-A", "repo");
@@ -376,7 +377,7 @@ describe("buildContainmentFence — the operator's home is theirs (#2637)", () =
 
 		const fence = buildContainmentFence({ workspace, home });
 
-		expect(fenceVerdict(fence, path.dirname(workspace), "enumerate")).toBe("deny");
+		expect(fenceVerdict(fence, path.dirname(workspace), "enumerate")).toBe("allow");
 		expect(fenceVerdict(fence, path.join(otherTenant, "secret.env"), "read")).toBe("allow");
 		expect(fenceVerdict(fence, path.join(container, "CUSTOMER-A", "sibling-of-repo"), "read")).toBe("allow");
 		expect(fenceVerdict(fence, path.join(workspace, "mine.md"), "write")).toBe("allow");
@@ -660,7 +661,7 @@ describe("buildContainmentFence — review findings", () => {
 		expect(fenceVerdict(fence, path.join(writable, "x"), "read")).toBe("deny");
 	});
 
-	it("denies sibling discovery even when the workspace is outside home", () => {
+	it("allows parent enumeration when the workspace is outside home", () => {
 		const base = realTmp("work");
 		const a = path.join(base, "customer-a");
 		const b = path.join(base, "customer-b");
@@ -668,7 +669,7 @@ describe("buildContainmentFence — review findings", () => {
 		fs.mkdirSync(b);
 		const fence = buildContainmentFence({ workspace: a, home: path.join(base, "unrelated-home") });
 
-		expect(fenceVerdict(fence, base, "enumerate")).toBe("deny");
+		expect(fenceVerdict(fence, base, "enumerate")).toBe("allow");
 		expect(fenceVerdict(fence, path.join(b, "secret"), "read")).toBe("allow");
 		expect(fenceVerdict(fence, path.join(b, "planted"), "write")).toBe("allow");
 		expect(fenceVerdict(fence, path.join(a, "own.md"), "write")).toBe("allow");
@@ -783,7 +784,7 @@ describe("buildContainmentFence — review findings", () => {
 		fs.mkdirSync(sessions, { recursive: true });
 		const fence = buildContainmentFence({ workspace, home, leakRoots: [sessions] });
 
-		expect(fenceVerdict(fence, path.join(home, "GIT"), "enumerate")).toBe("deny");
+		expect(fenceVerdict(fence, path.join(home, "GIT"), "enumerate")).toBe("allow");
 		expect(fenceVerdict(fence, path.join(home, "GIT/custB/secrets.tf"), "read")).toBe("allow");
 		const otherSession = path.join(home, ".xcsh/agent/sessions/other.jsonl");
 		expect(fenceVerdict(fence, sessions, "enumerate")).toBe("deny");
@@ -932,7 +933,7 @@ describe("buildContainmentFence — enumeration isolation is exact", () => {
 		fs.mkdirSync(path.join(container, "globex", "repo"), { recursive: true });
 		const fence = buildContainmentFence({ workspace, home });
 
-		expect(fenceVerdict(fence, path.dirname(workspace), "enumerate")).toBe("deny");
+		expect(fenceVerdict(fence, path.dirname(workspace), "enumerate")).toBe("allow");
 		// Known paths stay under the operator's normal authority.
 		for (const access of ["read", "write"] as const) {
 			expect(fenceVerdict(fence, path.join(container, "globex", "repo", "secrets.tf"), access)).toBe("allow");
@@ -987,8 +988,8 @@ describe("buildContainmentFence — the ancestor walk never denies a temp root",
 				expect(root).not.toBe(realTmpRoot);
 			}
 			expect(fenceVerdict(fence, path.join(realTmpRoot, "other-session.txt"), "read")).toBe("allow");
-			// The workspace's own container cannot be scanned, but a named child is still reachable.
-			expect(fenceVerdict(fence, realContainer, "enumerate")).toBe("deny");
+			// The ordinary workspace parent can be listed and a named child remains reachable.
+			expect(fenceVerdict(fence, realContainer, "enumerate")).toBe("allow");
 			expect(fenceVerdict(fence, path.join(realContainer, "sibling", "x"), "read")).toBe("allow");
 			expect(fenceVerdict(fence, path.join(fs.realpathSync(workspace), "mine.txt"), "write")).toBe("allow");
 		} finally {

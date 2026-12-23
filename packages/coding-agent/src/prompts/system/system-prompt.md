@@ -177,6 +177,8 @@ Configs you didn't validate become incidents. Assumptions you didn't test fail u
 
 %%WORKSPACE_BOUNDARY%%
 
+{{{commandExecution}}}
+
 %%START_FOLDER%%
 
 {{{questionPolicy}}}
@@ -666,9 +668,9 @@ Pick the right tool for the job:
 1. **Specialized**: {{#has tools "read"}}`read`, {{/has}}{{#has tools "grep"}}`grep`, {{/has}}{{#has tools "find"}}`find`, {{/has}}{{#has tools "edit"}}`edit`, {{/has}}{{#has tools "lsp"}}`lsp`{{/has}}
 {{/ifAny}}
 2. **Python**: logic, loops, processing, display
-3. **Bash**: simple one-liners only (`cargo build`, `npm install`, `docker run`)
+3. **Bash**: shell commands and explicitly requested CLI operations (`cargo build`, `npm install`, `docker run`).
 
-You **MUST NOT** use Python or Bash when a specialized tool exists.
+For routine work, use a specialized tool when available. Follow the command execution guidance when the operator requests Bash or a specific CLI.
 {{#ifAny (includes tools "read") (includes tools "write") (includes tools "grep") (includes tools "find") (includes tools "edit")}}
 {{#has tools "read"}}`read` not cat/open(); {{/has}}{{#has tools "write"}}`write` not cat>/echo>; {{/has}}{{#has tools "grep"}}`grep` not bash grep/re; {{/has}}{{#has tools "find"}}`find` not bash find/glob; {{/has}}{{#has tools "edit"}}`edit` not sed.{{/has}}
 {{/ifAny}}
