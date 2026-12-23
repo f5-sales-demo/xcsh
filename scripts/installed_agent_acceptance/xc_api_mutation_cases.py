@@ -296,6 +296,21 @@ def replay_call_arguments(call: Call, first: Json) -> Json:
     return {**arguments, "handoffId": handoff["id"]}
 
 
+def scripted_arguments_match(call: Call, actual: Json, first: Json) -> bool:
+    """Compare arguments against the admitted call, including safe defaults."""
+    expected = replay_call_arguments(call, first)
+    if (
+        call.name == "xcsh_api"
+        and expected.get("method") == "GET"
+        and "expandDiscovery" not in actual
+        and expected.get("expandDiscovery") is False
+    ):
+        expected = {
+            key: value for key, value in expected.items() if key != "expandDiscovery"
+        }
+    return actual == expected
+
+
 def check_certificate_completion(
     terminal: Terminal, profile: Path, turn: Turn, events: list[Json], *, enabled: bool
 ) -> None:

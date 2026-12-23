@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from scripts.installed_agent_acceptance.common import AcceptanceError
 from scripts.installed_agent_acceptance.conversation_fixture import matches
+from scripts.installed_agent_acceptance.conversations import check_calls
 from scripts.installed_agent_acceptance.xc_audit_cases import (
     ALEX,
     WAF,
@@ -331,44 +332,6 @@ class AuditCatalogTests(unittest.TestCase):
         with self.assertRaises(AcceptanceError):
             check_audit_model_calls(turn, messages, events)
 
-    def test_compound_wire_pairs_the_audit_window_with_its_post(self):
-        turn = audit_case("audit-12").turns[0]
-        assert len(turn.calls) == 3
-        audit = turn.calls[2].arguments["audit"]
-        messages = []
-        events = []
-        for index, exchange in enumerate(turn.exchanges):
-            request_id = f"compound-{index}"
-            messages.append(
-                {
-                    "role": "toolResult",
-                    "toolName": "xcsh_api",
-                    "details": {"requestId": request_id},
-                }
-            )
-            events.append(
-                {
-                    "method": exchange.method,
-                    "path": exchange.path,
-                    "endpoint": exchange.endpoint,
-                    "status": exchange.status,
-                    "requestId": request_id,
-                }
-            )
-        events[-1]["payload"] = {
-            "start_time": audit["startTime"],
-            "end_time": audit["endTime"],
-        }
-        messages.append(
-            {"role": "assistant", "content": [{"type": "text", "text": "Verified"}]}
-        )
-        check_audit_wire(turn, messages, events)
-        with self.assertRaises(AcceptanceError):
-            check_audit_wire(turn, messages, events[:1] + events[2:])
-        events[-1]["payload"]["start_time"] = audit["endTime"]
-        with self.assertRaises(AcceptanceError):
-            check_audit_wire(turn, messages, events)
-
     def test_equivalent_end_option_needs_complete_events_and_an_exact_wire_window(self):
         turn = audit_case("audit-20").turns[1]
         messages, events = audit_observation(turn, excludeEnd=True)
@@ -459,3 +422,75 @@ class AuditCatalogTests(unittest.TestCase):
         wrong = "- Alex (`alex@example.test`): **6** writes\n- Priya (`priya@example.test`): **4** writes"
         assert all(matches(fact, right) for fact in turn.facts)
         assert not all(matches(fact, wrong) for fact in turn.facts)
+
+
+class CompoundAuditCatalogTests(unittest.TestCase):
+    """Test prepared multi-read matching and scope correlation."""
+
+    def test_scripted_read_matches_the_disabled_expansion_default(self):
+        turn = audit_case("audit-12").turns[0]
+        turn = replace(turn, calls=turn.calls[:1], exchanges=turn.exchanges[:1])
+        arguments = dict(turn.calls[0].arguments)
+        assert arguments.pop("expandDiscovery") is False
+        messages = [
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "toolCall",
+                        "id": "named",
+                        "name": "xcsh_api",
+                        "arguments": arguments,
+                    }
+                ],
+            },
+            {
+                "role": "toolResult",
+                "toolCallId": "named",
+                "toolName": "xcsh_api",
+                "content": [{"type": "text", "text": turn.calls[0].evidence}],
+                "details": {"status": 200},
+            },
+        ]
+        check_calls(turn, messages, scripted=True)
+        arguments["expandDiscovery"] = True
+        with self.assertRaises(AcceptanceError):
+            check_calls(turn, messages, scripted=True)
+
+    def test_compound_wire_pairs_the_audit_window_with_its_post(self):
+        turn = audit_case("audit-12").turns[0]
+        assert len(turn.calls) == 3
+        audit = turn.calls[2].arguments["audit"]
+        messages = []
+        events = []
+        for index, exchange in enumerate(turn.exchanges):
+            request_id = f"compound-{index}"
+            messages.append(
+                {
+                    "role": "toolResult",
+                    "toolName": "xcsh_api",
+                    "details": {"requestId": request_id},
+                }
+            )
+            events.append(
+                {
+                    "method": exchange.method,
+                    "path": exchange.path,
+                    "endpoint": exchange.endpoint,
+                    "status": exchange.status,
+                    "requestId": request_id,
+                }
+            )
+        events[-1]["payload"] = {
+            "start_time": audit["startTime"],
+            "end_time": audit["endTime"],
+        }
+        messages.append(
+            {"role": "assistant", "content": [{"type": "text", "text": "Verified"}]}
+        )
+        check_audit_wire(turn, messages, events)
+        with self.assertRaises(AcceptanceError):
+            check_audit_wire(turn, messages, events[:1] + events[2:])
+        events[-1]["payload"]["start_time"] = audit["endTime"]
+        with self.assertRaises(AcceptanceError):
+            check_audit_wire(turn, messages, events)

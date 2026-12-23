@@ -58,7 +58,10 @@ from .xc_api_cases import (
     catalog_case,
 )
 from .xc_api_fixture import CatalogFixture
-from .xc_api_mutation_cases import check_certificate_completion, replay_call_arguments
+from .xc_api_mutation_cases import (
+    check_certificate_completion,
+    scripted_arguments_match,
+)
 from .xc_api_prompts import WHO
 from .xc_audit_capture import AuditCapture
 from .xc_audit_cases import (
@@ -167,7 +170,7 @@ def check_calls(
             continue
         if scripted and call.name != "xcsh_tenant_quotas":
             require(
-                arguments == replay_call_arguments(call, results[calls[0]["id"]]),
+                scripted_arguments_match(call, arguments, results[calls[0]["id"]]),
                 "scripted tool arguments differ",
             )
         elif call.name == "xcsh_api":
