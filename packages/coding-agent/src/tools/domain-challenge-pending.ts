@@ -118,34 +118,23 @@ export class DomainChallengePendingTool implements AgentTool<typeof schema, Deta
 						)
 					: undefined;
 			if (action === "repair_status") {
-				if (params.repair || handoffId || jobId || maxMinutes !== undefined)
-					throw new Error("Use repair status with a proposal or replacement ID.");
 				const repairs = workflow.repairs(snapshot);
-				if (params.replacementId && target && !params.proposalId) {
+				const proposal = params.proposalId ? repairs.status(params.proposalId) : undefined;
+				if (proposal) {
+					return result(
+						`Certificate repair ${proposal.outcome?.configuration ?? proposal.state}`,
+						JSON.stringify(proposal, null, 2),
+						{ repair: proposal },
+					);
+				}
+				if (params.replacementId && target) {
 					const repair = await repairs.replacementStatus(target, params.replacementId);
 					return result(`Certificate replacement ${repair.stage}`, JSON.stringify(repair, null, 2), { repair });
 				}
-				if (!params.proposalId || params.replacementId || namespace || name) {
-					throw new Error("Provide a proposal ID, or a replacement ID with its exact namespace and name.");
-				}
-				const repair = repairs.status(params.proposalId);
-				if (!repair) throw new Error("Certificate repair proposal unavailable in the active session and XC scope.");
-				return result(
-					`Certificate repair ${repair.outcome?.configuration ?? repair.state}`,
-					JSON.stringify(repair, null, 2),
-					{ repair },
-				);
+				throw new Error("Provide a current proposal ID, or a replacement ID with its exact namespace and name.");
 			}
 			if (action === "propose_repair") {
-				if (
-					!params.repair ||
-					params.proposalId ||
-					params.replacementId ||
-					handoffId ||
-					!target ||
-					jobId ||
-					maxMinutes !== undefined
-				) {
+				if (!params.repair || !target) {
 					throw new Error("Provide the exact namespace, name and intended repair.");
 				}
 				const repair = await workflow.repairs(snapshot).propose(target, params.repair, signal);

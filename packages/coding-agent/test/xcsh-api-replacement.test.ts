@@ -151,6 +151,35 @@ describe("certificate repair replacement approvals", () => {
 		return proposal;
 	};
 
+	it("uses only the exact target and repair intent for a preview with extra action fields", async () => {
+		current = resource("https_auto_cert");
+		const preview = await certificate.execute("test", {
+			action: "propose_repair",
+			...repairTarget,
+			repair: { kind: "static_response", path: "/health", body: "ready", statusCode: 200 },
+			jobId: "irrelevant-job",
+			handoffId: "irrelevant-handoff",
+			proposalId: "irrelevant-proposal",
+			replacementId: "irrelevant-replacement",
+			maxMinutes: 10,
+		});
+		expect(preview.isError).toBeUndefined();
+		const details = preview.details?.repair;
+		if (!details || !("approval" in details)) throw new Error(JSON.stringify(preview));
+		expect(details.approval).toBe(`Approve certificate repair ${details.id}`);
+		expect(methods).toEqual(["GET"]);
+		const status = await certificate.execute("test", {
+			action: "repair_status",
+			proposalId: details.id,
+			...repairTarget,
+			jobId: "irrelevant-job",
+			handoffId: "irrelevant-handoff",
+			maxMinutes: 10,
+		});
+		expect(status.details?.repair).toMatchObject({ preview: { id: details.id }, state: "proposed" });
+		expect(methods).toEqual(["GET"]);
+	});
+
 	it("applies an approved static response in place without changing the selected listener", async () => {
 		current = resource("https_auto_cert");
 		const result = await certificate.execute("test", {
