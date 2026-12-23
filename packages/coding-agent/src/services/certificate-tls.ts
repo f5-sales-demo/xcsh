@@ -7,9 +7,28 @@ type TlsTarget = {
 	address?: string;
 	status: "verified" | "failed" | "skipped";
 	reason?: string;
+	retryable?: boolean;
 	validFrom?: string;
 	validTo?: string;
 };
+
+const transientConnectErrors = new Set([
+	"ECONNABORTED",
+	"ECONNREFUSED",
+	"ECONNRESET",
+	"EHOSTUNREACH",
+	"ENETUNREACH",
+	"EPIPE",
+	"ETIMEDOUT",
+	"ERR_SSL_UNEXPECTED_EOF_WHILE_READING",
+]);
+
+export function shouldRetryCertificateTls(targets: readonly TlsTarget[]): boolean {
+	return (
+		targets.some(target => target.retryable) &&
+		!targets.some(target => target.status === "failed" && !target.retryable)
+	);
+}
 
 function handshake(host: string, address: string, port: number, signal: AbortSignal): Promise<TlsTarget> {
 	signal.throwIfAborted();
@@ -22,7 +41,13 @@ function handshake(host: string, address: string, port: number, signal: AbortSig
 			rejectUnauthorized: true,
 		});
 		const abort = () => {
-			resolve({ host, address, status: "failed", reason: "TLS handshake timed out or was interrupted" });
+			resolve({
+				host,
+				address,
+				status: "failed",
+				reason: "TLS handshake timed out or was interrupted",
+				retryable: !signal.aborted,
+			});
 			socket.destroy();
 		};
 		bounded.addEventListener("abort", abort, { once: true });
@@ -39,9 +64,23 @@ function handshake(host: string, address: string, port: number, signal: AbortSig
 			resolve({ host, address, status: verified ? "verified" : "failed", validFrom, validTo });
 		});
 		socket.once("error", (error: NodeJS.ErrnoException) =>
-			resolve({ host, address, status: "failed", reason: error.code ?? "TLS handshake failed" }),
+			resolve({
+				host,
+				address,
+				status: "failed",
+				reason: error.code ?? "TLS handshake failed",
+				retryable: error.code !== undefined && transientConnectErrors.has(error.code),
+			}),
 		);
-		socket.once("close", () => resolve({ host, address, status: "failed", reason: "TLS connection closed" }));
+		socket.once("close", () =>
+			resolve({
+				host,
+				address,
+				status: "failed",
+				reason: "TLS connection closed",
+				retryable: !signal.aborted,
+			}),
+		);
 	});
 }
 
@@ -88,7 +127,12 @@ export async function verifyCertificateTls(
 					publicAddresses.slice(0, 4).map(({ address }) => handshake(host, address, port, signal)),
 				);
 				if (!addresses.length)
-					targets.push({ host, status: "skipped", reason: "DNS returned no usable addresses" });
+					targets.push({
+						host,
+						status: "skipped",
+						reason: "DNS returned no usable addresses",
+						retryable: !signal.aborted,
+					});
 				if (targets.length < addresses.length)
 					targets.push({ host, status: "skipped", reason: "Non-public addresses or address coverage limit" });
 				return targets;

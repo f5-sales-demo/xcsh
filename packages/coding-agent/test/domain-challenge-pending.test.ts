@@ -169,6 +169,178 @@ describe("certificate session workflow", () => {
 		manager.dispose();
 	});
 
+	it("rechecks transient public TLS after issuance and retains both observations", async () => {
+		let probes = 0;
+		let reads = 0;
+		const { workflow, snapshot, manager } = harness({
+			request: async () => {
+				reads++;
+				return response(200, state("CertificateValid"));
+			},
+			tls: async () =>
+				++probes === 1
+					? [{ host, status: "failed", reason: "ECONNRESET", retryable: true }]
+					: [{ host, status: "verified" }],
+		});
+		try {
+			const job = workflow.start(snapshot, workflow.resolve(snapshot, target), 3)!;
+			await manager.waitForAll();
+			const result = workflow.job(snapshot, job.id)?.resultDetails?.certificate as CertificateResult;
+			expect(reads).toBe(2);
+			expect(result).toMatchObject({
+				status: "valid",
+				elapsedSeconds: 60,
+				tls: [{ host, status: "verified" }],
+				tlsHistory: [
+					{ elapsedSeconds: 0, targets: [{ host, status: "failed", reason: "ECONNRESET" }] },
+					{ elapsedSeconds: 60, targets: [{ host, status: "verified" }] },
+				],
+			});
+		} finally {
+			manager.dispose();
+		}
+	});
+
+	it("revalidates the public listener before retrying TLS for the same UID", async () => {
+		let probes = 0;
+		let reads = 0;
+		const { workflow, snapshot, manager } = harness({
+			request: async () => {
+				const resource = state("CertificateValid");
+				if (++reads === 1) return response(200, resource);
+				const { advertise_on_public_default_vip, ...spec } = resource.spec;
+				return response(200, { ...resource, spec: { ...spec, do_not_advertise: {} } });
+			},
+			tls: async () => {
+				probes++;
+				return [{ host, status: "failed", reason: "ECONNRESET", retryable: true }];
+			},
+		});
+		try {
+			const job = workflow.start(snapshot, workflow.resolve(snapshot, target), 3)!;
+			await manager.waitForAll();
+			expect(workflow.job(snapshot, job.id)?.resultDetails?.certificate).toMatchObject({ status: "changed" });
+			expect(probes).toBe(1);
+			expect(reads).toBe(2);
+		} finally {
+			manager.dispose();
+		}
+	});
+
+	it("keeps confirmed issuance when public TLS stays unavailable until the deadline", async () => {
+		const { workflow, snapshot, manager } = harness({
+			request: async () => response(200, state("CertificateValid")),
+			tls: async () => [{ host, status: "failed", reason: "ECONNRESET", retryable: true }],
+		});
+		try {
+			const job = workflow.start(snapshot, workflow.resolve(snapshot, target), 2)!;
+			await manager.waitForAll();
+			const result = workflow.job(snapshot, job.id)?.resultDetails?.certificate as CertificateResult;
+			expect(result).toMatchObject({
+				status: "valid",
+				attempts: 2,
+				elapsedSeconds: 120,
+				tls: [{ host, status: "failed" }],
+			});
+			expect(result.next).toContain("deadline");
+		} finally {
+			manager.dispose();
+		}
+	});
+
+	it("keeps issuance and TLS evidence if the last named read is temporarily unavailable", async () => {
+		let reads = 0;
+		let probes = 0;
+		const { workflow, snapshot, manager } = harness({
+			request: async () => (++reads === 1 ? response(200, state("CertificateValid")) : response(503)),
+			tls: async () => {
+				probes++;
+				return [{ host, status: "failed", reason: "ECONNRESET", retryable: true }];
+			},
+		});
+		try {
+			const job = workflow.start(snapshot, workflow.resolve(snapshot, target), 2)!;
+			await manager.waitForAll();
+			expect(workflow.job(snapshot, job.id)?.resultDetails?.certificate).toMatchObject({
+				status: "valid",
+				attempts: 2,
+				timeline: [{ state: "CertificateValid" }, { state: "XC HTTP 503" }],
+				tls: [{ reason: "ECONNRESET" }],
+				next: expect.stringContaining("deadline"),
+			});
+			expect(probes).toBe(1);
+		} finally {
+			manager.dispose();
+		}
+	});
+
+	it("stops on a permanent TLS verification error even if another target failed transiently", async () => {
+		const { workflow, snapshot, manager } = harness({
+			request: async () => response(200, state("CertificateValid")),
+			tls: async () => [
+				{ host, status: "failed", reason: "ECONNRESET", retryable: true },
+				{ host, status: "failed", reason: "ERR_TLS_CERT_ALTNAME_INVALID" },
+			],
+		});
+		try {
+			const job = workflow.start(snapshot, workflow.resolve(snapshot, target), 2)!;
+			await manager.waitForAll();
+			expect(workflow.job(snapshot, job.id)?.resultDetails?.certificate).toMatchObject({
+				status: "valid",
+				attempts: 1,
+				tls: [{ reason: "ECONNRESET" }, { reason: "ERR_TLS_CERT_ALTNAME_INVALID" }],
+			});
+		} finally {
+			manager.dispose();
+		}
+	});
+
+	it("cancels during the TLS retry delay without another named read", async () => {
+		const waiting = Promise.withResolvers<void>();
+		let reads = 0;
+		const { workflow, snapshot, manager, completions } = harness({
+			request: async () => {
+				reads++;
+				return response(200, state("CertificateValid"));
+			},
+			tls: async () => [{ host, status: "failed", reason: "ECONNRESET", retryable: true }],
+			sleep: async (_ms, signal) => {
+				waiting.resolve();
+				return new Promise((_, reject) =>
+					signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+				);
+			},
+		});
+		try {
+			const job = workflow.start(snapshot, workflow.resolve(snapshot, target), 2)!;
+			await waiting.promise;
+			expect(manager.cancel(job.id)).toBe(true);
+			await manager.waitForAll();
+			expect(manager.getJob(job.id)?.status).toBe("cancelled");
+			expect(reads).toBe(1);
+			expect(completions).toEqual([]);
+		} finally {
+			manager.dispose();
+		}
+	});
+
+	it("does not wait on transient TLS during an explicit check", async () => {
+		const { workflow, snapshot, manager } = harness({
+			request: async () => response(200, state("CertificateValid")),
+			tls: async () => [{ host, status: "failed", reason: "ECONNRESET", retryable: true }],
+		});
+		try {
+			expect(await workflow.check(snapshot, workflow.resolve(snapshot, target))).toMatchObject({
+				status: "valid",
+				attempts: 1,
+				elapsedSeconds: 0,
+				tls: [{ status: "failed" }],
+			});
+		} finally {
+			manager.dispose();
+		}
+	});
+
 	it.each(["replacement-uid", ""])("stops when the resource UID becomes %s", async uid => {
 		const { workflow, snapshot, handoff, manager } = harness({
 			request: async () => response(200, state("CertificateValid", uid)),
