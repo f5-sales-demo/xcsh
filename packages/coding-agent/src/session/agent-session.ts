@@ -2524,7 +2524,10 @@ export class AgentSession {
 		const previousPreference = this.settings.inspectScopes("routing.defaultModelFamily").userValue;
 		const previousEditMode = this.#resolveActiveEditMode();
 		const target = models.balanced;
-		const thinking = this.#resolveTargetThinkingLevel(target, ThinkingLevel.Medium);
+		const thinking = this.#resolveTargetThinkingLevel(
+			target,
+			family === ABLITERATION_FAMILY_ID ? ThinkingLevel.High : ThinkingLevel.Medium,
+		);
 		const state = { modelFamily: selection, currentTier: "balanced" as const, downshiftStreak: 0 };
 		let modelChanged = false;
 		try {

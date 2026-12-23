@@ -10,6 +10,7 @@ import {
 	type AbliterationRoute,
 	abliterationFailure,
 	abliterationFetch,
+	abliterationReasoning,
 	isRetiredAbliterationModel,
 } from "../providers/abliteration";
 import type { Model } from "../types";
@@ -31,17 +32,22 @@ export async function listAbliterationModels(apiKey: string, signal?: AbortSigna
 }
 
 function modelThinking(id: string, api: Model["api"]) {
-	if (id === ABLITERATION_DEFAULT_MODEL) {
-		const thinking = createThinkingConfig(["none", "low", "high", "max"], "effort", "max");
+	const frontier = id === ABLITERATION_DEFAULT_MODEL;
+	if (frontier || id === ABLITERATION_FLASH_MODEL || id === ABLITERATION_FLASH_V2_MODEL) {
+		const config = createThinkingConfig(
+			["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+			"effort",
+			frontier ? "max" : "high",
+		);
 		return {
-			...thinking,
-			supportedLevels: thinking.supportedLevels.map(level =>
-				level.effort === "none" ? { ...level, description: "Low reasoning with the trace hidden" } : level,
-			),
+			...config,
+			supportedLevels: config.supportedLevels.map(level => {
+				const { effort, hidden } = abliterationReasoning(id, level.effort, api);
+				if (hidden && effort === "low") return { ...level, description: "Low reasoning with the trace hidden" };
+				return effort === level.effort ? level : { ...level, description: `Uses ${effort} reasoning` };
+			}),
 		};
 	}
-	if (id === ABLITERATION_FLASH_MODEL || id === ABLITERATION_FLASH_V2_MODEL)
-		return createThinkingConfig(["none", "low", "high", "max"], "effort", "high");
 	return createThinkingConfig(
 		api === "openai-responses"
 			? ["none", "minimal", "low", "medium", "high", "xhigh"]

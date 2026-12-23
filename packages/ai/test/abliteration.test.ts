@@ -124,7 +124,12 @@ function modelFor(route: AbliterationRoute) {
 }
 
 test("excludes retired Abliterated Large from all live project catalogs", async () => {
-	const activeIds = ["abliterated-model", "abliterated-model-large-flash", ABLITERATION_DEFAULT_MODEL];
+	const activeIds = [
+		"abliterated-model",
+		"abliterated-model-large-flash",
+		"abliterated-model-large-flash-v2",
+		ABLITERATION_DEFAULT_MODEL,
+	];
 	const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
 		Object.assign(
 			async () =>
@@ -146,6 +151,17 @@ test("excludes retired Abliterated Large from all live project catalogs", async 
 		for (const route of ABLITERATION_ROUTE_IDS) {
 			const catalog = await abliterationModelManagerOptions(route, syntheticKey).fetchDynamicModels?.();
 			expect(catalog?.map(model => model.id)).toEqual(activeIds);
+			const flashV2 = catalog?.find(model => model.id === "abliterated-model-large-flash-v2");
+			expect(flashV2?.thinking).toMatchObject({ defaultLevel: "high" });
+			expect(flashV2?.thinking?.supportedLevels).toContainEqual({
+				effort: "medium",
+				description: "Uses high reasoning",
+			});
+			const largeV2 = catalog?.find(model => model.id === ABLITERATION_DEFAULT_MODEL);
+			expect(largeV2?.thinking?.supportedLevels).toContainEqual({
+				effort: "xhigh",
+				description: "Uses max reasoning",
+			});
 		}
 	} finally {
 		fetchMock.mockRestore();
