@@ -1291,7 +1291,7 @@ jobs:
             "$UAT_HOME/xcsh-installed-agent-evidence" "$UAT_HOME/installed-agent-evidence-recipient.pem"
           public_root="$RUNNER_TEMP/installed-agent-public"
           mkdir -p "$public_root"
-          for phase in fresh upgrade; do
+          for phase in fresh upgrade fresh-model-setup upgrade-model-setup; do
             evidence="$UAT_HOME/xcsh-installed-agent-evidence/$phase"
             if ! sudo test -d "$evidence/receipts"; then continue; fi
             mkdir -p "$public_root/$phase"

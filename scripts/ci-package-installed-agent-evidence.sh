@@ -4,7 +4,7 @@ set -euo pipefail
 # Only ciphertext and the Python harness's allowlisted receipts may be uploaded.
 root=${1:?Evidence root is required}
 recipient=${2:?Evidence recipient certificate is required}
-for phase in fresh upgrade; do
+for phase in fresh upgrade fresh-model-setup upgrade-model-setup; do
   evidence="$root/$phase"
   if [[ ! -d "$evidence/private" ]]; then continue; fi
   staging=$(mktemp -d "$evidence/.encrypt.XXXXXX")

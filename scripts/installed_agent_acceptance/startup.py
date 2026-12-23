@@ -117,32 +117,7 @@ class StartupJourney:
             env["COLORTERM"] = "truecolor"
             contexts = profile / "xdg-config/xcsh/contexts"
             local = cwd / ".xcsh/contexts"
-            if model_setup:
-                env.pop("ANTHROPIC_API_KEY")
-                del args[-4:]
-                qualify_scripted_family(profile, fixture, select_family=True)
-            elif self.case in (
-                "startup-first-run",
-                "startup-quiet",
-            ) or self.case.startswith("startup-login-"):
-                shutil.rmtree(contexts)
-                env.pop("ANTHROPIC_API_KEY")
-                (profile / "config/agent/models.yml").unlink()
-                del args[-4:]
-            else:
-                models_path = profile / "config/agent/models.yml"
-                models = json.loads(models_path.read_text())
-                name = (
-                    "GPT-6.2 Sol"
-                    if self.case == "startup-model-banner"
-                    else MODEL_LABEL
-                )
-                models["providers"]["anthropic"]["modelOverrides"] = {
-                    MODEL_ID: {"name": name}
-                }
-                write_json(models_path, models)
-                if self.case == "startup-model-banner":
-                    args.extend(["--thinking", "high"])
+            self.configure_provider(profile, fixture, env, args)
             project_cases = (
                 ("startup-project", "startup-mixed")
                 if fixture.shared_profiles
@@ -167,7 +142,10 @@ class StartupJourney:
             self.set_environment_case(env, fixture, env_case)
             if self.case == "startup-quiet":
                 args.append("--quiet-startup")
-            if self.case.startswith("startup-resume-"):
+            if (
+                self.case.startswith("startup-resume-")
+                or self.case == "startup-family-focused-card"
+            ):
                 target = self.seed_session(profile, cwd, fixture, local)
                 if self.case != "startup-resume-unbound":
                     args.extend(["--session", str(target)])
@@ -197,6 +175,38 @@ class StartupJourney:
             fixture.close()
         write_json(self.options.output / "receipts" / f"{self.name}.json", receipt)
         return receipt
+
+    def configure_provider(
+        self,
+        profile: pathlib.Path,
+        fixture: Fixture,
+        env: dict[str, str],
+        args: list[str],
+    ) -> None:
+        """Select a synthetic provider profile for the startup case."""
+        contexts = profile / "xdg-config/xcsh/contexts"
+        if self.case in MODEL_SETUP_CASES:
+            env.pop("ANTHROPIC_API_KEY")
+            del args[-4:]
+            qualify_scripted_family(profile, fixture, select_family=True)
+        elif self.case in (
+            "startup-first-run",
+            "startup-quiet",
+        ) or self.case.startswith("startup-login-"):
+            shutil.rmtree(contexts)
+            env.pop("ANTHROPIC_API_KEY")
+            (profile / "config/agent/models.yml").unlink()
+            del args[-4:]
+        else:
+            models_path = profile / "config/agent/models.yml"
+            models = json.loads(models_path.read_text())
+            name = "GPT-6.2 Sol" if self.case == "startup-model-banner" else MODEL_LABEL
+            models["providers"]["anthropic"]["modelOverrides"] = {
+                MODEL_ID: {"name": name}
+            }
+            write_json(models_path, models)
+            if self.case == "startup-model-banner":
+                args.extend(["--thinking", "high"])
 
     @staticmethod
     def set_environment_case(
@@ -235,19 +245,24 @@ class StartupJourney:
                 "title": "Fixture conversation",
                 "titleSource": "user",
             },
-            {
-                "type": "message",
-                "id": "e0000001",
-                "parentId": None,
-                "timestamp": timestamp,
-                "message": {
-                    "role": "user",
-                    "content": "Fixture transcript",
-                    "timestamp": 1,
-                },
-            },
         ]
-        if self.case != "startup-resume-unbound":
+        if self.case == "startup-family-focused-card":
+            messages = self.tool_card_messages()
+        else:
+            messages = [
+                {"role": "user", "content": "Fixture transcript", "timestamp": 1}
+            ]
+        for index, message in enumerate(messages, start=1):
+            entries.append(
+                {
+                    "type": "message",
+                    "id": f"e{index:07d}",
+                    "parentId": f"e{index - 1:07d}" if index > 1 else None,
+                    "timestamp": timestamp,
+                    "message": message,
+                }
+            )
+        if self.case in ("startup-resume-applied", "startup-resume-missing"):
             applied = self.case == "startup-resume-applied"
             if applied and not fixture.shared_profiles:
                 local.mkdir(parents=True)
@@ -290,6 +305,55 @@ class StartupJourney:
             )
         target.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
         return target
+
+    @staticmethod
+    def tool_card_messages() -> list[Json]:
+        """Seed a real transcript tool card without adding a user turn or request."""
+        return [
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "toolCall",
+                        "id": "call_fixture_card",
+                        "name": "bash",
+                        "arguments": {"command": "printf fixture"},
+                    },
+                ],
+                "api": "anthropic-messages",
+                "provider": "anthropic",
+                "model": "claude-sonnet-5-5",
+                "usage": {
+                    "input": 0,
+                    "output": 0,
+                    "cacheRead": 0,
+                    "cacheWrite": 0,
+                    "totalTokens": 0,
+                    "cost": {
+                        "input": 0,
+                        "output": 0,
+                        "cacheRead": 0,
+                        "cacheWrite": 0,
+                        "total": 0,
+                    },
+                },
+                "stopReason": "toolUse",
+                "timestamp": 1,
+            },
+            {
+                "role": "toolResult",
+                "toolCallId": "call_fixture_card",
+                "toolName": "bash",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "\n".join(f"{i:04d}" for i in range(1, 13)),
+                    }
+                ],
+                "isError": False,
+                "timestamp": 2,
+            },
+        ]
 
     def text(self) -> str:
         """Match text across terminal line wraps."""
@@ -455,13 +519,14 @@ class StartupJourney:
         self.verify_model_turns(fixture, profile, "beforeSelection", 0)
 
         self.terminal.send("anthropic")
-        self.capture("selected-family", "Anthropic", "Balanced")
+        self.capture(
+            "selected-family", "Search families: anthropic", "claude-sonnet-5-5"
+        )
         self.terminal.send("\r")
         self.capture(
             "family-applied", "Model family saved.", absent=("Model families",)
         )
         if self.case == "startup-family-focused-card":
-            self.terminal.send("! printf '%04d\\n' {1..12}\r")
             self.capture("collapsed-card", "Show details")
             self.terminal.send("\x1bOS")
             self.terminal.send("\r")
