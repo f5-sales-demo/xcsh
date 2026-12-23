@@ -300633,21 +300633,21 @@ null
 },
 "certificateCustomIssuer": {
 "type": "object",
-"description": "User-selected Example issuer configuration.",
+"description": "User-selected ACME issuer configuration.",
 "title": "Custom Issuer",
 "x-displayname": "Custom Issuer.",
 "x-ves-proto-message": "ves.io.schema.certificate.CustomIssuer",
 "properties": {
 "issuer_ref": {
 "type": "array",
-"description": "Select an existing Example issuer or create a new one.",
+"description": "Select an existing ACME issuer or create a new one.",
 "title": "Issuer Reference",
 "minItems": 1,
 "maxItems": 1,
 "items": {
 "$ref": "#/components/schemas/ioschemaObjectRefType"
 },
-"x-displayname": "Example Issuer.",
+"x-displayname": "ACME Issuer.",
 "x-ves-required": "true",
 "x-ves-validation-rules": {
 "ves.io.schema.rules.message.required": "true",
@@ -300659,7 +300659,7 @@ null
 "ves.io.schema.rules.repeated.max_items": "1",
 "ves.io.schema.rules.repeated.min_items": "1"
 },
-"x-f5xc-description-short": "Select an existing Example issuer or create a new one.",
+"x-f5xc-description-short": "Select an existing ACME issuer or create a new one.",
 "x-f5xc-constraints": {
 "constraintType": "array",
 "category": "discovery",
@@ -300680,7 +300680,7 @@ null
 }
 }
 },
-"x-f5xc-description-short": "User-selected Example issuer configuration.",
+"x-f5xc-description-short": "User-selected ACME issuer configuration.",
 "x-f5xc-minimum-configuration": {
 "description": "Minimum configuration for certificateCustomIssuer",
 "required_fields": [
@@ -716520,7 +716520,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -716860,7 +716860,7 @@ null
 "source": "estimate"
 }
 },
-"x-displayname": "Example Issuer.",
+"x-displayname": "ACME Issuer.",
 "x-ves-proto-service": "ves.io.schema.acme_issuer.API",
       "x-ves-proto-service-type": "AUTO_CRUD_PUBLIC"
 },
@@ -717099,13 +717099,13 @@ null
 "source": "estimate"
 }
 },
-"x-displayname": "Example Issuer.",
+"x-displayname": "ACME Issuer.",
 "x-ves-proto-service": "ves.io.schema.acme_issuer.API",
       "x-ves-proto-service-type": "AUTO_CRUD_PUBLIC"
 },
 "/api/config/namespaces/{namespace}/acme_issuers": {
       "get": {
-"summary": "List Example Issuer.",
+"summary": "List ACME Issuer.",
 "description": "List the set of example_issuer in a namespace.",
 "operationId": "ves.io.schema.acme_issuer.API.List",
       "responses": {
@@ -717343,7 +717343,7 @@ null
 "source": "estimate"
 }
 },
-"x-displayname": "Example Issuer.",
+"x-displayname": "ACME Issuer.",
 "x-ves-proto-service": "ves.io.schema.acme_issuer.API",
       "x-ves-proto-service-type": "AUTO_CRUD_PUBLIC"
 },
@@ -717582,7 +717582,7 @@ null
 }
 },
 "delete": {
-"summary": "DELETE Example Issuer.",
+"summary": "DELETE ACME Issuer.",
 "description": "DELETE the specified example_issuer.",
 "operationId": "ves.io.schema.acme_issuer.API.Delete",
       "responses": {
@@ -717817,7 +717817,7 @@ null
 "source": "estimate"
 }
 },
-"x-displayname": "Example Issuer.",
+"x-displayname": "ACME Issuer.",
 "x-ves-proto-service": "ves.io.schema.acme_issuer.API",
       "x-ves-proto-service-type": "AUTO_CRUD_PUBLIC"
 },
@@ -721265,7 +721265,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -721341,7 +721341,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -721433,7 +721433,7 @@ null
 "items": {
 "$ref": "#/components/schemas/schemaObjectRefType"
 },
-"x-displayname": "Fallback Example Issuer.",
+"x-displayname": "Fallback ACME Issuer.",
 "x-ves-validation-rules": {
 "ves.io.schema.rules.repeated.max_items": "1"
 },
@@ -721564,7 +721564,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -721703,7 +721703,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -721800,7 +721800,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -721985,7 +721985,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -722077,7 +722077,7 @@ null
 "items": {
 "$ref": "#/components/schemas/schemaObjectRefType"
 },
-"x-displayname": "Fallback Example Issuer.",
+"x-displayname": "Fallback ACME Issuer.",
 "x-ves-validation-rules": {
 "ves.io.schema.rules.repeated.max_items": "1"
 },
@@ -722208,7 +722208,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -722290,7 +722290,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -722628,7 +722628,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -722702,7 +722702,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -722734,7 +722734,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -722826,7 +722826,7 @@ null
 "items": {
 "$ref": "#/components/schemas/schemaObjectRefType"
 },
-"x-displayname": "Fallback Example Issuer.",
+"x-displayname": "Fallback ACME Issuer.",
 "x-ves-validation-rules": {
 "ves.io.schema.rules.repeated.max_items": "1"
 },
@@ -722957,7 +722957,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -722967,7 +722967,7 @@ null
 },
 "example_issuerStatusObject": {
 "type": "object",
-"title": "Status for Example Issuer",
+"title": "Status for ACME Issuer",
 "x-displayname": "Status",
 "x-ves-proto-message": "ves.io.schema.example_issuer.StatusObject",
 "properties": {
@@ -723038,7 +723038,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -723073,7 +723073,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -723158,7 +723158,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -723257,7 +723257,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -723516,7 +723516,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -723751,7 +723751,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -723800,7 +723800,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -723889,7 +723889,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -723971,7 +723971,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -724039,7 +724039,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -724314,7 +724314,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -724592,7 +724592,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -724803,7 +724803,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -725079,7 +725079,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -725396,7 +725396,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -725438,7 +725438,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -725551,7 +725551,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -725879,7 +725879,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -726067,7 +726067,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -726591,7 +726591,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -728109,7 +728109,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -728173,7 +728173,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -728250,7 +728250,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -728286,7 +728286,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -728365,7 +728365,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -728402,7 +728402,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -729257,7 +729257,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -729352,7 +729352,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -729394,7 +729394,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -729533,7 +729533,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -729600,7 +729600,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -729655,7 +729655,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -729731,7 +729731,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -729831,7 +729831,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -729875,7 +729875,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -729954,7 +729954,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -730263,7 +730263,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -730352,7 +730352,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -730578,7 +730578,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
@@ -730631,7 +730631,7 @@ null
 "recommendation": {
 "primary": "custom",
 "alternatives": [],
-"rationale": "Namespace-scoped Example issuer configuration; placement is advisory"
+"rationale": "Namespace-scoped ACME issuer configuration; placement is advisory"
 },
 "classification": {
 "category": "certificate",
