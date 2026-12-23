@@ -148,6 +148,63 @@ describe("SelectorController native login lifecycle", () => {
 		expect(emit).toHaveBeenCalledWith({ type: "user_prompt_end", kind: "select" });
 	});
 
+	it.each([false, true])("advances startup after successful login (family already active: %s)", async activeFamily => {
+		const components: Array<{ handleInput?(key: string): void }> = [];
+		const login = vi.fn(async () => undefined);
+		const initializeModelFamily = vi.fn(async () => undefined);
+		const finish = vi.fn();
+		const ctx = {
+			hasActiveLlmProvider: () => false,
+			editor: {},
+			editorContainer: {
+				clear: () => components.splice(0),
+				addChild: (component: (typeof components)[number]) => components.push(component),
+			},
+			session: {
+				sessionId: "fixture",
+				initializeModelFamily,
+				getModelPickerStatus: () => ({ family: activeFamily ? "litellm/openai" : undefined }),
+				modelRegistry: {
+					authStorage: { has: () => false, hasAuth: () => false, login },
+					getApiKeyForProvider: vi.fn(async () => undefined),
+					getProviderInventory: () => [],
+					getConfiguredProviderIds: () => new Set(),
+					getProviderAccessState: (provider: string) => ({
+						provider,
+						configured: false,
+						status: "unconfigured",
+						catalogFreshness: "none",
+						selectable: login.mock.calls.length > 0,
+					}),
+					getProviderPickerMetadata: () => undefined,
+					refreshProvider: vi.fn(async () => undefined),
+				},
+			},
+			oauthManualInput: new OAuthManualInputManager(),
+			ui: { terminal: { rows: 24 }, requestRender: vi.fn(), setFocus: vi.fn() },
+			showStatus: vi.fn(),
+			showError: vi.fn(),
+			showHookCustom: confirmReviewedAction,
+		} as unknown as InteractiveModeContext;
+		const controller = new SelectorController(ctx);
+		const familyPicker = spyOn(controller, "showModelSelector").mockImplementation(() => {});
+		await controller.showModelSetup("/login", finish);
+		const selector = components[0]!;
+		for (const character of "google-antigravity") selector.handleInput?.(character);
+		selector.handleInput?.("\r");
+		await Bun.sleep(0);
+
+		expect(login).toHaveBeenCalledTimes(1);
+		expect(initializeModelFamily).toHaveBeenCalledWith(true);
+		if (activeFamily) {
+			expect(familyPicker).not.toHaveBeenCalled();
+			expect(finish).toHaveBeenCalledTimes(1);
+		} else {
+			expect(familyPicker).toHaveBeenCalledWith(expect.objectContaining({ initialProvider: "google-antigravity" }));
+			expect(finish).not.toHaveBeenCalled();
+		}
+	});
+
 	it("opens the catalog from /model and restores both pickers after backing out", async () => {
 		const fixture = providerSelectorFixture();
 		const editorContainer = {

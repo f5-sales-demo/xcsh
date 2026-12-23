@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import xterm, { type Terminal } from "@xterm/headless";
+import { liteLLMGateway } from "../src/config/litellm-audit";
+import { seedLiteLLMQualifications } from "./helpers/litellm-qualification";
 
 const CLI = resolve(import.meta.dir, "../src/cli.ts");
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
@@ -14,6 +16,7 @@ async function withTranscript(run: (terminal: Terminal, send: (data: string) => 
 	const root = await mkdtemp(join(tmpdir(), "xcsh-transcript-mouse-"));
 	const terminal = new xterm.Terminal({ cols: COLS, rows: ROWS, allowProposedApi: true });
 	let keyboardReady = false;
+	let gateway: Bun.Server<undefined> | undefined;
 	// The CLI enables the xterm fallback after its initial input-probe window.
 	terminal.parser.registerCsiHandler({ prefix: ">", final: "m" }, params => {
 		if (params[0] === 4 && params[1] === 2) keyboardReady = true;
@@ -62,6 +65,31 @@ async function withTranscript(run: (terminal: Terminal, send: (data: string) => 
 			join(agentDir, "config.yml"),
 			'marketplace:\n  autoUpdate: "off"\nstartup:\n  checkUpdate: false\n',
 		);
+		const modelIds = ["gpt-6-luna", "gpt-5.6-terra", "gpt-6.2-sol"];
+		gateway = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch(request) {
+				if (new URL(request.url).pathname === "/v1/models") {
+					return Response.json({ data: modelIds.map(id => ({ id })) });
+				}
+				return new Response(null, { status: 404 });
+			},
+		});
+		const baseUrl = new URL("/v1", gateway.url).href;
+		const apiKey = "synthetic-transcript-key";
+		seedLiteLLMQualifications(agentDir, liteLLMGateway(baseUrl, apiKey, { catalog: baseUrl }), modelIds, {
+			transport: "openai-completions",
+		});
+		await Bun.write(
+			join(agentDir, "models.yml"),
+			JSON.stringify({
+				configVersion: 2,
+				providers: {
+					litellm: { baseUrl, api: "openai-completions", apiKey, discovery: { type: "openai-compat", baseUrl } },
+				},
+			}),
+		);
 		await Bun.write(sessionFile, `${entries.map(entry => JSON.stringify(entry)).join("\n")}\n`);
 		const child = Bun.spawn(
 			[
@@ -69,6 +97,8 @@ async function withTranscript(run: (terminal: Terminal, send: (data: string) => 
 				CLI,
 				"--session",
 				sessionFile,
+				"--model-family",
+				"litellm/openai",
 				"--no-extensions",
 				"--no-skills",
 				"--no-lsp",
@@ -115,6 +145,7 @@ async function withTranscript(run: (terminal: Terminal, send: (data: string) => 
 			child.terminal?.close();
 		}
 	} finally {
+		await gateway?.stop(true);
 		terminal.dispose();
 		await rm(root, { recursive: true, force: true });
 	}

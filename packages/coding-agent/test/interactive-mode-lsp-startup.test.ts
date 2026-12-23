@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { Agent, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import type { Model } from "@f5-sales-demo/pi-ai";
 import { Text } from "@f5-sales-demo/pi-tui";
+import { setKittyProtocolActive } from "@f5-sales-demo/pi-tui/keys";
 import { registerLocales, TempDir } from "@f5-sales-demo/pi-utils";
 import { locales } from "../src/locales/index";
 import { fixtureContextId, saveContextFixture } from "./context-fixture";
@@ -199,35 +200,65 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(inspect).toHaveBeenCalledTimes(1);
 	});
 
-	it("preserves a blocked draft and replaces the discovery hint with one recovery action", async () => {
+	it("locks restored drafts during discovery and requires a fresh Enter after setup", async () => {
 		familyState(undefined, undefined, undefined, true);
-		await mode.init(contextGuidance());
+		mode.editor.setText("keep this draft");
+		vi.spyOn(session.sessionManager, "readDraftSnapshot").mockResolvedValue(mode.imageDraft.snapshot());
+		mode.editor.setText("");
+		const discovery = Promise.withResolvers<void>();
+		vi.spyOn(session, "initializeModelFamily").mockReturnValue(discovery.promise);
+		const inputReady = Promise.withResolvers<void>();
+		await mode.init(contextGuidance(), inputReady.promise);
+		const input = mode.getUserInput();
+		inputReady.resolve();
 		expect(render()).toContain("Checking model families…");
 		expect(render()).not.toContain("/context");
-		const input = mode.getUserInput();
-		mode.editor.setText("keep this draft");
-		mode.editor.handleInput("\r");
-		await Bun.sleep(0);
+		for (const key of ["x", "\x1b[200~pasted text\x1b[201~", "\x16", "\r"]) mode.editor.handleInput(key);
 		expect(mode.editor.getText()).toBe("keep this draft");
+
 		familyState(undefined, "Choose a model family.", "/model");
-		expect(render().match(/Choose a model family\./g)).toHaveLength(1);
-		expect(render()).toContain("/model");
+		discovery.resolve();
+		await Bun.sleep(0);
+		expect(render()).toContain("Model families");
+		expect(mode.editor.focused).toBe(false);
+		mode.editorContainer.children[0].handleInput?.("\x1b");
+		expect(render()).toContain("Model setup required · Enter to reopen setup · Ctrl+D to quit");
 		expect(render()).not.toContain("/context");
+		for (const key of ["x", "\x1b[200~pasted text\x1b[201~"]) mode.editor.handleInput(key);
+		expect(mode.editor.getText()).toBe("keep this draft");
+
+		mode.editor.handleInput("\r");
+		expect(mode.editor.focused).toBe(false);
 		familyState("litellm/openai");
+		mode.editorContainer.children[0].handleInput?.("\x1b");
 		expect(render()).toContain("Optional F5 XC setup · /context");
-		expect(render()).not.toContain("Choose a model family.");
+		setKittyProtocolActive(true);
+		try {
+			mode.editor.handleInput("\x1b[13;1:2u");
+		} finally {
+			setKittyProtocolActive(false);
+		}
+		expect(mode.editor.getText()).toBe("keep this draft");
 		mode.editor.handleInput("\r");
 		expect((await input).text).toBe("keep this draft");
 	});
 
-	it("keeps the recovery action available in quiet mode", async () => {
+	it("opens login automatically in quiet mode and lets Ctrl+D exit with a restored draft", async () => {
 		Settings.instance.override("startup.quiet", true);
 		familyState(undefined, "No qualified model family is connected.", "/login");
+		const shutdown = vi.spyOn(mode, "shutdown").mockResolvedValue(undefined);
 		await mode.init(contextGuidance());
+		mode.getUserInput();
+		await Bun.sleep(0);
 		expect(render()).not.toContain("xcsh vtest");
 		expect(render()).not.toContain("/context");
-		expect(render()).toContain("No qualified model family is connected.");
-		expect(render()).toContain("/login");
+		expect(mode.editor.focused).toBe(false);
+		mode.editorContainer.children[0].handleInput?.("\x1b");
+		expect(render()).toContain("Enter to reopen setup");
+		mode.editor.setText("keep this draft");
+		mode.editor.handleInput("\x04");
+		expect(shutdown).toHaveBeenCalledTimes(1);
+		expect(mode.editor.getText()).toBe("keep this draft");
 	});
 
 	it.each(["local", "global"] as const)("skips the saved-choice lookup with an applied %s context", async _source => {

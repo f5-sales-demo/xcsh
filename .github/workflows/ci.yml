@@ -1003,6 +1003,21 @@ jobs:
           --executable "$PWD/packages/coding-agent/binaries/xcsh-linux-x64"
           --output "$RUNNER_TEMP/installed-conversations"
           --backend deterministic --artifact-origin local-build --conversation-matrix
+      - name: Qualify model setup and Enter on the compiled Linux candidate
+        run: >-
+          python3 scripts/installed_agent_e2e.py
+          --executable "$PWD/packages/coding-agent/binaries/xcsh-linux-x64"
+          --output "$RUNNER_TEMP/installed-model-setup"
+          --backend deterministic --artifact-origin local-build
+          --startup-matrix --startup-case startup-family-submit
+          --startup-case startup-family-focused-card
+      - name: Upload compiled model setup receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installed-model-setup-linux-x64
+          path: ${{ runner.temp }}/installed-model-setup/receipts/*.json
+          if-no-files-found: ignore
       - name: Upload compiled conversation receipts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1227,6 +1242,7 @@ jobs:
         env:
           EXPECTED_VERSION: ${{ github.ref_name }}
           RELEASE_ARCH: ${{ matrix.arch }}
+          XCSH_UAT_MODEL_SETUP: "1"
         run: bash scripts/ci-verify-isolated-homebrew.sh
       - name: Prepare writable Homebrew for a standard account
         if: runner.environment != 'self-hosted'
@@ -1263,6 +1279,7 @@ jobs:
             EXPECTED_VERSION="$EXPECTED_VERSION" \
             RELEASE_ARCH="$RELEASE_ARCH" \
             XCSH_UAT_CONVERSATIONS=1 \
+            XCSH_UAT_MODEL_SETUP=1 \
             HOMEBREW_NO_AUTO_UPDATE="$HOMEBREW_NO_AUTO_UPDATE" \
             TMPDIR="$UAT_HOME/tmp" \
             PATH="$UAT_BREW_PREFIX/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
@@ -1274,7 +1291,7 @@ jobs:
             "$UAT_HOME/xcsh-installed-agent-evidence" "$UAT_HOME/installed-agent-evidence-recipient.pem"
           public_root="$RUNNER_TEMP/installed-agent-public"
           mkdir -p "$public_root"
-          for phase in fresh upgrade; do
+          for phase in fresh upgrade fresh-model-setup upgrade-model-setup; do
             evidence="$UAT_HOME/xcsh-installed-agent-evidence/$phase"
             if ! sudo test -d "$evidence/receipts"; then continue; fi
             mkdir -p "$public_root/$phase"

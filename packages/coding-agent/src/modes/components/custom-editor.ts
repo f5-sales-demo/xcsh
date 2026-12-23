@@ -60,7 +60,7 @@ const DEFAULT_ACTION_KEYS: Record<ConfigurableEditorAction, KeyId[]> = {
 export class CustomEditor extends Editor {
 	override inlineMouseTracking = true;
 	#questionRows = 0;
-	onInput?: () => void;
+	onInput?: (data: string) => boolean;
 	onEscape?: () => void;
 	onNavigateBack?: () => void;
 	shouldBypassAutocompleteOnEscape?: () => boolean;
@@ -151,7 +151,7 @@ export class CustomEditor extends Editor {
 	}
 
 	handleInput(data: string): void {
-		this.onInput?.();
+		if (this.onInput?.(data)) return;
 		if (this.inlineQuestion) {
 			this.#lastInputWasQuestion = true;
 			this.inlineQuestion.handleInput(data);

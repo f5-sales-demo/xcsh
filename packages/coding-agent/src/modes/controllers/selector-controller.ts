@@ -103,7 +103,8 @@ class LoginPromptCancelled extends Error {}
 
 interface ProviderSetupOptions {
 	onReturn?: () => void;
-	onConnected?: (provider: string) => void;
+	onConnected?: (provider: string) => void | Promise<void>;
+	onModelApplied?: () => void;
 	initialProvider?: string;
 	status?: string;
 }
@@ -840,7 +841,37 @@ export class SelectorController {
 
 	modelSelectorOpen = false;
 
-	showModelSelector(options?: { initialProvider?: string; onCancel?: () => void }): void {
+	async showModelSetup(action: "/login" | "/model", onFinish: () => void): Promise<void> {
+		const session = this.ctx.session;
+		const sessionId = session.sessionId;
+		const showLogin = () =>
+			this.#showProviderSelector("login", {
+				onReturn: onFinish,
+				onModelApplied: onFinish,
+				onConnected: async provider => {
+					await session.initializeModelFamily(true);
+					if (this.ctx.session !== session || session.sessionId !== sessionId || session.isDisposing) return;
+					if (session.getModelPickerStatus().family) onFinish();
+					else showFamilies(provider);
+				},
+			});
+		const showFamilies = (initialProvider?: string) =>
+			this.showModelSelector({
+				initialProvider,
+				onCancel: onFinish,
+				onApplied: onFinish,
+				onLogin: showLogin,
+			});
+		if (action === "/login") await showLogin();
+		else showFamilies();
+	}
+
+	showModelSelector(options?: {
+		initialProvider?: string;
+		onCancel?: () => void;
+		onApplied?: () => void;
+		onLogin?: () => Promise<void>;
+	}): void {
 		this.modelSelectorOpen = true;
 		this.showSelector(close => {
 			const done = () => {
@@ -888,11 +919,15 @@ export class SelectorController {
 					);
 					if (result === "pending")
 						this.ctx.setHookStatus("model-family", "Model family will save after this turn.");
-					if (current()) done();
+					if (current()) {
+						done();
+						options?.onApplied?.();
+					}
 				},
 				onLogin: () => {
 					done();
-					void this.#showProviderSelector("login", { onReturn: () => this.showModelSelector(options) });
+					if (options?.onLogin) void options.onLogin();
+					else void this.#showProviderSelector("login", { onReturn: () => this.showModelSelector(options) });
 				},
 				onCancel: () => {
 					done();
@@ -923,7 +958,7 @@ export class SelectorController {
 			discoveryError = "The connection could not be verified.";
 		}
 		if (!discoveryError && options.onConnected) {
-			options.onConnected(provider);
+			await options.onConnected(provider);
 			return;
 		}
 		const familyProvider = MODEL_FAMILY_PROVIDERS.some(candidate => candidate.id === provider);
@@ -2351,15 +2386,17 @@ export class SelectorController {
 								closeSelector();
 								const setupOptions = {
 									onReturn: showProviderSelector,
-									onConnected: (provider: string) => {
-										const status = `${getProviderDisplayName(provider)} connected.`;
-										if (onReturn) {
-											this.ctx.showStatus(status);
-											onReturn();
-										} else {
-											void this.#showProviderSelector("login", { initialProvider: provider, status });
-										}
-									},
+									onConnected:
+										options.onConnected ??
+										((provider: string) => {
+											const status = `${getProviderDisplayName(provider)} connected.`;
+											if (onReturn) {
+												this.ctx.showStatus(status);
+												onReturn();
+											} else {
+												void this.#showProviderSelector("login", { initialProvider: provider, status });
+											}
+										}),
 								};
 								if (!(await this.#handleOAuthLogin(selectedProviderId, setupOptions, needsReview)))
 									showProviderSelector();
@@ -2387,7 +2424,11 @@ export class SelectorController {
 								),
 							onChooseModel: selectedProvider => {
 								closeSelector();
-								this.showModelSelector({ initialProvider: selectedProvider, onCancel: showProviderSelector });
+								this.showModelSelector({
+									initialProvider: selectedProvider,
+									onCancel: showProviderSelector,
+									onApplied: options.onModelApplied,
+								});
 							},
 							initialCatalog:
 								mode === "login" &&
