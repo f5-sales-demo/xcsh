@@ -14,6 +14,7 @@ import { namedHttpLoadBalancer } from "./xcsh-api-certificate";
 import { displayApiText } from "./xcsh-api-presentation";
 
 const repairSchema = Type.Union([
+	Type.Object({ kind: Type.Literal("cutover"), replacementName: Type.String() }),
 	Type.Object({ kind: Type.Union([Type.Literal("resume"), Type.Literal("restore")]), replacementId: Type.String() }),
 	Type.Object({
 		kind: Type.Literal("static_response"),
@@ -27,6 +28,7 @@ const repairSchema = Type.Union([
 		kind: Type.Literal("automatic_https"),
 		port: Type.Integer(),
 		recreate: Type.Optional(Type.Boolean()),
+		replacementName: Type.Optional(Type.String()),
 	}),
 ]);
 

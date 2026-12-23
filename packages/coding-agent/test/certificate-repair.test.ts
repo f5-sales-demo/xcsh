@@ -95,3 +95,109 @@ describe("XC certificate repairs", () => {
 		expect(calls.every(call => call.startsWith("GET "))).toBe(true);
 	});
 });
+
+describe("staged HTTP to automatic HTTPS conversion", () => {
+	it("keeps HTTP serving through staging, then requires verified TLS and a separately approved cutover", async () => {
+		const collection = target.path.slice(0, target.path.lastIndexOf("/"));
+		const replacement = "app-https";
+		const replacementPath = `${collection}/${replacement}`;
+		const original = resource();
+		const { https_auto_cert: _auto, ...spec } = original.spec;
+		const sources = new Map<string, Record<string, unknown>>([
+			[target.path, { ...original, spec: { ...spec, http: { port: 80 } } }],
+		]);
+		const actions: string[] = [];
+		let approval: string | undefined;
+		let tls = false;
+		let quotaFull = true;
+		let hostnameConflict = true;
+		const repairs = new CertificateRepairs({
+			tenant: "tenant.example.test",
+			now: () => 1000,
+			human: () => (approval ? { text: approval, timestamp: 1000 } : undefined),
+			checkCreateQuota: async () =>
+				quotaFull
+					? {
+							outcome: "blocked",
+							kind: "http_loadbalancer",
+							observedUsage: 1,
+							limit: 1,
+							acceptedCreates: 0,
+							projectedRemaining: 0,
+							message: "Quota exhausted",
+						}
+					: { outcome: "unknown" },
+			request: async (path, _signal, body, method) => {
+				if (method === "POST") {
+					expect(path).toBe(collection);
+					actions.push("POST");
+					if (hostnameConflict) return { status: 409, body: null, requestId: crypto.randomUUID() };
+					const payload = body as ReturnType<typeof resource>;
+					sources.set(replacementPath, {
+						...payload,
+						system_metadata: { uid: "staged" },
+						resource_version: "staged-version",
+					});
+					throw new Error("Create response lost");
+				}
+				if (method === "DELETE") {
+					expect(path).toBe(target.path);
+					actions.push("DELETE");
+					sources.delete(path);
+					throw new Error("Delete response lost");
+				}
+				return {
+					status: sources.has(path) ? 200 : 404,
+					body: sources.get(path),
+					requestId: crypto.randomUUID(),
+				};
+			},
+			verify: async (named, uid) => {
+				expect([named.path, uid]).toEqual([replacementPath, "staged"]);
+				return { issuance: tls ? "issued" : "pending", publicTls: tls ? "verified" : "skipped" };
+			},
+		});
+		const staging = { kind: "automatic_https" as const, port: 443, replacementName: replacement };
+		const quotaProposal = await repairs.propose(target, staging);
+		approval = quotaProposal.approval;
+		await expect(repairs.apply(quotaProposal.id)).rejects.toThrow("Quota exhausted");
+		expect(actions).toEqual([]);
+		quotaFull = false;
+		const rejected = await repairs.propose(target, staging);
+		approval = rejected.approval;
+		expect(await repairs.apply(rejected.id)).toMatchObject({ configuration: "rejected" });
+		expect(sources.has(target.path)).toBe(true);
+		expect(sources.has(replacementPath)).toBe(false);
+		hostnameConflict = false;
+		actions.length = 0;
+		const stage = await repairs.propose(target, staging);
+		expect(stage).toMatchObject({ strategy: "stage", replacementName: replacement });
+		await expect(repairs.apply(stage.id)).rejects.toThrow("human confirmation");
+		expect(actions).toEqual([]);
+		approval = stage.approval;
+		expect(await repairs.apply(stage.id)).toMatchObject({
+			configuration: "matching_configuration_observed",
+			issuance: "pending",
+		});
+		expect(sources.has(target.path)).toBe(true);
+		const cutover = { kind: "cutover" as const, replacementName: replacement };
+		await expect(repairs.propose(target, cutover)).rejects.toThrow("trusted TLS");
+		tls = true;
+		const preview = await repairs.propose(target, cutover);
+		await expect(repairs.apply(preview.id)).rejects.toThrow("human confirmation");
+		expect(actions).toEqual(["POST"]);
+		approval = preview.approval;
+		sources.set(replacementPath, { ...sources.get(replacementPath), resource_version: "changed" });
+		await expect(repairs.apply(preview.id)).rejects.toThrow("changed");
+		expect(actions).toEqual(["POST"]);
+		const current = await repairs.propose(target, cutover);
+		approval = current.approval;
+		expect(await repairs.apply(current.id)).toMatchObject({
+			configuration: "matching_configuration_observed",
+			issuance: "issued",
+			publicTls: "verified",
+		});
+		expect(actions).toEqual(["POST", "DELETE"]);
+		expect(sources.has(replacementPath)).toBe(true);
+	});
+});

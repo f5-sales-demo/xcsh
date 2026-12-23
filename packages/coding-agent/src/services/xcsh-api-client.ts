@@ -125,23 +125,28 @@ export class XCSHApiClient {
 	}
 
 	/** Certificate workflow transport. Every request is exact, bounded, and sent once. */
-	async certificateRequest(path: string, signal: AbortSignal, payload?: unknown, method?: "PUT") {
+	async certificateRequest(path: string, signal: AbortSignal, payload?: unknown, method?: "PUT" | "POST" | "DELETE") {
 		const loadBalancer = /^\/api\/config\/namespaces\/[a-z0-9_.-]+\/http_loadbalancers\/[a-z0-9_.-]+$/;
 		const zone = "/api/config/dns/namespaces/system/dns_zones/";
 		const group = `${zone}[a-z0-9.-]+/rrsets/[a-z0-9_-]+`;
 		const zoneRead = new RegExp(`^${zone}[a-z0-9.-]+$`);
 		const rrsetRead = new RegExp(`^${group}/[a-z0-9_.-]+/(?:CNAME|TXT)$`);
-		if (
-			path.split("/").some(segment => segment === "." || segment === "..") ||
-			(method === "PUT"
-				? !loadBalancer.test(path) || !payload
-				: payload === undefined
-					? !loadBalancer.test(path.replace(/\/get-dns-info$/, "")) &&
-						!zoneRead.test(path) &&
-						!rrsetRead.test(path)
-					: !new RegExp(`^${group}$`).test(path))
-		)
+		const collection = /^\/api\/config\/namespaces\/[a-z0-9_.-]+\/http_loadbalancers$/;
+		const permitted =
+			method === "PUT"
+				? loadBalancer.test(path) && !!payload
+				: method === "POST"
+					? collection.test(path) && !!payload
+					: method === "DELETE"
+						? loadBalancer.test(path) && payload === undefined
+						: payload === undefined
+							? loadBalancer.test(path.replace(/\/get-dns-info$/, "")) ||
+								zoneRead.test(path) ||
+								rrsetRead.test(path)
+							: new RegExp(`^${group}$`).test(path);
+		if (!permitted || path.split("/").some(segment => segment === "." || segment === "..")) {
 			throw new Error("Unsupported certificate workflow endpoint.");
+		}
 		const requestId = crypto.randomUUID();
 		const response = await this.#jsonOnce(
 			path,
@@ -163,7 +168,7 @@ export class XCSHApiClient {
 
 	async #jsonOnce(
 		path: string,
-		method: "GET" | "POST" | "PUT",
+		method: "GET" | "POST" | "PUT" | "DELETE",
 		body: unknown,
 		signal: AbortSignal | undefined,
 		limit: number,
