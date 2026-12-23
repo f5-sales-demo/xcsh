@@ -11,8 +11,8 @@ describe("context benchmark CLI and aggregation", () => {
 		const options = parseContextBenchmarkArgs([
 			"--profile",
 			"progressive",
-			"--model",
-			"google/gemini-test",
+			"--model-family",
+			"litellm/openai",
 			"--scenario",
 			"pong",
 			"--runs",
@@ -20,7 +20,7 @@ describe("context benchmark CLI and aggregation", () => {
 			"--offline-only",
 		]);
 		expect(options.profiles).toEqual(["progressive"]);
-		expect(options.models).toEqual(["google/gemini-test"]);
+		expect(options.models).toEqual(["litellm/openai"]);
 		expect(options.scenarios).toEqual(["pong"]);
 		expect(options.runs).toBe(2);
 		expect(options.offlineOnly).toBe(true);
@@ -29,7 +29,7 @@ describe("context benchmark CLI and aggregation", () => {
 	it("aggregates provider prompt tokens without content fields", () => {
 		const sample = {
 			profile: "progressive",
-			model: "google/gemini-test",
+			model: "litellm/openai",
 			scenario: "pong",
 			round: 1,
 			warmup: false,
@@ -52,7 +52,7 @@ describe("context benchmark CLI and aggregation", () => {
 	it("projects reports onto numeric and safe-label fields", () => {
 		const sample = {
 			profile: "progressive",
-			model: "google/gemini-test",
+			model: "litellm/openai",
 			scenario: "pong",
 			round: 0,
 			warmup: false,

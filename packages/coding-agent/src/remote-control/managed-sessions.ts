@@ -351,7 +351,7 @@ export async function createManagedSessionRuntime(request: ManagedSessionRuntime
 			session.sessionManager.appendModeChange(mode === "plan" ? "plan" : "none");
 			await session.sessionManager.flush();
 		},
-		setModelFamily: family => session.setModelFamily(family),
+		setModelFamily: (family, validate) => session.setModelFamily(family, validate),
 	});
 	const configure: Record<string, unknown> = { threadId: session.sessionId };
 	for (const field of ["effort", "serviceTier", "approvalPolicy", "approvalsReviewer", "multiAgentMode"])

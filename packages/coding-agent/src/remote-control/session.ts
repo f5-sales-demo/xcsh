@@ -91,7 +91,7 @@ export type RemoteCollaborationMode = "plan" | "default";
 export interface RemoteSessionControls {
 	getCollaborationMode?: () => RemoteCollaborationMode;
 	setCollaborationMode?: (mode: RemoteCollaborationMode) => Promise<void>;
-	setModelFamily?: (family: ModelFamilyId) => Promise<void>;
+	setModelFamily?: AgentSession["setModelFamily"];
 }
 export interface RemoteModelDescriptor {
 	id: string;
@@ -1125,9 +1125,16 @@ export class RemoteSession {
 			if (family !== undefined && !isModelFamilyId(family))
 				throw new ProtocolError(-32602, "Choose a registered model family.");
 			const changesFamily = family !== this.target.modelFamily;
-			this.#validateEffort(params.effort, changesFamily ? null : this.target.model);
-			const collaborationMode = this.#parseCollaborationMode(params.collaborationMode, family);
-			if (family && changesFamily) await this.#applyModelFamily(epoch, family);
+			const validate = (balanced: Model | null | undefined) => {
+				this.#validateEffort(params.effort, balanced);
+				return this.#parseCollaborationMode(params.collaborationMode, family, balanced);
+			};
+			let collaborationMode = validate(changesFamily ? null : this.target.model);
+			if (family && changesFamily) {
+				await this.#applyModelFamily(epoch, family, balanced => {
+					collaborationMode = validate(balanced);
+				});
+			}
 			if (collaborationMode) await this.#applyCollaborationMode(epoch, collaborationMode);
 			else this.#applyEffort(params.effort);
 			if (params.approvalPolicy != null || params.approvalsReviewer != null || params.sandboxPolicy != null)
@@ -1483,14 +1490,15 @@ export class RemoteSession {
 			throw new ProtocolError(-32602, "Selected model does not support that reasoning effort");
 		return (effort === "none" ? "off" : effort) as ThinkingLevel;
 	}
-	async #applyModelFamily(epoch: number, family: ModelFamilyId): Promise<void> {
+	async #applyModelFamily(epoch: number, family: ModelFamilyId, validate: (balanced: Model) => void): Promise<void> {
 		const select = this.controls.setModelFamily;
 		if (!select) throw new ProtocolError(-32602, "The terminal cannot change model families");
 		if (this.target.isStreaming || this.#active)
 			throw new ProtocolError(-32000, "The model family cannot change while a turn is running");
 		try {
-			await this.#effect(epoch, () => select(family));
-		} catch {
+			await this.#effect(epoch, () => select(family, validate));
+		} catch (error) {
+			if (error instanceof ProtocolError) throw error;
 			throw new ProtocolError(-32000, "Could not activate the model family");
 		}
 		this.#assertCurrent(epoch);
@@ -1509,6 +1517,7 @@ export class RemoteSession {
 	#parseCollaborationMode(
 		value: unknown,
 		family = this.target.modelFamily,
+		balanced: Model | null | undefined = this.target.model,
 	): { mode: RemoteCollaborationMode; reasoningEffort: unknown } | undefined {
 		if (value == null) return undefined;
 		if (typeof value !== "object" || Array.isArray(value))
@@ -1531,7 +1540,7 @@ export class RemoteSession {
 			throw new ProtocolError(-32602, "Collaboration mode must use the active model family");
 		if (settings.developer_instructions != null)
 			throw new ProtocolError(-32602, "Custom collaboration instructions are not supported");
-		this.#validateEffort(settings.reasoning_effort, family === this.target.modelFamily ? this.target.model : null);
+		this.#validateEffort(settings.reasoning_effort, balanced);
 		return { mode: collaboration.mode, reasoningEffort: settings.reasoning_effort };
 	}
 	async #applyCollaborationMode(

@@ -1883,8 +1883,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#stopRemoteBridge ??= startSessionBridge(this.session, undefined, undefined, {
 			getCollaborationMode: () => this.getRemoteCollaborationMode(),
 			setCollaborationMode: mode => this.setRemoteCollaborationMode(mode),
-			setModelFamily: async family => {
-				await this.session.setModelFamily(family);
+			setModelFamily: async (family, validate) => {
+				await this.session.setModelFamily(family, validate);
 				this.statusLine.invalidate();
 				this.updateEditorBorderColor();
 				this.ui.requestRender();

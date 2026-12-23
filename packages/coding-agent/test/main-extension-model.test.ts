@@ -6,8 +6,9 @@ import { join } from "node:path";
 test.each([
 	{ selection: ["--model", "cli-fixture/model"] },
 	{ selection: ["--provider", "cli-fixture", "--model", "model"] },
+	{ selection: ["--model-family", "cli-fixture/model"] },
 ])(
-	"explicit extension model launches with discovery disabled: %j",
+	"CLI rejects an extension model that has no registered family: %j",
 	async ({ selection }) => {
 		const dir = await mkdtemp(join(tmpdir(), "xcsh-extension-model-"));
 		try {
@@ -62,8 +63,9 @@ export default function (pi) {
 					new Response(child.stderr).text(),
 					child.exited,
 				]);
-				expect({ code, stderr }).toMatchObject({ code: 0 });
-				expect(stdout).toContain("EXTENSION-MODEL");
+				expect(code).not.toBe(0);
+				expect(stderr).toContain("--model-family");
+				expect(stdout).not.toContain("EXTENSION-MODEL");
 			} finally {
 				clearTimeout(deadline);
 				if (child.exitCode === null) child.kill();

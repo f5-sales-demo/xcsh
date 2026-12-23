@@ -2487,7 +2487,7 @@ export class AgentSession {
 			return provider;
 	}
 
-	async setModelFamily(id: unknown): Promise<void> {
+	async setModelFamily(id: unknown, validate?: (balanced: Model) => void): Promise<void> {
 		if (!isModelFamilyId(id)) throw new Error("Select a registered model family.");
 		this.#sessionTransitions.assertAvailable();
 		if (
@@ -2503,7 +2503,7 @@ export class AgentSession {
 		await this.#runModelSelection(async () => {
 			const review = await reviewModelFamily(this.#modelRegistry, this.sessionId, id);
 			if (!current()) throw new Error("The conversation changed. Select the family again.");
-			await this.applyModelFamily(id, review, false);
+			await this.applyModelFamily(id, review, false, validate);
 		});
 	}
 
@@ -2524,7 +2524,12 @@ export class AgentSession {
 	}
 
 	/** Apply the reviewed assignments and publish the selection after persistence. */
-	async applyModelFamily(family: ModelFamilyId, review: ModelFamilyReview, saveDefault: boolean): Promise<void> {
+	async applyModelFamily(
+		family: ModelFamilyId,
+		review: ModelFamilyReview,
+		saveDefault: boolean,
+		validate?: (balanced: Model) => void,
+	): Promise<void> {
 		if (this.#hasModelScope()) throw new Error("The model scope controls this conversation.");
 		if (!this.#permittedFamilyProvider(family)) throw new Error("This model family is disabled or unavailable.");
 		const sourceSession = this.sessionId;
@@ -2547,6 +2552,7 @@ export class AgentSession {
 		const previousPreference = this.settings.inspectScopes("routing.defaultModelFamily").userValue;
 		const previousEditMode = this.#resolveActiveEditMode();
 		const target = models.balanced;
+		validate?.(target);
 		const thinking = this.#resolveTargetThinkingLevel(
 			target,
 			getModelFamilyDefinition(family).balancedEffort === "high" ? ThinkingLevel.High : ThinkingLevel.Medium,
