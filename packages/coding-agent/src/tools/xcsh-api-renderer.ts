@@ -30,6 +30,7 @@ type Args = {
 	onImmutableSelectionChange?: string;
 	traffic?: { loadBalancer?: string };
 	trace?: { requestId?: string };
+	watch?: { namespace?: string; loadBalancer?: string };
 	audit?: { kind?: string; name?: string };
 };
 type Result = { content: Array<{ type: string; text?: string }>; details?: XcshApiToolDetails; isError?: boolean };
@@ -84,6 +85,38 @@ const queryNames = {
 
 function makeCard(args: Args, result?: Result, pending = false): Card {
 	const d = result?.details;
+	if (args.watch || d?.watch || d?.watchJobId) {
+		const target = d?.watch ?? args.watch;
+		const purpose = `Watch telemetry${target?.namespace && target.loadBalancer ? ` for ${target.namespace}/${target.loadBalancer}` : ""}`;
+		const status = d?.watch?.status;
+		const outcome = result?.isError
+			? "Watch unavailable"
+			: d?.watchJobId
+				? `Started ${d.watchJobId}`
+				: status === "matched"
+					? "Match observed"
+					: status === "timeout"
+						? "Time budget reached"
+						: status === "scope_changed"
+							? "Scope changed"
+							: status === "cancelled"
+								? "Cancelled"
+								: "Watching";
+		return {
+			purpose: safeApiText(purpose),
+			compactPurpose: safeApiText(purpose),
+			outcome,
+			tone: result?.isError
+				? "error"
+				: status === "matched"
+					? "success"
+					: status === "timeout"
+						? "warning"
+						: "muted",
+			sections: () =>
+				result ? [{ lines: result.content.flatMap(block => block.text?.split("\n").map(safeApiText) ?? []) }] : [],
+		};
+	}
 	const method = d?.method ?? args.method ?? "";
 	const path = routePath(d?.resolvedPath) || routePath(d?.url) || routePath(args.path);
 	const ns = xcshPathNamespace(path);

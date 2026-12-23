@@ -8,7 +8,7 @@ const DEFAULT_MAX_RUNNING_JOBS = 15;
 
 export interface AsyncJob {
 	id: string;
-	type: "bash" | "task" | "certificate";
+	type: "bash" | "task" | "certificate" | "terminal" | "telemetry";
 	status: "running" | "completed" | "failed" | "cancelled";
 	startTime: number;
 	ownerId?: string;
@@ -89,14 +89,16 @@ export class AsyncJobManager {
 		if (this.#disposed) {
 			throw new Error("Async job manager is disposed");
 		}
-		const runningCount = this.getRunningJobs().length;
+		const runningCount = Array.from(this.#jobs.values()).filter(job => job.status === "running").length;
 		if (runningCount >= this.#maxRunningJobs) {
 			throw new Error(
 				`Background job limit reached (${this.#maxRunningJobs}). Wait for running jobs to finish or cancel one.`,
 			);
 		}
 
-		const id = this.#resolveJobId(options?.id);
+		const generatedId =
+			type === "terminal" || type === "telemetry" ? `${type}-${crypto.randomUUID().slice(0, 18)}` : undefined;
+		const id = this.#resolveJobId(options?.id ?? generatedId);
 		this.#suppressedDeliveries.delete(id);
 		const abortController = new AbortController();
 		const startTime = Date.now();
@@ -158,7 +160,7 @@ export class AsyncJobManager {
 	}
 
 	cancel(id: string): boolean {
-		const job = this.#jobs.get(id);
+		const job = this.getJob(id);
 		if (!job) return false;
 		if (job.status !== "running") return false;
 		job.status = "cancelled";
@@ -167,22 +169,24 @@ export class AsyncJobManager {
 	}
 
 	getJob(id: string): AsyncJob | undefined {
-		return this.#jobs.get(id);
+		const job = this.#jobs.get(id);
+		return job?.ownerId === this.#getOwnerId?.() ? job : undefined;
 	}
 
 	getRunningJobs(): AsyncJob[] {
-		return Array.from(this.#jobs.values()).filter(job => job.status === "running");
+		return this.getAllJobs().filter(job => job.status === "running");
 	}
 
 	getRecentJobs(limit = 10): AsyncJob[] {
-		return Array.from(this.#jobs.values())
+		return this.getAllJobs()
 			.filter(job => job.status !== "running")
 			.sort((a, b) => b.startTime - a.startTime)
 			.slice(0, limit);
 	}
 
 	getAllJobs(): AsyncJob[] {
-		return Array.from(this.#jobs.values());
+		const owner = this.#getOwnerId?.();
+		return Array.from(this.#jobs.values()).filter(job => job.ownerId === owner);
 	}
 
 	getDeliveryState(): AsyncJobDeliveryState {
@@ -240,7 +244,8 @@ export class AsyncJobManager {
 	}
 
 	cancelAll(): void {
-		for (const job of this.getRunningJobs()) {
+		for (const job of this.#jobs.values()) {
+			if (job.status !== "running") continue;
 			job.status = "cancelled";
 			job.abortController.abort();
 		}

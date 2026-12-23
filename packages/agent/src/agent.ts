@@ -654,6 +654,20 @@ export class Agent {
 		for (const wake of this.#steeringWaiters) wake();
 	}
 
+	/** Wake when steering is queued, leaving the message for the agent loop to consume. */
+	waitForSteering(signal: AbortSignal): Promise<void> {
+		if (this.#steeringQueue.length || signal.aborted) return Promise.resolve();
+		return new Promise<void>(resolve => {
+			const wake = () => {
+				this.#steeringWaiters.delete(wake);
+				signal.removeEventListener("abort", wake);
+				resolve();
+			};
+			this.#steeringWaiters.add(wake);
+			signal.addEventListener("abort", wake, { once: true });
+		});
+	}
+
 	/**
 	 * Queue a follow-up message to be processed after the agent finishes.
 	 * Delivered only when agent has no more tool calls or steering messages.
@@ -940,18 +954,7 @@ export class Agent {
 				getPreparedToolCall: this.#getPreparedToolCall,
 				getPreparedTool: this.#getPreparedTool,
 				renderPreparedAnswer: this.#renderPreparedAnswer,
-				waitForSteeringMessages: signal => {
-					if (this.#steeringQueue.length || signal.aborted) return Promise.resolve();
-					return new Promise<void>(resolve => {
-						const wake = () => {
-							this.#steeringWaiters.delete(wake);
-							signal.removeEventListener("abort", wake);
-							resolve();
-						};
-						this.#steeringWaiters.add(wake);
-						signal.addEventListener("abort", wake, { once: true });
-					});
-				},
+				waitForSteeringMessages: signal => this.waitForSteering(signal),
 				restoreSteeringMessages: messages => {
 					this.#steeringQueue.unshift(...messages);
 				},

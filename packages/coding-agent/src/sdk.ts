@@ -54,6 +54,7 @@ import { type MachineProfileService, machineProfileService } from "./person-prof
 import { type PersonProfileService, personProfileService } from "./person-profile/service";
 import { isPinnedAnsibleGuide, projectOrdinaryAnsibleGuide } from "./routing/holmes-reads";
 import { isModelFamilyId, type ModelFamilyId } from "./routing/model-families";
+import { registerRemotePermissionSettingsAlias } from "./sandbox/remote-permissions";
 import {
 	captureNextContextExecution,
 	connectedAccountForExecution,
@@ -663,6 +664,8 @@ function createCustomToolsExtension(tools: CustomTool[]): ExtensionFactory {
  * });
  * ```
  */
+const clockToolNames = ["clock_sleep", "clock_curr_time"] as const;
+
 const tenantWorkspaceNetworkTools = [
 	"xcsh_api",
 	"domain_challenge_pending",
@@ -713,7 +716,15 @@ async function createAgentSessionInternal(
 		: undefined;
 	if (workspace) {
 		await assertWorkspaceContext!();
-		const allowed = ["read", "write", "web_search", ...tenantWorkspaceNetworkTools];
+		const allowed = [
+			"read",
+			"write",
+			"web_search",
+			...clockToolNames,
+			"poll",
+			"cancel_job",
+			...tenantWorkspaceNetworkTools,
+		];
 		options = {
 			...options,
 			cwd: workspace.cwd,
@@ -1087,6 +1098,7 @@ async function createAgentSessionInternal(
 		},
 	});
 	registerContextExecutionSettingsAlias(toolSettings, settings);
+	registerRemotePermissionSettingsAlias(toolSettings, settings);
 
 	let preparedSystemPromptInputs =
 		options.preparedSystemPromptInputs ??
@@ -1171,6 +1183,11 @@ async function createAgentSessionInternal(
 					onJobProgress: (jobId, details) => session?.reportAsyncJobProgress(jobId, details),
 					onJobComplete: async (jobId, result, job) => {
 						if (!session || asyncJobManager!.isDeliverySuppressed(jobId)) return;
+						if (job?.type === "telemetry" || job?.type === "terminal") {
+							const text = job.type === "telemetry" ? `${job.id} · ${result}` : result;
+							await session.recordBackgroundOutcome(job, text);
+							return;
+						}
 						const formattedResult = await formatAsyncResultForFollowUp(result);
 						if (asyncJobManager!.isDeliverySuppressed(jobId)) return;
 
@@ -1211,6 +1228,7 @@ async function createAgentSessionInternal(
 		const toolSession: ToolSession = {
 			getModel: () => agent?.state.model ?? model,
 			getThinkingLevel: () => session?.thinkingLevel ?? thinkingLevel,
+			waitForSteering: signal => agent.waitForSteering(signal),
 			getUserInteractions: () => session.userInteractions,
 			getInteractionIdentity: itemId => session.getInteractionIdentity(itemId),
 			publishAsyncQuestions: (itemId, questions, questionIds) =>
@@ -1931,6 +1949,8 @@ async function createAgentSessionInternal(
 			"grep",
 			"find",
 			"bash",
+			"write_stdin",
+			...clockToolNames,
 			"python",
 			"edit",
 			"write",

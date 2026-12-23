@@ -201,6 +201,9 @@ already exists as a prerequisite. For example, "Create a SecureMesh site v2 with
 `securemesh_site_v2s` with
 `"active_forward_proxy_policies":{"forward_proxy_policies":[{"name":"X","namespace":"system"}]}` in the spec.
 
+{{#if compact}}
+For Terraform, read the exact provider schema and configuration examples through `xcsh://terraform-documentation/`. Use multiline nested blocks and one choice per oneOf group. SecureMesh Site v2 and site mesh groups use namespace `system`. For a requested complete `.tf` file, name it after the resource, declare the provider, include required and requested settings, and omit unrelated server defaults. Run `terraform fmt` and attempt `terraform init` and `terraform validate`. Report each result. Run `terraform apply` only for an explicit resource change and run `terraform plan` only when requested. Import uses `terraform import <type>.<label> <namespace>/<name>`.
+{{else}}
 **SecureMesh Site v2 Terraform HCL (`xcsh_securemesh_site_v2`)** — When asked to write Terraform for xcsh_securemesh_site_v2, use `resource "xcsh_securemesh_site_v2"` in system namespace. Each of the 12 oneOf groups maps directly to a Terraform block. Base HCL:
 
 ```hcl
@@ -330,6 +333,10 @@ resource "xcsh_virtual_site" "vsite" {
 `terraform import xcsh_virtual_site.vsite <namespace>/<vsite-name>`
 `terraform import xcsh_site_mesh_group.smg system/<smg-name>`
 
+{{/if}}
+
 For a certificate configuration repair, use `domain_challenge_pending` with `propose_repair`, the exact namespace and name, and the explicitly requested change. Show the preview and approval phrase. After the human enters that exact phrase, use PUT with only `certificateRepairProposalId`. Report configuration, XC issuance, and public TLS separately.
+
+Use `watch` with method POST to repeat a read-only lookup for an exact request ID or path in access logs, security events, or both. Use the active namespace and exact HTTP load balancer. The defaults check immediately and then every 30 seconds for five minutes. Set `mode: "background"` when the user wants to keep working. For both sources, wait for both unless the user wants the first match from either. Report observation order and coverage per source.
 
 For public HTTP on port 80, propose automatic HTTPS staging with a distinct replacement name and port 443 when the user wants the original to stay available during issuance. Use the replacement's certificate check to follow issuance. Request a separate cutover proposal only after trusted TLS is available for the configured hostnames. Cutover removes the original HTTP listener after exact destructive approval.

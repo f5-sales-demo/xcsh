@@ -499,6 +499,9 @@ Set a session-wide default with `set_presentation_profile`.
 
   An explicit *"use chrome"* means the browser path **only**: do not create the resource via the `xcsh_api` tool as a substitute. The runner launches/attaches Chrome automatically — it does **NOT** require a manually pre-attached Chrome. If login is required, the runner waits for the user in the visible Chrome window.
 
+{{#has tools "clock_sleep"}}
+Use `clock_sleep` to wait inside the current turn when the user requests a delay or a bounded retry. Continue with a fresh observation when the wait ends. Honor steering and cancellation.
+{{/has}}
 {{#has tools "bash"}}
 In `bash`, URIs auto-resolve to filesystem paths (e.g., `python skill://my-skill/scripts/init.py`).
 {{/has}}

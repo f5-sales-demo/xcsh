@@ -69,6 +69,17 @@ test("a plain quota report resolves locally and interpretation remains a model t
 	expect(resolveTenantQuotaIntent("Interpret the captured quota report", undefined, undefined)).toBeUndefined();
 });
 
+test("a request to follow both telemetry sources leaves quota admission alone", () => {
+	expect(
+		resolveTenantQuotaIntent(
+			"I need both log sources. If one breaks, keep trying and say what each managed to return. Fixture namespace poll-fixture, HTTP load balancer poll-lb. Fixture request ID req-exact.",
+			undefined,
+			undefined,
+			"poll-fixture",
+		),
+	).toBeUndefined();
+});
+
 test("an origin pool's port does not turn a create request into a capacity question", () => {
 	expect(
 		resolveTenantQuotaIntent(
