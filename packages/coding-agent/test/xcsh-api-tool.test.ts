@@ -707,6 +707,41 @@ describe("XcshApiTool", () => {
 		}
 	});
 
+	it("prepares an exact named audit from a user-declared object and UTC window", () => {
+		const tool = new XcshApiTool(
+			mockSession({
+				XCSH_API_URL: "https://fixture.example.test",
+				XCSH_API_TOKEN: "fixture-token",
+				XCSH_NAMESPACE: "lab",
+			}),
+		);
+		const context = "The primary monitor is edge-ready. The incident ran on 2026-12-20 from 13:30 to 15:00 UTC. ";
+		const query = "Who last changed the primary monitor during the incident?";
+		const scope = {
+			mode: "latest" as const,
+			kind: "healthcheck",
+			name: "edge-ready",
+			namespace: "lab",
+			startTime: "2026-12-20T13:30:00Z",
+			endTime: "2026-12-20T15:00:00Z",
+		};
+		expect(tool.prepareAuditRead(context + query)?.arguments.audit).toEqual(scope);
+		expect(
+			tool.prepareAuditRead(
+				context +
+					"Use the incident window by default for audit lookups without other bounds. Who changed edge-ready?",
+			)?.arguments.audit,
+		).toEqual(scope);
+		expect(tool.prepareAuditRead(context + "Who changed edge-ready during production?")).toBeUndefined();
+		expect(tool.prepareAuditRead("Delete the pool. " + context + query)).toBeUndefined();
+		expect(
+			tool.prepareAuditRead(
+				context +
+					"The fallback monitor is alternative. The alternate pool is edge-ready. Who changed edge-ready during the incident?",
+			),
+		).toBeUndefined();
+	});
+
 	it("prepares explicit object audit scopes and rejects a changed target or credentials before dispatch", async () => {
 		const env = {
 			XCSH_API_URL: "https://fixture.example.test",

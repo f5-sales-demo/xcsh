@@ -1,3 +1,9 @@
+import {
+	declaredAuditNamespace,
+	declaredAuditWindow,
+	defaultAuditWindow,
+	splitAuditContext,
+} from "./xcsh-audit-context";
 import { type AuditResource, auditNamespaceError, sameAuditResource } from "./xcsh-audit-history";
 import { type AuditWindow, MIN_AUDIT_WINDOW_MS, wholeUtc } from "./xcsh-audit-window";
 
@@ -40,45 +46,81 @@ export type NamedAuditTarget = {
 	window?: AuditWindow;
 };
 
+const DECLARED_OBJECT = new RegExp("^the ([a-z][a-z0-9 -]{0,100}) is (?:named )?" + quoted(NAME) + "[.]?$", "i");
+const DECLARED_KINDS: Readonly<Record<string, string>> = {
+	...RESOURCE_KINDS,
+	monitor: "healthcheck",
+	pool: "origin_pool",
+};
+const DECLARED_ALIASES = Object.keys(DECLARED_KINDS).sort((a, b) => b.length - a.length);
+
+function declaredObjects(context: string[], text: string): AuditResource[] {
+	const reference = text.replace(/^[\x60"']|[\x60"']$/g, "").toLowerCase();
+	const candidates = new Map<string, AuditResource>();
+	for (const sentence of context) {
+		const match = DECLARED_OBJECT.exec(sentence);
+		if (!match) continue;
+		const description = match[1]!.toLowerCase();
+		const name = match[2]!;
+		if (reference !== description && reference !== name) continue;
+		const alias = DECLARED_ALIASES.find(
+			candidate => description === candidate || description.endsWith(" " + candidate),
+		);
+		const kind = alias ? DECLARED_KINDS[alias] : undefined;
+		if (kind) candidates.set(kind + ":" + name, { kind, name });
+	}
+	return [...candidates.values()];
+}
+
 function auditSubject(question?: string) {
-	let text = question
-		?.trim()
+	const request = question && splitAuditContext(question);
+	if (!request) return;
+	const { context, clauses } = request;
+	let text = clauses[0]!
+		.trim()
 		.replace(/[?!.]+$/, "")
 		.replace(/^please\s+/i, "");
-	if (!text) return;
 	const latest = LATEST.exec(text);
 	const prefix = latest ?? HISTORY.exec(text);
 	if (!prefix) return;
 	text = text.slice(prefix[0].length).replace(/^the\s+/i, "");
 	let window: AuditWindow | undefined;
 	const time = EXPLICIT_WINDOW.exec(text);
+	const label = /\s+during (?:the )?([a-z][a-z -]{0,30})$/i.exec(text);
 	if (time) {
 		window = { startTime: time[1]!, endTime: time[2]! };
 		text = text.slice(0, time.index);
+	} else if (label) {
+		window = declaredAuditWindow(context, label[1]!);
+		if (!window) return;
+		text = text.slice(0, label.index);
+	} else {
+		window = defaultAuditWindow(context);
 	}
 	const scope = EXPLICIT_NAMESPACE.exec(text);
-	const namespace = scope?.[1]?.toLowerCase();
+	const namespace = scope?.[1]?.toLowerCase() ?? declaredAuditNamespace(context);
 	if (scope) text = text.slice(0, scope.index);
-	return { text, mode: latest ? ("latest" as const) : ("history" as const), namespace, window };
+	return { text, mode: latest ? ("latest" as const) : ("history" as const), namespace, window, context };
 }
 
 /** Read standalone audit requests with an explicit type and object name. */
 export function namedAuditTarget(question?: string): NamedAuditTarget | undefined {
 	const subject = auditSubject(question);
 	if (!subject) return;
-	const { text, mode, namespace, window } = subject;
+	const { text, mode, namespace, window, context } = subject;
 	const first = KIND_FIRST.exec(text);
 	const last = NAME_FIRST.exec(text);
 	const kind = (first?.[1] ?? last?.[2])?.toLowerCase() as keyof typeof RESOURCE_KINDS | undefined;
 	const name = first?.[2] ?? last?.[1];
-	if (!kind || !name) return;
-	return { mode, resource: { kind: RESOURCE_KINDS[kind], name }, namespace, window };
+	const inferred = kind && name ? [{ kind: RESOURCE_KINDS[kind], name }] : declaredObjects(context, text);
+	if (inferred.length !== 1) return;
+	return { mode, resource: inferred[0]!, namespace, window };
 }
 
 export function ambiguousNamedAuditTarget(question?: string): boolean {
 	const subject = auditSubject(question);
 	if (!subject) return false;
-	if (GENERIC_BALANCER.test(subject.text)) return true;
+	if (GENERIC_BALANCER.test(subject.text) || declaredObjects(subject.context, subject.text).length > 1) return true;
 	return (
 		subject.mode === "latest" &&
 		subject.text.split(/\s+or\s+/i).filter(part => {

@@ -279,7 +279,11 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	else if (readback?.outcome === "verified") outcome = method === "DELETE" ? "Absence verified" : "Settings verified";
 	else if (readback || (write && !failed && !!status && status < 300)) {
 		[outcome, tone] = [readback?.outcome === "mismatch" ? "Readback mismatch" : "Accepted, unverified", "warning"];
-	} else if (failed) {
+	} else if (d?.readOutcome === "not-found") [outcome, tone] = [ns ? `Not found in ${ns}` : "Not found", "muted"];
+	else if (d?.readOutcome === "visibility-unknown") [outcome, tone] = ["Visibility unknown", "warning"];
+	else if (d?.readOutcome === "unimplemented") [outcome, tone] = ["Operation unavailable", "warning"];
+	else if (d?.readOutcome === "access-denied") [outcome, tone] = ["Access denied", "error"];
+	else if (failed) {
 		outcome =
 			status && status >= 400
 				? `HTTP ${status}`
@@ -720,11 +724,13 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 					block,
 					block !== first
 						? "Additional response"
-						: failed && !readback
-							? "Error"
-							: write
-								? "Write response"
-								: "Retained response",
+						: d?.readOutcome === "not-found" || d?.readOutcome === "visibility-unknown"
+							? "Response"
+							: failed && !readback
+								? "Error"
+								: write
+									? "Write response"
+									: "Retained response",
 				);
 			if (!sections.length && result) add(undefined, ["Response evidence unavailable."]);
 			if (replace) {

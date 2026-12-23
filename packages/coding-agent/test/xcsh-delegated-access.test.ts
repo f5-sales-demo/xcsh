@@ -15,6 +15,7 @@ import { ContextService, contextSelector, type XCSHContext } from "../src/servic
 import { formatContextLabel, truncateContextLabel } from "../src/services/xcsh-context-display";
 import { delegatedApiBase, MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { XcshApiTool } from "../src/tools/xcsh-api";
+import { xcshApiTranscriptView } from "../src/tools/xcsh-api-renderer";
 
 const origin = "https://example-operator.console.ves.volterra.io";
 const token = "synthetic-delegated-token";
@@ -191,6 +192,103 @@ test("binds single, batch, retry, and already admitted work to the managed API p
 	requests.length = 0;
 	await runWithContextExecution(snapshot, () => tool.execute("admitted", { method: "GET", path }));
 	expect(requests.map(request => request.url)).toEqual([`${scoped}${path}`]);
+});
+
+test("presents four delegated add-on GET outcomes with their individual response evidence", async () => {
+	const subscription = "/api/web/namespaces/system/addon_subscriptions";
+	const catalog = "/api/web/custom/namespaces/shared/addon_services/fixture-add-on";
+	const namedService = "/api/web/namespaces/shared/addon_services/fixture-add-on";
+	const cases = [
+		{
+			path: `${subscription}/fixture-add-on`,
+			status: 501,
+			namespace: "system",
+			body: { code: 12, message: "Not Implemented", details: [] },
+			outcome: "Operation unavailable",
+			guidance: "F5 XC does not implement this operation",
+		},
+		{
+			path: subscription,
+			status: 403,
+			namespace: "system",
+			body: { message: "Permission denied" },
+			outcome: "Access denied",
+			guidance: "Verify delegated access for this operation in the requested scope",
+		},
+		{
+			path: catalog,
+			status: 404,
+			namespace: undefined,
+			body: {
+				code: 5,
+				message: "addon service 'fixture-add-on' is restricted from tenant view or not found",
+				details: [],
+			},
+			outcome: "Visibility unknown",
+			guidance: "Subscription status remains unverified",
+		},
+		{
+			path: namedService,
+			status: 404,
+			namespace: "shared",
+			body: { code: 5, message: "addon_service: fixture-add-on does not exist in namespace shared", details: [] },
+			outcome: "Not found in shared",
+			guidance: "Subscription status remains unverified",
+		},
+	];
+	useFetch(url => {
+		if (url.href === `${scoped}/api/web/namespaces`) return namespaceResponse();
+		const fixture = cases.find(entry => url.href === scoped + entry.path);
+		if (!fixture) throw new Error("Unexpected request");
+		return Response.json(fixture.body, { status: fixture.status });
+	});
+	await saveDelegated();
+	await activateManaged();
+	const snapshot = captureContextExecution(settings);
+	requests.length = 0;
+	const tool = new XcshApiTool({ cwd: temp, settings } as never, join(temp, "add-on-cache"));
+	const theme = (await getThemeByName("xcsh-dark"))!;
+	const outcomes: string[] = [];
+	const detailChecks: boolean[][] = [];
+	const requestIds = new Set<string>();
+	for (const fixture of cases) {
+		const args = { method: "GET", path: fixture.path, fresh: true } as const;
+		const result = await runWithContextExecution(snapshot, () => tool.execute(fixture.path, args));
+		expect(result.isError).toBe(true);
+		expect(result.details).toMatchObject({
+			status: fixture.status,
+			resolvedPath: fixture.path,
+			contextName: selection.name,
+			scope: {
+				tenant: tenant.routeName,
+				namespaces: fixture.namespace ? [fixture.namespace] : [],
+				tenantWide: fixture.namespace === undefined,
+			},
+		});
+		const requestId = result.details?.requestId;
+		expect(requestId).toBeTruthy();
+		requestIds.add(requestId!);
+		const card = xcshApiTranscriptView(args, result);
+		const summary = card.summary(160, theme).replace(/\x1b\[[0-9;]*m/g, "");
+		outcomes.push(summary.split(" · ").at(-1)!);
+		const details = card.details(160, theme).map(line => line.replace(/\x1b\[[0-9;]*m/g, ""));
+		const text = details.join("\n");
+		detailChecks.push([
+			text.includes(fixture.body.message),
+			text.includes(fixture.guidance),
+			text.includes(`HTTP ${fixture.status}`),
+			text.includes(`Request ID: ${requestId}`),
+			!text.includes("This may be transient"),
+			!text.includes("token's role assignments"),
+			fixture.status !== 404 || (details.includes("Response") && !details.includes("Error")),
+		]);
+	}
+	expect(requestIds.size).toBe(4);
+	expect(requests.map(request => [request.init?.method, request.url])).toEqual(
+		cases.map(fixture => ["GET", scoped + fixture.path]),
+	);
+	expect(outcomes).toEqual(cases.map(fixture => fixture.outcome));
+	expect(detailChecks).toEqual(cases.map(() => Array<boolean>(7).fill(true)));
 });
 
 test("reports each resolved batch path and preserves admitted scope through cache and partial results", async () => {
