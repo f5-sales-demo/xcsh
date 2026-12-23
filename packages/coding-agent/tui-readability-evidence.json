@@ -432,14 +432,14 @@
       "17c7d7a3"
     ],
     "packages/coding-agent/src/modes/components/session-transcript.ts": [
-      "ae4a1b09",
-      "f039edec",
-      "d3859e65",
-      "43ef98e6",
-      "47ef9c57",
-      "38fe52e3",
-      "71047321",
-      "95e66b69"
+      "e634d851",
+      "690b200a",
+      "99c30676",
+      "12df4605",
+      "f3cafb71",
+      "be37ac11",
+      "c2d963ee",
+      "91fe32ce"
     ],
     "packages/coding-agent/src/modes/components/settings-browser.ts": [
       "88faab48",
@@ -2067,7 +2067,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/session-transcript.ts",
-      "line": 136,
+      "line": 137,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

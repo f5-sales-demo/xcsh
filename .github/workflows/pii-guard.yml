@@ -14,6 +14,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  merge_group:
+    branches: [main]
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -31,8 +34,23 @@ jobs:
         with:
           # The scanner reads tracked blobs from the object database, not the worktree. The default
           # head scope does not need history.
+          ref: ${{ github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Verify the synthetic checkout
+        if: github.event_name == 'merge_group'
+        env:
+          MERGE_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$MERGE_GROUP_HEAD" =~ ^[0-9a-f]{40}$ ||
+            "$MERGE_GROUP_HEAD" != "$GITHUB_SHA" ||
+            "$MERGE_GROUP_HEAD" != "$(git rev-parse HEAD)" ]]; then
+            echo "::error::PII scan checkout does not match the requested merge-group head."
+            exit 1
+          fi
+          echo "PII scan checkout verified at $MERGE_GROUP_HEAD"
 
       - name: Verify the gate's own behaviour before trusting its verdict
         run: bash tests/test-pii-gate.sh

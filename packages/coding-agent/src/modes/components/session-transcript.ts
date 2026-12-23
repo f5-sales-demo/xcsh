@@ -125,6 +125,7 @@ export class SessionTranscript {
 			if (row >= 0 && row < rows.length) rows[row] = theme.inverse(theme.fg("accent", rows[row]!));
 		}
 		if (!rows.length && this.status && this.#page) rows.push(` ${safeText(this.status)}`);
+		// Refresh the readability evidence when changing this transcript truncation.
 		return [
 			theme.bold(theme.fg("border", heading + "─".repeat(Math.max(0, width - heading.length)))),
 			"",

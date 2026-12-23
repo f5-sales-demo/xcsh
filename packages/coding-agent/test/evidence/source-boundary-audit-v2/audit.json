@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "f12ee446c171917fec7e78923c05cd85719c5e43",
-  "fingerprint": "fb57d7f59b4e03a86029e8ccc8fb32051ab602d12ae02cad87e2efda63c9f9c8",
+  "revision": "6c5d9f3245169d3627316415802725580b0ed92b",
+  "fingerprint": "18f54979b918de371dee4a2f454fc95f6b398897c1452f0b83616686d3382467",
   "counts": {
     "total": 279,
     "components": 122,
@@ -7584,7 +7584,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "sessions",
-      "sha256": "ae4a1b09f039edecd3859e6543ef98e647ef9c5738fe52e37104732195e66b69",
+      "sha256": "e634d851690b200a99c3067612df4605f3cafb71be37ac11c2d963ee91fe32ce",
       "exports": [
         "SessionTranscript"
       ],

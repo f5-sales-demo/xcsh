@@ -73,7 +73,7 @@ enum TokenType {
 };
 
 unused_attr static inline void assert_valid_token(const TSSymbol sym) {
-  assertf(sym >= INDENT && sym < TOKEN_TYPE_END, "invalid symbol %d", sym);
+  assertf(sym < TOKEN_TYPE_END, "invalid symbol %d", sym);
 }
 
 typedef struct Scanner {
@@ -87,7 +87,7 @@ typedef struct Scanner {
 // memory on the heap and return a pointer to it. If your external scanner
 // doesn’t need to maintain any state, it’s ok to return NULL.
 void *tree_sitter_just_external_scanner_create(void) {
-  Scanner *ptr = (Scanner *)calloc(SBYTES, 1);
+  Scanner *ptr = (Scanner *)calloc(1, SBYTES);
   assertf(ptr, "tree_sitter_just_external_scanner_create: out of memory");
   return ptr;
 }
@@ -198,6 +198,11 @@ bool tree_sitter_just_external_scanner_scan(void *payload, TSLexer *lexer,
         if (valid_symbols[INDENT]) {
           return false;
         }
+#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 7)
+        __attribute__((fallthrough));
+#else
+        /* fall through */
+#endif
 
       case '\t':
       case ' ':

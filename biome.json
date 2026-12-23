@@ -45,6 +45,7 @@
 			"packages/*/examples/**/*.ts",
 			"packages/*/scripts/**/*.ts",
 			"packages/*/*.ts",
+			"packages/coding-agent/tui-readability-evidence.json",
 			"!packages/natives/native/index.d.ts",
 			"!**/vendor/**/*",
 			"!**/node_modules/**/*",
@@ -62,5 +63,11 @@
 			"!.wt/**/*"
 		]
 	},
+	"overrides": [
+		{
+			"includes": ["packages/coding-agent/tui-readability-evidence.json"],
+			"json": { "formatter": { "indentStyle": "space", "indentWidth": 2, "expand": "always" } }
+		}
+	],
 	"assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

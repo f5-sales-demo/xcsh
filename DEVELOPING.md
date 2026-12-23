@@ -347,3 +347,11 @@ process argv ──► cli.ts (runCli) ──► commands/* ──► main.ts (r
 ## Evidence standards
 
 All claims about bug fixes, test results, and lint status must be verified with terminal command outputs before opening or merging pull requests.
+
+### Biome JSON coverage
+
+Changed JSON enters Biome through the allowlist in `biome.json`. The generated
+TUI readability evidence uses the generator's two-space, expanded JSON format.
+The TUI readability ledger and implementation ledger, locale catalogs, package metadata, release corpus snapshots, and legacy fidelity and source-boundary
+audit data remain outside that allowlist. The generated native TypeScript
+declaration is explicitly excluded.
