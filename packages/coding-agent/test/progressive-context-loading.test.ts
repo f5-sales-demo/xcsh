@@ -115,6 +115,20 @@ describe("progressive context loading", () => {
 		}
 	});
 
+	it.each(["eager", "progressive"] as const)("registers the built-in Support tool in %s mode", async mode => {
+		const { session } = await create(mode);
+		try {
+			if (mode === "progressive") {
+				expect(session.searchDiscoverableTools("xcsh_support", 1)[0]?.tool.name).toBe("xcsh_support");
+				await session.activateDiscoveredTools(["xcsh_support"]);
+			}
+			expect(session.getActiveToolNames()).toContain("xcsh_support");
+			expect(session.getToolByName("xcsh_support")?.parameters.type).toBe("object");
+		} finally {
+			await session.dispose();
+		}
+	});
+
 	it("discovers and activates deferred built-ins and extensions through one index", async () => {
 		const { session } = await create("progressive");
 		try {

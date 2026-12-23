@@ -104,6 +104,7 @@ const queryNames = {
 
 function securityCard(args: Args, result: Result | undefined, pending: boolean): Card | undefined {
 	const d = result?.details;
+	if (args.trace || d?.trace) return;
 	const path = routePath(d?.resolvedPath) || routePath(d?.url) || routePath(args.path);
 	const route = securityTelemetryRoute(path);
 	if (!route && !args.securityEventContinuation && !d?.securityEvents && !d?.securityMetrics) return;
