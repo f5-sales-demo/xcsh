@@ -1,12 +1,4 @@
-import {
-	Container,
-	getKeybindings,
-	Input,
-	matchesKey,
-	truncateToWidth,
-	visibleWidth,
-	wrapTextWithAnsi,
-} from "@f5-sales-demo/pi-tui";
+import { Container, getKeybindings, Input, matchesKey, truncateToWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import { formatKeyHints } from "../../config/keybindings";
 import type { XcTenantScope } from "../../services/tenant-session-binding";
 import type { ContextTarget } from "../../services/xcsh-context";
@@ -15,19 +7,25 @@ import { type ContextProfileChoice, cleanProfileText, contextProfileRows } from 
 import {
 	matchesSelectorKey,
 	SelectorDetailPager,
+	SelectorGroupSelection,
 	selectorCancelHint,
 	selectorCompactRow,
 	selectorFrame,
 	selectorFrameContentWidth,
-	selectorKeys,
 	selectorNavigationHint,
+	selectorPickerHints,
 	selectorProse,
 	selectorRow,
 } from "./selector-frame";
 
 export type ContextPickerChoice = ContextProfileChoice;
 
-const commandLabels = { create: "Create profile", manage: "Manage profiles", clear: "Clear search" } as const;
+const commandLabels = {
+	create: "Create profile",
+	manage: "Manage profiles",
+	clear: "Clear search",
+	actions: "Profile actions",
+} as const;
 type PickerCommand = keyof typeof commandLabels;
 
 export type ContextPickerResult =
@@ -42,8 +40,6 @@ export interface ContextPickerState {
 	command: PickerCommand;
 }
 
-type ProfileRow = ReturnType<typeof contextProfileRows>[number];
-
 export function contextActionsKey(): string {
 	const keys = getKeybindings();
 	return keys.getDefinition("app.context.actions") ? formatKeyHints(keys.getKeys("app.context.actions")) : "Ctrl+O";
@@ -52,9 +48,9 @@ export function contextActionsKey(): string {
 export class ContextPicker extends Container {
 	#search = new Input();
 
-	#profiles: ProfileRow[];
-	#selection: Omit<ContextPickerState, "search" | "searchCursor">;
-	#pageSize = 1;
+	#profiles: ReturnType<typeof contextProfileRows>;
+	#selection: SelectorGroupSelection<string, PickerCommand>;
+	#closed = false;
 	#details = new SelectorDetailPager();
 	#suggestedTarget?: ContextTarget;
 
@@ -78,18 +74,27 @@ export class ContextPicker extends Container {
 		super();
 		this.#profiles = contextProfileRows(choices, this.active, this.activeManagedTenantId, this.#suggestedTarget);
 		const profile = this.#profiles.find(row => row.active) ?? this.#profiles[0];
-		this.#selection = state
-			? { focus: state.focus, profile: state.profile, command: state.command }
-			: { focus: "profiles", profile: profile?.key, command: "create" };
+		this.#selection = new SelectorGroupSelection({
+			group: state?.focus === "commands" ? "actions" : "results",
+			result: state?.profile ?? profile?.key,
+			action: state?.command ?? "create",
+		});
 		if (state) {
 			this.#search.setValue(state.search);
 			this.#search.setCursorPosition(state.searchCursor);
 		}
-		this.#reconcileSelection();
 	}
 
 	get state(): ContextPickerState {
-		return { search: this.#search.getValue(), searchCursor: this.#search.getCursorPosition(), ...this.#selection };
+		const { ids, commands } = this.#view();
+		const { group } = this.#selection.state;
+		return {
+			search: this.#search.getValue(),
+			searchCursor: this.#search.getCursorPosition(),
+			focus: group === "results" ? "profiles" : "commands",
+			profile: this.#selection.result(ids),
+			command: this.#selection.action(commands) ?? "create",
+		};
 	}
 
 	setSuggestedTarget(target: ContextTarget | undefined): void {
@@ -99,58 +104,43 @@ export class ContextPicker extends Container {
 
 	refresh(choices: ContextPickerChoice[]): void {
 		this.#profiles = contextProfileRows(choices, this.active, this.activeManagedTenantId, this.#suggestedTarget);
-		this.#reconcileSelection();
 	}
 
-	#filtered(): ProfileRow[] {
+	#view() {
 		const query = cleanProfileText(this.#search.getValue()).toLowerCase();
-		return this.#profiles.filter(row => row.search.some(value => value.includes(query)));
-	}
-
-	#commands(): PickerCommand[] {
-		return this.#search.getValue() ? ["create", "manage", "clear"] : ["create", "manage"];
-	}
-
-	#rememberProfile(profile: ProfileRow): void {
-		if (this.#selection.profile !== profile.key) {
-			this.#selection.profile = profile.key;
-			this.#details.reset();
+		const profiles = this.#profiles.filter(row => row.search.some(value => value.includes(query)));
+		const ids = profiles.map(row => row.key);
+		const id = this.#selection.result(ids);
+		const profile = profiles.find(row => row.key === id);
+		const commands: PickerCommand[] = ["create", "manage"];
+		if (query) commands.push("clear");
+		if (profile?.available) commands.push("actions");
+		if (!ids.length && this.#selection.state.group === "results") {
+			this.#selection = new SelectorGroupSelection({ group: "actions", action: query ? "clear" : "create" });
 		}
-	}
-
-	#reconcileSelection(): void {
-		const filtered = this.#filtered();
-		if (filtered.length && !filtered.some(row => row.key === this.#selection.profile)) {
-			this.#rememberProfile(filtered[0]);
-		}
-		if (!this.#search.getValue() && this.#selection.command === "clear") this.#selection.command = "create";
-		if (!filtered.length && this.#selection.focus === "profiles") {
-			this.#selection.focus = "commands";
-			this.#selection.command = this.#search.getValue() ? "clear" : "create";
-		}
+		return { profiles, ids, profile, commands };
 	}
 
 	override render(width: number): string[] {
 		const height = this.rows();
 		const inner = selectorFrameContentWidth(width);
-		const filtered = this.#filtered();
-		const commands = this.#commands();
-		const index = filtered.findIndex(row => row.key === this.#selection.profile);
-		const profile = filtered[index];
-		const profileFocused = this.#selection.focus === "profiles";
+		const { profiles, ids, profile, commands } = this.#view();
+		const command = this.#selection.action(commands);
+		const profileFocused = this.#selection.state.group === "results";
 		if (width < 4 || height < 4) {
 			return height > 0 ? [truncateToWidth("Choose a profile", width)] : [];
 		}
-
-		const details = this.#details.render(
-			profile ? [...(visibleWidth(profile.summary) > inner - 2 ? [profile.summary] : []), ...profile.details] : [],
-			inner,
-			Math.max(1, Math.floor(height / 5)),
-		);
 		const warnings = this.directoryWarnings
 			.flatMap(warning => wrapTextWithAnsi(theme.fg("warning", cleanProfileText(warning)), inner))
 			.slice(0, Math.max(0, Math.floor((height - 16) / 3)));
-		const body = filtered.map(row => selectorRow([row.summary], [inner - 2], profileFocused && row === profile));
+		const body = profiles.map(row => selectorRow([row.summary], [inner - 2], profileFocused && row === profile));
+		const primary = profileFocused
+			? profile?.available
+				? profile.choice.context?.delegatedAccess && !profile.choice.scope
+					? "choose tenant"
+					: "use profile"
+				: undefined
+			: "select";
 		return selectorFrame(
 			width,
 			height,
@@ -158,121 +148,64 @@ export class ContextPicker extends Container {
 			"",
 			[...this.#search.render(inner, "Search: "), ...warnings],
 			body.length ? body : [selectorProse(this.#search.getValue() ? "No matches" : "No saved profiles", "muted")],
-			details,
-			[
-				selectorNavigationHint(),
-				[
-					filtered.length ? "Tab: switch group" : "",
-					selectorCancelHint(this.#search.getValue() ? "clear search" : "close"),
-				]
-					.filter(Boolean)
-					.join(" · "),
-				...this.#details.pagingHint("Ctrl+N/P"),
-			],
+			profile ? profile.details : [],
+			selectorPickerHints(primary, commands.length > 0, this.#search.getValue() ? "clear search" : "close"),
 			{
 				bodyHeading: "Saved profiles",
-				detailHeading: "Details",
-				selectedBodyIndex: index,
-				selectedDetail: "provided",
-				onBodyViewport: capacity => {
-					this.#pageSize = Math.max(1, capacity);
-				},
-				overflowHint: `${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: profiles`,
-				actions: [
-					...commands.map(command =>
-						selectorRow(
-							[commandLabels[command]],
-							[inner - 2],
-							!profileFocused && this.#selection.command === command,
-						),
+				selectedBodyIndex: profile ? ids.indexOf(profile.key) : undefined,
+				detailPager: this.#details,
+				actions: commands.map(value =>
+					selectorRow(
+						[value === "actions" ? `${commandLabels.actions} · ${contextActionsKey()}` : commandLabels[value]],
+						[inner - 2],
+						!profileFocused && command === value,
 					),
-					...(profile?.available ? [selectorProse(`${contextActionsKey()}: Profile actions`, "muted")] : []),
-				],
+				),
 			},
 		);
 	}
 
+	#finish(value?: ContextPickerResult): void {
+		this.#closed = true;
+		this.done(value);
+	}
+
 	handleInput(data: string): void {
+		if (this.#closed) return;
+		const { ids, profile, commands } = this.#view();
 		if (matchesSelectorKey(data, "cancel")) {
 			if (this.#search.getValue()) {
 				this.#search.setValue("");
-				this.#selection.focus = "profiles";
-				this.#reconcileSelection();
-			} else this.done();
+				this.#selection.focusResults();
+			} else this.#finish();
 			return;
 		}
-		const nextDetails = matchesKey(data, "ctrl+n");
-		if (nextDetails || matchesKey(data, "ctrl+p")) {
-			this.#details.page(nextDetails ? 1 : -1);
-			return;
-		}
-
-		const profiles = this.#filtered();
-		const commands = this.#commands();
-		const profileIndex = profiles.findIndex(row => row.key === this.#selection.profile);
-		const profileFocused = this.#selection.focus === "profiles";
-		if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
-			if (profiles.length) this.#selection.focus = profileFocused ? "commands" : "profiles";
-			return;
-		}
-
-		const pageUp = matchesSelectorKey(data, "pageUp");
-		const pageDown = matchesSelectorKey(data, "pageDown");
-		if (pageUp || pageDown) {
-			if (profiles.length) {
-				const next = Math.max(
-					0,
-					Math.min(profiles.length - 1, profileIndex + (pageUp ? -this.#pageSize : this.#pageSize)),
-				);
-				this.#selection.focus = "profiles";
-				this.#rememberProfile(profiles[next]);
-			}
-			return;
-		}
-		const up = matchesSelectorKey(data, "up");
-		if (up || matchesSelectorKey(data, "down")) {
-			const index = profileFocused ? profileIndex : profiles.length + commands.indexOf(this.#selection.command);
-			const next = Math.max(0, Math.min(profiles.length + commands.length - 1, index + (up ? -1 : 1)));
-			if (next < profiles.length) {
-				this.#selection.focus = "profiles";
-				this.#rememberProfile(profiles[next]);
-			} else {
-				this.#selection.focus = "commands";
-				this.#selection.command = commands[next - profiles.length];
-			}
-			return;
-		}
+		if (this.#details.handleInput(data) || this.#selection.handleInput(data, ids, commands)) return;
 
 		const keys = getKeybindings();
-		const actions = keys.getDefinition("app.context.actions")
+		const shortcut = keys.getDefinition("app.context.actions")
 			? keys.matches(data, "app.context.actions")
 			: matchesKey(data, "ctrl+o");
-		if (matchesSelectorKey(data, "confirm") || actions) {
-			if (profileFocused) {
-				const selected = profiles[profileIndex];
-				const choice = selected?.choice;
-				if (!selected?.available || !choice?.context) return;
-				this.done({
+		if (matchesSelectorKey(data, "confirm") || shortcut) {
+			const command = this.#selection.state.group === "actions" ? this.#selection.action(commands) : undefined;
+			if (shortcut || !command || command === "actions") {
+				const choice = profile?.choice;
+				if (!profile?.available || !choice?.context) return;
+				this.#finish({
 					target: choice.target,
-					action: actions ? "actions" : "activate",
+					action: shortcut || command === "actions" ? "actions" : "activate",
 					scope: choice.scope,
 					origin: choice.context.apiUrl,
 				});
-			} else if (!actions) {
-				if (this.#selection.command === "clear") {
-					this.#search.setValue("");
-					this.#selection.focus = "profiles";
-					this.#reconcileSelection();
-				} else this.done({ action: this.#selection.command });
-			}
+			} else if (command === "clear") {
+				this.#search.setValue("");
+				this.#selection.focusResults();
+			} else this.#finish({ action: command });
 			return;
 		}
 		const before = this.#search.getValue();
 		this.#search.handleInput(data);
-		if (this.#search.getValue() !== before) {
-			this.#selection.focus = "profiles";
-			this.#reconcileSelection();
-		}
+		if (this.#search.getValue() !== before) this.#selection.focusResults();
 	}
 }
 

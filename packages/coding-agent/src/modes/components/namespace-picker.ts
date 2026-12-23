@@ -2,11 +2,11 @@ import { Container, Input } from "@f5-sales-demo/pi-tui";
 import { BUILTIN_NAMESPACES } from "../../services/xcsh-namespace";
 import {
 	matchesSelectorKey,
+	SelectorDetailPager,
 	SelectorGroupSelection,
-	selectorCancelHint,
 	selectorFrame,
 	selectorFrameContentWidth,
-	selectorNavigationHint,
+	selectorPickerHints,
 	selectorProse,
 	selectorRow,
 } from "./selector-frame";
@@ -24,6 +24,8 @@ export interface NamespacePickerState {
 
 export class NamespacePicker extends Container {
 	#search = new Input();
+	#details = new SelectorDetailPager();
+	#closed = false;
 	#selection: SelectorGroupSelection<string, NamespaceAction>;
 
 	get focused(): boolean {
@@ -50,6 +52,8 @@ export class NamespacePicker extends Container {
 		private readonly rows: () => number,
 		query = "",
 		state?: NamespacePickerState,
+		private readonly tenant?: string,
+		private readonly message?: string,
 	) {
 		super();
 		this.#search.setValue(state?.query ?? query);
@@ -62,6 +66,7 @@ export class NamespacePicker extends Container {
 		const query = this.#search.getValue().trim().toLowerCase();
 		const matches = names?.filter(name => name.includes(query)) ?? [];
 		const actions: NamespaceAction[] = names === undefined ? [] : ["retry", "manual"];
+		if (!matches.length && actions.length) this.#selection.focusActions();
 		const guidance =
 			names === undefined
 				? "Loading namespaces…"
@@ -81,32 +86,30 @@ export class NamespacePicker extends Container {
 		const { group } = this.#selection.state;
 		const result = this.#selection.result(matches);
 		const action = this.#selection.action(actions);
+		const details = [
+			this.message,
+			result &&
+				`${result} · ${[result === this.current && "Current", BUILTIN_NAMESPACES.includes(result) && "Built-in"].filter(Boolean).join(" · ") || "Namespace"}`,
+			this.tenant,
+		].filter((value): value is string => !!value);
 		return selectorFrame(
 			width,
 			this.rows(),
 			"Session namespace",
 			this.current ? `Current: ${this.current}` : "",
 			this.#search.render(inner, "Search namespaces: "),
-			[
-				...(guidance ? [selectorProse(guidance, "muted")] : []),
-				...matches.map(name => {
-					const label = [
-						name,
-						...(BUILTIN_NAMESPACES.includes(name) ? ["Built-in"] : []),
-						...(name === this.current ? ["Current"] : []),
-					].join(" · ");
-					return selectorRow([label], [inner - 2], group === "results" && name === result);
-				}),
-			],
-			[],
-			[
-				selectorNavigationHint(),
-				...(actions.length ? [matches.length ? "Tab: switch group" : "Tab: actions"] : []),
-				selectorCancelHint(this.#search.getValue() ? "clear search" : "back"),
-			],
+			guidance
+				? [selectorProse(guidance, "muted")]
+				: matches.map(name => selectorRow([name], [inner - 2], group === "results" && name === result)),
+			details,
+			selectorPickerHints(
+				group === "results" ? (result ? "use namespace" : undefined) : action ? "select" : undefined,
+				actions.length > 0,
+				this.#search.getValue() ? "clear search" : "back",
+			),
 			{
 				bodyHeading: "Namespaces",
-				detailHeading: "Details",
+				detailPager: this.#details,
 				selectedBodyIndex: result === undefined ? undefined : matches.indexOf(result),
 				actions: actions.map(id =>
 					selectorRow([actionLabels[id]], [inner - 2], group === "actions" && id === action),
@@ -115,23 +118,29 @@ export class NamespacePicker extends Container {
 		);
 	}
 
+	#finish(choice?: NamespacePickerChoice): void {
+		this.#closed = true;
+		this.done(choice);
+	}
+
 	handleInput(data: string): void {
+		if (this.#closed) return;
 		const { matches, actions } = this.#view();
 		if (matchesSelectorKey(data, "cancel")) {
 			if (this.#search.getValue()) {
 				this.#search.setValue("");
 				this.#selection.focusResults();
-			} else this.done();
-		} else if (this.#selection.handleInput(data, matches, actions)) {
+			} else this.#finish();
+		} else if (this.#details.handleInput(data) || this.#selection.handleInput(data, matches, actions)) {
 			return;
 		} else if (matchesSelectorKey(data, "confirm")) {
 			if (this.#selection.state.group === "actions") {
 				const action = this.#selection.action(actions);
 				if (action === "retry") this.refresh();
-				else if (action === "manual") this.done("manual");
+				else if (action === "manual") this.#finish("manual");
 			} else {
 				const name = this.#selection.result(matches);
-				if (name) this.done({ name });
+				if (name) this.#finish({ name });
 			}
 		} else {
 			const previous = this.#search.getValue();

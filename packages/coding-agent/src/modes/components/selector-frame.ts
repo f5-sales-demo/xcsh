@@ -42,6 +42,8 @@ export interface SelectorFrameOptions {
 	selectedBodyIndex?: number;
 	/** Last body row belonging to the selection when it spans several rows. */
 	selectedBodyEndIndex?: number;
+	/** Keep the highlighted row with its group heading when space permits. */
+	selectedBodyStartIndex?: number;
 	/** Reports each visible body line's frame row and original body index. */
 	onBodyLine?: (frameRow: number, sourceIndex: number) => void;
 	/** Leading body rows, such as table headings, that remain visible while the choices scroll. */
@@ -56,6 +58,8 @@ export interface SelectorFrameOptions {
 	overflowHint?: string;
 	/** The caller supplies and pages the selected compact row's complete detail text. */
 	selectedDetail?: "automatic" | "provided";
+	/** Page the details in the space left by the highlighted result, Actions and controls. */
+	detailPager?: SelectorDetailPager;
 }
 
 function selectorFrameColumns(width: number, fullWidth = false): number {
@@ -93,6 +97,7 @@ function windowBody(
 	selectedIndex: number,
 	selectedEndIndex: number,
 	stickyRows: number,
+	selectedStartIndex?: number,
 ): RenderedBodyLine[] {
 	if (visibleRows <= 0) return [];
 	if (body.length <= visibleRows) return body;
@@ -100,7 +105,10 @@ function windowBody(
 	const capacity = visibleRows - stickyCount;
 	const selected = Math.max(stickyCount, Math.min(selectedIndex, body.length - 1));
 	const selectedEnd = Math.max(selected, selectedEndIndex);
-	const start = Math.max(stickyCount, Math.min(selected, selectedEnd - capacity + 1, body.length - capacity));
+	const start = Math.max(
+		stickyCount,
+		Math.min(selected, Math.max(selectedStartIndex ?? 0, selectedEnd - capacity + 1), body.length - capacity),
+	);
 	return [...body.slice(0, stickyCount), ...body.slice(start, start + capacity)];
 }
 
@@ -165,7 +173,8 @@ export function selectorFrame(
 			? [value.fullDetail]
 			: [],
 	);
-	const detailLines = wrapSection([...selectedDetail, ...actionDetail, ...details], contentWidth);
+	const detailText = [...selectedDetail, ...actionDetail, ...details];
+	const detailLines = wrapSection(detailText, contentWidth);
 	while (detailLines.length < (options.minimumDetailRows ?? 0)) detailLines.push("");
 	const footerLines = wrapSection(footer, contentWidth).map(value => theme.fg("muted", value));
 	const renderSection = (values: SelectorFrameLine[]) =>
@@ -186,9 +195,17 @@ export function selectorFrame(
 			return [{ content: value.content, selected: value.selected, sourceIndex }];
 		});
 	const normalizedBody = renderSection(body);
-	const actionLines = renderSection(options.actions ?? []);
+	const actions = renderSection(options.actions ?? []);
+	const actionIndex = actions.findIndex(value => value.selected);
+	const actionLines = options.detailPager
+		? windowBody(actions, Math.max(height >= 12 ? 3 : 1, Math.floor(height / 5)), actionIndex, actionIndex, 0)
+		: actions;
 	const sectionLabel = (value: string) => theme.bold(theme.fg("muted", value));
 	const bodyHeading = options.bodyHeading && normalizedBody.length > 0 ? [sectionLabel(options.bodyHeading)] : [];
+	const selectedStartIndex =
+		options.selectedBodyStartIndex === undefined
+			? undefined
+			: normalizedBody.findIndex(value => value.sourceIndex === options.selectedBodyStartIndex);
 	const detailHeading = options.detailHeading && detailLines.length > 0 ? [sectionLabel(options.detailHeading)] : [];
 	const actionHeading = actionLines.length ? [sectionLabel("Actions")] : [];
 	const selectedRenderedIndex = normalizedBody.findIndex(value => value.sourceIndex === selectedSourceIndex);
@@ -197,11 +214,16 @@ export function selectorFrame(
 			? selectedRenderedIndex
 			: normalizedBody.findLastIndex(value => value.sourceIndex === options.selectedBodyEndIndex);
 
+	const detailCount = detailLines.length;
+	if (options.detailPager) {
+		detailLines.length = 0;
+		if (detailCount > 0 && detailHeading.length === 0) detailHeading.push(sectionLabel("Details"));
+	}
 	const gaps = {
 		headingToNavigation: navigationLines.length > 0,
-		bodyToDetails: normalizedBody.length > 0 && detailLines.length > 0,
+		bodyToDetails: normalizedBody.length > 0 && detailCount > 0,
 		toActions: actionLines.length > 0,
-		detailsToFooter: (detailLines.length > 0 || actionLines.length > 0) && footerLines.length > 0,
+		detailsToFooter: (detailCount > 0 || actionLines.length > 0) && footerLines.length > 0,
 	};
 	const gapCount = () => Object.values(gaps).filter(Boolean).length;
 	const fixedRows = () =>
@@ -220,24 +242,56 @@ export function selectorFrame(
 	const preferredBodyRows = Math.min(normalizedBody.length, options.maxBodyRows ?? normalizedBody.length);
 	const stickyRows = Math.max(0, options.stickyBodyRows ?? 0);
 	const hasSections = bodyHeading.length > 0 || detailHeading.length > 0 || actionHeading.length > 0;
-	const minimumBodyRows = hasSections ? Math.min(preferredBodyRows, stickyRows + 1) : 0;
+	const minimumBodyRows = hasSections
+		? Math.min(preferredBodyRows, Math.max(stickyRows + 1, options.selectedBodyStartIndex === undefined ? 1 : 2))
+		: 0;
+	const detailTarget = Math.max(1, Math.floor(height / 3));
 
 	// Spacing is intentionally optional: preserve the information and controls before whitespace.
 	for (const gap of ["headingToNavigation", "bodyToDetails", "toActions", "detailsToFooter"] as const) {
-		if (fixedRows() + preferredBodyRows <= height) break;
+		const targetDetails = options.detailPager ? Math.min(detailCount, detailTarget) : 0;
+		if (fixedRows() + preferredBodyRows + targetDetails <= height) break;
 		gaps[gap] = false;
 	}
 
-	// Keep a result visible in the section layout. Other callers retain their detail budget.
-	const overflow = fixedRows() + minimumBodyRows - height;
-	if (overflow > 0) {
-		detailLines.splice(Math.max(hasSections ? 0 : 1, detailLines.length - overflow));
-		if (!detailLines.length) detailHeading.length = 0;
-		const footerOverflow = fixedRows() + minimumBodyRows - height;
-		if (hasSections && footerOverflow > 0) footerLines.splice(Math.max(0, footerLines.length - footerOverflow));
+	if (options.detailPager) {
+		// In a short split, keep the primary control and active row inside the frame.
+		while (fixedRows() + minimumBodyRows + Number(detailCount > 0) > height && footerLines.length > 1) {
+			footerLines.pop();
+		}
+		if (fixedRows() + minimumBodyRows + Number(detailCount > 0) > height) bodyHeading.length = 0;
+		let capacity = Math.min(detailTarget, height - fixedRows() - minimumBodyRows);
+		if (capacity < 1) {
+			detailHeading.length = 0;
+		} else {
+			if (detailCount > capacity && capacity > 1) {
+				const keys = selectorDetailKeys();
+				if (visibleWidth(keys) <= contentWidth) {
+					footerLines.push(theme.fg("muted", keys));
+					capacity -= 1;
+				}
+			}
+			detailLines.push(...options.detailPager.render(detailText, contentWidth, capacity));
+		}
+	} else {
+		// Keep a result visible in the section layout. Other callers retain their detail budget.
+		const overflow = fixedRows() + minimumBodyRows - height;
+		if (overflow > 0) {
+			detailLines.splice(Math.max(hasSections ? 0 : 1, detailLines.length - overflow));
+			if (!detailLines.length) detailHeading.length = 0;
+			const footerOverflow = fixedRows() + minimumBodyRows - height;
+			if (hasSections && footerOverflow > 0) footerLines.splice(Math.max(0, footerLines.length - footerOverflow));
+		}
 	}
 	const bodyRows = Math.min(preferredBodyRows, Math.max(0, height - fixedRows()));
-	const visibleBody = windowBody(normalizedBody, bodyRows, selectedRenderedIndex, selectedEndIndex, stickyRows);
+	const visibleBody = windowBody(
+		normalizedBody,
+		bodyRows,
+		selectedRenderedIndex,
+		selectedEndIndex,
+		stickyRows,
+		selectedStartIndex,
+	);
 	if (options.overflowHint && visibleBody.length < normalizedBody.length) {
 		return selectorFrame(
 			width,
@@ -370,6 +424,20 @@ export function selectorCancelHint(action = "back"): string {
 	return `${selectorKeys("cancel")}: ${action}`;
 }
 
+/** Keep the current primary action first so it survives compact frames. */
+export function selectorPickerHints(confirm: string | undefined, hasActions: boolean, cancel: string): string[] {
+	const movement = `${selectorKeys("up")}/${selectorKeys("down")}`;
+	return [
+		[confirm && `${selectorKeys("confirm")}: ${confirm}`, hasActions && "Tab: group"].filter(Boolean).join(" · "),
+		`${movement === "Up/Down" ? "↑↓" : movement}: move · ${selectorCancelHint(cancel)}`,
+	];
+}
+
+function selectorDetailKeys(): string {
+	const keys = `${selectorKeys("pageUp")}/${selectorKeys("pageDown")}`;
+	return `${keys === "Pageup/Pagedown" ? "PgUp/PgDn" : keys}: details`;
+}
+
 /** Two ordered groups with one focus and a remembered identity in each group. */
 export class SelectorGroupSelection<Result, Action> {
 	#group: "results" | "actions" = "results";
@@ -402,31 +470,27 @@ export class SelectorGroupSelection<Result, Action> {
 		this.#group = "results";
 	}
 
+	focusActions(): void {
+		this.#group = "actions";
+	}
+
 	handleInput(data: string, results: readonly Result[], actions: readonly Action[]): boolean {
 		if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
-			if (this.#group === "results" && actions.length) this.#group = "actions";
-			else if (results.length) this.#group = "results";
+			if (this.#group === "results" && actions.length) this.focusActions();
+			else if (results.length) this.focusResults();
 			return true;
 		}
 		const up = matchesSelectorKey(data, "up");
 		if (!up && !matchesSelectorKey(data, "down")) return false;
-		const result = this.result(results);
-		const action = this.action(actions);
-		const index =
-			this.#group === "results"
-				? result === undefined
-					? -1
-					: results.indexOf(result)
-				: action === undefined
-					? results.length
-					: results.length + actions.indexOf(action);
-		const next = Math.max(0, Math.min(results.length + actions.length - 1, index + (up ? -1 : 1)));
-		if (next < results.length) {
-			this.#group = "results";
-			this.#result = results[next];
-		} else if (actions.length) {
-			this.#group = "actions";
-			this.#action = actions[next - results.length];
+		const step = up ? -1 : 1;
+		if (this.#group === "results") {
+			const result = this.result(results);
+			if (result !== undefined)
+				this.#result = results[Math.max(0, Math.min(results.length - 1, results.indexOf(result) + step))];
+		} else {
+			const action = this.action(actions);
+			if (action !== undefined)
+				this.#action = actions[Math.max(0, Math.min(actions.length - 1, actions.indexOf(action) + step))];
 		}
 		return true;
 	}
@@ -548,6 +612,13 @@ export class SelectorDetailPager {
 		this.#capacity = Math.max(1, capacity);
 		this.#offset = Math.min(this.#offset, Math.max(0, lines.length - this.#capacity));
 		return lines.slice(this.#offset, this.#offset + this.#capacity);
+	}
+
+	handleInput(data: string): boolean {
+		if (matchesSelectorKey(data, "pageUp")) this.page(-1);
+		else if (matchesSelectorKey(data, "pageDown")) this.page(1);
+		else return false;
+		return true;
 	}
 
 	page(direction: -1 | 1): boolean {

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "c71a134d55f82e165e711640fbda5ffd7cf0737d",
-  "fingerprint": "f56d9b1fab8b455c630af9db84a550f26bc75229b677478299492bf2e8b8dba0",
+  "revision": "10b548396c609ccc8d21c27e71708ae34584d30c",
+  "fingerprint": "c9eddd448d450edf92c077117bd0804323e7e15160a07bff1e9cf9799001c06f",
   "counts": {
     "total": 279,
     "components": 122,
@@ -1001,6 +1001,7 @@
         "packages/coding-agent/test/mcp-removal-contract.test.ts",
         "packages/coding-agent/test/memories-runtime.test.ts",
         "packages/coding-agent/test/memories/instructions.test.ts",
+        "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/model-resolver.test.ts",
         "packages/coding-agent/test/model-selection-session.test.ts",
         "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
@@ -3202,6 +3203,7 @@
         "packages/coding-agent/test/memories/instructions.test.ts",
         "packages/coding-agent/test/mermaid-renderer.test.ts",
         "packages/coding-agent/test/model-family-contract.test.ts",
+        "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
         "packages/coding-agent/test/model-resolver.test.ts",
         "packages/coding-agent/test/model-selection-scope.test.ts",
@@ -4594,7 +4596,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "b6979bfc15909823e24539587ef33fc2be1dda4feccc3fd9f75db9a986807bfc",
+      "sha256": "ec9caadc4e42e10097d92362c5b6b90bc419fc919ac1ac65ac03e03624953295",
       "exports": [
         "ContextInput",
         "ContextMenu",
@@ -4620,7 +4622,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "d8322ca2f92fdaf0e7dac69080f83b1aa6c9b4bbdf412abb5d263a9b9c24bd70",
+      "sha256": "b94dd9381e0c7ba09bc18ae90cf91e6d39426ad9206c2275b35d1688e9beb3bd",
       "exports": [
         "ContextProfileChoice",
         "cleanProfileText",
@@ -6211,8 +6213,9 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "e617a71e30fc2b457e02fcf0419b1452ff66ba964872157056260441022bd6af",
+      "sha256": "824101dacf3d2da0ae19daf102bb6ede177a354814830493a811f4723993bbb1",
       "exports": [
+        "ManagedTenantChoice",
         "ManagedTenantPicker"
       ],
       "interactionSignals": [
@@ -6255,7 +6258,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "07543635d5ea0209d7b198ec12973d777c3aa82ea496b87e95856e92e81ca742",
+      "sha256": "8bcd0729862a83f8d271f79cc2b74a4fd6930c175e20b5f2a2390767f53e3d3e",
       "exports": [
         "ModelFamilySelectorComponent"
       ],
@@ -6327,7 +6330,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "07c9a329007bf36b663b3ff61d15ce1cbcb984e8e272711c84977c5d3133f677",
+      "sha256": "bae8fdc1e400a59f048cdd77f8a697e6b40d99099502c1d2c14ab817891c58cb",
       "exports": [
         "NamespacePicker",
         "NamespacePickerChoice",
@@ -6349,7 +6352,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "e572fe29bee102536adfe1cf10f9eccd5213b51aea24191e11d1301e81c336f1",
+      "sha256": "7f679a42b233d21f78544de90eecceb1d6bdb114040cfa7bc5ccca7e57e7c1d6",
       "exports": [
         "OAuthSelectorComponent"
       ],
@@ -7554,7 +7557,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "ced0fd9641cc425c3a979f5f98713a728955277750ba8b6112be4294232f33a3",
+      "sha256": "fa4acb5af8b03f67ef34d5d5193d4a4f75a60c66641c8a79ecdc851ed2dbcd66",
       "exports": [
         "ConnectionChoiceComponent",
         "ConnectionInputComponent",
@@ -7574,6 +7577,7 @@
         "selectorFramePadding",
         "selectorKeys",
         "selectorNavigationHint",
+        "selectorPickerHints",
         "selectorProse",
         "selectorRow",
         "selectorTranscriptFrame"
@@ -9271,7 +9275,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "b546e2fa4e309f7562c5892d346bc3086cf6376ce53c7de2953d69577ea0dc4b",
+      "sha256": "de98864a71a00d7fd43e725a0c710206e8649dce15e402022a8d5d1f7a67ce56",
       "exports": [
         "NamespaceController",
         "namespaceGuidance"
@@ -9323,7 +9327,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "14b84f59546e27fec543d4f78b098f7351c944153c44e1851242ab9149359deb",
+      "sha256": "0c345487092b68bbe51ac783dd2e857db9b915de5f3dec89f1cc37b9c240c4eb",
       "exports": [
         "SelectorController"
       ],
@@ -9376,7 +9380,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "7da378150bcad43ba0c7b0a647a6a9bece9aa7b7975889cd013289044fa3cca0",
+      "sha256": "71bc25167c59b33e347b3f30e6cf4c4e142cb930550aef0a863e9cf9f3122178",
       "exports": [
         "TenantSelectionController",
         "activeTenantScope"
@@ -13703,6 +13707,7 @@
         "packages/coding-agent/test/native-lifecycle-acceptance.test.ts",
         "packages/coding-agent/test/normal-work-question-matrix.test.ts",
         "packages/coding-agent/test/npm-binary-bootstrap.test.ts",
+        "packages/coding-agent/test/oauth-selector-search.test.ts",
         "packages/coding-agent/test/office-cli.test.ts",
         "packages/coding-agent/test/openai-image-e2e.test.ts",
         "packages/coding-agent/test/openai-subscription-uat.test.ts",
@@ -14341,6 +14346,7 @@
         "packages/coding-agent/test/memories-runtime.test.ts",
         "packages/coding-agent/test/mermaid-palette.test.ts",
         "packages/coding-agent/test/model-family-contract.test.ts",
+        "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/model-registry-runtime-provider.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
         "packages/coding-agent/test/model-resolver.test.ts",
@@ -19453,7 +19459,6 @@
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/marketplace/discovery.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
-        "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/model-registry-runtime-provider.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
         "packages/coding-agent/test/model-selector-provider-tabs.test.ts",

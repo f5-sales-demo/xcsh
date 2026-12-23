@@ -9,13 +9,13 @@ import {
 import { findAutomaticModel, parseAutomaticModelSelector } from "../config/model-catalog";
 import type { ModelRegistry } from "../config/model-registry";
 import {
+	inspectLiteLLMFamilyModels,
 	LITELLM_MODEL_FAMILIES,
 	type LiteLLMFamilyId,
 	type LiteLLMFamilyModels,
 	liteLLMFamilyProvider,
 	previewLiteLLMFamilyModels,
 	qualifiedLiteLLMFamilyModels,
-	validateLiteLLMFamilyModels,
 } from "./litellm-family";
 import {
 	createModelFamilyRegistry,
@@ -51,28 +51,12 @@ function approvedSubscriptionModel(selector: string, candidates: Model[]): Model
 		: candidates.find(model => modelSelector(model) === selector);
 }
 
-/** Resolve curated assignments against the signed-in account's live catalog. */
-async function resolveSubscriptionFamily(
-	registry: ModelRegistry,
-	sessionId: string,
-	provider: string,
-): Promise<ModelFamilyReview> {
-	const candidates = qualifiedSubscriptionModels(registry, provider);
-	const authorize = async (selector: string) => {
-		const model = approvedSubscriptionModel(selector, candidates);
-		return model && (await registry.getApiKey(model, sessionId).catch(() => undefined)) ? model : undefined;
-	};
-	const balanced = await authorize(subscriptionAssignments.balanced);
+function subscriptionReview(balanced?: Model, utility?: Model, frontier?: Model, plan?: Model): ModelFamilyReview {
 	if (!balanced)
 		return {
 			models: {},
 			error: "The approved OpenAI default is unavailable. Check your ChatGPT entitlements or sign in again with /login.",
 		};
-	const [utility, frontier, plan] = await Promise.all([
-		authorize(subscriptionAssignments.utility),
-		authorize(subscriptionAssignments.frontier),
-		authorize(subscriptionAssignments.frontier),
-	]);
 	const fallback: NonNullable<ModelFamilyReview["fallback"]>[number][] = [];
 	if (!utility) fallback.push("utility");
 	if (!frontier) fallback.push("frontier");
@@ -82,6 +66,37 @@ async function resolveSubscriptionFamily(
 		plan: plan ?? balanced,
 		fallback,
 	};
+}
+
+function inspectSubscriptionFamily(registry: ModelRegistry): ModelFamilyReview {
+	const access = registry.getProviderAccessState(SUBSCRIPTION_PROVIDER);
+	if (access.credentialSource !== "stored-oauth")
+		return { models: {}, error: "Sign in to ChatGPT Plus/Pro with /login." };
+	if (access.failureReason) return { models: {}, error: access.failureReason };
+	const candidates = qualifiedSubscriptionModels(registry, SUBSCRIPTION_PROVIDER);
+	return subscriptionReview(
+		approvedSubscriptionModel(subscriptionAssignments.balanced, candidates),
+		approvedSubscriptionModel(subscriptionAssignments.utility, candidates),
+		approvedSubscriptionModel(subscriptionAssignments.frontier, candidates),
+		approvedSubscriptionModel(subscriptionAssignments.frontier, candidates),
+	);
+}
+
+/** Resolve curated assignments against the signed-in account's live catalog. */
+async function resolveSubscriptionFamily(registry: ModelRegistry, sessionId: string): Promise<ModelFamilyReview> {
+	const candidates = qualifiedSubscriptionModels(registry, SUBSCRIPTION_PROVIDER);
+	const authorize = async (selector: string) => {
+		const model = approvedSubscriptionModel(selector, candidates);
+		return model && (await registry.getApiKey(model, sessionId).catch(() => undefined)) ? model : undefined;
+	};
+	const balanced = await authorize(subscriptionAssignments.balanced);
+	if (!balanced) return subscriptionReview();
+	const [utility, frontier, plan] = await Promise.all([
+		authorize(subscriptionAssignments.utility),
+		authorize(subscriptionAssignments.frontier),
+		authorize(subscriptionAssignments.frontier),
+	]);
+	return subscriptionReview(balanced, utility, frontier, plan);
 }
 
 function qualifiedSubscriptionModels(registry: ModelRegistry, provider: string): Model[] {
@@ -124,16 +139,10 @@ function qualifiedAbliterationFamilyModels(registry: ModelRegistry): Model[] {
 		);
 }
 
-async function reviewAbliterationFamily(
-	registry: ModelRegistry,
-	sessionId: string,
-	refresh: boolean,
-): Promise<ModelFamilyReview> {
+function inspectAbliterationFamily(registry: ModelRegistry): ModelFamilyReview {
 	const provider = ABLITERATION_FAMILY_ROUTE;
-	if (!registry.getProviderAccessState(provider).configured)
-		return { models: {}, error: "Connect your Abliteration project with /login." };
-	if (refresh) await registry.refreshProvider(provider, "online");
 	const access = registry.getProviderAccessState(provider);
+	if (!access.configured) return { models: {}, error: "Connect your Abliteration project with /login." };
 	if (!access.selectable || access.catalogFreshness !== "fresh")
 		return { models: {}, error: access.failureReason ?? "A fresh Abliteration project catalog is unavailable." };
 	const candidates = qualifiedAbliterationFamilyModels(registry);
@@ -151,12 +160,26 @@ async function reviewAbliterationFamily(
 				.map(tier => ABLITERATION_FAMILY_TIERS[tier])
 				.join(", ")}.`,
 		};
-	const plan = models.frontier;
-	const credentialBinding =
-		models.balanced && (await registry.getAbliterationCatalogBinding(models.balanced, sessionId));
+	return { models, plan: models.frontier };
+}
+
+async function reviewAbliterationFamily(
+	registry: ModelRegistry,
+	sessionId: string,
+	refresh: boolean,
+): Promise<ModelFamilyReview> {
+	const provider = ABLITERATION_FAMILY_ROUTE;
+	if (refresh && registry.getProviderAccessState(provider).configured)
+		await registry.refreshProvider(provider, "online");
+	const review = inspectAbliterationFamily(registry);
+	if (!isCompleteFamilyReview(review)) return review;
+	const credentialBinding = await registry.getAbliterationCatalogBinding(review.models.balanced, sessionId);
 	if (!credentialBinding)
-		return { models, error: "The Abliteration project credential changed. Check the connection with /login." };
-	return { models, plan, credentialBinding };
+		return {
+			models: review.models,
+			error: "The Abliteration project credential changed. Check the connection with /login.",
+		};
+	return { ...review, credentialBinding };
 }
 
 function liteLLMFamily(id: LiteLLMFamilyId, name: string): ModelFamilyDefinition {
@@ -168,12 +191,8 @@ function liteLLMFamily(id: LiteLLMFamilyId, name: string): ModelFamilyDefinition
 		group: { id: "litellm", label: "LiteLLM" },
 		provider: registry => liteLLMFamilyProvider(registry, id),
 		available: registry => qualifiedLiteLLMFamilyModels(registry, id),
-		review: (registry, sessionId) => previewLiteLLMFamilyModels(registry, sessionId, id),
-		revalidate: async (registry, sessionId, review, refresh) => {
-			const provider = liteLLMFamilyProvider(registry, id);
-			if (refresh && provider) await registry.refreshProvider(provider, "online");
-			return { ...review, models: await validateLiteLLMFamilyModels(registry, sessionId, id, review.models) };
-		},
+		inspect: registry => inspectLiteLLMFamilyModels(registry, id),
+		review: (registry, sessionId, refresh) => previewLiteLLMFamilyModels(registry, sessionId, id, refresh),
 	};
 }
 
@@ -187,13 +206,14 @@ export const MODEL_FAMILIES = {
 		group: { id: SUBSCRIPTION_PROVIDER, label: "ChatGPT Plus/Pro", subscription: true },
 		provider: () => SUBSCRIPTION_PROVIDER,
 		available: registry => qualifiedSubscriptionModels(registry, SUBSCRIPTION_PROVIDER),
+		inspect: inspectSubscriptionFamily,
 		review: async (registry, sessionId, refresh) => {
 			if (registry.getProviderAccessState(SUBSCRIPTION_PROVIDER).credentialSource !== "stored-oauth")
 				return { models: {}, error: "Sign in to ChatGPT Plus/Pro with /login." };
 			if (refresh) await registry.refreshProvider(SUBSCRIPTION_PROVIDER, "online");
 			const access = registry.getProviderAccessState(SUBSCRIPTION_PROVIDER);
 			if (access.failureReason) return { models: {}, error: access.failureReason };
-			return resolveSubscriptionFamily(registry, sessionId, SUBSCRIPTION_PROVIDER);
+			return resolveSubscriptionFamily(registry, sessionId);
 		},
 	},
 	[ABLITERATION_FAMILY_ID]: {
@@ -203,6 +223,7 @@ export const MODEL_FAMILIES = {
 		group: { id: ABLITERATION_FAMILY_ROUTE, label: "Abliteration" },
 		provider: () => ABLITERATION_FAMILY_ROUTE,
 		available: qualifiedAbliterationFamilyModels,
+		inspect: inspectAbliterationFamily,
 		review: reviewAbliterationFamily,
 		checkAssignments: ({ models, plan }) =>
 			MODEL_FAMILY_TIERS.every(tier => models[tier].id === ABLITERATION_FAMILY_TIERS[tier]) &&
@@ -241,6 +262,14 @@ export function modelFamilyProvider(registry: ModelRegistry, id: ModelFamilyId):
 
 export function qualifiedModelFamilyModels(registry: ModelRegistry, id: ModelFamilyId): Model[] {
 	return getModelFamilyDefinition(id).available(registry);
+}
+
+export function inspectModelFamily(registry: ModelRegistry, id: ModelFamilyId): ModelFamilyReview {
+	const definition = getModelFamilyDefinition(id);
+	const provider = definition.provider(registry);
+	if (!provider || !registry.getProviderAccessState(provider).configured)
+		return { models: {}, error: `Connect ${definition.connection} with /login.` };
+	return definition.inspect(registry);
 }
 
 export function reviewModelFamily(

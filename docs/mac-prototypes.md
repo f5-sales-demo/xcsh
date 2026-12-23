@@ -250,8 +250,8 @@ python3 -m scripts.installed_agent_acceptance.model_picker_homebrew --tag "$TAG"
 ```
 
 The check installs or upgrades the official cask when needed. It verifies the
-installed app and its release provenance, opens `/model` and follows the LiteLLM row
-to confirm both families, checks the saved selection after a restart, and sends
+installed app and its release provenance, opens `/model` and checks the assignments for both LiteLLM families before
+applying each with one Enter. It verifies the saved selection after a restart and sends
 a synthetic Anthropic Messages request. It returns a nonzero exit code if any phase fails
 and removes its temporary profile and terminal captures on exit.
 

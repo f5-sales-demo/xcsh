@@ -16,8 +16,8 @@ import {
 	isDelegatedTenant,
 	type ManagedTenantPage,
 } from "../../services/xcsh-delegated-access";
-import { ContextMenu } from "../components/context-picker";
-import { ManagedTenantPicker } from "../components/managed-tenant-picker";
+import { ContextInput, ContextMenu } from "../components/context-picker";
+import { type ManagedTenantChoice, ManagedTenantPicker } from "../components/managed-tenant-picker";
 import type { InteractiveModeContext } from "../types";
 
 const operating = { kind: "operating" } as const;
@@ -304,18 +304,38 @@ export class TenantSelectionController {
 		assertCurrent();
 		if (skipEmpty && page.kind === "available" && !hasManagedRows(page)) return operating;
 		if (allowPlain && page.kind === "unavailable") return operating;
-		return this.ctx.showHookCustom<XcTenantScope | undefined>(
-			(ui, _theme, _keys, done) =>
-				new ManagedTenantPicker(
-					`Use ${contextProfileScope(connection)}`,
-					(query, cursor, request) => load(query, cursor, AbortSignal.any([signal, request])),
-					done,
-					() => ui.requestRender(),
-					() => ui.terminal.rows,
-					page,
-				),
-			{ overlay: true },
-		);
+		let message: string | undefined;
+		for (;;) {
+			const choice = await this.ctx.showHookCustom<ManagedTenantChoice | undefined>(
+				(ui, _theme, _keys, done) =>
+					new ManagedTenantPicker(
+						`Use ${contextProfileScope(connection)}`,
+						(query, cursor, request) => load(query, cursor, AbortSignal.any([signal, request])),
+						done,
+						() => ui.requestRender(),
+						() => ui.terminal.rows,
+						page,
+						message,
+					),
+				{ overlay: true },
+			);
+			if (choice !== "manual") return choice;
+			const route = await this.ctx.showHookCustom<string | undefined>(
+				(ui, _theme, _keys, done) =>
+					new ContextInput("Enter exact tenant route", usage, "", false, done, () => ui.terminal.rows),
+			);
+			assertCurrent();
+			if (route === undefined) continue;
+			try {
+				if (route.trim() === "--operating") return operating;
+				const scope = await this.#resolveRoute(connection, route.trim());
+				assertCurrent();
+				return scope;
+			} catch (error) {
+				assertCurrent();
+				message = error instanceof Error ? error.message : "Could not verify the tenant.";
+			}
+		}
 	}
 
 	async #selectAndApply(

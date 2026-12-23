@@ -82,75 +82,53 @@ export async function discoverLiteLLMFamilyModels(
 	return preview.models;
 }
 
+/** Read only the current qualified catalog. Discovery and authorization are explicit operations. */
+export function inspectLiteLLMFamilyModels(registry: ModelRegistry, family: LiteLLMFamilyId): LiteLLMFamilyPreview {
+	const provider = liteLLMFamilyProvider(registry, family);
+	const candidates = qualifiedLiteLLMFamilyModels(registry, family);
+	const models: Partial<LiteLLMFamilyModels> = {};
+	const unavailable = LITELLM_FAMILY_TIERS.filter(tier => {
+		const model = provider && newestForTier(candidates, family, tier, provider);
+		if (model) models[tier] = model;
+		return !model;
+	});
+	const missing = unavailable.map(tier => LITELLM_MODEL_FAMILIES[family].tiers[tier]);
+	return unavailable.length
+		? {
+				models,
+				unavailable,
+				error: `LiteLLM has no live agent-qualified route for ${missing.join(", ")}. Check the gateway catalog and model audit.`,
+			}
+		: { models: models as LiteLLMFamilyModels };
+}
+
 export async function previewLiteLLMFamilyModels(
 	registry: ModelRegistry,
 	sessionId: string,
 	family: LiteLLMFamilyId,
+	refresh = true,
 ): Promise<LiteLLMFamilyPreview> {
 	const provider = liteLLMFamilyProvider(registry, family);
-	if (provider) await registry.refreshProvider(provider, "online");
-	const candidates = qualifiedLiteLLMFamilyModels(registry, family);
-	const models: Partial<LiteLLMFamilyModels> = {};
-	const unavailable: RoutingTier[] = [];
-	const missing: string[] = [];
-	const unauthorized: string[] = [];
+	if (provider && refresh) await registry.refreshProvider(provider, "online");
+	const review = inspectLiteLLMFamilyModels(registry, family);
+	const unauthorized: RoutingTier[] = [];
 	for (const tier of LITELLM_FAMILY_TIERS) {
-		const model = provider && newestForTier(candidates, family, tier, provider);
-		const label = LITELLM_MODEL_FAMILIES[family].tiers[tier];
-		if (!model) {
-			missing.push(label);
-			unavailable.push(tier);
-			continue;
-		}
-		models[tier] = model;
-		if (!(await authorizeTier(registry, sessionId, model))) {
-			unauthorized.push(`${label} (${model.id})`);
-			unavailable.push(tier);
-		}
+		const model = review.models[tier];
+		if (model && !(await authorizeTier(registry, sessionId, model))) unauthorized.push(tier);
 	}
-	const errors = [];
-	if (missing.length)
-		errors.push(
-			`LiteLLM has no live agent-qualified route for ${missing.join(", ")}. Check the gateway catalog and model audit.`,
-		);
-	if (unauthorized.length)
-		errors.push(`LiteLLM could not authorize ${unauthorized.join(", ")}. Refresh the selection and retry.`);
-	return unavailable.length
-		? { models, unavailable, error: errors.join(" ") }
-		: { models: models as LiteLLMFamilyModels };
+	if (!unauthorized.length) return review;
+	const labels = unauthorized.map(
+		tier => `${LITELLM_MODEL_FAMILIES[family].tiers[tier]} (${review.models[tier]?.id})`,
+	);
+	return {
+		models: review.models,
+		unavailable: [...(review.unavailable ?? []), ...unauthorized],
+		error: [review.error, `LiteLLM could not authorize ${labels.join(", ")}. Refresh the selection and retry.`]
+			.filter(Boolean)
+			.join(" "),
+	};
 }
 
 function authorizeTier(registry: ModelRegistry, sessionId: string, model: Model) {
 	return registry.getApiKey(model, sessionId).catch(() => undefined);
-}
-
-export async function validateLiteLLMFamilyModels(
-	registry: ModelRegistry,
-	sessionId: string,
-	family: LiteLLMFamilyId,
-	models: LiteLLMFamilyModels,
-): Promise<LiteLLMFamilyModels> {
-	const candidates = qualifiedLiteLLMFamilyModels(registry, family);
-	const resolved = {} as LiteLLMFamilyModels;
-	for (const tier of LITELLM_FAMILY_TIERS) {
-		const selected = models[tier];
-		const current = candidates.find(
-			model =>
-				model.provider === selected.provider &&
-				model.id === selected.id &&
-				model.api === selected.api &&
-				model.baseUrl === selected.baseUrl,
-		);
-		const authorized =
-			current &&
-			newestForTier([current], family, tier, current.provider) &&
-			(await authorizeTier(registry, sessionId, current));
-		if (!current || !authorized) {
-			throw new Error(
-				`LiteLLM could not authorize ${LITELLM_MODEL_FAMILIES[family].tiers[tier]} (${selected.id}). Refresh the selection and retry.`,
-			);
-		}
-		resolved[tier] = current;
-	}
-	return resolved;
 }

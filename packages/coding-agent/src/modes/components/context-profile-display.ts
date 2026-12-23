@@ -52,6 +52,16 @@ export function contextProfileRows(
 		const expiresAt = expiry ? Date.parse(expiry) : Number.NaN;
 		const details = [
 			...(error ? [cleanProfileText(error)] : []),
+			...(available
+				? [
+						activeProfile ? "Active profile" : earlier ? "Earlier session available" : "Saved profile",
+						route
+							? `Managed tenant · ${route.routeName}`
+							: context?.delegatedAccess && !scope
+								? "Choose an operating or managed tenant."
+								: "Operating tenant",
+					]
+				: []),
 			...(route ? [`Tenant ID: ${route.tenantId}`] : []),
 			...(Number.isFinite(expiresAt) ? [`Credential expiry: ${new Date(expiresAt).toISOString()}`] : []),
 		];

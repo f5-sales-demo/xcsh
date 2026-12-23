@@ -184,7 +184,8 @@ it.each(["xcsh-dark", "xcsh-light"])(
 				for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
 				const frame = Bun.stripANSI(lines.join("\n"));
 				expect(frame.replaceAll("\n", "")).not.toMatch(/\p{Cc}/u);
-				expect(frame).toContain("Saved profiles");
+				if (rows >= 20) expect(frame).toContain("Saved profiles");
+				expect(frame).toContain("Enter: use profile");
 				expect(frame).toContain(`${theme.nav.cursor} profile-30`);
 				for (const text of ["Search", "Actions", "Create profile", "Manage profiles", "Clear search"]) {
 					expect(frame).toContain(text);
@@ -197,7 +198,7 @@ it.each(["xcsh-dark", "xcsh-light"])(
 	},
 );
 
-it("pages by the visible table capacity and restores the last row in each section", () => {
+it("keeps profile and action selection independent across tabs and reopen", () => {
 	let result: unknown;
 	const picker = new ContextPicker(
 		profiles,
@@ -207,19 +208,12 @@ it("pages by the visible table capacity and restores the last row in each sectio
 		},
 		() => 20,
 	);
-	const visible = plainFrame(picker, 60)
-		.split("\n")
-		.filter(line => /^│ +(?:\S )?profile-\d+/.test(line)).length;
-	expect(visible).toBeGreaterThan(1);
-	picker.handleInput("\x1b[6~");
-	expect(plainFrame(picker, 60)).toContain(`${theme.nav.cursor} profile-${String(visible).padStart(2, "0")}`);
+	picker.handleInput("\x1b[B");
 	picker.handleInput("\t");
-	expect(plainFrame(picker, 60)).toContain(`${theme.nav.cursor} Create profile`);
 	picker.handleInput("\x1b[B");
 	expect(plainFrame(picker, 60)).toContain(`${theme.nav.cursor} Manage profiles`);
-	picker.handleInput("\t");
-	picker.handleInput("\x1b[5~");
-	expect(plainFrame(picker, 60)).toContain(`${theme.nav.cursor} profile-00`);
+	picker.handleInput("\x1b[Z");
+	expect(plainFrame(picker, 60)).toContain(`${theme.nav.cursor} profile-01`);
 	picker.handleInput("\t");
 	picker.handleInput("\r");
 	expect(result).toEqual({ action: "manage" });
@@ -231,11 +225,9 @@ it("pages by the visible table capacity and restores the last row in each sectio
 		picker.state,
 	);
 	expect(plainFrame(reopened, 60)).toContain(`${theme.nav.cursor} Manage profiles`);
-	reopened.handleInput("\t");
-	expect(plainFrame(reopened, 60)).toContain(`${theme.nav.cursor} profile-00`);
 });
 
-it("traverses the last profile and first command with Up/Down without confusing a malformed filename", () => {
+it("requires Tab to leave the last profile even if its name matches an action", () => {
 	let result: unknown;
 	const picker = new ContextPicker(
 		[{ target: { name: "create" }, error: "Invalid profile filename. Expected a UUID." }],
@@ -247,10 +239,9 @@ it("traverses the last profile and first command with Up/Down without confusing 
 	picker.handleInput("\r");
 	expect(result).toBeUndefined();
 	picker.handleInput("\x1b[B");
-	expect(plainFrame(picker, 80)).toContain(`${theme.nav.cursor} Create profile`);
-	picker.handleInput("\x1b[A");
 	expect(plainFrame(picker, 80)).toContain(`${theme.nav.cursor} create`);
-	picker.handleInput("\x1b[B");
+	picker.handleInput("\t");
+	expect(plainFrame(picker, 80)).toContain(`${theme.nav.cursor} Create profile`);
 	picker.handleInput("\r");
 	expect(result).toEqual({ action: "create" });
 });

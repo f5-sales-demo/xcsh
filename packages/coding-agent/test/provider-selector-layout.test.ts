@@ -12,24 +12,6 @@ import { providerSelectorFixture } from "./helpers/provider-selector-fixture";
 beforeAll(async () => {
 	setThemeInstance((await getThemeByName("xcsh-dark"))!);
 });
-test("provider paging hints appear only while the catalog overflows", () => {
-	const create = (catalogProviders: ReturnType<typeof getLoginOptions>) =>
-		new OAuthSelectorComponent("login", { hasAuth: () => false } as unknown as AuthStorage, vi.fn(), vi.fn(), {
-			rows: () => 20,
-			initialCatalog: true,
-			catalogProviders,
-		});
-	const catalog = create(getLoginOptions());
-	const rendered = Bun.stripANSI(catalog.render(60).join("\n"));
-	expect(rendered).toContain("Pageup/Pagedown: page");
-	const visibleRows = rendered
-		.split("\n")
-		.filter(line => / {2,}(API key|API \/ account|Subscription) +│$/.test(line)).length;
-	catalog.handleInput("\x1b[6~");
-	expect(Bun.stripANSI(catalog.render(60).join("\n"))).toContain(`(${visibleRows + 1}/`);
-	const small = create([{ id: "anthropic", name: "Anthropic", kind: "oauth", available: true }]);
-	expect(Bun.stripANSI(small.render(60).join("\n"))).not.toContain(": page");
-});
 for (const themeName of ["xcsh-dark", "xcsh-light"])
 	for (const symbols of ["unicode", "ascii"] as const)
 		for (const [columns, rows] of [
@@ -113,7 +95,7 @@ for (const themeName of ["xcsh-dark", "xcsh-light"])
 				const first = check(provider);
 				expect(first).toMatch(/Abliteration +API key/);
 				expect(first).toContain("Enter: connect");
-				expect(first).toContain("type to search");
+				expect(first).toContain("Search providers:");
 				for (let i = 0; i < 25; i++) {
 					provider.handleInput("\x1b[B");
 					check(provider);
@@ -126,6 +108,7 @@ for (const themeName of ["xcsh-dark", "xcsh-light"])
 					{
 						rows: () => rows,
 						providers: [{ id: "openai-codex", name: "ChatGPT", kind: "oauth", available: true }],
+						canChooseModel: id => id === "openai-codex",
 						onChooseModel: vi.fn(),
 						getAccessState: providerId => ({
 							provider: providerId,
@@ -137,8 +120,9 @@ for (const themeName of ["xcsh-dark", "xcsh-light"])
 						}),
 					},
 				);
-				management.handleInput("\r");
-				expect(check(management)).toContain("Manage ChatGPT");
+				expect(check(management)).toContain("Enter: choose family");
+				management.handleInput("\t");
+				expect(check(management)).toContain("Reconnect");
 				const result = new ConnectionChoiceComponent(
 					"Connection saved",
 					"LiteLLM · Credentials saved; discovery unavailable",

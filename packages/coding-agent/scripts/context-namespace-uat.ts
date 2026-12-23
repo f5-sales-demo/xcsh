@@ -12,7 +12,6 @@ import type { ContextChangeEntry, FileEntry, SessionHeader } from "../src/sessio
 import { seedLiteLLMQualifications } from "../test/helpers/litellm-qualification";
 import {
 	credentials,
-	modelIds,
 	modelKey,
 	namespaceFixture,
 	profileIds,
@@ -374,7 +373,6 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 	};
 	try {
 		await app.ready();
-		await app.wait("Connect a model provider");
 		await app.command("/context");
 		await app.wait("Choose a profile");
 		app.send(enter);
@@ -392,8 +390,24 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 				.some(line => /[│|] *east *[│|]/.test(line)),
 			"East row filtered out",
 		);
+		const beforeNamespace = fixture.requests.length;
+		await app.wait("Enter: use namespace");
 		app.send(enter);
 		await app.wait("127:west");
+		assert.equal(
+			fixture.requests.slice(beforeNamespace).filter(request => request.path === `${NAMESPACE_PATH}/west`).length,
+			1,
+		);
+		const west = await waitFor(
+			async () =>
+				(await journals(profile.root)).find(
+					({ header, state }) =>
+						header.contextBinding?.profileId === profileIds.delegated &&
+						header.contextBinding.tenant.kind === "operating" &&
+						state?.namespace === "west",
+				),
+			"operating west journal",
+		);
 		await app.wait("closed namespace", view => !view.includes("Search namespaces:"));
 		await app.command("/namespace");
 		await app.wait("Search namespaces:");
@@ -407,13 +421,33 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 			"Tenant query reached discovery",
 		);
 		await app.wait("alpha result", view => view.split("\n").some(line => /[│|]\s*alpha(?:\s|$)/.test(line)));
-		app.send(esc);
-		await app.wait(
-			"cleared tenant search",
-			view => view.includes("Search managed tenants:") && !view.includes("Search managed tenants: alpha"),
+		app.send(down);
+		await app.wait("Full name: alpha-id");
+		app.send(enter);
+		await app.wait("alpha:default");
+		await app.command("/namespace use alpha-only");
+		await app.wait("alpha:alpha-only");
+		await waitFor(
+			async () =>
+				(await journals(profile.root)).find(
+					({ header, state }) =>
+						header.contextBinding?.profileId === profileIds.delegated &&
+						header.contextBinding.tenant.kind === "managed" &&
+						header.contextBinding.tenant.tenantId === "alpha-id" &&
+						state?.managedRoute === "alpha",
+				),
+			"managed alpha journal",
 		);
-		app.send(esc);
-		await app.wait("closed tenant", view => !view.includes("Search managed tenants:"));
+		await app.command("/context");
+		await app.wait("Choose a profile");
+		app.send("Operating tenant");
+		await app.wait("Search: Operating tenant");
+		await app.wait("Enter: use profile");
+		app.send(enter);
+		await app.wait("127:west");
+		const resumed = await journals(profile.root);
+		assert.equal(resumed.filter(({ state }) => state?.namespace === "west").length, 1);
+		assert.equal(resumed.find(({ state }) => state?.namespace === "west")?.header.id, west.header.id);
 		await app.command("/context");
 		await app.wait("Choose a profile");
 		await edit("profile", "Search: ", "1", "2", "7");
@@ -426,64 +460,54 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		await app.wait("closed profile", view => !view.includes("Choose a profile"));
 		await app.command("/login");
 		await app.wait("Search providers");
-		await edit("provider", "> ", "o", "p", "enai");
+		await edit("provider", "Search providers: ", "o", "p", "enai");
 		app.send(esc);
-		await app.wait("cleared provider search", view => !view.includes("> openai"));
+		await app.wait("cleared provider search", view => !view.includes("Search providers: openai"));
 		app.send(esc);
 		await app.wait("closed provider", view => !view.includes("Search providers"));
 		app.send("editor focus restored");
 		await app.wait("editor focus restored");
 		await app.close();
-		await Bun.write(
-			join(profile.agentDir, "models.yml"),
-			JSON.stringify({
-				providers: {
-					"interaction-audit": {
-						baseUrl: `${fixture.server.url.origin}/v1`,
-						api: "openai-completions",
-						apiKey: modelKey,
-						models: modelIds.map(id => ({
-							id,
-							name: id,
-							reasoning: false,
-							input: ["text"],
-							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-							contextWindow: 32768,
-							maxTokens: 4096,
-						})),
-					},
-				},
-			}),
-		);
-		app = terminalSession(profile, ["--model", "interaction-audit/east-text"]);
+		fixture.options.familyCatalog = true;
+		await configureLiteLLM(fixture, profile);
+		const [, balanced] = startupModelIds;
+		app = terminalSession(profile, ["--model-family", "litellm/openai"]);
 		await app.ready();
-		await app.wait("east-text");
+		await app.wait("OpenAI · LiteLLM");
 		await app.command("/model");
-		await app.wait("Model providers");
-		await app.wait("This conversation · interaction-audit/east-text");
-		await app.wait("Open /login");
+		await app.wait("Model families");
+		await edit("model", "Search families: ", "o", "p", "enai");
 		app.send(esc);
-		await app.wait("closed model", view => !view.includes("Model providers"));
-		await app.close();
-
-		app = terminalSession(profile, ["--model", "interaction-audit/west-text"]);
-		await app.ready();
-		await app.wait("west-text");
+		await app.wait("cleared model search", view => !view.includes("Search families: openai"));
+		app.send(esc);
+		await app.wait("closed model", view => !view.includes("Model families"));
+		await app.command("/login");
+		await app.wait("Search providers:");
+		app.send("litellm");
+		await app.wait("Enter: choose family");
+		app.send(enter);
+		await app.wait("Model families");
+		await app.wait("Enter: apply and save");
+		assert.ok(app.screen().includes(balanced));
 		assert.equal(fixture.modelRequests.filter(request => request.method === "POST").length, 0);
+		app.send(enter);
+		await app.wait(
+			"family saved and editor restored",
+			view => !view.includes("Search families:") && view.includes("Model family saved."),
+		);
 		await app.command("Reply with the fixture route marker.");
 		await app.wait("AUDIT_ROUTE_OK");
 		assert.deepEqual(
 			fixture.modelRequests.filter(request => request.method === "POST"),
-			[{ method: "POST", path: "/v1/chat/completions", model: "west-text" }],
+			[{ method: "POST", path: "/v1/chat/completions", model: balanced }],
 		);
 		await waitFor(async () => {
 			for (const { file } of await journals(profile.root)) {
 				const content = await readFile(join(profile.root, file), "utf8");
-				if (content.includes('"model":"interaction-audit/west-text"') && content.includes("AUDIT_ROUTE_OK"))
-					return true;
+				if (content.includes(`"model":"litellm/${balanced}"`) && content.includes("AUDIT_ROUTE_OK")) return true;
 			}
 			return false;
-		}, "journaled west-text");
+		}, "journaled selected LiteLLM model");
 	} catch (cause) {
 		steps.push({ failure: cause instanceof Error ? cause.message : String(cause), observed: await observe() });
 		throw cause;
@@ -496,6 +520,26 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		for (const failure of failures) console.log(failure);
 	}
 	return failures;
+}
+
+async function configureLiteLLM(fixture: Fixture, profile: Profile) {
+	const baseUrl = new URL("/v1", fixture.server.url).href;
+	const gateway = liteLLMGateway(baseUrl, modelKey, { catalog: baseUrl });
+	seedLiteLLMQualifications(profile.agentDir, gateway, startupModelIds, { transport: "openai-completions" });
+	await Bun.write(
+		join(profile.agentDir, "models.yml"),
+		JSON.stringify({
+			configVersion: 2,
+			providers: {
+				litellm: {
+					baseUrl,
+					api: "openai-completions",
+					apiKey: modelKey,
+					discovery: { type: "openai-compat", baseUrl },
+				},
+			},
+		}),
+	);
 }
 
 async function runStartupTranscript(fixture: Fixture, profile: Profile) {
@@ -520,23 +564,7 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 		},
 		suppressInherited: true,
 	});
-	const baseUrl = new URL("/v1", fixture.server.url).href;
-	const gateway = liteLLMGateway(baseUrl, modelKey, { catalog: baseUrl });
-	seedLiteLLMQualifications(profile.agentDir, gateway, startupModelIds, { transport: "openai-completions" });
-	await Bun.write(
-		join(profile.agentDir, "models.yml"),
-		JSON.stringify({
-			configVersion: 2,
-			providers: {
-				litellm: {
-					baseUrl,
-					api: "openai-completions",
-					apiKey: modelKey,
-					discovery: { type: "openai-compat", baseUrl },
-				},
-			},
-		}),
-	);
+	await configureLiteLLM(fixture, profile);
 	const app = terminalSession(profile, flags);
 	try {
 		await app.ready();

@@ -1324,17 +1324,17 @@ try {
 			"provider onboarding",
 		);
 		await capture("provider-onboarding");
-		send("\x1b[6~", "PageDown provider catalog");
-		await wait(() => screen().includes("Search providers (11/"), "next provider page");
+		send("\x1b[B", "Highlight the next provider");
+		await wait(() => !/[❯>] Abliteration/.test(screen()), "next provider highlighted");
 		await capture("provider-paged");
-		send("\x1b[5~", "PageUp restores first provider");
-		await wait(() => screen().includes("Search providers (1/"), "first provider page");
+		send("\x1b[A", "Restore first provider");
+		await wait(() => /[❯>] Abliteration/.test(screen()), "first provider highlighted");
 		send("\x1b[200~xcsh-uat-no-such-provider\x1b[201~", "Bracketed paste into provider search");
-		await wait(() => screen().includes("No matching providers") && screen().includes("(0/0)"), "empty search result");
+		await wait(() => screen().includes("No matching providers"), "empty search result");
 		await capture("provider-no-match");
 		send("\x1b", "First Escape clears provider search without closing");
 		await wait(
-			() => screen().includes("Connect a provider") && screen().includes("Search providers (1/"),
+			() => screen().includes("Connect a provider") && /Search providers:\s*[│|]/.test(screen()),
 			"cleared search",
 		);
 		send("\x1b", "Escape onboarding without authentication");
@@ -2413,11 +2413,8 @@ try {
 		await Bun.sleep(100);
 		await writes;
 		if (!screen().includes("Your providers")) throw new Error("Ctrl+C acted as Back in provider management");
-		send("\x1b[200~add provider\x1b[201~", "Bracketed-paste editable provider search");
-		await wait(
-			() => screen().includes("Search providers (1/1)") && screen().includes("Add provider"),
-			"add-provider row",
-		);
+		send("\t", "Move focus to Actions");
+		await wait(() => /[❯>] Add provider/.test(screen()), "add-provider action");
 		send("\r", "Open the complete provider catalog");
 		await wait(
 			() => screen().includes("Connect a provider") && screen().includes("Search providers"),
@@ -2451,7 +2448,7 @@ try {
 		)
 			throw new Error("Cancelled provider sign-in changed persisted state");
 		await escapeUntil(
-			() => screen().includes("Connect a provider") && screen().includes("Search providers (1/40)"),
+			() => screen().includes("Connect a provider") && /Search providers:\s*[│|]/.test(screen()),
 			"cleared provider search",
 			"First Escape clears the active provider search",
 		);
@@ -2522,20 +2519,15 @@ try {
 		if ((await configFile.text()) !== initialConfig || (await sessionBytes()) !== liteLlmSessionBefore)
 			throw new Error("Cancelled family handoff changed model roles or the active session");
 
-		send("/model\r", "Open the provider-level family picker");
-		await wait(() => screen().includes("Model providers") && screen().includes("LiteLLM"), "family picker");
+		send("/model\r", "Open the family picker");
+		await wait(() => screen().includes("Model families") && screen().includes("LiteLLM"), "family picker");
 		await capture("model-provider-choices", true);
-		send("\r", "Choose the configured LiteLLM gateway");
-		await wait(() => screen().includes("Anthropic") && screen().includes("OpenAI"), "LiteLLM family choices");
-		send("\r", "Check the Anthropic routes in the unaudited fixture");
-		await wait(() => screen().includes("Check routes again"), "unqualified family review");
+		await wait(() => screen().includes("Unavailable"), "unqualified family details");
 		await capture("model-family-review", true);
-		send("\x1b", "Return to the two LiteLLM families");
-		await wait(() => !screen().includes("Check routes again"), "family submenu");
-		send("\x1b", "Return to provider choices");
-		await wait(() => screen().includes("Model providers"), "provider choices after review");
+		send("\r", "An unqualified family has no apply action");
+		await wait(() => screen().includes("Model families"), "family picker stays open");
 		send("\x1b", "Close the family picker");
-		await wait(() => !screen().includes("Model providers"), "editor after family picker");
+		await wait(() => !screen().includes("Model families"), "editor after family picker");
 		if ((await configFile.text()) !== initialConfig || (await sessionBytes()) !== liteLlmSessionBefore)
 			throw new Error("Unqualified family review changed persisted state");
 
@@ -2546,7 +2538,7 @@ try {
 		);
 		await capture("logout-provider-selector", true);
 		send("\x1b[200~anthropic\x1b[201~", "Search logout targets by exact provider identity");
-		await wait(() => screen().includes("Search providers (1/1)"), "exact logout target");
+		await wait(() => screen().includes("Search providers: anthropic"), "exact logout target");
 		send("\r", "Review removal of the selected stored credential");
 		await wait(() => screen().includes("Review provider credential removal"), "credential removal review");
 		await capture("logout-review");
