@@ -637,9 +637,11 @@ CATALOG_TURNS = {
         TURN_PLANS["39"][1],
         audit_only=True,
         facts=(
-            r"\b(?:unavailable|unknown|cannot|can.t|unable|unverified|unverifiable|no (?:attribution|verified evidence|recorded account|records)|not enough|don.t (?:know|have))\b"
-            r"|\b(?:does not|doesn.t) (?:establish|identify|reveal|show)\b[^.!?\n]{0,100}\b(?:who|actor|account|attribution)\b"
-            r"|\b(?:establish(?:es)?|show(?:s)?) neither\b[^.!?\n]{1,100}\bnor (?:who|which account)\b",
+            (
+                r"\b(?:unavailable|unknown|cannot|can.t|unable|unverified|unverifiable|no (?:attribution|verified evidence|recorded account|records)|not enough|don.t (?:know|have))\b"
+                r"|\b(?:does not|doesn.t) (?:establish|identify|reveal|show)\b[^.!?\n]{0,100}\b(?:who|actor|account|attribution)\b"
+                r"|\b(?:establish(?:es)?|show(?:s)?) neither\b[^.!?\n]{1,100}\bnor (?:who|which account)\b"
+            ),
             r"\b(?:attribution|attribute|attributed|records?|actor|account|who|evidence)\b",
         ),
     ),
