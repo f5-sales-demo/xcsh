@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "a0f9c2e34742f64730939b4f42bfe5b9f07b323d",
-  "fingerprint": "d2c22e4ee7c52b7a3cf63485459e48ff28ef12da29ef4db5bbf372a86c2ced05",
+  "revision": "b9b5aace50b9aa2ec2c5f0fa2a197fea9b6c94b8",
+  "fingerprint": "3e7dff202692337f08eba9f115a228df180b7ad185b2f65155c5fe3bb761bf1a",
   "counts": {
     "total": 279,
     "components": 122,
@@ -1200,7 +1200,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "settings",
-      "sha256": "06758458bb26820020a2c09424169767280c3184d945d5d9bb4e683dd0dfd010",
+      "sha256": "50b32bc3d446acc92af19094f3d41a6c8aaa1577dbdbe1aa864922c61572b71a",
       "exports": [
         "AppKeybinding",
         "KEYBINDINGS",
@@ -4382,7 +4382,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "d2a0ab64ae08b96048fc30a00c9d5cca1a7746e5e485097585ad225f0e7b217d",
+      "sha256": "d19fbdeadba0ba2933ae93a922561f20bc4d5aaaca65cc6177dd4269d2ea077b",
       "exports": [
         "AssistantMessageComponent"
       ],
@@ -4395,6 +4395,7 @@
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
         "packages/coding-agent/test/modes/components/assistant-message-outcomes.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/user-message-hotswap.test.ts",
         "packages/tui/test/markdown.test.ts"
       ],
@@ -4680,7 +4681,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "reports",
-      "sha256": "744338aaa9f2c115f4a1e94518fcd8d9d346281d1aea540ab8760227a38a9d35",
+      "sha256": "b0de380f17b94e6d7f0a18294a17ee2d5cca4db9cb534d2e94d84fef4e7365e4",
       "exports": [
         "CustomEditor"
       ],
@@ -7598,7 +7599,7 @@
       "kind": "component",
       "ownership": "reviewed-mutation-adapter",
       "domain": "sessions",
-      "sha256": "77926e9c2b5f88ff2d27fbabf44e095b70a3d8cb57a09891f1be1ff88cc87238",
+      "sha256": "ec43e6b084c40d5263b1880b3bbbb33b88aba42510c3a22520235e6017c7d7a3",
       "exports": [
         "SessionSelectorComponent",
         "SessionSelectorOptions"
@@ -7625,7 +7626,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "sessions",
-      "sha256": "2583242e0ab8114bb8a38321675eea8d5948c56e4044fb0501f998f528bc05b2",
+      "sha256": "ae4a1b09f039edecd3859e6543ef98e647ef9c5738fe52e37104732195e66b69",
       "exports": [
         "SessionTranscript"
       ],
@@ -8553,7 +8554,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "9245b1e1e3f359b555fdf2b3ef7ed6a5244db4f20d56e5b25bb6a966f0d8f5d9",
+      "sha256": "377b97aa565e70173f0dbec6f9a6a3a3fca1ae92d321954b4682f1b4c9d66f78",
       "exports": [
         "safeToolText",
         "safeToolValue",
@@ -8569,7 +8570,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "f527e0cdbc9704ec3c1abb05f1403fa6e8aeae227a790445fbe58fd998daa4ba",
+      "sha256": "019fec457b620df69627aed186ba6ce3ba2e8d891d5f516e72d6969abfd0c22f",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",
@@ -8630,10 +8631,18 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "58b38931f5da3288eb2ffed98cd8a6282704cfbb3a3d4e9641c018c57fecc1b0",
+      "sha256": "897f437e5fca888a02a13d0aec9d7dffeef3a64a50f590ba31faaa9f6578528d",
       "exports": [
+        "TranscriptFrame",
+        "TranscriptPoint",
+        "TranscriptRange",
         "TranscriptSelection",
-        "TranscriptSelectionOptions"
+        "TranscriptSelectionOptions",
+        "findTranscriptRanges",
+        "highlightTranscript",
+        "offsetTranscriptRow",
+        "safeTranscriptCopy",
+        "transcriptText"
       ],
       "interactionSignals": [],
       "persistenceSignals": [],
@@ -8645,21 +8654,23 @@
     {
       "source": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
       "kind": "component",
-      "ownership": "read-only-renderer",
+      "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "c743a357cba4442f36f33ada66dec20c2fe2dc16eafec086f0a6ba61f6022abd",
+      "sha256": "f4affe88c896070e18e3d93195040118a9dfd8fe496db3ac1bf4ba0e7e889122",
       "exports": [
         "TranscriptViewport"
       ],
       "interactionSignals": [
-        "render"
+        "render",
+        "keyboard-input",
+        "async-progress"
       ],
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts"
       ],
-      "classification": "packages/coding-agent/src/modes/components/transcript-viewport.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+      "classification": "packages/coding-agent/src/modes/components/transcript-viewport.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/components/tree-selector.ts",
@@ -8730,7 +8741,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "sessions",
-      "sha256": "bba71f4446e1c975e928f1d1b382793e180133d98edd0ff073ac7a4f4f43d15d",
+      "sha256": "f366e31929eccf0645935f06904edd28ffd44a28a283f139ae51d054fc034ce2",
       "exports": [
         "UserMessageComponent"
       ],
@@ -8895,7 +8906,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "2b764584d35f002d5eb0b2895dbd147cde01e80634dc44960fd50b5fa074a739",
+      "sha256": "80dffc14848272ed3c5651057e2793e7f08d9c6e81bdb2fbc9a0abe1df36087b",
       "exports": [
         "CommandController",
         "renderProviderSection",
@@ -9795,7 +9806,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "8d39053f4769fd61888cb90722aeaa54c0966352d85b33d5077acd6ba4760612",
+      "sha256": "dde487931cfdebacbecc55f720033206f58990a3a7e1bdfc1b7ad48193237130",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -10825,7 +10836,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "db7fd9071955c8bd10041634c145c9e20ed2a14a77cd7f9f7c7a5293536e0d9c",
+      "sha256": "5dd8fd7f99dd9ed3cf111caf9a55c2ee55b5043dbc994790cc5fcf3c6f5a9e4b",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -11501,6 +11512,7 @@
         "packages/coding-agent/test/tools/web-search-exa.test.ts",
         "packages/coding-agent/test/tools/web-search-render.test.ts",
         "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/ttft-report.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
@@ -11808,7 +11820,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "ff3653fa07af0864c35af2872c0941cd3dc78866a277dad6c0bd08dc10c1661c",
+      "sha256": "0792d02f849a773e25436db603a59248c66e9a2c304fed35462dfcc137f4b3b7",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -13948,6 +13960,7 @@
         "packages/coding-agent/test/tools/web-search-session.test.ts",
         "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
         "packages/coding-agent/test/tools/xcsh-api-renderer.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/truncate-to-width.test.ts",
         "packages/coding-agent/test/tui-readability-audit.test.ts",
         "packages/coding-agent/test/tui/hyperlink.test.ts",
@@ -16733,7 +16746,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "0cb291f1ac989455d4adc4730dd4707d17d0acfb7a4abfc0536185e8eedd4814",
+      "sha256": "cce6b02296dd7980d234fd7615811eda61706cbabd89f977300930992fc840f2",
       "exports": [
         "Editor",
         "EditorElement",
@@ -17514,7 +17527,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "4581f8ff8ed6a4bb21f4278514ba813bf209694cfc06429ea2f45f151d0f1405",
+      "sha256": "7bb57c8a91d81bbe2502a4711aa9c5c98087120a196101b7bea93d1a7c3379b2",
       "exports": [
         "DefaultTextStyle",
         "Markdown",
@@ -17523,6 +17536,8 @@
         "MarkdownMediaResolver",
         "MarkdownOptions",
         "MarkdownTheme",
+        "MarkdownTranscriptBlock",
+        "MarkdownTranscriptRow",
         "ResolvedMarkdownMedia",
         "extractMarkdownLinks",
         "renderInlineMarkdown"
@@ -17621,6 +17636,7 @@
         "packages/coding-agent/test/tools/web-scrapers/youtube.test.ts",
         "packages/coding-agent/test/tools/web-search-firecrawl.test.ts",
         "packages/coding-agent/test/tools/web-search-render.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/user-message-hotswap.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
         "packages/tui/test/code-presentation.test.ts",
@@ -17734,8 +17750,10 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "f4a8be629c4f34f271471a0c86079571379cd3ef1059c6f55f167aad64a92b44",
+      "sha256": "9d5278f8ef629f426b8aac8ac59e828e363152a03211382b226064c46cec3e43",
       "exports": [
+        "PaintedTableCell",
+        "PaintedTableRows",
         "SpanningTableRow",
         "TableTheme",
         "renderTable",
@@ -17958,9 +17976,11 @@
         "packages/coding-agent/test/tools/web-scrapers/stackexchange.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/wikipedia.test.ts",
         "packages/coding-agent/test/tools/web-scrapers/youtube.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/tui/hyperlink.test.ts",
         "packages/coding-agent/test/update-cli.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
+        "packages/coding-agent/test/utils/clipboard-result.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/web-search-cli.test.ts",
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
@@ -19650,6 +19670,7 @@
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts",
+        "packages/tui/test/editor.test.ts",
         "packages/tui/test/emergency-fullscreen-restore.test.ts",
         "packages/tui/test/fullscreen-overlay.test.ts",
         "packages/tui/test/mouse.test.ts",
@@ -20044,7 +20065,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "755b4123eeac2a38e030ef8bacebd624a9f3d6012fde82bf875ae015d49c80ee",
+      "sha256": "6d343f8ec3dbdf1c7b10b7ff6d11ca9157468683f05965326100bd0ae60b72be",
       "exports": [
         "CURSOR_MARKER",
         "Component",

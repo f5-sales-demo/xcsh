@@ -130,6 +130,7 @@ export class ToolExecutionComponent extends Container {
 	#toolName: string;
 	readonly disclosureId?: string;
 	disclosureControl?: DisclosureControl;
+	disclosureDetailsStart?: number;
 	#readArtifact?: ToolExecutionOptions["readArtifact"];
 	#artifact?: DisclosureArtifact;
 	#incomplete = false;
@@ -683,8 +684,15 @@ export class ToolExecutionComponent extends Container {
 		}
 	}
 
+	renderFoldedDetails(width: number): string[] {
+		if (width < 1) return [];
+		const indent = this.#toolName === "xcsh_tenant_quotas" || width < 3 ? "" : "  ";
+		return this.#disclosureDetails(width - indent.length, this.#apiCard).map(line => indent + line);
+	}
+
 	#renderDisclosure(width: number): string[] {
 		this.disclosureControl = undefined;
+		this.disclosureDetailsStart = undefined;
 		if (width < 1) return [];
 		const detailIndent = this.#toolName === "xcsh_tenant_quotas" || width < 3 ? "" : "  ";
 		const innerWidth = width - detailIndent.length;
@@ -740,6 +748,7 @@ export class ToolExecutionComponent extends Container {
 		if (arrowWidth <= width) this.disclosureControl = { row: lines.length, start: 0, end: arrowWidth };
 		lines.push(truncateToWidth(theme.fg(this.#disclosureSelected ? "accent" : "dim", control), width));
 		for (const warning of view?.warnings ?? []) lines.push(...wrapTextWithAnsi(theme.fg("warning", warning), width));
+		this.disclosureDetailsStart = lines.length;
 		if (this.#expanded) {
 			for (const line of this.#disclosureDetails(innerWidth, api)) lines.push(detailIndent + line);
 			for (const image of this.#imageComponents) lines.push(...image.render(width));

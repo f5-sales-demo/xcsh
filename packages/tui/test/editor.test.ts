@@ -2206,3 +2206,29 @@ it("requires intentional shutdown selection and preserves drafts across menu nav
 	expect(editor.getText()).toBe("/plugins ");
 	expect(submitted).toHaveLength(4);
 });
+
+describe("inline editor mouse input", () => {
+	it("places the caret and replaces a dragged range across wide graphemes", () => {
+		const editor = new Editor(defaultEditorTheme);
+		editor.inlineMouseTracking = true;
+		editor.focused = true;
+		editor.setText("ab界cd");
+		const pointer = (col: number, button: number, release = false) =>
+			editor.routeMouse(
+				{ row: 1, col, button, release, wheel: null, motion: button === 32, leftClick: button === 0 && !release },
+				1,
+				col,
+			);
+		const rows = editor.render(40).map(stripVTControlCharacters);
+		const start = rows[1]!.indexOf("ab界cd");
+		expect(start).toBeGreaterThanOrEqual(0);
+		pointer(start + 2, 0);
+		pointer(start + 2, 0, true);
+		expect(editor.getSnapshot().cursor.col).toBe(2);
+		pointer(start + 2, 0);
+		pointer(start + 5, 32);
+		pointer(start + 5, 0, true);
+		editor.handleInput("X");
+		expect(editor.getText()).toBe("abXd");
+	});
+});

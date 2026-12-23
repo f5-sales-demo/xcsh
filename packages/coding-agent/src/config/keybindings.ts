@@ -27,6 +27,11 @@ interface AppKeybindings {
 	"app.model.select": true;
 	"app.model.selectTemporary": true;
 	"app.tools.expand": true;
+	"app.transcript.find": true;
+	"app.transcript.activity": true;
+	"app.transcript.select": true;
+	"app.transcript.browse": true;
+	"app.transcript.copy": true;
 	"app.context.actions": true;
 	"app.editor.external": true;
 	"app.message.followUp": true;
@@ -109,6 +114,11 @@ export const KEYBINDINGS = {
 		defaultKeys: "ctrl+o",
 		description: "Expand tools",
 	},
+	"app.transcript.find": { defaultKeys: "f3", description: "Find in the transcript" },
+	"app.transcript.activity": { defaultKeys: "f4", description: "Focus tool activity" },
+	"app.transcript.select": { defaultKeys: "ctrl+space", description: "Select transcript text" },
+	"app.transcript.browse": { defaultKeys: "alt+shift+t", description: "Browse transcript prompts" },
+	"app.transcript.copy": { defaultKeys: "alt+shift+y", description: "Copy from the transcript" },
 	"app.editor.external": {
 		defaultKeys: "ctrl+g",
 		description: "Open external editor",

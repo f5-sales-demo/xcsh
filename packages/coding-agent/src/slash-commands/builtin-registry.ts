@@ -647,6 +647,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		name: "copy",
 		description: t("commands.copy.description"),
 		subcommands: [
+			{ name: "picker", description: t("commands.copy.sub.picker.description") },
 			{ name: "last", description: t("commands.copy.sub.last.description") },
 			{ name: "code", description: t("commands.copy.sub.code.description") },
 			{ name: "all", description: t("commands.copy.sub.all.description") },
