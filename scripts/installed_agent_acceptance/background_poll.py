@@ -449,19 +449,7 @@ def exercise_live(
             "The live model did not return the requested reply",
         )
     elif case == "D07":
-        watches = [result.get("details", {}).get("watch") or {} for result in results]
-        require(
-            any(
-                watch.get("status") == "matched"
-                and watch.get("firstObserved") in {"access", "security"}
-                and all(
-                    watch.get("sources", {}).get(source, {}).get("firstObservedAt")
-                    for source in ("access", "security")
-                )
-                for watch in watches
-            ),
-            "The live model did not complete the two-source watch",
-        )
+        verify_live_both_sources(profile, results)
     elif case == "H02":
         jobs = [
             result.get("details", {}).get("watchJobId")
@@ -509,6 +497,42 @@ def exercise_live(
         "toolResults": len(results),
         "assertions": "passed",
     }
+
+
+def verify_live_both_sources(profile: pathlib.Path, results: list[Json]) -> None:
+    """Verify both sources whether the model waited in-turn or yielded the watch."""
+
+    def matched(watch: Json) -> bool:
+        return (
+            watch.get("status") == "matched"
+            and watch.get("firstObserved") in {"access", "security"}
+            and all(
+                watch.get("sources", {}).get(source, {}).get("firstObservedAt")
+                for source in ("access", "security")
+            )
+        )
+
+    if any(matched(result.get("details", {}).get("watch") or {}) for result in results):
+        return
+    job_id = next(
+        (
+            result["details"]["watchJobId"]
+            for result in results
+            if result.get("details", {}).get("watchJobId")
+        ),
+        None,
+    )
+    if not job_id:
+        fail("The live model did not start a two-source watch")
+    outcome = until(
+        lambda: watch_completion(profile, job_id),
+        "the live two-source background watch",
+        seconds=40,
+    )
+    require(
+        len(outcome) == 1 and matched(outcome[0]["details"]["watch"]),
+        "The live watch did not complete both sources",
+    )
 
 
 def with_target(prompt: str, case: str) -> str:
