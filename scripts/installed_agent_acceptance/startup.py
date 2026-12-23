@@ -13,12 +13,15 @@ from .common import (
     PROJECT_CONTEXT_ID,
     SAVED_CONNECTION_VERSION,
     AcceptanceError,
+    Json,
     fail,
     require,
+    text_content,
     write_json,
 )
 from .fixtures import Fixture
-from .profiles import make_profile
+from .profiles import make_profile, messages_in, qualify_scripted_family
+from .provider import message_events
 from .terminal import Terminal
 
 if TYPE_CHECKING:
@@ -32,7 +35,12 @@ GPT_LABEL = "GPT-6.2-Sol"
 PROFILE = "Optional F5 XC setup · /context"
 DOWN = "\x1b[B"
 WIDTHS = (36, 76, 120)
+MODEL_SETUP_CASES = ("startup-family-submit", "startup-family-focused-card")
+SETUP_PROMPT = "Please give a short greeting."
+SETUP_REPLY = "ENTER_SETUP_OK"
+SETUP_REOPEN = "Enter to reopen setup"
 STARTUP_CASES = (
+    *MODEL_SETUP_CASES,
     "startup-first-run",
     "startup-login-empty",
     "startup-login-unavailable",
@@ -55,6 +63,14 @@ STARTUP_CASES = (
 )
 
 
+class ModelSetupFixture(Fixture):
+    """Return a single reply for an ordinary user turn."""
+
+    def provider_response(self, body: Json) -> list[tuple[str, Json]]:
+        """Reply without requesting any tools."""
+        return message_events(body["model"], text=SETUP_REPLY)
+
+
 class StartupJourney:
     """Run a synthetic scenario with its own terminal, profile, and project."""
 
@@ -65,6 +81,7 @@ class StartupJourney:
         self.private = options.output / "private" / self.name
         self.private.mkdir(mode=0o700)
         self.captures: dict[str, str] = {}
+        self.observations: Json = {}
         self._terminal: Terminal | None = None
 
     @property
@@ -77,7 +94,9 @@ class StartupJourney:
     def execute(self) -> dict:
         """Return sanitized observations and preserve raw failures in the private directory."""
         env_case = self.case.removeprefix("startup-env-")
-        fixture = Fixture(
+        model_setup = self.case in MODEL_SETUP_CASES
+        fixture_type = ModelSetupFixture if model_setup else Fixture
+        fixture = fixture_type(
             self.private,
             self.options.tls,
             "environment" if env_case != self.case else "no-context",
@@ -98,7 +117,11 @@ class StartupJourney:
             env["COLORTERM"] = "truecolor"
             contexts = profile / "xdg-config/xcsh/contexts"
             local = cwd / ".xcsh/contexts"
-            if self.case in (
+            if model_setup:
+                env.pop("ANTHROPIC_API_KEY")
+                del args[-4:]
+                qualify_scripted_family(profile, fixture, select_family=True)
+            elif self.case in (
                 "startup-first-run",
                 "startup-quiet",
             ) or self.case.startswith("startup-login-"):
@@ -162,12 +185,14 @@ class StartupJourney:
                 not any(token in captured for token in fixture.state.tokens.values()),
                 "credential appeared in a startup frame",
             )
-            receipt.update(result="pass", captures=self.captures)
+            receipt.update(result="pass", captures=self.captures, **self.observations)
         except (AcceptanceError, OSError, ValueError) as error:
             (self.private / "failure.txt").write_text(
                 f"{type(error).__name__}: {error}\n"
             )
-            receipt.update(result="fail", completedStages=list(self.captures))
+            receipt.update(
+                result="fail", completedStages=list(self.captures), **self.observations
+            )
         finally:
             fixture.close()
         write_json(self.options.output / "receipts" / f"{self.name}.json", receipt)
@@ -333,6 +358,9 @@ class StartupJourney:
     ) -> None:
         """Drive the command or journey relevant to this starting condition."""
         self.terminal.wait(lambda: "\x1b[?2004h" in self.terminal.raw, "input-handler")
+        if self.case in MODEL_SETUP_CASES:
+            self.model_setup(fixture, profile)
+            return
         if self.case == "startup-first-run":
             self.first_run(fixture, profile, launch)
             return
@@ -411,6 +439,71 @@ class StartupJourney:
             return
         self.terminal.send("/help")
         self.capture("next-editor-input", "/help")
+
+    def model_setup(self, fixture: Fixture, profile: pathlib.Path) -> None:
+        """Verify one fresh Enter and count loopback requests and persisted user turns."""
+        self.capture("model-picker", "Model families", "Anthropic", "OpenAI")
+        self.terminal.send("\x1b")
+        self.capture("setup-cancelled", SETUP_REOPEN)
+        self.terminal.send("blocked-typing")
+        self.terminal.send("\x1b[200~blocked-paste\x1b[201~")
+        self.capture(
+            "locked-composer", SETUP_REOPEN, absent=("blocked-typing", "blocked-paste")
+        )
+        self.terminal.send("\r")
+        self.capture("setup-reopened", "Model families")
+        self.verify_model_turns(fixture, profile, "beforeSelection", 0)
+
+        self.terminal.send("anthropic")
+        self.capture("selected-family", "Anthropic", "Balanced")
+        self.terminal.send("\r")
+        self.capture(
+            "family-applied", "Model family saved.", absent=("Model families",)
+        )
+        if self.case == "startup-family-focused-card":
+            self.terminal.send("! printf '%04d\\n' {1..12}\r")
+            self.capture("collapsed-card", "Show details")
+            self.terminal.send("\x1bOS")
+            self.terminal.send("\r")
+            self.capture("empty-enter-expanded-card", "Hide details", "0012")
+            self.terminal.send("\r")
+            self.capture("focused-collapsed-card", "Show details")
+
+        self.terminal.send(SETUP_PROMPT)
+        self.capture("draft-ready", SETUP_PROMPT)
+        self.verify_model_turns(fixture, profile, "beforeSubmit", 0)
+        self.terminal.send("\r")
+        self.capture("reply", SETUP_REPLY)
+        self.terminal.wait(
+            lambda: any(
+                message["role"] == "assistant" and SETUP_REPLY in text_content(message)
+                for message in messages_in(profile)
+            ),
+            "persisted-reply",
+        )
+        self.verify_model_turns(fixture, profile, "afterSubmit", 1)
+
+    def verify_model_turns(
+        self, fixture: Fixture, profile: pathlib.Path, stage: str, expected: int
+    ) -> None:
+        """Record the independent server and journal counts for a checkpoint."""
+        users = [
+            text_content(message)
+            for message in messages_in(profile)
+            if message["role"] == "user"
+        ]
+        requests = list(fixture.events.provider)
+        self.observations[stage] = {"requests": len(requests), "userTurns": len(users)}
+        require(users == [SETUP_PROMPT] * expected, f"unexpected user turns at {stage}")
+        require(len(requests) == expected, f"unexpected provider requests at {stage}")
+        if expected:
+            require(
+                any(
+                    message["role"] == "user" and SETUP_PROMPT in text_content(message)
+                    for message in requests[0]["messages"]
+                ),
+                "model request did not carry the submitted prompt",
+            )
 
     def list_profiles(self, fixture: Fixture) -> None:
         """Read profile summaries and type in the editor after the explicit list."""

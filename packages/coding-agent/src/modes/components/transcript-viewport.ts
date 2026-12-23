@@ -804,7 +804,7 @@ export class TranscriptViewport extends DisposableContainer {
 			return true;
 		}
 		if (!this.#focused || !this.#layout.headers.has(this.#focused)) return false;
-		if (matchesKey(data, "enter")) return this.toggleFocused();
+		if (matchesKey(data, "enter")) return composerEmpty && this.toggleFocused();
 		if (!matchesKey(data, "up") && !matchesKey(data, "down")) return false;
 		const ids = [...this.#layout.headers.keys()];
 		const next = ids[ids.indexOf(this.#focused) + this.#step(data)];

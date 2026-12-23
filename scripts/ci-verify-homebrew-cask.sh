@@ -207,6 +207,14 @@ verify_current_install() {
     echo "::error::Installed agent acceptance failed ($phase, $RELEASE_ARCH). See the case results and sanitized receipts."
     return 1
   fi
+  if [[ "${XCSH_UAT_MODEL_SETUP:-0}" == 1 ]]; then
+    /usr/bin/python3 "$script_dir/installed_agent_e2e.py" \
+      --executable "$installed_link" \
+      --output "$HOME/xcsh-installed-agent-evidence/$phase-model-setup" \
+      --backend deterministic --artifact-origin published \
+      --startup-matrix --startup-case startup-family-submit \
+      --startup-case startup-family-focused-card
+  fi
   after=$(snapshot_installed)
   test "$before" = "$after"
 }
