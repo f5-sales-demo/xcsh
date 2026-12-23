@@ -206,6 +206,7 @@ class ScenarioRun:
             self.options.backend,
             self.options.tls,
             self.options.token,
+            executable_version=self.options.fingerprint["version"],
         )
         self.state = ProfileState(profile=profile, cwd=cwd, env=env, args=args)
         self.state.contexts = self.state.profile / "xdg-config/xcsh/contexts"

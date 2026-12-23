@@ -235,6 +235,7 @@ def saved_startup_options(
     return ["--session", str(restored)]
 
 
+HOLMES_MAJOR_VERSION = 27
 SCRIPTED_ANTHROPIC_TIERS = ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5")
 
 
@@ -304,6 +305,7 @@ def make_profile(
     token: str | None,
     *,
     scripted_family: bool = False,
+    executable_version: str = "",
 ) -> tuple[pathlib.Path, pathlib.Path, dict[str, str], list[str]]:
     """Create a disposable profile containing only synthetic F5 configuration."""
     profile = private / "profile"
@@ -386,7 +388,14 @@ def make_profile(
         str(profile / "sessions"),
     ]
     args.extend(saved_startup_options(profile, cwd, fixture))
-    if scripted_family:
+    major = executable_version.removeprefix("xcsh/").partition(".")[0]
+    holmes = (
+        backend == "deterministic"
+        and major.isascii()
+        and major.isdecimal()
+        and int(major) >= HOLMES_MAJOR_VERSION
+    )
+    if scripted_family or holmes:
         qualify_scripted_family(profile, fixture)
     elif backend == "deterministic":
         env["ANTHROPIC_API_KEY"] = "synthetic-provider-key"
@@ -561,6 +570,7 @@ def expected_for(scenario: str, fixture: Fixture) -> Json:
         and fixture.workspace_active
     )
     expected: Json = {
+        "assistantModels": fixture.state.model_ids,
         "tools": ["xcsh_api"]
         if workspace
         else ["xcsh_context", "bash", "grep" if search else "xcsh_api"],

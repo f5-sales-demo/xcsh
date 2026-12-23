@@ -534,6 +534,55 @@ class SelectionPromptTests(unittest.TestCase):
 
 
 class ProfileFixtureTests(unittest.TestCase):
+    def test_published_deterministic_profile_uses_supported_model_admission(self):
+        for version, expects_family in (("xcsh/26.30.1", False), ("xcsh/27.0.0", True)):
+            with (
+                self.subTest(version=version),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = pathlib.Path(directory)
+                fixture = Mock(
+                    spec=Fixture,
+                    scenario="automatic-startup",
+                    shared_profiles=False,
+                    urls={
+                        "context-a": "https://tenant.example.test",
+                        "inherited": "https://inherited.example.test",
+                    },
+                    state=FixtureState("automatic-startup"),
+                    provider_url="https://provider.example.test",
+                )
+                profile, _, _, args = make_profile(
+                    root,
+                    fixture,
+                    root / "xcsh",
+                    "deterministic",
+                    root,
+                    None,
+                    executable_version=version,
+                )
+                agent = profile / "config/agent"
+                config = json.loads((agent / "config.yml").read_text())
+                if expects_family:
+                    assert "--model" not in args
+                    assert "--provider" not in args
+                    assert (
+                        config["routing"]["defaultModelFamily"] == "litellm/anthropic"
+                    )
+                    receipts = list((agent / "litellm-audit").glob("*/*.json"))
+                    assert {
+                        json.loads(receipt.read_text())["id"] for receipt in receipts
+                    } == set(fixture.state.model_ids)
+                    assert len(receipts) == 3
+                else:
+                    assert args[-4:] == [
+                        "--provider",
+                        "anthropic",
+                        "--model",
+                        "claude-sonnet-4-5",
+                    ]
+                    assert "routing" not in config
+
     def test_automatic_startup_links_saved_context_as_project_default(self):
         fixture = Mock(
             spec=Fixture,
@@ -661,6 +710,19 @@ class EvidenceValidationTests(unittest.TestCase):
 
     def test_wrong_assistant_model(self):
         self._reject(lambda v: v[1][-1].update(model="other-model"))
+
+    def test_assistant_model_must_match_the_qualified_fixture_catalog(self):
+        values = evidence()
+        model = "claude-sonnet-5-5"
+        values[3]["assistantModels"] = [model]
+        for message in values[1]:
+            if message["role"] == "assistant":
+                message["model"] = model
+        assert e2e.validate_evidence(*values)["result"] == "pass"
+
+        values[1][-1]["model"] = "claude-sonnet-4-5"
+        with expected_rejection():
+            e2e.validate_evidence(*values)
 
     def test_context_activation_cannot_substitute_for_status(self):
         self._reject(

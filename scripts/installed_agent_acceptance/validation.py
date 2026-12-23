@@ -133,22 +133,18 @@ def validate_message_integrity(
             all(call["name"] == "xcsh_api" for call in calls),
             "tenant workspace turn invoked a tool outside its fixture scope",
         )
+    provider, models = (
+        ("openai-codex", ("gpt-6.1-sol",))
+        if metadata["backend"] == "live"
+        else ("anthropic", expected.get("assistantModels", ("claude-sonnet-4-5",)))
+    )
     for message in messages:
         if message.get("role") == "assistant":
             require(
-                message.get("provider")
-                == ("openai-codex" if metadata["backend"] == "live" else "anthropic"),
+                message.get("provider") == provider,
                 "assistant provider differs",
             )
-            require(
-                message.get("model")
-                == (
-                    "gpt-6.1-sol"
-                    if metadata["backend"] == "live"
-                    else "claude-sonnet-4-5"
-                ),
-                "assistant model differs",
-            )
+            require(message.get("model") in models, "assistant model differs")
     return calls, results
 
 
