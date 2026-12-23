@@ -29,7 +29,7 @@ export const API_CATALOG_CATEGORY_SUMMARIES: ReadonlyArray<ApiCatalogCategorySum
 },
 		{
 "name": "example-issuers",
-"displayName": "Example Issuers",
+"displayName": "Acme Issuers",
 "operationCount": 5
 },
 		{
@@ -5083,7 +5083,7 @@ export const API_CATALOG_DATA: Readonly<Record<string, ApiCatalogCategory>> = {
 },
 	"acme-issuers": {
 "name": "example-issuers",
-"displayName": "Example Issuers",
+"displayName": "Acme Issuers",
 "operations": [
 {
 "name": "create_example_issuer",
@@ -8086,7 +8086,7 @@ export const API_CATALOG_DATA: Readonly<Record<string, ApiCatalogCategory>> = {
 {
 "name": "list_example_issuers",
 "operationId": "ves.io.schema.acme_issuer.API.List",
-      "description": "List Example Issuer.",
+      "description": "List ACME Issuer.",
 "method": "GET",
 "path": "/api/config/namespaces/{namespace}/acme_issuers",
       "dangerLevel": "low",
@@ -8144,7 +8144,7 @@ export const API_CATALOG_DATA: Readonly<Record<string, ApiCatalogCategory>> = {
 {
 "name": "delete_example_issuer",
 "operationId": "ves.io.schema.acme_issuer.API.Delete",
-      "description": "DELETE Example Issuer.",
+      "description": "DELETE ACME Issuer.",
 "method": "DELETE",
 "path": "/api/config/namespaces/{namespace}/acme_issuers/{name}",
       "dangerLevel": "high",
@@ -223714,7 +223714,7 @@ export const API_CATALOG_DATA: Readonly<Record<string, ApiCatalogCategory>> = {
 },
 "spec.auto_cert.custom_issuer": {
 "type": "object",
-"description": "User-selected Example issuer configuration.",
+"description": "User-selected ACME issuer configuration.",
 "required_for": {
 "minimum_config": false,
 "create": false,
@@ -223724,7 +223724,7 @@ export const API_CATALOG_DATA: Readonly<Record<string, ApiCatalogCategory>> = {
 },
 "spec.auto_cert.custom_issuer.issuer_ref": {
 "type": "array",
-"description": "Select an existing Example issuer or create a new one.",
+"description": "Select an existing ACME issuer or create a new one.",
 "constraints": {
 "constraintType": "array",
 "category": "discovery",
@@ -224667,7 +224667,7 @@ export const API_CATALOG_DATA: Readonly<Record<string, ApiCatalogCategory>> = {
 },
 "spec.auto_cert.custom_issuer": {
 "type": "object",
-"description": "User-selected Example issuer configuration.",
+"description": "User-selected ACME issuer configuration.",
 "required_for": {
 "minimum_config": false,
 "create": false,
@@ -224677,7 +224677,7 @@ export const API_CATALOG_DATA: Readonly<Record<string, ApiCatalogCategory>> = {
 },
 "spec.auto_cert.custom_issuer.issuer_ref": {
 "type": "array",
-"description": "Select an existing Example issuer or create a new one.",
+"description": "Select an existing ACME issuer or create a new one.",
 "constraints": {
 "constraintType": "array",
 "category": "discovery",

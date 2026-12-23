@@ -11,7 +11,7 @@ exclude = [
 resolver = "3"
 
 [workspace.package]
-version = "27.0.0"
+version = "27.1.0"
 edition = "2024"
 license = "MIT"
 authors = ["Can Boluk"]
