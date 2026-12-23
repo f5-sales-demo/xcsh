@@ -1,19 +1,19 @@
 {
 	"schema": 1,
-	"tag": "v26.31.0",
+	"tag": "v27.0.0",
 	"files": {
-		"tools/corpus-sources.json": "849559262088bbb2a0fc3edebaeaa4a203b7446373d64651958298731f46e566",
+		"tools/corpus-sources.json": "4e5b5a4b2377eecede40bc553b6d0aa69fe599861a5cabe840345fdcfd143a3a",
 		"tools/documentation-release.json": "9ccd7a53f19196521d94267f00ab9841a1f94a8c348ce907ff63ec45e7957a07",
 		"tools/spec-release.json": "49daa90aaec10f7cf32cdf97df5f7dccbdf8ace8c13a035f870b27ff1e7d0eb1",
-		"tools/terraform-documentation-release.json": "7e705149e8fef71b91f5cd926e7991c8d2b1232920cb98c805881a4b032a8e2d",
+		"tools/terraform-documentation-release.json": "7a91d642dccf8e4809c165f4a8e946d35051a5bc37fdf03807fa5c49d77ac1c6",
 		"packages/coding-agent/src/internal-urls/api-catalog-index.generated.ts": "89d2a3afc1fd5cb389bd93c05b32389956b373e7cc8444a5474950284c78e5bc",
 		"packages/coding-agent/src/internal-urls/api-catalog-qmd-index.generated.ts": "d1200bdcbeb86a1392c8b22ff391ec323426322733560b700eede495055c4361",
 		"packages/coding-agent/src/internal-urls/api-spec-index.generated.ts": "6e37890df90bc4d2e40dc2aeffa07ca22b8c88512439cee9a74ab82c6e115aea",
 		"packages/coding-agent/src/internal-urls/documentation-assets.generated.ts": "4c0db675b3fbce3554ba1a88dc2931bbe59b51eece52118acca1f36eedc65119",
-		"packages/coding-agent/src/internal-urls/public-citation-destinations.generated.ts": "2a43f2f32b29832cfb7194e3c597be2989ebc28bd1dc99bfa47f84946798ae25",
-		"packages/coding-agent/src/internal-urls/terraform-documentation-assets.generated.ts": "80a9b48e9ea68f5fd3e17e2acc731d601d884f560996970ebbe42990aa8bb28a",
-		"packages/coding-agent/src/internal-urls/terraform-index.generated.ts": "abfec358c8f6ac047242e159ec16c4606079d320a122258c6b5e84ce8fac2bea",
-		"packages/coding-agent/src/internal-urls/terraform-provider-pin.generated.ts": "8c4ea0b8270dfc9f771c72922986d307cd762e56585d821346c113277dd7ea4a",
+		"packages/coding-agent/src/internal-urls/public-citation-destinations.generated.ts": "449f914a5742e260a73671e5d3917e3fc4f15bc62565e3f0cb2d62a925be3081",
+		"packages/coding-agent/src/internal-urls/terraform-documentation-assets.generated.ts": "d6ffe44746c269e2919e8e5e68afa2ddebd4f5f242d617ea68e34ec17fb9eab6",
+		"packages/coding-agent/src/internal-urls/terraform-index.generated.ts": "1110f2ec22ed568f221ed7ac73a162b8c520fd7d2297749df64d1c297f46a8c9",
+		"packages/coding-agent/src/internal-urls/terraform-provider-pin.generated.ts": "f272e437251d799680b254ab970f2038202d723e2b7936eaa7862939ca14602a",
 		"packages/resource-management/src/defaults-metadata.generated.ts": "8f1cc0641b3db5b4cf5e44c99192b47b6539daca5e93d412bea354cb4dfeba12"
 	}
 }
