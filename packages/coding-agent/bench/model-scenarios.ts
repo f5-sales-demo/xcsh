@@ -171,15 +171,22 @@ function parseArgs(args: string[]): CliOptions {
 		} else if (argument === "--out") {
 			outFile = readValue(args, index, argument);
 			index++;
-		} else if (argument === "--model") {
-			targets.push(parseTarget(readValue(args, index, argument)));
+		} else if (argument === "--model" || argument === "--model-family") {
+			const value = readValue(args, index, argument);
+			const target = parseTarget(value);
+			if (argument === "--model-family") {
+				if (!value.includes("=") || !target.label.includes("/"))
+					throw new Error("--model-family requires FAMILY=PROVIDER/MODEL");
+				target.family = target.label;
+			}
+			targets.push(target);
 			index++;
 		} else if (argument === "--binary") {
 			binaryPath = path.resolve(readValue(args, index, argument));
 			index++;
 		} else if (argument === "--help" || argument === "-h") {
 			process.stdout.write(
-				"Usage: bun bench:model-scenarios [--suite identity|tools|documentation|plugins|authenticated|integrations|all] [--tier 0-5] [--thinking low|medium|high|xhigh|max|all] [--scenario ID] [--context NAME] [--runs N] [--warmups N] [--fail-fast-provider-error] [--model LABEL=PROVIDER/MODEL] [--binary PATH] [--out FILE]\n",
+				"Usage: bun bench:model-scenarios [--suite identity|tools|documentation|plugins|authenticated|integrations|all] [--tier 0-5] [--thinking low|medium|high|xhigh|max|all] [--scenario ID] [--context NAME] [--runs N] [--warmups N] [--fail-fast-provider-error] [--model LABEL=PROVIDER/MODEL | --model-family FAMILY=PROVIDER/MODEL] [--binary PATH] [--out FILE]\n",
 			);
 			process.exit(0);
 		} else {
@@ -278,8 +285,8 @@ export function benchmarkScenarioArgs(
 		"--no-title",
 		"--thinking",
 		thinking,
-		"--model",
-		target.selector,
+		target.family ? "--model-family" : "--model",
+		target.family ?? target.selector,
 	];
 	if (contextName) args.push("--context", contextName);
 	if (scenario.runtime.tools === "none") {

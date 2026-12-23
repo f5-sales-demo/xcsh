@@ -551,6 +551,10 @@ function buildSingleScenarioBenchmarkSample(
 	if (expected && provider && model && (provider !== expected.provider || model !== expected.model)) {
 		failures.push(`resolved ${provider}/${model} instead of ${input.target.selector}`);
 	}
+	if (input.target.family && expected && assistantMessages.some(message =>
+		message.provider !== expected.provider || message.model !== expected.model)) {
+		failures.push(`a family turn did not use ${input.target.selector}`);
+	}
 
 	const contractFailures = evaluateScenarioContract(input.scenario, response, toolCalls, knowledgeEvents);
 	const transportSucceeded = failures.length === 0;
