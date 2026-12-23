@@ -60,55 +60,50 @@ test("question exposure and guidance follow model and mode transitions", async (
 	expect(session.getActiveToolNames()).not.toContain("request_user_input");
 });
 
-for (const method of [
-	"setModel",
-	"setModelTemporary",
-	"setModelRoutingSwitch",
-	"cycleModel",
-	"cycleScopedModel",
-] as const) {
-	test.each(
-		method === "setModelRoutingSwitch" ? ["new", "close", "selection", "abort"] : ["new", "close", "selection"],
-	)(`${method} awaiting credentials cannot overwrite a later %s`, async action => {
-		const { session, registry, original, target, manager } = await fixture(
-			method === "cycleScopedModel"
-				? {
-						scopedModels: [
-							{ model: getBundledModel("anthropic", "claude-sonnet-4-5")! },
-							{ model: getBundledModel("anthropic", "claude-sonnet-5-5")! },
-						],
-					}
-				: {},
-		);
-		vi.spyOn(registry, "getAvailable").mockReturnValue([original, target]);
-		const entered = Promise.withResolvers<void>();
-		const release = Promise.withResolvers<void>();
-		vi.spyOn(registry, method === "cycleScopedModel" ? "getApiKeyForProvider" : "getApiKey").mockImplementationOnce(
-			async () => {
+for (const method of ["setModel", "setModelTemporary", "cycleModel", "cycleScopedModel"] as const) {
+	test.each(["new", "close", "selection"])(
+		`${method} awaiting credentials cannot overwrite a later %s`,
+		async action => {
+			const { session, registry, original, target, manager } = await fixture(
+				method === "cycleScopedModel"
+					? {
+							scopedModels: [
+								{ model: getBundledModel("anthropic", "claude-sonnet-4-5")! },
+								{ model: getBundledModel("anthropic", "claude-sonnet-5-5")! },
+							],
+						}
+					: {},
+			);
+			vi.spyOn(registry, "getAvailable").mockReturnValue([original, target]);
+			const entered = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			vi.spyOn(
+				registry,
+				method === "cycleScopedModel" ? "getApiKeyForProvider" : "getApiKey",
+			).mockImplementationOnce(async () => {
 				entered.resolve();
 				await release.promise;
 				return "test-key";
-			},
-		);
-		const pending = (
-			method === "cycleModel" || method === "cycleScopedModel" ? session.cycleModel() : session[method](target)
-		).catch(error => error);
-		let before: ReturnType<typeof manager.getBranch> = [];
-		try {
-			await entered.promise;
-			if (action === "new") await session.newSession();
-			else if (action === "close") await session.dispose();
-			else if (action === "abort") await session.abort();
-			else await session.setModel(original);
-			before = structuredClone(manager.getBranch());
-		} finally {
-			release.resolve();
-			await pending;
-		}
-		expect(session.model).toEqual(original);
-		expect(manager.getBranch()).toEqual(before);
-		expect(session.settings.getModelRole("default")).toBe(`${original.provider}/${original.id}`);
-	});
+			});
+			const pending = (
+				method === "cycleModel" || method === "cycleScopedModel" ? session.cycleModel() : session[method](target)
+			).catch(error => error);
+			let before: ReturnType<typeof manager.getBranch> = [];
+			try {
+				await entered.promise;
+				if (action === "new") await session.newSession();
+				else if (action === "close") await session.dispose();
+				else await session.setModel(original);
+				before = structuredClone(manager.getBranch());
+			} finally {
+				release.resolve();
+				await pending;
+			}
+			expect(session.model).toEqual(original);
+			expect(manager.getBranch()).toEqual(before);
+			expect(session.settings.getModelRole("default")).toBe(`${original.provider}/${original.id}`);
+		},
+	);
 }
 
 function tool(name: string): AgentTool {

@@ -57,8 +57,7 @@ function setup(configured: string[], initialProvider?: string, rows = 30, width 
 			providers,
 			initialProvider,
 			scope: [],
-			getStatus: () => ({ mode: "auto", savedFamily: "none", launchModel: false, pending: false, fastMode: false }),
-			getMode: () => "auto",
+			getStatus: () => ({ savedFamily: "none", launchModel: false, pending: false, fastMode: false }),
 			prepare,
 			apply,
 			onLogin,
@@ -99,7 +98,7 @@ test("one ChatGPT row opens its review and cancellation preserves selection", as
 	expect(h.providers.map(provider => provider.id)).toEqual(["openai-codex"]);
 	expect(h.render()).toContain("OpenAI · ChatGPT Plus/Pro");
 	expect(h.render()).toContain("Reduced coverage");
-	expect(h.render()).toContain("Handle quick requests · Uses default");
+	expect(h.render()).toContain("Utility · Classification and brief answers · Uses default");
 	h.selector.handleInput("\x1b");
 	expect(h.onCancel).toHaveBeenCalledTimes(1);
 	expect(h.apply).not.toHaveBeenCalled();
@@ -108,8 +107,8 @@ test("one ChatGPT row opens its review and cancellation preserves selection", as
 test("two subscriptions have distinct rows alongside the grouped gateway", () => {
 	const h = setup(["litellm", "anthropic", "openai-codex", extra.id], undefined, 12);
 	expect(h.providers.map(provider => provider.id)).toEqual(["litellm", "openai-codex", extra.id]);
-	expect(h.render()).toContain("This conversation");
-	expect(h.render()).toContain("Saved for new conversations");
+	expect(h.render()).toContain("Current");
+	expect(h.render()).toContain("Default");
 	h.selector.handleInput("\x1b[B");
 	h.selector.handleInput("\x1b[B");
 	expect(h.render()).toContain("Synthetic subscription");

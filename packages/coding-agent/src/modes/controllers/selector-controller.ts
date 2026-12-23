@@ -36,12 +36,7 @@ import {
 	theme,
 } from "../../modes/theme/theme";
 import type { InteractiveModeContext } from "../../modes/types";
-import {
-	listModelFamilyProviders,
-	MODEL_FAMILIES,
-	MODEL_FAMILY_PROVIDERS,
-	reviewModelFamily,
-} from "../../routing/model-families";
+import { listModelFamilyProviders, MODEL_FAMILY_PROVIDERS, reviewModelFamily } from "../../routing/model-families";
 import { type SessionInfo, SessionManager } from "../../session/session-manager";
 import { FileSessionStorage } from "../../session/session-storage";
 import { setPreferredImageProvider } from "../../tools";
@@ -832,8 +827,15 @@ export class SelectorController {
 		);
 	}
 
+	modelSelectorOpen = false;
+
 	showModelSelector(options?: { initialProvider?: string; onCancel?: () => void }): void {
-		this.showSelector(done => {
+		this.modelSelectorOpen = true;
+		this.showSelector(close => {
+			const done = () => {
+				this.modelSelectorOpen = false;
+				close();
+			};
 			const session = this.ctx.session;
 			const sessionId = session.sessionId;
 			const current = () => this.ctx.session === session && session.sessionId === sessionId;
@@ -845,26 +847,29 @@ export class SelectorController {
 				scope: resolvedScope.length ? resolvedScope : (launchScope ?? []),
 				scopeUnavailable: !resolvedScope.length && !!launchScope?.length,
 				getStatus: () => session.getModelPickerStatus(),
-				getMode: id => session.settings.get(MODEL_FAMILIES[id].mode),
 				prepare: id => reviewModelFamily(session.modelRegistry, sessionId, id),
 				apply: async (id, review) => {
-					const label = MODEL_FAMILIES[id].label;
 					const result = await session.scheduleModelSelection(
 						async () => {
 							if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
 							await session.applyModelFamily(id, review, true);
 						},
 						error => {
-							if (current()) this.ctx.showError(error instanceof Error ? error.message : String(error));
+							if (current())
+								this.ctx.setHookStatus(
+									"model-family",
+									`Could not save model family. ${error instanceof Error ? error.message : String(error)}`,
+								);
 						},
 						() => {
 							if (!current()) return;
 							this.ctx.statusLine.invalidate();
 							this.ctx.updateEditorBorderColor();
-							this.ctx.showStatus(`${label} applied and saved as default.`);
+							this.ctx.setHookStatus("model-family", "Model family saved.");
 						},
 					);
-					if (result === "pending") this.ctx.showStatus(`${label} will apply after this turn.`);
+					if (result === "pending")
+						this.ctx.setHookStatus("model-family", "Model family will save after this turn.");
 					if (current()) done();
 				},
 				onLogin: () => {
@@ -901,7 +906,12 @@ export class SelectorController {
 		}
 		const familyProvider = MODEL_FAMILY_PROVIDERS.some(candidate => candidate.id === provider);
 		if (familyProvider && !discoveryError) {
-			this.showModelSelector({ initialProvider: provider, onCancel: options.onReturn });
+			await this.ctx.session.initializeModelFamily(true);
+			if (this.ctx.session.getModelPickerStatus().family) {
+				options.onReturn?.();
+			} else {
+				this.showModelSelector({ initialProvider: provider, onCancel: options.onReturn });
+			}
 			return;
 		}
 		const choices = discoveryError
@@ -2241,6 +2251,7 @@ export class SelectorController {
 		}
 		try {
 			await this.ctx.session.modelRegistry.refresh();
+			await this.ctx.session.initializeModelFamily(true);
 			this.ctx.statusLine.invalidate();
 			this.ctx.updateEditorBorderColor();
 			this.ctx.chatContainer.addChild(new Spacer(1));

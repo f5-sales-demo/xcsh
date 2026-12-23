@@ -9,7 +9,6 @@ import {
 	presentModelsForDefaultPicker,
 } from "../src/modes/components/model-selector";
 import { initTheme } from "../src/modes/theme/theme";
-import { SUBSCRIPTION_ROUTING_PROFILES } from "../src/routing/subscription-profiles";
 
 const model = (provider: string, id: string, metadata: Partial<Model> = {}) =>
 	({ provider, id, name: id, ...metadata }) as Model;
@@ -77,7 +76,9 @@ describe("default ChatGPT subscription model picker presentation", () => {
 		const selector = new ModelSelectorComponent(
 			{ requestRender: vi.fn() } as unknown as TUI,
 			undefined,
-			Settings.isolated({ modelRoles: SUBSCRIPTION_ROUTING_PROFILES["openai-codex"].roles }),
+			Settings.isolated({
+				modelRoles: { default: "openai-codex/latest-sol:medium", smol: "openai-codex/gpt-6-luna:low" },
+			}),
 			registry,
 			[],
 			() => {},

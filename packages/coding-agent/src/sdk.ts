@@ -2179,7 +2179,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			pythonKernelOwnerId,
 			scopedModels,
 			launchModelScope: options.launchModelScope,
-			allowSavedRoutingFamily: !hasExplicitModel && !options.startupScopePatterns && taskDepth === 0,
+			allowSavedModelFamily: !hasExplicitModel && !options.startupScopePatterns && taskDepth === 0,
+			requireModelFamily: options.hasUI && taskDepth === 0,
+			explicitModel: hasExplicitModel,
 			hasExistingSession,
 			promptTemplates,
 			slashCommands,
@@ -2414,11 +2416,21 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			// Tests and SDK consumers that don't use contexts won't reach this branch.
 		}
 
-		await session.initializeModelFamily();
+		if (options.hasUI && taskDepth === 0 && options.inputReady) {
+			void options.inputReady.then(() => session.initializeModelFamily());
+		} else {
+			await session.initializeModelFamily();
+		}
 		const familyStatus = session.getModelPickerStatus();
 		if (familyStatus.familyProblem) modelFallbackMessage = familyStatus.familyProblem;
-		else if (familyStatus.family) modelFallbackMessage = undefined;
-		if (options.inputReady && refreshProvider && !familyStatus.family && !familyStatus.familyProblem) {
+		else if (familyStatus.family || options.hasUI) modelFallbackMessage = undefined;
+		if (
+			!options.hasUI &&
+			options.inputReady &&
+			refreshProvider &&
+			!familyStatus.family &&
+			!familyStatus.familyProblem
+		) {
 			const startupThinkingLevel =
 				options.thinkingLevel ??
 				(hasThinkingEntry ? requestedThinkingLevel : (parsedSelector?.thinkingLevel ?? requestedThinkingLevel));

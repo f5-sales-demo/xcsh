@@ -3082,6 +3082,7 @@ export class SessionManager {
 			}
 		};
 		if (!this.persist || !this.#sessionFile) {
+			if (!isCurrent()) throw new Error("The conversation changed before the model family could be saved.");
 			stage();
 			publish();
 			return;

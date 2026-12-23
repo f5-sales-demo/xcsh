@@ -14,7 +14,6 @@ import { resolveModelRoleValue, restoreModelFromSession } from "../src/config/mo
 import { DEFAULT_MODEL_ROLE, SETTINGS_SCHEMA } from "../src/config/settings-schema";
 import { filterCurrentBrowserModels } from "../src/modes/components/model-selector";
 import { getLiteLLMLoginModelRoles, LITELLM_LOGIN_MODEL_CHOICES } from "../src/modes/controllers/login-model";
-import { BUILTIN_ROUTING_PRESETS } from "../src/routing/presets";
 import { AuthStorage } from "../src/session/auth-storage";
 import { seedLiteLLMQualifications } from "./helpers/litellm-qualification";
 
@@ -394,14 +393,6 @@ describe("current internal LiteLLM model contract", () => {
 			default: "anthropic/latest-sonnet:medium",
 			slow: "anthropic/latest-opus:high",
 			plan: "anthropic/latest-opus:high",
-		});
-		expect(BUILTIN_ROUTING_PRESETS["litellm/openai"]).toMatchObject({
-			provider: "litellm",
-			tiers: { utility: "gpt-6-luna", balanced: "gpt-5.6-terra", frontier: "gpt-6-sol" },
-		});
-		expect(BUILTIN_ROUTING_PRESETS["litellm/anthropic"]).toMatchObject({
-			provider: "anthropic",
-			tiers: { utility: "claude-haiku-5-5", balanced: "claude-sonnet-5-5", frontier: "claude-opus-5-5" },
 		});
 	});
 

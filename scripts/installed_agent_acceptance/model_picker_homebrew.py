@@ -201,10 +201,7 @@ def seed_profile(source: Path, profile: Path) -> None:
 
 def has_summary(screen: str, label: str) -> bool:
     """Check both the active conversation and saved default on the current screen."""
-    return (
-        f"This conversation · {label} · Auto" in screen
-        and f"Saved for new conversations · {label}" in screen
-    )
+    return f"Current and default · {label}" in screen
 
 
 def open_picker(terminal: Terminal) -> None:
@@ -217,7 +214,7 @@ def open_picker(terminal: Terminal) -> None:
             "Model providers" in terminal.screen.text()
             and "Open /login" in terminal.screen.text()
             and "LiteLLM" in terminal.screen.text()
-            and "Saved for new conversations" in terminal.screen.text()
+            and ("Default" in terminal.screen.text() or "default" in terminal.screen.text())
         ),
         "/model provider choices",
     )
@@ -249,7 +246,7 @@ def preview(terminal: Terminal, label: str) -> str:
         text = terminal.screen.text()
         if "Check routes again" in text:
             fail(f"{label} has a route qualification error")
-        return APPLY in text and "Routing mode · Auto" in text
+        return APPLY in text and "Preview" in text
 
     terminal.wait(ready, f"{label} preview", seconds=40)
     return terminal.screen.text()
@@ -289,7 +286,7 @@ def apply_family(terminal: Terminal, label: str) -> None:
     terminal.send("\r")
     terminal.wait(
         lambda: (
-            f"{label} applied and saved as default." in terminal.screen.text()
+            "Model family saved." in terminal.screen.text()
             and "Model providers" not in terminal.screen.text()
         ),
         f"{label} Apply",
@@ -324,7 +321,7 @@ def check_picker(profile: Path, root: Path, env: dict[str, str], launcher: Path)
                 )
                 require(
                     route
-                    and "Classify intent when needed" in screen
+                    and "Classification and brief answers" in screen
                     and "Opus" in screen,
                     "Anthropic tier preview is incomplete",
                 )

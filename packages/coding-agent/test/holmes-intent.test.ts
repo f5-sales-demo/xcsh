@@ -7,7 +7,13 @@ import { type AssistantMessage, getBundledModel, type Model, type ToolResultMess
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
-import { evaluateHolmesIntent, holmesIntentContext, resumeHolmesIntent } from "../src/routing/holmes-intent";
+import {
+	evaluateHolmesIntent,
+	holmesAnswerTier,
+	holmesIntentContext,
+	resumeHolmesIntent,
+} from "../src/routing/holmes-intent";
+import type { ModelFamilyId } from "../src/routing/model-families";
 import { createAgentSession } from "../src/sdk";
 import { captureNextContextExecution } from "../src/services/context-execution";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -25,36 +31,60 @@ const execution = {
 	environment: { XCSH_API_URL: "https://xc.example.test" },
 	sensitiveKeys: [],
 };
-const claudeModels = {
-	utility: "claude-haiku-5-5",
-	balanced: "claude-sonnet-5-5",
-	frontier: "claude-opus-5-5",
-};
+const familyIds = {
+	"litellm/anthropic": { utility: "claude-haiku-5-5", balanced: "claude-sonnet-5-5", frontier: "claude-opus-5-5" },
+	"litellm/openai": { utility: "gpt-6-luna", balanced: "gpt-5.6-terra", frontier: "gpt-6.2-sol" },
+	"openai-codex/openai": { utility: "gpt-6-luna", balanced: "gpt-6.2-sol", frontier: "gpt-6.2-sol" },
+} satisfies Record<ModelFamilyId, Record<string, string>>;
 
-function enableAnthropicFamily(registry: ModelRegistry) {
-	const gateway = { provider: "anthropic", baseUrl: "https://fixture.example.test/anthropic" } as const;
+function enableFamily(registry: ModelRegistry, family: ModelFamilyId) {
+	const ids = familyIds[family];
+	const provider =
+		family === "litellm/anthropic" ? "anthropic" : family === "litellm/openai" ? "litellm" : "openai-codex";
+	const baseUrl = "https://fixture.example.test";
+	const api =
+		family === "litellm/anthropic"
+			? "anthropic-messages"
+			: family === "litellm/openai"
+				? "openai-responses"
+				: "openai-codex-responses";
 	const tiers = Object.fromEntries(
-		Object.entries(claudeModels).map(([tier, id]) => [
+		Object.entries(ids).map(([tier, id]) => [
 			tier,
 			{
 				...getBundledModel("anthropic", "claude-sonnet-4-5")!,
-				...gateway,
+				provider,
+				baseUrl,
+				api,
 				id,
 				litellmAudit: { capability: "agent", credential: "synthetic", expiresAt: Date.now() + 60_000 },
 			} satisfies Model,
 		]),
-	) as Record<keyof typeof claudeModels, Model>;
-	const regular = registry.getAvailable();
-	vi.spyOn(registry, "getLiteLLMAnthropicMessagesRoute").mockReturnValue(gateway);
+	) as Record<keyof typeof ids, Model>;
+	const regular = registry.getAvailable().filter(model => model.provider !== provider);
+	vi.spyOn(registry, "getLiteLLMAnthropicMessagesRoute").mockReturnValue(
+		provider === "anthropic" ? { provider, baseUrl } : undefined,
+	);
+	const access = registry.getProviderAccessState.bind(registry);
+	vi.spyOn(registry, "getProviderAccessState").mockImplementation(id =>
+		id === provider
+			? {
+					...access(id),
+					configured: true,
+					selectable: true,
+					credentialSource: provider === "openai-codex" ? "stored-oauth" : "runtime",
+				}
+			: access(id),
+	);
 	vi.spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
 	vi.spyOn(registry, "getAvailable").mockReturnValue([...regular, ...Object.values(tiers)]);
 	vi.spyOn(registry, "getApiKey").mockResolvedValue("synthetic-key");
 	vi.spyOn(registry, "getProviderDiscoveryState").mockReturnValue({
-		...gateway,
+		provider,
 		status: "ok",
 		stale: false,
 		optional: false,
-		models: Object.values(claudeModels),
+		models: Object.values(ids),
 	});
 	return tiers;
 }
@@ -62,6 +92,15 @@ function enableAnthropicFamily(registry: ModelRegistry) {
 const linkedHealthcheckQuestion = "Show the health check configuration linked from origin pool iris in namespace demo.";
 
 describe("Holmes initial intent", () => {
+	test("uses a fixed tier for validated work and deterministic fallback", () => {
+		expect(holmesAnswerTier("compare_origin_pools", "Show these")).toBe("frontier");
+		expect(holmesAnswerTier("origin_pool_healthcheck", "Why is this configured?")).toBe("balanced");
+		expect(holmesAnswerTier("origin_pool", "Compare this field")).toBe("balanced");
+		expect(holmesAnswerTier("xc_orientation", "What does this mean?")).toBe("utility");
+		expect(holmesAnswerTier(undefined, "What differs between these pools?")).toBe("frontier");
+		expect(holmesAnswerTier(undefined, "Hello", true)).toBe("balanced");
+	});
+
 	test("selects relevant product knowledge without preparing a tool or calling a model", async () => {
 		for (const [prompt, expected, unrelated] of [
 			["Why does inventory dns_info show VIRTUAL_HOST_READY?", "spec.host_name", "spec.cert_state"],
@@ -219,11 +258,13 @@ describe("Holmes initial intent", () => {
 		).toBeUndefined();
 	});
 
-	async function verifyHolmesContinuity(family: boolean) {
+	async function verifyHolmesContinuity(family: ModelFamilyId) {
 		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-intent-"));
 		const auth = await AuthStorage.create(":memory:");
 		auth.setRuntimeApiKey("openai", "synthetic-key");
-		if (family) auth.setRuntimeApiKey("anthropic", "synthetic-key");
+		auth.setRuntimeApiKey("anthropic", "synthetic-key");
+		auth.setRuntimeApiKey("litellm", "synthetic-key");
+		auth.setRuntimeApiKey("openai-codex", "synthetic-key");
 		const requests: string[] = [];
 		const server = Bun.serve({
 			hostname: "127.0.0.1",
@@ -245,7 +286,7 @@ describe("Holmes initial intent", () => {
 		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
 		try {
 			const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
-			const anthropic = family ? enableAnthropicFamily(registry) : undefined;
+			const tiers = enableFamily(registry, family);
 			const open = async (manager: SessionManager) =>
 				(
 					await createAgentSession({
@@ -255,9 +296,7 @@ describe("Holmes initial intent", () => {
 						useDefaultContext: false,
 						authStorage: auth,
 						modelRegistry: registry,
-						model: getBundledModel("openai", "gpt-4o-mini"),
 						settings: Settings.isolated({
-							"routing.holmesReads": !family,
 							"compaction.enabled": false,
 							"bash.environment": {
 								XCSH_API_URL: server.url.origin,
@@ -275,7 +314,11 @@ describe("Holmes initial intent", () => {
 					})
 				).session;
 			session = await open(SessionManager.create(cwd, join(cwd, "sessions")));
-			if (anthropic) await session.applyModelFamily("litellm/anthropic", { models: anthropic }, false);
+			await session.applyModelFamily(
+				family,
+				{ models: tiers, ...(family === "openai-codex/openai" && { plan: tiers.frontier, fallback: [] }) },
+				false,
+			);
 			const missingQuestion = "What is configured for origin pool iris?";
 			const packets: Array<{ messages: string; toolResults: ToolResultMessage[] }> = [];
 			const classifiers: string[] = [];
@@ -298,7 +341,7 @@ describe("Holmes initial intent", () => {
 						toolResults: context.messages.filter(message => message.role === "toolResult"),
 					});
 				}
-				if (family) expect(model.api).toBe("anthropic-messages");
+				expect(model.api).toBe(tiers.balanced.api);
 				const result: AssistantMessage = {
 					role: "assistant",
 					content: [{ type: "text", text: classifier ? JSON.stringify(route) : "Fixture answer." }],
@@ -323,13 +366,24 @@ describe("Holmes initial intent", () => {
 
 			session.agent.streamFn = streamAnswer;
 
-			await session.prompt(family ? `Compare their configuration. ${question}` : question);
+			await session.prompt(question);
 			expect(classifiers).toHaveLength(1);
 			expect(packets).toHaveLength(1);
-			if (family) {
-				expect(classifiers).toEqual([claudeModels.utility]);
-				expect(answerModels).toEqual([claudeModels.frontier]);
-			}
+			expect(classifiers).toEqual([tiers.utility.id]);
+			expect(answerModels).toEqual([tiers.frontier.id]);
+			const recorded = () =>
+				session!.sessionManager
+					.getBranch()
+					.flatMap(entry => (entry.type === "custom" && entry.customType === "holmes_turn" ? [entry.data] : []));
+			expect(recorded()).toEqual([
+				{
+					family,
+					classifierModel: `${tiers.utility.provider}/${tiers.utility.id}`,
+					answerModel: `${tiers.frontier.provider}/${tiers.frontier.id}`,
+					tier: "frontier",
+					recipe: "compare_origin_pools",
+				},
+			]);
 			expect(packets[0].toolResults).toHaveLength(2);
 			const [verified, mismatch] = packets[0].toolResults;
 			expect(verified.isError).toBe(false);
@@ -372,7 +426,7 @@ describe("Holmes initial intent", () => {
 			await session.prompt("Say hello.");
 			expect(classifiers).toHaveLength(1);
 			expect(packets).toHaveLength(2);
-			if (family) expect(answerModels[1]).toBe(claudeModels.balanced);
+			expect(answerModels[1]).toBe(tiers.balanced.id);
 			expectHistoricalReceipts(packets[1]);
 			expect(requests).toHaveLength(2);
 
@@ -460,16 +514,29 @@ describe("Holmes initial intent", () => {
 			expect(packets.at(-1)?.messages).not.toContain("spec.host_name");
 			expect(requests).toHaveLength(3);
 
-			if (family) {
-				session.setRoutingMode("off");
-				const previousClassifications = classifiers.length;
-				await session.prompt(missingQuestion);
-				expect(classifiers).toHaveLength(previousClassifications);
-				expect(packets.at(-1)?.messages).toContain(missingQuestion);
-				session.settings.override("routing.holmesReads", true);
-				await session.prompt(missingQuestion);
-				expect(classifiers).toHaveLength(previousClassifications + 1);
-			}
+			expect(answerModels.at(-2)).toBe(tiers.utility.id);
+			const previous = classifiers.length;
+			vi.spyOn(registry, "getApiKey").mockImplementation(async model =>
+				model.id === tiers.utility.id ? undefined : "synthetic-key",
+			);
+			await session.prompt(question);
+			expect(classifiers.slice(previous)).toEqual([tiers.balanced.id]);
+			expect(recorded().at(-1)).toMatchObject({
+				family,
+				classifierModel: `${tiers.balanced.provider}/${tiers.balanced.id}`,
+			});
+			session.agent.streamFn = (model, context, options) => {
+				if (context.systemPrompt?.startsWith("Classify the question.")) {
+					classifiers.push(model.id);
+					throw new Error("classifier unavailable");
+				}
+				return streamAnswer(model, context, options);
+			};
+			const beforeFailure = requests.length;
+			await session.prompt(question);
+			expect(requests).toHaveLength(beforeFailure);
+			expect(classifiers.slice(previous)).toEqual([tiers.balanced.id, tiers.balanced.id]);
+			expect(answerModels.at(-1)).toBe(tiers.frontier.id);
 		} finally {
 			await session?.dispose();
 			auth.close();
@@ -478,22 +545,19 @@ describe("Holmes initial intent", () => {
 		}
 	}
 
-	test(
-		"preserves receipt history and resumes only the adjacent, bound namespace clarification",
-		() => verifyHolmesContinuity(false),
-		20_000,
-	);
-
-	test(
-		"Anthropic family classifies with Haiku and answers with Sonnet or Opus through Holmes",
-		() => verifyHolmesContinuity(true),
-		20_000,
-	);
+	for (const family of Object.keys(familyIds) as ModelFamilyId[]) {
+		test(
+			`${family} validates plans before choosing a tier and preserves bound read receipts`,
+			() => verifyHolmesContinuity(family),
+			30_000,
+		);
+	}
 
 	test("reads only a single verified, same-scope health check after its origin pool", async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-healthcheck-"));
 		const auth = await AuthStorage.create(":memory:");
 		auth.setRuntimeApiKey("openai", "synthetic-key");
+		auth.setRuntimeApiKey("anthropic", "synthetic-key");
 		const poolPath = "/api/config/namespaces/demo/origin_pools/iris";
 		const checkPath = "/api/config/namespaces/demo/healthchecks/readiness";
 		const reference = { name: "readiness", namespace: "demo" };
@@ -528,17 +592,18 @@ describe("Holmes initial intent", () => {
 		try {
 			const env = { XCSH_API_URL: server.url.origin, XCSH_API_TOKEN: "initial-token", XCSH_NAMESPACE: "demo" };
 			const settings = Settings.isolated({
-				"routing.holmesReads": true,
 				"compaction.enabled": false,
 				"bash.environment": env,
 			});
+			const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
+			const models = enableFamily(registry, "litellm/anthropic");
 			({ session } = await createAgentSession({
 				cwd,
 				agentDir: join(cwd, "agent"),
 				sessionManager: SessionManager.inMemory(cwd),
 				useDefaultContext: false,
 				authStorage: auth,
-				model: getBundledModel("openai", "gpt-4o-mini"),
+				modelRegistry: registry,
 				settings,
 				disableExtensionDiscovery: true,
 				contextFiles: [],
@@ -548,6 +613,7 @@ describe("Holmes initial intent", () => {
 				slashCommands: [],
 				toolNames: ["xcsh_api"],
 			}));
+			await session.applyModelFamily("litellm/anthropic", { models }, false);
 			const packets: Parameters<StreamFn>[1][] = [];
 			session.agent.streamFn = (model, context) => {
 				packets.push(context);

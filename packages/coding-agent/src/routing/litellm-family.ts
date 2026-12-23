@@ -1,18 +1,16 @@
 import type { Model } from "@f5-sales-demo/pi-ai";
 import { findNewestFamilyModel } from "../config/model-catalog";
 import type { ModelRegistry } from "../config/model-registry";
-import type { RoutingPoolTiers, RoutingTier } from "./types";
+import type { RoutingTier } from "./types";
 
 export const LITELLM_MODEL_FAMILIES = {
 	"litellm/anthropic": {
 		label: "Anthropic · LiteLLM",
 		tiers: { utility: "Haiku", balanced: "Sonnet", frontier: "Opus" },
-		mode: "routing.litellmAnthropicMode",
 	},
 	"litellm/openai": {
 		label: "OpenAI · LiteLLM",
 		tiers: { utility: "Luna", balanced: "Terra", frontier: "Sol" },
-		mode: "routing.litellmOpenAiMode",
 	},
 } as const;
 export type LiteLLMFamilyId = keyof typeof LITELLM_MODEL_FAMILIES;
@@ -21,10 +19,6 @@ export type LiteLLMFamilyModels = Record<RoutingTier, Model>;
 export type LiteLLMFamilyPreview =
 	| { models: LiteLLMFamilyModels; error?: undefined; unavailable?: undefined }
 	| { models: Partial<LiteLLMFamilyModels>; error: string; unavailable: RoutingTier[] };
-export interface LiteLLMFamilySelection {
-	id: LiteLLMFamilyId;
-	tiers: RoutingPoolTiers;
-}
 
 export const LITELLM_FAMILY_TIERS = ["utility", "balanced", "frontier"] as const;
 const versionOrder = new Intl.Collator("en", { numeric: true });
@@ -157,20 +151,4 @@ export async function validateLiteLLMFamilyModels(
 		resolved[tier] = current;
 	}
 	return resolved;
-}
-
-export function restoreLegacyLiteLLMFamily(tiers: RoutingPoolTiers | undefined): LiteLLMFamilySelection | undefined {
-	if (
-		!tiers ||
-		!LITELLM_FAMILY_TIERS.every(tier => typeof tiers[tier] === "string" && openAITier(tiers[tier]) === tier)
-	)
-		return undefined;
-	return {
-		id: "litellm/openai",
-		tiers: {
-			utility: `litellm/${tiers.utility}`,
-			balanced: `litellm/${tiers.balanced}`,
-			frontier: `litellm/${tiers.frontier}`,
-		},
-	};
 }

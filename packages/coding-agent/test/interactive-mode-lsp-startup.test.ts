@@ -15,7 +15,7 @@ import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { StartupContextGuidance } from "../src/modes/components/startup-context";
 import { WelcomeComponent } from "../src/modes/components/welcome";
 import { InteractiveMode } from "../src/modes/interactive-mode";
-import { initTheme, theme } from "../src/modes/theme/theme";
+import { initTheme } from "../src/modes/theme/theme";
 import type { ModelFamilyId } from "../src/routing/model-families";
 import { validateInteractiveStartupContext } from "../src/services/directory-context";
 import { ContextService } from "../src/services/xcsh-context";
@@ -73,6 +73,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		});
 		eventBus = new EventBus();
 		mode = new InteractiveMode(session, "test", () => {}, undefined, eventBus);
+		familyState("litellm/anthropic");
 	});
 
 	afterEach(async () => {
@@ -89,8 +90,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 		await mode.init();
 		const output = Bun.stripANSI(mode.ui.render(120).join("\n"));
 		expect(output).toContain("xcsh vtest");
-		expect(startupBanner()[0]).toMatch(new RegExp(`^${RegExp.escape(session.model!.name)}(?: \\w+)?$`));
-		expect(startupBanner()).toHaveLength(1);
+		expect(startupBanner()).toEqual(["Anthropic · LiteLLM"]);
 		// The status panel is gone — provider/context status live in on-demand commands.
 		expect(output).not.toContain("Model Provider");
 		expect(output).not.toContain("F5 XC Context");
@@ -115,162 +115,49 @@ describe("InteractiveMode welcome banner status checks", () => {
 		return children[index + 1]!.render(width).map(line => Bun.stripANSI(line).trim());
 	}
 
-	function restoreFamily(id: ModelFamilyId, selector: string) {
-		session.restoreRoutingState({
-			modelFamily: { id, tiers: { utility: selector, balanced: selector, frontier: selector } },
-			downshiftStreak: 0,
+	function familyState(family?: ModelFamilyId, problem?: string, action?: "/login" | "/model", discovering = false) {
+		vi.spyOn(session, "getModelPickerStatus").mockReturnValue({
+			family,
+			familyProblem: problem,
+			familyAction: action,
+			familyDiscovering: discovering,
+			savedFamily: "none",
+			launchModel: false,
+			pending: false,
+			fastMode: false,
 		});
 	}
 
 	it.each([
-		["litellm/openai", "auto", "OpenAI · LiteLLM · Auto"],
-		["litellm/anthropic", "shadow", "Anthropic · LiteLLM · Shadow"],
-		["openai-codex/openai", "off", "OpenAI · ChatGPT Plus/Pro · Off"],
-	] as const)("renders the active %s family in %s mode beside the transcript", async (id, routingMode, label) => {
+		["litellm/openai", "OpenAI · LiteLLM"],
+		["litellm/anthropic", "Anthropic · LiteLLM"],
+		["openai-codex/openai", "OpenAI · ChatGPT Plus/Pro"],
+	] as const)("renders the committed %s family and suppresses it in the picker", async (id, label) => {
 		const original = session.model!;
-		const selector = `${original.provider}/${original.id}`;
-		restoreFamily(id, selector);
-		session.setRoutingMode(routingMode);
+		familyState(id);
 		await mode.init();
 		expect(startupBanner()).toEqual([label]);
-
-		expect(mode.editor.focused).toBe(true);
 		mode.showModelSelector();
-		expect(mode.editor.focused).toBe(false);
-		expect(startupBanner()).toEqual([label]);
+		expect(startupBanner()).toEqual([]);
 		mode.editorContainer.children[0].handleInput?.("\x1b");
-
 		await session.setModelTemporary({ ...original, name: "Routed tier" }, ThinkingLevel.High);
 		expect(startupBanner()).toEqual([label]);
-		expect(startupBanner(12).join("").replace(/ /g, "")).toBe(label.replace(/ /g, ""));
+		if (id === "openai-codex/openai") expect(startupBanner(23)).toEqual(["OpenAI", "ChatGPT Plus/Pro"]);
 	});
 
-	it("keeps the committed exact model during a provider change and displays the family after Apply", async () => {
-		const original = session.model!;
-		const target = { ...original, id: "gpt-6.2-sol", name: "GPT-6.2 Sol", provider: "litellm" };
-		let connected = false;
-		const hasAuth = authStorage.hasAuth.bind(authStorage);
-		vi.spyOn(authStorage, "hasAuth").mockImplementation(provider =>
-			provider === target.provider ? connected : hasAuth(provider),
-		);
-		await mode.init();
-		const exact = startupBanner();
-		const started = Promise.withResolvers<void>();
-		const commit = Promise.withResolvers<void>();
-		const applied = vi.fn(() => {
-			expect(startupBanner()).toEqual(["OpenAI · LiteLLM · Auto"]);
-		});
-		const apply = session.scheduleModelSelection(
-			async () => {
-				session.agent.setModel(target);
-				started.resolve();
-				await commit.promise;
-				connected = true;
-				restoreFamily("litellm/openai", `${target.provider}/${target.id}`);
-			},
-			undefined,
-			applied,
-		);
-		try {
-			await started.promise;
-			expect(mode.hasActiveLlmProvider()).toBe(false);
-			expect(startupBanner()).toEqual(exact);
-			expect(applied).not.toHaveBeenCalled();
-		} finally {
-			commit.resolve();
-			await apply;
-		}
-		expect(applied).toHaveBeenCalledTimes(1);
-	});
-
-	it("updates the family mode after /route is confirmed", async () => {
-		const model = session.model!;
-		restoreFamily("litellm/anthropic", `${model.provider}/${model.id}`);
-		await mode.init();
-		expect(startupBanner()).toEqual(["Anthropic · LiteLLM · Auto"]);
-		vi.spyOn(mode, "showHookCustom").mockImplementation(
-			factory =>
-				new Promise((resolve, reject) => {
-					void Promise.resolve(factory(mode.ui, theme, mode.keybindings, resolve))
-						.then(component => {
-							expect(startupBanner()).toEqual(["Anthropic · LiteLLM · Auto"]);
-							component.handleInput?.("\x1b[B");
-							component.handleInput?.("\r");
-						})
-						.catch(reject);
-				}),
-		);
-		await executeBuiltinSlashCommand("/route shadow", {
-			ctx: mode,
-			historyCwd: tempDir.path(),
-			handleBackgroundCommand: () => {},
-		});
-		expect(render()).toContain("Effective mode: shadow");
-		expect(startupBanner()).toEqual(["Anthropic · LiteLLM · Shadow"]);
-	});
-
-	it("uses the exact model name with a scoped model or a manual pin", async () => {
-		const model = session.model!;
-		const selector = `${model.provider}/${model.id}`;
-		restoreFamily("litellm/anthropic", selector);
-		await mode.init();
-		expect(startupBanner()).toEqual(["Anthropic · LiteLLM · Auto"]);
-		scopedModels.push({ model });
-		expect(startupBanner()[0]).toStartWith(model.name);
-		scopedModels.pop();
-		session.routingCoordinator.getStateMachine().setManualPin(selector);
-		expect(startupBanner()[0]).toStartWith(model.name);
-	});
-
-	it("uses an available exact fallback after family restoration fails", async () => {
-		const model = session.model!;
-		restoreFamily("litellm/openai", "litellm/unavailable");
-		vi.spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
-		await session.initializeModelFamily();
-		expect(session.getModelPickerStatus().familyProblem).toContain("A committed route is unavailable.");
-		await mode.init();
-		expect(startupBanner()[0]).toStartWith(model.name);
-		vi.spyOn(registry, "isModelAvailable").mockReturnValue(false);
-		expect(startupBanner()).toEqual([]);
-	});
-
-	it("keeps the active model below the splash and lets both scroll out of the viewport", async () => {
-		const original = session.model!;
-		const model = { ...original, id: "gpt-6.2-sol", name: "GPT-6.2 Sol" };
-		await session.setModelTemporary(model, ThinkingLevel.High);
-		session.setFastMode(true);
+	it("keeps the family beneath the welcome logo and scrolls it with the transcript", async () => {
 		await mode.init(contextGuidance());
-		expect(startupBanner(76)).toEqual(["GPT-6.2-Sol high fast"]);
+		expect(startupBanner(76)).toEqual(["Anthropic · LiteLLM"]);
 		expect(render(76)).toContain("Optional F5 XC setup · /context");
-
-		session.setFastMode(false);
-		await session.setModelTemporary(original, ThinkingLevel.Low);
 		mode.chatContainer.addChild(new Text("Fixture transcript\n".repeat(60), 0, 0));
 		const lines = render(76).split("\n");
-		expect(startupBanner(76)[0]).toStartWith(original.name);
-		const modelLine = lines.findIndex(line => line.trim().startsWith(original.name));
+		const modelLine = lines.findIndex(line => line.trim() === "Anthropic · LiteLLM");
 		expect(modelLine).toBeGreaterThanOrEqual(0);
 		expect(modelLine).toBeLessThan(lines.findIndex(line => line.trim() === "Fixture transcript"));
-		const viewport = lines.slice(-24).join("\n");
-		expect(viewport).toContain("Fixture transcript");
-		expect(viewport).not.toContain("xcsh vtest");
-		expect(viewport).not.toContain("GPT-6.2-Sol");
-		expect(viewport).not.toContain(original.name);
+		expect(lines.slice(-24).join("\n")).not.toContain("Anthropic · LiteLLM");
 		mode.rebuildChatFromMessages();
-		expect(render(76)).toContain("xcsh vtest");
-		expect(startupBanner(76)[0]).toStartWith(original.name);
+		expect(startupBanner(76)).toEqual(["Anthropic · LiteLLM"]);
 	});
-
-	function delayDiscovery() {
-		const discovery = Promise.withResolvers<void>();
-		vi.spyOn(registry, "refresh").mockReturnValue(discovery.promise);
-		registry.refreshInBackground();
-		return async () => {
-			discovery.resolve();
-			await registry.awaitBackgroundRefresh();
-			await Bun.sleep(0);
-		};
-	}
 
 	function contextGuidance() {
 		const service = ContextService.init(path.join(tempDir.path(), "config"));
@@ -312,227 +199,35 @@ describe("InteractiveMode welcome banner status checks", () => {
 		expect(inspect).toHaveBeenCalledTimes(1);
 	});
 
-	it("keeps the editor active while startup discovery is running", async () => {
-		Reflect.set(session.state, "model", undefined);
-		vi.spyOn(registry, "getAvailable").mockReturnValue([]);
-		const settle = delayDiscovery();
-		try {
-			await mode.init();
-			expect(mode.editor.focused).toBe(true);
-			expect(render()).toContain("Checking for available models…");
-			mode.editor.handleInput("draft");
-			expect(mode.editor.getText()).toBe("draft");
-		} finally {
-			await settle();
-		}
-	});
-
-	it("waits for discovery, offers /model, then shows optional F5 XC guidance after selection", async () => {
-		const model = session.model!;
-		Reflect.set(session.state, "model", undefined);
-		const available = vi.spyOn(registry, "getAvailable").mockReturnValue([]);
-		const settle = delayDiscovery();
+	it("preserves a blocked draft and replaces the discovery hint with one recovery action", async () => {
+		familyState(undefined, undefined, undefined, true);
 		await mode.init(contextGuidance());
-		expect(mode.editor.focused).toBe(true);
-		expect(render()).toContain("Checking for available models…");
+		expect(render()).toContain("Checking model families…");
 		expect(render()).not.toContain("/context");
-
-		available.mockReturnValue([model]);
-		await settle();
-		expect(mode.editor.focused).toBe(true);
-		expect(
-			render()
-				.split("\n")
-				.map(line => line.trim()),
-		).toContain("Choose a model");
-		expect(render()).not.toContain("/context");
-		expect(render(5)).not.toContain("/mode");
-		expect(render(6).split("\n")).toContain("/model");
-
-		await session.setModelTemporary(model);
-		expect(render()).toMatch(/Optional F5 XC setup · \/context *(?:\n|$)/);
-		expect(render()).not.toContain("Choose a model");
-		expect(startupBanner()[0]).toStartWith(model.name);
-	});
-
-	it.each([false, true])(
-		"returns to current guidance near the editor after provider picker exit (setup=%s)",
-		async setup => {
-			const model = session.model!;
-			Reflect.set(session.state, "model", undefined);
-			const available = vi.spyOn(registry, "getAvailable").mockReturnValue([]);
-			vi.spyOn(registry, "getProviderInventory").mockReturnValue([]);
-			vi.spyOn(registry, "getConfiguredProviderIds").mockReturnValue(new Set());
-			vi.spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
-			const access = registry.getProviderAccessState(model.provider);
-			const providerState = vi.spyOn(registry, "getProviderAccessState").mockImplementation(provider => ({
-				provider,
-				configured: false,
-				status: "unconfigured",
-				catalogFreshness: "none",
-				selectable: false,
-			}));
-			const settle = delayDiscovery();
-			await mode.init(contextGuidance());
-			expect(mode.editor.focused).toBe(true);
-			await settle();
-			expect(mode.editor.focused).toBe(true);
-			expect(render()).toContain("Connect a model provider");
-			await mode.showOAuthSelector("login");
-			expect(mode.editor.focused).toBe(false);
-			expect(render()).toContain("Connect a provider");
-			expect(render()).not.toContain("/context");
-
-			if (setup) {
-				available.mockReturnValue([model]);
-				providerState.mockReturnValue(access);
-			}
-			mode.editorContainer.children[0].handleInput?.("\x1b");
-			expect(mode.editor.focused).toBe(true);
-			const command = setup ? "/model" : "/login";
-			expect(
-				render()
-					.split("\n")
-					.map(line => line.trim()),
-			).toContain(command);
-			expect(render(6).split("\n")).toContain(command);
-			expect(render()).not.toContain("/context");
-			expect(render()).not.toContain("Search providers");
-			await Bun.sleep(0);
-			expect(mode.editor.focused).toBe(true);
-		},
-	);
-
-	it.each(["explicit model", "editor interaction"] as const)(
-		"does not replace the editor after empty discovery with %s",
-		async reason => {
-			Reflect.set(session.state, "model", undefined);
-			vi.spyOn(registry, "getAvailable").mockReturnValue([]);
-			if (reason === "explicit model")
-				Object.defineProperty(session, "modelResolutionSource", { value: "launch-flag" });
-			const settle = delayDiscovery();
-			await mode.init(contextGuidance());
-			if (reason === "editor interaction") mode.editor.handleInput("\x1b[D");
-			await settle();
-			expect(mode.editor.focused).toBe(true);
-			expect(
-				render()
-					.split("\n")
-					.map(line => line.trim()),
-			).toContain("Choose a model");
-			expect(render()).not.toContain("/context");
-		},
-	);
-
-	it("shows the same reauthentication requirement in guidance and prompt admission", async () => {
-		const access = registry.getProviderAccessState(session.model!.provider);
-		vi.spyOn(registry, "getProviderAccessState").mockReturnValue({
-			...access,
-			status: "reauth-required",
-			selectable: false,
-		});
-		await mode.init(contextGuidance());
-		const draft = "keep this draft";
-		mode.getUserInput();
-		mode.editor.setText(draft);
+		const input = mode.getUserInput();
+		mode.editor.setText("keep this draft");
 		mode.editor.handleInput("\r");
 		await Bun.sleep(0);
-		expect(mode.editor.getText()).toBe(draft);
-		expect(render()).toContain("Connect a model provider with /login, then submit again.");
-		expect(render()).not.toContain("/context wizard");
-	});
-
-	it("lets a keyless model accept input in a session without an XC context", async () => {
-		const model = { ...session.model!, provider: "vllm" as const };
-		session.agent.setModel(model);
-		vi.spyOn(registry, "isProviderKeyless").mockImplementation(provider => provider === model.provider);
-		await mode.init(contextGuidance());
-		expect(render()).toMatch(/Optional F5 XC setup · \/context *(?:\n|$)/);
-		const input = mode.getUserInput();
-		mode.editor.setText("hello");
+		expect(mode.editor.getText()).toBe("keep this draft");
+		familyState(undefined, "Choose a model family.", "/model");
+		expect(render().match(/Choose a model family\./g)).toHaveLength(1);
+		expect(render()).toContain("/model");
+		expect(render()).not.toContain("/context");
+		familyState("litellm/openai");
+		expect(render()).toContain("Optional F5 XC setup · /context");
+		expect(render()).not.toContain("Choose a model family.");
 		mode.editor.handleInput("\r");
-		expect((await input).text).toBe("hello");
+		expect((await input).text).toBe("keep this draft");
 	});
 
-	it("uses the model picker's provider allowlist and explicit session scope", async () => {
-		const model = session.model!;
-		Reflect.set(session.state, "model", undefined);
-		Object.defineProperty(session, "modelResolutionSource", { value: "launch-flag" });
-		vi.spyOn(registry, "getAvailable").mockReturnValue([model]);
-		session.settings.set("modelProviderAllowlist", ["openai"]);
-		await mode.init(contextGuidance());
-		expect(
-			render()
-				.split("\n")
-				.map(line => line.trim()),
-		).toContain("Connect a model provider");
-		scopedModels.push({ model });
-		expect(
-			render()
-				.split("\n")
-				.map(line => line.trim()),
-		).toContain("Choose a model");
-		scopedModels[0] = { model: { ...model, visibility: "hide" } };
-		expect(
-			render()
-				.split("\n")
-				.map(line => line.trim()),
-		).toContain("Connect a model provider");
-	});
-
-	it.each([false, true])(
-		"updates the editor after logging out of the active provider (alternative=%s)",
-		async alternate => {
-			const current = session.model!;
-			const other = { ...current, provider: "openai" };
-			let loggedOut = false;
-			vi.spyOn(authStorage, "hasAuth").mockImplementation(provider =>
-				provider === current.provider ? !loggedOut : alternate && provider === other.provider,
-			);
-			vi.spyOn(authStorage, "logout").mockImplementation(async () => {
-				loggedOut = true;
-			});
-			vi.spyOn(registry, "refresh").mockResolvedValue(undefined);
-			vi.spyOn(registry, "getProviderAccessState").mockImplementation(provider => ({
-				provider,
-				configured: true,
-				status: "connected",
-				catalogFreshness: "fresh",
-				selectable: true,
-			}));
-			vi.spyOn(registry, "getAvailable").mockReturnValue([current, other]);
-			await mode.init(contextGuidance());
-			expect(startupBanner()[0]).toStartWith(current.name);
-			vi.spyOn(mode, "showHookCustom").mockImplementation(
-				factory =>
-					new Promise(resolve => {
-						void Promise.resolve(factory(mode.ui, theme, mode.keybindings, resolve)).then(component => {
-							component.handleInput?.("\x1b[B");
-							component.handleInput?.("\r");
-						});
-					}),
-			);
-			await mode.showOAuthSelector("logout", current.provider);
-			expect(loggedOut).toBe(true);
-			expect(startupBanner()).toEqual([]);
-			expect(render()).toContain(alternate ? "Choose a model" : "Connect a model provider");
-			expect(mode.editor.focused).toBe(true);
-		},
-	);
-
-	it("suppresses startup hints in quiet mode", async () => {
+	it("keeps the recovery action available in quiet mode", async () => {
 		Settings.instance.override("startup.quiet", true);
-		Reflect.set(session.state, "model", undefined);
-		vi.spyOn(registry, "getAvailable").mockReturnValue([]);
-		const settle = delayDiscovery();
+		familyState(undefined, "No qualified model family is connected.", "/login");
 		await mode.init(contextGuidance());
-		await settle();
-		expect(mode.editor.focused).toBe(true);
-		expect(render()).not.toContain("Search providers");
 		expect(render()).not.toContain("xcsh vtest");
 		expect(render()).not.toContain("/context");
-		Reflect.set(session.state, "model", undefined);
-		expect(render()).not.toMatch(/Choose a model|Connect a model provider/);
+		expect(render()).toContain("No qualified model family is connected.");
+		expect(render()).toContain("/login");
 	});
 
 	it.each(["local", "global"] as const)("skips the saved-choice lookup with an applied %s context", async _source => {
@@ -568,7 +263,7 @@ describe("InteractiveMode welcome banner status checks", () => {
 			});
 			const inspect = vi.spyOn(service, "inspectChoices");
 			await mode.init(StartupContextGuidance.create(service, {}));
-			expect(startupBanner()[0]).toStartWith(session.model!.name);
+			expect(startupBanner()).toEqual(["Anthropic · LiteLLM"]);
 			expect(inspect).not.toHaveBeenCalled();
 			expect(render()).toContain("Optional F5 XC setup · /context");
 			expect(render()).not.toContain("https://demo.example.test");

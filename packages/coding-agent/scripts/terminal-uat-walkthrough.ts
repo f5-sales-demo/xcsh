@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, cp, mkdir, rename, rm, stat } from "node:fs/promises";
+import { chmod, cp, mkdir, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { PtySession } from "@f5-sales-demo/pi-natives";
 import { getAgentDbPath } from "@f5-sales-demo/pi-utils";
@@ -15,7 +15,6 @@ import { createCaptureTerminal, terminalViewportAnsi, writeTerminalCapture } fro
 import { createTerminalUatProfile, parseTerminalUatVariant } from "./terminal-uat-profile";
 
 const forceFixture = process.argv.includes("--force-fixture");
-const routeFixture = process.argv.includes("--route-fixture");
 const planFixture = process.argv.includes("--plan-fixture");
 const exportFixture = process.argv.includes("--export-fixture");
 const publicationFixture = process.argv.includes("--publication-fixture");
@@ -36,7 +35,6 @@ const connectionsFixture = process.argv.includes("--connections-fixture");
 if (
 	[
 		forceFixture,
-		routeFixture,
 		planFixture,
 		exportFixture,
 		publicationFixture,
@@ -59,7 +57,6 @@ if (
 	throw new Error("Choose one terminal fixture");
 const providerFixture =
 	forceFixture ||
-	routeFixture ||
 	planFixture ||
 	exportFixture ||
 	publicationFixture ||
@@ -84,7 +81,6 @@ const variant = parseTerminalUatVariant(
 			arg =>
 				![
 					"--force-fixture",
-					"--route-fixture",
 					"--plan-fixture",
 					"--export-fixture",
 					"--publication-fixture",
@@ -1005,7 +1001,6 @@ const localProvider = usesProviderFixture
 					});
 				}
 				if (request.method === "GET" && ["/models", "/v1/models", "/anthropic/v1/models"].includes(requestPath)) {
-					if (routeFixture) await Bun.sleep(750);
 					if (
 						foundationFixture &&
 						request.headers.get("authorization") === "Bearer xcsh-uat-foundation-litellm-key" &&
@@ -1013,13 +1008,11 @@ const localProvider = usesProviderFixture
 					)
 						await Bun.sleep(750);
 					return Response.json({
-						data: (routeFixture
-							? ["claude-haiku-4-5", "claude-sonnet-5", "claude-opus-5"]
-							: foundationFixture
-								? requestPath === "/anthropic/v1/models"
-									? ["claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-5"]
-									: ["gpt-5.6-sol", "claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-5"]
-								: ["claude-sonnet-4-5"]
+						data: (foundationFixture
+							? requestPath === "/anthropic/v1/models"
+								? ["claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-5"]
+								: ["gpt-5.6-sol", "claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-5"]
+							: ["claude-sonnet-4-5"]
 						).map(id => ({
 							id,
 							display_name: `Synthetic fixture ${id}`,
@@ -1286,13 +1279,11 @@ const capture = async (name: string, persistenceProof = false, stableMillisecond
 																		? "disposable-background-transfer-v1"
 																		: exitFixture
 																			? "disposable-reviewed-exit-v1"
-																			: routeFixture
-																				? "disposable-route-mode-v1"
-																				: forceFixture
-																					? "disposable-force-read-v1"
-																					: memoryFixture
-																						? "disposable-memory-actions-v1"
-																						: "disposable-memory-fast-v1",
+																			: forceFixture
+																				? "disposable-force-read-v1"
+																				: memoryFixture
+																					? "disposable-memory-actions-v1"
+																					: "disposable-memory-fast-v1",
 			theme: `xcsh-${variant.theme}`,
 			symbols: variant.symbols,
 			emulatorUnicodeVersion: terminal.unicode.activeVersion,
@@ -1408,9 +1399,7 @@ try {
 																		? "reports-editor"
 																		: foundationFixture
 																			? "foundation-editor"
-																			: routeFixture
-																				? "route-editor"
-																				: "force-editor",
+																			: "force-editor",
 		);
 	}
 	if (connectionsFixture) {
@@ -3923,155 +3912,6 @@ try {
 			executionFile,
 			approvedPlanInBothSessions: true,
 			fakeExecutionCompletionReopened: true,
-			providerRequests,
-		};
-	} else if (routeFixture) {
-		const configPath = join(profile.agentDir, "config.yml");
-		const readConfig = () => Bun.file(configPath).text();
-		const inspectRouteReview = async (label: string, finalDetail: string) => {
-			let pages = 0;
-			while (!screen().includes(finalDetail)) {
-				if (!screen().includes("review details") || pages >= 20)
-					throw new Error(`${label} did not expose ${finalDetail}`);
-				const previous = screen();
-				send("\x1b[6~", `Page down through ${label}`);
-				await wait(() => screen() !== previous, `${label} page ${pages + 2}`);
-				await capture(`${label}-paged-${++pages}`);
-			}
-			for (let page = 0; page < pages; page++) {
-				const previous = screen();
-				send("\x1b[5~", `Page up to restore ${label}`);
-				await wait(() => screen() !== previous, `${label} previous page`);
-			}
-		};
-		const before = await readConfig();
-		send("/route status\r", "Inspect saved and effective routing state before mutation");
-		await wait(
-			() => screen().includes("User routing mode: off") && screen().includes("Effective Routing Mode: off"),
-			"initial routing status",
-		);
-		await capture("route-status-initial");
-		send("/route auto\r", "Open routing mode review");
-		await wait(() => screen().includes("Review routing mode"), "routing review");
-		await capture("route-review");
-		if ((await readConfig()) !== before) throw new Error("Routing review wrote settings before confirmation");
-		send("\r", "Initially selected Cancel preserves configuration");
-		await wait(() => !screen().includes("Review routing mode"), "cancelled routing review");
-		if ((await readConfig()) !== before) throw new Error("Routing Cancel changed settings");
-		send("/route auto\r", "Reopen routing mode review");
-		await wait(() => screen().includes("Review routing mode"), "routing review again");
-		send("\x1b[B\r", "Explicitly confirm routing auto");
-		await wait(() => screen().includes("Saved routing mode: auto"), "routing saved");
-		await capture("route-auto-saved");
-		const saved = await readConfig();
-		if ((Bun.YAML.parse(saved) as { routing?: { mode?: string } }).routing?.mode !== "auto")
-			throw new Error("Routing file does not contain auto");
-		send("/route auto\r", "Unchanged routing command does not write");
-		await wait(() => screen().includes("Nothing changed."), "routing no-op");
-		if ((await readConfig()) !== saved) throw new Error("Unchanged routing command changed configuration");
-
-		const configBackup = join(profile.agentDir, "config-before-route-failure.yml");
-		await rename(configPath, configBackup);
-		await mkdir(configPath);
-		send("/route off\r", "Review routing mode while the disposable settings destination is obstructed");
-		await wait(() => screen().includes("Review routing mode"), "routing failure review");
-		send("\x1b[B\r", "Confirm routing mode with an obstructed backing file");
-		await wait(() => screen().includes("Unresolved routing mode"), "unresolved routing save");
-		await capture("route-save-failure");
-		send("\r", "Close the unresolved routing save without claiming success");
-		await wait(() => !screen().includes("Unresolved routing mode"), "closed unresolved routing save");
-		await rm(configPath, { recursive: true });
-		await rename(configBackup, configPath);
-		send("/route off\r", "Retry only the unresolved routing settings write");
-		await wait(() => screen().includes("Review routing mode"), "routing save-only retry review");
-		await capture("route-save-retry-review");
-		await inspectRouteReview("route-save-retry-review", "Unresolved prior write");
-		send("\x1b[B\r", "Confirm routing save-only retry");
-		await wait(() => screen().includes("Saved routing mode: off"), "routing save-only retry success");
-		await capture("route-off-saved");
-		const offSaved = await readConfig();
-		if ((Bun.YAML.parse(offSaved) as { routing?: { mode?: string } }).routing?.mode !== "off")
-			throw new Error("Routing retry file does not contain off");
-
-		send("/route shadow\r", "Review shadow routing mode");
-		await wait(() => screen().includes("Review routing mode"), "shadow routing review");
-		await capture("route-shadow-review");
-		send("\x1b[B\r", "Confirm shadow routing mode");
-		await wait(() => screen().includes("Saved routing mode: shadow"), "shadow routing saved");
-		await capture("route-shadow-saved");
-
-		send("/route profile anthropic\r", "Resolve the exact entitled routing profile");
-		await wait(() => screen().includes("Resolving routing profile anthropic"), "routing profile loading");
-		await capture("route-profile-loading", false, 0);
-		await wait(() => screen().includes("Review routing profile"), "routing profile review");
-		await capture("route-profile-review");
-		await inspectRouteReview("route-profile-review", "Routing mode is");
-		const profileBeforeCancel = await readConfig();
-		send("\r", "Initially selected Cancel preserves routing profile settings and active model");
-		await wait(() => !screen().includes("Review routing profile"), "cancelled routing profile review");
-		if ((await readConfig()) !== profileBeforeCancel) throw new Error("Routing profile Cancel changed settings");
-		send("/route profile anthropic\r", "Resolve the routing profile again after cancellation");
-		await wait(() => screen().includes("Review routing profile"), "routing profile review again");
-		await inspectRouteReview("route-profile-confirm-review", "Routing mode is");
-		send("\x1b[B\r", "Confirm the exact routing profile and model switch");
-		await wait(() => screen().includes("Applying routing profile"), "routing profile progress");
-		await capture("route-profile-progress");
-		await wait(() => screen().includes("Routing profile saved: anthropic"), "routing profile saved");
-		await capture("route-profile-saved");
-		const profileSaved = await readConfig();
-		const parsedProfile = Bun.YAML.parse(profileSaved) as {
-			routing?: { profile?: string; mode?: string };
-			modelRoles?: Record<string, string>;
-		};
-		if (
-			parsedProfile.routing?.profile !== "anthropic" ||
-			parsedProfile.routing.mode !== "shadow" ||
-			parsedProfile.modelRoles?.default !== "anthropic/claude-sonnet-5:medium"
-		)
-			throw new Error("Routing profile persistence does not match the reviewed values");
-		send("/route profile anthropic\r", "Unchanged effective routing profile performs no write");
-		await wait(
-			() => screen().includes("Routing profile is already anthropic") && screen().includes("Nothing changed."),
-			"profile no-op",
-		);
-		await capture("route-profile-noop");
-		if ((await readConfig()) !== profileSaved) throw new Error("Unchanged routing profile rewrote configuration");
-		send("/route profile google-antigravity\r", "Reject an unavailable authoritative profile catalog");
-		await wait(
-			() => screen().includes("Routing profile google-antigravity unavailable"),
-			"unavailable routing profile catalog",
-		);
-		await capture("route-profile-unavailable");
-		if ((await readConfig()) !== profileSaved) throw new Error("Unavailable routing catalog changed configuration");
-
-		send("/route status\r", "Read saved and effective routing status");
-		await wait(
-			() =>
-				screen().includes("User routing mode: shadow") &&
-				screen().includes("User routing profile: anthropic") &&
-				screen().includes("Active Model: anthropic/claude-sonnet-4-5"),
-			"routing status",
-		);
-		await capture("route-status");
-		send("/route invalid\r", "Invalid routing command reports an error");
-		await wait(() => screen().includes("Unknown /route subcommand"), "routing error");
-		await capture("route-invalid");
-		send("/route auto unexpected\r", "Surplus routing arguments are rejected without mutation");
-		await wait(() => screen().includes("Usage: /route"), "routing surplus-argument error");
-		await capture("route-invalid-arguments");
-		if ((await readConfig()) !== profileSaved) throw new Error("Invalid routing input changed configuration");
-		persistence = {
-			mode: "shadow",
-			profile: "anthropic",
-			activeModel: "anthropic/claude-sonnet-4-5:high (runtime override retained)",
-			cancelledBytesUnchanged: true,
-			unchangedBytesPreserved: true,
-			failedSaveReportedUnresolved: true,
-			retrySavedOnlyUnresolvedMode: true,
-			profileCancelBytesUnchanged: true,
-			profileNoopBytesUnchanged: true,
-			unavailableCatalogBytesUnchanged: true,
-			exactRoleAssignmentsReopened: parsedProfile.modelRoles,
 			providerRequests,
 		};
 	} else if (forceFixture) {

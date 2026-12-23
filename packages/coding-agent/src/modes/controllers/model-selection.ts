@@ -47,7 +47,6 @@ export function prepareModelSelection(session: AgentSession, selection: ModelSel
 	const changesRole = selection.scope !== "conversation" && session.settings.getModelRoles()[role!] !== selectedModel;
 	if (selection.scope === "role") return { target, hasChanges: changesContext || changesRole };
 
-	const selector = `${model.provider}/${model.id}`;
 	const currentModel = session.model
 		? formatModelSelectorValue(
 				`${session.model.provider}/${session.model.id}`,
@@ -69,8 +68,7 @@ export function prepareModelSelection(session: AgentSession, selection: ModelSel
 			changesThinkingDisplay ||
 			currentModel !== selectedModel ||
 			(selection.scope === "default" &&
-				session.settings.inspectScopes("routing.defaultModelFamily").userValue !== "none") ||
-			session.getRoutingState().manualPin !== selector,
+				session.settings.inspectScopes("routing.defaultModelFamily").userValue !== "none"),
 	};
 }
 
@@ -117,7 +115,6 @@ async function commitModelSelection(
 	const previousRoles = { ...session.settings.get("modelRoles") };
 	const contextSetting = getContextSetting(selection);
 	const previousContextTier = contextSetting ? session.settings.get(contextSetting) : undefined;
-	const previousRouting = session.getRoutingState();
 	let switched = false;
 	const role = scope === "default" ? "default" : selection.role;
 	if (scope === "role" && !role) throw new Error("A role is required");
@@ -157,13 +154,6 @@ async function commitModelSelection(
 					...session.agent.anthropicControls,
 					thinkingDisplay: selection.thinkingDisplay,
 				});
-			session.routingCoordinator.getStateMachine().setManualPin(`${model.provider}/${model.id}`);
-			session.sessionManager.appendCustomEntry("routing_event", {
-				type: "routing_skipped",
-				epochId: `selection-${Date.now()}`,
-				reasons: ["user_model_pin"],
-				state: session.getRoutingState(),
-			});
 			// A model choice is user-requested durable session state. Do
 			// not leave it behind the ordinary first-assistant-message lazy-write
 			// boundary: the user may exit immediately after making the selection.
@@ -189,14 +179,7 @@ async function commitModelSelection(
 		if (switched && previousModel) await session.setModelTemporary(previousModel, previousThinking);
 		if (!isCurrent()) throw error;
 		if (switched && selection.thinkingDisplay) session.setAnthropicControls(previousAnthropicControls);
-		session.restoreRoutingState(previousRouting);
 		if (switched) {
-			session.sessionManager.appendCustomEntry("routing_event", {
-				type: "routing_skipped",
-				epochId: `selection-rollback-${Date.now()}`,
-				reasons: ["user_model_pin"],
-				state: previousRouting,
-			});
 			await session.sessionManager.ensureOnDisk().catch(() => {});
 			await session.sessionManager.flush().catch(() => {});
 		}

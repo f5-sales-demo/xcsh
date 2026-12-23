@@ -19,7 +19,6 @@ export default function guard(pi: ExtensionAPI) {
 			settings: Object.fromEntries(
 				[
 					"context.loadingMode",
-					"routing.mode",
 					"retry.enabled",
 					"retry.fallbackChains",
 					"compaction.enabled",

@@ -40,7 +40,7 @@ const defineFlags = <T extends Record<string, FlagSpec>>(flags: T): { [K in keyo
 export const LAUNCH_FLAGS = defineFlags({
 	model: {
 		arity: "value",
-		description: 'Model to use (fuzzy match: "opus", "gpt-5.2", or "p-openai/gpt-5.2")',
+		description: 'Model for headless use (fuzzy match: "opus", "gpt-5.2", or "p-openai/gpt-5.2")',
 	},
 	smol: { arity: "value", description: "Smol/fast model for lightweight tasks (or PI_SMOL_MODEL env)" },
 	slow: { arity: "value", description: "Slow/reasoning model for thorough analysis (or PI_SLOW_MODEL env)" },
@@ -85,7 +85,7 @@ export const LAUNCH_FLAGS = defineFlags({
 	"no-session": { arity: "boolean", description: "Don't save session (ephemeral)" },
 	"no-memories": { arity: "boolean", description: "Disable project memory loading and maintenance" },
 	"provider-session-id": { arity: "value", description: "Resume a provider-side session", hidden: true },
-	models: { arity: "value", description: "Comma-separated model patterns for Ctrl+P cycling" },
+	models: { arity: "value", description: "Comma-separated model patterns for headless sessions" },
 	"no-tools": { arity: "boolean", description: "Disable all built-in tools" },
 	"no-mcp": { arity: "boolean", description: "Compatibility flag; xcsh has no MCP runtime" },
 	"no-lsp": { arity: "boolean", description: "Disable LSP tools, formatting, and diagnostics" },
