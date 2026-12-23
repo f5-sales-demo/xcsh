@@ -2037,6 +2037,31 @@
     },
     {
       "audience": "xcsh users",
+      "classification": "procedure",
+      "evidence": [
+        "source-authority"
+      ],
+      "headings": [
+        {
+          "evidence": [
+            "source-authority"
+          ],
+          "purpose": "Identify the published endpoints for future qualification.",
+          "readerQuestion": "Which support API operations does F5 publish?",
+          "text": "Published support API operations"
+        }
+      ],
+      "path": "docs/en/f5-distributed-cloud/support.mdx",
+      "purpose": "Show how to list support requests, read comments, and preview a draft.",
+      "readerNeed": "Read or prepare F5 Distributed Cloud support requests in the active context.",
+      "sourceAuthority": [
+        "packages/coding-agent/src/slash-commands/support.ts",
+        "packages/coding-agent/src/services/xcsh-support.ts",
+        "packages/coding-agent/test/xcsh-support.test.ts"
+      ]
+    },
+    {
+      "audience": "xcsh users",
       "classification": "how-to",
       "evidence": [
         "source-authority",

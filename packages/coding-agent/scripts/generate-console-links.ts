@@ -10,13 +10,13 @@ import type {
 } from "../src/internal-urls/console-link-types";
 import { type ConsoleSearchIndex, normalizeConsoleTerm as normalize } from "../src/internal-urls/console-link-types";
 
-const revision = "ddb578dd2d38a0b4b67bc700c38431fe3e140f81";
-const release = "catalog-v1.0.0";
+const revision = "2e1e17907df2644d21cc9543cf1f8b8698a0c689";
+const release = "catalog-v1.1.0";
 const digests = {
-	"manifest.json": "4fdd7ca08ae76cd821793fa3a79e4f0358a1f9c19faba853831d2264f9278a8f",
-	"catalog.json": "63212e4083a423415f2b5abda290aad88205b74bde969f7d222c20726349def2",
-	"catalog.schema.json": "7a316ad72aab530d651fd8d15b11efa9b5a717d0079a2ab656e706d654211c71",
-	"workspaces.md": "79f0bf68e70006e9a58203c17871be5437a1ce148906ec2ecbb4acc2791d3e36",
+	"manifest.json": "a4cf1136e058bd5ae8db3d804d4793dc0457fdad8e75f586f06df38a9d119a3f",
+	"catalog.json": "fca9712456e3a3272b382b168919c6e71776aa66b181c7cbecf823623334a12e",
+	"catalog.schema.json": "4ee6bdc784c5da7faac204805fbfda62a05c35ed63e1b9d37542cda1aeb49845",
+	"workspaces.md": "d6d2a5c501d81652d5ec35e7973868bdaf954ce6eeb78f856f0992cbd380fa80",
 };
 const modes = ["direct", "managed_support"] as const;
 const directory = process.env.XCSH_CONSOLE_RELEASE_DIR;
@@ -64,14 +64,23 @@ type Catalog = {
 	workflows: { id: string; label: string; resource_ids: string[]; operation: string; confidence: string }[];
 	forms: {
 		kind: string;
-		definition: { workspace?: string; sections?: { label: string; fields?: { name: string }[] }[] };
+		definition: {
+			workspace?: string;
+			drawer?: string;
+			fields?: { name: string }[];
+			sections?: { label: string; fields?: { name: string }[] }[];
+			workspaces?: { label: string; namespace: { rule: string; built_ins: string[] } }[];
+			types?: Record<string, string[]>;
+			priorities?: { value: string; label: string }[];
+			timezones?: string[];
+		};
 	}[];
 	bindings: { resource_id: string; definition: { sections: Record<string, Record<string, string>> } }[];
 };
 
 const manifest = JSON.parse((await asset("manifest.json")).toString());
 if (
-	manifest.version !== "1.0.0" ||
+	manifest.version !== "1.1.0" ||
 	manifest.console_source?.repository !== "f5-sales-demo/console" ||
 	manifest.console_source.revision !== revision
 )
@@ -254,10 +263,22 @@ for (const resource of catalog.resources) {
 	]);
 }
 for (const form of catalog.forms) {
-	const fields = (form.definition.sections ?? [])
-		.flatMap(section => [section.label, ...(section.fields ?? []).map(field => field.name)])
-		.filter(value => typeof value === "string");
-	extra.push(["forms", form.kind, `${form.kind} form`, form.definition.workspace ?? null, fields, [null, null], null]);
+	const fields = [
+		...(form.definition.fields ?? []).map(field => field.name),
+		...(form.definition.sections ?? []).flatMap(section => [
+			section.label,
+			...(section.fields ?? []).map(field => field.name),
+		]),
+	].filter(value => typeof value === "string");
+	extra.push([
+		"forms",
+		form.kind,
+		form.definition.drawer ?? `${form.kind} form`,
+		form.definition.workspace ?? null,
+		fields,
+		[null, null],
+		null,
+	]);
 }
 for (const binding of catalog.bindings) {
 	for (const [section, fields] of Object.entries(binding.definition.sections)) {
@@ -328,3 +349,21 @@ await emit(
 	[...mappings.values()].filter(entry => entry[4].length || entry[5].length),
 );
 await emit("link-provenance", { release, revision, digests, apiVersion: API_CATALOG_INDEX.version, rejected });
+
+const supportForm = catalog.forms.find(form => form.kind === "customer_support")?.definition;
+if (
+	!supportForm?.workspaces?.length ||
+	!supportForm.types ||
+	!supportForm.priorities?.length ||
+	!supportForm.timezones?.length
+)
+	throw new Error("Published Console catalog is missing the Customer Support choices");
+await emit("support-form", {
+	workspaces: supportForm.workspaces.map(({ label, namespace: { rule, built_ins } }) => ({
+		label,
+		namespace: { rule, built_ins },
+	})),
+	types: supportForm.types,
+	priorities: supportForm.priorities,
+	timezones: supportForm.timezones,
+});

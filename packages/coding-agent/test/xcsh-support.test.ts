@@ -1,0 +1,375 @@
+import { beforeAll, describe, expect, it } from "bun:test";
+import type { TUI } from "@f5-sales-demo/pi-tui";
+import { Settings } from "../src/config/settings";
+import { ReportDetailsComponent } from "../src/modes/components/selector-frame";
+import { initTheme, theme } from "../src/modes/theme/theme";
+import type { InteractiveModeContext } from "../src/modes/types";
+import { setContextExecutionDelegatedTenant } from "../src/services/context-execution";
+import type { FetchFn } from "../src/services/xcsh-api-client";
+import { handleSupport, parseSupportArgs } from "../src/slash-commands/support";
+import type { ToolSession } from "../src/tools";
+import { XcshSupportTool } from "../src/tools/xcsh-support";
+
+const base = "https://example-tenant.console.ves.volterra.io";
+const token = "synthetic-sensitive-context-value";
+const collection = "/api/web/namespaces/system/customer_supports";
+const adminCollection = "/api/web/namespaces/system/admin/customer_supports";
+const commentsRoute = "/api/web/namespaces/system/customer_support/example-object/comments";
+const cursor = "2026-01-01T00:00:00.123456Z";
+const caseSpec = { tp_id: "12345", subject: "Synthetic case", status: "STATUS_OPEN" };
+const row = { name: "example-object", namespace: "system", get_spec: caseSpec };
+const draft = {
+	workspace: "Automation",
+	type: "Technical Support",
+	topic: "Product Question",
+	priority: "PRIORITY_NORMAL",
+	subject: "Synthetic draft",
+	productData: `Example request\nAuthorization: APIToken ${token}`,
+};
+
+function fixture(handler: (url: URL) => Response | Promise<Response>) {
+	const settings = Settings.isolated({
+		"bash.environment": {
+			XCSH_API_URL: base,
+			XCSH_API_TOKEN: token,
+			XCSH_NAMESPACE: "default",
+			XCSH_CONTEXT_NAME: "synthetic",
+		},
+		"xcsh.contextAuthority": "context",
+	});
+	const calls: URL[] = [];
+	const fetch: FetchFn = async (input, init) => {
+		const url = new URL(String(input));
+		expect(init?.method).toBe("GET");
+		expect(init?.body).toBeUndefined();
+		expect(init?.redirect).toBe("error");
+		expect(new Headers(init?.headers).get("Authorization")).toBe(`APIToken ${token}`);
+		calls.push(url);
+		return handler(url);
+	};
+	const tool = new XcshSupportTool({ settings } as ToolSession, fetch);
+	return { settings, calls, fetch, tool };
+}
+
+function slashContext(settings: Settings, answers: (string | undefined)[]) {
+	const screens: string[] = [];
+	const errors: string[] = [];
+	const ui = { terminal: { rows: 60 }, requestRender() {} } as TUI;
+	const next = (_label: string) => Promise.resolve(answers.shift());
+	const context = {
+		settings,
+		sessionManager: { getSessionId: () => "synthetic-session" },
+		showError: (error: string) => errors.push(error),
+		showHookInput: next,
+		showHookEditor: next,
+		async showHookSelector(label: string, choices: string[]) {
+			screens.push([label, ...choices].join("\n"));
+			const answer = await next(label);
+			if (answer !== undefined) expect(choices).toContain(answer);
+			return answer;
+		},
+		async showHookCustom<T>(factory: Parameters<InteractiveModeContext["showHookCustom"]>[0]) {
+			const done = Promise.withResolvers<T>();
+			const component = await factory(ui, theme, {} as never, value => done.resolve(value as T));
+			try {
+				if (component instanceof ReportDetailsComponent) {
+					screens.push(component.render(110).join("\n"));
+					component.handleInput("\x1b");
+				}
+				return await done.promise;
+			} finally {
+				if ("dispose" in component) component.dispose?.();
+			}
+		},
+	};
+	return { context: context as unknown as InteractiveModeContext, screens, errors };
+}
+
+describe("Support tool", () => {
+	it("lists the selected scope and preserves partial rows and both identifiers", async () => {
+		const { tool, calls } = fixture(url => {
+			expect(url.searchParams.toString()).toBe("report_fields=spec");
+			return url.pathname === collection
+				? Response.json({ items: [row], errors: [{ code: 403, message: "private error body" }] })
+				: new Response("private error body", { status: 403 });
+		});
+		const result = await tool.execute("list", { action: "list" });
+		expect(result.details).toMatchObject({
+			scope: "standard",
+			partial: true,
+			cases: [{ caseId: "12345", objectName: "example-object" }],
+		});
+		expect(result.isWarning).toBeTrue();
+		expect(JSON.stringify(result)).not.toContain("private error body");
+		await expect(tool.execute("admin", { action: "list", scope: "admin" })).rejects.toThrow(
+			"admin support requests was denied",
+		);
+		expect(calls.map(url => url.pathname)).toEqual([collection, adminCollection]);
+	});
+
+	it("reads detail by provider ID and comments by XC name with UTC cutoff", async () => {
+		const { tool, calls } = fixture(url =>
+			url.pathname === `${collection}/12345`
+				? Response.json({
+						metadata: { name: row.name },
+						spec: { ...caseSpec, description: "Synthetic description" },
+					})
+				: Response.json({
+						all_comments_returned: false,
+						comments: [
+							{
+								comment_id: "comment-1",
+								created_at: "2025-12-31T23:00:00Z",
+								plain_text: "Synthetic comment",
+								html: "<script>synthetic</script>",
+								author_email: "fixture@example.invalid",
+								attachment_ids: ["fixture-id"],
+							},
+						],
+					}),
+		);
+		const detail = await tool.execute("get", { action: "get", caseId: "12345" });
+		expect(detail.details).toMatchObject({ case: { caseId: "12345", objectName: row.name } });
+		const comments = await tool.execute("comments", {
+			action: "comments",
+			objectName: row.name,
+			createdUntilTimestamp: cursor,
+		});
+		expect(comments.details).toMatchObject({
+			action: "comments",
+			until: cursor,
+			partial: true,
+			oldest: "2025-12-31T23:00:00Z",
+			comments: [{ text: "Synthetic comment", attachments: 1 }],
+		});
+		expect(JSON.stringify(comments)).not.toMatch(/<script>|fixture@example|fixture-id/);
+		await tool.execute("comments", { action: "comments", objectName: row.name });
+		expect(calls.map(url => url.pathname)).toEqual([`${collection}/12345`, commentsRoute, commentsRoute]);
+		expect(calls[1]?.searchParams.get("created_until_timestamp")).toBe(cursor);
+		expect(calls[2]?.searchParams.get("created_until_timestamp")).toMatch(/^\d{4}-.+Z$/);
+		for (const invalid of ["2026-02-30T12:00:00Z", "2026-01-01T12:00:00-05:00", "2026-01-01"]) {
+			await expect(
+				tool.execute("invalid", { action: "comments", objectName: row.name, createdUntilTimestamp: invalid }),
+			).rejects.toThrow("UTC RFC 3339");
+		}
+		await expect(tool.execute("invalid", { action: "get", caseId: "../example" })).rejects.toThrow(
+			"provider case ID",
+		);
+		expect(calls).toHaveLength(3);
+	});
+
+	it("validates draft choices, redacts preview text, and performs only namespace GETs", async () => {
+		const { tool, calls } = fixture(() =>
+			Response.json({
+				items: [{ name: "shared" }, { name: "system" }, { name: "default" }, { name: "example-app" }],
+			}),
+		);
+		for (const workspace of ["Automation", "Other"]) {
+			const result = await tool.execute("draft", { action: "draft", draft: { ...draft, workspace } });
+			expect(result.details).toMatchObject({ namespaceEligibility: "omitted" });
+			expect(JSON.stringify(result)).not.toContain(token);
+			await expect(
+				tool.execute("invalid", { action: "draft", draft: { ...draft, workspace, namespace: "system" } }),
+			).rejects.toThrow("Namespace is omitted");
+		}
+		const incidentDraft = { ...draft, type: "Incident Support", topic: "Complete Outage" };
+		await expect(
+			tool.execute("invalid", { action: "draft", draft: { ...incidentDraft, topic: "Billing" } }),
+		).rejects.toThrow("Choose Topic");
+		await expect(
+			tool.execute("invalid", { action: "draft", draft: { ...draft, workspace: "Administration" } }),
+		).rejects.toThrow("exact Namespace");
+		const fixed = await tool.execute("draft", {
+			action: "draft",
+			draft: { ...draft, workspace: "Shared Configuration", namespace: "shared" },
+		});
+		expect(fixed.details).toMatchObject({ namespaceEligibility: "verified" });
+		const dynamic = { ...draft, workspace: "Client-Side Defense", namespace: "example-app" };
+		const preview = await tool.execute("draft", { action: "draft", draft: dynamic });
+		expect(preview.details).toMatchObject({ namespaceEligibility: "verified" });
+		await expect(
+			tool.execute("invalid", { action: "draft", draft: { ...dynamic, namespace: "shared" } }),
+		).rejects.toThrow("unavailable");
+		await expect(
+			tool.execute("invalid", { action: "draft", draft: { ...dynamic, namespace: "missing-app" } }),
+		).rejects.toThrow("available");
+		expect(calls.map(url => url.pathname)).toEqual([
+			"/api/web/namespaces",
+			"/api/web/namespaces",
+			"/api/web/namespaces",
+		]);
+	});
+
+	it("marks inaccessible namespace eligibility without changing scope", async () => {
+		const { tool, calls } = fixture(() => new Response(null, { status: 403 }));
+		const result = await tool.execute("draft", {
+			action: "draft",
+			draft: { ...draft, workspace: "Observability", namespace: "example-app" },
+		});
+		expect(result.details).toMatchObject({ namespaceEligibility: "unverified" });
+		expect(result.content[0]?.text).toContain("Namespace eligibility is unverified");
+		expect(calls).toHaveLength(1);
+	});
+
+	it("discards an in-flight draft or read after a context change, even after returning", async () => {
+		for (const action of ["draft", "list"] as const) {
+			const response = Promise.withResolvers<Response>();
+			const { settings, tool, calls } = fixture(() => response.promise);
+			const request =
+				action === "list"
+					? tool.execute("list", { action })
+					: tool.execute("draft", {
+							action,
+							draft: { ...draft, workspace: "Observability", namespace: "example-app" },
+						});
+			expect(calls).toHaveLength(1);
+			setContextExecutionDelegatedTenant(settings, base);
+			setContextExecutionDelegatedTenant(settings, base);
+			response.resolve(Response.json({ items: [] }));
+			await expect(request).rejects.toThrow("XC context changed");
+		}
+	});
+
+	it("keeps delegated reads on the managed route and withholds mismatched rows", async () => {
+		const delegated = { routeName: "managed-example", tenantId: "expected-fixture-id" };
+		const { settings, tool, calls } = fixture(() =>
+			Response.json({
+				items: [
+					{ ...row, tenant: "unrelated-fixture-id" },
+					{ ...row, tenant: delegated.tenantId },
+				],
+			}),
+		);
+		setContextExecutionDelegatedTenant(settings, `${base}/managed_tenant/${delegated.routeName}`, delegated);
+		const result = await tool.execute("list", { action: "list" });
+		expect(result.details).toMatchObject({
+			tenant: delegated.routeName,
+			partial: true,
+			cases: [expect.objectContaining({ caseId: "12345" })],
+		});
+		expect(calls[0]?.pathname).toBe(`/managed_tenant/${delegated.routeName}${collection}`);
+	});
+});
+
+describe("/support", () => {
+	beforeAll(async () => {
+		await initTheme();
+	});
+	it("opens the standard list, reads provider detail and comments, and offers explicit admin access", async () => {
+		const { settings, fetch, calls } = fixture(url => {
+			if (url.pathname === collection) return Response.json({ items: [row], errors: [{}] });
+			if (url.pathname === `${collection}/12345`)
+				return Response.json({ metadata: { name: row.name }, spec: caseSpec });
+			if (url.pathname === commentsRoute)
+				return Response.json({ all_comments_returned: true, comments: [{ plain_text: "Fixture comment" }] });
+			return new Response(null, { status: 403 });
+		});
+		const caseLabel = "1. Case 12345 · Synthetic case · STATUS_OPEN · XC object example-object";
+		const { context, screens, errors } = slashContext(settings, [
+			caseLabel,
+			"Read case details",
+			caseLabel,
+			"Read comments",
+			"List as admin",
+			undefined,
+		]);
+		await handleSupport("", context, fetch);
+		expect(errors).toEqual([]);
+		expect(screens.join("\n")).toContain("partial");
+		expect(screens.join("\n")).toContain("Fixture comment");
+		expect(screens.join("\n")).toContain("Provider case ID: 12345");
+		expect(screens.join("\n")).toContain("admin support requests was denied");
+		expect(calls.map(url => url.pathname)).toEqual([
+			collection,
+			`${collection}/12345`,
+			collection,
+			commentsRoute,
+			collection,
+			adminCollection,
+		]);
+	});
+
+	it("previews a namespace-free draft with the same validation and zero HTTP requests", async () => {
+		const { settings, fetch, calls } = fixture(() => {
+			throw new Error("Unexpected network access");
+		});
+		const { context, screens, errors } = slashContext(settings, [
+			"Other",
+			"Technical Support",
+			"Product Question",
+			"Normal",
+			draft.subject,
+			draft.productData,
+			"Preview draft",
+		]);
+		await handleSupport("draft", context, fetch);
+		const report = screens.at(-1) ?? "";
+		expect(report).toContain("Support draft preview");
+		expect(report).toContain("Product Data");
+		expect(report).not.toContain(token);
+		expect(report).not.toContain("Namespace:");
+		expect(errors).toEqual([]);
+		expect(calls).toHaveLength(0);
+	});
+
+	it("limits Topics to the selected Type, explains an unverified Namespace, and preserves the UTC cutoff", async () => {
+		const { settings, fetch, calls } = fixture(url =>
+			url.pathname === "/api/web/namespaces"
+				? new Response(null, { status: 403 })
+				: Response.json({ all_comments_returned: true, comments: [] }),
+		);
+		const { context, screens, errors } = slashContext(settings, [
+			"Client-Side Defense",
+			"Enter namespace (eligibility unverified)",
+			"example-app",
+			"Technical Support",
+			"Product Question",
+			"Normal",
+			draft.subject,
+			draft.productData,
+			"Preview draft",
+		]);
+		await handleSupport("draft", context, fetch);
+		const topicMenu = screens.find(screen => screen.startsWith("Topic\n"));
+		expect(topicMenu).toContain("Product Question");
+		expect(topicMenu).not.toContain("Billing");
+		expect(screens.at(-1)).toContain("Namespace eligibility is unverified");
+		expect(calls.map(url => url.pathname)).toEqual(["/api/web/namespaces", "/api/web/namespaces"]);
+		await handleSupport(`comments example-object ${cursor}`, context, fetch);
+		expect(calls.at(-1)?.searchParams.get("created_until_timestamp")).toBe(cursor);
+		await handleSupport("comments example-object 2026-02-30T12:00:00Z", context, fetch);
+		expect(errors).toEqual([expect.stringContaining("UTC RFC 3339")]);
+		expect(calls).toHaveLength(3);
+	});
+
+	it("discards a draft when the context changes during input", async () => {
+		const { settings, fetch, calls } = fixture(() => {
+			throw new Error("Unexpected network access");
+		});
+		const { context, screens, errors } = slashContext(settings, [
+			"Automation",
+			"Technical Support",
+			"Product Question",
+			"Normal",
+			draft.subject,
+		]);
+		context.showHookEditor = async () => {
+			setContextExecutionDelegatedTenant(settings, base);
+			return draft.productData;
+		};
+		await handleSupport("draft", context, fetch);
+		expect(screens.join("\n")).not.toContain("Support draft preview");
+		expect(errors).toEqual([expect.stringContaining("XC context changed")]);
+		expect(calls).toHaveLength(0);
+	});
+
+	it("parses explicit case identifiers and the optional comment cutoff", () => {
+		expect(parseSupportArgs("get 12345")).toEqual({ action: "get", caseId: "12345" });
+		expect(parseSupportArgs(`comments example-object ${cursor}`)).toEqual({
+			action: "comments",
+			objectName: "example-object",
+			createdUntilTimestamp: cursor,
+		});
+		expect(() => parseSupportArgs("list admin extra")).toThrow("/support");
+	});
+});
