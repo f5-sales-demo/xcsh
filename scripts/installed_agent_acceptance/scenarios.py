@@ -6,6 +6,7 @@ import base64
 import json
 import re
 import subprocess
+import time
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -36,11 +37,14 @@ from .profiles import (
     session_files,
     startup_pointer,
 )
-from .terminal import Terminal
+from .terminal import Terminal, TerminalWaitError
 from .validation import validate_evidence
 
 if TYPE_CHECKING:
     import pathlib
+
+TERMINAL_STARTUP_TIMEOUT_SECONDS = 90
+PLUGIN_STATUS_TIMEOUT_SECONDS = 90
 
 PLUGIN_FIXTURE = """import fs from 'node:fs';
 export default function fixture(pi) {
@@ -176,6 +180,19 @@ class ScenarioRun:
             self.evidence.receipt.update(
                 result="fail", failure="acceptance evidence incomplete or disagreed"
             )
+            if isinstance(error, TerminalWaitError) and error.label in (
+                "input-handler",
+                "startup-context",
+            ):
+                self.evidence.receipt["diagnostic"] = {
+                    "stage": error.label,
+                    "reason": "child-exited"
+                    if error.exit_code is not None
+                    else "deadline-exceeded",
+                    "exitCode": error.exit_code,
+                    "elapsedMs": error.elapsed_ms,
+                    "timeoutSeconds": error.timeout_seconds,
+                }
         finally:
             self.cleanup()
         return self.evidence.receipt
@@ -216,11 +233,15 @@ class ScenarioRun:
         self.terminal = Terminal(
             self.state.args, self.state.env, self.state.cwd, self.private
         )
-        self.active_terminal.wait(
-            lambda: "\x1b[?2004h" in self.active_terminal.raw, "input-handler"
+        input_ready_ms = self.active_terminal.wait(
+            lambda: "\x1b[?2004h" in self.active_terminal.raw,
+            "input-handler",
+            seconds=TERMINAL_STARTUP_TIMEOUT_SECONDS,
         )
+        startup_timings = {"inputHandlerMs": input_ready_ms}
+        self.evidence.observations["startupTimings"] = startup_timings
         if self.state.original_pointer:
-            self.active_terminal.wait(
+            startup_timings["startupContextMs"] = self.active_terminal.wait(
                 lambda: "127:default" in self.active_terminal.screen.text(),
                 "startup-context",
             )
@@ -406,21 +427,35 @@ class ScenarioRun:
                 else "0",
             )
             child_env.pop("OPENAI_CODEX_OAUTH_TOKEN", None)
-            child = subprocess.run(  # noqa: S603 - validated CLI path and task-owned fixture argv, no shell
-                [
-                    str(self.options.executable),
-                    "plugin",
-                    "status",
-                    "context-fixture",
-                    "--context",
-                    CONTEXT_B,
-                    "--json",
-                ],
-                env=child_env,
-                cwd=self.state.cwd,
-                capture_output=True,
-                check=False,
-                timeout=30,
+            started = time.monotonic()
+            try:
+                child = subprocess.run(  # noqa: S603 - validated CLI path and task-owned fixture argv, no shell
+                    [
+                        str(self.options.executable),
+                        "plugin",
+                        "status",
+                        "context-fixture",
+                        "--context",
+                        CONTEXT_B,
+                        "--json",
+                    ],
+                    env=child_env,
+                    cwd=self.state.cwd,
+                    capture_output=True,
+                    check=False,
+                    timeout=PLUGIN_STATUS_TIMEOUT_SECONDS,
+                )
+            except subprocess.TimeoutExpired as error:
+                self.evidence.receipt["diagnostic"] = {
+                    "stage": "plugin-status",
+                    "reason": "deadline-exceeded",
+                    "timeoutSeconds": PLUGIN_STATUS_TIMEOUT_SECONDS,
+                }
+                (self.private / "plugin.stdout").write_bytes(error.stdout or b"")
+                (self.private / "plugin.stderr").write_bytes(error.stderr or b"")
+                raise
+            self.evidence.observations["pluginStatusMs"] = round(
+                (time.monotonic() - started) * 1000
             )
             (self.private / "plugin.stdout").write_bytes(child.stdout)
             (self.private / "plugin.stderr").write_bytes(child.stderr)

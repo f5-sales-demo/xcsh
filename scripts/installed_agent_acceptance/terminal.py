@@ -18,12 +18,32 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from .common import ERASE_WHOLE_LINE, PRINTABLE_CHARACTER, fail, write_json
+from .common import (
+    ERASE_WHOLE_LINE,
+    PRINTABLE_CHARACTER,
+    AcceptanceError,
+    fail,
+    write_json,
+)
 
 if TYPE_CHECKING:
     import pathlib
     from collections.abc import Callable
     from typing import BinaryIO, TextIO
+
+
+class TerminalWaitError(AcceptanceError):
+    """A terminal checkpoint whose process exited or exceeded its deadline."""
+
+    def __init__(
+        self, label: str, timeout_seconds: float, elapsed_ms: int, exit_code: int | None
+    ) -> None:
+        """Preserve the wait timing and child status without terminal output."""
+        self.label = label
+        self.timeout_seconds = timeout_seconds
+        self.elapsed_ms = elapsed_ms
+        self.exit_code = exit_code
+        super().__init__("PTY did not reach " + label)
 
 
 class Screen:
@@ -246,14 +266,21 @@ class Terminal:
 
     def wait(
         self, predicate: Callable[[], bool], label: str, seconds: float = 25
-    ) -> None:
-        """Observe wait for the acceptance fixture."""
-        deadline = time.monotonic() + seconds
-        while not predicate():
-            self.pump()
-            if self.process.poll() is not None or time.monotonic() > deadline:
+    ) -> int:
+        """Read until the checkpoint is observed and return its elapsed milliseconds."""
+        start = time.monotonic()
+        deadline = start + seconds
+        while True:
+            exit_code = self.process.poll()
+            now = time.monotonic()
+            if exit_code is None and predicate():
+                return round((now - start) * 1000)
+            if exit_code is not None or now >= deadline:
                 self.capture("failed-" + label)
-                fail("PTY did not reach " + label)
+                raise TerminalWaitError(
+                    label, seconds, round((now - start) * 1000), exit_code
+                )
+            self.pump(min(0.05, deadline - now))
 
     def settle(self, seconds: float = 0.4) -> None:
         """Observe settle for the acceptance fixture."""
