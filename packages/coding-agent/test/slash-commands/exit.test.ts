@@ -14,6 +14,7 @@ interface MutableWork {
 	python: boolean;
 	queued: number;
 	jobs: string[];
+	stoppableJobs: Array<{ id: string; type: "terminal" | "telemetry" }>;
 }
 
 function harness(initial: Partial<MutableWork> = {}, inputs: string[] = []) {
@@ -25,6 +26,7 @@ function harness(initial: Partial<MutableWork> = {}, inputs: string[] = []) {
 		python: false,
 		queued: 0,
 		jobs: [],
+		stoppableJobs: [],
 		...initial,
 	};
 	const screens: string[] = [];
@@ -50,6 +52,10 @@ function harness(initial: Partial<MutableWork> = {}, inputs: string[] = []) {
 	const abortPython = vi.fn(() => {
 		work.python = false;
 	});
+	const stopSessionJobs = vi.fn((id: string) => {
+		work.stoppableJobs = work.stoppableJobs.filter(job => job.id !== id);
+		return [id];
+	});
 	const ctx = {
 		editor: { setText: vi.fn() },
 		sessionManager: { getSessionId: () => "exit-session-id" },
@@ -73,9 +79,10 @@ function harness(initial: Partial<MutableWork> = {}, inputs: string[] = []) {
 				return work.queued;
 			},
 			getAsyncJobSnapshot: () => ({
-				running: work.jobs.map(id => ({ id })),
+				running: [...work.jobs.map(id => ({ id })), ...work.stoppableJobs],
 				recent: [],
 			}),
+			stopSessionJobs,
 			clearQueue,
 			abort,
 			abortCompaction,
@@ -100,6 +107,7 @@ function harness(initial: Partial<MutableWork> = {}, inputs: string[] = []) {
 		screens,
 		shutdown,
 		clearQueue,
+		stopSessionJobs,
 		abort,
 		abortCompaction,
 		abortHandoff,
@@ -153,6 +161,29 @@ describe("/exit", () => {
 		expect(h.abortBash).toHaveBeenCalledTimes(1);
 		expect(h.abortPython).toHaveBeenCalledTimes(1);
 		expect(h.shutdown).toHaveBeenCalledTimes(1);
+	});
+
+	it("cancels live terminals and telemetry watches on confirmed exit", async () => {
+		const h = harness({
+			stoppableJobs: [
+				{ id: "terminal-a", type: "terminal" },
+				{ id: "telemetry-a", type: "telemetry" },
+			],
+		});
+		const completion = executeBuiltinSlashCommand("/exit", { ctx: h.ctx, handleBackgroundCommand() {} });
+		try {
+			await Bun.sleep(5);
+			expect(h.screens[0]).toContain("Terminal sessions and telemetry watches");
+			expect(h.screens[0]).not.toContain("Non-cancellable async jobs");
+			expect(h.stopSessionJobs).not.toHaveBeenCalled();
+			h.input("\x1b[B");
+			h.input("\r");
+			await completion;
+			expect(h.stopSessionJobs.mock.calls.map(([id]) => id)).toEqual(["telemetry-a", "terminal-a"]);
+			expect(h.shutdown).toHaveBeenCalledTimes(1);
+		} finally {
+			h.input("\x1b");
+		}
 	});
 
 	it("requires renewed confirmation if outstanding work changes during review", async () => {

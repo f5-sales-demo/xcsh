@@ -136,7 +136,11 @@ export class UiHelpers {
 						});
 				}
 				if (message.display) {
-					if (message.customType === AI_ASSISTANT_TRANSCRIPT_TYPE && typeof message.content === "string") {
+					if (
+						(message.customType === AI_ASSISTANT_TRANSCRIPT_TYPE ||
+							message.customType.startsWith("async-result-")) &&
+						typeof message.content === "string"
+					) {
 						this.ctx.chatContainer.addChild(createTextGutter(this.ctx.ui, new Text(message.content, 1, 1)));
 						break;
 					}

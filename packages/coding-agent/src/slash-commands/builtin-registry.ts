@@ -191,9 +191,16 @@ interface ShutdownSnapshot {
 	python: boolean;
 	queued: number;
 	asyncJobs: string[];
+	stoppableJobs: string[];
 }
 
 function inspectShutdown(ctx: InteractiveModeContext): ShutdownSnapshot {
+	const asyncJobs: string[] = [];
+	const stoppableJobs: string[] = [];
+	for (const job of ctx.session.getAsyncJobSnapshot()?.running ?? []) {
+		const jobs = job.type === "terminal" || job.type === "telemetry" ? stoppableJobs : asyncJobs;
+		jobs.push(job.id);
+	}
 	return {
 		sessionId: ctx.sessionManager.getSessionId(),
 		streaming: ctx.session.isStreaming,
@@ -202,7 +209,8 @@ function inspectShutdown(ctx: InteractiveModeContext): ShutdownSnapshot {
 		bash: ctx.session.isBashRunning,
 		python: ctx.session.isPythonRunning,
 		queued: ctx.session.queuedMessageCount,
-		asyncJobs: (ctx.session.getAsyncJobSnapshot()?.running ?? []).map(job => job.id).sort(),
+		asyncJobs: asyncJobs.sort(),
+		stoppableJobs: stoppableJobs.sort(),
 	};
 }
 
@@ -214,7 +222,8 @@ function hasOutstandingShutdownWork(snapshot: ShutdownSnapshot): boolean {
 		snapshot.bash ||
 		snapshot.python ||
 		snapshot.queued > 0 ||
-		snapshot.asyncJobs.length > 0
+		snapshot.asyncJobs.length > 0 ||
+		snapshot.stoppableJobs.length > 0
 	);
 }
 
@@ -231,6 +240,15 @@ function shutdownReview(snapshot: ShutdownSnapshot): ActionReview {
 						field: "Queued prompts",
 						before: String(snapshot.queued),
 						after: "Discard",
+					},
+				]
+			: []),
+		...(snapshot.stoppableJobs.length > 0
+			? [
+					{
+						field: "Terminal sessions and telemetry watches",
+						before: `${snapshot.stoppableJobs.length} (${snapshot.stoppableJobs.join(", ")})`,
+						after: "Cancel",
 					},
 				]
 			: []),
@@ -251,7 +269,7 @@ function shutdownReview(snapshot: ShutdownSnapshot): ActionReview {
 		revision: JSON.stringify(snapshot),
 		changes,
 		consequence:
-			"Interrupts supported foreground work, discards queued prompts, waits for non-cancellable async jobs, flushes session state, then exits. Use /background instead to keep the active response running.",
+			"Interrupts supported foreground work, cancels terminal sessions and telemetry watches, discards queued prompts, waits for other async jobs, flushes session state, then exits. Use /background instead to keep the active response running.",
 	};
 }
 
@@ -271,6 +289,7 @@ async function settleWorkBeforeShutdown(ctx: InteractiveModeContext): Promise<vo
 		session.isPythonRunning
 	)
 		await Bun.sleep(10);
+	for (const id of inspectShutdown(ctx).stoppableJobs) session.stopSessionJobs(id);
 	while ((session.getAsyncJobSnapshot()?.running.length ?? 0) > 0) await Bun.sleep(25);
 }
 
