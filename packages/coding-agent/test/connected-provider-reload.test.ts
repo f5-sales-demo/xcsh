@@ -65,6 +65,7 @@ test.each([false, true])("a saved LiteLLM connection honors model qualification 
 				scopedModels: [],
 				modelRegistry: registry,
 				settings: fixture.settings,
+				initializeModelFamily: vi.fn(async () => undefined),
 				model: fixture.active,
 				getModelPickerStatus: () => ({ model: fixture.active, savedFamily: "none" }),
 				thinkingLevel: "high",

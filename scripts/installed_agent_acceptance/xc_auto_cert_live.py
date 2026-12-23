@@ -364,6 +364,7 @@ def inspect_created_job(lab, messages, requests, certificate_calls, row) -> list
             "certificate start returned no job ID",
         )
         row["jobId"] = job_id
+        row["jobBudgetSeconds"] = arguments.get("maxMinutes", 10) * 60
         mutation = api_result["details"]["mutationOutcome"]
         last = mutation["verification"]["requests"][-1]["requestId"]
         cutoff = next(
@@ -471,6 +472,44 @@ def verify_public_tls(hostname) -> dict:
     return {"status": status, "observations": rows}
 
 
+def verify_issued_job(hostname, journal, started, start_observed, receipt) -> bool:
+    """Observe the matching job through its deadline and verify TLS independently."""
+    job_id = started.get("jobId")
+    require(job_id, "no certificate job was started for the issued fixture")
+    remaining = max(
+        1, start_observed + started["jobBudgetSeconds"] + 30 - time.monotonic()
+    )
+    completion = wait(
+        lambda: next(
+            (
+                entry
+                for entry in read_entries(journal)
+                if entry.get("customType") == "async-result"
+                and (entry.get("details") or {}).get("jobId") == job_id
+            ),
+            None,
+        ),
+        remaining,
+        "certificate job completion was not journaled by its deadline",
+    )
+    result = completion["details"]["certificate"]
+    tls = result.get("tls") or []
+    receipt["jobCompletion"] = {
+        "jobId": job_id,
+        "attempts": result["attempts"],
+        "status": result["status"],
+        "tls": tls,
+        "tlsHistory": result.get("tlsHistory", []),
+    }
+    receipt["publicTls"] = verify_public_tls(hostname)
+    require(result["status"] == "valid", "job did not establish XC issuance")
+    return bool(
+        tls
+        and all(row["host"] == hostname and row["status"] == "verified" for row in tls)
+        and receipt["publicTls"]["status"] == "verified"
+    )
+
+
 def replay(args, zone, *, held_out, receipt) -> bool:
     """Run a natural create, conversational follow-up and scoped deletion."""
     lab = CertificateLab(args, zone)
@@ -503,6 +542,7 @@ def replay(args, zone, *, held_out, receipt) -> bool:
                     method="POST",
                     rows=receipt["turns"],
                 )
+                start_observed = time.monotonic()
                 follow_up = (
                     "Has XC finished issuing it yet?"
                     if held_out
@@ -518,34 +558,10 @@ def replay(args, zone, *, held_out, receipt) -> bool:
                     rows=receipt["turns"],
                 )
                 issued = None if held_out else verify_issuance(lab, receipt["samples"])
-                if issued:
-                    receipt["publicTls"] = verify_public_tls(lab.hostname)
-                    if job_id := receipt["turns"][0].get("jobId"):
-                        completion = wait(
-                            lambda: next(
-                                (
-                                    entry
-                                    for entry in read_entries(journal)
-                                    if entry.get("customType") == "async-result"
-                                    and (entry.get("details") or {}).get("jobId")
-                                    == job_id
-                                ),
-                                None,
-                            ),
-                            75,
-                            "certificate job completion was not journaled",
-                        )
-                        result = completion["details"]["certificate"]
-                        require(
-                            result["status"] == "valid",
-                            "job did not establish XC issuance",
-                        )
-                        receipt["jobCompletion"] = {
-                            "jobId": job_id,
-                            "attempts": result["attempts"],
-                            "status": result["status"],
-                            "tls": result.get("tls"),
-                        }
+                receipt["issuanceConfirmed"] = issued
+                tls_verified = issued and verify_issued_job(
+                    lab.hostname, journal, receipt["turns"][0], start_observed, receipt
+                )
                 run_turn(
                     lab,
                     pane,
@@ -555,15 +571,10 @@ def replay(args, zone, *, held_out, receipt) -> bool:
                     method="DELETE",
                     rows=receipt["turns"],
                 )
-        receipt["issuanceConfirmed"] = issued
         create = receipt["turns"][0]
         cards = create.get("collapsedCard") and create.get("expandedCard")
         readiness = receipt["turns"][1].get("readinessChecked")
-        return bool(
-            cards
-            and readiness
-            and (held_out or (issued and receipt["publicTls"]["status"] == "verified"))
-        )
+        return bool(cards and readiness and (held_out or tls_verified))
     finally:
         receipt["cleanupConfirmed"] = lab.cleanup()
 
@@ -612,7 +623,12 @@ def main(argv=None) -> int:
             passed = (
                 replay(args, options.zone, held_out=held_out, receipt=case) and passed
             )
-        receipt["outcome"] = "passed" if passed else "issuance-pending"
+        if passed:
+            receipt["outcome"] = "passed"
+        elif receipt["cases"][0]["issuanceConfirmed"]:
+            receipt["outcome"] = "public-tls-unverified"
+        else:
+            receipt["outcome"] = "issuance-pending"
     except (AcceptanceError, OSError, ValueError, KeyError) as error:
         receipt["outcome"] = (
             "blocked" if isinstance(error, UnavailableError) else "failed"

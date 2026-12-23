@@ -837,6 +837,7 @@ describe("SelectorController ChatGPT device login", () => {
 					scopedModels: [],
 					settings,
 					getModelPickerStatus: () => ({ savedFamily: "none", launchModel: false }),
+					initializeModelFamily: vi.fn(async () => undefined),
 					applyModelFamily,
 					modelRegistry: {
 						authStorage: { login },

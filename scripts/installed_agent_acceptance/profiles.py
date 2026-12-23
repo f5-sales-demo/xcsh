@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -234,6 +235,66 @@ def saved_startup_options(
     return ["--session", str(restored)]
 
 
+SCRIPTED_ANTHROPIC_TIERS = ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5")
+
+
+def qualify_scripted_family(profile: pathlib.Path, fixture: Fixture) -> None:
+    """Configure the loopback Messages catalog and its synthetic qualification receipts."""
+    agent = profile / "config/agent"
+    base = fixture.provider_url
+    catalog = base + "/v1"
+    key = "synthetic-provider-key"
+    fixture.state.model_ids = list(SCRIPTED_ANTHROPIC_TIERS)
+    config_path = agent / "config.yml"
+    config = json.loads(config_path.read_text())
+    config["routing"] = {"defaultModelFamily": "litellm/anthropic"}
+    config["modelProviderAllowlist"] = ["litellm", "anthropic"]
+    write_json(config_path, config)
+    write_json(
+        agent / "models.yml",
+        {
+            "configVersion": 2,
+            "providers": {
+                "litellm": {
+                    "baseUrl": catalog,
+                    "apiKey": key,
+                    "api": "openai-completions",
+                    "discovery": {"type": "openai-compat", "baseUrl": catalog},
+                },
+                "anthropic": {
+                    "baseUrl": base,
+                    "apiKey": key,
+                    "api": "anthropic-messages",
+                    "discovery": {
+                        "type": "openai-compat",
+                        "baseUrl": catalog,
+                        "modelFamily": "claude",
+                    },
+                },
+            },
+        },
+    )
+
+    def binding(*parts: str) -> str:
+        value = json.dumps(parts, separators=(",", ":")).encode()
+        return hashlib.sha256(value).hexdigest()
+
+    receipts = agent / "litellm-audit" / binding(catalog, catalog, base, key)
+    receipts.mkdir(parents=True, mode=0o700)
+    for model in SCRIPTED_ANTHROPIC_TIERS:
+        write_json(
+            receipts / (binding(model) + ".json"),
+            {
+                "id": model,
+                "version": 1,
+                "checkedAt": int(time.time() * 1000),
+                "base": binding(catalog),
+                "status": "agent",
+                "transport": "anthropic-messages",
+            },
+        )
+
+
 def make_profile(
     private: pathlib.Path,
     fixture: Fixture,
@@ -241,6 +302,8 @@ def make_profile(
     backend: str,
     tls: pathlib.Path,
     token: str | None,
+    *,
+    scripted_family: bool = False,
 ) -> tuple[pathlib.Path, pathlib.Path, dict[str, str], list[str]]:
     """Create a disposable profile containing only synthetic F5 configuration."""
     profile = private / "profile"
@@ -323,7 +386,9 @@ def make_profile(
         str(profile / "sessions"),
     ]
     args.extend(saved_startup_options(profile, cwd, fixture))
-    if backend == "deterministic":
+    if scripted_family:
+        qualify_scripted_family(profile, fixture)
+    elif backend == "deterministic":
         env["ANTHROPIC_API_KEY"] = "synthetic-provider-key"
         write_json(
             agent / "models.yml",

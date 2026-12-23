@@ -9,6 +9,7 @@ import * as natives from "@f5-sales-demo/pi-natives";
 import { Settings } from "../src/config/settings";
 import { createAgentSession } from "../src/sdk";
 import type { TlsAuditReport } from "../src/services/tls-audit";
+import { barePqcBalancer, tlsRemediationIntent } from "../src/services/tls-audit-target";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { tlsAuditView } from "../src/tools/tls-audit";
@@ -35,20 +36,27 @@ const cases: Scenario[] = [
 		split: "regression",
 		fixture: "remediation",
 		turns: [
+			{ prompt: "List the load balancers", expect: "inventory" },
+			{
+				prompt:
+					"Is edge-auto-cert PQC compliant? Verify its certificate and HTTPS, check HSTS and HTTP redirect, and tell me if it requires a client certificate.",
+				expect: "compound",
+				target: bareName,
+			},
 			{
 				prompt: "Is edge-auto-cert PQC compliant, and does it enforce HSTS, redirect HTTP and require mTLS?",
 				expect: "compound",
 				target: bareName,
 			},
 			{ action: "bookmark" },
+			{ prompt: "Verify the TLS remediation.", expect: "still-failing", target: bareName },
+			{ action: "revise" },
 			{
 				prompt: "Verify the TLS remediation. Configuration only, no probes.",
 				expect: "restricted-remediation",
 				target: bareName,
 			},
-			{ prompt: "Verify the TLS remediation.", expect: "still-failing", target: bareName },
-			{ action: "revise" },
-			{ prompt: "Verify the TLS remediation.", expect: "remediated", target: bareName },
+			{ prompt: "Now verify the TLS remediation live.", expect: "remediated", target: bareName },
 			{ action: "branch" },
 			{ action: "replace" },
 			{ prompt: "Verify the TLS remediation.", expect: "changed-listener", target: bareName },
@@ -84,6 +92,25 @@ const configurationAnswers: Record<string, string> = {
 };
 const zeroNetwork = { dns: 0, tls: 0, https: 0 };
 const fixtureAddress = "192.0.1.2";
+
+test.each([
+	"Verify its certificate or check another listener.",
+	"Verify its certificate and the HTTPS endpoint https://other.example.test.",
+	"Verify its certificate. Then update the TLS policy.",
+])("a separate sentence with another target or a write stays unbound: %s", followUp => {
+	expect(barePqcBalancer(`Is ${bareName} PQC compliant? ${followUp}`)).toBeUndefined();
+});
+
+test("an explicit live follow-up requests remediation verification", () => {
+	expect(tlsRemediationIntent("Now verify the TLS remediation live.")).toBe(true);
+});
+
+test.each([
+	"Now verify the TLS remediation live on other.example.test.",
+	"Now verify the TLS remediation live and apply the changes.",
+])("a live remediation request with another target or a write does not use the prior audit: %s", question => {
+	expect(tlsRemediationIntent(question)).toBe(false);
+});
 
 for (const mode of ["progressive", "eager"] as const) {
 	describe(`TLS evidence intent (${mode})`, () => {
@@ -141,7 +168,7 @@ for (const mode of ["progressive", "eager"] as const) {
 					expect(url.origin).toBe("https://tenant.example.test");
 					expect(init?.method).toBe("GET");
 					operations.push(url.pathname);
-					if (scenario.fixture === "multi-host" && inventoryPaths.includes(url.pathname))
+					if (inventoryPaths.includes(url.pathname))
 						return Response.json({
 							items:
 								url.pathname === inventoryPaths[0]

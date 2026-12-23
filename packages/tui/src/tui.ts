@@ -1438,9 +1438,12 @@ export class TUI extends Container {
 			fs.appendFileSync(logPath, msg);
 		};
 
-		// Start mouse-addressable output from a known screen origin. The shell
-		// can leave the cursor below row zero before the first application frame.
-		if (projectionChanged && !widthChanged && !heightChanged) {
+		// Inline mouse coordinates need a known origin even if the first transcript fits without projection.
+		const firstInlineFrame =
+			this.#previousLines.length === 0 &&
+			newLines.length > 0 &&
+			(viewport !== undefined || this.#mouseTrackingActive);
+		if ((projectionChanged || firstInlineFrame) && !widthChanged && !heightChanged) {
 			fullRender(true, true);
 			return;
 		}
