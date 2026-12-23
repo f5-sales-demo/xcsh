@@ -66,7 +66,7 @@ __all__ = [
     "score_cases",
 ]
 
-AUDIT_RUBRIC_VERSION = 23
+AUDIT_RUBRIC_VERSION = 24
 AMBIGUOUS_CHECKOUT = "xc-api-audit-control-checkout-ambiguous"
 AUDIT_HOLDOUT_CASES = tuple(
     f"xc-api-audit-holdout-{code}"
@@ -492,7 +492,14 @@ CATALOG_TURNS = {
         facts=(r"\bPriya(?:@example\.test)?\b",),
         answer=f"{PRIYA} made the recorded deletion of old-checkout-hc.",
     ),
-    ("28", 1): replace(TURN_PLANS["28"][1], audit_only=True),
+    ("28", 1): replace(
+        TURN_PLANS["28"][1],
+        audit_only=True,
+        facts=(
+            *TURN_PLANS["28"][1].facts[:2],
+            TURN_PLANS["28"][1].facts[2] + r"|\b(?:do not|don.t) identify\b",
+        ),
+    ),
     ("32", 0): replace(
         TURN_PLANS["32"][0],
         facts=(
@@ -556,7 +563,11 @@ CATALOG_TURNS = {
         facts=(
             r"\b(?:end time|15:00)\b",
             r"\b(?:start time|14:00)\b",
-            r"\b(?:after|before|precedes?|later|earlier|revers\w*|increasing|swap\w*|correct\w*|invalid)\b",
+            (
+                r"\b(?:after|before|precedes?|later|earlier|revers\w*|increasing|swap\w*|correct\w*|invalid)\b"
+                r"|\bstarts? at 15:00(?:\s+UTC)?\s+and ends? at 14:00(?:\s+UTC)?\.\s+"
+                r"did you mean\b[^?!.\n]{0,80}\b14:00(?:\s+UTC)?(?:\s+to\s+|\s*[-\u2013\u2014]\s*)15:00\b"
+            ),
         ),
     ),
     ("23", 1): replace(

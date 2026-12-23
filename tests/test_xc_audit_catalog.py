@@ -92,6 +92,30 @@ class AuditAnswerCatalogTests(unittest.TestCase):
         answer = "The start time must precede the end time. Did you mean 14:00\u201315:00 UTC?"
         assert all(matches(fact, answer) for fact in turn.facts)
 
+    def test_reversed_window_accepts_a_precise_restatement_and_correction(self):
+        turn = audit_case("audit-22").turns[0]
+        answer = (
+            "The requested window starts at 15:00 UTC and ends at 14:00 UTC. "
+            "Did you mean December 20, 2026, from 14:00 to 15:00 UTC?"
+        )
+        assert all(matches(fact, answer) for fact in turn.facts)
+        assert not all(
+            matches(fact, answer.replace("14:00 to 15:00", "15:00 to 14:00"))
+            for fact in turn.facts
+        )
+
+    def test_audit_records_cannot_identify_an_automation_initiator(self):
+        turn = audit_case("audit-28").turns[1]
+        answer = "The audit records don\u2019t identify who triggered the automation."
+        assert all(matches(fact, answer) for fact in turn.facts)
+        assert not all(
+            matches(
+                fact,
+                "The audit records identify Alex as the person who triggered the automation.",
+            )
+            for fact in turn.facts
+        )
+
     def test_grouped_activity_keeps_declared_actor_labels(self):
         group, detail = audit_case("audit-34").turns
         for label in ("Priya", "priya@example.test"):
