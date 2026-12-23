@@ -314,3 +314,36 @@ it("allocates independent redacted pages for concurrent calls", async () => {
 	expect(JSON.stringify(pages[0])).toContain("request-0");
 	expect(JSON.stringify(pages[1])).toContain("request-1");
 });
+
+it("projects security events and validates metrics on the managed tenant URL", async () => {
+	const f = await setup(url =>
+		Response.json({
+			events: [JSON.stringify(event(url.endsWith("/scroll") ? 2 : 1))],
+			total_hits: "2",
+			...(url.endsWith("/scroll") ? {} : { scroll_id: cursor }),
+		}),
+	);
+	const delegatedBase = "https://fixture.test/managed_tenant/delegated";
+	setContextExecutionDelegatedTenant(f.settings, delegatedBase, {
+		routeName: "delegated",
+		tenantId: "managed-fixture",
+	});
+	const invalid = await f.tool.execute("metrics", {
+		method: "POST",
+		path: `${root}/metrics`,
+		payload: { label_filter: [{ label: "VIRTUAL_HOST", value: "checkout" }] },
+	});
+	expect(invalid.isError).toBe(true);
+	expect(f.requests).toHaveLength(0);
+	const result = await f.tool.execute("events", { method: "POST", path, payload, fresh: true });
+	expect(f.requests[0]?.url).toBe(delegatedBase + path);
+	expect(result.details?.securityEvents).toMatchObject({ returned: 1, matching: 2, more: true });
+	safe(JSON.stringify(result));
+	const next = await f.tool.execute("next", {
+		method: "POST",
+		securityEventContinuation: result.details?.securityEvents?.continuation ?? "",
+	});
+	expect(f.requests[1]?.url).toBe(delegatedBase + path + "/scroll");
+	expect(next.details?.securityEvents).toMatchObject({ returned: 1, matching: 2, more: false });
+	safe(JSON.stringify(next));
+});

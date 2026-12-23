@@ -2016,8 +2016,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			}
 		}
 		const securityExecution = execution?.security;
-		const securityRoute =
-			securityExecution && securityTelemetryRoute(resolvePath(params.path ?? ""), apiBase || undefined);
+		const securityRoute = securityExecution && securityTelemetryRoute(resolvePath(params.path ?? ""));
 		if (securityExecution) {
 			const blockSecurity = (message: string, requestedPath: string): XcshApiResult => {
 				const resolvedPath = xcshDisplayPath(requestedPath);
@@ -2032,7 +2031,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			};
 			for (const path of requestPaths) {
 				const requested = resolvePath(path);
-				const target = securityTelemetryRoute(requested, apiBase || undefined);
+				const target = securityTelemetryRoute(requested);
 				if (!target) continue;
 				if (effectivePaths?.length || params.method !== "POST")
 					return blockSecurity(

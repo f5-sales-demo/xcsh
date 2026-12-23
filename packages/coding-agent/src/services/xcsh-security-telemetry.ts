@@ -18,10 +18,10 @@ export const SECURITY_METRICS_PATH = "/api/data/namespaces/{namespace}/app_secur
 export const SECURITY_METRIC_AUDIT_COVERAGE =
 	"Configuration audit coverage: run a separate audit query for configuration changes.";
 
-export function securityTelemetryRoute(path: string, base?: string) {
+export function securityTelemetryRoute(path: string) {
 	const match =
-		/^\/api\/data\/namespaces\/([^/]+)\/app_security\/(events(?:\/scroll)?|all_ns_events|metrics)\/?$/i.exec(
-			normalizedOperationPath(path, base),
+		/^(?:\/managed_tenant\/[^/]+)?\/api\/data\/namespaces\/([^/]+)\/app_security\/(events(?:\/scroll)?|all_ns_events|metrics)\/?$/i.exec(
+			normalizedOperationPath(path),
 		);
 	if (!match) return;
 	const [, namespace, route] = match;
