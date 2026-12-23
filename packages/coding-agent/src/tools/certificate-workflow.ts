@@ -483,6 +483,29 @@ export class CertificateWorkflow {
 			const result = await this.#run(request, { target, admission, expectedUid: uid }, signal, 0);
 			return { issuance: result.lifecycle?.stage ?? "unavailable", publicTls: tlsCoverage(result.tls) ?? "skipped" };
 		};
+		const createQuota = (signal: AbortSignal) =>
+			new CreateQuotaPreflight(
+				apiBase,
+				{
+					request: async query => {
+						if (!current() || !query.url.startsWith(`${apiBase}/api/`))
+							throw new Error("The quota read left the XC scope.");
+						const response = await fetch(query.url, {
+							headers,
+							signal: query.signal ?? signal,
+							redirect: "error",
+						});
+						return {
+							httpStatus: response.status,
+							body: await response
+								.json()
+								.then(jsonFields)
+								.catch(() => undefined),
+						};
+					},
+				},
+				signal,
+			);
 		const workflow = new CertificateRepairs({
 			tenant: snapshot.delegatedTenant?.tenantId ?? URL.parse(apiBase)?.hostname ?? "XC",
 			now: this.#wallNow,
@@ -493,6 +516,7 @@ export class CertificateWorkflow {
 				return request(path, signal, payload, method);
 			},
 			verify,
+			checkCreateQuota: (path, signal) => createQuota(signal).check(path),
 			loadReplacement: (target, id) => loadCertificateReplacement({ ...scope, resourcePath: target.path }, id),
 			recreate: async (target, preview, prepared, signal) => {
 				if (!current() || XcApiReadScope.load() || !apiBase || !env[XCSH_API_TOKEN]) {
@@ -522,28 +546,7 @@ export class CertificateWorkflow {
 							readback: prepared.before,
 						}),
 					},
-					createQuota: new CreateQuotaPreflight(
-						apiBase,
-						{
-							request: async query => {
-								if (!current() || !query.url.startsWith(`${apiBase}/api/`))
-									throw new Error("The quota read left the XC scope.");
-								const response = await fetch(query.url, {
-									headers,
-									signal: query.signal ?? signal,
-									redirect: "error",
-								});
-								return {
-									httpStatus: response.status,
-									body: await response
-										.json()
-										.then(jsonFields)
-										.catch(() => undefined),
-								};
-							},
-						},
-						signal,
-					),
+					createQuota: createQuota(signal),
 				});
 				const details = result?.details;
 				const verified = !!details?.replacementUid && details.replacementStage === "complete" && !result?.isError;

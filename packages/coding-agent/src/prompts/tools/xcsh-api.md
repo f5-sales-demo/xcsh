@@ -331,3 +331,5 @@ resource "xcsh_virtual_site" "vsite" {
 `terraform import xcsh_site_mesh_group.smg system/<smg-name>`
 
 For a certificate configuration repair, use `domain_challenge_pending` with `propose_repair`, the exact namespace and name, and the explicitly requested change. Show the preview and approval phrase. After the human enters that exact phrase, use PUT with only `certificateRepairProposalId`. Report configuration, XC issuance, and public TLS separately.
+
+For public HTTP on port 80, propose automatic HTTPS staging with a distinct replacement name and port 443 when the user wants the original to stay available during issuance. Use the replacement's certificate check to follow issuance. Request a separate cutover proposal only after trusted TLS is available for the configured hostnames. Cutover removes the original HTTP listener after exact destructive approval.

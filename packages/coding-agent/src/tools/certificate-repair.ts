@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { jsonFields, mutationUid } from "@f5-sales-demo/pi-resource-management";
+import { type CreateQuotaGuard, jsonFields, mutationUid } from "@f5-sales-demo/pi-resource-management";
 import {
 	createBody,
 	type MutationContract,
@@ -17,7 +17,8 @@ export type RepairIntent =
 	| { kind: "static_response"; path: string; statusCode: number; body: string }
 	| { kind: "public_port"; port: number }
 	| { kind: "publish" }
-	| { kind: "automatic_https"; port: number; recreate?: boolean }
+	| { kind: "automatic_https"; port: number; recreate?: boolean; replacementName?: string }
+	| { kind: "cutover"; replacementName: string }
 	| { kind: "resume" | "restore"; replacementId: string };
 
 type RepairChange = { field: string; before?: unknown; after?: unknown };
@@ -34,7 +35,10 @@ type RepairPreview = {
 	impact: string;
 	exposure: string;
 	approval: string;
-	strategy: "in_place" | "recreate" | "resume" | "restore";
+	strategy: "in_place" | "recreate" | "resume" | "restore" | "stage" | "cutover";
+	replacementName?: string;
+	replacementUid?: string;
+	replacementResourceVersion?: string;
 	replacementId?: string;
 };
 type Verification = { issuance: string; publicTls: string };
@@ -50,6 +54,7 @@ type Preparation = {
 	before: Fields;
 	after: Fields;
 	originalCreate?: Fields;
+	staged?: { target: Target; uid?: string; resourceVersion?: string };
 	recovery?: { expectedAbsent: boolean; stage: string; restoring?: boolean };
 };
 type Entry = {
@@ -71,6 +76,13 @@ const alternativeExposures = [
 	"advertise_v6_on_public",
 	"do_not_advertise",
 ];
+
+function configurationOutcome(status: number | undefined, verified: boolean): RepairOutcome["configuration"] {
+	if (verified) return status !== undefined && status < 300 ? "saved" : "matching_configuration_observed";
+	return status !== undefined && status >= 400 && status < 500 && ![408, 429].includes(status)
+		? "rejected"
+		: "unverified";
+}
 
 export function writableRepairConfig(resource: Fields, contract: MutationContract, create = false) {
 	const source = jsonFields(resource[create ? "create_form" : "replace_form"]) ?? resource;
@@ -105,7 +117,7 @@ function validPort(port: number) {
 	return port;
 }
 
-function planChange(spec: Fields, intent: Exclude<RepairIntent, { replacementId: string }>) {
+function planChange(spec: Fields, intent: Exclude<RepairIntent, { replacementId: string } | { kind: "cutover" }>) {
 	const automatic = jsonFields(spec.https_auto_cert);
 	const publicDefault = !!jsonFields(spec[publicVip]) && !alternativeExposures.some(key => jsonFields(spec[key]));
 	const changes: RepairChange[] = [];
@@ -234,6 +246,7 @@ type Dependencies = {
 	now: () => number;
 	human: () => { text: string; timestamp: number } | undefined;
 	request: CertificateRequest;
+	checkCreateQuota?: (path: string, signal: AbortSignal) => ReturnType<CreateQuotaGuard["check"]>;
 	verify: (target: Target, uid: string, signal: AbortSignal) => Promise<Verification>;
 	loadReplacement?: (target: Target, id: string) => ReturnType<typeof loadCertificateReplacement>;
 	recreate?: (
@@ -265,6 +278,9 @@ export class CertificateRepairs {
 		const metadata = jsonFields(before.metadata);
 		if (metadata?.name !== target.name || metadata.namespace !== target.namespace) {
 			throw new Error("The writable load balancer form disagrees with the named resource.");
+		}
+		if (intent.kind === "cutover" || (intent.kind === "automatic_https" && intent.replacementName !== undefined)) {
+			return this.#proposeStaged(target, contract, identity, before, intent, bounded);
 		}
 		const after = structuredClone(before);
 		const spec = jsonFields(after.spec)!;
@@ -327,6 +343,112 @@ export class CertificateRepairs {
 			strategy: recreate ? "recreate" : "in_place",
 		};
 		return this.#store(preview, { contract, before, after, originalCreate });
+	}
+
+	async #proposeStaged(
+		target: Target,
+		contract: MutationContract,
+		identity: ReturnType<typeof repairIdentity>,
+		before: Fields,
+		intent: Extract<RepairIntent, { kind: "automatic_https" | "cutover" }>,
+		signal: AbortSignal,
+	) {
+		const { replacementName } = intent;
+		if (
+			!replacementName ||
+			replacementName === target.name ||
+			!/^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(replacementName)
+		) {
+			throw new Error("Provide a distinct valid replacement load balancer name in the same namespace.");
+		}
+		const spec = jsonFields(before.spec)!;
+		const original = jsonFields(spec.http);
+		const hostnames = spec.domains;
+		if (
+			!original ||
+			(original.port ?? 80) !== 80 ||
+			original.port_ranges != null ||
+			!jsonFields(spec[publicVip]) ||
+			alternativeExposures.some(key => jsonFields(spec[key])) ||
+			!Array.isArray(hostnames) ||
+			!hostnames.length ||
+			!hostnames.every(configuredDomain) ||
+			(intent.kind === "automatic_https" && (intent.port !== 443 || intent.recreate))
+		) {
+			throw new Error(
+				"Side-by-side staging requires an HTTP port 80 source and automatic HTTPS port 443 on the public default VIP.",
+			);
+		}
+		const staged = {
+			namespace: target.namespace,
+			name: replacementName,
+			path: `${contract.collection}/${replacementName}`,
+		};
+		const projected = structuredClone(before);
+		const afterSpec = jsonFields(projected.spec)!;
+		const plan = planChange(afterSpec, { kind: "automatic_https", port: 443 });
+		afterSpec.https_auto_cert = { port: 443, http_redirect: false };
+		plan.changes.find(change => change.field === "spec.https_auto_cert")!.after = afterSpec.https_auto_cert;
+		jsonFields(projected.metadata)!.name = staged.name;
+		const after = writableRepairConfig(projected, contract, true);
+		if (
+			validateBody(after, contract.createSchema, contract.spec).length ||
+			!isDeepStrictEqual(writableRepairConfig(after, contract), projected)
+		) {
+			throw new Error("The staged configuration could not preserve the writable load balancer settings.");
+		}
+		const current = await this.deps.request(staged.path, signal);
+		const id = crypto.randomUUID();
+		const preview = {
+			id,
+			tenant: this.deps.tenant,
+			namespace: target.namespace,
+			name: target.name,
+			...identity,
+			hostnames: [...hostnames] as string[],
+			replacementName,
+			exposure: "Public default VIP",
+		};
+		if (intent.kind === "automatic_https") {
+			if (current.status !== 404)
+				throw new Error("The named replacement is already present or its absence is unverified.");
+			return this.#store(
+				{
+					...preview,
+					strategy: "stage",
+					changes: [{ field: "metadata.name", before: target.name, after: staged.name }, ...plan.changes],
+					evidence: "The named original is public HTTP on port 80 and the replacement name is absent.",
+					impact:
+						"Adds a public HTTPS listener on port 443 for the same hostnames. The HTTP listener stays in service.",
+					approval: `Approve certificate staging ${id}`,
+				},
+				{ contract, before, after, staged: { target: staged } },
+			);
+		}
+		const observed = current.status === 200 ? jsonFields(current.body) : undefined;
+		const stagedIdentity = repairIdentity(observed, staged);
+		if (
+			stagedIdentity.uid === identity.uid ||
+			!isDeepStrictEqual(writableRepairConfig(observed!, contract, true), after)
+		) {
+			throw new Error("The named replacement does not match the staged HTTPS configuration.");
+		}
+		const delivery = await this.deps.verify(staged, stagedIdentity.uid, signal);
+		if (delivery.issuance !== "issued" || delivery.publicTls !== "verified") {
+			throw new Error("Verify XC issuance and trusted TLS for the staged hostnames before proposing cutover.");
+		}
+		return this.#store(
+			{
+				...preview,
+				strategy: "cutover",
+				changes: [{ field: "http_load_balancer", before: target.name, after: undefined }],
+				evidence: `Named replacement ${staged.name} (UID ${stagedIdentity.uid}, resource version ${stagedIdentity.resourceVersion}) has a valid XC certificate and verified public TLS.`,
+				impact:
+					"Removes the original HTTP listener. Clients on port 80 lose access. The approved DELETE is unconditional and has a residual race after the final read.",
+				approval: `Approve destructive certificate cutover ${id}`,
+			},
+			{ contract, before, after, staged: { target: staged, ...stagedIdentity } },
+		);
 	}
 
 	async #proposeRecovery(
@@ -431,6 +553,104 @@ export class CertificateRepairs {
 		}
 	}
 
+	async #applyStaged(
+		target: Target,
+		preview: RepairPreview,
+		prepared: Preparation,
+		exchange: (path: string, method?: "PUT" | "POST" | "DELETE", body?: Fields) => ReturnType<CertificateRequest>,
+		signal: AbortSignal,
+		requests: RepairOutcome["requests"],
+	): Promise<RepairOutcome> {
+		const { contract, before, after, staged } = prepared;
+		if (!staged) throw new Error("The approved staged configuration is unavailable.");
+		const alternate = staged.target;
+		const read = async () => {
+			const response = await exchange(alternate.path);
+			return { response, resource: response.status === 200 ? jsonFields(response.body) : undefined };
+		};
+		const verification = { issuance: "unavailable", publicTls: "skipped" };
+		const checkReplacement = (obj?: Fields) => {
+			const identity = repairIdentity(obj, alternate);
+			if (
+				(staged.uid && (identity.uid !== staged.uid || identity.resourceVersion !== staged.resourceVersion)) ||
+				identity.uid === preview.uid ||
+				!isDeepStrictEqual(writableRepairConfig(obj!, contract, true), after)
+			) {
+				throw new Error("The staged load balancer identity or configuration changed.");
+			}
+			return identity;
+		};
+		const candidate = await read();
+		if (preview.strategy === "stage") {
+			if (candidate.response.status !== 404) throw new Error("The replacement name is no longer confirmed absent.");
+			const quota = await this.deps.checkCreateQuota?.(contract.collection, signal);
+			if (quota?.outcome === "blocked") throw new Error(quota.message);
+			const final = await read();
+			if (final.response.status !== 404) throw new Error("The replacement name changed before creation.");
+			this.#confirmOriginal(await exchange(target.path), target, preview, contract, before);
+			const written = await exchange(contract.collection, "POST", after).catch(() => undefined);
+			const observed = await read().catch(() => undefined);
+			let uid: string | undefined;
+			try {
+				const acknowledgedUid = mutationUid(jsonFields(written?.body));
+				const rejected = written && configurationOutcome(written.status, false) === "rejected";
+				if (observed?.resource && !rejected) {
+					const observedUid = checkReplacement(observed.resource).uid;
+					if (!acknowledgedUid || observedUid === acknowledgedUid) uid = observedUid;
+				}
+			} catch {
+				// A conflicting name cannot verify the approved create.
+			}
+			return {
+				configuration: configurationOutcome(written?.status, !!uid),
+				...(uid ? await this.deps.verify(alternate, uid, signal).catch(() => verification) : verification),
+				requests,
+			};
+		}
+		const identity = checkReplacement(candidate.resource);
+		const delivery = await this.deps.verify(alternate, identity.uid, signal);
+		if (delivery.issuance !== "issued" || delivery.publicTls !== "verified") {
+			throw new Error("XC issuance or trusted TLS changed after cutover approval.");
+		}
+		checkReplacement((await read()).resource);
+		this.#confirmOriginal(await exchange(target.path), target, preview, contract, before);
+		const deleted = await exchange(target.path, "DELETE").catch(() => undefined);
+		const original = await exchange(target.path).catch(() => undefined);
+		const replacement = await read().catch(() => undefined);
+		let remains = false;
+		try {
+			if (replacement?.resource) remains = !!checkReplacement(replacement.resource);
+		} catch {
+			/* Preserve an unverified cutover outcome. */
+		}
+		const outcome = remains
+			? await this.deps.verify(alternate, identity.uid, signal).catch(() => verification)
+			: verification;
+		return {
+			configuration: configurationOutcome(deleted?.status, original?.status === 404 && remains),
+			...outcome,
+			requests,
+		};
+	}
+
+	#confirmOriginal(
+		response: Awaited<ReturnType<CertificateRequest>>,
+		target: Target,
+		preview: RepairPreview,
+		contract: MutationContract,
+		before: Fields,
+	) {
+		const resource = response.status === 200 ? jsonFields(response.body) : undefined;
+		const identity = repairIdentity(resource, target);
+		if (
+			identity.uid !== preview.uid ||
+			identity.resourceVersion !== preview.resourceVersion ||
+			!isDeepStrictEqual(writableRepairConfig(resource!, contract), before)
+		) {
+			throw new Error("The load balancer configuration or identity changed after approval preview.");
+		}
+	}
+
 	async apply(id: string, signal?: AbortSignal): Promise<RepairOutcome> {
 		const entry = this.#entries.get(id);
 		if (!entry || this.deps.now() - entry.created > lifetimeMs)
@@ -449,11 +669,10 @@ export class CertificateRepairs {
 			path: `/api/config/namespaces/${encodeURIComponent(preview.namespace)}/http_loadbalancers/${encodeURIComponent(preview.name)}`,
 		};
 		const requests: RepairOutcome["requests"] = [];
-		const call = async (payload?: Fields) => {
-			const method = payload ? "PUT" : "GET";
-			const info: RepairOutcome["requests"][number] = { method, path: target.path, status: 0 };
+		const exchange = async (path: string, method?: "PUT" | "POST" | "DELETE", payload?: Fields) => {
+			const info: RepairOutcome["requests"][number] = { method: method ?? "GET", path, status: 0 };
 			requests.push(info);
-			const response = await this.deps.request(target.path, bounded, payload, payload ? "PUT" : undefined);
+			const response = await this.deps.request(path, bounded, payload, method);
 			info.status = response.status;
 			info.requestId = response.requestId;
 			return response;
@@ -464,25 +683,21 @@ export class CertificateRepairs {
 				entry.outcome = await this.deps.recreate!(target, preview, prepared, bounded);
 				return entry.outcome;
 			}
-			const current = await call();
-			const resource = current.status === 200 ? jsonFields(current.body) : undefined;
-			const identity = repairIdentity(resource, target);
-			if (
-				identity.uid !== preview.uid ||
-				identity.resourceVersion !== preview.resourceVersion ||
-				!isDeepStrictEqual(writableRepairConfig(resource!, prepared.contract), prepared.before)
-			) {
-				throw new Error("The load balancer configuration or identity changed after approval preview.");
+			this.#confirmOriginal(await exchange(target.path), target, preview, prepared.contract, prepared.before);
+			if (prepared.staged) {
+				entry.outcome = await this.#applyStaged(target, preview, prepared, exchange, bounded, requests);
+				return entry.outcome;
 			}
 			if (preview.strategy === "recreate") {
 				const outcome = await this.deps.recreate!(target, preview, prepared, bounded);
 				entry.outcome = { ...outcome, requests: [...requests, ...outcome.requests] };
 				return entry.outcome;
 			}
-			const written = await call({ ...prepared.after, resource_version: preview.resourceVersion }).catch(
-				() => undefined,
-			);
-			const observed = await call().catch(() => undefined);
+			const written = await exchange(target.path, "PUT", {
+				...prepared.after,
+				resource_version: preview.resourceVersion,
+			}).catch(() => undefined);
+			const observed = await exchange(target.path).catch(() => undefined);
 			const readback = observed?.status === 200 ? jsonFields(observed.body) : undefined;
 			const projectedReadback = readback && this.#readback(readback, prepared.contract);
 			const match =
@@ -491,13 +706,7 @@ export class CertificateRepairs {
 				jsonFields(readback.metadata)?.name === preview.name &&
 				jsonFields(readback.metadata)?.namespace === preview.namespace &&
 				isDeepStrictEqual(projectedReadback, prepared.after);
-			const configuration = match
-				? written && written.status < 300
-					? "saved"
-					: "matching_configuration_observed"
-				: written && written.status >= 400 && written.status < 500 && ![408, 429].includes(written.status)
-					? "rejected"
-					: "unverified";
+			const configuration = configurationOutcome(written?.status, !!match);
 			const verification = match
 				? await this.deps
 						.verify(target, preview.uid, bounded)
