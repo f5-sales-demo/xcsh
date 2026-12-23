@@ -184,8 +184,10 @@ import terraformPreflightPrompt from "../prompts/system/terraform-preflight.md" 
 import ttsrInterruptTemplate from "../prompts/system/ttsr-interrupt.md" with { type: "text" };
 import type { RoutingState, RoutingTier } from "../routing";
 import { recordRoutingBenchmark } from "../routing/benchmark-trace";
+import { checkCandidateContextEligible } from "../routing/context-filter";
 import { RoutingCoordinator } from "../routing/coordinator";
 import { executeReadOnlyDelegationPlan, isDelegationAllowedTool } from "../routing/delegation";
+import { resolveRoutingEffort } from "../routing/effort";
 import { type RoutingEvent, sanitizeRoutingEvent } from "../routing/events";
 import {
 	evaluateHolmesIntent,
@@ -208,6 +210,8 @@ import {
 } from "../routing/holmes-reads";
 import { restoreLegacyLiteLLMFamily } from "../routing/litellm-family";
 import {
+	ABLITERATION_FAMILY_EFFORT,
+	ABLITERATION_FAMILY_ID,
 	MODEL_FAMILIES,
 	type ModelFamilyId,
 	type ModelFamilyReview,
@@ -432,6 +436,7 @@ export interface AgentSessionConfig {
 	scopedModels?: Array<{ model: Model; thinkingLevel?: ThinkingLevel }>;
 	launchModelScope?: readonly string[];
 	allowSavedRoutingFamily?: boolean;
+	explicitModel?: boolean;
 	/** Whether the session already existed before the SDK recorded startup selections. */
 	hasExistingSession?: boolean;
 	/** How the initial model was chosen, reported by xcsh://about. Default: "config". */
@@ -921,7 +926,7 @@ export class AgentSession {
 		this.#scopedModels = config.scopedModels ?? [];
 		this.#launchModelScope = config.launchModelScope;
 		this.#allowSavedRoutingFamily = config.allowSavedRoutingFamily ?? false;
-		this.#explicitLaunchModel = config.modelResolutionSource === "launch-flag";
+		this.#explicitLaunchModel = config.explicitModel === true || config.modelResolutionSource === "launch-flag";
 		this.#thinkingLevel = config.thinkingLevel;
 		this.#initialModelResolutionSource = config.modelResolutionSource ?? "config";
 		this.#modelResolutionSource = this.#initialModelResolutionSource;
@@ -2616,8 +2621,11 @@ export class AgentSession {
 					[...Object.values(committed.models), committed.plan].find(
 						model => this.model && modelSelector(model) === modelSelector(this.model),
 					) ?? committed.models.balanced;
-				if (!selected || !(await this.#modelRegistry.getApiKey(selected, this.sessionId)))
-					throw new Error("The committed default could not be authorized.");
+				const credential =
+					family === ABLITERATION_FAMILY_ID
+						? await this.#modelRegistry.getAbliterationCatalogBinding(selected, this.sessionId)
+						: await this.#modelRegistry.getApiKey(selected, this.sessionId);
+				if (!credential) throw new Error("The committed default could not be authorized.");
 				if (current() && selected !== this.model) {
 					const previousEditMode = this.#resolveActiveEditMode();
 					await this.#setModelWithProviderSessionReset(selected, "runtime-switch", current);
@@ -4563,19 +4571,13 @@ export class AgentSession {
 			if (!reviewed) await this.#maybeRestoreRetryFallbackPrimary();
 			if (!this.#isPromptCurrent(generation)) return;
 
-			let holmesClassifier: Model | undefined;
 			const delegationOutput =
 				reviewed || options?.responseMedia?.length
 					? undefined
 					: await this.#evaluateAndApplyRouting(
 							expandedText,
 							options?.images ? options.images.length > 0 : false,
-							{
-								signal: options?.signal,
-								onAnthropicFamilyTurn: model => {
-									holmesClassifier = model;
-								},
-							},
+							{ signal: options?.signal },
 						);
 			if (!this.#isPromptCurrent(generation)) return;
 			if (delegationOutput) {
@@ -4597,8 +4599,8 @@ export class AgentSession {
 				reviewed
 					? { ...options, prependMessages: reviewed.messages, beforeAdmission: reviewed.admit }
 					: assistantEvidence
-						? { ...options, holmesClassifier, prependMessages: [assistantEvidence] }
-						: { ...options, holmesClassifier },
+						? { ...options, prependMessages: [assistantEvidence] }
+						: options,
 			);
 		});
 	}
@@ -5018,7 +5020,7 @@ export class AgentSession {
 	async #evaluateAndApplyRouting(
 		promptText: string,
 		hasImages: boolean,
-		options?: { signal?: AbortSignal; onAnthropicFamilyTurn?: (classifier: Model) => void },
+		options?: { signal?: AbortSignal },
 	): Promise<string | undefined> {
 		const generation = this.#promptGeneration;
 		const family = this.getRoutingState().manualPin ? undefined : this.#activeModelFamily();
@@ -5048,13 +5050,29 @@ export class AgentSession {
 		if (family && !committed) {
 			throw new Error("A committed family route is unavailable. Choose a family with /model.");
 		}
-		if (committed && this.#planModeState?.enabled && !this.getRoutingState().manualPin) {
+		const abliteration = family?.id === ABLITERATION_FAMILY_ID ? committed : undefined;
+		if (
+			abliteration &&
+			!(await this.#modelRegistry.getAbliterationCatalogBinding(abliteration.models.balanced, this.sessionId))
+		)
+			throw new Error("The Abliteration project credential changed. Review the family again with /model.");
+		if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return undefined;
+		const planMode = !!this.#planModeState?.enabled;
+		if (committed && planMode && !abliteration) {
 			if (!modelsAreEqual(this.model, committed.plan)) {
 				await this.setModelRoutingSwitch(committed.plan, ThinkingLevel.High, { signal: options?.signal });
 			}
 			return undefined;
 		}
-		if (routingMode === "off") return undefined;
+		if (!abliteration && routingMode === "off") return undefined;
+		if (abliteration && !hasImages) {
+			hasImages = this.messages.some(
+				message =>
+					"content" in message &&
+					Array.isArray(message.content) &&
+					message.content.some(part => part.type === "image"),
+			);
+		}
 		const familyModels = committed && [...new Set(Object.values(committed.models))];
 		const familyModel = (selector: string) => familyModels?.find(model => modelSelector(model) === selector);
 		const effectiveTiers = committed && {
@@ -5062,18 +5080,7 @@ export class AgentSession {
 			balanced: modelSelector(committed.models.balanced),
 			frontier: modelSelector(committed.models.frontier),
 		};
-		const availableModelObjects = (
-			familyModels ??
-			(this.#scopedModels.length > 0
-				? this.#scopedModels.map(item => item.model)
-				: this.#modelRegistry.getAvailable())
-		).filter(
-			model =>
-				model.litellmAudit?.capability !== "chat" &&
-				(!familyTiers || !hasImages || model.input.includes("image")) &&
-				(family?.id !== "litellm/anthropic" || `${model.provider}/${model.id}` !== familyTiers?.utility),
-		);
-		const availableModels = availableModelObjects.map(model => `${model.provider}/${model.id}`);
+
 		const startTime = Date.now();
 		const previousRoutingState = this.getRoutingState();
 		const priorUserIndex = familyTiers ? this.messages.findLastIndex(message => message.role === "user") : -1;
@@ -5096,6 +5103,64 @@ export class AgentSession {
 			reserveTokens,
 			contextWindow: getModelEffectiveContextWindow(this.model) || 128000,
 		};
+		const contextEligible = (model: Model) =>
+			checkCandidateContextEligible({
+				estimatedInputTokens: contextEstimate.usedTokens,
+				candidateContextWindow: getModelEffectiveContextWindow(model),
+				reserveTokens: contextEstimate.reserveTokens,
+			});
+		const requireEligible = (model: Model | undefined): Model => {
+			if (!model || !contextEligible(model))
+				throw new Error(
+					"The conversation exceeds the available Abliteration context. Compact it or review /model.",
+				);
+			return model;
+		};
+		if (abliteration && (planMode || hasImages)) {
+			const target = requireEligible(
+				hasImages || !contextEligible(abliteration.plan) ? abliteration.models.balanced : abliteration.plan,
+			);
+			const tier = target === abliteration.plan ? "frontier" : "balanced";
+			const { effort } = resolveRoutingEffort(
+				tier,
+				0,
+				false,
+				ABLITERATION_FAMILY_EFFORT,
+				this.settings.get("routing.tierEffort"),
+			);
+			if (!modelsAreEqual(this.model, target))
+				await this.setModelRoutingSwitch(target, effort as ThinkingLevel, { signal: options?.signal });
+			else this.setThinkingLevel(effort as ThinkingLevel);
+			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return undefined;
+			if (routingMode === "auto") {
+				this.restoreRoutingState({ currentTier: tier, downshiftStreak: 0 });
+				this.#saveFamilyRoutingState();
+			}
+			recordRoutingBenchmark({
+				type: "routing",
+				duration: Date.now() - startTime,
+				model: modelSelector(target),
+				api: target.api,
+				effort,
+				tier,
+				applied: true,
+				reasons: [hasImages ? "special_capability_required" : "plan_mode"],
+			});
+			return undefined;
+		}
+		if (routingMode === "off") return undefined;
+		const availableModelObjects = (
+			familyModels ??
+			(this.#scopedModels.length > 0
+				? this.#scopedModels.map(item => item.model)
+				: this.#modelRegistry.getAvailable())
+		).filter(
+			model =>
+				model.litellmAudit?.capability !== "chat" &&
+				(!familyTiers || !hasImages || model.input.includes("image")) &&
+				(family?.id !== "litellm/anthropic" || modelSelector(model) !== familyTiers?.utility),
+		);
+		const availableModels = availableModelObjects.map(modelSelector);
 		const decision = await this.#routingCoordinator.evaluateTurn({
 			anchorModel,
 			mode: routingMode,
@@ -5106,7 +5171,9 @@ export class AgentSession {
 							id: family.id,
 							provider,
 							tiers: effectiveTiers ?? family.tiers,
+							...(abliteration && { effortPolicy: ABLITERATION_FAMILY_EFFORT }),
 						},
+						allowLowerTier: !!abliteration,
 						context: { previousUserText, previousTier: previousRoutingState.currentTier, toolFailed },
 					}
 				: undefined,
@@ -5128,6 +5195,7 @@ export class AgentSession {
 		});
 
 		if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return undefined;
+		if (abliteration && routingMode === "auto") requireEligible(familyModel(decision.selectedModel ?? anchorModel));
 
 		recordRoutingBenchmark({
 			type: "routing",
@@ -5196,7 +5264,7 @@ export class AgentSession {
 					else if (needsSwitch) await this.setModelRoutingSwitch(targetModel, selectedEffort);
 					else if (selectedEffort !== undefined) this.setThinkingLevel(selectedEffort);
 				} catch (error) {
-					if (!familyTiers) throw error;
+					if (!familyTiers || abliteration) throw error;
 					recordRoutingBenchmark({ type: "routing_switch_failed", model: decision.selectedModel });
 					logger.warn("Family model switch failed", { error: String(error) });
 					return undefined;
@@ -5204,10 +5272,6 @@ export class AgentSession {
 				if (decision.nextState && this.#isPromptCurrent(generation) && !options?.signal?.aborted) {
 					this.restoreRoutingState(decision.nextState);
 					this.#saveFamilyRoutingState();
-					if (family?.id === "litellm/anthropic") {
-						const classifier = familyModel(family.tiers.utility);
-						if (classifier) options?.onAnthropicFamilyTurn?.(classifier);
-					}
 				}
 			}
 		}
@@ -5412,7 +5476,6 @@ export class AgentSession {
 			prependMessages?: AgentMessage[];
 			skipPostPromptRecoveryWait?: boolean;
 			beforeAdmission?: () => void;
-			holmesClassifier?: Model;
 		},
 	): Promise<void> {
 		if (!currentContextExecution()) {
@@ -5450,9 +5513,22 @@ export class AgentSession {
 			const pendingHolmes = this.#pendingHolmesClarification;
 			this.#pendingHolmesClarification = undefined;
 			const nativeRead = humanQuestion ? this.#prepareNativeRead(humanQuestion) : undefined;
+			const family = this.#activeModelFamily();
+			const classifier =
+				humanQuestion &&
+				!nativeRead &&
+				family &&
+				!this.#activeRetryFallback &&
+				!this.getRoutingState().manualPin &&
+				this.settings.get(MODEL_FAMILIES[family.id].mode) === "auto"
+					? resolveCommittedFamily(this.#modelRegistry, family)?.models.utility
+					: undefined;
 			const holmes =
-				humanQuestion && !nativeRead && (options?.holmesClassifier || this.settings.get("routing.holmesReads"))
-					? await this.#prepareHolmesIntent(humanQuestion, generation, pendingHolmes, options?.holmesClassifier)
+				humanQuestion &&
+				!nativeRead &&
+				!options?.beforeAdmission &&
+				(classifier || (!family && this.settings.get("routing.holmesReads")))
+					? await this.#prepareHolmesIntent(humanQuestion, generation, pendingHolmes, classifier)
 					: undefined;
 			const planned = holmes?.plan.reads ?? [];
 			const prepared = nativeRead ? [nativeRead] : planned;
@@ -5914,6 +5990,7 @@ export class AgentSession {
 			classifier ?? this.#resolveRoleModelFull("smol", this.#modelRegistry.getAvailable(), active).model;
 		const model =
 			classifier ?? (utility?.provider === active.provider && utility.api === active.api ? utility : active);
+		const started = Date.now();
 		const deadline = AbortSignal.timeout(6000);
 		const cancellation = signal ? AbortSignal.any([signal, deadline]) : deadline;
 		try {
@@ -5925,12 +6002,23 @@ export class AgentSession {
 					systemPrompt: HOLMES_ROUTE_PROMPT,
 					messages: [{ role: "user", content: JSON.stringify({ question }), timestamp: Date.now() }],
 				},
-				{ apiKey, maxTokens: 350, signal: cancellation, maxRetries: 0 },
+				{
+					apiKey,
+					reasoning: toReasoningEffort(ThinkingLevel.Off),
+					maxTokens: 350,
+					signal: cancellation,
+					maxRetries: 0,
+				},
 			);
 			const response = await stream.result();
 			recordRoutingBenchmark({
 				type: "holmes_intent_classifier",
-				model: `${model.provider}/${model.id}`,
+				model: modelSelector(model),
+				api: model.api,
+				duration: Date.now() - started,
+				inputTokens: response.usage.input,
+				outputTokens: response.usage.output,
+				effort: response.providerThinkingLevel ?? "none",
 				stop: cancellation.aborted ? "aborted" : response.stopReason,
 			});
 			if (!cancellation.aborted && response.stopReason === "stop")
@@ -6986,7 +7074,7 @@ export class AgentSession {
 			family,
 			mode,
 			manualPin,
-			launchModel: this.#explicitLaunchModel,
+			launchModel: this.#explicitLaunchModel && this.#initialModelResolutionSource === "launch-flag",
 			launchScope: this.#launchModelScope,
 			model: this.model,
 			thinkingLevel: this.thinkingLevel,

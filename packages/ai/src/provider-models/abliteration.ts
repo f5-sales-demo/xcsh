@@ -3,6 +3,8 @@ import type { ModelManagerOptions } from "../model-manager";
 import { createThinkingConfig } from "../model-thinking";
 import {
 	ABLITERATION_DEFAULT_MODEL,
+	ABLITERATION_FLASH_MODEL,
+	ABLITERATION_FLASH_V2_MODEL,
 	ABLITERATION_ORIGIN,
 	ABLITERATION_ROUTES,
 	type AbliterationRoute,
@@ -38,7 +40,7 @@ function modelThinking(id: string, api: Model["api"]) {
 			),
 		};
 	}
-	if (id === "abliterated-model-large-flash")
+	if (id === ABLITERATION_FLASH_MODEL || id === ABLITERATION_FLASH_V2_MODEL)
 		return createThinkingConfig(["none", "low", "high", "max"], "effort", "high");
 	return createThinkingConfig(
 		api === "openai-responses"

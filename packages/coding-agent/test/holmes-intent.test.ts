@@ -3,11 +3,18 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StreamFn } from "@f5-sales-demo/pi-agent-core";
-import { type AssistantMessage, getBundledModel, type Model, type ToolResultMessage } from "@f5-sales-demo/pi-ai";
+import {
+	ABLITERATION_ROUTES,
+	type AssistantMessage,
+	getBundledModel,
+	type Model,
+	type ToolResultMessage,
+} from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import { evaluateHolmesIntent, holmesIntentContext, resumeHolmesIntent } from "../src/routing/holmes-intent";
+import { ABLITERATION_FAMILY_ID, type ModelFamilyId, reviewModelFamily } from "../src/routing/model-families";
 import { createAgentSession } from "../src/sdk";
 import { captureNextContextExecution } from "../src/services/context-execution";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -25,38 +32,83 @@ const execution = {
 	environment: { XCSH_API_URL: "https://xc.example.test" },
 	sensitiveKeys: [],
 };
-const claudeModels = {
-	utility: "claude-haiku-5-5",
-	balanced: "claude-sonnet-5-5",
-	frontier: "claude-opus-5-5",
-};
+const familyTiers = {
+	"litellm/anthropic": {
+		provider: "anthropic",
+		api: "anthropic-messages",
+		baseUrl: "https://fixture.example.test/anthropic",
+		ids: { utility: "claude-haiku-5-5", balanced: "claude-sonnet-5-5", frontier: "claude-opus-5-5" },
+	},
+	"litellm/openai": {
+		provider: "litellm",
+		api: "openai-completions",
+		baseUrl: "https://fixture.example.test/v1",
+		ids: { utility: "gpt-6-luna", balanced: "gpt-5.6-terra", frontier: "gpt-6-sol" },
+	},
+	"openai-codex/openai": {
+		provider: "openai-codex",
+		api: "openai-codex-responses",
+		baseUrl: "https://chatgpt.com/backend-api",
+		ids: { utility: "gpt-6-luna", balanced: "gpt-6-sol", frontier: "gpt-6-sol" },
+	},
+	[ABLITERATION_FAMILY_ID]: {
+		provider: "abliteration",
+		...ABLITERATION_ROUTES.abliteration,
+		ids: {
+			utility: "abliterated-model-large-flash",
+			balanced: "abliterated-model-large-flash-v2",
+			frontier: "abliterated-model-large-v2",
+		},
+	},
+} as const satisfies Record<
+	ModelFamilyId,
+	{ provider: string; api: Model["api"]; baseUrl: string; ids: Record<string, string> }
+>;
 
-function enableAnthropicFamily(registry: ModelRegistry) {
-	const gateway = { provider: "anthropic", baseUrl: "https://fixture.example.test/anthropic" } as const;
-	const tiers = Object.fromEntries(
-		Object.entries(claudeModels).map(([tier, id]) => [
-			tier,
-			{
+function enableFamily(registry: ModelRegistry, family: ModelFamilyId) {
+	const { provider, baseUrl, api, ids } = familyTiers[family];
+	const tiers = Object.values(ids).map(
+		id =>
+			({
 				...getBundledModel("anthropic", "claude-sonnet-4-5")!,
-				...gateway,
+				...(family === ABLITERATION_FAMILY_ID && {
+					contextWindow: id === ids.balanced ? 500_000 : 300_000,
+					input: id === ids.frontier ? (["text"] as Model["input"]) : (["text", "image"] as Model["input"]),
+				}),
 				id,
+				provider,
+				baseUrl,
+				api,
 				litellmAudit: { capability: "agent", credential: "synthetic", expiresAt: Date.now() + 60_000 },
-			} satisfies Model,
-		]),
-	) as Record<keyof typeof claudeModels, Model>;
+			}) satisfies Model,
+	);
 	const regular = registry.getAvailable();
-	vi.spyOn(registry, "getLiteLLMAnthropicMessagesRoute").mockReturnValue(gateway);
+	if (family === "litellm/anthropic")
+		vi.spyOn(registry, "getLiteLLMAnthropicMessagesRoute").mockReturnValue({ provider: "anthropic", baseUrl });
 	vi.spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
-	vi.spyOn(registry, "getAvailable").mockReturnValue([...regular, ...Object.values(tiers)]);
+	vi.spyOn(registry, "getAvailable").mockReturnValue([...regular, ...tiers]);
 	vi.spyOn(registry, "getApiKey").mockResolvedValue("synthetic-key");
+	vi.spyOn(registry, "getAbliterationCatalogBinding").mockResolvedValue("synthetic-binding");
 	vi.spyOn(registry, "getProviderDiscoveryState").mockReturnValue({
-		...gateway,
+		provider,
 		status: "ok",
 		stale: false,
 		optional: false,
-		models: Object.values(claudeModels),
+		models: Object.values(ids),
 	});
-	return tiers;
+	const access = registry.getProviderAccessState.bind(registry);
+	vi.spyOn(registry, "getProviderAccessState").mockImplementation(id =>
+		id === provider
+			? {
+					...access(id),
+					configured: true,
+					selectable: true,
+					catalogFreshness: "fresh",
+					credentialSource: id === "openai-codex" ? "stored-oauth" : "runtime",
+				}
+			: access(id),
+	);
+	return familyTiers[family];
 }
 
 const linkedHealthcheckQuestion = "Show the health check configuration linked from origin pool iris in namespace demo.";
@@ -219,11 +271,11 @@ describe("Holmes initial intent", () => {
 		).toBeUndefined();
 	});
 
-	async function verifyHolmesContinuity(family: boolean) {
+	async function verifyHolmesContinuity(family?: ModelFamilyId) {
 		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-intent-"));
 		const auth = await AuthStorage.create(":memory:");
 		auth.setRuntimeApiKey("openai", "synthetic-key");
-		if (family) auth.setRuntimeApiKey("anthropic", "synthetic-key");
+		if (family) auth.setRuntimeApiKey(familyTiers[family].provider, "synthetic-key");
 		const requests: string[] = [];
 		const server = Bun.serve({
 			hostname: "127.0.0.1",
@@ -245,8 +297,8 @@ describe("Holmes initial intent", () => {
 		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
 		try {
 			const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
-			const anthropic = family ? enableAnthropicFamily(registry) : undefined;
-			const open = async (manager: SessionManager) =>
+			const expected = family && enableFamily(registry, family);
+			const open = async (manager: SessionManager, explicit = false) =>
 				(
 					await createAgentSession({
 						cwd,
@@ -255,7 +307,9 @@ describe("Holmes initial intent", () => {
 						useDefaultContext: false,
 						authStorage: auth,
 						modelRegistry: registry,
-						model: getBundledModel("openai", "gpt-4o-mini"),
+						...((!family || explicit || !manager.getSessionFile()) && {
+							model: getBundledModel("openai", "gpt-4o-mini"),
+						}),
 						settings: Settings.isolated({
 							"routing.holmesReads": !family,
 							"compaction.enabled": false,
@@ -275,7 +329,10 @@ describe("Holmes initial intent", () => {
 					})
 				).session;
 			session = await open(SessionManager.create(cwd, join(cwd, "sessions")));
-			if (anthropic) await session.applyModelFamily("litellm/anthropic", { models: anthropic }, false);
+			if (family) {
+				await session.applyModelFamily(family, await reviewModelFamily(registry, session.sessionId, family), false);
+				session.setRoutingMode("auto");
+			}
 			const missingQuestion = "What is configured for origin pool iris?";
 			const packets: Array<{ messages: string; toolResults: ToolResultMessage[] }> = [];
 			const classifiers: string[] = [];
@@ -298,7 +355,7 @@ describe("Holmes initial intent", () => {
 						toolResults: context.messages.filter(message => message.role === "toolResult"),
 					});
 				}
-				if (family) expect(model.api).toBe("anthropic-messages");
+				if (expected) expect(model.api).toBe(expected.api);
 				const result: AssistantMessage = {
 					role: "assistant",
 					content: [{ type: "text", text: classifier ? JSON.stringify(route) : "Fixture answer." }],
@@ -326,9 +383,9 @@ describe("Holmes initial intent", () => {
 			await session.prompt(family ? `Compare their configuration. ${question}` : question);
 			expect(classifiers).toHaveLength(1);
 			expect(packets).toHaveLength(1);
-			if (family) {
-				expect(classifiers).toEqual([claudeModels.utility]);
-				expect(answerModels).toEqual([claudeModels.frontier]);
+			if (expected) {
+				expect(classifiers).toEqual([expected.ids.utility]);
+				expect(answerModels).toEqual([expected.ids.frontier]);
 			}
 			expect(packets[0].toolResults).toHaveLength(2);
 			const [verified, mismatch] = packets[0].toolResults;
@@ -372,7 +429,7 @@ describe("Holmes initial intent", () => {
 			await session.prompt("Say hello.");
 			expect(classifiers).toHaveLength(1);
 			expect(packets).toHaveLength(2);
-			if (family) expect(answerModels[1]).toBe(claudeModels.balanced);
+			if (expected) expect(answerModels[1]).toBe(expected.ids.balanced);
 			expectHistoricalReceipts(packets[1]);
 			expect(requests).toHaveLength(2);
 
@@ -431,6 +488,7 @@ describe("Holmes initial intent", () => {
 			if (!file) throw new Error("Expected a saved session");
 			await session.dispose();
 			session = await open(await SessionManager.open(file));
+			if (family) session.setRoutingMode("auto");
 			session.agent.streamFn = streamAnswer;
 			await session.prompt("Say hello after reopening.");
 			expectHistoricalReceipts(packets.at(-1)!);
@@ -468,7 +526,49 @@ describe("Holmes initial intent", () => {
 				expect(packets.at(-1)?.messages).toContain(missingQuestion);
 				session.settings.override("routing.holmesReads", true);
 				await session.prompt(missingQuestion);
-				expect(classifiers).toHaveLength(previousClassifications + 1);
+				expect(classifiers).toHaveLength(previousClassifications);
+				session.setRoutingMode("shadow");
+				await session.prompt(missingQuestion);
+				expect(classifiers).toHaveLength(previousClassifications);
+			}
+
+			if (family === ABLITERATION_FAMILY_ID) {
+				const ids = familyTiers[family].ids;
+				session.setRoutingMode("auto");
+				await session.prompt("New topic: Define DNS TTL.");
+				expect(answerModels.at(-1)).toBe(ids.utility);
+				await session.setPlanModeState({ enabled: true });
+				await session.prompt("Plan the change in text.");
+				expect(answerModels.at(-1)).toBe(ids.frontier);
+
+				session.settings.override("compaction.reserveTokens", 350_000);
+				await session.prompt("Plan a review of the retained context.");
+				expect(answerModels.at(-1)).toBe(ids.balanced);
+				session.settings.clearOverride("compaction.reserveTokens");
+
+				const image = {
+					type: "image",
+					mimeType: "image/png",
+					data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+				} as const;
+				await session.prompt("Plan a caption for this picture.", { images: [image] });
+				expect(answerModels.at(-1)).toBe(ids.balanced);
+				await session.prompt("Plan the caption wording.");
+				expect(answerModels.at(-1)).toBe(ids.balanced);
+				await session.setPlanModeState(undefined);
+				await session.prompt("Diagnose the issue with the wording.");
+				expect(answerModels.at(-1)).toBe(ids.balanced);
+				const calls = answerModels.length;
+				session.settings.override("compaction.reserveTokens", 600_000);
+				await expect(session.prompt("Describe the retained picture.")).rejects.toThrow(
+					"available Abliteration context",
+				);
+				expect(answerModels).toHaveLength(calls);
+
+				await session.dispose();
+				session = await open(await SessionManager.open(file), true);
+				expect(session.getRoutingStatus().family).toBeUndefined();
+				expect(session.model?.id).toBe("gpt-4o-mini");
 			}
 		} finally {
 			await session?.dispose();
@@ -480,15 +580,17 @@ describe("Holmes initial intent", () => {
 
 	test(
 		"preserves receipt history and resumes only the adjacent, bound namespace clarification",
-		() => verifyHolmesContinuity(false),
+		() => verifyHolmesContinuity(),
 		20_000,
 	);
 
-	test(
-		"Anthropic family classifies with Haiku and answers with Sonnet or Opus through Holmes",
-		() => verifyHolmesContinuity(true),
-		20_000,
-	);
+	for (const family of Object.keys(familyTiers) as ModelFamilyId[]) {
+		test(
+			`${family} delegates only in Auto on its reviewed Utility route`,
+			() => verifyHolmesContinuity(family),
+			20_000,
+		);
+	}
 
 	test("reads only a single verified, same-scope health check after its origin pool", async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-healthcheck-"));

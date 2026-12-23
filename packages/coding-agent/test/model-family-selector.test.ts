@@ -99,7 +99,7 @@ test("one ChatGPT row opens its review and cancellation preserves selection", as
 	expect(h.providers.map(provider => provider.id)).toEqual(["openai-codex"]);
 	expect(h.render()).toContain("OpenAI · ChatGPT Plus/Pro");
 	expect(h.render()).toContain("Reduced coverage");
-	expect(h.render()).toContain("Handle quick requests · Uses default");
+	expect(h.render()).toContain("Handle quick requests and classify intent · Uses default");
 	h.selector.handleInput("\x1b");
 	expect(h.onCancel).toHaveBeenCalledTimes(1);
 	expect(h.apply).not.toHaveBeenCalled();
@@ -159,4 +159,13 @@ test("a compact failed review exposes its reason and login recovery", async () =
 	expect(screen).toContain("Ctrl+L: Open /login");
 	h.selector.handleInput("\x0c");
 	expect(h.onLogin).toHaveBeenCalledOnce();
+});
+
+test("Abliteration opens one curated review from the provider or login handoff", async () => {
+	const h = setup(["abliteration"], "abliteration");
+	await Bun.sleep(0);
+	expect(h.providers.map(provider => provider.id)).toEqual(["abliteration"]);
+	expect(h.prepare).toHaveBeenCalledWith("abliteration/abliteration");
+	h.selector.handleInput("\x1b");
+	expect(h.apply).not.toHaveBeenCalled();
 });

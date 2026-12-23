@@ -1,6 +1,7 @@
 import { Container, matchesKey, type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { LITELLM_MODEL_FAMILIES } from "../../routing/litellm-family";
 import {
+	ABLITERATION_FAMILY_ID,
 	completeFamilyReview,
 	formatModelFamily,
 	isLiteLLMFamily,
@@ -215,11 +216,16 @@ export class ModelFamilySelectorComponent extends Container {
 	#assignmentDetails(id: ModelFamilyId, review: ModelFamilyReview | undefined): string[] {
 		if (!review) return [];
 		const anthropic = id === "litellm/anthropic";
+		const abliteration = id === ABLITERATION_FAMILY_ID;
 		const tasks = {
-			balanced: anthropic ? "Answer ordinary and quick requests" : "Answer ordinary requests",
-			utility: anthropic ? "Classify intent when needed" : "Handle quick requests",
+			balanced: anthropic
+				? "Answer ordinary and quick requests"
+				: abliteration
+					? "Answer ordinary requests and turns with images"
+					: "Answer ordinary requests",
+			utility: anthropic ? "Classify intent when needed" : "Handle quick requests and classify intent",
 			frontier: "Handle complex turns",
-			plan: "Plan work",
+			plan: abliteration ? "Plan text-only work" : "Plan work",
 		};
 		const rows = (["balanced", "utility", "frontier", "plan"] as const).flatMap(tier => {
 			const model =
@@ -227,7 +233,14 @@ export class ModelFamilySelectorComponent extends Container {
 					? (review.plan ?? (isLiteLLMFamily(id) ? review.models.frontier : undefined))
 					: review.models[tier];
 			if (tier === "plan" && !model) return [];
-			const tierName = tier !== "plan" && isLiteLLMFamily(id) ? `${LITELLM_MODEL_FAMILIES[id].tiers[tier]} · ` : "";
+			const tierName =
+				tier === "plan"
+					? ""
+					: isLiteLLMFamily(id)
+						? `${LITELLM_MODEL_FAMILIES[id].tiers[tier]} · `
+						: abliteration
+							? `${{ utility: "Utility", balanced: "Balanced", frontier: "Frontier" }[tier]} · `
+							: "";
 			const unqualified = tier !== "plan" && review.unavailable?.includes(tier);
 			return [
 				`${tierName}${tasks[tier]}${review.fallback?.includes(tier) ? " · Uses default" : ""}`,
@@ -236,6 +249,7 @@ export class ModelFamilySelectorComponent extends Container {
 					: "No qualified route",
 			];
 		});
+		if (abliteration) rows.push("Plan with images uses the Balanced assignment.");
 		if (review.fallback?.length) rows.unshift("Reduced coverage · Some tasks use the approved default.");
 		return rows;
 	}

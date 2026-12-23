@@ -72,6 +72,20 @@ describe("Abliteration provider", () => {
 			effort: "max",
 			hidden: false,
 		});
+		for (const { api } of Object.values(ABLITERATION_ROUTES)) {
+			for (const [requested, effort] of [
+				["none", "none"],
+				["minimal", "low"],
+				["medium", "high"],
+				["xhigh", "high"],
+				["max", "max"],
+			] as const) {
+				expect(abliterationReasoning("abliterated-model-large-flash-v2", requested, api)).toEqual({
+					effort,
+					hidden: requested === "none",
+				});
+			}
+		}
 		expect(abliterationReasoning("abliterated-model-large-flash", "xhigh")).toEqual({
 			effort: "high",
 			hidden: false,

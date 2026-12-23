@@ -4,6 +4,8 @@ import { isRecord } from "../utils";
 export const ABLITERATION_ORIGIN = "https://api.abliteration.ai";
 export const ABLITERATION_CONSOLE = "https://abliteration.ai/console";
 export const ABLITERATION_DEFAULT_MODEL = "abliterated-model-large-v2";
+export const ABLITERATION_FLASH_MODEL = "abliterated-model-large-flash";
+export const ABLITERATION_FLASH_V2_MODEL = "abliterated-model-large-flash-v2";
 
 export const ABLITERATION_ROUTES = {
 	abliteration: { api: "openai-completions", label: "Chat Completions", baseUrl: `${ABLITERATION_ORIGIN}/v1` },
@@ -49,7 +51,7 @@ export function abliterationReasoning(
 	let effort = deepest ? "max" : requested;
 	if (largeV2)
 		effort = ["minimal", "low"].includes(effort) ? "low" : ["xhigh", "max"].includes(effort) ? "max" : "high";
-	else if (modelId === "abliterated-model-large-flash")
+	else if (modelId === ABLITERATION_FLASH_MODEL || modelId === ABLITERATION_FLASH_V2_MODEL)
 		effort = ["minimal", "low"].includes(effort) ? "low" : effort === "max" ? "max" : "high";
 	else if (effort === "max" && (api === "openai-responses" || !api)) effort = "xhigh";
 	return { effort, hidden: false };

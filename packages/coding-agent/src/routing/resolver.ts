@@ -9,6 +9,7 @@ export interface ResolveTierResult {
 }
 
 export interface ResolveTierOptions {
+	allowLowerTier?: boolean;
 	minimumAvailableTiers?: number;
 	contextEstimate?: { usedTokens: number; contextWindow: number; reserveTokens?: number };
 	getModelContextWindow?: (modelId: string) => number;
@@ -99,9 +100,9 @@ export function resolveTierModel(
 
 	const desiredIndex = TIER_ORDER.indexOf(desiredTier);
 
-	// Search desired tier, then higher tiers
-	for (let i = desiredIndex; i < TIER_ORDER.length; i++) {
-		const tier = TIER_ORDER[i];
+	const searchOrder = TIER_ORDER.slice(desiredIndex);
+	if (options?.allowLowerTier) searchOrder.push(...TIER_ORDER.slice(0, desiredIndex).reverse());
+	for (const tier of searchOrder) {
 		if (availableTiers[tier]) {
 			return {
 				selectedModel: resolvedModels[tier],

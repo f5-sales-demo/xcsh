@@ -5,6 +5,7 @@ import {
 	type AnyModel,
 	type Api,
 	type AssistantMessageEventStream,
+	abliterationModelManagerOptions,
 	applyCodexInteractionMetadata,
 	applyGeneratedModelPolicies,
 	assertAbliterationModel,
@@ -1015,6 +1016,7 @@ export class ModelRegistry {
 	#providerDiscoveryStates: Map<string, ProviderDiscoveryState> = new Map();
 	#lastCredentialSources: Map<string, ProviderCredentialSource> = new Map();
 	#abliterationRejectedCatalogs = new Map<string, string>();
+	#abliterationCatalogBindings = new WeakMap<ProviderDiscoveryState, string>();
 	#cacheDbPath?: string;
 	#suppressedSelectors: Map<string, number> = new Map();
 	#backgroundRefresh?: Promise<void>;
@@ -2090,7 +2092,7 @@ export class ModelRegistry {
 				: result.stale
 					? "cached"
 					: "ok";
-			this.#providerDiscoveryStates.set(options.providerId, {
+			const state: ProviderDiscoveryState = {
 				provider: options.providerId,
 				status,
 				optional: false,
@@ -2099,7 +2101,10 @@ export class ModelRegistry {
 				checkedAt: strategy === "offline" ? previous?.checkedAt : Date.now(),
 				error: discoveryError,
 				models: models.map(model => model.id),
-			});
+			};
+			this.#providerDiscoveryStates.set(options.providerId, state);
+			if (isAbliterationRoute(options.providerId) && strategy === "online" && !state.stale)
+				this.#abliterationCatalogBindings.set(state, namespace);
 			return models;
 		} catch (error) {
 			const retained =
@@ -2870,6 +2875,18 @@ export class ModelRegistry {
 
 	getProviderDiscoveryState(provider: string): ProviderDiscoveryState | undefined {
 		return this.#providerDiscoveryStates.get(provider);
+	}
+
+	/** Match a session's credential with the one that fetched its live Abliteration catalog. */
+	async getAbliterationCatalogBinding(model: Model<Api>, sessionId: string): Promise<string | undefined> {
+		if (!isAbliterationRoute(model.provider)) return undefined;
+		const state = this.#providerDiscoveryStates.get(model.provider);
+		if (!state?.models.includes(model.id)) return undefined;
+		const binding = this.#abliterationCatalogBindings.get(state);
+		if (!binding) return undefined;
+		const key = await this.getApiKey(model, sessionId);
+		if (!isAuthenticated(key) || state !== this.#providerDiscoveryStates.get(model.provider)) return undefined;
+		if (binding === abliterationModelManagerOptions(model.provider, key).cacheNamespace) return binding;
 	}
 
 	getProviderPickerMetadata(provider: string): ProviderPickerMetadata | undefined {
