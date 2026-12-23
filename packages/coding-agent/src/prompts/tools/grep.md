@@ -23,7 +23,6 @@ Searches files using powerful regex matching.
 </output>
 
 <critical>
-- You **MUST** use Grep when searching for content.
-- You **MUST NOT** invoke `grep` or `rg` via Bash.
+- Use Grep for content searches by default. Use Bash when the operator asks to run `grep` or `rg`, or specifically requests Bash.
 - If the search is open-ended, requiring multiple rounds, you **MUST** use Task tool with explore subagent instead.
 </critical>

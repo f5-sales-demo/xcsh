@@ -15,6 +15,7 @@ describe("system prompt command execution", () => {
 			expect(systemPrompt).toContain("Use the Bash tool and the installed OpenSSH client");
 			expect(systemPrompt).toContain("ssh -o BatchMode=yes user@example.com uptime");
 			expect(systemPrompt).toContain("Keep OpenSSH host-key verification");
+			expect(systemPrompt).not.toContain("use Python or Bash when a specialized tool exists");
 		});
 	}
 
