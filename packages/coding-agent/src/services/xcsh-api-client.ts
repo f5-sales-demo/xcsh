@@ -125,7 +125,7 @@ export class XCSHApiClient {
 	}
 
 	/** Certificate workflow transport. Every request is exact, bounded, and sent once. */
-	async certificateRequest(path: string, signal: AbortSignal, payload?: unknown) {
+	async certificateRequest(path: string, signal: AbortSignal, payload?: unknown, method?: "PUT") {
 		const loadBalancer = /^\/api\/config\/namespaces\/[a-z0-9_.-]+\/http_loadbalancers\/[a-z0-9_.-]+$/;
 		const zone = "/api/config/dns/namespaces/system/dns_zones/";
 		const group = `${zone}[a-z0-9.-]+/rrsets/[a-z0-9_-]+`;
@@ -133,15 +133,19 @@ export class XCSHApiClient {
 		const rrsetRead = new RegExp(`^${group}/[a-z0-9_.-]+/(?:CNAME|TXT)$`);
 		if (
 			path.split("/").some(segment => segment === "." || segment === "..") ||
-			(payload === undefined
-				? !loadBalancer.test(path) && !zoneRead.test(path) && !rrsetRead.test(path)
-				: !new RegExp(`^${group}$`).test(path))
+			(method === "PUT"
+				? !loadBalancer.test(path) || !payload
+				: payload === undefined
+					? !loadBalancer.test(path.replace(/\/get-dns-info$/, "")) &&
+						!zoneRead.test(path) &&
+						!rrsetRead.test(path)
+					: !new RegExp(`^${group}$`).test(path))
 		)
 			throw new Error("Unsupported certificate workflow endpoint.");
 		const requestId = crypto.randomUUID();
 		const response = await this.#jsonOnce(
 			path,
-			payload === undefined ? "GET" : "POST",
+			method ?? (payload === undefined ? "GET" : "POST"),
 			payload,
 			signal,
 			4 * 1024 * 1024,

@@ -13,8 +13,35 @@ import {
 import { namedHttpLoadBalancer } from "./xcsh-api-certificate";
 import { displayApiText } from "./xcsh-api-presentation";
 
+const repairSchema = Type.Union([
+	Type.Object({ kind: Type.Union([Type.Literal("resume"), Type.Literal("restore")]), replacementId: Type.String() }),
+	Type.Object({
+		kind: Type.Literal("static_response"),
+		path: Type.String(),
+		statusCode: Type.Integer(),
+		body: Type.String(),
+	}),
+	Type.Object({ kind: Type.Literal("public_port"), port: Type.Integer() }),
+	Type.Object({ kind: Type.Literal("publish") }),
+	Type.Object({
+		kind: Type.Literal("automatic_https"),
+		port: Type.Integer(),
+		recreate: Type.Optional(Type.Boolean()),
+	}),
+]);
+
 const schema = Type.Object({
-	action: Type.Union([Type.Literal("start"), Type.Literal("check"), Type.Literal("status"), Type.Literal("cancel")]),
+	action: Type.Union([
+		Type.Literal("start"),
+		Type.Literal("check"),
+		Type.Literal("status"),
+		Type.Literal("cancel"),
+		Type.Literal("propose_repair"),
+		Type.Literal("repair_status"),
+	]),
+	repair: Type.Optional(repairSchema),
+	proposalId: Type.Optional(Type.String()),
+	replacementId: Type.Optional(Type.String()),
 	handoffId: Type.Optional(
 		Type.String({ description: "Trusted certificate handoff from a verified xcsh_api create." }),
 	),
@@ -33,7 +60,16 @@ const schema = Type.Object({
 });
 
 type Params = Static<typeof schema>;
-type Details = { summary: string; jobId?: string; certificate?: CertificateResult };
+type Repairs = ReturnType<ReturnType<typeof certificateWorkflow>["repairs"]>;
+type Details = {
+	summary: string;
+	jobId?: string;
+	certificate?: CertificateResult;
+	repair?:
+		| Awaited<ReturnType<Repairs["propose"]>>
+		| ReturnType<Repairs["status"]>
+		| Awaited<ReturnType<Repairs["replacementStatus"]>>;
+};
 type Result = AgentToolResult<Details> & { isError?: boolean };
 export const DOMAIN_CHALLENGE_TOOL = "domain_challenge_pending";
 
@@ -42,7 +78,7 @@ export class DomainChallengePendingTool implements AgentTool<typeof schema, Deta
 	readonly label = "XC certificate verification";
 	readonly parameters = schema;
 	readonly description =
-		"Verify an XC HTTPS automatic certificate. After verified xcsh_api create returns a certificate handoff, call start once unless explicitly asked for create-only. Tell the user when load balancer configuration is saved. Existing valid or duplicate creates end with their CRUD result. For later readiness questions use status for a running job or check once by handoff or exact namespace and name. Results separate XC issuance from public TLS. Propose DNS changes from this tool and use xcsh_api certificateDnsProposalId only after exact human approval.";
+		"Verify an XC HTTPS automatic certificate. After verified xcsh_api create returns a certificate handoff, call start once unless explicitly asked for create-only. Tell the user when load balancer configuration is saved. Existing valid or duplicate creates end with their CRUD result. For later readiness questions use status for a running job or check once by handoff or exact namespace and name. Results separate XC issuance from public TLS. Propose DNS changes from this tool and use xcsh_api certificateDnsProposalId only after exact human approval. Use propose_repair for an explicit listener or static response change, then show its exact preview and wait for the human to enter the approval text. Apply through xcsh_api with certificateRepairProposalId and method PUT. Use repair_status to read the recorded result.";
 
 	constructor(private readonly session: ToolSession) {}
 
@@ -73,6 +109,50 @@ export class DomainChallengePendingTool implements AgentTool<typeof schema, Deta
 		};
 		try {
 			signal?.throwIfAborted();
+			const target =
+				namespace && name
+					? namedHttpLoadBalancer(
+							`/api/config/namespaces/${encodeURIComponent(namespace)}/http_loadbalancers/${encodeURIComponent(name)}`,
+						)
+					: undefined;
+			if (action === "repair_status") {
+				if (params.repair || handoffId || jobId || maxMinutes !== undefined)
+					throw new Error("Use repair status with a proposal or replacement ID.");
+				const repairs = workflow.repairs(snapshot);
+				if (params.replacementId && target && !params.proposalId) {
+					const repair = await repairs.replacementStatus(target, params.replacementId);
+					return result(`Certificate replacement ${repair.stage}`, JSON.stringify(repair, null, 2), { repair });
+				}
+				if (!params.proposalId || params.replacementId || namespace || name) {
+					throw new Error("Provide a proposal ID, or a replacement ID with its exact namespace and name.");
+				}
+				const repair = repairs.status(params.proposalId);
+				if (!repair) throw new Error("Certificate repair proposal unavailable in the active session and XC scope.");
+				return result(
+					`Certificate repair ${repair.outcome?.configuration ?? repair.state}`,
+					JSON.stringify(repair, null, 2),
+					{ repair },
+				);
+			}
+			if (action === "propose_repair") {
+				if (
+					!params.repair ||
+					params.proposalId ||
+					params.replacementId ||
+					handoffId ||
+					!target ||
+					jobId ||
+					maxMinutes !== undefined
+				) {
+					throw new Error("Provide the exact namespace, name and intended repair.");
+				}
+				const repair = await workflow.repairs(snapshot).propose(target, params.repair, signal);
+				return result(`Certificate repair proposed · ${namespace}/${name}`, JSON.stringify(repair, null, 2), {
+					repair,
+				});
+			}
+			if (params.repair || params.proposalId || params.replacementId)
+				throw new Error("Repair parameters require a repair action.");
 			if (action === "status" || action === "cancel") {
 				if (!jobId) throw new Error("Provide the certificate job ID with status or cancel.");
 				const job = workflow.job(snapshot, jobId, { namespace, name, handoffId });
@@ -88,12 +168,6 @@ export class DomainChallengePendingTool implements AgentTool<typeof schema, Deta
 			)
 				throw new Error(
 					"Provide a handoff ID or namespace and name. Only start accepts a budget of 1 to 30 minutes.",
-				);
-			const target =
-				namespace &&
-				name &&
-				namedHttpLoadBalancer(
-					`/api/config/namespaces/${encodeURIComponent(namespace)}/http_loadbalancers/${encodeURIComponent(name)}`,
 				);
 			const reference = workflow.resolve(snapshot, target || undefined, handoffId || undefined);
 			if ((namespace && namespace !== reference.target.namespace) || (name && name !== reference.target.name))

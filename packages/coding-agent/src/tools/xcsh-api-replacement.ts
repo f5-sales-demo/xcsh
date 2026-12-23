@@ -35,21 +35,32 @@ interface Stage {
 	newUid?: string;
 	serviceState?: string;
 	certificateState?: string;
+	certificateRepair?: boolean;
+	restoring?: boolean;
 }
-interface Options {
-	tenantId?: string;
+type Scope = { apiBase: string; contextName?: string; tenantId?: string; resourcePath: string; stateDir?: string };
+type CertificateRepairAuthorization = {
+	id: string;
+	uid: string;
+	resourceVersion: string;
+	originalCreate?: ObjectValue;
+	before?: ObjectValue;
+	recovery?: "resume" | "restore";
+	expectedAbsent?: boolean;
+	expectedStage?: string;
+	expectedRestoring?: boolean;
+	readback?: ObjectValue;
+};
+interface Options extends Scope {
+	certificateRepair?: CertificateRepairAuthorization;
 	fetch?: (url: string, init: RequestInit) => Promise<Response>;
 	contract: MutationContract;
-	apiBase: string;
-	contextName?: string;
-	resourcePath: string;
 	payload: ObjectValue;
 	recreate: boolean;
 	replacementId?: string;
 	headers: Record<string, string>;
 	signal?: AbortSignal;
 	contextMatches: () => boolean;
-	stateDir?: string;
 	createQuota?: CreateQuotaGuard;
 	onCurrentVerified?: (status: number, body: ObjectValue, requestId: string, etag?: string) => void;
 	mergePayload?: (current: ObjectValue) => ObjectValue;
@@ -65,11 +76,12 @@ class ReplacementError extends Error {
 }
 function identity(object: ObjectValue, name: string, namespace: string) {
 	const meta = objectValue(object.metadata);
-	const system = objectValue(object.system_metadata);
+	const system = object.system_metadata ? objectValue(object.system_metadata) : {};
 	if (meta.name !== name || meta.namespace !== namespace)
 		throw new ReplacementError("identity_mismatch", "Readback name or namespace does not match the requested object");
-	const uid = system.uid;
-	const version = object.resource_version ?? system.resource_version;
+	const uid = system.uid ?? meta.uid;
+	const replace = object.replace_form as ObjectValue | undefined;
+	const version = object.resource_version ?? system.resource_version ?? replace?.resource_version;
 	if (typeof uid !== "string" || !uid || typeof version !== "string" || !version)
 		throw new ReplacementError("identity_unavailable", "The existing object must have a UID and resource version");
 	return { uid, version };
@@ -129,23 +141,56 @@ async function writePrivate(file: string, value: unknown) {
 	}
 	await fs.rename(temporary, file);
 }
-export async function checkImmutableMutation(
-	options: Options,
-): Promise<(AgentToolResult<XcshApiToolDetails> & { isError?: boolean }) | undefined> {
-	const { contract, payload, resourcePath } = options;
-	const namespace = decodeURIComponent(resourcePath.split("/").at(-3)!);
-	const name = decodeURIComponent(resourcePath.split("/").at(-1)!);
-	const scope = createHash("sha256")
+function replacementScope(options: Scope) {
+	return createHash("sha256")
 		.update(
 			JSON.stringify([
 				options.apiBase,
 				options.contextName ?? "",
-				resourcePath,
+				options.resourcePath,
 				...(options.tenantId ? [options.tenantId] : []),
 			]),
 		)
 		.digest("hex");
-	const root = options.stateDir ?? path.join(os.homedir(), ".xcsh", "state", "replacements");
+}
+
+function replacementRoot(options: Scope) {
+	return options.stateDir ?? path.join(os.homedir(), ".xcsh", "state", "replacements");
+}
+
+export async function loadCertificateReplacement(options: Scope, id: string) {
+	if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("Invalid replacement ID.");
+	const root = replacementRoot(options);
+	const stage = JSON.parse(await fs.readFile(path.join(root, `${id}.json`), "utf8")) as Stage;
+	if (
+		!stage.certificateRepair ||
+		stage.id !== id ||
+		stage.scope !== replacementScope(options) ||
+		stage.resourcePath !== options.resourcePath ||
+		stage.version !== 1
+	) {
+		throw new Error("Certificate replacement unavailable in this XC scope.");
+	}
+	if (stage.stage === "complete") return { stage };
+	const original = objectValue(JSON.parse(await fs.readFile(path.join(root, `${id}.original`), "utf8")));
+	const desired = objectValue(JSON.parse(await fs.readFile(path.join(root, `${id}.body`), "utf8")));
+	return { stage, original, desired };
+}
+
+function projectCertificateConfiguration(value: ObjectValue, contract: MutationContract) {
+	const writable = objectValue(createBody(value.replace_form ?? value, contract.schema, contract.spec));
+	delete writable.resource_version;
+	return writable;
+}
+
+export async function checkImmutableMutation(
+	options: Options,
+): Promise<(AgentToolResult<XcshApiToolDetails> & { isError?: boolean }) | undefined> {
+	const { contract, payload, resourcePath, certificateRepair } = options;
+	const namespace = decodeURIComponent(resourcePath.split("/").at(-3)!);
+	const name = decodeURIComponent(resourcePath.split("/").at(-1)!);
+	const scope = replacementScope(options);
+	const root = replacementRoot(options);
 	let stage: Stage | undefined;
 	let locked = false;
 	const requestId = randomUUID();
@@ -173,7 +218,7 @@ export async function checkImmutableMutation(
 				}),
 			},
 		],
-		details: { ...detail, status, replacementId: stage?.id, replacementStage: stage?.stage },
+		details: { ...detail, status, replacementId: stage?.id, replacementStage: stage?.stage, replacementCode: code },
 		isError: true,
 	});
 	const save = async () => {
@@ -274,13 +319,55 @@ export async function checkImmutableMutation(
 					"replacement_scope_mismatch",
 					"Replacement ID does not match this context and object",
 				);
-			if (!isDeepStrictEqual(stage.targetSelections, target))
+			if (
+				stage.certificateRepair !== (certificateRepair ? true : undefined) ||
+				(certificateRepair && certificateRepair.id !== stage.id) ||
+				(stage.restoring && certificateRepair?.recovery !== "restore")
+			) {
+				throw new ReplacementError(
+					"replacement_approval_required",
+					"Use a fresh certificate repair approval for this recovery.",
+				);
+			}
+			if (
+				certificateRepair?.recovery &&
+				(stage.stage !== certificateRepair.expectedStage || stage.restoring !== certificateRepair.expectedRestoring)
+			) {
+				throw new ReplacementError(
+					"concurrent_change",
+					"The replacement journal changed after the recovery preview.",
+				);
+			}
+			const expectedSelections =
+				certificateRepair?.recovery === "restore" ? stage.originalSelections : stage.targetSelections;
+			if (!isDeepStrictEqual(expectedSelections, target))
 				throw new ReplacementError(
 					"replacement_target_mismatch",
 					"A resumed replacement must keep its original target type",
 				);
 		}
 		const current = await read();
+		if (certificateRepair?.recovery) {
+			if (
+				certificateRepair.expectedAbsent
+					? current.status !== 404
+					: !current.ok ||
+						!current.object ||
+						!isDeepStrictEqual(identity(current.object, name, namespace), {
+							uid: certificateRepair.uid,
+							version: certificateRepair.resourceVersion,
+						}) ||
+						!isDeepStrictEqual(
+							projectCertificateConfiguration(current.object, contract),
+							certificateRepair.readback,
+						)
+			) {
+				throw new ReplacementError(
+					"concurrent_change",
+					"The named load balancer changed after the recovery preview.",
+				);
+			}
+		}
 		if (!stage) {
 			if (!current.ok || !current.object)
 				throw new ReplacementError(
@@ -308,9 +395,19 @@ export async function checkImmutableMutation(
 					{ currentSelections: source, targetSelections: target },
 				);
 			const old = identity(current.object, name, namespace);
+			if (
+				certificateRepair &&
+				(old.uid !== certificateRepair.uid ||
+					old.version !== certificateRepair.resourceVersion ||
+					!isDeepStrictEqual(projectCertificateConfiguration(current.object, contract), certificateRepair.before))
+			)
+				throw new ReplacementError(
+					"concurrent_change",
+					"The approved load balancer configuration changed. No DELETE was sent.",
+				);
 			stage = {
 				version: 1,
-				id: randomUUID(),
+				id: certificateRepair?.id ?? randomUUID(),
 				scope,
 				resourcePath,
 				name,
@@ -320,6 +417,7 @@ export async function checkImmutableMutation(
 				originalSelections: source,
 				targetSelections: target,
 				stage: "prepared",
+				...(certificateRepair && { certificateRepair: true }),
 			};
 		} else if (!options.recreate)
 			return result("replacement_pending", "Resume requires onImmutableSelectionChange: recreate");
@@ -336,9 +434,15 @@ export async function checkImmutableMutation(
 			base = objectValue(JSON.parse(await fs.readFile(bodyPath, "utf8")));
 		}
 
-		await writePrivate(bodyPath, base);
-		await save();
-		const body = mergeObject(base, payload);
+		if (!certificateRepair) {
+			await writePrivate(bodyPath, base);
+			await save();
+		}
+		const restoring = certificateRepair?.recovery === "restore";
+		const originalPath = path.join(root, `${stage.id}.original`);
+		const body = restoring
+			? objectValue(JSON.parse(await fs.readFile(originalPath, "utf8")))
+			: mergeObject(base, payload);
 		for (const [i, g] of contract.groups.entries()) {
 			const owner = valueAt(body, g.path);
 			for (const member of g.members) delete owner[member];
@@ -364,7 +468,40 @@ export async function checkImmutableMutation(
 		contract.groups.forEach(g => {
 			selectedMember(projected, g);
 		});
-		await writePrivate(bodyPath, projected);
+		if (certificateRepair && !options.replacementId) {
+			const original = certificateRepair.originalCreate;
+			const fresh = objectValue(
+				createBody(current.object?.create_form ?? current.object, contract.createSchema, contract.spec),
+			);
+			delete fresh.resource_version;
+			if (
+				!original ||
+				!isDeepStrictEqual(original, fresh) ||
+				validateBody(original, contract.createSchema, contract.spec).length
+			) {
+				throw new ReplacementError(
+					"restore_configuration_unverified",
+					"XC did not confirm recoverable original settings. No DELETE was sent.",
+				);
+			}
+			await writePrivate(originalPath, original);
+		}
+		if (!restoring) await writePrivate(bodyPath, projected);
+		if (restoring) {
+			const reconcile =
+				stage.restoring && current.ok && !!current.object && ["creating", "verifying"].includes(stage.stage);
+			if (!reconcile) {
+				// Restore only after independently proving absence. Never delete a new occupant.
+				if (current.status !== 404 || !["deleting", "absent", "creating"].includes(stage.stage)) {
+					throw new ReplacementError(
+						"restore_requires_absence",
+						"Restoration requires a verified absent name and an incomplete replacement.",
+					);
+				}
+				stage.restoring = true;
+				stage.stage = "absent";
+			}
+		}
 		await save();
 		if (stage.stage === "prepared" || stage.stage === "deleting") {
 			if (current.status === 404 && stage.stage === "deleting") {
@@ -442,6 +579,12 @@ export async function checkImmutableMutation(
 					? { status: 404, ok: false, object: undefined }
 					: await read();
 			if (observed.ok && observed.object) {
+				if (stage.certificateRepair && stage.stage === "absent") {
+					throw new ReplacementError(
+						"replacement_identity_mismatch",
+						"Another object appeared before the approved create. No write was sent.",
+					);
+				}
 				const newIdentity = identity(observed.object, name, namespace);
 				if (
 					newIdentity.uid === stage.originalUid ||
@@ -474,11 +617,12 @@ export async function checkImmutableMutation(
 				stage.certificateState = typeof certificateState === "string" ? certificateState : undefined;
 				await save();
 				if (
-					typeof service !== "string" ||
-					!/^(?:VIRTUAL_HOST_READY|READY|ACTIVE|RUNNING)$/i.test(service) ||
-					(automatic &&
-						certificateState !== undefined &&
-						!/^(?:CertificateIssued|AutoCertIssued|CertificateValid)$/i.test(String(certificateState)))
+					!stage.certificateRepair &&
+					(typeof service !== "string" ||
+						!/^(?:VIRTUAL_HOST_READY|READY|ACTIVE|RUNNING)$/i.test(service) ||
+						(automatic &&
+							certificateState !== undefined &&
+							!/^(?:CertificateIssued|AutoCertIssued|CertificateValid)$/i.test(String(certificateState))))
 				) {
 					await pause(attempt);
 					continue;
@@ -486,13 +630,16 @@ export async function checkImmutableMutation(
 				stage.stage = "complete";
 				await save();
 				await fs.rm(bodyPath, { force: true });
+				if (stage.certificateRepair) await fs.rm(path.join(root, `${stage.id}.original`), { force: true });
 				return {
 					content: [
 						{
 							type: "text",
 							text: JSON.stringify({
 								code: "replacement_complete",
-								message: `Recreated ${name} in ${namespace}. Verified target type, new UID, and service state. The cutover caused downtime and may have changed the VIP.`,
+								message: stage.certificateRepair
+									? `Verified the recreated configuration and new UID for ${name} in ${namespace}.`
+									: `Recreated ${name} in ${namespace}. Verified target type, new UID, and service state. The cutover caused downtime and may have changed the VIP.`,
 								replacementId: stage.id,
 								originalUid: stage.originalUid,
 								newUid: stage.newUid,
@@ -507,6 +654,7 @@ export async function checkImmutableMutation(
 						method: "POST",
 						replacementId: stage.id,
 						replacementStage: stage.stage,
+						replacementUid: stage.newUid,
 						mutationVerb: "Created",
 						createOutcome: {
 							outcome: "created",
@@ -541,12 +689,27 @@ export async function checkImmutableMutation(
 			stage.stage = "creating";
 			await save();
 			let created: Awaited<ReturnType<typeof read>>;
+			if (stage.certificateRepair) {
+				const last = await read();
+				if (last.status !== 404)
+					throw new ReplacementError(
+						"replacement_identity_mismatch",
+						"The named object appeared before the approved POST.",
+					);
+			}
 			try {
 				postAttempted = true;
 				created = await read("POST", projected);
 			} catch {
 				await pause(attempt);
 				continue;
+			}
+			if (stage.certificateRepair && !created.ok && [409, 422].includes(created.status)) {
+				return result(
+					"replacement_create_conflict",
+					"XC rejected the approved creation. Inspect the conflicting hostname or configuration before requesting recovery.",
+					created.status,
+				);
 			}
 			if (created.ok && typeof (created.object?.system_metadata as ObjectValue)?.uid === "string") {
 				stage.newUid = (created.object!.system_metadata as ObjectValue).uid as string;

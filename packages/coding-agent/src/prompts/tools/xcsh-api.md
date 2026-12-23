@@ -329,3 +329,5 @@ resource "xcsh_virtual_site" "vsite" {
 `terraform import xcsh_http_loadbalancer.lb <namespace>/<lb-name>`
 `terraform import xcsh_virtual_site.vsite <namespace>/<vsite-name>`
 `terraform import xcsh_site_mesh_group.smg system/<smg-name>`
+
+For a certificate configuration repair, use `domain_challenge_pending` with `propose_repair`, the exact namespace and name, and the explicitly requested change. Show the preview and approval phrase. After the human enters that exact phrase, use PUT with only `certificateRepairProposalId`. Report configuration, XC issuance, and public TLS separately.
