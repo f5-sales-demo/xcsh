@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "10b548396c609ccc8d21c27e71708ae34584d30c",
+  "revision": "958bcafda865f1a80f5f57e17a3529aed0794037",
   "fingerprint": "c9eddd448d450edf92c077117bd0804323e7e15160a07bff1e9cf9799001c06f",
   "counts": {
     "total": 279,
@@ -6307,6 +6307,7 @@
       "testCandidates": [
         "packages/coding-agent/test/abliteration-provider.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
+        "packages/coding-agent/test/connected-provider-reload.test.ts",
         "packages/coding-agent/test/gpt-61-sol-config.test.ts",
         "packages/coding-agent/test/gpt-61-terra-catalog.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",

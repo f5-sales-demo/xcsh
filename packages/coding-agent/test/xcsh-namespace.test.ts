@@ -210,12 +210,14 @@ describe("namespace commands and inventory", () => {
 				.render(80)
 				.map(line => Bun.stripANSI(line))
 				.join("\n");
-		expect(render()).toContain("default · Built-in · Current");
+		picker.handleInput("\x1b[B");
+		expect(render()).toContain("default · Current · Built-in");
 		picker.handleInput("app");
 		expect(render()).toContain("app");
-		expect(render()).not.toContain("shared · Built-in");
+		expect(render()).not.toContain("shared");
 		picker.handleInput("\x1b");
 		expect(done).not.toHaveBeenCalled();
+		picker.handleInput("\x1b[B");
 		expect(render()).toContain("shared · Built-in");
 		picker.handleInput("\x1b");
 		expect(done).toHaveBeenCalledTimes(1);
@@ -268,7 +270,7 @@ describe("verified namespace selection", () => {
 		expect(reads).toHaveBeenCalledTimes(2);
 		expect(h.selected).not.toHaveBeenCalled();
 		expect(h.journal).not.toHaveBeenCalled();
-		expect(h.errors).toHaveBeenCalledWith(expect.stringContaining("reopen /namespace"));
+		expect(h.errors).toHaveBeenCalledWith(expect.stringContaining("refresh the namespace list"));
 	});
 
 	it("rejects a different exact object and discards readback across tenant changes", async () => {

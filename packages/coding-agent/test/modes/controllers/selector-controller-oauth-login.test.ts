@@ -139,6 +139,11 @@ describe("SelectorController native login lifecycle", () => {
 
 		expect(review).toContain("Review provider sign-in");
 		expect(login).not.toHaveBeenCalled();
+		expect(editorContainer.children[0]).toBe(selector);
+		expect(renderVisible(editorContainer.children, 80)).toContain("Search providers: google-antigravity");
+		selector.handleInput?.("\x1b");
+		expect(editorContainer.children[0]).toBe(selector);
+		selector.handleInput?.("\x1b");
 		expect(editorContainer.children[0]).toBe(ctx.editor);
 		expect(emit).toHaveBeenCalledWith({ type: "user_prompt_end", kind: "select" });
 	});
@@ -199,13 +204,14 @@ describe("SelectorController native login lifecycle", () => {
 
 		new SelectorController(ctx).showModelSelector();
 		const modelResults = screen();
-		expect(modelResults).toContain("Model providers");
-		key("\x1b[B");
+		expect(modelResults).toContain("Model families");
+		key("\t");
 		key("\r");
 		expect(screen()).toContain("Add provider…");
+		key("\t");
 		key("\r");
 		expect(screen()).toContain("Connect a provider");
-		expect(screen()).toContain("Search providers (1/");
+		expect(screen()).toContain("Search providers:");
 		type("abli");
 		const catalog = editorContainer.children[0];
 		key("\r");
@@ -214,8 +220,7 @@ describe("SelectorController native login lifecycle", () => {
 		key("\x1b");
 		await Bun.sleep(0);
 		expect(editorContainer.children[0]).toBe(catalog);
-		expect(screen()).toContain("Search providers (1/1)");
-		expect(screen()).toContain("abli");
+		expect(screen()).toContain("Search providers: abli");
 
 		key("\r");
 		await Bun.sleep(0);
@@ -872,8 +877,9 @@ describe("SelectorController ChatGPT device login", () => {
 			await loginPromise;
 			await Bun.sleep(0);
 			const review = renderVisible(editorContainer.children, 96);
-			expect(review).toContain("OpenAI · ChatGPT Plus/Pro");
-			expect(review).toContain("Apply to this conversation and save as default");
+			expect(review).toContain("ChatGPT Plus/Pro");
+			expect(review).toContain("Enter: apply and save");
+			expect(review).toContain("openai-codex/gpt-6-sol");
 			editorContainer.children[0]?.handleInput?.("\x1b");
 			expect(editorContainer.children[0]).toBe(editor);
 			expect(applyModelFamily).not.toHaveBeenCalled();
