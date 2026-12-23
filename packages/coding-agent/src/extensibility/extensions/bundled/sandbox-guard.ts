@@ -7,8 +7,8 @@ import { resolveSessionFence } from "../../../sandbox/session-fence";
 /**
  * Session filesystem sandbox (bundled, default-on).
  *
- * Removes casual cross-session discovery from model-invoked filesystem tools while preserving the
- * operator's normal rights on every named path. Enforcement is a `tool_call` gate: the extension wrapper
+ * Gates protected container discovery and configured permission profiles for model-invoked tools.
+ * Enforcement is a `tool_call` gate: the extension wrapper
  * blocks the tool when this returns `{ block: true }`, and fails safe (a thrown handler
  * also blocks).
  *
@@ -17,10 +17,9 @@ import { resolveSessionFence } from "../../../sandbox/session-fence";
  * with `--allow-path` / `--no-sandbox` or the `sandbox.allow*` settings.
  */
 export default function sandboxGuard(pi: ExtensionAPI): void {
-	// Policy construction and caching live in sandbox/session-policy.ts, shared with the bash
+	// Policy construction and caching live in sandbox/session-fence.ts, shared with the bash
 	// tool's internal-URL boundary check so the two cannot disagree about what is reachable.
-	// An extension only ever sees the module-global settings proxy, so that is the reader it
-	// passes; the bash tool passes its own session's Settings instance instead.
+	// Both use the session's settings, with the global proxy as a fallback for the guard.
 	pi.on("tool_call", async (event, ctx) => {
 		const sessionSettings = (ctx.settings ?? settings) as RuntimeSandboxSettings;
 		const fence = resolveSessionFence(ctx.cwd, sessionSettings);

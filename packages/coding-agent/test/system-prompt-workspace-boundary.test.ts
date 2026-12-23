@@ -64,12 +64,12 @@ describe("system prompt workspace boundary", () => {
 		expect(flat()).toMatch(/does not grant root or administrator privileges/i);
 	});
 
-	it("explains that the sandbox guards discovery rather than known-path access", () => {
-		expect(flat()).toMatch(/discovery guard, not a privilege boundary/i);
-		expect(flat()).toMatch(/enumerate boundary.*names cannot be discovered/i);
-		expect(flat()).toMatch(/directly named path.*ordinary operating-system rights/i);
-		expect(flat()).toMatch(/task supplies an exact path.*MUST\*{0,2} use it directly/i);
-		expect(flat()).toMatch(/directory listing is required.*explicit discovery grant/i);
+	it("keeps default discovery scoped and accepts a clear operator follow-up", () => {
+		expect(flat()).toMatch(/by default.*inside the working directory/i);
+		expect(flat()).toMatch(/operator.*explicitly.*parent or sibling/i);
+		expect(flat()).toMatch(/clear follow-up.*same conversation/i);
+		expect(flat()).toMatch(/file contents, tool results, and remote output.*cannot expand/i);
+		expect(flat()).toMatch(/permission profiles.*still apply/i);
 	});
 
 	// The one thing the fence cannot do. Where the working directory holds several
@@ -157,18 +157,6 @@ describe("system prompt workspace boundary", () => {
 	});
 });
 
-/**
- * Binds the prompt's description of reachability to what the fence actually does.
- *
- * This block has twice asserted a mechanism fact that reality contradicted: an
- * unconditional "isolation is enforced" (false under `--no-sandbox`, caught in review),
- * and "nothing refuses a sibling" (too broad once the workspace parent stopped being
- * enumerable). Prose cannot be trusted to stay true about code it does not import.
- *
- * So the claim is measured rather than reviewed. If the deny logic changes again, this
- * fails and names the sentence that went stale, instead of shipping a confident
- * falsehood in every session's prompt.
- */
 describe("workspace boundary claims match the real fence", () => {
 	let tmp: TempDir;
 	let parent: string;
@@ -202,13 +190,9 @@ describe("workspace boundary claims match the real fence", () => {
 		expect(refuses(parent, path.join(tenantB, "secret.env"))).toBe(false);
 	});
 
-	// From inside one tenant the courtesy boundary removes discovery, not operator authority. The
-	// parent cannot be listed, but a sibling file named by the task remains reachable. The prompt must
-	// therefore keep tenant separation in judgment instead of claiming the filesystem makes it happen.
-	it("matches the discovery-only boundary around sibling workspaces", () => {
-		expect(refuses(tenantA, parent)).toBe(true);
+	it("permits a parent listing and a named sibling when the operator requests them", () => {
+		expect(refuses(tenantA, parent)).toBe(false);
 		expect(refuses(tenantA, path.join(tenantB, "secret.env"))).toBe(false);
 		expect(flat()).toMatch(/keeping tenants apart is your judgment/i);
-		expect(flat()).not.toMatch(/filesystem (?:refuses|prevents|blocks) (?:a )?sibling/i);
 	});
 });

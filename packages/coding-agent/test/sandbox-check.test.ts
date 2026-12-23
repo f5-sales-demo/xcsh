@@ -120,6 +120,7 @@ function assertHealthyReport(report: SandboxCheckReport): void {
 	expect(report.summary.errors).toBe(0);
 	expect(report.checks).toHaveLength(17);
 	expect(report.checks).toContainEqual({ name: "structured tools share the boundary", status: "PASS" });
+	expect(report.checks).toContainEqual({ name: "ordinary workspace parent can be enumerated", status: "PASS" });
 	expect(report.checks).toContainEqual({ name: "Bash grep pattern remains data (#2931)", status: "PASS" });
 	expect(report.checks).toContainEqual({ name: "Bash Python heredoc remains data (#2931)", status: "PASS" });
 	expect(report.checks).toContainEqual({ name: "cwd resets across tool calls", status: "PASS" });
@@ -137,7 +138,10 @@ function assertHealthyReport(report: SandboxCheckReport): void {
 		expect(report.summary).toEqual({ passed: 17, failed: 0, errors: 0, skipped: 0 });
 		expect(report.checks).toContainEqual({ name: "account container cannot be enumerated", status: "PASS" });
 		expect(report.checks).toContainEqual({ name: "named other account remains reachable", status: "PASS" });
-		expect(report.checks).toContainEqual({ name: "explicit grant restores parent enumeration", status: "PASS" });
+		expect(report.checks).toContainEqual({
+			name: "explicit grant restores private-store enumeration",
+			status: "PASS",
+		});
 	}
 }
 
@@ -227,7 +231,7 @@ it("rejects launch flags on either side of the installed sandbox subcommand with
 			expect(message).toContain("Launch flags --no-sandbox, --allow-path apply to an agent session");
 			expect(message).toContain("not to `sandbox check`");
 			expect(message).toContain("Run `xcsh sandbox check` without launch flags");
-			expect(message).toContain("explicit grant restores parent enumeration");
+			expect(message).toContain("explicit grant restores private-store enumeration");
 			expect(message).toContain("Command exited with code 2");
 			expect(message).not.toContain("Uncaught Exception");
 			expect(message).not.toContain("realpathSync");

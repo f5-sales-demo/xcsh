@@ -231,12 +231,8 @@ describe("containment enforced inside the shell", () => {
 	});
 });
 
-/**
- * Glob expansion runs in the agent's own process, not in a confined child, so the OS layer does not
- * cover it. Verified before the fix: `echo ../*` disclosed a sibling checkout's name. Contents were
- * always protected — a name is a smaller leak than a file, and still one the session should not have.
- */
-describe("glob expansion does not disclose names outside the fence", () => {
+/** Brush applies protected-container rules when expanding globs in-process. */
+describe("glob expansion honors a protected container", () => {
 	let base: string;
 	let workspace: string;
 	let wire: {
@@ -253,7 +249,7 @@ describe("glob expansion does not disclose names outside the fence", () => {
 		fs.mkdirSync(workspace);
 		fs.mkdirSync(path.join(base, "SIBLING-MARKER"));
 		fs.writeFileSync(path.join(workspace, "mine.txt"), "x");
-		const fence = buildContainmentFence({ workspace });
+		const fence = buildContainmentFence({ workspace, leakRoots: [base] });
 		wire = {
 			allow: [...fence.allow],
 			allowReadOnly: [...fence.allowReadOnly],
@@ -273,7 +269,7 @@ describe("glob expansion does not disclose names outside the fence", () => {
 		return out;
 	}
 
-	it("hides a sibling's name from a glob that reaches outside", async () => {
+	it("hides entries of a protected parent from a glob", async () => {
 		expect(await glob("echo ../*")).not.toContain("SIBLING-MARKER");
 		expect(await glob("echo ../SIB*")).not.toContain("SIBLING-MARKER");
 	});

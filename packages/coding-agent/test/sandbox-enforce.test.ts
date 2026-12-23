@@ -80,31 +80,34 @@ describe("evaluateToolCall", () => {
 		expect(check("ast_grep", { path: "/work/custB" }).block).toBe(true);
 	});
 
-	it("blocks parent enumeration without blocking a named sibling file", () => {
+	it("allows ordinary parent enumeration and still blocks an independently protected listing", () => {
 		const home = fs.realpathSync(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "xcsh-enumerate-")));
 		const parent = path.join(home, "customers");
 		const workspace = path.join(parent, "example-a");
 		const sibling = path.join(parent, "example-b");
+		const privateStore = path.join(parent, "sessions");
 		fs.mkdirSync(parent);
 		fs.mkdirSync(workspace);
 		fs.mkdirSync(sibling);
+		fs.mkdirSync(privateStore);
 		fs.symlinkSync("..", path.join(workspace, "parent-link"));
 		const namedFile = path.join(sibling, "context.md");
 		fs.writeFileSync(namedFile, "context");
 		try {
-			const fence = buildContainmentFence({ workspace, home });
+			const fence = buildContainmentFence({ workspace, home, leakRoots: [privateStore] });
 			const evaluate = (toolName: string, input: Record<string, unknown>) =>
 				evaluateToolCall({ toolName, input, cwd: workspace, fence });
 
-			const directoryRead = evaluate("read", { file_path: parent });
+			expect(evaluate("read", { file_path: ".." }).block).toBe(false);
+			const directoryRead = evaluate("read", { file_path: privateStore });
 			expect(directoryRead.block).toBe(true);
 			expect(directoryRead.reason).toContain("enumerate boundary");
-			expect(directoryRead.reason).toMatch(/listing names, not general filesystem access/i);
-			expect(directoryRead.reason).toMatch(/exact path.*task names directly/i);
-			expect(evaluate("read", { file_path: path.join(workspace, "parent-link") }).block).toBe(true);
+			expect(directoryRead.reason).toContain("filesystem listing restriction");
+			expect(directoryRead.reason).toContain("explicit read grant");
+			expect(evaluate("read", { file_path: path.join(workspace, "parent-link") }).block).toBe(false);
 			expect(evaluate("read", { file_path: namedFile }).block).toBe(false);
-			expect(evaluate("grep", { pattern: "context", path: parent }).block).toBe(true);
-			expect(evaluate("ast_edit", { path: parent }).block).toBe(true);
+			expect(evaluate("grep", { pattern: "context", path: parent }).block).toBe(false);
+			expect(evaluate("ast_edit", { path: parent }).block).toBe(false);
 		} finally {
 			fs.rmSync(home, { recursive: true, force: true });
 		}
@@ -518,11 +521,10 @@ describe("evaluateToolCall with a symlinked working directory (#2312)", () => {
 		expect(checkAt(cwd, { path: "brand-new.ts" }, "write").block).toBe(false);
 	});
 
-	it("still blocks parent enumeration from a symlinked cwd", () => {
+	it("allows parent enumeration from a symlinked cwd", () => {
 		const cwd = symlinkedCwd();
 		const parent = path.dirname(fs.realpathSync(cwd));
-		expect(checkAt(cwd, { path: parent }).block).toBe(true);
-		// The deny is exact and does not revoke operator authority over a named child.
+		expect(checkAt(cwd, { path: parent }).block).toBe(false);
 		expect(checkAt(cwd, { path: "../elsewhere/secret.json" }).block).toBe(false);
 	});
 });

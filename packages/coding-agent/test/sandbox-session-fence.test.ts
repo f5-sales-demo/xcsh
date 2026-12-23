@@ -55,20 +55,20 @@ describe("resolveSessionFence", () => {
 		expect(resolveSessionFence(mine, reader({ "sandbox.enabled": false }))).toBeUndefined();
 	});
 
-	it("keeps parent discovery closed when the setting cannot be read", () => {
+	it("keeps private-store discovery closed when the setting cannot be read", () => {
 		const { mine, theirs } = tenants("throw");
 		const fence = resolveSessionFence(mine, throwingReader);
 		expect(fence).toBeDefined();
-		expect(fenceVerdict(fence!, path.dirname(mine), "enumerate")).toBe("deny");
+		expect(fenceVerdict(fence!, resolveEquivalentPath(getSessionsDir()), "enumerate")).toBe("deny");
 		expect(fenceVerdict(fence!, path.join(theirs, "x"), "read")).toBe("allow");
 	});
 
-	it("denies neighbour discovery while named paths and the workspace work", () => {
+	it("allows an ordinary parent listing and named paths in either workspace", () => {
 		const { mine, theirs } = tenants("basic");
 		const fence = resolveSessionFence(mine, reader({}))!;
 		expect(fenceVerdict(fence, path.join(mine, "notes.md"), "read")).toBe("allow");
 		expect(fenceVerdict(fence, path.join(mine, "out.ts"), "write")).toBe("allow");
-		expect(fenceVerdict(fence, path.dirname(mine), "enumerate")).toBe("deny");
+		expect(fenceVerdict(fence, path.dirname(mine), "enumerate")).toBe("allow");
 		expect(fenceVerdict(fence, path.join(theirs, "notes.md"), "read")).toBe("allow");
 	});
 
@@ -148,11 +148,11 @@ describe("resolveSessionFence", () => {
 
 	it("rebuilds when an allow-list is widened mid-session", () => {
 		const { mine } = tenants("widen");
-		const parent = path.dirname(mine);
+		const store = resolveEquivalentPath(getSessionsDir());
 		const before = resolveSessionFence(mine, reader({}))!;
-		const after = resolveSessionFence(mine, reader({ "sandbox.allowRead": [parent] }))!;
-		expect(fenceVerdict(before, parent, "enumerate")).toBe("deny");
-		expect(fenceVerdict(after, parent, "enumerate")).toBe("allow");
+		const after = resolveSessionFence(mine, reader({ "sandbox.allowRead": [store] }))!;
+		expect(fenceVerdict(before, store, "enumerate")).toBe("deny");
+		expect(fenceVerdict(after, store, "enumerate")).toBe("allow");
 	});
 
 	// The bash tool passes its artifacts dir here rather than building a second fence of its own, which

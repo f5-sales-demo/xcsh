@@ -39,6 +39,8 @@ Working directory: {{cwd}}
 
 %%WORKSPACE_BOUNDARY%%
 
+{{{commandExecution}}}
+
 %%START_FOLDER%%
 
 {{{questionPolicy}}}

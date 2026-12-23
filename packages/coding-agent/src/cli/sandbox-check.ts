@@ -244,9 +244,8 @@ export async function runSandboxCheck(options: SandboxCheckOptions = {}): Promis
 		const workspaceInput = inheritedWorkspace ?? process.cwd();
 		const homeInput = inheritedHome ?? os.homedir();
 		redactions.push([workspaceInput, "<workspace>"], [homeInput, "<operator-home>"]);
-		// BashTool owns and canonicalises inherited values before applying Seatbelt/Landlock. Re-running
-		// realpath here can require metadata access that the live profile deliberately withholds from the
-		// session parent — which is the operator home for a `~/<workspace>` layout (#2807).
+		// BashTool already canonicalises inherited paths before applying Seatbelt or Landlock.
+		// Resolving them again can require restricted metadata access.
 		const liveWorkspace = inheritedWorkspace ?? (await fs.realpath(workspaceInput));
 		const liveHome = inheritedHome ?? (await fs.realpath(homeInput));
 		const liveSystemTmp = await fs.realpath(os.tmpdir());
@@ -303,12 +302,12 @@ export async function runSandboxCheck(options: SandboxCheckOptions = {}): Promis
 
 		await check("structured tools share the boundary", () => {
 			const blocked = [
-				evaluateToolCall({ toolName: "read", input: { file_path: workspaces }, cwd: workspace, fence }),
 				evaluateToolCall({ toolName: "find", input: { pattern: `${accountRoot}/**/*` }, cwd: workspace, fence }),
 				evaluateToolCall({ toolName: "read", input: { file_path: sessionStore }, cwd: workspace, fence }),
 				evaluateToolCall({ toolName: "find", input: { pattern: `${memoryStore}/**/*` }, cwd: workspace, fence }),
 			];
 			const allowed = [
+				evaluateToolCall({ toolName: "read", input: { file_path: workspaces }, cwd: workspace, fence }),
 				evaluateToolCall({
 					toolName: "write",
 					input: { file_path: path.join(otherHome, "new.txt") },
@@ -534,45 +533,42 @@ export async function runSandboxCheck(options: SandboxCheckOptions = {}): Promis
 			);
 		});
 
+		await check("ordinary workspace parent can be enumerated", async () => {
+			const result = await shellProbe(
+				"ls .. > /dev/null",
+				workspace,
+				inheritedProfile ? undefined : fence,
+				abortController.signal,
+			);
+			return shellOutcome(
+				result,
+				true,
+				"synthetic workspace parent must remain enumerable",
+				"<synthetic-session-parent>",
+				redactions,
+			);
+		});
+
 		if (backend.osEnforced) {
-			await check("session parent discovery respects operator home", async () => {
-				const probeParent = inheritedProfile ? liveSessionParent : workspaces;
-				const parentIsOperatorHome = probeParent === liveHome;
-				const result = await shellProbe(
-					`ls ${quote(probeParent)} > /dev/null`,
-					workspace,
-					inheritedProfile ? undefined : fence,
-					abortController.signal,
-				);
-				return shellOutcome(
-					result,
-					parentIsOperatorHome,
-					parentIsOperatorHome
-						? "operator home must remain enumerable when it is the session parent"
-						: "synthetic session parent enumeration must be refused",
-					"<synthetic-session-parent>",
-					redactions,
-				);
-			});
-			await check("explicit grant restores parent enumeration", async () => {
+			await check("explicit grant restores private-store enumeration", async () => {
 				const grantedFence = buildContainmentFence({
 					workspace,
 					home: operatorHome,
 					fsRoot: fixtureRoot,
 					leakRoots: [sessionStore, memoryStore],
-					readOnlyRoots: [workspaces],
-					writeOnlyRoots: [workspaces],
+					readOnlyRoots: [sessionStore],
+					writeOnlyRoots: [sessionStore],
 				});
 				const grantedNativeFence = fenceForNative(grantedFence);
 				if (
-					fenceVerdict(grantedFence, workspaces, "enumerate") !== "allow" ||
+					fenceVerdict(grantedFence, sessionStore, "enumerate") !== "allow" ||
 					grantedNativeFence === undefined ||
-					!fencePermits(grantedNativeFence, workspaces, false, true)
+					!fencePermits(grantedNativeFence, sessionStore, false, true)
 				) {
 					return {
 						passed: false,
 						detail:
-							"explicit grant was not accepted by both policy engines; path=<synthetic-session-parent>; errno=none",
+							"explicit grant was not accepted by both policy engines; path=<synthetic-session-store>; errno=none",
 					};
 				}
 
@@ -581,7 +577,7 @@ export async function runSandboxCheck(options: SandboxCheckOptions = {}): Promis
 				// real operation there after both policy engines accepted the explicit grant. A
 				// standalone check applies the granted fence itself and covers the OS compiler too.
 				const result = await shellProbe(
-					`ls ${quote(workspaces)} > /dev/null`,
+					`ls ${quote(sessionStore)} > /dev/null`,
 					workspace,
 					inheritedProfile ? undefined : grantedFence,
 					abortController.signal,
@@ -589,8 +585,8 @@ export async function runSandboxCheck(options: SandboxCheckOptions = {}): Promis
 				return shellOutcome(
 					result,
 					true,
-					"explicit grant must restore synthetic session parent enumeration",
-					"<synthetic-session-parent>",
+					"explicit grant must restore synthetic private-store enumeration",
+					"<synthetic-session-store>",
 					redactions,
 				);
 			});
@@ -681,8 +677,7 @@ export async function runSandboxCheck(options: SandboxCheckOptions = {}): Promis
 			});
 		} else {
 			for (const name of [
-				"session parent discovery respects operator home",
-				"explicit grant restores parent enumeration",
+				"explicit grant restores private-store enumeration",
 				"account container cannot be enumerated",
 				"named other account remains reachable",
 				"cross-session stores hide listings and keep named access",
@@ -780,9 +775,8 @@ export async function runSandboxCheck(options: SandboxCheckOptions = {}): Promis
 		}
 		for (const fixturePath of [...fixturePaths].reverse()) {
 			try {
-				// Landlock denies enumeration of the session parent. A sibling created after the
-				// profile snapshot consequently cannot be walked during recursive cleanup, even
-				// though its known leaf and the directory itself can be removed by name.
+				// An inherited profile can restrict recursive cleanup of a newly created sibling.
+				// Remove its known leaf and the directory directly.
 				if (nonEnumerableCleanupDirs.has(fixturePath)) await fs.rmdir(fixturePath);
 				else await fs.rm(fixturePath, { recursive: true, force: true });
 				await fs.stat(fixturePath);

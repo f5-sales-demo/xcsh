@@ -1,4 +1,4 @@
-Runs commands on remote hosts.
+Runs commands on remote hosts listed in the managed SSH configuration.
 
 <instruction>
 You **MUST** build commands from the reference below
@@ -7,7 +7,7 @@ You **MUST** build commands from the reference below
 <commands>
 **linux/bash, linux/zsh, macos/bash, macos/zsh** — Unix-like:
 - Files: `ls`, `cat`, `head`, `tail`, `grep`, `find`
-- System: `ps`, `top`, `df`, `uname` (all), `free` (Linux only)
+- System: `uptime`, `ps`, `top`, `df`, `uname` (all), `free` (Linux only)
 - Navigation: `cd`, `pwd`
 **windows/bash, windows/sh** — Windows Unix layer (WSL, Cygwin, Git Bash):
 - Files/System/Navigation: same as Unix-like above, minus `free`
@@ -38,7 +38,7 @@ Command: `tasklist /v`
 </example>
 
 <example name="macos">
-Task: Get system info on "macbook"
+Task: Check uptime on "macbook"
 Host: macbook (10.0.0.20) | macos/zsh
-Command: `uname -a && sw_vers`
+Command: `uptime`
 </example>
