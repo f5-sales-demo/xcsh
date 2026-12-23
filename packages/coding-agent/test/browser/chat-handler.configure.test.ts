@@ -1,17 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { ChatHandler } from "../../src/browser/chat-handler";
 import type { BridgeServer } from "../../src/browser/extension-bridge";
+import type { ModelFamilyId } from "../../src/routing/model-families";
 import type { AgentSession } from "../../src/session/agent-session";
 
-/**
- * `configure` frame wiring tests for `ChatHandler` (runtime provider configuration,
- * mirroring the `set_host_tools` precedent #2046).
- *
- * A fake `BridgeServer` captures every `send()` frame and drives the inbound
- * `onMessage` path. A stub `AgentSession` exposes a fake `modelRegistry`
- * (registerProvider / find / authStorage.setRuntimeApiKey) plus `setModel`, so the
- * test can assert the session-only, non-persistent provider swap and the ack/nack.
- */
 class FakeBridgeServer {
 	readonly serveKind: "browser" | "office";
 	readonly clientHost: "excel" | null;
@@ -42,83 +34,40 @@ class FakeBridgeServer {
 	}
 }
 
-interface RegisterProviderCall {
-	providerName: string;
-	config: Record<string, unknown>;
-	sourceId?: string;
-}
-
-class FakeModelRegistry {
-	registerProviderCalls: RegisterProviderCall[] = [];
-	runtimeApiKeys: Array<{ provider: string; apiKey: string }> = [];
-	// The models this registry can resolve, including current and legacy internal routes.
-	models: Array<{ provider: string; id: string; api?: string }> = [
-		{ provider: "litellm", id: "gpt-6-luna" },
-		{ provider: "litellm", id: "gpt-6-sol" },
-		{ provider: "litellm", id: "gpt-6-astra" },
-		{ provider: "litellm", id: "gpt-5.6-sol", api: "openai-completions" },
-		{ provider: "litellm", id: "gpt-6.1-sol", api: "openai-responses" },
-		{ provider: "anthropic", id: "claude-haiku-4-5" },
-		{ provider: "anthropic", id: "claude-sonnet-5" },
-		{ provider: "anthropic", id: "claude-opus-5-5" },
-		{ provider: "anthropic", id: "claude-opus-5" },
-	];
-
-	authStorage = {
-		setRuntimeApiKey: (provider: string, apiKey: string): void => {
-			this.runtimeApiKeys.push({ provider, apiKey });
+class FakeAgentSession {
+	calls: ModelFamilyId[] = [];
+	credentials = new Map<string, string>();
+	modelFamily: ModelFamilyId | undefined;
+	failure?: Error;
+	readonly slashCommands = [];
+	readonly modelRegistry = {
+		getLiteLLMAnthropicMessagesRoute: () => ({ provider: "anthropic", baseUrl: "https://gateway.example/anthropic" }),
+		getProviderBaseUrl: () => "https://gateway.example/api/v1",
+		authStorage: {
+			setRuntimeApiKey: (provider: string, key: string) => {
+				const previous = this.credentials.get(provider);
+				this.credentials.set(provider, key);
+				return previous;
+			},
+			removeRuntimeApiKey: (provider: string) => this.credentials.delete(provider),
 		},
 	};
-
-	registerProvider(providerName: string, config: Record<string, unknown>, sourceId?: string): void {
-		this.registerProviderCalls.push({ providerName, config, sourceId });
-	}
-
-	getAll(): typeof this.models {
-		return this.models;
-	}
-
-	find(provider: string, modelId: string): { provider: string; id: string; api?: string } | undefined {
-		return this.models.find(m => m.provider === provider && m.id === modelId);
-	}
-}
-
-class FakeAgentSession {
-	setModelCalls: Array<{ provider: string; id: string }> = [];
-	setThinkingLevelCalls: string[] = [];
-	isStreaming = false;
-	// Read by the handler to expand a `/name` before composing; the `as unknown as
-	// AgentSession` cast means tsc cannot flag its absence.
-	readonly slashCommands = [];
-	modelRegistry = new FakeModelRegistry();
-	// Current default model (used when `configure` omits `model`).
-	model = { provider: "litellm", id: "gpt-6.1-sol" };
-	agent = {
-		abort(): void {},
-		replaceMessages(): void {},
-	};
-	/** When set, setModel rejects — simulates a missing/invalid API key. */
-	setModelError: Error | null = null;
-	/** Simulates a fresh process where model resolution requires the runtime key first. */
-	requireRuntimeApiKeyBeforeSetModel = false;
 
 	subscribe(): () => void {
 		return () => {};
 	}
-	async prompt(): Promise<void> {}
-	async setModel(model: { provider: string; id: string }): Promise<void> {
-		if (this.setModelError) throw this.setModelError;
-		if (
-			this.requireRuntimeApiKeyBeforeSetModel &&
-			!this.modelRegistry.runtimeApiKeys.some(({ provider }) => provider === model.provider)
-		) {
-			throw new Error(`No runtime API key for ${model.provider}`);
-		}
-		this.setModelCalls.push({ provider: model.provider, id: model.id });
-		this.model = model;
+
+	getAvailableModelFamilies() {
+		return [
+			{ id: "litellm/openai", label: "OpenAI · LiteLLM" },
+			{ id: "litellm/anthropic", label: "Anthropic · LiteLLM" },
+		];
 	}
-	setThinkingLevel(level: string): void {
-		this.setThinkingLevelCalls.push(level);
+
+	async setModelFamily(id: ModelFamilyId): Promise<void> {
+		this.calls.push(id);
+		if (this.failure) throw this.failure;
+		this.modelFamily = id;
 	}
 }
 
@@ -140,254 +89,71 @@ async function flush(): Promise<void> {
 	await Promise.resolve();
 }
 
-describe("ChatHandler configure frame (#2095)", () => {
-	it("ignores provider configuration from the Chrome extension profile", async () => {
-		const { server, session } = makeHandler("browser");
-		server.emit({ type: "configure", token: "<XC_API_TOKEN>" });
-		await flush();
-
-		expect(session.modelRegistry.runtimeApiKeys).toHaveLength(0);
-		expect(session.setModelCalls).toHaveLength(0);
-		expect(server.ofType("configure_ack")).toHaveLength(0);
-		expect(server.ofType("configure_error")).toHaveLength(0);
-	});
-
-	it("(a) gateway root + GPT model derives the OpenAI-compatible endpoint", async () => {
-		const { server, session } = makeHandler();
-		server.emit({
-			type: "configure",
-			baseUrl: "https://f5ai.pd.f5net.com",
-			token: "<XC_API_TOKEN>",
-			model: "gpt-6.1-sol",
-		});
-		await flush();
-
-		expect(session.modelRegistry.registerProviderCalls).toHaveLength(1);
-		const call = session.modelRegistry.registerProviderCalls[0];
-		expect(call.providerName).toBe("litellm");
-		expect(call.config.baseUrl).toBe("https://f5ai.pd.f5net.com/openai/v1");
-		expect(call.config.apiKey).toBe("<XC_API_TOKEN>");
-		expect(call.config.headers).toBeUndefined();
-		expect(call.sourceId).toBe("office-configure");
-		// No models[] → registerProvider overrides the existing LiteLLM models, not persisted.
-		expect(call.config.models).toBeUndefined();
-
-		expect(session.setModelCalls).toEqual([{ provider: "litellm", id: "gpt-6.1-sol" }]);
-		expect(session.setThinkingLevelCalls).toEqual(["medium"]);
-
-		const acks = server.ofType("configure_ack");
-		expect(acks).toHaveLength(1);
-		expect(acks[0].model).toBe("gpt-6.1-sol");
-		expect(server.ofType("configure_error")).toHaveLength(0);
-	});
-
-	it("gateway root + Opus model derives the Anthropic Messages endpoint", async () => {
-		const { server, session } = makeHandler();
-		server.emit({
-			type: "configure",
-			baseUrl: "https://f5ai.pd.f5net.com",
-			token: "<XC_API_TOKEN>",
-			model: "claude-opus-5-5",
-		});
-		await flush();
-
-		expect(session.modelRegistry.runtimeApiKeys).toEqual([{ provider: "anthropic", apiKey: "<XC_API_TOKEN>" }]);
-		expect(session.modelRegistry.registerProviderCalls).toEqual([
+describe("Office bridge model families", () => {
+	it("lists family choices before a family is active", () => {
+		const { server } = makeHandler();
+		server.emit({ type: "list_models" });
+		expect(server.ofType("models")).toEqual([
 			{
-				providerName: "anthropic",
-				config: {
-					baseUrl: "https://f5ai.pd.f5net.com/anthropic",
-					apiKey: "<XC_API_TOKEN>",
-				},
-				sourceId: "office-configure",
+				type: "models",
+				current: null,
+				models: [
+					{ id: "litellm/openai", label: "OpenAI · LiteLLM" },
+					{ id: "litellm/anthropic", label: "Anthropic · LiteLLM" },
+				],
 			},
 		]);
-		expect(session.setModelCalls).toEqual([{ provider: "anthropic", id: "claude-opus-5-5" }]);
-		expect(session.setThinkingLevelCalls).toEqual(["high"]);
-		expect(server.ofType("configure_ack")).toEqual([{ type: "configure_ack", model: "claude-opus-5-5" }]);
 	});
 
-	it("normalizes a saved full-path URL before switching Opus → GPT → Opus", async () => {
-		const { server, session } = makeHandler();
-		const configure = async (model: string, baseUrl: string): Promise<void> => {
-			server.emit({ type: "configure", baseUrl, token: "<XC_API_TOKEN>", model });
+	it.each(["litellm/openai", "litellm/anthropic"] as const)(
+		"applies the family and its gateway credential for %s",
+		async family => {
+			const { server, session } = makeHandler();
+			server.emit({ type: "configure", model: family, token: "fixture-key", baseUrl: "https://gateway.example/v1" });
 			await flush();
-		};
+			expect(session.calls).toEqual([family]);
+			expect(session.credentials.get(family === "litellm/openai" ? "litellm" : "anthropic")).toBe("fixture-key");
+			expect(server.ofType("configure_ack")).toEqual([{ type: "configure_ack", model: family }]);
+		},
+	);
 
-		await configure("claude-opus-5", "https://f5ai.pd.f5net.com/openai/v1");
-		await configure("gpt-5.6-sol", "https://f5ai.pd.f5net.com/anthropic");
-		await configure("claude-opus-5", "https://f5ai.pd.f5net.com/api/v1");
-
-		expect(session.modelRegistry.registerProviderCalls.map(call => [call.providerName, call.config.baseUrl])).toEqual(
-			[
-				["anthropic", "https://f5ai.pd.f5net.com/anthropic"],
-				["litellm", "https://f5ai.pd.f5net.com/api/v1"],
-				["anthropic", "https://f5ai.pd.f5net.com/anthropic"],
-			],
-		);
-		expect(session.setModelCalls.map(model => `${model.provider}/${model.id}`)).toEqual([
-			"anthropic/claude-opus-5",
-			"litellm/gpt-5.6-sol",
-			"anthropic/claude-opus-5",
-		]);
+	it.each(["gpt-6-luna", "litellm/gpt-6-luna"])("rejects the concrete selector %s", async model => {
+		const { server, session } = makeHandler();
+		server.emit({ type: "configure", model, token: "fixture-key" });
+		await flush();
+		expect(session.calls).toEqual([]);
+		expect(session.credentials.size).toBe(0);
+		expect(server.ofType("configure_error")).toEqual([{ type: "configure_error", reason: "configuration-rejected" }]);
 	});
 
-	it("selects Responses or Chat Completions routes after each same-provider model switch", async () => {
-		const { server, session } = makeHandler();
-		for (const model of ["gpt-6.1-sol", "gpt-5.6-sol", "gpt-6.1-sol"]) {
-			server.emit({
-				type: "configure",
-				baseUrl: "https://127-0-0-1.local-ip.sh:8445/api/v1",
-				token: "test-key",
-				model,
-			});
+	it.each(["http://gateway.example", "https://unconfigured.example", "not-a-url"])(
+		"rejects an unqualified gateway before changing credentials (%s)",
+		async baseUrl => {
+			const { server, session } = makeHandler();
+			server.emit({ type: "configure", model: "litellm/openai", token: "fixture-key", baseUrl });
 			await flush();
-		}
-		expect(session.modelRegistry.registerProviderCalls.map(call => call.config.baseUrl)).toEqual([
-			"https://127-0-0-1.local-ip.sh:8445/openai/v1",
-			"https://127-0-0-1.local-ip.sh:8445/api/v1",
-			"https://127-0-0-1.local-ip.sh:8445/openai/v1",
-		]);
-		expect(server.ofType("configure_ack")).toHaveLength(3);
+			expect(session.calls).toEqual([]);
+			expect(session.credentials.size).toBe(0);
+			expect(server.ofType("configure_error")).toHaveLength(1);
+		},
+	);
+
+	it("restores the prior in-memory credential when family review fails", async () => {
+		const { server, session } = makeHandler();
+		session.credentials.set("litellm", "previous-fixture-key");
+		session.failure = new Error("Private provider error");
+		server.emit({ type: "configure", model: "litellm/openai", token: "invalid-key" });
+		await flush();
+		expect(session.credentials.get("litellm")).toBe("previous-fixture-key");
+		expect(server.ofType("configure_ack")).toEqual([]);
+		expect(server.ofType("configure_error")).toEqual([{ type: "configure_error", reason: "configuration-rejected" }]);
 	});
 
-	it("fresh baseUrl configuration installs the runtime key before selecting the newest Sol", async () => {
-		const { server, session } = makeHandler();
-		session.requireRuntimeApiKeyBeforeSetModel = true;
-		session.modelRegistry.models.push(
-			{ provider: "litellm", id: "gpt-6.2-sol", api: "openai-responses" },
-			{ provider: "litellm", id: "gpt-6.2-astra", api: "openai-responses" },
-		);
-		server.emit({
-			type: "configure",
-			baseUrl: "https://f5ai.pd.f5net.com",
-			token: "<XC_API_TOKEN>",
-		});
+	it("ignores configure frames on the browser extension bridge", async () => {
+		const { server, session } = makeHandler("browser");
+		server.emit({ type: "configure", model: "litellm/openai", token: "fixture-key" });
 		await flush();
-
-		expect(session.modelRegistry.runtimeApiKeys).toEqual([{ provider: "litellm", apiKey: "<XC_API_TOKEN>" }]);
-		expect(session.setModelCalls).toEqual([{ provider: "litellm", id: "gpt-6.2-sol" }]);
-		expect(server.ofType("configure_ack")[0].model).toBe("gpt-6.2-sol");
-		expect(server.ofType("configure_error")).toHaveLength(0);
-	});
-
-	it("model omitted after Opus was active restores the available Sol default", async () => {
-		const { server, session } = makeHandler();
-		session.model = { provider: "anthropic", id: "claude-opus-5" };
-		server.emit({ type: "configure", token: "<XC_API_TOKEN>" });
-		await flush();
-
-		expect(session.modelRegistry.runtimeApiKeys).toEqual([{ provider: "litellm", apiKey: "<XC_API_TOKEN>" }]);
-		expect(session.setModelCalls).toEqual([{ provider: "litellm", id: "gpt-6.1-sol" }]);
-		expect(session.setThinkingLevelCalls).toEqual(["medium"]);
-	});
-
-	it("(b) key-only (no baseUrl) → setRuntimeApiKey path, no registerProvider", async () => {
-		const { server, session } = makeHandler();
-		server.emit({ type: "configure", token: "<XC_API_TOKEN>", model: "gpt-5.6-sol" });
-		await flush();
-
-		expect(session.modelRegistry.registerProviderCalls).toHaveLength(0);
-		expect(session.modelRegistry.runtimeApiKeys).toEqual([{ provider: "litellm", apiKey: "<XC_API_TOKEN>" }]);
-		expect(session.setModelCalls).toEqual([{ provider: "litellm", id: "gpt-5.6-sol" }]);
-		expect(server.ofType("configure_ack")[0].model).toBe("gpt-5.6-sol");
-	});
-
-	it("model-only selection reuses xcsh's existing provider credentials", async () => {
-		const { server, session } = makeHandler();
-		server.emit({ type: "configure", model: "claude-opus-5" });
-		await flush();
-
-		expect(session.modelRegistry.runtimeApiKeys).toHaveLength(0);
-		expect(session.modelRegistry.registerProviderCalls).toHaveLength(0);
-		expect(session.setModelCalls).toEqual([{ provider: "anthropic", id: "claude-opus-5" }]);
-		expect(server.ofType("configure_ack")).toEqual([{ type: "configure_ack", model: "claude-opus-5" }]);
-	});
-
-	it("(c) setModel throws (missing key) → configure_error, no throw escapes, no ack", async () => {
-		const { server, session } = makeHandler();
-		session.setModelError = new Error("No API key for litellm/gpt-5.6-sol");
-		// Must not throw synchronously or asynchronously out of the handler.
-		expect(() => server.emit({ type: "configure", token: "<XC_API_TOKEN>" })).not.toThrow();
-		await flush();
-
-		expect(server.ofType("configure_ack")).toHaveLength(0);
-		const errs = server.ofType("configure_error");
-		expect(errs).toHaveLength(1);
-		expect(errs[0]).toEqual({ type: "configure_error", reason: "configuration-rejected" });
-	});
-
-	it("(c2) unknown model id → configure_error (find returns undefined), no throw escapes", async () => {
-		const { server, session } = makeHandler();
-		expect(() => server.emit({ type: "configure", token: "<XC_API_TOKEN>", model: "no-such-model" })).not.toThrow();
-		await flush();
-
-		expect(session.setModelCalls).toHaveLength(0);
-		expect(server.ofType("configure_ack")).toHaveLength(0);
-		const errs = server.ofType("configure_error");
-		expect(errs).toHaveLength(1);
-		expect(errs[0]).toEqual({ type: "configure_error", reason: "configuration-rejected" });
-	});
-
-	it("(e) non-https baseUrl → configure_error, registerProvider never called (SSRF guard)", async () => {
-		const { server, session } = makeHandler();
-		expect(() =>
-			server.emit({
-				type: "configure",
-				baseUrl: "http://gateway.example.internal/v1",
-				token: "<XC_API_TOKEN>",
-			}),
-		).not.toThrow();
-		await flush();
-
-		expect(session.modelRegistry.registerProviderCalls).toHaveLength(0);
-		expect(session.modelRegistry.runtimeApiKeys).toHaveLength(0);
-		expect(session.setModelCalls).toHaveLength(0);
-		expect(server.ofType("configure_ack")).toHaveLength(0);
-		const errs = server.ofType("configure_error");
-		expect(errs).toHaveLength(1);
-		expect(errs[0]).toEqual({ type: "configure_error", reason: "configuration-rejected" });
-	});
-
-	it("(e2) malformed baseUrl → configure_error, registerProvider never called", async () => {
-		const { server, session } = makeHandler();
-		expect(() => server.emit({ type: "configure", baseUrl: "not-a-url", token: "<XC_API_TOKEN>" })).not.toThrow();
-		await flush();
-
-		expect(session.modelRegistry.registerProviderCalls).toHaveLength(0);
-		expect(server.ofType("configure_ack")).toHaveLength(0);
-		expect(server.ofType("configure_error")).toHaveLength(1);
-	});
-
-	it("(e3) https loopback gateway (local-ip.sh) is allowed — registerProvider called", async () => {
-		const { server, session } = makeHandler();
-		// The claude-office CORS proxy is a LEGITIMATE internal target; loopback/private
-		// hosts must NOT be blocked.
-		server.emit({
-			type: "configure",
-			baseUrl: "https://127-0-0-1.local-ip.sh:8443/v1",
-			token: "<XC_API_TOKEN>",
-			model: "gpt-5.6-sol",
-		});
-		await flush();
-
-		expect(session.modelRegistry.registerProviderCalls).toHaveLength(1);
-		expect(session.modelRegistry.registerProviderCalls[0].config.baseUrl).toBe(
-			"https://127-0-0-1.local-ip.sh:8443/api/v1",
-		);
-		expect(server.ofType("configure_ack")[0].model).toBe("gpt-5.6-sol");
-	});
-
-	it("(d) missing/empty token → frame rejected (no ack, no error, no side effects)", async () => {
-		const { server, session } = makeHandler();
-		server.emit({ type: "configure", baseUrl: "https://f5ai.pd.f5net.com/v1" }); // no token
-		server.emit({ type: "configure", token: "" }); // empty token
-		await flush();
-
-		expect(session.modelRegistry.registerProviderCalls).toHaveLength(0);
-		expect(session.modelRegistry.runtimeApiKeys).toHaveLength(0);
-		expect(session.setModelCalls).toHaveLength(0);
-		expect(server.ofType("configure_ack")).toHaveLength(0);
-		expect(server.ofType("configure_error")).toHaveLength(0);
+		expect(session.calls).toEqual([]);
+		expect(server.sent).toEqual([]);
 	});
 });

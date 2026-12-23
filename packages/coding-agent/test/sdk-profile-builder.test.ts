@@ -6,7 +6,7 @@ import { Settings } from "../src/config/settings";
 import { ProfileBuilder } from "../src/person-profile/builder";
 import { MachineProfileService } from "../src/person-profile/machine-profile";
 import { PersonProfileService } from "../src/person-profile/service";
-import { createAgentSession } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { SessionManager } from "../src/session/session-manager";
 
 test.each([false, true])(

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { getBundledModel } from "@f5-sales-demo/pi-ai";
 import { Settings } from "../../src/config/settings";
-import { createAgentSession } from "../../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../../src/sdk";
 import { AuthStorage } from "../../src/session/auth-storage";
 
 test("SDK background completion persists executor facts in the actual custom-message storage format", async () => {

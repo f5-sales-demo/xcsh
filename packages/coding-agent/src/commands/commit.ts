@@ -5,6 +5,7 @@ import { Command, Flags } from "@f5-sales-demo/pi-utils/cli";
 import { runCommitCommand } from "../commit";
 import type { CommitCommandArgs } from "../commit/types";
 import { initTheme } from "../modes/theme/theme";
+import { isModelFamilyId, MODEL_FAMILY_IDS } from "../routing/model-families";
 
 export default class Commit extends Command {
 	static description = "Generate a commit message and update changelogs";
@@ -15,11 +16,18 @@ export default class Commit extends Command {
 		"no-changelog": Flags.boolean({ description: "Skip changelog updates" }),
 		legacy: Flags.boolean({ description: "Use legacy deterministic pipeline" }),
 		context: Flags.string({ char: "c", description: "Additional context for the model" }),
-		model: Flags.string({ char: "m", description: "Override model selection" }),
+		"model-family": Flags.string({
+			char: "m",
+			description: "Choose a registered model family",
+			options: [...MODEL_FAMILY_IDS],
+		}),
 	};
 
 	async run(): Promise<void> {
 		const { flags } = await this.parse(Commit);
+
+		const family = flags["model-family"];
+		if (family !== undefined && !isModelFamilyId(family)) throw new Error("Choose a registered model family.");
 
 		const cmd: CommitCommandArgs = {
 			push: flags.push ?? false,
@@ -27,7 +35,7 @@ export default class Commit extends Command {
 			noChangelog: flags["no-changelog"] ?? false,
 			legacy: flags.legacy,
 			context: flags.context,
-			model: flags.model,
+			modelFamily: family,
 		};
 
 		await initTheme();

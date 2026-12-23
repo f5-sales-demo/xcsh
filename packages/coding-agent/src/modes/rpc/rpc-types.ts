@@ -20,6 +20,7 @@ import type {
 } from "../../host-tools/types";
 import type { MediaAssetChunk, MediaAssetReadRequest } from "../../media/transport";
 import type { MediaDescriptorV1 } from "../../media/types";
+import type { ModelFamilyId } from "../../routing/model-families";
 import type { SessionStats } from "../../session/agent-session";
 import type { CompactionResult } from "../../session/compaction";
 import type { TodoPhase } from "../../tools/todo-write";
@@ -77,7 +78,9 @@ export type RpcCommand =
 	| { id?: string; type: "list_skills" }
 	| { id?: string; type: "list_commands" }
 
-	// Model
+	// Model families and read-only model inventory
+	| { id?: string; type: "set_model_family"; family: ModelFamilyId }
+	| { id?: string; type: "get_available_model_families" }
 	| { id?: string; type: "set_model"; provider: string; modelId: string }
 	| { id?: string; type: "cycle_model" }
 	| { id?: string; type: "get_available_models" }
@@ -121,6 +124,7 @@ export type RpcCommand =
 // ============================================================================
 
 export interface RpcSessionState {
+	modelFamily?: ModelFamilyId;
 	model?: Model;
 	thinkingLevel: ThinkingLevel | undefined;
 	isStreaming: boolean;
@@ -192,20 +196,20 @@ export type RpcResponse =
 			};
 	  }
 
-	// Model
+	// Model families and read-only model inventory
 	| {
 			id?: string;
 			type: "response";
-			command: "set_model";
+			command: "set_model_family";
 			success: true;
-			data: Model;
+			data: { family: ModelFamilyId };
 	  }
 	| {
 			id?: string;
 			type: "response";
-			command: "cycle_model";
+			command: "get_available_model_families";
 			success: true;
-			data: { model: Model; thinkingLevel: ThinkingLevel | undefined; isScoped: boolean } | null;
+			data: { families: Array<{ id: ModelFamilyId; label: string; provider: string }> };
 	  }
 	| {
 			id?: string;

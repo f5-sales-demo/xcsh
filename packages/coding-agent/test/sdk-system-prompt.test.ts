@@ -6,7 +6,7 @@ import { getBundledModel } from "@f5-sales-demo/pi-ai";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { Settings } from "../src/config/settings";
 import { getMemoryRoot } from "../src/memories";
-import { createAgentSession } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { SessionManager } from "../src/session/session-manager";
 
 describe("SDK system prompt overrides", () => {

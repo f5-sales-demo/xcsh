@@ -5,7 +5,6 @@ import { applyChangelogProposals } from "../../commit/changelog";
 import { detectChangelogBoundaries } from "../../commit/changelog/detect";
 import { parseUnreleasedSection } from "../../commit/changelog/parse";
 import { formatCommitMessage } from "../../commit/message";
-import { resolvePrimaryModel, resolveSmolModel } from "../../commit/model-selection";
 import type { CommitCommandArgs, ConventionalAnalysis } from "../../commit/types";
 import { ModelRegistry } from "../../config/model-registry";
 import { Settings } from "../../config/settings";
@@ -28,7 +27,6 @@ export async function runAgenticCommit(args: CommitCommandArgs): Promise<void> {
 	const cwd = getProjectDir();
 	const [settings, authStorage] = await Promise.all([Settings.init({ cwd }), discoverAuthStorage()]);
 
-	process.stdout.write("● Resolving model...\n");
 	const modelRegistry = new ModelRegistry(authStorage, undefined, {
 		getProviderOrder: () => settings.get("modelProviderOrder"),
 		getOpenAIContextTier: () => settings.get("providers.openaiContextTier"),
@@ -45,17 +43,7 @@ export async function runAgenticCommit(args: CommitCommandArgs): Promise<void> {
 		return stagedFiles;
 	})();
 
-	const primaryModelPromise = resolvePrimaryModel(args.model, settings, modelRegistry);
-	const [primaryModelResult, stagedFiles] = await Promise.all([primaryModelPromise, stagedFilesPromise]);
-	const { model: primaryModel, apiKey: primaryApiKey } = primaryModelResult;
-	process.stdout.write(`  └─ ${primaryModel.name}\n`);
-
-	const { model: agentModel, thinkingLevel: agentThinkingLevel } = await resolveSmolModel(
-		settings,
-		modelRegistry,
-		primaryModel,
-		primaryApiKey,
-	);
+	const stagedFiles = await stagedFilesPromise;
 
 	if (stagedFiles.length === 0) {
 		process.stderr.write("No changes to commit.\n");
@@ -131,8 +119,7 @@ export async function runAgenticCommit(args: CommitCommandArgs): Promise<void> {
 	try {
 		commitState = await runCommitAgentSession({
 			cwd,
-			model: agentModel,
-			thinkingLevel: agentThinkingLevel,
+			modelFamily: args.modelFamily,
 			settings,
 			modelRegistry,
 			authStorage,

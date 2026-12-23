@@ -19,7 +19,7 @@ export function ModelSelector({ model, models, onSelect, disabled }: ModelSelect
 	const { open, setOpen, toggle, menuRef, triggerRef } = useMenu();
 
 	const current = models.find(m => m.id === model);
-	const label = current?.label ?? model;
+	const label = current?.label ?? (model || "Choose a model family");
 
 	return (
 		<div className="model-selector" style={{ position: "relative" }}>

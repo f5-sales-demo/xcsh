@@ -3,6 +3,7 @@
  */
 import { Args, CliUsageError, Command, Flags } from "@f5-sales-demo/pi-utils/cli";
 import { runSearchCommand, type SearchCommandArgs } from "../cli/web-search-cli";
+import { isModelFamilyId, MODEL_FAMILY_IDS } from "../routing/model-families";
 import { SEARCH_PROVIDER_ORDER } from "../web/search/provider";
 
 const PROVIDERS: Array<string> = ["auto", ...SEARCH_PROVIDER_ORDER];
@@ -25,7 +26,10 @@ export default class Search extends Command {
 		compact: Flags.boolean({ description: "Render condensed output" }),
 		"no-synthesize": Flags.boolean({ description: "Skip synthesis step (raw search only)" }),
 		mode: Flags.string({ description: "Search access mode", options: ["disabled", "cached", "indexed", "live"] }),
-		"search-model": Flags.string({ description: "Registered provider/model override for search" }),
+		"model-family": Flags.string({
+			description: "Model family for hosted search and synthesis",
+			options: [...MODEL_FAMILY_IDS],
+		}),
 		"allow-domain": Flags.string({ description: "Allow search results from a domain", multiple: true }),
 		"block-domain": Flags.string({ description: "Block search results from a domain", multiple: true }),
 		"max-uses": Flags.string({ description: "Maximum hosted search tool actions" }),
@@ -63,7 +67,6 @@ export default class Search extends Command {
 			description: "Anthropic 20260318 result inclusion",
 			options: ["full", "excluded"],
 		}),
-		model: Flags.string({ description: "Model for synthesis (default: active model configuration)" }),
 	};
 
 	async run(): Promise<void> {
@@ -72,11 +75,15 @@ export default class Search extends Command {
 		if (flags["image-caption"] && flags["no-image-caption"])
 			throw new CliUsageError("Choose either --image-caption or --no-image-caption.");
 
+		const family = flags["model-family"];
+		if (family !== undefined && !isModelFamilyId(family))
+			throw new CliUsageError("Choose a registered model family.");
+
 		const cmd: SearchCommandArgs = {
 			query,
 			provider: flags.provider as SearchCommandArgs["provider"],
 			mode: flags.mode as SearchCommandArgs["mode"],
-			searchModel: flags["search-model"],
+			modelFamily: family,
 			recency: flags.recency as SearchCommandArgs["recency"],
 			limit: flags.limit,
 			maxUses: flags["max-uses"] === undefined ? undefined : Number(flags["max-uses"]),
@@ -102,7 +109,6 @@ export default class Search extends Command {
 			] as SearchCommandArgs["anthropicResponseInclusion"],
 			expanded: !flags.compact,
 			synthesize: !flags["no-synthesize"],
-			synthesizeModel: flags.model,
 		};
 
 		await runSearchCommand(cmd);

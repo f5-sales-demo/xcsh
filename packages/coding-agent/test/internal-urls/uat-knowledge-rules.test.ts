@@ -7,7 +7,7 @@ import { getBundledRules } from "../../src/bundled-rules";
 import { registerCodingAgentPromptHelpers } from "../../src/config/prompt-templates";
 import { Settings } from "../../src/config/settings";
 import { InternalUrlRouter, RuleProtocolHandler } from "../../src/internal-urls";
-import { createAgentSession } from "../../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../../src/sdk";
 import { KnowledgeService } from "../../src/services/xcsh-knowledge";
 import { SessionManager } from "../../src/session/session-manager";
 import { buildSystemPrompt } from "../../src/system-prompt";

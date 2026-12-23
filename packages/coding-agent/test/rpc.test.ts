@@ -12,8 +12,8 @@ import {
 	type SessionMessageEntry,
 } from "@f5-sales-demo/xcsh";
 import { RpcClient } from "../src/modes/rpc/rpc-client";
+import { isModelFamilyId } from "../src/routing/model-families";
 import type { BashExecutionMessage } from "../src/session/messages";
-import { e2eApiKey } from "./utilities";
 
 type MessageEndEvent = Extract<AgentEvent, { type: "message_end" }>;
 
@@ -28,7 +28,9 @@ const isCompactionEntry = (entry: FileEntry): entry is CompactionEntry => entry.
 /**
  * RPC mode tests.
  */
-describe.skipIf(!e2eApiKey("ANTHROPIC_API_KEY"))("RPC mode", () => {
+const qualificationFamily = process.env.XCSH_RPC_TEST_FAMILY;
+
+describe.skipIf(!isModelFamilyId(qualificationFamily))("RPC mode", () => {
 	let client: RpcClient;
 	let sessionDir: string;
 
@@ -38,8 +40,7 @@ describe.skipIf(!e2eApiKey("ANTHROPIC_API_KEY"))("RPC mode", () => {
 			cliPath: path.join(import.meta.dir, "..", "dist", "cli.js"),
 			cwd: path.join(import.meta.dir, ".."),
 			env: { PI_CODING_AGENT_DIR: sessionDir },
-			provider: "anthropic",
-			model: "claude-sonnet-4-5",
+			modelFamily: isModelFamilyId(qualificationFamily) ? qualificationFamily : undefined,
 		});
 	});
 
@@ -56,7 +57,7 @@ describe.skipIf(!e2eApiKey("ANTHROPIC_API_KEY"))("RPC mode", () => {
 
 		expect(state.model).toBeDefined();
 		expect(state.model?.provider).toBe("anthropic");
-		expect(state.model?.id).toBe("claude-sonnet-4-5");
+		expect(state.modelFamily).toBe(qualificationFamily);
 		expect(state.isStreaming).toBe(false);
 		expect(state.messageCount).toBe(0);
 	}, 30000);

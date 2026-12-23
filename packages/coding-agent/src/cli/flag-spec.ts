@@ -38,16 +38,18 @@ const defineFlags = <T extends Record<string, FlagSpec>>(flags: T): { [K in keyo
  * `--resume` and `--list-models` take an optional value, and `--mode` accepts `acp`.
  */
 export const LAUNCH_FLAGS = defineFlags({
-	model: {
+	"model-family": { arity: "value", description: "Choose a registered model family for the session" },
+	model: { arity: "value", description: "Retired individual model selection", hidden: true },
+	smol: { arity: "value", description: "Smol/fast model for lightweight tasks (or PI_SMOL_MODEL env)", hidden: true },
+	slow: {
 		arity: "value",
-		description: 'Model for headless use (fuzzy match: "opus", "gpt-5.2", or "p-openai/gpt-5.2")',
+		description: "Slow/reasoning model for thorough analysis (or PI_SLOW_MODEL env)",
+		hidden: true,
 	},
-	smol: { arity: "value", description: "Smol/fast model for lightweight tasks (or PI_SMOL_MODEL env)" },
-	slow: { arity: "value", description: "Slow/reasoning model for thorough analysis (or PI_SLOW_MODEL env)" },
-	plan: { arity: "value", description: "Plan model for architectural planning (or PI_PLAN_MODEL env)" },
-	provider: { arity: "value", description: "Provider to use (legacy; prefer --model)" },
+	plan: { arity: "value", description: "Plan model for architectural planning (or PI_PLAN_MODEL env)", hidden: true },
+	provider: { arity: "value", description: "Provider to use (legacy; prefer --model)", hidden: true },
 	context: { arity: "value", description: "Bind this session to a saved F5 XC context selector" },
-	"api-key": { arity: "value", description: "API key (defaults to env vars)" },
+	"api-key": { arity: "value", description: "API key (defaults to env vars)", hidden: true },
 	"system-prompt": { arity: "value", description: "System prompt (default: coding assistant prompt)" },
 	"append-system-prompt": { arity: "value", description: "Append text or file contents to the system prompt" },
 	"quiet-startup": { arity: "boolean", description: "Suppress interactive startup messages for this launch" },
@@ -85,7 +87,7 @@ export const LAUNCH_FLAGS = defineFlags({
 	"no-session": { arity: "boolean", description: "Don't save session (ephemeral)" },
 	"no-memories": { arity: "boolean", description: "Disable project memory loading and maintenance" },
 	"provider-session-id": { arity: "value", description: "Resume a provider-side session", hidden: true },
-	models: { arity: "value", description: "Comma-separated model patterns for headless sessions" },
+	models: { arity: "value", description: "Comma-separated model patterns for headless sessions", hidden: true },
 	"no-tools": { arity: "boolean", description: "Disable all built-in tools" },
 	"no-mcp": { arity: "boolean", description: "Compatibility flag; xcsh has no MCP runtime" },
 	"no-lsp": { arity: "boolean", description: "Disable LSP tools, formatting, and diagnostics" },

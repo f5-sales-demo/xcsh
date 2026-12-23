@@ -104,7 +104,7 @@ test("changed agent source renews review and persistence failure retries without
 
 test("model editor is prefilled, unchanged submissions do not write, and changes require review", async () => {
 	const store = Settings.isolated();
-	store.set("task.agentModelOverrides", { planner: "openai/existing" });
+	store.set("task.agentModelOverrides", { planner: "litellm/openai" });
 	await store.flush();
 	const flush = vi.spyOn(store, "flush");
 	const dashboard = await AgentDashboard.create(
@@ -117,15 +117,16 @@ test("model editor is prefilled, unchanged submissions do not write, and changes
 	dashboard.handleInput("\r");
 	dashboard.handleInput("\x1b[B");
 	dashboard.handleInput("\r");
-	expect(Bun.stripANSI(dashboard.render(100).join("\n"))).toContain("openai/existing");
+	expect(Bun.stripANSI(dashboard.render(100).join("\n"))).toContain("litellm/openai");
 	dashboard.handleInput("\r");
 	expect(flush).not.toHaveBeenCalled();
 	expect(Bun.stripANSI(dashboard.render(100).join("\n"))).toContain("unchanged; nothing saved");
 	dashboard.handleInput("\r");
 	dashboard.handleInput("\x01");
-	dashboard.handleInput("openai/replacement");
+	dashboard.handleInput("\x0b");
+	dashboard.handleInput("litellm/anthropic");
 	dashboard.handleInput("\r");
-	expect(Bun.stripANSI(dashboard.render(100).join("\n"))).toContain("Review agent model override");
+	expect(Bun.stripANSI(dashboard.render(100).join("\n"))).toContain("Review agent model family override");
 	expect(flush).not.toHaveBeenCalled();
 });
 

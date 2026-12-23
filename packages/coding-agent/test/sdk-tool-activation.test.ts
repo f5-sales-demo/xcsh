@@ -6,7 +6,7 @@ import { getBundledModel } from "@f5-sales-demo/pi-ai";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { Type } from "@sinclair/typebox";
 import { Settings } from "../src/config/settings";
-import { createAgentSession, type ExtensionFactory } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession, type ExtensionFactory } from "../src/sdk";
 import { SessionManager } from "../src/session/session-manager";
 
 const toolActivationExtension: ExtensionFactory = pi => {

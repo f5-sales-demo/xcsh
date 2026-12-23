@@ -577,13 +577,9 @@ export class SelectorController {
 	 * Show the Agent Control Center dashboard.
 	 */
 	async showAgentsDashboard(): Promise<void> {
-		const activeModel = this.ctx.session.model;
-		const activeModelPattern = activeModel ? `${activeModel.provider}/${activeModel.id}` : undefined;
-		const defaultModelPattern = this.ctx.settings.getModelRole("default");
 		const dashboard = await AgentDashboard.create(getProjectDir(), this.ctx.settings, this.ctx.ui.terminal.rows, {
 			modelRegistry: this.ctx.session.modelRegistry,
-			activeModelPattern,
-			defaultModelPattern,
+			modelFamily: this.ctx.session.modelFamily,
 		});
 		this.showSelector(done => {
 			dashboard.onClose = () => {

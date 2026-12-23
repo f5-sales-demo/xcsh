@@ -6,8 +6,9 @@ import { join } from "node:path";
 test.each([
 	{ selection: ["--model", "cli-fixture/model"] },
 	{ selection: ["--provider", "cli-fixture", "--model", "model"] },
+	{ selection: ["--model-family", "cli-fixture/model"] },
 ])(
-	"explicit extension model launches with discovery disabled: %j",
+	"CLI rejects an extension model that has no registered family: %j",
 	async ({ selection }) => {
 		const dir = await mkdtemp(join(tmpdir(), "xcsh-extension-model-"));
 		try {
@@ -62,8 +63,9 @@ export default function (pi) {
 					new Response(child.stderr).text(),
 					child.exited,
 				]);
-				expect({ code, stderr }).toMatchObject({ code: 0 });
-				expect(stdout).toContain("EXTENSION-MODEL");
+				expect(code).not.toBe(0);
+				expect(stderr).toContain("--model-family");
+				expect(stdout).not.toContain("EXTENSION-MODEL");
 			} finally {
 				clearTimeout(deadline);
 				if (child.exitCode === null) child.kill();
@@ -75,3 +77,51 @@ export default function (pi) {
 	},
 	20000,
 );
+
+test("RPC replies to a rejected family selection with the caller's request ID", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "xcsh-rpc-family-"));
+	try {
+		const child = Bun.spawn(
+			[
+				process.execPath,
+				join(import.meta.dir, "../src/cli.ts"),
+				"--mode",
+				"rpc",
+				"--no-session",
+				"--no-extensions",
+				"--no-memories",
+				"--no-lsp",
+			],
+			{
+				cwd: dir,
+				env: { PATH: process.env.PATH, HOME: dir, PI_CODING_AGENT_DIR: join(dir, "agent") },
+				stdin: new Blob(['{"type":"set_model_family","id":"rejected-family","family":"fixture/standalone"}\n']),
+				stdout: "pipe",
+				stderr: "pipe",
+			},
+		);
+		const timeout = setTimeout(() => child.kill(), 15_000);
+		try {
+			const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+			expect(code).toBe(0);
+			expect(
+				stdout
+					.trim()
+					.split("\n")
+					.map(line => JSON.parse(line)),
+			).toContainEqual({
+				type: "response",
+				id: "rejected-family",
+				command: "set_model_family",
+				success: false,
+				error: "Select a registered model family.",
+			});
+		} finally {
+			clearTimeout(timeout);
+			if (child.exitCode === null) child.kill();
+			await child.exited;
+		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 20_000);

@@ -230,6 +230,7 @@ export class ExtensionRunner {
 		this.runtime.setActiveTools = actions.setActiveTools;
 		this.runtime.getCommands = actions.getCommands;
 		this.runtime.setModel = actions.setModel;
+		this.runtime.setModelFamily = actions.setModelFamily;
 		this.runtime.getThinkingLevel = actions.getThinkingLevel;
 		this.#getThinkingLevelFn = actions.getThinkingLevel;
 		this.runtime.setThinkingLevel = actions.setThinkingLevel;

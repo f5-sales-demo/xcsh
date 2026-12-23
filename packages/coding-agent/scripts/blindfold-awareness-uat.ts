@@ -105,7 +105,7 @@ try {
 		const { session } = await createAgentSession({
 			cwd: root,
 			settings,
-			modelPattern: "openai-codex/gpt-6.1-sol",
+			modelFamily: "openai-codex/openai",
 			thinkingLevel: ThinkingLevel.Medium,
 			sessionManager: SessionManager.inMemory(),
 			disableExtensionDiscovery: true,

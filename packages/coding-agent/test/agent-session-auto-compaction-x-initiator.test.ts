@@ -4,7 +4,7 @@ import type { AssistantMessage, Context, SimpleStreamOptions } from "@f5-sales-d
 import * as ai from "@f5-sales-demo/pi-ai";
 import { TempDir } from "@f5-sales-demo/pi-utils";
 import { Settings } from "../src/config/settings";
-import { createAgentSession } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import type { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";

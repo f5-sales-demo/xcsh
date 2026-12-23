@@ -8,7 +8,7 @@ import {
 } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import { Settings } from "../src/config/settings";
-import { createAgentSession } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { SessionManager } from "../src/session/session-manager";
 
 function successfulMessage(modelId: string): AssistantMessage {

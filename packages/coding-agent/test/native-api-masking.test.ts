@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { _resetShellSessionsForTest } from "../src/exec/bash-executor";
-import { createAgentSession } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { SecretObfuscator } from "../src/secrets";
 import { SessionManager } from "../src/session/session-manager";
 import type { ToolSession } from "../src/tools";

@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Snowflake } from "@f5-sales-demo/pi-utils";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
-import { createAgentSession } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { createTenantSessionBinding } from "../src/services/tenant-session-binding";
 import { ContextService } from "../src/services/xcsh-context";
 import { SessionManager } from "../src/session/session-manager";

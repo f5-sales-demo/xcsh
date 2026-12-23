@@ -337,6 +337,10 @@ class ConcreteExtensionAPI implements ExtensionAPI, IExtensionRuntime {
 	setModel(model: Model): Promise<boolean> {
 		return this.runtime.setModel(model);
 	}
+	setModelFamily(family: Parameters<ExtensionAPI["setModelFamily"]>[0]): Promise<void> {
+		if (!this.runtime.setModelFamily) throw new Error("Model family selection is unavailable.");
+		return this.runtime.setModelFamily(family);
+	}
 
 	getThinkingLevel(): ThinkingLevel | undefined {
 		return this.runtime.getThinkingLevel();

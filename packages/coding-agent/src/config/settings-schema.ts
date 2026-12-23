@@ -298,8 +298,7 @@ export const SETTINGS_SCHEMA = {
 
 	modelProviderOrder: { type: "array", default: EMPTY_STRING_ARRAY },
 
-	// Restricts only normal /model picker visibility. Explicit CLI model scopes
-	// continue to resolve against the complete configured registry.
+	// Limits family discovery, selection, and inference to approved providers.
 	modelProviderAllowlist: { type: "array", default: EMPTY_STRING_ARRAY },
 
 	cycleOrder: { type: "array", default: DEFAULT_CYCLE_ORDER },
@@ -1494,11 +1493,7 @@ export const SETTINGS_SCHEMA = {
 		default: "live",
 		ui: { tab: "tools", label: "Search Mode", description: "Hosted web search access mode", submenu: true },
 	},
-	"web_search.model": {
-		type: "string",
-		default: "",
-		ui: { tab: "providers", label: "Search Model", description: "Optional registered provider/model override" },
-	},
+	"web_search.model": { type: "string", default: "" },
 	"web_search.anthropic.tool_version": {
 		type: "enum",
 		values: ["20250305", "20260209", "20260318"] as const,

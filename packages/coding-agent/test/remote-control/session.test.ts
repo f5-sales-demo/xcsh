@@ -3,19 +3,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Settings } from "../../src/config/settings";
-import { RemoteSession, type SessionTarget } from "../../src/remote-control/session";
+import { RemoteSession, type RemoteSessionControls, type SessionTarget } from "../../src/remote-control/session";
 import { UserInteractions } from "../../src/session/user-interactions";
 import { ConversationPlans } from "../../src/shared-interactions/conversation-plan";
 
-function fixture(
-	id: string,
-	controls: {
-		getCollaborationMode?: () => "plan" | "default";
-		setCollaborationMode?: (mode: "plan" | "default") => Promise<void>;
-		setModel?: (model: any, thinkingLevel: any) => Promise<void>;
-	} = {},
-	extensions: Partial<SessionTarget> = {},
-) {
+function fixture(id: string, controls: RemoteSessionControls = {}, extensions: Partial<SessionTarget> = {}) {
 	const prompts: string[] = [];
 	let finish = () => {};
 	let sessionName = id;
@@ -26,6 +18,7 @@ function fixture(
 			return sessionName;
 		},
 		sessionFile: `/tmp/${id}.jsonl`,
+		modelFamily: "openai-codex/openai",
 		model: { id: "gpt-6-astra", provider: "openai-codex" },
 		messages: [],
 		isStreaming: false,
@@ -306,7 +299,7 @@ test("provider recovery remains within one remotely initiated turn", async () =>
 test("two sessions preserve identity/model and route prompts to their existing owner exactly once", async () => {
 	const a = fixture("a");
 	const b = fixture("b");
-	expect(a.remote.thread().model).toBe("gpt-6-astra");
+	expect(a.remote.thread().model).toBe("openai-codex/openai");
 	const params = { threadId: "a", input: [{ type: "text", text: "remember alpha" }] };
 	const first = await a.remote.call("request-a", "turn/start", params);
 	expect(await a.remote.call("request-a", "turn/start", params)).toEqual(first);
@@ -321,7 +314,7 @@ test("rejects unsupported input/model overrides before running anything", async 
 	const a = fixture("a");
 	await expect(
 		a.remote.call("r1", "turn/start", { threadId: "a", model: "other", input: [{ type: "text", text: "test" }] }),
-	).rejects.toThrow("Unsupported");
+	).rejects.toThrow("model family");
 	await expect(
 		a.remote.call("r2", "turn/start", { threadId: "a", input: [{ type: "image", url: "fixture" }] }),
 	).rejects.toThrow("Unsupported");
@@ -504,7 +497,7 @@ test("phone experimental initial page rejoins live TUI while retaining its confi
 		config: { model: "different", model_reasoning_effort: "low" },
 	});
 	expect(response).toMatchObject({
-		model: "gpt-6-astra",
+		model: "openai-codex/openai",
 		cwd: "/tmp",
 		initialTurnsPage: { data: [], nextCursor: null, backwardsCursor: null },
 		runtimeWorkspaceRoots: ["/tmp"],
@@ -541,7 +534,7 @@ test("phone turn metadata preserves the work model and deduplicates client messa
 	const p = {
 		threadId: "a",
 		clientUserMessageId: "fixture-user-message",
-		model: "gpt-6-astra",
+		model: "openai-codex/openai",
 		cwd: "/tmp",
 		effort: "high",
 		summary: "auto",
@@ -681,198 +674,130 @@ test("phone settings update applies effort and truthful Ask or Full permission p
 	a.remote.dispose();
 });
 
-test("phone model and effort buttons apply one exact session selection and publish the resulting state", async () => {
-	const levels = [
-		{ effort: "low", description: "Low" },
-		{ effort: "high", description: "High" },
-	];
-	const selected: Array<{ id: string; effort: string }> = [];
+test("phone family and effort controls publish the selected family", async () => {
+	const balanced = {
+		id: "gpt-6-sol",
+		provider: "litellm",
+		thinking: { supportedLevels: [{ effort: "high", description: "High" }], defaultLevel: "high" },
+	} as NonNullable<SessionTarget["model"]>;
+	const selected: string[] = [];
 	const a = fixture("a", {
-		setModel: async (model, thinkingLevel) => {
-			selected.push({ id: model.id, effort: thinkingLevel });
-			(a.remote.target as any).model = model;
-			(a.remote.target as any).thinkingLevel = thinkingLevel;
+		setModelFamily: async (family, validate) => {
+			validate?.(balanced);
+			selected.push(String(family));
+			Object.assign(a.remote.target, { modelFamily: family, model: balanced });
 		},
 	});
-	(a.remote.target as any).modelRegistry = {
-		getAvailable: () => [
-			(a.remote.target as any).model,
-			{
-				id: "gpt-6-sol",
-				name: "GPT-6 Sol",
-				description: "Deep reasoning",
-				provider: "openai-codex",
-				input: ["text", "image"],
-				thinking: { supportedLevels: levels, defaultLevel: "high" },
-			},
-		],
-	};
+	a.remote.target.setThinkingLevel = thinkingLevel => Object.assign(a.remote.target, { thinkingLevel });
 	const events: any[] = [];
 	a.remote.subscribe(event => events.push(event));
-
 	expect(
-		await a.remote.call("model", "thread/settings/update", {
+		await a.remote.call("family", "thread/settings/update", {
 			threadId: "a",
-			model: "gpt-6-sol",
+			model: "litellm/openai",
 			effort: "high",
 			serviceTier: null,
 		}),
 	).toEqual({});
-	expect(selected).toEqual([{ id: "gpt-6-sol", effort: "high" }]);
+	expect(selected).toEqual(["litellm/openai"]);
 	expect(a.remote.thread()).toMatchObject({
-		model: "gpt-6-sol",
-		modelProvider: "openai-codex",
+		model: "litellm/openai",
+		modelProvider: "litellm",
 		reasoningEffort: "high",
-		supportedReasoningEfforts: levels.map(level => ({
-			reasoningEffort: level.effort,
-			description: level.description,
-		})),
 	});
 	expect(events.at(-1)).toMatchObject({
 		method: "thread/settings/updated",
-		params: { threadSettings: { model: "gpt-6-sol", effort: "high" } },
+		params: { threadSettings: { model: "litellm/openai", effort: "high" } },
 	});
 	a.remote.dispose();
 });
 
-test("phone model changes validate the target effort before changing session state", async () => {
+test("phone family changes validate the reviewed route's effort before changing session state", async () => {
 	let changed = false;
 	const a = fixture("a", {
-		setModel: async () => {
+		setModelFamily: async (_family, validate) => {
+			validate?.({ thinking: { supportedLevels: [{ effort: "low" }] } } as NonNullable<SessionTarget["model"]>);
 			changed = true;
 		},
 	});
-	(a.remote.target as any).modelRegistry = {
-		getAvailable: () => [
-			(a.remote.target as any).model,
-			{
-				id: "gpt-6-luna",
-				provider: "openai-codex",
-				thinking: {
-					supportedLevels: [{ effort: "low", description: "Low" }],
-					defaultLevel: "low",
-				},
-			},
-			{ id: "gpt-5.4", provider: "openai-codex" },
-		],
-	};
-
-	await expect(
-		a.remote.call("bad-effort", "thread/settings/update", {
-			threadId: "a",
-			model: "gpt-6-luna",
-			effort: "high",
-		}),
-	).rejects.toMatchObject({ code: -32602 });
-	await expect(
-		a.remote.call("missing-model", "thread/settings/update", {
-			threadId: "a",
-			model: "gpt-missing",
-			effort: "low",
-		}),
-	).rejects.toMatchObject({ code: -32602 });
-	await expect(
-		a.remote.call("historical-model", "thread/settings/update", {
-			threadId: "a",
-			model: "gpt-5.4",
-		}),
-	).rejects.toMatchObject({ code: -32602 });
-	await expect(
-		a.remote.call("unsupported-multi-agent", "thread/settings/update", {
-			threadId: "a",
-			multiAgentMode: "autonomous",
-		}),
-	).rejects.toMatchObject({ code: -32602 });
+	for (const [index, params] of [
+		{ model: "litellm/openai", effort: "high" },
+		{ model: "gpt-missing", effort: "low" },
+		{ model: "gpt-5.4" },
+		{ multiAgentMode: "autonomous" },
+	].entries()) {
+		await expect(
+			a.remote.call(`invalid-${index}`, "thread/settings/update", { threadId: "a", ...params }),
+		).rejects.toMatchObject({ code: -32602 });
+	}
 	expect(changed).toBe(false);
-	expect(a.remote.thread().model).toBe("gpt-6-astra");
+	expect(a.remote.thread().model).toBe("openai-codex/openai");
 	a.remote.dispose();
 });
 
-test("phone model changes cannot race an active turn", async () => {
+test("phone family changes cannot race an active turn", async () => {
 	let changed = false;
 	const a = fixture("a", {
-		setModel: async () => {
+		setModelFamily: async () => {
 			changed = true;
 		},
 	});
-	(a.remote.target as any).modelRegistry = {
-		getAvailable: () => [(a.remote.target as any).model, { id: "gpt-6-sol", provider: "openai-codex" }],
-	};
-	await a.remote.call("turn", "turn/start", {
-		threadId: "a",
-		input: [{ type: "text", text: "keep running" }],
-	});
+	await a.remote.call("turn", "turn/start", { threadId: "a", input: [{ type: "text", text: "keep running" }] });
 	await expect(
-		a.remote.call("model-during-turn", "thread/settings/update", {
-			threadId: "a",
-			model: "gpt-6-sol",
-		}),
+		a.remote.call("family-during-turn", "thread/settings/update", { threadId: "a", model: "litellm/openai" }),
 	).rejects.toMatchObject({ code: -32000 });
 	expect(changed).toBe(false);
-	expect(a.remote.thread().model).toBe("gpt-6-astra");
+	expect(a.remote.thread().model).toBe("openai-codex/openai");
 	a.finish();
 	a.remote.dispose();
 });
 
-test("an immediate prompt waits for the phone model tap to finish", async () => {
+test("an immediate prompt waits for the phone family selection to finish", async () => {
 	const release = Promise.withResolvers<void>();
 	const a = fixture("a", {
-		setModel: async (model, thinkingLevel) => {
+		setModelFamily: async family => {
 			await release.promise;
-			(a.remote.target as any).model = model;
-			(a.remote.target as any).thinkingLevel = thinkingLevel;
+			Object.assign(a.remote.target, { modelFamily: family });
 		},
 	});
-	(a.remote.target as any).modelRegistry = {
-		getAvailable: () => [
-			(a.remote.target as any).model,
-			{
-				id: "gpt-6-sol",
-				provider: "openai-codex",
-				thinking: {
-					supportedLevels: [{ effort: "high", description: "High" }],
-					defaultLevel: "high",
-				},
-			},
-		],
-	};
-	a.remote.target.setThinkingLevel = level => {
-		(a.remote.target as any).thinkingLevel = level;
-	};
-	const settings = a.remote.call("model", "thread/settings/update", {
+	a.remote.target.setThinkingLevel = thinkingLevel => Object.assign(a.remote.target, { thinkingLevel });
+	const settings = a.remote.call("family", "thread/settings/update", {
 		threadId: "a",
-		model: "gpt-6-sol",
+		model: "litellm/openai",
 		effort: "high",
 	});
 	const turn = a.remote.call("turn", "turn/start", {
 		threadId: "a",
-		model: "gpt-6-sol",
+		model: "litellm/openai",
 		effort: "high",
-		input: [{ type: "text", text: "use the selected model" }],
+		input: [{ type: "text", text: "use the selected family" }],
 	});
 	await Bun.sleep(0);
 	expect(a.prompts).toEqual([]);
 	release.resolve();
 	await settings;
 	await turn;
-	expect(a.remote.target.model?.id).toBe("gpt-6-sol");
-	expect(a.prompts).toEqual(["use the selected model"]);
+	expect(a.remote.thread().model).toBe("litellm/openai");
+	expect(a.prompts).toEqual(["use the selected family"]);
 	a.finish();
 	a.remote.dispose();
 });
 
-test("the phone catalog excludes a historical active model", () => {
-	const a = fixture("a");
-	(a.remote.target as any).model = { id: "gpt-5.4", provider: "openai-codex" };
-	(a.remote.target as any).modelRegistry = {
-		getAvailable: () => [
-			(a.remote.target as any).model,
-			{ id: "gpt-6-luna", provider: "openai-codex", input: ["text"] },
-		],
-	};
-	expect(a.remote.models().map(model => model.id)).toEqual(["gpt-6-luna"]);
+test("the phone catalog enumerates families independently of the active tier", () => {
+	const a = fixture(
+		"a",
+		{},
+		{
+			getAvailableModelFamilies: () => [
+				{ id: "openai-codex/openai", label: "ChatGPT Plus/Pro", provider: "openai-codex" },
+				{ id: "litellm/openai", label: "OpenAI · LiteLLM", provider: "litellm" },
+			],
+		},
+	);
+	expect(a.remote.models().map(model => model.id)).toEqual(["openai-codex/openai", "litellm/openai"]);
 	a.remote.dispose();
 });
+
 test("phone collaboration modes validate before applying and precede turn execution", async () => {
 	const applied: string[] = [];
 	let current: "plan" | "default" = "default";
@@ -889,7 +814,7 @@ test("phone collaboration modes validate before applying and precede turn execut
 	a.remote.subscribe(event => events.push(event));
 	const plan = {
 		mode: "plan",
-		settings: { model: "gpt-6-astra", reasoning_effort: "medium", developer_instructions: null },
+		settings: { model: "openai-codex/openai", reasoning_effort: "medium", developer_instructions: null },
 	};
 	expect(
 		await a.remote.call("settings-plan", "thread/settings/update", {
@@ -905,7 +830,7 @@ test("phone collaboration modes validate before applying and precede turn execut
 		input: [{ type: "text", text: "execute" }],
 		collaborationMode: {
 			mode: "default",
-			settings: { model: "gpt-6-astra", reasoning_effort: "high", developer_instructions: null },
+			settings: { model: "openai-codex/openai", reasoning_effort: "high", developer_instructions: null },
 		},
 	});
 	expect(started).toMatchObject({ turn: { status: "inProgress" } });
@@ -916,10 +841,10 @@ test("phone collaboration modes validate before applying and precede turn execut
 	a.remote.dispose();
 
 	for (const collaborationMode of [
-		{ mode: "custom", settings: { model: "gpt-6-astra" } },
+		{ mode: "custom", settings: { model: "openai-codex/openai" } },
 		{ mode: "plan", settings: null },
 		{ mode: "plan", settings: { model: "other" } },
-		{ mode: "plan", settings: { model: "gpt-6-astra", developer_instructions: "custom" } },
+		{ mode: "plan", settings: { model: "openai-codex/openai", developer_instructions: "custom" } },
 	]) {
 		const changed: string[] = [];
 		const levelsBeforeFailure: unknown[] = [];

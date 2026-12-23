@@ -127,12 +127,8 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 				getAllTools: () => session.getAllToolNames(),
 				setActiveTools: (toolNames: string[]) => session.setActiveToolsByName(toolNames),
 				getCommands: () => [],
-				setModel: async model => {
-					const key = await session.modelRegistry.getApiKey(model);
-					if (!key) return false;
-					await session.setModel(model);
-					return true;
-				},
+				setModel: async () => false,
+				setModelFamily: family => session.setModelFamily(family),
 				getThinkingLevel: () => session.thinkingLevel,
 				setThinkingLevel: level => session.setThinkingLevel(level),
 				getSessionName: () => session.sessionManager.getSessionName?.(),

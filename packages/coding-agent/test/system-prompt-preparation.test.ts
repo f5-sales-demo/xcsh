@@ -9,7 +9,7 @@ import { registerCodingAgentPromptHelpers } from "../src/config/prompt-templates
 import { Settings } from "../src/config/settings";
 import { clearXcshPluginRootsCache, getXcshPluginCacheGeneration } from "../src/discovery/helpers";
 import type { StartFolder } from "../src/discovery/start-folder";
-import { createAgentSession } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 import {

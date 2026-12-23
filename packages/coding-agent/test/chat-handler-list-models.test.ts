@@ -1,11 +1,11 @@
-/** `list_models` exposes the Office-supported models that this xcsh can resolve. */
+/** `list_models` exposes the Office-supported families that this xcsh can resolve. */
 import { expect, test } from "bun:test";
 import { ChatHandler } from "../src/browser/chat-handler";
 import { isListModels } from "../src/browser/chat-protocol";
 import type { BridgeServer } from "../src/browser/extension-bridge";
 import type { AgentSession } from "../src/session/agent-session";
 
-function harness(available: Array<{ provider: string; id: string }>, current = available[0]) {
+function harness(available: Array<{ label: string; id: string }>, current = available[0]?.id) {
 	const sent: Record<string, unknown>[] = [];
 	let onMsg: (m: Record<string, unknown>) => void = () => {};
 	const server = {
@@ -19,12 +19,8 @@ function harness(available: Array<{ provider: string; id: string }>, current = a
 	} as unknown as BridgeServer;
 	const session = {
 		isStreaming: false,
-		model: current,
-		modelRegistry: {
-			getAll: () => available,
-			find: (provider: string, id: string) =>
-				available.find(model => model.provider === provider && model.id === id),
-		},
+		modelFamily: current,
+		getAvailableModelFamilies: () => available,
 		skills: [],
 		slashCommands: [],
 		agent: { replaceMessages() {}, abort() {} },
@@ -39,24 +35,13 @@ test("isListModels accepts only list_models", () => {
 	expect(isListModels({ type: "list_skills" })).toBe(false);
 });
 
-test("list_models reports the active model and only available curated provider/model pairs", () => {
-	const h = harness(
-		[
-			{ provider: "litellm", id: "gpt-6.1-sol" },
-			{ provider: "anthropic", id: "claude-opus-5-5" },
-			{ provider: "other", id: "claude-opus-5-5" },
-		],
-		{ provider: "anthropic", id: "claude-opus-5-5" },
-	);
+test("list_models reports the active family and available family choices", () => {
+	const available = [
+		{ id: "litellm/openai", label: "OpenAI · LiteLLM" },
+		{ id: "litellm/anthropic", label: "Anthropic · LiteLLM" },
+	];
+	const h = harness(available, "litellm/anthropic");
 	new ChatHandler(h.server, h.session).attach();
 	h.fire({ type: "list_models" });
-
-	expect(h.sent).toContainEqual({
-		type: "models",
-		current: "claude-opus-5-5",
-		models: [
-			{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
-			{ id: "claude-opus-5-5", label: "Claude Opus 5.5" },
-		],
-	});
+	expect(h.sent).toContainEqual({ type: "models", current: "litellm/anthropic", models: available });
 });

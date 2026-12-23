@@ -31,6 +31,7 @@ export interface Args {
 	provider?: string;
 	context?: string;
 	model?: string;
+	modelFamily?: string;
 	smol?: string;
 	slow?: string;
 	plan?: string;
@@ -92,6 +93,9 @@ export interface Args {
  * `--x=value` came to match nothing at all and vanish silently (#2469).
  */
 const APPLY: Record<LaunchFlagName, (result: Args, value: string | true) => void> = {
+	"model-family": (r, v) => {
+		r.modelFamily = v as string;
+	},
 	model: (r, v) => {
 		r.model = v as string;
 	},
@@ -501,9 +505,6 @@ export function getExtraHelpText(): string {
   ${chalk.dim("# Configuration")}
   PI_CODING_AGENT_DIR        - Session storage directory (default: ~/${CONFIG_DIR_NAME}/agent)
   PI_PACKAGE_DIR             - Override package directory (for Nix/Guix store paths)
-  PI_SMOL_MODEL              - Override smol/fast model (see --smol)
-  PI_SLOW_MODEL              - Override slow/reasoning model (see --slow)
-  PI_PLAN_MODEL              - Override planning model (see --plan)
   PI_NO_PTY                  - Disable PTY-based interactive bash execution
 
   For complete environment variable reference, see:

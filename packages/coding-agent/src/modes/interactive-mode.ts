@@ -1,5 +1,5 @@
 import * as os from "node:os";
-import type { Agent, AgentMessage, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
+import type { Agent, AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import type { AssistantMessage, ImageContent, Message, UsageReport } from "@f5-sales-demo/pi-ai";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import {
@@ -80,7 +80,6 @@ import { CommandController } from "./controllers/command-controller";
 import { EventController } from "./controllers/event-controller";
 import { ExtensionUiController } from "./controllers/extension-ui-controller";
 import { InputController } from "./controllers/input-controller";
-import { applyModelSelection, prepareModelSelection } from "./controllers/model-selection";
 import { NamespaceController } from "./controllers/namespace-controller";
 import { SelectorController } from "./controllers/selector-controller";
 import { SSHCommandController } from "./controllers/ssh-command-controller";
@@ -1884,20 +1883,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#stopRemoteBridge ??= startSessionBridge(this.session, undefined, undefined, {
 			getCollaborationMode: () => this.getRemoteCollaborationMode(),
 			setCollaborationMode: mode => this.setRemoteCollaborationMode(mode),
-			setModel: async (model, thinkingLevel) => {
-				const resolvedThinking = (thinkingLevel ??
-					(model.thinking?.defaultLevel === "none"
-						? "off"
-						: (model.thinking?.defaultLevel ?? "inherit"))) as ThinkingLevel;
-				const selection = {
-					scope: "conversation" as const,
-					model,
-					selector: `${model.provider}/${model.id}`,
-					thinkingLevel: resolvedThinking,
-				};
-				const proposal = prepareModelSelection(this.session, selection, this.session.sessionId);
-				if (!proposal) throw new Error("The selected model is no longer available");
-				await applyModelSelection(this.session, proposal.target);
+			setModelFamily: async (family, validate) => {
+				await this.session.setModelFamily(family, validate);
 				this.statusLine.invalidate();
 				this.updateEditorBorderColor();
 				this.ui.requestRender();

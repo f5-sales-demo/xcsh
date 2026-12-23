@@ -115,11 +115,9 @@ describe("startHeadlessChatBridge", () => {
 		// Office uses the normal SDK tool surface; document tools arrive at runtime.
 		const o = h.sessionOpts();
 		expect(o?.hasUI).toBe(false);
-		// Sideload is deterministic even when the operator's global default or last
-		// interactive model differs. Explicit pane selections arrive later over
-		// configure and are intentionally not encoded in this bootstrap default.
-		expect(o?.modelPattern).toBe("litellm/latest-sol:medium");
-		expect(o?.thinkingLevel).toBe("medium");
+		// The SDK applies the same saved or sole qualified family as other sessions.
+		expect(o?.modelFamily).toBeUndefined();
+		expect(o?.modelPattern).toBeUndefined();
 		// An explicit allowlist excluded acknowledged Office tools from both active
 		// tools and discovery. Standard SDK defaults admit the runtime host tools
 		// and the full utility tool set, including extension/plugin tools.
@@ -270,7 +268,6 @@ describe("startHeadlessChatBridge worker profile", () => {
 				hasUI: false,
 				enableLsp: false,
 				disableExtensionDiscovery: true,
-				additionalExtensionPaths: ["/tmp/bench-extension.ts"],
 			});
 			expect(options?.toolNames).toEqual([...new Set([...BROWSER_TOOL_NAMES, ...EXTENSION_AGENT_TOOL_NAMES])]);
 			expect(options?.toolNames).toContain("request_user_input");

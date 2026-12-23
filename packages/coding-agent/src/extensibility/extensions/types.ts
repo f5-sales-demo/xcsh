@@ -37,6 +37,7 @@ import type { BashResult } from "../../exec/bash-executor";
 import type { ExecOptions, ExecResult } from "../../exec/exec";
 import type { PythonResult } from "../../ipy/executor";
 import type { Theme } from "../../modes/theme/theme";
+import type { ModelFamilyId } from "../../routing/model-families";
 import type { CompactionPreparation, CompactionResult } from "../../session/compaction";
 import type { CustomMessage } from "../../session/messages";
 import type {
@@ -1228,8 +1229,11 @@ export interface ExtensionAPI {
 	/** Get available slash commands in the current session. */
 	getCommands(): SlashCommandInfo[];
 
-	/** Set the current model. Returns false if no API key available. */
+	/** @deprecated Use setModelFamily. */
 	setModel(model: Model): Promise<boolean>;
+
+	/** Review and activate a registered family for this session. */
+	setModelFamily(family: ModelFamilyId): Promise<void>;
 
 	/** Get current thinking level. */
 	getThinkingLevel(): ThinkingLevel | undefined;
@@ -1430,6 +1434,7 @@ export interface ExtensionActions {
 	setActiveTools: SetActiveToolsHandler;
 	getCommands: GetCommandsHandler;
 	setModel: SetModelHandler;
+	setModelFamily?: (family: ModelFamilyId) => Promise<void>;
 	getThinkingLevel: GetThinkingLevelHandler;
 	setThinkingLevel: SetThinkingLevelHandler;
 	getSessionName: () => string | undefined;

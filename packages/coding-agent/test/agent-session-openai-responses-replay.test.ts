@@ -172,7 +172,7 @@ async function createSessionHarness(
 	options: { provider?: Parameters<typeof getBundledModel>[0]; modelId?: string } = {},
 ): Promise<{ session: AgentSession; authStorage: AuthStorage }> {
 	const { provider = "openai", modelId = "gpt-5-mini" } = options;
-	const [{ createAgentSession }, { Settings }, { AuthStorage }] = await Promise.all([
+	const [{ createAgentSessionFixture: createAgentSession }, { Settings }, { AuthStorage }] = await Promise.all([
 		import("../src/sdk"),
 		import("../src/config/settings"),
 		import("../src/session/auth-storage"),

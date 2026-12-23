@@ -4,6 +4,7 @@ import { mkdir, open, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize, relative } from "node:path";
 import type { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import { VERSION } from "@f5-sales-demo/pi-utils";
+import { isModelFamilyId } from "../routing/model-families";
 import { createAgentSession } from "../sdk";
 import { SessionManager } from "../session/session-manager";
 import { projectHistory } from "./history";
@@ -314,6 +315,9 @@ function threadFromRecord(record: ManagedThreadRecord, turns: unknown[] = []): R
 }
 
 export async function createManagedSessionRuntime(request: ManagedSessionRuntimeRequest): Promise<ManagedRuntime> {
+	const modelFamily = request.params.model ?? undefined;
+	if (modelFamily !== undefined && !isModelFamilyId(modelFamily))
+		throw new ProtocolError(-32602, "Choose a registered model family.");
 	const cwd = String(request.params.cwd ?? request.record?.cwd ?? request.source?.cwd ?? "");
 	let sessionManager: SessionManager;
 	if (request.kind === "resume") {
@@ -328,14 +332,10 @@ export async function createManagedSessionRuntime(request: ManagedSessionRuntime
 	} else {
 		sessionManager = request.params.ephemeral === true ? SessionManager.inMemory(cwd) : SessionManager.create(cwd);
 	}
-	const selector =
-		typeof request.params.model === "string"
-			? `${typeof request.params.modelProvider === "string" ? `${request.params.modelProvider}/` : ""}${request.params.model}`
-			: undefined;
 	const { session } = await createAgentSession({
 		cwd,
 		sessionManager,
-		modelPattern: selector,
+		modelFamily,
 		thinkingLevel: thinkingLevel(request.params.effort),
 		hasUI: true,
 		profileDiscovery: true,
@@ -351,10 +351,10 @@ export async function createManagedSessionRuntime(request: ManagedSessionRuntime
 			session.sessionManager.appendModeChange(mode === "plan" ? "plan" : "none");
 			await session.sessionManager.flush();
 		},
-		setModel: (model, effort) => session.setModelTemporary(model, effort),
+		setModelFamily: (family, validate) => session.setModelFamily(family, validate),
 	});
 	const configure: Record<string, unknown> = { threadId: session.sessionId };
-	for (const field of ["model", "effort", "serviceTier", "approvalPolicy", "approvalsReviewer", "multiAgentMode"])
+	for (const field of ["effort", "serviceTier", "approvalPolicy", "approvalsReviewer", "multiAgentMode"])
 		if (request.params[field] != null) configure[field] = request.params[field];
 	if (request.params.sandbox != null) configure.sandboxPolicy = managedSandboxPolicy(request.params.sandbox, cwd);
 	if (request.params.collaborationMode != null) configure.collaborationMode = request.params.collaborationMode;

@@ -1,3 +1,4 @@
+import type { ModelFamilyId } from "../routing/model-families";
 /**
  * Types for the xcsh commit pipeline.
  */
@@ -45,7 +46,7 @@ export interface CommitCommandArgs {
 	/** Additional user context for the model */
 	context?: string;
 	/** Override the model selection */
-	model?: string;
+	modelFamily?: ModelFamilyId;
 }
 
 export interface NumstatEntry {

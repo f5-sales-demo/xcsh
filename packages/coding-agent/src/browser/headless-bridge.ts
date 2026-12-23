@@ -12,9 +12,7 @@
  * NOT browser-safe (node/bun): runs inside the full xcsh binary, never the pane.
  */
 import { getProjectDir, getXCSHConfigDir, logger } from "@f5-sales-demo/pi-utils";
-import { parseModelString } from "../config/model-resolver";
 import type { Settings } from "../config/settings";
-import { DEFAULT_MODEL_ROLE } from "../config/settings-schema";
 import { createAgentSession } from "../sdk";
 import { ContextService } from "../services/xcsh-context";
 import { deriveTenantEnv } from "../services/xcsh-env";
@@ -179,24 +177,15 @@ export async function startHeadlessChatBridge(
 					customTools: createExtensionBridgeTools(bridge),
 					enableLsp: false,
 					disableExtensionDiscovery: true,
-					...(process.env.XCSH_BENCH_EXTENSION
-						? { additionalExtensionPaths: [process.env.XCSH_BENCH_EXTENSION] }
-						: {}),
 				});
 			({ session } = await logger.time("session:createAgentSession", create));
 		} else {
 			const officeSettings = await settings?.cloneForCwd(cwd);
 			officeSettings?.override("interactions.waitingInDefault", true);
-			const officeDefault = parseModelString(DEFAULT_MODEL_ROLE);
-			if (!officeDefault) {
-				throw new Error("Invalid baked Office default model selector");
-			}
 			({ session } = await deps.createAgentSession({
 				cwd,
 				hasUI: false,
 				settings: officeSettings,
-				modelPattern: DEFAULT_MODEL_ROLE,
-				thinkingLevel: officeDefault.thinkingLevel,
 				sessionManager: SessionManager.inMemory(cwd),
 				customTools: [],
 				bundledExtensions: ["sandbox-guard"],

@@ -9,6 +9,7 @@ import { isSearchProviderPreference, SearchProviderError } from "./types";
 /** Live accessors are evaluated once for each invocation, never cached across sessions. */
 export interface SearchSessionContext {
 	getModel?: () => Model | undefined;
+	authorizeModel?: (model: Model) => Promise<{ model: Model; apiKey: string }>;
 	getThinkingLevel?: () => string | undefined;
 	getSessionId?: () => string | null;
 	modelRegistry?: ModelRegistry;
@@ -67,7 +68,9 @@ export function getSearchSelection(
 	if (!isSearchProviderPreference(preference)) throw new Error(`Unknown web search provider: ${preference}`);
 	if (searchModelOverride !== undefined && !searchModelOverride.trim())
 		throw new Error("web_search.model must be a qualified registered provider/model reference.");
-	const reference = searchModelOverride ?? settings?.get("web_search.model");
+	if (session?.authorizeModel && searchModelOverride !== undefined)
+		throw new Error("Hosted web search uses the active model family.");
+	const reference = session?.authorizeModel ? undefined : (searchModelOverride ?? settings?.get("web_search.model"));
 	let model = session?.getModel?.();
 	let thinking = session?.getThinkingLevel?.();
 	if (reference) {
@@ -121,10 +124,12 @@ export async function authenticateSearchSelection(
 		throw new Error(
 			"Hosted web_search requires the session model registry for endpoint and authentication resolution.",
 		);
-	const model = { ...selectedModel, headers: selectedModel.headers ? { ...selectedModel.headers } : undefined };
+	const snapshot = { ...selectedModel, headers: selectedModel.headers ? { ...selectedModel.headers } : undefined };
+	const authorized = await session?.authorizeModel?.(snapshot);
+	const model = authorized?.model ?? snapshot;
 	const budgetSnapshot = session?.settings?.getGroup?.("thinkingBudgets");
 	const sessionId = session?.getSessionId?.() ?? undefined;
-	const apiKey = await registry.getApiKey(model, sessionId);
+	const apiKey = authorized?.apiKey ?? (await registry.getApiKey(model, sessionId));
 	if (!apiKey)
 		throw new SearchProviderError(
 			adapter,

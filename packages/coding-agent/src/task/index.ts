@@ -19,11 +19,11 @@ import type { AgentTool, AgentToolResult, AgentToolUpdateCallback } from "@f5-sa
 import type { Usage } from "@f5-sales-demo/pi-ai";
 import { $env, prompt, Snowflake } from "@f5-sales-demo/pi-utils";
 import type { ToolSession } from "..";
-import { resolveAgentModelPatterns } from "../config/model-resolver";
 import type { Theme } from "../modes/theme/theme";
 import planModeSubagentPrompt from "../prompts/system/plan-mode-subagent.md" with { type: "text" };
 import taskDescriptionTemplate from "../prompts/tools/task.md" with { type: "text" };
 import taskSummaryTemplate from "../prompts/tools/task-summary.md" with { type: "text" };
+import { isModelFamilyId } from "../routing/model-families";
 import { formatDuration } from "../tools/render-utils";
 // Import review tools for side effects (registers subagent tool handlers)
 import "../tools/review";
@@ -520,16 +520,8 @@ export class TaskTool implements AgentTool<TaskSchema, TaskToolDetails, Theme> {
 				}
 			: agent;
 
-		// Apply per-agent model override from settings (highest priority)
-		const agentModelOverrides = this.session.settings.get("task.agentModelOverrides");
-		const settingsModelOverride = agentModelOverrides[agentName];
-		const modelOverride = resolveAgentModelPatterns({
-			settingsOverride: settingsModelOverride,
-			agentModel: effectiveAgent.model,
-			settings: this.session.settings,
-			activeModelPattern: this.session.getActiveModelString?.(),
-			fallbackModelPattern: this.session.getModelString?.(),
-		});
+		const configuredFamily = this.session.settings.get("task.agentModelOverrides")[agentName];
+		const modelOverride = isModelFamilyId(configuredFamily) ? configuredFamily : this.session.getModelFamily?.();
 		const thinkingLevelOverride = effectiveAgent.thinkingLevel;
 
 		// Output schema priority: caller params > agent frontmatter > inherited from parent session

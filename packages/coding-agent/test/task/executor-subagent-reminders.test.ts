@@ -285,7 +285,7 @@ describe("runSubprocess submit_result reminders", () => {
 		expect(createAgentSessionSpy.mock.calls[0]?.[0]?.thinkingLevel).toBe(Effort.High);
 	});
 
-	it("prefers explicit modelOverride thinking suffix over provided thinking level, including off", async () => {
+	it("passes only registered family overrides to the SDK", async () => {
 		vi.clearAllMocks();
 		const modelRegistry = {
 			refresh: async () => {},
@@ -301,8 +301,8 @@ describe("runSubprocess submit_result reminders", () => {
 		} as unknown as import("../../src/config/model-registry").ModelRegistry;
 
 		const cases = [
-			{ modelOverride: "openai/gpt-4o:low", expectedThinkingLevel: Effort.Low },
-			{ modelOverride: "openai/gpt-4o:off", expectedThinkingLevel: "off" },
+			{ modelOverride: "litellm/openai", expectedFamily: "litellm/openai" },
+			{ modelOverride: "openai/gpt-4o:off", expectedFamily: undefined },
 		] as const;
 
 		const createAgentSessionSpy = vi.spyOn(sdkModule, "createAgentSession");
@@ -333,8 +333,8 @@ describe("runSubprocess submit_result reminders", () => {
 		}
 
 		expect(createAgentSessionSpy).toHaveBeenCalledTimes(2);
-		expect(createAgentSessionSpy.mock.calls[0]?.[0]?.thinkingLevel).toBe(cases[0].expectedThinkingLevel);
-		expect(createAgentSessionSpy.mock.calls[1]?.[0]?.thinkingLevel).toBe(cases[1].expectedThinkingLevel);
+		expect(createAgentSessionSpy.mock.calls[0]?.[0]?.modelFamily).toBe(cases[0].expectedFamily);
+		expect(createAgentSessionSpy.mock.calls[1]?.[0]?.modelFamily).toBe(cases[1].expectedFamily);
 	});
 	it("aborts after 3 reminders when submit_result is never called", async () => {
 		const prompts: string[] = [];

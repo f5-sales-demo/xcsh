@@ -11,7 +11,7 @@ import * as pythonExecutor from "../src/ipy/executor";
 import type { PreludeHelper, PythonKernel as PythonKernelInstance } from "../src/ipy/kernel";
 import * as pythonKernel from "../src/ipy/kernel";
 import * as memories from "../src/memories";
-import { createAgentSession, type ExtensionFactory } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession, type ExtensionFactory } from "../src/sdk";
 import { AgentSession } from "../src/session/agent-session";
 import { SessionManager } from "../src/session/session-manager";
 

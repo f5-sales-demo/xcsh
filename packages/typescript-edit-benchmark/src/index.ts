@@ -3,7 +3,7 @@
  * Edit benchmark CLI entry point.
  *
  * Usage:
- *   bun run bench:edit --model anthropic/claude-sonnet-4-5
+ *   bun run bench:edit --model-family litellm/anthropic
  *   bun run bench:edit --tasks core-memory-recall,operations-division
  *   bun run bench:edit --runs 5 --output report.md
  *   bun run bench:edit --fixtures fixtures.tar.gz
@@ -15,6 +15,7 @@ import { type ResolvedThinkingLevel, ThinkingLevel } from "@f5-sales-demo/pi-age
 import { Effort, THINKING_EFFORTS } from "@f5-sales-demo/pi-ai";
 import { padding } from "@f5-sales-demo/pi-tui";
 import { TempDir } from "@f5-sales-demo/pi-utils";
+import { isModelFamilyId } from "@f5-sales-demo/xcsh";
 import { generateJsonReport, generateReport } from "./report";
 import { type BenchmarkConfig, type ProgressEvent, runBenchmark } from "./runner";
 import { type EditTask, loadTasksFromDir, validateFixturesFromDir } from "./tasks";
@@ -64,7 +65,7 @@ Usage:
   bun run bench:edit [options]
 
 Options:
-  --model <id>              Provider/model ID, e.g. anthropic/claude-sonnet-4-20250514 (default)
+  --model-family <id>       Registered family ID, e.g. litellm/anthropic
   --provider <id>           Override provider (auto-detected from model prefix if omitted)
   --thinking <level>        Thinking level: off, minimal, low, medium, high, xhigh
   --runs <n>                Runs per task (default: 1)
@@ -104,8 +105,8 @@ Examples:
   bun run bench:edit --tasks core-memory-recall,operations-division
 
   # Compare different models
-  bun run bench:edit --model claude-sonnet-4-20250514 --output sonnet.md
-  bun run bench:edit --model claude-opus-4-5-20251101 --output opus.md
+  bun run bench:edit --model-family litellm/anthropic --output sonnet.md
+  bun run bench:edit --model-family openai-codex/openai --output opus.md
 
   # Run with extended thinking
   bun run bench:edit --thinking high --runs 5
@@ -164,7 +165,7 @@ async function main(): Promise<void> {
 	const { values } = parseArgs({
 		options: {
 			provider: { type: "string" },
-			model: { type: "string", default: "anthropic/claude-sonnet-4-20250514" },
+			"model-family": { type: "string", default: "litellm/anthropic" },
 			thinking: { type: "string", default: "low" },
 			runs: { type: "string", default: "2" },
 			timeout: { type: "string", default: "120000" },
@@ -198,12 +199,9 @@ async function main(): Promise<void> {
 		allowPositionals: true,
 	});
 
-	// Extract provider for display/config purposes only.
-	// The full model string (e.g. "openrouter/google/gemini-2.5-flash-lite") is passed
-	// as --model to the CLI, which handles resolution via parseModelPattern.
-	const model = values.model!;
-	const slashIndex = model.indexOf("/");
-	const provider = values.provider ?? (slashIndex !== -1 ? model.slice(0, slashIndex) : "anthropic");
+	const model = values["model-family"];
+	if (!isModelFamilyId(model)) throw new Error("Choose a registered model family.");
+	const provider = values.provider ?? model.split("/")[0];
 
 	if (values.help) {
 		printUsage();

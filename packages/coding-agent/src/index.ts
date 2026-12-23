@@ -65,9 +65,42 @@ export * from "./modes/theme/theme";
 export type { PersonProfile, UserProfile, UserProfileObservation } from "./person-profile/schema";
 export type { ProfileCollection, ProfileCollector } from "./person-profile/service";
 export { PersonProfileService } from "./person-profile/service";
+export { isModelFamilyId, MODEL_FAMILY_IDS, type ModelFamilyId } from "./routing/model-families";
 export type * from "./routing/types";
 // SDK for programmatic usage
-export * from "./sdk";
+export {
+	BashTool,
+	BUILTIN_TOOLS,
+	type BuildSystemPromptOptions,
+	buildSystemPrompt,
+	type CreateAgentSessionOptions,
+	type CreateAgentSessionResult,
+	type CustomCommand,
+	type CustomCommandFactory,
+	type CustomTool,
+	type CustomToolFactory,
+	createAgentSession,
+	createTools,
+	discoverAuthStorage,
+	discoverContextFiles,
+	discoverCustomTSCommands,
+	discoverExtensions,
+	discoverPromptTemplates,
+	discoverSkills,
+	EditTool,
+	FindTool,
+	GrepTool,
+	HIDDEN_TOOLS,
+	loadSshTool,
+	type PromptTemplate,
+	PythonTool,
+	ReadTool,
+	ResolveTool,
+	type Skill,
+	type Tool,
+	type ToolSession,
+	WriteTool,
+} from "./sdk";
 export * from "./session/agent-session";
 // Auth and model registry
 export * from "./session/auth-storage";

@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { isModelFamilyId, MODEL_FAMILY_IDS } from "../src/routing/model-families";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { AgentSessionEvent } from "../src/session/agent-session";
@@ -15,11 +16,6 @@ import {
 	summarizeContextBenchmarks,
 } from "./context-report";
 
-const DEFAULT_MODELS = [
-	"google-antigravity/gemini-3.7-flash-tiered",
-	"openai-codex/gpt-5.6-sol",
-	"anthropic/claude-opus-5",
-];
 const ALL_SCENARIOS: ContextScenarioId[] = [
 	"pong",
 	"repo-read",
@@ -60,7 +56,7 @@ export function parseContextBenchmarkArgs(args: string[]): Options {
 			if (value !== "eager" && value !== "progressive") throw new Error("--profile must be eager or progressive");
 			profiles.push(value);
 			index++;
-		} else if (argument === "--model") {
+		} else if (argument === "--model-family") {
 			models.push(valueAfter(args, index));
 			index++;
 		} else if (argument === "--scenario") {
@@ -80,7 +76,7 @@ export function parseContextBenchmarkArgs(args: string[]): Options {
 			out = valueAfter(args, index);
 			index++;
 		} else if (argument === "--help" || argument === "-h") {
-			process.stdout.write("Usage: bun run bench:context [--profile eager|progressive] [--model provider/model] [--scenario id] [--runs N] [--offline-only]\n");
+			process.stdout.write("Usage: bun run bench:context [--profile eager|progressive] [--model-family id] [--scenario id] [--runs N] [--offline-only]\n");
 			process.exit(0);
 		} else {
 			throw new Error(`Unknown argument: ${argument}`);
@@ -88,7 +84,7 @@ export function parseContextBenchmarkArgs(args: string[]): Options {
 	}
 	return {
 		profiles: profiles.length > 0 ? [...new Set(profiles)] : ["eager", "progressive"],
-		models: models.length > 0 ? [...new Set(models)] : DEFAULT_MODELS,
+		models: models.length > 0 ? [...new Set(models)] : [...MODEL_FAMILY_IDS],
 		scenarios: scenarios.length > 0 ? [...new Set(scenarios)] : ALL_SCENARIOS,
 		runs,
 		warmups,
@@ -155,10 +151,11 @@ async function runSample(
 	const events: AgentSessionEvent[] = [];
 	let ttftMs: number | undefined;
 	let startedAt = 0;
+	if (!isModelFamilyId(model)) throw new Error("Choose a registered model family.");
 	const { session } = await createAgentSession({
 		cwd: path.resolve(import.meta.dir, "../../.."),
 		settings,
-		modelPattern: model,
+		modelFamily: model,
 		sessionManager: SessionManager.inMemory(),
 		disableExtensionDiscovery: false,
 		enableLsp: false,

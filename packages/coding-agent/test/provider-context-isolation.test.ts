@@ -8,7 +8,7 @@ import type { Rule } from "../src/capability/rule";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import { getMemoryRoot } from "../src/memories";
-import { createAgentSession } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { prepareSystemPromptInputs } from "../src/system-prompt";

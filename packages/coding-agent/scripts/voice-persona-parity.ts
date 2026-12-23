@@ -28,9 +28,7 @@ let bootstrapRegistered = false;
 const results: unknown[] = [];
 try {
 	await registry.refreshProvider("openai-codex", "online");
-	const modelId = process.env.XCSH_PERSON_QUALIFICATION_MODEL ?? "gpt-5.6-sol";
-	const model = registry.find("openai-codex", modelId);
-	if (!model) throw new Error("Qualification model unavailable");
+
 	const scenarios: {
 		surface: string;
 		sample: number;
@@ -151,7 +149,7 @@ try {
 			authStorage: auth,
 			cwd,
 			disableExtensionDiscovery: true,
-			model,
+			modelFamily: "openai-codex/openai",
 			modelRegistry: registry,
 			rules: [],
 			sessionManager,
@@ -172,7 +170,7 @@ try {
 			JSON.stringify({
 				surface,
 				sample,
-				model: model.id,
+				model: session.model?.id,
 				phase: "started",
 				tools: session.getActiveToolNames(),
 				hasPersonGuidance: session.systemPrompt.includes("xcsh://user"),

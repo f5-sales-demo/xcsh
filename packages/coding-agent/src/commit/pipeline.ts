@@ -1,10 +1,12 @@
 import * as path from "node:path";
 import type { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
+import { ThinkingLevel as Effort } from "@f5-sales-demo/pi-agent-core";
 import type { Api, Model } from "@f5-sales-demo/pi-ai";
 import { getProjectDir, logger, prompt } from "@f5-sales-demo/pi-utils";
 import { ModelRegistry } from "../config/model-registry";
 import { Settings } from "../config/settings";
-import { discoverAuthStorage } from "../sdk";
+import { createAgentSession, discoverAuthStorage } from "../sdk";
+import { SessionManager } from "../session/session-manager";
 import { loadProjectContextFiles } from "../system-prompt";
 import * as git from "../utils/git";
 import { runAgenticCommit } from "./agentic";
@@ -18,7 +20,6 @@ import {
 import { runChangelogFlow } from "./changelog";
 import { runMapReduceAnalysis, shouldUseMapReduce } from "./map-reduce";
 import { formatCommitMessage } from "./message";
-import { resolvePrimaryModel, resolveSmolModel } from "./model-selection";
 import summaryRetryPrompt from "./prompts/summary-retry.md" with { type: "text" };
 import typesDescriptionPrompt from "./prompts/types-description.md" with { type: "text" };
 import type { CommitCommandArgs, ConventionalAnalysis } from "./types";
@@ -40,7 +41,6 @@ export async function runCommitCommand(args: CommitCommandArgs): Promise<void> {
 async function runLegacyCommitCommand(args: CommitCommandArgs): Promise<void> {
 	const cwd = getProjectDir();
 	const settings = await Settings.init();
-	const commitSettings = settings.getGroup("commit");
 	const authStorage = await discoverAuthStorage();
 	const modelRegistry = new ModelRegistry(authStorage, undefined, {
 		getProviderOrder: () => settings.get("modelProviderOrder"),
@@ -49,16 +49,35 @@ async function runLegacyCommitCommand(args: CommitCommandArgs): Promise<void> {
 	});
 	await modelRegistry.refresh();
 
-	const {
-		model: primaryModel,
-		apiKey: primaryApiKey,
-		thinkingLevel: primaryThinkingLevel,
-	} = await resolvePrimaryModel(args.model, settings, modelRegistry);
-	const {
-		model: smolModel,
-		apiKey: smolApiKey,
-		thinkingLevel: smolThinkingLevel,
-	} = await resolveSmolModel(settings, modelRegistry, primaryModel, primaryApiKey);
+	const { session } = await createAgentSession({
+		cwd,
+		settings,
+		authStorage,
+		modelRegistry,
+		modelFamily: args.modelFamily,
+		sessionManager: SessionManager.inMemory(cwd),
+		disableExtensionDiscovery: true,
+	});
+	try {
+		await runLegacyCommitPipeline(args, session);
+	} finally {
+		await session.dispose();
+	}
+}
+
+async function runLegacyCommitPipeline(
+	args: CommitCommandArgs,
+	session: Awaited<ReturnType<typeof createAgentSession>>["session"],
+): Promise<void> {
+	const cwd = session.sessionManager.getCwd();
+	const commitSettings = session.settings.getGroup("commit");
+	const primary = session.resolveRoleModelWithThinking("default");
+	const utility = session.resolveRoleModelWithThinking("smol");
+	if (!primary.model || !utility.model) throw new Error("Choose a qualified model family with --model-family.");
+	const { model: primaryModel, apiKey: primaryApiKey } = await session.authorizeFamilyRequest(primary.model);
+	const { model: smolModel, apiKey: smolApiKey } = await session.authorizeFamilyRequest(utility.model);
+	const primaryThinkingLevel = primary.thinkingLevel ?? Effort.Medium;
+	const smolThinkingLevel = utility.thinkingLevel ?? Effort.Low;
 
 	let stagedFiles = await git.diff.changedFiles(cwd, { cached: true });
 	if (stagedFiles.length === 0) {

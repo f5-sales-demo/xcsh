@@ -69,6 +69,7 @@ export interface CustomToolContext {
 	sessionManager: ReadonlySessionManager;
 	/** Model registry - use for API key resolution and model retrieval */
 	modelRegistry: ModelRegistry;
+	authorizeModel?: (model: Model) => Promise<{ model: Model; apiKey: string }>;
 	/** Current model (may be undefined if no model is selected yet) */
 	model: Model | undefined;
 	/** Current reasoning selector for session-aware provider tools. */

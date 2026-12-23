@@ -53,6 +53,7 @@ import { ProfileBuilder } from "./person-profile/builder";
 import { type MachineProfileService, machineProfileService } from "./person-profile/machine-profile";
 import { type PersonProfileService, personProfileService } from "./person-profile/service";
 import { isPinnedAnsibleGuide, projectOrdinaryAnsibleGuide } from "./routing/holmes-reads";
+import { isModelFamilyId, type ModelFamilyId } from "./routing/model-families";
 import {
 	captureNextContextExecution,
 	connectedAccountForExecution,
@@ -177,7 +178,8 @@ import { EventBus } from "./utils/event-bus";
 import { buildNamedToolChoice } from "./utils/tool-choice";
 
 // Types
-export interface CreateAgentSessionOptions {
+interface AgentSessionBootstrapOptions {
+	modelFamily?: ModelFamilyId;
 	/** Allow certificate jobs to deliver completion turns in a persistent session. */
 	enableCertificateJobs?: boolean;
 	/** Trusted embedding/test override; never selected by the model, cwd, provider or transport. */
@@ -306,6 +308,17 @@ export interface CreateAgentSessionOptions {
 }
 
 /** Result from createAgentSession */
+export type CreateAgentSessionOptions = Omit<
+	AgentSessionBootstrapOptions,
+	| "model"
+	| "modelPattern"
+	| "scopedModels"
+	| "startupModelSelector"
+	| "startupScopePatterns"
+	| "launchModelScope"
+	| "modelResolutionSource"
+>;
+
 export interface CreateAgentSessionResult {
 	/** The created session */
 	session: AgentSession;
@@ -632,12 +645,8 @@ function createCustomToolsExtension(tools: CustomTool[]): ExtensionFactory {
  * // Minimal - uses defaults
  * const { session } = await createAgentSession();
  *
- * // With explicit model
- * import { getModel } from '@f5-sales-demo/pi-ai';
- * const { session } = await createAgentSession({
- *   model: getModel('anthropic', 'claude-opus-4-5'),
- *   thinkingLevel: 'high',
- * });
+ * // With an explicit family
+ * const { session } = await createAgentSession({ modelFamily: "litellm/anthropic" });
  *
  * // Continue previous session
  * const { session, modelFallbackMessage } = await createAgentSession({
@@ -646,10 +655,9 @@ function createCustomToolsExtension(tools: CustomTool[]): ExtensionFactory {
  *
  * // Full control
  * const { session } = await createAgentSession({
- *   model: myModel,
- *   getApiKey: async () => Bun.env.MY_KEY,
+ *   modelFamily: "openai-codex/openai",
  *   systemPrompt: 'You are helpful.',
- *   tools: codingTools({ cwd: getProjectDir() }),
+ *   toolNames: ["read", "grep"],
  *   skills: [],
  *   sessionManager: SessionManager.inMemory(),
  * });
@@ -664,6 +672,35 @@ const tenantWorkspaceNetworkTools = [
 ];
 
 export async function createAgentSession(options: CreateAgentSessionOptions = {}): Promise<CreateAgentSessionResult> {
+	for (const key of [
+		"model",
+		"modelPattern",
+		"scopedModels",
+		"startupModelSelector",
+		"startupScopePatterns",
+		"launchModelScope",
+	]) {
+		if (Object.hasOwn(options, key) && (options as Record<string, unknown>)[key] !== undefined)
+			throw new Error("Select a registered model family with modelFamily.");
+	}
+	if (options.modelFamily !== undefined && !isModelFamilyId(options.modelFamily))
+		throw new Error("Select a registered model family with modelFamily.");
+	return createAgentSessionInternal(options, true);
+}
+
+/** @internal Isolated transport fixtures may supply a synthetic model in Bun tests. */
+export async function createAgentSessionFixture(
+	options: AgentSessionBootstrapOptions = {},
+): Promise<CreateAgentSessionResult> {
+	if (process.env.NODE_ENV !== "test")
+		throw new Error("Synthetic model injection is available only to test fixtures.");
+	return createAgentSessionInternal(options, false);
+}
+
+async function createAgentSessionInternal(
+	options: AgentSessionBootstrapOptions,
+	familyOnly: boolean,
+): Promise<CreateAgentSessionResult> {
 	const workspace = options.sessionManager?.tenantWorkspace;
 	const assertWorkspaceContext = workspace
 		? async () => {
@@ -919,11 +956,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	let modelFallbackMessage: string | undefined;
 	// If session has data, try to restore model from it.
 	// Skip restore when an explicit model was requested.
-	const defaultModelStr = existingSession.models.default;
-	const roleOrSelector =
-		options.startupModelSelector ??
-		options.modelPattern ??
-		(options.model ? undefined : (hasExistingSession && defaultModelStr) || defaultRole);
+	const defaultModelStr = familyOnly ? undefined : existingSession.models.default;
+	const roleOrSelector = familyOnly
+		? undefined
+		: (options.startupModelSelector ??
+			options.modelPattern ??
+			(options.model ? undefined : (hasExistingSession && defaultModelStr) || defaultRole));
 	const selector = roleOrSelector && expandRoleAlias(roleOrSelector, settings);
 	const automaticProvider = getAutomaticModelProvider(selector);
 	const parsedSelector = selector ? parseModelString(selector) : undefined;
@@ -983,13 +1021,15 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		});
 	}
 
-	const defaultRoleSpec = logger.time("resolveDefaultModelRole", () =>
-		resolveModelRoleValue(settings.getModelRole("default"), modelRegistry.getAvailable(), {
-			settings,
-			matchPreferences: modelMatchPreferences,
-			modelRegistry,
-		}),
-	);
+	const defaultRoleSpec = familyOnly
+		? { model: undefined, thinkingLevel: undefined, explicitThinkingLevel: false, warning: undefined }
+		: logger.time("resolveDefaultModelRole", () =>
+				resolveModelRoleValue(settings.getModelRole("default"), modelRegistry.getAvailable(), {
+					settings,
+					matchPreferences: modelMatchPreferences,
+					modelRegistry,
+				}),
+			);
 	// If still no model, try settings default.
 	// Skip settings fallback when an explicit model was requested.
 	if (
@@ -1225,6 +1265,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			getSessionSpawns: () => options.spawns ?? "*",
 			getModelString: () => (hasExplicitModel && model ? formatModelString(model) : undefined),
 			getActiveModelString,
+			getModelFamily: () => session?.modelFamily,
+			getFamilyVisionModel: familyOnly ? () => session?.getFamilyVisionModel() : undefined,
+			authorizeModel: familyOnly ? model => session.authorizeFamilyRequest(model) : undefined,
 			getPlanModeState: () => session.getPlanModeState(),
 			getCompactContext: () => session.formatCompactContext(),
 			getTodoPhases: () => session.getTodoPhases(),
@@ -1502,7 +1545,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 		// Fall back to first available model with a valid API key.
 		// Skip fallback if the user explicitly requested a model via --model that wasn't found.
-		if (!model && !options.modelPattern && !(options.inputReady && refreshProvider)) {
+		if (!familyOnly && !model && !options.modelPattern && !(options.inputReady && refreshProvider)) {
 			// Scope automatic selection to providers the user has actually configured
 			// in models.yml. This keeps a stray credential for an unconfigured provider
 			// (e.g. an expired AWS_PROFILE that makes Bedrock look "authenticated") from
@@ -1573,6 +1616,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			sessionManager,
 			modelRegistry,
 			model: agent.state.model,
+			authorizeModel: familyOnly ? (model: Model) => session.authorizeFamilyRequest(model) : undefined,
 			thinkingLevel: session?.thinkingLevel ?? thinkingLevel,
 			isIdle: () => !session.isStreaming,
 			hasQueuedMessages: () => session.queuedMessageCount > 0,
@@ -1603,6 +1647,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				sessionManager,
 				modelRegistry,
 				model: agent?.state.model,
+				authorizeModel: familyOnly ? model => session.authorizeFamilyRequest(model) : undefined,
 				thinkingLevel: session?.thinkingLevel ?? thinkingLevel,
 				isIdle: () => !session?.isStreaming,
 				hasQueuedMessages: () => (session?.queuedMessageCount ?? 0) > 0,
@@ -2065,7 +2110,14 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				}
 				return key;
 			},
-			streamFn: (requestModel, context, requestOptions) => {
+			streamFn: async (requestModel, context, requestOptions) => {
+				if (familyOnly) {
+					if (!session) throw new Error("Select a qualified model family before starting a request.");
+					const authorized = await session.authorizeFamilyRequest(requestModel);
+					requestOptions?.signal?.throwIfAborted();
+					requestModel = authorized.model;
+					requestOptions = { ...requestOptions, apiKey: authorized.apiKey };
+				}
 				if (
 					workspace &&
 					!sameTenantSessionBinding(workspace.binding, contextServiceRef.getStatus().activeContextBinding)
@@ -2179,8 +2231,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			pythonKernelOwnerId,
 			scopedModels,
 			launchModelScope: options.launchModelScope,
-			allowSavedModelFamily: !hasExplicitModel && !options.startupScopePatterns && taskDepth === 0,
-			requireModelFamily: options.hasUI && taskDepth === 0,
+			allowSavedModelFamily: familyOnly || (!hasExplicitModel && !options.startupScopePatterns && taskDepth === 0),
+			requireModelFamily: familyOnly || (options.hasUI && taskDepth === 0),
 			explicitModel: hasExplicitModel,
 			hasExistingSession,
 			promptTemplates,
@@ -2416,15 +2468,20 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			// Tests and SDK consumers that don't use contexts won't reach this branch.
 		}
 
-		if (options.hasUI && taskDepth === 0 && options.inputReady) {
+		if (options.modelFamily !== undefined && options.modelFamily !== session.committedModelFamily) {
+			await session.setModelFamily(options.modelFamily);
+		} else if (options.modelFamily === undefined && options.hasUI && taskDepth === 0 && options.inputReady) {
 			void options.inputReady.then(() => session.initializeModelFamily());
 		} else {
 			await session.initializeModelFamily();
 		}
 		const familyStatus = session.getModelPickerStatus();
+		if (options.modelFamily !== undefined && session.modelFamily !== options.modelFamily)
+			throw new Error(familyStatus.familyProblem ?? "The requested model family could not be restored.");
 		if (familyStatus.familyProblem) modelFallbackMessage = familyStatus.familyProblem;
 		else if (familyStatus.family || options.hasUI) modelFallbackMessage = undefined;
 		if (
+			!familyOnly &&
 			!options.hasUI &&
 			options.inputReady &&
 			refreshProvider &&
@@ -2438,7 +2495,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		}
 
 		const startBackgroundWork = () => {
-			if (session.isDisposing) return;
+			if (session.isDisposing || (familyOnly && !session.modelFamily)) return;
 			if (session.model?.api === "openai-codex-responses") {
 				const codexModel = session.model;
 				const codexTransport = getOpenAICodexTransportDetails(codexModel, {
@@ -2450,7 +2507,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				if (codexTransport.websocketPreferred) {
 					void (async () => {
 						try {
-							const codexPrewarmApiKey = await modelRegistry.getApiKey(codexModel, providerSessionId);
+							const codexPrewarmApiKey = familyOnly
+								? (await session.authorizeFamilyRequest(codexModel)).apiKey
+								: await modelRegistry.getApiKey(codexModel, providerSessionId);
 							if (!codexPrewarmApiKey || session.isDisposing || session.model !== codexModel) return;
 							await logger.time("prewarmOpenAICodexResponses", prewarmOpenAICodexResponses, codexModel, {
 								apiKey: codexPrewarmApiKey,

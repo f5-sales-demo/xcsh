@@ -1,5 +1,4 @@
 import { INTENT_FIELD, type ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
-import type { Api, Model } from "@f5-sales-demo/pi-ai";
 import { Markdown } from "@f5-sales-demo/pi-tui";
 import { prompt } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
@@ -7,6 +6,7 @@ import typesDescriptionPrompt from "../../commit/prompts/types-description.md" w
 import type { ModelRegistry } from "../../config/model-registry";
 import type { Settings } from "../../config/settings";
 import { getMarkdownTheme } from "../../modes/theme/theme";
+import type { ModelFamilyId } from "../../routing/model-families";
 import { createAgentSession } from "../../sdk";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import type { AuthStorage } from "../../session/auth-storage";
@@ -17,7 +17,7 @@ import { createCommitTools } from "./tools";
 
 export interface CommitAgentInput {
 	cwd: string;
-	model: Model<Api>;
+	modelFamily?: ModelFamilyId;
 	thinkingLevel?: ThinkingLevel;
 	settings: Settings;
 	modelRegistry: ModelRegistry;
@@ -58,7 +58,7 @@ export async function runCommitAgentSession(input: CommitAgentInput): Promise<Co
 		authStorage: input.authStorage,
 		modelRegistry: input.modelRegistry,
 		settings: input.settings,
-		model: input.model,
+		modelFamily: input.modelFamily,
 		thinkingLevel: input.thinkingLevel,
 		systemPrompt,
 		customTools: tools,

@@ -376,7 +376,7 @@ export class RemoteRouter {
 			typeof modelProvider !== "string" ||
 			typeof cwd !== "string" ||
 			(effort !== null && typeof effort !== "string") ||
-			model !== session.thread.model ||
+			model !== (session.thread.model ?? "") ||
 			modelProvider !== session.thread.modelProvider ||
 			cwd !== session.thread.cwd ||
 			effort !== session.thread.reasoningEffort

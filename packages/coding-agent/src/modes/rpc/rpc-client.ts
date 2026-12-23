@@ -9,6 +9,7 @@ import { isRecord, ptree, readJsonl } from "@f5-sales-demo/pi-utils";
 import { bunExecPath } from "../../bun-path";
 import type { BashResult } from "../../exec/bash-executor";
 import type { MediaAssetChunk, MediaAssetReadRequest } from "../../media/transport";
+import type { ModelFamilyId } from "../../routing/model-families";
 import type { SessionStats } from "../../session/agent-session";
 import type { CompactionResult } from "../../session/compaction";
 import type {
@@ -38,10 +39,8 @@ export interface RpcClientOptions {
 	cwd?: string;
 	/** Environment variables */
 	env?: Record<string, string>;
-	/** Provider to use */
-	provider?: string;
-	/** Model ID to use */
-	model?: string;
+	/** Registered model family to use */
+	modelFamily?: ModelFamilyId;
 	/** Session directory for the agent */
 	sessionDir?: string;
 	/** Additional CLI arguments */
@@ -172,12 +171,7 @@ export class RpcClient {
 		const cliPath = this.options.cliPath ?? "dist/cli.js";
 		const args = ["--mode", "rpc"];
 
-		if (this.options.provider) {
-			args.push("--provider", this.options.provider);
-		}
-		if (this.options.model) {
-			args.push("--model", this.options.model);
-		}
+		if (this.options.modelFamily) args.push("--model-family", this.options.modelFamily);
 		if (this.options.sessionDir) {
 			args.push("--session-dir", this.options.sessionDir);
 		}
@@ -374,24 +368,14 @@ export class RpcClient {
 		return this.#getData(response);
 	}
 
-	/**
-	 * Set model by provider and ID.
-	 */
-	async setModel(provider: string, modelId: string): Promise<{ provider: string; id: string }> {
-		const response = await this.#send({ type: "set_model", provider, modelId });
-		return this.#getData(response);
+	async setModelFamily(family: ModelFamilyId): Promise<{ family: ModelFamilyId }> {
+		return this.#getData(await this.#send({ type: "set_model_family", family }));
 	}
 
-	/**
-	 * Cycle to next model.
-	 */
-	async cycleModel(): Promise<{
-		model: { provider: string; id: string };
-		thinkingLevel: ThinkingLevel | undefined;
-		isScoped: boolean;
-	} | null> {
-		const response = await this.#send({ type: "cycle_model" });
-		return this.#getData(response);
+	async getAvailableModelFamilies(): Promise<Array<{ id: ModelFamilyId; label: string; provider: string }>> {
+		const response = await this.#send({ type: "get_available_model_families" });
+		return this.#getData<{ families: Array<{ id: ModelFamilyId; label: string; provider: string }> }>(response)
+			.families;
 	}
 
 	/**

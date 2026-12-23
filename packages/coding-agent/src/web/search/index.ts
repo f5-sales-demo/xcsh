@@ -620,6 +620,7 @@ export const webSearchCustomTool: CustomTool<typeof webSearchSchema, SearchRende
 			_signal,
 			{
 				getModel: () => _ctx.model,
+				authorizeModel: _ctx.authorizeModel,
 				getThinkingLevel: () => _ctx.thinkingLevel,
 				modelRegistry: _ctx.modelRegistry,
 				settings: _ctx.settings,
