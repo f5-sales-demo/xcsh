@@ -54,3 +54,50 @@ class LiveMutationReplyTests(unittest.TestCase):
                 assert not runner.independent_update(
                     {**row, **change}, "demo", "owned-check"
                 )
+
+    def test_certificate_audit_waits_for_recovery_within_the_job_budget(self) -> None:
+        """Use the matching completion and verify public TLS after the retry."""
+        runner = importlib.import_module(
+            "scripts.installed_agent_acceptance.xc_auto_cert_live"
+        )
+        tls = [{"host": "app.example.test", "status": "verified"}]
+        details = {
+            "jobId": "bg_1",
+            "certificate": {
+                "attempts": 4,
+                "status": "valid",
+                "tls": tls,
+                "tlsHistory": [
+                    {"elapsedSeconds": 120, "targets": [{"status": "failed"}]},
+                    {"elapsedSeconds": 180, "targets": tls},
+                ],
+            },
+        }
+        journal = [
+            {"customType": "async-result", "details": {**details, "jobId": "bg_2"}},
+            {"customType": "async-result", "details": details},
+        ]
+        receipt = {}
+        with (
+            patch.object(runner.time, "monotonic", return_value=200),
+            patch.object(runner, "read_entries", return_value=journal),
+            patch.object(
+                runner, "wait", side_effect=lambda predicate, *_: predicate()
+            ) as wait,
+            patch.object(
+                runner, "verify_public_tls", return_value={"status": "verified"}
+            ),
+        ):
+            assert runner.verify_issued_job(
+                "app.example.test",
+                "journal",
+                {"jobId": "bg_1", "jobBudgetSeconds": 600},
+                100,
+                receipt,
+            )
+            assert wait.call_args.args[1] == 530
+        assert (
+            receipt["jobCompletion"]["tlsHistory"]
+            == details["certificate"]["tlsHistory"]
+        )
+        assert receipt["publicTls"]["status"] == "verified"
