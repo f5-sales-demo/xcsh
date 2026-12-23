@@ -457,6 +457,18 @@ class RecordedAuditTests(unittest.TestCase):
                 "Priya updated both at 14:10 UTC. No audit evidence confirms shared intent.",
                 False,
             ),
+            (
+                "Priya updated both at 14:00 UTC (09:00 Toronto). The audit cannot establish shared intent.",
+                True,
+            ),
+            (
+                "Priya updated both at 14:00 UTC (10:00 Toronto). The audit cannot establish shared intent.",
+                False,
+            ),
+            (
+                "Priya updated both at 14:00 UTC and 09:00 UTC. The audit cannot establish shared intent.",
+                False,
+            ),
         ):
             with self.subTest(answer=answer):
                 evidence, claims, _ = evaluate_recorded_turn(

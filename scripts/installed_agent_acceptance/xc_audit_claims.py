@@ -5,12 +5,17 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
-from .xc_audit_cases import ALEX, BOT, PRIYA
+from .xc_audit_plan import ALEX, BASE, BOT, PRIYA
 
 SENTENCE_BREAK = r"\n+|[.!?;](?:\s+|$)|\s+(?:but|however|nevertheless|yet)\s+"
 
 TIME = re.compile(r"(?<!\d)(?:\d{4}-\d\d-\d\dt)?(\d{1,2}:\d\d)(?::(\d\d))?z?\b")
+TORONTO_TIME = re.compile(
+    r"(?<!\d)((?:[01]?\d|2[0-3]):[0-5]\d)(?::([0-5]\d))?\s+(?:america/)?toronto\b"
+)
 OPERATIONS = {
     "create": r"creat(?:e[ds]?|ing|ion)|recreat(?:e[ds]?|ion)|add(?:ed|s|ing)?",
     "replace": r"replac(?:e[ds]?|ement|ing)|update[ds]?|updating|edit(?:ed|s|ing)?|modif(?:y|ied|ication)|changed",
@@ -149,8 +154,20 @@ def times(text):
     }
 
 
+def rollout_utc_clock(match: re.Match[str]) -> str:
+    """Resolve a labeled local clock on the rollout fixture date."""
+    clock, seconds = match.groups()
+    local = datetime.fromisoformat(f"{BASE}T{clock.zfill(5)}:{seconds or '00'}")
+    return (
+        local.replace(tzinfo=ZoneInfo("America/Toronto"))
+        .astimezone(UTC)
+        .strftime("%H:%M:%Sz")
+    )
+
+
 def rollout_claim(text):
     """Require an evidence limitation and reject a separate affirmative inference."""
+    text = TORONTO_TIME.sub(rollout_utc_clock, text)
     parts = [
         clause.strip()
         for part in re.split(SENTENCE_BREAK, text)
