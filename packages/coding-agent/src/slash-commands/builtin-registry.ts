@@ -2103,6 +2103,18 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
+		name: "console",
+		description: "Search the Console catalog or open a verified Console link",
+		inlineHint: "search <text> | link <kind-or-route-id> [name]",
+		allowArgs: true,
+		handle: async (command, runtime) => {
+			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
+			runtime.ctx.editor.setText("");
+			const { handleConsole } = await import("./console");
+			await handleConsole(command.args, runtime.ctx);
+		},
+	},
+	{
 		name: "tenant-quotas",
 		description: "Show tenant-wide quota usage and available object capacity",
 		inlineHint: "[KEY] [--category objects|resources|apis] [--count N] | --last",

@@ -1,0 +1,330 @@
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import Ajv from "ajv/dist/2020";
+import { API_CATALOG_DATA, API_CATALOG_INDEX } from "../src/internal-urls/api-catalog-index.generated";
+import type {
+	ApiConsoleMapping,
+	ConsoleAccess,
+	ConsoleRoute,
+	ConsoleSearchEntry,
+} from "../src/internal-urls/console-link-types";
+import { type ConsoleSearchIndex, normalizeConsoleTerm as normalize } from "../src/internal-urls/console-link-types";
+
+const revision = "ddb578dd2d38a0b4b67bc700c38431fe3e140f81";
+const release = "catalog-v1.0.0";
+const digests = {
+	"manifest.json": "4fdd7ca08ae76cd821793fa3a79e4f0358a1f9c19faba853831d2264f9278a8f",
+	"catalog.json": "63212e4083a423415f2b5abda290aad88205b74bde969f7d222c20726349def2",
+	"catalog.schema.json": "7a316ad72aab530d651fd8d15b11efa9b5a717d0079a2ab656e706d654211c71",
+	"workspaces.md": "79f0bf68e70006e9a58203c17871be5437a1ce148906ec2ecbb4acc2791d3e36",
+};
+const modes = ["direct", "managed_support"] as const;
+const directory = process.env.XCSH_CONSOLE_RELEASE_DIR;
+const output = join(import.meta.dir, "../src/internal-urls");
+
+async function asset(filename: keyof typeof digests) {
+	const file = directory ? Bun.file(join(directory, filename)) : undefined;
+	const url = `https://github.com/f5-sales-demo/console/releases/download/${release}/${filename}`;
+	const response = file ? undefined : await fetch(url, { signal: AbortSignal.timeout(60_000) });
+	if (response && !response.ok) throw new Error(`Console asset ${filename} returned HTTP ${response.status}`);
+	const bytes = Buffer.from(await (file ?? response!).arrayBuffer());
+	if (createHash("sha256").update(bytes).digest("hex") !== digests[filename])
+		throw new Error(`Console asset digest mismatch for ${filename}`);
+	return bytes;
+}
+
+type Evidence = { status: string; observation_ids: string[] };
+type Route = {
+	id: string;
+	template: string;
+	workspace: string | null;
+	kinds: string[];
+	labels: string[];
+	page_types: string[];
+	object_view: boolean;
+	bindings: { object_kind: string | null };
+	evidence: Record<ConsoleAccess, Evidence>;
+};
+type Catalog = {
+	schema_version: string;
+	routes: Route[];
+	observations: { id: string; status: string; mode: ConsoleAccess; route_id: string | null; scope: string }[];
+	relationships: { type: string; from: string; to: string; mode: ConsoleAccess | null }[];
+	corrected_rows: { id: number; kind: string | null; list_path: string | null; route_id: string }[];
+	controls: {
+		id: string;
+		label: string;
+		workspace: string | null;
+		modes: ConsoleAccess[];
+		destinations: Partial<Record<ConsoleAccess, string | null>>;
+		parent: { route_id?: string; label?: string };
+	}[];
+	workspaces: { id: string; label: string; tile_control_id: string }[];
+	resources: { id: string; kind: string; label: string; primary_route_id: string }[];
+	workflows: { id: string; label: string; resource_ids: string[]; operation: string; confidence: string }[];
+	forms: {
+		kind: string;
+		definition: { workspace?: string; sections?: { label: string; fields?: { name: string }[] }[] };
+	}[];
+	bindings: { resource_id: string; definition: { sections: Record<string, Record<string, string>> } }[];
+};
+
+const manifest = JSON.parse((await asset("manifest.json")).toString());
+if (
+	manifest.version !== "1.0.0" ||
+	manifest.console_source?.repository !== "f5-sales-demo/console" ||
+	manifest.console_source.revision !== revision
+)
+	throw new Error("Unexpected Console release identity");
+const sources = ["catalog.json", "catalog.schema.json", "workspaces.md"] as const;
+const [catalogBytes, schemaBytes] = await Promise.all(
+	sources.map(async name => {
+		const bytes = await asset(name);
+		if (manifest.files?.[name]?.sha256 !== digests[name] || manifest.files[name].bytes !== bytes.length)
+			throw new Error(`Console manifest mismatch for ${name}`);
+		return bytes;
+	}),
+);
+const document: unknown = JSON.parse(catalogBytes!.toString());
+const ajv = new Ajv({ strict: false, formats: { date: /^\d{4}-\d{2}-\d{2}$/ } });
+const validate = ajv.compile(JSON.parse(schemaBytes!.toString()));
+if (!validate(document)) throw new Error(`Invalid Console catalog: ${JSON.stringify(validate.errors)}`);
+const catalog = document as Catalog;
+if (catalog.schema_version !== manifest.version) throw new Error("Console schema version mismatch");
+for (const [key, count] of Object.entries(manifest.counts)) {
+	const rows = (catalog as unknown as Record<string, unknown>)[key];
+	if (!Array.isArray(rows) || rows.length !== count) throw new Error(`Console manifest count mismatch for ${key}`);
+}
+
+const byId = new Map(catalog.routes.map(route => [route.id, route]));
+const observations = new Map(catalog.observations.map(entry => [entry.id, entry]));
+const projection: ConsoleRoute[] = catalog.routes.map(route => {
+	const evidence = modes.map(mode => {
+		const expected = route.object_view ? "subject-verified" : "page-rendered";
+		const summary = route.evidence[mode];
+		if (summary.status !== expected) return null;
+		const receipt = summary.observation_ids
+			.map(id => observations.get(id))
+			.find(
+				entry =>
+					entry?.status === expected &&
+					entry.mode === mode &&
+					entry.route_id === route.id &&
+					entry.scope === (route.object_view ? "object-subject" : "page"),
+			);
+		if (!receipt) throw new Error(`Missing ${mode} receipt for ${route.id}`);
+		return receipt.id;
+	});
+	const fallbacks = modes.map(mode => {
+		const candidates = [
+			...new Set(
+				catalog.relationships
+					.filter(
+						edge => edge.from === route.id && edge.type === "fallback-list" && (!edge.mode || edge.mode === mode),
+					)
+					.map(edge => edge.to),
+			),
+		];
+		if (candidates.length !== 1) return null;
+		const target = byId.get(candidates[0]!);
+		return target && !target.object_view && target.page_types.includes("list") ? target.id : null;
+	});
+	return [
+		route.id,
+		route.template,
+		route.workspace,
+		route.labels[0] ?? route.template,
+		route.kinds,
+		route.object_view ? "object" : route.page_types.includes("list") ? "list" : "page",
+		[evidence[0] ?? null, evidence[1] ?? null],
+		[fallbacks[0] ?? null, fallbacks[1] ?? null],
+	];
+});
+
+const operations = new Map<string, Set<string>>();
+for (const { operations: entries } of Object.values(API_CATALOG_DATA)) {
+	for (const entry of entries) {
+		if (entry.method !== "GET") continue;
+		const ids = operations.get(entry.path) ?? new Set<string>();
+		ids.add(entry.operationId);
+		operations.set(entry.path, ids);
+	}
+}
+function operation(path: string, kind: string, verb: string): string | undefined {
+	const ids = operations.get(path);
+	if (ids?.size !== 1) return undefined;
+	const [id] = ids;
+	return id?.endsWith(`.${kind}.API.${verb}`) ? id : undefined;
+}
+
+const mappings = new Map<string, ApiConsoleMapping>();
+const rejected: [number, string][] = [];
+for (const row of catalog.corrected_rows) {
+	if (!row.list_path) continue;
+	if (!row.kind) {
+		rejected.push([row.id, "missing resource identity"]);
+		continue;
+	}
+	const route = byId.get(row.route_id);
+	const listOp = operation(row.list_path, row.kind, "List");
+	if (!route || !listOp) {
+		rejected.push([row.id, "no unique GET collection with the same kind"]);
+		continue;
+	}
+	const detailPath = row.list_path + "/{name}";
+	const getOp = operation(detailPath, row.kind, "Get");
+	const entry = mappings.get(row.list_path) ?? [row.list_path, row.kind, listOp, getOp ?? null, [], []];
+	if (entry[1] !== row.kind) throw new Error(`Conflicting resource identity for ${row.list_path}`);
+	if (!route.object_view && route.page_types.includes("list") && !entry[4].includes(route.id)) entry[4].push(route.id);
+	if (route.object_view) {
+		if (!getOp) rejected.push([row.id, "no unique named GET with the same kind"]);
+		else if (route.bindings.object_kind !== row.kind)
+			rejected.push([row.id, "drawer kind does not match the API operation"]);
+		else if (!entry[5].includes(route.id)) entry[5].push(route.id);
+	}
+	mappings.set(row.list_path, entry);
+}
+
+const namespaces = byId.get("route-f74e73be9703ea7651ef");
+const namespacesOp = operation("/api/web/namespaces", "namespace", "List");
+if (
+	!namespacesOp ||
+	namespaces?.template !== "/web/workspaces/administration/personal-management/namespaces" ||
+	!namespaces.kinds.includes("namespace") ||
+	!namespaces.page_types.includes("list") ||
+	modes.some(mode => namespaces.evidence[mode].status !== "page-rendered")
+)
+	throw new Error("Review the observed Namespaces collection mapping");
+mappings.set("/api/web/namespaces", ["/api/web/namespaces", "namespace", namespacesOp, null, [namespaces.id], []]);
+
+const navigation: ConsoleSearchEntry[] = [];
+const extra: ConsoleSearchEntry[] = [];
+const controls = new Map(catalog.controls.map(control => [control.id, control]));
+const resources = new Map(catalog.resources.map(resource => [resource.id, resource]));
+const destinations = (control: Catalog["controls"][number]): ConsoleSearchEntry[5] => [
+	control.destinations.direct ?? null,
+	control.destinations.managed_support ?? null,
+];
+for (const workspace of catalog.workspaces) {
+	const tile = controls.get(workspace.tile_control_id);
+	if (!tile) throw new Error(`Missing tile for ${workspace.id}`);
+	navigation.push(["workspace", workspace.id, workspace.label, workspace.id, [], destinations(tile), null]);
+}
+for (const control of catalog.controls) {
+	const target = destinations(control);
+	const parent = control.parent.route_id ?? null;
+	const browseTerms = [control.parent.label, byId.get(parent ?? "")?.labels[0]].filter(
+		(value): value is string => !!value,
+	);
+	const availability = control.modes.length
+		? modes.reduce((mask, mode, index) => mask | (control.modes.includes(mode) ? 1 << index : 0), 0)
+		: 3;
+	navigation.push([
+		"navigation",
+		control.id,
+		control.label,
+		control.workspace,
+		browseTerms,
+		target,
+		parent,
+		availability,
+	]);
+}
+for (const route of catalog.routes) {
+	navigation.push([
+		"route",
+		route.id,
+		route.labels[0] ?? route.template,
+		route.workspace,
+		[...route.kinds, ...route.labels.slice(1), route.template],
+		[route.id, route.id],
+		null,
+	]);
+}
+for (const resource of catalog.resources) {
+	const id = resource.primary_route_id;
+	navigation.push([
+		"resource",
+		resource.id,
+		resource.label,
+		byId.get(id)?.workspace ?? null,
+		[resource.kind],
+		[id, id],
+		null,
+	]);
+}
+for (const form of catalog.forms) {
+	const fields = (form.definition.sections ?? [])
+		.flatMap(section => [section.label, ...(section.fields ?? []).map(field => field.name)])
+		.filter(value => typeof value === "string");
+	extra.push(["forms", form.kind, `${form.kind} form`, form.definition.workspace ?? null, fields, [null, null], null]);
+}
+for (const binding of catalog.bindings) {
+	for (const [section, fields] of Object.entries(binding.definition.sections)) {
+		for (const [field, type] of Object.entries(fields))
+			extra.push([
+				"api-fields",
+				`${binding.resource_id}:${field}`,
+				field,
+				byId.get(resources.get(binding.resource_id)?.primary_route_id ?? "")?.workspace ?? null,
+				[binding.resource_id, section, type],
+				[null, null],
+				null,
+			]);
+	}
+}
+for (const entry of catalog.workflows) {
+	const resource = resources.get(entry.resource_ids[0] ?? "");
+	extra.push([
+		"workflows",
+		entry.id,
+		entry.label,
+		byId.get(resource?.primary_route_id ?? "")?.workspace ?? null,
+		[...entry.resource_ids, entry.operation, entry.confidence],
+		[null, null],
+		null,
+	]);
+}
+
+function buildSearchIndex(rows: ConsoleSearchEntry[]): ConsoleSearchIndex {
+	const exact = new Map<string, number[]>();
+	const tokens = new Map<string, number[]>();
+	function add(map: Map<string, number[]>, keys: string[], row: number) {
+		for (const key of new Set(keys.filter(Boolean))) {
+			const found = map.get(key) ?? [];
+			found.push(row);
+			map.set(key, found);
+		}
+	}
+	const entries = rows.map(([category, id, label, workspace, terms, target, parent, availability], i) => {
+		const aliases = category === "route" || category === "resource" ? terms : [];
+		add(exact, [id, ...aliases].map(normalize), i);
+		add(tokens, [id, label, workspace ?? "", ...terms].map(normalize).join(" ").split(" "), i);
+		const entry: ConsoleSearchIndex["entries"][number] = [category, id, label, workspace, target, parent];
+		if (availability !== undefined && availability !== 3) entry.push(availability);
+		return entry;
+	});
+	return { entries, exact: Object.fromEntries(exact), tokens: Object.fromEntries(tokens) };
+}
+
+async function emit(name: string, value: unknown) {
+	const file = join(output, `console-${name}.generated.json`);
+	const formatted = Bun.spawnSync({
+		cmd: [process.execPath, "x", "--no-install", "biome", "format", "--stdin-file-path", file],
+		stdin: Buffer.from(JSON.stringify(value)),
+	});
+	if (!formatted.success) throw new Error(formatted.stderr.toString());
+	const bytes = formatted.stdout.toString();
+	if (process.argv.includes("--check")) {
+		if (bytes !== (await Bun.file(file).text())) throw new Error(`Regenerate ${file}`);
+	} else await Bun.write(file, bytes);
+}
+
+await emit("links", projection);
+await emit("navigation", buildSearchIndex(navigation));
+await emit("search-metadata", buildSearchIndex(extra));
+await emit(
+	"api-crosswalk",
+	[...mappings.values()].filter(entry => entry[4].length || entry[5].length),
+);
+await emit("link-provenance", { release, revision, digests, apiVersion: API_CATALOG_INDEX.version, rejected });

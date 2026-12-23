@@ -37,6 +37,7 @@ export interface ScenarioToolCall {
 	isError: boolean;
 	isWarning: boolean;
 	imageContentCount?: number;
+	consoleUrlDigest?: string;
 }
 
 export interface ScenarioKnowledgeEvent {
@@ -318,6 +319,11 @@ export function evaluateScenarioContract(
 ): string[] {
 	const failures: string[] = [];
 	const { contract } = scenario;
+	if (contract.requiresConsoleUrl) {
+		const exact = new Set(toolCalls.map(call => call.consoleUrlDigest).filter(Boolean));
+		const digest = new Bun.CryptoHasher("sha256").update(response.trim()).digest("hex");
+		if (exact.size !== 1 || !exact.has(digest)) failures.push("response differs from the verified Console destination");
+	}
 	if (contract.expectedResponse !== undefined && response !== contract.expectedResponse) {
 		failures.push(`response did not exactly match ${JSON.stringify(contract.expectedResponse)}`);
 	}
@@ -526,7 +532,14 @@ function buildSingleScenarioBenchmarkSample(
 				call.durationMs = round(timed.elapsedMs - call.startedAtMs);
 				call.isError = event.isError === true;
 				call.isWarning = event.isWarning === true;
-				const resultContent = record(event.result)?.content;
+				const result = record(event.result);
+				const links = call.name === "xcsh_console" && record(result?.details)?.links;
+				if (Array.isArray(links) && links.length === 1) {
+					const url = record(links[0])?.url;
+					if (typeof url === "string" && url.startsWith("https://"))
+						call.consoleUrlDigest = new Bun.CryptoHasher("sha256").update(url).digest("hex");
+				}
+				const resultContent = result?.content;
 				if (Array.isArray(resultContent)) {
 					const imageContentCount = resultContent.filter(block => record(block)?.type === "image").length;
 					if (imageContentCount > 0) call.imageContentCount = imageContentCount;

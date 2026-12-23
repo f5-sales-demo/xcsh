@@ -21,3 +21,18 @@ that the active credential may mutate every listed kind. Resolve a kind, inspect
 scope, and distinguish namespace-scoped from system-scoped resources before building a manifest. An
 absent kind blocks the workflow: verify the installed xcsh version and catalog source instead of
 guessing an endpoint or plural name.
+
+## How do I find the Console page?
+
+Run `/console search <text>` to find a workspace, navigation control, route, or resource. Use
+`--workspace <workspace>` or `--namespace <namespace>` to narrow the results. Search forms,
+API fields, or workflow metadata with `--collection forms`, `--collection api-fields`,
+or `--collection workflows`.
+
+Run `/console link <kind-or-route-id> [name]` to open a verified destination for the active
+context. Use the route ID if a kind appears in several workspaces. For a page and object in
+different namespaces, supply `--namespace` for the page and `--object-namespace` for the object.
+
+Successful API reads can display **Open in Console** or **Open Console list** when the catalog
+has verified the destination for the current access mode. Expand the API card to see links for
+confirmed rows and copy the URL when your terminal does not render hyperlinks.

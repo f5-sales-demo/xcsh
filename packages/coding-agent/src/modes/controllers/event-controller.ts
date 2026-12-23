@@ -21,6 +21,7 @@ import { recordRoutingBenchmarkUi } from "../../routing/benchmark-trace";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { calculatePromptTokens } from "../../session/compaction/compaction";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
+import { consoleCardLinks } from "../../tools/xcsh-api-console";
 import { TenantQuotaTranscript } from "../../tools/xcsh-tenant-quotas";
 import { setSessionTerminalTitle, subscribeSessionTitle } from "../../utils/title-generator";
 
@@ -449,7 +450,16 @@ export class EventController {
 					this.ctx.pendingTools.get(event.toolCallId) ??
 					this.#addToolCall(event.toolName, undefined, event.toolCallId);
 				this.#tenantQuotaTranscript.onToolResult(event.toolName, result, true);
-				component.updateResult(result, isBackgroundRunning, event.toolCallId);
+				const consoleLinks =
+					event.toolName === "xcsh_api"
+						? consoleCardLinks(
+								this.ctx.sessionManager,
+								this.ctx.sessionManager.getSessionId(),
+								event.toolCallId,
+								(result.details as { requestId?: string } | undefined)?.requestId,
+							)
+						: undefined;
+				component.updateResult(result, isBackgroundRunning, event.toolCallId, consoleLinks);
 				if (isBackgroundRunning) {
 					this.#backgroundToolCallIds.add(event.toolCallId);
 				} else {

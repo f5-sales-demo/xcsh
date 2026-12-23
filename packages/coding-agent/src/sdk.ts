@@ -670,6 +670,7 @@ const tenantWorkspaceNetworkTools = [
 	"xcsh_api",
 	"domain_challenge_pending",
 	"xcsh_tenant_quotas",
+	"xcsh_console",
 	"xc_configuration_guidance",
 	"tls_audit",
 ];
@@ -1957,6 +1958,7 @@ async function createAgentSessionInternal(
 			"xcsh_api",
 			"xcsh_context",
 			"xcsh_tenant_quotas",
+			"xcsh_console",
 			"tls_audit",
 			"waf_signatures",
 			"search_tool_bm25",

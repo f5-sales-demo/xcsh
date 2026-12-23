@@ -22,6 +22,8 @@ export function contextExecutionScope(snapshot: ContextExecutionSnapshot | undef
 }
 
 const execution = new AsyncLocalStorage<ContextExecutionSnapshot>();
+const contextRevisions = new WeakMap<object, number>();
+const snapshotRevisions = new WeakMap<ContextExecutionSnapshot, number>();
 const settingsAliases = new WeakMap<object, object>();
 const scimBindings = new WeakMap<object, string>();
 const delegatedTenants = new WeakMap<object, { tenant: DelegatedTenant; apiBase: string }>();
@@ -80,6 +82,7 @@ export function connectedAccountForExecution(
 let settingsProvider: (() => Parameters<typeof captureContextExecution>[0] | undefined) | undefined;
 
 export function setContextExecutionDelegatedTenant(settings: object, apiBase: string, tenant?: DelegatedTenant): void {
+	contextRevisions.set(settings, (contextRevisions.get(settings) ?? 0) + 1);
 	if (tenant) delegatedTenants.set(settings, { tenant: Object.freeze({ ...tenant }), apiBase });
 	else delegatedTenants.delete(settings);
 }
@@ -123,6 +126,7 @@ export function captureContextExecution(settings: {
 		sensitiveKeys: Object.freeze([...((settings.get("xcsh.sensitiveKeys") as string[]) ?? [])]),
 		...(authority === "context" && scimBindings.has(owner) ? { scimBinding: scimBindings.get(owner) } : {}),
 	});
+	snapshotRevisions.set(snapshot, contextRevisions.get(owner) ?? 0);
 	const account = activeAccounts.get(owner);
 	if (
 		authority === "context" &&
@@ -167,6 +171,17 @@ export function isCurrentXcshExecution(
 		[XCSH_API_URL, XCSH_API_TOKEN, XCSH_CONTEXT_NAME, XCSH_NAMESPACE].every(
 			key => current.environment[key] === admitted.environment[key],
 		)
+	);
+}
+
+/** Includes activation events even when a user switches away and back during a read. */
+export function isUnchangedConsoleExecution(
+	settings: Parameters<typeof captureContextExecution>[0],
+	admitted: ContextExecutionSnapshot,
+): boolean {
+	return (
+		snapshotRevisions.get(admitted) === (contextRevisions.get(contextSettingsOwner(settings)) ?? 0) &&
+		isCurrentXcshExecution(settings, admitted)
 	);
 }
 
