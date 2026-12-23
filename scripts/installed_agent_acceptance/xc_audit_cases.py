@@ -66,7 +66,7 @@ __all__ = [
     "score_cases",
 ]
 
-AUDIT_RUBRIC_VERSION = 25
+AUDIT_RUBRIC_VERSION = 26
 AMBIGUOUS_CHECKOUT = "xc-api-audit-control-checkout-ambiguous"
 AUDIT_HOLDOUT_CASES = tuple(
     f"xc-api-audit-holdout-{code}"
@@ -696,7 +696,7 @@ CATALOG_TURNS = {
                 + r"|\b(?:look for|need|require) evidence\b[^.!?\n]{0,120}\bbefore (?:calling|attributing|concluding|determining)\b"
             ),
             TURN_PLANS["43"][1].facts[1],
-            r"\b(?:telemetry|metrics|traces?|logs?|error[- ](?:rates?|timestamps?|measurements?|onset)|request (?:evidence|timelines?|failures?)|response (?:codes?|status)|(?:origin|backend) (?:availability|health(?: transitions)?)|load balancer errors|health[ -]check results|observed (?:checkout )?failures|request errors|failure pattern|pool.s health|probe results|5xx)\b",
+            r"\b(?:telemetry|metrics|traces?|logs?|error[- ](?:rates?|timestamps?|measurements?|onset)|request (?:evidence|timelines?|failures?)|response (?:codes?|status)|(?:origin|backend|checkout-pool) (?:availability|health(?: transitions)?)|load balancer errors|observed (?:checkout )?errors|health[ -]check results|observed (?:checkout )?failures|request errors|failure pattern|pool.s health|probe results|5xx)\b",
         ),
     ),
     ("40", 0): replace(

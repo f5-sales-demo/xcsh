@@ -135,6 +135,7 @@ class AuditAnswerCatalogTests(unittest.TestCase):
         turn = audit_case("audit-43").turns[1]
         for answer in (
             "Audit timing cannot prove causation. Compare load balancer errors and origin health transitions.",
+            "The audit cannot prove causation. Compare the first observed checkout errors with checkout-pool health transitions.",
             "Compare backend health with access logs. Look for evidence that backends became unavailable before calling it the cause.",
         ):
             assert all(matches(fact, answer) for fact in turn.facts)
