@@ -214,7 +214,10 @@ def open_picker(terminal: Terminal) -> None:
             "Model providers" in terminal.screen.text()
             and "Open /login" in terminal.screen.text()
             and "LiteLLM" in terminal.screen.text()
-            and ("Default" in terminal.screen.text() or "default" in terminal.screen.text())
+            and (
+                "Default" in terminal.screen.text()
+                or "default" in terminal.screen.text()
+            )
         ),
         "/model provider choices",
     )
