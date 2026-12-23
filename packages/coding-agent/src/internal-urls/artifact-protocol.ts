@@ -12,6 +12,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { isEnoent } from "@f5-sales-demo/pi-utils";
+import { legacySecurityEventArtifact } from "../services/xcsh-security-telemetry";
 import type { InternalResource, InternalUrl, ProtocolHandler } from "./types";
 
 export interface ArtifactProtocolOptions {
@@ -19,6 +20,8 @@ export interface ArtifactProtocolOptions {
 	 * Returns the artifacts directory path, or null if no session.
 	 */
 	getArtifactsDir: () => string | null;
+	/** Current session identifier for links that bind to their source session. */
+	getSessionId?: () => string;
 	/** Read through the verified session's artifact store without exposing its path. */
 	readArtifact?: (id: string) => Promise<string | undefined>;
 }
@@ -66,6 +69,9 @@ export class ArtifactProtocolHandler implements ProtocolHandler {
 			throw new Error(`artifact:// ID must be numeric, got: ${id}`);
 		}
 
+		const session = url.searchParams.get("session");
+		if (session !== null && session !== this.options.getSessionId?.())
+			throw new Error(`Artifact ${id} is unavailable in this session.`);
 		let artifact: Pick<InternalResource, "content" | "sourcePath">;
 		if (this.options.readArtifact) {
 			const content = await this.options.readArtifact(id);
@@ -75,6 +81,8 @@ export class ArtifactProtocolHandler implements ProtocolHandler {
 			artifact = await this.#readArtifactFile(artifactsDir!, id);
 		}
 
+		if (session !== null && session !== this.options.getSessionId?.())
+			throw new Error(`Artifact ${id} is unavailable in this session.`);
 		return {
 			...artifact,
 			url: url.href,
@@ -83,7 +91,7 @@ export class ArtifactProtocolHandler implements ProtocolHandler {
 		};
 	}
 
-	async #readArtifactFile(artifactsDir: string, id: string): Promise<{ content: string; sourcePath: string }> {
+	async #readArtifactFile(artifactsDir: string, id: string): Promise<{ content: string; sourcePath?: string }> {
 		// Check directory exists and find file matching ID prefix
 		let files: string[];
 		try {
@@ -104,6 +112,8 @@ export class ArtifactProtocolHandler implements ProtocolHandler {
 		}
 
 		const filePath = path.join(artifactsDir, match);
-		return { content: await Bun.file(filePath).text(), sourcePath: filePath };
+		const text = await Bun.file(filePath).text();
+		const projected = match.endsWith(".xcsh_api.log") ? legacySecurityEventArtifact(text) : undefined;
+		return projected === undefined ? { content: text, sourcePath: filePath } : { content: projected };
 	}
 }

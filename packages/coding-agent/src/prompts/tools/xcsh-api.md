@@ -19,11 +19,12 @@ Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` an
 - To compare response codes, set `splitTime` (included in the second slice). Report effective windows and coverage. Compute differences only for complete counts.
 - For one exact request ID, POST `trace: { namespace, requestId, startTime, endTime }` with UTC timestamps ending in `Z`. Report exact evidence and coverage per source. Timestamp current configuration and qualify historical conclusions.
 - Read-only POST `app_security/events`, `app_security/incidents`, `access_logs`, or `app_security/suspicious_user_logs` with `start_time`, `end_time`, `limit`, and optional `query` such as `{vh_name="app"}` or `{sec_event_type="waf_sec_event"}`. Logs may be JSON strings.
-- POST the route's `/aggregation` with the window and named `aggs`.
+- Use `app_security/events/aggregation` with the original UTC window, filter and named `aggs` for whole-window security totals and breakdowns. For individual records use the event preview or its session-scoped redacted `artifact://` page. Use the read tool with a line selector such as `L1-L20` to page through it.
+- Fetch another security-event page only on request, using POST and the latest `securityEventContinuation` handle as the only arguments. If it expires, start a fresh event query. Use the documented `/aggregation` for other whole-window summaries.
 - POST `audit_logs`, `audit_logs/aggregation`, or `audit_logs/scroll`. Rows may be JSON strings. Start with `scroll: true`, then use the returned `scroll_id`.
 - For object changes, POST `audit: { namespace, kind, name, startTime, endTime }` with whole-second UTC bounds. For “What changed in the last hour?”, use the exact object in context and omit both times. Ask if the object is unclear. Report UTC bounds and scan and diff coverage. If `requestedWindow` is present, identify the unavailable interval. For attribution, reuse the context, object and window. Ask which change if several match.
-- Page with `search_after: true` and `sort_values: last_sort_values`, or use `scroll_id` with the documented `/scroll`. Omit continuation values in replies.
-- POST `app_security/metrics` with the window, `step` (e.g. `3600s`) and `group_by` (e.g. `["SEC_EVENT_TYPE"]`). Report the returned step.
+- For other log types, page with `search_after: true` and `sort_values: last_sort_values`, or use `scroll_id` with the documented `/scroll`. Omit continuation values in replies.
+- POST `app_security/metrics` with the UTC window, `step` (e.g. `3600s`) and `group_by` (e.g. `["SEC_EVENT_TYPE"]`). Use `VH_NAME` in `group_by` or as `label_filter[].label` for a virtual host. Report the returned step and configuration-audit coverage separately.
 - GET `alerts/history?start_time=…&end_time=…` or `dns_load_balancers/health_status`. For nested `alerts`, use each alert's `startsAt`, labels and status.
 
 Report returned records, bucket counts, `total_hits`, missing fields, and failed calls separately.

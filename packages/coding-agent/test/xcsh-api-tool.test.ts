@@ -2199,7 +2199,9 @@ describe("XC API query outcomes", () => {
 				expect(query.details?.scope?.namespaces).toEqual(["demo"]);
 				expect(query.details?.mutationVerb).toBeUndefined();
 				expect(query.details?.mutationReadback).toBeUndefined();
-				expect(query.content.find(entry => entry.type === "text")?.text).toContain("Query completed");
+				expect(query.content.find(entry => entry.type === "text")?.text).toContain(
+					route === "app_security/events" ? "0 returned of 0 matching" : "Query completed",
+				);
 				expect(query.content.find(entry => entry.type === "text")?.text).not.toContain("Created");
 				expect(query.content.filter(entry => entry.type === "text")[1]?.text).toContain("Namespace demo");
 
@@ -2236,7 +2238,7 @@ describe("XC API query outcomes", () => {
 			const text = result.content.find(entry => entry.type === "text")?.text;
 			expect(result.details?.status).toBe(500);
 			expect(result.isError).toBe(true);
-			expect(text).toContain("Query failed");
+			expect(text).toContain("Security telemetry query failed (HTTP 500).");
 			expect(text).toContain("Set start_time at or before end_time.");
 			expect(text).not.toContain("This may be transient");
 		} finally {

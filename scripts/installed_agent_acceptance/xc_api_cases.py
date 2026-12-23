@@ -240,7 +240,11 @@ def _read_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
                 start, end = end, start
             body = {"start_time": start, "end_time": end}
             if name == "metrics":
-                body["step"] = "3600s"
+                body.update({
+                    "step": "3600s",
+                    "group_by": ["SEC_EVENT_TYPE"],
+                    "label_filter": [{"label": "VH_NAME", "op": "EQ", "value": "metric-fixture"}],
+                })
         call = api(
             request.method,
             request.path,

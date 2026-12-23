@@ -31,6 +31,7 @@ import type { MediaMessage } from "../media/types";
 import type { ImageDraftSnapshot } from "../modes/components/image-draft";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
 import { MANAGED_TENANT_WORKSPACE_LAYOUT, type TenantWorkspace } from "../services/tenant-workspace";
+import { legacySecurityEventArtifact } from "../services/xcsh-security-telemetry";
 import { MAX_IMAGE_SOURCE_BYTES, normalizeImageAttachment } from "../utils/image-loading";
 import { ArtifactManager } from "./artifacts";
 import {
@@ -2807,7 +2808,8 @@ export class SessionManager {
 			const stat = await file.stat();
 			if (!stat.isFile() || (workspace && stat.nlink !== 1)) return undefined;
 			const text = await file.readFile("utf8");
-			return sessionId === this.#sessionId ? text : undefined;
+			if (sessionId !== this.#sessionId) return undefined;
+			return path.basename(artifact).endsWith(".xcsh_api.log") ? (legacySecurityEventArtifact(text) ?? text) : text;
 		} catch (error) {
 			const code = (error as NodeJS.ErrnoException).code;
 			if (workspace && (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP")) return undefined;
