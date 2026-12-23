@@ -34,40 +34,20 @@ from scripts.installed_agent_acceptance.conversations import (
 )
 from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
 from scripts.installed_agent_acceptance.profiles import make_profile
-from scripts.installed_agent_acceptance.terminal import Screen, Terminal
+from scripts.installed_agent_acceptance.terminal import Terminal
 from scripts.installed_agent_acceptance.xc_api_cases import (
     CASE_NAMES,
     bind_replacement,
     catalog_case,
 )
 from scripts.installed_agent_acceptance.xc_api_prompts import PROMPTS
+from tests.installed_startup_cases import load_tests
 
 if TYPE_CHECKING:
     from scripts.installed_agent_acceptance.common import Json
 
 
-class TerminalScreenTest(unittest.TestCase):
-    def test_alternate_screen_restores_the_editor_and_cursor(self):
-        screen = Screen(rows=3, cols=30)
-        screen.feed("Model high\r\n+- 0% >")
-        screen.feed("\x1b[?1049h\x1b[HReview fast mode")
-        assert screen.text().strip() == "Review fast mode"
-        screen.feed("\x1b[?1049l")
-        screen.feed(" editor")
-        assert screen.text().strip() == "Model high\n+- 0% > editor"
-
-    def test_context_indicator_is_read_from_the_editor_border(self):
-        terminal = Terminal.__new__(Terminal)
-        terminal.screen = Mock()
-        terminal.screen.text.return_value = (
-            "Available profiles include 127:example-old\n"
-            "+- model and editor status -----------+"
-        )
-        assert not terminal.has_context_indicator()
-        terminal.screen.text.return_value = (
-            "No active context\n+- model status -----< 127:example-old >-+"
-        )
-        assert terminal.has_context_indicator()
+__all__ = ["load_tests"]
 
 
 @contextmanager
