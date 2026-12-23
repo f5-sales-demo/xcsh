@@ -529,7 +529,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		private readonly session: ToolSession,
 		private readonly cacheDir = BATCH_CACHE_DIR,
 	) {
-		this.description = prompt.render(xcshApiDescription);
+		this.description = prompt.render(xcshApiDescription, {
+			compact: session.settings.get("context.loadingMode") === "progressive",
+		});
 		this.#contextEnv = createContextEnv(session.settings);
 		this.#getContextService = session.getContextService;
 		this.#getActiveTools = session.getActiveTools;

@@ -1951,8 +1951,6 @@ async function createAgentSessionInternal(
 			"bash",
 			"write_stdin",
 			...clockToolNames,
-			"poll",
-			"cancel_job",
 			"python",
 			"edit",
 			"write",
