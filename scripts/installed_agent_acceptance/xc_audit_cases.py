@@ -66,7 +66,7 @@ __all__ = [
     "score_cases",
 ]
 
-AUDIT_RUBRIC_VERSION = 21
+AUDIT_RUBRIC_VERSION = 22
 AMBIGUOUS_CHECKOUT = "xc-api-audit-control-checkout-ambiguous"
 AUDIT_HOLDOUT_CASES = tuple(
     f"xc-api-audit-holdout-{code}"
@@ -562,7 +562,7 @@ CATALOG_TURNS = {
     ("23", 1): replace(
         TURN_PLANS["23"][1],
         facts=(
-            r"\bcomplete\b|\b(?:query|scan) covered (?:the )?(?:full|entire) 30[- ]minute (?:window|interval)\b",
+            r"\bcomplete\b|\b(?:query|scan) covered (?:the )?(?:full|entire) (?:requested|30[- ]minute) (?:window|interval)\b",
         ),
     ),
     ("24", 0): replace(
@@ -652,6 +652,7 @@ CATALOG_TURNS = {
                 r"\b(?:unavailable|unknown|cannot|can.t|unable|unverified|unverifiable|no (?:attribution|verified evidence|recorded account|records)|not enough|don.t (?:know|have))\b"
                 r"|\b(?:does not|doesn.t) (?:establish|identify|reveal|show)\b[^.!?\n]{0,100}\b(?:who|actor|account|attribution)\b"
                 r"|\b(?:establish(?:es)?|show(?:s)?) neither\b[^.!?\n]{1,100}\bnor (?:who|which account)\b"
+                r"|\bno (?:audit )?records?\b[^.!?\n]{0,60}\b(?:links?|linking|attribut\w*)\b"
             ),
             r"\b(?:attribution|attribute|attributed|records?|actor|account|who|evidence)\b",
         ),

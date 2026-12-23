@@ -109,6 +109,7 @@ class AuditAnswerCatalogTests(unittest.TestCase):
         for answer in (
             "The denied query doesn't establish whether a change occurred or who made it.",
             "The 403 response establishes neither that a change occurred nor who made it.",
+            "The denial neither confirms nor rules out a change and there is no audit record linking a change to Alex.",
         ):
             assert all(matches(fact, answer) for fact in turn.facts)
         assert not all(
@@ -126,6 +127,10 @@ class AuditAnswerCatalogTests(unittest.TestCase):
             "The audit query covered the full 30-minute window and returned zero matching records.",
         )
         assert matches(fact, "Audit coverage was complete.")
+        assert matches(
+            fact,
+            "The audit query covered the full requested window and returned 0 matching records.",
+        )
         assert not matches(fact, "The query did not cover the full 30-minute window.")
         assert not matches(
             fact, "The query returned zero matching records with partial coverage."
