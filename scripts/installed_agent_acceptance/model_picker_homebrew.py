@@ -223,18 +223,37 @@ def open_picker(terminal: Terminal) -> None:
     )
 
 
-def highlight(terminal: Terminal, label: str) -> str:
-    """Inspect the highlighted family and wait for its apply control."""
+def assignments_visible(screen: str, label: str) -> bool:
+    """Wait for the highlighted family and all its assignments in the same frame."""
+    if label == ANTHROPIC:
+        route = re.search(
+            r"(?:anthropic|litellm)/claude-sonnet-[\w.-]+\s*·\s*anthropic-messages",
+            screen,
+        )
+        return bool(route and "Haiku" in screen and "Opus" in screen)
+    tiers = re.findall(
+        r"litellm/[\w.-]+-(luna|terra|sol)\s*·\s*openai-(?:completions|responses)",
+        screen,
+    )
+    return set(tiers) == {"luna", "terra", "sol"}
+
+
+def highlight(terminal: Terminal, label: str) -> None:
+    """Wait for the rendered selection and complete assignments before Enter."""
     family_name = label.split(" · ", maxsplit=1)[0]
     terminal.send(family_name.lower())
 
     def ready() -> bool:
         text = terminal.screen.text()
         selected = SELECTED.search(text)
-        return bool(selected and selected[1] == family_name and APPLY in text)
+        return bool(
+            selected
+            and selected[1] == family_name
+            and APPLY in text
+            and assignments_visible(text, label)
+        )
 
     terminal.wait(ready, f"{label} assignments", seconds=40)
-    return terminal.screen.text()
 
 
 def verify_persistence(profile: Path, family: str) -> None:
@@ -283,7 +302,9 @@ def apply_family(terminal: Terminal, label: str) -> None:
     )
 
 
-def check_picker(profile: Path, root: Path, env: dict[str, str], launcher: Path) -> str:
+def check_picker(
+    profile: Path, root: Path, env: dict[str, str], launcher: Path
+) -> None:
     """Verify one-step selection, durable settings and a fresh process resume."""
     terminal_args = [str(launcher), *FLAGS]
     with contextlib.closing(
@@ -293,31 +314,11 @@ def check_picker(profile: Path, root: Path, env: dict[str, str], launcher: Path)
             lambda: "0%" in terminal.screen.text(), "initial editor", seconds=45
         )
         open_picker(terminal)
-        sonnet = None
         for label, family in (
             (ANTHROPIC, "litellm/anthropic"),
             (OPENAI, "litellm/openai"),
         ):
-            screen = highlight(terminal, label)
-            if label == ANTHROPIC:
-                route = re.search(
-                    r"((?:anthropic|litellm)/claude-sonnet-[\w.-]+)\s*·\s*anthropic-messages",
-                    screen,
-                )
-                require(
-                    route and "Haiku" in screen and "Opus" in screen,
-                    "Anthropic tier assignments are incomplete",
-                )
-                sonnet = route[1] if route else None
-            else:
-                tiers = re.findall(
-                    r"litellm/[\w.-]+-(luna|terra|sol)\s*·\s*openai-(?:completions|responses)",
-                    screen,
-                )
-                require(
-                    set(tiers) == {"luna", "terra", "sol"},
-                    "OpenAI tier assignments are incomplete",
-                )
+            highlight(terminal, label)
             apply_family(terminal, label)
             verify_persistence(profile, family)
             print(f"PASS {label} one-step selection and persistence", flush=True)
@@ -333,8 +334,6 @@ def check_picker(profile: Path, root: Path, env: dict[str, str], launcher: Path)
             "resumed family summary",
         )
     print("PASS family restored in a new process", flush=True)
-    require(sonnet, "Anthropic Messages route was not resolved")
-    return str(sonnet)
 
 
 def check_litellm(source: Path, launcher: Path = LAUNCHER) -> None:
