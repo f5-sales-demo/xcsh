@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "074d51048a7d5c243efdd303803d5f25c2c5c8a2",
+  "revision": "3a03bba27b32e11e0f445336052e5d96111bb271",
   "fingerprint": "5d60561ba0ea4595f945675037bfdccb8da335f698e10b925690d175aa7128f7",
   "counts": {
     "total": 279,
@@ -15294,6 +15294,7 @@
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
+        "packages/coding-agent/test/tls-audit-evidence-intent.test.ts",
         "packages/coding-agent/test/tls-audit-inventory-intent.test.ts",
         "packages/coding-agent/test/tls-audit-upstream.test.ts",
         "packages/coding-agent/test/tool-choice-queue.test.ts",
