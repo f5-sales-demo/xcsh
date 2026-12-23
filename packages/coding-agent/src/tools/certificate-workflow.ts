@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { jsonFields, mutationUid } from "@f5-sales-demo/pi-resource-management";
+import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 import { CertificateDns, configuredDomain, sameValues } from "../services/certificate-dns";
 import { dnsName } from "../services/certificate-dns-wire";
 import { shouldRetryCertificateTls, verifyCertificateTls } from "../services/certificate-tls";
@@ -8,24 +10,35 @@ import { type ContextExecutionSnapshot, captureNextContextExecution } from "../s
 import { XCSHApiClient } from "../services/xcsh-api-client";
 import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME, XCSH_NAMESPACE } from "../services/xcsh-env";
 import type { ToolSession } from ".";
+import { CertificateRepairs } from "./certificate-repair";
 import {
+	type CertificateLifecycle,
 	type CertificateProvisioning,
 	certificateDnsWaiting,
 	certificateErrors,
 	certificateRateLimited,
+	certificateSpecs,
 	type DnsRecord,
 	type namedHttpLoadBalancer,
 	observeCertificate,
 	pendingCertificateStates,
 } from "./xcsh-api-certificate";
 import { XcApiReadScope } from "./xcsh-api-read-scope";
+import { checkImmutableMutation, loadCertificateReplacement } from "./xcsh-api-replacement";
 
 type Fields = Record<string, unknown>;
 export type Target = NonNullable<ReturnType<typeof namedHttpLoadBalancer>>;
-type Binding = { target: Target; uid: string; domains: string[]; listener: string; publicPort?: number };
+type Binding = {
+	target: Target;
+	uid: string;
+	domains: string[];
+	listener: string;
+	exposure: string;
+	publicPort?: number;
+};
 type Admission = { sessionId: string | null; scope: string };
 type Handoff = { binding: Binding; admission: Admission };
-type JobReference = { target: Target; binding?: Binding; admission: Admission };
+type JobReference = { target: Target; binding?: Binding; admission: Admission; expectedUid?: string };
 type Status =
 	| "valid"
 	| "pending"
@@ -39,6 +52,13 @@ type Status =
 export type CertificateRequest = XCSHApiClient["certificateRequest"];
 export type CertificateDnsChecks = Pick<CertificateDns, "challenge" | "caa" | "parentDelegates" | "observations">;
 type Challenge = Awaited<ReturnType<CertificateDnsChecks["challenge"]>>;
+type CertificateDnsInfo = {
+	status: number;
+	requestId: string;
+	available: boolean;
+	hostname?: string;
+	addresses: string[];
+};
 type DnsRecordChange = {
 	zone: string;
 	zoneUid: string;
@@ -59,6 +79,18 @@ type StoredProposal = {
 type CertificateTlsTargets = Awaited<ReturnType<typeof verifyCertificateTls>>;
 export type CertificateResult = {
 	status: Status;
+	lifecycle?: CertificateLifecycle & {
+		transitions: {
+			rawState: string;
+			stage: CertificateLifecycle["stage"];
+			elapsedSeconds: number;
+			requestId?: string;
+		}[];
+		readFailures: { status: number; elapsedSeconds: number; requestId?: string }[];
+		delivery?: "verified" | "partial" | "failed" | "skipped";
+		dnsInfo?: CertificateDnsInfo;
+		lastRead?: CertificateLifecycle;
+	};
 	target: Target;
 	attempts: number;
 	elapsedSeconds: number;
@@ -70,6 +102,7 @@ export type CertificateResult = {
 		challenges: { record?: DnsRecord; owner: string; evidence: Challenge }[];
 		caa: Awaited<ReturnType<CertificateDnsChecks["caa"]>>[];
 		observations: CertificateDnsChecks["observations"];
+		xcInfo?: CertificateDnsInfo;
 	};
 	tls?: CertificateTlsTargets;
 	tlsHistory?: { elapsedSeconds: number; targets: CertificateTlsTargets }[];
@@ -100,15 +133,6 @@ export function certificateWorkflow(session: ToolSession) {
 	return workflow;
 }
 
-function certificateSpec(resource: Fields | undefined) {
-	return [
-		resource?.spec,
-		resource?.get_spec,
-		jsonFields(resource?.replace_form)?.spec,
-		jsonFields(resource?.create_form)?.spec,
-	].map(jsonFields);
-}
-
 function canonical(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(canonical);
 	const fields = jsonFields(value);
@@ -122,23 +146,40 @@ function canonical(value: unknown): unknown {
 }
 
 function bind(target: Target, uid: string | undefined, resource: Fields | undefined): Binding | undefined {
-	const specs = certificateSpec(resource);
-	const listener = specs.map(spec => jsonFields(spec?.https_auto_cert)).find(Boolean);
+	const specs = certificateSpecs(resource);
+	const listeners = specs.map(spec => jsonFields(spec?.https_auto_cert)).filter(value => value !== undefined);
+	const listener = listeners[0];
+	const exposures = specs.flatMap(spec =>
+		Object.entries(spec ?? {}).filter(
+			([key, value]) => jsonFields(value) && (key.startsWith("advertise_") || key === "do_not_advertise"),
+		),
+	);
+	const exposure = [...new Set(exposures.map(entry => JSON.stringify(canonical(entry))))];
 	const domainLists = specs.flatMap(spec => (Array.isArray(spec?.domains) ? [spec.domains] : []));
 	if (
 		!uid ||
 		!listener ||
+		specs.some(spec => jsonFields(spec?.https) || jsonFields(spec?.http)) ||
+		listeners.some(other => (other.port || 443) !== (listener.port || 443)) ||
+		exposure.length > 1 ||
 		!domainLists.length ||
 		domainLists.some(list => !list.length || !list.every(configuredDomain))
 	)
 		return;
 	const [domains = [], ...other] = domainLists.map(list => [...new Set(list.map(dnsName))].sort());
 	if (other.some(list => !sameValues(domains, list))) return;
-	return { target, uid, domains, listener: JSON.stringify(canonical(listener)), publicPort: publicPort(resource) };
+	return {
+		target,
+		uid,
+		domains,
+		listener: JSON.stringify(canonical(listener)),
+		exposure: exposure[0] ?? "",
+		publicPort: publicPort(resource),
+	};
 }
 
 function publicPort(resource: Fields | undefined) {
-	const specs = certificateSpec(resource);
+	const specs = certificateSpecs(resource);
 	const listener = specs.map(spec => jsonFields(spec?.https_auto_cert)).find(Boolean);
 	if (
 		!listener ||
@@ -163,7 +204,7 @@ function publicPort(resource: Fields | undefined) {
 }
 
 function knownIssuer(resource: Fields | undefined) {
-	const issuers = [resource, ...certificateSpec(resource)]
+	const issuers = [resource, ...certificateSpecs(resource)]
 		.map(fields => jsonFields(fields?.auto_cert_info)?.auto_cert_issuer)
 		.filter((issuer): issuer is string => typeof issuer === "string" && !!issuer.trim())
 		.map(issuer => issuer.trim().toLowerCase());
@@ -178,6 +219,7 @@ function sameBinding(left: Binding, right: Binding) {
 		left.target.path === right.target.path &&
 		left.uid === right.uid &&
 		left.listener === right.listener &&
+		left.exposure === right.exposure &&
 		left.publicPort === right.publicPort &&
 		sameValues(left.domains, right.domains)
 	);
@@ -217,18 +259,49 @@ function label(status: Status) {
 	}[status];
 }
 
+function tlsCoverage(tls: CertificateResult["tls"]) {
+	if (!tls) return;
+	const verified = tls.filter(target => target.status === "verified").length;
+	if (verified && verified === tls.length) return "verified";
+	if (verified) return "partial";
+	return tls.some(target => target.status === "failed") ? "failed" : "skipped";
+}
+
+function deliveryFindings(result: CertificateResult) {
+	return [
+		...new Set([
+			...(result.dns?.xcInfo
+				? [
+						`Named XC DNS info · HTTP ${result.dns.xcInfo.status}` +
+							(result.dns.xcInfo.hostname ? ` · ${result.dns.xcInfo.hostname}` : "") +
+							(result.dns.xcInfo.addresses.length ? ` · ${result.dns.xcInfo.addresses.join(", ")}` : ""),
+					]
+				: []),
+			...(result.dns?.challenges.map(({ owner, evidence }) => `${owner}: ${evidence.status}`) ?? []),
+			...(result.dns?.caa.map(policy => `CAA ${policy.identifier}: ${policy.status}`) ?? []),
+			...(result.tls?.flatMap(row => (row.reason ? [`${row.host}: ${row.reason}`] : [])) ?? []),
+		]),
+	];
+}
+
+function confirmedEmptyServingRoutes(resource: Fields | undefined) {
+	const specs = certificateSpecs(resource).filter(
+		spec => Array.isArray(spec?.domains) && jsonFields(spec?.https_auto_cert),
+	);
+	return (
+		specs.length > 0 &&
+		specs.every(spec =>
+			[spec!.routes, spec!.default_route_pools].every(
+				list => list === undefined || (Array.isArray(list) && !list.length),
+			),
+		)
+	);
+}
+
 export function certificateSummary(result: CertificateResult) {
 	const tls = result.tls;
 	const verified = tls?.filter(target => target.status === "verified").length ?? 0;
-	const coverage = tls
-		? tls.length && tls.every(target => target.status === "verified")
-			? "verified"
-			: verified
-				? "partial"
-				: tls.some(target => target.status === "failed")
-					? "failed"
-					: "skipped"
-		: undefined;
+	const coverage = tlsCoverage(tls);
 	return (
 		`${label(result.status)} · ${result.target.namespace}/${result.target.name} · ${result.elapsedSeconds}s` +
 		(coverage ? ` · live TLS ${coverage} (${verified}/${tls?.length} observations verified)` : "")
@@ -240,6 +313,13 @@ export function certificateReport(result: CertificateResult) {
 		certificateSummary(result),
 		result.next,
 		`XC observations: ${result.attempts}.`,
+		...(result.lifecycle
+			? [
+					`Observed stage: ${result.lifecycle.stage} for ${result.lifecycle.stageElapsedSeconds}s.`,
+					...result.lifecycle.findings,
+				]
+			: []),
+		...(result.lifecycle?.certificateFields?.map(({ field, value }) => `${field} = ${value}`) ?? []),
 		...result.timeline.map(entry => `+${entry.elapsedSeconds}s · ${entry.state}`),
 		...result.requests.map(entry => `XC request ${entry.requestId} · HTTP ${entry.status}`),
 		...(result.certificate?.observations.map(entry => `${entry.field} = ${entry.value}`) ?? []),
@@ -304,6 +384,7 @@ export class CertificateWorkflow {
 	readonly #handoffs = new Map<string, Handoff>();
 	readonly #jobs = new Map<string, JobReference>();
 	readonly #proposals = new Map<string, StoredProposal>();
+	#repairs?: { admission: Admission; workflow: CertificateRepairs };
 	readonly #now: () => number;
 	readonly #wallNow: () => number;
 	readonly #dns: (signal: AbortSignal) => CertificateDnsChecks;
@@ -341,6 +422,7 @@ export class CertificateWorkflow {
 	}
 
 	scopeChanged() {
+		if (this.#repairs && !this.#current(this.#repairs.admission)) this.#repairs = undefined;
 		for (const [id, job] of this.#jobs) {
 			if (this.#current(job.admission)) continue;
 			this.session.certificateJobManager?.cancel(id);
@@ -379,6 +461,110 @@ export class CertificateWorkflow {
 			...(readScope && { fetch: (url, init) => readScope.fetch(String(url), init ?? {}) }),
 		});
 		return client.certificateRequest.bind(client);
+	}
+
+	repairs(snapshot: ContextExecutionSnapshot) {
+		const admission = this.#admission(snapshot);
+		if (!this.#current(admission)) throw new Error("The active XC scope changed.");
+		if (this.#repairs && this.#matches(this.#repairs.admission, admission)) return this.#repairs.workflow;
+		const request = this.#request(snapshot);
+		const env = snapshot.environment;
+		const apiBase = env[XCSH_API_URL]?.replace(/\/+$/, "") ?? "";
+		const tenantId = snapshot.delegatedTenant?.tenantId;
+		const scope = {
+			apiBase,
+			tenantId,
+			contextName: env[XCSH_CONTEXT_NAME],
+			stateDir: process.env.XCSH_REPLACEMENT_STATE_DIR,
+		};
+		const headers = { Authorization: `APIToken ${env[XCSH_API_TOKEN]}`, Accept: "application/json" };
+		const current = () => this.#current(admission);
+		const verify = async (target: Target, uid: string, signal: AbortSignal) => {
+			const result = await this.#run(request, { target, admission, expectedUid: uid }, signal, 0);
+			return { issuance: result.lifecycle?.stage ?? "unavailable", publicTls: tlsCoverage(result.tls) ?? "skipped" };
+		};
+		const workflow = new CertificateRepairs({
+			tenant: snapshot.delegatedTenant?.tenantId ?? URL.parse(apiBase)?.hostname ?? "XC",
+			now: this.#wallNow,
+			human: () => this.session.getActiveHumanInput?.(),
+			request: async (path, signal, payload, method) => {
+				if (!this.#current(admission)) throw new Error("The active XC scope changed.");
+				signal.throwIfAborted();
+				return request(path, signal, payload, method);
+			},
+			verify,
+			loadReplacement: (target, id) => loadCertificateReplacement({ ...scope, resourcePath: target.path }, id),
+			recreate: async (target, preview, prepared, signal) => {
+				if (!current() || XcApiReadScope.load() || !apiBase || !env[XCSH_API_TOKEN]) {
+					throw new Error("Certificate replacement requires an active mutation-capable XC context.");
+				}
+				const result = await checkImmutableMutation({
+					...scope,
+					resourcePath: target.path,
+					contract: prepared.contract,
+					payload: prepared.after,
+					recreate: true,
+					replacementId: preview.replacementId,
+					headers,
+					signal,
+					contextMatches: current,
+					certificateRepair: {
+						id: preview.replacementId ?? preview.id,
+						uid: preview.uid,
+						resourceVersion: preview.resourceVersion,
+						originalCreate: prepared.originalCreate,
+						before: prepared.before,
+						...(prepared.recovery && {
+							recovery: preview.strategy === "restore" ? "restore" : "resume",
+							expectedAbsent: prepared.recovery.expectedAbsent,
+							expectedStage: prepared.recovery.stage,
+							expectedRestoring: prepared.recovery.restoring,
+							readback: prepared.before,
+						}),
+					},
+					createQuota: new CreateQuotaPreflight(
+						apiBase,
+						{
+							request: async query => {
+								if (!current() || !query.url.startsWith(`${apiBase}/api/`))
+									throw new Error("The quota read left the XC scope.");
+								const response = await fetch(query.url, {
+									headers,
+									signal: query.signal ?? signal,
+									redirect: "error",
+								});
+								return {
+									httpStatus: response.status,
+									body: await response
+										.json()
+										.then(jsonFields)
+										.catch(() => undefined),
+								};
+							},
+						},
+						signal,
+					),
+				});
+				const details = result?.details;
+				const verified = !!details?.replacementUid && details.replacementStage === "complete" && !result?.isError;
+				const evidence = verified
+					? await verify(target, details.replacementUid!, signal).catch(() => ({
+							issuance: "unavailable",
+							publicTls: "skipped",
+						}))
+					: { issuance: "unavailable", publicTls: "skipped" };
+				return {
+					configuration: verified ? "saved" : details?.replacementId ? "replacement_pending" : "rejected",
+					...evidence,
+					replacementId: details?.replacementId,
+					replacementStage: details?.replacementStage,
+					replacementCode: details?.replacementCode,
+					requests: (details?.replacementRequests ?? []).map(row => ({ ...row, status: row.status ?? 0 })),
+				};
+			},
+		});
+		this.#repairs = { admission, workflow };
+		return workflow;
 	}
 
 	resolve(snapshot: ContextExecutionSnapshot, target: Target | undefined, handoffId?: string): JobReference {
@@ -475,6 +661,11 @@ export class CertificateWorkflow {
 		const requests: CertificateResult["requests"] = [];
 		const timeline: CertificateResult["timeline"] = [];
 		const tlsHistory: NonNullable<CertificateResult["tlsHistory"]> = [];
+		const transitions: NonNullable<CertificateResult["lifecycle"]>["transitions"] = [];
+		const readFailures: NonNullable<CertificateResult["lifecycle"]>["readFailures"] = [];
+		let lastRead: CertificateLifecycle | undefined;
+		let lastConfirmed: CertificateLifecycle | undefined;
+		let stageSince = 0;
 		let observations = 0;
 		const elapsed = () => Math.max(0, Math.round((this.#now() - start) / 1000));
 		let result: CertificateResult = {
@@ -495,6 +686,24 @@ export class CertificateWorkflow {
 			if (!this.#current(admission)) throw new Error("The active XC scope changed.");
 			return response;
 		};
+		const withLifecycle = (current: CertificateResult): CertificateResult => {
+			const observed = lastRead?.stage === "api_error" ? (lastConfirmed ?? lastRead) : lastRead;
+			if (!observed) return current;
+			return {
+				...current,
+				lifecycle: {
+					...observed,
+					stageElapsedSeconds: observed === lastConfirmed ? elapsed() - stageSince : 0,
+					findings: [...observed.findings, ...deliveryFindings(current)],
+					nextAction: current.next,
+					transitions: [...transitions],
+					readFailures: [...readFailures],
+					lastRead: observed !== lastRead ? lastRead : undefined,
+					delivery: tlsCoverage(current.tls),
+					dnsInfo: current.dns?.xcInfo,
+				},
+			};
+		};
 		const finish = async () => {
 			result = {
 				...result,
@@ -513,6 +722,7 @@ export class CertificateWorkflow {
 					timeline: [],
 					next: "Start a new check in the intended XC scope.",
 				};
+			if (result.status !== "cancelled") result = withLifecycle(result);
 			await progress?.(result);
 			return result;
 		};
@@ -525,14 +735,23 @@ export class CertificateWorkflow {
 				if (!this.#current(admission)) return finish();
 				const status = xc?.status ?? 0;
 				const resource = status === 200 ? jsonFields(xc?.body) : undefined;
-				const certificate =
-					resource && observeCertificate(target, resource, { expectedUid: reference.binding?.uid });
+				const certificate = observeCertificate(target, resource, {
+					expectedUid: reference.binding?.uid ?? reference.expectedUid,
+					verificationCheck: true,
+					requestId: xc?.requestId,
+					status,
+					retryAfter: xc?.retryAfter,
+				});
+				lastRead = certificate?.lifecycle;
 				const state = certificate?.observations[0]?.value;
 				const time = elapsed();
+				if (status !== 200) {
+					readFailures.push({ status, elapsedSeconds: time, requestId: xc?.requestId });
+				}
 				const stateLabel =
-					certificate?.status === "unknown"
-						? (certificate.reason ?? "unknown")
-						: (state ?? `XC HTTP ${status || "unavailable"}`);
+					status !== 200
+						? `XC HTTP ${status || "unavailable"}`
+						: (lastRead?.rawState ?? certificate?.reason ?? "Certificate state unavailable");
 				if (timeline.at(-1)?.state !== stateLabel) timeline.push({ elapsedSeconds: time, state: stateLabel });
 				const base = {
 					target,
@@ -555,15 +774,34 @@ export class CertificateWorkflow {
 					};
 					return finish();
 				}
+				if (certificate?.uid && lastRead?.rawState && lastRead.stage !== "unrecognized") {
+					if (transitions.at(-1)?.rawState !== lastRead.rawState) {
+						stageSince = time;
+						transitions.push({
+							rawState: lastRead.rawState,
+							stage: lastRead.stage,
+							elapsedSeconds: time,
+							requestId: xc?.requestId,
+						});
+					}
+					lastConfirmed = lastRead;
+				}
+				if (lastRead?.stage === "disabled" || lastRead?.stage === "not_applicable") {
+					result = { ...base, status: "unavailable", next: lastRead.nextAction };
+					return finish();
+				}
 				if (!verified || !certificate || certificate.status === "unknown") {
 					const retryRead = canRetry(status);
 					result =
-						retryRead && result.status === "valid"
+						retryRead && lastConfirmed && result.certificate?.lifecycle === lastConfirmed
 							? {
 									...result,
 									attempts: observations,
 									elapsedSeconds: time,
-									next: "An earlier XC read confirmed issuance. The job will retry the named read before probing TLS.",
+									next:
+										result.status === "valid"
+											? "An earlier XC read confirmed issuance. The job will retry the named read before probing TLS."
+											: "The named read failed. The job will retry within its original budget.",
 								}
 							: {
 									...base,
@@ -586,6 +824,11 @@ export class CertificateWorkflow {
 								retryable: attempt.aborted && !bounded.aborted,
 							})),
 						);
+						if (tls.some(row => row.status === "failed") && confirmedEmptyServingRoutes(resource)) {
+							certificate.lifecycle.findings.push(
+								"The named configuration has no explicit serving route or default origin pool. A static response is a candidate repair.",
+							);
+						}
 						tlsHistory.push({ elapsedSeconds: elapsed(), targets: tls });
 						const retryTls = minutes > 0 && shouldRetryCertificateTls(tls);
 						result = {
@@ -610,7 +853,9 @@ export class CertificateWorkflow {
 						result = {
 							...base,
 							status: "pending",
-							next: "Check this job or repeat a named certificate check after XC processes the request.",
+							next: pendingCertificateStates.has(state ?? "")
+								? certificate.lifecycle.nextAction
+								: "Read the named load balancer again.",
 						};
 						if (state && certificateDnsWaiting.has(state)) {
 							const diagnosed = await this.#diagnose(
@@ -630,7 +875,7 @@ export class CertificateWorkflow {
 				if (!minutes) return finish();
 				const delay = retryDelay(xc?.retryAfter, this.#wallNow());
 				const remaining = budgetMs - (this.#now() - start);
-				await progress?.({ ...result, requests: [...requests], timeline: [...timeline] });
+				await progress?.(withLifecycle({ ...result, requests: [...requests], timeline: [...timeline] }));
 				await this.#pause(Math.max(0, Math.min(delay, remaining)), bounded);
 				if (delay >= remaining) break;
 			}
@@ -670,7 +915,7 @@ export class CertificateWorkflow {
 			const supplied = records.filter(record => dnsName(record.name) === owner);
 			return supplied.length ? supplied.map(record => ({ owner, record })) : [{ owner, record: undefined }];
 		});
-		const [challenges, caa] = await Promise.all([
+		const [challenges, caa, xcInfo] = await Promise.all([
 			Promise.all(
 				candidates.slice(0, 12).map(async ({ owner, record }) => ({
 					owner,
@@ -679,6 +924,29 @@ export class CertificateWorkflow {
 				})),
 			),
 			Promise.all(binding.domains.slice(0, 12).map(domain => dns.caa(domain, issuer))),
+			read(`${binding.target.path}/get-dns-info`, signal)
+				.then(response => {
+					const info = jsonFields(jsonFields(response.body)?.dns_info);
+					return {
+						status: response.status,
+						requestId: response.requestId,
+						available: response.status === 200 && !!info,
+						hostname: configuredDomain(info?.host_name) ? info.host_name : undefined,
+						addresses: Array.isArray(info?.dns_info)
+							? [
+									...new Set(
+										info.dns_info.slice(0, 24).flatMap(entry => {
+											const row = jsonFields(entry);
+											return [row?.ip_address, row?.ipv6_address].filter(
+												(address): address is string => typeof address === "string" && isIP(address) !== 0,
+											);
+										}),
+									),
+								]
+							: [],
+					};
+				})
+				.catch(() => undefined),
 		]);
 		const proposals: DnsProposal[] = [];
 		for (const { record, evidence } of challenges) {
@@ -717,7 +985,7 @@ export class CertificateWorkflow {
 				!records.length && {
 					next: "XC supplied no challenge record. Review observed delegation and CAA while XC continues validation.",
 				}),
-			dns: { challenges, caa, observations: dns.observations },
+			dns: { challenges, caa, observations: dns.observations, xcInfo },
 			proposals,
 		};
 	}

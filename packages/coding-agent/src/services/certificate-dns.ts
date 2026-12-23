@@ -168,7 +168,15 @@ export class CertificateDns {
 					authority: originalAuthority,
 					cnameVerified,
 				};
-			if (!usable.length) return { status: "delegation_failure", authority: originalAuthority, cnameVerified };
+			if (!usable.length)
+				return {
+					status: direct.some(Boolean) ? "delegation_failure" : "unavailable",
+					authority: originalAuthority,
+					cnameVerified,
+					detail: direct.some(Boolean)
+						? "The servers reached did not answer authoritatively."
+						: "No authoritative answer was available.",
+				};
 			const view = result(recursive);
 			const views = usable.map(result);
 			if (
@@ -179,7 +187,17 @@ export class CertificateDns {
 						!sameValues(other.aliases, view.aliases),
 				)
 			)
-				return { status: "resolver_disagreement", authority: originalAuthority, cnameVerified };
+				return {
+					status: "resolver_disagreement",
+					authority: originalAuthority,
+					cnameVerified,
+					detail:
+						!view.values.length &&
+						!view.aliases.length &&
+						views.every(other => other.values.length > 0 && sameValues(other.values, views[0]!.values))
+							? "The recursive resolver still reports absence while responding authoritative servers agree on a record. Recheck after the negative TTL."
+							: "Recursive and authoritative views differ. Compare the answers and TTLs before changing DNS.",
+				};
 			if (desired === "CNAME" && view.values.length) {
 				if (view.values.length !== 1 || view.values[0] !== dnsName(expected ?? ""))
 					return { status: "wrong_record", authority: originalAuthority, cnameVerified };
@@ -200,6 +218,9 @@ export class CertificateDns {
 					authority: originalAuthority,
 					cnameVerified,
 					canPropose: !delegated && usable.length === authority?.servers.length,
+					detail: delegated
+						? "The delegated destination has no TXT answer. Contact the destination DNS operator."
+						: undefined,
 				};
 			const matches = expected === undefined || (type === "CNAME" && delegated) || view.values.includes(expected);
 			return {

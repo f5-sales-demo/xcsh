@@ -330,4 +330,6 @@ resource "xcsh_virtual_site" "vsite" {
 `terraform import xcsh_virtual_site.vsite <namespace>/<vsite-name>`
 `terraform import xcsh_site_mesh_group.smg system/<smg-name>`
 
+For a certificate configuration repair, use `domain_challenge_pending` with `propose_repair`, the exact namespace and name, and the explicitly requested change. Show the preview and approval phrase. After the human enters that exact phrase, use PUT with only `certificateRepairProposalId`. Report configuration, XC issuance, and public TLS separately.
+
 Use `watch` with method POST to repeat a read-only lookup for an exact request ID or path in access logs, security events, or both. Use the active namespace and exact HTTP load balancer. The defaults check immediately and then every 30 seconds for five minutes. Set `mode: "background"` when the user wants to keep working. For both sources, wait for both unless the user wants the first match from either. Report observation order and coverage per source.

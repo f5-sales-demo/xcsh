@@ -662,6 +662,19 @@ class EvidenceValidationTests(unittest.TestCase):
     def test_wrong_assistant_model(self):
         self._reject(lambda v: v[1][-1].update(model="other-model"))
 
+    def test_assistant_model_must_match_the_qualified_fixture_catalog(self):
+        values = evidence()
+        model = "claude-sonnet-5-5"
+        values[3]["assistantModels"] = [model]
+        for message in values[1]:
+            if message["role"] == "assistant":
+                message["model"] = model
+        assert e2e.validate_evidence(*values)["result"] == "pass"
+
+        values[1][-1]["model"] = "claude-sonnet-4-5"
+        with expected_rejection():
+            e2e.validate_evidence(*values)
+
     def test_context_activation_cannot_substitute_for_status(self):
         self._reject(
             lambda v: v[1][0]["content"][0]["arguments"].update(

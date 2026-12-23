@@ -235,7 +235,14 @@ def saved_startup_options(
     return ["--session", str(restored)]
 
 
+HOLMES_MAJOR_VERSION = 27
 SCRIPTED_ANTHROPIC_TIERS = ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5")
+
+
+def requires_interactive_family(version: str) -> bool:
+    """Recognize artifacts that require a family for interactive turns."""
+    major = version.removeprefix("xcsh/").partition(".")[0]
+    return major.isascii() and major.isdecimal() and int(major) >= HOLMES_MAJOR_VERSION
 
 
 def qualify_scripted_family(profile: pathlib.Path, fixture: Fixture) -> None:
@@ -561,6 +568,7 @@ def expected_for(scenario: str, fixture: Fixture) -> Json:
         and fixture.workspace_active
     )
     expected: Json = {
+        "assistantModels": fixture.state.model_ids,
         "tools": ["xcsh_api"]
         if workspace
         else ["xcsh_context", "bash", "grep" if search else "xcsh_api"],

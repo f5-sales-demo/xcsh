@@ -162,6 +162,11 @@ function loadAllowedNamespaceTypes(domain?: string): ReadonlySet<NamespaceType> 
 }
 
 const xcshApiSchema = Type.Object({
+	certificateRepairProposalId: Type.Optional(
+		Type.String({
+			description: "Apply one exact certificate repair after fresh human confirmation. Use only with method PUT.",
+		}),
+	),
 	certificateDnsProposalId: Type.Optional(
 		Type.String({
 			description:
@@ -306,6 +311,8 @@ type XcshApiReadOutcome = "unimplemented" | "access-denied" | "not-found" | "vis
 
 export interface XcshApiToolDetails {
 	replacementId?: string;
+	replacementUid?: string;
+	replacementCode?: string;
 	replacementStage?: string;
 	replacementRequests?: { method: string; path: string; status?: number; requestId: string }[];
 	watch?: TelemetryWatchResult;
@@ -357,6 +364,7 @@ export interface XcshApiToolDetails {
 	mutationOutcome?: MutationOutcome;
 	certificateProvisioning?: CertificateProvisioning;
 	certificateDnsChange?: Awaited<ReturnType<ReturnType<typeof certificateWorkflow>["apply"]>>;
+	certificateRepair?: Awaited<ReturnType<ReturnType<ReturnType<typeof certificateWorkflow>["repairs"]>["apply"]>>;
 	createOutcome?: CreateOutcome;
 	writeAttempted?: false;
 	invalidQueryParameter?: "response_format";
@@ -1276,6 +1284,48 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		const scope = this.#readScope;
 		const env = snapshot.environment;
+		if (params.certificateRepairProposalId !== undefined) {
+			const { certificateRepairProposalId, method, ...other } = params;
+			if (
+				method !== "PUT" ||
+				Object.values(other).some(value => value !== undefined) ||
+				scope ||
+				this.session.getPlanModeState?.()?.enabled ||
+				isRemoteAsk(this.session.settings)
+			)
+				return this.#errorResult(
+					"Use only method PUT and certificateRepairProposalId in a mutation-capable session.",
+				);
+			try {
+				const repair = await certificateWorkflow(this.session)
+					.repairs(snapshot)
+					.apply(certificateRepairProposalId, signal);
+				const text = [
+					`Configuration ${repair.configuration.replaceAll("_", " ")}. XC issuance ${repair.issuance}. Public TLS ${repair.publicTls}.`,
+					repair.replacementId &&
+						`Replacement ${repair.replacementId} · ${repair.replacementStage ?? "unavailable"}`,
+					repair.replacementCode && repair.replacementCode.replaceAll("_", " "),
+				]
+					.filter(Boolean)
+					.join("\n");
+				return this.#maskOutput({
+					content: [{ type: "text" as const, text }],
+					details: {
+						method: "PUT",
+						url: "",
+						status: repair.requests.at(-1)?.status ?? 0,
+						requestId: repair.requests.at(-1)?.requestId ?? "",
+						certificateRepair: repair,
+					},
+					isError: !["saved", "matching_configuration_observed"].includes(repair.configuration) || undefined,
+				});
+			} catch (error) {
+				return this.#errorResult(
+					error instanceof Error ? error.message : "Certificate repair could not be applied.",
+				);
+			}
+		}
+
 		if (params.certificateDnsProposalId !== undefined) {
 			const { certificateDnsProposalId, method, ...other } = params;
 			if (
@@ -2117,6 +2167,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					(evidence.outcome === "verified" || evidence.outcome === "unchanged")
 						? observeCertificate(loadBalancer, resource, {
 								verifiedAutomaticCreate: evidence.outcome === "verified",
+								requestId: verification?.requestIds.at(-1),
 							})
 						: undefined;
 				if (certificate && loadBalancer && resource && evidence.outcome === "verified")
@@ -2253,9 +2304,12 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			};
 			const loadBalancer = params.method === "GET" && namedHttpLoadBalancer(resolvedPath);
 			const certificate =
-				loadBalancer && response.status === 200 && !response.redirected
+				loadBalancer && !response.redirected
 					? observeCertificate(loadBalancer, jsonFields(parsedBody), {
 							expectedUid: params.expectedCertificateUid,
+							status: response.status,
+							requestId,
+							retryAfter: response.headers.get("retry-after") ?? undefined,
 						})
 					: undefined;
 			if (certificate) detail.certificateProvisioning = certificate;
@@ -2374,11 +2428,19 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			};
 		} catch (err) {
 			const durationMs = Math.round(performance.now() - startMs);
+			const loadBalancer = params.method === "GET" && namedHttpLoadBalancer(resolvedPath);
 			const detail = {
 				...requestDetails,
 				status: 0,
 				durationMs,
 				resolvedPayload,
+				...(loadBalancer && {
+					certificateProvisioning: observeCertificate(loadBalancer, undefined, {
+						expectedUid: params.expectedCertificateUid,
+						requestId,
+						status: 0,
+					}),
+				}),
 			};
 			if (genericMutation) {
 				const message = genericDispatched

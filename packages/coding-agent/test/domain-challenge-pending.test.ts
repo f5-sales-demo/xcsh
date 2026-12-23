@@ -84,6 +84,129 @@ function harness(deps: CertificateDependencies) {
 	};
 }
 
+describe("XC certificate lifecycle", () => {
+	const fixtures = {
+		AutoCertInitialize: "initializing",
+		AutoCertStarted: "initializing",
+		DomainChallengeStarted: "challenge_started",
+		DnsDomainVerification: "dns_verification",
+		PreDomainChallengePending: "dns_verification",
+		DomainChallengePending: "dns_verification",
+		DomainChallengeVerified: "domain_verified",
+		AutoCertFinalize: "finalizing",
+		AutoCertGenerationRetry: "retrying",
+		CertificateValid: "issued",
+		AutoCertRateLimited: "rate_limited",
+		AutoCertAccountRateLimited: "rate_limited",
+		AutoCertDomainRateLimited: "rate_limited",
+		AutoCertError: "generation_error",
+		CertificateInvalid: "invalid",
+		CertificateExpired: "expired",
+		AutoCertDisabled: "disabled",
+		AutoCertNotApplicable: "not_applicable",
+	};
+
+	it("covers every state in the pinned XC schema", async () => {
+		const source = await Bun.file(
+			new URL("../src/internal-urls/api-spec-index.generated.ts", import.meta.url),
+		).text();
+		const enums = [...source.matchAll(/"virtual_hostCertificationState": \{.*?"enum": (\[[^\]]+\])/gs)];
+		expect(enums.length).toBeGreaterThan(0);
+		for (const [, values] of enums) expect(JSON.parse(values!).sort()).toEqual(Object.keys(fixtures).sort());
+		for (const [rawState, stage] of Object.entries(fixtures)) {
+			expect(observeCertificate(target, state(rawState))).toMatchObject({ lifecycle: { stage, rawState } });
+		}
+	});
+
+	it("distinguishes unsupported, conflicting, and missing state from changed identity", () => {
+		const resource = state("FutureState");
+		expect(observeCertificate(target, resource)?.lifecycle).toMatchObject({
+			stage: "unrecognized",
+			rawState: "FutureState",
+		});
+		expect(
+			observeCertificate(target, { ...resource, get_spec: { cert_state: "CertificateValid" } })?.lifecycle,
+		).toMatchObject({ stage: "conflicting" });
+		expect(observeCertificate(target, state(""))?.lifecycle).toMatchObject({ stage: "missing" });
+		expect(observeCertificate(target, resource, { expectedUid: "earlier" })?.lifecycle).toMatchObject({
+			stage: "identity_changed",
+		});
+	});
+
+	it("uses the named DNS info only as supplemental evidence in a DNS stage", async () => {
+		const paths: string[] = [];
+		const { workflow, snapshot, manager } = harness({
+			request: async path => {
+				paths.push(path);
+				return path.endsWith("get-dns-info")
+					? response(200, { dns_info: { host_name: host, dns_info: [{ ip_address: "192.0.2.8" }] } })
+					: response(200, state("PreDomainChallengePending"));
+			},
+			dns: () => ({
+				challenge: async () => ({ status: "unavailable", cnameVerified: false }),
+				caa: async domain => ({ identifier: domain, status: "unavailable" }),
+				parentDelegates: async () => false,
+				observations: [],
+			}),
+		});
+		const result = await workflow.check(snapshot, workflow.resolve(snapshot, target));
+		expect(paths).toEqual([target.path, `${target.path}/get-dns-info`]);
+		expect(result.lifecycle).toMatchObject({
+			stage: "dns_verification",
+			rawState: "PreDomainChallengePending",
+			dnsInfo: { available: true, hostname: host, addresses: ["192.0.2.8"] },
+		});
+		expect(result.dns?.challenges[0]).toMatchObject({ owner, evidence: { status: "unavailable" } });
+		manager.dispose();
+	});
+
+	it("checks TLS again after the serving route changes on the same public listener", async () => {
+		let reads = 0;
+		const { workflow, snapshot, manager } = harness({
+			request: async () => {
+				const resource = state("CertificateValid");
+				const routes = ++reads === 1 ? [] : [{ direct_response_route: {} }];
+				return response(200, { ...resource, spec: { ...resource.spec, routes } });
+			},
+			tls: async () => [{ host, status: reads === 1 ? "failed" : "verified", retryable: reads === 1 }],
+		});
+		const job = workflow.start(snapshot, workflow.resolve(snapshot, target), 3)!;
+		await manager.waitForAll();
+		const result = workflow.job(snapshot, job.id)?.resultDetails?.certificate as CertificateResult;
+		expect(result.lifecycle?.transitions).toEqual([expect.objectContaining({ rawState: "CertificateValid" })]);
+		expect(result.lifecycle?.delivery).toBe("verified");
+		expect(result.tlsHistory?.map(event => event.targets[0]?.status)).toEqual(["failed", "verified"]);
+		manager.dispose();
+	});
+
+	it("records repeated and skipped observations and retains the last stage through a failed read", async () => {
+		const replies = [
+			response(200, state("AutoCertInitialize")),
+			response(503),
+			response(200, state("AutoCertInitialize")),
+			response(200, state("AutoCertFinalize")),
+			response(200, state("AutoCertInitialize")),
+		];
+		const { workflow, snapshot, manager } = harness({ request: async () => replies.shift()! });
+		const job = workflow.start(snapshot, workflow.resolve(snapshot, target), 5)!;
+		await manager.waitForAll();
+		const result = workflow.job(snapshot, job.id)?.resultDetails?.certificate as CertificateResult;
+		expect(result.status).toBe("deadline");
+		expect(result.lifecycle).toMatchObject({
+			stage: "initializing",
+			rawState: "AutoCertInitialize",
+			stageElapsedSeconds: 60,
+			transitions: [
+				{ rawState: "AutoCertInitialize", elapsedSeconds: 0 },
+				{ rawState: "AutoCertFinalize", elapsedSeconds: 180 },
+				{ rawState: "AutoCertInitialize", elapsedSeconds: 240 },
+			],
+			readFailures: [{ status: 503, elapsedSeconds: 60 }],
+		});
+		manager.dispose();
+	});
+});
+
 describe("certificate session workflow", () => {
 	it("blocks name hints that disagree with a trusted handoff before starting the job", async () => {
 		const { snapshot, session, manager } = harness({});

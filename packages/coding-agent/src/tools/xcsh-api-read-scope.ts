@@ -128,7 +128,12 @@ function allowsDeclaredFixture(
 	return fixtures.some(fixture => {
 		const collection = `/api/config/namespaces/${namespace}/${fixture.collection}`;
 		const named = `${collection}/${fixture.name}`;
-		if (method === "GET") return url.pathname === named && body === undefined;
+		if (method === "GET")
+			return (
+				body === undefined &&
+				(url.pathname === named ||
+					(fixture.collection === "http_loadbalancers" && url.pathname === `${named}/get-dns-info`))
+			);
 		if (method === "DELETE") return fixture.methods.includes(method) && url.pathname === named && body === undefined;
 		if (method !== "POST" && method !== "PUT") return false;
 		if (!fixture.methods.includes(method) || url.pathname !== (method === "POST" ? collection : named)) return false;
