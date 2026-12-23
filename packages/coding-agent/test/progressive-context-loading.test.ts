@@ -734,6 +734,15 @@ describe("progressive context loading", () => {
 				role: "assistant",
 				content: [{ type: "text", text: expect.stringContaining("without a verified event") }],
 			});
+			await session.prompt(
+				"For this investigation, use lab as the active namespace. " +
+					"The edge monitor is edge-ready. The origin pool is west-pool. " +
+					"Did any of the audited writes restore an earlier value?",
+			);
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "assistant",
+				content: [{ type: "text", text: expect.stringContaining("Which audit result or XC resource") }],
+			});
 			expect(execute).not.toHaveBeenCalled();
 		} finally {
 			execute.mockRestore();

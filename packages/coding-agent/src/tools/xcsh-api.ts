@@ -61,7 +61,9 @@ import {
 	XcshAuditCursors,
 } from "../services/xcsh-audit-cursors";
 import {
+	AUDIT_REFERENCE_SCOPE_REQUIRED,
 	auditInstructionAnswer,
+	auditReferenceQuestion,
 	NEARBY_AUDIT_UNVERIFIED,
 	NearbyAuditEvidence,
 	nearbyAuditArguments,
@@ -1545,6 +1547,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					"Nearby audit activity must use the namespace of the verified event. Request a new scoped audit to change namespaces.",
 				);
 			const relativeWindow = lastHourAuditWindow(humanInput);
+			const evidenceOnly = auditReferenceQuestion(humanInput?.text, true);
 			const named = namedAuditTarget(humanInput?.text);
 			const ambiguous = !named && ambiguousNamedAuditTarget(humanInput?.text);
 			const preparedNamed = toolCallId.startsWith(PREPARED_NAMED_AUDIT);
@@ -1557,6 +1560,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					);
 			}
 			if (params.audit && ambiguous) return this.#errorResult(NAMED_AUDIT_CLARIFICATION);
+			if (params.audit && evidenceOnly) return this.#errorResult(AUDIT_REFERENCE_SCOPE_REQUIRED);
 			if (params.audit && named && namedAuditMismatch(named, params.audit, env[XCSH_NAMESPACE]))
 				return this.#errorResult("Use the requested audit namespace, kind, name and UTC bounds.");
 			if (params.traffic !== undefined) {
@@ -1711,13 +1715,15 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 								},
 							}
 						: undefined,
-					ambiguous
-						? NAMED_AUDIT_CLARIFICATION
-						: named
-							? "Use typed audit with the requested namespace, kind, name and UTC bounds."
-							: relativeWindow
-								? "Use typed audit with the exact namespace, kind, and name to bind the last hour to this turn. Ask which object if its scope is unclear."
-								: undefined,
+					evidenceOnly
+						? AUDIT_REFERENCE_SCOPE_REQUIRED
+						: ambiguous
+							? NAMED_AUDIT_CLARIFICATION
+							: named
+								? "Use typed audit with the requested namespace, kind, name and UTC bounds."
+								: relativeWindow
+									? "Use typed audit with the exact namespace, kind, and name to bind the last hour to this turn. Ask which object if its scope is unclear."
+									: undefined,
 				);
 			} finally {
 				if (controller) this.#pendingScopedReads.delete(toolCallId);

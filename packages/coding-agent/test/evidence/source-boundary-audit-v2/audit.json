@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "36328c7dc29e5e5712e19f1523434cbc342e9711",
+  "revision": "da76555405b4859fad49221843835c5fd5e42ba5",
   "fingerprint": "c95c8a8a13482eae6db57b5a64bb469ad4d7cec7e917eef19d2afabb0f1ab6e0",
   "counts": {
     "total": 279,
@@ -16851,6 +16851,7 @@
         "packages/coding-agent/test/tools/xcsh-ai-assistant.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
+        "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-security.test.ts",
         "packages/tui/test/editor-autocomplete-actions.test.ts",

@@ -23,15 +23,15 @@ const RESOURCE_KINDS = {
 const NAME = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const quoted = (token: string) => `[\x60"']?(${token})[\x60"']?`;
 const KIND = Object.keys(RESOURCE_KINDS).join("|");
-const KIND_FIRST = new RegExp(`^(${KIND})\\s+(?:named\\s+)?${quoted(NAME)}$`, "i");
+const KIND_FIRST = new RegExp(`^(${KIND})\\s+(?:(?:named|called)\\s+)?${quoted(NAME)}$`, "i");
 const NAME_FIRST = new RegExp(`^${quoted(NAME)}\\s+(${KIND})$`, "i");
 const EXPLICIT_NAMESPACE = new RegExp(`\\s+in (?:the )?namespace (?:named )?${quoted(NAME)}$`, "i");
 const UTC = "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z";
 const EXPLICIT_WINDOW = new RegExp(`\\s+(?:from|between)\\s+(${UTC})\\s+(?:to|through|and)\\s+(${UTC})$`);
 const LATEST =
-	/^(?:who (?:last |most recently )?(?:successfully )?(?:updated|changed)|who made the (?:latest|last)(?: successful)? (?:configuration )?change to)\s+/i;
+	/^(?:(?:who|which (?:account|user)) (?:last |most recently )?(?:successfully )?(?:updated|changed|edited|modified|replaced)|who made the (?:latest|last)(?: successful)? (?:configuration )?change to)\s+/i;
 const HISTORY =
-	/^(?:(?:show|list|read|check) (?:me )?(?:the )?(?:configuration )?audit history (?:for|of|on)|what (?:configuration )?changed (?:on|in|to))\s+/i;
+	/^(?:(?:show|list|read|check) (?:me )?(?:the )?(?:(?:configuration )?audit history|(?:recorded|configuration) (?:changes|writes)) (?:for|of|on|to)|what (?:configuration )?changed (?:on|in|to))\s+/i;
 const OBJECT_HISTORY_DAY =
 	/^(?:show|list|read|check) (?:me )?(?:the )?(.+?) (?:configuration )?audit history for (.+)$/i;
 const HISTORY_ON_DAY =
@@ -71,10 +71,10 @@ function declaredObjects(context: string[], text: string): AuditResource[] {
 		if (!match) continue;
 		const description = match[1]!.toLowerCase();
 		const name = match[2]!;
-		if (reference !== description && reference !== name) continue;
 		const alias = DECLARED_ALIASES.find(
 			candidate => description === candidate || description.endsWith(" " + candidate),
 		);
+		if (reference !== description && reference !== name && reference !== alias) continue;
 		const kind = alias ? DECLARED_KINDS[alias] : undefined;
 		if (kind) candidates.set(kind + ":" + name, { kind, name });
 	}

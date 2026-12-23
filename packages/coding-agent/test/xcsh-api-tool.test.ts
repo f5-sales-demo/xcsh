@@ -6,7 +6,7 @@ import { QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import { PersonProfileService } from "../src/person-profile/service";
 import { captureContextExecution, runWithContextExecution } from "../src/services/context-execution";
 import { WHOAMI_PATH } from "../src/services/xcsh-api-paths";
-import { followsAuditTurn } from "../src/services/xcsh-audit-followup";
+import { auditEvidenceAnswer, followsAuditTurn } from "../src/services/xcsh-audit-followup";
 import { XcshApiTool } from "../src/tools/xcsh-api";
 
 function mockSession(bashEnv?: Record<string, string>, authority = "environment"): any {
@@ -708,6 +708,46 @@ describe("XcshApiTool", () => {
 		}
 	});
 
+	it("asks for audit scope instead of executing a guessed lookup about an unverified edit", async () => {
+		const context =
+			"For this investigation, use lab as the active namespace. The edge monitor is edge-ready. The origin pool is west-pool. ";
+		let question = "";
+		const session = mockSession({
+			XCSH_API_URL: "https://fixture.example.test",
+			XCSH_API_TOKEN: "fixture-token",
+			XCSH_NAMESPACE: "lab",
+		});
+		session.getActiveHumanInput = () => ({ text: question, timestamp: 2000 });
+		const tool = new XcshApiTool(session);
+		const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ total_hits: 0, logs: [] }));
+		try {
+			for (const request of [
+				"Did any of the audited writes restore an earlier value?",
+				"What audit evidence do we have for that password policy change?",
+			]) {
+				question = context + request;
+				expect(auditEvidenceAnswer(question, [])).toContain("Which audit result or XC resource");
+				const audit = {
+					namespace: "lab",
+					mode: "history" as const,
+					kind: "origin_pool",
+					name: "west-pool",
+					startTime: "2026-12-20T13:30:00Z",
+					endTime: "2026-12-20T15:00:00Z",
+				};
+				expect((await tool.execute("guessed", { method: "POST", audit })).isError).toBe(true);
+				expect(
+					(await tool.execute("raw", { method: "POST", path: "/api/data/namespaces/lab/audit_logs" })).isError,
+				).toBe(true);
+			}
+			expect(fetcher).not.toHaveBeenCalled();
+			expect(auditEvidenceAnswer("What evidence is there about the editorial change?", [])).toBeUndefined();
+			expect(auditEvidenceAnswer(context + "Show current origin pool west-pool.", [])).toBeUndefined();
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("prepares an exact named audit from a user-declared object and UTC window", () => {
 		const tool = new XcshApiTool(
 			mockSession({
@@ -727,6 +767,22 @@ describe("XcshApiTool", () => {
 			endTime: "2026-12-20T15:00:00Z",
 		};
 		expect(tool.prepareAuditRead(context + query)?.arguments.audit).toEqual(scope);
+		expect(
+			tool.prepareAuditRead(context + "Which account last edited the monitor during the incident?")?.arguments.audit,
+		).toEqual(scope);
+		expect(
+			tool.prepareAuditRead(
+				context + "The backup monitor is pool-ready. Which account last edited the monitor during the incident?",
+			),
+		).toBeUndefined();
+		expect(
+			tool.prepareAuditRead(
+				context + "List recorded changes to the health check called edge-ready during the incident.",
+			)?.arguments.audit,
+		).toEqual({
+			...scope,
+			mode: "history",
+		});
 		expect(
 			tool.prepareAuditRead(
 				context +

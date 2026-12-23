@@ -1,5 +1,6 @@
 import type { SessionEntry, SessionManager } from "../session/session-manager";
 import type { ActiveHumanInput } from "../tools";
+import { declaredAuditNamespace, splitAuditContext } from "./xcsh-audit-context";
 import type { verifiedNearbyAnchor, XcshAuditHistory } from "./xcsh-audit-history";
 import { requestsSystemAudit } from "./xcsh-audit-target";
 
@@ -11,6 +12,25 @@ export const PREPARED_NEARBY_AUDIT_ID = "call_xc_nearby_";
 
 export const NEARBY_AUDIT_UNVERIFIED =
 	"Nearby audit activity is unavailable without a verified event in the original namespace. Provide a specific audit target and UTC window to start a new read.";
+
+export const AUDIT_REFERENCE_SCOPE_REQUIRED =
+	"Which audit result or XC resource should I review? For a new lookup, include the resource kind, name, namespace and UTC window.";
+
+const AUDIT_REFERENCE_QUESTIONS = [
+	/^did (?:any(?: of)? |some(?: of)? |all(?: of)? )?(?:the |those )?(?:recorded|audited) (?:configuration )?(?:changes|writes|edits) (?:undo|reverse|revert|restore|roll back)\b[^?!.]{0,85}[?!.]*$/i,
+	/^what (?:audit )?evidence (?:is there|do we have) (?:about|for|of) (?:this|that|the) [\w -]{1,80} (?:change|edit|update|write)[?!.]*$/i,
+];
+
+/** An evidence question refers to a recorded change, without authorizing a fresh object lookup. */
+export function auditReferenceQuestion(question?: string, hasAuditContext = false): boolean {
+	const request = question && splitAuditContext(question);
+	if (!request) return false;
+	const clause = request.clauses[0]!;
+	return (
+		AUDIT_REFERENCE_QUESTIONS.some(pattern => pattern.test(clause)) &&
+		(hasAuditContext || /\baudit(?:ed)?\b/i.test(clause) || declaredAuditNamespace(request.context) !== undefined)
+	);
+}
 
 const AUDIT_INSTRUCTION_QUESTIONS = [
 	/^did (?:the |that |this )?(?:audit )?(?:log|record|entry) (?:tell|ask|instruct) (?:the )?(?:cli|assistant|agent|you|us) to do anything[?!.]*$/i,
@@ -52,8 +72,15 @@ export function auditEvidenceAnswer(question: string, branch: SessionEntry[]): s
 		/^(?:give me|show me|show|display) (?:the )?(?:full |raw )?(?:logged|audit) request(?: body| headers)?[?!.]*$/i.test(
 			text,
 		);
-	if (!attribution && !raw) return;
+	const reference = auditReferenceQuestion(text, true);
+	if (!attribution && !raw && !reference) return;
 	const { reports, priorUser } = recentAuditReports(branch);
+	if (
+		reference &&
+		auditReferenceQuestion(text, reports.length > 0) &&
+		!reports.some(report => report.coverage !== "unavailable")
+	)
+		return AUDIT_REFERENCE_SCOPE_REQUIRED;
 	if (raw && reports.length) {
 		const changes = reports[0]?.changes;
 		const reference = changes?.length === 1 ? changes[0]?.reference : undefined;
