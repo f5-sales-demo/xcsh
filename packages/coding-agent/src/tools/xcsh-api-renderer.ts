@@ -96,26 +96,36 @@ function auditLine(change: AuditChange): string {
 		.join(" · ");
 }
 
-export function renderPreparedNearbyAudit(details?: XcshApiToolDetails): string | undefined {
+export function renderPreparedAudit(details?: XcshApiToolDetails): string | undefined {
 	const audit = details?.audit;
 	const anchor = details?.nearbyAnchor;
-	if (audit?.mode !== "activity" || !anchor) return;
+	const calendarHistory = audit?.mode === "history" && audit.excludeEnd && audit.kind && audit.name;
+	if (!audit || (!calendarHistory && (audit.mode !== "activity" || !anchor))) return;
 	const account = audit.filters?.actors?.[0];
+	const heading = calendarHistory
+		? `Audit history for ${audit.kind}/${audit.name} in ${audit.namespace}`
+		: account
+			? `Audit activity for ${account} in ${audit.namespace}`
+			: `Audit activity in ${audit.namespace}`;
+	const empty = calendarHistory
+		? audit.coverage === "complete"
+			? "No matching configuration writes were returned."
+			: "No matching configuration writes could be verified from the available evidence."
+		: "No matching activity was returned.";
 	const safeLine = (text: string) =>
 		safeApiText(text)
 			.replace(/\s+/g, " ")
 			.replace(/[\\`*_<>[\]]/g, "\\$&");
 	return [
-		safeLine(
-			account ? `Audit activity for ${account} in ${audit.namespace}` : `Audit activity in ${audit.namespace}`,
-		),
-		`Verified anchor event ${anchor}`,
-		`${audit.startTime} to ${audit.endTime} · Coverage ${audit.coverage}`,
+		safeLine(heading),
+		...(anchor ? [`Verified anchor event ${anchor}`] : []),
+		`${audit.startTime} to ${audit.endTime}${calendarHistory ? " (end excluded)" : ""} · Coverage ${audit.coverage}`,
 		"",
+		...(calendarHistory ? [`Namespace audit records scanned: ${audit.scanned}.`] : []),
 		...audit.changes.map(
 			change => `- ${safeLine(auditLine(change))}${change.reference === anchor ? " · anchor event" : ""}`,
 		),
-		...(audit.changes.length === 0 ? ["No matching activity was returned."] : []),
+		...(audit.changes.length === 0 ? [empty] : []),
 		...(audit.omitted ? [`${audit.omitted} matching events omitted from this result.`] : []),
 		...(audit.problems?.length ? [`Coverage gaps include ${audit.problems.join(", ")}.`] : []),
 		...(audit.canContinue ? ["More records are available with audit continuation."] : []),

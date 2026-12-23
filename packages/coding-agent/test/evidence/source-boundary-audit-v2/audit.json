@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "bf7a76876fa264a18ac998fa3c513c114b8e9a68",
-  "fingerprint": "3e7dff202692337f08eba9f115a228df180b7ad185b2f65155c5fe3bb761bf1a",
+  "revision": "36328c7dc29e5e5712e19f1523434cbc342e9711",
+  "fingerprint": "c95c8a8a13482eae6db57b5a64bb469ad4d7cec7e917eef19d2afabb0f1ab6e0",
   "counts": {
     "total": 279,
     "components": 122,
@@ -11227,7 +11227,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "a0b3fc4f43ce98bc8a7400f58126095ac7e4808c46017b364e51abbe53150bfe",
+      "sha256": "fb77b32d4be7113f8201c85e7e4df492707aba7bb2bbfbe4c7ecc3a02477423a",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -15401,9 +15401,9 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "e2eae660eeaa0d7271955b379cec62651c5dac7de18ffe1bade989099f11c58e",
+      "sha256": "25af5a9a250ab23da781c38221da028faf20a323921cd2cef227753f7996bf79",
       "exports": [
-        "renderPreparedNearbyAudit",
+        "renderPreparedAudit",
         "xcshApiToolRenderer",
         "xcshApiTranscriptView"
       ],

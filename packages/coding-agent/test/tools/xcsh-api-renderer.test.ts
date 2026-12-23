@@ -3,7 +3,7 @@ import { stripVTControlCharacters } from "node:util";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { getThemeByName, initTheme, type Theme } from "../../src/modes/theme/theme";
 import type { XcshApiToolDetails } from "../../src/tools/xcsh-api";
-import { renderPreparedNearbyAudit, xcshApiToolRenderer } from "../../src/tools/xcsh-api-renderer";
+import { renderPreparedAudit, xcshApiToolRenderer } from "../../src/tools/xcsh-api-renderer";
 
 let theme: Theme;
 beforeAll(async () => {
@@ -78,8 +78,8 @@ it("renders the verified anchor and nearby records with the actual audit coverag
 		],
 	} satisfies NonNullable<XcshApiToolDetails["audit"]>;
 	const result = fixture(path, {}, { method: "POST", audit });
-	expect(renderPreparedNearbyAudit(result.details)).toBeUndefined();
-	const answer = renderPreparedNearbyAudit({ ...result.details!, nearbyAnchor: "anchor" });
+	expect(renderPreparedAudit(result.details)).toBeUndefined();
+	const answer = renderPreparedAudit({ ...result.details!, nearbyAnchor: "anchor" });
 	expect(answer).toContain(
 		"14:10:00Z · alex@example.test · Replace · healthcheck/checkout-hc · successful · anchor event",
 	);
@@ -87,6 +87,35 @@ it("renders the verified anchor and nearby records with the actual audit coverag
 	expect(answer).toContain("Coverage partial");
 	expect(answer).toContain("1 matching events omitted");
 	expect(answer).toContain("audit continuation");
+});
+
+it("separates scanned namespace rows from matching writes in a calendar audit", () => {
+	const path = "/api/data/namespaces/lab/audit_logs";
+	const audit = {
+		namespace: "lab",
+		mode: "history",
+		kind: "healthcheck",
+		name: "checkout-hc",
+		startTime: "2026-12-15T05:00:00Z",
+		endTime: "2026-12-16T05:00:00Z",
+		excludeEnd: true,
+		coverage: "complete",
+		matching: "1",
+		scanned: 1,
+		pages: [],
+		changes: [],
+	} satisfies NonNullable<XcshApiToolDetails["audit"]>;
+	const result = fixture(path, {}, { method: "POST", audit });
+	const answer = renderPreparedAudit(result.details);
+	expect(answer).toContain("Audit history for healthcheck/checkout-hc in lab");
+	expect(answer).toContain("Namespace audit records scanned: 1.");
+	expect(answer).toContain("No matching configuration writes were returned.");
+	expect(answer).toContain("2026-12-16T05:00:00Z (end excluded)");
+
+	const partial = fixture(path, {}, { method: "POST", audit: { ...audit, coverage: "partial" } });
+	const partialAnswer = renderPreparedAudit(partial.details);
+	expect(partialAnswer).toContain("No matching configuration writes could be verified");
+	expect(partialAnswer).not.toContain("No matching configuration writes were returned.");
 });
 
 it("shows bounded response-format evidence on failed GETs", () => {
