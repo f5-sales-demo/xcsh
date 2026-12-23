@@ -1,11 +1,17 @@
 """Installed acceptance regressions for terminal startup and fixture commands."""
 
+import json
 import pathlib
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from scripts.installed_agent_acceptance.fixtures import Fixture, FixtureState
+from scripts.installed_agent_acceptance.profiles import (
+    make_profile,
+    requires_interactive_family,
+)
 from scripts.installed_agent_acceptance.scenarios import (
     ProfileState,
     RunEvidence,
@@ -170,6 +176,57 @@ class InstalledCommandTest(unittest.TestCase):
             assert (root / "plugin.stderr").read_bytes() == b"private stderr"
 
 
+class ModelAdmissionTest(unittest.TestCase):
+    def test_published_deterministic_profile_uses_supported_model_admission(self):
+        for version, expects_family in (("xcsh/26.30.1", False), ("xcsh/27.0.0", True)):
+            with (
+                self.subTest(version=version),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = pathlib.Path(directory)
+                fixture = Mock(
+                    spec=Fixture,
+                    scenario="automatic-startup",
+                    shared_profiles=False,
+                    urls={
+                        "context-a": "https://tenant.example.test",
+                        "inherited": "https://inherited.example.test",
+                    },
+                    state=FixtureState("automatic-startup"),
+                    provider_url="https://provider.example.test",
+                )
+                profile, _, _, args = make_profile(
+                    root,
+                    fixture,
+                    root / "xcsh",
+                    "deterministic",
+                    root,
+                    None,
+                    scripted_family=requires_interactive_family(version),
+                )
+                agent = profile / "config/agent"
+                config = json.loads((agent / "config.yml").read_text())
+                if expects_family:
+                    assert "--model" not in args
+                    assert "--provider" not in args
+                    assert (
+                        config["routing"]["defaultModelFamily"] == "litellm/anthropic"
+                    )
+                    receipts = list((agent / "litellm-audit").glob("*/*.json"))
+                    assert {
+                        json.loads(receipt.read_text())["id"] for receipt in receipts
+                    } == set(fixture.state.model_ids)
+                    assert len(receipts) == 3
+                else:
+                    assert args[-4:] == [
+                        "--provider",
+                        "anthropic",
+                        "--model",
+                        "claude-sonnet-4-5",
+                    ]
+                    assert "routing" not in config
+
+
 def load_tests(
     loader: unittest.TestLoader, suite: unittest.TestSuite, _pattern: str | None
 ) -> unittest.TestSuite:
@@ -177,4 +234,5 @@ def load_tests(
     suite.addTests(loader.loadTestsFromTestCase(TerminalScreenTest))
     suite.addTests(loader.loadTestsFromTestCase(TerminalWaitTest))
     suite.addTests(loader.loadTestsFromTestCase(InstalledCommandTest))
+    suite.addTests(loader.loadTestsFromTestCase(ModelAdmissionTest))
     return suite
