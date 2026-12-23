@@ -529,42 +529,69 @@ function describeAddress(address: LiveAudit["addresses"][number], protocol: Tran
 }
 
 export function inventoryResourceVerdict(entry: InventoryListener, live: LiveAudit[], batch?: InventoryProbeBatch) {
-	const authorities = (entry.authorities ?? []).map(target => {
+	// Journals written before per-authority inventory stored only the first endpoint.
+	const targets: InventoryTarget[] =
+		entry.authorities ??
+		(entry.endpoint
+			? [
+					{
+						name: entry.name,
+						endpoint: entry.endpoint,
+						kind: entry.kind ?? "http_loadbalancer",
+						protocol: entry.kind === "tcp_loadbalancer" ? "tcp" : "https",
+						publicVip: entry.publicVip ?? false,
+					},
+				]
+			: []);
+	const authorities = targets.map(target => {
 		const { authority, host, port } = parseAuditEndpoint(target.endpoint);
 		const label = `${host}:${port}`;
-		const observed = live.find(
-			row => row.target === authority && row.resource === entry.name && row.resourceKind === entry.kind,
+		const observation = live.find(
+			row =>
+				row.scope === "Client to listener" &&
+				row.target === authority &&
+				row.resource === entry.name &&
+				(row.resourceKind === target.kind || (!entry.authorities && row.resourceKind === undefined)),
 		);
 		const addresses =
-			observed?.addresses.map(address => ({
+			observation?.addresses.map(address => ({
 				address: address.address,
 				...describeAddress(address, target.protocol),
 			})) ?? [];
 		const targetGaps =
 			batch?.gaps.filter(gap => gap.startsWith(`${target.kind}/${target.name} · ${target.endpoint} `)) ?? [];
-		let reasons = [...new Set(addresses.map(address => address.reason)), ...targetGaps, ...(observed?.gaps ?? [])];
+		const pending = batch?.remaining.some(item => identity(item) === identity(target));
+		const state = pending
+			? "Pending"
+			: addresses.length
+				? "Observed"
+				: observation || targetGaps.length
+					? "Unresolved"
+					: "Not checked";
+		const reasons = [
+			...new Set([...addresses.map(address => address.reason), ...targetGaps, ...(observation?.gaps ?? [])]),
+		];
 		const verdict: Verdict = addresses.some(address => address.verdict === "no")
 			? "no"
-			: observed &&
-					observed.resolved > 0 &&
-					observed.resolved === addresses.length &&
-					!observed.gaps.length &&
+			: observation &&
+					observation.resolved > 0 &&
+					observation.resolved === addresses.length &&
+					!observation.gaps.length &&
 					addresses.every(address => address.verdict === "yes")
 				? "yes"
 				: "unverified";
 		if (!reasons.length) {
-			const pending = batch?.remaining.some(item => identity(item) === identity(target));
-			reasons = [
+			reasons.push(
 				pending
-					? "Probe interrupted before completion"
+					? "Awaiting a completed probe"
 					: batch?.kind && batch.kind !== target.kind
 						? "Outside the requested listener type"
 						: batch?.publicOnly && !target.publicVip
 							? "Outside the requested public listener scope"
 							: "No live observation",
-			];
+			);
 		}
-		return { label, verdict, reasons, addresses };
+		return { label, verdict, reasons, addresses, state, observation, protocol: target.protocol };
 	});
 	const gaps = entry.gaps ?? (entry.gap ? [entry.gap] : []);
 	const verdict: Verdict =

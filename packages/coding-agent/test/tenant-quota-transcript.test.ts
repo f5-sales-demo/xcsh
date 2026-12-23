@@ -13,11 +13,13 @@ import { formatTenantQuotaSummary } from "../src/services/tenant-quota-report";
 import type { TenantQuotaReport } from "../src/services/tenant-quotas";
 import { convertToLlm } from "../src/session/messages";
 import type { SessionContext } from "../src/session/session-manager";
+import { auditSummaryText } from "../src/tools/tls-audit";
+import { report as tlsReport } from "./fixtures/tls-readiness-report";
 
 const call = { type: "toolCall", id: "quota-1", name: "xcsh_tenant_quotas", arguments: {} } as const;
 const report: TenantQuotaReport = {
-	tenant: "fixture",
-	targetNamespace: "application",
+	tenant: "example-corp",
+	targetNamespace: "demo-app",
 	observedAt: "2026-01-01T00:00:00.000Z",
 	completeness: "Complete for returned counters",
 	key: "healthcheck",
@@ -35,7 +37,7 @@ const report: TenantQuotaReport = {
 	],
 	usage: { status: 200 },
 	limits: { status: 200 },
-	inventory: { namespace: "application", count: 2 },
+	inventory: { namespace: "demo-app", count: 2 },
 };
 const result: ToolResultMessage = {
 	role: "toolResult",
@@ -252,7 +254,7 @@ test("the local report completion neither flashes in live chat nor reappears on 
 	const transcript = expandQuotaCard(restored.children);
 	expect(transcript.match(/Tenant quota report/g)).toHaveLength(1);
 	expect(transcript).toContain(overview.observedAt);
-	expect(transcript).toContain("Selected namespace application");
+	expect(transcript).toContain("Selected namespace demo-app");
 	expect(displayed).toEqual([sender, interpretation]);
 });
 
@@ -335,4 +337,66 @@ test("an exact comparison echo stays visible live and on restore", async () => {
 	expect(displayed).toEqual([assistantCall, echo]);
 	expect(expandQuotaCard(children)).toContain("endpoints disagree");
 	expect(journal[2]).toEqual(echo);
+});
+
+test("the saved TLS readiness card suppresses only its own local text and remains expandable", async () => {
+	const { ctx, children, pendingTools, ui } = fixture();
+	const tlsCall = { ...call, id: "tls-replay", name: "tls_audit", arguments: { inventory: "verify-all" } } as const;
+	const text = auditSummaryText(tlsReport);
+	const evidence = {
+		...result,
+		toolCallId: tlsCall.id,
+		toolName: tlsCall.name,
+		details: tlsReport,
+		content: [{ type: "text" as const, text }],
+	};
+	const completion = { ...makeReply(text), preparedAnswerFor: tlsCall.name };
+	const card = new ToolExecutionComponent(tlsCall.name, {}, {}, undefined, ui, "/tmp", tlsCall.id);
+	children.push(card);
+	pendingTools.set(tlsCall.id, card);
+	const controller = new EventController(ctx);
+	await controller.handleEvent({
+		type: "tool_execution_end",
+		toolCallId: tlsCall.id,
+		toolName: tlsCall.name,
+		result: evidence,
+		isError: false,
+	});
+	await controller.handleEvent({ type: "message_start", message: completion });
+	await controller.handleEvent({ type: "message_end", message: completion });
+	expect(children).toEqual([card]);
+
+	const restored = fixture();
+	const displayed: AssistantMessage[] = [];
+	restored.ctx.addMessageToChat = message => {
+		if (message.role === "assistant") displayed.push(message);
+	};
+	const sender: AssistantMessage = { ...makeReply(""), content: [tlsCall], stopReason: "toolUse" };
+	const interpretation = makeReply("The HTTP 404 came from the application.");
+	new UiHelpers(restored.ctx).renderSessionContext({
+		messages: [
+			sender,
+			JSON.parse(JSON.stringify(evidence)),
+			completion,
+			{ role: "user", content: "Please explain the evidence.", timestamp: 4 },
+			interpretation,
+		],
+	} as SessionContext);
+	const transcript = quotaTranscript(restored.children);
+	const collapsed = transcript.render(49).map(Bun.stripANSI).join("\n");
+	expect(collapsed).toContain("Show details");
+	expect(collapsed).toContain("Authority coverage");
+	expect(collapsed).toContain("PQC readiness by load balancer");
+	expect(collapsed).toContain("listener-0.regional.example.test");
+	expect(collapsed).toContain("HTTP 400");
+	expect(collapsed).not.toContain("listener-2.regional.example.test");
+	expect(collapsed).not.toContain("Configuration requests");
+	expect(transcript.toggleFocused()).toBe(true);
+	for (const width of [49, 144]) {
+		const expanded = transcript.render(width).map(Bun.stripANSI).join("\n");
+		expect(expanded.match(/TLS and PQC audit/g)).toHaveLength(1);
+		expect(expanded).toContain("listener-2.regional.example.test");
+		expect(expanded).toContain("Configuration requests");
+	}
+	expect(displayed).toEqual([sender, interpretation]);
 });

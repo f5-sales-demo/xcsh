@@ -31,7 +31,7 @@ import { formatTruncationMetaNotice, type OutputMeta } from "../../tools/output-
 import { PYTHON_DEFAULT_PREVIEW_LINES } from "../../tools/python";
 import { formatExpandHint, replaceTabs, resolveImageOptions } from "../../tools/render-utils";
 import { toolRenderers } from "../../tools/renderers";
-import { TLS_AUDIT_NAME, TLS_AUDIT_TITLE, tlsAuditPresentation } from "../../tools/tls-audit";
+import { TLS_AUDIT_NAME, TLS_AUDIT_TITLE, tlsAuditPresentation, tlsAuditReport } from "../../tools/tls-audit";
 import {
 	hasSingleSignatureTable,
 	WAF_SIGNATURE_TITLE,
@@ -722,7 +722,13 @@ export class ToolExecutionComponent extends Container {
 			}
 		}
 		const api = this.#apiCard;
-		const view = this.#pluginDisclosureView(width, false);
+		const tlsInventory =
+			this.#toolName === TLS_AUDIT_NAME &&
+			!pending &&
+			!this.#incomplete &&
+			!result?.isError &&
+			tlsAuditReport(result?.details)?.inventory;
+		const view = tlsInventory ? undefined : this.#pluginDisclosureView(width, false);
 		const context = this.#toolName === "xcsh_context" ? this.#contextDisclosure(false, width)[0] : undefined;
 		const label = this.#disclosureSummary();
 		const status = this.#incomplete
@@ -751,12 +757,14 @@ export class ToolExecutionComponent extends Container {
 			result && !pending && !this.#incomplete
 				? quotaReportFromToolResult({ ...result, toolName: this.#toolName })
 				: undefined;
-		const lines = quota
-			? [
-					`Tenant quotas · ${quota.checks ? quotaDecision(quota)[0] : quotaPressureSummary(quota.rows, true)}`,
-					...(quota.completeness.startsWith("Complete") ? [] : [quota.completeness]),
-				].flatMap(text => wrapTextWithAnsi(safeToolText(text).replaceAll(" · ", theme.sep.dot), width))
-			: [truncateToWidth(summary, width)];
+		const lines = tlsInventory
+			? []
+			: quota
+				? [
+						`Tenant quotas · ${quota.checks ? quotaDecision(quota)[0] : quotaPressureSummary(quota.rows, true)}`,
+						...(quota.completeness.startsWith("Complete") ? [] : [quota.completeness]),
+					].flatMap(text => wrapTextWithAnsi(safeToolText(text).replaceAll(" · ", theme.sep.dot), width))
+				: [truncateToWidth(summary, width)];
 		const namedLink = this.#consoleLinks?.named;
 		if (namedLink && !this.#incomplete) lines.push(...this.#renderConsoleLink(namedLink, width, false));
 		const arrow = this.#expanded ? theme.nav.collapse : theme.nav.expand;
@@ -767,7 +775,9 @@ export class ToolExecutionComponent extends Container {
 		lines.push(truncateToWidth(theme.fg(this.#disclosureSelected ? "accent" : "dim", control), width));
 		for (const warning of view?.warnings ?? []) lines.push(...wrapTextWithAnsi(theme.fg("warning", warning), width));
 		this.disclosureDetailsStart = lines.length;
-		if (this.#expanded) {
+		if (tlsInventory) {
+			for (const line of this.#framedPluginView(width)) lines.push(line);
+		} else if (this.#expanded) {
 			for (const line of this.#disclosureDetails(innerWidth, api)) lines.push(detailIndent + line);
 			for (const image of this.#imageComponents) lines.push(...image.render(width));
 		}
@@ -1142,7 +1152,7 @@ ${link.url}`,
 			}
 		}
 		const hidden = view?.hasHiddenDetails;
-		if (!this.#expanded && hidden !== false && view?.showExpandHint !== false) {
+		if (!this.disclosureId && !this.#expanded && hidden !== false && view?.showExpandHint !== false) {
 			const action = "app.tools.expand";
 			const key = hidden && getKeybindings().getDefinition(action) ? editorKey(action) : "Ctrl+O";
 			if (key) lines.push(formatExpandHint(theme, false, true, `(${key} for details)`));

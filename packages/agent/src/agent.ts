@@ -203,6 +203,8 @@ export interface AgentOptions {
 }
 
 export interface AgentPromptOptions {
+	preparedAnalysis?: AgentLoopConfig["preparedAnalysis"];
+	preparedCallsOnChat?: AgentLoopConfig["preparedCallsOnChat"];
 	/** Publish a host-prepared reply for this turn when it is still applicable. */
 	preparedResponse?: () => string | undefined;
 	responseMedia?: readonly import("@f5-sales-demo/pi-ai").OpenAIResponseMedia[];
@@ -900,6 +902,8 @@ export class Agent {
 				...this.#anthropicControls,
 				responseMedia: options?.responseMedia,
 				preparedResponse: options?.preparedResponse,
+				preparedAnalysis: options?.preparedAnalysis,
+				preparedCallsOnChat: options?.preparedCallsOnChat,
 				model,
 				reasoning,
 				temperature: this.#temperature,

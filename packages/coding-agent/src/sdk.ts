@@ -129,6 +129,7 @@ import {
 } from "./services/tenant-workspace";
 import type { TlsAuditReport } from "./services/tls-audit";
 import { renderPreparedTlsAuditAnswer } from "./services/tls-audit-summary";
+import { isLoadBalancerInventoryResult } from "./services/tls-audit-target";
 import { buildActiveModelSnapshot, type ModelResolutionSource } from "./session/active-model";
 import { AgentSession } from "./session/agent-session";
 import { AuthStorage } from "./session/auth-storage";
@@ -2192,7 +2193,10 @@ async function createAgentSessionInternal(
 					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
 				}
 				if (!clientPrepared) return;
-				if (result.toolName === "xc_configuration_guidance")
+				if (
+					result.toolName === "xc_configuration_guidance" ||
+					(result.toolName === "xcsh_api" && isLoadBalancerInventoryResult(result.details))
+				)
 					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
 				if (result.toolName !== "tls_audit") return;
 				const report = result.details as TlsAuditReport | undefined;

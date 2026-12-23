@@ -79,6 +79,26 @@ export function inventoryKindRestriction(question: string): InventoryKind | unde
 	if (http !== tcp) return http ? "http_loadbalancer" : "tcp_loadbalancer";
 }
 
+export function isLoadBalancerInventoryResult(details: unknown): boolean {
+	const result = details as
+		| {
+				method?: string;
+				scope?: TlsAuditReport["configurationScope"];
+				batchOutcomes?: { path: string }[];
+		  }
+		| undefined;
+	const namespace = result?.scope?.namespaces;
+	if (
+		result?.method !== "GET" ||
+		result.batchOutcomes?.length !== 2 ||
+		namespace?.length !== 1 ||
+		result.scope?.tenantWide
+	)
+		return false;
+	const paths = preparedLoadBalancerInventory("List the load balancers", namespace[0])?.paths;
+	return paths?.every(path => result.batchOutcomes?.some(row => row.path === path)) ?? false;
+}
+
 export function previousTlsInventory(branch: readonly SessionEntry[], question?: string) {
 	const userIndex = branch.findLastIndex(entry => userText(entry) !== undefined);
 	const end = userIndex >= 0 && userText(branch[userIndex]!)?.trim() === question?.trim() ? userIndex : branch.length;
@@ -113,18 +133,14 @@ export function previousTlsInventory(branch: readonly SessionEntry[], question?:
 				  }
 				| undefined;
 			const batch = result?.batchOutcomes;
-			const namespaces = result?.scope?.namespaces;
-			if (result?.method === "GET" && batch?.length === 2 && namespaces?.length === 1 && !result.scope?.tenantWide) {
-				const paths = preparedLoadBalancerInventory("List the load balancers", namespaces[0])?.paths;
-				if (paths?.every(path => batch.some(row => row.path === path)))
-					return {
-						changed,
-						scope: result.scope,
-						inventory: undefined,
-						batch: undefined,
-						incomplete: batch.some(row => row.status < 200 || row.status >= 300 || row.morePages),
-					};
-			}
+			if (batch && isLoadBalancerInventoryResult(result))
+				return {
+					changed,
+					scope: result?.scope,
+					inventory: undefined,
+					batch: undefined,
+					incomplete: batch.some(row => row.status < 200 || row.status >= 300 || row.morePages),
+				};
 			const path =
 				result?.resolvedPath ?? (result?.url && URL.canParse(result.url) ? new URL(result.url).pathname : "");
 			const namespace = /^\/api\/config\/namespaces\/([a-z0-9.-]+)\/http_loadbalancers$/.exec(path)?.[1];

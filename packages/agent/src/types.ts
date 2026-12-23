@@ -21,6 +21,12 @@ export type StreamFn = (
 	...args: Parameters<typeof streamSimple>
 ) => AssistantMessageEventStream | Promise<AssistantMessageEventStream>;
 
+/** Analyze host-selected evidence in a single tools-disabled response phase. */
+export interface PreparedAnalysis {
+	instructions: string;
+	projectContext?: (messages: AgentMessage[], model: Model) => AgentMessage[];
+}
+
 /**
  * Configuration for the agent loop.
  */
@@ -168,13 +174,13 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 		| undefined;
 	/** One host-prepared reply before provider inference on the first turn. */
 	preparedResponse?: () => string | undefined;
+	preparedAnalysis?: PreparedAnalysis;
+	/** Permit explicitly prepared local calls on chat-only routes. */
+	preparedCallsOnChat?: boolean;
 	/** Resolve an allowed, deferred implementation for an already prepared client call. */
 	getPreparedTool?: (name: string) => AgentTool | undefined;
 	/** Optional local answer or instructions for a tools-disabled response after a tool result. */
-	renderPreparedAnswer?: (
-		result: ToolResultMessage,
-		clientPrepared: boolean,
-	) => string | { instructions: string } | undefined;
+	renderPreparedAnswer?: (result: ToolResultMessage, clientPrepared: boolean) => string | PreparedAnalysis | undefined;
 }
 
 export interface ToolCallContext {
