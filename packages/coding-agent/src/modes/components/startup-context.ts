@@ -20,7 +20,13 @@ function renderHint(width: number, { description, compact, command }: StartupHin
 }
 
 export type StartupModelState =
-	| { state: "ready"; model: { id: string; name?: string }; thinkingLevel?: ThinkingLevel; fastMode: boolean }
+	| {
+			state: "ready";
+			model: { id: string; name?: string };
+			thinkingLevel?: ThinkingLevel;
+			fastMode: boolean;
+			familyLabel?: string;
+	  }
 	| { state: "choose" | "discovering" | "connect" };
 
 const MODEL_HINTS: Record<Exclude<StartupModelState["state"], "ready">, StartupHint> = {
@@ -108,27 +114,23 @@ export class StartupGuidance implements Component {
 }
 
 export class StartupModelBanner implements Component {
-	#summary?: { name: string; suffix: string };
-
 	constructor(private readonly modelState: () => StartupModelState | undefined) {}
 
 	invalidate(): void {}
 
 	render(width: number): string[] {
 		if (width < visibleWidth(MODEL_COMMAND)) return [];
-		if (!this.#summary) {
-			const state = this.modelState();
-			if (state?.state !== "ready") return [];
-			this.#summary = this.#formatModel(state);
-		}
+		const state = this.modelState();
+		if (state?.state !== "ready") return [];
 		const indent = width > visibleWidth(MODEL_COMMAND) ? " " : "";
-		const { name, suffix } = this.#summary;
+		const { name, suffix } = this.#formatModel(state);
 		let label = theme.fg("text", name);
 		if (suffix) label += theme.fg("muted", suffix);
 		return wrapTextWithAnsi(label, width - indent.length).map(line => indent + line);
 	}
 
-	#formatModel({ model, thinkingLevel, fastMode }: Extract<StartupModelState, { state: "ready" }>) {
+	#formatModel({ model, thinkingLevel, fastMode, familyLabel }: Extract<StartupModelState, { state: "ready" }>) {
+		if (familyLabel) return { name: sanitizeStatusText(familyLabel), suffix: "" };
 		const name = sanitizeStatusText(model.name ?? "") || sanitizeStatusText(model.id);
 		const displayName = name.replace(
 			/^gpt-(\d+(?:\.\d+)?)[ -](astra|luna|sol|terra)$/i,

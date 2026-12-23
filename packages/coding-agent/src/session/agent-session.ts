@@ -488,6 +488,8 @@ interface ModelPickerSelection {
 	launchModel: boolean;
 	launchScope?: readonly string[];
 	model?: Model;
+	thinkingLevel?: ThinkingLevel;
+	fastMode: boolean;
 	savedFamily: ModelFamilyId | "none";
 	familyProblem?: string;
 	savedModel?: string;
@@ -849,7 +851,7 @@ export class AgentSession {
 	#streamingEditPrecheckedToolCallIds = new Set<string>();
 
 	#streamingEditFileCache = new Map<string, string>();
-	#pendingModelSelection?: { apply: () => Promise<void>; onError?: (error: unknown) => void };
+	#pendingModelSelection?: { apply: () => Promise<void>; onError?: (error: unknown) => void; onApplied?: () => void };
 	#applyingModelSelection?: Promise<void>;
 	#modelPickerBeforeApply?: ModelPickerSelection;
 	#promptInFlightCount = 0;
@@ -6987,6 +6989,8 @@ export class AgentSession {
 			launchModel: this.#explicitLaunchModel,
 			launchScope: this.#launchModelScope,
 			model: this.model,
+			thinkingLevel: this.thinkingLevel,
+			fastMode: this.isFastModeEnabled(),
 			savedFamily: this.settings.get("routing.defaultModelFamily"),
 			familyProblem: this.#familyProblem,
 			savedModel: roles.userExplicit ? roles.userValue.default : undefined,
@@ -6996,15 +7000,16 @@ export class AgentSession {
 	async scheduleModelSelection(
 		apply: () => Promise<void>,
 		onError?: (error: unknown) => void,
+		onApplied?: () => void,
 	): Promise<"applied" | "pending"> {
 		this.#sessionTransitions.assertAvailable();
 		if (this.isStreaming || this.isRetrying || this.#applyingModelSelection) {
-			this.#pendingModelSelection = { apply, onError };
+			this.#pendingModelSelection = { apply, onError, onApplied };
 			return "pending";
 		}
 		this.#pendingModelSelection = undefined;
 		try {
-			await this.#runModelSelection(apply);
+			await this.#runModelSelection(apply, onApplied);
 		} finally {
 			const selection = this.#settleModelSelectionWhenIdle();
 			if (selection) await selection;
@@ -7012,14 +7017,17 @@ export class AgentSession {
 		return "applied";
 	}
 
-	#runModelSelection(apply: () => Promise<void>): Promise<void> {
+	#runModelSelection(apply: () => Promise<void>, onApplied?: () => void): Promise<void> {
 		this.#modelPickerBeforeApply = this.#readModelPickerSelection();
-		const applying = Promise.resolve()
-			.then(apply)
-			.finally(() => {
+		const applying = Promise.resolve().then(async () => {
+			try {
+				await apply();
+			} finally {
 				this.#applyingModelSelection = undefined;
 				this.#modelPickerBeforeApply = undefined;
-			});
+			}
+			onApplied?.();
+		});
 		this.#applyingModelSelection = applying;
 		return applying;
 	}
@@ -7036,7 +7044,7 @@ export class AgentSession {
 			if (!selection) break;
 			this.#pendingModelSelection = undefined;
 			try {
-				await this.#runModelSelection(selection.apply);
+				await this.#runModelSelection(selection.apply, selection.onApplied);
 				applied = true;
 			} catch (error) {
 				if (!current()) break;

@@ -322,7 +322,10 @@ test("the controller shows the committed family and saved default across answer-
 		await session.applyModelFamily(anthropicFamily, { models: claude }, true);
 		settings.set("routing.defaultModelFamily", openaiFamily);
 		let active: Component;
-		const showStatus = vi.fn();
+		const showStatus = vi.fn((message: string) => {
+			if (message.endsWith("applied and saved as default."))
+				expect(session.getModelPickerStatus()).toMatchObject({ family: openaiFamily, pending: false });
+		});
 		const controller = new SelectorController({
 			session,
 			settings,
@@ -390,6 +393,7 @@ test("the controller shows the committed family and saved default across answer-
 			finishCommit.resolve();
 			await applyPending;
 		}
+		expect(showStatus).toHaveBeenLastCalledWith("OpenAI · LiteLLM applied and saved as default.");
 		expect(render()).toContain("This conversation · OpenAI · LiteLLM · Auto");
 		expect(render()).not.toContain("A model family change is pending");
 		press("\x1b");
@@ -530,10 +534,39 @@ test("Anthropic family revalidates previewed routes and rolls back to the preced
 		available.splice(available.indexOf(claude.frontier), 1);
 		await expect(session.applyModelFamily(anthropicFamily, { models: preview }, true)).rejects.toThrow("Opus");
 		available.push(claude.frontier);
-		vi.spyOn(manager, "commitModelFamily").mockRejectedValueOnce(new Error("Synthetic write failure"));
-		await expect(session.applyModelFamily(anthropicFamily, { models: preview }, true)).rejects.toThrow(
-			"Synthetic write failure",
-		);
+		const committing = Promise.withResolvers<void>();
+		const fail = Promise.withResolvers<void>();
+		const onApplied = vi.fn();
+		vi.spyOn(manager, "commitModelFamily").mockImplementationOnce(async () => {
+			committing.resolve();
+			await fail.promise;
+			throw new Error("Synthetic write failure");
+		});
+		const rejection = expect(
+			session.scheduleModelSelection(
+				() => session.applyModelFamily(anthropicFamily, { models: preview }, true),
+				undefined,
+				onApplied,
+			),
+		).rejects.toThrow("Synthetic write failure");
+		try {
+			await committing.promise;
+			expect(session.model).toBe(claude.balanced);
+			expect(session.getModelPickerStatus()).toMatchObject({
+				model: models.balanced,
+				family: openaiFamily,
+				pending: true,
+			});
+		} finally {
+			fail.resolve();
+			await rejection;
+		}
+		expect(onApplied).not.toHaveBeenCalled();
+		expect(session.getModelPickerStatus()).toMatchObject({
+			model: models.balanced,
+			family: openaiFamily,
+			pending: false,
+		});
 		expect(session.model).toBe(models.balanced);
 		expect(session.getRoutingStatus().profile).toBe(openaiFamily);
 		expect(settings.get("routing.defaultModelFamily")).toBe(openaiFamily);
