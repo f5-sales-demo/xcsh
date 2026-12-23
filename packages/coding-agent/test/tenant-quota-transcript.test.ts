@@ -385,6 +385,11 @@ test("the saved TLS readiness card suppresses only its own local text and remain
 	const transcript = quotaTranscript(restored.children);
 	const collapsed = transcript.render(49).map(Bun.stripANSI).join("\n");
 	expect(collapsed).toContain("Show details");
+	expect(collapsed).toContain("Authority coverage");
+	expect(collapsed).toContain("PQC readiness by load balancer");
+	expect(collapsed).toContain("listener-0.regional.example.test");
+	expect(collapsed).toContain("HTTP 400");
+	expect(collapsed).not.toContain("listener-2.regional.example.test");
 	expect(collapsed).not.toContain("Configuration requests");
 	expect(transcript.toggleFocused()).toBe(true);
 	for (const width of [49, 144]) {
