@@ -9,7 +9,7 @@ describe("system prompt command execution", () => {
 		it(`routes local CLI and direct SSH through Bash in ${loadingMode} mode`, async () => {
 			const systemPrompt = await buildSystemPrompt({ loadingMode, toolNames: ["bash", "read"] });
 			expect(systemPrompt).toContain("or explicitly requests Bash for a task");
-			expect(systemPrompt).toContain("does not require a preliminary directory listing");
+			expect(systemPrompt).toContain("Start with the requested command");
 			expect(systemPrompt).toContain("Wait for the answer before running a command.");
 			expect(systemPrompt).toContain("explain it without executing it");
 			expect(systemPrompt).toContain("any execution error or nonzero status");
