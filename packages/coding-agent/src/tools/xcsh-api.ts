@@ -21,6 +21,7 @@ import { prompt } from "@f5-sales-demo/pi-utils";
 import { validateXcshApiCredentials } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 import { type Static, Type } from "@sinclair/typebox";
+import { type ConsoleApiIdentity, consoleApiIdentity, consoleContext } from "../internal-urls/console-links";
 import {
 	HTTP_LOAD_BALANCER_RESPONSE_FORMATS,
 	hasInvalidHttpLoadBalancerResponseFormat,
@@ -38,6 +39,7 @@ import {
 	contextExecutionScope,
 	currentContextExecution,
 	isCurrentXcshExecution,
+	isUnchangedConsoleExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
 import {
@@ -82,6 +84,7 @@ import {
 	observeCertificate,
 	requestsAutomaticCertificate,
 } from "./xcsh-api-certificate";
+import { consoleRowLimit, consoleRows, publishConsoleCard, withConsoleRows } from "./xcsh-api-console";
 import { parseApiJson, xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
 import { XcApiReadScope } from "./xcsh-api-read-scope";
 import { type MutationReadback, mutationReadbackTarget } from "./xcsh-api-readback";
@@ -689,6 +692,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		let successfulPaths = 0;
 		let incomplete = false;
 		const batchOutcomes: XcshApiBatchOutcome[] = [];
+		const links: ConsoleApiIdentity[] = [];
 		for (const ns of allNs) {
 			const nsParams = { namespace: ns };
 			this.#expandedNamespaces.add(this.#expansionKey(apiBase, ns));
@@ -700,6 +704,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			unknownScopeItems += result.details?.batchUnknownScopeItems ?? 0;
 			successfulPaths += result.details?.batchSuccessCount ?? 0;
 			batchOutcomes.push(...(result.details?.batchOutcomes ?? []));
+			links.push(...(consoleRows(result)?.rows ?? []).slice(0, consoleRowLimit - links.length));
 			incomplete ||= result.isError === true || (result.details?.batchSuccessCount ?? 0) < paths.length;
 		}
 
@@ -712,26 +717,29 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						: "\n\nTenant-wide inventory request complete. Each namespace section uses authoritative membership evidence.")
 				: "No resources found across accessible namespaces.";
 
-		return {
-			content: [{ type: "text", text: combined }],
-			...(incomplete && successfulPaths === 0 ? { isError: true } : {}),
-			details: {
-				status: incomplete ? (successfulPaths === 0 ? 502 : 207) : 200,
-				url: apiBase,
-				method: "GET",
-				requestId: crypto.randomUUID(),
-				durationMs,
-				contextName: this.#contextEnv.getContextName(),
-				contextScope: contextExecutionScope(currentContextExecution()),
-				scope: xcshRequestScope(captureContextExecution(this.session.settings), []),
-				batchOutcomes,
-				batchSize: paths.length * allNs.length,
-				batchSuccessCount: successfulPaths,
-				batchTotalItems: confirmedItems,
-				batchExternalVisibleItems: externalVisibleItems,
-				batchUnknownScopeItems: unknownScopeItems,
+		return withConsoleRows<XcshApiResult>(
+			{
+				content: [{ type: "text", text: combined }],
+				...(incomplete && successfulPaths === 0 ? { isError: true } : {}),
+				details: {
+					status: incomplete ? (successfulPaths === 0 ? 502 : 207) : 200,
+					url: apiBase,
+					method: "GET",
+					requestId: crypto.randomUUID(),
+					durationMs,
+					contextName: this.#contextEnv.getContextName(),
+					contextScope: contextExecutionScope(currentContextExecution()),
+					scope: xcshRequestScope(captureContextExecution(this.session.settings), []),
+					batchOutcomes,
+					batchSize: paths.length * allNs.length,
+					batchSuccessCount: successfulPaths,
+					batchTotalItems: confirmedItems,
+					batchExternalVisibleItems: externalVisibleItems,
+					batchUnknownScopeItems: unknownScopeItems,
+				},
 			},
-		};
+			{ rows: links },
+		);
 	}
 
 	async #executeBatch(
@@ -760,6 +768,8 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const admitted = captureContextExecution(this.session.settings);
 		const scope = xcshRequestScope(admitted, resolvedPaths);
 		const contextLabel = contextExecutionScope(admitted);
+		const captureConsole = this.session.hasUI && !!consoleContext(admitted);
+		const displayPaths = new Set(resolvedPaths.map(path => path.split("?", 1)[0]));
 		const cachePath = fresh
 			? undefined
 			: batchCachePath(apiBase, contextName, apiToken, ns, resolvedPaths, this.cacheDir, tenant?.tenantId);
@@ -776,9 +786,10 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					batchExternalVisibleItems?: number;
 					batchUnknownScopeItems?: number;
 					batchOutcomes: XcshApiBatchOutcome[];
+					consoleRows?: ConsoleApiIdentity[];
 				};
 				if (cached.ts > Date.now() - 600_000) {
-					return {
+					const result: XcshApiResult = {
 						content: [{ type: "text", text: cached.text }],
 						details: {
 							status: 200,
@@ -798,6 +809,20 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 							batchUnknownScopeItems: cached.batchUnknownScopeItems ?? 0,
 						},
 					};
+					const rows =
+						captureConsole && Array.isArray(cached.consoleRows)
+							? cached.consoleRows
+									.slice(0, consoleRowLimit)
+									.filter(
+										row =>
+											row &&
+											typeof row.path === "string" &&
+											typeof row.name === "string" &&
+											typeof row.namespace === "string" &&
+											displayPaths.has(row.path),
+									)
+							: [];
+					return withConsoleRows(result, { rows });
 				}
 			} catch {
 				// Cache miss or invalid — proceed with fresh batch
@@ -817,6 +842,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			status: number;
 			statusText: string;
 			rawBody: string;
+			redirected?: boolean;
 			parsed: Record<string, unknown> | null;
 			itemCount: number | undefined;
 		};
@@ -846,6 +872,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						status: response.status,
 						statusText: response.statusText,
 						rawBody: raw,
+						redirected: response.redirected,
 						parsed,
 						itemCount,
 					};
@@ -1023,6 +1050,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 
 		// Compact response: names only for discovery, no full JSON blobs
 		const sections: string[] = [];
+		const links: ConsoleApiIdentity[] = [];
 		// Split types into core (relationship-bearing, with specs) and secondary.
 		// Core types get detailed per-resource output with spec summaries.
 		// Secondary types get a compact count to reduce batch response noise.
@@ -1053,6 +1081,10 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						const name = typeof item.name === "string" ? item.name : "?";
 						const disabled = item.disabled === true ? " [DISABLED]" : "";
 						sections.push(`   - ${name}${disabled}`);
+						if (captureConsole && !r.redirected && links.length < consoleRowLimit && name !== "?") {
+							const identity = consoleApiIdentity(r.resolvedPath.split("?", 1)[0]!, item, true);
+							if (identity?.name === name && this.#maskOutput(name) === name) links.push(identity);
+						}
 					}
 				}
 				idx++;
@@ -1202,30 +1234,34 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					batchExternalVisibleItems: externalVisibleItems,
 					batchUnknownScopeItems: unknownScopeItems,
 					batchOutcomes,
+					...(links.length ? { consoleRows: links } : {}),
 				});
 		} catch {
 			// Cache write failure is non-fatal
 		}
 
-		return {
-			content: [{ type: "text", text }],
-			details: {
-				status: failedResults.length > 0 ? 207 : 200,
-				url: apiBase,
-				method: "GET",
-				requestId,
-				durationMs,
-				contextName,
-				contextScope: contextLabel,
-				scope,
-				batchOutcomes,
-				batchSize,
-				batchSuccessCount,
-				batchTotalItems,
-				batchExternalVisibleItems: externalVisibleItems,
-				batchUnknownScopeItems: unknownScopeItems,
+		return withConsoleRows<XcshApiResult>(
+			{
+				content: [{ type: "text", text }],
+				details: {
+					status: failedResults.length > 0 ? 207 : 200,
+					url: apiBase,
+					method: "GET",
+					requestId,
+					durationMs,
+					contextName,
+					contextScope: contextLabel,
+					scope,
+					batchOutcomes,
+					batchSize,
+					batchSuccessCount,
+					batchTotalItems,
+					batchExternalVisibleItems: externalVisibleItems,
+					batchUnknownScopeItems: unknownScopeItems,
+				},
 			},
-		};
+			{ rows: links },
+		);
 	}
 
 	#statusGuidance(details: XcshApiToolDetails, managed: boolean): string | null {
@@ -1285,6 +1321,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const admitted = currentContextExecution() !== undefined;
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		const scope = this.#readScope;
+		const consoleOwner = this.session.hasUI ? this.session.getSessionManager?.() : undefined;
+		const consoleSession = consoleOwner?.getSessionId();
+		const console = consoleOwner ? consoleContext(snapshot) : undefined;
 		const env = snapshot.environment;
 		if (params.certificateRepairProposalId !== undefined) {
 			const { certificateRepairProposalId, method, ...other } = params;
@@ -1478,6 +1517,28 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				});
 			} finally {
 				if (controller) this.#pendingScopedReads.delete(toolCallId);
+			}
+			const captured = consoleRows(result);
+			if (
+				console &&
+				consoleOwner &&
+				consoleSession &&
+				captured &&
+				!result.isError &&
+				!signal?.aborted &&
+				consoleOwner.getSessionId() === consoleSession &&
+				isUnchangedConsoleExecution(this.session.settings, snapshot) &&
+				result.details?.requestId
+			) {
+				publishConsoleCard(
+					consoleOwner,
+					consoleSession,
+					toolCallId,
+					result.details.requestId,
+					console,
+					captured,
+					text => this.#maskOutput(text) === text,
+				);
 			}
 			const scope = result.details?.scope;
 			const resolvedPath = result.details?.resolvedPath;
@@ -2414,7 +2475,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				? `\n\n${auditContinuationLines(detail.auditContinuation).join("\n")}`
 				: "";
 			const configurationEvidence = response.ok && parsedBody ? verifiedConfiguration : unavailableConfiguration;
-			return {
+			const result: XcshApiResult = {
 				content: [
 					{
 						type: "text",
@@ -2428,6 +2489,26 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				details: detail,
 				isError: response.status >= 400 || undefined,
 			};
+			if (
+				this.session.hasUI &&
+				response.ok &&
+				!response.redirected &&
+				!fetchSignal.aborted &&
+				params.method === "GET" &&
+				consoleContext(admitted) &&
+				parsedBody
+			) {
+				const identity = consoleApiIdentity(resolvedDisplayPath, parsedBody);
+				if (identity?.name) return withConsoleRows(result, { named: identity, rows: [] });
+				if (identity && Array.isArray(parsedBody.items)) {
+					const rows = parsedBody.items.slice(0, consoleRowLimit).flatMap(item => {
+						const row = consoleApiIdentity(resolvedDisplayPath, item, true);
+						return row ? [row] : [];
+					});
+					return withConsoleRows(result, { list: identity, rows });
+				}
+			}
+			return result;
 		} catch (err) {
 			const durationMs = Math.round(performance.now() - startMs);
 			const loadBalancer = params.method === "GET" && namedHttpLoadBalancer(resolvedPath);

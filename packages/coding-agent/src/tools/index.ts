@@ -60,6 +60,7 @@ import { XcConfigurationGuidanceTool } from "./xc-configuration-guidance";
 import { XcshAIAssistantTool } from "./xcsh-ai-assistant";
 import { XcshApiTool } from "./xcsh-api";
 import { XcshBlindfoldTool } from "./xcsh-blindfold";
+import { XcshConsoleTool } from "./xcsh-console";
 import { XcshContextTool } from "./xcsh-context";
 import { XcshTenantQuotasTool } from "./xcsh-tenant-quotas";
 
@@ -296,6 +297,7 @@ export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	search_tool_bm25: SearchToolBm25Tool.createIf,
 	write: s => new WriteTool(s),
 	xcsh_api: s => new XcshApiTool(s),
+	xcsh_console: s => new XcshConsoleTool(s),
 	domain_challenge_pending: s => new DomainChallengePendingTool(s),
 	xcsh_tenant_quotas: s => new XcshTenantQuotasTool(s),
 	xc_configuration_guidance: s => new XcConfigurationGuidanceTool(s),

@@ -26,15 +26,16 @@ const args = process.argv.slice(2);
 const herdrMode = args.includes("--herdr");
 const narrow = args.includes("--narrow");
 const searchOnly = args.includes("--search-only");
+const consoleSearch = args.includes("--console-search");
 const startupTranscript = args.includes("--startup-transcript");
 const [output, ...positional] = args.filter(
-	arg => !["--herdr", "--narrow", "--search-only", "--startup-transcript"].includes(arg),
+	arg => !["--herdr", "--narrow", "--search-only", "--console-search", "--startup-transcript"].includes(arg),
 );
 const executable = positional[0]?.startsWith("--") ? undefined : positional.shift();
 const variantArgs = positional;
 if (!output || (herdrMode && (!executable || process.env.HERDR_ENV !== "1")) || (narrow && !herdrMode))
 	throw new Error(
-		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --startup-transcript] [--size SIZE --theme THEME --symbols SYMBOLS]",
+		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --startup-transcript] [--size SIZE --theme THEME --symbols SYMBOLS]",
 	);
 const variant = {
 	...parseTerminalUatVariant(variantArgs),
@@ -520,6 +521,29 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 		for (const failure of failures) console.log(failure);
 	}
 	return failures;
+}
+
+async function runConsoleSearch(fixture: Fixture, profile: Profile) {
+	const app = terminalSession(profile, []);
+	try {
+		await app.ready();
+		const count = fixture.requests.length;
+		await app.command("/console search tab-ea0aaa911f83575350b2");
+		await app.wait("Console catalog matches");
+		await app.wait("Active [navigation]");
+		app.resize?.(56, 34);
+		await app.wait("Active [navigation]");
+		app.send(esc);
+		await app.command("/console search spec.app_firewall --collection api-fields");
+		await app.wait("spec.app_firewall [api-fields]");
+		assert.equal(fixture.requests.length, count, "Console search dispatched an API request");
+		assert.equal(fixture.modelRequests.length, 0, "Console search dispatched a model request");
+		const name = app.resize ? "console search and resize" : "console search";
+		receipts.push({ name, reads: 0, writes: 0 });
+		console.log(`PASS ${name}`);
+	} finally {
+		await app.close();
+	}
 }
 
 async function configureLiteLLM(fixture: Fixture, profile: Profile) {
@@ -1663,7 +1687,8 @@ try {
 			if (searchOnly) {
 				const failures = await searchInteractions(fixture, profile);
 				assert.deepEqual(failures, [], "Every picker must render the caret after each edit");
-			} else if (startupTranscript) await runStartupTranscript(fixture, profile);
+			} else if (consoleSearch) await runConsoleSearch(fixture, profile);
+			else if (startupTranscript) await runStartupTranscript(fixture, profile);
 			else await runScenarios(fixture, profile, contexts);
 			assert.equal(await readFile(file, "utf8"), saved, "Session actions left the saved base profile intact");
 		} finally {

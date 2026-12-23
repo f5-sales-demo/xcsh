@@ -19,6 +19,7 @@ import { getProjectDir, logger } from "@f5-sales-demo/pi-utils";
 import { settings } from "../../config/settings";
 import { computeEditDiff, computeHashlineDiff, computePatchDiff, type DiffError, type DiffResult } from "../../edit";
 import { usablePluginView } from "../../extensibility/presentation-validity";
+import type { ConsoleLink } from "../../internal-urls/console-links";
 import { theme } from "../../modes/theme/theme";
 import { quotaDecision, quotaPressureSummary, quotaReportFromToolResult } from "../../services/tenant-quota-report";
 import { questionToolRecap } from "../../shared-interactions/answer-recap";
@@ -36,9 +37,11 @@ import {
 	WAF_SIGNATURE_TOOL_NAME,
 	wafSignaturePresentation,
 } from "../../tools/waf-signatures";
+import type { ConsoleCardLinks } from "../../tools/xcsh-api-console";
 import { xcshApiToolRenderer, xcshApiTranscriptView } from "../../tools/xcsh-api-renderer";
 import { xcshTenantQuotasRenderer } from "../../tools/xcsh-tenant-quotas";
 import { F5_TOOL_BORDER_COLOR, type OutputBlockSection, renderOutputBlock, renderStatusLine } from "../../tui";
+import { urlHyperlink } from "../../tui/hyperlink";
 import { sanitizeWithImagePassthrough } from "../../utils/image-passthrough";
 import type { InteractiveModeContext } from "../types";
 import { AnswerRecapComponent } from "./answer-recap";
@@ -86,7 +89,12 @@ export interface ToolExecutionHandle {
 	stopAnimation?(): void;
 	markIncomplete?(): void;
 	updateArgs(args: any, toolCallId?: string): void;
-	updateResult(result: ToolCardResult, isPartial?: boolean, toolCallId?: string): void;
+	updateResult(
+		result: ToolCardResult,
+		isPartial?: boolean,
+		toolCallId?: string,
+		consoleLinks?: ConsoleCardLinks,
+	): void;
 	setArgsComplete(toolCallId?: string): void;
 	setExpanded(expanded: boolean): void;
 }
@@ -148,6 +156,7 @@ export class ToolExecutionComponent extends Container {
 	#ui: TUI;
 	#cwd: string;
 	#result?: ToolCardResult;
+	#consoleLinks?: ConsoleCardLinks;
 	// Cached edit diff preview (computed when args arrive, before tool executes)
 	#editDiffPreview?: DiffResult | DiffError;
 	#editDiffArgsKey?: string; // Track which args the preview is for
@@ -310,8 +319,14 @@ export class ToolExecutionComponent extends Container {
 		// Chunk mode edits don't have a pre-execution diff preview
 	}
 
-	updateResult(result: ToolCardResult, isPartial = false, _toolCallId?: string): void {
+	updateResult(
+		result: ToolCardResult,
+		isPartial = false,
+		_toolCallId?: string,
+		consoleLinks?: ConsoleCardLinks,
+	): void {
 		this.#result = result;
+		this.#consoleLinks = isPartial || result.isError ? undefined : consoleLinks;
 		this.#apiCard = undefined;
 		this.#incomplete = false;
 		this.#isPartial = isPartial;
@@ -741,6 +756,8 @@ export class ToolExecutionComponent extends Container {
 					...(quota.completeness.startsWith("Complete") ? [] : [quota.completeness]),
 				].flatMap(text => wrapTextWithAnsi(safeToolText(text).replaceAll(" · ", theme.sep.dot), width))
 			: [truncateToWidth(summary, width)];
+		const namedLink = this.#consoleLinks?.named;
+		if (namedLink && !this.#incomplete) lines.push(...this.#renderConsoleLink(namedLink, width, false));
 		const arrow = this.#expanded ? theme.nav.collapse : theme.nav.expand;
 		const hint = this.#disclosureShortcut ? ` (${this.#disclosureShortcut})` : "";
 		const arrowWidth = visibleWidth(arrow);
@@ -800,6 +817,20 @@ export class ToolExecutionComponent extends Container {
 		}
 	}
 
+	#renderConsoleLink(link: ConsoleLink, width: number, copyable: boolean, row?: string): string[] {
+		const action = link.type === "list" ? "Open Console list" : "Open in Console";
+		const label = safeToolText(row ? `${row} · ${link.label} · ${action}` : action);
+		const rendered = urlHyperlink(link.url, label);
+		if (rendered !== label) return wrapTextWithAnsi(rendered, width);
+		return copyable
+			? wrapTextWithAnsi(
+					`${label}
+${link.url}`,
+					width,
+				)
+			: [];
+	}
+
 	#disclosureDetails(width: number, api?: ReturnType<typeof xcshApiTranscriptView>): string[] {
 		const lines: string[] = [];
 		const append = (text: string) => {
@@ -850,6 +881,13 @@ export class ToolExecutionComponent extends Container {
 				view?.expandedEvidence !== "provided" || !view.sections?.length,
 			))
 				lines.push(line);
+		}
+		const links = this.#incomplete ? undefined : this.#consoleLinks;
+		if (links) {
+			if (links.named && urlHyperlink(links.named.url, "Console") === "Console")
+				lines.push(...this.#renderConsoleLink(links.named, width, true));
+			if (links.list) lines.push(...this.#renderConsoleLink(links.list, width, true));
+			for (const { label, link } of links.rows) lines.push(...this.#renderConsoleLink(link, width, true, label));
 		}
 		const truncation = (result?.details?.meta as OutputMeta | undefined)?.truncation;
 		if (!this.#isPartial && truncation?.artifactId && /^\d+$/.test(truncation.artifactId)) {

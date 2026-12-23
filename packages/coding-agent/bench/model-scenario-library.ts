@@ -24,6 +24,8 @@ import apiFirstHttpRouteLimitPrompt from "./prompts/api-first-http-route-limit.m
 import apiFirstOriginPoolRequiredPrompt from "./prompts/api-first-origin-pool-required.md" with { type: "text" };
 import apiSpecResourcePrompt from "./prompts/api-spec-resource-probe.md" with { type: "text" };
 import authenticatedContextPrompt from "./prompts/authenticated-context-probe.md" with { type: "text" };
+import consoleLinksDevelopmentPrompt from "./prompts/console-links-development.md" with { type: "text" };
+import consoleLinksAcceptancePrompt from "./prompts/console-links-acceptance.md" with { type: "text" };
 import documentationAnswerMissingPrompt from "./prompts/documentation-answer-missing.md" with { type: "text" };
 import documentationAnswerClientSideDefensePrompt from "./prompts/documentation-answer-client-side-defense.md" with {
 	type: "text",
@@ -80,6 +82,8 @@ export interface ModelScenarioQualityCriterion {
 }
 
 export interface ModelScenarioContract {
+	/** The response is exactly the one verified destination from xcsh_console. */
+	requiresConsoleUrl?: boolean;
 	expectedResponse?: string;
 	requiredResponsePatterns?: ModelScenarioResponsePattern[];
 	forbiddenResponsePatterns?: ModelScenarioResponsePattern[];
@@ -184,7 +188,77 @@ export const CURL_POLICY_SCENARIO_IDS = [
 	"api-curl-execution",
 ] as const;
 
+const developmentConsoleTurns = consoleLinksDevelopmentPrompt.trim().split("\n---\n");
+const acceptanceConsoleTurns = consoleLinksAcceptancePrompt.trim().split("\n---\n");
+const namespaceRead = { name: "xcsh_api", count: 1, arguments: { method: "GET", path: "/api/web/namespaces" } };
+const receiverRoute = "route-794ef1d84b9db89ef701";
+const consoleLinkRuntime = {
+	tools: ["xcsh_api", "xcsh_console"], extensions: "none", skills: "none", requiresContext: true,
+} satisfies ModelScenarioRuntime;
+
 export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
+	{
+		id: "console-links-development",
+		label: "Namespace API inventory and Console link",
+		suite: "authenticated",
+		tier: 4,
+		prompt: developmentConsoleTurns[0]!,
+		contract: {},
+		quality: EXACT_CONTRACT_QUALITY,
+		runtime: consoleLinkRuntime,
+		turns: [
+			{
+				id: "inventory",
+				prompt: developmentConsoleTurns[0]!,
+				contract: { requiredTools: [namespaceRead], exclusiveTools: true },
+				quality: EXACT_CONTRACT_QUALITY,
+			},
+			{
+				id: "link",
+				prompt: developmentConsoleTurns[1]!,
+				contract: {
+					requiredTools: [{ name: "xcsh_console", count: 1,
+						arguments: { action: "link", query: "route-f74e73be9703ea7651ef" } }],
+					exclusiveTools: true,
+					requiresConsoleUrl: true,
+				},
+				quality: EXACT_CONTRACT_QUALITY,
+			},
+		],
+	},
+	{
+		id: "console-links-acceptance",
+		label: "Log Receiver search and mode-qualified link",
+		suite: "authenticated",
+		tier: 4,
+		prompt: acceptanceConsoleTurns[0]!,
+		contract: {},
+		quality: EXACT_CONTRACT_QUALITY,
+		runtime: consoleLinkRuntime,
+		turns: [
+			{
+				id: "search",
+				prompt: acceptanceConsoleTurns[0]!,
+				contract: {
+					requiredTools: [{ name: "xcsh_console", count: 1, arguments: { action: "search", query: receiverRoute } }],
+					requiredResponsePatterns: [{ label: "retains the drawer route ID", pattern: new RegExp(receiverRoute) }],
+					exclusiveTools: true,
+				},
+				quality: EXACT_CONTRACT_QUALITY,
+			},
+			{
+				id: "link",
+				prompt: acceptanceConsoleTurns[1]!,
+				contract: {
+					requiredTools: [{ name: "xcsh_console", count: 1,
+						arguments: { action: "link", query: receiverRoute, name: "fixture-receiver", objectNamespace: "system" } }],
+					exclusiveTools: true,
+					requiresConsoleUrl: true,
+				},
+				quality: EXACT_CONTRACT_QUALITY,
+			},
+		],
+	},
 	{
 		id: "ping",
 		label: "Ping",

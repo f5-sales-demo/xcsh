@@ -35,6 +35,7 @@ import { type CertificateResult, certificateReport, certificateSummary } from ".
 import { DOMAIN_CHALLENGE_TOOL } from "../../tools/domain-challenge-pending";
 import { formatBytes, formatDuration } from "../../tools/render-utils";
 import { WAF_SIGNATURE_TITLE, WAF_SIGNATURE_TOOL_NAME } from "../../tools/waf-signatures";
+import { consoleCardLinks } from "../../tools/xcsh-api-console";
 import { TenantQuotaTranscript } from "../../tools/xcsh-tenant-quotas";
 import { resolveRetainedImageSource } from "../components/image-source-records";
 
@@ -421,7 +422,16 @@ export class UiHelpers {
 					createTranscriptToolCard(this.ctx, message.toolName, undefined, message.toolCallId);
 				tenantQuotaTranscript.onToolResult(message.toolName, message, true);
 				const asyncState = (message.details as { async?: { state?: string } } | undefined)?.async?.state;
-				gutter.child.updateResult(message, asyncState === "running");
+				const consoleLinks =
+					message.toolName === "xcsh_api"
+						? consoleCardLinks(
+								this.ctx.sessionManager,
+								this.ctx.sessionManager.getSessionId(),
+								message.toolCallId,
+								(message.details as { requestId?: string } | undefined)?.requestId,
+							)
+						: undefined;
+				gutter.child.updateResult(message, asyncState === "running", message.toolCallId, consoleLinks);
 				gutter.child.stopAnimation();
 				gutter.setDone(asyncState === "running" ? undefined : message.isError ? "error" : "success");
 				this.ctx.pendingTools.delete(message.toolCallId);

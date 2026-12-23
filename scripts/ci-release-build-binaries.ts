@@ -357,6 +357,8 @@ async function main(): Promise<void> {
 		if (releaseTag) await verifyReleaseCorpus(repoRoot, releaseTag);
 		else await generateApiSpecIndex();
 		await generateConsoleCatalog();
+		if (!isDryRun)
+			await $`bun packages/coding-agent/scripts/generate-console-links.ts --check`.cwd(repoRoot);
 		await generateDocumentationIndex();
 		await generateBundle();
 		for (const target of targets) {

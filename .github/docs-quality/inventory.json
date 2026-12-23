@@ -1746,6 +1746,15 @@
           "purpose": "Answer this question within Understand the API catalog: What if a kind is absent?.",
           "readerQuestion": "What if a kind is absent?",
           "text": "What if a kind is absent?"
+        },
+        {
+          "evidence": [
+            "source-authority"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Explain how to search for Console pages and open verified links from the current context.",
+          "readerQuestion": "How do I find the Console page?",
+          "text": "How do I find the Console page?"
         }
       ],
       "path": "docs/en/f5-distributed-cloud/api-catalog.mdx",
@@ -1754,7 +1763,9 @@
       "sourceAuthority": [
         "packages/resource-management/src/resource-client.ts",
         "packages/coding-agent/src/commands",
-        "packages/coding-agent/test/resource-management/integration"
+        "packages/coding-agent/test/resource-management/integration",
+        "packages/coding-agent/src/slash-commands/console.ts",
+        "packages/coding-agent/src/internal-urls/console-links.ts"
       ]
     },
     {
