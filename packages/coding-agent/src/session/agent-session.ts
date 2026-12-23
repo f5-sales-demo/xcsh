@@ -88,7 +88,6 @@ import {
 	completeSimple,
 	getModelEffectiveContextWindow,
 	getSupportedEfforts,
-	getSupportedReasoningEfforts,
 	isAnthropicPermanentErrorMessage,
 	isContextOverflow,
 	isTransportClosureError,
@@ -108,6 +107,7 @@ import {
 	prompt,
 	Snowflake,
 	setNativeKillTree,
+	untilAborted,
 } from "@f5-sales-demo/pi-utils";
 import type { AsyncJob, AsyncJobManager } from "../async";
 import type { Rule } from "../capability/rule";
@@ -183,19 +183,14 @@ import handoffDocumentPrompt from "../prompts/system/handoff-document.md" with {
 import planModeActivePrompt from "../prompts/system/plan-mode-active.md" with { type: "text" };
 import terraformPreflightPrompt from "../prompts/system/terraform-preflight.md" with { type: "text" };
 import ttsrInterruptTemplate from "../prompts/system/ttsr-interrupt.md" with { type: "text" };
-import type { RoutingState, RoutingTier } from "../routing";
 import { recordRoutingBenchmark } from "../routing/benchmark-trace";
-import { checkCandidateContextEligible } from "../routing/context-filter";
-import { RoutingCoordinator } from "../routing/coordinator";
-import { executeReadOnlyDelegationPlan, isDelegationAllowedTool } from "../routing/delegation";
-import { resolveRoutingEffort } from "../routing/effort";
-import { type RoutingEvent, sanitizeRoutingEvent } from "../routing/events";
 import {
 	evaluateHolmesIntent,
 	HOLMES_INTENT_CONTEXT,
 	HOLMES_ROUTE_PROMPT,
 	type HolmesNamespaceClarification,
 	type HolmesReceiptStatus,
+	holmesAnswerTier,
 	holmesHistoryContext,
 	holmesIntentContext,
 	holmesNamespaceQuestion,
@@ -209,21 +204,21 @@ import {
 	matchesHolmesEvidence,
 	projectHolmesReadEvidence,
 } from "../routing/holmes-reads";
-import { restoreLegacyLiteLLMFamily } from "../routing/litellm-family";
 import {
-	ABLITERATION_FAMILY_EFFORT,
 	ABLITERATION_FAMILY_ID,
+	completeFamilyReview,
 	MODEL_FAMILIES,
+	MODEL_FAMILY_IDS,
 	type ModelFamilyId,
 	type ModelFamilyReview,
+	type ModelFamilySelection,
 	modelFamilyProvider,
 	modelSelector,
 	resolveCommittedFamily,
 	reviewModelFamily,
 	validateModelFamily,
 } from "../routing/model-families";
-import { BUILTIN_ROUTING_PRESETS, validateCustomPools } from "../routing/presets";
-import type { RoutingMode, RoutingOutcome } from "../routing/types";
+import type { RoutingTier } from "../routing/types";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
 import {
 	preparedLoadBalancerInventory,
@@ -310,7 +305,10 @@ import { TurnPhaseController, type TurnPhaseEvent } from "./turn-phase";
 import { UserInteractions } from "./user-interactions";
 
 /** Session-specific events that extend the core AgentEvent */
+export class ModelFamilyRequiredError extends Error {}
+
 export type AgentSessionEvent =
+	| { type: "model_family_changed" }
 	| AgentEvent
 	| { type: "plan_available"; plan: ConversationPlan }
 	| { type: "plan_resolved"; planId: string; freshContext?: boolean }
@@ -339,7 +337,6 @@ export type AgentSessionEvent =
 	| { type: "async_job_update"; jobId: string; details?: Record<string, unknown> }
 	| { type: "async_job_settled"; jobId: string; receiptId: string }
 	| TurnPhaseEvent
-	| RoutingEvent
 	| { type: "auto_compaction_start"; reason: "threshold" | "overflow" | "idle"; action: "context-full" | "handoff" }
 	| {
 			type: "auto_compaction_end";
@@ -436,7 +433,8 @@ export interface AgentSessionConfig {
 	/** Models to cycle through with Ctrl+P (from --models flag) */
 	scopedModels?: Array<{ model: Model; thinkingLevel?: ThinkingLevel }>;
 	launchModelScope?: readonly string[];
-	allowSavedRoutingFamily?: boolean;
+	allowSavedModelFamily?: boolean;
+	requireModelFamily?: boolean;
 	explicitModel?: boolean;
 	/** Whether the session already existed before the SDK recorded startup selections. */
 	hasExistingSession?: boolean;
@@ -489,8 +487,6 @@ export interface AgentSessionConfig {
 
 interface ModelPickerSelection {
 	family?: ModelFamilyId;
-	mode: RoutingMode;
-	manualPin?: string;
 	launchModel: boolean;
 	launchScope?: readonly string[];
 	model?: Model;
@@ -498,6 +494,8 @@ interface ModelPickerSelection {
 	fastMode: boolean;
 	savedFamily: ModelFamilyId | "none";
 	familyProblem?: string;
+	familyDiscovering?: boolean;
+	familyAction?: "/model" | "/login";
 	savedModel?: string;
 }
 
@@ -763,6 +761,8 @@ export class AgentSession {
 	#steeringMessages: string[] = [];
 	/** Tracks pending follow-up messages for UI display. Removed when delivered. */
 	#followUpMessages: string[] = [];
+	#familyFollowUps: { text: string; humanText: string; displayText: string; images?: ImageContent[] }[] = [];
+	#drainingFamilyFollowUps = false;
 	/** Messages queued to be included with the next user prompt as context ("asides"). */
 	#pendingNextTurnMessages: CustomMessage[] = [];
 	#scheduledHiddenNextTurnGeneration: number | undefined = undefined;
@@ -876,9 +876,12 @@ export class AgentSession {
 	#toolChangeRevision = 0;
 	#promptBuildRevision = 0;
 	#providerSessionState = new Map<string, ProviderSessionState>();
-	#routingCoordinator = new RoutingCoordinator();
-	#allowSavedRoutingFamily: boolean;
-	#pendingSavedRoutingFamily = false;
+	#allowSavedModelFamily: boolean;
+	#preferSavedModelFamily = false;
+	readonly #requireModelFamily: boolean;
+	#committedFamily?: ModelFamilySelection;
+	#familyReady = false;
+	#familyInitialization?: Promise<void>;
 	#explicitLaunchModel: boolean;
 
 	#startPowerAssertion(): void {
@@ -926,8 +929,9 @@ export class AgentSession {
 		this.#pythonKernelOwnerId = config.pythonKernelOwnerId ?? `agent-session:${Snowflake.next()}`;
 		this.#scopedModels = config.scopedModels ?? [];
 		this.#launchModelScope = config.launchModelScope;
-		this.#allowSavedRoutingFamily = config.allowSavedRoutingFamily ?? false;
-		this.#explicitLaunchModel = config.explicitModel === true || config.modelResolutionSource === "launch-flag";
+		this.#allowSavedModelFamily = config.allowSavedModelFamily ?? false;
+		this.#requireModelFamily = config.requireModelFamily ?? false;
+		this.#explicitLaunchModel = config.explicitModel ?? config.modelResolutionSource === "launch-flag";
 		this.#thinkingLevel = config.thinkingLevel;
 		this.#initialModelResolutionSource = config.modelResolutionSource ?? "config";
 		this.#modelResolutionSource = this.#initialModelResolutionSource;
@@ -1020,9 +1024,9 @@ export class AgentSession {
 				);
 			}),
 		);
-		this.#syncRoutingStateFromBranch();
-		this.#pendingSavedRoutingFamily =
-			this.#allowSavedRoutingFamily && !(config.hasExistingSession ?? config.sessionManager.getBranch().length > 0);
+		this.#restoreModelFamilyFromBranch();
+		this.#preferSavedModelFamily =
+			this.#allowSavedModelFamily && !(config.hasExistingSession ?? config.sessionManager.getBranch().length > 0);
 		this.#ttsrManager = config.ttsrManager;
 		this.#obfuscator = config.obfuscator;
 		this.agent.setAssistantCheckpointHandler(async message => {
@@ -1597,16 +1601,6 @@ export class AgentSession {
 			return [];
 		}
 
-		if (
-			event.type === "routing_decision" ||
-			event.type === "routing_applied" ||
-			event.type === "routing_escalated" ||
-			event.type === "routing_skipped" ||
-			(event.type as string) === "routing_floor_cleared"
-		) {
-			this.sessionManager.appendCustomEntry("routing_event", event);
-		}
-
 		await this.#emitExtensionEvent(event);
 		return this.#emit(event);
 	}
@@ -2032,14 +2026,6 @@ export class AgentSession {
 			await this.#applyRewind(report);
 		}
 
-		// Clear escalation floor on successful turn completion
-		if (event.type === "turn_end") {
-			const msg = event.message as AssistantMessage;
-			if (msg.stopReason !== "aborted" && msg.stopReason !== "error") {
-				this.recordRoutingOutcome({ status: "accepted", evidence: [] });
-			}
-		}
-
 		// TTSR: Check for pattern matches on assistant text/thinking and tool argument deltas
 		if (event.type === "message_update" && this.#ttsrManager?.hasRules()) {
 			const assistantEvent = event.assistantMessageEvent;
@@ -2065,16 +2051,6 @@ export class AgentSession {
 						this.#ttsrAbortPending = true;
 						this.#ensureTtsrResumePromise();
 						this.agent.abort();
-						// Record routing outcome for the test failure
-						this.recordRoutingOutcome({
-							status: "rejected",
-							evidence: [
-								{
-									kind: "test_failure",
-									summary: `TTSR matched rule(s): ${matches.map(m => m.name).join(", ")}`,
-								},
-							],
-						});
 						// Notify extensions (fire-and-forget, does not block abort)
 						this.#emitSessionEvent({ type: "ttsr_triggered", rules: matches }).catch(() => {});
 						// Schedule retry after a short delay
@@ -2451,55 +2427,13 @@ export class AgentSession {
 		this.#resolvePostPromptTasks();
 	}
 
-	public get routingCoordinator(): RoutingCoordinator {
-		return this.#routingCoordinator;
-	}
-
-	/**
-	 * Get current dynamic routing status.
-	 */
-	public getRoutingStatus(): {
-		mode: RoutingMode;
-		profile: string;
-		family?: ModelFamilyId;
-		currentTier?: RoutingTier;
-		downshiftStreak: number;
-		manualPin?: string;
-		escalationFloor?: RoutingTier;
-	} {
-		const mode = this.settings.get(this.getRoutingModeSetting());
-		const state = this.#routingCoordinator.getStateMachine().getState();
-		const family = this.#activeModelFamily()?.id;
-		return {
-			mode,
-			profile: family ?? this.settings.get("routing.profile"),
-			family,
-			currentTier: state.currentTier,
-			downshiftStreak: state.downshiftStreak,
-			manualPin: state.manualPin,
-			escalationFloor: state.escalationFloor,
-		};
-	}
-
-	/**
-	 * Set dynamic routing mode (off, shadow, auto).
-	 */
-	public setRoutingMode(mode: RoutingMode): void {
-		this.settings.set(this.getRoutingModeSetting(), mode);
-	}
-
-	public getRoutingModeSetting() {
-		const family = this.#activeModelFamily();
-		return family ? MODEL_FAMILIES[family.id].mode : "routing.mode";
-	}
-
 	#hasModelScope(): boolean {
 		return this.#scopedModels.length > 0 || !!this.#launchModelScope?.length;
 	}
 
 	#activeModelFamily() {
 		if (this.#explicitLaunchModel || this.#hasModelScope()) return undefined;
-		return this.getRoutingState().modelFamily;
+		return this.#familyReady ? this.#committedFamily : undefined;
 	}
 
 	/** Apply the reviewed assignments and publish the selection after persistence. */
@@ -2529,7 +2463,7 @@ export class AgentSession {
 			target,
 			family === ABLITERATION_FAMILY_ID ? ThinkingLevel.High : ThinkingLevel.Medium,
 		);
-		const state = { modelFamily: selection, currentTier: "balanced" as const, downshiftStreak: 0 };
+		const state = { modelFamily: selection };
 		let modelChanged = false;
 		try {
 			if (saveDefault) {
@@ -2547,13 +2481,7 @@ export class AgentSession {
 				await this.#syncEditToolModeAfterModelChange(previousEditMode);
 				assertCurrent();
 			}
-			if (saveDefault) {
-				await this.sessionManager.commitModelFamily(modelSelector(target), thinking, state, isCurrent);
-			} else {
-				this.sessionManager.appendModelChange(modelSelector(target), "routing_switch");
-				this.sessionManager.appendThinkingLevelChange(thinking);
-				this.sessionManager.appendCustomEntry("routing_event", { type: "routing_family_state", state });
-			}
+			await this.sessionManager.commitModelFamily(modelSelector(target), thinking, state, isCurrent);
 		} catch (error) {
 			if (modelChanged && ownsModel()) {
 				if (previousModel) {
@@ -2581,280 +2509,143 @@ export class AgentSession {
 		this.#thinkingLevel = thinking;
 		this.agent.setThinkingLevel(toReasoningEffort(thinking));
 		this.#explicitLaunchModel = false;
-		if (saveDefault) this.#allowSavedRoutingFamily = true;
-		this.#routingCoordinator.reset();
-		this.restoreRoutingState(state);
-		this.#pendingFamilyRestore = false;
+		if (saveDefault) this.#allowSavedModelFamily = true;
+		this.#committedFamily = selection;
+		this.#familyReady = true;
 		this.#familyProblem = undefined;
+		this.#familyAction = undefined;
+		this.#emit({ type: "model_family_changed" });
 		this.#clearActiveRetryFallback();
 	}
 
-	#saveFamilyRoutingState(): void {
-		const state = this.getRoutingState();
-		this.sessionManager.appendCustomEntry("routing_event", {
-			type: "routing_family_state",
-			state: {
-				...state,
-				currentTier: state.currentTier ?? null,
-				modelFamily: state.modelFamily ?? null,
-			},
-		});
-	}
-
 	#familyProblem?: string;
-	#pendingFamilyRestore = true;
+	#familyAction?: "/model" | "/login";
 
-	/** Resolve the saved preference on a fresh conversation or verify the journal's committed routes. */
-	async initializeModelFamily(): Promise<void> {
-		if (this.#explicitLaunchModel || this.#hasModelScope() || this.getRoutingState().manualPin) return;
-		const existing = this.#activeModelFamily();
-		const family = existing?.id ?? this.settings.get("routing.defaultModelFamily");
-		if (family === "none" || (existing ? !this.#pendingFamilyRestore : !this.#pendingSavedRoutingFamily)) return;
-		this.#pendingSavedRoutingFamily = false;
-		this.#pendingFamilyRestore = false;
-		const current = this.#configurationGuard();
-		try {
-			if (existing) {
-				const provider = modelFamilyProvider(this.#modelRegistry, family);
-				if (provider && this.#modelRegistry.getProviderAccessState(provider).configured)
-					await this.#modelRegistry.refreshProvider(provider, "online");
-				if (!current()) return;
-				const committed = resolveCommittedFamily(this.#modelRegistry, existing);
-				if (!committed) throw new Error("A committed route is unavailable.");
-				const selected =
-					[...Object.values(committed.models), committed.plan].find(
-						model => this.model && modelSelector(model) === modelSelector(this.model),
-					) ?? committed.models.balanced;
-				const credential =
-					family === ABLITERATION_FAMILY_ID
-						? await this.#modelRegistry.getAbliterationCatalogBinding(selected, this.sessionId)
-						: await this.#modelRegistry.getApiKey(selected, this.sessionId);
-				if (!credential) throw new Error("The committed default could not be authorized.");
-				if (current() && selected !== this.model) {
-					const previousEditMode = this.#resolveActiveEditMode();
-					await this.#setModelWithProviderSessionReset(selected, "runtime-switch", current);
-					await this.#syncEditToolModeAfterModelChange(previousEditMode);
-				}
-				return;
-			}
-			const review = await reviewModelFamily(this.#modelRegistry, this.sessionId, family);
-			if (current()) await this.applyModelFamily(family, review, false);
-		} catch (error) {
-			if (!current()) return;
-			const detail = error instanceof Error ? error.message : String(error);
-			this.#familyProblem = `${MODEL_FAMILIES[family].label} · ${detail}`;
+	initializeModelFamily(refresh = false): Promise<void> {
+		if (this.#explicitLaunchModel || this.#hasModelScope() || this.isDisposing) return Promise.resolve();
+		if (this.#familyReady) {
+			if (!refresh || (this.#committedFamily && resolveCommittedFamily(this.#modelRegistry, this.#committedFamily)))
+				return Promise.resolve();
+			this.#familyReady = false;
 		}
-	}
-
-	/** Resolve exact entitled role selectors without saving settings or switching the active model. */
-	public async prepareRoutingProfile(
-		profileId: import("../routing/subscription-profiles").SubscriptionProfileId,
-	): Promise<import("../routing/subscription-profiles").ApplySubscriptionProfileResult> {
-		const { applySubscriptionProfileRoles } = await import("../routing/subscription-profiles");
-		await this.#modelRegistry.refresh("online");
-		const discovery = this.#modelRegistry.getProviderDiscoveryState(profileId);
-		const currentRoles = Object.fromEntries(
-			Object.entries(this.settings.inspectScopes("modelRoles").userValue ?? {}).filter(
-				(entry): entry is [string, string] => entry[1] !== undefined,
-			),
-		);
-		if (!discovery || discovery.stale || discovery.status !== "ok") {
-			return {
-				applied: false,
-				roles: currentRoles,
-				resolvedRoles: {},
-				missingModels: [`${profileId}:authoritative-inventory`],
-			};
-		}
-		return applySubscriptionProfileRoles(
-			profileId,
-			currentRoles,
-			discovery.models.map(modelId => `${profileId}/${modelId}`),
-		);
-	}
-
-	public async applyRoutingProfile(
-		profileId: import("../routing/subscription-profiles").SubscriptionProfileId,
-		reviewed?: Pick<
-			import("../routing/subscription-profiles").ApplySubscriptionProfileResult,
-			"roles" | "resolvedRoles"
-		>,
-		isReviewedTargetCurrent?: () => boolean,
-	): Promise<{ applied: boolean; missingModels: string[] }> {
-		const resolved = await this.prepareRoutingProfile(profileId);
-		if (isReviewedTargetCurrent && !isReviewedTargetCurrent())
-			throw new Error(
-				"Routing profile reviewed target changed. Open the profile again to review its current state.",
-			);
-		if (!resolved.applied) return { applied: false, missingModels: resolved.missingModels };
+		if (this.#familyInitialization) return this.#familyInitialization;
 		if (
-			reviewed &&
-			(!isDeepStrictEqual(reviewed.roles, resolved.roles) ||
-				!isDeepStrictEqual(reviewed.resolvedRoles, resolved.resolvedRoles))
-		) {
-			throw new Error("Routing profile proposal changed. Review the current role assignments again.");
-		}
-		const currentRoles = Object.fromEntries(
-			Object.entries(this.settings.inspectScopes("modelRoles").userValue ?? {}).filter(
-				(entry): entry is [string, string] => entry[1] !== undefined,
-			),
-		);
-
-		const previousProfile = this.settings.inspectScopes("routing.profile").userValue;
-		const previousModel = this.model;
-		const previousThinking = this.thinkingLevel;
-		this.settings.set("modelRoles", resolved.roles);
-		this.settings.set("routing.profile", profileId);
-		try {
-			const next = this.resolveRoleModelWithThinking("default");
-			if (!next.model) throw new Error(`Default model for ${profileId} did not resolve`);
-			await this.setModelTemporary(next.model, next.thinkingLevel);
-			return { applied: true, missingModels: [] };
-		} catch (error) {
-			this.settings.set("modelRoles", { ...currentRoles });
-			this.settings.set("routing.profile", previousProfile);
-			if (previousModel) {
-				await this.#setModelWithProviderSessionReset(previousModel, "runtime-switch");
-				this.setThinkingLevel(previousThinking);
+			(!this.#requireModelFamily && !this.#allowSavedModelFamily && !this.#committedFamily) ||
+			(this.#familyProblem && !refresh)
+		)
+			return Promise.resolve();
+		const current = this.#configurationGuard();
+		const work = this.#initializeModelFamily(current).finally(() => {
+			if (this.#familyInitialization === work) {
+				this.#familyInitialization = undefined;
+				if (current()) this.#emit({ type: "model_family_changed" });
 			}
-			throw error;
-		}
+		});
+		this.#familyInitialization = work;
+		return work;
 	}
 
-	/**
-	 * Clear manual model pin.
-	 */
-	public clearRoutingPin(): void {
-		this.#routingCoordinator.getStateMachine().clearManualPin();
-		if (this.#activeModelFamily()) this.#saveFamilyRoutingState();
-	}
-
-	public getRoutingState(): RoutingState {
-		return this.#routingCoordinator.getState();
-	}
-
-	public restoreRoutingState(state: Partial<RoutingState>): void {
-		this.#routingCoordinator.restoreState(state);
-	}
-	public recordRoutingOutcome(outcome: RoutingOutcome): void {
-		// The family considers observed tool results at the next turn boundary.
-		if (this.#activeModelFamily()) return;
-		const routingMode = this.settings.get("routing.mode") as import("../routing/types").RoutingMode;
-		if (outcome.status === "rejected") {
-			const hasUserFeedback = outcome.evidence.some(e => e.kind === "user_feedback");
-			const hasTestFailure = outcome.evidence.some(e => e.kind === "test_failure");
-			const hasBuildFailure = outcome.evidence.some(e => e.kind === "build_failure");
-			const hasLintFailure = outcome.evidence.some(e => e.kind === "lint_failure");
-			const hasRetryFallback = outcome.evidence.some(e => e.kind === "retry_fallback");
-
-			const reasons: import("../routing/types").RoutingReasonCode[] = [];
-			if (hasUserFeedback) reasons.push("prior_rejection");
-			if (hasTestFailure) reasons.push("test_failure");
-			if (hasBuildFailure) reasons.push("build_failure");
-			if (hasLintFailure) reasons.push("lint_failure");
-			if (hasRetryFallback) reasons.push("retry_fallback");
-
-			if (reasons.length === 0) return;
-
-			const routingState = this.#routingCoordinator.getState();
-			let targetTier: import("../routing/types").RoutingTier = "frontier";
-			if (outcome.safeToContinue) {
-				if (routingState.currentTier === "utility") targetTier = "balanced";
-				else if (routingState.currentTier === "balanced") targetTier = "frontier";
+	async #initializeModelFamily(current: () => boolean): Promise<void> {
+		const registry = this.#modelRegistry;
+		const allowed = this.settings.get("modelProviderAllowlist");
+		const disabled = this.settings.get("disabledProviders");
+		const providerFor = (id: ModelFamilyId) => {
+			const provider = modelFamilyProvider(registry, id);
+			const connection = id.startsWith("litellm/") ? "litellm" : provider;
+			return provider &&
+				!disabled.includes(provider) &&
+				(!connection || !disabled.includes(connection)) &&
+				(!allowed.length || allowed.includes(provider) || (connection && allowed.includes(connection))) &&
+				registry.getProviderAccessState(provider).configured
+				? provider
+				: undefined;
+		};
+		const failures = new Map<ModelFamilyId, string>();
+		const reviews = new Map<ModelFamilyId, ModelFamilyReview>();
+		const refreshed = new Map<string, Promise<void>>();
+		const refreshProvider = (provider: string) => {
+			let work = refreshed.get(provider);
+			if (!work) {
+				work = registry.refreshProvider(provider, "online");
+				refreshed.set(provider, work);
 			}
-
-			if (routingMode === "auto") {
-				const performEscalationModelSwap = async () => {
-					try {
-						const { resolveModelPool } = await import("../routing/presets");
-						const poolId = this.settings.get("routing.pools") as any;
-						const disabledPresets = this.settings.get("routing.disabledPresets") as readonly string[];
-						const familyPolicy = this.settings.get("routing.familyPolicy") as any;
-						const pool = resolveModelPool(
-							this.model ? `${this.model.provider}/${this.model.id}` : "",
-							poolId,
-							disabledPresets,
-							familyPolicy,
-						);
-						if (!pool) return;
-						const modelId = pool.tiers[targetTier];
-						if (!modelId) return;
-						const uId = modelId.includes("/") ? modelId : `${pool.provider}/${modelId}`;
-						const targetModel = this.#modelRegistry
-							.getAvailable()
-							.find(
-								m => m.litellmAudit?.capability !== "chat" && (`${m.provider}/${m.id}` === uId || m.id === uId),
-							);
-
-						if (!targetModel) {
-							console.warn(`Escalation aborted: target model ${uId} not available in registry.`);
-							return;
+			return work;
+		};
+		const review = async (id: ModelFamilyId) => {
+			const provider = providerFor(id);
+			if (!provider) return;
+			try {
+				await refreshProvider(provider);
+				const result = await reviewModelFamily(registry, this.sessionId, id, false);
+				if (result.error) failures.set(id, result.error);
+				if (completeFamilyReview(result)) reviews.set(id, result);
+			} catch (error) {
+				failures.set(
+					id,
+					`Could not check ${MODEL_FAMILIES[id].label}: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+		};
+		const apply = async (id: ModelFamilyId, result: ModelFamilyReview, saveDefault: boolean) => {
+			if (!current() || this.#familyReady || this.#applyingModelSelection) return;
+			try {
+				await this.applyModelFamily(id, result, saveDefault);
+			} catch (error) {
+				if (current()) {
+					this.#familyProblem = `Could not save the model family. ${error instanceof Error ? error.message : String(error)}`;
+					this.#familyAction = "/model";
+				}
+			}
+		};
+		const existing = this.#committedFamily;
+		const saved = this.#preferSavedModelFamily ? this.settings.get("routing.defaultModelFamily") : "none";
+		if (existing) {
+			const provider = providerFor(existing.id);
+			if (provider) {
+				try {
+					await refreshProvider(provider);
+					const committed = resolveCommittedFamily(registry, existing);
+					const target = committed?.models.balanced;
+					const authorized =
+						target &&
+						(existing.id === ABLITERATION_FAMILY_ID
+							? await registry.getAbliterationCatalogBinding(target, this.sessionId)
+							: await registry.getApiKey(target, this.sessionId));
+					if (target && authorized && current()) {
+						await this.#useHolmesModel(target, "balanced", current);
+						if (current()) {
+							this.#familyReady = true;
+							this.#familyProblem = undefined;
+							this.#familyAction = undefined;
 						}
-
-						if (!outcome.safeToContinue) {
-							return;
-						}
-
-						const previousTier = this.#routingCoordinator.getState().currentTier;
-						const previousFloor = this.#routingCoordinator.getState().escalationFloor;
-						const previousModel = this.model;
-						const previousThinkingLevel = this.thinkingLevel;
-
-						try {
-							const effortMap = this.settings.get("routing.tierEffort") as Record<string, string> | undefined;
-							const { resolveRoutingEffort } = await import("../routing/effort");
-							const effort = resolveRoutingEffort(targetTier, 100, true, pool.effortPolicy, effortMap);
-							await this.setModelRoutingSwitch(targetModel, effort.effort as ThinkingLevel);
-							this.agent.abort();
-
-							this.#routingCoordinator.getStateMachine().setEscalationFloor(targetTier);
-							this.#routingCoordinator.restoreState({ currentTier: targetTier });
-							this.#emitSessionEvent(
-								sanitizeRoutingEvent({
-									type: "routing_escalated",
-									epochId: `route-${Date.now()}-esc`,
-									reasons: reasons,
-									mode: routingMode,
-									effectiveTier: targetTier,
-									state: this.#routingCoordinator.getState(),
-									selectedModel: this.model ? `${this.model.provider}/${this.model.id}` : undefined,
-									selectedEffort: effort.effort,
-									effortReason: effort.reason,
-									escalated: true,
-								}),
-							).catch(() => {});
-						} catch (err) {
-							console.error("Escalation model swap failed", err);
-							this.#routingCoordinator.restoreState({ currentTier: previousTier });
-							if (previousFloor) {
-								this.#routingCoordinator.getStateMachine().setEscalationFloor(previousFloor);
-							} else {
-								this.#routingCoordinator.getStateMachine().clearEscalationFloor();
-							}
-							if (previousModel) {
-								await this.#setModelWithProviderSessionReset(previousModel, "runtime-switch");
-								this.setThinkingLevel(previousThinkingLevel);
-								this.sessionManager.appendModelChange(
-									`${previousModel.provider}/${previousModel.id}`,
-									"routing_switch_rollback",
-								);
-							}
-						} finally {
-							this.#scheduleAgentContinue({ delayMs: 10 });
-						}
-					} catch (err) {
-						console.error("Escalation setup failed", err);
+						return;
 					}
-				};
-				this.#trackPostPromptTask(performEscalationModelSwap());
+				} catch (error) {
+					failures.set(existing.id, error instanceof Error ? error.message : String(error));
+				}
 			}
-		} else {
-			if (routingMode === "auto") {
-				this.#routingCoordinator.getStateMachine().clearEscalationFloor();
-				this.#emitSessionEvent({ type: "routing_floor_cleared" } as any).catch(() => {});
-			}
+		} else if (saved !== "none") {
+			await review(saved);
+			if (!current()) return;
+			const result = reviews.get(saved);
+			if (result) return apply(saved, result, false);
 		}
+		if (!current()) return;
+		if (!this.#requireModelFamily) return;
+		await Promise.all(MODEL_FAMILY_IDS.filter(id => !reviews.has(id)).map(review));
+		if (!current()) return;
+		if (reviews.size === 1) {
+			const [id, result] = reviews.entries().next().value!;
+			return apply(id, result, true);
+		}
+		const failure =
+			(existing && failures.get(existing.id)) ?? MODEL_FAMILY_IDS.map(id => failures.get(id)).find(Boolean);
+		this.#familyAction = reviews.size || (failure && !failure.includes("/login")) ? "/model" : "/login";
+		this.#familyProblem = reviews.size
+			? "Choose a model family."
+			: (failure ?? "No qualified model family is connected.");
 	}
+
 	/**
 	 * Wait for retry, TTSR resume, and any background continuation to settle.
 	 * Loops because a TTSR continuation can trigger a retry (or vice-versa),
@@ -4453,7 +4244,11 @@ export class AgentSession {
 		reviewed?: { messages: CustomMessage[]; admit: () => void },
 		assistantEvidence?: CustomMessage,
 	): Promise<void> {
+		this.#sessionTransitions.assertAvailable();
 		const humanText = options?.userTaskText ?? text;
+		const generation = this.#promptGeneration;
+		if (!text.startsWith("/")) await this.#assertModelFamilyReady();
+		if (!this.#isPromptCurrent(generation)) return;
 		if (!reviewed && !assistantEvidence && !options?.synthetic && (options?.attribution ?? "user") === "user") {
 			const attachments = !!(options?.images?.length || options?.responseMedia?.length);
 			const conversation = getAIAssistantConversation(this.sessionManager);
@@ -4486,7 +4281,6 @@ export class AgentSession {
 		const questionReplies = parseQuestionReplies(text);
 		if (questionReplies)
 			this.userInteractions.acknowledgeAsyncReplies(questionReplies.map(reply => reply.questionItemId));
-		const generation = this.#promptGeneration;
 		this.#sessionTransitions.assertAvailable();
 		const expandPromptTemplates = options?.expandPromptTemplates ?? true;
 
@@ -4516,7 +4310,7 @@ export class AgentSession {
 		}
 
 		// Expand file-based prompt templates if requested
-		let expandedText = expandPromptTemplates ? expandPromptTemplate(text, [...this.#promptTemplates]) : text;
+		const expandedText = expandPromptTemplates ? expandPromptTemplate(text, [...this.#promptTemplates]) : text;
 
 		// If streaming, queue via steer() or followUp() based on option
 		if (this.isStreaming) {
@@ -4565,37 +4359,13 @@ export class AgentSession {
 			if (this.#startupModel) await this.#startupModel;
 			if (!this.#isPromptCurrent(generation)) return;
 			if (message.role === "user") {
-				await this.initializeModelFamily();
-				if (this.#familyProblem && !this.getRoutingState().manualPin)
-					throw new Error(`${this.#familyProblem} Choose a family with /model.`);
+				await this.#assertModelFamilyReady();
 				if (!this.#isPromptCurrent(generation)) return;
 				await this.#prepareUserInput(message, humanText);
 			}
 
 			if (!reviewed) await this.#maybeRestoreRetryFallbackPrimary();
 			if (!this.#isPromptCurrent(generation)) return;
-
-			const delegationOutput =
-				reviewed || options?.responseMedia?.length
-					? undefined
-					: await this.#evaluateAndApplyRouting(
-							expandedText,
-							options?.images ? options.images.length > 0 : false,
-							{ signal: options?.signal },
-						);
-			if (!this.#isPromptCurrent(generation)) return;
-			if (delegationOutput) {
-				expandedText += delegationOutput;
-				const textBlock = userContent.find(c => c.type === "text") as Extract<
-					(typeof userContent)[0],
-					{ type: "text" }
-				>;
-				if (textBlock) {
-					textBlock.text += delegationOutput;
-				} else {
-					userContent.push({ type: "text", text: delegationOutput });
-				}
-			}
 
 			await this.#promptWithMessage(
 				message,
@@ -4615,6 +4385,7 @@ export class AgentSession {
 
 	/** The slash command shares admission and transcript handling with ordinary chat. */
 	async promptAIAssistant(question: string, attachments = false): Promise<void> {
+		await this.#assertModelFamilyReady();
 		let admission = admitAIAssistantQuestion(question, { explicit: true, attachments });
 		if (
 			admission.kind === "ask" &&
@@ -4999,419 +4770,29 @@ export class AgentSession {
 			timestamp: Date.now(),
 		};
 
-		const delegationOutput = await this.#evaluateAndApplyRouting(
-			textContent,
-			Array.isArray(message.content) && message.content.some((c: any) => c.type === "image"),
-			{ signal: options?.signal },
-		);
 		if (!this.#isPromptCurrent(generation)) return;
-		if (delegationOutput) {
-			if (typeof customMessage.content === "string") {
-				customMessage.content += delegationOutput;
-			} else if (Array.isArray(customMessage.content)) {
-				const textBlock = customMessage.content.find((c: any) => c.type === "text") as any;
-				if (textBlock) {
-					textBlock.text += delegationOutput;
-				} else {
-					customMessage.content.push({ type: "text", text: delegationOutput });
-				}
-			}
-		}
-
-		await this.#promptWithMessage(customMessage, textContent + (delegationOutput || ""), options);
+		await this.#promptWithMessage(customMessage, textContent, options);
 	}
 
-	async #evaluateAndApplyRouting(
-		promptText: string,
-		hasImages: boolean,
-		options?: { signal?: AbortSignal },
-	): Promise<string | undefined> {
-		const generation = this.#promptGeneration;
-		const family = this.getRoutingState().manualPin ? undefined : this.#activeModelFamily();
-		const familyTiers = family?.tiers;
-		const routingMode = this.settings.get(this.getRoutingModeSetting());
-		if (this.#explicitLaunchModel || (this.#hasModelScope() && !this.#scopedModels.length)) return undefined;
-		if (!this.model || (!familyTiers && (routingMode === "off" || this.model.litellmAudit?.capability === "chat")))
-			return undefined;
-
-		if (this.#activeRetryFallback) {
-			this.#emitSessionEvent({
-				type: "routing_skipped",
-				epochId: `skip-${Date.now()}`,
-				reasons: ["retry_fallback"],
-			} as any).catch(() => {});
-			return undefined;
-		}
-
-		const anchorModel = `${this.model.provider}/${this.model.id}`;
-		const provider = family && modelFamilyProvider(this.#modelRegistry, family.id);
-		const discovery = provider && this.#modelRegistry.getProviderDiscoveryState(provider);
-		if (provider && (!discovery || discovery.status === "cached" || discovery.stale)) {
-			await this.#modelRegistry.refreshProvider(provider, "online");
-			if (!this.#isPromptCurrent(generation)) return undefined;
-		}
-		const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
-		if (family && !committed) {
-			throw new Error("A committed family route is unavailable. Choose a family with /model.");
-		}
-		const abliteration = family?.id === ABLITERATION_FAMILY_ID ? committed : undefined;
+	async #assertModelFamilyReady(): Promise<void> {
+		const family = this.#activeModelFamily();
+		if (family && !this.isStreaming && !resolveCommittedFamily(this.#modelRegistry, family))
+			this.#familyReady = false;
+		await this.initializeModelFamily(!!family);
 		if (
-			abliteration &&
-			!(await this.#modelRegistry.getAbliterationCatalogBinding(abliteration.models.balanced, this.sessionId))
+			this.#committedFamily &&
+			!this.#explicitLaunchModel &&
+			!this.#hasModelScope() &&
+			!this.#activeModelFamily() &&
+			!this.#requireModelFamily
 		)
-			throw new Error("The Abliteration project credential changed. Review the family again with /model.");
-		if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return undefined;
-		const planMode = !!this.#planModeState?.enabled;
-		if (committed && planMode && !abliteration) {
-			if (!modelsAreEqual(this.model, committed.plan)) {
-				await this.setModelRoutingSwitch(committed.plan, ThinkingLevel.High, { signal: options?.signal });
-			}
-			return undefined;
+			throw new Error("The selected family is unavailable. Review /model.");
+		if (this.#requireModelFamily && !this.#activeModelFamily()) {
+			const action = this.#familyAction ?? "/model";
+			let reason = this.#familyProblem ?? "Choose a model family.";
+			if (!reason.includes(action)) reason += ` Open ${action}.`;
+			throw new ModelFamilyRequiredError(reason);
 		}
-		if (!abliteration && routingMode === "off") return undefined;
-		if (abliteration && !hasImages) {
-			hasImages = this.messages.some(
-				message =>
-					"content" in message &&
-					Array.isArray(message.content) &&
-					message.content.some(part => part.type === "image"),
-			);
-		}
-		const familyModels = committed && [...new Set(Object.values(committed.models))];
-		const familyModel = (selector: string) => familyModels?.find(model => modelSelector(model) === selector);
-		const effectiveTiers = committed && {
-			utility: modelSelector(committed.models.utility),
-			balanced: modelSelector(committed.models.balanced),
-			frontier: modelSelector(committed.models.frontier),
-		};
-
-		const startTime = Date.now();
-		const previousRoutingState = this.getRoutingState();
-		const priorUserIndex = familyTiers ? this.messages.findLastIndex(message => message.role === "user") : -1;
-		const priorUser = this.messages[priorUserIndex];
-		const priorContent = priorUser?.role === "user" ? priorUser.content : undefined;
-		const previousUserText =
-			typeof priorContent === "string" ? priorContent : priorContent?.find(block => block.type === "text")?.text;
-		const toolFailed =
-			priorUserIndex >= 0 &&
-			this.messages
-				.slice(priorUserIndex + 1)
-				.some(message => message.role === "toolResult" && (message.isError || message.isWarning));
-		const systemTokens = Math.round((this.systemPrompt?.length ?? 0) / 4);
-		const promptTokens = Math.round(promptText.length / 4);
-		const toolsStr = JSON.stringify(Array.from(this.#toolRegistry.values()));
-		const toolsTokens = Math.round(toolsStr.length / 4);
-		const reserveTokens = (this.settings.get("compaction.reserveTokens") as number) ?? 0;
-		const contextEstimate = {
-			usedTokens: calculateUsedTokens(this.messages) + systemTokens + promptTokens + toolsTokens,
-			reserveTokens,
-			contextWindow: getModelEffectiveContextWindow(this.model) || 128000,
-		};
-		const contextEligible = (model: Model) =>
-			checkCandidateContextEligible({
-				estimatedInputTokens: contextEstimate.usedTokens,
-				candidateContextWindow: getModelEffectiveContextWindow(model),
-				reserveTokens: contextEstimate.reserveTokens,
-			});
-		const requireEligible = (model: Model | undefined): Model => {
-			if (!model || !contextEligible(model))
-				throw new Error(
-					"The conversation exceeds the available Abliteration context. Compact it or review /model.",
-				);
-			return model;
-		};
-		if (abliteration && (planMode || hasImages)) {
-			const target = requireEligible(
-				hasImages || !contextEligible(abliteration.plan) ? abliteration.models.balanced : abliteration.plan,
-			);
-			const tier = target === abliteration.plan ? "frontier" : "balanced";
-			const { effort } = resolveRoutingEffort(
-				tier,
-				0,
-				false,
-				ABLITERATION_FAMILY_EFFORT,
-				this.settings.get("routing.tierEffort"),
-			);
-			if (!modelsAreEqual(this.model, target))
-				await this.setModelRoutingSwitch(target, effort as ThinkingLevel, { signal: options?.signal });
-			else this.setThinkingLevel(effort as ThinkingLevel);
-			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return undefined;
-			if (routingMode === "auto") {
-				this.restoreRoutingState({ currentTier: tier, downshiftStreak: 0 });
-				this.#saveFamilyRoutingState();
-			}
-			recordRoutingBenchmark({
-				type: "routing",
-				duration: Date.now() - startTime,
-				model: modelSelector(target),
-				api: target.api,
-				effort,
-				tier,
-				applied: true,
-				reasons: [hasImages ? "special_capability_required" : "plan_mode"],
-			});
-			return undefined;
-		}
-		if (routingMode === "off") return undefined;
-		const availableModelObjects = (
-			familyModels ??
-			(this.#scopedModels.length > 0
-				? this.#scopedModels.map(item => item.model)
-				: this.#modelRegistry.getAvailable())
-		).filter(
-			model =>
-				model.litellmAudit?.capability !== "chat" &&
-				(!familyTiers || !hasImages || model.input.includes("image")) &&
-				(family?.id !== "litellm/anthropic" || modelSelector(model) !== familyTiers?.utility),
-		);
-		const availableModels = availableModelObjects.map(modelSelector);
-		const decision = await this.#routingCoordinator.evaluateTurn({
-			anchorModel,
-			mode: routingMode,
-			family: family
-				? {
-						pool: {
-							...BUILTIN_ROUTING_PRESETS[family.id === "openai-codex/openai" ? "openai-codex/gpt-6" : family.id],
-							id: family.id,
-							provider,
-							tiers: effectiveTiers ?? family.tiers,
-							...(abliteration && { effortPolicy: ABLITERATION_FAMILY_EFFORT }),
-						},
-						allowLowerTier: !!abliteration,
-						context: { previousUserText, previousTier: previousRoutingState.currentTier, toolFailed },
-					}
-				: undefined,
-			prompt: promptText,
-			hasImages,
-			priorRejection: this.#routingCoordinator.getState().escalationFloor !== undefined,
-			availableModels,
-			customPools: validateCustomPools(this.settings.get("routing.pools")),
-			disabledPresets: (this.settings.get("routing.disabledPresets") as readonly string[]) ?? [],
-			familyPolicy: (this.settings.get("routing.familyPolicy") as "sticky" | "configured-mixed") ?? "sticky",
-			tierEffort: this.settings.get("routing.tierEffort") as Record<string, string>,
-			profilerMode: (this.settings.get("routing.profiler") as any) ?? "hybrid",
-			contextEstimate,
-			signal: options?.signal,
-			getModelContextWindow: (modelId: string) => {
-				const m = availableModelObjects.find(m => `${m.provider}/${m.id}` === modelId || m.id === modelId);
-				return m ? getModelEffectiveContextWindow(m) : 128000;
-			},
-		});
-
-		if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return undefined;
-		if (abliteration && routingMode === "auto") requireEligible(familyModel(decision.selectedModel ?? anchorModel));
-
-		recordRoutingBenchmark({
-			type: "routing",
-			duration: Date.now() - startTime,
-			model: decision.selectedModel,
-			effort: decision.selectedEffort,
-			tier: decision.effectiveTier,
-			applied: decision.applied,
-			reasons: decision.reasons,
-		});
-		this.#emitSessionEvent({
-			type: "routing_evaluated",
-			epochId: decision.epochId,
-			profiler: {
-				latencyMs: Date.now() - startTime,
-				...(decision as any).profiler,
-			},
-			applied: decision.applied,
-			decision: decision.selectedModel,
-			selectedEffort: decision.selectedEffort,
-			effortReason: decision.effortReason,
-			delegation: decision.delegation,
-		} as any).catch(() => {});
-
-		if (decision.selectedModel && decision.applied) {
-			const targetModel = family
-				? familyModel(decision.selectedModel)
-				: this.#modelRegistry
-						.getAvailable()
-						.find(m => `${m.provider}/${m.id}` === decision.selectedModel || m.id === decision.selectedModel);
-			if (targetModel) {
-				const currentModelId = `${this.model.provider}/${this.model.id}`;
-				const targetModelId = `${targetModel.provider}/${targetModel.id}`;
-
-				let needsSwitch = currentModelId !== targetModelId;
-				if (familyTiers)
-					needsSwitch ||= this.model.api !== targetModel.api || this.model.baseUrl !== targetModel.baseUrl;
-
-				// Force switch if the current model is the same but needs an internal URL override
-				if (!familyTiers && !needsSwitch) {
-					if (
-						targetModel.provider === "openai" ||
-						(targetModel.provider === "litellm" &&
-							(targetModel.id.includes("openai") || /gpt-/.test(targetModel.id)))
-					) {
-						const internalUrl = this.settings.get("routing.internalOpenAiUrl") as string | undefined;
-						if ((internalUrl || undefined) !== this.model.baseUrl) {
-							needsSwitch = true;
-						}
-					} else if (
-						targetModel.provider === "anthropic" ||
-						(targetModel.provider === "litellm" &&
-							(targetModel.id.includes("anthropic") || targetModel.id.includes("claude")))
-					) {
-						const internalUrl = this.settings.get("routing.internalAnthropicUrl") as string | undefined;
-						if ((internalUrl || undefined) !== this.model.baseUrl) {
-							needsSwitch = true;
-						}
-					}
-				}
-
-				const selectedEffort = decision.selectedEffort as ThinkingLevel | undefined;
-				try {
-					if (needsSwitch && familyTiers)
-						await this.setModelRoutingSwitch(targetModel, selectedEffort, { signal: options?.signal });
-					else if (needsSwitch) await this.setModelRoutingSwitch(targetModel, selectedEffort);
-					else if (selectedEffort !== undefined) this.setThinkingLevel(selectedEffort);
-				} catch (error) {
-					if (!familyTiers || abliteration) throw error;
-					recordRoutingBenchmark({ type: "routing_switch_failed", model: decision.selectedModel });
-					logger.warn("Family model switch failed", { error: String(error) });
-					return undefined;
-				}
-				if (decision.nextState && this.#isPromptCurrent(generation) && !options?.signal?.aborted) {
-					this.restoreRoutingState(decision.nextState);
-					this.#saveFamilyRoutingState();
-				}
-			}
-		}
-
-		if (!this.#isPromptCurrent(generation)) return undefined;
-		if (
-			!familyTiers &&
-			decision.applied &&
-			decision.delegation &&
-			decision.delegation.subtasks.length > 1 &&
-			(this.settings.get("routing.delegation") as string) === "read-only"
-		) {
-			let maxTasks = (this.settings.get("routing.delegationMaxTasks") as number) ?? 3;
-			maxTasks = Math.min(Math.max(1, maxTasks), 3);
-
-			const { results, tokensUsed } = await executeReadOnlyDelegationPlan(
-				decision.delegation,
-				async (subtaskPrompt, options) => {
-					const signal = options?.signal;
-					const allowedTools = options?.allowedTools ?? isDelegationAllowedTool;
-					if (signal?.aborted) return { result: "Delegation failed: Aborted", tokens: 0 };
-
-					const { resolveModelPool } = await import("../routing/presets");
-					const pool = resolveModelPool(
-						decision.poolId ?? (this.model ? `${this.model.provider}/${this.model.id}` : ""),
-						this.settings.get("routing.pools") as any,
-						this.settings.get("routing.disabledPresets") as readonly string[],
-						this.settings.get("routing.familyPolicy") as any,
-					);
-
-					let resolvedUtility = this.model;
-					if (pool?.tiers?.utility) {
-						let uId = pool.tiers.utility;
-						if (!uId.includes("/") && pool.provider) {
-							uId = `${pool.provider}/${uId}`;
-						}
-						const found = this.#modelRegistry
-							.getAvailable()
-							.find(m => `${m.provider}/${m.id}` === uId || m.id === uId);
-						if (found) resolvedUtility = found;
-					}
-
-					if (!resolvedUtility) return { result: "Delegation failed: Model not resolved", tokens: 0 };
-
-					if (
-						resolvedUtility.provider === "openai" ||
-						(resolvedUtility.provider === "litellm" &&
-							(resolvedUtility.id.includes("openai") || /gpt-/.test(resolvedUtility.id)))
-					) {
-						const internalUrl = this.settings.get("routing.internalOpenAiUrl") as string | undefined;
-						if (internalUrl) resolvedUtility = { ...resolvedUtility, baseUrl: internalUrl } as any;
-					} else if (
-						resolvedUtility.provider === "anthropic" ||
-						(resolvedUtility.provider === "litellm" &&
-							(resolvedUtility.id.includes("anthropic") || resolvedUtility.id.includes("claude")))
-					) {
-						const internalUrl = this.settings.get("routing.internalAnthropicUrl") as string | undefined;
-						if (internalUrl) resolvedUtility = { ...resolvedUtility, baseUrl: internalUrl } as any;
-					}
-
-					const { createAgentSession } = await import("../sdk");
-					const { SessionManager: SDKSessionManager } = await import("./session-manager");
-					const childSettings = await this.settings.cloneForCwd(process.cwd());
-					childSettings.set("routing.delegation", "off");
-
-					if (options?.signal?.aborted) return { result: "Delegation failed: Aborted", tokens: 0 };
-
-					const { session: childSession } = await createAgentSession({
-						model: resolvedUtility!,
-						sessionManager: SDKSessionManager.inMemory(),
-						settings: childSettings,
-						authStorage: this.#modelRegistry.authStorage,
-						modelRegistry: this.#modelRegistry,
-						toolNames: Array.from(this.#toolRegistry.values())
-							.map(t => t.name)
-							.filter(allowedTools),
-						enableLsp: false,
-					});
-
-					try {
-						const onAbort = () => childSession.agent.abort();
-						signal?.addEventListener("abort", onAbort);
-						if (signal?.aborted) {
-							onAbort();
-							return { result: "Delegation failed: Aborted", tokens: 0 };
-						}
-						try {
-							await childSession.prompt(subtaskPrompt);
-							if (signal?.aborted) return { result: "Delegation failed: Aborted", tokens: 0 };
-							const resultStr = childSession
-								.buildDisplaySessionContext()
-								.messages.filter((m: any) => m.role === "assistant")
-								.map((m: any) =>
-									m.content
-										.filter((c: any) => c.type === "text")
-										.map((c: any) => c.text)
-										.join(""),
-								)
-								.join("\n");
-							const tUsage = childSession.buildDisplaySessionContext().usedTokens || 0;
-							return { result: resultStr || "No output", tokens: tUsage };
-						} finally {
-							signal?.removeEventListener("abort", onAbort);
-						}
-					} catch (err) {
-						if (signal?.aborted) return { result: "Delegation failed: Aborted", tokens: 0 };
-						return { result: `Delegation failed: ${String(err)}`, tokens: 0 };
-					} finally {
-						await childSession.dispose();
-					}
-				},
-				maxTasks,
-				{ signal: options?.signal },
-			);
-
-			if (!this.#isPromptCurrent(generation)) return undefined;
-			if (results.length > 0) {
-				let resultsString = JSON.stringify(results, null, 2);
-				if (resultsString.length > 8000) {
-					resultsString = `${resultsString.substring(0, 8000)}\n...[truncated]`;
-				}
-				const delegationOutput = `\n\n<delegation_results>\n${resultsString}\n</delegation_results>`;
-
-				this.#emitSessionEvent({
-					type: "routing_delegated",
-					epochId: decision.epochId,
-					tasks: decision.delegation.subtasks.length,
-					completed: results.length,
-					tokensUsed,
-				} as any).catch(() => {});
-
-				return delegationOutput;
-			}
-		}
-
-		return undefined;
 	}
 
 	#configurationGuard(): () => boolean {
@@ -5480,6 +4861,7 @@ export class AgentSession {
 			prependMessages?: AgentMessage[];
 			skipPostPromptRecoveryWait?: boolean;
 			beforeAdmission?: () => void;
+			signal?: AbortSignal;
 		},
 	): Promise<void> {
 		if (!currentContextExecution()) {
@@ -5491,11 +4873,13 @@ export class AgentSession {
 		const modelSelection = this.#settleModelSelectionWhenIdle();
 		if (modelSelection) await modelSelection;
 		this.#sessionTransitions.assertAvailable();
+		const generation = this.#promptGeneration;
+		await this.#assertModelFamilyReady();
+		if (!this.#isPromptCurrent(generation)) return;
 		if (this.#planDecisionInFlight && !options?.beforeAdmission) throw new AgentBusyError();
 		this.#promptInFlightCount++;
 		this.#turnPhase.startTurn();
 		const phaseTurnId = this.#turnPhase.current.turnId;
-		const generation = this.#promptGeneration;
 		let settled = false;
 		let agentLoopStarted = false;
 		try {
@@ -5518,22 +4902,78 @@ export class AgentSession {
 			this.#pendingHolmesClarification = undefined;
 			const nativeRead = humanQuestion ? this.#prepareNativeRead(humanQuestion) : undefined;
 			const family = this.#activeModelFamily();
-			const classifier =
-				humanQuestion &&
-				!nativeRead &&
-				family &&
-				!this.#activeRetryFallback &&
-				!this.getRoutingState().manualPin &&
-				this.settings.get(MODEL_FAMILIES[family.id].mode) === "auto"
-					? resolveCommittedFamily(this.#modelRegistry, family)?.models.utility
-					: undefined;
+			const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
+			if (family && !committed) throw new Error("The selected family is unavailable. Review /model.");
+			const abliteration = family?.id === ABLITERATION_FAMILY_ID;
+			if (
+				abliteration &&
+				committed &&
+				!(await this.#modelRegistry.getAbliterationCatalogBinding(committed.models.balanced, this.sessionId))
+			) {
+				if (!this.#isPromptCurrent(generation)) return;
+				this.#familyReady = false;
+				this.#familyProblem = "The Abliteration project credential changed.";
+				this.#familyAction = "/model";
+				this.#emit({ type: "model_family_changed" });
+				throw new ModelFamilyRequiredError("The Abliteration project credential changed. Review /model.");
+			}
+			let classifierModel: string | undefined;
 			const holmes =
-				humanQuestion &&
-				!nativeRead &&
-				!options?.beforeAdmission &&
-				(classifier || (!family && this.settings.get("routing.holmesReads")))
-					? await this.#prepareHolmesIntent(humanQuestion, generation, pendingHolmes, classifier)
+				humanQuestion && !nativeRead && committed
+					? await this.#prepareHolmesIntent(
+							humanQuestion,
+							generation,
+							pendingHolmes,
+							async (question, signal) => {
+								const model = committed.models.utility;
+								const balanced = committed.models.balanced;
+								return this.#classifyHolmesQuestion(question, model, balanced, signal, selected => {
+									classifierModel = modelSelector(selected);
+								});
+							},
+							options?.signal,
+						)
 					: undefined;
+			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
+			if (family && committed) {
+				const hasImages =
+					!!options?.images?.length ||
+					(abliteration &&
+						this.messages.some(
+							message =>
+								"content" in message &&
+								Array.isArray(message.content) &&
+								message.content.some(part => part.type === "image"),
+						));
+				const planMode = !!(this.#planModeState?.enabled || options?.beforeAdmission);
+				const tier =
+					hasImages && abliteration
+						? "balanced"
+						: planMode
+							? "frontier"
+							: holmesAnswerTier(holmes?.plan.recipe, expandedText, hasImages);
+				const preferred = planMode && tier === "frontier" ? committed.plan : committed.models[tier];
+				const current = () => this.#isPromptCurrent(generation) && !options?.signal?.aborted;
+				const estimate = abliteration ? this.#estimateContextTokens().tokens : 0;
+				const eligible = (model: Model) =>
+					(!hasImages || model.input.includes("image")) &&
+					(!estimate || estimate + Math.min(model.maxTokens, 8192) <= getModelEffectiveContextWindow(model));
+				const selected = await this.#selectHolmesAnswer(
+					preferred,
+					committed.models.balanced,
+					tier,
+					current,
+					eligible,
+				);
+				if (!selected || !current()) return;
+				this.sessionManager.appendCustomEntry("holmes_turn", {
+					family: family.id,
+					classifierModel,
+					answerModel: holmes?.plan.missing === "namespace" ? undefined : modelSelector(selected.model),
+					tier: selected.tier,
+					recipe: holmes?.plan.recipe,
+				});
+			}
 			const planned = holmes?.plan.reads ?? [];
 			const prepared = nativeRead ? [nativeRead] : planned;
 
@@ -5775,6 +5215,8 @@ export class AgentSession {
 					label: directive,
 					preparedCall: calls.length === 1 ? calls[0] : calls,
 				});
+			} else if (holmes?.isCurrent()) {
+				this.#toolChoiceQueue.pushOnce("none", { label: directive });
 			}
 
 			const clarification = holmes?.plan.missing === "namespace" ? holmes.plan : undefined;
@@ -5873,6 +5315,35 @@ export class AgentSession {
 				this.#publishSettledPlan();
 			}
 			this.#recaps.refresh();
+		}
+		if (!options?.skipPostPromptRecoveryWait) await this.#drainFamilyFollowUps(generation);
+	}
+
+	async #drainFamilyFollowUps(generation: number): Promise<void> {
+		if (this.#drainingFamilyFollowUps || !this.#familyFollowUps.length) return;
+		this.#drainingFamilyFollowUps = true;
+		try {
+			while (this.#isPromptCurrent(generation) && !this.isStreaming) {
+				const input = this.#familyFollowUps.shift();
+				if (!input) return;
+				const index = this.#followUpMessages.indexOf(input.displayText);
+				if (index >= 0) this.#followUpMessages.splice(index, 1);
+				try {
+					await this.prompt(input.text, {
+						expandPromptTemplates: false,
+						userTaskText: input.humanText,
+						images: input.images,
+					});
+				} catch (error) {
+					if (this.#isPromptCurrent(generation)) {
+						this.#familyFollowUps.unshift(input);
+						this.#followUpMessages.splice(Math.max(0, index), 0, input.displayText);
+					}
+					throw error;
+				}
+			}
+		} finally {
+			this.#drainingFamilyFollowUps = false;
 		}
 	}
 
@@ -5985,70 +5456,59 @@ export class AgentSession {
 
 	async #classifyHolmesQuestion(
 		question: string,
-		signal?: AbortSignal,
-		classifier?: Model,
+		utility: Model,
+		balanced: Model,
+		signal: AbortSignal | undefined,
+		onRequest: (model: Model) => void,
 	): Promise<string | undefined> {
-		const active = this.model;
-		if (!active) return;
-		const utility =
-			classifier ?? this.#resolveRoleModelFull("smol", this.#modelRegistry.getAvailable(), active).model;
-		const model =
-			classifier ?? (utility?.provider === active.provider && utility.api === active.api ? utility : active);
-		const started = Date.now();
 		const deadline = AbortSignal.timeout(6000);
 		const cancellation = signal ? AbortSignal.any([signal, deadline]) : deadline;
-		let reasoning: Effort | undefined;
 		try {
-			const supported = getSupportedReasoningEfforts(model);
-			reasoning = supported.includes("none")
-				? toReasoningEffort(ThinkingLevel.Off)
-				: supported.find((effort): effort is Effort => effort !== "none");
-			const apiKey = await this.#modelRegistry.getApiKey(model, this.sessionId);
-			if (!apiKey || cancellation.aborted) return;
-			const stream = await this.agent.streamFn(
-				model,
-				{
-					systemPrompt: HOLMES_ROUTE_PROMPT,
-					messages: [{ role: "user", content: JSON.stringify({ question }), timestamp: Date.now() }],
-				},
-				{
-					apiKey,
-					reasoning,
-					maxTokens: 350,
-					signal: cancellation,
-					maxRetries: 0,
-				},
-			);
-			const response = await stream.result();
-			recordRoutingBenchmark({
-				type: "holmes_intent_classifier",
-				model: modelSelector(model),
-				api: model.api,
-				duration: Date.now() - started,
-				inputTokens: response.usage.input,
-				outputTokens: response.usage.output,
-				effort: response.providerThinkingLevel ?? reasoning,
-				stop: cancellation.aborted ? "aborted" : response.stopReason,
+			return await untilAborted(cancellation, async () => {
+				const authorize = (model: Model) =>
+					this.#modelRegistry.getApiKey(model, this.sessionId).catch(() => undefined);
+				let model = utility;
+				let apiKey = await authorize(model);
+				if (!apiKey && utility !== balanced) {
+					model = balanced;
+					apiKey = await authorize(model);
+				}
+				if (!apiKey || cancellation.aborted) return;
+				onRequest(model);
+				const stream = await this.agent.streamFn(
+					model,
+					{
+						systemPrompt: HOLMES_ROUTE_PROMPT,
+						messages: [{ role: "user", content: JSON.stringify({ question }), timestamp: Date.now() }],
+					},
+					{
+						apiKey,
+						maxTokens: 350,
+						signal: cancellation,
+						maxRetries: 0,
+						reasoning: toReasoningEffort(resolveThinkingLevelForModel(model, ThinkingLevel.Low)),
+					},
+				);
+				const response = await stream.result();
+				recordRoutingBenchmark({
+					type: "holmes_intent_classifier",
+					model: modelSelector(model),
+					stop: cancellation.aborted ? "aborted" : response.stopReason,
+				});
+				if (!cancellation.aborted && response.stopReason === "stop")
+					return response.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("");
 			});
-			if (!cancellation.aborted && response.stopReason === "stop")
-				return response.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("");
 		} catch {
-			recordRoutingBenchmark({
-				type: "holmes_intent_classifier",
-				model: modelSelector(model),
-				api: model.api,
-				duration: Date.now() - started,
-				effort: reasoning,
-				stop: cancellation.aborted ? "aborted" : "unavailable",
-			});
+			return undefined;
 		}
 	}
 
 	async #prepareHolmesIntent(
 		question: string,
 		generation: number,
-		pending?: PendingHolmesClarification,
-		classifier?: Model,
+		pending: PendingHolmesClarification | undefined,
+		classify: (question: string, signal?: AbortSignal) => Promise<string | undefined>,
+		signal?: AbortSignal,
 	) {
 		const cwd = this.sessionManager.getCwd();
 		const sessionId = this.sessionId;
@@ -6071,16 +5531,10 @@ export class AgentSession {
 		if (!plan) {
 			const controller = new AbortController();
 			this.#holmesIntentControllers.add(controller);
-			plan = await evaluateHolmesIntent(
-				question,
-				cwd,
-				execution,
-				canRead,
-				(text, signal) => this.#classifyHolmesQuestion(text, signal, classifier),
-				controller.signal,
-			)
+			const cancellation = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+			plan = await evaluateHolmesIntent(question, cwd, execution, canRead, classify, cancellation)
 				.catch(error => {
-					if (!controller.signal.aborted) throw error;
+					if (!cancellation.aborted) throw error;
 					return undefined;
 				})
 				.finally(() => this.#holmesIntentControllers.delete(controller));
@@ -6356,11 +5810,19 @@ export class AgentSession {
 		humanText: string,
 		images?: ImageContent[],
 	): Promise<void> {
+		const generation = this.#promptGeneration;
+		await this.#assertModelFamilyReady();
+		if (!this.#isPromptCurrent(generation)) return;
 		if (this.#planDecisionInFlight) throw new AgentBusyError();
 		this.#invalidatePlanReview();
 		this.#pendingPlanInputs++;
 		try {
 			const displayText = text || (images && images.length > 0 ? "[Image]" : "");
+			if (delivery === "followUp" && this.#activeModelFamily()) {
+				this.#familyFollowUps.push({ text, humanText, displayText, images });
+				this.#followUpMessages.push(displayText);
+				return;
+			}
 			const content: (TextContent | ImageContent)[] = [{ type: "text", text }, ...(images ?? [])];
 			const message = {
 				role: "user" as const,
@@ -6429,26 +5891,9 @@ export class AgentSession {
 
 		const prependMessages = queuedMessages.slice(0, -1);
 		const textContent = this.#getCustomMessageTextContent(message);
-		const delegationOutput = await this.#evaluateAndApplyRouting(
-			textContent,
-			Array.isArray(message.content) && message.content.some((c: any) => c.type === "image"),
-		);
 		if (!this.#isPromptCurrent(generation)) return;
-		if (delegationOutput) {
-			if (typeof message.content === "string") {
-				message.content += delegationOutput;
-			} else if (Array.isArray(message.content)) {
-				const textBlock = message.content.find((c: any) => c.type === "text");
-				if (textBlock) {
-					(textBlock as any).text += delegationOutput;
-				} else {
-					message.content.push({ type: "text", text: delegationOutput });
-				}
-			}
-		}
-
 		try {
-			await this.#promptWithMessage(message, textContent + (delegationOutput || ""), {
+			await this.#promptWithMessage(message, textContent, {
 				prependMessages,
 				skipPostPromptRecoveryWait: true,
 			});
@@ -6541,25 +5986,7 @@ export class AgentSession {
 						.map((c: any) => c.text)
 						.join("");
 				}
-				const delegationOutput = await this.#evaluateAndApplyRouting(
-					promptText,
-					Array.isArray(message.content) && message.content.some((c: any) => c.type === "image"),
-					options,
-				);
 				if (!this.#isPromptCurrent(generation)) return;
-				if (delegationOutput) {
-					promptText += delegationOutput;
-					if (typeof appMessage.content === "string") {
-						appMessage.content += delegationOutput;
-					} else if (Array.isArray(appMessage.content)) {
-						const textBlock = appMessage.content.find(c => c.type === "text") as any;
-						if (textBlock) {
-							textBlock.text += delegationOutput;
-						} else {
-							appMessage.content.push({ type: "text", text: delegationOutput });
-						}
-					}
-				}
 				await this.#promptWithMessage(appMessage, promptText, options as any);
 				return;
 			}
@@ -6585,25 +6012,7 @@ export class AgentSession {
 					.map((c: any) => c.text)
 					.join("");
 			}
-			const delegationOutput = await this.#evaluateAndApplyRouting(
-				promptText,
-				Array.isArray(message.content) && message.content.some((c: any) => c.type === "image"),
-				options,
-			);
 			if (!this.#isPromptCurrent(generation)) return;
-			if (delegationOutput) {
-				promptText += delegationOutput;
-				if (typeof appMessage.content === "string") {
-					appMessage.content += delegationOutput;
-				} else if (Array.isArray(appMessage.content)) {
-					const textBlock = appMessage.content.find(c => c.type === "text") as any;
-					if (textBlock) {
-						textBlock.text += delegationOutput;
-					} else {
-						appMessage.content.push({ type: "text", text: delegationOutput });
-					}
-				}
-			}
 			await this.#promptWithMessage(appMessage, promptText, options as any);
 			return;
 		}
@@ -6669,6 +6078,7 @@ export class AgentSession {
 		const followUp = this.#followUpMessages.filter(text => !keepReply(text));
 		this.#steeringMessages = this.#steeringMessages.filter(keepReply);
 		this.#followUpMessages = this.#followUpMessages.filter(keepReply);
+		this.#familyFollowUps = this.#familyFollowUps.filter(input => keepReply(input.displayText));
 		this.agent.clearAllQueues(
 			options?.keepQuestionReplies
 				? message => message.role === "user" && keepReply(this.#getUserMessageText(message))
@@ -6701,7 +6111,8 @@ export class AgentSession {
 		// Then from follow-up
 		if (this.#followUpMessages.length > 0) {
 			const message = this.#followUpMessages.pop();
-			this.agent.popLastFollowUp();
+			if (this.#familyFollowUps.at(-1)?.displayText === message) this.#familyFollowUps.pop();
+			else this.agent.popLastFollowUp();
 			return message;
 		}
 		return undefined;
@@ -6927,8 +6338,8 @@ export class AgentSession {
 			this.#closeAllProviderSessions("new session");
 			await this.sessionManager.flush();
 			await this.sessionManager.newSession(options, preview);
-			if (this.getRoutingState().modelFamily) this.#routingCoordinator.reset();
-			this.#pendingSavedRoutingFamily = this.#allowSavedRoutingFamily;
+			this.#restoreModelFamilyFromBranch();
+			this.#preferSavedModelFamily = this.#allowSavedModelFamily;
 			this.#familyProblem = undefined;
 			this.agent.reset();
 			this.#restorePlanStateFromSession();
@@ -6937,6 +6348,7 @@ export class AgentSession {
 			this.agent.sessionId = this.sessionManager.getSessionId();
 			this.#steeringMessages = [];
 			this.#followUpMessages = [];
+			this.#familyFollowUps = [];
 			this.#pendingNextTurnMessages = [];
 			this.#scheduledHiddenNextTurnGeneration = undefined;
 			this.#apiCatalogPreflightContext = undefined;
@@ -7084,19 +6496,18 @@ export class AgentSession {
 	}
 
 	#readModelPickerSelection(): ModelPickerSelection {
-		const { family, mode, manualPin } = this.getRoutingStatus();
 		const roles = this.settings.inspectScopes("modelRoles");
 		return {
-			family,
-			mode,
-			manualPin,
-			launchModel: this.#explicitLaunchModel && this.#initialModelResolutionSource === "launch-flag",
+			family: this.#activeModelFamily()?.id,
+			launchModel: this.#explicitLaunchModel,
 			launchScope: this.#launchModelScope,
 			model: this.model,
 			thinkingLevel: this.thinkingLevel,
 			fastMode: this.isFastModeEnabled(),
 			savedFamily: this.settings.get("routing.defaultModelFamily"),
 			familyProblem: this.#familyProblem,
+			familyDiscovering: this.#requireModelFamily && !this.#familyReady && !this.#familyProblem,
+			familyAction: this.#familyAction,
 			savedModel: roles.userExplicit ? roles.userValue.default : undefined,
 		};
 	}
@@ -7107,7 +6518,7 @@ export class AgentSession {
 		onApplied?: () => void,
 	): Promise<"applied" | "pending"> {
 		this.#sessionTransitions.assertAvailable();
-		if (this.isStreaming || this.isRetrying || this.#applyingModelSelection) {
+		if (this.isStreaming || this.isRetrying || this.#promptInFlightCount || this.#applyingModelSelection) {
 			this.#pendingModelSelection = { apply, onError, onApplied };
 			return "pending";
 		}
@@ -7162,6 +6573,7 @@ export class AgentSession {
 	#settleModelSelectionWhenIdle(): Promise<boolean> | undefined {
 		if (
 			!this.hasPendingModelSelection ||
+			this.#promptInFlightCount > 0 ||
 			this.isStreaming ||
 			this.isRetrying ||
 			this.#postPromptTasksPromise ||
@@ -7198,8 +6610,9 @@ export class AgentSession {
 	async setModel(
 		model: Model,
 		role: string = "default",
-		options?: { selector?: string; thinkingLevel?: ThinkingLevel; source?: "user" | "routing" },
+		options?: { selector?: string; thinkingLevel?: ThinkingLevel; source?: "user" },
 	): Promise<void> {
+		if (this.#requireModelFamily) throw new Error("Use /model to choose a family in an interactive session.");
 		const isCurrent = this.#modelChangeGuard();
 		if (!isCurrent()) throw new Error("Session is closing or closed");
 		const previousEditMode = this.#resolveActiveEditMode();
@@ -7213,9 +6626,13 @@ export class AgentSession {
 		this.#clearActiveRetryFallback();
 		await this.#setModelWithProviderSessionReset(model, "runtime-switch", isCurrent);
 		if (!isCurrent()) return;
-		if (options?.source !== "routing") {
-			this.#routingCoordinator.getStateMachine().setManualPin(`${model.provider}/${model.id}`);
-			if (this.#activeModelFamily()) this.#saveFamilyRoutingState();
+		if (this.#committedFamily) {
+			this.#committedFamily = undefined;
+			this.#familyReady = false;
+			this.sessionManager.appendCustomEntry("routing_event", {
+				type: "routing_family_state",
+				state: { modelFamily: null },
+			});
 		}
 		this.sessionManager.appendModelChange(`${model.provider}/${model.id}`, role);
 		this.settings.setModelRole(
@@ -7254,52 +6671,51 @@ export class AgentSession {
 		await this.#syncEditToolModeAfterModelChange(previousEditMode);
 	}
 
-	/**
-	 * Temporarily set model from automated routing, preserving original manual model state.
-	 * Does NOT overwrite manual pin or retry fallback original selector.
-	 */
-	async setModelRoutingSwitch(
-		model: Model,
-		thinkingLevel?: ThinkingLevel,
-		family?: { signal?: AbortSignal },
-	): Promise<void> {
-		const modelChangeCurrent = this.#modelChangeGuard(true);
-		const isCurrent = () => modelChangeCurrent() && !family?.signal?.aborted;
-		if (!isCurrent()) throw new Error("Session is closing or closed");
-		const previousEditMode = this.#resolveActiveEditMode();
-
-		let targetModel = model;
-		if (!family) {
-			if (
-				model.provider === "openai" ||
-				(model.provider === "litellm" && (model.id.includes("openai") || /gpt-/.test(model.id)))
-			) {
-				const internalUrl = this.settings.get("routing.internalOpenAiUrl") as string | undefined;
-				if (internalUrl) targetModel = { ...model, baseUrl: internalUrl };
-			} else if (
-				model.provider === "anthropic" ||
-				(model.provider === "litellm" && (model.id.includes("anthropic") || model.id.includes("claude")))
-			) {
-				const internalUrl = this.settings.get("routing.internalAnthropicUrl") as string | undefined;
-				if (internalUrl) targetModel = { ...model, baseUrl: internalUrl };
-			}
+	async #useHolmesModel(model: Model, tier: RoutingTier, current: () => boolean): Promise<void> {
+		const active = this.model;
+		const thinking = this.#resolveTargetThinkingLevel(
+			model,
+			{
+				utility: ThinkingLevel.Low,
+				balanced: model.provider === "abliteration" ? ThinkingLevel.High : ThinkingLevel.Medium,
+				frontier: ThinkingLevel.High,
+			}[tier],
+		);
+		if (!active || !modelsAreEqual(active, model) || active.baseUrl !== model.baseUrl || active.api !== model.api) {
+			const previousEditMode = this.#resolveActiveEditMode();
+			await this.#setModelWithProviderSessionReset(model, "runtime-switch", current);
+			if (!current()) return;
+			await this.#syncEditToolModeAfterModelChange(previousEditMode);
 		}
-
-		const apiKey = await this.#modelRegistry.getApiKey(targetModel, this.sessionId);
-		if (!isCurrent()) return;
-		if (!apiKey) {
-			throw new Error(`No API key for ${targetModel.provider}/${targetModel.id}`);
+		if (current()) {
+			this.#thinkingLevel = thinking;
+			this.agent.setThinkingLevel(toReasoningEffort(thinking));
 		}
-		const targetThinkingLevel = this.#resolveTargetThinkingLevel(targetModel, thinkingLevel);
+	}
 
-		// DO NOT clear active retry fallback - routing is a transient optimization
-		await this.#setModelWithProviderSessionReset(targetModel, "runtime-switch", isCurrent);
-		if (!isCurrent()) return;
-		this.sessionManager.appendModelChange(`${targetModel.provider}/${targetModel.id}`, "routing_switch");
-		this.settings.getStorage()?.recordModelUsage(`${targetModel.provider}/${targetModel.id}`);
-
-		this.setThinkingLevel(targetThinkingLevel);
-		await this.#syncEditToolModeAfterModelChange(previousEditMode);
+	async #selectHolmesAnswer(
+		preferred: Model,
+		balanced: Model,
+		tier: RoutingTier,
+		current: () => boolean,
+		eligible: (model: Model) => boolean,
+	) {
+		const authorized = (model: Model) => this.#modelRegistry.getApiKey(model, this.sessionId).catch(() => undefined);
+		const model =
+			eligible(preferred) && (await authorized(preferred))
+				? preferred
+				: preferred !== balanced && eligible(balanced) && (await authorized(balanced))
+					? balanced
+					: undefined;
+		if (!current()) return;
+		if (!model) {
+			if (!eligible(preferred) && !eligible(balanced))
+				throw new Error("No qualified answer model can fit this conversation. Compact it or review /model.");
+			throw new Error("The selected family could not authorize an answer model. Review /model.");
+		}
+		const effectiveTier = model !== preferred || (tier === "utility" && model === balanced) ? "balanced" : tier;
+		await this.#useHolmesModel(model, effectiveTier, current);
+		return { model, tier: effectiveTier };
 	}
 
 	/**
@@ -7960,6 +7376,7 @@ export class AgentSession {
 			if (this.model) this.sessionManager.appendModelChange(`${this.model.provider}/${this.model.id}`);
 			this.#steeringMessages = [];
 			this.#followUpMessages = [];
+			this.#familyFollowUps = [];
 			this.#pendingNextTurnMessages = [];
 			this.#scheduledHiddenNextTurnGeneration = undefined;
 		} else if (
@@ -8172,7 +7589,7 @@ export class AgentSession {
 	}
 
 	async #resolveContextPromotionTarget(currentModel: Model, contextWindow: number): Promise<Model | undefined> {
-		if (this.#activeModelFamily() && !this.getRoutingState().manualPin) return undefined;
+		if (this.#activeModelFamily()) return undefined;
 		const availableModels = this.#modelRegistry.getAvailable();
 		if (availableModels.length === 0) return undefined;
 
@@ -8426,12 +7843,11 @@ export class AgentSession {
 		currentModel: Model | undefined,
 	): ResolvedModelRoleValue {
 		const family = this.#activeModelFamily();
-		if (family && !this.getRoutingState().manualPin) {
+		if (family) {
 			const committed = resolveCommittedFamily(this.#modelRegistry, family);
-			const anthropic = family.id === "litellm/anthropic";
 			const assignments: Record<string, [Model | undefined, ThinkingLevel]> = {
 				default: [committed?.models.balanced, ThinkingLevel.Medium],
-				smol: [anthropic ? committed?.models.balanced : committed?.models.utility, ThinkingLevel.Low],
+				smol: [committed?.models.utility, ThinkingLevel.Low],
 				slow: [committed?.models.frontier, ThinkingLevel.High],
 				plan: [committed?.plan, ThinkingLevel.High],
 			};
@@ -9098,7 +8514,25 @@ export class AgentSession {
 	}
 
 	async #tryRetryModelFallback(currentSelector: string): Promise<boolean> {
-		if (this.#activeModelFamily() && !this.getRoutingState().manualPin) return false;
+		const family = this.#activeModelFamily();
+		if (family) {
+			const balanced = resolveCommittedFamily(this.#modelRegistry, family)?.models.balanced;
+			if (!balanced || (this.model && modelsAreEqual(this.model, balanced))) return false;
+			const current = this.#modelChangeGuard(true);
+			const key = await (family.id === ABLITERATION_FAMILY_ID
+				? this.#modelRegistry.getAbliterationCatalogBinding(balanced, this.sessionId)
+				: this.#modelRegistry.getApiKey(balanced, this.sessionId)
+			).catch(() => undefined);
+			if (!key || !current()) return false;
+			await this.#useHolmesModel(balanced, "balanced", current);
+			if (!current()) return false;
+			this.sessionManager.appendCustomEntry("holmes_retry", {
+				family: family.id,
+				answerModel: modelSelector(balanced),
+				tier: "balanced",
+			});
+			return true;
+		}
 		const role = this.#activeRetryFallback?.role ?? this.#resolveRetryFallbackRole(currentSelector);
 		if (!role) return false;
 
@@ -9723,7 +9157,7 @@ export class AgentSession {
 		}
 
 		assertCurrent();
-		return this.#withSessionTransition(async () => {
+		const changed = await this.#withSessionTransition(async () => {
 			this.#disconnectFromAgent();
 			await this.abort();
 			await this.#settleBackgroundJobsForTransition();
@@ -9731,6 +9165,11 @@ export class AgentSession {
 			// Flush pending writes before switching so restore snapshots reflect committed state.
 			await this.sessionManager.flush();
 			const previousSessionState = this.sessionManager.captureState();
+			const previousFamily = this.#committedFamily;
+			const previousFamilyReady = this.#familyReady;
+			const previousFamilyProblem = this.#familyProblem;
+			const previousFamilyAction = this.#familyAction;
+			const previousPreferSaved = this.#preferSavedModelFamily;
 			const previousSessionContext = this.buildDisplaySessionContext();
 			// switchSession replaces these arrays wholesale during load/rollback, so retaining
 			// the existing message objects is sufficient and avoids structured-clone failures for
@@ -9738,6 +9177,7 @@ export class AgentSession {
 			const previousAgentMessages = [...this.agent.state.messages];
 			const previousSteeringMessages = [...this.#steeringMessages];
 			const previousFollowUpMessages = [...this.#followUpMessages];
+			const previousFamilyFollowUps = this.#familyFollowUps;
 			const previousPendingNextTurnMessages = [...this.#pendingNextTurnMessages];
 			const previousScheduledHiddenNextTurnGeneration = this.#scheduledHiddenNextTurnGeneration;
 			const previousModel = this.model;
@@ -9749,6 +9189,7 @@ export class AgentSession {
 			const previousSystemPrompt = this.agent.state.systemPrompt;
 			this.#steeringMessages = [];
 			this.#followUpMessages = [];
+			this.#familyFollowUps = [];
 			this.#pendingNextTurnMessages = [];
 			this.#scheduledHiddenNextTurnGeneration = undefined;
 
@@ -9775,7 +9216,7 @@ export class AgentSession {
 				this.#apiCatalogPreflightContext = undefined;
 				this.#terraformPreflightContext = false;
 				this.#syncTodoPhasesFromBranch();
-				this.#syncRoutingStateFromBranch();
+				this.#restoreModelFamilyFromBranch();
 				if (switchingToDifferentSession) {
 					this.#closeAllProviderSessions("session switch");
 				} else if (didReloadConversationChange) {
@@ -9849,6 +9290,11 @@ export class AgentSession {
 				return true;
 			} catch (error) {
 				this.sessionManager.restoreState(previousSessionState);
+				this.#committedFamily = previousFamily;
+				this.#familyReady = previousFamilyReady;
+				this.#familyProblem = previousFamilyProblem;
+				this.#familyAction = previousFamilyAction;
+				this.#preferSavedModelFamily = previousPreferSaved;
 				this.agent.sessionId = previousSessionState.sessionId;
 				this.#restorePlanStateFromSession();
 				this.#restoreInteractionStateFromSession();
@@ -9858,6 +9304,7 @@ export class AgentSession {
 				this.agent.replaceMessages(previousAgentMessages);
 				this.#steeringMessages = previousSteeringMessages;
 				this.#followUpMessages = previousFollowUpMessages;
+				this.#familyFollowUps = previousFamilyFollowUps;
 				this.#pendingNextTurnMessages = previousPendingNextTurnMessages;
 				this.#scheduledHiddenNextTurnGeneration = previousScheduledHiddenNextTurnGeneration;
 				if (previousModel) {
@@ -9872,60 +9319,39 @@ export class AgentSession {
 				throw error;
 			}
 		});
+		if (changed) await this.initializeModelFamily();
+		return changed;
 	}
 
-	#syncRoutingStateFromBranch() {
-		this.#routingCoordinator.reset();
+	#restoreModelFamilyFromBranch() {
+		this.#committedFamily = undefined;
+		this.#familyReady = false;
+		this.#familyInitialization = undefined;
 		this.#familyProblem = undefined;
-		this.#pendingFamilyRestore = true;
+		this.#familyAction = undefined;
+		this.#preferSavedModelFamily = false;
 		const entries = this.sessionManager.getBranch();
-		if (entries.length) this.#pendingSavedRoutingFamily = false;
-		let foundRoutingState = false;
-		for (const entry of entries) {
-			if (entry.type === "custom" && entry.customType === "routing_event") {
-				foundRoutingState = true;
-				const event = entry.data as any;
-				if (event.state) {
-					const { state } = event;
-					if (
-						event.type === "routing_family_state" ||
-						"modelFamily" in state ||
-						"liteLLMOpenAITiers" in state ||
-						"liteLLMFamily" in state
-					) {
-						this.#routingCoordinator.restoreState({
-							...state,
-							currentTier: state.currentTier ?? undefined,
-							modelFamily:
-								"modelFamily" in state
-									? (state.modelFamily ?? undefined)
-									: (state.liteLLMFamily ?? restoreLegacyLiteLLMFamily(state.liteLLMOpenAITiers)),
-						});
-					} else this.#routingCoordinator.restoreState(state);
-				} else {
-					if (event.type === "routing_escalated") {
-						if (event.effectiveTier) {
-							this.#routingCoordinator.getStateMachine().setEscalationFloor(event.effectiveTier);
-						}
-					} else if (event.type === "routing_floor_cleared") {
-						this.#routingCoordinator.getStateMachine().clearEscalationFloor();
-					} else if (event.type === "routing_applied" || event.type === "routing_decision") {
-						if (event.effectiveTier) {
-							this.#routingCoordinator.restoreState({ currentTier: event.effectiveTier });
-						}
-					}
-				}
-			}
+		const entry = entries.findLast(
+			entry =>
+				entry.type === "custom" &&
+				entry.customType === "routing_event" &&
+				(entry.data as { type?: string } | undefined)?.type === "routing_family_state",
+		);
+		if (entry?.type === "custom") {
+			const selection = (entry.data as { state?: { modelFamily?: ModelFamilySelection } }).state?.modelFamily;
+			if (
+				selection &&
+				MODEL_FAMILY_IDS.includes(selection.id) &&
+				["utility", "balanced", "frontier"].every(
+					tier => typeof selection.tiers?.[tier as RoutingTier] === "string",
+				)
+			)
+				this.#committedFamily = selection;
 		}
-		if (!foundRoutingState) {
-			this.#modelResolutionSource = this.#initialModelResolutionSource;
-			const hasServiceTierEntry = this.sessionManager
-				.getBranch()
-				.some(entry => entry.type === "service_tier_change");
-			if (!hasServiceTierEntry) {
-				const configuredServiceTier = this.settings?.get("serviceTier");
-				this.agent.serviceTier = configuredServiceTier === "none" ? undefined : configuredServiceTier;
-			}
+		this.#modelResolutionSource = this.#initialModelResolutionSource;
+		if (!entries.some(entry => entry.type === "service_tier_change")) {
+			const configured = this.settings.get("serviceTier");
+			this.agent.serviceTier = configured === "none" ? undefined : configured;
 		}
 	}
 
@@ -10006,7 +9432,7 @@ export class AgentSession {
 			throw new Error("The active session is not the reviewed branch target.");
 		await this.sessionManager.retryPersistence();
 		this.#syncTodoPhasesFromBranch();
-		this.#syncRoutingStateFromBranch();
+		this.#restoreModelFamilyFromBranch();
 		this.agent.sessionId = this.sessionManager.getSessionId();
 
 		// Reload messages from entries (works for both file and in-memory mode)

@@ -3,7 +3,6 @@ import { LITELLM_MODEL_FAMILIES } from "../../routing/litellm-family";
 import {
 	ABLITERATION_FAMILY_ID,
 	completeFamilyReview,
-	formatModelFamily,
 	isLiteLLMFamily,
 	type listModelFamilyProviders,
 	MODEL_FAMILIES,
@@ -11,7 +10,6 @@ import {
 	type ModelFamilyId,
 	type ModelFamilyReview,
 	modelSelector,
-	ROUTING_MODE_LABELS,
 } from "../../routing/model-families";
 import type { AgentSession } from "../../session/agent-session";
 import {
@@ -38,7 +36,6 @@ interface FamilySelectorOptions {
 	scope: readonly string[];
 	scopeUnavailable?: boolean;
 	getStatus: AgentSession["getModelPickerStatus"];
-	getMode: (id: ModelFamilyId) => keyof typeof ROUTING_MODE_LABELS;
 	prepare: (id: ModelFamilyId) => Promise<ModelFamilyReview>;
 	apply: (id: ModelFamilyId, review: ModelFamilyReview) => Promise<void>;
 	onLogin: () => void;
@@ -92,20 +89,13 @@ export class ModelFamilySelectorComponent extends Container {
 		}
 		const { scope, providers } = this.options;
 		const status = this.options.getStatus();
-		const active =
-			status.family && !status.manualPin && !status.familyProblem
-				? formatModelFamily(status.family, status.mode)
-				: status.model
-					? modelSelector(status.model)
-					: "No model selected";
-		const saved =
-			status.savedFamily !== "none" ? MODEL_FAMILIES[status.savedFamily].label : (status.savedModel ?? "Automatic");
-		const summary = [
-			`This conversation · ${active}${status.launchModel ? " · --model" : ""}`,
-			`Saved for new conversations · ${saved}`,
-		];
-		if (status.pending) summary.push("A model family change is pending.");
-		if (status.familyProblem) summary.push(status.familyProblem);
+		const active = status.family ? MODEL_FAMILIES[status.family].label : "No family selected";
+		const saved = status.savedFamily !== "none" ? MODEL_FAMILIES[status.savedFamily].label : "None";
+		const summary =
+			status.family && status.family === status.savedFamily
+				? [`Current and default · ${active}`]
+				: [`Current · ${active}`, `Default · ${saved}`];
+		if (status.pending) summary.push("Model family change pending");
 		if (scope.length) {
 			return this.#renderChoices(
 				width,
@@ -190,9 +180,7 @@ export class ModelFamilySelectorComponent extends Container {
 			: issue
 				? [issue]
 				: this.#assignmentDetails(id, result);
-		// Title, routing mode, divider and borders take five lines. The two
-		// footer lines preserve both the action and the paging cue on a short pane.
-		const purpose = height >= 8 ? `Routing mode · ${ROUTING_MODE_LABELS[this.options.getMode(id)]}` : "";
+		const purpose = "Preview";
 		const available = height - (purpose ? 5 : 4) - 2;
 		const page = this.#details.render(rows, inner, available);
 		const pageKeys = `${selectorKeys("pageUp")}/${selectorKeys("pageDown")}`;
@@ -215,33 +203,15 @@ export class ModelFamilySelectorComponent extends Container {
 
 	#assignmentDetails(id: ModelFamilyId, review: ModelFamilyReview | undefined): string[] {
 		if (!review) return [];
-		const anthropic = id === "litellm/anthropic";
-		const abliteration = id === ABLITERATION_FAMILY_ID;
 		const tasks = {
-			balanced: anthropic
-				? "Answer ordinary and quick requests"
-				: abliteration
-					? "Answer ordinary requests and turns with images"
-					: "Answer ordinary requests",
-			utility: anthropic ? "Classify intent when needed" : "Handle quick requests and classify intent",
-			frontier: "Handle complex turns",
-			plan: abliteration ? "Plan text-only work" : "Plan work",
+			balanced: id === ABLITERATION_FAMILY_ID ? "Balanced · Lookups and images" : "Balanced · Lookups",
+			utility: "Utility · Classification and brief answers",
+			frontier: "Frontier · Comparisons and planning",
 		};
-		const rows = (["balanced", "utility", "frontier", "plan"] as const).flatMap(tier => {
-			const model =
-				tier === "plan"
-					? (review.plan ?? (isLiteLLMFamily(id) ? review.models.frontier : undefined))
-					: review.models[tier];
-			if (tier === "plan" && !model) return [];
-			const tierName =
-				tier === "plan"
-					? ""
-					: isLiteLLMFamily(id)
-						? `${LITELLM_MODEL_FAMILIES[id].tiers[tier]} · `
-						: abliteration
-							? `${{ utility: "Utility", balanced: "Balanced", frontier: "Frontier" }[tier]} · `
-							: "";
-			const unqualified = tier !== "plan" && review.unavailable?.includes(tier);
+		const rows = (["balanced", "utility", "frontier"] as const).flatMap(tier => {
+			const model = review.models[tier];
+			const tierName = isLiteLLMFamily(id) ? `${LITELLM_MODEL_FAMILIES[id].tiers[tier]} · ` : "";
+			const unqualified = review.unavailable?.includes(tier);
 			return [
 				`${tierName}${tasks[tier]}${review.fallback?.includes(tier) ? " · Uses default" : ""}`,
 				model
@@ -249,7 +219,6 @@ export class ModelFamilySelectorComponent extends Container {
 					: "No qualified route",
 			];
 		});
-		if (abliteration) rows.push("Plan with images uses the Balanced assignment.");
 		if (review.fallback?.length) rows.unshift("Reduced coverage · Some tasks use the approved default.");
 		return rows;
 	}

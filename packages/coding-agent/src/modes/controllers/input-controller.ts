@@ -338,7 +338,7 @@ export class InputController {
 				if (!originalDraft?.attachments.length && (text === "." || text === "c")) {
 					const block = this.ctx.getModelPromptBlock();
 					if (block) {
-						this.ctx.showWarning(block);
+						this.ctx.ui.requestRender();
 						if (originalDraft) await this.restoreImageDraft(originalDraft);
 						else this.ctx.editor.setText(submittedText);
 						return;
@@ -423,7 +423,7 @@ export class InputController {
 					if (skillPath) {
 						const block = this.ctx.getModelPromptBlock();
 						if (block) {
-							this.ctx.showWarning(block);
+							this.ctx.ui.requestRender();
 							if (originalDraft) await this.restoreImageDraft(originalDraft);
 							else this.ctx.editor.setText(submittedText);
 							return;
@@ -504,10 +504,10 @@ export class InputController {
 				const slashName = slashResult === false && text.startsWith("/") ? text.slice(1).split(/\s+/, 1)[0] : "";
 				const registeredSlash = this.#registeredSlashCommands.has(slashName) ? slashName : undefined;
 				const extensionCommand = slashName && runner?.getCommand?.(slashName);
-				const block = assistantInput || extensionCommand ? undefined : this.ctx.getModelPromptBlock();
+				const block = extensionCommand ? undefined : this.ctx.getModelPromptBlock();
 				if (block) {
 					this.ctx.session.endAIAssistantCarryover();
-					this.ctx.showWarning(block);
+					this.ctx.ui.requestRender();
 					if (originalDraft) await this.restoreImageDraft(originalDraft);
 					else this.ctx.editor.setText(submittedText);
 					return;
@@ -652,7 +652,7 @@ export class InputController {
 		const historyCwd = this.ctx.editor.historyScope?.cwd;
 		const block = this.ctx.getModelPromptBlock();
 		if (block) {
-			this.ctx.showWarning(block);
+			this.ctx.ui.requestRender();
 			return;
 		}
 		if (!this.ctx.imageDraft) {

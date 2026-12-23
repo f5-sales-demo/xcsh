@@ -1,6 +1,6 @@
 import * as os from "node:os";
 import type { Agent, AgentMessage, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
-import type { AssistantMessage, ImageContent, Message, Model, UsageReport } from "@f5-sales-demo/pi-ai";
+import type { AssistantMessage, ImageContent, Message, UsageReport } from "@f5-sales-demo/pi-ai";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import {
 	Container,
@@ -31,7 +31,7 @@ import {
 	loadSlashCommands,
 } from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
-import { formatModelFamily } from "../routing/model-families";
+import { MODEL_FAMILIES } from "../routing/model-families";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
 import type { TenantContextSelection } from "../services/tenant-session";
 import { ContextService, type TokenValidationResult } from "../services/xcsh-context";
@@ -60,11 +60,11 @@ import {
 	submittedImageDisplaySources,
 	submittedImageSourceRecords,
 } from "./components/image-source-records";
-import { hasUsablePickerModel } from "./components/model-selector";
 import { getPlanReviewContext, PlanReviewComponent } from "./components/plan-review";
 import type { PythonExecutionComponent } from "./components/python-execution";
 import {
 	modelPromptBlock,
+	renderModelSetup,
 	StartupContextGuidance,
 	StartupGuidance,
 	StartupModelBanner,
@@ -410,17 +410,19 @@ export class InteractiveMode implements InteractiveModeContext {
 			startup.addChild(new Spacer(1));
 		}
 
+		const modelState = () => this.#startupBannerState();
+		this.#startupGuidance = new StartupGuidance(
+			() => (this.editor.focused ? modelState() : undefined),
+			startupContext,
+			startupQuiet ? undefined : () => namespaces.guidance,
+		);
+		if (this.session.messages.some(message => message.role === "assistant")) this.finishStartupGuidance();
 		if (!startupQuiet) {
-			const modelState = () => this.#startupBannerState();
-			this.#startupGuidance = new StartupGuidance(
-				() => (this.editor.focused ? modelState() : undefined),
-				startupContext,
-				() => namespaces.guidance,
-			);
-			if (this.session.messages.some(message => message.role === "assistant")) this.finishStartupGuidance();
 			startup.addChild(new Spacer(1));
 			startup.addChild(new WelcomeComponent(this.#version));
-			startup.addChild(new StartupModelBanner(modelState));
+			startup.addChild(
+				new StartupModelBanner(() => (this.#selectorController.modelSelectorOpen ? undefined : modelState())),
+			);
 			startup.addChild(this.#startupGuidance);
 			startup.addChild(new Spacer(1));
 		}
@@ -465,6 +467,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.ui.addChild(this.btwContainer);
 		this.ui.addChild(this.statusLine); // Only renders hook statuses (main status in editor border)
 		this.ui.addChild(this.hookWidgetContainerAbove);
+		this.ui.addChild({
+			invalidate() {},
+			render: width => (this.editor.focused ? renderModelSetup(width, modelState()) : []),
+		});
 		this.ui.addChild(this.imageDraft);
 		this.ui.addChild(this.editorContainer);
 		this.ui.addChild(this.hookWidgetContainerBelow);
@@ -590,53 +596,18 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	#startupBannerState(): StartupModelState {
-		const { model, family, mode, manualPin, familyProblem, thinkingLevel, fastMode } =
-			this.session.getModelPickerStatus();
-		const usableModel =
-			familyProblem && model && !this.session.modelRegistry.isModelAvailable(model) ? undefined : model;
-		const state = this.#startupModelState(usableModel);
-		if (state.state !== "ready") return state;
-		return {
-			...state,
-			thinkingLevel,
-			fastMode,
-			familyLabel: family && !manualPin && !familyProblem ? formatModelFamily(family, mode) : undefined,
-		};
-	}
-
-	#startupModelState(model: Model | undefined): StartupModelState {
-		if (model && this.hasActiveLlmProvider(model)) {
-			return {
-				state: "ready",
-				model,
-				thinkingLevel: this.session.thinkingLevel,
-				fastMode: this.session.isFastModeEnabled(),
-			};
+		const { family, familyDiscovering, familyProblem, familyAction } = this.session.getModelPickerStatus();
+		if (family) {
+			const { name, connection } = MODEL_FAMILIES[family];
+			return { state: "ready", familyLabel: name, connection };
 		}
-		const registry = this.session.modelRegistry;
-		if (model && registry.getProviderAccessState(model.provider).status === "reauth-required")
-			return { state: "connect" };
-		if (this.session.startupModelReady) return { state: "discovering" };
-		if (hasUsablePickerModel(registry, this.settings.get("modelProviderAllowlist"), this.session.scopedModels)) {
-			return { state: "choose" };
-		}
-		if (registry.backgroundRefreshPending) return { state: "discovering" };
-		const allowed = this.settings.get("modelProviderAllowlist");
-		if (
-			registry
-				.getProviderInventory()
-				.some(
-					provider =>
-						(!allowed.length || allowed.includes(provider)) &&
-						registry.getProviderAccessState(provider).selectable,
-				)
-		)
-			return { state: "choose" };
+		if (familyDiscovering) return { state: "discovering" };
+		if (familyProblem) return { state: "recover", problem: familyProblem, action: familyAction ?? "/model" };
 		return { state: "connect" };
 	}
 
 	getModelPromptBlock(): string | undefined {
-		return modelPromptBlock(this.#startupModelState(this.session.model));
+		return modelPromptBlock(this.#startupBannerState());
 	}
 
 	finishStartupGuidance(): void {

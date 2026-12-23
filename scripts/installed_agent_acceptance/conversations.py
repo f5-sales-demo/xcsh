@@ -43,7 +43,11 @@ from .conversation_fixture import (
     workspace_files,
 )
 from .credentials import credential_is_absent
-from .profiles import make_profile, namespace_command, session_files
+from .profiles import (
+    make_profile,
+    namespace_command,
+    session_files,
+)
 from .quota import configure_litellm, current_messages
 from .terminal import Terminal
 from .xc_api_cases import (
@@ -275,7 +279,7 @@ class ConversationRun:
             family=self.case.family,
             backend="litellm" if self.model else self.options.backend,
             model=self.model
-            or ("claude-sonnet-4-5" if self.scripted else "gpt-6.1-sol"),
+            or ("litellm/anthropic" if self.scripted else "gpt-6.1-sol"),
             result="fail",
             turns=[],
             teardown=False,
@@ -402,6 +406,7 @@ class ConversationRun:
             "deterministic" if self.model else self.options.backend,
             self.options.tls,
             self.options.token,
+            scripted_family=self.scripted,
         )
         index = args.index("--tools")
         if isinstance(self.fixture, CatalogFixture):

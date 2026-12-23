@@ -69,7 +69,6 @@ async function harness(options?: { persistentSession?: boolean; codexEndpoint?: 
 	}
 	const settings = await Settings.init({ cwd: dir, agentDir: dir });
 	settings.set("modelRoles", { default: "anthropic/claude-sonnet-4-5:low" });
-	settings.set("routing.mode", "auto");
 	settings.set("compaction.enabled", false);
 	settings.set("retry.enabled", false);
 	await settings.flush({ throwOnError: true });
@@ -256,7 +255,6 @@ test("resume restores a conversation selection made before its first request", a
 	expect(await Bun.file(sessionFile!).exists()).toBe(true);
 	const reopenedManager = await SessionManager.open(sessionFile!);
 	expect(reopenedManager.buildSessionContext().models.default).toBe("google-vertex/gemini-2.5-pro");
-	expect(JSON.stringify(reopenedManager.getEntries())).toContain("user_model_pin");
 	await reopenedManager.close();
 	const resumed = new AgentSession({
 		agent: new Agent({ initialState: { model: models[1], tools: [], messages: [], systemPrompt: "Test" } }),
@@ -264,7 +262,6 @@ test("resume restores a conversation selection made before its first request", a
 		sessionManager: session.sessionManager,
 		modelRegistry: session.modelRegistry,
 	});
-	expect(resumed.getRoutingState().manualPin).toBe("google-vertex/gemini-2.5-pro");
 	await resumed.dispose();
 });
 
@@ -315,9 +312,8 @@ test("role saves preserve a concurrently written sibling role", async () => {
 	});
 });
 
-test("session persistence failure restores the previous active model and routing pin", async () => {
+test("session persistence failure restores the previous active model", async () => {
 	const { session, models } = await harness();
-	const previousPin = session.getRoutingState().manualPin;
 	const flush = vi.spyOn(session.sessionManager, "flush").mockRejectedValueOnce(new Error("session disk full"));
 	await expect(
 		applyModelSelection(session, {
@@ -328,7 +324,6 @@ test("session persistence failure restores the previous active model and routing
 		}),
 	).rejects.toThrow("session disk full");
 	expect(session.model).toBe(models[0]);
-	expect(session.getRoutingState().manualPin).toBe(previousPin);
 	flush.mockRestore();
 });
 

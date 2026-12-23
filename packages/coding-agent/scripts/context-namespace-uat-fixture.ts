@@ -16,6 +16,7 @@ export const credentials = {
 	rotated: "fixture-rotated-key",
 };
 export const modelIds = ["west-text", "east-text"];
+export const startupModelIds = ["gpt-6-luna", "gpt-5.6-terra", "gpt-6.2-sol"];
 export const modelKey = "fixture-model-key";
 export const startupTranscriptToolPath = "/api/config/namespaces/default/http_loadbalancers/fixture-web";
 
@@ -74,16 +75,17 @@ export function namespaceFixture(cert: string, key: string) {
 		async fetch(request: Request) {
 			const url = new URL(request.url);
 			if (url.pathname.startsWith("/v1/")) {
+				const availableModels = options.startupTranscript ? startupModelIds : modelIds;
 				if (request.headers.get("authorization") !== `Bearer ${modelKey}`)
 					return new Response(null, { status: 401 });
 				if (request.method === "GET" && url.pathname === "/v1/models") {
 					modelRequests.push({ method: request.method, path: url.pathname });
-					return Response.json({ object: "list", data: modelIds.map(id => ({ id, object: "model" })) });
+					return Response.json({ object: "list", data: availableModels.map(id => ({ id, object: "model" })) });
 				}
 				if (request.method === "POST" && url.pathname === "/v1/chat/completions") {
 					const { model, messages } = (await request.json()) as { model: string; messages: { role: string }[] };
 					modelRequests.push({ method: request.method, path: url.pathname, model });
-					if (!modelIds.includes(model)) return new Response(null, { status: 400 });
+					if (!availableModels.includes(model)) return new Response(null, { status: 400 });
 					if (options.startupTranscript && !messages.some(message => message.role === "tool")) {
 						const toolCall = {
 							index: 0,

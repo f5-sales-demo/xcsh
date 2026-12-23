@@ -25,19 +25,14 @@ function makeSession(opts: {
 	thinkingLevel?: ThinkingLevel;
 }) {
 	let modelRoles: Record<string, string> = { vision: "google/vision" };
-	let routingProfile: "none" | "anthropic" | "google-antigravity" | "openai-codex" = "none";
-	let routingMode: "off" | "shadow" | "auto" = "auto";
 	const session: any = {
 		model: opts.model,
 		thinkingLevel: opts.thinkingLevel ?? ThinkingLevel.High,
 		modelRegistry: { getAll: () => opts.models },
 		settings: {
 			getModelRoles: () => modelRoles,
-			get: (key: string) => (key === "routing.mode" ? routingMode : routingProfile),
 			set: (key: string, value: any) => {
 				if (key === "modelRoles") modelRoles = value;
-				if (key === "routing.profile") routingProfile = value;
-				if (key === "routing.mode") routingMode = value;
 			},
 		},
 	};
@@ -60,8 +55,6 @@ function makeSession(opts: {
 		setModelTemporary,
 		setThinkingLevel,
 		getModelRoles: () => modelRoles,
-		getRoutingProfile: () => routingProfile,
-		getRoutingMode: () => routingMode,
 		getThinkingLevel: () => session.thinkingLevel,
 	};
 }
@@ -241,7 +234,7 @@ describe("formatLoginThinkingState", () => {
 
 describe("applyOAuthLoginModel", () => {
 	it("persists Gemini 3.6 Flash High after Google Antigravity login", async () => {
-		const { session, setModel, setThinkingLevel, getModelRoles, getRoutingProfile } = makeSession({
+		const { session, setModel, setThinkingLevel, getModelRoles } = makeSession({
 			model: M("gpt-6.1-sol"),
 			models: [
 				M("gemini-3.6-flash-high", "google-antigravity"),
@@ -257,12 +250,7 @@ describe("applyOAuthLoginModel", () => {
 			thinkingLevel: ThinkingLevel.High,
 		});
 		expect(setThinkingLevel).not.toHaveBeenCalled();
-		expect(getModelRoles()).toMatchObject({
-			default: "google-antigravity/gemini-3.6-flash-high:high",
-			plan: "google-antigravity/gemini-3.1-pro-high-vertex:high",
-			vision: "google/vision",
-		});
-		expect(getRoutingProfile()).toBe("google-antigravity");
+		expect(getModelRoles()).toEqual({ vision: "google/vision" });
 	});
 
 	it("does not apply the generic Gemini profile after enterprise login", async () => {
@@ -295,7 +283,7 @@ describe("applyOAuthLoginModel", () => {
 	});
 
 	it("does not apply a subscription profile from stale entitlement discovery", async () => {
-		const { session, setModel, getModelRoles, getRoutingProfile, getRoutingMode } = makeSession({
+		const { session, setModel, getModelRoles } = makeSession({
 			models: [
 				M("gemini-3.6-flash-high", "google-antigravity"),
 				M("gemini-3.1-pro-high-vertex", "google-antigravity"),
@@ -308,12 +296,10 @@ describe("applyOAuthLoginModel", () => {
 		expect(result).toBeUndefined();
 		expect(setModel).not.toHaveBeenCalled();
 		expect(getModelRoles()).toEqual({ vision: "google/vision" });
-		expect(getRoutingProfile()).toBe("none");
-		expect(getRoutingMode()).toBe("auto");
 	});
 
-	it("applies the complete Anthropic subscription profile with exact discovered IDs", async () => {
-		const { session, setModel, getModelRoles, getRoutingProfile, getRoutingMode } = makeSession({
+	it("applies the discovered Anthropic default", async () => {
+		const { session, setModel, getModelRoles } = makeSession({
 			model: M("gpt-6.1-sol"),
 			models: [
 				M("claude-haiku-5-5-20261007", "anthropic"),
@@ -338,20 +324,12 @@ describe("applyOAuthLoginModel", () => {
 			selector: "anthropic/claude-sonnet-5-5",
 			thinkingLevel: ThinkingLevel.Medium,
 		});
-		expect(getModelRoles()).toMatchObject({
-			smol: "anthropic/latest-haiku:low",
-			default: "anthropic/latest-sonnet:medium",
-			slow: "anthropic/latest-opus:high",
-			plan: "anthropic/latest-opus:high",
-			vision: "google/vision",
-		});
-		expect(getRoutingProfile()).toBe("anthropic");
-		expect(getRoutingMode()).toBe("off");
+		expect(getModelRoles()).toEqual({ vision: "google/vision" });
 	});
 
 	it("keeps the prior state when Anthropic inventory is stale or incomplete", async () => {
 		const previousModel = M("existing", "openai");
-		const { session, setModel, getModelRoles, getRoutingProfile, getRoutingMode } = makeSession({
+		const { session, setModel, getModelRoles } = makeSession({
 			model: previousModel,
 			models: [M("claude-haiku-5-5", "anthropic"), M("claude-opus-5-5", "anthropic")],
 		});
@@ -364,12 +342,10 @@ describe("applyOAuthLoginModel", () => {
 		expect(session.model).toBe(previousModel);
 		expect(setModel).not.toHaveBeenCalled();
 		expect(getModelRoles()).toEqual({ vision: "google/vision" });
-		expect(getRoutingProfile()).toBe("none");
-		expect(getRoutingMode()).toBe("auto");
 	});
 
-	it("applies the complete OpenAI Codex subscription profile", async () => {
-		const { session, setModel, getModelRoles, getRoutingProfile, getRoutingMode } = makeSession({
+	it("applies the discovered OpenAI Codex default", async () => {
+		const { session, setModel, getModelRoles } = makeSession({
 			model: undefined,
 			models: [
 				M("gpt-6-luna", "openai-codex"),
@@ -390,19 +366,12 @@ describe("applyOAuthLoginModel", () => {
 			selector: "openai-codex/gpt-6.1-sol",
 			thinkingLevel: ThinkingLevel.Medium,
 		});
-		expect(getModelRoles()).toMatchObject({
-			smol: "openai-codex/gpt-6-luna:low",
-			default: "openai-codex/latest-sol:medium",
-			slow: "openai-codex/latest-sol:high",
-			plan: "openai-codex/latest-sol:high",
-		});
-		expect(getRoutingProfile()).toBe("openai-codex");
-		expect(getRoutingMode()).toBe("off");
+		expect(getModelRoles()).toEqual({ vision: "google/vision" });
 	});
 
-	it("leaves model, roles, routing, and profile intact when Sol is missing", async () => {
+	it("leaves the model and roles unchanged when Sol is missing", async () => {
 		const previousModel = M("existing", "anthropic");
-		const { session, setModel, getModelRoles, getRoutingProfile, getRoutingMode } = makeSession({
+		const { session, setModel, getModelRoles } = makeSession({
 			model: previousModel,
 			models: [M("gpt-6-luna", "openai-codex"), M("gpt-5.6-terra", "openai-codex")],
 		});
@@ -411,13 +380,11 @@ describe("applyOAuthLoginModel", () => {
 		expect(session.model).toBe(previousModel);
 		expect(setModel).not.toHaveBeenCalled();
 		expect(getModelRoles()).toEqual({ vision: "google/vision" });
-		expect(getRoutingProfile()).toBe("none");
-		expect(getRoutingMode()).toBe("auto");
 	});
 
-	it("leaves the OpenAI profile intact when authenticated discovery is stale", async () => {
+	it("preserves the prior model when authenticated discovery is stale", async () => {
 		const previousModel = M("existing", "anthropic");
-		const { session, setModel, getModelRoles, getRoutingProfile, getRoutingMode } = makeSession({
+		const { session, setModel, getModelRoles } = makeSession({
 			model: previousModel,
 			models: [
 				M("gpt-6-luna", "openai-codex"),
@@ -431,22 +398,19 @@ describe("applyOAuthLoginModel", () => {
 		expect(session.model).toBe(previousModel);
 		expect(setModel).not.toHaveBeenCalled();
 		expect(getModelRoles()).toEqual({ vision: "google/vision" });
-		expect(getRoutingProfile()).toBe("none");
-		expect(getRoutingMode()).toBe("auto");
 	});
 
-	it("rolls roles and routing back when the Terra model cannot be persisted", async () => {
+	it("rolls the model and roles back when the Terra model cannot be persisted", async () => {
 		const previousModel = M("existing", "anthropic");
-		const { session, setModelTemporary, getModelRoles, getRoutingProfile, getRoutingMode, getThinkingLevel } =
-			makeSession({
-				model: previousModel,
-				thinkingLevel: ThinkingLevel.Low,
-				models: [
-					M("gpt-6-luna", "openai-codex"),
-					M("gpt-5.6-terra", "openai-codex"),
-					M("gpt-6.1-sol", "openai-codex"),
-				],
-			});
+		const { session, setModelTemporary, getModelRoles, getThinkingLevel } = makeSession({
+			model: previousModel,
+			thinkingLevel: ThinkingLevel.Low,
+			models: [
+				M("gpt-6-luna", "openai-codex"),
+				M("gpt-5.6-terra", "openai-codex"),
+				M("gpt-6.1-sol", "openai-codex"),
+			],
+		});
 		(session as any).setModel = vi.fn(async (model: { id: string; provider: string }) => {
 			session.model = model;
 			session.thinkingLevel = ThinkingLevel.Medium;
@@ -458,42 +422,5 @@ describe("applyOAuthLoginModel", () => {
 		expect(getThinkingLevel()).toBe(ThinkingLevel.Low);
 		expect(setModelTemporary).toHaveBeenCalledWith(previousModel, ThinkingLevel.Low);
 		expect(getModelRoles()).toEqual({ vision: "google/vision" });
-		expect(getRoutingProfile()).toBe("none");
-		expect(getRoutingMode()).toBe("auto");
-	});
-
-	it("rolls the complete Anthropic profile back when settings persistence fails", async () => {
-		const previousModel = M("existing", "openai");
-		const { session, setModel, getModelRoles, getRoutingProfile, getRoutingMode, getThinkingLevel } = makeSession({
-			model: previousModel,
-			thinkingLevel: ThinkingLevel.Low,
-			models: [
-				M("claude-haiku-5-5", "anthropic"),
-				M("claude-sonnet-5-5", "anthropic"),
-				M("claude-opus-5-5", "anthropic"),
-			],
-		});
-		(session.modelRegistry as any).getProviderDiscoveryState = () => ({
-			status: "ok",
-			stale: false,
-			models: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
-		});
-		const persist = session.settings.set;
-		let failed = false;
-		session.settings.set = (key: string, value: unknown) => {
-			if (key === "routing.profile" && !failed) {
-				failed = true;
-				throw new Error("settings persistence failed");
-			}
-			persist(key, value);
-		};
-
-		await expect(applyOAuthLoginModel(session as never, "anthropic")).rejects.toThrow("settings persistence failed");
-		expect(setModel).not.toHaveBeenCalled();
-		expect(session.model).toBe(previousModel);
-		expect(getThinkingLevel()).toBe(ThinkingLevel.Low);
-		expect(getModelRoles()).toEqual({ vision: "google/vision" });
-		expect(getRoutingProfile()).toBe("none");
-		expect(getRoutingMode()).toBe("auto");
 	});
 });

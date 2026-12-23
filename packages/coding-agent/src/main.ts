@@ -91,6 +91,7 @@ import { createTenantSessionBinding, sameTenantSessionBinding } from "./services
 import { ContextService } from "./services/xcsh-context";
 import { deriveTenantEnv } from "./services/xcsh-env";
 import type { AgentSession } from "./session/agent-session";
+import { ModelFamilyRequiredError } from "./session/agent-session";
 import { resolveResumableSession, SessionManager } from "./session/session-manager";
 import { profileDump, profileMark } from "./startup-profile";
 import { resolvePromptInput } from "./system-prompt";
@@ -178,8 +179,9 @@ export async function submitInteractiveInput(
 		});
 	} catch (error: unknown) {
 		await mode.restoreFailedSubmission?.(input);
-		const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
-		mode.showError(errorMessage);
+		if (!(error instanceof ModelFamilyRequiredError)) {
+			mode.showError(error instanceof Error ? error.message : "Unknown error occurred");
+		}
 	} finally {
 		try {
 			await mode.saveSubmittedImageSources?.(input);
@@ -333,8 +335,8 @@ async function runInteractiveMode(
 				);
 			} else await session.prompt(initialInput.text, { images: initialInput.images });
 		} catch (error: unknown) {
-			const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
-			mode.showError(errorMessage);
+			if (error instanceof ModelFamilyRequiredError) mode.editor.setText(initialInput.text);
+			else mode.showError(error instanceof Error ? error.message : "Unknown error occurred");
 		}
 	}
 
@@ -342,8 +344,9 @@ async function runInteractiveMode(
 		try {
 			await session.prompt(message);
 		} catch (error: unknown) {
-			const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
-			mode.showError(errorMessage);
+			if (error instanceof ModelFamilyRequiredError)
+				mode.editor.setText([mode.editor.getText(), message].filter(Boolean).join("\n\n"));
+			else mode.showError(error instanceof Error ? error.message : "Unknown error occurred");
 		}
 	}
 	initialInput.text = undefined;
@@ -1040,6 +1043,13 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	const smolModel = parsedArgs.smol ?? $env.PI_SMOL_MODEL;
 	const slowModel = parsedArgs.slow ?? $env.PI_SLOW_MODEL;
 	const planModel = parsedArgs.plan ?? $env.PI_PLAN_MODEL;
+	if (
+		isInteractive &&
+		(parsedArgs.model || parsedArgs.provider || parsedArgs.models || smolModel || slowModel || planModel)
+	) {
+		process.stderr.write("Use /model to choose a family in an interactive session.\n");
+		process.exit(1);
+	}
 	if (smolModel || slowModel || planModel) {
 		settings.overrideModelRoles({
 			smol: smolModel,
@@ -1060,7 +1070,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	);
 
 	let scopedModels: ScopedModel[] = [];
-	const modelPatterns = parsedArgs.models ?? settings.get("enabledModels");
+	const modelPatterns = isInteractive ? undefined : (parsedArgs.models ?? settings.get("enabledModels"));
 	const modelMatchPreferences = {
 		usageOrder: settings.getStorage()?.getModelUsageOrder(),
 	};
@@ -1265,12 +1275,12 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		authStorage.setRuntimeApiKey(session.model.provider, parsedArgs.apiKey);
 	}
 
-	if (modelFallbackMessage && !(isInteractive && modelFallbackMessage.startsWith("No models available."))) {
+	if (modelFallbackMessage && !isInteractive) {
 		notifs.push({ kind: "warn", message: modelFallbackMessage });
 	}
 
 	const modelRegistryError = modelRegistry.getError();
-	if (modelRegistryError) {
+	if (modelRegistryError && !isInteractive) {
 		notifs.push({ kind: "error", message: modelRegistryError.message });
 	}
 

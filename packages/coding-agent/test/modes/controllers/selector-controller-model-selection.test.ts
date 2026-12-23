@@ -13,7 +13,6 @@ import { prepareModelSelection } from "../../../src/modes/controllers/model-sele
 import { SelectorController } from "../../../src/modes/controllers/selector-controller";
 import { initTheme } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
-import { RoutingCoordinator } from "../../../src/routing/coordinator";
 import type { AgentSession } from "../../../src/session/agent-session";
 
 beforeAll(() => initTheme());
@@ -68,7 +67,6 @@ test("Abliteration selection resolves the exact route and refuses an unavailable
 		thinking: createThinkingConfig(["none", "low", "high", "max"], "effort", "max"),
 	} as Model;
 	const alternate = { ...model, ...ABLITERATION_ROUTES.abliteration, provider: "abliteration" } as Model;
-	const routingCoordinator = new RoutingCoordinator();
 	let selectable = true;
 	const session = {
 		settings: Settings.isolated({ modelRoles: { default: "litellm/default:medium", smol: "litellm/fast:low" } }),
@@ -78,7 +76,6 @@ test("Abliteration selection resolves the exact route and refuses an unavailable
 			getProviderAccessState: (provider: string) => ({ selectable: provider === alternate.provider || selectable }),
 		},
 		scopedModels: [],
-		getRoutingState: () => routingCoordinator.getStateMachine().getState(),
 	} as unknown as AgentSession;
 	const selector = `${model.provider}/${model.id}`;
 	const choice = { scope: "conversation" as const, model, selector, thinkingLevel: ThinkingLevel.Off };

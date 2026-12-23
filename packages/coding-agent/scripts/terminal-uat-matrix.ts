@@ -9,7 +9,6 @@ if (
 	(args.length === 1 &&
 		![
 			"--force-fixture",
-			"--route-fixture",
 			"--plan-fixture",
 			"--export-fixture",
 			"--publication-fixture",
@@ -30,7 +29,7 @@ if (
 		].includes(args[0]))
 )
 	throw new Error(
-		"Usage: terminal-uat-matrix.ts [--force-fixture|--route-fixture|--plan-fixture|--export-fixture|--publication-fixture|--copy-fixture|--memory-fixture|--compact-fixture|--reload-plugins-fixture|--background-fixture|--exit-fixture|--browser-fixture|--reports-fixture|--foundation-fixture|--plugin-fixture|--inventories-fixture|--sessions-fixture|--resources-fixture|--connections-fixture]",
+		"Usage: terminal-uat-matrix.ts [--force-fixture|--plan-fixture|--export-fixture|--publication-fixture|--copy-fixture|--memory-fixture|--compact-fixture|--reload-plugins-fixture|--background-fixture|--exit-fixture|--browser-fixture|--reports-fixture|--foundation-fixture|--plugin-fixture|--inventories-fixture|--sessions-fixture|--resources-fixture|--connections-fixture]",
 	);
 const fixture =
 	args[0] === "--connections-fixture"
@@ -67,11 +66,9 @@ const fixture =
 																	? "memory-actions"
 																	: args[0] === "--plan-fixture"
 																		? "plan-mode"
-																		: args[0] === "--route-fixture"
-																			? "route-mode"
-																			: args.length
-																				? "force-read"
-																				: "memory-fast";
+																		: args.length
+																			? "force-read"
+																			: "memory-fast";
 const output = await mkdtemp(join(tmpdir(), "xcsh-terminal-matrix-"));
 const runs: Array<Record<string, unknown>> = [];
 console.log(`Matrix evidence: ${output}`);

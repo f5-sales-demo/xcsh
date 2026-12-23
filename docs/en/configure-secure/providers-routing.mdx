@@ -1,6 +1,6 @@
 ---
 title: "Configure providers and model routing"
-description: "Select models directly or map default, smol, slow, and plan roles."
+description: "Choose an interactive model family or run an exact model headlessly."
 sidebar:
   order: 3
   label: "Providers and models"
@@ -30,13 +30,9 @@ the key against the project catalog. You can also set `ABLITERATION_API_KEY` or 
 `ABLIT_KEY`. When both are set, xcsh uses `ABLITERATION_API_KEY`. `/logout abliteration` removes
 the stored key. Clear the environment variables separately if you configured them.
 
-The **Abliteration** tab in `/model` shows one row per current model that is ready and unlocked in your project.
-Select a model to see its reasoning choices and selected connection. For a new choice, start
-with **High** for multi-step work. xcsh prefers the available active or saved connection, then
-**Standard · Chat Completions**. Open **Advanced connection options…** on the reasoning screen
-to choose **Responses** for OpenAI Responses compatibility or **Messages** for native web fetch
-and input-token counting. The review shows the exact route and reasoning before you apply it.
-Use a provider-qualified model ID to select a route in the CLI.
+Open **Abliteration** in `/model` to review the project's qualified Chat Completions assignments.
+Use an exact headless model selector for the Responses and Messages connections. Messages
+supports native web fetch and input-token counting.
 
 The three current models below passed live checks on all three routes. [Abliteration model catalog](https://docs.abliteration.ai/models)
 
@@ -54,7 +50,7 @@ The three current models below passed live checks on all three routes. [Ablitera
 
 ```bash
 xcsh --list-models abliteration
-xcsh --model abliteration-responses/abliterated-model-large-v2
+xcsh --model abliteration-responses/abliterated-model-large-v2 --print "Explain DNS TTL."
 ```
 
 All three routes support streaming, function tools, structured output, and images on models that
@@ -74,44 +70,36 @@ Run `xcsh --list-models <PROVIDER>`, then pass one returned name to `--model`. E
 
 ## How do I choose a model family?
 
-Open `/model` or press Ctrl+L. The picker shows **This conversation**, **Saved for new
-conversations**, and your configured providers with supported families. Select **LiteLLM** to choose
-**Anthropic** or **OpenAI**. Select **ChatGPT Plus/Pro** or **Abliteration** to review that family directly.
-Use **Open /login** to add or reconnect a provider. After sign-in, Escape keeps the connection
-and the previous model selection. Alt+P, Ctrl+P, and Ctrl+Shift+P also open the family picker.
+Open `/model` or press Ctrl+L. The picker shows your current and saved default families.
+Select **LiteLLM** to review Anthropic or OpenAI, or **ChatGPT Plus/Pro** to review its OpenAI
+family. Select **Abliteration** for the project's Chat Completions family. The welcome line shows the committed family and connection. Use **Open /login** to
+add or reconnect a provider.
 
-Review the task assignments and transports, then choose **Apply to this conversation and save as
-default**. xcsh checks the routes again, waits for an active turn to finish, and saves the
-selection. Fresh conversations resolve the saved family against the current catalog.
-Resumed conversations use their committed assignments.
+Choose **Apply to this conversation and save as default** after reviewing the model assignments.
+If a turn is in progress, xcsh saves and applies the selection after it finishes. Fresh
+conversations use the qualified saved default and resumed conversations restore their
+committed family. If that choice is unavailable, xcsh checks the connected providers. It saves
+a sole qualified family automatically or opens the choice to you with `/model`.
 
-- **LiteLLM Anthropic** uses Anthropic Messages through the gateway. Sonnet answers ordinary and
-  quick requests, Opus handles complex work and planning, and Haiku classifies intent when
-  needed. Direct Anthropic API credentials are managed separately in `/login`.
-- **LiteLLM OpenAI** assigns quick requests to Luna, ordinary requests to Terra, and complex
-  work and planning to Sol.
-- **ChatGPT Plus/Pro** uses the signed-in `openai-codex` provider. It requires an entitled Sol
-  route for the approved default. If optional assignments are unavailable, the review shows
-  which tasks use the default.
+Holmes validates supported lookups before it chooses the answer model. It uses the balanced
+tier for single lookups and linked health checks, frontier for comparisons, and utility for
+brief orientation. Eligible paraphrases can use one utility classification call. A missing
+namespace prompts one question before xcsh reads the resource.
 
-- **Abliteration** uses three distinct models from the selected project's live catalog. Flash v2
-  handles ordinary turns and turns with images. Large v2 handles complex text and text-only
-  planning. Flash v2 also handles planning when the retained conversation includes images.
+- **Anthropic · LiteLLM** assigns Haiku, Sonnet, and Opus to utility, balanced, and frontier.
+- **OpenAI · LiteLLM** assigns Luna, Terra, and Sol to utility, balanced, and frontier.
+- **OpenAI · ChatGPT Plus/Pro** uses the signed-in subscription. Sol is the approved default.
+  The preview shows when an optional assignment uses that default.
+- **Abliteration · Chat Completions** uses Flash for utility, Flash v2 for balanced turns and images,
+  and Large v2 for comparisons and text-only planning.
 
-Use `/route status`, `/route off`, `/route shadow`, or `/route auto` to inspect or change routing
-mode. In **Auto**, a committed family can prepare scoped, read-only XC requests. xcsh checks
-deterministic reads first and uses the family's reviewed Utility route when it needs to classify
-intent. It can ask for a missing namespace and uses verified read results in the answer. **Shadow**
-and **Off** disable this family behavior. `routing.holmesReads` is available for conversations
-without a committed family. If the LiteLLM review identifies an unqualified tier, run
+If a LiteLLM preview identifies an unqualified tier, run
 `xcsh models audit --provider litellm --model MODEL_ID` and check the routes again.
 
 ## How do I choose an exact model?
 
-Use `xcsh --model PROVIDER/MODEL_ID` or configure model roles in your settings. The explicit
-`--model` applies until you select a family. A launch with `--models` shows its read-only
-restriction in the picker. Planning uses the selected family's Plan assignment and restores the
-conversation's active model and reasoning when you exit planning.
+Use `xcsh --model PROVIDER/MODEL_ID --print "your prompt"` for a direct headless request.
+Use `/model` to select a family in interactive sessions.
 
 Open `/login` to see providers that are configured, credential-backed, allowlisted, active, or freshly detected. Optional local runtimes do not appear merely because xcsh attempted an automatic probe. Choose `Add provider…` to search the complete built-in catalog.
 

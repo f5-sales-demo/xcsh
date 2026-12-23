@@ -62,21 +62,6 @@ async function withTranscript(run: (terminal: Terminal, send: (data: string) => 
 			join(agentDir, "config.yml"),
 			'marketplace:\n  autoUpdate: "off"\nstartup:\n  checkUpdate: false\n',
 		);
-		// The configured model keeps onboarding out of the transcript. No turn is sent.
-		await Bun.write(
-			join(agentDir, "models.yml"),
-			JSON.stringify({
-				configVersion: 2,
-				providers: {
-					fixture: {
-						api: "openai-completions",
-						apiKey: "synthetic-fixture-key",
-						baseUrl: "http://127.0.0.1:1/v1",
-						models: [{ id: "mouse-fixture", name: "Mouse fixture" }],
-					},
-				},
-			}),
-		);
 		await Bun.write(sessionFile, `${entries.map(entry => JSON.stringify(entry)).join("\n")}\n`);
 		const child = Bun.spawn(
 			[
@@ -84,8 +69,6 @@ async function withTranscript(run: (terminal: Terminal, send: (data: string) => 
 				CLI,
 				"--session",
 				sessionFile,
-				"--model",
-				"fixture/mouse-fixture",
 				"--no-extensions",
 				"--no-skills",
 				"--no-lsp",

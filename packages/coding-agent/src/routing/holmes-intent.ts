@@ -1,5 +1,6 @@
 import type { ContextExecutionSnapshot } from "../services/context-execution";
 import { bindHolmesFile, bindHolmesPool, type HolmesRead, planHolmesRead } from "./holmes-reads";
+import type { RoutingTier } from "./types";
 
 export const HOLMES_INTENT_CONTEXT = "holmes-intent-context";
 const MAX_QUESTION = 1600;
@@ -45,6 +46,22 @@ const recipes = {
 } as const;
 
 type Recipe = keyof typeof recipes;
+/** Assign one tier after intent validation. Ordinary turns use the same deterministic policy in every family. */
+export function holmesAnswerTier(recipe: Recipe | undefined, text: string, hasImages = false): RoutingTier {
+	if (recipe === "compare_origin_pools") return "frontier";
+	if (recipe === "xc_orientation") return "utility";
+	if (recipe || hasImages) return "balanced";
+	if (/\b(?:compare|comparison|contrast|versus|differs?|differences?|root cause|diagnose|troubleshoot)\b/i.test(text))
+		return "frontier";
+	if (
+		text.length <= 280 &&
+		/^(?:hello|hi|thanks|thank you|what (?:is|are)|define|briefly explain|give me a brief overview)\b/i.test(text) &&
+		!/\b(?:my|our|current|health|configuration|origin pool|namespace|file|read|lookup)\b/i.test(text)
+	)
+		return "utility";
+	return "balanced";
+}
+
 export type HolmesNamespaceClarification = {
 	recipe: "origin_pool" | "compare_origin_pools";
 	source: "model";

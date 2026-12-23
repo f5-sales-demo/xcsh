@@ -6,7 +6,6 @@ import type { StreamFn } from "@f5-sales-demo/pi-agent-core";
 import {
 	ABLITERATION_ROUTES,
 	type AssistantMessage,
-	createThinkingConfig,
 	getBundledModel,
 	type Model,
 	type ToolResultMessage,
@@ -14,7 +13,12 @@ import {
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
-import { evaluateHolmesIntent, holmesIntentContext, resumeHolmesIntent } from "../src/routing/holmes-intent";
+import {
+	evaluateHolmesIntent,
+	holmesAnswerTier,
+	holmesIntentContext,
+	resumeHolmesIntent,
+} from "../src/routing/holmes-intent";
 import { ABLITERATION_FAMILY_ID, type ModelFamilyId, reviewModelFamily } from "../src/routing/model-families";
 import { createAgentSession } from "../src/sdk";
 import { captureNextContextExecution } from "../src/services/context-execution";
@@ -33,67 +37,69 @@ const execution = {
 	environment: { XCSH_API_URL: "https://xc.example.test" },
 	sensitiveKeys: [],
 };
-const familyTiers = {
-	"litellm/anthropic": {
-		provider: "anthropic",
-		api: "anthropic-messages",
-		baseUrl: "https://fixture.example.test/anthropic",
-		ids: { utility: "claude-haiku-5-5", balanced: "claude-sonnet-5-5", frontier: "claude-opus-5-5" },
-	},
-	"litellm/openai": {
-		provider: "litellm",
-		api: "openai-completions",
-		baseUrl: "https://fixture.example.test/v1",
-		ids: { utility: "gpt-6-luna", balanced: "gpt-5.6-terra", frontier: "gpt-6-sol" },
-	},
-	"openai-codex/openai": {
-		provider: "openai-codex",
-		api: "openai-codex-responses",
-		baseUrl: "https://chatgpt.com/backend-api",
-		ids: { utility: "gpt-6-luna", balanced: "gpt-6-sol", frontier: "gpt-6-sol" },
-	},
+const familyIds = {
+	"litellm/anthropic": { utility: "claude-haiku-5-5", balanced: "claude-sonnet-5-5", frontier: "claude-opus-5-5" },
+	"litellm/openai": { utility: "gpt-6-luna", balanced: "gpt-5.6-terra", frontier: "gpt-6.2-sol" },
+	"openai-codex/openai": { utility: "gpt-6-luna", balanced: "gpt-6.2-sol", frontier: "gpt-6.2-sol" },
 	[ABLITERATION_FAMILY_ID]: {
-		provider: "abliteration",
-		...ABLITERATION_ROUTES.abliteration,
-		ids: {
-			utility: "abliterated-model-large-flash",
-			balanced: "abliterated-model-large-flash-v2",
-			frontier: "abliterated-model-large-v2",
-		},
+		utility: "abliterated-model-large-flash",
+		balanced: "abliterated-model-large-flash-v2",
+		frontier: "abliterated-model-large-v2",
 	},
-} as const satisfies Record<
-	ModelFamilyId,
-	{ provider: string; api: Model["api"]; baseUrl: string; ids: Record<string, string> }
->;
+} satisfies Record<ModelFamilyId, Record<string, string>>;
 
 function enableFamily(registry: ModelRegistry, family: ModelFamilyId) {
-	const { provider, baseUrl, api, ids } = familyTiers[family];
-	const tiers = Object.values(ids).map(
-		id =>
-			({
+	const ids = familyIds[family];
+	const provider =
+		family === ABLITERATION_FAMILY_ID
+			? "abliteration"
+			: family === "litellm/anthropic"
+				? "anthropic"
+				: family === "litellm/openai"
+					? "litellm"
+					: "openai-codex";
+	const baseUrl =
+		provider === "abliteration" ? ABLITERATION_ROUTES.abliteration.baseUrl : "https://fixture.example.test";
+	const api =
+		provider === "abliteration"
+			? ABLITERATION_ROUTES.abliteration.api
+			: family === "litellm/anthropic"
+				? "anthropic-messages"
+				: family === "litellm/openai"
+					? "openai-responses"
+					: "openai-codex-responses";
+	const tiers = Object.fromEntries(
+		Object.entries(ids).map(([tier, id]) => [
+			tier,
+			{
 				...getBundledModel("anthropic", "claude-sonnet-4-5")!,
-				...(family === "openai-codex/openai" && {
-					thinking: createThinkingConfig(["low", "medium", "high"]),
-				}),
-				...(family === ABLITERATION_FAMILY_ID && {
-					contextWindow: id === ids.balanced ? 500_000 : 300_000,
-					input: id === ids.frontier ? (["text"] as Model["input"]) : (["text", "image"] as Model["input"]),
-				}),
-				id,
 				provider,
 				baseUrl,
 				api,
+				id,
+				...(provider === "abliteration" && { input: tier === "frontier" ? ["text"] : ["text", "image"] }),
 				litellmAudit: { capability: "agent", credential: "synthetic", expiresAt: Date.now() + 60_000 },
-			}) satisfies Model,
+			} satisfies Model,
+		]),
+	) as Record<keyof typeof ids, Model>;
+	const regular = registry.getAvailable().filter(model => model.provider !== provider);
+	vi.spyOn(registry, "getLiteLLMAnthropicMessagesRoute").mockReturnValue(
+		provider === "anthropic" ? { provider, baseUrl } : undefined,
 	);
-	const regular = registry.getAvailable();
-	if (family === "litellm/anthropic")
-		vi.spyOn(registry, "getLiteLLMAnthropicMessagesRoute").mockReturnValue({ provider: "anthropic", baseUrl });
+	const access = registry.getProviderAccessState.bind(registry);
+	vi.spyOn(registry, "getProviderAccessState").mockImplementation(id =>
+		id === provider
+			? {
+					...access(id),
+					configured: true,
+					selectable: true,
+					catalogFreshness: "fresh",
+					credentialSource: provider === "openai-codex" ? "stored-oauth" : "runtime",
+				}
+			: access(id),
+	);
 	vi.spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
-	vi.spyOn(registry, "getAvailable").mockReturnValue([
-		...regular.filter(model => model.provider !== provider),
-		...tiers,
-	]);
+	vi.spyOn(registry, "getAvailable").mockReturnValue([...regular, ...Object.values(tiers)]);
 	vi.spyOn(registry, "getApiKey").mockResolvedValue("synthetic-key");
 	vi.spyOn(registry, "getAbliterationCatalogBinding").mockResolvedValue("synthetic-binding");
 	vi.spyOn(registry, "getProviderDiscoveryState").mockReturnValue({
@@ -103,24 +109,21 @@ function enableFamily(registry: ModelRegistry, family: ModelFamilyId) {
 		optional: false,
 		models: Object.values(ids),
 	});
-	const access = registry.getProviderAccessState.bind(registry);
-	vi.spyOn(registry, "getProviderAccessState").mockImplementation(id =>
-		id === provider
-			? {
-					...access(id),
-					configured: true,
-					selectable: true,
-					catalogFreshness: "fresh",
-					credentialSource: id === "openai-codex" ? "stored-oauth" : "runtime",
-				}
-			: access(id),
-	);
-	return familyTiers[family];
+	return tiers;
 }
 
 const linkedHealthcheckQuestion = "Show the health check configuration linked from origin pool iris in namespace demo.";
 
 describe("Holmes initial intent", () => {
+	test("uses a fixed tier for validated work and deterministic fallback", () => {
+		expect(holmesAnswerTier("compare_origin_pools", "Show these")).toBe("frontier");
+		expect(holmesAnswerTier("origin_pool_healthcheck", "Why is this configured?")).toBe("balanced");
+		expect(holmesAnswerTier("origin_pool", "Compare this field")).toBe("balanced");
+		expect(holmesAnswerTier("xc_orientation", "What does this mean?")).toBe("utility");
+		expect(holmesAnswerTier(undefined, "What differs between these pools?")).toBe("frontier");
+		expect(holmesAnswerTier(undefined, "Hello", true)).toBe("balanced");
+	});
+
 	test("selects relevant product knowledge without preparing a tool or calling a model", async () => {
 		for (const [prompt, expected, unrelated] of [
 			["Why does inventory dns_info show VIRTUAL_HOST_READY?", "spec.host_name", "spec.cert_state"],
@@ -278,11 +281,14 @@ describe("Holmes initial intent", () => {
 		).toBeUndefined();
 	});
 
-	async function verifyHolmesContinuity(family?: ModelFamilyId) {
+	async function verifyHolmesContinuity(family: ModelFamilyId) {
 		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-intent-"));
 		const auth = await AuthStorage.create(":memory:");
 		auth.setRuntimeApiKey("openai", "synthetic-key");
-		if (family) auth.setRuntimeApiKey(familyTiers[family].provider, "synthetic-key");
+		auth.setRuntimeApiKey("anthropic", "synthetic-key");
+		auth.setRuntimeApiKey("litellm", "synthetic-key");
+		auth.setRuntimeApiKey("openai-codex", "synthetic-key");
+		auth.setRuntimeApiKey("abliteration", "synthetic-key");
 		const requests: string[] = [];
 		const server = Bun.serve({
 			hostname: "127.0.0.1",
@@ -304,8 +310,8 @@ describe("Holmes initial intent", () => {
 		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
 		try {
 			const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
-			const expected = family && enableFamily(registry, family);
-			const open = async (manager: SessionManager, explicit = false) =>
+			const tiers = enableFamily(registry, family);
+			const open = async (manager: SessionManager) =>
 				(
 					await createAgentSession({
 						cwd,
@@ -314,11 +320,7 @@ describe("Holmes initial intent", () => {
 						useDefaultContext: false,
 						authStorage: auth,
 						modelRegistry: registry,
-						...((!family || explicit || !manager.getSessionFile()) && {
-							model: getBundledModel("openai", "gpt-4o-mini"),
-						}),
 						settings: Settings.isolated({
-							"routing.holmesReads": !family,
 							"compaction.enabled": false,
 							"bash.environment": {
 								XCSH_API_URL: server.url.origin,
@@ -336,16 +338,12 @@ describe("Holmes initial intent", () => {
 					})
 				).session;
 			session = await open(SessionManager.create(cwd, join(cwd, "sessions")));
-			if (family) {
-				await session.applyModelFamily(family, await reviewModelFamily(registry, session.sessionId, family), false);
-				session.setRoutingMode("auto");
-			}
+			await session.applyModelFamily(family, await reviewModelFamily(registry, session.sessionId, family), false);
 			const missingQuestion = "What is configured for origin pool iris?";
 			const packets: Array<{ messages: string; toolResults: ToolResultMessage[] }> = [];
 			const classifiers: string[] = [];
-			const classifierEfforts: (string | undefined)[] = [];
 			const answerModels: string[] = [];
-			const streamAnswer: StreamFn = (model, context, options) => {
+			const streamAnswer: StreamFn = (model, context) => {
 				const classifier = context.systemPrompt?.startsWith("Classify the question.");
 				const route = JSON.stringify(context.messages).includes(missingQuestion)
 					? {
@@ -356,7 +354,6 @@ describe("Holmes initial intent", () => {
 					: proposal;
 				if (classifier) {
 					classifiers.push(model.id);
-					classifierEfforts.push(options?.reasoning);
 				} else {
 					answerModels.push(model.id);
 					packets.push({
@@ -364,7 +361,7 @@ describe("Holmes initial intent", () => {
 						toolResults: context.messages.filter(message => message.role === "toolResult"),
 					});
 				}
-				if (expected) expect(model.api).toBe(expected.api);
+				expect(model.api).toBe(tiers.balanced.api);
 				const result: AssistantMessage = {
 					role: "assistant",
 					content: [{ type: "text", text: classifier ? JSON.stringify(route) : "Fixture answer." }],
@@ -389,14 +386,24 @@ describe("Holmes initial intent", () => {
 
 			session.agent.streamFn = streamAnswer;
 
-			await session.prompt(family ? `Compare their configuration. ${question}` : question);
+			await session.prompt(question);
 			expect(classifiers).toHaveLength(1);
-			if (family === "openai-codex/openai") expect(classifierEfforts).toEqual(["low"]);
 			expect(packets).toHaveLength(1);
-			if (expected) {
-				expect(classifiers).toEqual([expected.ids.utility]);
-				expect(answerModels).toEqual([expected.ids.frontier]);
-			}
+			expect(classifiers).toEqual([tiers.utility.id]);
+			expect(answerModels).toEqual([tiers.frontier.id]);
+			const recorded = () =>
+				session!.sessionManager
+					.getBranch()
+					.flatMap(entry => (entry.type === "custom" && entry.customType === "holmes_turn" ? [entry.data] : []));
+			expect(recorded()).toEqual([
+				{
+					family,
+					classifierModel: `${tiers.utility.provider}/${tiers.utility.id}`,
+					answerModel: `${tiers.frontier.provider}/${tiers.frontier.id}`,
+					tier: "frontier",
+					recipe: "compare_origin_pools",
+				},
+			]);
 			expect(packets[0].toolResults).toHaveLength(2);
 			const [verified, mismatch] = packets[0].toolResults;
 			expect(verified.isError).toBe(false);
@@ -439,7 +446,7 @@ describe("Holmes initial intent", () => {
 			await session.prompt("Say hello.");
 			expect(classifiers).toHaveLength(1);
 			expect(packets).toHaveLength(2);
-			if (expected) expect(answerModels[1]).toBe(expected.ids.balanced);
+			expect(answerModels[1]).toBe(tiers.balanced.id);
 			expectHistoricalReceipts(packets[1]);
 			expect(requests).toHaveLength(2);
 
@@ -498,7 +505,6 @@ describe("Holmes initial intent", () => {
 			if (!file) throw new Error("Expected a saved session");
 			await session.dispose();
 			session = await open(await SessionManager.open(file));
-			if (family) session.setRoutingMode("auto");
 			session.agent.streamFn = streamAnswer;
 			await session.prompt("Say hello after reopening.");
 			expectHistoricalReceipts(packets.at(-1)!);
@@ -528,57 +534,42 @@ describe("Holmes initial intent", () => {
 			expect(packets.at(-1)?.messages).not.toContain("spec.host_name");
 			expect(requests).toHaveLength(3);
 
-			if (family) {
-				session.setRoutingMode("off");
-				const previousClassifications = classifiers.length;
-				await session.prompt(missingQuestion);
-				expect(classifiers).toHaveLength(previousClassifications);
-				expect(packets.at(-1)?.messages).toContain(missingQuestion);
-				session.settings.override("routing.holmesReads", true);
-				await session.prompt(missingQuestion);
-				expect(classifiers).toHaveLength(previousClassifications);
-				session.setRoutingMode("shadow");
-				await session.prompt(missingQuestion);
-				expect(classifiers).toHaveLength(previousClassifications);
-			}
-
+			expect(answerModels.at(-2)).toBe(tiers.utility.id);
+			const previous = classifiers.length;
+			vi.spyOn(registry, "getApiKey").mockImplementation(async model =>
+				model.id === tiers.utility.id ? undefined : "synthetic-key",
+			);
+			await session.prompt(question);
+			expect(classifiers.slice(previous)).toEqual([tiers.balanced.id]);
+			expect(recorded().at(-1)).toMatchObject({
+				family,
+				classifierModel: `${tiers.balanced.provider}/${tiers.balanced.id}`,
+			});
+			session.agent.streamFn = (model, context, options) => {
+				if (context.systemPrompt?.startsWith("Classify the question.")) {
+					classifiers.push(model.id);
+					throw new Error("classifier unavailable");
+				}
+				return streamAnswer(model, context, options);
+			};
+			const beforeFailure = requests.length;
+			await session.prompt(question);
+			expect(requests).toHaveLength(beforeFailure);
+			expect(classifiers.slice(previous)).toEqual([tiers.balanced.id, tiers.balanced.id]);
+			expect(answerModels.at(-1)).toBe(tiers.frontier.id);
 			if (family === ABLITERATION_FAMILY_ID) {
-				const ids = familyTiers[family].ids;
-				session.setRoutingMode("auto");
-				await session.prompt("New topic: Define DNS TTL.");
-				expect(answerModels.at(-1)).toBe(ids.utility);
-				await session.setPlanModeState({ enabled: true });
-				await session.prompt("Plan the change in text.");
-				expect(answerModels.at(-1)).toBe(ids.frontier);
-
-				session.settings.override("compaction.reserveTokens", 350_000);
-				await session.prompt("Plan a review of the retained context.");
-				expect(answerModels.at(-1)).toBe(ids.balanced);
-				session.settings.clearOverride("compaction.reserveTokens");
-
-				const image = {
-					type: "image",
-					mimeType: "image/png",
-					data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-				} as const;
-				await session.prompt("Plan a caption for this picture.", { images: [image] });
-				expect(answerModels.at(-1)).toBe(ids.balanced);
-				await session.prompt("Plan the caption wording.");
-				expect(answerModels.at(-1)).toBe(ids.balanced);
-				await session.setPlanModeState(undefined);
-				await session.prompt("Diagnose the issue with the wording.");
-				expect(answerModels.at(-1)).toBe(ids.balanced);
-				const calls = answerModels.length;
-				session.settings.override("compaction.reserveTokens", 600_000);
-				await expect(session.prompt("Describe the retained picture.")).rejects.toThrow(
-					"available Abliteration context",
-				);
-				expect(answerModels).toHaveLength(calls);
-
-				await session.dispose();
-				session = await open(await SessionManager.open(file), true);
-				expect(session.getRoutingStatus().family).toBeUndefined();
-				expect(session.model?.id).toBe("gpt-4o-mini");
+				await session.prompt("Compare the images.", {
+					images: [
+						{
+							type: "image",
+							mimeType: "image/png",
+							data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1QAAAAASUVORK5CYII=",
+						},
+					],
+				});
+				expect(answerModels.at(-1)).toBe(tiers.balanced.id);
+				vi.spyOn(registry, "getAbliterationCatalogBinding").mockResolvedValue(undefined);
+				await expect(session.prompt("Describe the project.")).rejects.toThrow("credential changed");
 			}
 		} finally {
 			await session?.dispose();
@@ -588,17 +579,11 @@ describe("Holmes initial intent", () => {
 		}
 	}
 
-	test(
-		"preserves receipt history and resumes only the adjacent, bound namespace clarification",
-		() => verifyHolmesContinuity(),
-		20_000,
-	);
-
-	for (const family of Object.keys(familyTiers) as ModelFamilyId[]) {
+	for (const family of Object.keys(familyIds) as ModelFamilyId[]) {
 		test(
-			`${family} delegates only in Auto on its reviewed Utility route`,
+			`${family} validates plans before choosing a tier and preserves bound read receipts`,
 			() => verifyHolmesContinuity(family),
-			20_000,
+			30_000,
 		);
 	}
 
@@ -606,6 +591,7 @@ describe("Holmes initial intent", () => {
 		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-healthcheck-"));
 		const auth = await AuthStorage.create(":memory:");
 		auth.setRuntimeApiKey("openai", "synthetic-key");
+		auth.setRuntimeApiKey("anthropic", "synthetic-key");
 		const poolPath = "/api/config/namespaces/demo/origin_pools/iris";
 		const checkPath = "/api/config/namespaces/demo/healthchecks/readiness";
 		const reference = { name: "readiness", namespace: "demo" };
@@ -640,17 +626,18 @@ describe("Holmes initial intent", () => {
 		try {
 			const env = { XCSH_API_URL: server.url.origin, XCSH_API_TOKEN: "initial-token", XCSH_NAMESPACE: "demo" };
 			const settings = Settings.isolated({
-				"routing.holmesReads": true,
 				"compaction.enabled": false,
 				"bash.environment": env,
 			});
+			const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
+			const models = enableFamily(registry, "litellm/anthropic");
 			({ session } = await createAgentSession({
 				cwd,
 				agentDir: join(cwd, "agent"),
 				sessionManager: SessionManager.inMemory(cwd),
 				useDefaultContext: false,
 				authStorage: auth,
-				model: getBundledModel("openai", "gpt-4o-mini"),
+				modelRegistry: registry,
 				settings,
 				disableExtensionDiscovery: true,
 				contextFiles: [],
@@ -660,6 +647,7 @@ describe("Holmes initial intent", () => {
 				slashCommands: [],
 				toolNames: ["xcsh_api"],
 			}));
+			await session.applyModelFamily("litellm/anthropic", { models }, false);
 			const packets: Parameters<StreamFn>[1][] = [];
 			session.agent.streamFn = (model, context) => {
 				packets.push(context);

@@ -272,24 +272,24 @@
       "022bd6af"
     ],
     "packages/coding-agent/src/modes/components/model-family-selector.ts": [
-      "58351c63",
-      "5452c347",
-      "a301944f",
-      "7c577a5a",
-      "27c25827",
-      "dc4360bd",
-      "01ee1cbd",
-      "e30bed14"
+      "457ab11a",
+      "9361bef6",
+      "6ff43ef7",
+      "3de17139",
+      "22d22785",
+      "7d0be3ab",
+      "4948efc7",
+      "56ad472c"
     ],
     "packages/coding-agent/src/modes/components/model-selector.ts": [
-      "5d93b184",
-      "9af8213f",
-      "df49b414",
-      "ac7f0b2a",
-      "82a91592",
-      "4b568b20",
-      "4bcd91dd",
-      "dc5d8cfc"
+      "0584e2c0",
+      "73eea816",
+      "6ad02c62",
+      "11876334",
+      "f0239329",
+      "438ce129",
+      "89c984d9",
+      "c3d3f1eb"
     ],
     "packages/coding-agent/src/modes/components/namespace-picker.ts": [
       "07c9a329",
@@ -1563,37 +1563,43 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 160,
+      "line": 150,
       "sink": "selectorFrame",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 166,
+      "line": 156,
       "sink": "selectorRow",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 204,
+      "line": 192,
       "sink": "selectorFrame",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 210,
+      "line": 198,
       "sink": "selectorProse",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 603,
+      "line": 602,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 622,
+      "line": 621,
+      "sink": "selectorProse",
+      "entry": "models-compact-rows"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
+      "line": 657,
       "sink": "selectorProse",
       "entry": "models-compact-rows"
     },
@@ -1605,67 +1611,61 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 659,
-      "sink": "selectorProse",
-      "entry": "models-compact-rows"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 734,
+      "line": 733,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 749,
+      "line": 748,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 752,
+      "line": 751,
       "sink": "selectorProse",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 758,
+      "line": 757,
       "sink": "selectorFrame",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1732,
+      "line": 1728,
       "sink": "selectorRow",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1734,
+      "line": 1730,
       "sink": "selectorFrame",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1773,
+      "line": 1768,
       "sink": "selectorFrame",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1779,
+      "line": 1774,
       "sink": "selectorProse",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1787,
+      "line": 1782,
       "sink": "selectorFrame",
       "entry": "models-compact-rows"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-selector.ts",
-      "line": 1793,
+      "line": 1788,
       "sink": "selectorProse",
       "entry": "models-compact-rows"
     },

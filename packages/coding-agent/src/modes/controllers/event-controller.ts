@@ -158,6 +158,10 @@ export class EventController {
 			case "plan_available":
 				this.ctx.offerPlanReview(event.plan.id);
 				break;
+			case "model_family_changed":
+				this.ctx.statusLine.invalidate();
+				this.ctx.ui.requestRender();
+				break;
 			case "turn_phase":
 				this.ctx.statusLine.setTurnPhase(event.phase);
 				this.ctx.ui.requestRender();
