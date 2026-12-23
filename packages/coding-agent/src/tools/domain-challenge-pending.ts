@@ -151,8 +151,6 @@ export class DomainChallengePendingTool implements AgentTool<typeof schema, Deta
 					repair,
 				});
 			}
-			if (params.repair || params.proposalId || params.replacementId)
-				throw new Error("Repair parameters require a repair action.");
 			if (action === "status" || action === "cancel") {
 				if (!jobId) throw new Error("Provide the certificate job ID with status or cancel.");
 				const job = workflow.job(snapshot, jobId, { namespace, name, handoffId });

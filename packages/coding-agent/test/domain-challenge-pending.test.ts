@@ -208,6 +208,45 @@ describe("XC certificate lifecycle", () => {
 });
 
 describe("certificate session workflow", () => {
+	it("keeps repair arguments inert when starting and reading a certificate job", async () => {
+		const { snapshot, session, manager } = harness({});
+		const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json(state("AutoCertError")));
+		try {
+			const resource = state();
+			const handoff = certificateWorkflow(session).handoff(
+				snapshot,
+				target,
+				observeCertificate(target, resource)!,
+				resource,
+			)!;
+			const tool = new DomainChallengePendingTool(session);
+			const repairArguments = {
+				repair: { kind: "publish" as const },
+				proposalId: "discarded",
+				replacementId: "discarded",
+			};
+			const started = await tool.execute("certificate", {
+				action: "start",
+				handoffId: handoff.id,
+				...repairArguments,
+			});
+			expect(started.isError).toBeUndefined();
+			expect(started.details?.jobId).toBeString();
+			await manager.waitForAll();
+			const status = await tool.execute("certificate", {
+				action: "status",
+				jobId: started.details!.jobId,
+				...repairArguments,
+			});
+			expect(status.details?.certificate).toMatchObject({ status: "certificate_error" });
+			expect(fetcher.mock.calls).toHaveLength(1);
+			expect(fetcher.mock.calls[0]?.[1]?.method).toBe("GET");
+		} finally {
+			fetcher.mockRestore();
+			manager.dispose();
+		}
+	});
+
 	it("blocks name hints that disagree with a trusted handoff before starting the job", async () => {
 		const { snapshot, session, manager } = harness({});
 		const resource = state();
