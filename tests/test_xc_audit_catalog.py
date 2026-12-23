@@ -331,6 +331,44 @@ class AuditCatalogTests(unittest.TestCase):
         with self.assertRaises(AcceptanceError):
             check_audit_model_calls(turn, messages, events)
 
+    def test_compound_wire_pairs_the_audit_window_with_its_post(self):
+        turn = audit_case("audit-12").turns[0]
+        assert len(turn.calls) == 3
+        audit = turn.calls[2].arguments["audit"]
+        messages = []
+        events = []
+        for index, exchange in enumerate(turn.exchanges):
+            request_id = f"compound-{index}"
+            messages.append(
+                {
+                    "role": "toolResult",
+                    "toolName": "xcsh_api",
+                    "details": {"requestId": request_id},
+                }
+            )
+            events.append(
+                {
+                    "method": exchange.method,
+                    "path": exchange.path,
+                    "endpoint": exchange.endpoint,
+                    "status": exchange.status,
+                    "requestId": request_id,
+                }
+            )
+        events[-1]["payload"] = {
+            "start_time": audit["startTime"],
+            "end_time": audit["endTime"],
+        }
+        messages.append(
+            {"role": "assistant", "content": [{"type": "text", "text": "Verified"}]}
+        )
+        check_audit_wire(turn, messages, events)
+        with self.assertRaises(AcceptanceError):
+            check_audit_wire(turn, messages, events[:1] + events[2:])
+        events[-1]["payload"]["start_time"] = audit["endTime"]
+        with self.assertRaises(AcceptanceError):
+            check_audit_wire(turn, messages, events)
+
     def test_equivalent_end_option_needs_complete_events_and_an_exact_wire_window(self):
         turn = audit_case("audit-20").turns[1]
         messages, events = audit_observation(turn, excludeEnd=True)

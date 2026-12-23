@@ -516,7 +516,7 @@ CATALOG_TURNS = {
         TURN_PLANS["12"][0],
         calls=(
             *TURN_PLANS["12"][0].calls,
-            *TCP_PROBE.calls,
+            replace(TCP_PROBE.calls[0], error=False),
             *history("checkout-pool", identity=LB).calls,
         ),
         exchanges=(

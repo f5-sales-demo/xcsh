@@ -860,22 +860,30 @@ def check_audit_wire(turn, messages, events):
         return
     expected = turn.exchanges[0]
     transport = [event for event in events if event["path"] not in (NAMESPACES, WHO)]
-    audit_call = next(
-        (
-            call.arguments.get("audit")
-            for call in turn.calls
-            if call.arguments.get("audit")
-        ),
-        None,
-    )
-    require(
-        any(
-            observed_exchange(event) == expected
-            and audit_window_matches(audit_call, event)
-            for event in transport
-        ),
-        "the expected scoped request and window did not dispatch",
-    )
+    if len(turn.calls) == len(turn.exchanges) and len(turn.calls) > 1:
+        planned = tuple(
+            (exchange, call.arguments.get("audit"))
+            for call, exchange in zip(turn.calls, turn.exchanges, strict=True)
+        )
+    else:
+        audit_call = next(
+            (
+                call.arguments["audit"]
+                for call in turn.calls
+                if call.arguments.get("audit")
+            ),
+            None,
+        )
+        planned = ((expected, audit_call),)
+    for exchange, audit_call in planned:
+        require(
+            any(
+                observed_exchange(event) == exchange
+                and audit_window_matches(audit_call, event)
+                for event in transport
+            ),
+            "the expected scoped request and window did not dispatch",
+        )
     receipts = {
         request_id
         for result in messages
