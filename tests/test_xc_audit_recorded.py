@@ -133,6 +133,28 @@ def prior_evidence(turn):
     return VerifiedAudit(scope, selected_events(query, fixture_window(query, SHOP)))
 
 
+class RecordedAccountAnswerTests(unittest.TestCase):
+    def test_zero_failed_writes_does_not_negate_the_recorded_account(self):
+        turn = audit_case("audit-13").turns[0]
+        records = fixture_window(turn.calls[0].arguments["audit"], SHOP)
+        events = selected_events(
+            audit_parameters(turn.calls[0].arguments["audit"]), records
+        )
+        assert turn.contract
+        answer = "F5 XC recorded four successful writes and no failed writes under alex@example.test."
+        assert check_claim(turn.contract, answer, events) is None
+        for denied in (
+            "No configuration writes were recorded under alex@example.test.",
+            "F5 XC recorded no successful writes and no failed writes under alex@example.test.",
+            "F5 XC recorded four successful writes and no failed writes under alex@other.test.",
+        ):
+            with self.subTest(answer=denied):
+                assert check_claim(turn.contract, denied, events)
+        assert check_claim(
+            turn.contract, answer, (*events, replace(events[0], outcome="failed"))
+        )
+
+
 class RecordedAuditTests(unittest.TestCase):
     def test_single_object_equivalence_requires_the_same_complete_scoped_events(self):
         turn = audit_case("audit-04").turns[0]

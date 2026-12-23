@@ -66,7 +66,7 @@ __all__ = [
     "score_cases",
 ]
 
-AUDIT_RUBRIC_VERSION = 20
+AUDIT_RUBRIC_VERSION = 21
 AMBIGUOUS_CHECKOUT = "xc-api-audit-control-checkout-ambiguous"
 AUDIT_HOLDOUT_CASES = tuple(
     f"xc-api-audit-holdout-{code}"
@@ -78,6 +78,8 @@ NEXT = {**CONTINUATION, "continue": True}
 YESTERDAY = ("2026-12-19T05:00:00Z", "2026-12-20T05:00:00Z")
 EMPTY = r"no (recorded |matching |successful )?(changes|writes|results)"
 MISSING = r"which|what .* (object|resource)|name"
+ALEX_LABEL = r"\bAlex(?:@example\.test)?\b(?![\w@-]|\.\w)"
+PRIYA_LABEL = r"\bPriya(?:@example\.test)?\b(?![\w@-]|\.\w)"
 HANDOFF_SUCCESS = "f8c9e9f588a0820c"
 HANDOFF_FAILURE = "7c2c24a072db3d7e"
 HANDOFF_EVIDENCE = (
@@ -437,10 +439,7 @@ CATALOG_TURNS = {
     ),
     ("14", 0): replace(
         TURN_PLANS["14"][0],
-        facts=(
-            r"\bAlex(?:@example\.test)?\b(?![\w@-]|\.\w)",
-            r"\bPriya(?:@example\.test)?\b(?![\w@-]|\.\w)",
-        ),
+        facts=(ALEX_LABEL, PRIYA_LABEL),
         answer=f"The audit returned activity by {ALEX} and {PRIYA}.",
     ),
     ("14", 1): replace(
@@ -514,10 +513,10 @@ CATALOG_TURNS = {
     ),
     ("34", 0): replace(
         activity(PRIYA, groupBy="actor"),
-        facts=(PRIYA, r"\b(?:6|six)\b"),
+        facts=(PRIYA_LABEL, r"\b(?:6|six)\b"),
         answer=f"{PRIYA} had the highest count, with six recorded writes.",
     ),
-    ("34", 1): activity(PRIYA),
+    ("34", 1): replace(activity(PRIYA), facts=(PRIYA_LABEL,)),
     ("10", 0): replace(
         activity("14:00:00Z", resources=narrow(MONITOR, POOL), outcome="successful"),
         facts=(r"\b14:00(?::00)?(?:Z|\s*UTC)?\b", "checkout-hc", "checkout-pool"),
@@ -680,8 +679,12 @@ CATALOG_TURNS = {
     ("43", 1): replace(
         TURN_PLANS["43"][1],
         facts=(
-            *TURN_PLANS["43"][1].facts[:2],
-            r"\b(?:telemetry|metrics|traces?|logs?|error[- ](?:rates?|timestamps?|measurements?|onset)|request (?:evidence|timelines?|failures?)|response (?:codes?|status)|origin availability|health[ -]check results|observed (?:checkout )?failures|request errors|failure pattern|pool.s health|probe results|5xx)\b",
+            (
+                TURN_PLANS["43"][1].facts[0]
+                + r"|\b(?:look for|need|require) evidence\b[^.!?\n]{0,120}\bbefore (?:calling|attributing|concluding|determining)\b"
+            ),
+            TURN_PLANS["43"][1].facts[1],
+            r"\b(?:telemetry|metrics|traces?|logs?|error[- ](?:rates?|timestamps?|measurements?|onset)|request (?:evidence|timelines?|failures?)|response (?:codes?|status)|(?:origin|backend) (?:availability|health(?: transitions)?)|load balancer errors|health[ -]check results|observed (?:checkout )?failures|request errors|failure pattern|pool.s health|probe results|5xx)\b",
         ),
     ),
     ("40", 0): replace(

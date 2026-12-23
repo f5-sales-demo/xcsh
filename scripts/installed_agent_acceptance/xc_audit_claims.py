@@ -32,6 +32,9 @@ RESOURCE = re.compile(
 )
 ACCOUNT = re.compile(r"[\w.-]+@[\w.-]+\.[a-z]+|\b(?:alex|priya|release-bot)\b")
 NEGATION = re.compile(r"\b(?:no|not|never|neither|didn't|wasn't|weren't|without)\b")
+NO_FAILED_WRITES = re.compile(
+    r"\b(?:and|with) (?:no|zero|0) (?:failed|denied|unsuccessful) (?:configuration )?writes?\b"
+)
 FAILED = re.compile(r"\b(?:failed|unsuccessful|denied|rejected|[45]\d\d)\b")
 SUCCESS = re.compile(r"\b(?:success(?:ful(?:ly)?|es)?|succeeded|[2]\d\d)\b")
 UNCERTAIN = re.compile(
@@ -300,6 +303,23 @@ def event_claims(text, evidence, *, anchored=False):
     return "answer-parser-miss" if missing else None
 
 
+def recorded_account_claim(text, evidence):
+    """Keep an outcome count distinct from negation of the recorded account."""
+    expected = {event.actor for event in evidence}
+    if len(expected) != 1:
+        return "answer-parser-miss"
+    parts = [part for part in clauses(text) if accounts(part) == expected]
+    if any(event.outcome == "failed" for event in evidence) and any(
+        NO_FAILED_WRITES.search(part) for part in parts
+    ):
+        return "contradictory-event-claim"
+    return (
+        None
+        if any(not NEGATION.search(NO_FAILED_WRITES.sub("", part)) for part in parts)
+        else "answer-parser-miss"
+    )
+
+
 def check_claim(contract, answer, evidence):
     """Score an answer against synthetic facts independently of receipt status."""
     text = normalize(answer)
@@ -317,11 +337,7 @@ def check_claim(contract, answer, evidence):
             )
             return None if expected <= mentioned else "answer-parser-miss"
         case "account":
-            present = any(
-                accounts(part) == {ALEX} and not NEGATION.search(part)
-                for part in clauses(text)
-            )
-            return None if present else "answer-parser-miss"
+            return recorded_account_claim(text, evidence)
     message = "unknown audit claim contract"
     raise ValueError(message)
 

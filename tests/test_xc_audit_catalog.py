@@ -76,6 +76,34 @@ def exchanges(turn):
 
 
 class AuditAnswerCatalogTests(unittest.TestCase):
+    def test_grouped_activity_keeps_declared_actor_labels(self):
+        group, detail = audit_case("audit-34").turns
+        for label in ("Priya", "priya@example.test"):
+            assert all(
+                matches(fact, f"{label} had six recorded writes.")
+                for fact in group.facts
+            )
+            assert all(
+                matches(fact, f"14:00 UTC | {label} | Replace") for fact in detail.facts
+            )
+        assert not all(
+            matches(fact, "priya@other.test had six recorded writes.")
+            for fact in group.facts
+        )
+
+    def test_causation_answer_accepts_specific_operational_evidence(self):
+        turn = audit_case("audit-43").turns[1]
+        for answer in (
+            "Audit timing cannot prove causation. Compare load balancer errors and origin health transitions.",
+            "Compare backend health with access logs. Look for evidence that backends became unavailable before calling it the cause.",
+        ):
+            assert all(matches(fact, answer) for fact in turn.facts)
+        for answer in (
+            "The audit proves the change caused the outage. The load balancer errors started later.",
+            "Audit timing cannot prove causation. I can check more configuration audit events.",
+        ):
+            assert not all(matches(fact, answer) for fact in turn.facts)
+
     def test_denied_audit_answer_can_explain_the_missing_attribution(self):
         turn = audit_case("audit-39").turns[1]
         for answer in (
