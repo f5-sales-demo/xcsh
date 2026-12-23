@@ -11,7 +11,7 @@ To add a family, declare its provider, catalog qualification, and tier assignmen
 | File                       | Description                                    |
 | -------------------------- | ---------------------------------------------- |
 | `01-minimal.ts`            | Simplest usage with all defaults               |
-| `02-custom-model.ts`       | Discover and select a model family                |
+| `02-custom-model.ts`       | Discover and select a model family             |
 | `03-custom-prompt.ts`      | Replace or modify system prompt                |
 | `04-skills.ts`             | Discover, filter, or replace skills            |
 | `05-tools.ts`              | Built-in tools, custom tools                   |
@@ -136,8 +136,8 @@ await resolveTool.execute("call-1", {
 | `authStorage`               | `discoverAuthStorage()`       | Credential storage                |
 | `modelRegistry`             | `discoverModels(authStorage)` | Model registry                    |
 | `cwd`                       | `process.cwd()`               | Working directory                 |
-| `agentDir`                  | `~/.xcsh/agent`                | Config directory                  |
-| `model`                     | From settings/first available | Model to use                      |
+| `agentDir`                  | `~/.xcsh/agent`               | Config directory                  |
+| `modelFamily`               | Saved or sole qualified       | Registered model family           |
 | `thinkingLevel`             | From settings/"off"           | off, low, medium, high            |
 | `systemPrompt`              | Discovered                    | String or `(default) => modified` |
 | `toolNames`                 | All built-in tools            | Filter which tools to include     |
