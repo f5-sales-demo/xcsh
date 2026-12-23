@@ -36,8 +36,8 @@ import { DOMAIN_CHALLENGE_TOOL } from "../../tools/domain-challenge-pending";
 import { formatBytes, formatDuration } from "../../tools/render-utils";
 import { WAF_SIGNATURE_TITLE, WAF_SIGNATURE_TOOL_NAME } from "../../tools/waf-signatures";
 import { consoleCardLinks } from "../../tools/xcsh-api-console";
-import { TenantQuotaTranscript } from "../../tools/xcsh-tenant-quotas";
 import { resolveRetainedImageSource } from "../components/image-source-records";
+import { PreparedToolTranscript } from "../components/prepared-tool-transcript";
 
 type TextBlock = { type: "text"; text: string };
 
@@ -355,7 +355,7 @@ export class UiHelpers {
 		const toolGutters = new Map<string, ReturnType<typeof createTranscriptToolCard>>();
 		const unmatchedCalls = new Set<string>();
 		const deferredMessages: AgentMessage[] = [];
-		const tenantQuotaTranscript = new TenantQuotaTranscript();
+		const preparedToolTranscript = new PreparedToolTranscript();
 		const recaps = readRecaps(this.ctx.sessionManager.getBranch());
 		let recapIndex = 0;
 		const addRecap = () => {
@@ -363,7 +363,7 @@ export class UiHelpers {
 			if (recap) this.ctx.chatContainer.addChild(new RecapMessageComponent(recap));
 		};
 		for (const message of sessionContext.messages) {
-			if (message.role === "user") tenantQuotaTranscript.reset();
+			if (message.role === "user") preparedToolTranscript.reset();
 			while (recaps[recapIndex] && Date.parse(recaps[recapIndex]!.createdAt) <= message.timestamp) addRecap();
 			// Defer compaction summaries so they render at the bottom (visible after scroll)
 			if (message.role === "compactionSummary") {
@@ -372,7 +372,7 @@ export class UiHelpers {
 			}
 			// Assistant messages need special handling for tool calls
 			if (message.role === "assistant") {
-				if (tenantQuotaTranscript.onAssistantReply(message)) continue;
+				if (preparedToolTranscript.onAssistantReply(message)) continue;
 				this.ctx.addMessageToChat(message);
 				const lastChild = this.ctx.chatContainer.children[this.ctx.chatContainer.children.length - 1];
 				const unwrapped = lastChild instanceof GutterBlock ? lastChild.child : lastChild;
@@ -420,7 +420,7 @@ export class UiHelpers {
 				const gutter =
 					toolGutters.get(message.toolCallId) ??
 					createTranscriptToolCard(this.ctx, message.toolName, undefined, message.toolCallId);
-				tenantQuotaTranscript.onToolResult(message.toolName, message, true);
+				preparedToolTranscript.onToolResult(message.toolName, message);
 				const asyncState = (message.details as { async?: { state?: string } } | undefined)?.async?.state;
 				const consoleLinks =
 					message.toolName === "xcsh_api"

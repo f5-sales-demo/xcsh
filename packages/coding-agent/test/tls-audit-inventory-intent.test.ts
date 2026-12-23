@@ -121,7 +121,7 @@ for (const mode of ["progressive", "eager"] as const) {
 				const auth = await AuthStorage.create(join(dir, "auth.db"));
 				auth.setRuntimeApiKey("openai", "synthetic-model-key");
 				const manager = SessionManager.create(dir, join(dir, "sessions"));
-				let namespace = "apps";
+				let namespace = "demo-app";
 				let revision = "1";
 				const environment = {
 					XCSH_API_URL: apiOrigin,
@@ -139,7 +139,7 @@ for (const mode of ["progressive", "eager"] as const) {
 							{
 								apiOrigin,
 								tenant: "tenant",
-								namespace: "apps",
+								namespace: "demo-app",
 								resourceUid: "tcp_loadbalancers-relay",
 								hostname: "relay.example.test",
 								port: 9443,
@@ -291,7 +291,9 @@ for (const mode of ["progressive", "eager"] as const) {
 						})
 					).session;
 					manager.appendContextChange("fixture", "tenant", namespace);
+					let providerCalls = 0;
 					session.agent.streamFn = model => {
+						providerCalls++;
 						const stream = new AssistantMessageEventStream();
 						const message: AssistantMessage = {
 							role: "assistant",
@@ -315,7 +317,7 @@ for (const mode of ["progressive", "eager"] as const) {
 					};
 					for (const turn of scenario.turns) {
 						if (turn.action === "namespace") {
-							namespace = "other";
+							namespace = "shared";
 							settings.override("bash.environment", { ...environment, XCSH_NAMESPACE: namespace });
 							manager.appendContextChange("fixture", "tenant", namespace);
 							continue;
@@ -417,6 +419,7 @@ for (const mode of ["progressive", "eager"] as const) {
 								results[0]!.content.filter(part => part.type === "text"),
 							);
 					}
+					expect(providerCalls).toBe(0);
 					expect(peak).toBeLessThanOrEqual(3);
 				} finally {
 					timeout.mockRestore();

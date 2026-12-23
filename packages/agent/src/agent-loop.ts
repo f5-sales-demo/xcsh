@@ -22,6 +22,7 @@ import type {
 	AgentMessage,
 	AgentTool,
 	AgentToolResult,
+	PreparedAnalysis,
 	StreamFn,
 } from "./types";
 import { getToolExecutionKind } from "./types";
@@ -422,6 +423,8 @@ async function runLoop(
 	let recoveryToolChoice: { value: AgentLoopConfig["toolChoice"] } | undefined;
 	let firstTurn = true;
 	let preparedResponse = config.preparedResponse;
+	let preparedAnalysis = config.preparedAnalysis;
+	let preparedCallsOnChat = config.preparedCallsOnChat;
 	// Check for steering messages at start (user may have typed while waiting)
 	let pendingMessages: AgentMessage[] = (await config.getSteeringMessages?.()) || [];
 
@@ -447,6 +450,8 @@ async function runLoop(
 					if (pendingMessages.some(message => message.role === "user")) {
 						preparedAnswer = false;
 						preparedResponse = undefined;
+						preparedAnalysis = undefined;
+						preparedCallsOnChat = false;
 					}
 					for (const message of pendingMessages) {
 						stream.push({ type: "message_start", message });
@@ -466,16 +471,22 @@ async function runLoop(
 				const chatOnly = config.model.litellmAudit?.capability === "chat";
 				const toolsDisabled = hostedVideo || chatOnly;
 				if (toolsDisabled) currentContext.tools = [];
-				const queuedChoice = toolsDisabled
-					? undefined
-					: recoveryToolChoice
-						? recoveryToolChoice.value
-						: (config.getToolChoice?.() ?? config.toolChoice);
+				const queuedChoice =
+					preparedAnalysis || hostedVideo || (chatOnly && !preparedCallsOnChat)
+						? undefined
+						: recoveryToolChoice
+							? recoveryToolChoice.value
+							: (config.getToolChoice?.() ?? config.toolChoice);
 				const preparedName = exactToolName(queuedChoice);
 				const prepared = preparedName && !recoveryToolChoice && config.getPreparedToolCall?.();
 				const calls = Array.isArray(prepared) ? prepared : prepared ? [prepared] : [];
 				const usePreparedCalls = calls.length > 0 && calls.every(call => call.name === preparedName);
-				const selectedToolChoice = preparedAnswer && !usePreparedCalls ? "none" : queuedChoice;
+				const selectedToolChoice =
+					(preparedAnalysis || preparedAnswer) && !usePreparedCalls
+						? "none"
+						: chatOnly && !usePreparedCalls
+							? undefined
+							: queuedChoice;
 				const recoveryOptions = config.getRecoveryOptions?.() ?? config.recoveryOptions;
 				recovery ??= new RecoveryState({
 					...recoveryOptions,
@@ -573,7 +584,7 @@ async function runLoop(
 							stream,
 							streamFn,
 							streamingDispatch ? (partial, call) => scheduler.admit(partial, [call]) : undefined,
-							typeof answer === "object" ? answer : preparedAnswer,
+							preparedAnalysis ?? (typeof answer === "object" ? answer : preparedAnswer),
 						);
 					}
 				} catch (error) {
@@ -614,7 +625,7 @@ async function runLoop(
 							: { type: "message_end", message },
 					);
 				}
-				if (toolsDisabled && message.content.some(block => block.type === "toolCall")) {
+				if (toolsDisabled && !usePreparedCalls && message.content.some(block => block.type === "toolCall")) {
 					message.content = message.content.filter(block => block.type === "text");
 					message.stopReason = "error";
 					message.errorMessage = hostedVideo
@@ -843,14 +854,17 @@ async function streamAssistantResponse(
 		message: AssistantMessage,
 		call: Extract<AssistantMessage["content"][number], { type: "toolCall" }>,
 	) => void,
-	preparedAnswer: boolean | { instructions: string } = false,
+	preparedAnswer: boolean | PreparedAnalysis = false,
 ): Promise<AssistantMessage> {
 	// Apply context transform if configured (AgentMessage[] → AgentMessage[])
 	let messages = context.messages;
-	if (config.transformContext) {
+	const projection = typeof preparedAnswer === "object" ? preparedAnswer.projectContext : undefined;
+	if (projection) {
+		messages = projection(messages, config.model);
+	} else if (config.transformContext) {
 		messages = await logger.ttftAttr("ttft.transform-context", () => config.transformContext!(messages, signal));
 	}
-	const injected = signal?.aborted ? [] : (config.getContextMessages?.(messages) ?? []);
+	const injected = projection || signal?.aborted ? [] : (config.getContextMessages?.(messages) ?? []);
 	for (const message of injected) {
 		context.messages.push(message);
 		newMessages.push(message);

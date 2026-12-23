@@ -22,8 +22,8 @@ import type { AgentSessionEvent } from "../../session/agent-session";
 import { calculatePromptTokens } from "../../session/compaction/compaction";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
 import { consoleCardLinks } from "../../tools/xcsh-api-console";
-import { TenantQuotaTranscript } from "../../tools/xcsh-tenant-quotas";
 import { setSessionTerminalTitle, subscribeSessionTitle } from "../../utils/title-generator";
+import { PreparedToolTranscript } from "../components/prepared-tool-transcript";
 
 export class EventController {
 	#terminalRecoveryErrors = new Set<string>();
@@ -35,7 +35,7 @@ export class EventController {
 	#lastThinkingCount = 0;
 	#renderedCustomMessages = new Set<string>();
 	#lastIntent: string | undefined = undefined;
-	#tenantQuotaTranscript = new TenantQuotaTranscript();
+	#preparedToolTranscript = new PreparedToolTranscript();
 	#backgroundToolCallIds = new Set<string>();
 	#completedToolCallIds = new Set<string>();
 	#idleCompactionTimer?: NodeJS.Timeout;
@@ -170,7 +170,7 @@ export class EventController {
 
 			case "agent_start":
 				this.ctx.finishStartupGuidance?.();
-				this.#tenantQuotaTranscript.reset();
+				this.#preparedToolTranscript.reset();
 				this.#terminalRecoveryErrors.clear();
 				this.#completedToolCallIds.clear();
 				this.#lastIntent = undefined;
@@ -198,7 +198,7 @@ export class EventController {
 					this.ctx.addMessageToChat(event.message);
 					this.ctx.ui.requestRender();
 				} else if (event.message.role === "user") {
-					this.#tenantQuotaTranscript.reset();
+					this.#preparedToolTranscript.reset();
 					const textContent = this.ctx.getUserMessageText(event.message);
 					const resolved = asyncBatchRecap(textContent, this.#asyncQuestionBatches);
 					if (resolved) {
@@ -232,11 +232,7 @@ export class EventController {
 					this.ctx.addMessageToChat(event.message);
 					this.ctx.ui.requestRender();
 				} else if (event.message.role === "assistant") {
-					if (
-						event.message.preparedAnswerFor === "xcsh_tenant_quotas" &&
-						this.#tenantQuotaTranscript.isDuplicate(event.message)
-					)
-						break;
+					if (this.#preparedToolTranscript.isDuplicate(event.message)) break;
 					this.#lastThinkingCount = 0;
 					this.ctx.streamingComponent = new AssistantMessageComponent(
 						undefined,
@@ -344,7 +340,7 @@ export class EventController {
 				break;
 			}
 			case "message_end":
-				if (event.message.role === "assistant" && this.#tenantQuotaTranscript.onAssistantReply(event.message)) {
+				if (event.message.role === "assistant" && this.#preparedToolTranscript.onAssistantReply(event.message)) {
 					if (this.ctx.streamingAssistantGutter)
 						this.ctx.chatContainer.removeChild(this.ctx.streamingAssistantGutter);
 					this.ctx.streamingAssistantGutter = undefined;
@@ -449,7 +445,7 @@ export class EventController {
 				const component =
 					this.ctx.pendingTools.get(event.toolCallId) ??
 					this.#addToolCall(event.toolName, undefined, event.toolCallId);
-				this.#tenantQuotaTranscript.onToolResult(event.toolName, result, true);
+				this.#preparedToolTranscript.onToolResult(event.toolName, result);
 				const consoleLinks =
 					event.toolName === "xcsh_api"
 						? consoleCardLinks(
@@ -491,7 +487,7 @@ export class EventController {
 			}
 
 			case "agent_end":
-				this.#tenantQuotaTranscript.reset();
+				this.#preparedToolTranscript.reset();
 				if (this.ctx.loadingAnimation) {
 					this.ctx.loadingAnimation.stop();
 					this.ctx.loadingAnimation = undefined;

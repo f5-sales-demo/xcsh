@@ -63,6 +63,7 @@ import {
 	AgentBusyError,
 	type AgentEvent,
 	type AgentMessage,
+	type AgentPromptOptions,
 	type AgentState,
 	type AgentTool,
 	ThinkingLevel,
@@ -223,6 +224,7 @@ import {
 } from "../routing/model-families";
 import type { RoutingTier } from "../routing/types";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
+import { prepareTlsAuditReview, requestsTlsAuditReview } from "../services/tls-audit-review";
 import {
 	preparedLoadBalancerInventory,
 	preparedTlsAuditArguments,
@@ -231,6 +233,7 @@ import {
 	tlsEvidenceMode,
 } from "../services/tls-audit-target";
 import { guidanceIntent } from "../services/xc-guidance-intent";
+import { xcshRequestScope } from "../services/xcsh-request-scope";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
 import { createAsyncQuestionItem } from "../shared-interactions/contract";
 import {
@@ -781,6 +784,7 @@ export class AgentSession {
 	// Handoff state
 	#handoffAbortController: AbortController | undefined = undefined;
 	#skipPostTurnMaintenanceAssistantTimestamp: number | undefined = undefined;
+	#tlsReviewTurnId?: number;
 
 	// Retry state
 	#retryAbortController: AbortController | undefined = undefined;
@@ -2334,6 +2338,9 @@ export class AgentSession {
 				return;
 			}
 
+			// The projected review has its own provider recovery. A session-level retry would lose that projection.
+			if (eventTurnId === this.#tlsReviewTurnId) return;
+
 			// Check for retryable errors first (overloaded, rate limit, server errors)
 			if (!msg.recoveryId && this.#isRetryableError(msg)) {
 				const didRetry = await this.#handleRetryableError(msg);
@@ -2345,6 +2352,7 @@ export class AgentSession {
 				this.#checkpointState = undefined;
 				this.#pendingRewindReport = undefined;
 			}
+			if (msg.preparedAnswerFor === "tls_audit" || msg.preparedAnswerFor === "xcsh_api") return;
 			const compactionTask = this.#checkCompaction(msg);
 			this.#trackPostPromptTask(compactionTask);
 			await compactionTask;
@@ -5047,7 +5055,24 @@ export class AgentSession {
 			if (!this.#isPromptCurrent(generation)) return;
 			const pendingHolmes = this.#pendingHolmesClarification;
 			this.#pendingHolmesClarification = undefined;
-			const nativeRead = humanQuestion ? this.#prepareNativeRead(humanQuestion) : undefined;
+			const branch = humanQuestion ? this.sessionManager.getBranch() : [];
+			const tlsReviewRequested =
+				humanQuestion &&
+				requestsTlsAuditReview(humanQuestion) &&
+				branch.some(
+					entry =>
+						entry.type === "message" &&
+						entry.message.role === "toolResult" &&
+						entry.message.toolName === "tls_audit",
+				);
+			const execution = currentContextExecution();
+			const namespace = execution?.environment.XCSH_NAMESPACE;
+			const reviewScope =
+				execution && namespace
+					? xcshRequestScope(execution, [`/api/config/namespaces/${namespace}/http_loadbalancers`])
+					: undefined;
+			const tlsReview = tlsReviewRequested ? prepareTlsAuditReview(branch, reviewScope) : undefined;
+			const nativeRead = humanQuestion && !tlsReviewRequested ? this.#prepareNativeRead(humanQuestion) : undefined;
 			const family = this.#activeModelFamily();
 			const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
 			if (family && !committed) throw new Error("The selected family is unavailable. Review /model.");
@@ -5066,7 +5091,7 @@ export class AgentSession {
 			const definition = family && getModelFamilyDefinition(family.id);
 			let classifierModel: string | undefined;
 			const holmes =
-				humanQuestion && !nativeRead && committed
+				humanQuestion && !nativeRead && !tlsReviewRequested && committed
 					? await this.#prepareHolmesIntent(
 							humanQuestion,
 							generation,
@@ -5129,7 +5154,7 @@ export class AgentSession {
 			// terminal for this turn so the model cannot substitute web search or a guess.
 			let apiCatalogPreflight: ApiCatalogPreflightResult | null = null;
 			let terraformPreflight: ProviderReleaseMetadata | null = null;
-			if (message.role === "user") {
+			if (message.role === "user" && !tlsReviewRequested) {
 				const controller = new AbortController();
 				this.#terraformPreflightControllers.add(controller);
 				try {
@@ -5193,7 +5218,7 @@ export class AgentSession {
 
 			// Check if we need to compact before sending (catches aborted responses)
 			const lastAssistant = this.#findLastAssistantMessage();
-			if (lastAssistant && !options?.skipCompactionCheck) {
+			if (lastAssistant && !options?.skipCompactionCheck && !tlsReviewRequested && !nativeRead) {
 				await this.#checkCompaction(lastAssistant, false);
 			}
 
@@ -5370,22 +5395,33 @@ export class AgentSession {
 			const clarificationText = clarification && holmesNamespaceQuestion(clarification);
 			let publishedClarification = false;
 			const preparedResponse =
-				clarificationText && holmes
-					? () => {
-							if (!holmes.isCurrent()) return;
-							publishedClarification = true;
-							return clarificationText;
-						}
-					: undefined;
+				tlsReviewRequested && !tlsReview
+					? () => "There is no recorded TLS audit evidence in the current XC context to review."
+					: clarificationText && holmes
+						? () => {
+								if (!holmes.isCurrent()) return;
+								publishedClarification = true;
+								return clarificationText;
+							}
+						: undefined;
+			const preparedCallsOnChat = nativeRead?.name === "tls_audit" || nativeRead?.name === "xcsh_api";
 			const agentPromptOptions =
-				preparedResponse || options?.toolChoice || options?.serverTools || options?.responseMedia?.length
+				preparedResponse ||
+				tlsReview ||
+				preparedCallsOnChat ||
+				options?.toolChoice ||
+				options?.serverTools ||
+				options?.responseMedia?.length
 					? {
 							preparedResponse,
+							preparedAnalysis: tlsReview,
+							preparedCallsOnChat,
 							toolChoice: options?.toolChoice,
 							serverTools: options?.serverTools,
 							responseMedia: options?.responseMedia,
 						}
 					: undefined;
+			if (tlsReviewRequested) this.#tlsReviewTurnId = phaseTurnId;
 			agentLoopStarted = true;
 			await logger
 				.ttftAttr("ttft.agent-loop-total", () =>
@@ -5430,6 +5466,8 @@ export class AgentSession {
 			}
 			if (
 				this.#isPromptCurrent(generation) &&
+				!tlsReviewRequested &&
+				!preparedCallsOnChat &&
 				finalAssistant &&
 				finalAssistant.stopReason !== "error" &&
 				finalAssistant.stopReason !== "aborted" &&
@@ -8938,9 +8976,7 @@ export class AgentSession {
 
 	async #promptAgentWithIdleRetry(
 		messages: AgentMessage[],
-		options?: Pick<PromptOptions, "toolChoice" | "serverTools" | "responseMedia"> & {
-			preparedResponse?: () => string | undefined;
-		},
+		options?: AgentPromptOptions,
 		beforeAdmission?: () => void,
 	): Promise<void> {
 		const deadline = Date.now() + 30_000;

@@ -22,7 +22,6 @@ import {
 	type InventoryIntent,
 	type InventoryKind,
 	inventoryKinds,
-	inventoryResourceVerdict,
 	planInventoryProbes,
 	probeInventoryBatch,
 	unavailableInventory,
@@ -62,9 +61,15 @@ import { auditUpstreamConnection } from "../services/tls-audit-upstream";
 import { assertDelegatedRequest } from "../services/xcsh-delegated-access";
 import { formatXcshRequestScope, xcshDisplayPath, xcshRequestScope } from "../services/xcsh-request-scope";
 import type { ToolSession } from "./index";
+import { formatTlsInventory, tlsInventorySections } from "./tls-audit-inventory-view";
 
 export const TLS_AUDIT_NAME = "tls_audit";
 export const TLS_AUDIT_TITLE = "TLS and PQC audit";
+export function tlsAuditReport(details: unknown): TlsAuditReport | undefined {
+	const report = details as TlsAuditReport | undefined;
+	if (report?.schemaVersion === 1 && Array.isArray(report.live) && Array.isArray(report.findings)) return report;
+}
+
 const schema = Type.Object(
 	{
 		clientTelemetry: Type.Optional(Type.Boolean()),
@@ -148,113 +153,6 @@ function auditRows(rows: AuditRow[], label: string, columns: string[], width: nu
 
 function findingsSection(items: string[]): Section[] {
 	return items.length ? [{ kind: "list", title: "Findings", items }] : [];
-}
-
-function inventorySections(report: TlsAuditReport, expanded: boolean): Section[] {
-	const inventory = report.inventory!;
-	const scope = report.configurationScope;
-	const batch = report.inventoryBatch;
-	const rows = inventory.entries.map(entry => ({
-		entry,
-		...inventoryResourceVerdict(entry, report.live, batch),
-	}));
-	const sections: Section[] = [
-		fields(
-			{
-				Scope: scope ? formatXcshRequestScope(scope) : inventory.namespace,
-				"Configuration coverage": inventory.coverage,
-				"Load balancers": String(inventory.entries.length),
-				"Live verification": batch
-					? `${report.live.filter(row => row.addresses.length).length} authorities observed · ${batch.remaining.length} remaining`
-					: "No live handshakes in this turn",
-			},
-			"Load balancer hybrid TLS readiness",
-			"divider",
-		),
-	];
-	const tls = rows.filter(row => row.entry.listener !== "http");
-	if (tls.length)
-		sections.push({
-			kind: "list",
-			title: "PQC readiness by load balancer",
-			items: tls.map(({ entry, verdict, reasons, authorities }) =>
-				[
-					`${entry.name} (${entry.kind === "tcp_loadbalancer" ? "TCP" : "HTTP"} load balancer)`,
-					verdict === "yes" ? "Yes" : verdict === "no" ? "No" : "Unverified",
-					`Policy ${entry.policy ?? "unresolved"}`,
-					...reasons,
-					...authorities.map(authority => `${authority.label} · ${authority.reasons.join(". ")}`),
-				].join(" · "),
-			),
-		});
-	const httpOnly = rows.filter(row => row.entry.listener === "http");
-	if (httpOnly.length)
-		sections.push({
-			kind: "list",
-			title: "HTTP-only load balancers",
-			items: httpOnly.map(({ entry }) => `${entry.name} · No TLS listener`),
-		});
-	const gaps = [...inventory.gaps, ...(batch?.gaps ?? [])];
-	if (gaps.length) sections.push({ kind: "list", title: "Coverage gaps", items: gaps });
-	if (batch?.remaining.length)
-		sections.push({
-			kind: "list",
-			title: "Verification remaining",
-			items: batch.remaining.map(({ name, endpoint }) => `${name} · ${endpoint}`),
-		});
-	sections.push({
-		kind: "list",
-		items: [
-			"Verdicts describe hybrid TLS 1.3 readiness. Formal compliance requires a named standard and verification of its applicable controls.",
-		],
-	});
-	if (expanded) {
-		for (const { entry, authorities } of rows) {
-			if (entry.fields?.length)
-				sections.push({
-					kind: "list",
-					title: `${entry.name} · configuration fields`,
-					items: entry.fields.map(({ path, value }) => `${path} · ${value}`),
-				});
-			for (const authority of authorities.filter(row => row.addresses.length))
-				sections.push({
-					kind: "list",
-					title: `${entry.name} · ${authority.label} · address results`,
-					items: authority.addresses.map(row => `${row.address} · ${row.verdict} · ${row.reason}`),
-				});
-		}
-		for (const live of report.live) {
-			const exchanges = live.addresses.flatMap(address =>
-				address.handshakes.map(row =>
-					[
-						address.address,
-						row.offer,
-						row.status,
-						row.protocol,
-						row.group,
-						row.certificateValidation,
-						row.httpsStatus === undefined ? undefined : `HTTPS ${row.httpsStatus}`,
-						row.clientCertificate,
-						row.alert === undefined ? undefined : `TLS alert ${row.alert}`,
-					]
-						.filter(Boolean)
-						.join(" · "),
-				),
-			);
-			exchanges.push(...(live.addressGaps ?? []).map(({ address, reason }) => `${address} · ${reason}`));
-			if (exchanges.length)
-				sections.push({ kind: "list", title: `${live.target} · handshake evidence`, items: exchanges });
-		}
-		if (report.configurationRequests?.length)
-			sections.push({
-				kind: "list",
-				title: "Configuration requests",
-				items: report.configurationRequests.map(
-					({ path, status }) => `${path} · ${status ? `HTTP ${status}` : "No HTTP response"}`,
-				),
-			});
-	}
-	return sections;
 }
 
 function auditResourceClient(
@@ -414,21 +312,10 @@ function presentTlsSummary(
 	return sections;
 }
 
-function auditSummaryText(report: TlsAuditReport): string {
+export function auditSummaryText(report: TlsAuditReport): string {
 	const policy = listenerPolicyAnswer(report);
 	if (policy) return policy;
-	if (report.inventory) {
-		const sections = inventorySections(report, false);
-		return sections
-			.flatMap(section => {
-				const title = section.title ? [section.title] : [];
-				if (section.kind === "fields")
-					return [...title, ...Object.entries(section.values).map(([label, value]) => `${label} · ${value}`)];
-				if (section.kind === "list") return [...title, ...section.items];
-				return title;
-			})
-			.join("\n");
-	}
+	if (report.inventory) return formatTlsInventory(report.inventory, report);
 	const summary = summarizeTlsAudit(report);
 	return [
 		summary.headline,
@@ -455,7 +342,11 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean, width = 
 			hasHiddenDetails: false,
 		};
 	if (report.inventory)
-		return { sections: inventorySections(report, expanded), expandedEvidence: "provided", completeness: "provided" };
+		return {
+			sections: tlsInventorySections(report.inventory, report, expanded),
+			expandedEvidence: "provided",
+			completeness: "provided",
+		};
 	const summary = summarizeTlsAudit(report);
 	const policy = listenerPolicyAnswer(report);
 	const sections = policy
@@ -625,12 +516,8 @@ export const tlsAuditPresentation = {
 		return { sections: [fields(values)] };
 	},
 	result(result: AgentToolResult<TlsAuditReport>, options: { expanded: boolean; width?: number }): PluginView {
-		if (
-			result.details?.schemaVersion === 1 &&
-			Array.isArray(result.details.live) &&
-			Array.isArray(result.details.findings)
-		)
-			return tlsAuditView(result.details, options.expanded, options.width);
+		const report = tlsAuditReport(result.details);
+		if (report) return tlsAuditView(report, options.expanded, options.width);
 		return {
 			hasHiddenDetails: false,
 			sections: [

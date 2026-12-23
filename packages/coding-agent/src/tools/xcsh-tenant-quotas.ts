@@ -1,5 +1,4 @@
 import type { AgentTool, AgentToolResult } from "@f5-sales-demo/pi-agent-core";
-import type { AssistantMessage, ToolResultMessage } from "@f5-sales-demo/pi-ai";
 import { Text } from "@f5-sales-demo/pi-tui";
 import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
@@ -73,53 +72,6 @@ export class XcshTenantQuotasTool implements AgentTool<typeof schema> {
 			content: [{ type: "text", text: formatTenantQuotaSummary(report) }],
 			details: report,
 		};
-	}
-}
-
-/** Coordinates a quota result with a later assistant answer in the same user turn. */
-export class TenantQuotaTranscript {
-	#quotaText?: string;
-	#toolCount = 0;
-
-	reset(): void {
-		this.#quotaText = undefined;
-		this.#toolCount = 0;
-	}
-
-	onToolResult(
-		name: string,
-		result: Pick<ToolResultMessage, "content" | "details" | "isError">,
-		hasCard: boolean,
-	): void {
-		this.#toolCount++;
-		if (name === "xcsh_tenant_quotas" && !result.isError && hasCard)
-			this.#quotaText = result.content
-				.flatMap(part => (part.type === "text" ? [part.text] : []))
-				.join(" ")
-				.trim();
-	}
-
-	isDuplicate(message: AssistantMessage): boolean {
-		const text = this.#quotaText;
-		return Boolean(
-			text &&
-				this.#toolCount === 1 &&
-				message.stopReason === "stop" &&
-				message.preparedAnswerFor === "xcsh_tenant_quotas" &&
-				message.content.every(part => part.type === "text") &&
-				message.content
-					.map(part => part.text)
-					.join(" ")
-					.trim() === text,
-		);
-	}
-
-	onAssistantReply(message: AssistantMessage): boolean {
-		if (!this.#quotaText || this.#toolCount !== 1 || message.stopReason !== "stop") return false;
-		if (message.content.some(part => part.type === "toolCall")) return false;
-		const duplicate = this.isDuplicate(message);
-		this.reset();
-		return duplicate;
 	}
 }
 
