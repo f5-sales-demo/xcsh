@@ -1515,6 +1515,10 @@ export class AgentSession {
 		return this.#ttsrAbortPending;
 	}
 
+	get isClockWaiting(): boolean {
+		return Array.from(this.#activeToolExecutions.values()).includes("clock_sleep");
+	}
+
 	getAsyncJobSnapshot(options?: { recentLimit?: number }): AsyncJobSnapshot | null {
 		if (!this.#asyncJobManager) return null;
 		const running = this.#asyncJobManager.getRunningJobs().map(job => ({
@@ -1656,7 +1660,7 @@ export class AgentSession {
 	}
 
 	readonly #toolExecutions = new Map<string, SessionToolExecution & { execution?: unknown }>();
-	readonly #activeToolExecutions = new Set<string>();
+	readonly #activeToolExecutions = new Map<string, string>();
 	readonly #holmesReads = new Map<
 		string,
 		{
@@ -1860,7 +1864,7 @@ export class AgentSession {
 			this.#toolExecutions.delete(event.message.toolCallId);
 		if (event.type === "agent_start" || event.type === "agent_end") this.#toolExecutions.clear();
 		if (event.type === "tool_execution_start") {
-			this.#activeToolExecutions.add(event.toolCallId);
+			this.#activeToolExecutions.set(event.toolCallId, event.toolName);
 			if (event.executionKind === "command" || event.executionKind === "fileChange")
 				this.#toolExecutions.set(event.toolCallId, {
 					kind: event.executionKind,

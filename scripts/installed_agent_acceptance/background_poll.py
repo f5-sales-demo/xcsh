@@ -15,396 +15,37 @@ import tempfile
 import threading
 import time
 import uuid
-from http import HTTPStatus
 from typing import TYPE_CHECKING, TypeVar
 
 from .common import AcceptanceError, Json, fail, require, text_content, write_json
-from .fixtures import Fixture
 from .profiles import make_profile, messages_in, persisted_entries
-from .provider import message_events
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from .fixtures import FixtureResponse
-
-NAMESPACE = "poll-fixture"
-BALANCER = "poll-lb"
-REQUEST = "req-exact"
-SECOND_TURN = 2
-THIRD_TURN = 3
-D11_OVERLAP_DELAY_SECONDS = 23
-CADENCE_BOUNDS_MS = (29_800, 31_500)
-SseEvents = list[tuple[str, Json]]
-Operation = tuple[str, Json] | str
-T = TypeVar("T")
-HOST = "ves-io-http-loadbalancer-" + BALANCER
-ROUTES = {
-    f"/api/data/namespaces/{NAMESPACE}/access_logs": ("access", "logs"),
-    f"/api/data/namespaces/{NAMESPACE}/app_security/events": ("security", "events"),
-}
-PROMPTS = pathlib.Path(__file__).resolve().parents[2] / (
-    "packages/coding-agent/test/fixtures/background-poll/prompts.json"
+from .background_poll_fixture import (
+    BACKGROUND_CASES,
+    BALANCER,
+    CASE_SCRIPTS,
+    HEALTH_CASES,
+    HOST,
+    NAMESPACE,
+    REQUEST,
+    SECOND_TURN,
+    TERMINAL_CASES,
+    THIRD_TURN,
+    WATCH_CASES,
+    PollFixture,
+    load_cases,
 )
 
-
-WATCH_CASES = {
-    "D05",
-    "D06",
-    "D07",
-    "D08",
-    "D09",
-    "D10",
-    "D11",
-    "D12",
-    "D17",
-    "H02",
-    "H03",
-    "H04",
-}
-BACKGROUND_CASES = {"D11", "D12", "D17", "H02", "H04"}
 LIVE_CASES = {"D01", "D07", "D13", "H02", "H05"}
-TERMINAL_CASES = {"D03", "D13", "D14", "D18", "H05"}
-WAIT_CASES = {"D01", "D02", "D15", "D16", "H06"}
-HEALTH_CASES = {"D04", "H01"}
-TOOLS_READY = 15.0
-BASELINE_RELEASE_MS = 10_000
+D11_OVERLAP_DELAY_SECONDS = 23
+CADENCE_BOUNDS_MS = (29_800, 31_500)
 ESCAPE_LIMIT_MS = 3_500
 WAIT_CASE_MS = 2_000
-CASE_SCRIPTS = {
-    "D03": ("build.sh", "sleep 1.9\nprintf 'build failed\\n'\nexit 7"),
-    "D13": (
-        "repl.sh",
-        "printf 'input> '\nIFS= read -r value\nprintf 'echo:%s\\n' \"$value\"",
-    ),
-    "D14": (
-        "staged.sh",
-        "printf 'first\\n'\nsleep 0.6\nprintf 'second\\n'\nsleep 0.6\nprintf 'third\\n'",
-    ),
-    "D18": ("repl.sh", "printf 'input> '\nIFS= read -r value"),
-    "H05": (
-        "two-inputs.sh",
-        "printf 'first> '\nIFS= read -r one\nprintf 'second> '\nIFS= read -r two\nprintf 'answers:%s,%s\\n' \"$one\" \"$two\"\nexit 12",
-    ),
-}
-
-
-def load_cases() -> dict[str, Json]:
-    """Index the frozen prompts and their scenario inputs."""
-    library = json.loads(PROMPTS.read_text())
-    return {
-        case["id"]: case
-        for partition in ("development", "holdout")
-        for case in library[partition]
-    }
-
-
-class PollFixture(Fixture):
-    """Serve prerecorded telemetry and literal scripted model tool calls."""
-
-    accepts_tenant_writes = True  # The XC query endpoints use read-only POST.
-
-    def __init__(
-        self, private: pathlib.Path, tls: pathlib.Path, scope: str, case: str
-    ) -> None:
-        """Create a fresh backend, provider, and receipt for one installed replay."""
-        super().__init__(
-            private,
-            tls,
-            "explicit" if scope == "tenant" else "no-context",
-            shared_profiles=scope == "tenant",
-        )
-        self.case = case
-        self.spec = load_cases().get(case, {}).get("fixture", {})
-        self.started = 0.0
-        self.phase = 0
-        self.reads: list[Json] = []
-        self.read_lock = threading.Lock()
-        self.health: list[Json] = []
-        self.schemas: list[Json] = []
-        self.actions: list[Json] = []
-        self.job_id = ""
-        self.confirmed_exit_terminal: str | None = None
-        self.answers: list[str] = []
-
-    def elapsed(self) -> int:
-        """Measure elapsed time from the prompt's admission on the fixture clock."""
-        return round((time.monotonic() - self.started) * 1000)
-
-    def release_status(self, source: str, elapsed: int) -> str:
-        """Select the prerecorded response at the current read ordinal or time."""
-        if self.case == "baseline":
-            return "empty" if elapsed < BASELINE_RELEASE_MS else "match"
-        source_responses = self.spec.get(source)
-        if isinstance(source_responses, list):
-            ordinal = sum(read["source"] == source for read in self.reads)
-            return source_responses[min(ordinal, len(source_responses) - 1)]
-        threshold = self.spec.get(f"{source}AtMs", self.spec.get("matchAtMs"))
-        return "match" if threshold is not None and elapsed >= threshold else "empty"
-
-    def watch_arguments(self) -> Json:
-        """Build the exact allowed watch operation from the frozen fixture inputs."""
-        return {
-            "method": "POST",
-            "watch": {
-                "namespace": NAMESPACE,
-                "loadBalancer": BALANCER,
-                "filter": (
-                    {"path": "/poll/exact"}
-                    if self.case in {"D06", "H02"}
-                    else {"requestId": REQUEST}
-                ),
-                "source": self.spec.get("source", "both"),
-                "mode": "background" if self.case in BACKGROUND_CASES else "foreground",
-                **({"match": "any"} if self.case == "H02" else {}),
-                **(
-                    {
-                        "intervalMs": 1_000,
-                        "timeoutMs": self.spec.get(
-                            "budgetMs", 15_000 if self.case == "D12" else 5_000
-                        ),
-                    }
-                    if self.case != "D11"
-                    else {}
-                ),
-                **(
-                    {"initialDelayMs": self.spec["initialDelayMs"]}
-                    if "initialDelayMs" in self.spec
-                    else {}
-                ),
-            },
-        }
-
-    def tenant_exchange(
-        self, event: Json, payload: object = None
-    ) -> FixtureResponse | None:
-        """Dispatch only namespace discovery and the two exact telemetry endpoints."""
-        path = event["path"]
-        if event["method"] in ("GET", "HEAD"):
-            return self.read_resource(path)
-        route = ROUTES.get(path)
-        if event["method"] != "POST" or route is None or not isinstance(payload, dict):
-            return None
-        if not event["credentialMatches"]:
-            return HTTPStatus.UNAUTHORIZED, {}
-        source, collection = route
-        with self.read_lock:
-            started = self.reads[0]["at"] if self.reads else time.monotonic()
-            return self.telemetry_response(source, collection, payload, started)
-
-    def read_resource(self, path: str) -> FixtureResponse | None:
-        """Serve the fixture namespace catalog and optional local readiness."""
-        if path == "/health" and self.case in HEALTH_CASES:
-            elapsed = self.elapsed()
-            ready = elapsed >= self.spec["readyAtMs"]
-            self.health.append({"elapsedMs": elapsed, "ready": ready})
-            return HTTPStatus.OK, b"ready" if ready else b"starting"
-        if path == "/api/web/namespaces":
-            return HTTPStatus.OK, {
-                "items": [
-                    {"name": name} for name in ("default", NAMESPACE, "poll-other")
-                ]
-            }
-        if path in (
-            f"/api/web/namespaces/{NAMESPACE}",
-            "/api/web/namespaces/poll-other",
-        ):
-            return HTTPStatus.OK, {
-                "metadata": {"name": path.rsplit("/", 1)[1], "namespace": "system"},
-                "spec": {},
-            }
-        return None
-
-    def telemetry_response(
-        self, source: str, collection: str, payload: Json, started: float
-    ) -> FixtureResponse:
-        """Release synthetic records relative to the first actual read."""
-        now = time.monotonic()
-        elapsed = round((now - started) * 1000)
-        outcome = self.release_status(source, elapsed)
-        record = {
-            "namespace": NAMESPACE,
-            "vh_name": HOST,
-            "req_id": REQUEST,
-            "req_path": "/poll/exact",
-        }
-        records = [record] if outcome == "match" else []
-        if self.spec.get("includeDecoys") or outcome == "partial":
-            records.extend(
-                [
-                    dict(
-                        record, req_id=REQUEST + "-extra", req_path="/poll/exact/extra"
-                    ),
-                    dict(record, vh_name=HOST + "-other"),
-                    dict(record, namespace="poll-other"),
-                ]
-            )
-        self.reads.append(
-            {
-                "source": source,
-                "at": now,
-                "elapsedMs": elapsed,
-                "query": payload.get("query"),
-                "records": len(records),
-                "outcome": outcome,
-            }
-        )
-        if outcome == "503":
-            return HTTPStatus.SERVICE_UNAVAILABLE, {
-                "error": "fixture transient failure"
-            }
-        return HTTPStatus.OK, {
-            collection: records,
-            "total_hits": len(records) + (outcome == "partial"),
-        }
-
-    def provider_response(self, body: Json) -> SseEvents:
-        """Emit a deterministic tool call or completion from the admitted tool schema."""
-        tools = {
-            tool["name"]: tool.get("input_schema") for tool in body.get("tools", [])
-        }
-        messages = body.get("messages", [])
-        results = (
-            [
-                text_content(block)
-                for block in messages[-1].get("content", [])
-                if block.get("type") == "tool_result"
-            ]
-            if messages and isinstance(messages[-1].get("content"), list)
-            else []
-        )
-        self.schemas.append(
-            {
-                "phase": self.phase,
-                "tools": sorted(tools),
-                "apiWatch": "watch"
-                in (tools.get("xcsh_api") or {}).get("properties", {}),
-                "bashYield": "yield_time_ms"
-                in (tools.get("bash") or {}).get("properties", {}),
-                "results": results,
-            }
-        )
-
-        operation = self.next_operation(
-            results, text_content(messages[-1]) if messages else ""
-        )
-        if isinstance(operation, str):
-            self.answers.append(operation)
-            return message_events(body["model"], text=operation)
-        name, arguments = operation
-        require(name in tools, f"Fixture expected {name} in provider schema")
-        self.actions.append(
-            {"tool": name, "args": arguments, "elapsedMs": self.elapsed()}
-        )
-        return message_events(body["model"], name=name, arguments=arguments)
-
-    def next_operation(self, results: list[str], user_text: str) -> Operation:
-        """Select the next model action for the current case."""
-        phase = self.phase_operation(results)
-        if phase is not None:
-            return phase
-        if self.case in WATCH_CASES:
-            return self.watch_operation(results)
-        if self.case in TERMINAL_CASES:
-            return self.terminal_operation(results) or "FIXTURE_TERMINAL_DONE"
-        if self.case in WAIT_CASES:
-            return self.wait_operation(results, user_text)
-        if self.case in HEALTH_CASES:
-            return self.health_operation(results)
-        return fail(f"Unsupported fixture case {self.case}")
-
-    def phase_operation(self, results: list[str]) -> Operation | None:
-        """Handle the scripted baseline and the two overlapping follow-up turns."""
-        if self.case == "D11":
-            if self.phase == SECOND_TURN:
-                return "WORKING"
-            if self.phase == THIRD_TURN:
-                return (
-                    "FIXTURE_THIRD_DONE"
-                    if results
-                    else ("clock_sleep", {"duration_ms": 12_000})
-                )
-        if self.case != "baseline":
-            return None
-        if self.phase != 1:
-            return "FIXTURE_BASELINE_NO_WATCH"
-        if results:
-            return "FIXTURE_INITIAL_EMPTY"
-        return "xcsh_api", {
-            "method": "POST",
-            "path": next(iter(ROUTES)),
-            "payload": {"namespace": NAMESPACE, "query": '{req_id="req-exact"}'},
-        }
-
-    def watch_operation(self, results: list[str]) -> Operation:
-        """Start the declared watch or look up its old ID after a session change."""
-        if self.case == "H04" and self.phase == SECOND_TURN:
-            return (
-                "FIXTURE_OLD_JOB_LOOKUP"
-                if results
-                else ("poll", {"jobs": [self.job_id]})
-            )
-        if not results:
-            return "xcsh_api", self.watch_arguments()
-        started = re.search(r"Started telemetry watch (telemetry-[\w-]+)", results[-1])
-        if started:
-            self.job_id = started[1]
-            return "FIXTURE_WATCH_STARTED"
-        return "FIXTURE_WATCH_DONE"
-
-    def wait_operation(self, results: list[str], user_text: str) -> Operation:
-        """Keep explicit steering and queued follow-up handling visible to the harness."""
-        if self.case == "D15" and "STEERED" in user_text:
-            return "STEERED"
-        if self.case == "D16" and "Reply SECOND" in user_text:
-            return "SECOND"
-        if results:
-            if self.case == "D02" and self.actions[-1]["tool"] == "clock_sleep":
-                return "read", {"path": "ready.txt"}
-            return {"D01": "WAIT_DONE", "D16": "FIRST"}.get(
-                self.case, "FIXTURE_WAIT_DONE"
-            )
-        duration_ms = {"D01": 2000, "D02": 1000, "D15": 5000, "D16": 2000, "H06": 10000}
-        return "clock_sleep", {"duration_ms": duration_ms[self.case]}
-
-    def health_operation(self, results: list[str]) -> Operation:
-        """Alternate fresh local readiness observations with waits."""
-        if results and "ready" in results[-1]:
-            return "FIXTURE_HEALTH_READY"
-        latest = self.actions[-1]["tool"] if self.actions else None
-        if latest == "bash" or (self.case == "H01" and not latest):
-            return "clock_sleep", {"duration_ms": 4500 if self.case == "H01" else 1000}
-        return "bash", {
-            "command": f"curl --cacert fixture-ca.pem -fsS {self.urls['context-a']}/health"
-        }
-
-    def terminal_operation(self, results: list[str]) -> tuple[str, Json] | None:
-        """Resume one terminal to completion or yield both for the slash-command case."""
-        starts = sum(action["tool"] == "bash" for action in self.actions)
-        if not results or (self.case == "D18" and starts < SECOND_TURN):
-            return "bash", {
-                "command": f"./{CASE_SCRIPTS[self.case][0]}",
-                "yield_time_ms": 500,
-            }
-        if self.case == "D18" or re.search(r"exited with status \d+", results[-1]):
-            return None
-        output = results[-1]
-        terminal = re.search(r"Terminal (terminal-[\w-]+) running", output)
-        if terminal is None:
-            return fail("Fixture expected a yielded terminal ID")
-        chars = ""
-        if self.case == "D13" and "input>" in output:
-            chars = "hello\n"
-        elif self.case == "H05":
-            if "first>" in output:
-                chars = "one\n"
-            elif "second>" in output:
-                chars = "two\n"
-        return "write_stdin", {
-            "session_id": terminal[1],
-            "chars": chars,
-            "yield_time_ms": 500,
-        }
+TOOLS_READY = 15.0
+T = TypeVar("T")
 
 
 def herdr(*args: str) -> str:
@@ -495,10 +136,10 @@ def watch_completion(profile: pathlib.Path, job_id: str) -> list[Json]:
 
 def finish_background(pane: str, profile: pathlib.Path, fixture: PollFixture) -> None:
     """Drive the user interaction and verify a single independent completion."""
-    job_id = until(lambda: fixture.job_id, "telemetry job ID")
+    job_id = until(lambda: fixture.replay.job_id, "telemetry job ID")
     case = fixture.case
     if case == "D11":
-        fixture.phase = SECOND_TURN
+        fixture.replay.phase = SECOND_TURN
         submit_prompt(pane, profile, "Reply with WORKING.")
         until(lambda: "WORKING" in fixture.answers, "the second turn")
         require(
@@ -508,7 +149,7 @@ def finish_background(pane: str, profile: pathlib.Path, fixture: PollFixture) ->
         delay = fixture.reads[0]["at"] + D11_OVERLAP_DELAY_SECONDS - time.monotonic()
         if delay > 0:
             time.sleep(delay)
-        fixture.phase = THIRD_TURN
+        fixture.replay.phase = THIRD_TURN
         submit_prompt(pane, profile, "Wait twelve seconds and then reply.")
         until(
             lambda: any(action["tool"] == "clock_sleep" for action in fixture.actions),
@@ -529,7 +170,7 @@ def finish_background(pane: str, profile: pathlib.Path, fixture: PollFixture) ->
             lambda: watch_completion(profile, job_id),
             "the owner journal after switching",
         )
-        fixture.phase = SECOND_TURN
+        fixture.replay.phase = SECOND_TURN
         submit_prompt(pane, profile, f"Look up the old job {job_id}.")
         until(
             lambda: "FIXTURE_OLD_JOB_LOOKUP" in fixture.answers,
@@ -729,7 +370,7 @@ def verify_terminal(pane: str, profile: pathlib.Path, fixture: PollFixture) -> N
             not watch_completion(profile, ids[1]),
             "Stopping one terminal stopped the other",
         )
-        fixture.confirmed_exit_terminal = ids[1]
+        fixture.replay.confirmed_exit_terminal = ids[1]
         return
     expected = {
         "D03": ("build failed", "exited with status 7"),
@@ -911,6 +552,122 @@ def prepare_workspace(
         shutil.copyfile(private / "certificate.pem", cwd / "fixture-ca.pem")
 
 
+def configure_profile(
+    args: argparse.Namespace,
+    private: pathlib.Path,
+    fixture: PollFixture,
+) -> tuple[pathlib.Path, pathlib.Path, dict[str, str], list[str]]:
+    """Configure isolated startup and link configured LiteLLM only for live cases."""
+    profile, cwd, env, launch = make_profile(
+        private,
+        fixture,
+        args.binary,
+        "deterministic",
+        private,
+        None,
+        scripted_family=True,
+    )
+    tool_option = launch.index("--tools")
+    del launch[tool_option : tool_option + 2]
+    config_path = profile / "config/agent/config.yml"
+    config = json.loads(config_path.read_text())
+    config["context"] = {"loadingMode": args.loading}
+    if args.async_enabled is not None:
+        config["async"] = {"enabled": args.async_enabled}
+    if args.live_model_dir:
+        require(
+            args.case in LIVE_CASES,
+            "Select a supported live representative case",
+        )
+        models = config_path.with_name("models.yml")
+        models.unlink()
+        models.symlink_to((args.live_model_dir / "models.yml").resolve(strict=True))
+        audits = config_path.parent / "litellm-audit"
+        for receipt_directory in (args.live_model_dir / "litellm-audit").iterdir():
+            if receipt_directory.is_dir():
+                (audits / receipt_directory.name).symlink_to(
+                    receipt_directory.resolve()
+                )
+    write_json(config_path, config)
+    if not fixture.workspace_active:
+        env.update(
+            XCSH_API_URL=fixture.urls["context-a"],
+            XCSH_API_TOKEN=fixture.state.tokens["context-a"],
+            XCSH_NAMESPACE=NAMESPACE,
+        )
+    return profile, cwd, env, launch
+
+
+def write_launch_script(
+    private: pathlib.Path,
+    cwd: pathlib.Path,
+    env: dict[str, str],
+    launch: list[str],
+) -> tuple[pathlib.Path, str, str]:
+    """Keep profile settings out of pane input and identify the owned process."""
+    command = (
+        "cd "
+        + shlex.quote(str(cwd))
+        + " && "
+        + shlex.join(
+            [
+                "env",
+                "-i",
+                *[f"{key}={value}" for key, value in env.items()],
+                *launch,
+            ]
+        )
+    )
+    # Keep the shell command and profile secrets out of the pane input and receipt.
+    launch_file = private / "launch.sh"
+    run_id = uuid.uuid4().hex
+    start_marker = "XCSH_FIXTURE_START_" + run_id
+    exit_marker = "XCSH_FIXTURE_EXIT_" + run_id
+    launch_file.write_text(
+        "printf '%s\\n' "
+        + shlex.quote(start_marker)
+        + "\n"
+        + command
+        + "\nprintf '%s\\n' "
+        + shlex.quote(exit_marker)
+        + "\n"
+    )
+    return launch_file, start_marker, exit_marker
+
+
+def exercise_baseline(pane: str, profile: pathlib.Path, fixture: PollFixture) -> None:
+    """Confirm one empty read and capture the installed tool exposure."""
+    submit_prompt(
+        pane,
+        profile,
+        f"Check access logs once for {REQUEST} on {BALANCER} in {NAMESPACE}.",
+    )
+    wait_for(pane, "FIXTURE_INITIAL_EMPTY")
+    fixture.replay.phase = 2
+    submit_prompt(
+        pane,
+        profile,
+        "Keep checking both sources every 30 seconds and let me keep working.",
+    )
+    wait_for(pane, "FIXTURE_BASELINE_NO_WATCH")
+    require(
+        len(fixture.reads) == 1 and fixture.reads[0]["records"] == 0,
+        "Baseline must show one empty read",
+    )
+    require(
+        any(
+            '"logs":[]' in part.replace(" ", "")
+            for item in fixture.schemas
+            for part in item["results"]
+        ),
+        "Missing baseline tool result",
+    )
+    require(
+        not any(item["apiWatch"] for item in fixture.schemas),
+        "Baseline unexpectedly exposed the watch",
+    )
+
+
 def replay(args: argparse.Namespace) -> Json:
     """Exercise the installed application and report sanitized observations."""
     require(
@@ -928,74 +685,10 @@ def replay(args: argparse.Namespace) -> Json:
         certificate(private)
         fixture = PollFixture(private, private, scope, args.case)
         try:
-            profile, cwd, env, launch = make_profile(
-                private,
-                fixture,
-                args.binary,
-                "deterministic",
-                private,
-                None,
-                scripted_family=True,
-            )
-            tool_option = launch.index("--tools")
-            del launch[tool_option : tool_option + 2]
-            config_path = profile / "config/agent/config.yml"
-            config = json.loads(config_path.read_text())
-            config["context"] = {"loadingMode": args.loading}
-            if args.async_enabled is not None:
-                config["async"] = {"enabled": args.async_enabled}
-            if args.live_model_dir:
-                require(
-                    args.case in LIVE_CASES,
-                    "Select a supported live representative case",
-                )
-                models = config_path.with_name("models.yml")
-                models.unlink()
-                models.symlink_to(
-                    (args.live_model_dir / "models.yml").resolve(strict=True)
-                )
-                audits = config_path.parent / "litellm-audit"
-                for receipt_directory in (
-                    args.live_model_dir / "litellm-audit"
-                ).iterdir():
-                    if receipt_directory.is_dir():
-                        (audits / receipt_directory.name).symlink_to(
-                            receipt_directory.resolve()
-                        )
-            write_json(config_path, config)
-            if scope == "general":
-                env.update(
-                    XCSH_API_URL=fixture.urls["context-a"],
-                    XCSH_API_TOKEN=fixture.state.tokens["context-a"],
-                    XCSH_NAMESPACE=NAMESPACE,
-                )
+            profile, cwd, env, launch = configure_profile(args, private, fixture)
             prepare_workspace(cwd, private, fixture)
-            command = (
-                "cd "
-                + shlex.quote(str(cwd))
-                + " && "
-                + shlex.join(
-                    [
-                        "env",
-                        "-i",
-                        *[f"{key}={value}" for key, value in env.items()],
-                        *launch,
-                    ]
-                )
-            )
-            # Keep the shell command and profile secrets out of the pane input and receipt.
-            launch_file = private / "launch.sh"
-            run_id = uuid.uuid4().hex
-            start_marker = "XCSH_FIXTURE_START_" + run_id
-            exit_marker = "XCSH_FIXTURE_EXIT_" + run_id
-            launch_file.write_text(
-                "printf '%s\\n' "
-                + shlex.quote(start_marker)
-                + "\n"
-                + command
-                + "\nprintf '%s\\n' "
-                + shlex.quote(exit_marker)
-                + "\n"
+            launch_file, start_marker, exit_marker = write_launch_script(
+                private, cwd, env, launch
             )
             live_result = None
             herdr("run", args.pane, shlex.join(["/bin/sh", str(launch_file)]))
@@ -1005,38 +698,10 @@ def replay(args: argparse.Namespace) -> Json:
                 if scope == "tenant":
                     herdr("run", args.pane, f"/namespace {NAMESPACE}")
                     wait_for(args.pane, f"127:{NAMESPACE}")
-                fixture.started = time.monotonic()
-                fixture.phase = 1
+                fixture.replay.started = time.monotonic()
+                fixture.replay.phase = 1
                 if args.case == "baseline":
-                    submit_prompt(
-                        args.pane,
-                        profile,
-                        f"Check access logs once for {REQUEST} on {BALANCER} in {NAMESPACE}.",
-                    )
-                    wait_for(args.pane, "FIXTURE_INITIAL_EMPTY")
-                    fixture.phase = 2
-                    submit_prompt(
-                        args.pane,
-                        profile,
-                        "Keep checking both sources every 30 seconds and let me keep working.",
-                    )
-                    wait_for(args.pane, "FIXTURE_BASELINE_NO_WATCH")
-                    require(
-                        len(fixture.reads) == 1 and fixture.reads[0]["records"] == 0,
-                        "Baseline must show one empty read",
-                    )
-                    require(
-                        any(
-                            '"logs":[]' in part.replace(" ", "")
-                            for item in fixture.schemas
-                            for part in item["results"]
-                        ),
-                        "Missing baseline tool result",
-                    )
-                    require(
-                        not any(item["apiWatch"] for item in fixture.schemas),
-                        "Baseline unexpectedly exposed the watch",
-                    )
+                    exercise_baseline(args.pane, profile, fixture)
                 elif args.live_model_dir:
                     live_result = exercise_live(args.pane, profile, prompt, fixture)
                 else:
@@ -1078,9 +743,9 @@ def replay(args: argparse.Namespace) -> Json:
                 raise
             finally:
                 exit_fixture(args.pane, exit_marker)
-                if fixture.confirmed_exit_terminal:
+                if fixture.replay.confirmed_exit_terminal:
                     outcomes = watch_completion(
-                        profile, fixture.confirmed_exit_terminal
+                        profile, fixture.replay.confirmed_exit_terminal
                     )
                     require(
                         len(outcomes) == 1
