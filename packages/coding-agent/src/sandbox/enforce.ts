@@ -9,7 +9,7 @@
  * Search tools (`find`/`grep`/`ast_grep`/`ast_edit`) accept comma-/whitespace-delimited
  * multi-path inputs that the tools split (via `splitTopLevel`) and search from a common
  * base directory. We split the same way and check EVERY token's base, so a
- * multi-path input cannot smuggle a sibling directory past the gate.
+ * multi-path input cannot skip a protected container check.
  *
  * Arbitrary-code tools are intentionally different. Their source text is data, not a reliable account
  * of what the program will open, and scanning it caused false refusals such as #2931. `bash` therefore
@@ -124,7 +124,7 @@ function permits(check: ToolCallCheck, resolved: string, access: SandboxAccess):
 
 /**
  * The refusal the model sees. Read/write wording stays compatible with the directional policy this
- * replaced; enumeration gets the discovery-specific recovery that matches the ordinary session fence.
+ * replaced; enumeration identifies a protected container and its available remedies.
  */
 function deny(cwd: string, resolved: string, access: SandboxAccess): ToolCallDecision {
 	if (access === "enumerate") {
@@ -134,9 +134,8 @@ function deny(cwd: string, resolved: string, access: SandboxAccess): ToolCallDec
 			access,
 			reason:
 				`Directory discovery is outside this session's enumerate boundary (working directory: ${cwd}): ${resolved}. ` +
-				"This refusal is about listing names, not general filesystem access. Use the exact path the task names directly. " +
-				"If the directory must be listed, use --allow-path or the sandbox.allow* settings to grant discovery, " +
-				"or --no-sandbox to disable the discovery guard.",
+				"This container has a filesystem listing restriction. Use a directly named path if it serves the task. " +
+				"If listing is required, an applicable permission profile or an explicit read grant must allow it.",
 		};
 	}
 	return {

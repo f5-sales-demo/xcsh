@@ -12,7 +12,7 @@ import { applyRemotePermissionProfile } from "../src/sandbox/remote-permissions"
  * a workspace it cannot canonicalise — it would rather throw than emit rules that silently match
  * nothing (#2624). The synthetic `/work/custA` this used only worked against the policy it replaced.
  *
- * Two tenants under one container, which is the shape the fence covers by denying the container.
+ * Two tenants share an ordinary workspace parent.
  */
 let CWD: string;
 let OTHER: string;
@@ -87,10 +87,10 @@ describe("sandbox-guard bundled extension", () => {
 		expect(typeof captureHandler()).toBe("function");
 	});
 
-	it("blocks enumeration of the session root's parent when enabled", async () => {
+	it("allows ordinary parent enumeration with sandbox enabled", async () => {
 		await initSandbox(true);
 		const handler = captureHandler()!;
-		expect(await call(handler, "read", { file_path: container })).toMatchObject({ block: true });
+		expect(await call(handler, "read", { file_path: ".." })).toBeUndefined();
 	});
 
 	it("allows an in-tree read when enabled", async () => {
@@ -105,18 +105,15 @@ describe("sandbox-guard bundled extension", () => {
 		expect(await call(handler, "read", { file_path: path.join(OTHER, "secret") })).toBeUndefined();
 	});
 
-	it("honors a MID-SESSION parent-enumeration grant (settings.override busts the fence cache)", async () => {
+	it("honors a mid-session enumeration grant and revocation for a private store", async () => {
 		await initSandbox(true);
 		const handler = captureHandler()!;
-		// First call caches the fence; the parent cannot be enumerated.
-		expect(await call(handler, "read", { file_path: container })).toMatchObject({ block: true });
-		// The user grants the parent at runtime. A cwd-only cache would keep blocking; the
-		// allow-list-keyed cache rebuilds and restores enumeration.
-		settings.override("sandbox.allowRead", [container]);
-		expect(await call(handler, "read", { file_path: container })).toBeUndefined();
-		// Revoking it re-blocks (cache tracks the current allow-list, not a one-way widen).
+		const store = getSessionsDir();
+		expect(await call(handler, "read", { file_path: store })).toMatchObject({ block: true });
+		settings.override("sandbox.allowRead", [store]);
+		expect(await call(handler, "read", { file_path: store })).toBeUndefined();
 		settings.override("sandbox.allowRead", []);
-		expect(await call(handler, "read", { file_path: container })).toMatchObject({ block: true });
+		expect(await call(handler, "read", { file_path: store })).toMatchObject({ block: true });
 	});
 
 	it("Ask blocks an out-of-workspace write until the user grants its exact path", async () => {

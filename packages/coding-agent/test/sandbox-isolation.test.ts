@@ -28,10 +28,7 @@ let originalAgentDirOverride: string | undefined;
 
 beforeAll(() => {
 	tmp = TempDir.createSync("xcsh-sbx-iso-");
-	// The customers live in a container *inside* home, which is the layout the fleet uses
-	// (`~/MEDDPICC/<customer>`). They used to sit directly in `home`, and #2637 deliberately leaves that
-	// case open — the siblings are in home, so nothing can read all of home and refuse them. Keeping the
-	// old shape here would have asserted a protection that no longer exists.
+	// Separate workspaces below an ordinary common directory.
 	home = path.join(tmp.absolute(), "home");
 	parent = path.join(home, "customers");
 	custA = path.join(parent, "custA");
@@ -66,8 +63,8 @@ function writes(cwd: string, filePath: string): boolean {
 }
 
 describe("two-customer isolation", () => {
-	it("a session in custA cannot enumerate the parent but can use a named custB path", () => {
-		expect(reads(custA, parent)).toBe(true);
+	it("a session in custA can enumerate the ordinary parent and use a named custB path", () => {
+		expect(reads(custA, parent)).toBe(false);
 		expect(reads(custA, path.join(custB, "secret.env"))).toBe(false);
 		expect(reads(custA, path.join(custA, "notes.md"))).toBe(false);
 	});
@@ -87,11 +84,11 @@ describe("two-customer isolation", () => {
 		expect(scan("cat notes.md").block).toBe(false);
 	});
 
-	it("blocks structured recursive discovery from the shared parent", () => {
+	it("permits structured searches scoped to the ordinary parent", () => {
 		const fence = resolveSessionFence(custA, { get: () => undefined })!;
 		for (const toolName of ["find", "grep", "ast_grep", "ast_edit"]) {
 			const input = toolName === "find" ? { pattern: `${parent}/**/*` } : { path: parent };
-			expect(evaluateToolCall({ toolName, input, cwd: custA, fence }).block).toBe(true);
+			expect(evaluateToolCall({ toolName, input, cwd: custA, fence }).block).toBe(false);
 		}
 	});
 });
@@ -113,8 +110,7 @@ describe("functionality preservation under the sandbox", () => {
 		}
 	});
 
-	// #2637: the operator's own dotfiles are theirs. What stays blocked is another customer's folder and
-	// another session's state, asserted above and below.
+	// #2637: the operator's own dotfiles keep their ordinary rights.
 	it("keeps the operator's own home and configuration writable", () => {
 		for (const own of [".gitconfig", ".aws/config", ".zshrc", ".zprofile", ".ssh/config"]) {
 			const target = path.join(os.homedir(), own);
@@ -189,9 +185,9 @@ describe("two-customer isolation, enforced in the shell", () => {
 	 * Brush expands globs in the agent process, before an OS sandbox can help. The enumeration check must
 	 * therefore happen before `read_dir`, on every platform.
 	 */
-	it("a parent glob does not reveal sibling names", async () => {
+	it("expands an explicitly targeted parent glob", async () => {
 		const { text } = await shell(custA, "printf '%s\\n' ../*");
-		expect(text).not.toContain("custB");
+		expect(text).toContain("custB");
 	});
 
 	it("preserves named sibling reads and writes, including after traversal", async () => {
@@ -200,8 +196,6 @@ describe("two-customer isolation, enforced in the shell", () => {
 			expect(code).toBe(0);
 			expect(text).toContain("TOKEN=b");
 		}
-		// Brush evaluates `cd` in-process. The exact parent-enumeration deny must not turn that discovery
-		// boundary into a restriction on a named sibling path.
 		const moved = await shell(custA, "cd ../custB && cat secret.env");
 		expect(moved.code).toBe(0);
 		expect(moved.text).toContain("TOKEN=b");
@@ -245,11 +239,10 @@ describe("two-customer isolation, enforced in the shell", () => {
 		}
 	});
 
-	it("reports a spawned parent listing according to the actual fence backend", async () => {
-		const osEnforced = containmentStatus(true, process.platform, undefined, productFenceFor(custA)).osEnforced;
-		const { text } = await shell(custA, "ls ..");
-		if (osEnforced) expect(text).not.toContain("custB");
-		else expect(text).toContain("custB");
+	it("lists the parent through a spawned command with the ordinary fence active", async () => {
+		const { code, text } = await shell(custA, "ls ..");
+		expect(code).toBe(0);
+		expect(text).toContain("custB");
 	});
 
 	it("but works normally inside its own folder", async () => {

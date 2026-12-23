@@ -7,9 +7,8 @@
  * profile could not even `execvp /bin/cat`.
  *
  * So the fence is gentle. It leaves `/usr`, `/tmp`, package caches, the network and process execution
- * alone. Its portable cross-tenant courtesy removes discovery by enumerating session, account, data,
- * and xcsh-private containers (#2931, #2952). Seatbelt additionally denies a workspace's customer
- * container recursively, then restores the workspace and explicit trusted grants at greater depth.
+ * alone. The fence hides listings of account, data, and xcsh-private containers (#2931, #2952).
+ * Workspace discovery scope is set by the operator and described in the system prompt.
  *
  * Produced declaratively rather than as an ordered rule list, because the two backends disagree about
  * order: seatbelt evaluates rules in sequence with the last match winning, while Landlock only grants
@@ -254,15 +253,8 @@ function canonicalThroughExisting(target: string): string {
 }
 
 /**
- * Parents that must never be denied, however the workspace is placed.
- *
- * Denying the workspace's parent closes sibling access, but the parent is not always a sibling
- * container. A workspace directly under `/`, under a system directory, or under the OS temp dir would
- * otherwise deny `/`, `/usr` or `/tmp` — refusing exactly the work this fence is supposed to leave
- * alone.
- *
- * `/Users` and `/home` are deliberately absent: their exact listings are protected separately while
- * named account paths remain available (#2931).
+ * Filesystem and operational roots that must remain enumerable. Account containers such as
+ * `/Users` and `/home` are protected separately while named account paths remain available.
  */
 function tooBroadToDeny(candidate: string, fsRoot: string): boolean {
 	if (candidate === path.parse(candidate).root) return true;
@@ -441,13 +433,6 @@ export function buildContainmentFence(options: ContainmentOptions): ContainmentF
 	const denyOnSeatbelt = new Set<string>();
 	const denyEnumerate = new Set<string>();
 
-	// The portable boundary removes discovery: without a directory listing, a session cannot casually scan
-	// the container and learn which sibling workspaces exist. Named siblings deliberately remain reachable;
-	// turning the parent into a recursive Seatbelt deny made macOS stricter than the portable policy and
-	// broke known-path collaboration between worktrees. Home itself and operational parents such as `/usr`
-	// or the system temp directory are never treated as customer containers.
-	const parentToProtect = path.dirname(workspace);
-
 	// Through `resolveGrants` like the allow-lists, so a session temp dir or artifacts dir that does not
 	// exist yet is still granted rather than silently dropped.
 	const tildeHome = canonical(options.homeForTilde ?? options.home ?? os.homedir()) ?? os.homedir();
@@ -475,20 +460,6 @@ export function buildContainmentFence(options: ContainmentOptions): ContainmentF
 	}
 	for (const root of writeOnlyResolved) {
 		if (!readOnlyResolved.has(root)) allowWriteOnly.add(root);
-	}
-
-	// An explicit read grant is the operator overriding this courtesy. The default allow-by-default
-	// posture is intentionally not enough: it keeps named access working, while this one exact directory
-	// still cannot be scanned. `--allow-path` appears in both settings lists, so it reaches this branch via
-	// `readOnlyResolved`; a write-only grant does not imply permission to learn directory entries.
-	const parentExplicitlyReadable = [...extraResolved, ...readOnlyResolved].some(root =>
-		pathIsWithin(root, parentToProtect),
-	);
-	// Home itself is an operator workspace, not a customer-container boundary. Hiding its listing when a
-	// project is a direct child made ordinary shell navigation fail even on Seatbelt. Deeper project
-	// containers are still protected, but the operator always retains a normal `ls ~` experience.
-	if (parentToProtect !== home && !tooBroadToDeny(parentToProtect, fsRoot) && !parentExplicitlyReadable) {
-		denyEnumerate.add(parentToProtect);
 	}
 
 	if (home !== undefined && !options.strictWorkspaceWrite) {
@@ -558,8 +529,8 @@ export function buildContainmentFence(options: ContainmentOptions): ContainmentF
 		denyEnumerate.add(resolved);
 	}
 
-	// Cross-session leak roots lose their exact directory listing, just like sibling workspace and
-	// account containers. Named descendants keep the operator's normal filesystem rights. This is
+	// Cross-session leak roots lose their exact directory listing, just like account containers.
+	// Named descendants keep the operator's normal filesystem rights. This is
 	// deliberate rather than a weaker approximation: Landlock is allow-only, so recursively denying a
 	// child of `/tmp` or home prevents creating any new direct child in that parent (#2952). A professional
 	// tool must not require TMPDIR workarounds or a pre-created home subdirectory merely to run.

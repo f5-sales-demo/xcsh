@@ -99,10 +99,10 @@ describe("containment fence: TypeScript and Rust agree", () => {
 		expect(fencePermits(wire, viaLink, false, false)).toBe(true);
 	});
 
-	it("agrees that only the shared parent loses enumeration", () => {
+	it("agrees that the ordinary parent remains enumerable", () => {
 		const parent = path.dirname(workspace);
-		expect(fenceVerdict(fence, parent, "enumerate")).toBe("deny");
-		expect(fencePermits(wire, parent, false, true)).toBe(false);
+		expect(fenceVerdict(fence, parent, "enumerate")).toBe("allow");
+		expect(fencePermits(wire, parent, false, true)).toBe(true);
 		expect(fenceVerdict(fence, sibling, "read")).toBe("allow");
 		expect(fencePermits(wire, sibling, false, false)).toBe(true);
 	});

@@ -18,6 +18,7 @@ import { type ContextFile, loadCapability, type SystemPrompt as SystemPromptFile
 import { getXcshPluginCacheGeneration, loadXcshPluginSummaries, type XcshPluginSummary } from "./discovery/helpers";
 import { defaultStartFolderDeps, resolveStartFolder, type StartFolder } from "./discovery/start-folder";
 import { isApplicableToContext, loadSkills, type Skill, type SkillWarning } from "./extensibility/skills";
+import commandExecutionTemplate from "./prompts/system/command-execution.md" with { type: "text" };
 import customSystemPromptTemplate from "./prompts/system/custom-system-prompt.md" with { type: "text" };
 import progressiveSystemPromptTemplate from "./prompts/system/progressive-system-prompt.md" with { type: "text" };
 import questionPolicyTemplate from "./prompts/system/question-policy.md" with { type: "text" };
@@ -1031,6 +1032,7 @@ export function renderSystemPrompt(
 		customPrompt: resolvedCustomPrompt,
 		appendPrompt: resolvedAppendPrompt ?? "",
 		tools: toolNames,
+		commandExecution: prompt.render(commandExecutionTemplate, { tools: toolNames }).trimEnd(),
 		toolInfo,
 		repeatToolDescriptions,
 		environment,

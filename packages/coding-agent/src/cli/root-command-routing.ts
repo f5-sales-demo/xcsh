@@ -59,7 +59,7 @@ export function launchFlagScopeMessage(
 	if (command === "sandbox" && commandArgs[0] === "check") {
 		return (
 			`Launch ${singular ? "flag" : "flags"} ${names} ${singular ? "applies" : "apply"} to an agent session, not to \`sandbox check\`. ` +
-			`Run \`${bin} sandbox check\` without launch flags; its \`explicit grant restores parent enumeration\` probe verifies grant behavior.`
+			`Run \`${bin} sandbox check\` without launch flags; its \`explicit grant restores private-store enumeration\` probe verifies grant behavior.`
 		);
 	}
 	return (

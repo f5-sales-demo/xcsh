@@ -3,6 +3,10 @@
 {{#if containment.enabled}}
 Filesystem isolation is **on**. Enforcement for the `bash` tool: **{{containment.backend}}**.
 
+Workspace discovery stays inside the working directory by default. An operator request can scope
+discovery to a named parent or sibling without changing sandbox settings. Independent container
+and permission-profile restrictions still apply.
+
 {{#if containment.osEnforced}}
 Your shell is confined by the operating system, not by inspecting the command you wrote. A path is
 checked where it is actually opened, after the shell has expanded variables, resolved aliases and
@@ -13,9 +17,8 @@ followed symlinks — so how a path is spelled does not change what is reachable
 - The operator's home and configuration belong to the operator. Shell profiles, SSH and GPG state,
   Git and cloud CLI configuration, xcsh settings, plugins, and skills are readable and writable with
   the operator's normal filesystem rights.
-- Cross-tenant isolation removes the discovery step. The session container, local-account containers,
-  data roots, and mounted-data containers cannot be enumerated, but a descendant path the operator
-  names directly can still be read, written, or entered. An explicit read grant restores enumeration.
+- Local-account containers, data roots, and mounted-data containers have protected listings.
+  Named descendant paths keep the operator's ordinary access. An explicit read grant can restore enumeration.
 - xcsh-private cross-session stores follow the same discovery boundary: their container cannot be
   enumerated, while a descendant path the operator names directly keeps the operator's normal rights.
   This preserves `/tmp`, home, credentials, package managers, and ordinary tooling without workarounds.
@@ -25,8 +28,7 @@ scanned for path-looking strings; the operating system decides when a process ac
 The persistent `python` kernel cannot carry a per-session runtime fence, so only an explicit Python
 `cwd` is checked. Python source and cell text are not scanned.
 
-If parent enumeration is refused, use a known path or ask the operator for an explicit read grant. If
-an xcsh-private cross-session path is refused, say what you needed and why.
+For an enforced refusal, use a known path when it serves the task or report the protected listing.
 
 This sandbox is a courtesy for session-context isolation, not a privilege boundary against xcsh or the
 operator. The rule of thumb is that if a file belongs to someone other than the operator you are

@@ -184,6 +184,30 @@ describe("Holmes initial intent", () => {
 		}
 	});
 
+	test("leaves commands that name a file to ordinary tool selection", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-cli-"));
+		try {
+			await writeFile(join(cwd, "board.txt"), "one\ntwo\n");
+			for (const question of [
+				"Use the rg CLI to find one in board.txt.",
+				"Run jq -r .status board.txt.",
+				"Use the Python tool to count the lines in board.txt.",
+				"Check the file board.txt with sha256sum.",
+			]) {
+				const intent = await evaluateHolmesIntent(
+					question,
+					cwd,
+					undefined,
+					() => true,
+					async () => JSON.stringify({ recipe: "workspace_file", evidence: "board.txt", targets: ["board.txt"] }),
+				);
+				expect(intent, question).toBeUndefined();
+			}
+		} finally {
+			await rm(cwd, { recursive: true, force: true });
+		}
+	});
+
 	test("admits a classified Ansible guide request using the F5 XC product name", async () => {
 		const short = "Where do I find the F5 XC Ansible quickstart and example repository?";
 		const classify = async () => JSON.stringify({ recipe: "ansible_guide", evidence: "Ansible quickstart" });
