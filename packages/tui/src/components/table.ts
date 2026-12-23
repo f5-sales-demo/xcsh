@@ -17,6 +17,17 @@ export interface SpanningTableRow {
 function longestWordWidth(text: string, maxWidth: number): number {
 	return Math.min(maxWidth, Math.max(1, ...text.split(/\s+/).map(visibleWidth)));
 }
+export interface PaintedTableCell {
+	start: number;
+	text: string;
+	row: number;
+	column: number;
+	value: string;
+}
+
+/** Optional cell map keyed by rendered line index. */
+export type PaintedTableRows = Map<number, PaintedTableCell[]>;
+
 /** Width includes borders and cell padding. Narrow records reflow without losing fields. */
 export function renderTable(
 	headers: readonly string[],
@@ -25,6 +36,7 @@ export function renderTable(
 	theme: TableTheme,
 	alignment?: readonly ("left" | "right" | "center" | null)[],
 	columnSizing?: readonly { minWidth?: number; maxWidth?: number }[],
+	painted?: PaintedTableRows,
 ): string[] {
 	const lines: string[] = [];
 	const numCols = headers.length;
@@ -39,9 +51,28 @@ export function renderTable(
 	const availableForCells = availableWidth - borderOverhead;
 	const reflow = (): string[] => {
 		const records = rows.length ? rows : [headers.map(() => "")];
-		for (const row of records) {
+		for (const [rowIndex, row] of records.entries()) {
 			for (let i = 0; i < numCols; i++) {
-				lines.push(...wrapTextWithAnsi(`${theme.bold(headers[i])}: ${row[i] ?? ""}`, Math.max(1, availableWidth)));
+				const value = Bun.stripANSI(row[i] ?? "");
+				const label = `${theme.bold(headers[i])}: `;
+				const wrapped = wrapTextWithAnsi(label + (row[i] ?? ""), Math.max(1, availableWidth));
+				let remainingLabel = Bun.stripANSI(label).length;
+				for (const line of wrapped) {
+					const plain = Bun.stripANSI(line);
+					const prefix = Math.min(remainingLabel, plain.length);
+					remainingLabel -= prefix;
+					if (prefix === plain.length && remainingLabel === 1) remainingLabel = 0;
+					painted?.set(lines.length, [
+						{
+							start: visibleWidth(plain.slice(0, prefix)),
+							text: plain.slice(prefix),
+							row: rowIndex + 1,
+							column: i,
+							value,
+						},
+					]);
+					lines.push(line);
+				}
 			}
 			lines.push("");
 		}
@@ -158,6 +189,26 @@ export function renderTable(
 
 	const renderRow = (cells: string[]) =>
 		theme.compact ? cells.map(cell => ` ${cell} `).join("  ") : `${v} ${cells.join(` ${v} `)} ${v}`;
+	const cellMap = (row: number, cells: readonly string[], parts: string[], rightAligned: boolean[]) => {
+		if (!painted) return;
+		let start = theme.compact ? 1 : visibleWidth(v) + 1;
+		painted.set(
+			lines.length,
+			parts.map((part, column) => {
+				const width = columnWidths[column]!;
+				const text = Bun.stripANSI(part);
+				const cell = {
+					start: start + (rightAligned[column] ? Math.max(0, width - visibleWidth(part)) : 0),
+					text,
+					row,
+					column,
+					value: Bun.stripANSI(cells[column] ?? ""),
+				};
+				start += width + (theme.compact ? 4 : visibleWidth(v) + 2);
+				return cell;
+			}),
+		);
+	};
 
 	// Render top border
 	const topBorderCells = columnWidths.map(w => h.repeat(w));
@@ -169,6 +220,12 @@ export function renderTable(
 	const headerLineCount = Math.max(...headerCellLines.map(c => c.length));
 
 	for (let lineIdx = 0; lineIdx < headerLineCount; lineIdx++) {
+		cellMap(
+			0,
+			headers,
+			headerCellLines.map(cell => cell[lineIdx] ?? ""),
+			[],
+		);
 		const rowParts = headerCellLines.map((cellLines, colIdx) => {
 			const text = cellLines[lineIdx] || "";
 			const padded = text + padding(Math.max(0, columnWidths[colIdx] - visibleWidth(text)));
@@ -187,16 +244,24 @@ export function renderTable(
 		const row = rows[rowIndex];
 		const rowCellLines: string[][] = headers.map((_, i) => wrapTextWithAnsi(row[i] ?? "", columnWidths[i]));
 		const rowLineCount = Math.max(...rowCellLines.map(c => c.length));
+		const rightAligned = headers.map(
+			(_, column) =>
+				alignment?.[column] === "right" ||
+				(alignment?.[column] !== "left" &&
+					rows.every(row => !row[column] || /^-?\d+(?:[.,]\d+)*%?$/.test(row[column]))),
+		);
 
 		for (let lineIdx = 0; lineIdx < rowLineCount; lineIdx++) {
+			cellMap(
+				rowIndex + 1,
+				row,
+				rowCellLines.map(cell => cell[lineIdx] ?? ""),
+				rightAligned,
+			);
 			const rowParts = rowCellLines.map((cellLines, colIdx) => {
 				const text = cellLines[lineIdx] || "";
 				const pad = padding(Math.max(0, columnWidths[colIdx] - visibleWidth(text)));
-				const numeric =
-					alignment?.[colIdx] === "right" ||
-					(alignment?.[colIdx] !== "left" &&
-						rows.every(row => !row[colIdx] || /^-?\d+(?:[.,]\d+)*%?$/.test(row[colIdx])));
-				return numeric ? pad + text : text + pad;
+				return rightAligned[colIdx] ? pad + text : text + pad;
 			});
 			lines.push(renderRow(rowParts));
 		}

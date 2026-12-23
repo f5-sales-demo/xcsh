@@ -407,9 +407,13 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 	}
 
 	#openTranscript(session: SessionInfo): void {
-		const preview = new SessionTranscript(this.#loadTranscript ? "Loading transcript…" : session.firstMessage, () => {
-			this.#preview = undefined;
-		});
+		const preview = new SessionTranscript(
+			this.#loadTranscript ? "Loading transcript…" : session.firstMessage,
+			() => {
+				this.#preview = undefined;
+			},
+			() => this.#onRequestRender?.(),
+		);
 		this.#preview = preview;
 		if (!this.#loadTranscript) return;
 		void this.#loadTranscript(session).then(
@@ -493,7 +497,11 @@ export class SessionSelectorComponent extends Container implements MouseRoutable
 	}
 
 	routeMouse(event: SgrMouseEvent, _line: number, _col: number): void {
-		if (this.#confirmationDialog || this.#preview) return;
+		if (this.#confirmationDialog) return;
+		if (this.#preview) {
+			this.#preview.routeMouse(event, _line, _col);
+			return;
+		}
 		if (event.wheel !== null) {
 			this.#sessionList.handleWheel(event.wheel);
 			return;

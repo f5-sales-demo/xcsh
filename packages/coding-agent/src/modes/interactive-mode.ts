@@ -12,7 +12,7 @@ import {
 	TUI,
 	visibleWidth,
 } from "@f5-sales-demo/pi-tui";
-import { isKeyRelease } from "@f5-sales-demo/pi-tui/keys";
+import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
 import { hsvToRgb, logger, normalizePathForComparison, postmortem } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
 import { KeybindingsManager } from "../config/keybindings";
@@ -259,6 +259,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			{
 				copyOnRelease: !forwardsTerminalCopyShortcut(),
 				copy: copyToClipboardWithDelivery,
+				openLink: url => void this.#commandController.handlePaintedLink(url),
 				requestRender: () => this.ui.requestRender(),
 			},
 		);
@@ -425,14 +426,35 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 
 		this.ui.addChild(this.chatContainer);
-		this.ui.setInlineViewport(this.chatContainer, () => this.editor.focused);
+		this.ui.setInlineViewport(
+			this.chatContainer,
+			() => this.editor.focused && !this.editor.inlineQuestion && !this.editor.isShowingAutocomplete(),
+		);
 		this.ui.addInputListener(data => {
-			if (!this.editor.focused || this.ui.hasOverlay() || isKeyRelease(data)) return;
-			const handled =
-				this.chatContainer.handleSelectionKey(data) ||
-				(this.keybindings.matches(data, "app.tools.expand")
-					? this.chatContainer.toggleFocused()
-					: !this.editor.isShowingAutocomplete() && this.chatContainer.navigate(data));
+			if (
+				!this.editor.focused ||
+				this.ui.hasOverlay() ||
+				this.editor.inlineQuestion ||
+				this.editor.isShowingAutocomplete() ||
+				isKeyRelease(data)
+			)
+				return;
+			const keys = this.keybindings;
+			const viewport = this.chatContainer;
+			let handled = matchesKey(data, "escape") && this.editor.clearMouseSelection();
+			handled ||= viewport.handleSelectionKey(data);
+			if (!handled && keys.matches(data, "app.transcript.find")) {
+				viewport.openFind();
+				handled = true;
+			}
+			handled ||=
+				viewport.handleModeKey(data) ||
+				(keys.matches(data, "app.transcript.select") && viewport.startSelection()) ||
+				(keys.matches(data, "app.transcript.browse") && viewport.openBrowser()) ||
+				(keys.matches(data, "app.transcript.copy") && viewport.openCopy()) ||
+				(keys.matches(data, "app.transcript.activity") && viewport.focusActivity()) ||
+				(keys.matches(data, "app.tools.expand") && viewport.toggleFocused()) ||
+				viewport.navigate(data, !this.editor.getText() && !this.pendingImages.length);
 			if (!handled) return;
 			this.ui.requestRender();
 			return { consume: true };
@@ -1647,6 +1669,12 @@ export class InteractiveMode implements InteractiveModeContext {
 	// Selector handling
 	showSettingsSelector(): void {
 		this.#selectorController.showSettingsSelector();
+	}
+
+	showTranscriptCopy(): boolean {
+		const opened = this.chatContainer.openCopy();
+		if (opened) this.ui.requestRender();
+		return opened;
 	}
 
 	showCopySelector(): void {

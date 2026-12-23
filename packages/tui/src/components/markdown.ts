@@ -17,7 +17,7 @@ import {
 	wrapTextWithAnsi,
 } from "../utils";
 import { Image } from "./image";
-import { renderTable } from "./table";
+import { type PaintedTableCell, type PaintedTableRows, renderTable } from "./table";
 
 interface LatexToken extends Tokens.Generic {
 	type: "latex" | "latexBlock";
@@ -245,6 +245,7 @@ export interface MarkdownOptions {
 	blockStyle?: "compact";
 	/** Complete data-row preview; omitted means show every row. */
 	tablePreviewRows?: number;
+	trackTranscript?: boolean;
 	/** Render supported LaTeX expressions as Unicode text (default: true). */
 	renderLatex?: boolean;
 	/** Number of spaces used to indent fenced code content (default: 2). */
@@ -374,7 +375,28 @@ function formatHyperlink(text: string, target: string, linkBasePath?: string): s
 	return `\x1b]8;;${safeTarget}\x07${safeLabel}\x1b]8;;\x07`;
 }
 
+export interface MarkdownTranscriptRow {
+	start: number;
+	text: string;
+	after: string;
+	copy?: boolean;
+	table?: { id: object; cells: PaintedTableCell[] };
+}
+
+export interface MarkdownTranscriptBlock {
+	kind: "code" | "quote" | "table";
+	start: number;
+	end: number;
+	text: string;
+}
+
 export class Markdown implements Component {
+	transcriptRows: Array<MarkdownTranscriptRow | undefined> = [];
+	transcriptBlocks: MarkdownTranscriptBlock[] = [];
+
+	get sourceText(): string {
+		return this.#text;
+	}
 	#text: string;
 	#compactBlocks: boolean;
 	#paddingX: number; // Left/right padding
@@ -387,6 +409,7 @@ export class Markdown implements Component {
 	#mediaOptions?: MarkdownMediaOptions;
 	#renderLatex: boolean;
 	#tablePreviewRows?: number;
+	#trackTranscript = false;
 	#linkBasePath?: string;
 	#mediaCache = new Map<
 		string,
@@ -463,6 +486,7 @@ export class Markdown implements Component {
 		this.#renderLatex = options.renderLatex !== false;
 		this.#linkBasePath = options.linkBasePath;
 		this.#tablePreviewRows = options.tablePreviewRows;
+		this.#trackTranscript = options.trackTranscript ?? false;
 	}
 
 	setText(text: string): void {
@@ -484,6 +508,8 @@ export class Markdown implements Component {
 
 		// Calculate available width for content (subtract horizontal padding)
 		const contentWidth = Math.max(1, width - this.#paddingX * 2);
+		this.transcriptRows = Array(this.#paddingY).fill(undefined);
+		this.transcriptBlocks = [];
 
 		// Don't render anything if there's no actual text
 		if (!this.#text || this.#text.trim() === "") {
@@ -503,28 +529,77 @@ export class Markdown implements Component {
 		// Parse markdown to HTML-like tokens
 		const tokens = markdownParser.lexer(normalizedText);
 
-		// Convert tokens to styled terminal output
-		const renderedLines: string[] = [];
-		this.#mediaSeen.clear();
-
-		for (let i = 0; i < tokens.length; i++) {
-			const token = tokens[i];
-			const nextToken = tokens[i + 1];
-			const tokenLines = this.#renderToken(token, contentWidth, nextToken?.type);
-			renderedLines.push(...tokenLines);
-		}
-		this.#pruneMedia();
-
-		// Wrap lines (NO padding, NO background yet)
 		const wrappedLines: string[] = [];
-		for (const line of renderedLines) {
-			// Skip wrapping for image protocol lines (would corrupt escape sequences)
-			if (TERMINAL.isImageLine(line)) {
-				wrappedLines.push(line);
-			} else {
-				wrappedLines.push(...wrapTextWithAnsi(line, contentWidth));
+		this.#mediaSeen.clear();
+		for (let i = 0; i < tokens.length; i++) {
+			const token = tokens[i]!;
+			const table: PaintedTableRows | undefined =
+				this.#trackTranscript && token.type === "table" ? new Map() : undefined;
+			const mapped = this.#trackTranscript ? new Map<number, MarkdownTranscriptRow>() : undefined;
+			const tokenLines = this.#renderToken(token, contentWidth, tokens[i + 1]?.type, undefined, mapped, table);
+			const start = this.#paddingY + wrappedLines.length;
+			let end = start;
+			for (const [tokenRow, line] of tokenLines.entries()) {
+				if (TERMINAL.isImageLine(line)) {
+					wrappedLines.push(line);
+					this.transcriptRows.push(undefined);
+					continue;
+				}
+				const wrapped = wrapTextWithAnsi(line, contentWidth);
+				if (!this.#trackTranscript) {
+					for (const piece of wrapped) wrappedLines.push(piece);
+					continue;
+				}
+				const source = Bun.stripANSI(line);
+				let offset = 0;
+				const previous = this.transcriptRows.length;
+				for (const piece of wrapped) {
+					const plain = Bun.stripANSI(piece);
+					const at = source.indexOf(plain, offset);
+					const preceding = this.transcriptRows.at(-1);
+					if (preceding && this.transcriptRows.length > previous) {
+						preceding.after = at >= offset ? source.slice(offset, at) : " ";
+					}
+					offset = at < 0 ? offset : at + plain.length;
+					const skip = token.type === "blockquote" ? Math.min(plain.length, 2) : 0;
+					const copyStart =
+						token.type === "code" && !this.#compactBlocks
+							? Math.min(
+									plain.length,
+									Math.min(this.#codeBlockIndent, Math.max(0, contentWidth - 5)) + 4,
+									contentWidth - 1,
+								)
+							: skip;
+					const content = token.type === "code" ? plain.slice(copyStart) : plain.slice(copyStart).trimEnd();
+					const annotation = wrapped.length === 1 ? mapped?.get(tokenRow) : undefined;
+					const cells = table?.get(tokenRow);
+					const row: MarkdownTranscriptRow = annotation ?? {
+						start: visibleWidth(plain.slice(0, copyStart)),
+						text: token.type === "hr" || table ? "" : content,
+						after: "\n",
+					};
+					this.transcriptRows.push({
+						...row,
+						start: this.#paddingX + row.start,
+						table: cells
+							? { id: table!, cells: cells.map(cell => ({ ...cell, start: cell.start + this.#paddingX })) }
+							: undefined,
+					});
+					wrappedLines.push(piece);
+				}
+				if (source.trim()) end = this.#paddingY + wrappedLines.length;
+			}
+			const kind = token.type === "blockquote" ? "quote" : token.type;
+			if (end > start && (kind === "code" || kind === "quote" || kind === "table")) {
+				this.transcriptBlocks.push({
+					kind,
+					start,
+					end,
+					text: kind === "code" && "text" in token ? String(token.text) : token.raw.trimEnd(),
+				});
 			}
 		}
+		this.#pruneMedia();
 
 		// Add margins and background to each wrapped line
 		const leftMargin = padding(this.#paddingX);
@@ -653,7 +728,14 @@ export class Markdown implements Component {
 		};
 	}
 
-	#renderToken(token: Token, width: number, nextTokenType?: string, styleContext?: InlineStyleContext): string[] {
+	#renderToken(
+		token: Token,
+		width: number,
+		nextTokenType?: string,
+		styleContext?: InlineStyleContext,
+		transcript?: Map<number, MarkdownTranscriptRow>,
+		paintedTable?: PaintedTableRows,
+	): string[] {
 		const lines: string[] = [];
 
 		switch (token.type) {
@@ -752,10 +834,17 @@ export class Markdown implements Component {
 					const leading = /^ */.exec(plain)?.[0].length ?? 0;
 					const sourceIndent = leading < available / 2 ? leading : 0;
 					const body = plain.slice(sourceIndent);
-					for (const part of wrapCodeLine(body, available - sourceIndent, visibleWidth)) {
+					const parts = wrapCodeLine(body, available - sourceIndent, visibleWidth);
+					for (const [index, part] of parts.entries()) {
 						const a = visibleWidth(plain.slice(0, sourceIndent + part.start));
 						const b = visibleWidth(plain.slice(0, sourceIndent + part.end));
 						const code = padding(sourceIndent) + sliceWithWidth(displayed, a, b - a, true).text;
+						const syntheticIndent = index > 0 ? sourceIndent : 0;
+						transcript?.set(lines.length, {
+							start: prefixWidth + syntheticIndent,
+							text: (index === 0 ? plain.slice(0, sourceIndent) : "") + body.slice(part.start, part.end),
+							after: index === parts.length - 1 ? "\n" : body.slice(part.end, parts[index + 1]!.start),
+						});
 						if (this.#compactBlocks) {
 							lines.push(code);
 							continue;
@@ -789,7 +878,7 @@ export class Markdown implements Component {
 			}
 
 			case "table": {
-				const tableLines = this.#renderTable(token as TableToken, width, nextTokenType, styleContext);
+				const tableLines = this.#renderTable(token as TableToken, width, nextTokenType, styleContext, paintedTable);
 				lines.push(...tableLines);
 				break;
 			}
@@ -1072,6 +1161,7 @@ export class Markdown implements Component {
 		availableWidth: number,
 		nextTokenType?: string,
 		styleContext?: InlineStyleContext,
+		painted?: PaintedTableRows,
 	): string[] {
 		const lines = renderTable(
 			token.header.map(cell => this.#renderInlineTokens(cell.tokens || [], styleContext)),
@@ -1081,6 +1171,8 @@ export class Markdown implements Component {
 			availableWidth,
 			{ symbols: this.#theme.symbols.table, bold: text => this.#theme.bold(text), compact: this.#compactBlocks },
 			token.align,
+			undefined,
+			painted,
 		);
 		if (this.#tablePreviewRows !== undefined && token.rows.length > this.#tablePreviewRows)
 			lines.push(...wrapTextWithAnsi(`${token.rows.length - this.#tablePreviewRows} more rows`, availableWidth));
