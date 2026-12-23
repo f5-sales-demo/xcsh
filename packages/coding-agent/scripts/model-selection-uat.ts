@@ -7,8 +7,9 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { createThinkingConfig, Effort, getBundledProviders } from "@f5-sales-demo/pi-ai";
 import { CURRENT_CONFIG_VERSION } from "../src/config/auto-config";
+import { liteLLMGateway } from "../src/config/litellm-audit";
+import { seedLiteLLMQualifications } from "../test/helpers/litellm-qualification";
 
 if (process.env.HERDR_ENV !== "1") throw new Error("Run inside Herdr");
 const { values } = parseArgs({
@@ -35,10 +36,8 @@ const receipts: { provider: string; model: string; turns: number; reasoning?: st
 const snapshots: { step: string; text: string }[] = [];
 const discoveryRequests: Record<string, number> = {};
 const profile = await mkdtemp(join(tmpdir(), "xcsh-model-uat-"));
-const models = ["uat-cloud-a", "uat-cloud-b", "ollama"];
-const fail = false;
-const empty = false;
-const discoveryDelayMs = 0;
+const modelIds = ["gpt-6-luna", "gpt-5.6-terra", "gpt-6.2-sol"];
+const modelKey = "fixture-model-key";
 const server = Bun.serve({
 	hostname: "127.0.0.1",
 	port: 0,
@@ -47,10 +46,7 @@ const server = Bun.serve({
 		const provider = url.pathname.split("/")[1];
 		if (url.pathname.endsWith("/models")) {
 			discoveryRequests[provider] = (discoveryRequests[provider] ?? 0) + 1;
-			await Bun.sleep(discoveryDelayMs);
-			return fail
-				? new Response("Controlled outage", { status: 503 })
-				: Response.json({ data: empty ? [] : [{ id: "uat-model" }] });
+			return Response.json({ data: modelIds.map(id => ({ id })) });
 		}
 		if (url.pathname.endsWith("/chat/completions")) {
 			const body = (await request.json()) as {
@@ -81,48 +77,30 @@ const server = Bun.serve({
 });
 await mkdir(join(profile, "agent"));
 const agentDir = join(profile, "agent");
+const baseUrl = `http://127.0.0.1:${server.port}/litellm/v1`;
+seedLiteLLMQualifications(agentDir, liteLLMGateway(baseUrl, modelKey, { catalog: baseUrl }), modelIds, {
+	transport: "openai-completions",
+});
 await Bun.write(
 	join(agentDir, "models.yml"),
 	Bun.YAML.stringify({
-		version: CURRENT_CONFIG_VERSION,
-		providers: Object.fromEntries(
-			models.map(provider => [
-				provider,
-				{
-					api: "openai-completions",
-					baseUrl: `http://127.0.0.1:${server.port}/${provider}/v1`,
-					auth: "none",
-					discovery: { type: "openai-compat" },
-					compat: { supportsReasoningEffort: true, thinkingFormat: "openai" },
-					models: [
-						{
-							id: "uat-model",
-							contextWindow: 32000,
-							maxTokens: 1024,
-							reasoning: true,
-							thinking: createThinkingConfig([Effort.Low, Effort.Medium, Effort.High]),
-						},
-					],
-				},
-			]),
-		),
+		configVersion: CURRENT_CONFIG_VERSION,
+		providers: {
+			litellm: {
+				api: "openai-completions",
+				baseUrl,
+				apiKey: modelKey,
+				discovery: { type: "openai-compat", baseUrl },
+			},
+		},
 	}),
 );
 await Bun.write(
 	join(agentDir, "config.yml"),
 	Bun.YAML.stringify({
-		modelRoles: {
-			default: "uat-cloud-a/uat-model",
-			smol: "uat-cloud-b/uat-model",
-			plan: "uat-cloud-b/uat-model",
-			"custom-review": "uat-cloud-b/uat-model",
-		},
-		disabledProviders: [...getBundledProviders(), "llama.cpp", "lm-studio"].filter(
-			provider => !models.includes(provider),
-		),
-		routing: { mode: "auto" },
 		compaction: { enabled: false },
-		checkForUpdates: false,
+		startup: { checkUpdate: false },
+		marketplace: { autoUpdate: "off" },
 	}),
 );
 async function herdr(...args: string[]): Promise<string> {
@@ -193,7 +171,7 @@ try {
 		"run",
 		pane,
 		launchCommand +
-			(values.live ? " --no-session" : " --model uat-cloud-a/uat-model") +
+			(values.live ? " --no-session" : " --model-family litellm/openai") +
 			"; printf '\nXCSH_MODEL_UAT_EXITED\n'",
 	);
 	await wait("ready", text => text.includes("0%"), 45000);
@@ -201,18 +179,14 @@ try {
 	if (values.live) {
 		await keys("Escape");
 	} else {
-		if (!screen.includes("Current · uat-cloud-a/uat-model")) throw new Error("The exact launch override is missing");
-		if (/LiteLLM|ChatGPT Plus\/Pro|LM Studio/.test(screen))
-			throw new Error("The family picker advertised an unconfigured provider");
+		if (!screen.includes("Terra") || !screen.includes("Enter: apply and save"))
+			throw new Error("The qualified LiteLLM assignments are missing");
 		await keys("Enter");
-		await wait("provider catalog", text => text.includes("Connect a provider") || text.includes("Your providers"));
-		await keys("Escape");
-		await wait("back to family picker", text => text.includes("Model families"));
-		await keys("Escape");
+		await wait("saved family", text => text.includes("Model family saved.") && !text.includes("Search families:"));
 		await command("Reply with the fixture marker.");
-		await wait("exact launch model reply", text => text.includes("UAT_OK") && receipts.length > 0);
-		if (receipts.at(-1)?.provider !== "uat-cloud-a")
-			throw new Error("Opening the family picker changed the explicit launch route");
+		await wait("selected family reply", text => text.includes("UAT_OK") && receipts.length > 0);
+		if (receipts.length !== 1 || receipts[0]?.provider !== "litellm" || receipts[0]?.model !== modelIds[1])
+			throw new Error("The next request did not use the selected family's balanced assignment.");
 	}
 	await command("/exit");
 	await wait("shell after replay", text => text.split("\n").some(line => line.trim() === "XCSH_MODEL_UAT_EXITED"));

@@ -305,9 +305,7 @@ def check_picker(profile: Path, root: Path, env: dict[str, str], launcher: Path)
                     screen,
                 )
                 require(
-                    route
-                    and "Haiku" in screen
-                    and "Opus" in screen,
+                    route and "Haiku" in screen and "Opus" in screen,
                     "Anthropic tier assignments are incomplete",
                 )
                 sonnet = route[1] if route else None
