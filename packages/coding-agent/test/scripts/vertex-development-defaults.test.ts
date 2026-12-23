@@ -57,11 +57,12 @@ describe("Vertex development and UAT defaults", () => {
 		);
 	});
 
-	it("targets Gemini 3.8 Flash in the Vertex provider UAT without changing Antigravity routes", async () => {
+	it("keeps the Vertex provider probe separate from registered xcsh session families", async () => {
 		const source = await Bun.file(path.join(ROOT, "packages/coding-agent/scripts/eager-todo-provider-uat.ts")).text();
-		const antigravity = await Bun.file(path.join(ROOT, "packages/coding-agent/bench/context.ts")).text();
+		const contextBenchmark = await Bun.file(path.join(ROOT, "packages/coding-agent/bench/context.ts")).text();
 		expect(source).toContain('model: "google-vertex/gemini-4-argon"');
 		expect(source).not.toContain('model: "google-vertex/gemini-3.7-flash"');
-		expect(antigravity).toContain('"google-antigravity/gemini-3.7-flash-tiered"');
+		expect(contextBenchmark).toContain("MODEL_FAMILY_IDS");
+		expect(contextBenchmark).toContain("modelFamily: model");
 	});
 });
