@@ -23,6 +23,7 @@ from .xc_api_cases import (
     WINDOW_START,
     fixture_spec,
 )
+from .xc_api_mutation_cases import AUTO_CERT_CASES
 from .xc_api_prompts import NAMESPACES, SETTINGS as TENANT_SETTINGS, WHO
 
 if TYPE_CHECKING:
@@ -129,7 +130,25 @@ class CatalogFixture(ConversationFixture):
                 ]
             }
         if method == "GET" and path == QUOTA_USAGE:
-            return super().tenant_exchange(event, payload)
+            if self.catalog.fault not in AUTO_CERT_CASES:
+                quota = super().tenant_exchange(event, payload)
+            else:
+                quota = (
+                    200,
+                    {
+                        "objects": {
+                            "http_loadbalancer": {
+                                "usage": {
+                                    "current": 5
+                                    if self.catalog.fault == "auto-cert-quota"
+                                    else 0
+                                },
+                                "limit": {"maximum": 5},
+                            }
+                        }
+                    },
+                )
+            return quota
         if self.catalog.fault in ("discover", "creator"):
             return (
                 self._inventory_fixture(path)
@@ -464,7 +483,67 @@ class CatalogFixture(ConversationFixture):
             and self.catalog.fault == "write-denied"
         ):
             return 403, {"error": "Fixture denied object readback"}
-        return self.read_resource(key)
+        status, resource = self.read_resource(key)
+        if (
+            status == HTTPStatus.OK
+            and key[1] == self.lb_path
+            and self.catalog.fault in ("auto-cert-provisioning", "auto-cert-job")
+            and not self.recovery
+        ):
+            resource = self._certificate_readback(resource)
+        return status, resource
+
+    def _certificate_readback(self, resource: Json) -> Json:
+        """Expose platform states only on named GETs."""
+        spec = resource["spec"]
+        turn = (
+            self.catalog.turns.index(self.turn)
+            if self.turn in self.catalog.turns
+            else 0
+        )
+        if self.catalog.fault == "auto-cert-job":
+            return {
+                **resource,
+                "spec": {
+                    **spec,
+                    "cert_state": "AutoCertStarted"
+                    if turn == 0
+                    else "CertificateValid",
+                },
+            }
+        response_fields: dict[int, Json] = {
+            3: {
+                "get_spec": {
+                    "auto_cert_info": {
+                        "auto_cert_state": "DnsDomainVerification",
+                        "dns_records": [
+                            {
+                                "type": "CNAME",
+                                "name": "_acme-challenge." + spec["domains"][0],
+                                "value": "challenge.example.test",
+                            }
+                        ],
+                    }
+                }
+            },
+            4: {"auto_cert_info": {"auto_cert_state": "AutoCertDomainRateLimited"}},
+            7: {"system_metadata": {"uid": "replacement-" + self.catalog.owner}},
+        }
+        spec_fields: dict[int, Json] = {
+            0: {"cert_state": "AutoCertStarted"},
+            1: {"cert_state": "AutoCertStarted"},
+            2: {"cert_state": "CertificateValid"},
+            6: {
+                "cert_state": "CertificateValid",
+                "auto_cert_info": {"auto_cert_state": "AutoCertStarted"},
+            },
+            7: {"cert_state": "CertificateValid"},
+        }
+        return {
+            **resource,
+            **response_fields.get(turn, {}),
+            "spec": {**spec, **spec_fields.get(turn, {})},
+        }
 
     def _save(
         self,
@@ -523,6 +602,19 @@ class CatalogFixture(ConversationFixture):
             if not valid_http_healthcheck(spec) or int(spec["timeout"]) < 1:
                 return "Invalid timeout or fixture health-check configuration"
         elif collection == case.load_balancers:
+            if case.fault in AUTO_CERT_CASES:
+                valid = (
+                    case.fault in ("auto-cert-provisioning", "auto-cert-job")
+                    and set(spec) == {"https_auto_cert", "domains", "do_not_advertise"}
+                    and spec["domains"] == [f"{case.load_balancer}.example.test"]
+                    and isinstance(spec["https_auto_cert"], dict)
+                    and spec["do_not_advertise"] == {}
+                )
+                return (
+                    ""
+                    if valid
+                    else "Invalid automatic certificate fixture configuration"
+                )
             target, other = (
                 ("http", "https") if case.fault == "create-lb" else ("https", "http")
             )

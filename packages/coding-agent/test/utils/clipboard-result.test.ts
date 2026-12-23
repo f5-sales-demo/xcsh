@@ -22,6 +22,14 @@ describe("copyToClipboardWithResult", () => {
 });
 
 describe("clipboard delivery evidence", () => {
+	it("retains UTF-8 plain text with optional native HTML", async () => {
+		const nativeCopy = vi.spyOn(native, "copyToClipboard").mockImplementation(() => undefined);
+		const plain = "東京\tα";
+		const html = "<table><tr><td>東京</td><td>α</td></tr></table>";
+		expect(await copyToClipboardWithDelivery(plain, html)).toEqual({ ok: true, delivery: "copied" });
+		expect(nativeCopy).toHaveBeenCalledWith(plain, html);
+	});
+
 	it("waits for native completion before confirming a copy", async () => {
 		const pending = Promise.withResolvers<void>();
 		vi.spyOn(native, "copyToClipboard").mockImplementation(() => pending.promise);

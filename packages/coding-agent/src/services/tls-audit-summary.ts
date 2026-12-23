@@ -398,6 +398,17 @@ export function readinessStatement(verdict: TlsReadiness["verdict"]): string {
 	return "Audit incomplete. The available configuration and live evidence do not establish hybrid TLS readiness.";
 }
 
+export function remediationVerificationStatement(report: TlsAuditReport): string | undefined {
+	switch (report.remediationVerification) {
+		case "verified":
+			return "Remediation verified. The updated listener passed fresh hybrid TLS and HTTPS checks.";
+		case "still failing":
+			return "Remediation still failing. A fresh TLS check confirmed a failing readiness control.";
+		case "inconclusive":
+			return "Remediation remains unverified. Successful verification requires a confirmed configuration change and fresh live evidence.";
+	}
+}
+
 export function reusedListenerStatement(report: TlsAuditReport): string | undefined {
 	const reused = report.reusedListenerEvidence;
 	if (reused) return `Reused listener evidence captured ${reused.capturedAt}. No new probes were sent.`;
@@ -449,6 +460,8 @@ export function renderPreparedTlsAuditAnswer(report: TlsAuditReport): string | u
 		return;
 	const { config, listeners } = summarizeTlsAudit(report);
 	const lines: string[] = [];
+	const verification = remediationVerificationStatement(report);
+	if (verification) lines.push(verification, "");
 	if (report.readiness) lines.push(readinessStatement(report.readiness.verdict), "");
 	const reused = reusedListenerStatement(report);
 	if (reused) lines.push(reused, "");
@@ -468,6 +481,12 @@ export function renderPreparedTlsAuditAnswer(report: TlsAuditReport): string | u
 		);
 	}
 	if (config?.values["Configured mTLS"]) lines.push(`Configured mTLS · ${config.values["Configured mTLS"]}.`);
+	if (report.checks?.headers) {
+		for (const label of ["Configured HSTS", "Configured HTTP redirect"]) {
+			const value = config?.values[label];
+			if (value) lines.push(`${label} · ${value}.`);
+		}
+	}
 	if (listeners.length) {
 		lines.push(
 			"",
@@ -480,6 +499,8 @@ export function renderPreparedTlsAuditAnswer(report: TlsAuditReport): string | u
 						values["TLS versions"],
 						values.Certificate,
 						values.HTTPS,
+						report.checks?.headers && `HSTS ${values.HSTS} · HTTP redirect ${values["HTTP redirect"]}`,
+						report.checks?.mtls && `mTLS ${values.mTLS}`,
 					]
 						.filter(Boolean)
 						.join(" · "),
@@ -491,6 +512,12 @@ export function renderPreparedTlsAuditAnswer(report: TlsAuditReport): string | u
 	for (const failure of report.readiness?.failures ?? []) {
 		lines.push("", `**${failure.authority} · ${failure.address}**. ${failure.evidence}`, failure.remediation);
 	}
+	if (report.readiness?.verdict === "no" && report.configuration.remediation && report.listenerCapture)
+		lines.push(
+			"",
+			report.configuration.remediation.guidance,
+			"After applying the reviewed change, ask “Verify the TLS remediation” to read the updated policy and repeat the live checks.",
+		);
 	lines.push(...(config?.gaps ?? []));
 	if (report.listenerBatch?.remaining.length)
 		lines.push(

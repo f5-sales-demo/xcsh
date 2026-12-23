@@ -246,13 +246,13 @@ qualified Anthropic and OpenAI LiteLLM routes. The check uses the active agent
 directory by default. Use `--agent-dir` to set the profile explicitly.
 
 ```sh
-python3 -m scripts.installed_agent_acceptance.model_picker_homebrew --tag v26.28.1
+python3 -m scripts.installed_agent_acceptance.model_picker_homebrew --tag "$TAG"
 ```
 
 The check installs or upgrades the official cask when needed. It verifies the
-installed app and its release provenance, opens `/model` to confirm both family
-choices, checks the saved selection after a restart, and sends a synthetic
-Anthropic Messages request. It returns a nonzero exit code if any phase fails
+installed app and its release provenance, opens `/model` and follows the LiteLLM row
+to confirm both families, checks the saved selection after a restart, and sends
+a synthetic Anthropic Messages request. It returns a nonzero exit code if any phase fails
 and removes its temporary profile and terminal captures on exit.
 
 ## Cleanup and recovery

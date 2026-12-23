@@ -37,8 +37,8 @@ describe("buildHotkeysMarkdown", () => {
 		const lines = markdown.split("\n");
 		expect(lines[0]).toBe("**Navigation**");
 		expect(markdown).toContain("| `Ctrl+Shift+P` | Copy whole prompt |");
-		expect(markdown).toContain("| `Ctrl+Shift+L` | Select model (temporary) |");
-		expect(markdown).toContain("| `Ctrl+L` | Select model (set roles) |");
+		expect(markdown).toContain("| `Ctrl+Shift+L` | Choose a model family |");
+		expect(markdown).toContain("| `Ctrl+L` | Choose a model family |");
 		expect(markdown).toContain("| `Shift+Tab` | Change mode |");
 		expect(markdown).toContain("| `Alt+.` | Cycle thinking level |");
 		expect(markdown).toContain("| `#` | Open prompt actions |");
@@ -64,7 +64,7 @@ describe("buildHotkeysMarkdown", () => {
 			},
 		});
 
-		expect(markdown).toContain("| `Disabled` | Select model (temporary) |");
-		expect(markdown).toContain("| `Ctrl+L` | Select model (set roles) |");
+		expect(markdown).toContain("| `Disabled` | Choose a model family |");
+		expect(markdown).toContain("| `Ctrl+L` | Choose a model family |");
 	});
 });

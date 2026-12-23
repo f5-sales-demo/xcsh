@@ -92,10 +92,14 @@ export async function applyModelSelection(
 	const apply = async () => {
 		assertCurrent();
 		await commitModelSelection(session, selection, isCurrent, assertCurrent);
-		onApplied?.();
 	};
-	if (selection.scope !== "role") return session.scheduleModelSelection(apply, onDeferredError);
+	if (selection.scope !== "role") {
+		return session.scheduleModelSelection(apply, onDeferredError, () => {
+			if (isCurrent()) onApplied?.();
+		});
+	}
 	await apply();
+	onApplied?.();
 	return "applied";
 }
 

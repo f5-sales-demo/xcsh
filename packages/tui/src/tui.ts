@@ -113,6 +113,9 @@ export interface Component extends Partial<MouseRoutable> {
 	/** Enable mouse reports when this focused component is rendered in the normal screen. */
 	inlineMouseTracking?: boolean;
 
+	readonly hasMouseCapture?: boolean;
+	cancelMouseInteraction?(): void;
+
 	/**
 	 * Invalidate any cached rendering state.
 	 * Called when theme changes or when component needs to re-render from scratch.
@@ -309,9 +312,10 @@ export interface OverlayHandle {
 
 export type InlineViewport = Component &
 	MouseRoutable & {
-		project(lines: string[], height: number): string[];
+		project(lines: string[], height: number, width: number): string[];
 		paint(lines: string[], screenRow: number, width: number, height: number): string[];
 		readonly hasMouseCapture: boolean;
+		leaveMouse?(): void;
 		cancelInteraction(): void;
 	};
 
@@ -354,7 +358,7 @@ export class Container implements Component {
 		}
 	}
 
-	render(width: number, tracked?: RenderedComponent, offset = 0): string[] {
+	render(width: number, tracked?: RenderedComponent[], offset = 0): string[] {
 		width = Math.max(1, width);
 		const lines: string[] = [];
 		for (const child of this.children) {
@@ -363,9 +367,10 @@ export class Container implements Component {
 				const rendered =
 					tracked && child instanceof Container ? child.render(width, tracked, start) : child.render(width);
 				for (const line of rendered) lines.push(line);
-				if (tracked?.component === child) {
-					tracked.start = start;
-					tracked.end = offset + lines.length;
+				const entry = tracked?.find(entry => entry.component === child);
+				if (entry) {
+					entry.start = start;
+					entry.end = offset + lines.length;
 				}
 			} catch {
 				// Swallow render errors from individual children to prevent process crash
@@ -408,6 +413,7 @@ export class TUI extends Container {
 	#fullscreenActive = false;
 	#mouseTrackingActive = false;
 	#inlineMouseTarget?: RenderedComponent;
+	#editorMouseTarget?: RenderedComponent;
 	#inlineViewport?: { component: InlineViewport; canInteract: () => boolean };
 	#viewportProjected = false;
 	#fullscreenLines: string[] = [];
@@ -428,8 +434,9 @@ export class TUI extends Container {
 		super();
 		this.terminal = terminal;
 		terminal.onFocusChange?.(focused => {
-			if (focused || !this.#inlineViewport) return;
-			this.#inlineViewport.component.cancelInteraction();
+			if (focused) return;
+			this.#inlineViewport?.component.cancelInteraction();
+			this.#editorMouseTarget?.component.cancelMouseInteraction?.();
 			this.requestRender();
 		});
 		if (showHardwareCursor !== undefined) {
@@ -510,6 +517,7 @@ export class TUI extends Container {
 
 	setFocus(component: Component | null): void {
 		// Clear focused flag on old component
+		if (this.#focusedComponent !== component) this.#focusedComponent?.cancelMouseInteraction?.();
 		if (isFocusable(this.#focusedComponent)) {
 			this.#focusedComponent.focused = false;
 		}
@@ -909,14 +917,12 @@ export class TUI extends Container {
 					focusedComponent?.routeMouse?.(event, event.row, event.col);
 					return true;
 				}
-				const target = this.#inlineMouseTarget;
+				const transcript = this.#inlineMouseTarget;
+				const editor = this.#editorMouseTarget;
 				const viewport = this.#inlineViewport;
-				const inline = target?.component === viewport?.component ? viewport : undefined;
 				const row = this.#viewportTopRow + event.row;
 				if (
-					target &&
 					!this.hasOverlay() &&
-					(target.component === focusedComponent || inline?.canInteract()) &&
 					this.#previousWidth === this.terminal.columns &&
 					this.#previousHeight === this.terminal.rows &&
 					event.row >= 0 &&
@@ -924,15 +930,21 @@ export class TUI extends Container {
 					event.col >= 0 &&
 					event.col < this.terminal.columns
 				) {
-					const localRow = row - target.start;
-					if (
-						(row >= target.start && row < target.end) ||
-						(inline?.component.hasMouseCapture && (event.motion || event.release))
-					) {
+					const captured =
+						(event.motion || event.release) &&
+						(editor?.component.hasMouseCapture
+							? editor
+							: transcript?.component.hasMouseCapture
+								? transcript
+								: undefined);
+					const target =
+						captured || [editor, transcript].find(entry => entry && row >= entry.start && row < entry.end);
+					if (target !== transcript) viewport?.component.leaveMouse?.();
+					if (target && (target.component === focusedComponent || viewport?.canInteract())) {
+						const localRow = row - target.start;
 						target.component.routeMouse?.({ ...event, row: localRow }, localRow, event.col);
-					} else if (event.leftClick || event.wheel !== null) {
-						inline?.component.cancelInteraction();
 					}
+					if (event.leftClick && target !== transcript) viewport?.component.cancelInteraction();
 				}
 				return true;
 			})
@@ -1330,17 +1342,25 @@ export class TUI extends Container {
 		const focused = this.#focusedComponent;
 		const viewport = this.#inlineViewport;
 		const mouseComponent = !topOverlay && focused?.inlineMouseTracking && focused.routeMouse ? focused : undefined;
-		const target = mouseComponent ?? viewport?.component;
-		const tracked = target ? { component: target, start: 0, end: 0 } : undefined;
-		let newLines = this.render(width, tracked);
+		const editor = mouseComponent ? { component: mouseComponent, start: 0, end: 0 } : undefined;
+		const tracked = viewport ? { component: viewport.component, start: 0, end: 0 } : undefined;
+		let newLines = this.render(
+			width,
+			[tracked, editor].filter(entry => entry !== undefined),
+		);
 		let projected = false;
-		if (viewport && tracked?.component === viewport.component && tracked.end > tracked.start) {
+		if (viewport && tracked && tracked.end > tracked.start) {
 			const after = newLines.length - tracked.end;
 			const available = Math.max(0, height - after - Math.min(tracked.start, Math.max(0, height - after - 3)));
 			const source = newLines.slice(tracked.start, tracked.end);
-			const visible = viewport.component.project(source, available);
+			const visible = viewport.component.project(source, available, width);
 			if (visible !== source) {
 				projected = true;
+				const diff = visible.length - source.length;
+				if (editor && editor.start >= tracked.end) {
+					editor.start += diff;
+					editor.end += diff;
+				}
 				newLines = newLines.slice(0, tracked.start).concat(visible, newLines.slice(tracked.end));
 				tracked.end = tracked.start + visible.length;
 			}
@@ -1348,10 +1368,9 @@ export class TUI extends Container {
 		const projectionChanged = projected !== this.#viewportProjected;
 		this.#viewportProjected = projected;
 		this.#inlineMouseTarget =
-			!topOverlay && tracked && tracked.end > tracked.start && (mouseComponent || viewport?.canInteract())
-				? tracked
-				: undefined;
-		this.#setMouseTracking(this.#inlineMouseTarget !== undefined);
+			!topOverlay && tracked && tracked.end > tracked.start && viewport?.canInteract() ? tracked : undefined;
+		this.#editorMouseTarget = editor && editor.end > editor.start ? editor : undefined;
+		this.#setMouseTracking(this.#inlineMouseTarget !== undefined || this.#editorMouseTarget !== undefined);
 		this.#updateViewportObservers(newLines, height);
 
 		// Clamp any oversized lines before dirty-checking so the truncated form
@@ -1386,7 +1405,8 @@ export class TUI extends Container {
 			this.#fullRedrawCount += 1;
 			let buffer = "\x1b[?2026h"; // Begin synchronized output
 			// Skip clearing scrollback (3J) in multiplexers — users actively navigate scrollback history
-			if (clear) buffer += isMultiplexer() || preserveScrollback ? "\x1b[2J\x1b[H" : "\x1b[2J\x1b[H\x1b[3J";
+			if (clear)
+				buffer += isMultiplexer() || preserveScrollback || viewport ? "\x1b[2J\x1b[H" : "\x1b[2J\x1b[H\x1b[3J";
 			const reset = SEGMENT_RESET;
 			for (let i = 0; i < newLines.length; i++) {
 				if (i > 0) buffer += "\r\n";

@@ -159,7 +159,11 @@ export function requestsTlsAudit(
 		/\b(?:how do I|write (?:a |an )?(?:script|program)|example command|cipher alone|cipher tell us)\b/i.test(question)
 	)
 		return false;
-	if (namedTlsContinuation(question, branch) || inventoryTlsIntent(question, !!previousTlsInventory(branch), mode))
+	if (
+		tlsRemediationIntent(question) ||
+		namedTlsContinuation(question, branch) ||
+		inventoryTlsIntent(question, !!previousTlsInventory(branch), mode)
+	)
 		return true;
 	const prior = precedingTlsAudit(branch, undefined, true);
 	if (prior && (requestsOtherTlsListener(question) || explicitLiveRequest(question))) return true;
@@ -220,6 +224,22 @@ export function preparedTlsAuditArguments(
 	activeNamespace?: string,
 	mode = tlsEvidenceMode(question, branch),
 ): Record<string, unknown> {
+	if (tlsRemediationIntent(question)) {
+		const baseline = tlsRemediationBaseline(question, branch);
+		const [namespace, loadBalancer] = baseline?.configuration?.target.split("/") ?? [];
+		if (!loadBalancer || namespace !== activeNamespace) return {};
+		return {
+			loadBalancer,
+			namespace,
+			...(mode === "live"
+				? {
+						verifyListener: true,
+						...(baseline?.checks?.headers ? { headers: true } : {}),
+						...(baseline?.checks?.mtls ? { mtls: true } : {}),
+					}
+				: {}),
+		};
+	}
 	if (requestsTlsGroupTelemetry(question)) return { clientTelemetry: true };
 	const continuation = namedTlsContinuation(question, branch);
 	if (continuation) return { listenerContinuation: continuation.intent };
@@ -248,12 +268,15 @@ export function preparedTlsAuditArguments(
 	if (mode === "live" && loadBalancer && explicitOrigin)
 		return { loadBalancer, namespace, originEndpoint: `https://${explicitEndpoint.authority}` };
 	const route = tlsRouteIntent(question, branch, mode);
+	const checks = requestedListenerChecks(question);
 	const verify =
 		mode === "live" &&
 		(!!barePqcBalancer(question) ||
-			((/\b(?:pqc|post[- ]quantum|ml[- ]?kem|verify|probe|test|ready|readiness|handshake|negotiat\w*)\b/i.test(
-				question,
-			) ||
+			((checks.headers ||
+				checks.mtls ||
+				/\b(?:pqc|post[- ]quantum|ml[- ]?kem|verify|probe|test|ready|readiness|handshake|negotiat\w*)\b/i.test(
+					question,
+				) ||
 				explicitLiveRequest(question)) &&
 				!/\b(?:origin|upstream)\b/i.test(question)));
 	if (route && loadBalancer)
@@ -262,17 +285,14 @@ export function preparedTlsAuditArguments(
 			namespace,
 			routePath: route.path,
 			...(route.verify ? { verifyUpstream: true } : {}),
-			...(verify && routePathFromQuestion(question) ? { verifyListener: true } : {}),
+			...(verify && routePathFromQuestion(question) ? { verifyListener: true, ...checks } : {}),
 		};
 	const endpoint = explicitEndpoint ?? prior.endpoint;
 	if (mode === "live" && endpoint && !loadBalancer) {
 		const value = `https://${endpoint.authority}`;
 		return {
 			...(identifiesDirectTlsOrigin(question, endpoint) ? { originEndpoint: value } : { endpoint: value }),
-			...(/\b(?:hsts|redirect(?:s|ion)?)\b/i.test(question) ? { headers: true } : {}),
-			...(/\b(?:mtls|anonymous|client certificate|client without a certificate)\b/i.test(question)
-				? { mtls: true }
-				: {}),
+			...checks,
 		};
 	}
 	if (loadBalancer) {
@@ -280,7 +300,7 @@ export function preparedTlsAuditArguments(
 		return {
 			loadBalancer,
 			namespace,
-			...(verify ? { verifyListener: true } : {}),
+			...(verify ? { verifyListener: true, ...checks } : {}),
 			...(path ? { routePath: path } : {}),
 		};
 	}
@@ -346,6 +366,34 @@ function precedingTlsAudit(
 			const report = entry.message.details as TlsAuditReport | undefined;
 			if (report?.schemaVersion === 1) return report;
 		}
+	}
+}
+
+export function tlsRemediationIntent(question: string): boolean {
+	const match = /^(?:please\s+)?(?:verify|recheck|check)\s+(?:the\s+)?(?:tls\s+)?remediation(?:\s+again)?\b/i.exec(
+		question.trim(),
+	);
+	if (!match) return false;
+	const rest = question.trim().slice(match[0].length).trim();
+	return (
+		/^[.!?]*$/.test(rest) || statedEvidenceMode(rest) === "configuration" || statedEvidenceMode(rest) === "recorded"
+	);
+}
+
+export function tlsRemediationBaseline(question: string, branch: readonly SessionEntry[]): TlsAuditReport | undefined {
+	if (!tlsRemediationIntent(question)) return;
+	let target: string | undefined;
+	for (let index = branch.length - 1; index >= 0; index--) {
+		const entry = branch[index]!;
+		if (entry.type === "context_change") return;
+		if (entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.toolName !== "tls_audit")
+			continue;
+		const report = entry.message.details as TlsAuditReport | undefined;
+		if (entry.message.isError || report?.schemaVersion !== 1 || !report.configuration) return;
+		target ??= report.configuration.target;
+		if (target !== report.configuration.target) return;
+		if (report.listenerCapture && report.readiness?.verdict === "no") return report;
+		if (!report.remediationVerification) return;
 	}
 }
 
@@ -551,6 +599,19 @@ function quotedBalancerNames(text: string): Set<string> {
 	return new Set([...text.matchAll(/`([a-z0-9][a-z0-9-]{0,252})`/g)].map(match => match[1]!));
 }
 
+export function requestedListenerChecks(question: string): { headers?: true; mtls?: true } {
+	return {
+		...(/(?<![\w.-])(?:hsts|strict-transport-security|redirect(?:s|ion)?)(?![\w-]|\.[\w-])/i.test(question)
+			? { headers: true }
+			: {}),
+		...(/(?<![\w.-])(?:mtls|anonymous|client certificate|client without a certificate)(?![\w-]|\.[\w-])/i.test(
+			question,
+		)
+			? { mtls: true }
+			: {}),
+	};
+}
+
 /** Bind an explicit resource-shaped name while leaving DNS names and pronouns to their existing paths. */
 export function barePqcBalancer(question: string): string | undefined {
 	const text = question.trim();
@@ -564,6 +625,15 @@ export function barePqcBalancer(question: string): string | undefined {
 	if (!resourceName(name) || mentionsAlternatives(question)) return;
 	const mode = statedEvidenceMode(rest);
 	if (/^[.!?]*$/.test(rest) || mode === "configuration" || mode === "recorded") return name;
+	const checks = requestedListenerChecks(rest);
+	if (
+		/^[,.!?]?\s*(?:and|also)\s+/i.test(rest) &&
+		(checks.headers || checks.mtls) &&
+		!writesConfiguration(text) &&
+		!/\b(?:origin|upstream|route|pool|or|another|different|compare|versus)\b/i.test(rest) &&
+		!endpointsIn(rest).size
+	)
+		return name;
 }
 
 function namedBalancersIn(text: string): Set<string> {
@@ -641,6 +711,18 @@ export function clarifyTlsAuditTarget(
 	branch: readonly SessionEntry[],
 	{ endpoint, origin, loadBalancer, namespace, activeNamespace, mode }: RequestedTargets,
 ): string | undefined {
+	if (tlsRemediationIntent(question)) {
+		const baseline = tlsRemediationBaseline(question, branch);
+		if (
+			loadBalancer &&
+			!endpoint &&
+			!origin &&
+			baseline?.configuration?.target === `${activeNamespace}/${loadBalancer}` &&
+			(!namespace || namespace === activeNamespace)
+		)
+			return;
+		return "Which failed TLS audit should I verify in the current XC context?";
+	}
 	const bare = barePqcBalancer(question);
 	if (bare && (loadBalancer !== bare || endpoint || origin)) return chooseLoadBalancer;
 	const current = endpointsIn(question);

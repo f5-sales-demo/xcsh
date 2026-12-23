@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, it, spyOn, vi } from "bun:test";
-import { AuthCredentialStore, AuthStorage } from "@f5-sales-demo/pi-ai";
+import { AuthCredentialStore, AuthStorage, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
 import { setTerminalHyperlinks, TERMINAL } from "@f5-sales-demo/pi-tui";
+import { Settings } from "../../../src/config/settings";
 import { SelectorController } from "../../../src/modes/controllers/selector-controller";
 import { isHeadlessTerminal } from "../../../src/modes/controllers/vertex-login-flow";
 import { OAuthManualInputManager } from "../../../src/modes/oauth-manual-input";
@@ -197,13 +198,12 @@ describe("SelectorController native login lifecycle", () => {
 		};
 
 		new SelectorController(ctx).showModelSelector();
-		key("\r");
-		await Bun.sleep(0);
-		type("gpt");
-		key("\x1b[B");
 		const modelResults = screen();
-
-		key("\x0c");
+		expect(modelResults).toContain("Model providers");
+		key("\x1b[B");
+		key("\r");
+		expect(screen()).toContain("Add provider…");
+		key("\r");
 		expect(screen()).toContain("Connect a provider");
 		expect(screen()).toContain("Search providers (1/");
 		type("abli");
@@ -228,6 +228,7 @@ describe("SelectorController native login lifecycle", () => {
 		key("\x1b");
 		await Bun.sleep(0);
 		expect(editorContainer.children[0]).toBe(catalog);
+		key("\x1b");
 		key("\x1b");
 		key("\x1b");
 		await Bun.sleep(0);
@@ -283,88 +284,88 @@ describe("SelectorController Google Antigravity login", () => {
 		expect(showStatus).toHaveBeenCalledWith("Login cancelled. Existing credentials unchanged.");
 	});
 
-	it.each(["available", "empty", "unavailable"] as const)("offers a model handoff for a %s catalog", async catalog => {
-		const model = {
-			id: "gemini-3.6-flash-high",
-			provider: "google-antigravity",
-		};
-		const addedComponents: Array<{ render(width: number): string[] }> = [];
-		const selectorComponents: Array<{ render(width: number): string[]; handleInput?(key: string): void }> = [];
-		const login = vi.fn(async () => undefined);
-		const refresh = vi.fn(async () => undefined);
-		const setModel = vi.fn(async () => undefined);
-		const setThinkingLevel = vi.fn();
-		const invalidate = vi.fn();
-		const updateEditorBorderColor = vi.fn();
-		const showError = vi.fn();
-		const ctx = {
-			hasActiveLlmProvider: () => catalog === "available",
-			session: {
-				modelRegistry: {
-					authStorage: { login },
-					refreshProvider: refresh,
-					getProviderDiscoveryState: () =>
-						refresh.mock.calls.length > 1 || catalog === "available"
-							? { status: "ok", stale: false, models: [model.id] }
-							: { status: catalog === "empty" ? "ok" : "unavailable", stale: false, models: [] },
-					getAll: () => [model],
+	it.each(["available", "empty", "unavailable"] as const)(
+		"keeps connection management available for a %s catalog",
+		async catalog => {
+			const model = {
+				id: "gemini-3.6-flash-high",
+				provider: "google-antigravity",
+			};
+			const addedComponents: Array<{ render(width: number): string[] }> = [];
+			const selectorComponents: Array<{ render(width: number): string[]; handleInput?(key: string): void }> = [];
+			const login = vi.fn(async () => undefined);
+			const refresh = vi.fn(async () => undefined);
+			const setModel = vi.fn(async () => undefined);
+			const setThinkingLevel = vi.fn();
+			const invalidate = vi.fn();
+			const updateEditorBorderColor = vi.fn();
+			const showError = vi.fn();
+			const ctx = {
+				hasActiveLlmProvider: () => catalog === "available",
+				session: {
+					modelRegistry: {
+						authStorage: { login },
+						refreshProvider: refresh,
+						getProviderDiscoveryState: () =>
+							refresh.mock.calls.length > 1 || catalog === "available"
+								? { status: "ok", stale: false, models: [model.id] }
+								: { status: catalog === "empty" ? "ok" : "unavailable", stale: false, models: [] },
+						getProviderAccessState: () => ({
+							selectable: refresh.mock.calls.length > 1 || catalog === "available",
+							failureReason: catalog === "empty" ? "No models returned" : "Discovery unavailable",
+						}),
+						getAll: () => [model],
+					},
+					setModel,
+					setThinkingLevel,
 				},
-				setModel,
-				setThinkingLevel,
-			},
-			oauthManualInput: new OAuthManualInputManager(),
-			statusLine: { invalidate },
-			updateEditorBorderColor,
-			chatContainer: {
-				addChild: (component: { render(width: number): string[] }) => addedComponents.push(component),
-			},
-			editor: {},
-			editorContainer: {
-				clear: () => selectorComponents.splice(0),
-				addChild: (component: (typeof selectorComponents)[number]) => selectorComponents.push(component),
-			},
-			ui: { requestRender: vi.fn(), setFocus: vi.fn() },
-			showStatus: vi.fn(),
-			showError,
-			showHookCustom: confirmReviewedAction,
-			openInBrowser: vi.fn(),
-		} as unknown as InteractiveModeContext;
+				oauthManualInput: new OAuthManualInputManager(),
+				statusLine: { invalidate },
+				updateEditorBorderColor,
+				chatContainer: {
+					addChild: (component: { render(width: number): string[] }) => addedComponents.push(component),
+				},
+				editor: {},
+				editorContainer: {
+					clear: () => selectorComponents.splice(0),
+					addChild: (component: (typeof selectorComponents)[number]) => selectorComponents.push(component),
+				},
+				ui: { requestRender: vi.fn(), setFocus: vi.fn() },
+				showStatus: vi.fn(),
+				showError,
+				showHookCustom: confirmReviewedAction,
+				openInBrowser: vi.fn(),
+			} as unknown as InteractiveModeContext;
 
-		await new SelectorController(ctx).showOAuthSelector("login", "google-antigravity");
+			await new SelectorController(ctx).showOAuthSelector("login", "google-antigravity");
 
-		expect(login).toHaveBeenCalledTimes(1);
-		expect(refresh).toHaveBeenCalledTimes(1);
-		expect(refresh).toHaveBeenCalledWith("google-antigravity", "online");
-		expect(setModel).not.toHaveBeenCalled();
-		expect(setThinkingLevel).not.toHaveBeenCalled();
-		expect(invalidate).not.toHaveBeenCalled();
-		expect(updateEditorBorderColor).not.toHaveBeenCalled();
-		expect(showError).not.toHaveBeenCalled();
-		if (catalog !== "available") {
-			const failure = renderVisible(selectorComponents, 100);
-			expect(failure).toContain(catalog === "empty" ? "no models returned" : "discovery unavailable");
-			expect(failure).toContain("Retry connection");
-			expect(failure).not.toContain("Browse models");
-			selectorComponents[0]?.handleInput?.("\r");
-			await Bun.sleep(0);
-			expect(refresh).toHaveBeenCalledTimes(2);
 			expect(login).toHaveBeenCalledTimes(1);
-		}
-		const rendered = renderVisible(selectorComponents, 100);
-		expect(rendered).toContain("Provider connected");
-		expect(rendered.indexOf("Use recommended model")).toBeLessThan(rendered.indexOf("Browse models"));
-		if (catalog === "available") {
+			expect(refresh).toHaveBeenCalledTimes(1);
+			expect(refresh).toHaveBeenCalledWith("google-antigravity", "online");
+			expect(setModel).not.toHaveBeenCalled();
+			expect(setThinkingLevel).not.toHaveBeenCalled();
+			expect(invalidate).not.toHaveBeenCalled();
+			expect(updateEditorBorderColor).not.toHaveBeenCalled();
+			expect(showError).not.toHaveBeenCalled();
+			if (catalog !== "available") {
+				const failure = renderVisible(selectorComponents, 100);
+				expect(failure).toContain(catalog === "empty" ? "No models returned" : "Discovery unavailable");
+				expect(failure).toContain("Retry connection");
+				expect(failure).not.toContain("Browse models");
+				selectorComponents[0]?.handleInput?.("\r");
+				await Bun.sleep(0);
+				expect(refresh).toHaveBeenCalledTimes(2);
+				expect(login).toHaveBeenCalledTimes(1);
+			}
+			const rendered = renderVisible(selectorComponents, 100);
+			expect(rendered).toContain("Provider connected");
 			expect(rendered).toContain("Done");
-			selectorComponents[0]?.handleInput?.("\x1b[B");
-			selectorComponents[0]?.handleInput?.("\x1b[B");
+			expect(rendered).not.toContain("Choose model family");
 			selectorComponents[0]?.handleInput?.("\r");
-		} else {
-			expect(rendered).not.toContain("Done");
-			selectorComponents[0]?.handleInput?.("\x1b");
-		}
-		expect(selectorComponents[0]).toBe(ctx.editor);
-		expect(setModel).not.toHaveBeenCalled();
-	});
+			expect(selectorComponents[0]).toBe(ctx.editor);
+			expect(setModel).not.toHaveBeenCalled();
+		},
+	);
 
 	for (const providerId of ["google-antigravity", "google-gemini-cli"] as const) {
 		it(`presents the shared exact link, copy action, and manual pairing for ${providerId}`, async () => {
@@ -818,15 +819,38 @@ describe("SelectorController ChatGPT device login", () => {
 				manualInput.submit("http://localhost/callback?code=synthetic&state=valid");
 				await redirect;
 			});
+			const settings = Settings.isolated();
+			const model = {
+				...getBundledModel("anthropic", "claude-sonnet-4-5")!,
+				id: "gpt-6-sol",
+				provider: "openai-codex",
+				api: "openai-codex-responses",
+			} satisfies Model;
+			const applyModelFamily = vi.fn();
+			const editor = { render: () => [] };
 			const ctx = {
 				hasActiveLlmProvider: () => false,
 				editorContainer,
-				editor: {},
+				editor,
+				settings,
 				session: {
+					scopedModels: [],
+					settings,
+					getModelPickerStatus: () => ({ savedFamily: "none", launchModel: false }),
+					applyModelFamily,
 					modelRegistry: {
 						authStorage: { login },
 						refreshProvider: vi.fn(async () => undefined),
-						getAll: () => [],
+						getAvailable: () => [model],
+						getLiteLLMAnthropicMessagesRoute: () => undefined,
+						getProviderDiscoveryState: () => ({ status: "ok", stale: false, models: [model.id] }),
+						getProviderAccessState: (provider: string) => ({
+							provider,
+							configured: provider === "openai-codex",
+							selectable: provider === "openai-codex",
+							credentialSource: "stored-oauth",
+						}),
+						getApiKey: vi.fn(async () => "synthetic-entitlement"),
 					},
 				},
 				oauthManualInput: manualInput,
@@ -845,6 +869,14 @@ describe("SelectorController ChatGPT device login", () => {
 			editorContainer.children[0]?.handleInput?.("\x1b[B");
 			editorContainer.children[0]?.handleInput?.("\n");
 			await loginPromise;
+			await Bun.sleep(0);
+			const review = renderVisible(editorContainer.children, 96);
+			expect(review).toContain("OpenAI · ChatGPT Plus/Pro");
+			expect(review).toContain("Apply to this conversation and save as default");
+			editorContainer.children[0]?.handleInput?.("\x1b");
+			expect(editorContainer.children[0]).toBe(editor);
+			expect(applyModelFamily).not.toHaveBeenCalled();
+			expect(settings.get("routing.defaultModelFamily")).toBe("none");
 			expect(login).toHaveBeenCalledTimes(1);
 			expect(openInBrowser).not.toHaveBeenCalled();
 		} finally {

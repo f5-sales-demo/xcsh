@@ -30,7 +30,10 @@ Report returned records, bucket counts, `total_hits`, missing fields, and failed
 **List**: `{"items": […], "errors": []}` with names, namespaces and UIDs.
 **Single resource**: `{"metadata": {…}, "system_metadata": {…}, "spec": {…}}`.
 **Mutation** uses one call per requested operation. For field changes, send PUT with `mergeUpdate: true` and only the changed fields. The tool reads the named target before and after the write. Report its evidence. Use a separate GET only for an explicit inspection.
+After reporting the mutation evidence, answer any other part of the user's request from its applicable source.
+State which requested facts remain unavailable.
 For create, relay verified quota warnings and report an existing name as a successful no-op. Report an already absent delete, pending operation, ambiguous acknowledgement, or unverified state using the tool's disposition.
+Report saved HTTPS auto-cert settings and issuance separately. Start `domain_challenge_pending` once from the create handoff unless asked for create-only. Discover it by name when deferred. A valid or duplicate create ends with CRUD. For readiness use the existing job or one named check. Apply DNS only after exact human approval using POST with `certificateDnsProposalId`. Start again after a verified DNS change when requested.
 **Error**: `{"code": <int>, "message": "…"}` includes details.
 For LB conversion, PUT with `onImmutableSelectionChange: "recreate"` without extra approval. Use `https_auto_cert` for HTTPS. Explain downtime and UID/VIP changes. Resume with the same `replacementId` and a corrected payload. Never DELETE again or restore. Require `replacement_complete`.
 
@@ -236,24 +239,7 @@ Swap exactly one block per oneOf group — e.g. `enable_ha {}` replaces `disable
   network type. Always write the file even when the phrase mentions "HTTP service in blocked services list" — map it
   to `blocked_service { network_type = "VIRTUAL_NETWORK_SITE_LOCAL" }`
 
-**CRITICAL — Terraform file write rule**: When asked to "Write Terraform HCL for xcsh_securemesh_site_v2", you
-**MUST** use the `xcsh_write_file` tool to write the complete `.tf` file to disk. Always name the file after the
-resource name in the request (e.g., `ar-test-smsv2-1a.tf`). Do NOT just return a coverage table — always write the
-actual HCL file. The file must include a `terraform { required_providers { f5xc = { source = "f5-sales-demo/xcsh" } }
-}` block, a `provider "xcsh" {}` block (**REQUIRED** — without it `terraform plan` fails with "Provider requires
-explicit configuration"), and the complete `resource "xcsh_securemesh_site_v2"` block with all 12 oneOf groups. After
-writing, verify without mutating: `terraform fmt` then `terraform init` (best-effort) + `terraform validate`; report
-the result. Do NOT run `terraform apply` (unless the user asks to create/CRUD) or auto-run `terraform plan`.
-
-**HTTP/HTTPS Load Balancer Terraform HCL (`xcsh_http_loadbalancer`)** — Use `resource "xcsh_http_loadbalancer"` in
-any namespace. Must include `terraform { required_providers { f5xc = { source = "f5-sales-demo/xcsh" } } }` block AND a
-`provider "xcsh" {}` block (**REQUIRED** — without it `terraform plan` fails with "Provider requires explicit
-configuration"). Always write file with `xcsh_write_file`. Name the file after the resource name (e.g.,
-`ar-test-lb-https-1.tf`). Emit minimum settings only — include the skeleton, required fields, and user-requested
-values; OMIT server-default fields (e.g. default `loadbalancer_algorithm`/`endpoint_selection` on referenced pools)
-unless the user sets a non-default value. After writing, verify without mutating: `terraform fmt` then `terraform init`
-(best-effort) + `terraform validate`; report the result. Do NOT run `terraform apply` (unless the user asks to
-create/CRUD) or auto-run `terraform plan`.
+**Terraform file writes**. For requested SecureMesh Site v2 or HTTP/HTTPS load balancer HCL, use `xcsh_write_file` and name the complete `.tf` file after the requested resource. Include `terraform { required_providers { f5xc = { source = "f5-sales-demo/xcsh" } } }` and `provider "xcsh" {}`. Include all 12 oneOf groups for `xcsh_securemesh_site_v2`. For `xcsh_http_loadbalancer` in any namespace, include required and requested settings. Omit server defaults such as pool `loadbalancer_algorithm` and `endpoint_selection` unless the user requests a non-default value. Run `terraform fmt`, then best-effort `terraform init` and `terraform validate`. Report the result. Run `terraform apply` only when asked to create or change resources. Never auto-run `terraform plan`.
 
 **CRITICAL — Terraform HCL single-line block rule**: A block definition like `outer { inner {} }` is INVALID when `inner {}` is itself a block (not an attribute). Nested blocks **MUST** be on their own lines:
 WRONG: `tls_config { default_security {} }`

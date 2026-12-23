@@ -10,7 +10,7 @@ const TRANSCRIPT_MARKER = "Saved transcript mouse fixture";
 const ROWS = 24;
 const COLS = 100;
 
-async function withTranscript(run: (terminal: Terminal, send: (data: string) => void) => Promise<void>) {
+async function withTranscript(run: (terminal: Terminal, send: (data: string) => void) => Promise<void>, long = false) {
 	const root = await mkdtemp(join(tmpdir(), "xcsh-transcript-mouse-"));
 	const terminal = new xterm.Terminal({ cols: COLS, rows: ROWS, allowProposedApi: true });
 	let keyboardReady = false;
@@ -25,7 +25,7 @@ async function withTranscript(run: (terminal: Terminal, send: (data: string) => 
 		const id = crypto.randomUUID();
 		const timestamp = new Date().toISOString();
 		const image = { type: "image", mimeType: "image/png", data: PNG };
-		const entries = [
+		const entries: Array<{ [key: string]: unknown }> = [
 			{ type: "session", version: 3, id, cwd: root, timestamp },
 			{
 				type: "message",
@@ -39,6 +39,24 @@ async function withTranscript(run: (terminal: Terminal, send: (data: string) => 
 				},
 			},
 		];
+		if (long) {
+			let parentId = "00000001";
+			for (let i = 2; i < 35; i++) {
+				const id = i.toString(16).padStart(8, "0");
+				entries.push({
+					type: "message",
+					id,
+					parentId,
+					timestamp,
+					message: {
+						role: "user",
+						timestamp: Date.now(),
+						content: [{ type: "text", text: `Follow-up prompt ${i}` }],
+					},
+				});
+				parentId = id;
+			}
+		}
 		await mkdir(agentDir);
 		await Bun.write(
 			join(agentDir, "config.yml"),
@@ -99,7 +117,11 @@ async function withTranscript(run: (terminal: Terminal, send: (data: string) => 
 			};
 			const replies = terminal.onData(send);
 			try {
-				await waitFor(terminal, lines => keyboardReady && lines.some(line => line.includes(TRANSCRIPT_MARKER)));
+				await waitFor(
+					terminal,
+					lines =>
+						keyboardReady && lines.some(line => line.includes(long ? "Follow-up prompt 34" : TRANSCRIPT_MARKER)),
+				);
 				await run(terminal, send);
 			} finally {
 				replies.dispose();
@@ -183,6 +205,63 @@ ptyTest(
 			expect(terminal.buffer.active.type).toBe("normal");
 			expect(terminal.modes.mouseTrackingMode).toBe("any");
 		});
+	},
+	30_000,
+);
+
+ptyTest(
+	"finds an older prompt in place and returns through the painted control with the draft intact",
+	async () => {
+		await withTranscript(async (terminal, send) => {
+			send("unsent draft");
+			await waitFor(terminal, lines => lines.some(line => line.includes("unsent draft")));
+			send("\x1bOR");
+			await waitFor(terminal, lines => lines.some(line => line.includes("Find")));
+			send("saved transcript mouse fixture");
+			await waitFor(terminal, lines => lines.some(line => line.includes(TRANSCRIPT_MARKER)));
+			send("\r");
+			await waitFor(terminal, lines => lines.some(line => line.includes("Back to bottom")));
+			const lines = viewport(terminal);
+			const row = lines.findIndex(line => line.includes("Back to bottom"));
+			const col = lines[row]!.indexOf("Back to bottom");
+			send(`\x1b[<35;${col + 1};${row + 1}M\x1b[<0;${col + 1};${row + 1}M\x1b[<0;${col + 1};${row + 1}m`);
+			await waitFor(terminal, lines => lines.some(line => line.includes("Follow-up prompt 34")));
+			expect(viewport(terminal).some(line => line.includes("unsent draft"))).toBe(true);
+			expect(terminal.buffer.active.type).toBe("normal");
+		}, true);
+	},
+	30_000,
+);
+
+ptyTest(
+	"double-clicks a word in an older prompt after accepting Find",
+	async () => {
+		await withTranscript(async (terminal, send) => {
+			send("\x1bOR");
+			await waitFor(terminal, lines => lines.some(line => line.includes("Find")));
+			send("saved transcript mouse fixture");
+			await waitFor(terminal, lines => lines.some(line => line.includes(TRANSCRIPT_MARKER)));
+			send("\r");
+			await waitFor(terminal, lines => lines.some(line => line.includes("Back to bottom")));
+
+			const lines = viewport(terminal);
+			const row = lines.findIndex(line => line.includes(TRANSCRIPT_MARKER));
+			const col = lines[row]!.indexOf("transcript") + 1;
+			const copies: string[] = [];
+			const handler = terminal.parser.registerOscHandler(52, data => {
+				copies.push(Buffer.from(data.slice(2), "base64").toString());
+				return true;
+			});
+			try {
+				const cell = `${col + 1};${row + 1}`;
+				send(`\x1b[<0;${cell}M\x1b[<0;${cell}m\x1b[<0;${cell}M\x1b[<32;${cell}M\x1b[<0;${cell}m`);
+				await waitFor(terminal, () => copies.length > 0);
+				expect(copies).toEqual(["transcript"]);
+				expect(viewport(terminal).some(line => line.includes("Back to bottom"))).toBe(true);
+			} finally {
+				handler.dispose();
+			}
+		}, true);
 	},
 	30_000,
 );

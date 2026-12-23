@@ -47,15 +47,26 @@ fn encode_png(image: ImageData<'_>) -> Result<Vec<u8>> {
 	Ok(output)
 }
 
-/// Copy plain text to the system clipboard.
+/// Copy text and optional HTML to the system clipboard.
 ///
 /// # Parameters
 /// - `text`: UTF-8 text to place on the clipboard.
+/// - `html`: Optional HTML with the same content.
 ///
 /// # Errors
 /// Returns an error if clipboard access fails.
 #[napi]
-pub fn copy_to_clipboard(env: Env, text: String) -> Result<()> {
+pub fn copy_to_clipboard(env: Env, text: String, html: Option<String>) -> Result<()> {
+	let copy = |clipboard: &mut Clipboard| {
+		if let Some(html) = html
+			&& clipboard.set_html(html, Some(text.as_str().into())).is_ok()
+		{
+			return Ok(());
+		}
+		clipboard
+			.set_text(text)
+			.map_err(|err| Error::from_reason(format!("Failed to copy to clipboard: {err}")))
+	};
 	#[cfg(target_os = "linux")]
 	{
 		TEXT_CLIPBOARDS.with(|clipboards| {
@@ -71,11 +82,7 @@ pub fn copy_to_clipboard(env: Env, text: String) -> Result<()> {
 				})?;
 				entry.insert(clipboard);
 			}
-			clipboards
-				.get_mut(&id)
-				.expect("clipboard inserted")
-				.set_text(text)
-				.map_err(|err| Error::from_reason(format!("Failed to copy to clipboard: {err}")))
+			copy(clipboards.get_mut(&id).expect("clipboard inserted"))
 		})
 	}
 	#[cfg(not(target_os = "linux"))]
@@ -83,10 +90,7 @@ pub fn copy_to_clipboard(env: Env, text: String) -> Result<()> {
 		let _ = env;
 		let mut clipboard = Clipboard::new()
 			.map_err(|err| Error::from_reason(format!("Failed to access clipboard: {err}")))?;
-		clipboard
-			.set_text(text)
-			.map_err(|err| Error::from_reason(format!("Failed to copy to clipboard: {err}")))?;
-		Ok(())
+		copy(&mut clipboard)
 	}
 }
 

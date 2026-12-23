@@ -10,7 +10,9 @@ function safeText(text: string): string {
 	return text
 		.replace(/(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g, "")
 		.replace(/(?:\u001b[\]PX^_]|[\u0090\u0098\u009d-\u009f])[\s\S]*?(?:\u0007|\u001b\\|\u009c|$)/g, "")
-		.replace(/[\p{Cc}\p{Cf}]/gu, char => (char === "\n" || char === "\t" ? char : char === "\r" ? "" : " "))
+		.replace(/[\p{Cc}\p{Cf}]/gu, char =>
+			char === "\n" || char === "\t" || char === "\u200c" || char === "\u200d" ? char : char === "\r" ? "" : " ",
+		)
 		.replace(
 			/-----BEGIN [^\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\r\n]*PRIVATE KEY-----|$)/gi,
 			"[Private key redacted]",

@@ -28,6 +28,18 @@ export interface ReusedListenerEvidence extends ListenerCapture {
 	observations: LiveAudit[];
 }
 
+/** Allow a policy or certificate revision change while preserving the failed audit's target and scope. */
+export function sameRemediationListener(before: ListenerBinding, after: ListenerBinding | undefined): boolean {
+	return (
+		!!after &&
+		before.apiScope === after.apiScope &&
+		before.tenant === after.tenant &&
+		before.loadBalancer.uid === after.loadBalancer.uid &&
+		before.loadBalancer.target === after.loadBalancer.target &&
+		JSON.stringify(before.authorities) === JSON.stringify(after.authorities)
+	);
+}
+
 export function verifiedListenerRead(report: TlsAuditReport): boolean {
 	const config = report.configuration;
 	const read = report.configurationRequests?.[0];

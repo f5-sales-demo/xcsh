@@ -27,6 +27,11 @@ interface AppKeybindings {
 	"app.model.select": true;
 	"app.model.selectTemporary": true;
 	"app.tools.expand": true;
+	"app.transcript.find": true;
+	"app.transcript.activity": true;
+	"app.transcript.select": true;
+	"app.transcript.browse": true;
+	"app.transcript.copy": true;
 	"app.context.actions": true;
 	"app.editor.external": true;
 	"app.message.followUp": true;
@@ -90,25 +95,30 @@ export const KEYBINDINGS = {
 	},
 	"app.model.cycleForward": {
 		defaultKeys: "ctrl+p",
-		description: "Cycle to next model",
+		description: "Choose a model family",
 	},
 	"app.model.cycleBackward": {
 		defaultKeys: "shift+ctrl+p",
-		description: "Cycle to previous model",
+		description: "Choose a model family",
 	},
 	"app.model.select": {
 		defaultKeys: "ctrl+l",
-		description: "Select model",
+		description: "Choose a model family",
 	},
 	"app.model.selectTemporary": {
 		defaultKeys: "alt+p",
-		description: "Select temporary model for current session",
+		description: "Choose a model family",
 	},
 	"app.context.actions": { defaultKeys: "ctrl+o", description: "Open selected context actions in the context picker" },
 	"app.tools.expand": {
 		defaultKeys: "ctrl+o",
 		description: "Expand tools",
 	},
+	"app.transcript.find": { defaultKeys: "f3", description: "Find in the transcript" },
+	"app.transcript.activity": { defaultKeys: "f4", description: "Focus tool activity" },
+	"app.transcript.select": { defaultKeys: "ctrl+space", description: "Select transcript text" },
+	"app.transcript.browse": { defaultKeys: "alt+shift+t", description: "Browse transcript prompts" },
+	"app.transcript.copy": { defaultKeys: "alt+shift+y", description: "Copy from the transcript" },
 	"app.editor.external": {
 		defaultKeys: "ctrl+g",
 		description: "Open external editor",

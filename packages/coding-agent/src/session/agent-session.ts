@@ -206,16 +206,17 @@ import {
 	matchesHolmesEvidence,
 	projectHolmesReadEvidence,
 } from "../routing/holmes-reads";
+import { restoreLegacyLiteLLMFamily } from "../routing/litellm-family";
 import {
-	discoverLiteLLMFamilyModels,
-	LITELLM_MODEL_FAMILIES,
-	type LiteLLMFamilyId,
-	type LiteLLMFamilyModels,
-	liteLLMFamilyProvider,
-	qualifiedLiteLLMFamilyModels,
-	restoreLegacyLiteLLMFamily,
-	validateLiteLLMFamilyModels,
-} from "../routing/litellm-family";
+	MODEL_FAMILIES,
+	type ModelFamilyId,
+	type ModelFamilyReview,
+	modelFamilyProvider,
+	modelSelector,
+	resolveCommittedFamily,
+	reviewModelFamily,
+	validateModelFamily,
+} from "../routing/model-families";
 import { BUILTIN_ROUTING_PRESETS, validateCustomPools } from "../routing/presets";
 import type { RoutingMode, RoutingOutcome } from "../routing/types";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
@@ -429,6 +430,7 @@ export interface AgentSessionConfig {
 	asyncJobManager?: AsyncJobManager;
 	/** Models to cycle through with Ctrl+P (from --models flag) */
 	scopedModels?: Array<{ model: Model; thinkingLevel?: ThinkingLevel }>;
+	launchModelScope?: readonly string[];
 	allowSavedRoutingFamily?: boolean;
 	/** Whether the session already existed before the SDK recorded startup selections. */
 	hasExistingSession?: boolean;
@@ -480,12 +482,16 @@ export interface AgentSessionConfig {
 }
 
 interface ModelPickerSelection {
-	family?: LiteLLMFamilyId;
+	family?: ModelFamilyId;
 	mode: RoutingMode;
 	manualPin?: string;
 	launchModel: boolean;
+	launchScope?: readonly string[];
 	model?: Model;
-	savedFamily: LiteLLMFamilyId | "none";
+	thinkingLevel?: ThinkingLevel;
+	fastMode: boolean;
+	savedFamily: ModelFamilyId | "none";
+	familyProblem?: string;
 	savedModel?: string;
 }
 
@@ -704,6 +710,7 @@ export class AgentSession {
 
 	#asyncJobManager: AsyncJobManager | undefined = undefined;
 	#scopedModels: Array<{ model: Model; thinkingLevel?: ThinkingLevel }>;
+	#launchModelScope?: readonly string[];
 	#thinkingLevel: ThinkingLevel | undefined;
 	/**
 	 * Where the active model came from. Reported by xcsh://about so a mid-session switch is
@@ -844,7 +851,7 @@ export class AgentSession {
 	#streamingEditPrecheckedToolCallIds = new Set<string>();
 
 	#streamingEditFileCache = new Map<string, string>();
-	#pendingModelSelection?: { apply: () => Promise<void>; onError?: (error: unknown) => void };
+	#pendingModelSelection?: { apply: () => Promise<void>; onError?: (error: unknown) => void; onApplied?: () => void };
 	#applyingModelSelection?: Promise<void>;
 	#modelPickerBeforeApply?: ModelPickerSelection;
 	#promptInFlightCount = 0;
@@ -912,6 +919,7 @@ export class AgentSession {
 		this.#asyncJobManager = config.asyncJobManager;
 		this.#pythonKernelOwnerId = config.pythonKernelOwnerId ?? `agent-session:${Snowflake.next()}`;
 		this.#scopedModels = config.scopedModels ?? [];
+		this.#launchModelScope = config.launchModelScope;
 		this.#allowSavedRoutingFamily = config.allowSavedRoutingFamily ?? false;
 		this.#explicitLaunchModel = config.modelResolutionSource === "launch-flag";
 		this.#thinkingLevel = config.thinkingLevel;
@@ -2447,7 +2455,7 @@ export class AgentSession {
 	public getRoutingStatus(): {
 		mode: RoutingMode;
 		profile: string;
-		family?: LiteLLMFamilyId;
+		family?: ModelFamilyId;
 		currentTier?: RoutingTier;
 		downshiftStreak: number;
 		manualPin?: string;
@@ -2455,7 +2463,7 @@ export class AgentSession {
 	} {
 		const mode = this.settings.get(this.getRoutingModeSetting());
 		const state = this.#routingCoordinator.getStateMachine().getState();
-		const family = this.#activeLiteLLMFamily()?.id;
+		const family = this.#activeModelFamily()?.id;
 		return {
 			mode,
 			profile: family ?? this.settings.get("routing.profile"),
@@ -2475,100 +2483,101 @@ export class AgentSession {
 	}
 
 	public getRoutingModeSetting() {
-		const family = this.#activeLiteLLMFamily();
-		return family ? LITELLM_MODEL_FAMILIES[family.id].mode : "routing.mode";
+		const family = this.#activeModelFamily();
+		return family ? MODEL_FAMILIES[family.id].mode : "routing.mode";
 	}
 
-	#activeLiteLLMFamily() {
-		if (this.#explicitLaunchModel || this.#scopedModels.length) return undefined;
-		return this.getRoutingState().liteLLMFamily;
+	#hasModelScope(): boolean {
+		return this.#scopedModels.length > 0 || !!this.#launchModelScope?.length;
 	}
 
-	/** Apply the exact routes previewed by the picker, or initialize a saved family for a new conversation. */
-	async applyLiteLLMFamily(family: LiteLLMFamilyId, models: LiteLLMFamilyModels, saveDefault: boolean): Promise<void> {
-		if (this.#scopedModels.length) throw new Error("The model scope controls this conversation.");
+	#activeModelFamily() {
+		if (this.#explicitLaunchModel || this.#hasModelScope()) return undefined;
+		return this.getRoutingState().modelFamily;
+	}
+
+	/** Apply the reviewed assignments and publish the selection after persistence. */
+	async applyModelFamily(family: ModelFamilyId, review: ModelFamilyReview, saveDefault: boolean): Promise<void> {
+		if (this.#hasModelScope()) throw new Error("The model scope controls this conversation.");
+		const sourceSession = this.sessionId;
+		const ownsModel = () => this.sessionId === sourceSession && !this.isDisposing;
 		const isCurrent = this.#modelChangeGuard(true);
 		const assertCurrent = () => {
 			if (!isCurrent()) throw new Error("The conversation changed. Reopen the model picker and try again.");
 		};
 		assertCurrent();
-		const provider = liteLLMFamilyProvider(this.#modelRegistry, family);
-		if (saveDefault && provider) await this.#modelRegistry.refreshProvider(provider, "online");
-		const validated = await validateLiteLLMFamilyModels(this.#modelRegistry, this.sessionId, family, models);
+		const { models, selection } = await validateModelFamily(
+			this.#modelRegistry,
+			this.sessionId,
+			family,
+			review,
+			saveDefault,
+		);
 		assertCurrent();
-		const previous = this.getRoutingState();
 		const previousModel = this.agent.state.model;
-		const previousThinking = this.thinkingLevel;
 		const previousSource = this.#modelResolutionSource;
 		const previousPreference = this.settings.inspectScopes("routing.defaultModelFamily").userValue;
-		const previousLaunchModel = this.#explicitLaunchModel;
 		const previousEditMode = this.#resolveActiveEditMode();
-		const target = validated.balanced;
-		const manager = this.sessionManager;
-		let recorded = false;
+		const target = models.balanced;
+		const thinking = this.#resolveTargetThinkingLevel(target, ThinkingLevel.Medium);
+		const state = { modelFamily: selection, currentTier: "balanced" as const, downshiftStreak: 0 };
+		let modelChanged = false;
 		try {
 			if (saveDefault) {
 				this.settings.set("routing.defaultModelFamily", family);
 				await this.settings.flush({ throwOnError: true });
 				assertCurrent();
 			}
-			if (
-				this.model?.id !== target.id ||
-				this.model.provider !== target.provider ||
-				this.model.api !== target.api ||
-				this.model.baseUrl !== target.baseUrl
-			) {
+			modelChanged =
+				!previousModel ||
+				modelSelector(previousModel) !== modelSelector(target) ||
+				previousModel.api !== target.api ||
+				previousModel.baseUrl !== target.baseUrl;
+			if (modelChanged) {
 				await this.#setModelWithProviderSessionReset(target, "runtime-switch", isCurrent);
+				await this.#syncEditToolModeAfterModelChange(previousEditMode);
 				assertCurrent();
 			}
-			this.setThinkingLevel(this.#resolveTargetThinkingLevel(target, ThinkingLevel.Medium));
-			await this.#syncEditToolModeAfterModelChange(previousEditMode);
-			assertCurrent();
-			this.#explicitLaunchModel = false;
-			this.#routingCoordinator.reset();
-			this.restoreRoutingState({
-				currentTier: "balanced",
-				liteLLMFamily: {
-					id: family,
-					tiers: {
-						utility: `${validated.utility.provider}/${validated.utility.id}`,
-						balanced: `${target.provider}/${target.id}`,
-						frontier: `${validated.frontier.provider}/${validated.frontier.id}`,
-					},
-				},
-			});
-			manager.appendModelChange(`${target.provider}/${target.id}`, "routing_switch");
-			this.#saveFamilyRoutingState();
-			recorded = true;
 			if (saveDefault) {
-				await manager.ensureOnDisk();
-				await manager.flush();
-				assertCurrent();
+				await this.sessionManager.commitModelFamily(modelSelector(target), thinking, state, isCurrent);
+			} else {
+				this.sessionManager.appendModelChange(modelSelector(target), "routing_switch");
+				this.sessionManager.appendThinkingLevelChange(thinking);
+				this.sessionManager.appendCustomEntry("routing_event", { type: "routing_family_state", state });
 			}
-			this.#clearActiveRetryFallback();
 		} catch (error) {
-			if (saveDefault) {
-				this.settings.set("routing.defaultModelFamily", previousPreference);
-				await this.settings.flush({ throwOnError: true }).catch(() => {});
-			}
-			if (isCurrent()) {
-				this.#explicitLaunchModel = previousLaunchModel;
-				this.#routingCoordinator.reset();
-				this.restoreRoutingState(previous);
+			if (modelChanged && ownsModel()) {
 				if (previousModel) {
-					await this.#setModelWithProviderSessionReset(previousModel, previousSource, isCurrent);
-					if (recorded) manager.appendModelChange(`${previousModel.provider}/${previousModel.id}`, "temporary");
+					const failedEditMode = this.#resolveActiveEditMode();
+					await this.#setModelWithProviderSessionReset(previousModel, previousSource, ownsModel);
+					await this.#syncEditToolModeAfterModelChange(failedEditMode);
 				} else {
 					this.agent.setModel(previousModel);
+					this.#modelResolutionSource = previousSource;
 				}
-				this.setThinkingLevel(previousThinking);
-				if (recorded) {
-					this.#saveFamilyRoutingState();
-					await manager.flush().catch(() => {});
+			}
+			if (saveDefault) {
+				this.settings.set("routing.defaultModelFamily", previousPreference);
+				try {
+					await this.settings.flush({ throwOnError: true });
+				} catch (rollbackError) {
+					throw new AggregateError(
+						[error, rollbackError],
+						"Could not apply the model family or restore the saved setting.",
+					);
 				}
 			}
 			throw error;
 		}
+		this.#thinkingLevel = thinking;
+		this.agent.setThinkingLevel(toReasoningEffort(thinking));
+		this.#explicitLaunchModel = false;
+		if (saveDefault) this.#allowSavedRoutingFamily = true;
+		this.#routingCoordinator.reset();
+		this.restoreRoutingState(state);
+		this.#pendingFamilyRestore = false;
+		this.#familyProblem = undefined;
+		this.#clearActiveRetryFallback();
 	}
 
 	#saveFamilyRoutingState(): void {
@@ -2578,29 +2587,50 @@ export class AgentSession {
 			state: {
 				...state,
 				currentTier: state.currentTier ?? null,
-				liteLLMFamily: state.liteLLMFamily ?? null,
+				modelFamily: state.modelFamily ?? null,
 			},
 		});
 	}
 
-	async #initializeSavedRoutingFamily(): Promise<void> {
-		if (!this.#pendingSavedRoutingFamily) return;
+	#familyProblem?: string;
+	#pendingFamilyRestore = true;
+
+	/** Resolve the saved preference on a fresh conversation or verify the journal's committed routes. */
+	async initializeModelFamily(): Promise<void> {
+		if (this.#explicitLaunchModel || this.#hasModelScope() || this.getRoutingState().manualPin) return;
+		const existing = this.#activeModelFamily();
+		const family = existing?.id ?? this.settings.get("routing.defaultModelFamily");
+		if (family === "none" || (existing ? !this.#pendingFamilyRestore : !this.#pendingSavedRoutingFamily)) return;
 		this.#pendingSavedRoutingFamily = false;
-		const family = this.settings.get("routing.defaultModelFamily");
-		if (
-			family === "none" ||
-			this.#explicitLaunchModel ||
-			this.#scopedModels.length ||
-			this.getRoutingState().manualPin ||
-			this.#activeLiteLLMFamily()
-		)
-			return;
-		const generation = this.#promptGeneration;
+		this.#pendingFamilyRestore = false;
+		const current = this.#configurationGuard();
 		try {
-			const models = await discoverLiteLLMFamilyModels(this.#modelRegistry, this.sessionId, family);
-			if (this.#isPromptCurrent(generation)) await this.applyLiteLLMFamily(family, models, false);
+			if (existing) {
+				const provider = modelFamilyProvider(this.#modelRegistry, family);
+				if (provider && this.#modelRegistry.getProviderAccessState(provider).configured)
+					await this.#modelRegistry.refreshProvider(provider, "online");
+				if (!current()) return;
+				const committed = resolveCommittedFamily(this.#modelRegistry, existing);
+				if (!committed) throw new Error("A committed route is unavailable.");
+				const selected =
+					[...Object.values(committed.models), committed.plan].find(
+						model => this.model && modelSelector(model) === modelSelector(this.model),
+					) ?? committed.models.balanced;
+				if (!selected || !(await this.#modelRegistry.getApiKey(selected, this.sessionId)))
+					throw new Error("The committed default could not be authorized.");
+				if (current() && selected !== this.model) {
+					const previousEditMode = this.#resolveActiveEditMode();
+					await this.#setModelWithProviderSessionReset(selected, "runtime-switch", current);
+					await this.#syncEditToolModeAfterModelChange(previousEditMode);
+				}
+				return;
+			}
+			const review = await reviewModelFamily(this.#modelRegistry, this.sessionId, family);
+			if (current()) await this.applyModelFamily(family, review, false);
 		} catch (error) {
-			logger.warn("Saved LiteLLM family could not be applied", { family, error: String(error) });
+			if (!current()) return;
+			const detail = error instanceof Error ? error.message : String(error);
+			this.#familyProblem = `${MODEL_FAMILIES[family].label} · ${detail}`;
 		}
 	}
 
@@ -2684,7 +2714,7 @@ export class AgentSession {
 	 */
 	public clearRoutingPin(): void {
 		this.#routingCoordinator.getStateMachine().clearManualPin();
-		if (this.#activeLiteLLMFamily()) this.#saveFamilyRoutingState();
+		if (this.#activeModelFamily()) this.#saveFamilyRoutingState();
 	}
 
 	public getRoutingState(): RoutingState {
@@ -2696,7 +2726,7 @@ export class AgentSession {
 	}
 	public recordRoutingOutcome(outcome: RoutingOutcome): void {
 		// The family considers observed tool results at the next turn boundary.
-		if (this.#activeLiteLLMFamily()) return;
+		if (this.#activeModelFamily()) return;
 		const routingMode = this.settings.get("routing.mode") as import("../routing/types").RoutingMode;
 		if (outcome.status === "rejected") {
 			const hasUserFeedback = outcome.evidence.some(e => e.kind === "user_feedback");
@@ -4240,8 +4270,13 @@ export class AgentSession {
 	}
 
 	async #restorePlanWorkModel(): Promise<void> {
-		const work = this.#planWorkModel;
+		let work = this.#planWorkModel;
 		if (!work) return;
+		const family = this.#activeModelFamily();
+		const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
+		if (committed && !Object.values(committed.models).some(model => modelsAreEqual(model, work?.model))) {
+			work = { model: committed.models.balanced, thinkingLevel: ThinkingLevel.Medium };
+		}
 		if (!modelsAreEqual(this.model, work.model)) await this.setModelTemporary(work.model, work.thinkingLevel);
 		this.setThinkingLevel(work.thinkingLevel);
 	}
@@ -4518,7 +4553,9 @@ export class AgentSession {
 			if (this.#startupModel) await this.#startupModel;
 			if (!this.#isPromptCurrent(generation)) return;
 			if (message.role === "user") {
-				await this.#initializeSavedRoutingFamily();
+				await this.initializeModelFamily();
+				if (this.#familyProblem && !this.getRoutingState().manualPin)
+					throw new Error(`${this.#familyProblem} Choose a family with /model.`);
 				if (!this.#isPromptCurrent(generation)) return;
 				await this.#prepareUserInput(message, humanText);
 			}
@@ -4984,11 +5021,11 @@ export class AgentSession {
 		options?: { signal?: AbortSignal; onAnthropicFamilyTurn?: (classifier: Model) => void },
 	): Promise<string | undefined> {
 		const generation = this.#promptGeneration;
-		const family = this.#activeLiteLLMFamily();
+		const family = this.getRoutingState().manualPin ? undefined : this.#activeModelFamily();
 		const familyTiers = family?.tiers;
 		const routingMode = this.settings.get(this.getRoutingModeSetting());
-		if (this.#explicitLaunchModel && this.getRoutingState().liteLLMFamily) return undefined;
-		if (routingMode === "off" || !this.model || (!familyTiers && this.model.litellmAudit?.capability === "chat"))
+		if (this.#explicitLaunchModel || (this.#hasModelScope() && !this.#scopedModels.length)) return undefined;
+		if (!this.model || (!familyTiers && (routingMode === "off" || this.model.litellmAudit?.capability === "chat")))
 			return undefined;
 
 		if (this.#activeRetryFallback) {
@@ -5001,19 +5038,30 @@ export class AgentSession {
 		}
 
 		const anchorModel = `${this.model.provider}/${this.model.id}`;
-		const provider = family && liteLLMFamilyProvider(this.#modelRegistry, family.id);
+		const provider = family && modelFamilyProvider(this.#modelRegistry, family.id);
 		const discovery = provider && this.#modelRegistry.getProviderDiscoveryState(provider);
 		if (provider && (!discovery || discovery.status === "cached" || discovery.stale)) {
 			await this.#modelRegistry.refreshProvider(provider, "online");
 			if (!this.#isPromptCurrent(generation)) return undefined;
 		}
-		const familyModels = family && qualifiedLiteLLMFamilyModels(this.#modelRegistry, family.id);
-		const familyModel = (selector: string) =>
-			familyModels?.find(model => `${model.provider}/${model.id}` === selector);
-		if (familyTiers && !Object.values(familyTiers).every(familyModel)) {
-			recordRoutingBenchmark({ type: "routing", applied: false, reasons: ["family_member_unavailable"] });
+		const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
+		if (family && !committed) {
+			throw new Error("A committed family route is unavailable. Choose a family with /model.");
+		}
+		if (committed && this.#planModeState?.enabled && !this.getRoutingState().manualPin) {
+			if (!modelsAreEqual(this.model, committed.plan)) {
+				await this.setModelRoutingSwitch(committed.plan, ThinkingLevel.High, { signal: options?.signal });
+			}
 			return undefined;
 		}
+		if (routingMode === "off") return undefined;
+		const familyModels = committed && [...new Set(Object.values(committed.models))];
+		const familyModel = (selector: string) => familyModels?.find(model => modelSelector(model) === selector);
+		const effectiveTiers = committed && {
+			utility: modelSelector(committed.models.utility),
+			balanced: modelSelector(committed.models.balanced),
+			frontier: modelSelector(committed.models.frontier),
+		};
 		const availableModelObjects = (
 			familyModels ??
 			(this.#scopedModels.length > 0
@@ -5053,7 +5101,12 @@ export class AgentSession {
 			mode: routingMode,
 			family: family
 				? {
-						pool: { ...BUILTIN_ROUTING_PRESETS[family.id], provider, tiers: family.tiers },
+						pool: {
+							...BUILTIN_ROUTING_PRESETS[family.id === "openai-codex/openai" ? "openai-codex/gpt-6" : family.id],
+							id: family.id,
+							provider,
+							tiers: effectiveTiers ?? family.tiers,
+						},
 						context: { previousUserText, previousTier: previousRoutingState.currentTier, toolFailed },
 					}
 				: undefined,
@@ -5145,7 +5198,7 @@ export class AgentSession {
 				} catch (error) {
 					if (!familyTiers) throw error;
 					recordRoutingBenchmark({ type: "routing_switch_failed", model: decision.selectedModel });
-					logger.warn("LiteLLM family model switch failed", { error: String(error) });
+					logger.warn("Family model switch failed", { error: String(error) });
 					return undefined;
 				}
 				if (decision.nextState && this.#isPromptCurrent(generation) && !options?.signal?.aborted) {
@@ -6718,7 +6771,9 @@ export class AgentSession {
 		preview?: SessionNewPreview,
 		scope?: SessionTransitionScope,
 	): Promise<boolean> {
-		return this.#newSession(options, undefined, preview, scope);
+		const changed = await this.#newSession(options, undefined, preview, scope);
+		if (changed && !scope) await this.initializeModelFamily();
+		return changed;
 	}
 
 	/**
@@ -6768,8 +6823,9 @@ export class AgentSession {
 			this.#closeAllProviderSessions("new session");
 			await this.sessionManager.flush();
 			await this.sessionManager.newSession(options, preview);
-			if (this.getRoutingState().liteLLMFamily) this.#routingCoordinator.reset();
+			if (this.getRoutingState().modelFamily) this.#routingCoordinator.reset();
 			this.#pendingSavedRoutingFamily = this.#allowSavedRoutingFamily;
+			this.#familyProblem = undefined;
 			this.agent.reset();
 			this.#restorePlanStateFromSession();
 			this.#restoreInteractionStateFromSession();
@@ -6925,29 +6981,35 @@ export class AgentSession {
 
 	#readModelPickerSelection(): ModelPickerSelection {
 		const { family, mode, manualPin } = this.getRoutingStatus();
+		const roles = this.settings.inspectScopes("modelRoles");
 		return {
 			family,
 			mode,
 			manualPin,
 			launchModel: this.#explicitLaunchModel,
+			launchScope: this.#launchModelScope,
 			model: this.model,
-			savedFamily: this.settings.inspectScopes("routing.defaultModelFamily").userValue,
-			savedModel: this.settings.inspectScopes("modelRoles").userValue.default,
+			thinkingLevel: this.thinkingLevel,
+			fastMode: this.isFastModeEnabled(),
+			savedFamily: this.settings.get("routing.defaultModelFamily"),
+			familyProblem: this.#familyProblem,
+			savedModel: roles.userExplicit ? roles.userValue.default : undefined,
 		};
 	}
 
 	async scheduleModelSelection(
 		apply: () => Promise<void>,
 		onError?: (error: unknown) => void,
+		onApplied?: () => void,
 	): Promise<"applied" | "pending"> {
 		this.#sessionTransitions.assertAvailable();
 		if (this.isStreaming || this.isRetrying || this.#applyingModelSelection) {
-			this.#pendingModelSelection = { apply, onError };
+			this.#pendingModelSelection = { apply, onError, onApplied };
 			return "pending";
 		}
 		this.#pendingModelSelection = undefined;
 		try {
-			await this.#runModelSelection(apply);
+			await this.#runModelSelection(apply, onApplied);
 		} finally {
 			const selection = this.#settleModelSelectionWhenIdle();
 			if (selection) await selection;
@@ -6955,14 +7017,17 @@ export class AgentSession {
 		return "applied";
 	}
 
-	#runModelSelection(apply: () => Promise<void>): Promise<void> {
+	#runModelSelection(apply: () => Promise<void>, onApplied?: () => void): Promise<void> {
 		this.#modelPickerBeforeApply = this.#readModelPickerSelection();
-		const applying = Promise.resolve()
-			.then(apply)
-			.finally(() => {
+		const applying = Promise.resolve().then(async () => {
+			try {
+				await apply();
+			} finally {
 				this.#applyingModelSelection = undefined;
 				this.#modelPickerBeforeApply = undefined;
-			});
+			}
+			onApplied?.();
+		});
 		this.#applyingModelSelection = applying;
 		return applying;
 	}
@@ -6979,7 +7044,7 @@ export class AgentSession {
 			if (!selection) break;
 			this.#pendingModelSelection = undefined;
 			try {
-				await this.#runModelSelection(selection.apply);
+				await this.#runModelSelection(selection.apply, selection.onApplied);
 				applied = true;
 			} catch (error) {
 				if (!current()) break;
@@ -7046,7 +7111,7 @@ export class AgentSession {
 		if (!isCurrent()) return;
 		if (options?.source !== "routing") {
 			this.#routingCoordinator.getStateMachine().setManualPin(`${model.provider}/${model.id}`);
-			if (this.#activeLiteLLMFamily()) this.#saveFamilyRoutingState();
+			if (this.#activeModelFamily()) this.#saveFamilyRoutingState();
 		}
 		this.sessionManager.appendModelChange(`${model.provider}/${model.id}`, role);
 		this.settings.setModelRole(
@@ -8003,6 +8068,7 @@ export class AgentSession {
 	}
 
 	async #resolveContextPromotionTarget(currentModel: Model, contextWindow: number): Promise<Model | undefined> {
+		if (this.#activeModelFamily() && !this.getRoutingState().manualPin) return undefined;
 		const availableModels = this.#modelRegistry.getAvailable();
 		if (availableModels.length === 0) return undefined;
 
@@ -8255,6 +8321,28 @@ export class AgentSession {
 		availableModels: Model[],
 		currentModel: Model | undefined,
 	): ResolvedModelRoleValue {
+		const family = this.#activeModelFamily();
+		if (family && !this.getRoutingState().manualPin) {
+			const committed = resolveCommittedFamily(this.#modelRegistry, family);
+			const anthropic = family.id === "litellm/anthropic";
+			const assignments: Record<string, [Model | undefined, ThinkingLevel]> = {
+				default: [committed?.models.balanced, ThinkingLevel.Medium],
+				smol: [anthropic ? committed?.models.balanced : committed?.models.utility, ThinkingLevel.Low],
+				slow: [committed?.models.frontier, ThinkingLevel.High],
+				plan: [committed?.plan, ThinkingLevel.High],
+			};
+			const assignment = assignments[role];
+			if (assignment) {
+				const [candidate, effort] = assignment;
+				const model = candidate && availableModels.includes(candidate) ? candidate : undefined;
+				return {
+					model,
+					thinkingLevel: model ? resolveThinkingLevelForModel(model, effort) : undefined,
+					explicitThinkingLevel: !!model,
+					warning: model ? undefined : "The selected family assignment is unavailable.",
+				};
+			}
+		}
 		const roleModelStr =
 			role === "default"
 				? (this.settings.getModelRole("default") ??
@@ -8906,6 +8994,7 @@ export class AgentSession {
 	}
 
 	async #tryRetryModelFallback(currentSelector: string): Promise<boolean> {
+		if (this.#activeModelFamily() && !this.getRoutingState().manualPin) return false;
 		const role = this.#activeRetryFallback?.role ?? this.#resolveRetryFallbackRole(currentSelector);
 		if (!role) return false;
 
@@ -9683,6 +9772,8 @@ export class AgentSession {
 
 	#syncRoutingStateFromBranch() {
 		this.#routingCoordinator.reset();
+		this.#familyProblem = undefined;
+		this.#pendingFamilyRestore = true;
 		const entries = this.sessionManager.getBranch();
 		if (entries.length) this.#pendingSavedRoutingFamily = false;
 		let foundRoutingState = false;
@@ -9692,14 +9783,19 @@ export class AgentSession {
 				const event = entry.data as any;
 				if (event.state) {
 					const { state } = event;
-					if (event.type === "routing_family_state" || "liteLLMOpenAITiers" in state || "liteLLMFamily" in state) {
+					if (
+						event.type === "routing_family_state" ||
+						"modelFamily" in state ||
+						"liteLLMOpenAITiers" in state ||
+						"liteLLMFamily" in state
+					) {
 						this.#routingCoordinator.restoreState({
 							...state,
 							currentTier: state.currentTier ?? undefined,
-							liteLLMFamily:
-								"liteLLMFamily" in state
-									? (state.liteLLMFamily ?? undefined)
-									: restoreLegacyLiteLLMFamily(state.liteLLMOpenAITiers),
+							modelFamily:
+								"modelFamily" in state
+									? (state.modelFamily ?? undefined)
+									: (state.liteLLMFamily ?? restoreLegacyLiteLLMFamily(state.liteLLMOpenAITiers)),
 						});
 					} else this.#routingCoordinator.restoreState(state);
 				} else {

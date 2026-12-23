@@ -1606,6 +1606,165 @@ describe("XcshApiTool", () => {
 	});
 });
 
+describe("XC API HTTPS automatic certificate provisioning", () => {
+	const namespace = `cert-fixture-${crypto.randomUUID()}`;
+	const collection = `/api/config/namespaces/${namespace}/http_loadbalancers`;
+	const named = `${collection}/cert-lb`;
+	const metadata = { name: "cert-lb", namespace };
+	const spec = {
+		domains: ["cert.example.test"],
+		https_auto_cert: { tls_config: { default_security: {} }, no_mtls: {}, default_header: {} },
+		do_not_advertise: {},
+	};
+
+	it.each(["verified", "duplicate", "quota", "rejected", "unverified", "accepted"] as const)(
+		"keeps certificate reporting separate from a %s create",
+		async scenario => {
+			const requests: string[] = [];
+			let written = false;
+			const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+				const method = init?.method;
+				const route = new URL(String(input)).pathname;
+				if (method === "HEAD") return Response.json({});
+				requests.push(`${method} ${route}`);
+				if (route === QUOTA_USAGE_PATH)
+					return Response.json({
+						objects: {
+							http_loadbalancer: { usage: { current: scenario === "quota" ? 5 : 0 }, limit: { maximum: 5 } },
+						},
+					});
+				if (method === "POST") {
+					written = true;
+					if (scenario === "accepted") return new Response(null, { status: 202, headers: { Location: named } });
+					if (scenario === "rejected") return Response.json({ code: 3 }, { status: 400 });
+					return Response.json({});
+				}
+				if (!written && scenario !== "duplicate") return Response.json({ code: 5 }, { status: 404 });
+				if (scenario === "unverified") return Response.json({}, { status: 403 });
+				return Response.json({
+					metadata,
+					system_metadata: { uid: "lb-uid" },
+					spec: { ...spec, cert_state: "AutoCertStarted" },
+				});
+			}) as typeof fetch);
+			try {
+				const tool = new XcshApiTool(
+					mockSession({ XCSH_API_URL: "https://fixture.example.invalid", XCSH_API_TOKEN: "synthetic" }),
+				);
+				const result = await tool.execute("create", {
+					method: "POST",
+					path: collection,
+					payload: { metadata, spec },
+				});
+				const wire = [`GET ${named}`];
+				if (scenario !== "duplicate") wire.push(`GET ${QUOTA_USAGE_PATH}`);
+				if (scenario !== "duplicate" && scenario !== "quota") wire.push(`POST ${collection}`);
+				if (scenario === "verified" || scenario === "unverified") wire.push(`GET ${named}`);
+				expect(requests).toEqual(wire);
+				expect(result.details?.mutationOutcome?.outcome).toBe(
+					(
+						{
+							verified: "verified",
+							duplicate: "unchanged",
+							quota: "blocked",
+							rejected: "rejected",
+							unverified: "unverified",
+							accepted: "pending",
+						} as const
+					)[scenario],
+				);
+				if (scenario === "verified" || scenario === "duplicate") {
+					expect(result.isError).toBeUndefined();
+					expect(result.details?.certificateProvisioning).toMatchObject({
+						status: "pending",
+						observations: [{ field: "spec.cert_state", value: "AutoCertStarted" }],
+						uid: "lb-uid",
+						recheck: { method: "GET", path: named, expectedCertificateUid: "lb-uid", afterSeconds: 60 },
+					});
+					expect(result.content[0]).toMatchObject({ text: expect.stringContaining("Certificate pending") });
+					if (scenario === "verified")
+						expect(result.details?.certificateProvisioning?.handoff).toMatchObject({
+							id: expect.any(String),
+							namespace,
+							name: "cert-lb",
+							uid: "lb-uid",
+							domains: spec.domains,
+						});
+					else expect(result.details?.certificateProvisioning?.handoff).toBeUndefined();
+				} else {
+					expect(result.isError).toBe(true);
+					expect(result.details?.certificateProvisioning).toBeUndefined();
+				}
+			} finally {
+				fetcher.mockRestore();
+				await fs.rm(path.join(os.tmpdir(), `xcsh-batch-${namespace}.json`), { force: true });
+			}
+		},
+	);
+
+	it.each([
+		[{ spec: { ...spec, cert_state: "CertificateValid" } }, "lb-uid", "valid", "spec.cert_state"],
+		[
+			{
+				get_spec: {
+					auto_cert_info: {
+						auto_cert_state: "DnsDomainVerification",
+						dns_records: [
+							{ type: "CNAME", name: "_acme-challenge.cert.example.test", value: "challenge.example.test" },
+						],
+					},
+				},
+			},
+			"lb-uid",
+			"attention",
+			"get_spec.auto_cert_info.auto_cert_state",
+		],
+		[
+			{ auto_cert_info: { auto_cert_state: "AutoCertDomainRateLimited" } },
+			"lb-uid",
+			"attention",
+			"auto_cert_info.auto_cert_state",
+		],
+		[{ spec: { ...spec, cert_state: "AutoCertError" } }, "lb-uid", "attention", "spec.cert_state"],
+		[{ spec }, "lb-uid", "unknown", undefined],
+		[
+			{ spec: { ...spec, cert_state: "CertificateValid", auto_cert_info: { auto_cert_state: "AutoCertStarted" } } },
+			"lb-uid",
+			"unknown",
+			"spec.cert_state",
+		],
+		[{ spec: { ...spec, cert_state: "CertificateValid" } }, "changed-uid", "unknown", undefined],
+	] as const)("reads the exact named load balancer for %j", async (body, uid, status, field) => {
+		const requests: string[] = [];
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+			if (init?.method === "HEAD") return Response.json({});
+			requests.push(`${init?.method} ${new URL(String(input)).pathname}`);
+			return Response.json({ ...body, metadata, system_metadata: { uid } });
+		}) as typeof fetch);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({ XCSH_API_URL: "https://fixture.example.invalid", XCSH_API_TOKEN: "synthetic" }),
+			);
+			const result = await tool.execute("recheck", { method: "GET", path: named, expectedCertificateUid: "lb-uid" });
+			expect(requests).toEqual([`GET ${named}`]);
+			expect(result.isError).toBeUndefined();
+			const certificate = result.details?.certificateProvisioning;
+			expect(certificate).toMatchObject({ status, uid });
+			expect(certificate?.observations[0]?.field).toBe(field);
+			if (uid !== "lb-uid") {
+				expect(certificate?.reason).toContain("different resource UID");
+				expect(certificate?.recheck.expectedCertificateUid).toBe("lb-uid");
+			}
+			if ("get_spec" in body) {
+				expect(certificate?.recheck.guidance).toContain("authoritative DNS");
+				expect(certificate?.dnsRecords).toEqual([...body.get_spec.auto_cert_info.dns_records]);
+			}
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+});
+
 describe("XC API configuration readback", () => {
 	const collection = "/api/config/namespaces/fixture-ns/healthchecks";
 	const resource = `${collection}/fixture`;
@@ -1624,6 +1783,7 @@ describe("XC API configuration readback", () => {
 	it.each([
 		"duplicate",
 		"last-slot",
+		"encoded-payload",
 		"exhausted",
 		"conflict",
 		"unverified",
@@ -1643,6 +1803,7 @@ describe("XC API configuration readback", () => {
 					},
 				});
 			if (init?.method === "POST") {
+				expect(JSON.parse(String(init.body))).toEqual({ metadata, spec });
 				sent = true;
 				if (scenario === "disconnected" || scenario === "lost-unverified") throw new Error("Disconnected");
 				if (scenario === "conflict") return Response.json({ code: 6 }, { status: 409 });
@@ -1662,12 +1823,13 @@ describe("XC API configuration readback", () => {
 			const result = await tool.execute("create", {
 				method: "POST",
 				path: collection,
-				payload: { metadata, spec },
+				payload: scenario === "encoded-payload" ? JSON.stringify({ metadata, spec }) : { metadata, spec },
 			});
 			const outcome = (
 				{
 					duplicate: "duplicate",
 					"last-slot": "created",
+					"encoded-payload": "created",
 					exhausted: "blocked",
 					conflict: "duplicate",
 					unverified: "unverified",
@@ -1825,7 +1987,7 @@ describe("XC API configuration readback", () => {
 		10_000,
 	);
 
-	it("merges partial PUT values into the writable form and verifies preserved settings", async () => {
+	it.each([false, true])("verifies a partial PUT with encoded payload: %s", async encoded => {
 		const original = {
 			metadata,
 			spec: { ...spec, timeout: 3, healthy_threshold: 2 },
@@ -1856,11 +2018,12 @@ describe("XC API configuration readback", () => {
 					XCSH_API_TOKEN: "merge-fixture-token",
 				}),
 			);
+			const payload = { spec: { interval: 23, http_health_check: { path: "/healthz" } } };
 			const result = await tool.execute("merge", {
 				method: "PUT",
 				path: resource,
 				mergeUpdate: true,
-				payload: { spec: { interval: 23, http_health_check: { path: "/healthz" } } },
+				payload: encoded ? JSON.stringify(payload) : payload,
 			});
 			expect(result.details?.mutationOutcome).toMatchObject({ outcome: "verified", dispatch: { status: 200 } });
 			expect(calls).toEqual(["GET", "PUT", "GET"]);
@@ -1875,10 +2038,13 @@ describe("XC API configuration readback", () => {
 		}
 	});
 
-	it("retains the HTTP result and explains unavailable verification on a generic write", async () => {
+	it.each([{}, '{"spec":{"text":"literal"}}'])("preserves generic write payload %p", async payload => {
 		const calls: string[] = [];
 		const fetcher = spyOn(globalThis, "fetch").mockImplementation((async (_input, init) => {
-			if (init?.method !== "HEAD") calls.push(init?.method ?? "GET");
+			if (init?.method !== "HEAD") {
+				calls.push(init?.method ?? "GET");
+				expect(JSON.parse(String(init?.body))).toEqual(payload);
+			}
 			return Response.json({ ok: true });
 		}) as typeof fetch);
 		try {
@@ -1891,10 +2057,13 @@ describe("XC API configuration readback", () => {
 			const result = await tool.execute("generic", {
 				method: "POST",
 				path: "/api/config/namespaces/fixture-ns/fixture_action",
-				payload: {},
+				payload,
 			});
 			expect(calls).toEqual(["POST"]);
-			expect(result.details?.mutationOutcome).toMatchObject({ outcome: "unavailable", dispatch: { status: 200 } });
+			expect(result.details?.mutationOutcome).toMatchObject({
+				outcome: "unavailable",
+				dispatch: { status: 200 },
+			});
 			expect(result.content[0]).toMatchObject({ text: expect.stringContaining("Verification unavailable") });
 			expect(result.isError).toBeUndefined();
 		} finally {

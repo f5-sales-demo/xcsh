@@ -28,7 +28,7 @@ export async function copyToClipboardWithResult(text: string): Promise<CopyToCli
 export type ClipboardDeliveryResult = { ok: true; delivery: "copied" | "requested" } | { ok: false; error: string };
 
 /** OSC 52 has no delivery acknowledgement; only a completed native copy confirms delivery. */
-export async function copyToClipboardWithDelivery(text: string): Promise<ClipboardDeliveryResult> {
+export async function copyToClipboardWithDelivery(text: string, html?: string): Promise<ClipboardDeliveryResult> {
 	const osc52Accepted = process.stdout.isTTY
 		? await new Promise<boolean>(resolve => {
 				const finish = (accepted: boolean) => {
@@ -58,7 +58,7 @@ export async function copyToClipboardWithDelivery(text: string): Promise<Clipboa
 			}
 		}
 
-		await native.copyToClipboard(text);
+		await native.copyToClipboard(text, html);
 		return { ok: true, delivery: "copied" };
 	} catch (error) {
 		if (osc52Accepted) return { ok: true, delivery: "requested" };

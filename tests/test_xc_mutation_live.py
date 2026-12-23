@@ -27,3 +27,30 @@ class LiveMutationReplyTests(unittest.TestCase):
                 {"content": [{"type": "text", "text": reply}]},
                 (re.escape(name),),
             )
+
+    def test_audit_binds_both_field_changes_to_one_successful_update(self) -> None:
+        """Reject failed, unrelated and incomplete audit rows."""
+        runner = importlib.import_module(
+            "scripts.installed_agent_acceptance.xc_remediation_audit"
+        )
+        diff = '- "path": "/ready",\n+ "path": "/healthz",\n- "interval": 17,\n+ "interval": 23,'
+        row = {
+            "object_namespace": "demo",
+            "object_name": "owned-check",
+            "object_type": "ves.io.schema.healthcheck.Object",
+            "rpc": "Healthcheck.Replace",
+            "rsp_code": 200,
+            "oper_diff": diff,
+        }
+        assert runner.independent_update(row, "demo", "owned-check")
+        for change in (
+            {"rsp_code": 403},
+            {"object_namespace": "other"},
+            {"object_name": "other"},
+            {"rpc": "Healthcheck.Get"},
+            {"oper_diff": diff.replace('+ "interval": 23,', "")},
+        ):
+            with self.subTest(change=change):
+                assert not runner.independent_update(
+                    {**row, **change}, "demo", "owned-check"
+                )

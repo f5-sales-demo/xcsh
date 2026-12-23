@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { StreamFn } from "@f5-sales-demo/pi-agent-core";
 import { type AssistantMessage, getBundledModel, type Model, type ToolResultMessage } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
+import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
 import { evaluateHolmesIntent, holmesIntentContext, resumeHolmesIntent } from "../src/routing/holmes-intent";
 import { createAgentSession } from "../src/sdk";
@@ -30,7 +31,7 @@ const claudeModels = {
 	frontier: "claude-opus-5-5",
 };
 
-function enableAnthropicFamily(session: Awaited<ReturnType<typeof createAgentSession>>["session"]) {
+function enableAnthropicFamily(registry: ModelRegistry) {
 	const gateway = { provider: "anthropic", baseUrl: "https://fixture.example.test/anthropic" } as const;
 	const tiers = Object.fromEntries(
 		Object.entries(claudeModels).map(([tier, id]) => [
@@ -43,7 +44,6 @@ function enableAnthropicFamily(session: Awaited<ReturnType<typeof createAgentSes
 			} satisfies Model,
 		]),
 	) as Record<keyof typeof claudeModels, Model>;
-	const registry = session.modelRegistry;
 	const regular = registry.getAvailable();
 	vi.spyOn(registry, "getLiteLLMAnthropicMessagesRoute").mockReturnValue(gateway);
 	vi.spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
@@ -244,6 +244,8 @@ describe("Holmes initial intent", () => {
 		});
 		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
 		try {
+			const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
+			const anthropic = family ? enableAnthropicFamily(registry) : undefined;
 			const open = async (manager: SessionManager) =>
 				(
 					await createAgentSession({
@@ -252,6 +254,7 @@ describe("Holmes initial intent", () => {
 						sessionManager: manager,
 						useDefaultContext: false,
 						authStorage: auth,
+						modelRegistry: registry,
 						model: getBundledModel("openai", "gpt-4o-mini"),
 						settings: Settings.isolated({
 							"routing.holmesReads": !family,
@@ -272,7 +275,7 @@ describe("Holmes initial intent", () => {
 					})
 				).session;
 			session = await open(SessionManager.create(cwd, join(cwd, "sessions")));
-			if (family) await session.applyLiteLLMFamily("litellm/anthropic", enableAnthropicFamily(session), false);
+			if (anthropic) await session.applyModelFamily("litellm/anthropic", { models: anthropic }, false);
 			const missingQuestion = "What is configured for origin pool iris?";
 			const packets: Array<{ messages: string; toolResults: ToolResultMessage[] }> = [];
 			const classifiers: string[] = [];
@@ -428,7 +431,6 @@ describe("Holmes initial intent", () => {
 			if (!file) throw new Error("Expected a saved session");
 			await session.dispose();
 			session = await open(await SessionManager.open(file));
-			if (family) enableAnthropicFamily(session);
 			session.agent.streamFn = streamAnswer;
 			await session.prompt("Say hello after reopening.");
 			expectHistoricalReceipts(packets.at(-1)!);

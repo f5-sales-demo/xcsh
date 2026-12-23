@@ -41,6 +41,7 @@ export function providerSelectorFixture() {
 		getProviderInventory: () => ["litellm", "anthropic"],
 		getConfiguredProviderIds: () => new Set(["litellm", "anthropic"]),
 		getDiscoverableProviders: () => [],
+		getLiteLLMAnthropicMessagesRoute: () => undefined,
 		getProviderPickerMetadata: (provider: string) => ({
 			groupId: "litellm",
 			groupLabel: "LiteLLM",
@@ -48,7 +49,7 @@ export function providerSelectorFixture() {
 		}),
 		getProviderAccessState: (provider: string) => ({
 			provider,
-			configured: true,
+			configured: provider === "litellm" || provider === "anthropic",
 			credentialSource: "configuration",
 			status: "connected",
 			catalogFreshness: "fresh",

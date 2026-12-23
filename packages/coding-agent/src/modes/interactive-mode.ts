@@ -1,6 +1,6 @@
 import * as os from "node:os";
 import type { Agent, AgentMessage, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
-import type { AssistantMessage, ImageContent, Message, UsageReport } from "@f5-sales-demo/pi-ai";
+import type { AssistantMessage, ImageContent, Message, Model, UsageReport } from "@f5-sales-demo/pi-ai";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import {
 	Container,
@@ -12,7 +12,7 @@ import {
 	TUI,
 	visibleWidth,
 } from "@f5-sales-demo/pi-tui";
-import { isKeyRelease } from "@f5-sales-demo/pi-tui/keys";
+import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
 import { hsvToRgb, logger, normalizePathForComparison, postmortem } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
 import { KeybindingsManager } from "../config/keybindings";
@@ -31,6 +31,7 @@ import {
 	loadSlashCommands,
 } from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
+import { formatModelFamily } from "../routing/model-families";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
 import type { TenantContextSelection } from "../services/tenant-session";
 import { ContextService, type TokenValidationResult } from "../services/xcsh-context";
@@ -258,6 +259,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			{
 				copyOnRelease: !forwardsTerminalCopyShortcut(),
 				copy: copyToClipboardWithDelivery,
+				openLink: url => void this.#commandController.handlePaintedLink(url),
 				requestRender: () => this.ui.requestRender(),
 			},
 		);
@@ -409,8 +411,12 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 
 		if (!startupQuiet) {
-			const modelState = () => (this.editor.focused ? this.#startupModelState() : undefined);
-			this.#startupGuidance = new StartupGuidance(modelState, startupContext, () => namespaces.guidance);
+			const modelState = () => this.#startupBannerState();
+			this.#startupGuidance = new StartupGuidance(
+				() => (this.editor.focused ? modelState() : undefined),
+				startupContext,
+				() => namespaces.guidance,
+			);
 			if (this.session.messages.some(message => message.role === "assistant")) this.finishStartupGuidance();
 			startup.addChild(new Spacer(1));
 			startup.addChild(new WelcomeComponent(this.#version));
@@ -420,14 +426,35 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 
 		this.ui.addChild(this.chatContainer);
-		this.ui.setInlineViewport(this.chatContainer, () => this.editor.focused);
+		this.ui.setInlineViewport(
+			this.chatContainer,
+			() => this.editor.focused && !this.editor.inlineQuestion && !this.editor.isShowingAutocomplete(),
+		);
 		this.ui.addInputListener(data => {
-			if (!this.editor.focused || this.ui.hasOverlay() || isKeyRelease(data)) return;
-			const handled =
-				this.chatContainer.handleSelectionKey(data) ||
-				(this.keybindings.matches(data, "app.tools.expand")
-					? this.chatContainer.toggleFocused()
-					: !this.editor.isShowingAutocomplete() && this.chatContainer.navigate(data));
+			if (
+				!this.editor.focused ||
+				this.ui.hasOverlay() ||
+				this.editor.inlineQuestion ||
+				this.editor.isShowingAutocomplete() ||
+				isKeyRelease(data)
+			)
+				return;
+			const keys = this.keybindings;
+			const viewport = this.chatContainer;
+			let handled = matchesKey(data, "escape") && this.editor.clearMouseSelection();
+			handled ||= viewport.handleSelectionKey(data);
+			if (!handled && keys.matches(data, "app.transcript.find")) {
+				viewport.openFind();
+				handled = true;
+			}
+			handled ||=
+				viewport.handleModeKey(data) ||
+				(keys.matches(data, "app.transcript.select") && viewport.startSelection()) ||
+				(keys.matches(data, "app.transcript.browse") && viewport.openBrowser()) ||
+				(keys.matches(data, "app.transcript.copy") && viewport.openCopy()) ||
+				(keys.matches(data, "app.transcript.activity") && viewport.focusActivity()) ||
+				(keys.matches(data, "app.tools.expand") && viewport.toggleFocused()) ||
+				viewport.navigate(data, !this.editor.getText() && !this.pendingImages.length);
 			if (!handled) return;
 			this.ui.requestRender();
 			return { consume: true };
@@ -562,9 +589,23 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.updateEditorTopBorder();
 	}
 
-	#startupModelState(): StartupModelState {
-		const model = this.session.model;
-		if (model && this.hasActiveLlmProvider()) {
+	#startupBannerState(): StartupModelState {
+		const { model, family, mode, manualPin, familyProblem, thinkingLevel, fastMode } =
+			this.session.getModelPickerStatus();
+		const usableModel =
+			familyProblem && model && !this.session.modelRegistry.isModelAvailable(model) ? undefined : model;
+		const state = this.#startupModelState(usableModel);
+		if (state.state !== "ready") return state;
+		return {
+			...state,
+			thinkingLevel,
+			fastMode,
+			familyLabel: family && !manualPin && !familyProblem ? formatModelFamily(family, mode) : undefined,
+		};
+	}
+
+	#startupModelState(model: Model | undefined): StartupModelState {
+		if (model && this.hasActiveLlmProvider(model)) {
 			return {
 				state: "ready",
 				model,
@@ -595,7 +636,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	getModelPromptBlock(): string | undefined {
-		return modelPromptBlock(this.#startupModelState());
+		return modelPromptBlock(this.#startupModelState(this.session.model));
 	}
 
 	finishStartupGuidance(): void {
@@ -1315,8 +1356,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#uiHelpers.showWarning(message);
 	}
 
-	hasActiveLlmProvider(): boolean {
-		const model = this.session.model;
+	hasActiveLlmProvider(model = this.session.model): boolean {
 		if (model && this.session.modelRegistry.getProviderAccessState(model.provider).status === "reauth-required")
 			return false;
 		return hasActiveLlmProvider(model, this.session.modelRegistry.authStorage, this.session.modelRegistry);
@@ -1587,8 +1627,6 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async refreshWelcomeAfterLogin(): Promise<void> {
-		// The welcome splash is static (logo + version only); after login the model
-		// gate lifts on its own (see applyModelAfterLogin). Just restore the editor.
 		this.editorContainer.clear();
 		this.editorContainer.addChild(this.editor);
 		this.ui.setFocus(this.editor);
@@ -1633,6 +1671,12 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#selectorController.showSettingsSelector();
 	}
 
+	showTranscriptCopy(): boolean {
+		const opened = this.chatContainer.openCopy();
+		if (opened) this.ui.requestRender();
+		return opened;
+	}
+
 	showCopySelector(): void {
 		this.#selectorController.showCopySelector();
 	}
@@ -1649,8 +1693,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		void this.#selectorController.showAgentsDashboard();
 	}
 
-	showModelSelector(options?: { temporaryOnly?: boolean }): void {
-		this.#selectorController.showModelSelector(options);
+	showModelSelector(): void {
+		this.#selectorController.showModelSelector();
 	}
 
 	showPluginDashboard(initialTab?: "installed" | "discover"): void {
@@ -1734,10 +1778,6 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	cycleThinkingLevel(): void {
 		this.#inputController.cycleThinkingLevel();
-	}
-
-	cycleRoleModel(options?: { temporary?: boolean }): Promise<void> {
-		return this.#inputController.cycleRoleModel(options);
 	}
 
 	toggleToolOutputExpansion(): void {

@@ -214,6 +214,7 @@ test("reports usage text and fills blank metadata only when limits are already r
 	expect(fallback.rows.objects.get("healthcheck")).toMatchObject({
 		description: "Usage description with detail",
 		displayName: "Health Check",
+		displayNameSource: "limits",
 		used: 0,
 		maximum: 7,
 	});
@@ -226,7 +227,41 @@ test("reports usage text and fills blank metadata only when limits are already r
 		displayName: "Health Check",
 	});
 	expect(comparison.rows.resources.get("compute")).toMatchObject({ description: "Compute capacity", used: null });
-	expect(comparison.rows.apis.get("search")).toMatchObject({ description: "Search window", displayName: "Search" });
+	expect(comparison.rows.apis.get("search")).toMatchObject({
+		description: "Search window",
+		displayName: "Search",
+		displayNameSource: "usage",
+	});
+});
+
+test("a shared limits read fills metadata on captured sibling counters without changing their figures", async () => {
+	const { calls, transport } = fixture({
+		body: {
+			objects: {
+				healthcheck: { usage: { current: 0 } },
+				origin_pool: { usage: { current: 3 }, limit: { maximum: 5 } },
+			},
+			apis: { search: { usage: { current: 0.5 }, api_limit: { rate: 2.5, burst: 3, unit: "per-second" } } },
+		},
+		limits: {
+			objects: {
+				healthcheck: { limit: { maximum: 7 } },
+				origin_pool: { display_name: "Origin Pools", description: "Origin pool allowance", limit: { maximum: 6 } },
+				namespace: { display_name: "Namespaces", limit: { maximum: 8 } },
+			},
+		},
+	});
+	const result = await readTenantQuotas(origin, transport, { keys: ["healthcheck", "origin_pool"] });
+	expect(calls).toEqual([lookup, `GET ${QUOTA_LIMITS_PATH}`]);
+	expect(result.rows.objects.get("origin_pool")).toMatchObject({
+		displayName: "Origin Pools",
+		displayNameSource: "limits",
+		description: "Origin pool allowance",
+		maximum: 5,
+	});
+	expect(quotaHeadroom(result.rows.objects.get("origin_pool"))).toBe(2);
+	expect(result.rows.objects.has("namespace")).toBe(false);
+	expect(result.rows.apis.get("search")).toMatchObject({ used: 0.5, rate: 2.5, burst: 3, unit: "per-second" });
 });
 
 const named = (name: string) => `GET ${healthchecks}/${name}`;

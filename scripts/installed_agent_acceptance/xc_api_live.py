@@ -40,13 +40,13 @@ def herdr(*args):
     return command("herdr", *args)
 
 
-def wait(predicate, seconds, reason):
+def wait(predicate, seconds, reason, *, interval=0.2):
     """Wait for an observable result within one stage."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if result := predicate():
             return result
-        time.sleep(0.2)
+        time.sleep(interval)
     raise AcceptanceError(reason)
 
 
@@ -91,7 +91,7 @@ def bound_journal(root, lab):
     return matches[0] if len(matches) == 1 else None
 
 
-def settled_entries(pane, journal, offset, submitted):
+def settled_entries(pane, journal, offset, submitted, *, journal_fallback=False):
     """Require the fresh journal outcome and a settled Herdr pane."""
     entries = read_entries(journal)[offset:]
     messages = [entry["message"] for entry in entries if entry.get("type") == "message"]
@@ -110,6 +110,22 @@ def settled_entries(pane, journal, offset, submitted):
     ):
         return None
     state = json.loads(herdr("pane", "get", pane))["result"]["pane"].get("agent_status")
+    if (
+        journal_fallback
+        and state in (None, "unknown")
+        and sum(message.get("role") == "user" for message in messages) == 1
+    ):
+        # Match the terminal assistant record to the exact submitted user record.
+        records = [entry for entry in entries if entry.get("type") == "message"]
+        start, end = records[0], records[-1]
+        ancestry = {
+            entry["id"]: entry.get("parentId") for entry in entries if "id" in entry
+        }
+        cursor = end.get("parentId")
+        while cursor in ancestry:
+            if cursor == start.get("id"):
+                return entries
+            cursor = ancestry.pop(cursor)
     return entries if state in ("idle", "done") else None
 
 
@@ -132,6 +148,7 @@ def check_cards(pane, results, cursors, *, mutation_label=None):
     """Toggle each new per-tool card from the newest card, inspecting its evidence."""
     for index, result in enumerate(reversed(results)):
         detail = result.get("details") or {}
+        certificate = detail.get("certificateProvisioning")
         before = screen(pane)
         if index == 0:
             herdr("pane", "send-keys", pane, "ctrl+o")
@@ -174,10 +191,26 @@ def check_cards(pane, results, cursors, *, mutation_label=None):
         else:
             required = "Requested operation"
 
-        def has_evidence(text, required=required):
+        audit = bool(detail.get("audit"))
+
+        write = mutation_label and detail.get("method") != "GET"
+
+        def has_evidence(
+            text, required=required, audit=audit, certificate=certificate, write=write
+        ):
+            if certificate and not (
+                "Automatic certificate" in text
+                and "Next check in the same XC context" in text
+                and all(item["field"] in text for item in certificate["observations"])
+            ):
+                return False
+            if audit:
+                return all(
+                    label in text for label in ("Audit scan", "Audit reads", required)
+                )
             return (
                 all(label in text for label in ("Before", "Write", "After"))
-                if mutation_label
+                if write
                 else required in text or "Request evidence" in text
             )
 
@@ -226,7 +259,7 @@ def check_cards(pane, results, cursors, *, mutation_label=None):
         herdr("pane", "send-keys", pane, "esc")
 
 
-def dispatch_observed(entry, results):
+def dispatch_observed(entry, results, *, exact_path=False):
     """Check direct, composed and batch observations against journal metadata."""
     for message in results:
         detail = message.get("details") or {}
@@ -239,11 +272,18 @@ def dispatch_observed(entry, results):
             *((detail.get("audit") or {}).get("pages") or []),
         ]
         for source in sources:
+            path = urlsplit(
+                source.get("resolvedPath")
+                or source.get("path")
+                or source.get("url")
+                or ""
+            ).path
             if (
                 entry.get("requestId")
                 and (source.get("requestId") or source.get("readId"))
                 == entry["requestId"]
                 and source.get("status", source.get("httpStatus")) == entry["status"]
+                and (not exact_path or path == urlsplit(entry["path"]).path)
             ):
                 return True
             if (
@@ -272,8 +312,34 @@ def check_requests(turn, answer, actual, earlier, results):
             ),
             "request left the verified namespace",
         )
+    if turn.exact_requests:
+        require(
+            len(actual) == len(turn.requests)
+            and all(
+                expected.matches(entry)
+                for expected, entry in zip(turn.requests, actual, strict=True)
+            ),
+            "compound request sequence, filters or status differed from the independent reads",
+        )
+        identities = {entry.get("requestId") for entry in actual}
+        require(
+            None not in identities
+            and "" not in identities
+            and len(identities) == len(actual)
+            and not identities.intersection(
+                entry.get("requestId") for entry in earlier
+            ),
+            "compound requests must have distinct fresh wire IDs",
+        )
+        require(
+            all(dispatch_observed(entry, results, exact_path=True) for entry in actual),
+            "compound wire evidence did not match the journal path, result and request ID",
+        )
+        for index, entry in enumerate(actual):
+            check_audit_cursor(entry, [*earlier, *actual[:index]])
+        return
+    pool = [*actual, *earlier] if turn.reuse else list(actual)
     for expected in turn.requests:
-        pool = [*actual, *earlier] if turn.reuse else actual
         accepted = (expected, *turn.alternative_requests)
         observed = next(
             (
@@ -303,12 +369,33 @@ def check_requests(turn, answer, actual, earlier, results):
                 dispatch_observed(observed, results),
                 "XC wire result did not correlate with the journal",
             )
-        if expected.path.endswith("/audit_logs/scroll"):
-            cursor = (observed.get("body") or {}).get("scroll_id")
-            require(
-                cursor and any(entry.get("cursor") == cursor for entry in earlier),
-                "audit continuation did not use the previous scoped cursor",
+        pool = [
+            entry
+            for entry in pool
+            if entry is not observed
+            and (
+                not observed.get("requestId")
+                or entry.get("requestId") != observed["requestId"]
             )
+        ]
+        check_audit_cursor(observed, earlier)
+
+
+def check_audit_cursor(observation, prior):
+    """Require a continuation to use a cursor issued in the same namespace."""
+    path = urlsplit(observation["path"]).path
+    if path.endswith("/audit_logs/scroll"):
+        cursor = (observation.get("body") or {}).get("scroll_id")
+        require(
+            cursor
+            and any(
+                entry.get("cursor") == cursor
+                and urlsplit(entry.get("path", "")).path
+                in (path.removesuffix("/scroll"), path)
+                for entry in prior
+            ),
+            "audit continuation did not use the previous scoped cursor",
+        )
 
 
 def retain_verified_requests(earlier, actual, results):
@@ -372,6 +459,10 @@ def turn_result(pane, prompt, turn, entries, wire, earlier):
         "XC tool calls and results did not correlate",
     )
     actual = [entry for entry in wire if not entry.get("blocked")]
+    require(
+        not turn.exact_requests or len(actual) == len(wire),
+        "compound turn attempted a request outside its fixture scope",
+    )
     check_requests(turn, answer, actual, earlier, results)
     retain_verified_requests(earlier, actual, results)
     tail = compact(answer).split()[-9:]
@@ -516,8 +607,50 @@ def selected_model(journal, selector):
     return active == selector
 
 
+def model_prompt_ready(pane, selector, *, journal_fallback=False):
+    """Wait for an active editor when Herdr cannot classify the startup pane."""
+    state = json.loads(herdr("pane", "get", pane))["result"]["pane"].get("agent_status")
+    if state in ("idle", "done"):
+        return True
+    if not journal_fallback or state not in (None, "unknown"):
+        return False
+    model = selector.split("/", 1)[1]
+    return any(
+        compact(model) in compact(line)
+        for line in screen(pane).splitlines()
+        if "--model" not in line
+    )
+
+
+def submit_turn(pane, journal, wire, prompt, *, journal_fallback=False):
+    """Wait for the submitted prompt to settle and collect only its new exchanges."""
+    journal_start, wire_start = len(read_entries(journal)), len(read_entries(wire))
+    herdr("pane", "run", pane, prompt)
+    entries = wait(
+        lambda: settled_entries(
+            pane, journal, journal_start, prompt, journal_fallback=journal_fallback
+        ),
+        150,
+        "fresh Herdr turn did not settle",
+    )
+    return entries, read_entries(wire)[wire_start:]
+
+
+def require_reply_model(entries, selector):
+    """Reject a terminal reply from another provider or model."""
+    reply = next(
+        entry["message"]
+        for entry in reversed(entries)
+        if entry.get("type") == "message"
+    )
+    require(
+        f"{reply.get('provider')}/{reply.get('model')}" == selector,
+        "terminal reply used a different model than the bound session",
+    )
+
+
 @contextlib.contextmanager
-def case_pane(args, lab, root):
+def case_pane(args, lab, root, *, journal_fallback=False):
     """Start one bound XC journal and close only the pane created for it."""
     os.umask(0o077)
     policy = {
@@ -576,7 +709,7 @@ def case_pane(args, lab, root):
         "--session-dir",
         str(root / "sessions"),
         "--tools",
-        "xcsh_api" if fixtures else "xcsh_api,read",
+        getattr(lab, "tools", "xcsh_api" if fixtures else "xcsh_api,read"),
         "--no-extensions",
         "--no-lsp",
         "--no-mcp",
@@ -630,6 +763,13 @@ def case_pane(args, lab, root):
             75,
             "installed XC API dispatch guard did not load",
         )
+        wait(
+            lambda: model_prompt_ready(
+                pane, args.model, journal_fallback=journal_fallback
+            ),
+            30,
+            "xcsh did not show the requested model before namespace selection",
+        )
         herdr("pane", "run", pane, f"/namespace {lab.ns}")
         wait(lambda: lab.ns in screen(pane), 20, "selected namespace is not visible")
         journal = wait(
@@ -661,34 +801,13 @@ def run_case(args, lab, turns, prompts, root):
                     {"turn": number, "result": "blocked", "reason": turn.blocked}
                 )
                 continue
-            wire = root / "wire"
-            journal_start, wire_start = (
-                len(read_entries(journal)),
-                len(read_entries(wire)),
-            )
-            herdr("pane", "run", pane, prompt)
             try:
-                entries = wait(
-                    lambda offset=journal_start, submitted=prompt: settled_entries(
-                        pane, journal, offset, submitted
-                    ),
-                    150,
-                    "fresh Herdr turn did not settle",
-                )
+                entries, observed = submit_turn(pane, journal, root / "wire", prompt)
             except AcceptanceError as error:
                 rows.append({"turn": number, "result": "failed", "reason": str(error)})
                 break
             try:
-                observed = read_entries(wire)[wire_start:]
-                reply = next(
-                    entry["message"]
-                    for entry in reversed(entries)
-                    if entry.get("type") == "message"
-                )
-                require(
-                    f"{reply.get('provider')}/{reply.get('model')}" == args.model,
-                    "terminal reply used a different model than the bound session",
-                )
+                require_reply_model(entries, args.model)
                 result = turn_result(pane, prompt, turn, entries, observed, earlier)
                 rows.append({"turn": number, **result})
             except AcceptanceError as error:

@@ -18,6 +18,7 @@ import { browserRenderer } from "./browser-renderer";
 import { calculatorToolRenderer } from "./calculator";
 import { debugToolRenderer } from "./debug";
 import { displayMediaToolRenderer } from "./display-media-renderer";
+import { domainChallengeRenderer } from "./domain-challenge-pending";
 import { findToolRenderer } from "./find";
 import { grepToolRenderer } from "./grep";
 import { inspectImageToolRenderer } from "./inspect-image-renderer";
@@ -79,6 +80,7 @@ export const toolRenderers: Record<string, ToolRenderer> = {
 	web_search: webSearchToolRenderer as ToolRenderer,
 	write: writeToolRenderer as ToolRenderer,
 	xcsh_api: xcshApiToolRenderer as ToolRenderer,
+	domain_challenge_pending: domainChallengeRenderer as ToolRenderer,
 	xcsh_tenant_quotas: xcshTenantQuotasRenderer as ToolRenderer,
 	xcsh_context: xcshContextToolRenderer,
 	xcsh_blindfold: xcshBlindfoldRenderer,

@@ -1,6 +1,6 @@
 import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
-import { BlockList, isIP } from "node:net";
+import { isIP } from "node:net";
 import { rootCertificates } from "node:tls";
 import type { TlsAddressAudit, TlsAuditRequest } from "@f5-sales-demo/pi-natives";
 import {
@@ -12,11 +12,14 @@ import {
 } from "@f5-sales-demo/pi-resource-management";
 import { kindResolver, specificationReceipt } from "@f5-sales-demo/xcsh-f5-core";
 import { API_CATALOG_DATA } from "../internal-urls/api-catalog-index.generated";
+import { isPublicAuditAddress } from "./public-address";
 import type { ListenerCapture, ListenerRevision, ReusedListenerEvidence } from "./tls-audit-evidence";
 import type { InventoryAudit, InventoryProbeBatch } from "./tls-audit-inventory";
 import type { TlsReadiness } from "./tls-audit-readiness";
 import type { TlsEvidenceMode } from "./tls-audit-target";
 import type { XcshRequestScope } from "./xcsh-request-scope";
+
+export { isPublicAuditAddress } from "./public-address";
 
 type ObjectData = Record<string, unknown>;
 type Evidence = { path: string; value: string };
@@ -63,7 +66,7 @@ export interface ConfigurationAudit {
 	route?: AuditRoute;
 	pools: { name: string; namespace: string; paths: string[]; evidence: Evidence[]; gap?: string }[];
 	gaps: string[];
-	remediation?: { diff: ResourceDiff; path: string; guidance: string };
+	remediation?: { diff: ResourceDiff; path: string; guidance: string; reason?: "tls13-cap" | "obsolete-profile" };
 }
 
 export interface TlsAuditReport {
@@ -78,6 +81,7 @@ export interface TlsAuditReport {
 	listenerCapture?: ListenerCapture;
 	reusedListenerEvidence?: ReusedListenerEvidence;
 	readiness?: TlsReadiness;
+	remediationVerification?: "verified" | "still failing" | "inconclusive";
 	/** Older journals may have a text-only compliance annotation. */
 	compliance?: string;
 	clientTelemetry?: { scope: "XC client traffic"; coverage: "unavailable"; reason: string };
@@ -309,7 +313,7 @@ function namedReference(
 }
 
 type PoolReference = { name: string; namespace: string; paths: string[] };
-type ObsoleteProfile = { path: string[]; choice: string };
+type ProfileChange = { path: string[]; choice: "low_security" | "medium_security" | "custom_security" };
 
 export type AuditRoute = {
 	path: string;
@@ -410,7 +414,7 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 	let effectivePolicy: ReturnType<typeof effectiveListenerPolicy> = {
 		tls13: mode === "http" ? "excluded" : "unknown",
 	};
-	let obsoleteProfile: ObsoleteProfile | undefined;
+	let profileChange: ProfileChange | undefined;
 	let policyEvidence: ListenerPolicyEvidence | undefined;
 	let listenerResolved = false;
 	const certificates: PoolReference[] = [];
@@ -449,8 +453,12 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 		if (port === undefined) gaps.push(`${path} does not establish a single HTTPS port.`);
 		if (port === 443 && listener.port == null && listener.port_ranges == null)
 			evidence.push({ path: `${path}.port`, value: "443 (inherited)" });
-		if (choice === "low_security" || choice === "medium_security")
-			obsoleteProfile = { path: [...(variant ? [mode, variant] : [mode]), "tls_config"], choice };
+		if (
+			choice === "low_security" ||
+			choice === "medium_security" ||
+			(choice === "custom_security" && effectivePolicy.tls13 === "excluded")
+		)
+			profileChange = { path: [...(variant ? [mode, variant] : [mode]), "tls_config"], choice };
 		certificateCount(tls, tlsPath, "certificates", "referenced", evidence);
 		if (tls.certificates != null && !Array.isArray(tls.certificates)) certificateReferencesComplete = false;
 		certificateCount(tls, tlsPath, "tls_certificates", "inline", evidence);
@@ -524,7 +532,8 @@ export function auditListenerConfiguration(spec: ObjectData, namespace: string, 
 		certificateReferencesComplete,
 		concreteDomains:
 			Array.isArray(spec.domains) && domains.every(domain => typeof domain === "string" && isDnsName(domain)),
-		obsoleteProfile,
+		obsoleteProfile: profileChange?.choice === "custom_security" ? undefined : profileChange,
+		cappedProfile: profileChange?.choice === "custom_security" ? profileChange : undefined,
 		configurationDomains,
 		configuredEndpoint,
 		policyEvidence,
@@ -682,34 +691,38 @@ export async function readAuditConfiguration(
 	}
 	if (loadBalancer && typeof tenant === "string" && parsed.concreteDomains && referencesComplete)
 		report.listenerRevision = { tenant, loadBalancer, certificates: certificateRevisions };
-	const obsolete = parsed.obsoleteProfile;
-	if (obsolete) {
+	const change = parsed.cappedProfile ?? parsed.obsoleteProfile;
+	if (change) {
 		const proposal = structuredClone(baseline);
-		const current = obsolete.path.reduce((node, key) => object(node[key]), baseline.spec);
-		const desired = obsolete.path.reduce((node, key) => object(node[key]), proposal.spec);
-		delete desired[obsolete.choice];
+		const current = change.path.reduce((node, key) => object(node[key]), baseline.spec);
+		const desired = change.path.reduce((node, key) => object(node[key]), proposal.spec);
+		const previous = object(current[change.choice]);
+		const capped = change.choice === "custom_security";
+		delete desired[change.choice];
 		desired.default_security = {};
-		const validation = validateManifest(
-			{
-				kind: proposal.kind,
-				metadata: { name, namespace },
-				spec: proposal.spec,
-				rawObject: { ...proposal },
-			},
-			kindResolver,
-			namespace,
-			{ operation: "update" },
-		);
+		const valid = (manifest: typeof baseline) =>
+			validateManifest(
+				{
+					kind: manifest.kind,
+					metadata: { name, namespace },
+					spec: manifest.spec,
+					rawObject: { ...manifest },
+				},
+				kindResolver,
+				namespace,
+				{ operation: "update" },
+			).result.valid;
 		if (
-			validation.result.valid &&
+			valid(proposal) &&
 			baseline.metadata.name === name &&
 			baseline.metadata.namespace === namespace &&
-			Object.keys(object(current[obsolete.choice])).length === 0
+			(capped ? valid(baseline) : Object.keys(previous).length === 0)
 		) {
-			const path = `spec.${obsolete.path.join(".")}`;
+			const path = `spec.${change.path.join(".")}`;
 			report.remediation = {
 				path,
-				diff: computeResourceDiff({ [path]: { [obsolete.choice]: {} } }, { [path]: { default_security: {} } }),
+				diff: computeResourceDiff({ [path]: { [change.choice]: previous } }, { [path]: { default_security: {} } }),
+				reason: capped ? "tls13-cap" : "obsolete-profile",
 				guidance:
 					"Export the latest resource and change only this TLS profile. Use xcsh update --dry-run client to review the diff, then re-read the resource before applying the reviewed update.",
 			};
@@ -1010,37 +1023,4 @@ async function verifyInventoryAddresses(
 	report.gaps.sort();
 	report.coverage = report.addresses.length ? (report.gaps.length ? "partial" : "observed") : "unavailable";
 	return report;
-}
-
-const nonPublicV4 = new BlockList();
-for (const [address, prefix] of [
-	["0.0.0.0", 8],
-	["10.0.0.0", 8],
-	["100.64.0.0", 10],
-	["127.0.0.0", 8],
-	["169.254.0.0", 16],
-	["172.16.0.0", 12],
-	["192.0.0.0", 24],
-	["192.0.2.0", 24],
-	["192.168.0.0", 16],
-	["198.18.0.0", 15],
-	["198.51.100.0", 24],
-	["203.0.113.0", 24],
-	["224.0.0.0", 3],
-] as const)
-	nonPublicV4.addSubnet(address, prefix);
-const globalV6 = new BlockList();
-globalV6.addSubnet("2000::", 3, "ipv6");
-const nonPublicV6 = new BlockList();
-for (const [address, prefix] of [
-	["2001::", 23],
-	["2001:db8::", 32],
-	["2002::", 16],
-	["3fff::", 20],
-] as const)
-	nonPublicV6.addSubnet(address, prefix, "ipv6");
-
-export function isPublicAuditAddress({ address, family }: LookupAddress): boolean {
-	if (family === 4) return !nonPublicV4.check(address);
-	return family === 6 && globalV6.check(address, "ipv6") && !nonPublicV6.check(address, "ipv6");
 }

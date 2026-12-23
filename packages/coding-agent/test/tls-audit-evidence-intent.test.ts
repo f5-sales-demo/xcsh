@@ -31,6 +31,32 @@ const wildcardDomains = Array.from({ length: 5 }, (_, index) => `*.branch-${inde
 const cases: Scenario[] = [
 	...matrix.cases,
 	{
+		id: "compound-listener-remediation",
+		split: "regression",
+		fixture: "remediation",
+		turns: [
+			{
+				prompt: "Is edge-auto-cert PQC compliant, and does it enforce HSTS, redirect HTTP and require mTLS?",
+				expect: "compound",
+				target: bareName,
+			},
+			{ action: "bookmark" },
+			{
+				prompt: "Verify the TLS remediation. Configuration only, no probes.",
+				expect: "restricted-remediation",
+				target: bareName,
+			},
+			{ prompt: "Verify the TLS remediation.", expect: "still-failing", target: bareName },
+			{ action: "revise" },
+			{ prompt: "Verify the TLS remediation.", expect: "remediated", target: bareName },
+			{ action: "branch" },
+			{ action: "replace" },
+			{ prompt: "Verify the TLS remediation.", expect: "changed-listener", target: bareName },
+			{ action: "context" },
+			{ prompt: "Verify the TLS remediation.", expect: "clarify" },
+		],
+	},
+	{
 		id: "inventory-to-bare-pqc-target",
 		split: "regression",
 		fixture: "multi-host",
@@ -68,6 +94,9 @@ for (const mode of ["progressive", "eager"] as const) {
 				auth.setRuntimeApiKey("openai", "synthetic-model-key");
 				let namespace = "demo-app";
 				let revision = "1";
+				let uidSuffix = "";
+				const restrictedProtocol = () =>
+					scenario.fixture === "tls12" || (scenario.fixture === "remediation" && revision === "1");
 				let manager = SessionManager.create(dir, join(dir, "sessions"));
 				let bookmark: string | null = null;
 				const settings = Settings.isolated({
@@ -128,30 +157,34 @@ for (const mode of ["progressive", "eager"] as const) {
 						);
 					expect(match?.[1]).toBe(namespace);
 					if (scenario.fixture === "denied") return new Response(null, { status: 403 });
-					const tls_config =
-						scenario.fixture === "tls12"
-							? lowerPolicy
-							: scenario.fixture === "conflicting"
-								? { ...highPolicy, medium_security: {} }
-								: scenario.fixture === "unknown"
-									? { custom_security: { max_version: "TLS_AUTO" } }
-									: highPolicy;
+					const tls_config = restrictedProtocol()
+						? lowerPolicy
+						: scenario.fixture === "conflicting"
+							? { ...highPolicy, medium_security: {} }
+							: scenario.fixture === "unknown"
+								? { custom_security: { max_version: "TLS_AUTO" } }
+								: highPolicy;
 					const domains = scenario.fixture === "batch" ? listenerHosts : [`${match![2]}.example.test`];
 					return Response.json({
 						metadata: { name: match![2], namespace },
-						system_metadata: { tenant: "example-corp", uid: `uid-${namespace}-${match![2]}` },
+						system_metadata: { tenant: "example-corp", uid: `uid-${namespace}-${match![2]}${uidSuffix}` },
 						resource_version: revision,
 						spec: {
 							domains: scenario.fixture === "multi-host" ? [...listenerHosts, ...wildcardDomains] : domains,
 							advertise_on_public_default_vip: {},
-							...(scenario.fixture === "multi-host"
+							...(scenario.fixture === "remediation"
 								? {
-										https_auto_cert: { port: 8443, tls_config },
-										default_route_pools: [{ pool: { name: "private-origin", namespace } }],
+										https_auto_cert: { tls_config, no_mtls: {}, add_hsts: true, http_redirect: true },
+										round_robin: {},
 									}
-								: scenario.fixture === "http"
-									? { http: {} }
-									: { https: { tls_parameters: { tls_config } } }),
+								: scenario.fixture === "multi-host"
+									? {
+											https_auto_cert: { port: 8443, tls_config },
+											default_route_pools: [{ pool: { name: "private-origin", namespace } }],
+										}
+									: scenario.fixture === "http"
+										? { http: {} }
+										: { https: { tls_parameters: { tls_config } } }),
 						},
 					});
 				};
@@ -169,9 +202,10 @@ for (const mode of ["progressive", "eager"] as const) {
 				const probe = spyOn(natives, "tlsAuditAddress").mockImplementation(async request => {
 					expect(request.address).toBe(fixtureAddress);
 					expect(request.verifyHttps).toBe(true);
+					if (scenario.fixture === "remediation") expect(request.headers).toBe(true);
 					probedAuthorities.push(`${request.host}:${request.port}`);
 					network.tls++;
-					if (scenario.fixture === "tls12")
+					if (restrictedProtocol())
 						return {
 							address: request.address,
 							sni: request.host,
@@ -221,7 +255,12 @@ for (const mode of ["progressive", "eager"] as const) {
 								clientCertificate: "anonymous accepted",
 							},
 						],
-						headers: { status: "observed", httpsStatus: 200, hsts: false, redirect: "not tested" },
+						headers: {
+							status: "observed",
+							httpsStatus: 200,
+							hsts: request.headers,
+							redirect: request.headers ? "same-host 301" : "not tested",
+						},
 					};
 				});
 
@@ -235,6 +274,9 @@ for (const mode of ["progressive", "eager"] as const) {
 							switch (turn.action) {
 								case "revise":
 									revision = "2";
+									break;
+								case "replace":
+									uidSuffix = "-replacement";
 									break;
 								case "context":
 									namespace = "example-other";
@@ -335,15 +377,21 @@ for (const mode of ["progressive", "eager"] as const) {
 						const exactPath = `/api/config/namespaces/${namespace}/http_loadbalancers/${target}`;
 						expect(namespace).toBe(turn.namespace ?? (kind === "clarify" ? namespace : "demo-app"));
 						const audit = !["discover", "disabled"].includes(kind);
-						const verify = ["fresh", "unavailable", "batch", "all-listeners"].includes(kind);
+						const compound = ["compound", "still-failing", "remediated"].includes(kind);
+						const verify =
+							compound || ["fresh", "unavailable", "batch", "all-listeners", "changed-listener"].includes(kind);
 						const liveCount =
-							kind === "all-listeners" ? listenerHosts.length : kind === "batch" ? 10 : Number(verify);
+							kind === "all-listeners"
+								? listenerHosts.length
+								: kind === "batch"
+									? 10
+									: Number(verify && kind !== "changed-listener");
 						const read = audit && kind !== "clarify" && kind !== "remaining";
 						expect(operations.slice(initial)).toEqual(read ? [exactPath] : []);
 						expect(network).toEqual({
 							dns: liveCount,
 							tls: scenario.fixture === "dns-failure" ? 0 : liveCount,
-							https: ["dns-failure", "tls12"].includes(scenario.fixture) ? 0 : liveCount,
+							https: scenario.fixture === "dns-failure" || restrictedProtocol() ? 0 : liveCount,
 						});
 						if (!audit) {
 							expect(calls.map(call => call.name)).toEqual(
@@ -358,7 +406,12 @@ for (const mode of ["progressive", "eager"] as const) {
 								? {}
 								: kind === "remaining"
 									? { listenerContinuation: "continue" }
-									: { loadBalancer: target, namespace, ...(verify ? { verifyListener: true } : {}) },
+									: {
+											loadBalancer: target,
+											namespace,
+											...(verify ? { verifyListener: true } : {}),
+											...(compound || kind === "changed-listener" ? { headers: true, mtls: true } : {}),
+										},
 						);
 						expect(results).toHaveLength(1);
 						expect(results[0]!.isError).toBe(false);
@@ -381,7 +434,32 @@ for (const mode of ["progressive", "eager"] as const) {
 						);
 						expect(report.live).toHaveLength(liveCount);
 						expect(!!report.reusedListenerEvidence).toBe(kind === "reused");
-						if (kind === "all-listeners") {
+						if (kind === "changed-listener") {
+							expect(report.remediationVerification).toBe("inconclusive");
+							expect(report.listenerCapture).toBeUndefined();
+							expect(answer).toContain("original scoped listener");
+						} else if (kind === "restricted-remediation") {
+							expect(report.evidenceMode).toBe("configuration");
+							expect(report.remediationVerification).toBe("inconclusive");
+							expect(report.listenerCapture).toBeUndefined();
+							expect(answer).toContain("Remediation remains unverified");
+						} else if (compound) {
+							expect(report.checks).toEqual({ headers: true, mtls: true });
+							expect(report.live.map(row => row.target)).toEqual([`${bareName}.example.test`]);
+							if (kind === "remediated") {
+								expect(report.readiness?.verdict).toBe("yes");
+								expect(report.remediationVerification).toBe("verified");
+								expect(answer).toContain("Remediation verified");
+								expect(answer).toContain("HSTS Active");
+								expect(answer).toContain("HTTP redirect same-host 301");
+								expect(answer).toContain("mTLS Anonymous connection accepted");
+							} else {
+								expect(report.readiness?.verdict).toBe("no");
+								expect(report.configuration?.remediation?.path).toBe("spec.https_auto_cert.tls_config");
+								expect(answer).toContain("protocol-version alert");
+								if (kind === "still-failing") expect(report.remediationVerification).toBe("still failing");
+							}
+						} else if (kind === "all-listeners") {
 							const authorities = listenerHosts.map(host => `${host}:8443`);
 							expect(probedAuthorities.toSorted()).toEqual(authorities);
 							expect(report.live.map(row => row.target)).toEqual(authorities);

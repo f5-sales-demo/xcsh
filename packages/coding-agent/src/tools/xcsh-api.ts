@@ -45,6 +45,7 @@ import {
 	resolveWhoamiPath,
 	WHOAMI_NAMESPACE_GUIDANCE,
 	WHOAMI_PATH,
+	xcshPathname,
 	xcshQueryKind,
 } from "../services/xcsh-api-paths";
 import { auditContinuationLines, type XcshAuditContinuation, XcshAuditCursors } from "../services/xcsh-audit-cursors";
@@ -65,8 +66,16 @@ import { readXcshRequestTrace, type XcshRequestTrace } from "../services/xcsh-re
 import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } from "../services/xcsh-scim";
 import { readXcshTraffic, type XcshTrafficReport } from "../services/xcsh-traffic";
 import type { ToolSession } from ".";
+import { certificateWorkflow } from "./certificate-workflow";
 import { humanizeResourceType } from "./render-utils";
-import { xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
+import {
+	type CertificateProvisioning,
+	certificateEvidenceLines,
+	namedHttpLoadBalancer,
+	observeCertificate,
+	requestsAutomaticCertificate,
+} from "./xcsh-api-certificate";
+import { parseApiJson, xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
 import { XcApiReadScope } from "./xcsh-api-read-scope";
 import { type MutationReadback, mutationReadbackTarget } from "./xcsh-api-readback";
 import { checkImmutableMutation } from "./xcsh-api-replacement";
@@ -89,6 +98,14 @@ function reversedTelemetryTimeRange(payload: string | undefined): boolean {
 	} catch {
 		return false;
 	}
+}
+
+function configurationWritePayload(method: string, path: string, payload: unknown): unknown {
+	if (typeof payload !== "string") return payload;
+	const configured = /^\/api\/config\/namespaces\/[^/]+\/(?:healthchecks|origin_pools)(\/[^/]+)?$/.exec(path);
+	if (!configured || method !== (configured[1] ? "PUT" : "POST")) return payload;
+	const decoded = objectValue(parseApiJson(payload));
+	return objectValue(decoded?.spec) ? decoded : payload;
 }
 
 // Namespace filtering driven by x-f5xc-namespace-profile from enriched API specs.
@@ -138,6 +155,12 @@ function loadAllowedNamespaceTypes(domain?: string): ReadonlySet<NamespaceType> 
 }
 
 const xcshApiSchema = Type.Object({
+	certificateDnsProposalId: Type.Optional(
+		Type.String({
+			description:
+				"Apply one exact certificate DNS proposal after the human confirms it. Use only with method POST.",
+		}),
+	),
 	creator: Type.Optional(
 		Type.Literal("connected-account", {
 			description: "Filter a namespace collection GET to objects created by the active API-key principal.",
@@ -154,6 +177,12 @@ const xcshApiSchema = Type.Object({
 	replacementId: Type.Optional(
 		Type.String({
 			description: "Resume this cutover.",
+		}),
+	),
+	expectedCertificateUid: Type.Optional(
+		Type.String({
+			minLength: 1,
+			description: "For a named HTTP load balancer certificate recheck, use the UID from the earlier result.",
 		}),
 	),
 	contextName: Type.Optional(
@@ -243,6 +272,8 @@ export interface XcshApiBatchOutcome {
 	morePages?: boolean;
 }
 
+type XcshApiReadOutcome = "unimplemented" | "access-denied" | "not-found" | "visibility-unknown";
+
 export interface XcshApiToolDetails {
 	replacementId?: string;
 	replacementStage?: string;
@@ -271,6 +302,7 @@ export interface XcshApiToolDetails {
 	contentType?: string;
 	/** F5 XC gRPC error code label (e.g. NOT_FOUND, ALREADY_EXISTS) when present in response body. */
 	errorCodeLabel?: string;
+	readOutcome?: XcshApiReadOutcome;
 	/** Whether the request was automatically retried after a transient error (429/503). */
 	retried?: boolean;
 	/** Batch mode: total paths executed concurrently. */
@@ -291,6 +323,8 @@ export interface XcshApiToolDetails {
 	resourceLabel?: string;
 	mutationPreflight?: MutationPreflight;
 	mutationOutcome?: MutationOutcome;
+	certificateProvisioning?: CertificateProvisioning;
+	certificateDnsChange?: Awaited<ReturnType<ReturnType<typeof certificateWorkflow>["apply"]>>;
 	createOutcome?: CreateOutcome;
 	writeAttempted?: false;
 	invalidQueryParameter?: "response_format";
@@ -394,10 +428,32 @@ const XCSH_ERROR_CODES: Record<number, string> = {
 	7: "PERMISSION_DENIED",
 	8: "RESOURCE_EXHAUSTED",
 	9: "FAILED_PRECONDITION",
+	12: "UNIMPLEMENTED",
 	13: "INTERNAL",
 	14: "UNAVAILABLE",
 	16: "UNAUTHENTICATED",
 };
+
+function classifyReadOutcome(
+	status: number,
+	path: string,
+	managed: boolean,
+	body: Record<string, unknown> | null,
+): XcshApiReadOutcome | undefined {
+	if (status === 501) return "unimplemented";
+	if (status === 403 && managed) return "access-denied";
+	if (status !== 404 || body?.code !== 5 || typeof body.message !== "string") return;
+	if (
+		/^\/api\/web\/custom\/namespaces\/shared\/addon_services\/[^/?]+\/?$/.test(path) &&
+		/restricted from tenant view or not found/i.test(body.message)
+	)
+		return "visibility-unknown";
+	if (
+		/^\/api\/web\/namespaces\/[^/]+\/addon_services\/[^/?]+\/?$/.test(path) &&
+		/does not exist in namespace\b/i.test(body.message)
+	)
+		return "not-found";
+}
 
 const configurationRead = (details?: XcshApiToolDetails): boolean =>
 	details?.method === "GET" &&
@@ -1130,21 +1186,28 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		};
 	}
 
-	#statusGuidance(status: number, path: string, method: XcshApiParams["method"]): string | null {
+	#statusGuidance(details: XcshApiToolDetails, managed: boolean): string | null {
+		const { status, method, readOutcome, resolvedPath = "" } = details;
 		const ctx = this.#contextEnv.getContextName();
 		const ctxHint = ctx ? ` (context: \`${ctx}\`)` : "";
 		switch (status) {
 			case 401:
 				return `Token may be expired or invalid${ctxHint}. Run \`/context validate\` to check credentials, or \`/context create\` to set up a new context with fresh credentials.`;
 			case 403:
+				if (managed)
+					return "The selected managed tenant context was denied this operation. Verify delegated access for this operation in the requested scope.";
 				return `Access denied${ctxHint}. The API token may lack the required role or permission for this operation. Check the token's role assignments in the F5 XC console.`;
 			case 404: {
-				const namespace = xcshPathNamespace(path);
+				if (readOutcome === "visibility-unknown")
+					return "The catalog lookup could not distinguish restricted visibility from an absent add-on. Subscription status remains unverified.";
+				const namespace = xcshPathNamespace(resolvedPath);
+				if (readOutcome === "not-found")
+					return "F5 XC found no add-on service record in the requested namespace. Subscription status remains unverified.";
 				const location = namespace ? ` in namespace \`${namespace}\`` : "";
 				return `Endpoint or resource not found${location}${ctxHint}. Verify the API path and resource name.`;
 			}
 			case 409:
-				if (method === "GET" || xcshQueryKind(method, path))
+				if (method === "GET" || xcshQueryKind(method, resolvedPath))
 					return "Check the query parameters and retry with a valid request.";
 				return `Resource already exists${ctxHint}. Use PUT to replace the existing resource, or DELETE it first before creating a new one.`;
 			case 400:
@@ -1155,6 +1218,8 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				return `Validation failed${ctxHint}. The request payload has field-level errors — check the message above.`;
 			case 429:
 				return `API rate limit exceeded${ctxHint}. Wait briefly and retry the request.`;
+			case 501:
+				return "F5 XC does not implement this operation for the request. Check the API catalog for a supported operation.";
 			default:
 				if (status >= 500) return `Server error (${status})${ctxHint}. This may be transient — retry the request.`;
 				return null;
@@ -1174,6 +1239,36 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		const scope = this.#readScope;
 		const env = snapshot.environment;
+		if (params.certificateDnsProposalId !== undefined) {
+			const { certificateDnsProposalId, method, ...other } = params;
+			if (
+				method !== "POST" ||
+				Object.values(other).some(value => value !== undefined) ||
+				scope ||
+				this.session.getPlanModeState?.()?.enabled ||
+				isRemoteAsk(this.session.settings)
+			)
+				return this.#errorResult(
+					"Use only method POST and certificateDnsProposalId in a mutation-capable session.",
+				);
+			try {
+				const change = await certificateWorkflow(this.session).apply(snapshot, certificateDnsProposalId, signal);
+				const text = `DNS configuration ${change.configuration.replaceAll("_", " ")}. Public DNS visibility ${change.visibility.replaceAll("_", " ")}.`;
+				return this.#maskOutput({
+					content: [{ type: "text" as const, text }],
+					details: {
+						method: "POST",
+						url: "",
+						status: change.requests.at(-1)?.status ?? 0,
+						requestId: change.requests.at(-1)?.requestId ?? "",
+						certificateDnsChange: change,
+					},
+					isError: ["unverified", "rejected"].includes(change.configuration) || undefined,
+				});
+			} catch (error) {
+				return this.#errorResult(error instanceof Error ? error.message : "DNS proposal could not be applied.");
+			}
+		}
 		if (
 			scope &&
 			(snapshot.authority !== "context" ||
@@ -1422,6 +1517,19 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const resolvePath = (path: string) => this.#contextEnv.resolvePath(path, params.params);
 		const [apiBase, apiToken] = this.#resolveCredentials();
 		if (
+			params.expectedCertificateUid !== undefined &&
+			(!params.expectedCertificateUid.trim() ||
+				params.method !== "GET" ||
+				!params.path ||
+				effectivePaths?.length ||
+				params.expandDiscovery ||
+				params.auth ||
+				params.creator ||
+				!namedHttpLoadBalancer(resolvePath(params.path)))
+		) {
+			return this.#errorResult("An expected certificate UID requires one named HTTP load balancer GET.");
+		}
+		if (
 			requiresTypedAudit &&
 			params.method === "POST" &&
 			requestPaths.some(path => isXcshAuditQueryPath(resolvePath(path), apiBase || undefined))
@@ -1627,7 +1735,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		let resolvedPayload: string | undefined;
 		if (params.payload && params.method !== "GET") {
 			headers["Content-Type"] = "application/json";
-			const payloadJson = JSON.stringify(params.payload);
+			const payloadJson = JSON.stringify(
+				configurationWritePayload(params.method, resolvedDisplayPath, params.payload),
+			);
 			const resolved = this.#contextEnv.resolvePayloadVars(payloadJson);
 			init.body = resolved;
 			resolvedPayload = resolved;
@@ -1836,7 +1946,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					? humanizeResourceType(target.resource) + " " + target.identity.name
 					: resolvedDisplayPath;
 				let writeResponse: HttpTransportResponse | undefined;
-				const { evidence } = await runVerifiedMutation({
+				const { evidence, resource } = await runVerifiedMutation({
 					operation,
 					target: mutationTarget,
 					before,
@@ -1882,6 +1992,23 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				if (quotaReads.length) evidence.quotaReads = quotaReads;
 				if (evidence.dispatch.disposition !== "skipped") await invalidateInventory();
 				const verification = evidence.verification;
+				const loadBalancer = operation === "create" && target.readPath && namedHttpLoadBalancer(target.readPath);
+				const certificate =
+					loadBalancer &&
+					resource &&
+					requestsAutomaticCertificate(resolvedPayload) &&
+					(evidence.outcome === "verified" || evidence.outcome === "unchanged")
+						? observeCertificate(loadBalancer, resource, {
+								verifiedAutomaticCreate: evidence.outcome === "verified",
+							})
+						: undefined;
+				if (certificate && loadBalancer && resource && evidence.outcome === "verified")
+					certificate.handoff = certificateWorkflow(this.session).handoff(
+						admitted,
+						loadBalancer,
+						certificate,
+						resource,
+					);
 				const detail: XcshApiToolDetails = {
 					...requestDetails,
 					status:
@@ -1892,6 +2019,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					resourceLabel,
 					resolvedPayload,
 					mutationOutcome: evidence,
+					...(certificate && { certificateProvisioning: certificate }),
 					...(operation === "create" && { createOutcome: legacyCreateOutcome(evidence) }),
 					...(evidence.preflight && {
 						mutationPreflight: {
@@ -1928,7 +2056,15 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					content: [
 						{
 							type: "text",
-							text: [summary, retained, diagnostics, ...(evidence.warnings ?? [])].filter(Boolean).join("\n\n"),
+							text: [
+								summary,
+								retained,
+								diagnostics,
+								...(evidence.warnings ?? []),
+								certificate && certificateEvidenceLines(certificate).join("\n"),
+							]
+								.filter(Boolean)
+								.join("\n\n"),
 						},
 					],
 					details: detail,
@@ -1986,9 +2122,26 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				bodySize,
 				itemCount,
 				contentType: contentType || undefined,
+				readOutcome:
+					params.method === "GET"
+						? classifyReadOutcome(
+								response.status,
+								xcshPathname(resolvedDisplayPath),
+								tenant !== undefined,
+								parsedBody,
+							)
+						: undefined,
 				retried: retried || undefined,
 				resolvedPayload,
 			};
+			const loadBalancer = params.method === "GET" && namedHttpLoadBalancer(resolvedPath);
+			const certificate =
+				loadBalancer && response.status === 200 && !response.redirected
+					? observeCertificate(loadBalancer, jsonFields(parsedBody), {
+							expectedUid: params.expectedCertificateUid,
+						})
+					: undefined;
+			if (certificate) detail.certificateProvisioning = certificate;
 
 			if (genericMutation) {
 				const disposition = mutationDisposition(response.redirected ? undefined : response.status);
@@ -2022,7 +2175,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				reversedTelemetryTimeRange(resolvedPayload);
 			const guidance = invalidWindow
 				? "Set start_time at or before end_time."
-				: this.#statusGuidance(response.status, resolvedDisplayPath, params.method);
+				: this.#statusGuidance(detail, tenant !== undefined);
 			if (guidance) {
 				if (
 					params.method === "PUT" &&
@@ -2094,6 +2247,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						type: "text",
 						text: `${statusLine}\n\n${bodyText}${itemCountSummary}${querySummary}${continuationSummary}${mutationSummary}`,
 					},
+					...(certificate
+						? [{ type: "text" as const, text: certificateEvidenceLines(certificate).join("\n") }]
+						: []),
 					...(configurationRead(detail) ? [configurationEvidence] : []),
 				],
 				details: detail,

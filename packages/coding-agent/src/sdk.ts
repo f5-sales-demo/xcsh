@@ -104,6 +104,7 @@ import { createLiveCwdGetter } from "./internal-urls/fleet-resolve";
 import { disposeAllKernelSessions, disposeKernelSessionsByOwner } from "./ipy/executor";
 import { buildMemoryToolDeveloperInstructions, getMemoryRoot, startMemoryStartupTask } from "./memories";
 import asyncResultTemplate from "./prompts/tools/async-result.md" with { type: "text" };
+import quotaAssessmentPrompt from "./prompts/tools/quota-assessment.md" with { type: "text" };
 import { containmentStatus } from "./sandbox/containment";
 import { resolveSessionFence } from "./sandbox/session-fence";
 import {
@@ -165,6 +166,7 @@ import {
 	WriteTool,
 } from "./tools";
 import { wrapAsyncTool } from "./tools/async-tool";
+import { certificateWorkflow } from "./tools/certificate-workflow";
 import { ToolContextStore } from "./tools/context";
 import { collectDiscoverableTools } from "./tools/discoverable-tool-metadata";
 import { getGeminiImageTools } from "./tools/gemini-image";
@@ -176,6 +178,8 @@ import { buildNamedToolChoice } from "./utils/tool-choice";
 
 // Types
 export interface CreateAgentSessionOptions {
+	/** Allow certificate jobs to deliver completion turns in a persistent session. */
+	enableCertificateJobs?: boolean;
 	/** Trusted embedding/test override; never selected by the model, cwd, provider or transport. */
 	personProfileService?: PersonProfileService;
 	machineProfileService?: MachineProfileService;
@@ -187,6 +191,8 @@ export interface CreateAgentSessionOptions {
 	startupModelSelector?: string;
 	/** CLI scope patterns whose models were absent from the local registry. */
 	startupScopePatterns?: string[];
+	/** The model scope explicitly requested by the CLI, even if discovery yields no matches. */
+	launchModelScope?: readonly string[];
 	/** Working directory for project-local discovery. Default: getProjectDir() */
 	cwd?: string;
 	/** Global config directory. Default: ~/.omp/agent */
@@ -649,7 +655,13 @@ function createCustomToolsExtension(tools: CustomTool[]): ExtensionFactory {
  * });
  * ```
  */
-const tenantWorkspaceNetworkTools = ["xcsh_api", "xcsh_tenant_quotas", "xc_configuration_guidance", "tls_audit"];
+const tenantWorkspaceNetworkTools = [
+	"xcsh_api",
+	"domain_challenge_pending",
+	"xcsh_tenant_quotas",
+	"xc_configuration_guidance",
+	"tls_audit",
+];
 
 export async function createAgentSession(options: CreateAgentSessionOptions = {}): Promise<CreateAgentSessionResult> {
 	const workspace = options.sessionManager?.tenantWorkspace;
@@ -1109,38 +1121,41 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 		return preview;
 	};
-	const asyncJobManager = backgroundJobsEnabled
-		? new AsyncJobManager({
-				maxRunningJobs: asyncMaxJobs,
-				getOwnerId: () => session?.sessionId,
-				onJobCancelled: job => session?.recordCancelledAsyncJob(job),
-				onJobProgress: (jobId, details) => session?.reportAsyncJobProgress(jobId, details),
-				onJobComplete: async (jobId, result, job) => {
-					if (!session || asyncJobManager!.isDeliverySuppressed(jobId)) return;
-					const formattedResult = await formatAsyncResultForFollowUp(result);
-					if (asyncJobManager!.isDeliverySuppressed(jobId)) return;
+	const certificateJobsEnabled = options.enableCertificateJobs ?? sessionManager.isPersisted();
+	const asyncJobManager =
+		backgroundJobsEnabled || certificateJobsEnabled
+			? new AsyncJobManager({
+					maxRunningJobs: asyncMaxJobs,
+					getOwnerId: () => session?.sessionId,
+					onJobCancelled: job => session?.recordCancelledAsyncJob(job),
+					onJobProgress: (jobId, details) => session?.reportAsyncJobProgress(jobId, details),
+					onJobComplete: async (jobId, result, job) => {
+						if (!session || asyncJobManager!.isDeliverySuppressed(jobId)) return;
+						const formattedResult = await formatAsyncResultForFollowUp(result);
+						if (asyncJobManager!.isDeliverySuppressed(jobId)) return;
 
-					const message = prompt.render(asyncResultTemplate, { jobId, result: formattedResult });
-					const durationMs = job ? Math.max(0, Date.now() - job.startTime) : undefined;
-					await session.sendCustomMessage(
-						{
-							customType: "async-result",
-							content: message,
-							display: true,
-							attribution: "agent",
-							details: {
-								jobId,
-								type: job?.type,
-								label: job?.label,
-								durationMs,
-								execution: job?.resultDetails?.execution,
+						const message = prompt.render(asyncResultTemplate, { jobId, result: formattedResult });
+						const durationMs = job ? Math.max(0, Date.now() - job.startTime) : undefined;
+						await session.sendCustomMessage(
+							{
+								customType: "async-result",
+								content: message,
+								display: true,
+								attribution: "agent",
+								details: {
+									jobId,
+									type: job?.type,
+									label: job?.label,
+									durationMs,
+									execution: job?.resultDetails?.execution,
+									certificate: job?.resultDetails?.certificate,
+								},
 							},
-						},
-						{ deliverAs: "followUp", triggerTurn: true },
-					);
-				},
-			})
-		: undefined;
+							{ deliverAs: "followUp", triggerTurn: true },
+						);
+					},
+				})
+			: undefined;
 
 	const pythonKernelOwnerId = `agent-session:${Snowflake.next()}`;
 
@@ -1252,7 +1267,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			getContextService: async () => contextServiceRef,
 			authStorage,
 			modelRegistry,
-			asyncJobManager,
+			asyncJobManager: backgroundJobsEnabled ? asyncJobManager : undefined,
+			certificateJobManager: certificateJobsEnabled ? asyncJobManager : undefined,
 		};
 
 		// Initialize the internal URL router for built-in protocols.
@@ -2095,12 +2111,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					) {
 						const decision = quotaDecision(report);
 						return {
-							instructions:
-								"Assess the captured tenant quota evidence for the user's request. Explain the observed figures and any actual quota pressure or gaps in coverage. " +
-								"If capacity was requested, state the captured verdict, requested amount, available capacity, and any known shortfall. " +
-								"Preserve endpoint disagreements and unknowns. Treat zero usage with zero allocation as unallocated capacity. " +
-								"The user can see the report card, so give a concise assessment grounded in the captured evidence." +
-								(decision.length ? `\nCapacity verdict: ${decision.join(" · ")}` : ""),
+							instructions: prompt.render(quotaAssessmentPrompt, { capacityVerdict: decision.join(" · ") }),
 						};
 					}
 					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
@@ -2167,6 +2178,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			settings,
 			pythonKernelOwnerId,
 			scopedModels,
+			launchModelScope: options.launchModelScope,
 			allowSavedRoutingFamily: !hasExplicitModel && !options.startupScopePatterns && taskDepth === 0,
 			hasExistingSession,
 			promptTemplates,
@@ -2221,6 +2233,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					: undefined;
 
 			const listener: Parameters<typeof service.onContextChange>[0] = (ctx, restored) => {
+				certificateWorkflow(toolSession).scopeChanged();
 				updateTenantQuotaScope(captureNextContextExecution(settings), session.sessionManager);
 				// Role 1: obfuscator refresh on credential change.
 				const newValues: string[] = ctx ? [ctx.apiToken] : [];
@@ -2401,7 +2414,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			// Tests and SDK consumers that don't use contexts won't reach this branch.
 		}
 
-		if (options.inputReady && refreshProvider) {
+		await session.initializeModelFamily();
+		const familyStatus = session.getModelPickerStatus();
+		if (familyStatus.familyProblem) modelFallbackMessage = familyStatus.familyProblem;
+		else if (familyStatus.family) modelFallbackMessage = undefined;
+		if (options.inputReady && refreshProvider && !familyStatus.family && !familyStatus.familyProblem) {
 			const startupThinkingLevel =
 				options.thinkingLevel ??
 				(hasThinkingEntry ? requestedThinkingLevel : (parsedSelector?.thinkingLevel ?? requestedThinkingLevel));

@@ -10,7 +10,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
-import { type QuotaCategory, type QuotaRow, quotaMetadataText } from "@f5-sales-demo/xcsh-f5-core";
+import type { QuotaCategory, QuotaRow } from "@f5-sales-demo/xcsh-f5-core";
 import {
 	type QuotaSort,
 	quotaCategories,
@@ -19,6 +19,7 @@ import {
 	quotaCategoryStatus,
 	quotaComparison,
 	quotaComparisonSummary,
+	quotaCounterMetadata,
 	quotaDecision,
 	quotaEndpoints,
 	quotaInventory,
@@ -52,7 +53,7 @@ const statuses = ["All", ...quotaStatuses] as const;
 const figureLabels: Record<QuotaCategory, string[]> = {
 	objects: ["Used", "Limit", "Remaining"],
 	resources: ["Used", "Limit"],
-	apis: ["Rate", "Burst", "Unit"],
+	apis: ["Used", "Rate", "Burst", "Unit"],
 };
 
 function wrap(lines: readonly string[], width: number): string[] {
@@ -101,74 +102,61 @@ function counterLayout(
 	const labels = figureLabels[category];
 	const entries = rows.map(row => ({
 		key: row.key,
+		...quotaCounterMetadata(row),
 		values: quotaRowFields(row, true).map(([, value]) => value),
-		description: quotaMetadataText(row.description) ?? quotaMetadataText(row.displayName),
 		context: [...quotaTightDetails(row), quotaRowContext(row, includeType)].filter(Boolean).join(theme.sep.dot),
 	}));
-	const gap = "   ";
+	const gap = "  ";
 	const valueWidths = labels.map((label, index) =>
 		entries.reduce((required, entry) => Math.max(required, visibleWidth(entry.values[index])), visibleWidth(label)),
 	);
 	const figureSpace = valueWidths.reduce((sum, cell) => sum + cell + gap.length, 0);
-	const naturalKeyWidth = entries.reduce((required, entry) => Math.max(required, visibleWidth(entry.key)), 7);
-	const keyWidth = Math.min(36, naturalKeyWidth, width - figureSpace);
+	const nameWidth = Math.min(36, width - figureSpace);
+	const aligned = nameWidth >= 16 && maxRows > 2;
+	const widths = [nameWidth, ...valueWidths];
+	const cells = (name: string, values: string[]) =>
+		[name, ...values]
+			.map((text, index) => {
+				const pad = padding(widths[index] - visibleWidth(text));
+				return index === 0 || labels[index - 1] === "Unit" ? text + pad : pad + text;
+			})
+			.join(gap);
 	const indent = width > 2 ? "  " : "";
-	const addDetails = (lines: string[], context: string, description?: string) => {
-		for (const detail of [description, context]) {
-			if (!detail) continue;
-			const preview = descriptionPreview(detail, width - indent.length, Math.min(2, maxRows - lines.length));
-			lines.push(...preview.map(line => indent + theme.fg("muted", line)));
-		}
-		return lines;
-	};
-	if (keyWidth < Math.min(14, naturalKeyWidth)) {
-		return {
-			header: [],
-			records: entries.map(({ key, values, description, context }) =>
-				addDetails(
-					[
-						...wrapTextWithAnsi(key, width),
+	const detailWidth = width - indent.length;
+	const ellipsis = theme.getSymbolPreset() === "ascii" ? Ellipsis.Ascii : Ellipsis.Unicode;
+	return {
+		header:
+			aligned && entries.length
+				? [
+						theme.bold(cells("Counter", labels)),
+						theme.fg("dim", widths.map(cell => theme.boxSharp.horizontal.repeat(cell)).join(gap)),
+					]
+				: [],
+		records: entries.map(({ key, shortName, shortNameSource, values, description, context }) => {
+			const suffix = shortNameSource === "derived" ? " (derived)" : "";
+			const titleWidth = aligned ? nameWidth : width;
+			const suffixWidth = titleWidth > suffix.length ? suffix.length : 0;
+			const title = theme.bold(
+				truncateToWidth(shortName, titleWidth - suffixWidth, ellipsis) + suffix.slice(0, suffixWidth),
+			);
+			const lines = aligned
+				? [cells(title, values)]
+				: [
+						title,
 						...wrapCounterFields(
 							values.map((value, index) => `${labels[index]} ${value}`),
 							width,
 						),
-					],
-					context,
-					description,
-				),
-			),
-		};
-	}
-	const descriptionWidth = Math.min(52, width - keyWidth - figureSpace - gap.length);
-	const hasDescriptionColumn = descriptionWidth >= 28 && entries.some(entry => entry.description);
-	const widths = [keyWidth, ...valueWidths, ...(hasDescriptionColumn ? [descriptionWidth] : [])];
-	const aligned = (cells: string[]) =>
-		cells
-			.map((text, index) => {
-				const pad = padding(widths[index] - visibleWidth(text));
-				const label = labels[index - 1];
-				return label && label !== "Unit" ? pad + text : text + pad;
-			})
-			.join(gap)
-			.trimEnd();
-	return {
-		header: entries.length
-			? [
-					theme.bold(aligned(["Counter", ...labels, ...(hasDescriptionColumn ? ["Description"] : [])])),
-					theme.fg("dim", widths.map(cell => theme.boxSharp.horizontal.repeat(cell)).join(gap)),
-				]
-			: [],
-		records: entries.map(({ key, values, description, context }) => {
-			const keyLines = wrapTextWithAnsi(key, keyWidth);
-			const preview = hasDescriptionColumn && description ? descriptionPreview(description, descriptionWidth) : [];
-			const lines = Array.from({ length: Math.max(keyLines.length, preview.length) }, (_, index) =>
-				aligned([
-					keyLines[index] ?? "",
-					...(index === 0 ? values : labels.map(() => "")),
-					...(preview[index] ? [preview[index]] : []),
-				]),
-			);
-			return addDetails(lines, context, hasDescriptionColumn ? undefined : description);
+					];
+			const addDetail = (text: string, maxLines: number) => {
+				const remaining = maxRows - lines.length - (aligned ? 2 : 0);
+				const preview = descriptionPreview(text, detailWidth, Math.min(maxLines, remaining));
+				lines.push(...preview.map(line => indent + theme.fg("muted", line)));
+			};
+			addDetail(key, Infinity);
+			addDetail(description, 2);
+			if (context) addDetail(context, 2);
+			return lines;
 		}),
 	};
 }
@@ -352,20 +340,19 @@ export class TenantQuotaReportComponent extends Container {
 		const search = this.#search.getValue().toLowerCase().trim();
 		const status = statuses[this.#status];
 		return sortQuotaRows(
-			this.report.rows.filter(
-				row =>
-					row.category === category &&
-					(status === "All" || quotaStatus(row) === status) &&
-					(!search ||
-						[
-							row.key,
-							quotaStatus(row),
-							quotaRowContext(row),
-							quotaMetadataText(row.description),
-							quotaMetadataText(row.displayName),
-							...quotaRowFields(row).map(([, value]) => value),
-						].some(value => value?.toLowerCase().includes(search))),
-			),
+			this.report.rows.filter(row => {
+				if (row.category !== category || (status !== "All" && quotaStatus(row) !== status)) return false;
+				if (!search) return true;
+				const { shortName, description } = quotaCounterMetadata(row);
+				return [
+					row.key,
+					shortName,
+					description,
+					quotaStatus(row),
+					quotaRowContext(row),
+					...quotaRowFields(row).map(([, value]) => value),
+				].some(value => value?.toLowerCase().includes(search));
+			}),
 			sorts[this.#sort],
 		);
 	}
@@ -408,8 +395,7 @@ export class TenantQuotaReportComponent extends Container {
 			if (shortCounterView) footer = [selectorCancelHint(this.#search.getValue() ? "clear search" : "overview")];
 			const capacity = Math.max(1, height - 4 - navigation.length - wrap(footer, inner).length);
 			const { header, records } = counterLayout(category, rows, inner, { maxRows: capacity });
-			const tableHeader = capacity >= (records[this.#selected]?.length ?? 1) + header.length ? header : [];
-			sticky = tableHeader.length;
+			sticky = header.length;
 			const available = capacity - sticky;
 			let from = 0;
 			let to = 0;
@@ -432,7 +418,7 @@ export class TenantQuotaReportComponent extends Container {
 					selected: index + from === this.#selected,
 				})),
 			);
-			body = [...tableHeader.map(line => ({ line })), ...selectedRows];
+			body = [...header.map(line => ({ line })), ...selectedRows];
 			if (!rows.length) {
 				const total = this.report.rows.filter(row => row.category === category).length;
 				body = wrap(
@@ -446,22 +432,25 @@ export class TenantQuotaReportComponent extends Container {
 			const inspect = this.#view === "inspect" && row;
 			title = inspect ? "Quota counter" : title;
 			const evidenceFirst = this.report.usage.status !== 200 || this.report.verifyLimits;
-			const displayName = inspect && quotaMetadataText(row.displayName);
-			const description = inspect && quotaMetadataText(row.description);
+			const metadata = inspect && quotaCounterMetadata(row);
 			const evidence = evidenceSections(this.report).flatMap(section => wrap(section, inner));
 			const overview = inspect ? [] : overviewSections(this.report, inner).flat();
-			const lines = inspect
+			const lines = metadata
 				? [
+						...wrapTextWithAnsi(
+							theme.bold(metadata.shortName + (metadata.shortNameSource === "derived" ? " (derived)" : "")),
+							inner,
+						),
 						...wrap(
 							[
-								row.key,
 								`Status · ${quotaStatus(row)}`,
 								...quotaRowFields(row).map(([label, value]) => `${label} ${value}`),
 							],
 							inner,
 						),
-						...(displayName ? wrapTextWithAnsi(`${theme.bold("Display name")}  ${displayName}`, inner) : []),
-						...(description ? [theme.bold("Description"), ...wrapTextWithAnsi(description, inner)] : []),
+						...wrapTextWithAnsi(row.key, inner),
+						theme.bold("Description"),
+						...wrapTextWithAnsi(metadata.description, inner),
 						...wrap([...quotaTightDetails(row, row.category !== "objects"), quotaRowContext(row) ?? ""], inner),
 						...wrap(row.comparison ? quotaComparison(this.report, row) : quotaEndpoints(this.report), inner),
 						...wrap(quotaInventory(this.report), inner),

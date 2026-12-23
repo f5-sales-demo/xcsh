@@ -231,11 +231,12 @@ export interface InteractiveModeContext {
 
 	// Selector handling
 	showSettingsSelector(): void;
+	showTranscriptCopy(): boolean;
 	showCopySelector(): void;
 	showHistorySearch(): void;
 	showExtensionsDashboard(): void;
 	showAgentsDashboard(): void;
-	showModelSelector(options?: { temporaryOnly?: boolean }): void;
+	showModelSelector(): void;
 	showPluginDashboard(initialTab?: "installed" | "discover"): void;
 	showUserMessageSelector(): void;
 	showTreeSelector(): void;
@@ -263,7 +264,6 @@ export interface InteractiveModeContext {
 	handleBtwInterrupt(): boolean;
 	prepareBtwForBackground(): boolean;
 	cycleThinkingLevel(): void;
-	cycleRoleModel(options?: { temporary?: boolean }): Promise<void>;
 	toggleToolOutputExpansion(): void;
 	setToolsExpanded(expanded: boolean): void;
 	toggleThinkingBlockVisibility(): void;

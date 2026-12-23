@@ -556,6 +556,10 @@ export class SelectorDetailPager {
 		return true;
 	}
 
+	get hasNext(): boolean {
+		return this.#offset + this.#capacity < this.#length;
+	}
+
 	get hint(): string[] {
 		return this.pagingHint(`${selectorKeys("pageUp")}/${selectorKeys("pageDown")}`);
 	}

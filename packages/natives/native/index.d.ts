@@ -515,15 +515,16 @@ export interface ContextLine {
 }
 
 /**
- * Copy plain text to the system clipboard.
+ * Copy text and optional HTML to the system clipboard.
  *
  * # Parameters
  * - `text`: UTF-8 text to place on the clipboard.
+ * - `html`: Optional HTML with the same content.
  *
  * # Errors
  * Returns an error if clipboard access fails.
  */
-export declare function copyToClipboard(text: string): void
+export declare function copyToClipboard(text: string, html?: string | undefined | null): void
 
 /**
  * Detect macOS system appearance via CoreFoundation.

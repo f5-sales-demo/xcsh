@@ -1,6 +1,5 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import type { OpenAIResponseMedia } from "@f5-sales-demo/pi-ai";
 import {
 	supportsOpenAIResponseMedia,
@@ -11,7 +10,6 @@ import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
 import { settings } from "../../config/settings";
 import { createStreamingAssistantGutter } from "../../modes/components/gutter-block";
 import { createPromptActionAutocompleteProvider } from "../../modes/prompt-action-autocomplete";
-import { theme } from "../../modes/theme/theme";
 import type { InteractiveModeContext, SubmittedUserInput } from "../../modes/types";
 import { reviewClipboardAction } from "../../modes/utils/clipboard-action";
 import { appInterruptHint } from "../../modes/utils/keybinding-matchers";
@@ -216,14 +214,14 @@ export class InputController {
 			void this.ctx.togglePlanMode().catch(error => this.ctx.showError(String(error)));
 		};
 		this.ctx.editor.setActionKeys("app.model.cycleForward", this.ctx.keybindings.getKeys("app.model.cycleForward"));
-		this.ctx.editor.onCycleModelForward = () => this.cycleRoleModel();
+		this.ctx.editor.onCycleModelForward = () => this.ctx.showModelSelector();
 		this.ctx.editor.setActionKeys("app.model.cycleBackward", this.ctx.keybindings.getKeys("app.model.cycleBackward"));
-		this.ctx.editor.onCycleModelBackward = () => this.cycleRoleModel({ temporary: true });
+		this.ctx.editor.onCycleModelBackward = () => this.ctx.showModelSelector();
 		this.ctx.editor.setActionKeys(
 			"app.model.selectTemporary",
 			this.ctx.keybindings.getKeys("app.model.selectTemporary"),
 		);
-		this.ctx.editor.onSelectModelTemporary = () => this.ctx.showModelSelector({ temporaryOnly: true });
+		this.ctx.editor.onSelectModelTemporary = () => this.ctx.showModelSelector();
 
 		// Global debug handler on TUI (works regardless of focus)
 		this.ctx.ui.onDebug = () => this.ctx.showDebugSelector();
@@ -1148,43 +1146,6 @@ export class InputController {
 		} else {
 			this.ctx.statusLine.invalidate();
 			this.ctx.updateEditorBorderColor();
-		}
-	}
-
-	async cycleRoleModel(options?: { temporary?: boolean }): Promise<void> {
-		try {
-			const cycleOrder = settings.get("cycleOrder");
-			const result = await this.ctx.session.cycleRoleModels(cycleOrder, options);
-			if (!result) {
-				this.ctx.showStatus("Only one role model available");
-				return;
-			}
-
-			this.ctx.statusLine.invalidate();
-			this.ctx.updateEditorBorderColor();
-			const roleLabel = result.role === "default" ? "default" : result.role;
-			const roleLabelStyled = theme.bold(theme.fg("contentAccent", roleLabel));
-			const thinkingStr =
-				result.model.thinking && result.thinkingLevel !== ThinkingLevel.Off
-					? ` (thinking: ${result.thinkingLevel})`
-					: "";
-			const tempLabel = options?.temporary ? " (temporary)" : "";
-			const cycleSeparator = theme.fg("dim", " > ");
-			const cycleLabel = cycleOrder
-				.map(role => {
-					if (role === result.role) {
-						return theme.bold(theme.fg("contentAccent", role));
-					}
-					return theme.fg("muted", role);
-				})
-				.join(cycleSeparator);
-			const orderLabel = ` (cycle: ${cycleLabel})`;
-			this.ctx.showStatus(
-				`Switched to ${roleLabelStyled}: ${result.model.name || result.model.id}${thinkingStr}${tempLabel}${orderLabel}`,
-				{ dim: false },
-			);
-		} catch (error) {
-			this.ctx.showError(error instanceof Error ? error.message : String(error));
 		}
 	}
 

@@ -8,6 +8,7 @@ import { auditContinuationLines } from "../services/xcsh-audit-cursors";
 import { formatXcshRequestScope, xcshPathIsTenantWide, xcshPathNamespace } from "../services/xcsh-request-scope";
 import { humanizeResourceType } from "./render-utils";
 import type { XcshApiToolDetails } from "./xcsh-api";
+import { certificateEvidenceLines, certificateStatusLabel } from "./xcsh-api-certificate";
 import {
 	apiFields,
 	apiRequestEvidence,
@@ -136,6 +137,27 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	const status = d?.status;
 	const create = d?.createOutcome;
 	const mutation = d?.mutationOutcome;
+	const certificate = d?.certificateProvisioning;
+	const dnsChange = d?.certificateDnsChange;
+	if (dnsChange) {
+		const { proposal } = dnsChange;
+		return {
+			purpose: "Apply approved certificate DNS record",
+			compactPurpose: "Certificate DNS",
+			outcome: `DNS configuration ${dnsChange.configuration.replaceAll("_", " ")}`,
+			tone: result?.isError ? "warning" : "success",
+			sections: () => [
+				{
+					lines: [
+						`Zone ${proposal.zone} · group ${proposal.group}`,
+						`${proposal.type} ${proposal.owner} → ${proposal.value} · TTL ${proposal.ttl}s`,
+						`Public DNS visibility ${dnsChange.visibility.replaceAll("_", " ")}`,
+						...dnsChange.requests.map(request => `HTTP ${request.status} · request ${request.requestId}`),
+					],
+				},
+			],
+		};
+	}
 	const skipped = d?.writeAttempted === false;
 	const alreadyAbsent = skipped && method === "DELETE" && d?.mutationPreflight?.outcome === "absent";
 	const scimBlocked = write && !d && first?.raw.startsWith("SCIM requires a single read-only GET path.");
@@ -209,7 +231,11 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	else if (readback?.outcome === "verified") outcome = method === "DELETE" ? "Absence verified" : "Settings verified";
 	else if (readback || (write && !failed && !!status && status < 300)) {
 		[outcome, tone] = [readback?.outcome === "mismatch" ? "Readback mismatch" : "Accepted, unverified", "warning"];
-	} else if (failed) {
+	} else if (d?.readOutcome === "not-found") [outcome, tone] = [ns ? `Not found in ${ns}` : "Not found", "muted"];
+	else if (d?.readOutcome === "visibility-unknown") [outcome, tone] = ["Visibility unknown", "warning"];
+	else if (d?.readOutcome === "unimplemented") [outcome, tone] = ["Operation unavailable", "warning"];
+	else if (d?.readOutcome === "access-denied") [outcome, tone] = ["Access denied", "error"];
+	else if (failed) {
 		outcome =
 			status && status >= 400
 				? `HTTP ${status}`
@@ -232,6 +258,11 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	} else if (query && (!fields || (!records && matching === undefined && !fields.aggs && query !== "dns")))
 		[outcome, tone] = ["Evidence unavailable", "warning"];
 	else outcome = "Completed";
+	if (certificate) {
+		if (method === "GET") outcome = "Configuration read";
+		outcome += ` · ${certificateStatusLabel[certificate.status]}`;
+		if (tone === "success" && certificate.status !== "valid") tone = "warning";
+	}
 
 	return {
 		purpose,
@@ -265,6 +296,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 				...(scopeLine ? [scopeLine] : [d?.batchTenant, d?.batchNamespace].filter((x): x is string => !!x)),
 				...(context && context !== scopeSelector ? [`Context ${context}`] : []),
 			]);
+			if (certificate) add("Automatic certificate", certificateEvidenceLines(certificate));
 			if (coverage)
 				add("Coverage", [
 					...(creatorIncomplete
@@ -579,11 +611,13 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 					block,
 					block !== first
 						? "Additional response"
-						: failed && !readback
-							? "Error"
-							: write
-								? "Write response"
-								: "Retained response",
+						: d?.readOutcome === "not-found" || d?.readOutcome === "visibility-unknown"
+							? "Response"
+							: failed && !readback
+								? "Error"
+								: write
+									? "Write response"
+									: "Retained response",
 				);
 			if (!sections.length && result) add(undefined, ["Response evidence unavailable."]);
 			if (replace) {
