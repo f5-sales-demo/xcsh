@@ -13,7 +13,7 @@ export interface CoordinatorOptions {
 export interface EvaluateTurnOptions {
 	anchorModel: string;
 	mode: RoutingMode;
-	family?: { pool: RoutingPoolConfig; context: LiteLLMFamilyTurnContext };
+	family?: { pool: RoutingPoolConfig; context: LiteLLMFamilyTurnContext; allowLowerTier?: boolean };
 	prompt: string;
 	contextEstimate?: {
 		usedTokens: number;
@@ -163,6 +163,7 @@ export class RoutingCoordinator {
 		// 6. Resolve pool tier model with context window eligibility
 		const resolved = resolveTierModel(pool, effectiveTier, options.availableModels, {
 			minimumAvailableTiers: options.family ? 1 : undefined,
+			allowLowerTier: options.family?.allowLowerTier,
 			contextEstimate: options.contextEstimate,
 			getModelContextWindow: options.getModelContextWindow,
 		});

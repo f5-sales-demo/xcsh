@@ -1,4 +1,11 @@
-import type { Model } from "@f5-sales-demo/pi-ai";
+import {
+	ABLITERATION_DEFAULT_MODEL,
+	ABLITERATION_FLASH_MODEL,
+	ABLITERATION_FLASH_V2_MODEL,
+	ABLITERATION_ROUTES,
+	type AbliterationRoute,
+	type Model,
+} from "@f5-sales-demo/pi-ai";
 import { findAutomaticModel, parseAutomaticModelSelector } from "../config/model-catalog";
 import type { ModelRegistry } from "../config/model-registry";
 import {
@@ -12,12 +19,34 @@ import {
 	validateLiteLLMFamilyModels,
 } from "./litellm-family";
 import { SUBSCRIPTION_ROUTING_PROFILES, type SubscriptionRoutingProfile } from "./subscription-profiles";
-import type { RoutingMode, RoutingPoolTiers } from "./types";
+import type { RoutingEffortPolicy, RoutingMode, RoutingPoolTiers } from "./types";
 
-export const MODEL_FAMILY_IDS = ["litellm/anthropic", "litellm/openai", "openai-codex/openai"] as const;
+export const ABLITERATION_FAMILY_ID = "abliteration/abliteration";
+const ABLITERATION_FAMILY_ROUTE: AbliterationRoute = "abliteration";
+const ABLITERATION_FAMILY_TIERS = {
+	utility: ABLITERATION_FLASH_MODEL,
+	balanced: ABLITERATION_FLASH_V2_MODEL,
+	frontier: ABLITERATION_DEFAULT_MODEL,
+} satisfies RoutingPoolTiers;
+export const ABLITERATION_FAMILY_EFFORT: RoutingEffortPolicy = {
+	byTier: { utility: "low", balanced: "high", frontier: "high" },
+	frontierEscalation: { effort: "xhigh", minimumComplexityScore: 95 },
+};
+
+export const MODEL_FAMILY_IDS = [
+	"litellm/anthropic",
+	"litellm/openai",
+	"openai-codex/openai",
+	ABLITERATION_FAMILY_ID,
+] as const;
 export type ModelFamilyId = (typeof MODEL_FAMILY_IDS)[number];
 
 export const MODEL_FAMILIES = {
+	[ABLITERATION_FAMILY_ID]: {
+		name: "Abliteration",
+		label: "Abliteration",
+		mode: "routing.abliterationMode",
+	},
 	"litellm/anthropic": {
 		name: "Anthropic",
 		label: LITELLM_MODEL_FAMILIES["litellm/anthropic"].label,
@@ -52,6 +81,7 @@ export interface ModelFamilyProvider {
 export const MODEL_FAMILY_PROVIDERS: readonly ModelFamilyProvider[] = [
 	{ id: "litellm", label: "LiteLLM", families: ["litellm/anthropic", "litellm/openai"] },
 	{ id: "openai-codex", label: "ChatGPT Plus/Pro", families: ["openai-codex/openai"], subscription: true },
+	{ id: ABLITERATION_FAMILY_ROUTE, label: "Abliteration", families: [ABLITERATION_FAMILY_ID] },
 ];
 
 export interface ModelFamilySelection {
@@ -61,6 +91,7 @@ export interface ModelFamilySelection {
 }
 
 export interface ModelFamilyReview {
+	credentialBinding?: string;
 	models: Partial<LiteLLMFamilyModels>;
 	plan?: Model;
 	error?: string;
@@ -73,6 +104,7 @@ export function isLiteLLMFamily(id: ModelFamilyId): id is LiteLLMFamilyId {
 }
 
 export function modelFamilyProvider(registry: ModelRegistry, id: ModelFamilyId): string | undefined {
+	if (id === ABLITERATION_FAMILY_ID) return ABLITERATION_FAMILY_ROUTE;
 	return isLiteLLMFamily(id) ? liteLLMFamilyProvider(registry, id) : MODEL_FAMILIES[id].subscription.provider;
 }
 
@@ -181,7 +213,62 @@ function qualifiedSubscriptionModels(registry: ModelRegistry, profile: Subscript
 		);
 }
 
+function qualifiedAbliterationFamilyModels(registry: ModelRegistry): Model[] {
+	const provider = ABLITERATION_FAMILY_ROUTE;
+	const route = ABLITERATION_ROUTES[provider];
+	const discovery = registry.getProviderDiscoveryState(provider);
+	if (discovery?.status !== "ok" || discovery.stale) return [];
+	return registry
+		.getAvailable()
+		.filter(
+			model =>
+				model.provider === provider &&
+				model.api === route.api &&
+				model.baseUrl === route.baseUrl &&
+				model.visibility !== "hide" &&
+				discovery.models.includes(model.id) &&
+				Object.values(ABLITERATION_FAMILY_TIERS).includes(model.id) &&
+				(model.id !== ABLITERATION_FAMILY_TIERS.balanced || model.input.includes("image")),
+		);
+}
+
+async function reviewAbliterationFamily(
+	registry: ModelRegistry,
+	sessionId: string,
+	refresh: boolean,
+): Promise<ModelFamilyReview> {
+	const provider = ABLITERATION_FAMILY_ROUTE;
+	if (!registry.getProviderAccessState(provider).configured)
+		return { models: {}, error: "Connect your Abliteration project with /login." };
+	if (refresh) await registry.refreshProvider(provider, "online");
+	const access = registry.getProviderAccessState(provider);
+	if (!access.selectable || access.catalogFreshness !== "fresh")
+		return { models: {}, error: access.failureReason ?? "A fresh Abliteration project catalog is unavailable." };
+	const candidates = qualifiedAbliterationFamilyModels(registry);
+	const models: Partial<LiteLLMFamilyModels> = {};
+	const unavailable = LITELLM_FAMILY_TIERS.filter(tier => {
+		const model = candidates.find(model => model.id === ABLITERATION_FAMILY_TIERS[tier]);
+		if (model) models[tier] = model;
+		return !model;
+	});
+	if (unavailable.length)
+		return {
+			models,
+			unavailable,
+			error: `The Abliteration project is missing qualified assignments: ${unavailable
+				.map(tier => ABLITERATION_FAMILY_TIERS[tier])
+				.join(", ")}.`,
+		};
+	const plan = models.frontier;
+	const credentialBinding =
+		models.balanced && (await registry.getAbliterationCatalogBinding(models.balanced, sessionId));
+	if (!credentialBinding)
+		return { models, error: "The Abliteration project credential changed. Check the connection with /login." };
+	return { models, plan, credentialBinding };
+}
+
 export function qualifiedModelFamilyModels(registry: ModelRegistry, id: ModelFamilyId): Model[] {
+	if (id === ABLITERATION_FAMILY_ID) return qualifiedAbliterationFamilyModels(registry);
 	return isLiteLLMFamily(id)
 		? qualifiedLiteLLMFamilyModels(registry, id)
 		: qualifiedSubscriptionModels(registry, MODEL_FAMILIES[id].subscription);
@@ -199,6 +286,7 @@ export async function reviewModelFamily(
 		}
 		return previewLiteLLMFamilyModels(registry, sessionId, id);
 	}
+	if (id === ABLITERATION_FAMILY_ID) return reviewAbliterationFamily(registry, sessionId, true);
 	const { subscription } = MODEL_FAMILIES[id];
 	if (registry.getProviderAccessState(subscription.provider).credentialSource !== "stored-oauth") {
 		return { models: {}, error: "Sign in to ChatGPT Plus/Pro with /login." };
@@ -229,16 +317,20 @@ export async function validateModelFamily(
 		if (refresh && provider) await registry.refreshProvider(provider, "online");
 		models = await validateLiteLLMFamilyModels(registry, sessionId, id, models);
 	} else {
-		const checked = refresh
-			? await reviewModelFamily(registry, sessionId, id)
-			: await resolveSubscriptionFamily(registry, sessionId, MODEL_FAMILIES[id].subscription);
+		const checked =
+			id === ABLITERATION_FAMILY_ID
+				? await reviewAbliterationFamily(registry, sessionId, refresh)
+				: refresh
+					? await reviewModelFamily(registry, sessionId, id)
+					: await resolveSubscriptionFamily(registry, sessionId, MODEL_FAMILIES[id].subscription);
 		if (!completeFamilyReview(checked)) throw new Error(checked.error ?? "The family review is incomplete.");
 		if (
 			!LITELLM_FAMILY_TIERS.every(tier => sameRoute(models[tier], checked.models[tier])) ||
 			!sameRoute(review.plan, checked.plan) ||
+			review.credentialBinding !== checked.credentialBinding ||
 			String(review.fallback) !== String(checked.fallback)
 		)
-			throw new Error("The approved routes changed. Review the current assignments before applying.");
+			throw new Error("The approved routes changed. Review the current assignments and credential before applying.");
 		models = checked.models;
 		review = checked;
 	}
@@ -264,7 +356,18 @@ export function resolveCommittedFamily(registry: ModelRegistry, selection: Model
 	const utility = find(tiers.utility);
 	const frontier = find(tiers.frontier);
 	const plan = find(selection.plan ?? tiers.frontier);
-	if (!balanced || (isLiteLLMFamily(selection.id) && (!utility || !frontier || !plan))) return undefined;
+	if (!balanced) return undefined;
+	if (selection.id === ABLITERATION_FAMILY_ID) {
+		if (
+			utility?.id !== ABLITERATION_FAMILY_TIERS.utility ||
+			balanced.id !== ABLITERATION_FAMILY_TIERS.balanced ||
+			frontier?.id !== ABLITERATION_FAMILY_TIERS.frontier ||
+			plan !== frontier
+		)
+			return undefined;
+	} else if (isLiteLLMFamily(selection.id) && (!utility || !frontier || !plan)) {
+		return undefined;
+	}
 	return {
 		models: { balanced, utility: utility ?? balanced, frontier: frontier ?? balanced },
 		plan: plan ?? balanced,

@@ -623,6 +623,12 @@ export const SETTINGS_SCHEMA = {
 		default: "none",
 	},
 
+	"routing.abliterationMode": {
+		type: "enum",
+		values: ["off", "shadow", "auto"] as const,
+		default: "auto",
+	},
+
 	"routing.litellmOpenAiMode": {
 		type: "enum",
 		values: ["off", "shadow", "auto"] as const,

@@ -2174,6 +2174,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			agent,
 			thinkingLevel,
 			modelResolutionSource: options.modelResolutionSource,
+			explicitModel: hasExplicitModel,
 			sessionManager,
 			settings,
 			pythonKernelOwnerId,

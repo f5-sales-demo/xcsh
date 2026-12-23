@@ -2204,6 +2204,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 					const mode = res.newMode;
 					const setting = session.getRoutingModeSetting();
 					const familyModeLabels = {
+						"routing.abliterationMode": "Abliteration routing mode",
 						"routing.litellmOpenAiMode": "LiteLLM OpenAI routing mode",
 						"routing.litellmAnthropicMode": "LiteLLM Anthropic routing mode",
 						"routing.mode": "Routing mode",
