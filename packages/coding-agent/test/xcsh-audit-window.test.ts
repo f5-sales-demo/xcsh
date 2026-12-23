@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type AuditInput, type AuditRead, XcshAuditInvestigation } from "../src/services/xcsh-audit-history";
+import { namedAuditTarget } from "../src/services/xcsh-audit-target";
 import { isExpiredAuditQuestion } from "../src/services/xcsh-audit-window";
 
 const NOW = Date.parse("2026-12-22T03:30:03Z");
@@ -31,6 +32,53 @@ function write(time: string) {
 }
 
 describe("XC audit query limits", () => {
+	test.each([
+		["Tuesday, December 15", "2026-12-15T05:00:00Z", "2026-12-16T05:00:00Z"],
+		["March 8, 2026", "2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z"],
+		["November 1, 2026", "2026-11-01T04:00:00Z", "2026-11-02T05:00:00Z"],
+	])("resolves the full Toronto audit day for %s", (date, startTime, endTime) => {
+		const text =
+			"For this investigation, use December 20, 2026 at 15:00 UTC as now and shop as the active namespace. " +
+			"The checkout monitor is checkout-hc. " +
+			`Check checkout-hc configuration audit history for ${date}, Toronto time. Did the query find any matching writes?`;
+		expect(namedAuditTarget(text)).toMatchObject({
+			mode: "history",
+			resource: { kind: "healthcheck", name: "checkout-hc" },
+			namespace: "shop",
+			window: { startTime, endTime },
+		});
+	});
+
+	test("keeps the last fraction of the requested day and excludes the next midnight", async () => {
+		const input = {
+			...INPUT,
+			mode: "history",
+			excludeEnd: true,
+			startTime: "2026-12-15T05:00:00Z",
+			endTime: "2026-12-16T05:00:00Z",
+		} as const;
+		const finalWrite = "2026-12-16T04:59:59.999999999Z";
+		const result = await readHistory(input, async (_method, _path, payload) => {
+			expect(payload).toMatchObject({ start_time: input.startTime, end_time: input.endTime });
+			return response({ total_hits: 2, logs: [write(input.endTime), write(finalWrite)] });
+		});
+		expect(result).toMatchObject({ history: { coverage: "complete", excludeEnd: true } });
+		if (!("history" in result)) throw new Error(result.error);
+		expect(result.history.changes.map(change => change.time)).toEqual([finalWrite]);
+	});
+
+	test("declines ambiguous and inconsistent local calendar dates", () => {
+		for (const date of [
+			"December 15, Toronto",
+			"Monday, December 15, 2026, Toronto",
+			"March 8, 2026, Invalid/Zone",
+		]) {
+			expect(
+				namedAuditTarget(`Show audit history for the health check checkout-hc in namespace shop on ${date} time.`),
+			).toBeUndefined();
+		}
+	});
+
 	test.each([
 		["Who last changed shop 31 days ago?", true],
 		["What configuration changed in shop five weeks ago?", true],

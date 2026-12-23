@@ -1,4 +1,5 @@
 import {
+	declaredAuditCalendarDay,
 	declaredAuditNamespace,
 	declaredAuditWindow,
 	defaultAuditWindow,
@@ -31,6 +32,12 @@ const LATEST =
 	/^(?:who (?:last |most recently )?(?:successfully )?(?:updated|changed)|who made the (?:latest|last)(?: successful)? (?:configuration )?change to)\s+/i;
 const HISTORY =
 	/^(?:(?:show|list|read|check) (?:me )?(?:the )?(?:configuration )?audit history (?:for|of|on)|what (?:configuration )?changed (?:on|in|to))\s+/i;
+const OBJECT_HISTORY_DAY =
+	/^(?:show|list|read|check) (?:me )?(?:the )?(.+?) (?:configuration )?audit history for (.+)$/i;
+const HISTORY_ON_DAY =
+	/^(?:show|list|read|check) (?:me )?(?:the )?(?:configuration )?audit history (?:for|of) (?:the )?(.+?) on (.+)$/i;
+const MATCHING_WRITES =
+	/^(?:did (?:the query|it) find any matching (?:writes|changes|records)|were any matching (?:writes|changes|records) found)[?!.]*$/i;
 const GENERIC_BALANCER = new RegExp(
 	`^(?:load balancer (?:named )?${quoted(NAME)}|${quoted(NAME)} load balancer)$`,
 	"i",
@@ -44,7 +51,9 @@ export type NamedAuditTarget = {
 	resource: AuditResource;
 	namespace?: string;
 	window?: AuditWindow;
+	calendarDay?: true;
 };
+type AuditSubject = Omit<NamedAuditTarget, "resource"> & { text: string; context: string[] };
 
 const DECLARED_OBJECT = new RegExp("^the ([a-z][a-z0-9 -]{0,100}) is (?:named )?" + quoted(NAME) + "[.]?$", "i");
 const DECLARED_KINDS: Readonly<Record<string, string>> = {
@@ -72,7 +81,24 @@ function declaredObjects(context: string[], text: string): AuditResource[] {
 	return [...candidates.values()];
 }
 
-function auditSubject(question?: string) {
+function calendarAuditSubject(question: string) {
+	const pair = splitAuditContext(question, 2);
+	const request = pair && MATCHING_WRITES.test(pair.clauses[1]!) ? pair : splitAuditContext(question);
+	if (!request) return;
+	const clause = request.clauses[0]!.replace(/[?!.]+$/, "");
+	const match = OBJECT_HISTORY_DAY.exec(clause) ?? HISTORY_ON_DAY.exec(clause);
+	if (!match) return;
+	const window = declaredAuditCalendarDay(match[2]!, request.context);
+	if (!window) return;
+	const scope = EXPLICIT_NAMESPACE.exec(match[1]!);
+	const namespace = scope?.[1]?.toLowerCase() ?? declaredAuditNamespace(request.context);
+	const text = scope ? match[1]!.slice(0, scope.index) : match[1]!;
+	return { text, mode: "history" as const, namespace, window, context: request.context, calendarDay: true as const };
+}
+
+function auditSubject(question?: string): AuditSubject | undefined {
+	const calendar = question && calendarAuditSubject(question);
+	if (calendar) return calendar;
 	const request = question && splitAuditContext(question);
 	if (!request) return;
 	const { context, clauses } = request;
@@ -107,14 +133,14 @@ function auditSubject(question?: string) {
 export function namedAuditTarget(question?: string): NamedAuditTarget | undefined {
 	const subject = auditSubject(question);
 	if (!subject) return;
-	const { text, mode, namespace, window, context } = subject;
+	const { text, mode, namespace, window, context, calendarDay } = subject;
 	const first = KIND_FIRST.exec(text);
 	const last = NAME_FIRST.exec(text);
 	const kind = (first?.[1] ?? last?.[2])?.toLowerCase() as keyof typeof RESOURCE_KINDS | undefined;
 	const name = first?.[2] ?? last?.[1];
 	const inferred = kind && name ? [{ kind: RESOURCE_KINDS[kind], name }] : declaredObjects(context, text);
 	if (inferred.length !== 1) return;
-	return { mode, resource: inferred[0]!, namespace, window };
+	return { mode, resource: inferred[0]!, namespace, window, ...(calendarDay && { calendarDay }) };
 }
 
 export function requestsSystemAudit(question?: string): boolean {
@@ -162,6 +188,7 @@ type AuditSelector = Partial<AuditResource & AuditWindow> & {
 export function namedAuditMismatch(target: NamedAuditTarget, audit: AuditSelector, activeNamespace?: string): boolean {
 	const namespace = target.namespace ?? activeNamespace;
 	if (!namespace || audit.namespace !== namespace || audit.continue) return true;
+	if (target.calendarDay && audit.mode !== undefined && audit.mode !== "history") return true;
 	if (target.window && (audit.startTime !== target.window.startTime || audit.endTime !== target.window.endTime))
 		return true;
 	if (audit.mode === "activity")

@@ -743,6 +743,48 @@ describe("XcshApiTool", () => {
 		).toBeUndefined();
 	});
 
+	it("keeps the exact local calendar day in a named audit dispatch", async () => {
+		const question =
+			"Check health check checkout-hc in namespace shop audit history for December 15, 2026, Toronto time.";
+		const session = mockSession({
+			XCSH_API_URL: "https://fixture.example.test",
+			XCSH_API_TOKEN: "fixture-token",
+			XCSH_NAMESPACE: "active",
+		});
+		session.getActiveHumanInput = () => ({ text: question, timestamp: 2000 });
+		const tool = new XcshApiTool(session);
+		const fetcher = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ total_hits: 0, logs: [] }));
+		try {
+			const prepared = tool.prepareAuditRead(question)!;
+			const audit = prepared.arguments.audit;
+			expect(audit).toEqual({
+				mode: "history",
+				kind: "healthcheck",
+				name: "checkout-hc",
+				namespace: "shop",
+				startTime: "2026-12-15T05:00:00Z",
+				endTime: "2026-12-16T05:00:00Z",
+			});
+			const shorter = { ...audit, endTime: "2026-12-16T04:59:59Z" };
+			expect((await tool.execute("short-day", { method: "POST", audit: shorter })).isError).toBe(true);
+			expect(fetcher).not.toHaveBeenCalled();
+			const result = await tool.execute(prepared.id, prepared.arguments);
+			expect(result.details?.audit).toMatchObject({
+				excludeEnd: true,
+				startTime: audit.startTime,
+				endTime: audit.endTime,
+			});
+			const [, request] = fetcher.mock.calls.find(([, settings]) => settings?.method === "POST")!;
+			expect(JSON.parse(String(request?.body))).toMatchObject({
+				namespace: "shop",
+				start_time: audit.startTime,
+				end_time: audit.endTime,
+			});
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it("prepares explicit object audit scopes and rejects a changed target or credentials before dispatch", async () => {
 		const env = {
 			XCSH_API_URL: "https://fixture.example.test",

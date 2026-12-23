@@ -1,9 +1,14 @@
+/// <reference lib="esnext.temporal" />
+
 import { MIN_AUDIT_WINDOW_MS, wholeUtc } from "./xcsh-audit-window";
 
 const CONTEXT_SENTENCE =
 	/^(?:for (?:this|the) (?:exercise|investigation|review), use |the [\w ,-]+ (?:is|are) |use (?:the|these) [\w -]+ (?:by default|as the default) |[a-z][a-z ,-]{0,100} (?:refer to|refers to|ran|was|is) )/i;
 const INTERVAL =
 	/^([a-z][a-z ,-]{0,100}) (?:refer to|refers to|ran|was|is) (?:on )?((?:\d{4}-\d\d-\d\d)|(?:[A-Za-z]+ \d{1,2}(?:, \d{4})?)) from (\d\d:\d\d(?::\d\d)?) (?:to|through) (\d\d:\d\d(?::\d\d)?) UTC[.]?$/i;
+const CALENDAR_DAY =
+	/^(?:(monday|tuesday|wednesday|thursday|friday|saturday|sunday),?\s+)?(\d{4}-\d\d-\d\d|[a-z]+ \d{1,2}(?:, \d{4})?),?\s+(Toronto|UTC|[a-z_]+(?:\/[a-z0-9_+.-]+)+)(?: (?:local )?time)?$/i;
+const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 const MONTHS = [
 	"january",
 	"february",
@@ -19,7 +24,7 @@ const MONTHS = [
 	"december",
 ];
 
-function explicitDay(date: string, context: string): string | undefined {
+function explicitDay(date: string, context: string, clockYear?: string): string | undefined {
 	if (/^\d{4}-\d\d-\d\d$/.test(date)) return date;
 	const match = /^([a-z]+) (\d{1,2})(?:, (\d{4}))?$/i.exec(date);
 	if (!match) return;
@@ -30,9 +35,34 @@ function explicitDay(date: string, context: string): string | undefined {
 	const years = new Set(
 		[...context.matchAll(new RegExp(`\\b${month} 0?${Number(day)}, (\\d{4})\\b`, "gi"))].map(item => item[1]),
 	);
-	const year = explicitYear ?? (years.size === 1 ? [...years][0] : undefined);
+	const year = explicitYear ?? (years.size === 1 ? [...years][0] : years.size === 0 ? clockYear : undefined);
 	if (!year) return;
 	return `${year}-${String(index + 1).padStart(2, "0")}-${day!.padStart(2, "0")}`;
+}
+
+export function declaredAuditCalendarDay(text: string, context: string[]) {
+	const date = CALENDAR_DAY.exec(text);
+	if (!date) return;
+	const [, weekday, localDate, zone] = date;
+	const clockYears = new Set(
+		context.flatMap(sentence => {
+			const match = /\b(\d{4}) at \d\d:\d\d(?::\d\d)? UTC as now\b/i.exec(sentence);
+			return match?.[1] ? [match[1]] : [];
+		}),
+	);
+	const isoDate = explicitDay(localDate!, context.join(" "), clockYears.size === 1 ? [...clockYears][0] : undefined);
+	if (!isoDate) return;
+	try {
+		const day = Temporal.PlainDate.from(isoDate);
+		if (weekday && WEEKDAYS[day.dayOfWeek - 1] !== weekday.toLowerCase()) return;
+		const timeZone = zone!.toLowerCase() === "toronto" ? "America/Toronto" : zone!;
+		const toUtc = (date: Temporal.PlainDate) => date.toZonedDateTime(timeZone).toInstant().toString();
+		const startTime = toUtc(day);
+		const endTime = toUtc(day.add({ days: 1 }));
+		if (wholeUtc(startTime) && wholeUtc(endTime) && startTime < endTime) return { startTime, endTime };
+	} catch (error) {
+		if (!(error instanceof RangeError)) throw error;
+	}
 }
 
 export function declaredAuditWindow(context: string[], label: string) {

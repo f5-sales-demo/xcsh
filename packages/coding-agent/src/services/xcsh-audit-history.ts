@@ -15,7 +15,7 @@ type Window = AuditWindow & { namespace: string };
 type Outcome = "successful" | "failed" | "unknown";
 export type AuditInput = Window &
 	(
-		| (AuditResource & { mode?: "history" })
+		| (AuditResource & { mode?: "history"; excludeEnd?: true })
 		| (AuditResource & { mode: "latest"; field?: string })
 		| {
 				mode: "activity";
@@ -82,6 +82,7 @@ type Nearby = Window &
 export type XcshAuditHistory = Window &
 	Scan & {
 		requestedWindow?: AuditWindow;
+		excludeEnd?: true;
 		mode?: AuditInput["mode"];
 		kind?: string;
 		name?: string;
@@ -533,6 +534,7 @@ export class XcshAuditInvestigation {
 		}
 		const activity = input.mode === "activity" ? input : undefined;
 		const target = input.mode !== "activity" ? input : undefined;
+		const exclusiveHistory = target?.mode !== "latest" && target?.excludeEnd;
 		const field = input.mode === "latest" ? input.field : undefined;
 		if (target && !validResource(target)) {
 			return { error: "Provide the exact object kind, name, and concrete namespace." };
@@ -595,11 +597,15 @@ export class XcshAuditInvestigation {
 				if (filters?.resources && !filters.resources.some(resource => sameAuditResource(change.resource, resource)))
 					return;
 				if (filters?.outcome && change.outcome !== filters.outcome) return;
-				if (activity && !change.time) {
+				if ((activity || exclusiveHistory) && !change.time) {
 					progress.problems.add("unavailable event time");
 					return;
 				}
-				if (input.mode && input.mode !== "history" && !inWindow(change, start, end, filters?.excludeEnd)) return;
+				if (
+					(activity || input.mode === "latest" || exclusiveHistory) &&
+					!inWindow(change, start, end, exclusiveHistory || filters?.excludeEnd)
+				)
+					return;
 				changes.push(change);
 				if (input.mode === "latest") rememberReferences(change, record, namespace, recorded);
 			},
@@ -612,6 +618,7 @@ export class XcshAuditInvestigation {
 		const history: XcshAuditHistory = {
 			namespace,
 			...window,
+			...(exclusiveHistory && { excludeEnd: true as const }),
 			mode: input.mode,
 			field,
 			filters,

@@ -1630,31 +1630,39 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				const scopeKey = this.#auditScopeKey(snapshot);
 				let expectedContext = contextName;
 				let admissionError: XcshApiResult | undefined;
-				const result = await this.#auditInvestigation.read(input, scopeKey, async (method, path, payload) => {
-					let body: Record<string, unknown> | undefined;
-					const contextName = expectedContext;
-					expectedContext = undefined;
-					const result = await this.#execute(
-						{ method, path, payload, contextName, expandDiscovery: false },
-						validate,
-						signal,
-						turn ?? snapshot,
-						{
-							evidenceOnly: true,
-							observe: value => {
-								body = value;
+				const investigation =
+					named?.calendarDay && (input.mode === undefined || input.mode === "history")
+						? { ...input, excludeEnd: true as const }
+						: input;
+				const result = await this.#auditInvestigation.read(
+					investigation,
+					scopeKey,
+					async (method, path, payload) => {
+						let body: Record<string, unknown> | undefined;
+						const contextName = expectedContext;
+						expectedContext = undefined;
+						const result = await this.#execute(
+							{ method, path, payload, contextName, expandDiscovery: false },
+							validate,
+							signal,
+							turn ?? snapshot,
+							{
+								evidenceOnly: true,
+								observe: value => {
+									body = value;
+								},
 							},
-						},
-					);
-					const limited = result.content[0]?.type === "text" && result.content[0].text === AUDIT_LIMIT_MESSAGE;
-					if (result.isError && !result.details && !limited) admissionError ??= result;
-					return {
-						body,
-						status: result.details?.status ?? 0,
-						details: result.details,
-						limited,
-					};
-				});
+						);
+						const limited = result.content[0]?.type === "text" && result.content[0].text === AUDIT_LIMIT_MESSAGE;
+						if (result.isError && !result.details && !limited) admissionError ??= result;
+						return {
+							body,
+							status: result.details?.status ?? 0,
+							details: result.details,
+							limited,
+						};
+					},
+				);
 				if ("error" in result) return this.#errorResult(result.error);
 				const details = result.details;
 				if (admissionError && !details) return this.#maskOutput(admissionError);

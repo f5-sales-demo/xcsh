@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b9b5aace50b9aa2ec2c5f0fa2a197fea9b6c94b8",
+  "revision": "bf7a76876fa264a18ac998fa3c513c114b8e9a68",
   "fingerprint": "3e7dff202692337f08eba9f115a228df180b7ad185b2f65155c5fe3bb761bf1a",
   "counts": {
     "total": 279,
@@ -13206,6 +13206,7 @@
         "packages/coding-agent/test/waf-verdicts.test.ts",
         "packages/coding-agent/test/welcome-component.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
+        "packages/coding-agent/test/xcsh-audit-window.test.ts",
         "packages/coding-agent/test/xcsh-context-knowledge.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
@@ -14644,6 +14645,7 @@
         "packages/coding-agent/test/welcome-checks.test.ts",
         "packages/coding-agent/test/xcsh-api-auth-routing.test.ts",
         "packages/coding-agent/test/xcsh-api-tool.test.ts",
+        "packages/coding-agent/test/xcsh-audit-window.test.ts",
         "packages/coding-agent/test/xcsh-connection.test.ts",
         "packages/coding-agent/test/xcsh-context-command.test.ts",
         "packages/coding-agent/test/xcsh-context-service.test.ts",
