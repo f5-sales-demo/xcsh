@@ -160,6 +160,18 @@ export class XCSHApiClient {
 		return { ...response, requestId };
 	}
 
+	/** Customer support inventory, detail and comment reads. */
+	readSupport(path: string, signal?: AbortSignal) {
+		if (
+			!/^\/api\/web\/namespaces\/system\/(?:(?:admin\/)?customer_supports\?report_fields=spec|customer_supports\/[\w.-]+|customer_support\/[\w.-]+\/comments\?created_until_timestamp=[^&]+)$/.test(
+				path,
+			) ||
+			path.split(/[/?]/).some(segment => segment === "." || segment === "..")
+		)
+			throw new Error("Unsupported Customer Support read endpoint.");
+		return this.#jsonOnce(path, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs);
+	}
+
 	/** Read a configuration endpoint selected from the pinned backup registry. */
 	readBackupConfiguration(path: string, signal: AbortSignal) {
 		if (!/^\/api\/(?:config|web|report)\//.test(path)) throw new Error("Unsupported backup read path.");

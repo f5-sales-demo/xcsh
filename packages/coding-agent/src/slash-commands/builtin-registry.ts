@@ -2115,6 +2115,18 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
+		name: "support",
+		description: "List F5 Distributed Cloud support requests, read cases and comments, or preview a draft",
+		inlineHint: "list [standard|admin] | get CASE-ID | comments OBJECT-NAME [UTC] | draft",
+		allowArgs: true,
+		handle: async (command, runtime) => {
+			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
+			runtime.ctx.editor.setText("");
+			const { handleSupport } = await import("./support");
+			await handleSupport(command.args, runtime.ctx);
+		},
+	},
+	{
 		name: "tenant-quotas",
 		description: "Show tenant-wide quota usage and available object capacity",
 		inlineHint: "[KEY] [--category objects|resources|apis] [--count N] | --last",
