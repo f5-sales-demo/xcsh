@@ -114,10 +114,7 @@ assert_job_route .github/workflows/arc-compatibility.yml compute xcsh-compute
 assert_job_route .github/workflows/arc-compatibility.yml container xcsh-container-build
 assert_job_route .github/workflows/auto-merge.yml require-token xcsh-socketless
 assert_job_route .github/workflows/semgrep.yml semgrep xcsh-socketless
-assert_job_route .github/workflows/super-linter.yml linked-issue \
-  "\${{ github.repository == 'f5-sales-demo/xcsh' && 'ubuntu-latest' || 'managed-socketless' }}"
-grep -Fq "socketless_runner_label: \${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-socketless' || 'managed-socketless' }}" .github/workflows/super-linter.yml
-grep -Fq "container_build_runner_label: \${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-container-build' || 'managed-container-build' }}" .github/workflows/super-linter.yml
+python3 scripts/container/check_lint_runner_routes.py
 assert_job_route .github/workflows/translation-audit.yml audit xcsh-socketless
 assert_job_route .github/workflows/workflow-security-audit.yml audit xcsh-socketless
 
