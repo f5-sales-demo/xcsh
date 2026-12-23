@@ -34,6 +34,7 @@ from .profiles import (
     messages_in,
     namespace_command,
     observe_profile,
+    requires_interactive_family,
     session_files,
     startup_pointer,
 )
@@ -206,7 +207,8 @@ class ScenarioRun:
             self.options.backend,
             self.options.tls,
             self.options.token,
-            executable_version=self.options.fingerprint["version"],
+            scripted_family=self.options.backend == "deterministic"
+            and requires_interactive_family(self.options.fingerprint["version"]),
         )
         self.state = ProfileState(profile=profile, cwd=cwd, env=env, args=args)
         self.state.contexts = self.state.profile / "xdg-config/xcsh/contexts"
