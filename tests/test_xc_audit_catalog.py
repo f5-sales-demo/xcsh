@@ -103,6 +103,13 @@ class AuditCatalogTests(unittest.TestCase):
             fact, "The query returned zero matching records with partial coverage."
         )
 
+    def test_nearby_answer_accepts_the_same_verified_time_in_iso_format(self):
+        clock = audit_case("audit-01").turns[2].facts[2]
+        assert matches(clock, "14:06 UTC")
+        assert matches(clock, "2026-12-20T14:06:00Z")
+        assert not matches(clock, "2026-12-21T14:06:00Z")
+        assert not matches(clock, "2026-12-20T14:06:59Z")
+
     def test_scoped_supplemental_read_and_runtime_kind_spelling(self):
         turn = audit_case("audit-01").turns[1]
         messages, events = exchanges(turn)

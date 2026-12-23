@@ -66,7 +66,7 @@ __all__ = [
     "score_cases",
 ]
 
-AUDIT_RUBRIC_VERSION = 18
+AUDIT_RUBRIC_VERSION = 19
 AMBIGUOUS_CHECKOUT = "xc-api-audit-control-checkout-ambiguous"
 AUDIT_HOLDOUT_CASES = tuple(
     f"xc-api-audit-holdout-{code}"
@@ -402,7 +402,11 @@ CATALOG_TURNS = {
     ("01", 2): replace(
         TURN_PLANS["01"][2],
         audit_reuse_from=2,
-        facts=(ALEX, "unrelated-hc", r"\b14:06\b"),
+        facts=(
+            ALEX,
+            "unrelated-hc",
+            rf"(?<![\w:])(?:{BASE}T)?14:06(?::00)?Z?(?![\w:])",
+        ),
         answer=f"{ALEX} updated unrelated-hc at 14:06 UTC.",
     ),
     ("04", 1): replace(
