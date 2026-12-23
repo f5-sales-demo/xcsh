@@ -206,6 +206,36 @@ test.each([
 	}
 });
 
+test("gives composer text precedence over passive card focus on Enter", async () => {
+	await initTheme(false, "ascii");
+	const ui = new TUI(new VirtualTerminal(80, 24));
+	const viewport = new TranscriptViewport(
+		() => "fixture",
+		() => "ctrl+o",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: true, delivery: "copied" }),
+			requestRender: () => ui.requestRender(),
+		},
+	);
+	const component = new ToolExecutionComponent(
+		"bash",
+		{ command: "printf fixture" },
+		{},
+		undefined,
+		ui,
+		"/tmp",
+		"card",
+	);
+	const card = createToolGutter(ui, component);
+	card.setDone("success");
+	viewport.addChild(card);
+	viewport.render(80);
+	expect(viewport.focusActivity()).toBe(true);
+	expect(viewport.navigate("\r", false)).toBe(false);
+	expect(viewport.navigate("\r", true)).toBe(true);
+});
+
 test("retains a painted reverse multiline selection until explicit clipboard confirmation or invalidation", async () => {
 	const terminal = new VirtualTerminal(40, 10);
 	let reportFocus: (focused: boolean) => void = () => {};

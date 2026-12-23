@@ -245,16 +245,26 @@ def requires_interactive_family(version: str) -> bool:
     return major.isascii() and major.isdecimal() and int(major) >= HOLMES_MAJOR_VERSION
 
 
-def qualify_scripted_family(profile: pathlib.Path, fixture: Fixture) -> None:
+def qualify_scripted_family(
+    profile: pathlib.Path, fixture: Fixture, *, select_family: bool = False
+) -> None:
     """Configure the loopback Messages catalog and its synthetic qualification receipts."""
     agent = profile / "config/agent"
     base = fixture.provider_url
     catalog = base + "/v1"
     key = "synthetic-provider-key"
-    fixture.state.model_ids = list(SCRIPTED_ANTHROPIC_TIERS)
+    transport_by_model = dict.fromkeys(SCRIPTED_ANTHROPIC_TIERS, "anthropic-messages")
+    if select_family:
+        transport_by_model.update(
+            dict.fromkeys(
+                ("gpt-6.2-luna", "gpt-6.2-terra", "gpt-6.2-sol"), "openai-completions"
+            )
+        )
+    fixture.state.model_ids = list(transport_by_model)
     config_path = agent / "config.yml"
     config = json.loads(config_path.read_text())
-    config["routing"] = {"defaultModelFamily": "litellm/anthropic"}
+    if not select_family:
+        config["routing"] = {"defaultModelFamily": "litellm/anthropic"}
     config["modelProviderAllowlist"] = ["litellm", "anthropic"]
     write_json(config_path, config)
     write_json(
@@ -288,7 +298,7 @@ def qualify_scripted_family(profile: pathlib.Path, fixture: Fixture) -> None:
 
     receipts = agent / "litellm-audit" / binding(catalog, catalog, base, key)
     receipts.mkdir(parents=True, mode=0o700)
-    for model in SCRIPTED_ANTHROPIC_TIERS:
+    for model, transport in transport_by_model.items():
         write_json(
             receipts / (binding(model) + ".json"),
             {
@@ -297,7 +307,7 @@ def qualify_scripted_family(profile: pathlib.Path, fixture: Fixture) -> None:
                 "checkedAt": int(time.time() * 1000),
                 "base": binding(catalog),
                 "status": "agent",
-                "transport": "anthropic-messages",
+                "transport": transport,
             },
         )
 

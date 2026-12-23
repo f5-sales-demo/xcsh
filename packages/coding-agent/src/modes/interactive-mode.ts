@@ -11,8 +11,9 @@ import {
 	Text,
 	TUI,
 	visibleWidth,
+	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
-import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
+import { isKeyRelease, isKeyRepeat, matchesKey } from "@f5-sales-demo/pi-tui/keys";
 import { hsvToRgb, logger, normalizePathForComparison, postmortem } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
 import { KeybindingsManager } from "../config/keybindings";
@@ -220,6 +221,9 @@ export class InteractiveMode implements InteractiveModeContext {
 	#eventBus?: EventBus;
 	#eventBusUnsubscribers: Array<() => void> = [];
 	#acceptingInput = false;
+	#startupInputReady?: Promise<void>;
+	#modelSetupInProgress = false;
+	#requireFreshEnter = false;
 	#startupSubmitNotice?: Text;
 	#startupGuidance?: StartupGuidance;
 
@@ -375,6 +379,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	async init(startupContext?: StartupContextGuidance, inputReady?: Promise<void>): Promise<void> {
 		if (this.isInitialized) return;
 
+		this.#startupInputReady = inputReady;
 		profileMark("init: start");
 		logger.time("InteractiveMode.init:keybindings");
 		this.keybindings = KeybindingsManager.create();
@@ -455,7 +460,13 @@ export class InteractiveMode implements InteractiveModeContext {
 				(keys.matches(data, "app.transcript.copy") && viewport.openCopy()) ||
 				(keys.matches(data, "app.transcript.activity") && viewport.focusActivity()) ||
 				(keys.matches(data, "app.tools.expand") && viewport.toggleFocused()) ||
-				viewport.navigate(data, !this.editor.getText() && !this.pendingImages.length);
+				viewport.navigate(
+					data,
+					!this.editor.getText() &&
+						!this.pendingImages.length &&
+						!this.#modelSetupInProgress &&
+						!this.#modelSetupAction(),
+				);
 			if (!handled) return;
 			this.ui.requestRender();
 			return { consume: true };
@@ -468,7 +479,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.ui.addChild(this.hookWidgetContainerAbove);
 		this.ui.addChild({
 			invalidate() {},
-			render: width => (this.editor.focused ? renderModelSetup(width, modelState()) : []),
+			render: width => (this.editor.focused ? this.#renderComposerModelSetup(width) : []),
 		});
 		this.ui.addChild(this.imageDraft);
 		this.ui.addChild(this.editorContainer);
@@ -477,6 +488,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		this.#inputController.setupKeyHandlers();
 		this.#inputController.setupEditorSubmitHandler();
+		this.editor.onInput = data => !this.editor.inlineQuestion && this.#handleModelSetupInput(data);
 		this.editor.onSubmitAttempt = () => {
 			if (!this.#startupSubmitNotice) {
 				this.#startupSubmitNotice = new Text(
@@ -517,11 +529,6 @@ export class InteractiveMode implements InteractiveModeContext {
 			}
 		}
 
-		const registry = this.session.modelRegistry;
-		void Promise.all([inputReady, this.session.startupModelReady ?? registry.awaitBackgroundRefresh()]).then(() => {
-			if (!this.isInitialized || this.session.isDisposing) return;
-			this.ui.requestRender();
-		});
 		if (ContextService.initialized) {
 			const onAuthStatusChange = () => {
 				this.updateEditorTopBorder();
@@ -603,6 +610,75 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (familyDiscovering) return { state: "discovering" };
 		if (familyProblem) return { state: "recover", problem: familyProblem, action: familyAction ?? "/model" };
 		return { state: "connect" };
+	}
+
+	#modelSetupAction(): "discovering" | "/login" | "/model" | undefined {
+		const { family, familyDiscovering, familyAction } = this.session.getModelPickerStatus();
+		if (family) return;
+		return familyDiscovering ? "discovering" : familyAction;
+	}
+
+	#renderComposerModelSetup(width: number): string[] {
+		const action = this.#modelSetupAction();
+		if (action === "discovering") return renderModelSetup(width, { state: "discovering" });
+		if (!action && !this.#modelSetupInProgress) return [];
+		const hint = this.#modelSetupInProgress
+			? "Checking model setup…"
+			: "Model setup required · Enter to reopen setup · Ctrl+D to quit";
+		return wrapTextWithAnsi(theme.fg("muted", hint), width);
+	}
+
+	#handleModelSetupInput(data: string): boolean {
+		const enter = matchesKey(data, "enter");
+		if (this.#modelSetupAction() || this.#modelSetupInProgress) {
+			this.#requireFreshEnter = true;
+			if (this.editor.isHandlingPaste(data) || isKeyRelease(data) || isKeyRepeat(data)) return true;
+			if (matchesKey(data, "ctrl+d")) this.handleCtrlD();
+			else if (enter) this.#openModelSetup();
+			return true;
+		}
+		if (enter && this.#requireFreshEnter) {
+			if (isKeyRepeat(data)) return true;
+			if (!isKeyRelease(data)) this.#requireFreshEnter = false;
+		}
+		return false;
+	}
+
+	#openModelSetup(): void {
+		const action = this.#modelSetupAction();
+		if (
+			!action ||
+			action === "discovering" ||
+			!this.#acceptingInput ||
+			!this.isInitialized ||
+			this.session.isDisposing ||
+			this.#modelSetupInProgress ||
+			!this.editor.focused ||
+			this.ui.hasOverlay()
+		)
+			return;
+		this.#modelSetupInProgress = true;
+		this.#requireFreshEnter = true;
+		const finish = () => {
+			this.#modelSetupInProgress = false;
+			this.ui.requestRender();
+		};
+		void this.#selectorController.showModelSetup(action, finish).catch(error => {
+			finish();
+			if (!this.session.isDisposing) this.showError(String(error));
+		});
+	}
+
+	async #finishStartupModelSetup(): Promise<void> {
+		await this.#startupInputReady;
+		const { session } = this;
+		if (!this.isInitialized || session.isDisposing) return;
+		const action = this.#modelSetupAction();
+		if (action === "discovering") await session.initializeModelFamily();
+		else if (!action) await (session.startupModelReady ?? session.modelRegistry.awaitBackgroundRefresh());
+		if (!this.isInitialized || session.isDisposing) return;
+		this.#openModelSetup();
+		this.ui.requestRender();
 	}
 
 	getModelPromptBlock(): string | undefined {
@@ -700,6 +776,9 @@ export class InteractiveMode implements InteractiveModeContext {
 			}
 			// Herdr announces idle from session_start. The input callback is already installed.
 			void this.session.extensionRunner?.emit({ type: "session_start" });
+			void this.#finishStartupModelSetup().catch(error => {
+				if (!this.session.isDisposing) this.showError(String(error));
+			});
 		}
 		return promise;
 	}
