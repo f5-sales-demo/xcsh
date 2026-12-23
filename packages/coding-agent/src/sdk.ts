@@ -671,6 +671,7 @@ const tenantWorkspaceNetworkTools = [
 	"domain_challenge_pending",
 	"xcsh_tenant_quotas",
 	"xcsh_console",
+	"xcsh_support",
 	"xc_configuration_guidance",
 	"tls_audit",
 ];
