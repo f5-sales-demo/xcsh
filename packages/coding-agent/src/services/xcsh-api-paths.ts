@@ -94,7 +94,7 @@ export function xcshPathname(path: string): string {
 	return xcshDisplayPath(path).replace(/\/+$/, "");
 }
 
-function normalizedOperationPath(path: string, base: string): string {
+export function normalizedOperationPath(path: string, base = "https://xcsh.invalid"): string {
 	const pathname = URL.parse(`${base}${path}`)?.pathname;
 	if (!pathname) return "";
 	// Decode ASCII escapes without depending on the validity of a namespace's UTF-8.

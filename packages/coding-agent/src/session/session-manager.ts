@@ -31,6 +31,7 @@ import type { MediaMessage } from "../media/types";
 import type { ImageDraftSnapshot } from "../modes/components/image-draft";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
 import { MANAGED_TENANT_WORKSPACE_LAYOUT, type TenantWorkspace } from "../services/tenant-workspace";
+import { legacySecurityEventArtifact, securityTelemetryRoute } from "../services/xcsh-security-telemetry";
 import { MAX_IMAGE_SOURCE_BYTES, normalizeImageAttachment } from "../utils/image-loading";
 import { ArtifactManager } from "./artifacts";
 import {
@@ -2807,7 +2808,10 @@ export class SessionManager {
 			const stat = await file.stat();
 			if (!stat.isFile() || (workspace && stat.nlink !== 1)) return undefined;
 			const text = await file.readFile("utf8");
-			return sessionId === this.#sessionId ? text : undefined;
+			if (sessionId !== this.#sessionId) return undefined;
+			return artifact.endsWith(".xcsh_api.log") && this.#isSecurityEventArtifact(id)
+				? legacySecurityEventArtifact(text)
+				: text;
 		} catch (error) {
 			const code = (error as NodeJS.ErrnoException).code;
 			if (workspace && (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP")) return undefined;
@@ -2815,6 +2819,18 @@ export class SessionManager {
 		} finally {
 			await file?.close();
 		}
+	}
+
+	#isSecurityEventArtifact(id: string): boolean {
+		return this.#fileEntries.some(entry => {
+			if (entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.toolName !== "xcsh_api")
+				return false;
+			const details = entry.message.details;
+			if (details?.meta?.truncation?.artifactId !== id) return false;
+			const path =
+				details.resolvedPath ?? (typeof details.url === "string" ? URL.parse(details.url)?.pathname : undefined);
+			return typeof path === "string" && securityTelemetryRoute(path)?.route.includes("events") === true;
+		});
 	}
 
 	/** The source that set the session name: "user" (manual /rename or RPC) or "auto" (generated title). */

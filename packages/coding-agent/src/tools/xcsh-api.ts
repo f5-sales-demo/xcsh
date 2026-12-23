@@ -68,6 +68,24 @@ import {
 import { readXcshRequestTrace, type XcshRequestTrace, xcshReadJsonBody } from "../services/xcsh-request-trace";
 import { fetchScim, httpsOrigin, isScimPath, scimReadUrl, scimStatusGuidance } from "../services/xcsh-scim";
 import {
+	countLabel,
+	projectSecurityEvents,
+	projectSecurityMetrics,
+	recordSecurityEventCursor,
+	SECURITY_EVENT_COLUMNS,
+	SECURITY_METRIC_AUDIT_COVERAGE,
+	SECURITY_METRIC_COLUMNS,
+	SECURITY_PREVIEW_LIMIT,
+	type SecurityEventPage,
+	type SecurityMetrics,
+	securityEventCoverage,
+	securityRequestEvidence,
+	securityTelemetryRoute,
+	securityTelemetryRows,
+	takeSecurityEventCursor,
+	validateSecurityMetricLabels,
+} from "../services/xcsh-security-telemetry";
+import {
 	formatTelemetryWatch,
 	type TelemetryWatchResult,
 	validateTelemetryWatch,
@@ -85,7 +103,7 @@ import {
 	requestsAutomaticCertificate,
 } from "./xcsh-api-certificate";
 import { consoleRowLimit, consoleRows, publishConsoleCard, withConsoleRows } from "./xcsh-api-console";
-import { parseApiJson, xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
+import { apiFields, parseApiJson, xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
 import { XcApiReadScope } from "./xcsh-api-read-scope";
 import { type MutationReadback, mutationReadbackTarget } from "./xcsh-api-readback";
 import { checkImmutableMutation } from "./xcsh-api-replacement";
@@ -165,6 +183,12 @@ function loadAllowedNamespaceTypes(domain?: string): ReadonlySet<NamespaceType> 
 }
 
 const xcshApiSchema = Type.Object({
+	securityEventContinuation: Type.Optional(
+		Type.String({
+			description:
+				"Get the next security events page. Use only method POST and the latest xcsh continuation handle.",
+		}),
+	),
 	certificateRepairProposalId: Type.Optional(
 		Type.String({
 			description: "Apply one exact certificate repair after fresh human confirmation. Use only with method PUT.",
@@ -377,9 +401,19 @@ export interface XcshApiToolDetails {
 	trace?: XcshRequestTrace;
 	audit?: XcshAuditHistory;
 	auditContinuation?: XcshAuditContinuation;
+	securityEvents?: SecurityEventPage;
+	securityMetrics?: SecurityMetrics;
+	securityQueryError?: string;
 }
 
 type XcshApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
+
+type SecurityExecution = {
+	owner?: ReturnType<NonNullable<ToolSession["getSessionManager"]>>;
+	sessionId?: string;
+	snapshot: ContextExecutionSnapshot;
+	next?: ReturnType<typeof takeSecurityEventCursor>;
+};
 
 const BATCH_CACHE_VERSION = 5;
 const BATCH_CACHE_DIR = path.join(os.tmpdir(), "xcsh", `batch-cache-v${BATCH_CACHE_VERSION}`);
@@ -1321,8 +1355,10 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const admitted = currentContextExecution() !== undefined;
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		const scope = this.#readScope;
-		const consoleOwner = this.session.hasUI ? this.session.getSessionManager?.() : undefined;
+		const sessionOwner = this.session.getSessionManager?.();
+		const consoleOwner = this.session.hasUI ? sessionOwner : undefined;
 		const consoleSession = consoleOwner?.getSessionId();
+		const sessionId = sessionOwner?.getSessionId();
 		const console = consoleOwner ? consoleContext(snapshot) : undefined;
 		const env = snapshot.environment;
 		if (params.certificateRepairProposalId !== undefined) {
@@ -1423,6 +1459,30 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return runWithContextExecution(snapshot, async () => {
 			const validate = admitted || snapshot.delegatedTenant !== undefined;
 			const relativeWindow = lastHourAuditWindow(this.session.getActiveHumanInput?.());
+			if (params.securityEventContinuation !== undefined) {
+				const { securityEventContinuation, method, ...options } = params;
+				if (method !== "POST" || Object.values(options).some(value => value !== undefined))
+					return this.#errorResult("Use only method POST and securityEventContinuation to fetch the next page.");
+				const next =
+					sessionOwner && takeSecurityEventCursor(sessionOwner, securityEventContinuation, this.session.settings);
+				if (!next)
+					return this.#errorResult(
+						"Security event continuation is expired or unavailable in this session and context. Start a fresh query.",
+					);
+				return this.#maskOutput(
+					await this.#execute(
+						{
+							method,
+							path: next.path,
+							payload: { namespace: next.namespace, scroll_id: next.provider },
+							fresh: true,
+						},
+						validate,
+						signal,
+						{ security: { owner: sessionOwner, sessionId, snapshot, next } },
+					),
+				);
+			}
 			if (params.watch !== undefined) {
 				const { watch, method, contextName, ...options } = params;
 				if (method !== "POST" || Object.values(options).some(value => value !== undefined))
@@ -1514,6 +1574,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					controller && signal ? AbortSignal.any([controller.signal, signal]) : (controller?.signal ?? signal);
 				result = await this.#execute(params, validate, readSignal, {
 					requiresTypedAudit: relativeWindow !== undefined,
+					security: { owner: sessionOwner, sessionId, snapshot },
 				});
 			} finally {
 				if (controller) this.#pendingScopedReads.delete(toolCallId);
@@ -1563,6 +1624,105 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			}
 			return this.#maskOutput(result);
 		});
+	}
+
+	async #securityResult(
+		details: XcshApiToolDetails,
+		ok: boolean,
+		execution: SecurityExecution,
+		target: NonNullable<ReturnType<typeof securityTelemetryRoute>>,
+		payload: unknown,
+		raw: string,
+	): Promise<XcshApiResult> {
+		const { owner, sessionId, snapshot, next } = execution;
+		const active = () =>
+			owner?.getSessionId() === sessionId && isUnchangedConsoleExecution(this.session.settings, snapshot);
+		if (!active()) return this.#errorResult("Security telemetry scope changed during the request.", details);
+		if (!ok) {
+			const invalidWindow = reversedTelemetryTimeRange(JSON.stringify(payload));
+			const guidance = invalidWindow
+				? "Set start_time at or before end_time."
+				: this.#statusGuidance(details, snapshot.delegatedTenant !== undefined);
+			const message = [`Security telemetry query failed (HTTP ${details.status}).`, guidance]
+				.filter(Boolean)
+				.join(" ");
+			return this.#errorResult(message, { ...details, securityQueryError: message });
+		}
+		const body = apiFields(parseApiJson(raw));
+		const request = next?.request ?? securityRequestEvidence(details.resolvedPath ?? "", payload);
+		if (target.route === "metrics") {
+			const report = projectSecurityMetrics(body);
+			if (!report) return this.#errorResult("Security metrics series are unavailable in the response.", details);
+			details.securityMetrics = { ...report, request };
+			return {
+				details,
+				content: [
+					{
+						type: "text",
+						text: [
+							`Security metrics · ${countLabel(report.series)} series · ${countLabel(report.points)} points`,
+							`Returned step: ${report.step ?? "Unavailable"}`,
+							...(report.undecodable ? [`Undecodable entries: ${countLabel(report.undecodable)}`] : []),
+							securityTelemetryRows(SECURITY_METRIC_COLUMNS, report.rows),
+							SECURITY_METRIC_AUDIT_COVERAGE,
+						]
+							.filter(Boolean)
+							.join("\n"),
+					},
+				],
+			};
+		}
+		const page = projectSecurityEvents(body, next);
+		if (page.returned === undefined)
+			return this.#errorResult("Security event records are unavailable in the response.", details);
+		const rows = page.rows.slice(0, SECURITY_PREVIEW_LIMIT);
+		const artifactId =
+			owner && sessionId && page.rows.length
+				? await owner
+						.saveArtifact(
+							this.#maskOutput(securityTelemetryRows(SECURITY_EVENT_COLUMNS, page.rows)),
+							"xcsh-security-events",
+						)
+						.catch(() => undefined)
+				: undefined;
+		if (!active()) return this.#errorResult("Security telemetry scope changed during the request.", details);
+		const artifactUrl =
+			artifactId && sessionId ? `artifact://${artifactId}?session=${encodeURIComponent(sessionId)}` : undefined;
+		const provider = body?.scroll_id;
+		const continuation =
+			owner && sessionId && (target.route === "events" || next) && typeof provider === "string" && provider
+				? recordSecurityEventCursor(owner, {
+						sessionId,
+						snapshot,
+						path: next?.path ?? `${details.resolvedPath?.replace(/\/+$/, "")}/scroll`,
+						namespace: target.namespace,
+						request,
+						matching: page.matching,
+						seen: (next?.seen ?? 0) + page.returned,
+						provider,
+					})
+				: undefined;
+		details.securityEvents = { ...page, rows, request, artifactUrl, continuation };
+		return {
+			details,
+			content: [
+				{
+					type: "text",
+					text: [
+						`Security events · ${securityEventCoverage(page)}`,
+						...(page.undecodable ? [`Undecodable rows: ${countLabel(page.undecodable)}`] : []),
+						securityTelemetryRows(SECURITY_EVENT_COLUMNS, rows),
+						...(artifactUrl ? [`Complete redacted page: ${artifactUrl}`] : []),
+						...(continuation
+							? [`Next page: use securityEventContinuation ${continuation} only on request.`]
+							: []),
+						...(next && details.scope ? [formatXcshRequestScope(details.scope)] : []),
+					]
+						.filter(Boolean)
+						.join("\n"),
+				},
+			],
+		};
 	}
 
 	async #executeScim(params: XcshApiParams, signal?: AbortSignal): Promise<XcshApiResult> {
@@ -1749,7 +1909,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		params: XcshApiParams,
 		validateAdmitted: boolean,
 		signal?: AbortSignal,
-		execution?: { requiresTypedAudit?: boolean; literalWatch?: boolean },
+		execution?: { requiresTypedAudit?: boolean; literalWatch?: boolean; security?: SecurityExecution },
 	): Promise<XcshApiResult> {
 		const effectivePaths = params.paths?.filter(p => p.trim().length > 0);
 		const requestPaths = effectivePaths?.length ? effectivePaths : params.path ? [params.path] : [];
@@ -1855,6 +2015,47 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				);
 			}
 		}
+		const securityExecution = execution?.security;
+		const securityRoute = securityExecution && securityTelemetryRoute(resolvePath(params.path ?? ""));
+		if (securityExecution) {
+			const blockSecurity = (message: string, requestedPath: string): XcshApiResult => {
+				const resolvedPath = xcshDisplayPath(requestedPath);
+				return this.#errorResult(message, {
+					method: params.method,
+					url: apiBase + resolvedPath,
+					resolvedPath,
+					status: 0,
+					requestId: "",
+					securityQueryError: message,
+				});
+			};
+			for (const path of requestPaths) {
+				const requested = resolvePath(path);
+				const target = securityTelemetryRoute(requested);
+				if (!target) continue;
+				if (effectivePaths?.length || params.method !== "POST")
+					return blockSecurity(
+						"Use a single POST security telemetry query. Use an xcsh continuation for more events.",
+						requested,
+					);
+				if (target.route === "events/scroll" && !securityExecution.next)
+					return blockSecurity("Use securityEventContinuation with the handle from the last page.", requested);
+				if (securityExecution.next) continue;
+				const raw = this.#contextEnv.resolvePayloadVars(JSON.stringify(params.payload ?? null));
+				const body = apiFields(parseApiJson(raw));
+				if (params.payload != null && !body)
+					return blockSecurity("Supply the security telemetry payload as a JSON object.", requested);
+				if (target.route !== "metrics") {
+					const query = URL.parse(requested, "https://xcsh.invalid")?.searchParams;
+					const pagingFields = ["scroll_id", "sort_values", "last_sort_values", "cursor"];
+					if (pagingFields.some(field => Object.hasOwn(body ?? {}, field) || query?.has(field)))
+						return blockSecurity("Use securityEventContinuation with the handle from the last page.", requested);
+					continue;
+				}
+				const issue = validateSecurityMetricLabels(body);
+				if (issue) return blockSecurity(issue, requested);
+			}
+		}
 		if (params.contextName !== undefined && validateAdmitted) {
 			const result = tenant
 				? await validateDelegatedNamespaces(new URL(apiBase).origin, apiToken, tenant, { timeoutMs: 5000 })
@@ -1954,7 +2155,11 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 		const url = `${apiBase}${resolvedPath}`;
 		const resolvedDisplayPath = xcshDisplayPath(resolvedPath);
-		const query = xcshQueryKind(params.method, resolvedDisplayPath);
+		const query = securityRoute
+			? securityRoute.route === "metrics"
+				? "metrics"
+				: "events"
+			: xcshQueryKind(params.method, resolvedDisplayPath);
 		const scope = xcshRequestScope(admitted, [resolvedPath]);
 		const requestId = crypto.randomUUID();
 		const headers: Record<string, string> = {
@@ -1968,7 +2173,9 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			method: params.method,
 			headers,
 			signal: fetchSignal,
-			...((execution?.literalWatch || (params.method !== "GET" && !query)) && { redirect: "manual" }),
+			...((securityRoute || execution?.literalWatch || (params.method !== "GET" && !query)) && {
+				redirect: "manual",
+			}),
 		};
 
 		let resolvedPayload: string | undefined;
@@ -1980,6 +2187,15 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			const resolved = execution?.literalWatch ? payloadJson : this.#contextEnv.resolvePayloadVars(payloadJson);
 			init.body = resolved;
 			resolvedPayload = resolved;
+		}
+		const securityPayload = securityRoute ? apiFields(parseApiJson(resolvedPayload ?? "")) : undefined;
+		if (securityRoute?.route === "events" && securityExecution?.owner && (!resolvedPayload || securityPayload)) {
+			headers["Content-Type"] = "application/json";
+			init.body = JSON.stringify({
+				...securityPayload,
+				scroll: securityPayload?.scroll ?? true,
+				search_after: undefined,
+			});
 		}
 		const auditPath =
 			params.method === "POST"
@@ -2002,7 +2218,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 
 		const startMs = performance.now();
 		const requestDetails = {
-			url,
+			url: securityRoute ? apiBase + resolvedDisplayPath : url,
 			method: params.method,
 			requestId,
 			contextName: this.#contextEnv.getContextName(),
@@ -2328,6 +2544,20 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			});
 			const durationMs = Math.round(performance.now() - startMs);
 			const contentType = response.headers.get("content-type") ?? "";
+			if (securityRoute && securityExecution) {
+				return await this.#securityResult(
+					{
+						...requestDetails,
+						status: response.status,
+						durationMs,
+					},
+					response.ok,
+					securityExecution,
+					securityRoute,
+					securityPayload,
+					raw,
+				);
+			}
 			let bodyText = raw;
 			if (contentType.includes("application/json")) {
 				try {
@@ -2511,6 +2741,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			return result;
 		} catch (err) {
 			const durationMs = Math.round(performance.now() - startMs);
+			if (securityRoute)
+				return this.#errorResult(
+					signal?.aborted
+						? "Security telemetry request cancelled."
+						: "Security telemetry request failed before an HTTP response.",
+					{ ...requestDetails, status: 0, durationMs },
+				);
 			const loadBalancer = params.method === "GET" && namedHttpLoadBalancer(resolvedPath);
 			const detail = {
 				...requestDetails,
