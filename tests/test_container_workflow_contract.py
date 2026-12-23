@@ -9,6 +9,12 @@ import textwrap
 import unittest
 from pathlib import Path
 
+from scripts.container.check_lint_runner_routes import (
+    LINKED_ISSUE_ROUTE,
+    RUNNER_INPUTS,
+    route_errors,
+)
+
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "container.yml"
 
@@ -114,21 +120,58 @@ class ContainerWorkflowContractTests(unittest.TestCase):
             block = workflow.split(step, 1)[1].split("      - name:", 1)[0]
             self.assertIn("GH_TOKEN: ${{ github.token }}", block)
 
-    def test_linked_issue_job_uses_hosted_route(self) -> None:
-        runner = (ROOT / "scripts/tdd-docker.sh").read_text(encoding="utf-8")
-        workflow = (ROOT / ".github/workflows/super-linter.yml").read_text(
-            encoding="utf-8"
-        )
-        linked_issue = job_block(workflow, "linked-issue", "lint")
-        expected_route = (
-            "github.repository == 'f5-sales-demo/xcsh' && "
-            "'ubuntu-latest' || 'managed-socketless'"
-        )
-        self.assertIn(
-            "assert_job_route .github/workflows/super-linter.yml linked-issue", runner
-        )
-        self.assertIn(expected_route, runner)
-        self.assertIn(f"runs-on: ${{{{ {expected_route} }}}}", linked_issue)
+    def test_super_linter_workflow_uses_exact_runner_routes(self) -> None:
+        self.assertEqual(route_errors(ROOT / ".github/workflows/super-linter.yml"), [])
+
+    def test_super_linter_runner_routes_accept_inline_and_folded_yaml(self) -> None:
+        def scalar(expression: str, indent: str, *, folded: bool) -> str:
+            if not folded:
+                return expression
+            return ">-\n" + indent + expression.replace(" && ", "\n" + indent + "&& ")
+
+        with tempfile.TemporaryDirectory() as directory:
+            workflow = Path(directory) / "super-linter.yml"
+            for folded in (False, True):
+                with self.subTest(folded=folded):
+                    linked_issue = scalar(LINKED_ISSUE_ROUTE, "      ", folded=folded)
+                    inputs = "".join(
+                        f"      {field}: {scalar(expression, '        ', folded=folded)}\n"
+                        for field, expression in RUNNER_INPUTS
+                    )
+                    source = (
+                        "jobs:\n"
+                        f"  linked-issue:\n    runs-on: {linked_issue}\n"
+                        f"  lint:\n    with:\n{inputs}"
+                        f"  lint-xcsh:\n    with:\n{inputs}"
+                    )
+                    workflow.write_text(source, encoding="utf-8")
+                    self.assertEqual(route_errors(workflow), [])
+
+                    for invalid, field in (
+                        (
+                            source.replace("'ubuntu-latest'", "'xcsh-socketless'"),
+                            "jobs.linked-issue.runs-on",
+                        ),
+                        (
+                            source.replace(
+                                "'xcsh-container-build'", "'xcsh-socketless'", 1
+                            ),
+                            "jobs.lint.with.container_build_runner_label",
+                        ),
+                        (
+                            source.replace("  lint-xcsh:", "  other-job:"),
+                            "jobs.lint-xcsh.with.socketless_runner_label",
+                        ),
+                    ):
+                        workflow.write_text(invalid, encoding="utf-8")
+                        errors = route_errors(workflow)
+                        self.assertTrue(
+                            any(
+                                error.startswith(f"{field} must use ")
+                                for error in errors
+                            ),
+                            errors,
+                        )
 
     def test_build_time_discovery_uses_ephemeral_token_mount(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
