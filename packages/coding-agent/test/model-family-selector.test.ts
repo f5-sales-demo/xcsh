@@ -159,3 +159,12 @@ test("a compact failed review exposes its reason and login recovery", async () =
 	h.selector.handleInput("\x0c");
 	expect(h.onLogin).toHaveBeenCalledOnce();
 });
+
+test("Abliteration opens one curated review from the provider or login handoff", async () => {
+	const h = setup(["abliteration"], "abliteration");
+	await Bun.sleep(0);
+	expect(h.providers.map(provider => provider.id)).toEqual(["abliteration"]);
+	expect(h.prepare).toHaveBeenCalledWith("abliteration/abliteration");
+	h.selector.handleInput("\x1b");
+	expect(h.apply).not.toHaveBeenCalled();
+});

@@ -272,14 +272,14 @@
       "022bd6af"
     ],
     "packages/coding-agent/src/modes/components/model-family-selector.ts": [
-      "d8a44c1f",
-      "a6318ca8",
-      "dd7ebbc7",
-      "4332294d",
-      "acff37c6",
-      "0e408e79",
-      "c5a624cf",
-      "38319bea"
+      "457ab11a",
+      "9361bef6",
+      "6ff43ef7",
+      "3de17139",
+      "22d22785",
+      "7d0be3ab",
+      "4948efc7",
+      "56ad472c"
     ],
     "packages/coding-agent/src/modes/components/model-selector.ts": [
       "0584e2c0",
@@ -1563,25 +1563,25 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 149,
+      "line": 150,
       "sink": "selectorFrame",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 155,
+      "line": 156,
       "sink": "selectorRow",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 191,
+      "line": 192,
       "sink": "selectorFrame",
       "entry": "model-family-provider-choices"
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 197,
+      "line": 198,
       "sink": "selectorProse",
       "entry": "model-family-provider-choices"
     },

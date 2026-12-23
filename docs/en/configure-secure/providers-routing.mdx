@@ -30,8 +30,9 @@ the key against the project catalog. You can also set `ABLITERATION_API_KEY` or 
 `ABLIT_KEY`. When both are set, xcsh uses `ABLITERATION_API_KEY`. `/logout abliteration` removes
 the stored key. Clear the environment variables separately if you configured them.
 
-Use an exact headless model selector for Abliteration. Chat Completions is the standard connection.
-Responses provides OpenAI Responses compatibility. Messages provides native web fetch and input-token counting.
+Open **Abliteration** in `/model` to review the project's qualified Chat Completions assignments.
+Use an exact headless model selector for the Responses and Messages connections. Messages
+supports native web fetch and input-token counting.
 
 The three current models below passed live checks on all three routes. [Abliteration model catalog](https://docs.abliteration.ai/models)
 
@@ -71,7 +72,7 @@ Run `xcsh --list-models <PROVIDER>`, then pass one returned name to `--model`. E
 
 Open `/model` or press Ctrl+L. The picker shows your current and saved default families.
 Select **LiteLLM** to review Anthropic or OpenAI, or **ChatGPT Plus/Pro** to review its OpenAI
-family. The welcome line shows the committed family and connection. Use **Open /login** to
+family. Select **Abliteration** for the project's Chat Completions family. The welcome line shows the committed family and connection. Use **Open /login** to
 add or reconnect a provider.
 
 Choose **Apply to this conversation and save as default** after reviewing the model assignments.
@@ -89,6 +90,8 @@ namespace prompts one question before xcsh reads the resource.
 - **OpenAI · LiteLLM** assigns Luna, Terra, and Sol to utility, balanced, and frontier.
 - **OpenAI · ChatGPT Plus/Pro** uses the signed-in subscription. Sol is the approved default.
   The preview shows when an optional assignment uses that default.
+- **Abliteration · Chat Completions** uses Flash for utility, Flash v2 for balanced turns and images,
+  and Large v2 for comparisons and text-only planning.
 
 If a LiteLLM preview identifies an unqualified tier, run
 `xcsh models audit --provider litellm --model MODEL_ID` and check the routes again.

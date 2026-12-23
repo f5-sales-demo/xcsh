@@ -205,6 +205,7 @@ import {
 	projectHolmesReadEvidence,
 } from "../routing/holmes-reads";
 import {
+	ABLITERATION_FAMILY_ID,
 	completeFamilyReview,
 	MODEL_FAMILIES,
 	MODEL_FAMILY_IDS,
@@ -2458,7 +2459,10 @@ export class AgentSession {
 		const previousPreference = this.settings.inspectScopes("routing.defaultModelFamily").userValue;
 		const previousEditMode = this.#resolveActiveEditMode();
 		const target = models.balanced;
-		const thinking = this.#resolveTargetThinkingLevel(target, ThinkingLevel.Medium);
+		const thinking = this.#resolveTargetThinkingLevel(
+			target,
+			family === ABLITERATION_FAMILY_ID ? ThinkingLevel.High : ThinkingLevel.Medium,
+		);
 		const state = { modelFamily: selection };
 		let modelChanged = false;
 		try {
@@ -2602,7 +2606,12 @@ export class AgentSession {
 					await refreshProvider(provider);
 					const committed = resolveCommittedFamily(registry, existing);
 					const target = committed?.models.balanced;
-					if (target && (await registry.getApiKey(target, this.sessionId)) && current()) {
+					const authorized =
+						target &&
+						(existing.id === ABLITERATION_FAMILY_ID
+							? await registry.getAbliterationCatalogBinding(target, this.sessionId)
+							: await registry.getApiKey(target, this.sessionId));
+					if (target && authorized && current()) {
 						await this.#useHolmesModel(target, "balanced", current);
 						if (current()) {
 							this.#familyReady = true;
@@ -4895,6 +4904,19 @@ export class AgentSession {
 			const family = this.#activeModelFamily();
 			const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
 			if (family && !committed) throw new Error("The selected family is unavailable. Review /model.");
+			const abliteration = family?.id === ABLITERATION_FAMILY_ID;
+			if (
+				abliteration &&
+				committed &&
+				!(await this.#modelRegistry.getAbliterationCatalogBinding(committed.models.balanced, this.sessionId))
+			) {
+				if (!this.#isPromptCurrent(generation)) return;
+				this.#familyReady = false;
+				this.#familyProblem = "The Abliteration project credential changed.";
+				this.#familyAction = "/model";
+				this.#emit({ type: "model_family_changed" });
+				throw new ModelFamilyRequiredError("The Abliteration project credential changed. Review /model.");
+			}
 			let classifierModel: string | undefined;
 			const holmes =
 				humanQuestion && !nativeRead && committed
@@ -4914,13 +4936,35 @@ export class AgentSession {
 					: undefined;
 			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
 			if (family && committed) {
+				const hasImages =
+					!!options?.images?.length ||
+					(abliteration &&
+						this.messages.some(
+							message =>
+								"content" in message &&
+								Array.isArray(message.content) &&
+								message.content.some(part => part.type === "image"),
+						));
+				const planMode = !!(this.#planModeState?.enabled || options?.beforeAdmission);
 				const tier =
-					this.#planModeState?.enabled || options?.beforeAdmission
-						? "frontier"
-						: holmesAnswerTier(holmes?.plan.recipe, expandedText, !!options?.images?.length);
-				const preferred = this.#planModeState?.enabled ? committed.plan : committed.models[tier];
+					hasImages && abliteration
+						? "balanced"
+						: planMode
+							? "frontier"
+							: holmesAnswerTier(holmes?.plan.recipe, expandedText, hasImages);
+				const preferred = planMode && tier === "frontier" ? committed.plan : committed.models[tier];
 				const current = () => this.#isPromptCurrent(generation) && !options?.signal?.aborted;
-				const selected = await this.#selectHolmesAnswer(preferred, committed.models.balanced, tier, current);
+				const estimate = abliteration ? this.#estimateContextTokens().tokens : 0;
+				const eligible = (model: Model) =>
+					(!hasImages || model.input.includes("image")) &&
+					(!estimate || estimate + Math.min(model.maxTokens, 8192) <= getModelEffectiveContextWindow(model));
+				const selected = await this.#selectHolmesAnswer(
+					preferred,
+					committed.models.balanced,
+					tier,
+					current,
+					eligible,
+				);
 				if (!selected || !current()) return;
 				this.sessionManager.appendCustomEntry("holmes_turn", {
 					family: family.id,
@@ -5437,7 +5481,13 @@ export class AgentSession {
 						systemPrompt: HOLMES_ROUTE_PROMPT,
 						messages: [{ role: "user", content: JSON.stringify({ question }), timestamp: Date.now() }],
 					},
-					{ apiKey, maxTokens: 350, signal: cancellation, maxRetries: 0 },
+					{
+						apiKey,
+						maxTokens: 350,
+						signal: cancellation,
+						maxRetries: 0,
+						reasoning: toReasoningEffort(resolveThinkingLevelForModel(model, ThinkingLevel.Low)),
+					},
 				);
 				const response = await stream.result();
 				recordRoutingBenchmark({
@@ -6627,7 +6677,7 @@ export class AgentSession {
 			model,
 			{
 				utility: ThinkingLevel.Low,
-				balanced: ThinkingLevel.Medium,
+				balanced: model.provider === "abliteration" ? ThinkingLevel.High : ThinkingLevel.Medium,
 				frontier: ThinkingLevel.High,
 			}[tier],
 		);
@@ -6643,15 +6693,26 @@ export class AgentSession {
 		}
 	}
 
-	async #selectHolmesAnswer(preferred: Model, balanced: Model, tier: RoutingTier, current: () => boolean) {
+	async #selectHolmesAnswer(
+		preferred: Model,
+		balanced: Model,
+		tier: RoutingTier,
+		current: () => boolean,
+		eligible: (model: Model) => boolean,
+	) {
 		const authorized = (model: Model) => this.#modelRegistry.getApiKey(model, this.sessionId).catch(() => undefined);
-		const model = (await authorized(preferred))
-			? preferred
-			: preferred !== balanced && (await authorized(balanced))
-				? balanced
-				: undefined;
+		const model =
+			eligible(preferred) && (await authorized(preferred))
+				? preferred
+				: preferred !== balanced && eligible(balanced) && (await authorized(balanced))
+					? balanced
+					: undefined;
 		if (!current()) return;
-		if (!model) throw new Error("The selected family could not authorize an answer model. Review /model.");
+		if (!model) {
+			if (!eligible(preferred) && !eligible(balanced))
+				throw new Error("No qualified answer model can fit this conversation. Compact it or review /model.");
+			throw new Error("The selected family could not authorize an answer model. Review /model.");
+		}
 		const effectiveTier = model !== preferred || (tier === "utility" && model === balanced) ? "balanced" : tier;
 		await this.#useHolmesModel(model, effectiveTier, current);
 		return { model, tier: effectiveTier };
@@ -8458,7 +8519,10 @@ export class AgentSession {
 			const balanced = resolveCommittedFamily(this.#modelRegistry, family)?.models.balanced;
 			if (!balanced || (this.model && modelsAreEqual(this.model, balanced))) return false;
 			const current = this.#modelChangeGuard(true);
-			const key = await this.#modelRegistry.getApiKey(balanced, this.sessionId).catch(() => undefined);
+			const key = await (family.id === ABLITERATION_FAMILY_ID
+				? this.#modelRegistry.getAbliterationCatalogBinding(balanced, this.sessionId)
+				: this.#modelRegistry.getApiKey(balanced, this.sessionId)
+			).catch(() => undefined);
 			if (!key || !current()) return false;
 			await this.#useHolmesModel(balanced, "balanced", current);
 			if (!current()) return false;

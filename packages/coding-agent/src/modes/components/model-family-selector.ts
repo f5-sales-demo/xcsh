@@ -1,6 +1,7 @@
 import { Container, matchesKey, type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { LITELLM_MODEL_FAMILIES } from "../../routing/litellm-family";
 import {
+	ABLITERATION_FAMILY_ID,
 	completeFamilyReview,
 	isLiteLLMFamily,
 	type listModelFamilyProviders,
@@ -203,7 +204,7 @@ export class ModelFamilySelectorComponent extends Container {
 	#assignmentDetails(id: ModelFamilyId, review: ModelFamilyReview | undefined): string[] {
 		if (!review) return [];
 		const tasks = {
-			balanced: "Balanced · Lookups",
+			balanced: id === ABLITERATION_FAMILY_ID ? "Balanced · Lookups and images" : "Balanced · Lookups",
 			utility: "Utility · Classification and brief answers",
 			frontier: "Frontier · Comparisons and planning",
 		};

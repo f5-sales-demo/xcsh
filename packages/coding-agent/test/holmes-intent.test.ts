@@ -3,7 +3,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StreamFn } from "@f5-sales-demo/pi-agent-core";
-import { type AssistantMessage, getBundledModel, type Model, type ToolResultMessage } from "@f5-sales-demo/pi-ai";
+import {
+	ABLITERATION_ROUTES,
+	type AssistantMessage,
+	getBundledModel,
+	type Model,
+	type ToolResultMessage,
+} from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
@@ -13,7 +19,7 @@ import {
 	holmesIntentContext,
 	resumeHolmesIntent,
 } from "../src/routing/holmes-intent";
-import type { ModelFamilyId } from "../src/routing/model-families";
+import { ABLITERATION_FAMILY_ID, type ModelFamilyId, reviewModelFamily } from "../src/routing/model-families";
 import { createAgentSession } from "../src/sdk";
 import { captureNextContextExecution } from "../src/services/context-execution";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -35,19 +41,33 @@ const familyIds = {
 	"litellm/anthropic": { utility: "claude-haiku-5-5", balanced: "claude-sonnet-5-5", frontier: "claude-opus-5-5" },
 	"litellm/openai": { utility: "gpt-6-luna", balanced: "gpt-5.6-terra", frontier: "gpt-6.2-sol" },
 	"openai-codex/openai": { utility: "gpt-6-luna", balanced: "gpt-6.2-sol", frontier: "gpt-6.2-sol" },
+	[ABLITERATION_FAMILY_ID]: {
+		utility: "abliterated-model-large-flash",
+		balanced: "abliterated-model-large-flash-v2",
+		frontier: "abliterated-model-large-v2",
+	},
 } satisfies Record<ModelFamilyId, Record<string, string>>;
 
 function enableFamily(registry: ModelRegistry, family: ModelFamilyId) {
 	const ids = familyIds[family];
 	const provider =
-		family === "litellm/anthropic" ? "anthropic" : family === "litellm/openai" ? "litellm" : "openai-codex";
-	const baseUrl = "https://fixture.example.test";
+		family === ABLITERATION_FAMILY_ID
+			? "abliteration"
+			: family === "litellm/anthropic"
+				? "anthropic"
+				: family === "litellm/openai"
+					? "litellm"
+					: "openai-codex";
+	const baseUrl =
+		provider === "abliteration" ? ABLITERATION_ROUTES.abliteration.baseUrl : "https://fixture.example.test";
 	const api =
-		family === "litellm/anthropic"
-			? "anthropic-messages"
-			: family === "litellm/openai"
-				? "openai-responses"
-				: "openai-codex-responses";
+		provider === "abliteration"
+			? ABLITERATION_ROUTES.abliteration.api
+			: family === "litellm/anthropic"
+				? "anthropic-messages"
+				: family === "litellm/openai"
+					? "openai-responses"
+					: "openai-codex-responses";
 	const tiers = Object.fromEntries(
 		Object.entries(ids).map(([tier, id]) => [
 			tier,
@@ -57,6 +77,7 @@ function enableFamily(registry: ModelRegistry, family: ModelFamilyId) {
 				baseUrl,
 				api,
 				id,
+				...(provider === "abliteration" && { input: tier === "frontier" ? ["text"] : ["text", "image"] }),
 				litellmAudit: { capability: "agent", credential: "synthetic", expiresAt: Date.now() + 60_000 },
 			} satisfies Model,
 		]),
@@ -72,6 +93,7 @@ function enableFamily(registry: ModelRegistry, family: ModelFamilyId) {
 					...access(id),
 					configured: true,
 					selectable: true,
+					catalogFreshness: "fresh",
 					credentialSource: provider === "openai-codex" ? "stored-oauth" : "runtime",
 				}
 			: access(id),
@@ -79,6 +101,7 @@ function enableFamily(registry: ModelRegistry, family: ModelFamilyId) {
 	vi.spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
 	vi.spyOn(registry, "getAvailable").mockReturnValue([...regular, ...Object.values(tiers)]);
 	vi.spyOn(registry, "getApiKey").mockResolvedValue("synthetic-key");
+	vi.spyOn(registry, "getAbliterationCatalogBinding").mockResolvedValue("synthetic-binding");
 	vi.spyOn(registry, "getProviderDiscoveryState").mockReturnValue({
 		provider,
 		status: "ok",
@@ -265,6 +288,7 @@ describe("Holmes initial intent", () => {
 		auth.setRuntimeApiKey("anthropic", "synthetic-key");
 		auth.setRuntimeApiKey("litellm", "synthetic-key");
 		auth.setRuntimeApiKey("openai-codex", "synthetic-key");
+		auth.setRuntimeApiKey("abliteration", "synthetic-key");
 		const requests: string[] = [];
 		const server = Bun.serve({
 			hostname: "127.0.0.1",
@@ -314,11 +338,7 @@ describe("Holmes initial intent", () => {
 					})
 				).session;
 			session = await open(SessionManager.create(cwd, join(cwd, "sessions")));
-			await session.applyModelFamily(
-				family,
-				{ models: tiers, ...(family === "openai-codex/openai" && { plan: tiers.frontier, fallback: [] }) },
-				false,
-			);
+			await session.applyModelFamily(family, await reviewModelFamily(registry, session.sessionId, family), false);
 			const missingQuestion = "What is configured for origin pool iris?";
 			const packets: Array<{ messages: string; toolResults: ToolResultMessage[] }> = [];
 			const classifiers: string[] = [];
@@ -537,6 +557,20 @@ describe("Holmes initial intent", () => {
 			expect(requests).toHaveLength(beforeFailure);
 			expect(classifiers.slice(previous)).toEqual([tiers.balanced.id, tiers.balanced.id]);
 			expect(answerModels.at(-1)).toBe(tiers.frontier.id);
+			if (family === ABLITERATION_FAMILY_ID) {
+				await session.prompt("Compare the images.", {
+					images: [
+						{
+							type: "image",
+							mimeType: "image/png",
+							data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1QAAAAASUVORK5CYII=",
+						},
+					],
+				});
+				expect(answerModels.at(-1)).toBe(tiers.balanced.id);
+				vi.spyOn(registry, "getAbliterationCatalogBinding").mockResolvedValue(undefined);
+				await expect(session.prompt("Describe the project.")).rejects.toThrow("credential changed");
+			}
 		} finally {
 			await session?.dispose();
 			auth.close();
