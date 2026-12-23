@@ -232,3 +232,36 @@ ptyTest(
 	},
 	30_000,
 );
+
+ptyTest(
+	"double-clicks a word in an older prompt after accepting Find",
+	async () => {
+		await withTranscript(async (terminal, send) => {
+			send("\x1bOR");
+			await waitFor(terminal, lines => lines.some(line => line.includes("Find")));
+			send("saved transcript mouse fixture");
+			await waitFor(terminal, lines => lines.some(line => line.includes(TRANSCRIPT_MARKER)));
+			send("\r");
+			await waitFor(terminal, lines => lines.some(line => line.includes("Back to bottom")));
+
+			const lines = viewport(terminal);
+			const row = lines.findIndex(line => line.includes(TRANSCRIPT_MARKER));
+			const col = lines[row]!.indexOf("transcript") + 1;
+			const copies: string[] = [];
+			const handler = terminal.parser.registerOscHandler(52, data => {
+				copies.push(Buffer.from(data.slice(2), "base64").toString());
+				return true;
+			});
+			try {
+				const cell = `${col + 1};${row + 1}`;
+				send(`\x1b[<0;${cell}M\x1b[<0;${cell}m\x1b[<0;${cell}M\x1b[<32;${cell}M\x1b[<0;${cell}m`);
+				await waitFor(terminal, () => copies.length > 0);
+				expect(copies).toEqual(["transcript"]);
+				expect(viewport(terminal).some(line => line.includes("Back to bottom"))).toBe(true);
+			} finally {
+				handler.dispose();
+			}
+		}, true);
+	},
+	30_000,
+);

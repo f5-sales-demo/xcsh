@@ -44,6 +44,7 @@ interface Gesture extends TranscriptRange {
 	pressed: boolean;
 	dragged: boolean;
 	keyboard?: boolean;
+	word?: string;
 	mode?: "line" | "character" | "cell";
 }
 
@@ -87,6 +88,9 @@ export function offsetTranscriptRow(
 function rowContents(frame: Pick<TranscriptFrame, "lines" | "rows">, row: number): MarkdownTranscriptRow {
 	return frame.rows?.get(row) ?? { start: 0, text: transcriptText(frame.lines[row] ?? ""), after: "\n" };
 }
+
+const DOUBLE_CLICK_INTERVAL_MS = 500;
+const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 
 const samePoint = (a: TranscriptPoint, b: TranscriptPoint) => a.row === b.row && a.col === b.col;
 const comparePoint = (a: TranscriptPoint, b: TranscriptPoint) => a.row - b.row || a.col - b.col;
@@ -241,7 +245,7 @@ function isCopyKey(data: string): boolean {
 export class TranscriptSelection {
 	#frame?: TranscriptFrame;
 	#gesture?: Gesture;
-	#click?: { point: TranscriptPoint; time: number; count: number };
+	#click?: { point: TranscriptPoint; time: number; count: number; word?: string; wordStart?: number };
 	#copyQueue: Promise<void> = Promise.resolve();
 
 	constructor(private readonly options: TranscriptSelectionOptions) {}
@@ -256,18 +260,27 @@ export class TranscriptSelection {
 	clear(): boolean {
 		const active = this.#gesture !== undefined;
 		this.#gesture = undefined;
+		this.#click = undefined;
 		return active;
 	}
 
 	reset(): void {
 		this.clear();
-		this.#click = undefined;
 		this.#frame = undefined;
 	}
 
 	paint(lines: string[], frame: TranscriptFrame, emphasis?: TranscriptRange): string[] {
 		const previous = this.#frame;
 		this.#frame = frame;
+		if (
+			previous &&
+			(previous.width !== frame.width ||
+				previous.height !== frame.height ||
+				previous.screenRow !== frame.screenRow ||
+				previous.sourceTop !== frame.sourceTop)
+		) {
+			this.#click = undefined;
+		}
 		const gesture = this.#gesture;
 		if (previous && gesture) {
 			const current = selectedRows(frame, gesture);
@@ -292,7 +305,7 @@ export class TranscriptSelection {
 		let range = this.#gesture ?? emphasis;
 		if (!range || (range === this.#gesture && !this.#gesture?.dragged)) return lines;
 		if (this.#gesture?.mode === "line") range = this.#logicalRange(frame, range);
-		const table = this.#gesture ? tableRange(frame, range) : undefined;
+		const table = this.#gesture && !this.#gesture.word ? tableRange(frame, range) : undefined;
 		const first = Math.max(frame.sourceTop, Math.min(range.anchor.row, range.end.row));
 		const last = Math.min(frame.sourceTop + frame.visible - 1, Math.max(range.anchor.row, range.end.row));
 		if (last < first) return lines;
@@ -349,24 +362,33 @@ export class TranscriptSelection {
 		const gesture = this.#gesture;
 		if (!gesture?.pressed || (event.button & 3) !== 0 || (!event.motion && !event.release)) return false;
 		if (event.release && !gesture.dragged && samePoint(gesture.anchor, point)) {
-			this.clear();
+			this.#gesture = undefined;
 			if (control || event.button !== 0 || !inBounds) {
 				this.#click = undefined;
 				return control && event.button === 0 && inBounds;
 			}
-			const now = Date.now();
-			const count =
-				this.#click && now - this.#click.time < 400 && samePoint(point, this.#click.point)
-					? this.#click.count + 1
-					: 1;
-			this.#click = count < 3 ? { time: now, count, point } : undefined;
-			if (count === 2) this.#selectWord(frame, point);
+			const now = performance.now();
+			const word = this.#wordAt(frame, point);
+			const previous = this.#click;
+			const consecutive =
+				previous &&
+				now - previous.time <= DOUBLE_CLICK_INTERVAL_MS &&
+				previous.point.row === point.row &&
+				previous.word === word?.text &&
+				previous.wordStart === word?.range.anchor.col &&
+				(samePoint(previous.point, point) || (word && Math.abs(previous.point.col - point.col) <= 1));
+			const count = consecutive ? previous.count + 1 : 1;
+			this.#click =
+				count < 3 ? { time: now, count, point, word: word?.text, wordStart: word?.range.anchor.col } : undefined;
+			if (count === 2 && word) {
+				this.#gesture = { ...word.range, word: word.text, dragged: true, pressed: false };
+			}
 			if (count === 3) this.#selectLine(frame, point.row);
 			if (this.#gesture && this.options.copyOnRelease) this.#copy(this.#gesture, false);
 			return false;
 		}
-		this.#click = undefined;
 		gesture.dragged ||= !samePoint(gesture.anchor, point);
+		if (gesture.dragged || event.release) this.#click = undefined;
 		gesture.end = point;
 		if (event.release) {
 			gesture.pressed = false;
@@ -375,21 +397,18 @@ export class TranscriptSelection {
 		return false;
 	}
 
-	#selectWord(frame: TranscriptFrame, point: TranscriptPoint): void {
-		const entry = rowContents(frame, point.row);
-		for (const { index, segment, isWordLike } of new Intl.Segmenter(undefined, { granularity: "word" }).segment(
-			entry.text,
-		)) {
+	#wordAt(frame: TranscriptFrame, point: TranscriptPoint): { text: string; range: TranscriptRange } | undefined {
+		const row = rowContents(frame, point.row);
+		if (row.copy === false) return;
+		const entry = tableCellAt(frame, point)?.cell ?? row;
+		for (const { index, segment, isWordLike } of wordSegmenter.segment(entry.text)) {
 			const start = entry.start + visibleWidth(entry.text.slice(0, index));
 			const end = start + visibleWidth(segment) - 1;
 			if (!isWordLike || point.col < start || point.col > end) continue;
-			this.#gesture = {
-				anchor: { row: point.row, col: start },
-				end: { row: point.row, col: end },
-				dragged: true,
-				pressed: false,
+			return {
+				text: segment,
+				range: { anchor: { row: point.row, col: start }, end: { row: point.row, col: end } },
 			};
-			return;
 		}
 	}
 
@@ -508,11 +527,12 @@ export class TranscriptSelection {
 		if (!this.#frame) return false;
 		const frame = this.#frame;
 		const range = gesture.mode === "line" ? this.#logicalRange(frame, gesture) : gesture;
-		const table = tableRange(frame, range);
+		const table = gesture.word ? undefined : tableRange(frame, range);
 		const payload = table ? tablePayload(frame, table) : undefined;
-		const rows = payload ? [] : selectedRows(frame, range);
+		const rows = payload || gesture.word ? [] : selectedRows(frame, range);
 		const copyable = rows.filter(row => frame.rows?.get(row.row)?.copy !== false);
 		const text =
+			gesture.word ??
 			payload?.text ??
 			copyable.map((row, index) => row.text + (index < copyable.length - 1 ? row.after : "")).join("");
 		if (!text.trim()) return false;

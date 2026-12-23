@@ -524,7 +524,7 @@ export interface ContextLine {
  * # Errors
  * Returns an error if clipboard access fails.
  */
-export declare function copyToClipboard(text: string, html?: string | null): void
+export declare function copyToClipboard(text: string, html?: string | undefined | null): void
 
 /**
  * Detect macOS system appearance via CoreFoundation.

@@ -329,16 +329,15 @@ export class TranscriptViewport extends DisposableContainer {
 			}
 		}
 		let earlierPrompt: Component | undefined;
-		if (this.#position !== undefined && !this.#copy && !this.#find?.editing) {
+		if (this.#position !== undefined && !this.#browser && !this.#copy && !this.#find?.editing) {
 			const prompt = source.prompts.findLast(prompt => prompt.start <= top + this.#height - 1);
 			if (prompt) {
 				const row = this.#textRow(source, prompt) - top;
 				if (row >= 0 && row < visible.length && !this.#painted.has(row)) {
-					const start = source.rows.get(top + row)?.start ?? 0;
-					const end = visibleWidth(transcriptText(visible[row]!));
+					const end = source.rows.get(top + row)?.start ?? 0;
 					this.#addControl(row, {
 						id: PROMPT,
-						start,
+						start: 0,
 						end,
 						component: prompt.component,
 						action: () => this.openBrowser(prompt.component),

@@ -517,3 +517,85 @@ test("copies a cell range with plain text and escaped native HTML", async () => 
 		},
 	]);
 });
+
+test.each([
+	["two stationary clicks", 0, false],
+	["button-held motion within the same cell", 0, true],
+	["a one-cell shift within the same word", 1, false],
+] as const)("double-click selects a word with %s", async (_name, secondClickOffset, motion) => {
+	await initTheme();
+	const copies: string[] = [];
+	const viewport = new TranscriptViewport(
+		() => "session",
+		() => "ctrl+o",
+		{
+			copyOnRelease: true,
+			copy: async text => {
+				copies.push(text);
+				return { ok: true, delivery: "copied" };
+			},
+			requestRender() {},
+		},
+	);
+	const text = "alpha café omega";
+	viewport.addChild(new Text(text, 0, 0));
+	const draw = () => viewport.paint(viewport.project(viewport.render(64), 10), 0, 64, 11);
+	const send = (col: number, button = 0, release = false) => {
+		viewport.routeMouse(
+			{ row: 0, col, button, release, wheel: null, motion: button === 32, leftClick: button === 0 && !release },
+			0,
+			col,
+		);
+		return draw();
+	};
+
+	draw();
+	const col = text.indexOf("café") + 1;
+	send(col);
+	send(col, 0, true);
+	expect(copies).toEqual([]);
+	const secondCol = col + secondClickOffset;
+	send(secondCol);
+	if (motion) send(secondCol, 32);
+	const painted = send(secondCol, 0, true);
+	expect(painted[0]).toContain("\x1b[7mcafé");
+	await new Promise(resolve => setImmediate(resolve));
+	expect(copies).toEqual(["café"]);
+
+	send(secondCol);
+	send(secondCol, 0, true);
+	await new Promise(resolve => setImmediate(resolve));
+	expect(copies).toEqual(["café", text]);
+});
+
+test("double-clicks a word inside a table cell", async () => {
+	await Settings.init({ inMemory: true, cwd: process.cwd() });
+	await initTheme();
+	const copies: string[] = [];
+	const viewport = new TranscriptViewport(
+		() => "session",
+		() => "ctrl+o",
+		{
+			copyOnRelease: true,
+			copy: async text => {
+				copies.push(text);
+				return { ok: true, delivery: "copied" };
+			},
+			requestRender() {},
+		},
+	);
+	viewport.addChild(
+		new AssistantMessageComponent(assistantMsg("| Name | City |\n| --- | --- |\n| café au lait | Paris |")),
+	);
+	const draw = () => viewport.paint(viewport.project(viewport.render(70), 14), 0, 70, 15);
+	const plain = draw().map(Bun.stripANSI);
+	const row = plain.findIndex(line => line.includes("café au lait"));
+	const col = plain[row]!.indexOf("café") + 1;
+	for (const release of [false, true, false, true]) {
+		viewport.routeMouse({ row, col, button: 0, release, wheel: null, motion: false, leftClick: !release }, row, col);
+	}
+	const selected = draw()[row]!;
+	expect(selected).toContain("\x1b[7mcafé\x1b[0m");
+	await new Promise(resolve => setImmediate(resolve));
+	expect(copies).toEqual(["café"]);
+});
