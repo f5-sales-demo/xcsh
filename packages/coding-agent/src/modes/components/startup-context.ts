@@ -72,6 +72,15 @@ const NAMESPACE_HINTS: Record<NonNullable<ReturnType<typeof namespaceGuidance>>,
 	},
 };
 
+export function renderModelSetup(width: number, state: StartupModelState): string[] {
+	if (state.state === "ready" || width < visibleWidth(MODEL_COMMAND)) return [];
+	if (state.state !== "recover") return renderHint(width, MODEL_HINTS[state.state]);
+	const hint = recoveryHint(state);
+	if (visibleWidth(hint.description) < width) return renderHint(width, hint);
+	const compact = state.action === "/login" ? "Connect provider" : "Check model families";
+	return renderHint(width, { description: compact, compact, command: state.action });
+}
+
 export class StartupGuidance implements Component {
 	#namespaceHint?: StartupHint;
 	#namespaceHintFrozen = false;
@@ -98,20 +107,12 @@ export class StartupGuidance implements Component {
 	}
 
 	render(width: number): string[] {
-		const state = this.modelState();
-		if (!state || width < visibleWidth(MODEL_COMMAND)) return [];
+		if (this.modelState()?.state !== "ready" || width < visibleWidth(MODEL_COMMAND)) return [];
 		if (!this.#namespaceHintFrozen) {
-			const namespace = state.state === "ready" ? this.getNamespaceHint?.() : undefined;
+			const namespace = this.getNamespaceHint?.();
 			this.#namespaceHint =
 				namespace && width >= visibleWidth("/namespace") ? NAMESPACE_HINTS[namespace] : undefined;
 		}
-		if (state.state === "recover") {
-			const hint = recoveryHint(state);
-			if (visibleWidth(hint.description) < width) return renderHint(width, hint);
-			const compact = state.action === "/login" ? "Connect provider" : "Check model families";
-			return renderHint(width, { description: compact, compact, command: state.action });
-		}
-		if (state.state !== "ready") return renderHint(width, MODEL_HINTS[state.state]);
 		if (this.#namespaceHint) return this.#renderNamespaceHint(width, this.#namespaceHint);
 		return this.context?.render(width) ?? [];
 	}

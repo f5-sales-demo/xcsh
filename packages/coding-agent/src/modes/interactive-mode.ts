@@ -64,6 +64,7 @@ import { getPlanReviewContext, PlanReviewComponent } from "./components/plan-rev
 import type { PythonExecutionComponent } from "./components/python-execution";
 import {
 	modelPromptBlock,
+	renderModelSetup,
 	StartupContextGuidance,
 	StartupGuidance,
 	StartupModelBanner,
@@ -422,6 +423,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			startup.addChild(
 				new StartupModelBanner(() => (this.#selectorController.modelSelectorOpen ? undefined : modelState())),
 			);
+			startup.addChild(this.#startupGuidance);
 			startup.addChild(new Spacer(1));
 		}
 
@@ -465,7 +467,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.ui.addChild(this.btwContainer);
 		this.ui.addChild(this.statusLine); // Only renders hook statuses (main status in editor border)
 		this.ui.addChild(this.hookWidgetContainerAbove);
-		this.ui.addChild(this.#startupGuidance);
+		this.ui.addChild({
+			invalidate() {},
+			render: width => (this.editor.focused ? renderModelSetup(width, modelState()) : []),
+		});
 		this.ui.addChild(this.imageDraft);
 		this.ui.addChild(this.editorContainer);
 		this.ui.addChild(this.hookWidgetContainerBelow);

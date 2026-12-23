@@ -5,9 +5,11 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { CONTEXT_HANDOFF_ENV, serializeContextHandoff } from "@f5-sales-demo/xcsh-f5-core/contexts";
+import { liteLLMGateway } from "../src/config/litellm-audit";
 import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
 import type { ContextChangeEntry, FileEntry, SessionHeader } from "../src/session/session-manager";
+import { seedLiteLLMQualifications } from "../test/helpers/litellm-qualification";
 import {
 	credentials,
 	modelIds,
@@ -16,6 +18,7 @@ import {
 	profileIds,
 	type Route,
 	savedProfile,
+	startupModelIds,
 	startupTranscriptToolPath,
 } from "./context-namespace-uat-fixture";
 import { createTerminalUatProfile, parseTerminalUatVariant } from "./terminal-uat-profile";
@@ -499,9 +502,9 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 	const banner = "xcsh v";
 	const hint = /Choose (?:an application )?namespace/;
 	const tail = "Reply row 080";
-	const model = modelIds[0]!;
+	const family = "OpenAI · LiteLLM";
 	const status = ":default";
-	const flags = ["--model", `interaction-audit/${model}`, "--tools", "xcsh_api"];
+	const flags = ["--tools", "xcsh_api"];
 	const assertTail = (view: string) => {
 		assert(!view.includes(banner), "Startup banner is pinned at the live tail");
 		assert(!hint.test(view), "Namespace guidance is pinned at the live tail");
@@ -517,16 +520,19 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 		},
 		suppressInherited: true,
 	});
+	const baseUrl = new URL("/v1", fixture.server.url).href;
+	const gateway = liteLLMGateway(baseUrl, modelKey, { catalog: baseUrl });
+	seedLiteLLMQualifications(profile.agentDir, gateway, startupModelIds, { transport: "openai-completions" });
 	await Bun.write(
 		join(profile.agentDir, "models.yml"),
 		JSON.stringify({
 			configVersion: 2,
 			providers: {
-				"interaction-audit": {
-					baseUrl: `${fixture.server.url.origin}/v1`,
+				litellm: {
+					baseUrl,
 					api: "openai-completions",
 					apiKey: modelKey,
-					models: [{ id: model, name: "Startup replay model" }],
+					discovery: { type: "openai-compat", baseUrl },
 				},
 			},
 		}),
@@ -535,7 +541,7 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 	try {
 		await app.ready();
 		await app.wait("startup banner and default namespace", view => view.includes(banner) && hint.test(view));
-		assert(app.screen().includes("Startup replay model"), "Startup model summary is missing");
+		assert(app.screen().includes(family), "Startup model summary is missing");
 		if (!herdrMode) assert(app.screen().includes("▒"), "Full logo is missing");
 		await app.command("/namespace use app-common");
 		await app.wait(
@@ -634,7 +640,7 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 		await quiet.ready();
 		await quiet.wait(status);
 		assertTail(quiet.screen());
-		assert(!quiet.screen().includes("Startup replay model"));
+		assert(!quiet.screen().includes(family));
 		console.log("PASS quiet startup");
 	} finally {
 		await quiet.close();

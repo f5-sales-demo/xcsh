@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import {
+	renderModelSetup,
 	StartupContextGuidance,
 	StartupGuidance,
 	StartupModelBanner,
@@ -115,9 +116,11 @@ describe("startup context guidance", () => {
 			action: "/model",
 		};
 		const guidance = new StartupGuidance(() => state, new StartupContextGuidance(() => unselected, 1, {}));
-		expect(plain(guidance.render(76))).toEqual(["The gateway configuration no longer qualifies.", "/model"]);
-		expect(plain(guidance.render(23))).toEqual(["Check model families", "/model"]);
+		expect(guidance.render(76)).toEqual([]);
+		expect(plain(renderModelSetup(76, state))).toEqual(["The gateway configuration no longer qualifies.", "/model"]);
+		expect(plain(renderModelSetup(23, state))).toEqual(["Check model families", "/model"]);
 		state = { state: "ready", familyLabel: "OpenAI", connection: "LiteLLM" };
 		expect(plain(guidance.render(76))).toEqual(setup);
+		expect(renderModelSetup(76, state)).toEqual([]);
 	});
 });
