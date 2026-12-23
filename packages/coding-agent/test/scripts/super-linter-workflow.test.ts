@@ -4,7 +4,7 @@ import * as path from "node:path";
 const SUPER_LINTER_WORKFLOW = path.resolve(import.meta.dir, "../../../../.github/workflows/super-linter.yml");
 const IMMUTABLE_GOVERNED_SUPER_LINTER =
 	/^f5-sales-demo\/docs-control\/\.github\/workflows\/super-linter\.yml@[0-9a-f]{40}$/;
-const RUST_EDITION = "${{ github.repository == 'f5-sales-demo/xcsh' && '2024' || '2021' }}";
+const RUST_EDITION = `\${{ github.repository == 'f5-sales-demo/xcsh' && '2024' || '2021' }}`;
 
 type LintJob = {
 	uses?: string;
