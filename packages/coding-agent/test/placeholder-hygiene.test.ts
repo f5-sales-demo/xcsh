@@ -19,6 +19,7 @@ import * as path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { SPECIFICATION_BASE64, SPECIFICATION_SHA256 } from "../../f5-core/src/api-spec-index.generated";
 import { countAcmePlaceholderOccurrences } from "../scripts/sanitize-generated-content";
+import type { ConsoleSearchIndex } from "../src/internal-urls/console-link-types";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../..");
 
@@ -88,6 +89,17 @@ function candidateFiles(): string[] {
 	}
 }
 
+function checkableText(path: string, text: string): string {
+	if (path !== "packages/coding-agent/src/internal-urls/console-navigation.generated.json") return text;
+	const index = JSON.parse(text) as ConsoleSearchIndex;
+	const rows = index.tokens.acme;
+	// The inverted index can emit an isolated token for the verified protocol label.
+	// Every occurrence in labels, route keys and other tokens is still checked.
+	if (!rows?.length || !rows.every(row => index.entries[row]?.[2] === "ACME Issuers")) return text;
+	delete index.tokens.acme;
+	return JSON.stringify(index);
+}
+
 describe("placeholder hygiene", () => {
 	it(
 		"no tracked file uses ACME as a placeholder organisation, tenant or domain",
@@ -108,7 +120,7 @@ describe("placeholder hygiene", () => {
 				}
 				if (!/acme/i.test(text)) continue;
 
-				const count = countAcmePlaceholderOccurrences(text);
+				const count = countAcmePlaceholderOccurrences(checkableText(rel, text));
 				if (count > 0) offenders.push(`${rel} (${count})`);
 			}
 
