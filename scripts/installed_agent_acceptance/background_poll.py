@@ -242,7 +242,8 @@ def exercise_case(
         submit_prompt(pane, profile, with_target(prompt, case))
         if case in {"D15", "D16", "H06"}:
             until(lambda: fixture.actions, "clock_sleep dispatch")
-            time.sleep(0.4)
+            wait_for(pane, "Wait · running")
+            time.sleep(fixture.spec.get("escapeAfterMs", 400) / 1000)
             if case == "D15":
                 submit_prompt(pane, profile, fixture.spec["steering"])
                 until(
@@ -264,14 +265,29 @@ def exercise_case(
                 )
             else:
                 herdr("send-keys", pane, "esc")
-                wait_for(pane, "idle", 2_000)
+                result = until(
+                    lambda: next(
+                        (
+                            message
+                            for message in messages_in(profile)
+                            if message.get("role") == "toolResult"
+                            and message.get("toolName") == "clock_sleep"
+                        ),
+                        None,
+                    ),
+                    "the clock cancellation in the journal",
+                    seconds=ESCAPE_LIMIT_MS / 1000,
+                )
+                if not result:
+                    fail("Missing clock outcome")
                 require(
-                    fixture.elapsed() < ESCAPE_LIMIT_MS,
+                    result["details"]["status"] == "cancelled"
+                    and result["details"]["elapsed_ms"] < ESCAPE_LIMIT_MS,
                     "Escape did not end the wait promptly",
                 )
                 require(
-                    len(fixture.actions) == 1,
-                    "The first wait was followed by another tool",
+                    len(fixture.actions) == 1 and not fixture.reads,
+                    "Escape was followed by another tool",
                 )
             return
         if case in BACKGROUND_CASES:
