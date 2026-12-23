@@ -557,11 +557,16 @@ describe("renderAboutDoc containment section", () => {
 		// The contract distinguishes operator rights from session-context isolation.
 		expect(doc).toContain("home and configuration belong to the operator");
 		expect(doc).toContain("readable and writable");
-		expect(doc).toContain("session container, local-account containers");
-		expect(doc).toContain("descendant path the operator");
+		expect(doc).toContain("Workspace discovery stays inside the working directory by default");
+		expect(doc).toMatch(
+			/operator request can scope\s+discovery to a named parent or sibling without changing sandbox settings/,
+		);
+		expect(doc).toContain(
+			"Local-account containers, data roots, and mounted-data containers have protected listings",
+		);
+		expect(doc).toContain("Named descendant paths keep the operator's ordinary access");
 		expect(doc).toContain("xcsh-private cross-session stores follow the same discovery boundary");
-		// Ordinary work remains available and an operator can deliberately restore discovery.
-		expect(doc).toContain("An explicit read grant restores enumeration");
+		expect(doc).toContain("An explicit read grant can restore enumeration");
 	});
 
 	it("says plainly that the boundary is intent rather than a guarantee where no backend exists", () => {
