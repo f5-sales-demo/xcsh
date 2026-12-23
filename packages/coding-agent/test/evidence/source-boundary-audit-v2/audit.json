@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "4426c383b3aba7a914e3eec0da454a20e12fa876",
+  "revision": "ab70575431ff6c100fa3033940feba665b39d228",
   "fingerprint": "3b23802ec8d9c4bea48fff51760b430b98f40fc997021a3355a83b2d233b313b",
   "counts": {
     "total": 279,
@@ -17205,7 +17205,6 @@
         "packages/coding-agent/test/remote-control/interaction-teardown.test.ts",
         "packages/coding-agent/test/remote-control/interactions.test.ts",
         "packages/coding-agent/test/remote-control/lifecycle.test.ts",
-        "packages/coding-agent/test/remote-control/managed-sessions.test.ts",
         "packages/coding-agent/test/remote-control/managed-worker.test.ts",
         "packages/coding-agent/test/remote-control/manual-chat-replay.test.ts",
         "packages/coding-agent/test/remote-control/model-lifecycle.test.ts",

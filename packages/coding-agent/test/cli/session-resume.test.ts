@@ -106,15 +106,7 @@ async function fixture() {
 		XCSH_PROFILE_DISCOVERY: "0",
 		TMUX_PANE: "resume-fixture",
 	};
-	const argv = (...args: string[]) => [
-		process.execPath,
-		cli,
-		...args,
-		...flags,
-		"--extension",
-		provider,
-		...(args.includes("rpc") ? ["--model", "resume-fixture/model"] : []),
-	];
+	const argv = (...args: string[]) => [process.execPath, cli, ...args, ...flags, "--extension", provider];
 	return { agent, argv, cwd, custom, env, home, sibling, stop: () => gateway.stop(true) };
 }
 

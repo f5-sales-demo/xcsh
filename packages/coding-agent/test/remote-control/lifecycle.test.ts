@@ -306,7 +306,7 @@ test("the bridge keeps the subscribed remote thread across a Plan execution sess
 	expect(events).toMatchObject([
 		{
 			method: "thread/settings/updated",
-			params: { threadId: oldId, threadSettings: { model: session.model?.id, effort: null } },
+			params: { threadId: oldId, threadSettings: { model: session.modelFamily ?? "", effort: null } },
 		},
 	]);
 	events.length = 0;

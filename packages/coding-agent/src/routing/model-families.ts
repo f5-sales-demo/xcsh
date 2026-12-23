@@ -279,7 +279,9 @@ export function listModelFamilyProviders(
 		if (excluded.includes(provider.id)) return [];
 		const states = [registry.getProviderAccessState(provider.id)];
 		for (const id of provider.families) {
-			const route = getModelFamilyDefinition(id).provider(registry as ModelRegistry);
+			const definition = getModelFamilyDefinition(id);
+			if (definition.group.id !== provider.id) continue;
+			const route = definition.provider(registry as ModelRegistry);
 			if (route && route !== provider.id && !excluded.includes(route))
 				states.push(registry.getProviderAccessState(route));
 		}

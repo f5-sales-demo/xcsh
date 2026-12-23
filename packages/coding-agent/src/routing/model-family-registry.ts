@@ -115,9 +115,13 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 		const bind = definitions[selection.id].bindCredential;
 		if (!bind) return;
 		const binding = await bind(registry, sessionId, routes);
-		if (!binding || (selection.credentialBinding && selection.credentialBinding !== binding))
+		if (!binding) throw new Error("The selected family credential changed. Review /model.");
+		const proof = createHash("sha256")
+			.update(JSON.stringify(["xcsh model family credential", selection.id, binding]))
+			.digest("hex");
+		if (selection.credentialBinding && selection.credentialBinding !== proof)
 			throw new Error("The selected family credential changed. Review /model.");
-		return binding;
+		return { binding, proof };
 	};
 
 	const validate = async (
@@ -161,9 +165,9 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 		selection.routeBinding = bindRoutes(routes);
 		const credentialBinding = await bindCredential(registry, sessionId, selection, routes);
 		if (credentialBinding) {
-			if (checked.credentialBinding && credentialBinding !== checked.credentialBinding)
+			if (checked.credentialBinding && credentialBinding.binding !== checked.credentialBinding)
 				throw new Error("The selected family credential changed. Review /model.");
-			selection.credentialBinding = credentialBinding;
+			selection.credentialBinding = credentialBinding.proof;
 		}
 		return { models: routes.models, selection };
 	};
@@ -180,7 +184,7 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 		const bound = {
 			...selection,
 			routeBinding: bindRoutes(routes),
-			...(credentialBinding && { credentialBinding }),
+			...(credentialBinding && { credentialBinding: credentialBinding.proof }),
 		};
 		if (!resolve(registry, bound))
 			throw new Error("The committed family changed during authorization. Review /model.");

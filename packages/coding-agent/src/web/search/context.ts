@@ -124,8 +124,9 @@ export async function authenticateSearchSelection(
 		throw new Error(
 			"Hosted web_search requires the session model registry for endpoint and authentication resolution.",
 		);
-	const authorized = await session?.authorizeModel?.(selectedModel);
-	const model = authorized?.model ?? selectedModel;
+	const snapshot = { ...selectedModel, headers: selectedModel.headers ? { ...selectedModel.headers } : undefined };
+	const authorized = await session?.authorizeModel?.(snapshot);
+	const model = authorized?.model ?? snapshot;
 	const budgetSnapshot = session?.settings?.getGroup?.("thinkingBudgets");
 	const sessionId = session?.getSessionId?.() ?? undefined;
 	const apiKey = authorized?.apiKey ?? (await registry.getApiKey(model, sessionId));

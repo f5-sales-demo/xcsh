@@ -286,30 +286,6 @@ test("the real managed worker accepts the phone thread/start sandbox contract", 
 	const agentDir = await mkdtemp(join(tmpdir(), "xcsh-managed-phone-start-"));
 	const cwd = await mkdtemp(join(tmpdir(), "xcsh-managed-phone-cwd-"));
 	const root = join(agentDir, "remote-control");
-	await writeFile(
-		join(agentDir, "models.json"),
-		JSON.stringify({
-			providers: {
-				"fixture-provider": {
-					baseUrl: "http://127.0.0.1:1/v1",
-					api: "openai-completions",
-					auth: "none",
-					models: [
-						{
-							id: "voice-model1",
-							name: "Voice fixture",
-							reasoning: true,
-							input: ["text"],
-							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-							contextWindow: 128000,
-							maxTokens: 8192,
-						},
-					],
-				},
-			},
-		}),
-		{ mode: 0o600 },
-	);
 	const sessions = await new ManagedRemoteSessions(root, cwd, {
 		workerCommand: [process.execPath, cliPath],
 		workerEnv: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
@@ -318,8 +294,6 @@ test("the real managed worker accepts the phone thread/start sandbox contract", 
 		await sessions.initialize();
 		const started = await sessions.start({
 			cwd,
-			model: "voice-model1",
-			modelProvider: "fixture-provider",
 			approvalPolicy: "never",
 			approvalsReviewer: "user",
 			sandbox: "danger-full-access",

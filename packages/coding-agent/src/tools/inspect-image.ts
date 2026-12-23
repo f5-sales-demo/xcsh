@@ -94,13 +94,13 @@ export class InspectImageTool implements AgentTool<typeof inspectImageSchema, In
 				resolvePattern("pi/default") ??
 				resolvePattern(activeModelPattern) ??
 				availableModels[0]);
-		if (!model?.input.includes("image"))
-			throw new ToolError("The active model family has no qualified route for image input.");
+		if (!model) throw new ToolError("The active model family has no qualified route for image input.");
+		if (!model.input.includes("image")) throw new ToolError("The selected route does not support image input.");
 
 		const apiKey = this.session.authorizeModel
 			? (await this.session.authorizeModel(model)).apiKey
 			: await modelRegistry.getApiKey(model);
-		if (!apiKey) throw new ToolError("The selected image route has no available credential.");
+		if (!apiKey) throw new ToolError("No API key available for the selected image route.");
 
 		let imageInput: LoadedImageInput | null;
 		try {

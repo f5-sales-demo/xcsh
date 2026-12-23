@@ -83,6 +83,7 @@ test("zero-worker folderless manual chat completes, titles, and deduplicates the
 	const root = await mkdtemp(`${tmpdir()}/xcsh-folderless-manual-`);
 	const notifications: Array<{ method: string; params: Record<string, any> }> = [];
 	const settings = Settings.isolated({ "sandbox.enabled": true });
+	const family = "openai-codex/openai";
 	const model = {
 		id: "gpt-6-astra",
 		provider: "openai-codex",
@@ -97,7 +98,7 @@ test("zero-worker folderless manual chat completes, titles, and deduplicates the
 	} as any;
 	const models = [
 		{
-			id: model.id,
+			id: family,
 			provider: model.provider,
 			displayName: "Astra",
 			description: "Fixture model",
@@ -135,6 +136,7 @@ test("zero-worker folderless manual chat completes, titles, and deduplicates the
 		},
 		sessionFile: `${root}/manual-chat.jsonl`,
 		model,
+		modelFamily: family,
 		messages,
 		isStreaming: false,
 		thinkingLevel: "high",
@@ -189,7 +191,7 @@ test("zero-worker folderless manual chat completes, titles, and deduplicates the
 		id: "cold-manual-chat",
 		sessionId: "cold-manual-chat",
 		cwd: root,
-		model: model.id,
+		model: family,
 		modelProvider: model.provider,
 		reasoningEffort: "high",
 	};
@@ -236,12 +238,12 @@ test("zero-worker folderless manual chat completes, titles, and deduplicates the
 		await request(replay.events[0]!);
 		const config = await request(replay.events[1]!);
 		expect(config.config).toMatchObject({
-			model: "gpt-6-astra",
+			model: family,
 			model_provider: "openai-codex",
 			model_reasoning_effort: "high",
 		});
 		const modelList = await request(replay.events[2]!);
-		expect(modelList.data).toMatchObject([{ id: "gpt-6-astra", isDefault: true }]);
+		expect(modelList.data).toMatchObject([{ id: family, isDefault: true }]);
 		const modes = await request(replay.events[3]!);
 		expect(modes.data.map((mode: any) => mode.mode)).toEqual(["plan", "default"]);
 
@@ -261,14 +263,16 @@ test("zero-worker folderless manual chat completes, titles, and deduplicates the
 		expect(workspace.startsWith(`${root}/`)).toBe(true);
 
 		const threadEvent = replay.events.find(event => event.method === "thread/start")!;
-		const started = await request(threadEvent, { cwd: workspace, model: "gpt-6-astra" });
-		expect(started).toMatchObject({ model: "gpt-6-astra", modelProvider: "openai-codex" });
-		expect(startedWith).toMatchObject({ cwd: workspace, model: "gpt-6-astra", modelProvider: "openai-codex" });
+		const started = await request(threadEvent, { cwd: workspace, model: family });
+		expect(started).toMatchObject({ model: family, modelProvider: "openai-codex" });
+		expect(startedWith).toMatchObject({ cwd: workspace, model: family, modelProvider: "openai-codex" });
 
 		const turnEvent = replay.events.find(event => event.id === "turn")!;
 		const turnParams = structuredClone(turnEvent.params) as Record<string, any>;
 		turnParams.threadId = endpoint.thread.id;
 		turnParams.cwd = workspace;
+		if (turnParams.model) turnParams.model = family;
+		if (turnParams.collaborationMode?.settings) turnParams.collaborationMode.settings.model = family;
 		const first = await request(turnEvent, turnParams);
 		for (
 			let attempt = 0;
