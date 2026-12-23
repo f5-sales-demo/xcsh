@@ -716,6 +716,31 @@ describe("progressive context loading", () => {
 		}
 	});
 
+	it("answers system audit and unanchored nearby activity questions without dispatch", async () => {
+		const { session } = await create("progressive", SessionManager.inMemory(), ["xcsh_api"]);
+		const execute = spyOn(session.agent.state.tools.find(tool => tool.name === "xcsh_api")!, "execute");
+		try {
+			session.modelRegistry.authStorage.setRuntimeApiKey("openai", "synthetic-key");
+			session.agent.streamFn = () => {
+				throw new Error("Unavailable audit scope should be explained locally");
+			};
+			await session.prompt("Who changed the system-scoped DNS load balancer?");
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "assistant",
+				content: [{ type: "text", text: expect.stringContaining("can span the tenant") }],
+			});
+			await session.prompt("What else happened nearby?");
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "assistant",
+				content: [{ type: "text", text: expect.stringContaining("without a verified event") }],
+			});
+			expect(execute).not.toHaveBeenCalled();
+		} finally {
+			execute.mockRestore();
+			await session.dispose();
+		}
+	});
+
 	it("executes only the verified compound audit plan before asking the provider to answer", async () => {
 		const settings = Settings.isolated({
 			"context.loadingMode": "progressive",

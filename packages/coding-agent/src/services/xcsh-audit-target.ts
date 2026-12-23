@@ -117,6 +117,11 @@ export function namedAuditTarget(question?: string): NamedAuditTarget | undefine
 	return { mode, resource: inferred[0]!, namespace, window };
 }
 
+export function requestsSystemAudit(question?: string): boolean {
+	const subject = auditSubject(question);
+	return !!subject && (subject.namespace === "system" || /^system-scoped\b/i.test(subject.text));
+}
+
 export function ambiguousNamedAuditTarget(question?: string): boolean {
 	const subject = auditSubject(question);
 	if (!subject) return false;

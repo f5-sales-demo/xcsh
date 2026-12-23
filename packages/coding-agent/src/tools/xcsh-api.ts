@@ -64,6 +64,7 @@ import {
 	auditInstructionAnswer,
 	NEARBY_AUDIT_UNVERIFIED,
 	NearbyAuditEvidence,
+	nearbyAuditArguments,
 	nearbyAuditFollowup,
 	PREPARED_NEARBY_AUDIT_ID,
 } from "../services/xcsh-audit-followup";
@@ -82,6 +83,7 @@ import {
 	namedAuditArguments,
 	namedAuditMismatch,
 	namedAuditTarget,
+	requestsSystemAudit,
 } from "../services/xcsh-audit-target";
 import { type AuditWindow, isExpiredAuditQuestion, lastHourAuditWindow } from "../services/xcsh-audit-window";
 import { compoundAuditRequest } from "../services/xcsh-compound-audit";
@@ -1422,23 +1424,23 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return { id, name: "xcsh_api", arguments: { method: "POST" as const, audit } };
 	}
 
-	/** A nearby summary omits the anchor and may be truncated. Read the full requested account window. */
+	/** Use the prior verified event to prepare a scoped activity read. */
 	prepareNearbyRead(question: string) {
 		const intent = nearbyAuditFollowup(question);
-		if (!intent?.fullWindow) return;
+		if (!intent) return;
 		const journal = this.session.getSessionManager?.();
 		if (!journal) return;
 		const snapshot = captureXcshToolExecution(this.session.settings);
 		const anchor = runWithContextExecution(snapshot, () =>
 			this.#nearbyAuditEvidence.resolve(journal, this.#auditScopeKey(snapshot), intent),
 		);
-		if (!anchor?.actor) return;
+		if (!anchor) return;
 		return {
 			id: PREPARED_NEARBY_AUDIT_ID + crypto.randomUUID().replaceAll("-", ""),
 			name: "xcsh_api",
 			arguments: {
 				method: "POST" as const,
-				audit: { mode: "activity" as const, ...anchor.window, actors: [anchor.actor] },
+				audit: nearbyAuditArguments(intent, anchor),
 			},
 		};
 	}
@@ -1522,6 +1524,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			}
 			const aboutInstructions = auditInstructionAnswer(humanInput?.text);
 			if (aboutInstructions) return this.#errorResult(aboutInstructions);
+			if (requestsSystemAudit(humanInput?.text)) return this.#errorResult(AUDIT_SYSTEM_SCOPE_MESSAGE);
 			if (isExpiredAuditQuestion(humanInput))
 				return this.#errorResult("The requested date is outside XC's 30-day audit retention.");
 			const nearby = nearbyAuditFollowup(humanInput?.text);
@@ -1530,7 +1533,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				nearby && journal && humanInput
 					? this.#nearbyAuditEvidence.resolve(journal, this.#auditScopeKey(snapshot), nearby, humanInput.timestamp)
 					: undefined;
-			if (toolCallId.startsWith(PREPARED_NEARBY_AUDIT_ID) && !nearby?.fullWindow)
+			if (toolCallId.startsWith(PREPARED_NEARBY_AUDIT_ID) && !nearby)
 				return this.#errorResult(NEARBY_AUDIT_UNVERIFIED);
 			if (
 				nearby &&
@@ -1604,9 +1607,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					return this.#errorResult("Use audit with method POST and an optional contextName.");
 				}
 				if (relativeWindow && "error" in relativeWindow) return this.#errorResult(relativeWindow.error);
-				const boundAudit = anchor
-					? { ...audit, ...anchor.window, ...(nearby?.sameAccount && { actors: [anchor.actor!] }) }
-					: audit;
+				const boundAudit = anchor && nearby ? nearbyAuditArguments(nearby, anchor) : audit;
 				const input = prepareAudit(boundAudit, relativeWindow);
 				if ("error" in input) return this.#errorResult(input.error);
 				if (input.mode === "recordsByUser") {

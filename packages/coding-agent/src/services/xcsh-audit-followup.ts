@@ -2,7 +2,7 @@ import type { SessionEntry, SessionManager } from "../session/session-manager";
 import type { ActiveHumanInput } from "../tools";
 import type { verifiedNearbyAnchor, XcshAuditHistory } from "./xcsh-audit-history";
 
-type NearbyIntent = { sameAccount: boolean; fullWindow?: true; minute?: string };
+type NearbyIntent = { sameAccount: boolean; minute?: string };
 type NearbyAnchor = NonNullable<ReturnType<typeof verifiedNearbyAnchor>>;
 type ObservedAnchor = { timestamp: number; scope: string; anchor: NearbyAnchor };
 
@@ -98,9 +98,17 @@ export function nearbyAuditFollowup(text?: string): NearbyIntent | undefined {
 		/^what did that (?:account|actor) change 15 minutes before and after the ((?:[01]\d|2[0-3]):[0-5]\d) UTC event[?!.]*(?:\s+(?:list|show|include) [^?!\n]+[?!.]?)?$/i.exec(
 			question,
 		);
-	if (timed) return { sameAccount: true, fullWindow: true, minute: timed[1] };
+	if (timed) return { sameAccount: true, minute: timed[1] };
 	if (/^what did (?:they|that (?:account|actor)) (?:do|change) 15 minutes before and after[?!.]*$/i.test(question))
-		return { sameAccount: true, fullWindow: true };
+		return { sameAccount: true };
+}
+
+export function nearbyAuditArguments(intent: NearbyIntent, anchor: NearbyAnchor) {
+	return {
+		mode: "activity" as const,
+		...anchor.window,
+		...(intent.sameAccount && anchor.actor ? { actors: [anchor.actor] } : {}),
+	};
 }
 
 function priorAuditTurn(manager: SessionManager, admittedTimestamp?: number) {

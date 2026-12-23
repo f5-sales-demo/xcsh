@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "05095c2922c102fc51d338dfb1ea4f9a3fb8a445",
-  "fingerprint": "5c1aa74c73fe97339bc09d9973dd945439072a9c7f997bc57cd79c3d5fcd053f",
+  "revision": "26edeb12034fa6b616a011f6f016000fc5f7c011",
+  "fingerprint": "dca02d9ce0d8ef49a68d46dbb21a753328fd112b3b316a41432024752c66b9e4",
   "counts": {
     "total": 279,
     "components": 122,
@@ -15385,7 +15385,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "7ae4bf61bb76c0cbde9420e93c771fcc1c8c7f5007bb47b17da20ca3dc6a192c",
+      "sha256": "e2eae660eeaa0d7271955b379cec62651c5dac7de18ffe1bade989099f11c58e",
       "exports": [
         "renderPreparedNearbyAudit",
         "xcshApiToolRenderer",

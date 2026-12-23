@@ -99,14 +99,17 @@ function auditLine(change: AuditChange): string {
 export function renderPreparedNearbyAudit(details?: XcshApiToolDetails): string | undefined {
 	const audit = details?.audit;
 	const anchor = details?.nearbyAnchor;
-	if (audit?.mode !== "activity" || !anchor || audit.filters?.actors?.length !== 1) return;
-	const account = audit.filters.actors[0]!;
+	if (audit?.mode !== "activity" || !anchor) return;
+	const account = audit.filters?.actors?.[0];
 	const safeLine = (text: string) =>
 		safeApiText(text)
 			.replace(/\s+/g, " ")
 			.replace(/[\\`*_<>[\]]/g, "\\$&");
 	return [
-		safeLine(`Audit activity for ${account} in ${audit.namespace}`),
+		safeLine(
+			account ? `Audit activity for ${account} in ${audit.namespace}` : `Audit activity in ${audit.namespace}`,
+		),
+		`Verified anchor event ${anchor}`,
 		`${audit.startTime} to ${audit.endTime} · Coverage ${audit.coverage}`,
 		"",
 		...audit.changes.map(

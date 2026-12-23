@@ -228,8 +228,18 @@ import {
 	tlsEvidenceMode,
 } from "../services/tls-audit-target";
 import { guidanceIntent } from "../services/xc-guidance-intent";
-import { auditEvidenceAnswer, auditInstructionAnswer } from "../services/xcsh-audit-followup";
-import { ambiguousNamedAuditTarget, NAMED_AUDIT_CLARIFICATION } from "../services/xcsh-audit-target";
+import {
+	auditEvidenceAnswer,
+	auditInstructionAnswer,
+	NEARBY_AUDIT_UNVERIFIED,
+	nearbyAuditFollowup,
+} from "../services/xcsh-audit-followup";
+import { AUDIT_SYSTEM_SCOPE_MESSAGE } from "../services/xcsh-audit-history";
+import {
+	ambiguousNamedAuditTarget,
+	NAMED_AUDIT_CLARIFICATION,
+	requestsSystemAudit,
+} from "../services/xcsh-audit-target";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
 import { createAsyncQuestionItem } from "../shared-interactions/contract";
 import {
@@ -5457,18 +5467,21 @@ export class AgentSession {
 			if (!this.#isPromptCurrent(generation)) return;
 			const pendingHolmes = this.#pendingHolmesClarification;
 			this.#pendingHolmesClarification = undefined;
-			const nativeAuditAnswer =
-				humanQuestion && this.getActiveToolNames().includes("xcsh_api")
-					? (auditInstructionAnswer(humanQuestion) ??
-						auditEvidenceAnswer(humanQuestion, this.sessionManager.getBranch()) ??
-						(ambiguousNamedAuditTarget(humanQuestion) ? NAMED_AUDIT_CLARIFICATION : undefined))
-					: undefined;
+			const auditQuestion =
+				humanQuestion && this.getActiveToolNames().includes("xcsh_api") ? humanQuestion : undefined;
+			const localAuditAnswer = auditQuestion
+				? (auditInstructionAnswer(auditQuestion) ??
+					auditEvidenceAnswer(auditQuestion, this.sessionManager.getBranch()) ??
+					(requestsSystemAudit(auditQuestion) ? AUDIT_SYSTEM_SCOPE_MESSAGE : undefined) ??
+					(ambiguousNamedAuditTarget(auditQuestion) ? NAMED_AUDIT_CLARIFICATION : undefined))
+				: undefined;
 			const compoundAudit =
-				humanQuestion && !nativeAuditAnswer && this.getActiveToolNames().includes("xcsh_api")
-					? this.#prepareXcshCompoundAudit?.(humanQuestion)
-					: undefined;
+				auditQuestion && !localAuditAnswer ? this.#prepareXcshCompoundAudit?.(auditQuestion) : undefined;
 			const nativeRead =
-				humanQuestion && !nativeAuditAnswer && !compoundAudit ? this.#prepareNativeRead(humanQuestion) : undefined;
+				humanQuestion && !localAuditAnswer && !compoundAudit ? this.#prepareNativeRead(humanQuestion) : undefined;
+			const nativeAuditAnswer =
+				localAuditAnswer ??
+				(!nativeRead && nearbyAuditFollowup(auditQuestion) ? NEARBY_AUDIT_UNVERIFIED : undefined);
 			const holmes =
 				humanQuestion &&
 				!nativeRead &&

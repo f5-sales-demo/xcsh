@@ -930,7 +930,15 @@ describe("XcshApiTool", () => {
 				entry({ role: "toolResult", toolName: "xcsh_api", toolCallId: "prior", isError: false }),
 			);
 			const question = "What did that account change 15 minutes before and after the 14:10 UTC event?";
-			expect(tool.prepareNearbyRead("What else were they doing around then?")).toBeUndefined();
+			expect(tool.prepareNearbyRead("What else were they doing around then?")?.arguments.audit.actors).toEqual([
+				"alex@example.test",
+			]);
+			expect(tool.prepareNearbyRead("What else happened nearby?")?.arguments.audit).toEqual({
+				mode: "activity",
+				namespace: "shop",
+				startTime: "2026-12-20T13:55:00Z",
+				endTime: "2026-12-20T14:25:00Z",
+			});
 			expect(tool.prepareNearbyRead(question.replace("14:10", "14:09"))).toBeUndefined();
 			expect(tool.prepareNearbyRead("What did that actor do 15 minutes before and after?")).toBeDefined();
 			const prepared = tool.prepareNearbyRead(question)!;
@@ -951,7 +959,7 @@ describe("XcshApiTool", () => {
 				startTime: "2026-12-20T12:00:00Z",
 				endTime: "2026-12-20T15:00:00Z",
 			} as const;
-			const audit = { ...suggested, actors: [...suggested.actors] };
+			const audit = { ...suggested, actors: [...suggested.actors], outcome: "failed" as const };
 			expect(
 				(await tool.execute("wrong", { method: "POST", audit: { ...audit, namespace: "other" } })).isError,
 			).toBe(true);
@@ -973,6 +981,8 @@ describe("XcshApiTool", () => {
 				endTime: "2026-12-20T14:25:00Z",
 				filters: { actors: ["alex@example.test"] },
 			});
+			expect(nearby.details?.audit?.filters?.outcome).toBeUndefined();
+			expect(nearby.details?.nearbyAnchor).toBe(result.details?.audit?.changes[0]?.reference);
 			expect(bodies[1]).toMatchObject({
 				namespace: "shop",
 				start_time: "2026-12-20T13:55:00Z",
