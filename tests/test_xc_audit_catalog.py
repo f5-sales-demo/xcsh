@@ -5,7 +5,7 @@ import unittest
 from copy import deepcopy
 from dataclasses import replace
 
-from scripts.installed_agent_acceptance.common import AcceptanceError
+from scripts.installed_agent_acceptance.common import AcceptanceError, Json
 from scripts.installed_agent_acceptance.conversation_fixture import matches
 from scripts.installed_agent_acceptance.conversations import check_calls
 from scripts.installed_agent_acceptance.xc_audit_cases import (
@@ -430,7 +430,7 @@ class CompoundAuditCatalogTests(unittest.TestCase):
         turn = replace(turn, calls=turn.calls[:1], exchanges=turn.exchanges[:1])
         arguments = dict(turn.calls[0].arguments)
         assert arguments.pop("expandDiscovery") is False
-        messages = [
+        messages: list[Json] = [
             {
                 "role": "assistant",
                 "content": [
@@ -459,8 +459,8 @@ class CompoundAuditCatalogTests(unittest.TestCase):
         turn = audit_case("audit-12").turns[0]
         assert len(turn.calls) == 3
         audit = turn.calls[2].arguments["audit"]
-        messages = []
-        events = []
+        messages: list[Json] = []
+        events: list[Json] = []
         for index, exchange in enumerate(turn.exchanges):
             request_id = f"compound-{index}"
             messages.append(
