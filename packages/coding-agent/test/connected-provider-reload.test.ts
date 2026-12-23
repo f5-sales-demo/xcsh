@@ -44,7 +44,7 @@ test.each([false, true])("a saved LiteLLM connection honors model qualification 
 		expect(registry.getConfiguredProviderIds().has("litellm")).toBe(false);
 		let active: { handleInput?(key: string): void; render(width: number): string[] } | undefined;
 		const reviewScreens: string[] = [];
-		const setModel = vi.fn();
+		const applyModelFamily = vi.fn(async () => {});
 		const showError = vi.fn();
 		const ctx = {
 			hasActiveLlmProvider: () => true,
@@ -69,8 +69,11 @@ test.each([false, true])("a saved LiteLLM connection honors model qualification 
 				model: fixture.active,
 				getModelPickerStatus: () => ({ model: fixture.active, savedFamily: "none" }),
 				thinkingLevel: "high",
-				setModel,
-				setThinkingLevel: vi.fn(),
+				applyModelFamily,
+				scheduleModelSelection: async (apply: () => Promise<void>) => {
+					await apply();
+					return "applied";
+				},
 			},
 			showStatus: vi.fn(),
 			showError,
@@ -108,18 +111,34 @@ test.each([false, true])("a saved LiteLLM connection honors model qualification 
 			if (audited) expect(registry.find(model.provider, model.id)).toBeDefined();
 			else expect(registry.find(model.provider, model.id)).toBeUndefined();
 		}
-		active!.handleInput?.("\r");
-		const expected = audited ? "Apply to this conversation" : "Check routes again";
-		const render = () => Bun.stripANSI(active!.render(100).join("\n"));
-		for (let i = 0; i < 100 && !render().includes(expected); i++) await Bun.sleep(10);
-		const review = render();
-		expect(review).toContain(expected);
-		if (!audited) expect(review).toContain("agent-qualified route");
-		active!.handleInput?.("\x1b");
-		active!.handleInput?.("\x1b");
-		await Bun.sleep(0);
+		active!.handleInput?.("openai");
+		const assignments = Bun.stripANSI(active!.render(100).join("\n"));
+		expect(assignments).toContain("Model families");
+		expect(applyModelFamily).not.toHaveBeenCalled();
+		if (audited) {
+			expect(assignments).toContain("Enter: apply and save");
+			active!.handleInput?.("\r");
+			const deadline = Date.now() + 1_000;
+			while (!applyModelFamily.mock.calls.length && Date.now() < deadline) await Bun.sleep(10);
+			expect(applyModelFamily).toHaveBeenCalledTimes(1);
+			expect(applyModelFamily).toHaveBeenCalledWith(
+				"litellm/openai",
+				expect.objectContaining({
+					models: expect.objectContaining({ balanced: expect.objectContaining({ id: "gpt-5.6-terra" }) }),
+				}),
+				true,
+			);
+			await Bun.sleep(0);
+			expect(active).toBe(ctx.editor);
+		} else {
+			expect(assignments).toContain("agent-qualified route");
+			expect(assignments).not.toContain("Enter: apply and save");
+			active!.handleInput?.("\r");
+			expect(applyModelFamily).not.toHaveBeenCalled();
+			active!.handleInput?.("\x1b");
+			active!.handleInput?.("\x1b");
+		}
 		expect(readFileSync(configPath, "utf8")).toBe(config);
-		expect(setModel).not.toHaveBeenCalled();
 		unreachable = true;
 		const reconnect = new SelectorController(ctx).showOAuthSelector("login", "litellm");
 		await submit("");
@@ -142,7 +161,7 @@ test.each([false, true])("a saved LiteLLM connection honors model qualification 
 		await reconnectEmpty;
 		expect(Bun.stripANSI(active!.render(100).join("\n"))).toContain("Anthropic");
 		expect(readFileSync(configPath, "utf8")).toBe(config);
-		expect(setModel).not.toHaveBeenCalled();
+		expect(applyModelFamily).toHaveBeenCalledTimes(audited ? 1 : 0);
 	} finally {
 		unhook[Symbol.dispose]();
 		auth.close();

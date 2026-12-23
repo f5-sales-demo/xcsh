@@ -1021,9 +1021,10 @@ test("discovery failure offers retry and explicit operating selection while empt
 		await waitFor(() => h.text().includes("Retry discovery"));
 		expect(h.text()).toContain("Operating tenant");
 		expect(switchTenantContext).not.toHaveBeenCalled();
-		h.input("\x1b[B");
+		h.input("\t");
 		h.input("\r");
 		await waitFor(() => h.text().includes("alpha"));
+		h.input("\x1b[Z");
 		h.input("\x1b[B");
 		h.input("\r");
 		expect(await apply).toBe(true);
@@ -1179,7 +1180,7 @@ test("successful discovery after startup recovery exposes /tenant in the existin
 		const selecting = controller.handle("");
 		await waitFor(() => h.text().includes("Retry discovery"));
 		expect(controller.available).toBe(false);
-		h.input("\x1b[B");
+		h.input("\t");
 		h.input("\r");
 		await waitFor(() => controller.available && h.text().includes("alpha"));
 		h.input("\x1b");
