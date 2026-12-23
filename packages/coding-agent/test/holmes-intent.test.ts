@@ -6,6 +6,7 @@ import type { StreamFn } from "@f5-sales-demo/pi-agent-core";
 import {
 	ABLITERATION_ROUTES,
 	type AssistantMessage,
+	createThinkingConfig,
 	getBundledModel,
 	type Model,
 	type ToolResultMessage,
@@ -71,6 +72,9 @@ function enableFamily(registry: ModelRegistry, family: ModelFamilyId) {
 		id =>
 			({
 				...getBundledModel("anthropic", "claude-sonnet-4-5")!,
+				...(family === "openai-codex/openai" && {
+					thinking: createThinkingConfig(["low", "medium", "high"]),
+				}),
 				...(family === ABLITERATION_FAMILY_ID && {
 					contextWindow: id === ids.balanced ? 500_000 : 300_000,
 					input: id === ids.frontier ? (["text"] as Model["input"]) : (["text", "image"] as Model["input"]),
@@ -86,7 +90,10 @@ function enableFamily(registry: ModelRegistry, family: ModelFamilyId) {
 	if (family === "litellm/anthropic")
 		vi.spyOn(registry, "getLiteLLMAnthropicMessagesRoute").mockReturnValue({ provider: "anthropic", baseUrl });
 	vi.spyOn(registry, "refreshProvider").mockResolvedValue(undefined);
-	vi.spyOn(registry, "getAvailable").mockReturnValue([...regular, ...tiers]);
+	vi.spyOn(registry, "getAvailable").mockReturnValue([
+		...regular.filter(model => model.provider !== provider),
+		...tiers,
+	]);
 	vi.spyOn(registry, "getApiKey").mockResolvedValue("synthetic-key");
 	vi.spyOn(registry, "getAbliterationCatalogBinding").mockResolvedValue("synthetic-binding");
 	vi.spyOn(registry, "getProviderDiscoveryState").mockReturnValue({
@@ -336,8 +343,9 @@ describe("Holmes initial intent", () => {
 			const missingQuestion = "What is configured for origin pool iris?";
 			const packets: Array<{ messages: string; toolResults: ToolResultMessage[] }> = [];
 			const classifiers: string[] = [];
+			const classifierEfforts: (string | undefined)[] = [];
 			const answerModels: string[] = [];
-			const streamAnswer: StreamFn = (model, context) => {
+			const streamAnswer: StreamFn = (model, context, options) => {
 				const classifier = context.systemPrompt?.startsWith("Classify the question.");
 				const route = JSON.stringify(context.messages).includes(missingQuestion)
 					? {
@@ -348,6 +356,7 @@ describe("Holmes initial intent", () => {
 					: proposal;
 				if (classifier) {
 					classifiers.push(model.id);
+					classifierEfforts.push(options?.reasoning);
 				} else {
 					answerModels.push(model.id);
 					packets.push({
@@ -382,6 +391,7 @@ describe("Holmes initial intent", () => {
 
 			await session.prompt(family ? `Compare their configuration. ${question}` : question);
 			expect(classifiers).toHaveLength(1);
+			if (family === "openai-codex/openai") expect(classifierEfforts).toEqual(["low"]);
 			expect(packets).toHaveLength(1);
 			if (expected) {
 				expect(classifiers).toEqual([expected.ids.utility]);

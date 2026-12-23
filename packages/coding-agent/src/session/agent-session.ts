@@ -88,6 +88,7 @@ import {
 	completeSimple,
 	getModelEffectiveContextWindow,
 	getSupportedEfforts,
+	getSupportedReasoningEfforts,
 	isAnthropicPermanentErrorMessage,
 	isContextOverflow,
 	isTransportClosureError,
@@ -5996,7 +5997,12 @@ export class AgentSession {
 		const started = Date.now();
 		const deadline = AbortSignal.timeout(6000);
 		const cancellation = signal ? AbortSignal.any([signal, deadline]) : deadline;
+		let reasoning: Effort | undefined;
 		try {
+			const supported = getSupportedReasoningEfforts(model);
+			reasoning = supported.includes("none")
+				? toReasoningEffort(ThinkingLevel.Off)
+				: supported.find((effort): effort is Effort => effort !== "none");
 			const apiKey = await this.#modelRegistry.getApiKey(model, this.sessionId);
 			if (!apiKey || cancellation.aborted) return;
 			const stream = await this.agent.streamFn(
@@ -6007,7 +6013,7 @@ export class AgentSession {
 				},
 				{
 					apiKey,
-					reasoning: toReasoningEffort(ThinkingLevel.Off),
+					reasoning,
 					maxTokens: 350,
 					signal: cancellation,
 					maxRetries: 0,
@@ -6021,13 +6027,20 @@ export class AgentSession {
 				duration: Date.now() - started,
 				inputTokens: response.usage.input,
 				outputTokens: response.usage.output,
-				effort: response.providerThinkingLevel ?? "none",
+				effort: response.providerThinkingLevel ?? reasoning,
 				stop: cancellation.aborted ? "aborted" : response.stopReason,
 			});
 			if (!cancellation.aborted && response.stopReason === "stop")
 				return response.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("");
 		} catch {
-			// The ordinary turn is still available when this optional classification fails.
+			recordRoutingBenchmark({
+				type: "holmes_intent_classifier",
+				model: modelSelector(model),
+				api: model.api,
+				duration: Date.now() - started,
+				effort: reasoning,
+				stop: cancellation.aborted ? "aborted" : "unavailable",
+			});
 		}
 	}
 
