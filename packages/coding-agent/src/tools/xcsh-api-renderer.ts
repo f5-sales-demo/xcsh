@@ -6,6 +6,19 @@ import type { Theme } from "../modes/theme/theme";
 import { WHOAMI_PATH, xcshPathname, xcshQueryKind } from "../services/xcsh-api-paths";
 import { auditContinuationLines } from "../services/xcsh-audit-cursors";
 import { formatXcshRequestScope, xcshPathIsTenantWide, xcshPathNamespace } from "../services/xcsh-request-scope";
+import {
+	countLabel,
+	projectSecurityEvents,
+	projectSecurityMetrics,
+	SECURITY_EVENT_COLUMNS,
+	SECURITY_METRIC_AUDIT_COVERAGE,
+	SECURITY_METRIC_COLUMNS,
+	SECURITY_PREVIEW_LIMIT,
+	securityEventCoverage,
+	securityRequestEvidence,
+	securityTelemetryRoute,
+} from "../services/xcsh-security-telemetry";
+import type { OutputMeta } from "./output-meta";
 import { humanizeResourceType } from "./render-utils";
 import type { XcshApiToolDetails } from "./xcsh-api";
 import { certificateEvidenceLines, certificateStatusLabel } from "./xcsh-api-certificate";
@@ -22,6 +35,7 @@ import {
 } from "./xcsh-api-presentation";
 
 type Args = {
+	securityEventContinuation?: string;
 	method?: string;
 	path?: string;
 	paths?: string[];
@@ -33,13 +47,18 @@ type Args = {
 	watch?: { namespace?: string; loadBalancer?: string };
 	audit?: { kind?: string; name?: string };
 };
-type Result = { content: Array<{ type: string; text?: string }>; details?: XcshApiToolDetails; isError?: boolean };
+type Result = {
+	content: Array<{ type: string; text?: string }>;
+	details?: XcshApiToolDetails & { meta?: OutputMeta };
+	isError?: boolean;
+};
 type Section = { label?: string; lines?: string[]; columns?: string[]; rows?: string[][] };
 type Card = {
 	purpose: string;
 	compactPurpose: string;
 	warnings?: string[];
 	outcome: string;
+	compactOutcome?: string;
 	tone: "muted" | "success" | "warning" | "error";
 	sections: () => Section[];
 };
@@ -83,7 +102,90 @@ const queryNames = {
 	"app-inventory": "Read application inventory",
 };
 
+function securityCard(args: Args, result: Result | undefined, pending: boolean): Card | undefined {
+	const d = result?.details;
+	if (args.trace || d?.trace) return;
+	const path = routePath(d?.resolvedPath) || routePath(d?.url) || routePath(args.path);
+	const route = securityTelemetryRoute(path);
+	if (!route && !args.securityEventContinuation && !d?.securityEvents && !d?.securityMetrics) return;
+	const metrics = route?.route === "metrics" || !!d?.securityMetrics;
+	const purpose = metrics ? "Security metrics" : "Security events";
+	const waiting = !result || pending;
+	const failed = result?.isError || (d?.status ?? 0) >= 400;
+	const legacyText = !failed && !d?.securityEvents && !d?.securityMetrics ? result?.content[0]?.text : undefined;
+	const value = legacyText ? decodeBlock(legacyText).value : undefined;
+	const page = !metrics && !failed ? (d?.securityEvents ?? projectSecurityEvents(value)) : undefined;
+	const series = metrics && !failed ? (d?.securityMetrics ?? projectSecurityMetrics(value)) : undefined;
+	const legacyArtifact = !metrics && d?.meta?.truncation?.artifactId;
+	const artifact =
+		page?.artifactUrl ??
+		(legacyArtifact && /^\d+$/.test(legacyArtifact) ? `artifact://${legacyArtifact}` : undefined);
+	const outcome = waiting
+		? "Pending"
+		: failed
+			? d?.securityQueryError && d.status === 0
+				? "Invalid query"
+				: "Unavailable"
+			: series
+				? `${countLabel(series.series)} series · Step ${series.step ?? "unavailable"}`
+				: page?.returned !== undefined
+					? securityEventCoverage(page)
+					: "Coverage unavailable";
+	return {
+		purpose,
+		compactPurpose: metrics ? purpose : "Events",
+		outcome,
+		compactOutcome:
+			page?.returned === undefined
+				? undefined
+				: [
+						page.matching === undefined
+							? `${countLabel(page.returned)} returned`
+							: `${countLabel(page.returned)} of ${countLabel(page.matching)}`,
+						...(page.more ? ["More pages"] : []),
+					].join(" · "),
+		tone: waiting ? "muted" : failed ? "error" : page?.undecodable || series?.undecodable ? "warning" : "success",
+		sections: () => {
+			const sections: Section[] = [];
+			const rows = (page?.rows ?? series?.rows ?? []).slice(0, SECURITY_PREVIEW_LIMIT);
+			if (rows.length)
+				sections.push({
+					columns: metrics ? SECURITY_METRIC_COLUMNS : SECURITY_EVENT_COLUMNS,
+					rows,
+				});
+			const notes: string[] = [];
+			if (page?.undecodable) notes.push(`Undecodable rows: ${countLabel(page.undecodable)}`);
+			if (page?.returned === 0) notes.push("No events were returned.");
+			if (series?.undecodable) notes.push(`Undecodable entries: ${countLabel(series.undecodable)}`);
+			if (series && series.points > rows.length)
+				notes.push(`Showing ${rows.length} of ${countLabel(series.points)} points.`);
+			if (artifact) notes.push(`Complete redacted page: ${artifact}`);
+			if (d?.securityQueryError) notes.push(d.securityQueryError);
+			if (failed && !d?.status && args.securityEventContinuation && !d?.securityQueryError)
+				notes.push("Security event continuation is unavailable. Start a fresh query.");
+			if (metrics) notes.push(SECURITY_METRIC_AUDIT_COVERAGE);
+			if (notes.length) sections.push({ lines: notes });
+			const request = d?.securityQueryError
+				? []
+				: (page?.request ??
+					series?.request ??
+					securityRequestEvidence(path, args.payload ?? parseApiJson(d?.resolvedPayload ?? "")));
+			const evidence = [
+				...(d?.scope ? [formatXcshRequestScope(d.scope)] : []),
+				...(path ? [`${d?.method ?? args.method ?? "POST"} ${path}`] : []),
+				...(d?.status ? [`HTTP ${d.status}`] : []),
+				...(d?.requestId ? [`Request ID: ${d.requestId}`] : []),
+				...request,
+			];
+			if (evidence.length) sections.push({ label: "Request evidence", lines: evidence });
+			return sections;
+		},
+	};
+}
+
 function makeCard(args: Args, result?: Result, pending = false): Card {
+	const telemetry = securityCard(args, result, pending);
+	if (telemetry) return telemetry;
 	const d = result?.details;
 	if (args.watch || d?.watch || d?.watchJobId) {
 		const target = d?.watch ?? args.watch;
@@ -723,8 +825,15 @@ function sectionLines(section: Section, width: number): string[] {
 	if (!section.columns || !section.rows) return lines;
 	const headings = section.columns;
 	const gap = 2;
-	const columnWidth = Math.floor((width - gap * (headings.length - 1)) / headings.length);
-	if (columnWidth < 11) {
+	const available = width - gap * (headings.length - 1);
+	const preferredWidths = headings === SECURITY_EVENT_COLUMNS ? [24, 12, 10, 12, 36, 13] : undefined;
+	const preferredTotal = preferredWidths?.reduce((sum, value) => sum + value, 0);
+	const columnWidth = Math.floor(available / headings.length);
+	const widths =
+		preferredWidths && preferredTotal !== undefined && available >= preferredTotal
+			? preferredWidths.map((value, i) => (i === headings.length - 1 ? value + available - preferredTotal : value))
+			: headings.map(() => columnWidth);
+	if (columnWidth < 11 || (preferredWidths && available < 94)) {
 		for (const row of section.rows) {
 			if (lines.length) lines.push("");
 			for (const [index, heading] of headings.entries()) {
@@ -738,17 +847,17 @@ function sectionLines(section: Section, width: number): string[] {
 		return lines;
 	}
 	const rowLines = (row: string[]) => {
-		const columns = row.map(cell =>
+		const columns = row.map((cell, i) =>
 			safeApiText(cell)
 				.split("\n")
-				.flatMap(line => wrapTextWithAnsi(line, columnWidth)),
+				.flatMap(line => wrapTextWithAnsi(line, widths[i]!)),
 		);
 		for (let index = 0; index < Math.max(...columns.map(column => column.length)); index++) {
 			lines.push(
 				columns
-					.map(column => {
+					.map((column, i) => {
 						const cell = column[index] ?? "";
-						return cell + " ".repeat(Math.max(0, columnWidth - visibleWidth(cell)));
+						return cell + " ".repeat(Math.max(0, widths[i]! - visibleWidth(cell)));
 					})
 					.join(" ".repeat(gap))
 					.trimEnd(),
@@ -760,6 +869,11 @@ function sectionLines(section: Section, width: number): string[] {
 	return lines;
 }
 
+function cardOutcome(card: Card, width: number): string {
+	const long = ` · ${card.outcome}`;
+	return card.compactOutcome && visibleWidth(card.purpose + long) > width ? ` · ${card.compactOutcome}` : long;
+}
+
 function component(card: Card, options: Options, theme: Theme): Component {
 	let widthCached = 0;
 	let linesCached: string[] | undefined;
@@ -768,7 +882,7 @@ function component(card: Card, options: Options, theme: Theme): Component {
 			if (linesCached && widthCached === width) return linesCached;
 			const arrow = options.expanded ? "▾" : "▸";
 			const hint = options.shortcut ? ` (${options.shortcut})` : "";
-			const outcome = ` · ${card.outcome}`;
+			const outcome = cardOutcome(card, width - visibleWidth(arrow) - 1);
 			// Keep an uncertain or failed disposition visible when compacting the target.
 			const available = width - visibleWidth(arrow) - 1 - visibleWidth(outcome);
 			const withHint = available - visibleWidth(hint);
@@ -820,7 +934,7 @@ export function xcshApiTranscriptView(args: Args = {}, result?: Result, pending 
 	const card = makeCard(args, result, pending);
 	return {
 		summary(width: number, theme: Theme): string {
-			const outcome = ` · ${card.outcome}`;
+			const outcome = cardOutcome(card, width);
 			const available = Math.max(1, width - visibleWidth(outcome));
 			const purpose = visibleWidth(card.purpose) <= available ? card.purpose : card.compactPurpose;
 			return `${truncateToWidth(purpose, available)}${theme.fg(card.tone, outcome)}`;

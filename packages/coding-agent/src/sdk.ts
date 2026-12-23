@@ -1341,14 +1341,14 @@ async function createAgentSessionInternal(
 		internalRouter.register(
 			new ArtifactProtocolHandler({
 				getArtifactsDir,
-				readArtifact: assertWorkspaceContext
-					? async id => {
-							await assertWorkspaceContext();
-							const text = await sessionManager.readToolOutputArtifact(id, sessionManager.getSessionId());
-							await assertWorkspaceContext();
-							return text;
-						}
-					: undefined,
+				getSessionId: () => sessionManager.getSessionId(),
+				readArtifact: async id => {
+					const sessionId = sessionManager.getSessionId();
+					await assertWorkspaceContext?.();
+					const text = await sessionManager.readToolOutputArtifact(id, sessionId);
+					await assertWorkspaceContext?.();
+					return sessionId === sessionManager.getSessionId() ? text : undefined;
+				},
 			}),
 		);
 		internalRouter.register(

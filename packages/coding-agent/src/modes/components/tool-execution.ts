@@ -22,6 +22,7 @@ import { usablePluginView } from "../../extensibility/presentation-validity";
 import type { ConsoleLink } from "../../internal-urls/console-links";
 import { theme } from "../../modes/theme/theme";
 import { quotaDecision, quotaPressureSummary, quotaReportFromToolResult } from "../../services/tenant-quota-report";
+import { securityTelemetryRoute } from "../../services/xcsh-security-telemetry";
 import { questionToolRecap } from "../../shared-interactions/answer-recap";
 import { BASH_DEFAULT_PREVIEW_LINES } from "../../tools/bash";
 import { DOMAIN_CHALLENGE_TOOL } from "../../tools/domain-challenge-pending";
@@ -890,7 +891,11 @@ ${link.url}`,
 			for (const { label, link } of links.rows) lines.push(...this.#renderConsoleLink(link, width, true, label));
 		}
 		const truncation = (result?.details?.meta as OutputMeta | undefined)?.truncation;
-		if (!this.#isPartial && truncation?.artifactId && /^\d+$/.test(truncation.artifactId)) {
+		const explicitSecurityPage =
+			this.#toolName === "xcsh_api" &&
+			(result?.details?.securityEvents ||
+				securityTelemetryRoute(result?.details?.resolvedPath ?? this.#args?.path ?? "")?.route.includes("events"));
+		if (!explicitSecurityPage && !this.#isPartial && truncation?.artifactId && /^\d+$/.test(truncation.artifactId)) {
 			const artifact = this.#loadArtifact(truncation.artifactId);
 			const reference = `artifact://${artifact.id}`;
 			if (artifact.status === "ready") {

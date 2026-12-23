@@ -471,6 +471,7 @@ async function spillLargeResultToArtifact(
 	// Skip if tool already saved an artifact
 	const existingMeta: OutputMeta | undefined = result.details?.meta;
 	if (existingMeta?.truncation?.artifactId) return result;
+	if (toolName === "xcsh_api" && (result.details?.securityEvents || result.details?.securityMetrics)) return result;
 
 	// Measure total text content
 	const textParts: string[] = [];

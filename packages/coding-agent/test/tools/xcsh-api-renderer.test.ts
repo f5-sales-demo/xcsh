@@ -478,3 +478,24 @@ it("shows replacement stage once and labels actual wire request IDs", () => {
 	expect(expanded).toContain("Operation ID: fixture-operation-id");
 	expect(expanded).toContain(`POST ${collection} · HTTP 400 · Request ID: fixture-request-id`);
 });
+
+it("keeps typed request trace evidence when its API metadata comes from Security Events", () => {
+	const path = "/api/data/namespaces/lab/app_security/events";
+	const result = fixture(
+		path,
+		{},
+		{
+			method: "POST",
+			trace: {
+				namespace: "lab",
+				requestId: "fixture-trace",
+				startTime: "2026-12-22T00:00:00Z",
+				endTime: "2026-12-22T01:00:00Z",
+				sources: [{ label: "Security events", path, httpStatus: 200, coverage: "complete", records: [] }],
+				configuration: [],
+			},
+		},
+	);
+	expect(paint(result, false).join("\n")).toContain("Trace request fixture-trace");
+	expect(paint(result, true).join("\n")).toContain("complete · 0 exact records");
+});

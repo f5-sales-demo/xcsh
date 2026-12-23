@@ -13,18 +13,17 @@ A configuration GET reads the given path. Set `expandDiscovery: true` for namesp
 For named HTTP load balancer GETs, omit `response_format` unless you need a specific form. Use the catalog's documented enum for that form.
 Report observed configuration. Runtime listener state, health, DNS and reachability require separate observations. Mark requested values unverified after failed or cancelled reads. A successful empty response confirms zero.
 
-Telemetry uses the requested namespace in `/api/data/namespaces/{namespace}/` and UTC.
+Use UTC and the requested namespace under `/api/data/namespaces/{namespace}/`.
 
-- For HTTP response codes and security events, resolve the exact LB and namespace, then POST `traffic: { namespace, loadBalancer, startTime, endTime }`. Use increasing whole-second UTC timestamps ending in `Z`.
-- To compare response codes, set `splitTime` (included in the second slice). Report effective windows and coverage. Compute differences only for complete counts.
-- For one exact request ID, POST `trace: { namespace, requestId, startTime, endTime }` with UTC timestamps ending in `Z`. Report exact evidence and coverage per source. Timestamp current configuration and qualify historical conclusions.
-- Read-only POST `app_security/events`, `app_security/incidents`, `access_logs`, or `app_security/suspicious_user_logs` with `start_time`, `end_time`, `limit`, and optional `query` such as `{vh_name="app"}` or `{sec_event_type="waf_sec_event"}`. Logs may be JSON strings.
-- POST the route's `/aggregation` with the window and named `aggs`.
-- POST `audit_logs`, `audit_logs/aggregation`, or `audit_logs/scroll`. Rows may be JSON strings. Start with `scroll: true`, then use the returned `scroll_id`.
-- For object changes, POST `audit: { namespace, kind, name, startTime, endTime }` with whole-second UTC bounds. For “What changed in the last hour?”, use the exact object in context and omit both times. Ask if the object is unclear. Report UTC bounds and scan and diff coverage. If `requestedWindow` is present, identify the unavailable interval. For attribution, reuse the context, object and window. Ask which change if several match.
-- Page with `search_after: true` and `sort_values: last_sort_values`, or use `scroll_id` with the documented `/scroll`. Omit continuation values in replies.
-- POST `app_security/metrics` with the window, `step` (e.g. `3600s`) and `group_by` (e.g. `["SEC_EVENT_TYPE"]`). Report the returned step.
-- GET `alerts/history?start_time=…&end_time=…` or `dns_load_balancers/health_status`. For nested `alerts`, use each alert's `startsAt`, labels and status.
+- POST `traffic: { namespace, loadBalancer, startTime, endTime }` for exact HTTP code and security totals. `splitTime` starts the second slice. Compare complete counts only.
+- POST `trace: { namespace, requestId, startTime, endTime }` for one exact request. Use whole-second UTC. Report source coverage and date current configuration evidence.
+- POST `app_security/events`, `app_security/incidents`, `access_logs`, or `app_security/suspicious_user_logs` with `start_time`, `end_time`, `limit` and optional `query` (e.g. `{vh_name="app"}`). Rows may be JSON strings.
+- Use `/aggregation` with the original window, filter and `aggs` for whole-window totals. Page through redacted event artifacts with `read` and `sel: "L1-L20"`.
+- On request, POST only the latest `securityEventContinuation` for another event page. Restart the query if expired.
+- POST `audit_logs` with `scroll: true` and use its `scroll_id` at `audit_logs/scroll`. Other log types also support documented `search_after` with `sort_values: last_sort_values`. Omit cursor values in replies.
+- POST `audit: { namespace, kind, name, startTime, endTime }` for exact object changes in whole-second UTC. Omit both times for the last hour. Ask if the target or change is unclear. Report requested and queried windows, scan and diff coverage.
+- POST `app_security/metrics` with the UTC window, `step` and `group_by`. Use `VH_NAME` for virtual host labels. Report the returned step and configuration-audit coverage separately.
+- GET `alerts/history?start_time=…&end_time=…` or `dns_load_balancers/health_status`. For alerts, use `startsAt`, labels and status.
 
 Report returned records, bucket counts, `total_hits`, missing fields, and failed calls separately.
 **List**: `{"items": […], "errors": []}` with names, namespaces and UIDs.

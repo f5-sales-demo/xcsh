@@ -16,8 +16,7 @@ import * as path from "node:path";
 export class ArtifactManager {
 	#nextId = 0;
 	readonly #dir: string;
-	#dirCreated = false;
-	#initialized = false;
+	#initializing?: Promise<void>;
 
 	/**
 	 * @param sessionFile Path to the session .jsonl file
@@ -35,15 +34,15 @@ export class ArtifactManager {
 		return this.#dir;
 	}
 
-	async #ensureDir(): Promise<void> {
-		if (!this.#dirCreated) {
-			await fs.mkdir(this.#dir, { recursive: true });
-			this.#dirCreated = true;
-		}
-		if (!this.#initialized) {
-			await this.#scanExistingIds();
-			this.#initialized = true;
-		}
+	#ensureDir(): Promise<void> {
+		this.#initializing ??= fs
+			.mkdir(this.#dir, { recursive: true })
+			.then(() => this.#scanExistingIds())
+			.catch(error => {
+				this.#initializing = undefined;
+				throw error;
+			});
+		return this.#initializing;
 	}
 
 	/**

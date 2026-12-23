@@ -445,8 +445,22 @@ class CatalogFixture(ConversationFixture):
             },
             "access_logs": {"logs": [{"message": "access-fixture"}], "total_hits": "1"},
             "app_security/events": {
-                "events": [{"message": "security-fixture"}],
-                "total_hits": "1",
+                "events": [
+                    json.dumps(
+                        {
+                            "time": WINDOW_START,
+                            "sec_event_type": "waf_sec_event",
+                            "action": "block",
+                            "req_risk": "high",
+                            "req_id": f"security-fixture-{index}",
+                            "signatures": [{"id": "200001001"}],
+                            "req_headers": {"Cookie": "fixture-security-cookie"},
+                        }
+                    )
+                    for index in range(500)
+                ],
+                "total_hits": "3480",
+                "scroll_id": "fixture-security-provider-cursor",
             },
             "app_security/incidents": {
                 "incidents": [{"message": "security-fixture"}],
@@ -464,7 +478,13 @@ class CatalogFixture(ConversationFixture):
                 }
             },
             "app_security/metrics": {
-                "data": [{"name": "metric-fixture", "metric": [[1766044800, 9]]}]
+                "step": "3600s",
+                "data": [
+                    {
+                        "id": {"vh_name": "metric-fixture", "sec_event_type": "WAF"},
+                        "metric": [{"timestamp": 1766044800, "value": "9"}],
+                    }
+                ],
             },
             "alerts/history": {"history": [{"name": "health-fixture"}]},
             "dns_load_balancers/health_status": {"status": "health-fixture"},

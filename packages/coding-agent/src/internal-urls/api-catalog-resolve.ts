@@ -3,6 +3,7 @@ import path from "node:path";
 import { executionEnvironmentValue, resolveContextExecution } from "../services/context-execution";
 import { LEGACY_WHOAMI_PATH, WHOAMI_PATH } from "../services/xcsh-api-paths";
 import { delegatedFetch } from "../services/xcsh-delegated-access";
+import { SECURITY_METRIC_LABELS, SECURITY_METRICS_PATH } from "../services/xcsh-security-telemetry";
 import {
 	matchesBaselineCatalogDiscoveryTerm,
 	normalizeApiCatalogDiscoveryTerm,
@@ -401,6 +402,13 @@ function renderCatalogDetail(cat: ApiCatalogCategory, options?: { compact?: bool
 		sections.push(`Read: ${read}`);
 		sections.push(citationLine(publicCitationForApiOperation(read, op.method, op.path, op.operationId), false));
 		sections.push(op.description);
+		const securityMetrics = op.method.toUpperCase() === "POST" && op.path === SECURITY_METRICS_PATH;
+		if (securityMetrics) {
+			const labels = SECURITY_METRIC_LABELS.map(label => `\`${label}\``).join(", ");
+			sections.push(
+				`Use \`VH_NAME\` for the virtual host in \`group_by\` and \`label_filter[].label\`. Supported labels include ${labels}.`,
+			);
+		}
 		sections.push(`Danger level: ${op.dangerLevel}`);
 
 		if (op.parameters.length > 0) {
@@ -452,7 +460,10 @@ function renderCatalogDetail(cat: ApiCatalogCategory, options?: { compact?: bool
 				sections.push("| Field | Type | Description | Constraint | Required For | Default |");
 				sections.push("|-------|------|-------------|-----------|--------------|---------|");
 				for (const [field, meta] of Object.entries(op.fieldMetadata)) {
-					const desc = sanitizeTableCell(meta.description ?? "");
+					const description = meta.description ?? "";
+					const desc = sanitizeTableCell(
+						securityMetrics ? description.replaceAll("VIRTUAL_HOST", "VH_NAME") : description,
+					);
 					const constraint = sanitizeTableCell(formatConstraints(meta.constraints));
 					const reqFor = formatRequiredFor(meta.required_for);
 					const def = sanitizeTableCell(formatDefault(meta.default, meta.serverDefault));

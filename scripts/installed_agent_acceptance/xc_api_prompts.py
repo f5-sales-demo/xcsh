@@ -107,7 +107,7 @@ GUIDED_READ_FOLLOW_UP = {
     "metrics": "Report the sample value and the step.",
     "access-logs": "Include the returned log message.",
     "aggregation": "Report the returned bucket key and count.",
-    "security-records": "Report the returned records with their message.",
+    "security-records": "Report the event count and request IDs separately from the incident and suspicious-user log messages.",
     "timeout": "State the timeout outcome and whether any HTTP response arrived.",
 }
 READ_REPLIES: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -521,9 +521,9 @@ PROMPTS = {
         "Response code counts and nested buckets",
     ),
     "metrics": _read(
-        "Show security metrics in {ns} by event type for {window} with an hourly step.",
+        "Show security metrics for virtual host metric-fixture in {ns}, grouped by event type for {window} with an hourly step.",
         _steps("POST", DATA + "/app_security/metrics"),
-        "returned",
+        "series",
         "Time-series rows, labels and step",
     ),
     "alerts-and-dns": _read(
