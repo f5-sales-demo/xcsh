@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
+import { DomainChallengePendingTool } from "../src/tools/domain-challenge-pending";
 import { XcshApiTool } from "../src/tools/xcsh-api";
 
 const endpoint = "/api/config/namespaces/demo-app/http_loadbalancers/demo";
@@ -31,9 +32,14 @@ function resource(type: string, uid = "old", version = "1"): any {
 let nativeFetch: typeof fetch;
 let directory: string;
 let tool: XcshApiTool;
+let certificate: DomainChallengePendingTool;
+let human: { text: string; timestamp: number } | undefined;
+const repairTarget = { namespace: "demo-app", name: "demo" } as const;
+
 let current: any;
 let methods: string[];
 let failPost = false;
+let postConflict = false;
 let failDelete = false;
 let concurrent = false;
 let lostPost = false;
@@ -50,7 +56,9 @@ beforeEach(async () => {
 	lostPost = false;
 	readsFail = false;
 	quotaUsage = 0;
-	tool = new XcshApiTool({
+	human = undefined;
+	postConflict = false;
+	const session = {
 		settings: {
 			get: (k: string) =>
 				k === "bash.environment"
@@ -61,7 +69,10 @@ beforeEach(async () => {
 						}
 					: undefined,
 		},
-	} as any);
+		getActiveHumanInput: () => human,
+	} as any;
+	tool = new XcshApiTool(session);
+	certificate = new DomainChallengePendingTool(session);
 	process.env.XCSH_REPLACEMENT_STATE_DIR = directory;
 	globalThis.fetch = Object.assign(
 		async (url: any, init: any) => {
@@ -84,7 +95,8 @@ beforeEach(async () => {
 			}
 			if (method === "PUT") {
 				const body = JSON.parse(init.body);
-				current.spec = { ...current.spec, ...body.spec };
+				current.spec = body.resource_version ? body.spec : { ...current.spec, ...body.spec };
+				if (body.resource_version) current.resource_version = "updated";
 				return new Response("{}");
 			}
 			if (method === "DELETE") {
@@ -93,6 +105,7 @@ beforeEach(async () => {
 				return new Response("{}");
 			}
 			if (method === "POST") {
+				if (postConflict) return Response.json({ message: "Hostname already claimed" }, { status: 409 });
 				if (failPost)
 					return new Response(JSON.stringify({ code: 3, message: "Invalid domain private-test-token" }), {
 						status: 400,
@@ -121,6 +134,158 @@ afterEach(async () => {
 	await fs.rm(directory, { recursive: true, force: true });
 });
 const invoke = (p: any) => tool.execute("test", { method: "PUT", path: endpoint, ...p });
+describe("certificate repair replacement approvals", () => {
+	const apply = (id: string) => tool.execute("test", { method: "PUT", certificateRepairProposalId: id });
+	const approve = (text: string) => {
+		human = { text, timestamp: Date.now() };
+	};
+	const proposeConversion = async () => {
+		const result = await certificate.execute("test", {
+			action: "propose_repair",
+			...repairTarget,
+			repair: { kind: "automatic_https", port: 443, recreate: true },
+		});
+		expect(result.isError).toBeFalsy();
+		const proposal = result.details?.repair;
+		if (!proposal || !("approval" in proposal)) throw new Error(JSON.stringify(result));
+		return proposal;
+	};
+
+	it("applies an approved static response in place without changing the selected listener", async () => {
+		current = resource("https_auto_cert");
+		const result = await certificate.execute("test", {
+			action: "propose_repair",
+			...repairTarget,
+			repair: { kind: "static_response", path: "/health", body: "ready", statusCode: 200 },
+		});
+		expect(result.isError).toBeFalsy();
+		const proposal = result.details?.repair;
+		if (!proposal || !("approval" in proposal)) throw new Error(JSON.stringify(result));
+		approve(proposal.approval);
+		const applied = await apply(proposal.id);
+		expect(applied.details?.certificateRepair?.configuration).toBe("saved");
+		expect(current.spec.routes).toMatchObject([
+			{
+				direct_response_route: {
+					path: { path: "/health" },
+					route_direct_response: { response_code: 200, response_body_encoded: "string:///cmVhZHk=" },
+				},
+			},
+		]);
+		expect(methods.filter(method => method !== "GET")).toEqual(["PUT"]);
+	});
+
+	it("publishes an unadvertised listener through a conditional PUT", async () => {
+		current = resource("https_auto_cert");
+		current.spec.do_not_advertise = {};
+		delete current.spec.advertise_on_public_default_vip;
+		const result = await certificate.execute("test", {
+			action: "propose_repair",
+			...repairTarget,
+			repair: { kind: "publish" },
+		});
+		expect(result.isError).toBeFalsy();
+		const proposal = result.details?.repair;
+		if (!proposal || !("approval" in proposal)) throw new Error(JSON.stringify(result));
+		approve(proposal.approval);
+		const applied = await apply(proposal.id);
+		expect(applied.details?.certificateRepair?.configuration).toBe("saved");
+		expect(current.spec).toHaveProperty("advertise_on_public_default_vip");
+		expect(current.spec).not.toHaveProperty("do_not_advertise");
+		expect(methods.filter(method => method !== "GET")).toEqual(["PUT"]);
+	});
+
+	it("requires separate destructive approval and restores saved settings after a hostname conflict", async () => {
+		const proposal = await proposeConversion();
+		expect(proposal.impact).toContain("unconditional DELETE");
+		approve(`Approve certificate repair ${proposal.id}`);
+		expect((await apply(proposal.id)).isError).toBeTrue();
+		expect(methods).toEqual(["GET"]);
+		approve(proposal.approval);
+		postConflict = true;
+		const failed = await apply(proposal.id);
+		expect(failed.details?.certificateRepair).toMatchObject({
+			configuration: "replacement_pending",
+			replacementId: proposal.id,
+		});
+		expect(current).toBeNull();
+		expect((await fs.stat(path.join(directory, `${proposal.id}.original`))).mode & 0o777).toBe(0o600);
+		const status = await certificate.execute("test", {
+			action: "repair_status",
+			...repairTarget,
+			replacementId: proposal.id,
+		});
+		expect(status.details?.repair).toMatchObject({ stage: "creating" });
+		const result = await certificate.execute("test", {
+			action: "propose_repair",
+			...repairTarget,
+			repair: { kind: "restore", replacementId: proposal.id },
+		});
+		const restore = result.details?.repair;
+		if (!restore || !("approval" in restore)) throw new Error(JSON.stringify(result));
+		expect((await apply(restore.id)).isError).toBeTrue();
+		postConflict = false;
+		approve(restore.approval);
+		const restored = await apply(restore.id);
+		expect(restored.details?.certificateRepair).toMatchObject({ configuration: "saved" });
+		expect(current.spec).toMatchObject({ http: { port: 80 }, domains: ["example.test"] });
+		expect(current.metadata.labels).toEqual({ team: "demo" });
+		expect(methods.filter(method => ["DELETE", "POST"].includes(method))).toEqual(["DELETE", "POST", "POST"]);
+		expect(await fs.readdir(directory)).toEqual([`${proposal.id}.json`]);
+	});
+
+	it("requires a fresh resume approval after quota blocks creation and reconciles a lost POST", async () => {
+		const proposal = await proposeConversion();
+		approve(proposal.approval);
+		quotaUsage = 1;
+		const failed = await apply(proposal.id);
+		expect(failed.details?.certificateRepair).toMatchObject({
+			configuration: "replacement_pending",
+			replacementCode: "replacement_quota_blocked",
+			replacementStage: "absent",
+		});
+		expect(methods.filter(method => ["DELETE", "POST"].includes(method))).toEqual(["DELETE"]);
+		const result = await certificate.execute("test", {
+			action: "propose_repair",
+			...repairTarget,
+			repair: { kind: "resume", replacementId: proposal.id },
+		});
+		const resume = result.details?.repair;
+		if (!resume || !("approval" in resume)) throw new Error(JSON.stringify(result));
+		expect((await apply(resume.id)).isError).toBeTrue();
+		approve(resume.approval);
+		quotaUsage = 0;
+		lostPost = true;
+		const verified = await apply(resume.id);
+		expect(verified.details?.certificateRepair).toMatchObject({
+			configuration: "saved",
+			replacementStage: "complete",
+		});
+		expect(methods.filter(method => ["DELETE", "POST"].includes(method))).toEqual(["DELETE", "POST"]);
+		expect(current.spec).toMatchObject({ https_auto_cert: { port: 443 }, domains: ["example.test"] });
+	});
+
+	it("refuses to restore over a conflicting occupant", async () => {
+		const proposal = await proposeConversion();
+		approve(proposal.approval);
+		postConflict = true;
+		await apply(proposal.id);
+		const result = await certificate.execute("test", {
+			action: "propose_repair",
+			...repairTarget,
+			repair: { kind: "restore", replacementId: proposal.id },
+		});
+		const restore = result.details?.repair;
+		if (!restore || !("approval" in restore)) throw new Error(JSON.stringify(result));
+		approve(restore.approval);
+		current = resource("http", "unexpected");
+		const outcome = await apply(restore.id);
+		expect(outcome.isError).toBeTrue();
+		expect(methods.filter(method => ["DELETE", "POST"].includes(method))).toEqual(["DELETE", "POST"]);
+		expect(current.system_metadata.uid).toBe("unexpected");
+	});
+});
+
 describe("HTTP LB replacement safety", () => {
 	it("blocks the replacement POST at full quota and resumes the same absent stage", async () => {
 		quotaUsage = 1;

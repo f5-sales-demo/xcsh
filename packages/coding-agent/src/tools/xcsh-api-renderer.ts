@@ -138,6 +138,31 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	const create = d?.createOutcome;
 	const mutation = d?.mutationOutcome;
 	const certificate = d?.certificateProvisioning;
+	const repair = d?.certificateRepair;
+	if (repair) {
+		return {
+			purpose: "Apply approved certificate repair",
+			compactPurpose: "Certificate repair",
+			outcome: `Configuration ${repair.configuration.replaceAll("_", " ")} · XC ${repair.issuance.replaceAll("_", " ")} · TLS ${repair.publicTls}`,
+			tone: result?.isError || repair.publicTls !== "verified" ? "warning" : "success",
+			sections: () => [
+				{
+					lines: [
+						...(repair.replacementId
+							? [`Replacement ${repair.replacementId} · ${repair.replacementStage ?? "unavailable"}`]
+							: []),
+						...(repair.replacementCode ? [repair.replacementCode.replaceAll("_", " ")] : []),
+						...repair.requests.map(
+							row =>
+								`${row.method} ${routePath(row.path)} · HTTP ${row.status || "unavailable"}` +
+								(row.requestId ? ` · request ${row.requestId}` : ""),
+						),
+					],
+				},
+			],
+		};
+	}
+
 	const dnsChange = d?.certificateDnsChange;
 	if (dnsChange) {
 		const { proposal } = dnsChange;
@@ -259,7 +284,7 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 		[outcome, tone] = ["Evidence unavailable", "warning"];
 	else outcome = "Completed";
 	if (certificate) {
-		if (method === "GET") outcome = "Configuration read";
+		if (method === "GET" && !failed) outcome = "Configuration read";
 		outcome += ` · ${certificateStatusLabel[certificate.status]}`;
 		if (tone === "success" && certificate.status !== "valid") tone = "warning";
 	}
