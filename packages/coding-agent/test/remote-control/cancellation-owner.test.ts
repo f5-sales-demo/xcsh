@@ -5,7 +5,7 @@ import { type AssistantMessage, getBundledModel } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import { Settings } from "../../src/config/settings";
 import { type Notification, RemoteSession } from "../../src/remote-control/session";
-import { createAgentSession } from "../../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../../src/sdk";
 import { AuthStorage } from "../../src/session/auth-storage";
 
 test.each([false, true])(

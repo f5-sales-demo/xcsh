@@ -9,7 +9,7 @@ import { generateModelsYml } from "../src/config/auto-config";
 import { liteLLMGateway } from "../src/config/litellm-audit";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
-import { createAgentSession, type ExtensionFactory } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession, type ExtensionFactory } from "../src/sdk";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { seedLiteLLMQualifications } from "./helpers/litellm-qualification";

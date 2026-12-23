@@ -1,9 +1,10 @@
 import chalk from "chalk";
+import { isModelFamilyId, MODEL_FAMILY_IDS } from "../routing/model-families";
 import type { CommitCommandArgs } from "./types";
 
 const FLAG_ALIASES = new Map<string, string>([
 	["-c", "--context"],
-	["-m", "--model"],
+	["-m", "--model-family"],
 ]);
 
 export function parseCommitArgs(args: string[]): CommitCommandArgs | undefined {
@@ -43,13 +44,12 @@ export function parseCommitArgs(args: string[]): CommitCommandArgs | undefined {
 				i += 1;
 				break;
 			}
-			case "--model": {
+			case "--model":
+				throw new Error("Use --model-family to choose a registered model family.");
+			case "--model-family": {
 				const value = args[i + 1];
-				if (!value || value.startsWith("-")) {
-					process.stderr.write(`${chalk.red("Error: --model requires a value")}\n`);
-					process.exit(1);
-				}
-				result.model = value;
+				if (!isModelFamilyId(value)) throw new Error(`Choose a model family from ${MODEL_FAMILY_IDS.join(", ")}.`);
+				result.modelFamily = value;
 				i += 1;
 				break;
 			}
@@ -78,7 +78,7 @@ export function printCommitHelp(): void {
 		"  --no-changelog   Skip changelog updates",
 		"  --legacy         Use legacy deterministic pipeline",
 		"  --context, -c    Additional context for the model",
-		"  --model, -m      Override model selection",
+		"  --model-family, -m  Choose a registered model family",
 		"  --help, -h       Show this help message",
 	];
 	process.stdout.write(`${lines.join("\n")}\n`);

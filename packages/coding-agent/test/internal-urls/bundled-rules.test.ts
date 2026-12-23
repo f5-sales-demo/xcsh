@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { getBundledRules } from "../../src/bundled-rules";
 import { Settings } from "../../src/config/settings";
 import { InternalUrlRouter, RuleProtocolHandler } from "../../src/internal-urls";
-import { createAgentSession } from "../../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../../src/sdk";
 import { SessionManager } from "../../src/session/session-manager";
 
 describe("bundled system rules", () => {

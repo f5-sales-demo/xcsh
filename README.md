@@ -45,7 +45,7 @@ xcsh
 
 You need a model provider account for your first prompt. F5 Distributed Cloud credentials are only needed for live tenant commands.
 
-At the xcsh prompt, enter `/login`, choose a provider, and follow its sign-in steps. Choose a model when prompted.
+At the xcsh prompt, enter `/login`, choose a provider, and follow its sign-in steps. Choose a model family when prompted.
 
 ```text
 /login
@@ -59,7 +59,7 @@ At the xcsh prompt, send this message.
 Reply with only: xcsh is ready
 ```
 
-If you see `xcsh is ready`, your selected model is responding.
+If you see `xcsh is ready`, your selected family is responding.
 
 ## Documentation
 

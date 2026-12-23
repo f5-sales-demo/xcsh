@@ -1,4 +1,5 @@
 import { imageDraftForInput } from "./modes/components/image-draft";
+import { isModelFamilyId, MODEL_FAMILY_IDS } from "./routing/model-families";
 /**
  * Main entry point for the coding agent CLI.
  *
@@ -44,15 +45,7 @@ import {
 	resolveInstallChannel,
 } from "./cli/update-recommendation";
 import { findConfigFile } from "./config";
-import { ModelRegistry, ModelsConfigFile } from "./config/model-registry";
-import {
-	getDefaultModelRefreshProvider,
-	parseModelString,
-	resolveCliModel,
-	resolveModelRoleValue,
-	resolveModelScope,
-	type ScopedModel,
-} from "./config/model-resolver";
+import { ModelRegistry } from "./config/model-registry";
 import { getDefault, type SettingPath, Settings, settings } from "./config/settings";
 import { initializeWithSettings } from "./discovery";
 import {
@@ -508,9 +501,7 @@ function discoverAppendSystemPromptFile(): string | undefined {
 
 async function buildSessionOptions(
 	parsed: Args,
-	scopedModels: ScopedModel[],
 	sessionManager: SessionManager | undefined,
-	modelRegistry: ModelRegistry,
 ): Promise<{ options: CreateAgentSessionOptions }> {
 	const options: CreateAgentSessionOptions = {
 		cwd: getProjectDir(),
@@ -534,108 +525,12 @@ async function buildSessionOptions(
 		options.providerSessionId = parsed.providerSessionId;
 	}
 
-	// Model from CLI
-	// - supports --provider <name> --model <pattern>
-	// - supports --model <provider>/<pattern>
-	const modelMatchPreferences = {
-		usageOrder: settings.getStorage()?.getModelUsageOrder(),
-	};
-	if (parsed.model) {
-		// Both branches below originate from --model, including the deferred modelPattern path.
-		options.modelResolutionSource = "launch-flag";
-		options.startupModelSelector =
-			parsed.provider && !parsed.model.startsWith(`${parsed.provider}/`)
-				? `${parsed.provider}/${parsed.model}`
-				: parsed.model;
-		const selectedProvider = getDefaultModelRefreshProvider(options.startupModelSelector, modelRegistry);
-		if (selectedProvider) await modelRegistry.refreshProvider(selectedProvider, "online-if-uncached");
-		const resolved = resolveCliModel({
-			cliProvider: parsed.provider,
-			cliModel: parsed.model,
-			modelRegistry,
-			preferences: modelMatchPreferences,
-		});
-		if (resolved.warning) {
-			process.stderr.write(`${chalk.yellow(`Warning: ${resolved.warning}`)}\n`);
-		}
-		if (resolved.error) {
-			if (
-				resolved.deferToExtensions ||
-				getDefaultModelRefreshProvider(options.startupModelSelector, modelRegistry)
-			) {
-				// Model not found in built-in registry — defer resolution to after extensions load
-				// (extensions may register additional providers/models via registerProvider)
-				options.modelPattern = options.startupModelSelector;
-			} else {
-				process.stderr.write(`${chalk.red(resolved.error)}\n`);
-				process.exit(1);
-			}
-		} else if (resolved.model) {
-			options.model = resolved.model;
-			settings.overrideModelRoles({
-				default: resolved.selector ?? `${resolved.model.provider}/${resolved.model.id}`,
-			});
-			if (!parsed.thinking && resolved.thinkingLevel) {
-				options.thinkingLevel = resolved.thinkingLevel;
-			}
-		}
-	} else if (scopedModels.length > 0 && !parsed.continue && !parsed.resume) {
-		const remembered = settings.getModelRole("default");
-		if (remembered) {
-			const rememberedSpec = resolveModelRoleValue(
-				remembered,
-				scopedModels.map(scopedModel => scopedModel.model),
-				{
-					settings,
-					matchPreferences: modelMatchPreferences,
-					modelRegistry,
-				},
-			);
-			const rememberedResolvedModel = rememberedSpec.model;
-			if (rememberedResolvedModel) options.startupModelSelector = remembered;
-			const rememberedModel = rememberedResolvedModel
-				? scopedModels.find(
-						scopedModel =>
-							scopedModel.model.provider === rememberedResolvedModel.provider &&
-							scopedModel.model.id === rememberedResolvedModel.id,
-					)
-				: scopedModels.find(scopedModel => scopedModel.model.id.toLowerCase() === remembered.toLowerCase());
-			if (rememberedModel) {
-				options.model = rememberedModel.model;
-				// Apply explicit thinking level from remembered role value
-				if (!parsed.thinking && rememberedSpec.explicitThinkingLevel && rememberedSpec.thinkingLevel) {
-					options.thinkingLevel = rememberedSpec.thinkingLevel;
-				}
-			}
-		}
-		if (!options.model) options.model = scopedModels[0].model;
+	if (parsed.modelFamily !== undefined) {
+		if (!isModelFamilyId(parsed.modelFamily))
+			throw new CliUsageError(`--model-family accepts ${MODEL_FAMILY_IDS.join(", ")}.`);
+		options.modelFamily = parsed.modelFamily;
 	}
-
-	// Thinking level
-	if (parsed.thinking) {
-		options.thinkingLevel = parsed.thinking;
-	} else if (
-		scopedModels.length > 0 &&
-		scopedModels[0].explicitThinkingLevel === true &&
-		!parsed.continue &&
-		!parsed.resume
-	) {
-		options.thinkingLevel = scopedModels[0].thinkingLevel;
-	}
-
-	// Scoped models for Ctrl+P cycling - fill in default thinking levels when not explicit
-	if (scopedModels.length > 0) {
-		const defaultThinkingLevel = settings.get("defaultThinkingLevel");
-		options.scopedModels = scopedModels.map(scopedModel => ({
-			model: scopedModel.model,
-			thinkingLevel: scopedModel.explicitThinkingLevel
-				? (scopedModel.thinkingLevel ?? defaultThinkingLevel)
-				: defaultThinkingLevel,
-		}));
-	}
-
-	// API key from CLI - set in authStorage
-	// (handled by caller before createAgentSession)
+	if (parsed.thinking) options.thinkingLevel = parsed.thinking;
 
 	// System prompt
 	if (resolvedSystemPrompt && resolvedAppendPrompt) {
@@ -914,6 +809,18 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	);
 	if (startupResume?.kind === "quit") return;
 	const parsedArgs = resolved.parsed;
+	if (
+		[
+			parsedArgs.model,
+			parsedArgs.models,
+			parsedArgs.provider,
+			parsedArgs.smol,
+			parsedArgs.slow,
+			parsedArgs.plan,
+			parsedArgs.apiKey,
+		].some(value => value !== undefined)
+	)
+		throw new CliUsageError("Use --model-family to select a family and /login to configure provider access.");
 	if (bootstrapArgs && parsedArgs.resume !== bootstrapArgs.resume) {
 		throw new CliUsageError("Place the session ID or name before extension flags, or use --resume=SESSION.");
 	}
@@ -1039,25 +946,6 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		throw new Error("--require-tool-call supports text and JSON output modes");
 	}
 
-	// Apply model role overrides from CLI args or env vars (ephemeral, not persisted)
-	const smolModel = parsedArgs.smol ?? $env.PI_SMOL_MODEL;
-	const slowModel = parsedArgs.slow ?? $env.PI_SLOW_MODEL;
-	const planModel = parsedArgs.plan ?? $env.PI_PLAN_MODEL;
-	if (
-		isInteractive &&
-		(parsedArgs.model || parsedArgs.provider || parsedArgs.models || smolModel || slowModel || planModel)
-	) {
-		process.stderr.write("Use /model to choose a family in an interactive session.\n");
-		process.exit(1);
-	}
-	if (smolModel || slowModel || planModel) {
-		settings.overrideModelRoles({
-			smol: smolModel,
-			slow: slowModel,
-			plan: planModel,
-		});
-	}
-
 	await logger.time(
 		"initTheme:final",
 		initTheme,
@@ -1068,30 +956,6 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		settings.get("theme.light"),
 		settings.get("theme.forceSlot"),
 	);
-
-	let scopedModels: ScopedModel[] = [];
-	const modelPatterns = isInteractive ? undefined : (parsedArgs.models ?? settings.get("enabledModels"));
-	const modelMatchPreferences = {
-		usageOrder: settings.getStorage()?.getModelUsageOrder(),
-	};
-	if (modelPatterns && modelPatterns.length > 0) {
-		const providers = [
-			...new Set(
-				modelPatterns.flatMap(pattern => {
-					const provider = parseModelString(pattern)?.provider;
-					return provider && modelRegistry.getProviderAccessState(provider).configured ? [provider] : [];
-				}),
-			),
-		];
-		if (providers.length) await modelRegistry.refreshProviders(providers, "online-if-uncached");
-		scopedModels = await logger.time(
-			"resolveModelScope",
-			resolveModelScope,
-			modelPatterns,
-			modelRegistry,
-			modelMatchPreferences,
-		);
-	}
 
 	// Prepare the target before project discovery, then revalidate it at the point of activation.
 	const sessionManager =
@@ -1105,23 +969,8 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		"buildSessionOptions",
 		buildSessionOptions,
 		parsedArgs,
-		scopedModels,
 		sessionManager,
-		modelRegistry,
 	);
-	if (
-		!parsedArgs.model &&
-		!scopedModels.length &&
-		modelPatterns?.length &&
-		!startupResume &&
-		!parsedArgs.continue &&
-		!parsedArgs.resume
-	) {
-		// An empty local scope must not silently select an unrelated default.
-		sessionOptions.startupScopePatterns = modelPatterns;
-		sessionOptions.modelPattern = modelPatterns[0];
-	}
-	sessionOptions.launchModelScope = parsedArgs.models;
 	sessionOptions.authStorage = authStorage;
 	sessionOptions.modelRegistry = modelRegistry;
 	sessionOptions.hasUI = isInteractive;
@@ -1140,20 +989,6 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	if (preloadedExtensions && extensionEventBus) {
 		sessionOptions.preloadedExtensions = preloadedExtensions;
 		sessionOptions.eventBus = extensionEventBus;
-	}
-
-	// Handle CLI --api-key as runtime override (not persisted)
-	if (parsedArgs.apiKey) {
-		if (!sessionOptions.model && !sessionOptions.modelPattern) {
-			process.stderr.write(
-				`${chalk.red("--api-key requires a model to be specified via --model, --provider/--model, or --models")}\n`,
-			);
-			process.exit(1);
-		}
-		const provider = sessionOptions.model?.provider ?? sessionOptions.modelPattern?.split("/")[0];
-		if (provider && (sessionOptions.model || sessionOptions.modelPattern?.includes("/"))) {
-			authStorage.setRuntimeApiKey(provider, parsedArgs.apiKey);
-		}
 	}
 
 	// INSTANT-ON: start the bridge before heavy session initialization.
@@ -1271,9 +1106,6 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		}
 	}
 	profileMark("createAgentSession done");
-	if (parsedArgs.apiKey && !sessionOptions.model && session.model) {
-		authStorage.setRuntimeApiKey(session.model.provider, parsedArgs.apiKey);
-	}
 
 	if (modelFallbackMessage && !isInteractive) {
 		notifs.push({ kind: "warn", message: modelFallbackMessage });
@@ -1284,16 +1116,8 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		notifs.push({ kind: "error", message: modelRegistryError.message });
 	}
 
-	if (!isInteractive && !session.model) {
-		if (modelFallbackMessage) {
-			process.stderr.write(`${chalk.red(modelFallbackMessage)}\n`);
-		} else {
-			process.stderr.write(`${chalk.red("No models available.")}\n`);
-		}
-		process.stderr.write(`${chalk.yellow("\nSet an API key environment variable:")}\n`);
-		process.stderr.write("  ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, etc.\n");
-		process.stderr.write(`${chalk.yellow(`\nOr create ${ModelsConfigFile.path()}`)}\n`);
-		process.exit(1);
+	if (!isInteractive && mode !== "rpc" && mode !== "acp" && !session.modelFamily) {
+		throw new CliUsageError(modelFallbackMessage ?? "Choose a qualified model family with --model-family.");
 	}
 
 	const extensionFlagValues = session.extensionRunner?.getFlagValues() ?? new Map<string, boolean | string>();
@@ -1344,17 +1168,6 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	} else if (mode === "acp") {
 		await runAcpMode(session, createAcpSession);
 	} else if (isInteractive) {
-		const scopedModelsForDisplay = sessionOptions.scopedModels ?? scopedModels;
-		if (scopedModelsForDisplay.length > 0) {
-			const modelList = scopedModelsForDisplay
-				.map(scopedModel => {
-					const thinkingStr = !scopedModel.thinkingLevel ? `:${scopedModel.thinkingLevel}` : "";
-					return `${scopedModel.model.id}${thinkingStr}`;
-				})
-				.join(", ");
-			process.stdout.write(`${chalk.dim(`Model scope: ${modelList} ${chalk.gray("(Ctrl+P to cycle)")}`)}\n`);
-		}
-
 		if ($env.PI_TIMING) {
 			logger.printTimings();
 			if ($env.PI_TIMING === "x") {
@@ -1407,8 +1220,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 							inputReady: undefined,
 							preloadedExtensions: undefined,
 							eventBus: undefined,
-							model: undefined,
-							modelPattern: sessionOptions.startupModelSelector,
+							modelFamily: undefined,
 							modelRegistry: undefined,
 						});
 					} catch (error) {

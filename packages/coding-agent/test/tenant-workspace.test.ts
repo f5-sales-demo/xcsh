@@ -9,7 +9,7 @@ import { prepareSessionResume } from "../src/cli/session-resume";
 import { ModelRegistry } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { getMemoryRoot } from "../src/memories";
-import { createAgentSession } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { prepareTenantSession } from "../src/services/tenant-session";
 import { createTenantSessionBinding } from "../src/services/tenant-session-binding";
 import { prepareTenantWorkspace, resolveTenantWorkspacePath } from "../src/services/tenant-workspace";

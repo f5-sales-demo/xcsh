@@ -1,7 +1,10 @@
 import type { Model } from "@f5-sales-demo/pi-ai";
 import { findNewestFamilyModel } from "../config/model-catalog";
 import type { ModelRegistry } from "../config/model-registry";
+import { type FamilyModels, MODEL_FAMILY_TIERS as LITELLM_FAMILY_TIERS } from "./model-family-registry";
 import type { RoutingTier } from "./types";
+
+export { LITELLM_FAMILY_TIERS };
 
 export const LITELLM_MODEL_FAMILIES = {
 	"litellm/anthropic": {
@@ -15,12 +18,11 @@ export const LITELLM_MODEL_FAMILIES = {
 } as const;
 export type LiteLLMFamilyId = keyof typeof LITELLM_MODEL_FAMILIES;
 export const LITELLM_FAMILY_IDS = Object.keys(LITELLM_MODEL_FAMILIES) as LiteLLMFamilyId[];
-export type LiteLLMFamilyModels = Record<RoutingTier, Model>;
+export type LiteLLMFamilyModels = FamilyModels;
 export type LiteLLMFamilyPreview =
 	| { models: LiteLLMFamilyModels; error?: undefined; unavailable?: undefined }
 	| { models: Partial<LiteLLMFamilyModels>; error: string; unavailable: RoutingTier[] };
 
-export const LITELLM_FAMILY_TIERS = ["utility", "balanced", "frontier"] as const;
 const versionOrder = new Intl.Collator("en", { numeric: true });
 
 function familyRoute(registry: ModelRegistry, family: LiteLLMFamilyId) {

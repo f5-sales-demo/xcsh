@@ -12,6 +12,7 @@ import type { ModelRegistry } from "../config/model-registry";
 import { resolveRoleSelection } from "../config/model-resolver";
 import type { Settings } from "../config/settings";
 import titleSystemPrompt from "../prompts/system/title-system.md" with { type: "text" };
+import type { AgentSession } from "../session/agent-session";
 import type { AutomaticTitleState, SessionEntry } from "../session/session-manager";
 import { toReasoningEffort } from "../thinking";
 
@@ -96,8 +97,14 @@ async function generateSessionName(
 	settings: Settings,
 	sessionId?: string,
 	currentModel?: Model<Api>,
+	family?: Pick<AgentSession, "resolveRoleModelWithThinking" | "authorizeFamilyRequest">,
 ): Promise<GeneratedSessionName | null> {
-	const candidates = getTitleModels(registry, settings, currentModel);
+	const utility = family?.resolveRoleModelWithThinking("smol");
+	const candidates = family
+		? utility?.model
+			? [{ model: utility.model, thinkingLevel: utility.thinkingLevel }]
+			: []
+		: getTitleModels(registry, settings, currentModel);
 	if (candidates.length === 0) {
 		logger.debug("title-generator: no title model found");
 		return null;
@@ -117,7 +124,9 @@ ${truncatedMessage}
 			sourceTruncated: truncatedMessage !== firstMessage,
 		});
 		try {
-			const apiKey = await registry.getApiKey(candidate.model, sessionId);
+			const apiKey = family
+				? (await family.authorizeFamilyRequest(candidate.model)).apiKey
+				: await registry.getApiKey(candidate.model, sessionId);
 			if (!apiKey) {
 				logger.debug("title-generator: no API key for title model", {
 					provider: candidate.model.provider,
@@ -207,7 +216,8 @@ interface SessionTitleManager {
 		revision: number,
 	): Promise<boolean>;
 }
-interface SessionTitleTarget {
+interface SessionTitleTarget
+	extends Partial<Pick<AgentSession, "resolveRoleModelWithThinking" | "authorizeFamilyRequest">> {
 	sessionId: string;
 	sessionName?: string;
 	messages?: AgentMessage[];
@@ -363,7 +373,14 @@ export function coordinateSessionTitle(
 	if (!latest || automatic?.exchangeId === latest.id || !manager.setAutomaticSessionName) return Promise.resolve(null);
 	const revision = manager.titleRevision ?? 0;
 	const source = titleSource(exchanges, currentName);
-	const pending = generate(source, target.modelRegistry, target.settings, sessionId, target.model)
+	const family =
+		target.authorizeFamilyRequest && target.resolveRoleModelWithThinking
+			? {
+					authorizeFamilyRequest: target.authorizeFamilyRequest.bind(target),
+					resolveRoleModelWithThinking: target.resolveRoleModelWithThinking.bind(target),
+				}
+			: undefined;
+	const pending = generate(source, target.modelRegistry, target.settings, sessionId, target.model, family)
 		.then(async result => {
 			if (!result || target.sessionId !== sessionId || manager.titleRevision !== revision) return null;
 			// A still-generic refinement candidate must not replace the opening name or consume its one refinement.

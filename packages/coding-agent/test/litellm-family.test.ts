@@ -18,7 +18,7 @@ import {
 	previewLiteLLMFamilyModels,
 } from "../src/routing/litellm-family";
 import { reviewModelFamily } from "../src/routing/model-families";
-import { createAgentSession } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
@@ -177,7 +177,7 @@ test("commits the family and restores exact journaled routes on resume", async (
 	});
 });
 
-test("interactive admission waits for discovery and saves a sole qualified replacement", async () => {
+test("resume waits for discovery and keeps an unavailable committed family", async () => {
 	await withFamilyFixture(async ({ session, settings, registry, available, manager }) => {
 		await session.applyModelFamily(openaiFamily, { models }, true);
 		const resumed = new AgentSession({
@@ -192,7 +192,7 @@ test("interactive admission waits for discovery and saves a sole qualified repla
 			available.splice(available.indexOf(models.utility), 1);
 			const resume = Promise.withResolvers<void>();
 			vi.spyOn(registry, "refreshProvider").mockImplementation(async provider => {
-				if (provider === "anthropic") await resume.promise;
+				if (provider === "litellm") await resume.promise;
 			});
 			const discovery = resumed.initializeModelFamily();
 			expect(resumed.getModelPickerStatus()).toMatchObject({ familyDiscovering: true });
@@ -200,9 +200,13 @@ test("interactive admission waits for discovery and saves a sole qualified repla
 			resume.resolve();
 			await discovery;
 			expect(resumed.getModelPickerStatus()).toMatchObject({
-				family: anthropicFamily,
-				savedFamily: anthropicFamily,
+				family: undefined,
+				savedFamily: openaiFamily,
+				familyAction: "/model",
 			});
+			expect(resumed.committedModelFamily).toBe(openaiFamily);
+			await expect(resumed.prompt("Explain DNS.")).rejects.toThrow("committed family route");
+			await resumed.setModelFamily(anthropicFamily);
 			expect(resumed.model).toBe(claude.balanced);
 		} finally {
 			await resumed.dispose();

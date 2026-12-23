@@ -14,15 +14,10 @@ import { isEnoent, prompt } from "@f5-sales-demo/pi-utils";
 import { YAML } from "bun";
 import { getConfigDirs } from "../../config";
 import type { ModelRegistry } from "../../config/model-registry";
-import {
-	formatModelString,
-	resolveAgentModelPatterns,
-	resolveConfiguredModelPatterns,
-	resolveModelOverride,
-} from "../../config/model-resolver";
 import { Settings } from "../../config/settings";
 import agentCreationArchitectPrompt from "../../prompts/system/agent-creation-architect.md" with { type: "text" };
 import agentCreationUserPrompt from "../../prompts/system/agent-creation-user.md" with { type: "text" };
+import { isModelFamilyId, MODEL_FAMILY_IDS, type ModelFamilyId } from "../../routing/model-families";
 import { createAgentSession } from "../../sdk";
 import { discoverAgents } from "../../task/discovery";
 import type { AgentDefinition, AgentSource } from "../../task/types";
@@ -52,12 +47,6 @@ interface DashboardAgent extends AgentDefinition {
 	overrideModel?: string;
 }
 
-interface ModelResolution {
-	resolved: string;
-	thinkingLevel?: string;
-	explicitThinkingLevel: boolean;
-}
-
 interface AgentCreationTarget {
 	directory: string;
 	file: string;
@@ -71,9 +60,8 @@ export interface GeneratedAgentSpec {
 }
 
 interface AgentDashboardModelContext {
+	modelFamily?: ModelFamilyId;
 	modelRegistry?: ModelRegistry;
-	activeModelPattern?: string;
-	defaultModelPattern?: string;
 }
 
 export interface AgentDashboardDependencies {
@@ -307,33 +295,8 @@ export class AgentDashboard extends Container implements MouseRoutable {
 		this.#remember(this.#selected());
 	}
 
-	#defaultPatterns(agent: DashboardAgent): string[] {
-		return resolveAgentModelPatterns({
-			agentModel: agent.model,
-			settings: this.#settings,
-			activeModelPattern: this.modelContext.activeModelPattern,
-			fallbackModelPattern: this.modelContext.defaultModelPattern,
-		});
-	}
-
-	#effectivePatterns(agent: DashboardAgent, override = agent.overrideModel): string[] {
-		return resolveAgentModelPatterns({
-			settingsOverride: override,
-			agentModel: agent.model,
-			settings: this.#settings,
-			activeModelPattern: this.modelContext.activeModelPattern,
-			fallbackModelPattern: this.modelContext.defaultModelPattern,
-		});
-	}
-
-	#resolve(patterns: string[]): ModelResolution | undefined {
-		if (!this.modelContext.modelRegistry || !patterns.length) return undefined;
-		const { model, thinkingLevel, explicitThinkingLevel } = resolveModelOverride(
-			patterns,
-			this.modelContext.modelRegistry,
-			this.#settings,
-		);
-		return model ? { resolved: formatModelString(model), thinkingLevel, explicitThinkingLevel } : undefined;
+	#effectiveFamily(override?: string): string {
+		return (isModelFamilyId(override) ? override : this.modelContext.modelFamily) ?? "Session default";
 	}
 
 	async #persistSetting(
@@ -374,17 +337,17 @@ export class AgentDashboard extends Container implements MouseRoutable {
 							},
 						]
 					: [
-							{ field: "Model override", before: beforeModel, after: afterModel },
+							{ field: "Model family override", before: beforeModel, after: afterModel },
 							{
-								field: "Effective model",
-								before: this.#resolve(this.#effectivePatterns(agent))?.resolved ?? "Unresolved",
-								after: this.#resolve(this.#effectivePatterns(agent, proposedModel))?.resolved ?? "Unresolved",
+								field: "Effective family",
+								before: this.#effectiveFamily(agent.overrideModel),
+								after: this.#effectiveFamily(proposedModel),
 							},
 						],
 			consequence:
 				kind === "enabled"
 					? "Changes whether the effective named agent is offered to future task calls. Existing running agents are unaffected."
-					: "Changes the saved user model pattern for future runs of this named agent. Project/source precedence and currently running agents are unaffected.",
+					: "Sets the family for future runs of this named agent.",
 		};
 	}
 
@@ -423,8 +386,8 @@ export class AgentDashboard extends Container implements MouseRoutable {
 
 	#beginModelEdit(agent: DashboardAgent): void {
 		this.#editor = new SettingsTextEditor(
-			`Model override: ${agent.name}`,
-			`Saved user default · Current source: ${agent.source} · Empty clears the override`,
+			`Model family override: ${agent.name}`,
+			`Use ${MODEL_FAMILY_IDS.join(", ")}. Empty inherits the session family.`,
 			agent.overrideModel ?? "",
 			value => this.#prepareModelReview(agent, value.trim()),
 			() => {
@@ -435,10 +398,17 @@ export class AgentDashboard extends Container implements MouseRoutable {
 	}
 
 	#prepareModelReview(agent: DashboardAgent, proposed: string): void {
+		if (proposed && !isModelFamilyId(proposed)) {
+			this.#editor = null;
+			this.#notice = "Choose a registered model family.";
+			this.#noticeTone = "error";
+			this.onRequestRender?.();
+			return;
+		}
 		const current = this.#settings.get("task.agentModelOverrides")[agent.name]?.trim() ?? "";
 		if (current === proposed) {
 			this.#editor = null;
-			this.#notice = `Model override for ${agent.name} is unchanged; nothing saved.`;
+			this.#notice = `Model family override for ${agent.name} is unchanged; nothing saved.`;
 			this.#noticeTone = "muted";
 			this.onRequestRender?.();
 			return;
@@ -447,7 +417,7 @@ export class AgentDashboard extends Container implements MouseRoutable {
 		const review = this.#agentReview(agent, "model", proposed);
 		this.#editor = null;
 		this.#review = new ReviewedActionDialog(
-			"agent model override",
+			"agent model family override",
 			{
 				review,
 				resolve: async () => {
@@ -548,20 +518,12 @@ export class AgentDashboard extends Container implements MouseRoutable {
 		const registry = this.modelContext.modelRegistry;
 		if (!registry) throw new Error("Model registry unavailable in current session.");
 		await registry.refresh();
-		const patterns = resolveConfiguredModelPatterns(
-			this.modelContext.activeModelPattern ??
-				this.modelContext.defaultModelPattern ??
-				this.#settings.getModelRole("default"),
-			this.#settings,
-		);
-		const selected = resolveModelOverride(patterns, registry, this.#settings).model ?? registry.getAvailable()[0];
-		if (!selected) throw new Error("No available model can generate an agent specification.");
 		const { session } = await createAgentSession({
 			cwd: this.cwd,
 			authStorage: registry.authStorage,
 			modelRegistry: registry,
 			settings: this.#settings,
-			model: selected,
+			modelFamily: this.modelContext.modelFamily,
 			systemPrompt: prompt.render(agentCreationArchitectPrompt, { TASK_TOOL_NAME: "task" }),
 			hasUI: false,
 			enableLsp: false,
@@ -692,13 +654,9 @@ export class AgentDashboard extends Container implements MouseRoutable {
 
 		const detailsAgent = this.#detailsAgent();
 		if (this.#detailsIdentity && detailsAgent) {
-			const defaultPatterns = this.#defaultPatterns(detailsAgent);
-			const effectivePatterns = this.#effectivePatterns(detailsAgent);
-			const resolvedDefault = this.#resolve(defaultPatterns);
-			const resolvedEffective = this.#resolve(effectivePatterns);
 			const actions = [
 				`${detailsAgent.disabled ? "Enable" : "Disable"} agent`,
-				"Edit model override",
+				"Edit model family override",
 				"Create project agent",
 				"Create user agent",
 			];
@@ -707,11 +665,8 @@ export class AgentDashboard extends Container implements MouseRoutable {
 				`Source: ${SOURCE_LABEL[detailsAgent.source]}`,
 				`Path: ${detailsAgent.filePath ?? "Bundled definition"}`,
 				`Saved enabled state: ${detailsAgent.disabled ? "Disabled" : "Enabled"}`,
-				`Default pattern: ${defaultPatterns.join(", ") || "Session model"}`,
-				`Default resolves: ${resolvedDefault?.resolved ?? "Unresolved"}`,
 				`Saved override: ${detailsAgent.overrideModel ?? "(none)"}`,
-				`Effective pattern: ${effectivePatterns.join(", ") || "Session model"}`,
-				`Effective resolves: ${resolvedEffective?.resolved ?? "Unresolved"}${resolvedEffective?.explicitThinkingLevel && resolvedEffective.thinkingLevel ? ` (${resolvedEffective.thinkingLevel})` : ""}`,
+				`Effective family: ${this.#effectiveFamily(detailsAgent.overrideModel)}`,
 				detailsAgent.description,
 			];
 			const wrapped = details.flatMap(line => wrapTextWithAnsi(replaceTabs(line), inner));
@@ -752,7 +707,7 @@ export class AgentDashboard extends Container implements MouseRoutable {
 						agent.name,
 						agent.disabled ? "Disabled" : "Enabled",
 						SOURCE_LABEL[agent.source],
-						agent.overrideModel ?? "Default model",
+						agent.overrideModel ?? "Session family",
 					],
 					[Math.max(1, Math.floor(inner * 0.34)), 10, 9, Math.max(1, inner - Math.floor(inner * 0.34) - 25)],
 					agent === selected,
@@ -804,7 +759,7 @@ export class AgentDashboard extends Container implements MouseRoutable {
 				const action = [
 					"Enable agent",
 					"Disable agent",
-					"Edit model override",
+					"Edit model family override",
 					"Create project agent",
 					"Create user agent",
 				].findIndex(label => plain.includes(label));

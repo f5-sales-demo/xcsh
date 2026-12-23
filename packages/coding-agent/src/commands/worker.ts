@@ -173,9 +173,11 @@ export default class Worker extends Command {
 				});
 
 				// The shared bootstrap creates the session immediately after this hook.
+				if (process.env.XCSH_BENCH_EXTENSION)
+					throw new Error("Worker benchmarks require a registered model family.");
 				sessionBuildStart = Date.now();
 			},
-			afterSessionCreate: async ({ bridge, session }) => {
+			afterSessionCreate: ({ bridge }) => {
 				sessionBuildFrame = sessionBuildSpan(
 					process.env.XCSH_SESSION_ID ?? "",
 					coldSpawn,
@@ -184,17 +186,6 @@ export default class Worker extends Command {
 				if (clientConnected && !sessionBuildSent) {
 					bridge.send(sessionBuildFrame);
 					sessionBuildSent = true;
-				}
-
-				if (process.env.XCSH_BENCH_EXTENSION) {
-					const benchModel = session.modelRegistry.find("bench-instant", "bench-instant");
-					if (benchModel) {
-						await session.setModel(benchModel);
-					} else {
-						console.error(
-							"[xcsh worker] BENCH ERROR: bench-instant model not registered — benchmark would measure a real provider",
-						);
-					}
 				}
 			},
 		});

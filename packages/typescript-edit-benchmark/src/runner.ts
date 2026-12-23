@@ -10,7 +10,7 @@ import * as path from "node:path";
 import type { AgentMessage, ResolvedThinkingLevel, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import type { Model } from "@f5-sales-demo/pi-ai";
 import { prompt, Snowflake } from "@f5-sales-demo/pi-utils";
-import { computeLineHash, RpcClient } from "@f5-sales-demo/xcsh";
+import { computeLineHash, isModelFamilyId, RpcClient } from "@f5-sales-demo/xcsh";
 import { diffLines } from "diff";
 import { type ConversationDumpSnapshot, writeConversationDump } from "./conversation-dump";
 import { formatDirectory } from "./formatter";
@@ -879,11 +879,12 @@ async function runSingleTask(
 					shared,
 				})
 			: (() => {
+					const family = config.model;
+					if (!isModelFamilyId(family)) throw new Error("Choose a registered model family.");
 					const rpc = new RpcClient({
 						cliPath: CLI_PATH,
 						cwd,
-						provider: config.provider,
-						model: config.model,
+						modelFamily: family,
 						args: sessionSetup.rpcArgs,
 						env: { ...process.env } as Record<string, string>,
 					});

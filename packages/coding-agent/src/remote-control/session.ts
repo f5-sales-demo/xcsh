@@ -4,7 +4,7 @@ import { open, realpath } from "node:fs/promises";
 import { isAbsolute, normalize } from "node:path";
 import { type AgentMessage, getToolExecutionKind, type ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import { getModelEffectiveContextWindow, type Model, type Usage } from "@f5-sales-demo/pi-ai";
-import { filterCurrentBrowserModels } from "../config/model-catalog";
+import { isModelFamilyId, type ModelFamilyId } from "../routing/model-families";
 import {
 	applyRemotePermissionProfile,
 	initializeRemotePermissionProfile,
@@ -70,6 +70,10 @@ export type SessionTarget = Pick<
 		Pick<
 			AgentSession,
 			| "getToolByName"
+			| "getAvailableModelFamilies"
+			| "authorizeFamilyRequest"
+			| "resolveRoleModelWithThinking"
+			| "modelFamily"
 			| "getActiveToolExecutions"
 			| "subscribeSessionTransitions"
 			| "addBeforeDisposeHook"
@@ -87,7 +91,7 @@ export type RemoteCollaborationMode = "plan" | "default";
 export interface RemoteSessionControls {
 	getCollaborationMode?: () => RemoteCollaborationMode;
 	setCollaborationMode?: (mode: RemoteCollaborationMode) => Promise<void>;
-	setModel?: (model: Model, thinkingLevel: ThinkingLevel | undefined) => Promise<void>;
+	setModelFamily?: (family: ModelFamilyId) => Promise<void>;
 }
 export interface RemoteModelDescriptor {
 	id: string;
@@ -660,7 +664,7 @@ export class RemoteSession {
 			projectId: null,
 			historyMode: this.#durable ? "paginated" : "legacy",
 			modelProvider: this.target.model?.provider ?? "unknown",
-			model: this.target.model?.id ?? null,
+			model: this.target.modelFamily ?? null,
 			supportedReasoningEfforts:
 				this.target.model?.thinking?.supportedLevels.map(level => ({
 					reasoningEffort: level.effort,
@@ -691,40 +695,15 @@ export class RemoteSession {
 		};
 	}
 	models(): RemoteModelDescriptor[] {
-		const current = this.target.model;
-		const available = filterCurrentBrowserModels(this.target.modelRegistry?.getAvailable?.() ?? []);
-		const currentCatalogModel = current
-			? available.find(model => model.provider === current.provider && model.id === current.id)
-			: undefined;
-		const candidates = current
-			? [
-					...(currentCatalogModel ? [currentCatalogModel] : []),
-					...available.filter(model => model.provider === current.provider),
-				]
-			: available;
-		const seen = new Set<string>();
-		return candidates.flatMap(model => {
-			const key = `${model.provider}\0${model.id}`;
-			if (seen.has(key) || model.visibility === "hide") return [];
-			seen.add(key);
-			return [
-				{
-					id: model.id,
-					provider: model.provider,
-					displayName: model.name || model.id,
-					description: model.description || `Available through ${model.provider}.`,
-					supportedReasoningEfforts:
-						model.thinking?.supportedLevels.map(level => ({
-							reasoningEffort: level.effort,
-							description: level.description,
-						})) ?? [],
-					defaultReasoningEffort: model.thinking?.defaultLevel ?? "none",
-					inputModalities: (model.input ?? ["text"]).filter(
-						(modality): modality is "text" | "image" => modality === "text" || modality === "image",
-					),
-				},
-			];
-		});
+		return (this.target.getAvailableModelFamilies?.() ?? []).map(family => ({
+			id: family.id,
+			provider: family.provider,
+			displayName: family.label,
+			description: family.label,
+			supportedReasoningEfforts: [],
+			defaultReasoningEffort: "medium",
+			inputModalities: ["text"],
+		}));
 	}
 	pendingRequests() {
 		return this.#interactions?.pending() ?? [];
@@ -1142,14 +1121,15 @@ export class RemoteSession {
 				throw new ProtocolError(-32602, "Unsupported working directory override");
 			if (params.summary != null && !["auto", "concise", "detailed", "none"].includes(String(params.summary)))
 				throw new ProtocolError(-32602, "Unsupported reasoning summary");
-			const selectedModel = this.#resolveModel(params.model);
-			this.#validateEffort(params.effort, selectedModel);
-			const collaborationMode = this.#parseCollaborationMode(params.collaborationMode, selectedModel);
-			const changesModel =
-				selectedModel.id !== this.target.model?.id || selectedModel.provider !== this.target.model?.provider;
-			if (changesModel) await this.#applyModel(epoch, selectedModel, params.effort);
+			const family = params.model ?? this.target.modelFamily;
+			if (family !== undefined && !isModelFamilyId(family))
+				throw new ProtocolError(-32602, "Choose a registered model family.");
+			const changesFamily = family !== this.target.modelFamily;
+			this.#validateEffort(params.effort, changesFamily ? null : this.target.model);
+			const collaborationMode = this.#parseCollaborationMode(params.collaborationMode, family);
+			if (family && changesFamily) await this.#applyModelFamily(epoch, family);
 			if (collaborationMode) await this.#applyCollaborationMode(epoch, collaborationMode);
-			else if (!changesModel) this.#applyEffort(params.effort);
+			else this.#applyEffort(params.effort);
 			if (params.approvalPolicy != null || params.approvalsReviewer != null || params.sandboxPolicy != null)
 				applyRemotePermissionProfile(this.target.settings, permissionProfile);
 			if (this.#durable)
@@ -1163,7 +1143,7 @@ export class RemoteSession {
 				threadSettings: {
 					cwd: this.target.sessionManager.getCwd(),
 					...activePermission,
-					model: this.target.model?.id ?? "",
+					model: this.target.modelFamily ?? "",
 					modelProvider: this.target.model?.provider ?? "",
 					serviceTier: null,
 					effort,
@@ -1171,7 +1151,7 @@ export class RemoteSession {
 					collaborationMode: {
 						mode: this.controls.getCollaborationMode?.() ?? collaborationMode?.mode ?? "default",
 						settings: {
-							model: this.target.model?.id ?? "",
+							model: this.target.modelFamily ?? "",
 							reasoning_effort: effort,
 							developer_instructions: null,
 						},
@@ -1345,7 +1325,7 @@ export class RemoteSession {
 				multiAgentMode: "explicitRequestOnly",
 				initialTurnsPage,
 				thread: this.thread(params.excludeTurns !== true),
-				model: this.target.model?.id ?? "",
+				model: this.target.modelFamily ?? "",
 				modelProvider: this.target.model?.provider ?? "",
 				serviceTier: null,
 				cwd: this.target.sessionManager.getCwd(),
@@ -1403,8 +1383,8 @@ export class RemoteSession {
 			params.input.some(item => item?.type !== "text" || typeof item.text !== "string")
 		)
 			throw new ProtocolError(-32602, "Unsupported turn input; text required");
-		if (params.model != null && params.model !== this.target.model?.id)
-			throw new ProtocolError(-32602, "Unsupported model override; use the terminal's selected model");
+		if (params.model != null && params.model !== this.target.modelFamily)
+			throw new ProtocolError(-32602, "Choose the active model family before starting a turn");
 		if (params.cwd != null && params.cwd !== this.target.sessionManager.getCwd())
 			throw new ProtocolError(-32602, "Unsupported working directory override");
 		if (
@@ -1493,22 +1473,7 @@ export class RemoteSession {
 		);
 		return { turn: { ...active } };
 	}
-	#resolveModel(value: unknown): Model {
-		const current = this.target.model;
-		if (value == null || value === current?.id) {
-			if (!current) throw new ProtocolError(-32602, "No model is selected");
-			return current;
-		}
-		if (typeof value !== "string" || !value || value.length > 256)
-			throw new ProtocolError(-32602, "Invalid model selection");
-		const available = filterCurrentBrowserModels(this.target.modelRegistry?.getAvailable?.() ?? []);
-		const preferred = available.find(model => model.provider === current?.provider && model.id === value);
-		const matches = available.filter(model => model.id === value);
-		const selected = preferred ?? (matches.length === 1 ? matches[0] : undefined);
-		if (!selected) throw new ProtocolError(-32602, "Selected model is unavailable");
-		return selected;
-	}
-	#validateEffort(effort: unknown, model = this.target.model): ThinkingLevel | undefined {
+	#validateEffort(effort: unknown, model: Model | null | undefined = this.target.model): ThinkingLevel | undefined {
 		if (effort == null) return undefined;
 		const supported = model?.thinking?.supportedLevels;
 		if (
@@ -1518,19 +1483,18 @@ export class RemoteSession {
 			throw new ProtocolError(-32602, "Selected model does not support that reasoning effort");
 		return (effort === "none" ? "off" : effort) as ThinkingLevel;
 	}
-	async #applyModel(epoch: number, model: Model, effort: unknown): Promise<void> {
-		if (!this.controls.setModel) throw new ProtocolError(-32602, "The terminal cannot change model");
+	async #applyModelFamily(epoch: number, family: ModelFamilyId): Promise<void> {
+		const select = this.controls.setModelFamily;
+		if (!select) throw new ProtocolError(-32602, "The terminal cannot change model families");
 		if (this.target.isStreaming || this.#active)
-			throw new ProtocolError(-32000, "The selected model cannot change while a turn is running");
-		const level = this.#validateEffort(effort, model);
+			throw new ProtocolError(-32000, "The model family cannot change while a turn is running");
 		try {
-			await this.#effect(epoch, () => this.controls.setModel!(model, level));
+			await this.#effect(epoch, () => select(family));
 		} catch {
-			throw new ProtocolError(-32000, "Could not change the selected model");
+			throw new ProtocolError(-32000, "Could not activate the model family");
 		}
 		this.#assertCurrent(epoch);
-		if (this.target.model?.id !== model.id || this.target.model?.provider !== model.provider)
-			throw new ProtocolError(-32000, "The selected model did not become active");
+		if (this.target.modelFamily !== family) throw new ProtocolError(-32000, "The model family did not become active");
 		this.#updatedAt = Math.floor(Date.now() / 1000);
 	}
 	#applyEffort(effort: unknown): void {
@@ -1544,7 +1508,7 @@ export class RemoteSession {
 	}
 	#parseCollaborationMode(
 		value: unknown,
-		model = this.target.model,
+		family = this.target.modelFamily,
 	): { mode: RemoteCollaborationMode; reasoningEffort: unknown } | undefined {
 		if (value == null) return undefined;
 		if (typeof value !== "object" || Array.isArray(value))
@@ -1563,11 +1527,11 @@ export class RemoteSession {
 		const settings = collaboration.settings as Record<string, unknown>;
 		if (Object.keys(settings).some(key => !["model", "reasoning_effort", "developer_instructions"].includes(key)))
 			throw new ProtocolError(-32602, "Unsupported custom collaboration mode settings");
-		if (typeof settings.model !== "string" || settings.model !== model?.id)
-			throw new ProtocolError(-32602, "Collaboration mode must preserve the terminal's selected model");
+		if (typeof settings.model !== "string" || settings.model !== (family ?? ""))
+			throw new ProtocolError(-32602, "Collaboration mode must use the active model family");
 		if (settings.developer_instructions != null)
 			throw new ProtocolError(-32602, "Custom collaboration instructions are not supported");
-		this.#validateEffort(settings.reasoning_effort, model);
+		this.#validateEffort(settings.reasoning_effort, family === this.target.modelFamily ? this.target.model : null);
 		return { mode: collaboration.mode, reasoningEffort: settings.reasoning_effort };
 	}
 	async #applyCollaborationMode(

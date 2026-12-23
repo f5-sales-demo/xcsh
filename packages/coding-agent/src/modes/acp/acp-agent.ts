@@ -33,7 +33,6 @@ import {
 	type SetSessionModeResponse,
 	type Usage,
 } from "@agentclientprotocol/sdk/unstable";
-import type { Model } from "@f5-sales-demo/pi-ai";
 import { logger, VERSION } from "@f5-sales-demo/pi-utils";
 import type { ExtensionUIContext } from "../../extensibility/extensions";
 import { loadSlashCommands } from "../../extensibility/slash-commands";
@@ -281,7 +280,7 @@ export class AcpAgent {
 				}
 				break;
 			case MODEL_CONFIG_ID:
-				await this.#setModelById(record.session, params.value);
+				await record.session.setModelFamily(params.value);
 				break;
 			case THINKING_CONFIG_ID:
 				this.#setThinkingLevelById(record.session, params.value);
@@ -616,20 +615,18 @@ export class AcpAgent {
 			},
 		];
 
-		const models = session.getAvailableModels();
-		const currentModel = session.model;
-		if (models.length > 0) {
+		const families = session.getAvailableModelFamilies();
+		if (families.length > 0) {
 			configOptions.push({
 				id: MODEL_CONFIG_ID,
-				name: "Model",
+				name: "Model family",
 				category: "model",
 				type: "select",
-				currentValue: currentModel ? this.#toModelId(currentModel) : this.#toModelId(models[0]),
-				options: models.map(model => ({
-					value: this.#toModelId(model),
-					name: model.name,
-					description: `${model.provider}/${model.id}`,
-				})),
+				currentValue: session.modelFamily ?? "",
+				options: [
+					...(!session.modelFamily ? [{ value: "", name: "Choose a model family" }] : []),
+					...families.map(family => ({ value: family.id, name: family.label })),
+				],
 			});
 		}
 
@@ -660,24 +657,12 @@ export class AcpAgent {
 		return value && value !== "inherit" ? value : THINKING_OFF;
 	}
 
-	async #setModelById(session: AgentSession, modelId: string): Promise<void> {
-		const model = session.getAvailableModels().find(candidate => this.#toModelId(candidate) === modelId);
-		if (!model) {
-			throw new Error(`Unknown ACP model: ${modelId}`);
-		}
-		await session.setModel(model);
-	}
-
 	#setThinkingLevelById(session: AgentSession, value: string): void {
 		const thinkingLevel = parseThinkingLevel(value);
 		if (!thinkingLevel) {
 			throw new Error(`Unknown ACP thinking level: ${value}`);
 		}
 		session.setThinkingLevel(thinkingLevel);
-	}
-
-	#toModelId(model: Model): string {
-		return `${model.provider}/${model.id}`;
 	}
 
 	#buildModeState(): SessionModeState {
@@ -1091,14 +1076,8 @@ export class AcpAgent {
 				getAllTools: () => record.session.getAllToolNames(),
 				setActiveTools: toolNames => record.session.setActiveToolsByName(toolNames),
 				getCommands: () => [],
-				setModel: async model => {
-					const apiKey = await record.session.modelRegistry.getApiKey(model);
-					if (!apiKey) {
-						return false;
-					}
-					await record.session.setModel(model);
-					return true;
-				},
+				setModel: async () => false,
+				setModelFamily: family => record.session.setModelFamily(family),
 				getThinkingLevel: () => record.session.thinkingLevel,
 				setThinkingLevel: level => record.session.setThinkingLevel(level),
 				getSessionName: () => record.session.sessionManager.getSessionName(),

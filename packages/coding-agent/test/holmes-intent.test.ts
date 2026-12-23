@@ -19,7 +19,7 @@ import {
 	holmesIntentContext,
 	resumeHolmesIntent,
 } from "../src/routing/holmes-intent";
-import { ABLITERATION_FAMILY_ID, type ModelFamilyId, reviewModelFamily } from "../src/routing/model-families";
+import { ABLITERATION_FAMILY_ID, type ModelFamilyId } from "../src/routing/model-families";
 import { createAgentSession } from "../src/sdk";
 import { captureNextContextExecution } from "../src/services/context-execution";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -320,6 +320,7 @@ describe("Holmes initial intent", () => {
 						useDefaultContext: false,
 						authStorage: auth,
 						modelRegistry: registry,
+						modelFamily: family,
 						settings: Settings.isolated({
 							"compaction.enabled": false,
 							"bash.environment": {
@@ -338,7 +339,6 @@ describe("Holmes initial intent", () => {
 					})
 				).session;
 			session = await open(SessionManager.create(cwd, join(cwd, "sessions")));
-			await session.applyModelFamily(family, await reviewModelFamily(registry, session.sessionId, family), false);
 			const missingQuestion = "What is configured for origin pool iris?";
 			const packets: Array<{ messages: string; toolResults: ToolResultMessage[] }> = [];
 			const classifiers: string[] = [];
@@ -630,7 +630,7 @@ describe("Holmes initial intent", () => {
 				"bash.environment": env,
 			});
 			const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
-			const models = enableFamily(registry, "litellm/anthropic");
+			enableFamily(registry, "litellm/anthropic");
 			({ session } = await createAgentSession({
 				cwd,
 				agentDir: join(cwd, "agent"),
@@ -638,6 +638,7 @@ describe("Holmes initial intent", () => {
 				useDefaultContext: false,
 				authStorage: auth,
 				modelRegistry: registry,
+				modelFamily: "litellm/anthropic",
 				settings,
 				disableExtensionDiscovery: true,
 				contextFiles: [],
@@ -647,7 +648,6 @@ describe("Holmes initial intent", () => {
 				slashCommands: [],
 				toolNames: ["xcsh_api"],
 			}));
-			await session.applyModelFamily("litellm/anthropic", { models }, false);
 			const packets: Parameters<StreamFn>[1][] = [];
 			session.agent.streamFn = (model, context) => {
 				packets.push(context);

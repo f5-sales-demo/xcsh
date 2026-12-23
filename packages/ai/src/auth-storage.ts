@@ -417,8 +417,11 @@ export class AuthStorage {
 	 * Set a runtime API key override (not persisted to disk).
 	 * Used for CLI --api-key flag.
 	 */
-	setRuntimeApiKey(provider: string, apiKey: string): void {
-		this.#runtimeOverrides.set(canonicalizeOAuthProviderId(provider), apiKey);
+	setRuntimeApiKey(provider: string, apiKey: string): string | undefined {
+		const id = canonicalizeOAuthProviderId(provider);
+		const previous = this.#runtimeOverrides.get(id);
+		this.#runtimeOverrides.set(id, apiKey);
+		return previous;
 	}
 
 	/**

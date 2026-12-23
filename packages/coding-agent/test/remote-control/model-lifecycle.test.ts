@@ -1,12 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
-import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import type { AssistantMessage } from "@f5-sales-demo/pi-ai";
 import { ModelRegistry } from "../../src/config/model-registry";
 import { Settings } from "../../src/config/settings";
-import { applyModelSelection } from "../../src/modes/controllers/model-selection";
 import { RemoteSession } from "../../src/remote-control/session";
-import { createAgentSession } from "../../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../../src/sdk";
 import { AuthStorage } from "../../src/session/auth-storage";
 import { SessionManager } from "../../src/session/session-manager";
 
@@ -109,42 +107,22 @@ test.each(models)("explicit resume with %s remains selected on the next implicit
 	expect(resumed.session.model?.id).toBe(model);
 });
 
-test("an iPhone model and effort selection survives a complete session restart", async () => {
+test("remote settings reject individual model IDs before changing session state", async () => {
 	const { dir, create } = await fixture();
 	const { session } = await create(SessionManager.create(dir, dir), "gpt-6-astra");
-	const remote = new RemoteSession(session, "21.22.0", {
-		setModel: async (model, thinkingLevel) => {
-			await applyModelSelection(session, {
-				scope: "conversation",
-				model,
-				selector: `${model.provider}/${model.id}`,
-				thinkingLevel: thinkingLevel ?? ThinkingLevel.Inherit,
-			});
-		},
-	});
-	await remote.call("phone-model", "thread/settings/update", {
-		threadId: session.sessionId,
-		model: "gpt-5.6-sol",
-		effort: "high",
-		serviceTier: null,
-	});
-	expect(session.model?.id).toBe("gpt-5.6-sol");
-	expect(session.thinkingLevel).toBe(ThinkingLevel.High);
-	const file = session.sessionFile!;
-	await remote.call("phone-effort", "thread/settings/update", {
-		threadId: session.sessionId,
-		model: "gpt-5.6-sol",
-		effort: "low",
-		serviceTier: null,
-	});
-	const persistedBeforeShutdown = await SessionManager.open(file);
-	expect(persistedBeforeShutdown.buildSessionContext().thinkingLevel).toBe(ThinkingLevel.Low);
-	remote.dispose();
-	await session.dispose();
-
-	const { session: resumed } = await create(await SessionManager.open(file));
-	expect(resumed.model?.id).toBe("gpt-5.6-sol");
-	expect(resumed.thinkingLevel).toBe(ThinkingLevel.Low);
+	const remote = new RemoteSession(session, "21.22.0");
+	try {
+		await expect(
+			remote.call("phone-model", "thread/settings/update", {
+				threadId: session.sessionId,
+				model: "gpt-5.6-sol",
+				effort: "high",
+			}),
+		).rejects.toThrow("registered model family");
+		expect(session.model?.id).toBe("gpt-6-astra");
+	} finally {
+		remote.dispose();
+	}
 });
 
 test.each(models.flatMap(model => ["branch", "tree", "handoff"].map(operation => ({ model, operation }))))(

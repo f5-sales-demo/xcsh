@@ -40,8 +40,9 @@ const settings = {
 	interactions: { waitingInDefault: false, waitingInPlan: false },
 	modelRoles: { default: "litellm/gpt-6.1-sol:high", plan: "litellm/gpt-6.1-sol:high" },
 };
+const family = "litellm/openai";
 const identity = {
-	model: corpus.model,
+	modelFamily: family,
 	effort: corpus.effort,
 	corpusHash: hash(JSON.stringify(corpus)),
 	fixtureHash: hash(readFileSync(fixturePath)),
@@ -113,7 +114,7 @@ for (let repetition = 1; repetition <= repetitions; repetition++) {
 			cliPath: executable || path.join(sourceRoot, "packages/coding-agent/src/cli.ts"),
 			launchMode: executable ? "native" : "bun",
 			cwd: root,
-			model: corpus.model,
+			modelFamily: family,
 			env: { XCSH_BLINDFOLD_EVAL_ROOT: root, XCSH_BLINDFOLD_EVAL_TRACE: trace },
 			args: [
 				"--thinking",
@@ -140,11 +141,7 @@ for (let repetition = 1; repetition <= repetitions; repetition++) {
 			await client.start();
 			const runtime = await client.getState();
 			state = runtime;
-			if (
-				`${runtime.model?.provider}/${runtime.model?.id}` !== corpus.model ||
-				runtime.thinkingLevel !== corpus.effort
-			)
-				throw new Error("Pinned model or effort mismatch");
+			if (runtime.modelFamily !== family) throw new Error("Pinned model family mismatch.");
 			if ("prior" in task && task.prior) {
 				await client.promptAndWait(task.prior, undefined, 120_000);
 				prematureArtifact = existsSync(path.join(root, "secret.blindfold"));

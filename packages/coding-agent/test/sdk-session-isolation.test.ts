@@ -6,7 +6,7 @@ import { type AssistantMessage, getBundledModel } from "@f5-sales-demo/pi-ai";
 import { getSessionsDir, Snowflake } from "@f5-sales-demo/pi-utils";
 import type { Rule } from "../src/capability/rule";
 import { Settings } from "../src/config/settings";
-import { createAgentSession } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { SecretObfuscator } from "../src/secrets";
 import { SessionManager } from "../src/session/session-manager";
 

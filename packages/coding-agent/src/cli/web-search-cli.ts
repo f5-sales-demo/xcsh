@@ -4,15 +4,14 @@
  * Handles `xcsh q`/`xcsh web-search` subcommands for testing web search providers.
  */
 
-import { AuthStorage, completeSimple } from "@f5-sales-demo/pi-ai";
-import { APP_NAME, getAgentDbPath, prompt } from "@f5-sales-demo/pi-utils";
+import { completeSimple } from "@f5-sales-demo/pi-ai";
+import { APP_NAME, prompt } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
-import { ModelRegistry } from "../config/model-registry";
-import { getDefaultModelRefreshProvider, parseModelString, resolveModelRoleValue } from "../config/model-resolver";
-import { resolveConfigValue } from "../config/resolve-config-value";
-import { Settings } from "../config/settings";
 import { initTheme, theme } from "../modes/theme/theme";
 import searchSynthesisPrompt from "../prompts/system/web-search-synthesis.md" with { type: "text" };
+import { isModelFamilyId, type ModelFamilyId } from "../routing/model-families";
+import { createAgentSession } from "../sdk";
+import { SessionManager } from "../session/session-manager";
 import { parseThinkingLevel, toReasoningEffort } from "../thinking";
 import type { SearchSessionContext } from "../web/search/context";
 import { runSearchQuery, type SearchQueryParams } from "../web/search/index";
@@ -25,7 +24,7 @@ export interface SearchCommandArgs {
 	query: string;
 	provider?: SearchProviderId | "auto";
 	mode?: SearchMode;
-	searchModel?: string;
+	modelFamily?: ModelFamilyId;
 	recency?: "day" | "week" | "month" | "year";
 	limit?: number;
 	maxUses?: number;
@@ -48,7 +47,6 @@ export interface SearchCommandArgs {
 	anthropicResponseInclusion?: AnthropicResponseInclusion;
 	expanded: boolean;
 	synthesize: boolean;
-	synthesizeModel?: string;
 }
 
 const PROVIDERS: Array<SearchProviderId | "auto"> = ["auto", ...SEARCH_PROVIDER_ORDER];
@@ -78,8 +76,10 @@ export function parseSearchArgs(args: string[]): SearchCommandArgs | undefined {
 			result.provider = args[++i] as SearchCommandArgs["provider"];
 		} else if (arg === "--mode") {
 			result.mode = args[++i] as SearchMode;
-		} else if (arg === "--search-model") {
-			result.searchModel = args[++i];
+		} else if (arg === "--model-family") {
+			const family = args[++i];
+			if (!isModelFamilyId(family)) throw new Error("Choose a registered model family.");
+			result.modelFamily = family;
 		} else if (arg === "--recency") {
 			result.recency = args[++i] as SearchCommandArgs["recency"];
 		} else if (arg === "--limit" || arg === "-l") {
@@ -129,8 +129,8 @@ export function parseSearchArgs(args: string[]): SearchCommandArgs | undefined {
 			result.expanded = false;
 		} else if (arg === "--no-synthesize") {
 			result.synthesize = false;
-		} else if (arg === "--model") {
-			result.synthesizeModel = args[++i];
+		} else if (arg === "--model" || arg === "--search-model") {
+			throw new Error("Use --model-family to choose a registered model family.");
 		} else if (!arg.startsWith("-")) {
 			positional.push(arg);
 		}
@@ -146,24 +146,11 @@ export function parseSearchArgs(args: string[]): SearchCommandArgs | undefined {
 export async function synthesizeResponse(
 	query: string,
 	searchResponse: SearchResponse,
-	modelReference: string | undefined,
 	session: SearchSessionContext,
 ): Promise<string | undefined> {
-	const registry = session.modelRegistry;
-	if (!registry) throw new Error("Search synthesis requires the session model registry.");
-	let model = session.getModel?.();
-	if (modelReference) {
-		const parsed = parseModelString(modelReference);
-		if (parsed) model = registry.find(parsed.provider, parsed.id);
-		else {
-			const matches = registry.getAvailable().filter(candidate => candidate.id === modelReference);
-			model = matches.length === 1 ? matches[0] : undefined;
-		}
-		if (!model) throw new Error(`Synthesis model "${modelReference}" is not a unique registered model.`);
-	}
-	if (!model) throw new Error("Search synthesis requires an active model configuration.");
-	const apiKey = await registry.getApiKey(model, session.getSessionId?.() ?? undefined);
-	if (!apiKey) throw new Error(`No synthesis credentials for ${model.provider}/${model.id}.`);
+	const model = session.getModel?.();
+	if (!model || !session.authorizeModel) throw new Error("Search synthesis requires an active model family.");
+	const { apiKey } = await session.authorizeModel(model);
 	const systemPrompt = prompt.render(searchSynthesisPrompt, {
 		query,
 		answer: searchResponse.answer,
@@ -189,38 +176,24 @@ export async function synthesizeResponse(
 	);
 }
 
-async function createSearchContext(searchModel?: string): Promise<SearchSessionContext & { close(): void }> {
-	const settings = await Settings.init({ cwd: process.cwd() });
-	const authStorage = await AuthStorage.create(getAgentDbPath(), { configValueResolver: resolveConfigValue });
-	try {
-		await authStorage.reload();
-		const modelRegistry = new ModelRegistry(authStorage, undefined, {
-			getProviderOrder: () => settings.get("modelProviderOrder"),
-			getOpenAIContextTier: () => settings.get("providers.openaiContextTier"),
-			getLiteLLMContextTier: () => settings.get("providers.litellmContextTier"),
-		});
-		await modelRegistry.refresh("offline");
-		const defaultRole = settings.getModelRole("default");
-		const requestedModel = searchModel ?? settings.get("web_search.model") ?? defaultRole;
-		const refreshProvider = getDefaultModelRefreshProvider(requestedModel, modelRegistry);
-		if (refreshProvider) await modelRegistry.refreshProvider(refreshProvider, "online-if-uncached");
-		const selected = resolveModelRoleValue(defaultRole, modelRegistry.getAvailable(), {
-			settings,
-			modelRegistry,
-		});
-		const model = selected.model;
-		const thinkingLevel = selected.thinkingLevel ?? settings.get("defaultThinkingLevel");
-		return {
-			settings,
-			modelRegistry,
-			getModel: () => model,
-			getThinkingLevel: () => thinkingLevel,
-			close: () => authStorage.close(),
-		};
-	} catch (error) {
-		authStorage.close();
-		throw error;
-	}
+async function createSearchContext(
+	modelFamily?: ModelFamilyId,
+): Promise<SearchSessionContext & { close(): Promise<void> }> {
+	const { session } = await createAgentSession({
+		modelFamily,
+		sessionManager: SessionManager.inMemory(process.cwd()),
+		disableExtensionDiscovery: true,
+		enableLsp: false,
+	});
+	return {
+		settings: session.settings,
+		modelRegistry: session.modelRegistry,
+		getModel: () => session.model,
+		getThinkingLevel: () => session.thinkingLevel,
+		getSessionId: () => session.sessionId,
+		authorizeModel: model => session.authorizeFamilyRequest(model),
+		close: () => session.dispose(),
+	};
 }
 
 export async function runSearchCommand(cmd: SearchCommandArgs): Promise<void> {
@@ -265,7 +238,6 @@ export async function runSearchCommand(cmd: SearchCommandArgs): Promise<void> {
 		query: cmd.query,
 		provider: cmd.provider,
 		mode: cmd.mode,
-		searchModel: cmd.searchModel,
 		recency: cmd.recency,
 		limit: cmd.limit,
 		max_uses: cmd.maxUses,
@@ -297,7 +269,7 @@ export async function runSearchCommand(cmd: SearchCommandArgs): Promise<void> {
 		anthropic_response_inclusion: cmd.anthropicResponseInclusion,
 	};
 
-	const session = await createSearchContext(cmd.searchModel);
+	const session = await createSearchContext(cmd.modelFamily);
 	try {
 		const result = await runSearchQuery(params, undefined, session);
 		const component = renderSearchResult(result, { expanded: cmd.expanded, isPartial: false }, theme, {
@@ -317,12 +289,7 @@ export async function runSearchCommand(cmd: SearchCommandArgs): Promise<void> {
 		) {
 			try {
 				process.stderr.write(chalk.dim("\nSynthesizing response...\n"));
-				const synthesized = await synthesizeResponse(
-					cmd.query,
-					result.details.response,
-					cmd.synthesizeModel,
-					session,
-				);
+				const synthesized = await synthesizeResponse(cmd.query, result.details.response, session);
 				if (synthesized) {
 					process.stdout.write(`\n${chalk.bold("Synthesized Answer:")}\n\n${synthesized}\n`);
 				}
@@ -335,7 +302,7 @@ export async function runSearchCommand(cmd: SearchCommandArgs): Promise<void> {
 			process.exitCode = 1;
 		}
 	} finally {
-		session.close();
+		await session.close();
 	}
 }
 
@@ -356,7 +323,7 @@ ${chalk.bold("Options:")}
   --compact           Render condensed output
   --no-synthesize     Skip synthesis step (raw search only)
   --mode <value>      Search access: disabled, cached, indexed, live
-  --search-model <id> Registered provider/model for search
+  --model-family <id> Choose a registered family for hosted search and synthesis
   --allow-domain <d>  Allow a result domain (repeatable)
   --block-domain <d>  Block a result domain (repeatable)
   --max-uses <n>      Hosted search tool-action cap
@@ -370,7 +337,6 @@ ${chalk.bold("Options:")}
   --image-max-results <n>  --image-caption  --no-image-caption
   --anthropic-tool-version <20250305|20260209|20260318>
   --anthropic-dynamic-filtering  --anthropic-response-inclusion <full|excluded>
-  --model <name>      Model for synthesis (default: active model configuration)
   -h, --help          Show this help
 
 ${chalk.bold("Examples:")}

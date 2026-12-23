@@ -423,12 +423,8 @@ export async function runRpcMode(session: AgentSession): Promise<never> {
 				getAllTools: () => session.getAllToolNames(),
 				setActiveTools: (toolNames: string[]) => session.setActiveToolsByName(toolNames),
 				getCommands: () => [],
-				setModel: async model => {
-					const key = await session.modelRegistry.getApiKey(model);
-					if (!key) return false;
-					await session.setModel(model);
-					return true;
-				},
+				setModel: async () => false,
+				setModelFamily: family => session.setModelFamily(family),
 				getThinkingLevel: () => session.thinkingLevel,
 				setThinkingLevel: level => session.setThinkingLevel(level),
 				getSessionName: () => session.sessionManager.getSessionName(),
@@ -623,6 +619,7 @@ export async function runRpcMode(session: AgentSession): Promise<never> {
 			case "get_state": {
 				const state: RpcSessionState = {
 					model: session.model,
+					modelFamily: session.modelFamily,
 					thinkingLevel: session.thinkingLevel,
 					isStreaming: session.isStreaming,
 					isCompacting: session.isCompacting,
@@ -725,23 +722,17 @@ export async function runRpcMode(session: AgentSession): Promise<never> {
 			// Model
 			// =================================================================
 
-			case "set_model": {
-				const models = session.getAvailableModels();
-				const model = models.find(m => m.provider === command.provider && m.id === command.modelId);
-				if (!model) {
-					return error(id, "set_model", `Model not found: ${command.provider}/${command.modelId}`);
-				}
-				await session.setModel(model);
-				return success(id, "set_model", model);
+			case "set_model_family": {
+				await session.setModelFamily(command.family);
+				return success(id, "set_model_family", { family: session.modelFamily });
 			}
 
-			case "cycle_model": {
-				const result = await session.cycleModel();
-				if (!result) {
-					return success(id, "cycle_model", null);
-				}
-				return success(id, "cycle_model", result);
-			}
+			case "get_available_model_families":
+				return success(id, "get_available_model_families", { families: session.getAvailableModelFamilies() });
+
+			case "set_model":
+			case "cycle_model":
+				return error(id, command.type, "Use set_model_family to choose a registered model family.");
 
 			case "get_available_models": {
 				const models = session.getAvailableModels();

@@ -189,6 +189,11 @@ export interface ToolSession {
 	getModelString?: () => string | undefined;
 	/** Get the current session model string, regardless of how it was chosen */
 	getActiveModelString?: () => string | undefined;
+	getModelFamily?: () => import("../routing/model-families").ModelFamilyId | undefined;
+	getFamilyVisionModel?: () => import("@f5-sales-demo/pi-ai").Model | undefined;
+	authorizeModel?: (
+		model: import("@f5-sales-demo/pi-ai").Model,
+	) => Promise<{ model: import("@f5-sales-demo/pi-ai").Model; apiKey: string }>;
 	/** Auth storage for passing to subagents (avoids re-discovery) */
 	authStorage?: import("../session/auth-storage").AuthStorage;
 	/** Model registry for passing to subagents (avoids re-discovery) */

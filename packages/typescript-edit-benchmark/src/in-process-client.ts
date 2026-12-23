@@ -11,6 +11,7 @@ import type { AgentSession, AgentSessionEvent, AuthStorage, SessionStats } from 
 import {
 	createAgentSession,
 	discoverAuthStorage,
+	isModelFamilyId,
 	type ModelRegistry,
 	SessionManager,
 	Settings,
@@ -85,9 +86,11 @@ export class InProcessClient {
 	async start(): Promise<void> {
 		const shared = this.#options.shared;
 
+		const family = this.#options.model;
+		if (!isModelFamilyId(family)) throw new Error("Choose a registered model family.");
 		const result = await createAgentSession({
 			cwd: this.#options.cwd,
-			modelPattern: this.#options.model,
+			modelFamily: family,
 			authStorage: shared?.authStorage,
 			modelRegistry: shared?.modelRegistry,
 			sessionManager: SessionManager.inMemory(this.#options.cwd),

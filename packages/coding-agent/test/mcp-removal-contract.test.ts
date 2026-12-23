@@ -7,7 +7,7 @@ import { getBundledModel } from "@f5-sales-demo/pi-ai";
 import { parseArgs } from "../src/cli/args";
 import { Settings } from "../src/config/settings";
 import { InternalUrlRouter } from "../src/internal-urls/router";
-import { createAgentSession } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { SessionManager } from "../src/session/session-manager";
 import { getBuiltinSlashCommandInventory } from "../src/slash-commands/builtin-registry";
 

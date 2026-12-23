@@ -1,13 +1,17 @@
 # SDK Examples
 
-Programmatic usage of xcsh-coding-agent via `createAgentSession()`.
+Programmatic usage of xcsh-coding-agent via `createAgentSession()`. Configure provider access with `xcsh login` first. Pass `modelFamily` to select a registered family, or omit it to use the saved or sole qualified family.
+
+The CLI uses `--model-family`. RPC clients use `get_available_model_families` and `set_model_family`. ACP, Office, and remote control carry a family ID in their existing model-choice field. Concrete provider and model IDs can appear in execution diagnostics.
+
+To add a family, declare its provider, catalog qualification, and tier assignments in [model-families.ts](../../src/routing/model-families.ts). The [shared family registry](../../src/routing/model-family-registry.ts) handles review, transport binding, restore, and request authorization. All declarations use the same Holmes turn pipeline.
 
 ## Examples
 
 | File                       | Description                                    |
 | -------------------------- | ---------------------------------------------- |
 | `01-minimal.ts`            | Simplest usage with all defaults               |
-| `02-custom-model.ts`       | Select model and thinking level                |
+| `02-custom-model.ts`       | Discover and select a model family                |
 | `03-custom-prompt.ts`      | Replace or modify system prompt                |
 | `04-skills.ts`             | Discover, filter, or replace skills            |
 | `05-tools.ts`              | Built-in tools, custom tools                   |
@@ -29,7 +33,6 @@ npx tsx examples/sdk/01-minimal.ts
 ## Quick Reference
 
 ```typescript
-import { getModel } from "@f5-sales-demo/pi-ai";
 import {
  AuthStorage,
  createAgentSession,
@@ -57,9 +60,8 @@ const modelRegistry = discoverModels(authStorage);
 // Minimal
 const { session } = await createAgentSession({ authStorage, modelRegistry });
 
-// Custom model
-const model = getModel("anthropic", "claude-opus-4-5");
-const { session } = await createAgentSession({ model, thinkingLevel: "high", authStorage, modelRegistry });
+// Choose a registered family.
+const { session } = await createAgentSession({ modelFamily: "litellm/anthropic" });
 
 // Modify prompt
 const { session } = await createAgentSession({
@@ -80,11 +82,11 @@ const { session } = await createAgentSession({
 
 // Full control
 const customAuth = await AuthStorage.create("/my/app/agent.db");
-customAuth.setRuntimeApiKey("anthropic", Bun.env.MY_KEY!);
+customAuth.setRuntimeApiKey("litellm", Bun.env.MY_KEY!);
 const customRegistry = new ModelRegistry(customAuth);
 
 const { session } = await createAgentSession({
- model,
+ modelFamily: "litellm/openai",
  authStorage: customAuth,
  modelRegistry: customRegistry,
  systemPrompt: "You are helpful.",

@@ -542,8 +542,8 @@ export function ChatPanel({
 				slashCommands={slashMenuItems}
 				onSlashSelect={handleSlashSelect}
 				models={models}
-				model={model ?? undefined}
-				onModelChange={model ? id => void selectModel(id) : undefined}
+				model={model ?? ""}
+				onModelChange={selectEngineModel && models.length > 0 ? id => void selectModel(id) : undefined}
 			/>
 		</>
 	);

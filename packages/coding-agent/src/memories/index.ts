@@ -425,7 +425,9 @@ async function runPhase1(options: {
 				logger.debug("Phase1 skipped: no model available");
 				return;
 			}
-			phase1ApiKey = await modelRegistry.getApiKey(phase1Model, session.sessionManager.getSessionId());
+			phase1ApiKey = session.modelFamily
+				? (await session.authorizeFamilyRequest(phase1Model)).apiKey
+				: await modelRegistry.getApiKey(phase1Model, session.sessionManager.getSessionId());
 			if (!phase1ApiKey) {
 				logger.debug("Phase1 skipped: no API key for phase1 model", {
 					provider: phase1Model.provider,
@@ -580,7 +582,12 @@ async function runPhase2(options: {
 			});
 			return;
 		}
-		const phase2ApiKey = await modelRegistry.getApiKey(phase2Model, session.sessionManager.getSessionId());
+		const phase2ApiKey = session.modelFamily
+			? await session.authorizeFamilyRequest(phase2Model).then(
+					value => value.apiKey,
+					() => undefined,
+				)
+			: await modelRegistry.getApiKey(phase2Model, session.sessionManager.getSessionId());
 		if (!phase2ApiKey) {
 			markPhase2FailureWithFallback(db, {
 				claim,
@@ -1243,6 +1250,7 @@ async function resolveMemoryModel(options: {
 	fallbackRole: string;
 }): Promise<Model | undefined> {
 	const { modelRegistry, session, fallbackRole } = options;
+	if (session.modelFamily) return session.resolveRoleModel(fallbackRole);
 	const requestedModel = session.settings.getModelRole(fallbackRole) || session.settings.getModelRole("default");
 	if (requestedModel) {
 		const resolved = resolveModelRoleValue(requestedModel, modelRegistry.getAll(), {

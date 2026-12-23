@@ -50,26 +50,10 @@ async function main() {
 
 	try {
 		await client.start();
-		const availableModels = await client.getAvailableModels();
-		const providerKeyMap: Record<string, string | undefined> = {
-			anthropic: Bun.env.ANTHROPIC_API_KEY,
-			openai: Bun.env.OPENAI_API_KEY,
-			google: Bun.env.GEMINI_API_KEY ?? Bun.env.GOOGLE_API_KEY,
-			xai: Bun.env.XAI_API_KEY,
-			zai: Bun.env.ZAI_API_KEY,
-			perplexity: Bun.env.PERPLEXITY_API_KEY,
-		};
-		const preferredProviders = ["zai", "google", "anthropic", "openai", "xai", "perplexity"];
-		for (const provider of preferredProviders) {
-			if (!providerKeyMap[provider]) continue;
-			const providerModels = availableModels.filter(candidate => candidate.provider === provider);
-			if (providerModels.length === 0) continue;
-			const model =
-				provider === "openai"
-					? (providerModels.find(candidate => candidate.id.startsWith("gpt")) ?? providerModels[0])
-					: providerModels[0];
-			await client.setModel(provider, model.id);
-			break;
+		const families = await client.getAvailableModelFamilies();
+		if (!(await client.getState()).modelFamily) {
+			if (families.length !== 1) throw new Error("Configure a default model family for the QA run.");
+			await client.setModelFamily(families[0].id);
 		}
 
 		const prompts = [

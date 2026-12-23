@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Settings } from "../src/config/settings";
 import { setDisabledProviders } from "../src/discovery";
-import { createAgentSession } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { SessionManager } from "../src/session/session-manager";
 import { buildSystemPrompt, loadProjectContextFiles, loadSystemPromptFiles } from "../src/system-prompt";
 

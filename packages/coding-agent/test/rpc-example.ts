@@ -10,8 +10,7 @@ import { RpcClient } from "../src/modes/rpc/rpc-client";
 async function main() {
 	const client = new RpcClient({
 		cliPath: path.join(import.meta.dir, "../src/cli.ts"),
-		provider: "anthropic",
-		model: "claude-sonnet-4-20250514",
+		modelFamily: "openai-codex/openai",
 		args: ["--no-session"],
 	});
 

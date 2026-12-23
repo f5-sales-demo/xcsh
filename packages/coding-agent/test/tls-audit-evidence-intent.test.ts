@@ -7,7 +7,7 @@ import { type AssistantMessage, getBundledModel } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import * as natives from "@f5-sales-demo/pi-natives";
 import { Settings } from "../src/config/settings";
-import { createAgentSession } from "../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import type { TlsAuditReport } from "../src/services/tls-audit";
 import { barePqcBalancer, tlsRemediationIntent } from "../src/services/tls-audit-target";
 import { AuthStorage } from "../src/session/auth-storage";

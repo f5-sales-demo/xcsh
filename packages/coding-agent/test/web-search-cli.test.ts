@@ -9,34 +9,26 @@ import { parseSearchArgs, runSearchCommand } from "../src/cli/web-search-cli";
 import Search from "../src/commands/web-search";
 
 describe("web search CLI selection", () => {
-	it("keeps search mode/model separate from synthesis model and literal dates", () => {
-		const args = parseSearchArgs([
-			"q",
-			"--mode",
-			"cached",
-			"--search-model",
-			"openai/gpt-6.2-sol",
-			"--model",
-			"anthropic/claude-opus-5-5",
-			"Bun 2021 release",
-		]);
-		expect(args).toMatchObject({
+	it("chooses one registered family and preserves literal dates", () => {
+		expect(
+			parseSearchArgs(["q", "--mode", "cached", "--model-family", "openai-codex/openai", "Bun 2021 release"]),
+		).toMatchObject({
 			query: "Bun 2021 release",
 			mode: "cached",
-			searchModel: "openai/gpt-6.2-sol",
-			synthesizeModel: "anthropic/claude-opus-5-5",
+			modelFamily: "openai-codex/openai",
 		});
+		expect(() => parseSearchArgs(["q", "--search-model", "openai/gpt-6.2-sol", "fixture"])).toThrow("--model-family");
 	});
-	it("advertises the mode and search-model flags on the actual CLI command", () => {
+	it("advertises access mode and family selection on the actual CLI command", () => {
 		expect(Search.flags).toHaveProperty("mode");
-		expect(Search.flags).toHaveProperty("search-model");
+		expect(Search.flags).toHaveProperty("model-family");
 		expect(Search.aliases).toContain("web-search");
 	});
 	it("routes the documented web-search alias through the root CLI", () => {
 		const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli.ts"), "web-search", "--help"]);
 		expect(result.exitCode).toBe(0);
 		expect(result.stdout.toString()).toContain("Test web search providers");
-		expect(result.stdout.toString()).toContain("--search-model");
+		expect(result.stdout.toString()).toContain("--model-family");
 	});
 	it("parses repeatable hosted search controls on both command names", () => {
 		for (const command of ["q", "web-search"]) {
@@ -147,31 +139,32 @@ it("loads saved Abliteration credentials and discovers the requested search rout
 					expect(headers.get("Authorization")).toBe("Bearer fixture-project-key");
 					return Response.json({
 						data: [
-							{
-								id: "abliterated-model-large-v2",
-								display_name: "Abliterated Large v2",
-								is_ready: true,
-								access: { available: true, locked: false },
-								input_modalities: ["text"],
-								context_length: 1_000_000,
-								max_output_length: 16_000,
-							},
-						],
+							"abliterated-model-large-flash",
+							"abliterated-model-large-flash-v2",
+							"abliterated-model-large-v2",
+						].map(id => ({
+							id,
+							display_name: id,
+							is_ready: true,
+							access: { available: true, locked: false },
+							input_modalities: ["text", "image"],
+							context_length: 1_000_000,
+							max_output_length: 16_000,
+						})),
 					});
 				}
-				expect(url.pathname).toBe("/v1/messages");
-				expect(headers.get("x-api-key")).toBe("fixture-project-key");
+				expect(url.pathname).toBe("/v1/chat/completions");
+				expect(headers.get("authorization")).toBe("Bearer fixture-project-key");
 				return Response.json({
-					id: "msg_search_fixture",
-					stop_reason: "end_turn",
-					usage: { input_tokens: 12, output_tokens: 5 },
-					content: [
-						{ type: "server_tool_use", name: "web_search", input: { query: "IANA example domains" } },
+					id: "search_fixture",
+					choices: [
 						{
-							type: "web_search_tool_result",
-							content: [{ type: "web_search_result", url: receiptUrl, title: "IANA" }],
+							finish_reason: "stop",
+							message: {
+								content: "IANA reserves example domains for documentation.",
+								annotations: [{ type: "url_citation", url_citation: { url: receiptUrl, title: "IANA" } }],
+							},
 						},
-						{ type: "text", text: "IANA reserves example domains for documentation." },
 					],
 				});
 			},
@@ -196,11 +189,12 @@ it("loads saved Abliteration credentials and discovers the requested search rout
 			query: "Find the IANA example domains page.",
 			provider: "abliteration",
 			mode: "live",
-			searchModel: "abliteration-messages/abliterated-model-large-v2",
+			modelFamily: "abliteration/abliteration",
 			expanded: true,
 			synthesize: false,
 		});
-		expect(requests).toEqual(["/v1/models", "/v1/messages"]);
+		expect(requests).toContain("/v1/models");
+		expect(requests.at(-1)).toBe("/v1/chat/completions");
 		expect(stdout).toContain(receiptUrl);
 		expect(process.exitCode ?? 0).toBe(0);
 	} finally {

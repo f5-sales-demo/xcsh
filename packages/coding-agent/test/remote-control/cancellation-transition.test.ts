@@ -6,7 +6,7 @@ import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-st
 import { Settings } from "../../src/config/settings";
 import * as executor from "../../src/exec/bash-executor";
 import { type Notification, RemoteSession } from "../../src/remote-control/session";
-import { createAgentSession } from "../../src/sdk";
+import { createAgentSessionFixture as createAgentSession } from "../../src/sdk";
 import { AuthStorage } from "../../src/session/auth-storage";
 import { SessionManager } from "../../src/session/session-manager";
 import { BashTool } from "../../src/tools/bash";

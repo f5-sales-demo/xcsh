@@ -1,9 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AssistantMessage, AssistantMessagePhase, ImageContent } from "@f5-sales-demo/pi-ai";
-import { parseModelPattern, parseModelString } from "../config/model-resolver";
 import { settings } from "../config/settings";
-import { DEFAULT_MODEL_ROLE } from "../config/settings-schema";
 import { toSkillSummaries } from "../extensibility/skills";
 import { expandSlashCommand, toSlashCommandSummaries } from "../extensibility/slash-commands";
 import {
@@ -18,8 +16,8 @@ import {
 	projectMediaDescriptorForTransport,
 	readMediaAssetChunk,
 } from "../media/transport";
-import { getAvailableLiteLLMLoginModelChoices, LITELLM_LOGIN_MODEL_CHOICES } from "../modes/controllers/login-model";
 import { extractReferences } from "../references";
+import { isLiteLLMFamily, isModelFamilyId, modelFamilyProvider } from "../routing/model-families";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import { questionToolRecap } from "../shared-interactions/answer-recap";
 import { parseQuestionReplies } from "../shared-interactions/async-answer";
@@ -99,6 +97,7 @@ export class ChatHandler {
 	#questionArgs = new Map<string, unknown>();
 	#server: BridgeServer;
 	#session: AgentSession;
+	#configuring = false;
 	#activeChats = new Map<string, ActiveChat>();
 	#activeHistoryHint: string | undefined;
 	#onTurnStart: (() => void) | undefined;
@@ -645,93 +644,44 @@ export class ChatHandler {
 		}
 	}
 
-	/** Configure the LLM provider at runtime from a bridge client (#2095), then ack
-	 * with the selected model so the client can await it before its first prompt.
-	 * SESSION/RUNTIME MEMORY ONLY — the token is never written to models.yml or the
-	 * SQLite credential store. Mirrors #handleSetHostTools's try/ack-or-nack shape;
-	 * never throws out of the handler (a nack keeps a waiting client from hanging).
-	 *
-	 * A curated model route identifies the concrete provider, model, effort, and
-	 * provider-specific gateway path. The pane supplies only a gateway root. */
+	/** Select a reviewed family and optionally apply an in-memory LiteLLM credential. */
 	async #handleConfigure(msg: Configure): Promise<void> {
+		if (this.#configuring) {
+			this.#server.send({ type: "configure_error", reason: "configuration-rejected" } satisfies ConfigureError);
+			return;
+		}
+		this.#configuring = true;
 		try {
 			const registry = this.#session.modelRegistry;
-			const defaultModel = parseModelString(DEFAULT_MODEL_ROLE);
-			if (!defaultModel) {
-				throw new Error("Invalid baked default model selector");
+			const family = msg.model ?? this.#session.modelFamily;
+			if (!isModelFamilyId(family)) throw new Error("Choose a registered model family.");
+			if (msg.token) {
+				if (!isLiteLLMFamily(family)) throw new Error("Connect this family with /login.");
+				const provider = modelFamilyProvider(registry, family);
+				if (!provider) throw new Error("Configure the LiteLLM gateway with /login.");
+				const configuredUrl = registry.getProviderBaseUrl(provider);
+				if (msg.baseUrl && (!configuredUrl || requireHttpsUrl(msg.baseUrl) !== requireHttpsUrl(configuredUrl)))
+					throw new Error("Configure the requested LiteLLM gateway with /login.");
+				const previous = registry.authStorage.setRuntimeApiKey(provider, msg.token);
+				try {
+					await this.#session.setModelFamily(family);
+				} catch (error) {
+					if (previous === undefined) registry.authStorage.removeRuntimeApiKey(provider);
+					else registry.authStorage.setRuntimeApiKey(provider, previous);
+					throw error;
+				}
+			} else {
+				await this.#session.setModelFamily(family);
 			}
-			// An omitted model means the baked Office default, never whichever model a
-			// previous CLI/global session happened to leave active. An explicit pane
-			// selection still wins through msg.model.
-			const modelId = msg.model ?? parseModelPattern(DEFAULT_MODEL_ROLE, registry.getAll()).model?.id;
-			if (!modelId) throw new Error("No available Office default model");
-			const choice = LITELLM_LOGIN_MODEL_CHOICES.find(candidate => candidate.modelId === modelId);
-			const matchingProviders = (["anthropic", "litellm"] as const).filter(candidate =>
-				registry.find(candidate, modelId),
-			);
-			const provider = choice?.provider ?? (matchingProviders.length === 1 ? matchingProviders[0] : undefined);
-			if (!provider) {
-				throw new Error(`No unambiguous Office model route for ${modelId}`);
-			}
-			const thinkingLevel = choice?.thinkingLevel ?? defaultModel.thinkingLevel;
-
-			if (msg.baseUrl && msg.token) {
-				// SSRF guard: only an `https:` gateway URL may be dialed. Validate BEFORE
-				// registerProvider so a bad URL becomes a configure_error nack (never a
-				// silently-ignored frame that hangs the client). We deliberately do NOT
-				// block loopback/RFC-1918 targets: an operator-chosen INTERNAL gateway is
-				// the whole point (the F5 LiteLLM gateway, and the claude-office CORS proxy
-				// at https://127-0-0-1.local-ip.sh:8443 are legitimate targets).
-				//
-				// Accepted residual (user-requested tradeoff): the operator points xcsh at
-				// THEIR OWN gateway with THEIR OWN token over a loopback-only, TLS,
-				// Origin-checked bridge (extension-bridge `isAllowedBridgeOrigin`), https is
-				// enforced here, and the token is session-only (never persisted to disk).
-				const gatewayRoot = requireHttpsUrl(msg.baseUrl);
-				const modelApi = registry.find(provider, modelId)?.api;
-				const baseUrl = providerGatewayBaseUrl(gatewayRoot, provider, modelApi);
-
-				// baseUrl + apiKey, no models[] → sets the in-memory runtime API key AND
-				// overrides the existing provider models' baseUrl/headers (reusing their
-				// metadata). Nothing is persisted to disk.
-				registry.authStorage.setRuntimeApiKey(provider, msg.token);
-				registry.registerProvider(
-					provider,
-					{
-						baseUrl,
-						apiKey: msg.token,
-					},
-					"office-configure",
-				);
-			} else if (msg.token) {
-				// Key-only: reuse the baked F5 gateway; set just the non-persistent runtime key.
-				registry.authStorage.setRuntimeApiKey(provider, msg.token);
-			}
-
-			const model = registry.find(provider, modelId);
-			if (!model) {
-				throw new Error(`No model ${provider}/${modelId} available`);
-			}
-			// setModel validates the API key and throws if missing → becomes configure_error.
-			await this.#session.setModel(model, "default", {
-				selector: `${provider}/${modelId}`,
-				thinkingLevel,
-			});
-			if (thinkingLevel) {
-				this.#session.setThinkingLevel(thinkingLevel);
-			}
-
-			this.#server.send({ type: "configure_ack", model: model.id } satisfies ConfigureAck);
+			this.#server.send({ type: "configure_ack", model: family } satisfies ConfigureAck);
+			this.#handleListModels();
 		} catch {
-			// Collapse provider and validation details at the runtime boundary. The
-			// Office pane needs only a stable recovery signal and must never receive
-			// identity-bearing upstream error text.
-			// Nack instead of throwing (set_host_tools parity): a client awaiting
-			// configure_ack would otherwise hang on a bad frame or missing key.
 			this.#server.send({
 				type: "configure_error",
 				reason: "configuration-rejected",
 			} satisfies ConfigureError);
+		} finally {
+			this.#configuring = false;
 		}
 	}
 
@@ -750,26 +700,11 @@ export class ChatHandler {
 		this.#server.send({ type: "skills", skills: toSkillSummaries(this.#session.skills) } satisfies SkillsList);
 	}
 
-	/** Reply with the curated Office models that resolve in the live registry. */
 	#handleListModels(): void {
-		const registry = this.#session.modelRegistry;
-		const available = registry.getAll();
-		const models = getAvailableLiteLLMLoginModelChoices(
-			available
-				.filter(model => model.provider === "litellm" || model.provider === "anthropic")
-				.map(model => model.id),
-		)
-			.filter(choice => registry.find(choice.provider, choice.modelId))
-			.map(choice => ({ id: choice.modelId, label: choice.label }));
-		const current = this.#session.model?.id;
-		// A ready Office session normally always has an active model. During an
-		// unconfigured startup there is no truthful `current` value to advertise, so
-		// leave the selector empty until the next connection instead of inventing one.
-		if (!current) return;
 		this.#server.send({
 			type: "models",
-			current,
-			models,
+			current: this.#session.modelFamily ?? null,
+			models: this.#session.getAvailableModelFamilies().map(({ id, label }) => ({ id, label })),
 		} satisfies ModelsList);
 	}
 
@@ -829,29 +764,7 @@ export function officeWebSearchServerTools(modelApi: string): Record<string, unk
 	}
 }
 
-const OFFICE_GATEWAY_PROVIDER_PATHS = {
-	anthropic: "/anthropic",
-	litellm: "/api/v1",
-} as const;
-
-/** Derive the selected model API's base from a normalized gateway root.
- * Responses uses the same dedicated gateway route as auto-config. */
-export function providerGatewayBaseUrl(
-	gatewayRoot: string,
-	provider: keyof typeof OFFICE_GATEWAY_PROVIDER_PATHS,
-	modelApi?: string,
-): string {
-	const path =
-		provider === "litellm" && modelApi === "openai-responses"
-			? "/openai/v1"
-			: OFFICE_GATEWAY_PROVIDER_PATHS[provider];
-	return `${gatewayRoot}${path}`;
-}
-
-/** SSRF guard and backward-compatible root normalizer for the `configure` frame's
- * optional gateway URL. Saved full-path URLs are reduced to their HTTPS origin;
- * the selected model then determines the provider path. Loopback/private hosts are
- * intentionally allowed because the target is an operator-chosen internal gateway. */
+/** Compare a supplied HTTPS gateway URL to the configured provider origin. */
 export function requireHttpsUrl(raw: string): string {
 	let parsed: URL;
 	try {

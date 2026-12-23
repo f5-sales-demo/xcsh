@@ -78,10 +78,7 @@ class FakeAgentSession {
 	disposed = false;
 	#listeners = new Set<(event: AgentSessionEvent) => void>();
 
-	constructor(
-		cwd: string,
-		private readonly models: Model[] = TEST_MODELS,
-	) {
+	constructor(cwd: string, models: Model[] = TEST_MODELS) {
 		this.sessionManager = SessionManager.create(cwd);
 		this.sessionId = this.sessionManager.getSessionId();
 		this.agent = {
@@ -101,8 +98,16 @@ class FakeAgentSession {
 		};
 	}
 
-	getAvailableModels(): Model[] {
-		return this.models;
+	modelFamily = "openai-codex/openai";
+	getAvailableModelFamilies() {
+		return [
+			{ id: "openai-codex/openai", label: "ChatGPT Plus/Pro", provider: "openai-codex" },
+			{ id: "litellm/anthropic", label: "Anthropic · LiteLLM", provider: "litellm" },
+		];
+	}
+	async setModelFamily(id: string): Promise<void> {
+		if (!this.getAvailableModelFamilies().some(family => family.id === id)) throw new Error("Unknown model family");
+		this.modelFamily = id;
 	}
 
 	getAvailableThinkingLevels(): ReadonlyArray<string> {
@@ -315,14 +320,15 @@ describe("ACP agent", () => {
 		expect(modelOption?.type).toBe("select");
 		// 1.x also widened select options to `Option[] | Group[]`; we emit flat options.
 		const modelChoices = modelOption?.type === "select" ? modelOption.options : [];
-		expect(modelChoices.flatMap(choice => ("value" in choice ? [choice.value] : []))).toEqual(
-			TEST_MODELS.map(model => `${model.provider}/${model.id}`),
-		);
+		expect(modelChoices.flatMap(choice => ("value" in choice ? [choice.value] : []))).toEqual([
+			"openai-codex/openai",
+			"litellm/anthropic",
+		]);
 
 		await harness.agent.setSessionConfigOption({
 			sessionId: first.sessionId,
 			configId: "model",
-			value: `${TEST_MODELS[1]!.provider}/${TEST_MODELS[1]!.id}`,
+			value: "litellm/anthropic",
 		});
 		await harness.agent.setSessionConfigOption({
 			sessionId: first.sessionId,
@@ -332,9 +338,9 @@ describe("ACP agent", () => {
 
 		const firstSession = harness.findSession(first.sessionId);
 		const secondSession = harness.findSession(second.sessionId);
-		expect(firstSession?.model?.id).toBe(TEST_MODELS[1]!.id);
+		expect(firstSession?.modelFamily).toBe("litellm/anthropic");
 		expect(firstSession?.thinkingLevel).toBe("high");
-		expect(secondSession?.model?.id).toBe(TEST_MODELS[0]!.id);
+		expect(secondSession?.modelFamily).toBe("openai-codex/openai");
 		expect(secondSession?.thinkingLevel).toBeUndefined();
 
 		firstSession?.sessionManager.appendMessage({ role: "user", content: "fork me", timestamp: Date.now() });

@@ -205,8 +205,11 @@ import {
 	projectHolmesReadEvidence,
 } from "../routing/holmes-reads";
 import {
-	ABLITERATION_FAMILY_ID,
+	authorizeCommittedFamily,
+	authorizeModelFamilyRequest,
 	completeFamilyReview,
+	getModelFamilyDefinition,
+	isModelFamilyId,
 	MODEL_FAMILIES,
 	MODEL_FAMILY_IDS,
 	type ModelFamilyId,
@@ -961,7 +964,7 @@ export class AgentSession {
 			generateText: async (recapPrompt, signal) => {
 				const model = this.model;
 				if (!model) throw new Error("No model selected for recap");
-				const apiKey = await this.#modelRegistry.getApiKey(model, this.sessionId);
+				const apiKey = await this.#getRequestApiKey(model);
 				if (!apiKey) throw new Error(`No API key for ${model.provider}`);
 				const response = await completeSimple(
 					model,
@@ -1026,7 +1029,8 @@ export class AgentSession {
 		);
 		this.#restoreModelFamilyFromBranch();
 		this.#preferSavedModelFamily =
-			this.#allowSavedModelFamily && !(config.hasExistingSession ?? config.sessionManager.getBranch().length > 0);
+			this.#allowSavedModelFamily &&
+			(this.#requireModelFamily || !(config.hasExistingSession ?? config.sessionManager.getBranch().length > 0));
 		this.#ttsrManager = config.ttsrManager;
 		this.#obfuscator = config.obfuscator;
 		this.agent.setAssistantCheckpointHandler(async message => {
@@ -2436,9 +2440,93 @@ export class AgentSession {
 		return this.#familyReady ? this.#committedFamily : undefined;
 	}
 
+	get committedModelFamily(): ModelFamilyId | undefined {
+		return this.#committedFamily?.id;
+	}
+
+	get modelFamily(): ModelFamilyId | undefined {
+		return this.#activeModelFamily()?.id;
+	}
+
+	getAvailableModelFamilies(): Array<{ id: ModelFamilyId; label: string; provider: string }> {
+		return MODEL_FAMILY_IDS.flatMap(id => {
+			const provider = this.#permittedFamilyProvider(id);
+			return provider && this.#modelRegistry.getProviderAccessState(provider).configured
+				? [{ id, label: getModelFamilyDefinition(id).label, provider }]
+				: [];
+		});
+	}
+
+	getFamilyVisionModel(): Model | undefined {
+		const family = this.#activeModelFamily();
+		const routes = family && resolveCommittedFamily(this.#modelRegistry, family);
+		if (!routes) return;
+		return [this.model, routes.models.balanced, routes.models.frontier, routes.models.utility, routes.plan].find(
+			model => model?.input.includes("image"),
+		);
+	}
+
+	async #getRequestApiKey(model: Model): Promise<string | undefined> {
+		return this.#requireModelFamily
+			? (await this.authorizeFamilyRequest(model)).apiKey
+			: this.#modelRegistry.getApiKey(model, this.sessionId);
+	}
+
+	#permittedFamilyProvider(id: ModelFamilyId): string | undefined {
+		const registry = this.#modelRegistry;
+		const provider = modelFamilyProvider(registry, id);
+		const group = getModelFamilyDefinition(id).group.id;
+		const allowed = this.settings.get("modelProviderAllowlist");
+		const disabled = this.settings.get("disabledProviders");
+		if (
+			provider &&
+			!disabled.includes(provider) &&
+			!disabled.includes(group) &&
+			(!allowed.length || allowed.includes(provider) || allowed.includes(group))
+		)
+			return provider;
+	}
+
+	async setModelFamily(id: unknown): Promise<void> {
+		if (!isModelFamilyId(id)) throw new Error("Select a registered model family.");
+		this.#sessionTransitions.assertAvailable();
+		if (
+			this.isStreaming ||
+			this.isRetrying ||
+			this.isCompacting ||
+			this.#promptInFlightCount ||
+			this.hasPendingModelSelection
+		)
+			throw new AgentBusyError();
+		if (!this.#permittedFamilyProvider(id)) throw new Error("This model family is disabled or unavailable.");
+		const current = this.#modelChangeGuard(true);
+		await this.#runModelSelection(async () => {
+			const review = await reviewModelFamily(this.#modelRegistry, this.sessionId, id);
+			if (!current()) throw new Error("The conversation changed. Select the family again.");
+			await this.applyModelFamily(id, review, false);
+		});
+	}
+
+	async authorizeFamilyRequest(requested: Model) {
+		const selection = this.#activeModelFamily();
+		if (!selection || !this.#permittedFamilyProvider(selection.id))
+			throw new ModelFamilyRequiredError("Choose a qualified model family with /model.");
+		const current = this.#configurationGuard();
+		const authorized = await authorizeModelFamilyRequest(
+			this.#modelRegistry,
+			this.agent.sessionId ?? this.sessionId,
+			selection,
+			requested,
+		);
+		if (!current() || this.#activeModelFamily() !== selection)
+			throw new Error("The model family changed before the request started.");
+		return authorized;
+	}
+
 	/** Apply the reviewed assignments and publish the selection after persistence. */
 	async applyModelFamily(family: ModelFamilyId, review: ModelFamilyReview, saveDefault: boolean): Promise<void> {
 		if (this.#hasModelScope()) throw new Error("The model scope controls this conversation.");
+		if (!this.#permittedFamilyProvider(family)) throw new Error("This model family is disabled or unavailable.");
 		const sourceSession = this.sessionId;
 		const ownsModel = () => this.sessionId === sourceSession && !this.isDisposing;
 		const isCurrent = this.#modelChangeGuard(true);
@@ -2461,7 +2549,7 @@ export class AgentSession {
 		const target = models.balanced;
 		const thinking = this.#resolveTargetThinkingLevel(
 			target,
-			family === ABLITERATION_FAMILY_ID ? ThinkingLevel.High : ThinkingLevel.Medium,
+			getModelFamilyDefinition(family).balancedEffort === "high" ? ThinkingLevel.High : ThinkingLevel.Medium,
 		);
 		const state = { modelFamily: selection };
 		let modelChanged = false;
@@ -2547,18 +2635,9 @@ export class AgentSession {
 
 	async #initializeModelFamily(current: () => boolean): Promise<void> {
 		const registry = this.#modelRegistry;
-		const allowed = this.settings.get("modelProviderAllowlist");
-		const disabled = this.settings.get("disabledProviders");
 		const providerFor = (id: ModelFamilyId) => {
-			const provider = modelFamilyProvider(registry, id);
-			const connection = id.startsWith("litellm/") ? "litellm" : provider;
-			return provider &&
-				!disabled.includes(provider) &&
-				(!connection || !disabled.includes(connection)) &&
-				(!allowed.length || allowed.includes(provider) || (connection && allowed.includes(connection))) &&
-				registry.getProviderAccessState(provider).configured
-				? provider
-				: undefined;
+			const provider = this.#permittedFamilyProvider(id);
+			return provider && registry.getProviderAccessState(provider).configured ? provider : undefined;
 		};
 		const failures = new Map<ModelFamilyId, string>();
 		const reviews = new Map<ModelFamilyId, ModelFamilyReview>();
@@ -2604,16 +2683,23 @@ export class AgentSession {
 			if (provider) {
 				try {
 					await refreshProvider(provider);
-					const committed = resolveCommittedFamily(registry, existing);
-					const target = committed?.models.balanced;
-					const authorized =
-						target &&
-						(existing.id === ABLITERATION_FAMILY_ID
-							? await registry.getAbliterationCatalogBinding(target, this.sessionId)
-							: await registry.getApiKey(target, this.sessionId));
-					if (target && authorized && current()) {
+					const committed = await authorizeCommittedFamily(registry, this.sessionId, existing);
+					const target = committed.models.balanced;
+					if (current() && !this.#applyingModelSelection) {
 						await this.#useHolmesModel(target, "balanced", current);
+						if (
+							current() &&
+							(!existing.routeBinding || existing.credentialBinding !== committed.selection.credentialBinding)
+						) {
+							await this.sessionManager.commitModelFamily(
+								modelSelector(target),
+								this.thinkingLevel,
+								{ modelFamily: committed.selection },
+								current,
+							);
+						}
 						if (current()) {
+							this.#committedFamily = committed.selection;
 							this.#familyReady = true;
 							this.#familyProblem = undefined;
 							this.#familyAction = undefined;
@@ -2624,6 +2710,11 @@ export class AgentSession {
 					failures.set(existing.id, error instanceof Error ? error.message : String(error));
 				}
 			}
+			if (current() && !this.#applyingModelSelection) {
+				this.#familyProblem = failures.get(existing.id) ?? "The committed model family is unavailable.";
+				this.#familyAction = "/model";
+			}
+			return;
 		} else if (saved !== "none") {
 			await review(saved);
 			if (!current()) return;
@@ -2638,8 +2729,7 @@ export class AgentSession {
 			const [id, result] = reviews.entries().next().value!;
 			return apply(id, result, true);
 		}
-		const failure =
-			(existing && failures.get(existing.id)) ?? MODEL_FAMILY_IDS.map(id => failures.get(id)).find(Boolean);
+		const failure = MODEL_FAMILY_IDS.map(id => failures.get(id)).find(Boolean);
 		this.#familyAction = reviews.size || (failure && !failure.includes("/login")) ? "/model" : "/login";
 		this.#familyProblem = reviews.size
 			? "Choose a model family."
@@ -4429,8 +4519,9 @@ export class AgentSession {
 		const client = context.getActiveApiClient();
 		if (!client) throw new Error("Select a context with an API credential before looking up XC resources.");
 		if (this.#startupModel) await this.#startupModel;
-		const model = this.model;
-		const apiKey = model && (await this.#modelRegistry.getApiKey(model, this.sessionId));
+		const family = this.#activeModelFamily();
+		const model = family ? resolveCommittedFamily(this.#modelRegistry, family)?.models.utility : this.model;
+		const apiKey = model && (await this.#getRequestApiKey(model));
 		checkScope();
 		if (!model || !apiKey) throw new Error("Connect a chat model with /login to resolve this XC resource question.");
 		trace.planner = `${model.provider}/${model.id}`;
@@ -4904,19 +4995,19 @@ export class AgentSession {
 			const family = this.#activeModelFamily();
 			const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
 			if (family && !committed) throw new Error("The selected family is unavailable. Review /model.");
-			const abliteration = family?.id === ABLITERATION_FAMILY_ID;
-			if (
-				abliteration &&
-				committed &&
-				!(await this.#modelRegistry.getAbliterationCatalogBinding(committed.models.balanced, this.sessionId))
-			) {
-				if (!this.#isPromptCurrent(generation)) return;
-				this.#familyReady = false;
-				this.#familyProblem = "The Abliteration project credential changed.";
-				this.#familyAction = "/model";
-				this.#emit({ type: "model_family_changed" });
-				throw new ModelFamilyRequiredError("The Abliteration project credential changed. Review /model.");
+			if (family?.credentialBinding && committed) {
+				try {
+					await this.authorizeFamilyRequest(committed.models.balanced);
+				} catch (error) {
+					if (!this.#isPromptCurrent(generation)) return;
+					this.#familyReady = false;
+					this.#familyProblem = error instanceof Error ? error.message : String(error);
+					this.#familyAction = "/model";
+					this.#emit({ type: "model_family_changed" });
+					throw new ModelFamilyRequiredError(this.#familyProblem);
+				}
 			}
+			const definition = family && getModelFamilyDefinition(family.id);
 			let classifierModel: string | undefined;
 			const holmes =
 				humanQuestion && !nativeRead && committed
@@ -4938,7 +5029,7 @@ export class AgentSession {
 			if (family && committed) {
 				const hasImages =
 					!!options?.images?.length ||
-					(abliteration &&
+					(definition?.retainImageHistory &&
 						this.messages.some(
 							message =>
 								"content" in message &&
@@ -4947,14 +5038,14 @@ export class AgentSession {
 						));
 				const planMode = !!(this.#planModeState?.enabled || options?.beforeAdmission);
 				const tier =
-					hasImages && abliteration
+					hasImages && definition?.retainImageHistory
 						? "balanced"
 						: planMode
 							? "frontier"
 							: holmesAnswerTier(holmes?.plan.recipe, expandedText, hasImages);
 				const preferred = planMode && tier === "frontier" ? committed.plan : committed.models[tier];
 				const current = () => this.#isPromptCurrent(generation) && !options?.signal?.aborted;
-				const estimate = abliteration ? this.#estimateContextTokens().tokens : 0;
+				const estimate = definition?.checkContextCapacity ? this.#estimateContextTokens().tokens : 0;
 				const eligible = (model: Model) =>
 					(!hasImages || model.input.includes("image")) &&
 					(!estimate || estimate + Math.min(model.maxTokens, 8192) <= getModelEffectiveContextWindow(model));
@@ -5465,8 +5556,7 @@ export class AgentSession {
 		const cancellation = signal ? AbortSignal.any([signal, deadline]) : deadline;
 		try {
 			return await untilAborted(cancellation, async () => {
-				const authorize = (model: Model) =>
-					this.#modelRegistry.getApiKey(model, this.sessionId).catch(() => undefined);
+				const authorize = (model: Model) => this.#getRequestApiKey(model).catch(() => undefined);
 				let model = utility;
 				let apiKey = await authorize(model);
 				if (!apiKey && utility !== balanced) {
@@ -6354,7 +6444,8 @@ export class AgentSession {
 			this.#apiCatalogPreflightContext = undefined;
 			this.#terraformPreflightContext = false;
 
-			if (this.model) this.sessionManager.appendModelChange(`${this.model.provider}/${this.model.id}`);
+			if (this.model && !this.#requireModelFamily)
+				this.sessionManager.appendModelChange(`${this.model.provider}/${this.model.id}`);
 			this.sessionManager.appendThinkingLevelChange(this.thinkingLevel);
 			this.sessionManager.appendServiceTierChange(this.serviceTier ?? null);
 			for (const message of initialMessages) {
@@ -6612,7 +6703,7 @@ export class AgentSession {
 		role: string = "default",
 		options?: { selector?: string; thinkingLevel?: ThinkingLevel; source?: "user" },
 	): Promise<void> {
-		if (this.#requireModelFamily) throw new Error("Use /model to choose a family in an interactive session.");
+		if (this.#requireModelFamily) throw new Error("Use /model or --model-family to choose a model family.");
 		const isCurrent = this.#modelChangeGuard();
 		if (!isCurrent()) throw new Error("Session is closing or closed");
 		const previousEditMode = this.#resolveActiveEditMode();
@@ -6652,6 +6743,7 @@ export class AgentSession {
 	 */
 	async setModelTemporary(model: Model, thinkingLevel?: ThinkingLevel): Promise<void> {
 		const isCurrent = this.#modelChangeGuard();
+		if (this.#requireModelFamily) model = (await this.authorizeFamilyRequest(model)).model;
 		if (!isCurrent()) throw new Error("Session is closing or closed");
 		const previousEditMode = this.#resolveActiveEditMode();
 		const apiKey = await this.#modelRegistry.getApiKey(model, this.sessionId);
@@ -6677,7 +6769,10 @@ export class AgentSession {
 			model,
 			{
 				utility: ThinkingLevel.Low,
-				balanced: model.provider === "abliteration" ? ThinkingLevel.High : ThinkingLevel.Medium,
+				balanced:
+					this.modelFamily && getModelFamilyDefinition(this.modelFamily).balancedEffort === "high"
+						? ThinkingLevel.High
+						: ThinkingLevel.Medium,
 				frontier: ThinkingLevel.High,
 			}[tier],
 		);
@@ -6700,7 +6795,7 @@ export class AgentSession {
 		current: () => boolean,
 		eligible: (model: Model) => boolean,
 	) {
-		const authorized = (model: Model) => this.#modelRegistry.getApiKey(model, this.sessionId).catch(() => undefined);
+		const authorized = (model: Model) => this.#getRequestApiKey(model).catch(() => undefined);
 		const model =
 			eligible(preferred) && (await authorized(preferred))
 				? preferred
@@ -6725,6 +6820,7 @@ export class AgentSession {
 	 * @returns The new model info, or undefined if only one model available
 	 */
 	async cycleModel(direction: "forward" | "backward" = "forward"): Promise<ModelCycleResult | undefined> {
+		if (this.#requireModelFamily) throw new Error("Use /model to choose a model family.");
 		if (this.#scopedModels.length > 0) {
 			return this.#cycleScopedModel(direction);
 		}
@@ -7036,7 +7132,7 @@ export class AgentSession {
 
 			const compactionSettings = this.settings.getGroup("compaction");
 			const compactionModel = this.model;
-			const apiKey = await this.#modelRegistry.getApiKey(compactionModel, this.sessionId);
+			const apiKey = await this.#getRequestApiKey(compactionModel);
 			if (!apiKey) {
 				throw new Error(`No API key for ${compactionModel.provider}`);
 			}
@@ -7854,7 +7950,10 @@ export class AgentSession {
 			const assignment = assignments[role];
 			if (assignment) {
 				const [candidate, effort] = assignment;
-				const model = candidate && availableModels.includes(candidate) ? candidate : undefined;
+				const model =
+					candidate && availableModels.some(available => modelsAreEqual(available, candidate))
+						? candidate
+						: undefined;
 				return {
 					model,
 					thinkingLevel: model ? resolveThinkingLevelForModel(model, effort) : undefined,
@@ -7863,6 +7962,8 @@ export class AgentSession {
 				};
 			}
 		}
+		if (this.#requireModelFamily)
+			return { model: undefined, thinkingLevel: undefined, explicitThinkingLevel: false, warning: undefined };
 		const roleModelStr =
 			role === "default"
 				? (this.settings.getModelRole("default") ??
@@ -7897,7 +7998,14 @@ export class AgentSession {
 			addCandidate(this.#resolveRoleModelFull(role, availableModels, currentModel).model);
 		}
 
-		const sortedByContext = [...availableModels].sort(
+		const family = this.#activeModelFamily();
+		const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
+		const candidatesByCapacity = this.#requireModelFamily
+			? committed
+				? [...Object.values(committed.models), committed.plan]
+				: []
+			: availableModels;
+		const sortedByContext = candidatesByCapacity.sort(
 			(a, b) => getModelEffectiveContextWindow(b) - getModelEffectiveContextWindow(a),
 		);
 		for (const model of sortedByContext) {
@@ -8092,7 +8200,7 @@ export class AgentSession {
 				let lastError: unknown;
 
 				for (const candidate of candidates) {
-					const apiKey = await this.#modelRegistry.getApiKey(candidate, this.sessionId);
+					const apiKey = await this.#getRequestApiKey(candidate).catch(() => undefined);
 					if (!apiKey) continue;
 
 					let attempt = 0;
@@ -8519,10 +8627,7 @@ export class AgentSession {
 			const balanced = resolveCommittedFamily(this.#modelRegistry, family)?.models.balanced;
 			if (!balanced || (this.model && modelsAreEqual(this.model, balanced))) return false;
 			const current = this.#modelChangeGuard(true);
-			const key = await (family.id === ABLITERATION_FAMILY_ID
-				? this.#modelRegistry.getAbliterationCatalogBinding(balanced, this.sessionId)
-				: this.#modelRegistry.getApiKey(balanced, this.sessionId)
-			).catch(() => undefined);
+			const key = await this.#getRequestApiKey(balanced).catch(() => undefined);
 			if (!key || !current()) return false;
 			await this.#useHolmesModel(balanced, "balanced", current);
 			if (!current()) return false;
@@ -8533,6 +8638,7 @@ export class AgentSession {
 			});
 			return true;
 		}
+		if (this.#requireModelFamily) return false;
 		const role = this.#activeRetryFallback?.role ?? this.#resolveRetryFallbackRole(currentSelector);
 		if (!role) return false;
 
@@ -9225,7 +9331,7 @@ export class AgentSession {
 
 				// Restore model if saved
 				const defaultModelStr = sessionContext.models.default;
-				if (defaultModelStr) {
+				if (!this.#requireModelFamily && defaultModelStr) {
 					const slashIdx = defaultModelStr.indexOf("/");
 					if (slashIdx > 0) {
 						const provider = defaultModelStr.slice(0, slashIdx);
@@ -9559,7 +9665,7 @@ export class AgentSession {
 			let summaryDetails: unknown;
 			if (options.summarize && entriesToSummarize.length > 0 && !hookSummary) {
 				const model = this.model!;
-				const apiKey = await this.#modelRegistry.getApiKey(model, this.sessionId);
+				const apiKey = await this.#getRequestApiKey(model);
 				if (!apiKey) {
 					throw new Error(`No API key for ${model.provider}`);
 				}

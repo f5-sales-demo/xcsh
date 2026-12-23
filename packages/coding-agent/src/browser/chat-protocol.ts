@@ -131,21 +131,21 @@ export interface ListSkills {
 	type: "list_skills";
 }
 
-/** Client → engine: enumerate the curated models available to the Office pane. */
+/** Client → engine: enumerate available model families. */
 export interface ListModels {
 	type: "list_models";
 }
 
-/** One model option surfaced in the Office composer's model selector. */
+/** One family option in the Office composer. */
 export interface ModelInfo {
 	id: string;
 	label: string;
 }
 
-/** Engine → client: available Office models and the active model id. */
+/** Engine → client: available model families and the active family ID. */
 export interface ModelsList {
 	type: "models";
-	current: string;
+	current: string | null;
 	models: ModelInfo[];
 }
 
@@ -340,10 +340,8 @@ export interface SetHostToolsError {
 // field. Mirrors the set_host_tools ack/nack shape exactly.
 // ---------------------------------------------------------------------------
 
-/** Inbound: the client configures credentials, selects a model, or both.
- * `baseUrl` is a gateway root and requires a non-empty `token`; xcsh derives its
- * provider path from `model`. A model-only frame reuses xcsh's existing provider
- * credentials. Runtime credentials are never written to disk. */
+/** Inbound: the client selects a registered family and may supply a runtime
+ * credential for its configured LiteLLM gateway. */
 export interface Configure {
 	type: "configure";
 	baseUrl?: string;
@@ -351,7 +349,7 @@ export interface Configure {
 	model?: string;
 }
 
-/** Outbound: acks a `configure` with the model id actually selected, so the
+/** Outbound: acks a `configure` with the family ID actually selected, so the
  * client can await configuration before its first prompt. */
 export interface ConfigureAck {
 	type: "configure_ack";

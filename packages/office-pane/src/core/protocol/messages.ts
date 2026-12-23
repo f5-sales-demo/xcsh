@@ -231,7 +231,12 @@ export function isSkillsList(msg: unknown): msg is SkillsList {
 
 /** Inbound guard: xcsh replied to `list_models` with choices and active id. */
 export function isModelsList(msg: unknown): msg is ModelsList {
-	return isObj(msg) && msg.type === "models" && typeof msg.current === "string" && Array.isArray(msg.models);
+	return (
+		isObj(msg) &&
+		msg.type === "models" &&
+		(msg.current === null || typeof msg.current === "string") &&
+		Array.isArray(msg.models)
+	);
 }
 
 /** Inbound guard: xcsh replied to `list_commands` with the loaded slash commands. */

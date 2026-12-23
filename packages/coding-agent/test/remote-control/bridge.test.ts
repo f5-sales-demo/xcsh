@@ -25,42 +25,12 @@ test("a running session reconnects to the host and unregisters on bridge shutdow
 		sessionId: "fixture",
 		sessionName: "Fixture",
 		model: { id: "gpt-6-astra", provider: "openai-codex" },
-		modelRegistry: {
-			getAvailable: () => [
-				{
-					id: "gpt-6-astra",
-					name: "GPT-6 Astra",
-					description: "Maximum capability",
-					provider: "openai-codex",
-					input: ["text", "image"],
-					thinking: {
-						supportedLevels: [{ effort: "high", description: "High" }],
-						defaultLevel: "high",
-					},
-				},
-				{
-					id: "gpt-6-sol",
-					name: "GPT-6 Sol",
-					description: "Deep reasoning",
-					provider: "openai-codex",
-					input: ["text", "image"],
-					thinking: {
-						supportedLevels: [
-							{ effort: "medium", description: "Medium" },
-							{ effort: "high", description: "High" },
-						],
-						defaultLevel: "medium",
-					},
-				},
-				{
-					id: "gpt-5.4",
-					name: "GPT-5.4",
-					description: "Historical model",
-					provider: "openai-codex",
-					input: ["text", "image"],
-				},
-			],
-		},
+		setThinkingLevel: () => {},
+		modelFamily: "openai-codex/openai",
+		getAvailableModelFamilies: () => [
+			{ id: "openai-codex/openai", label: "OpenAI · ChatGPT Plus/Pro", provider: "openai-codex" },
+			{ id: "litellm/openai", label: "OpenAI · LiteLLM", provider: "litellm" },
+		],
 		messages: [],
 		skills: [
 			{
@@ -83,9 +53,8 @@ test("a running session reconnects to the host and unregisters on bridge shutdow
 		setCollaborationMode: async mode => {
 			collaborationModes.push(mode);
 		},
-		setModel: async (model, thinkingLevel) => {
-			(target as any).model = model;
-			(target as any).thinkingLevel = thinkingLevel;
+		setModelFamily: async family => {
+			Object.assign(target, { modelFamily: family });
 		},
 	});
 	try {
@@ -123,7 +92,7 @@ test("a running session reconnects to the host and unregisters on bridge shutdow
 				method: "thread/settings/update",
 				params: {
 					threadId: "fixture",
-					collaborationMode: { mode: "plan", settings: { model: "gpt-6-astra" } },
+					collaborationMode: { mode: "plan", settings: { model: "openai-codex/openai" } },
 				},
 			}),
 		).toEqual({ id: 2, result: {} });
@@ -138,16 +107,8 @@ test("a running session reconnects to the host and unregisters on bridge shutdow
 			id: 3,
 			result: {
 				data: [
-					{ id: "gpt-6-astra", displayName: "GPT-6 Astra" },
-					{
-						id: "gpt-6-sol",
-						displayName: "GPT-6 Sol",
-						defaultReasoningEffort: "medium",
-						supportedReasoningEfforts: [
-							{ reasoningEffort: "medium", description: "Medium" },
-							{ reasoningEffort: "high", description: "High" },
-						],
-					},
+					{ id: "openai-codex/openai", displayName: "OpenAI · ChatGPT Plus/Pro" },
+					{ id: "litellm/openai", displayName: "OpenAI · LiteLLM" },
 				],
 			},
 		});
@@ -157,15 +118,15 @@ test("a running session reconnects to the host and unregisters on bridge shutdow
 				method: "thread/settings/update",
 				params: {
 					threadId: "fixture",
-					model: "gpt-6-sol",
+					model: "litellm/openai",
 					effort: "high",
 					serviceTier: null,
 					multiAgentMode: "explicitRequestOnly",
 				},
 			}),
 		).toEqual({ id: 4, result: {} });
-		expect(target.model?.id).toBe("gpt-6-sol");
-		expect(host.router.sessions.get("fixture")?.thread.model).toBe("gpt-6-sol");
+		expect(target.modelFamily).toBe("litellm/openai");
+		expect(host.router.sessions.get("fixture")?.thread.model).toBe("litellm/openai");
 		stop();
 		await Bun.sleep(20);
 		expect(host.router.sessions.has("fixture")).toBe(false);
