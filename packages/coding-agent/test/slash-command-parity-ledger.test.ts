@@ -73,7 +73,6 @@ const allSurfaceOpenCancelRetryReceiptsFile = new URL(
 const handlerReceiptsFile = new URL("./evidence/slash-command-handler-differential-v1/receipt.json", import.meta.url);
 const forceReceiptsFile = new URL("./evidence/force-differential-v1/receipt.json", import.meta.url);
 const fastReceiptsFile = new URL("./evidence/fast-differential-v1/receipts.json", import.meta.url);
-const routeReceiptsFile = new URL("./evidence/route-differential-v1/receipts.json", import.meta.url);
 const planReceiptsFile = new URL("./evidence/plan-differential-v1/receipts.json", import.meta.url);
 const mediaReceiptsFile = new URL("./evidence/media-differential-v1/receipts.json", import.meta.url);
 const resourceReviewReceiptsFile = new URL("./evidence/resource-review-differential-v1/receipt.json", import.meta.url);
@@ -760,49 +759,6 @@ test("fast differential retains published command paths and records reviewed ses
 		baselineReceipts: ["packages/coding-agent/test/evidence/fast-differential-v1/receipts.json"],
 		currentReceipts: ["packages/coding-agent/test/evidence/fast-differential-v1/receipts.json"],
 		correctingTests: ["packages/coding-agent/test/slash-commands/fast.test.ts"],
-	});
-});
-
-test("route differential retains published command paths and records reviewed routing persistence", async () => {
-	const receipt = (await Bun.file(routeReceiptsFile).json()) as {
-		schemaVersion: number;
-		kind: string;
-		keyboardProbe: boolean;
-		baseline: { commit: string; surfaces: Array<{ surface: string; startup: string; openedViewport: string }> };
-		current: { commit: string; surfaces: Array<{ surface: string; startup: string; openedViewport: string }> };
-	};
-	const ledger = (await Bun.file(ledgerFile).json()) as { entries: ParityEntry[] };
-	expect(receipt).toMatchObject({
-		schemaVersion: 1,
-		kind: "interactive-top-level-open-cancel-only",
-		keyboardProbe: true,
-	});
-	for (const side of [receipt.baseline, receipt.current]) {
-		expect(side.commit).toMatch(/^[0-9a-f]{40}$/);
-		expect(side.surfaces.map(surface => surface.surface).toSorted()).toEqual(
-			[
-				"/route",
-				"/route status",
-				"/route off",
-				"/route shadow",
-				"/route auto",
-				"/route profile",
-				"/route invalid",
-			].toSorted(),
-		);
-		expect(side.surfaces.every(surface => surface.startup === "ready")).toBe(true);
-	}
-	expect(receipt.current.surfaces.find(surface => surface.surface === "/route auto")?.openedViewport).toContain(
-		"Review routing mode",
-	);
-	expect(receipt.current.surfaces.find(surface => surface.surface === "/route invalid")?.openedViewport).toContain(
-		"Unknown /route subcommand",
-	);
-	expect(ledger.entries.find(entry => entry.command === "/route")).toMatchObject({
-		behaviorClassification: "intentional-safety-addition",
-		baselineReceipts: ["packages/coding-agent/test/evidence/route-differential-v1/receipts.json"],
-		currentReceipts: ["packages/coding-agent/test/evidence/route-differential-v1/receipts.json"],
-		correctingTests: ["packages/coding-agent/test/slash-commands/route.test.ts"],
 	});
 });
 

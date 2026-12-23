@@ -3,7 +3,6 @@ import { canonicalizeOAuthProviderId, type Model, ReasoningEffort } from "@f5-sa
 import { findAutomaticModel } from "../../config/model-catalog";
 import { DEFAULT_MODEL_ROLES, type Settings } from "../../config/settings";
 import type { VllmDiscoveredModel } from "../../config/vllm-config";
-import { applySubscriptionProfileRoles, type SubscriptionProfileId } from "../../routing/subscription-profiles";
 import { VERTEX_LOGIN_MODEL } from "./vertex-login-flow";
 
 export interface LoginModelChoice {
@@ -197,14 +196,7 @@ export async function applyOAuthLoginModel(
 	if (!choice) return undefined;
 
 	const settings = session.settings;
-	const storedProfile = settings?.get("routing.profile");
-	const previousProfile: "none" | SubscriptionProfileId =
-		storedProfile === "anthropic" || storedProfile === "google-antigravity" || storedProfile === "openai-codex"
-			? storedProfile
-			: "none";
-	const storedRoutingMode = settings?.get("routing.mode");
-	const previousRoutingMode =
-		storedRoutingMode === "shadow" || storedRoutingMode === "auto" ? storedRoutingMode : "off";
+
 	const previousRoles = settings
 		? Object.fromEntries(
 				Object.entries(settings.getModelRoles()).filter(
@@ -214,31 +206,11 @@ export async function applyOAuthLoginModel(
 		: {};
 	const previousModel = session.model;
 	const previousThinkingLevel = session.thinkingLevel;
-	let nextRoles: Record<string, string> | undefined;
-	if (settings) {
-		const available = discovery
-			? discovery.models.map(modelId => `${canonicalProvider}/${modelId}`)
-			: session.modelRegistry.getAll().map(model => `${model.provider}/${model.id}`);
-		const profile = applySubscriptionProfileRoles(
-			canonicalProvider as SubscriptionProfileId,
-			previousRoles,
-			available,
-		);
-		if (!profile.applied) return undefined;
-		nextRoles = profile.roles;
-	}
 
 	try {
-		if (settings && nextRoles) {
-			settings.set("routing.mode", "off");
-			settings.set("routing.profile", canonicalProvider as SubscriptionProfileId);
-		}
 		const applied = await applyModelAfterLogin(session, choice);
-		if (applied && settings && nextRoles) settings.set("modelRoles", nextRoles);
 		if (!applied && settings) {
 			settings.set("modelRoles", previousRoles);
-			settings.set("routing.mode", previousRoutingMode);
-			settings.set("routing.profile", previousProfile);
 		}
 		return applied ? choice : undefined;
 	} catch (error) {
@@ -246,8 +218,6 @@ export async function applyOAuthLoginModel(
 		if (settings) {
 			try {
 				settings.set("modelRoles", previousRoles);
-				settings.set("routing.mode", previousRoutingMode);
-				settings.set("routing.profile", previousProfile);
 			} catch (rollbackError) {
 				rollbackErrors.push(rollbackError);
 			}

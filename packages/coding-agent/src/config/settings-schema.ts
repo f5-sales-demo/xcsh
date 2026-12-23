@@ -1,6 +1,5 @@
 import { THINKING_EFFORTS } from "@f5-sales-demo/pi-ai";
 import { MODEL_FAMILY_IDS } from "../routing/model-families";
-import type { RoutingSettings } from "../routing/types";
 
 /** Unified settings schema - single source of truth for all settings.
  * Unified settings schema - single source of truth for all settings.
@@ -599,163 +598,10 @@ export const SETTINGS_SCHEMA = {
 		},
 	},
 
-	// Dynamic routing
-	"routing.mode": {
-		type: "enum",
-		values: ["off", "shadow", "auto"] as const,
-		default: "off",
-		ui: {
-			tab: "model",
-			label: "Routing Mode",
-			description: "Dynamic model routing mode (off, shadow, auto)",
-			submenu: true,
-		},
-	},
-
-	"routing.holmesReads": {
-		type: "boolean",
-		default: false,
-	},
-
 	"routing.defaultModelFamily": {
 		type: "enum",
 		values: ["none", ...MODEL_FAMILY_IDS] as const,
 		default: "none",
-	},
-
-	"routing.abliterationMode": {
-		type: "enum",
-		values: ["off", "shadow", "auto"] as const,
-		default: "auto",
-	},
-
-	"routing.litellmOpenAiMode": {
-		type: "enum",
-		values: ["off", "shadow", "auto"] as const,
-		default: "auto",
-	},
-
-	"routing.litellmAnthropicMode": {
-		type: "enum",
-		values: ["off", "shadow", "auto"] as const,
-		default: "auto",
-	},
-
-	"routing.profile": {
-		type: "enum",
-		values: ["none", "anthropic", "google-antigravity", "openai-codex"] as const,
-		default: "none",
-		ui: {
-			tab: "model",
-			label: "Routing Profile",
-			description: "Provider-sticky subscription routing profile",
-			submenu: true,
-		},
-	},
-
-	"routing.profiler": {
-		type: "enum",
-		values: ["rules", "hybrid"] as const,
-		default: "hybrid",
-		ui: {
-			tab: "model",
-			label: "Routing Profiler",
-			description: "Task complexity profiling method (rules or hybrid)",
-			submenu: true,
-		},
-	},
-
-	"routing.familyPolicy": {
-		type: "enum",
-		values: ["sticky", "configured-mixed"] as const,
-		default: "sticky",
-		ui: {
-			tab: "model",
-			label: "Family Policy",
-			description: "Provider family policy (sticky or configured-mixed)",
-			submenu: true,
-		},
-	},
-
-	"routing.delegation": {
-		type: "enum",
-		values: ["off", "read-only"] as const,
-		default: "read-only",
-		ui: {
-			tab: "model",
-			label: "Autonomous Delegation",
-			description: "Autonomous delegation mode for subtasks",
-			submenu: true,
-		},
-	},
-
-	"routing.delegationMaxTasks": {
-		type: "number",
-		default: 3,
-		ui: {
-			tab: "model",
-			label: "Delegation Max Subtasks",
-			description: "Maximum subtasks for autonomous delegation (1-3)",
-			submenu: true,
-		},
-	},
-
-	"routing.downshiftAfterTurns": {
-		type: "number",
-		default: 2,
-		ui: {
-			tab: "model",
-			label: "Downshift Hysteresis Turns",
-			description: "Consecutive turns required before downshifting model tier",
-			submenu: true,
-		},
-	},
-
-	"routing.tierEffort": {
-		type: "record",
-		default: {
-			utility: "low",
-			balanced: "medium",
-			frontier: "high",
-		},
-		ui: {
-			tab: "model",
-			label: "Tier Effort Mapping",
-			description: "Map routing tiers to thinking effort levels",
-			submenu: true,
-		},
-	},
-
-	"routing.pools": {
-		type: "record",
-		default: {},
-	},
-
-	"routing.disabledPresets": {
-		type: "array",
-		default: [],
-	},
-
-	"routing.internalOpenAiUrl": {
-		type: "string",
-		default: "",
-		ui: {
-			tab: "model",
-			label: "Internal OpenAI URL",
-			description: "Internal FQDN for OpenAI routing lane",
-			submenu: true,
-		},
-	},
-
-	"routing.internalAnthropicUrl": {
-		type: "string",
-		default: "",
-		ui: {
-			tab: "model",
-			label: "Internal Anthropic URL",
-			description: "Internal FQDN for Anthropic routing lane",
-			submenu: true,
-		},
 	},
 
 	// Sampling
@@ -2474,7 +2320,6 @@ export interface GroupTypeMap {
 	modelRoles: Record<string, string>;
 	modelTags: ModelTagsSettings;
 	cycleOrder: string[];
-	routing: RoutingSettings;
 }
 
 export type GroupPrefix = keyof GroupTypeMap;

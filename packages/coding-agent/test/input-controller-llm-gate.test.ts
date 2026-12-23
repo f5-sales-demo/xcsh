@@ -73,7 +73,7 @@ function createContext(opts: { hasProvider: boolean; block?: string }) {
 }
 
 describe("InputController LLM readiness gate", () => {
-	it("blocks natural-language input and warns when no provider is configured", async () => {
+	it("preserves natural-language input and reuses the model hint", async () => {
 		const { ctx, editor, spies } = createContext({ hasProvider: false });
 		const controller = new InputController(ctx);
 		controller.setupEditorSubmitHandler();
@@ -81,7 +81,7 @@ describe("InputController LLM readiness gate", () => {
 		editor.setText("hello there");
 		await editor.onSubmit?.("hello there");
 
-		expect(spies.showWarning).toHaveBeenCalledTimes(1);
+		expect(spies.showWarning).not.toHaveBeenCalled();
 		expect(spies.endAIAssistantCarryover).toHaveBeenCalledTimes(1);
 		expect(spies.onInputCallback).not.toHaveBeenCalled();
 		expect(spies.prompt).not.toHaveBeenCalled();
@@ -97,11 +97,12 @@ describe("InputController LLM readiness gate", () => {
 		new InputController(ctx).setupEditorSubmitHandler();
 		await editor.onSubmit?.("  first line\nsecond line  ");
 		expect(editor.getText()).toBe("  first line\nsecond line  ");
-		expect(spies.showWarning).toHaveBeenCalledWith(block);
+		expect(spies.showWarning).not.toHaveBeenCalled();
+		expect(ctx.ui.requestRender).toHaveBeenCalled();
 		expect(spies.onInputCallback).not.toHaveBeenCalled();
 	});
 
-	it("allows original Assistant questions even when no model provider is configured", async () => {
+	it("applies family admission to Assistant questions", async () => {
 		const { ctx, editor, spies } = createContext({ hasProvider: false });
 		const emitInput = vi.fn();
 		Object.assign(ctx.session, { extensionRunner: { hasHandlers: () => true, emitInput } });
@@ -109,7 +110,7 @@ describe("InputController LLM readiness gate", () => {
 
 		await editor.onSubmit?.("Ask the F5 XC AI Assistant: How do I investigate HTTP request logs?");
 
-		expect(spies.onInputCallback).toHaveBeenCalledTimes(1);
+		expect(spies.onInputCallback).not.toHaveBeenCalled();
 		expect(spies.showWarning).not.toHaveBeenCalled();
 		expect(emitInput).not.toHaveBeenCalled();
 	});
@@ -156,7 +157,7 @@ describe("InputController LLM readiness gate", () => {
 		editor.setText("follow up text");
 		await controller.handleFollowUp();
 
-		expect(spies.showWarning).toHaveBeenCalledTimes(1);
+		expect(spies.showWarning).not.toHaveBeenCalled();
 		expect(spies.prompt).not.toHaveBeenCalled();
 	});
 });

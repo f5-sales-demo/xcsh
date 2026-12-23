@@ -1,4 +1,3 @@
-import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import { type Component, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import type { ContextService, ContextStatus, EnvironmentCredentialState } from "../../services/xcsh-context";
 import type { namespaceGuidance } from "../controllers/namespace-controller";
@@ -20,26 +19,21 @@ function renderHint(width: number, { description, compact, command }: StartupHin
 }
 
 export type StartupModelState =
-	| {
-			state: "ready";
-			model: { id: string; name?: string };
-			thinkingLevel?: ThinkingLevel;
-			fastMode: boolean;
-			familyLabel?: string;
-	  }
-	| { state: "choose" | "discovering" | "connect" };
+	| { state: "ready"; familyLabel: string; connection: string }
+	| { state: "choose" | "discovering" | "connect" }
+	| { state: "recover"; problem: string; action: "/login" | "/model" };
 
-const MODEL_HINTS: Record<Exclude<StartupModelState["state"], "ready">, StartupHint> = {
+const MODEL_HINTS: Record<Exclude<StartupModelState["state"], "ready" | "recover">, StartupHint> = {
 	choose: {
 		description: "Choose a model",
 		compact: "Choose",
 		command: MODEL_COMMAND,
-		blocked: "Choose a model with /model, then submit again.",
+		blocked: "Choose a model family with /model.",
 	},
 	discovering: {
-		description: "Checking for available models…",
+		description: "Checking model families…",
 		compact: "Wait…",
-		blocked: "Checking for available models. Submit again when discovery finishes.",
+		blocked: "Checking model families.",
 	},
 	connect: {
 		description: "Connect a model provider",
@@ -50,7 +44,18 @@ const MODEL_HINTS: Record<Exclude<StartupModelState["state"], "ready">, StartupH
 };
 
 export function modelPromptBlock(state: StartupModelState): string | undefined {
-	return state.state === "ready" ? undefined : MODEL_HINTS[state.state].blocked;
+	if (state.state === "ready") return;
+	if (state.state === "recover") return recoveryHint(state).description;
+	return MODEL_HINTS[state.state].blocked;
+}
+
+function recoveryHint({ problem, action }: Extract<StartupModelState, { state: "recover" }>): StartupHint {
+	const reason = sanitizeStatusText(problem);
+	return {
+		description: reason,
+		compact: action === "/login" ? "Connect a provider" : reason,
+		command: reason.includes(action) ? undefined : action,
+	};
 }
 
 const NAMESPACE_HINTS: Record<NonNullable<ReturnType<typeof namespaceGuidance>>, StartupHint> = {
@@ -66,6 +71,15 @@ const NAMESPACE_HINTS: Record<NonNullable<ReturnType<typeof namespaceGuidance>>,
 		command: "/namespace",
 	},
 };
+
+export function renderModelSetup(width: number, state: StartupModelState): string[] {
+	if (state.state === "ready" || width < visibleWidth(MODEL_COMMAND)) return [];
+	if (state.state !== "recover") return renderHint(width, MODEL_HINTS[state.state]);
+	const hint = recoveryHint(state);
+	if (visibleWidth(hint.description) < width) return renderHint(width, hint);
+	const compact = state.action === "/login" ? "Connect provider" : "Check model families";
+	return renderHint(width, { description: compact, compact, command: state.action });
+}
 
 export class StartupGuidance implements Component {
 	#namespaceHint?: StartupHint;
@@ -93,16 +107,12 @@ export class StartupGuidance implements Component {
 	}
 
 	render(width: number): string[] {
-		if (this.#namespaceHintFrozen && this.#namespaceHint)
-			return this.#renderNamespaceHint(width, this.#namespaceHint);
-		const state = this.modelState();
-		if (!state || width < visibleWidth(MODEL_COMMAND)) return [];
+		if (this.modelState()?.state !== "ready" || width < visibleWidth(MODEL_COMMAND)) return [];
 		if (!this.#namespaceHintFrozen) {
-			const namespace = state.state === "ready" ? this.getNamespaceHint?.() : undefined;
+			const namespace = this.getNamespaceHint?.();
 			this.#namespaceHint =
 				namespace && width >= visibleWidth("/namespace") ? NAMESPACE_HINTS[namespace] : undefined;
 		}
-		if (state.state !== "ready") return renderHint(width, MODEL_HINTS[state.state]);
 		if (this.#namespaceHint) return this.#renderNamespaceHint(width, this.#namespaceHint);
 		return this.context?.render(width) ?? [];
 	}
@@ -123,23 +133,11 @@ export class StartupModelBanner implements Component {
 		const state = this.modelState();
 		if (state?.state !== "ready") return [];
 		const indent = width > visibleWidth(MODEL_COMMAND) ? " " : "";
-		const { name, suffix } = this.#formatModel(state);
-		let label = theme.fg("text", name);
-		if (suffix) label += theme.fg("muted", suffix);
-		return wrapTextWithAnsi(label, width - indent.length).map(line => indent + line);
-	}
-
-	#formatModel({ model, thinkingLevel, fastMode, familyLabel }: Extract<StartupModelState, { state: "ready" }>) {
-		if (familyLabel) return { name: sanitizeStatusText(familyLabel), suffix: "" };
-		const name = sanitizeStatusText(model.name ?? "") || sanitizeStatusText(model.id);
-		const displayName = name.replace(
-			/^gpt-(\d+(?:\.\d+)?)[ -](astra|luna|sol|terra)$/i,
-			(_, version: string, tier: string) =>
-				`GPT-${version}-${tier.charAt(0).toUpperCase()}${tier.slice(1).toLowerCase()}`,
+		const full = `${state.familyLabel} · ${state.connection}`;
+		const labels = visibleWidth(full) <= width - indent.length ? [full] : [state.familyLabel, state.connection];
+		return labels.flatMap(label =>
+			wrapTextWithAnsi(theme.fg("text", label), width - indent.length).map(line => indent + line),
 		);
-		const reasoning = thinkingLevel && thinkingLevel !== ThinkingLevel.Off && thinkingLevel !== ThinkingLevel.Inherit;
-		const suffix = (reasoning ? ` ${thinkingLevel}` : "") + (fastMode ? " fast" : "");
-		return { name: displayName, suffix };
 	}
 }
 

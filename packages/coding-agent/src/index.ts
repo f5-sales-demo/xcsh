@@ -65,12 +65,6 @@ export * from "./modes/theme/theme";
 export type { PersonProfile, UserProfile, UserProfileObservation } from "./person-profile/schema";
 export type { ProfileCollection, ProfileCollector } from "./person-profile/service";
 export { PersonProfileService } from "./person-profile/service";
-export * from "./routing/classifier";
-export * from "./routing/coordinator";
-export * from "./routing/delegation";
-export * from "./routing/presets";
-export * from "./routing/profiler";
-export * from "./routing/state-machine";
 export type * from "./routing/types";
 // SDK for programmatic usage
 export * from "./sdk";

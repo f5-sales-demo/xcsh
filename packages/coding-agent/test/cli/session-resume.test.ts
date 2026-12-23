@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readdir, realpath, rm, symlink, utimes } from "node:fs/
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import xterm from "@xterm/headless";
+import { liteLLMGateway } from "../../src/config/litellm-audit";
+import { seedLiteLLMQualifications } from "../helpers/litellm-qualification";
 
 const cli = resolve(import.meta.dir, "../../src/cli.ts");
 const flags = ["--no-extensions", "--no-skills", "--no-lsp", "--no-tools", "--no-memories"];
@@ -45,6 +47,56 @@ async function fixture() {
 }
 `,
 	);
+	const modelIds = ["gpt-6-luna", "gpt-5.6-terra", "gpt-6.2-sol"];
+	const gateway = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch(request) {
+			const path = new URL(request.url).pathname;
+			if (path === "/v1/models") return Response.json({ data: modelIds.map(id => ({ id })) });
+			if (path !== "/v1/chat/completions") return new Response(null, { status: 404 });
+			const { model, messages } = (await request.json()) as { model: string; messages: unknown[] };
+			const history = JSON.stringify(messages);
+			const text =
+				history.includes("<user-message>") &&
+				history.includes("Repair the worker") &&
+				history.includes("The cache worker is paused")
+					? JSON.stringify({ title, provisional: false })
+					: "The cache worker is paused";
+			const chunk = (choices: unknown[]) => ({
+				id: "fixture-completion",
+				model,
+				object: "chat.completion.chunk",
+				created: 1,
+				choices,
+			});
+			return new Response(
+				`${[
+					chunk([{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }]),
+					chunk([{ index: 0, delta: {}, finish_reason: "stop" }]),
+				]
+					.map(value => `data: ${JSON.stringify(value)}\n\n`)
+					.join("")}data: [DONE]\n\n`,
+				{
+					headers: { "content-type": "text/event-stream" },
+				},
+			);
+		},
+	});
+	const baseUrl = new URL("/v1", gateway.url).href;
+	const apiKey = "synthetic-resume-key";
+	seedLiteLLMQualifications(agent, liteLLMGateway(baseUrl, apiKey, { catalog: baseUrl }), modelIds, {
+		transport: "openai-completions",
+	});
+	await Bun.write(
+		join(agent, "models.yml"),
+		JSON.stringify({
+			configVersion: 2,
+			providers: {
+				litellm: { baseUrl, api: "openai-completions", apiKey, discovery: { type: "openai-compat", baseUrl } },
+			},
+		}),
+	);
 	const env = {
 		PATH: process.env.PATH,
 		HOME: home,
@@ -61,10 +113,9 @@ async function fixture() {
 		...flags,
 		"--extension",
 		provider,
-		"--model",
-		"resume-fixture/model",
+		...(args.includes("rpc") ? ["--model", "resume-fixture/model"] : []),
 	];
-	return { agent, argv, cwd, custom, env, home, sibling };
+	return { agent, argv, cwd, custom, env, home, sibling, stop: () => gateway.stop(true) };
 }
 
 async function writeSession(dir: string, cwd: string, id: string, title: string, mtime: number) {
@@ -85,7 +136,7 @@ async function writeSession(dir: string, cwd: string, id: string, title: string,
 }
 
 test("startup resume aliases, last, and exact paths activate the expected history", async () => {
-	const { agent, argv, cwd, custom, env, home, sibling } = await fixture();
+	const { agent, argv, cwd, custom, env, home, sibling, stop } = await fixture();
 	try {
 		const local = join(agent, "sessions", "-project");
 		const other = join(agent, "sessions", "-project-next");
@@ -160,6 +211,7 @@ test("startup resume aliases, last, and exact paths activate the expected histor
 		await mkdir(empty);
 		expect((await state(["resume", "--last"], empty)).state).toMatchObject({ messageCount: 0 });
 	} finally {
+		stop();
 		await rm(home, { recursive: true, force: true });
 	}
 }, 120_000);
@@ -239,6 +291,7 @@ test.skipIf(process.platform === "win32")(
 				eventually(() => output().includes(title), "the picker title after restart"),
 			);
 		} finally {
+			profile.stop();
 			await rm(profile.home, { recursive: true, force: true });
 		}
 	},
@@ -273,15 +326,17 @@ test.skipIf(process.platform === "win32")(
 					send("\x1b[200~/resume\x1b[201~");
 					await eventually(() => output().includes("/resume"), "the typed slash command");
 					send("\r");
-					await eventually(() => output().includes("No sessions in this scope"), "the in-session picker");
+					await eventually(() => output().includes("Resume a previous session"), "the in-session picker");
 					send("\x1b[C");
 					await eventually(() => output().includes(expected), "the session from the All scope");
+					send(`\x1b[200~${expected}\x1b[201~`);
 					send("\r");
 					await eventually(() => output().includes("Review session resume"), "the switch review");
 					expect(output()).not.toContain(unexpected);
 				});
 			}
 		} finally {
+			profile.stop();
 			await rm(profile.home, { recursive: true, force: true });
 		}
 	},

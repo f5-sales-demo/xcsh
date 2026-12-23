@@ -1,29 +1,28 @@
 import { expect, test, vi } from "bun:test";
 import { join } from "node:path";
-import { Agent, type StreamFn, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
+import { Agent, type StreamFn } from "@f5-sales-demo/pi-agent-core";
 import { type AssistantMessage, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import type { Component, TUI } from "@f5-sales-demo/pi-tui";
 import { TempDir } from "@f5-sales-demo/pi-utils";
 import { ModelRegistry, type ProviderDiscoveryState } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
+import { SETTINGS_SCHEMA } from "../src/config/settings-schema";
 import { ModelSelectorComponent } from "../src/modes/components/model-selector";
-import { applyModelSelection } from "../src/modes/controllers/model-selection";
 import { SelectorController } from "../src/modes/controllers/selector-controller";
 import { initTheme, theme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
-import { RoutingCoordinator } from "../src/routing/coordinator";
 import {
 	discoverLiteLLMFamilyModels,
 	type LiteLLMFamilyModels,
 	previewLiteLLMFamilyModels,
 } from "../src/routing/litellm-family";
 import { reviewModelFamily } from "../src/routing/model-families";
-import { BUILTIN_ROUTING_PRESETS } from "../src/routing/presets";
 import { createAgentSession } from "../src/sdk";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
+import { getBuiltinSlashCommandInventory } from "../src/slash-commands/builtin-registry";
 
 const base = getBundledModel("anthropic", "claude-sonnet-4-5")!;
 
@@ -156,13 +155,104 @@ test("requires an online agent-qualified model for all tiers and previews the ne
 	});
 });
 
-test("persists the family, restores the tiers, and scopes mode changes away from global routing", async () => {
+test("commits the family and restores exact journaled routes on resume", async () => {
 	await withFamilyFixture(async ({ session, settings, registry, manager }) => {
 		await session.applyModelFamily(openaiFamily, { models }, true);
+		expect(session.model).toBe(models.balanced);
+		expect(settings.get("routing.defaultModelFamily")).toBe(openaiFamily);
+		const resumed = new AgentSession({
+			agent: new Agent({ initialState: { model: base, tools: [], messages: [] } }),
+			sessionManager: await SessionManager.open(manager.getSessionFile()!),
+			settings,
+			modelRegistry: registry,
+		});
+		try {
+			await resumed.initializeModelFamily();
+			expect(resumed.getModelPickerStatus().family).toBe(openaiFamily);
+			expect(resumed.resolveRoleModel("smol")).toBe(models.utility);
+			expect(resumed.model).toBe(models.balanced);
+		} finally {
+			await resumed.dispose();
+		}
+	});
+});
+
+test("interactive admission waits for discovery and saves a sole qualified replacement", async () => {
+	await withFamilyFixture(async ({ session, settings, registry, available, manager }) => {
+		await session.applyModelFamily(openaiFamily, { models }, true);
+		const resumed = new AgentSession({
+			agent: new Agent({ initialState: { model: base, tools: [], messages: [] } }),
+			requireModelFamily: true,
+			allowSavedModelFamily: true,
+			sessionManager: await SessionManager.open(manager.getSessionFile()!),
+			settings,
+			modelRegistry: registry,
+		});
+		try {
+			available.splice(available.indexOf(models.utility), 1);
+			const resume = Promise.withResolvers<void>();
+			vi.spyOn(registry, "refreshProvider").mockImplementation(async provider => {
+				if (provider === "anthropic") await resume.promise;
+			});
+			const discovery = resumed.initializeModelFamily();
+			expect(resumed.getModelPickerStatus()).toMatchObject({ familyDiscovering: true });
+			expect(settings.get("routing.defaultModelFamily")).toBe(openaiFamily);
+			resume.resolve();
+			await discovery;
+			expect(resumed.getModelPickerStatus()).toMatchObject({
+				family: anthropicFamily,
+				savedFamily: anthropicFamily,
+			});
+			expect(resumed.model).toBe(claude.balanced);
+		} finally {
+			await resumed.dispose();
+		}
+	});
+});
+
+test.each([0, 1, 2])("fresh interactive admission handles %i qualified families", async count => {
+	await withFamilyFixture(async ({ settings, registry, available, cwd }) => {
+		if (count < 2) available.splice(available.indexOf(claude.utility), 1);
+		if (count === 0) available.splice(available.indexOf(models.utility), 1);
+		const session = new AgentSession({
+			agent: new Agent({ initialState: { model: base, tools: [], messages: [] } }),
+			requireModelFamily: true,
+			allowSavedModelFamily: true,
+			sessionManager: SessionManager.inMemory(cwd),
+			settings,
+			modelRegistry: registry,
+		});
+		try {
+			const calls: Model[] = [];
+			session.agent.streamFn = captureAnswers(calls);
+			await session.initializeModelFamily();
+			if (count === 1) {
+				expect(session.getModelPickerStatus()).toMatchObject({ family: openaiFamily, savedFamily: openaiFamily });
+				await session.prompt("Define DNS TTL.");
+				expect(calls).toEqual([models.utility]);
+			} else {
+				expect(session.getModelPickerStatus()).toMatchObject({
+					family: undefined,
+					savedFamily: "none",
+					familyAction: "/model",
+				});
+				await expect(session.prompt("Define DNS TTL.")).rejects.toThrow("/model");
+				expect(calls).toEqual([]);
+			}
+		} finally {
+			await session.dispose();
+		}
+	});
+});
+
+test("obsolete settings, slash commands, and legacy family state cannot opt into a routing policy", async () => {
+	expect(getBuiltinSlashCommandInventory().some(command => command.name === "route")).toBe(false);
+	for (const key of ["routing.mode", "routing.profile", "routing.holmesReads", "routing.pools", "routing.delegation"])
+		expect(Object.hasOwn(SETTINGS_SCHEMA, key)).toBe(false);
+	await withFamilyFixture(async ({ session, manager, registry, settings }) => {
 		manager.appendCustomEntry("routing_event", {
 			type: "routing_family_state",
 			state: {
-				currentTier: "balanced",
 				liteLLMOpenAITiers: {
 					utility: models.utility.id,
 					balanced: models.balanced.id,
@@ -170,45 +260,21 @@ test("persists the family, restores the tiers, and scopes mode changes away from
 				},
 			},
 		});
-		await manager.flush();
-		expect(session.model).toBe(models.balanced);
-		expect(settings.get("routing.defaultModelFamily")).toBe("litellm/openai");
-		session.setRoutingMode("shadow");
-		expect(settings.get("routing.mode")).toBe("off");
-		expect(session.getRoutingStatus()).toMatchObject({ profile: "litellm/openai", mode: "shadow" });
-		const reopened = await SessionManager.open(manager.getSessionFile()!);
-		const resumed = new AgentSession({
-			agent: new Agent({ initialState: { model: models.balanced, tools: [], messages: [] } }),
-			sessionManager: reopened,
+		const reopened = new AgentSession({
+			agent: new Agent({ initialState: { model: base, tools: [], messages: [] } }),
+			sessionManager: manager,
 			settings,
 			modelRegistry: registry,
 		});
 		try {
-			expect(resumed.getRoutingState().modelFamily).toEqual({
-				id: openaiFamily,
-				tiers: {
-					utility: `litellm/${models.utility.id}`,
-					balanced: `litellm/${models.balanced.id}`,
-					frontier: `litellm/${models.frontier.id}`,
-				},
-			});
-			await applyModelSelection(resumed, {
-				model: base,
-				selector: `anthropic/${base.id}`,
-				scope: "conversation",
-				thinkingLevel: ThinkingLevel.Medium,
-			});
-			expect(resumed.getRoutingStatus().manualPin).toBe(`anthropic/${base.id}`);
-			expect(settings.get("routing.defaultModelFamily")).toBe("litellm/openai");
-			await applyModelSelection(resumed, {
-				model: base,
-				selector: `anthropic/${base.id}`,
-				scope: "default",
-				thinkingLevel: ThinkingLevel.Medium,
-			});
-			expect(settings.get("routing.defaultModelFamily")).toBe("none");
+			const answers: Model[] = [];
+			reopened.agent.streamFn = captureAnswers(answers);
+			await reopened.prompt("Compare these.");
+			expect(answers).toEqual([base]);
+			expect(reopened.getModelPickerStatus().family).toBeUndefined();
+			expect(session.getModelPickerStatus().family).toBeUndefined();
 		} finally {
-			await resumed.dispose();
+			await reopened.dispose();
 		}
 	});
 });
@@ -220,7 +286,7 @@ test("authorization and persistence failures preserve the prior conversation and
 		const ensure = vi.spyOn(manager, "commitModelFamily").mockRejectedValueOnce(new Error("Synthetic write failure"));
 		await expect(session.applyModelFamily(openaiFamily, { models }, true)).rejects.toThrow("Synthetic write failure");
 		expect(session.model).toBe(base);
-		expect(session.getRoutingState().modelFamily).toBeUndefined();
+		expect(session.getModelPickerStatus().family).toBeUndefined();
 		expect(settings.get("routing.defaultModelFamily")).toBe("none");
 		ensure.mockRestore();
 	});
@@ -322,8 +388,8 @@ test("the controller shows the committed family and saved default across answer-
 		await session.applyModelFamily(anthropicFamily, { models: claude }, true);
 		settings.set("routing.defaultModelFamily", openaiFamily);
 		let active: Component;
-		const showStatus = vi.fn((message: string) => {
-			if (message.endsWith("applied and saved as default."))
+		const setHookStatus = vi.fn((_key: string, message: string) => {
+			if (message === "Model family saved.")
 				expect(session.getModelPickerStatus()).toMatchObject({ family: openaiFamily, pending: false });
 		});
 		const controller = new SelectorController({
@@ -339,39 +405,37 @@ test("the controller shows the committed family and saved default across answer-
 			ui: { terminal: { rows: 24 }, requestRender: vi.fn(), setFocus: vi.fn() },
 			statusLine: { invalidate: vi.fn() },
 			updateEditorBorderColor: vi.fn(),
-			showStatus,
+			setHookStatus,
 			showError: vi.fn(),
 		} as unknown as InteractiveModeContext);
 		const render = () => Bun.stripANSI(active.render(100).join("\n"));
 		const press = (key: string) => active.handleInput?.(key);
 		const open = () => controller.showModelSelector();
 		open();
-		expect(render()).toContain("This conversation · Anthropic · LiteLLM · Auto");
-		expect(render()).toContain("Saved for new conversations · OpenAI · LiteLLM");
+		expect(render()).toContain("Current · Anthropic · LiteLLM");
+		expect(render()).toContain("Default · OpenAI · LiteLLM");
 		press("\x1b");
 		await session.setModelTemporary(claude.frontier);
-		session.setRoutingMode("shadow");
 		open();
-		expect(render()).toContain("This conversation · Anthropic · LiteLLM · Shadow");
+		expect(render()).toContain("Current · Anthropic · LiteLLM");
 		expect(render()).toContain("LiteLLM");
 		press("\x1b");
-		session.setRoutingMode("off");
 		open();
-		expect(render()).toContain("This conversation · Anthropic · LiteLLM · Off");
+		expect(render()).toContain("Current · Anthropic · LiteLLM");
 		press("\r");
 		press("\x1b[B");
 		press("\r");
 		await Bun.sleep(0);
-		expect(render()).toContain("Routing mode · Auto");
+		expect(render()).toContain("Preview");
 
 		Object.defineProperty(session, "isStreaming", { value: true, configurable: true });
 		try {
 			press("\r");
 			await Bun.sleep(0);
-			expect(showStatus).toHaveBeenLastCalledWith("OpenAI · LiteLLM will apply after this turn.");
+			expect(setHookStatus).toHaveBeenLastCalledWith("model-family", "Model family will save after this turn.");
 			open();
-			expect(render()).toContain("This conversation · Anthropic · LiteLLM · Off");
-			expect(render()).toContain("A model family change is pending");
+			expect(render()).toContain("Current · Anthropic · LiteLLM");
+			expect(render()).toContain("Model family change pending");
 		} finally {
 			Reflect.deleteProperty(session, "isStreaming");
 		}
@@ -387,55 +451,17 @@ test("the controller shows the committed family and saved default across answer-
 		const applyPending = session.waitForIdle();
 		try {
 			await enteredCommit.promise;
-			expect(render()).toContain("This conversation · Anthropic · LiteLLM · Off");
-			expect(render()).toContain("A model family change is pending");
+			expect(render()).toContain("Current · Anthropic · LiteLLM");
+			expect(render()).toContain("Model family change pending");
 		} finally {
 			finishCommit.resolve();
 			await applyPending;
 		}
-		expect(showStatus).toHaveBeenLastCalledWith("OpenAI · LiteLLM applied and saved as default.");
-		expect(render()).toContain("This conversation · OpenAI · LiteLLM · Auto");
-		expect(render()).not.toContain("A model family change is pending");
-		press("\x1b");
-		await applyModelSelection(session, {
-			model: base,
-			selector: `anthropic/${base.id}`,
-			scope: "conversation",
-			thinkingLevel: ThinkingLevel.Inherit,
-		});
-		open();
-		expect(render()).toContain(`This conversation · anthropic/${base.id}`);
-		expect(render()).toContain("Saved for new conversations · OpenAI · LiteLLM");
-		expect(render()).toContain("Open /login");
+		expect(setHookStatus).toHaveBeenLastCalledWith("model-family", "Model family saved.");
+		expect(render()).toContain("Current and default · OpenAI · LiteLLM");
+		expect(render()).not.toContain("Model family change pending");
 		press("\x1b");
 	});
-});
-
-test("family routing uses prior evidence without a classifier or speculative state changes", async () => {
-	const coordinator = new RoutingCoordinator();
-	const pool = {
-		...BUILTIN_ROUTING_PRESETS["litellm/openai"],
-		tiers: {
-			utility: models.utility.id,
-			balanced: models.balanced.id,
-			frontier: models.frontier.id,
-		},
-	};
-	const callClassifier = vi.fn(async () => "{}");
-	const evaluate = (prompt: string, toolFailed = false) =>
-		coordinator.evaluateTurn({
-			anchorModel: `litellm/${models.balanced.id}`,
-			mode: "auto",
-			prompt,
-			family: { pool, context: { previousUserText: "Diagnose the origin.", previousTier: "frontier", toolFailed } },
-			availableModels: Object.values(models).map(model => `litellm/${model.id}`),
-			runRoutingClassifier: callClassifier,
-		});
-	expect((await evaluate("And that?", true)).selectedModel).toBe("litellm/gpt-6.2-sol");
-	expect((await evaluate("New topic: Define DNS TTL.")).selectedModel).toBe("litellm/gpt-6-luna");
-	expect((await evaluate("List configured origins.")).selectedModel).toBe("litellm/gpt-5.6-terra");
-	expect(coordinator.getState().currentTier).toBeUndefined();
-	expect(callClassifier).not.toHaveBeenCalled();
 });
 
 test("an explicit launch choice and scoped models suppress a restored family", async () => {
@@ -455,8 +481,7 @@ test("an explicit launch choice and scoped models suppress a restored family", a
 				modelRegistry: registry,
 			});
 			try {
-				expect(explicit.getRoutingStatus().profile).toBe("none");
-				expect(explicit.getRoutingModeSetting()).toBe("routing.mode");
+				expect(explicit.getModelPickerStatus().family).toBeUndefined();
 				expect(explicit.model).toBe(base);
 				if ("scopedModels" in config || "launchModelScope" in config) {
 					await expect(explicit.applyModelFamily(openaiFamily, { models }, true)).rejects.toThrow("scope");
@@ -470,25 +495,6 @@ test("an explicit launch choice and scoped models suppress a restored family", a
 			}
 		}
 	});
-});
-
-test("family routes respect a configured high effort across the available models", async () => {
-	const coordinator = new RoutingCoordinator();
-	const pool = {
-		...BUILTIN_ROUTING_PRESETS["litellm/openai"],
-		tiers: { utility: models.utility.id, balanced: models.balanced.id, frontier: models.frontier.id },
-	};
-	for (const prompt of ["Define DNS TTL.", "List configured origins.", "Diagnose the origin failure."]) {
-		const decision = await coordinator.evaluateTurn({
-			anchorModel: `litellm/${models.balanced.id}`,
-			mode: "auto",
-			prompt,
-			family: { pool, context: {} },
-			availableModels: Object.values(models).map(model => `litellm/${model.id}`),
-			tierEffort: { utility: "high", balanced: "high", frontier: "high" },
-		});
-		expect(decision.selectedEffort).toBe("high");
-	}
 });
 
 test("Anthropic family uses only current agent audits for the configured Messages route", async () => {
@@ -568,7 +574,7 @@ test("Anthropic family revalidates previewed routes and rolls back to the preced
 			pending: false,
 		});
 		expect(session.model).toBe(models.balanced);
-		expect(session.getRoutingStatus().profile).toBe(openaiFamily);
+		expect(session.getModelPickerStatus().family).toBe(openaiFamily);
 		expect(settings.get("routing.defaultModelFamily")).toBe(openaiFamily);
 	});
 });
@@ -576,15 +582,6 @@ test("Anthropic family revalidates previewed routes and rolls back to the preced
 test("saved Anthropic defaults pick current tiers for a fresh conversation and resume exact journaled tiers", async () => {
 	await withFamilyFixture(async ({ session, settings, registry, manager, available, cwd }) => {
 		await session.applyModelFamily(anthropicFamily, { models: claude }, true);
-		const initial = session.getRoutingState().modelFamily;
-		expect(initial).toEqual({
-			id: anthropicFamily,
-			tiers: {
-				utility: `anthropic/${claude.utility.id}`,
-				balanced: `anthropic/${claude.balanced.id}`,
-				frontier: `anthropic/${claude.frontier.id}`,
-			},
-		});
 		const newer = gatewayClaude("claude-sonnet-5-10");
 		available.push(newer);
 		const makeSession = (sessionManager: SessionManager) =>
@@ -593,7 +590,7 @@ test("saved Anthropic defaults pick current tiers for a fresh conversation and r
 				sessionManager,
 				settings,
 				modelRegistry: registry,
-				allowSavedRoutingFamily: true,
+				allowSavedModelFamily: true,
 			});
 		const resumed = makeSession(await SessionManager.open(manager.getSessionFile()!));
 		const { session: fresh } = await createAgentSession({
@@ -616,31 +613,11 @@ test("saved Anthropic defaults pick current tiers for a fresh conversation and r
 		try {
 			resumed.agent.streamFn = captureAnswers(requests);
 			fresh.agent.streamFn = captureAnswers(requests);
-			await resumed.prompt("Define DNS TTL.");
-			expect(resumed.getRoutingState().modelFamily).toEqual(initial);
-			expect(fresh.sessionManager.getBranch().some(entry => entry.type === "thinking_level_change")).toBe(true);
-			await fresh.prompt("Define DNS TTL.");
-			expect(fresh.getRoutingState().modelFamily?.tiers.balanced).toBe(`anthropic/${newer.id}`);
-			expect(requests.map(model => model.id)).toEqual([claude.balanced.id, newer.id]);
-			await fresh.prompt("Diagnose the failure.");
-			await fresh.prompt("And what about that?");
-			expect(requests.slice(2)).toEqual([claude.frontier, claude.frontier]);
-			await applyModelSelection(fresh, {
-				model: base,
-				selector: `anthropic/${base.id}`,
-				scope: "conversation",
-				thinkingLevel: ThinkingLevel.Medium,
-			});
-			await fresh.prompt("Diagnose the other failure.");
-			expect(requests.at(-1)).toBe(base);
-			expect(settings.get("routing.defaultModelFamily")).toBe(anthropicFamily);
-
-			resumed.setRoutingMode("off");
-			await resumed.prompt("Diagnose a failure.");
-			expect(requests.at(-1)).toBe(claude.balanced);
-			expect(settings.get("routing.mode")).toBe("off");
-			expect(settings.get("routing.litellmOpenAiMode")).toBe("auto");
-			expect(settings.get("routing.holmesReads")).toBe(false);
+			await resumed.prompt("List the configured origins.");
+			await fresh.prompt("List the configured origins.");
+			expect(resumed.getModelPickerStatus().family).toBe(anthropicFamily);
+			expect(fresh.getModelPickerStatus().family).toBe(anthropicFamily);
+			expect(requests).toEqual([claude.balanced, newer]);
 		} finally {
 			await resumed.dispose();
 			await fresh.dispose();
@@ -680,9 +657,8 @@ test("ChatGPT reviews entitled policy routes, commits the family, and resumes th
 		expect(settings.get("routing.defaultModelFamily")).toBe("none");
 		expect(manager.getBranch()).toHaveLength(0);
 		flush.mockRestore();
-		settings.set("routing.mode", "auto");
 		await session.applyModelFamily(family, review, true);
-		expect(session.getRoutingStatus()).toMatchObject({ family, mode: "auto" });
+		expect(session.getModelPickerStatus()).toMatchObject({ family });
 		expect(session.resolveRoleModel("smol")).toBe(luna);
 		expect(session.resolveRoleModel("plan")).toBe(sol);
 		const answered: Model[] = [];
@@ -703,7 +679,7 @@ test("ChatGPT reviews entitled policy routes, commits the family, and resumes th
 				sessionManager: SessionManager.inMemory(),
 				settings,
 				modelRegistry: registry,
-				allowSavedRoutingFamily: true,
+				allowSavedModelFamily: true,
 			});
 			try {
 				await resumed.initializeModelFamily();
@@ -716,6 +692,40 @@ test("ChatGPT reviews entitled policy routes, commits the family, and resumes th
 				await fresh.dispose();
 			}
 		}
+	});
+});
+
+test("a queued follow-up chooses its own tier after the deferred family save", async () => {
+	await withFamilyFixture(async ({ session }) => {
+		await session.applyModelFamily(openaiFamily, { models }, true);
+		const answers: Model[] = [];
+		const entered = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const ordinary = captureAnswers(answers);
+		session.agent.streamFn = async (model, context, options) => {
+			if (answers.length === 0) {
+				entered.resolve();
+				await release.promise;
+			}
+			return ordinary(model, context, options);
+		};
+		const current = session.prompt("List the configured origins.");
+		try {
+			await entered.promise;
+			await session.followUp("Define DNS TTL.");
+			expect(
+				await session.scheduleModelSelection(() =>
+					session.applyModelFamily(anthropicFamily, { models: claude }, true),
+				),
+			).toBe("pending");
+			expect(session.getModelPickerStatus().family).toBe(openaiFamily);
+		} finally {
+			release.resolve();
+			await current;
+		}
+		expect(answers).toEqual([models.balanced, claude.utility]);
+		expect(session.getModelPickerStatus()).toMatchObject({ family: anthropicFamily, pending: false });
+		expect(session.getQueuedMessages().followUp).toEqual([]);
 	});
 });
 

@@ -18,8 +18,7 @@ import {
 	qualifiedLiteLLMFamilyModels,
 	validateLiteLLMFamilyModels,
 } from "./litellm-family";
-import { SUBSCRIPTION_ROUTING_PROFILES, type SubscriptionRoutingProfile } from "./subscription-profiles";
-import type { RoutingEffortPolicy, RoutingMode, RoutingPoolTiers } from "./types";
+import type { RoutingTier } from "./types";
 
 export const ABLITERATION_FAMILY_ID = "abliteration/abliteration";
 const ABLITERATION_FAMILY_ROUTE: AbliterationRoute = "abliteration";
@@ -27,11 +26,7 @@ const ABLITERATION_FAMILY_TIERS = {
 	utility: ABLITERATION_FLASH_MODEL,
 	balanced: ABLITERATION_FLASH_V2_MODEL,
 	frontier: ABLITERATION_DEFAULT_MODEL,
-} satisfies RoutingPoolTiers;
-export const ABLITERATION_FAMILY_EFFORT: RoutingEffortPolicy = {
-	byTier: { utility: "low", balanced: "high", frontier: "high" },
-	frontierEscalation: { effort: "xhigh", minimumComplexityScore: 95 },
-};
+} satisfies Record<RoutingTier, string>;
 
 export const MODEL_FAMILY_IDS = [
 	"litellm/anthropic",
@@ -44,32 +39,32 @@ export type ModelFamilyId = (typeof MODEL_FAMILY_IDS)[number];
 export const MODEL_FAMILIES = {
 	[ABLITERATION_FAMILY_ID]: {
 		name: "Abliteration",
-		label: "Abliteration",
-		mode: "routing.abliterationMode",
+		connection: "Chat Completions",
+		label: "Abliteration · Chat Completions",
 	},
 	"litellm/anthropic": {
 		name: "Anthropic",
+		connection: "LiteLLM",
 		label: LITELLM_MODEL_FAMILIES["litellm/anthropic"].label,
-		mode: LITELLM_MODEL_FAMILIES["litellm/anthropic"].mode,
 	},
 	"litellm/openai": {
 		name: "OpenAI",
+		connection: "LiteLLM",
 		label: LITELLM_MODEL_FAMILIES["litellm/openai"].label,
-		mode: LITELLM_MODEL_FAMILIES["litellm/openai"].mode,
 	},
 	"openai-codex/openai": {
 		name: "OpenAI",
 		label: "OpenAI · ChatGPT Plus/Pro",
-		mode: "routing.mode",
-		subscription: SUBSCRIPTION_ROUTING_PROFILES["openai-codex"],
+		connection: "ChatGPT Plus/Pro",
 	},
 } as const;
 
-export const ROUTING_MODE_LABELS = { auto: "Auto", shadow: "Shadow", off: "Off" } satisfies Record<RoutingMode, string>;
-
-export function formatModelFamily(family: ModelFamilyId, mode: RoutingMode): string {
-	return `${MODEL_FAMILIES[family].label} · ${ROUTING_MODE_LABELS[mode]}`;
-}
+const SUBSCRIPTION_PROVIDER = "openai-codex";
+const subscriptionAssignments = {
+	utility: "openai-codex/gpt-6-luna",
+	balanced: "openai-codex/latest-sol",
+	frontier: "openai-codex/latest-sol",
+} satisfies Record<RoutingTier, string>;
 
 export interface ModelFamilyProvider {
 	id: string;
@@ -86,7 +81,7 @@ export const MODEL_FAMILY_PROVIDERS: readonly ModelFamilyProvider[] = [
 
 export interface ModelFamilySelection {
 	id: ModelFamilyId;
-	tiers: RoutingPoolTiers;
+	tiers: Record<RoutingTier, string>;
 	plan?: string;
 }
 
@@ -105,7 +100,7 @@ export function isLiteLLMFamily(id: ModelFamilyId): id is LiteLLMFamilyId {
 
 export function modelFamilyProvider(registry: ModelRegistry, id: ModelFamilyId): string | undefined {
 	if (id === ABLITERATION_FAMILY_ID) return ABLITERATION_FAMILY_ROUTE;
-	return isLiteLLMFamily(id) ? liteLLMFamilyProvider(registry, id) : MODEL_FAMILIES[id].subscription.provider;
+	return isLiteLLMFamily(id) ? liteLLMFamilyProvider(registry, id) : SUBSCRIPTION_PROVIDER;
 }
 
 export function listModelFamilyProviders(
@@ -151,34 +146,32 @@ function sameRoute(a: Model | undefined, b: Model | undefined): boolean {
 }
 
 function approvedSubscriptionModel(selector: string, candidates: Model[]): Model | undefined {
-	const colon = selector.lastIndexOf(":");
-	const value = colon > selector.indexOf("/") ? selector.slice(0, colon) : selector;
-	return parseAutomaticModelSelector(value)
-		? findAutomaticModel(value, candidates, model => model)
-		: candidates.find(model => modelSelector(model) === value);
+	return parseAutomaticModelSelector(selector)
+		? findAutomaticModel(selector, candidates, model => model)
+		: candidates.find(model => modelSelector(model) === selector);
 }
 
 /** Resolve curated assignments against the signed-in account's live catalog. */
 async function resolveSubscriptionFamily(
 	registry: ModelRegistry,
 	sessionId: string,
-	profile: SubscriptionRoutingProfile,
+	provider: string,
 ): Promise<ModelFamilyReview> {
-	const candidates = qualifiedSubscriptionModels(registry, profile);
+	const candidates = qualifiedSubscriptionModels(registry, provider);
 	const authorize = async (selector: string) => {
 		const model = approvedSubscriptionModel(selector, candidates);
 		return model && (await registry.getApiKey(model, sessionId).catch(() => undefined)) ? model : undefined;
 	};
-	const balanced = await authorize(profile.roles.default);
+	const balanced = await authorize(subscriptionAssignments.balanced);
 	if (!balanced)
 		return {
 			models: {},
 			error: "The approved OpenAI default is unavailable. Check your ChatGPT entitlements or sign in again with /login.",
 		};
 	const [utility, frontier, plan] = await Promise.all([
-		authorize(profile.roles.smol),
-		authorize(profile.roles.slow),
-		authorize(profile.roles.plan),
+		authorize(subscriptionAssignments.utility),
+		authorize(subscriptionAssignments.frontier),
+		authorize(subscriptionAssignments.frontier),
 	]);
 	const fallback: NonNullable<ModelFamilyReview["fallback"]>[number][] = [];
 	if (!utility) fallback.push("utility");
@@ -191,8 +184,7 @@ async function resolveSubscriptionFamily(
 	};
 }
 
-function qualifiedSubscriptionModels(registry: ModelRegistry, profile: SubscriptionRoutingProfile): Model[] {
-	const { provider } = profile;
+function qualifiedSubscriptionModels(registry: ModelRegistry, provider: string): Model[] {
 	const discovery = registry.getProviderDiscoveryState(provider);
 	if (
 		discovery?.status !== "ok" ||
@@ -209,7 +201,7 @@ function qualifiedSubscriptionModels(registry: ModelRegistry, profile: Subscript
 				model.visibility !== "hide" &&
 				model.api === "openai-codex-responses" &&
 				entitled.has(model.id) &&
-				Object.values(profile.roles).some(selector => approvedSubscriptionModel(selector, [model])),
+				Object.values(subscriptionAssignments).some(selector => approvedSubscriptionModel(selector, [model])),
 		);
 }
 
@@ -271,13 +263,14 @@ export function qualifiedModelFamilyModels(registry: ModelRegistry, id: ModelFam
 	if (id === ABLITERATION_FAMILY_ID) return qualifiedAbliterationFamilyModels(registry);
 	return isLiteLLMFamily(id)
 		? qualifiedLiteLLMFamilyModels(registry, id)
-		: qualifiedSubscriptionModels(registry, MODEL_FAMILIES[id].subscription);
+		: qualifiedSubscriptionModels(registry, SUBSCRIPTION_PROVIDER);
 }
 
 export async function reviewModelFamily(
 	registry: ModelRegistry,
 	sessionId: string,
 	id: ModelFamilyId,
+	refresh = true,
 ): Promise<ModelFamilyReview> {
 	if (isLiteLLMFamily(id)) {
 		const provider = liteLLMFamilyProvider(registry, id);
@@ -286,15 +279,15 @@ export async function reviewModelFamily(
 		}
 		return previewLiteLLMFamilyModels(registry, sessionId, id);
 	}
-	if (id === ABLITERATION_FAMILY_ID) return reviewAbliterationFamily(registry, sessionId, true);
-	const { subscription } = MODEL_FAMILIES[id];
-	if (registry.getProviderAccessState(subscription.provider).credentialSource !== "stored-oauth") {
+	if (id === ABLITERATION_FAMILY_ID) return reviewAbliterationFamily(registry, sessionId, refresh);
+	const provider = SUBSCRIPTION_PROVIDER;
+	if (registry.getProviderAccessState(provider).credentialSource !== "stored-oauth") {
 		return { models: {}, error: "Sign in to ChatGPT Plus/Pro with /login." };
 	}
-	await registry.refreshProvider(subscription.provider, "online");
-	const access = registry.getProviderAccessState(subscription.provider);
+	if (refresh) await registry.refreshProvider(provider, "online");
+	const access = registry.getProviderAccessState(provider);
 	if (access.failureReason) return { models: {}, error: access.failureReason };
-	return resolveSubscriptionFamily(registry, sessionId, subscription);
+	return resolveSubscriptionFamily(registry, sessionId, provider);
 }
 
 export function completeFamilyReview(
@@ -317,12 +310,7 @@ export async function validateModelFamily(
 		if (refresh && provider) await registry.refreshProvider(provider, "online");
 		models = await validateLiteLLMFamilyModels(registry, sessionId, id, models);
 	} else {
-		const checked =
-			id === ABLITERATION_FAMILY_ID
-				? await reviewAbliterationFamily(registry, sessionId, refresh)
-				: refresh
-					? await reviewModelFamily(registry, sessionId, id)
-					: await resolveSubscriptionFamily(registry, sessionId, MODEL_FAMILIES[id].subscription);
+		const checked = await reviewModelFamily(registry, sessionId, id, refresh);
 		if (!completeFamilyReview(checked)) throw new Error(checked.error ?? "The family review is incomplete.");
 		if (
 			!LITELLM_FAMILY_TIERS.every(tier => sameRoute(models[tier], checked.models[tier])) ||
@@ -330,7 +318,7 @@ export async function validateModelFamily(
 			review.credentialBinding !== checked.credentialBinding ||
 			String(review.fallback) !== String(checked.fallback)
 		)
-			throw new Error("The approved routes changed. Review the current assignments and credential before applying.");
+			throw new Error("The approved routes changed. Review the current assignments before applying.");
 		models = checked.models;
 		review = checked;
 	}

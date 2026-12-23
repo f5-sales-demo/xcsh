@@ -1,13 +1,13 @@
 import { beforeAll, describe, expect, it } from "bun:test";
-import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import {
+	renderModelSetup,
 	StartupContextGuidance,
 	StartupGuidance,
 	StartupModelBanner,
 	type StartupModelState,
 } from "../src/modes/components/startup-context";
-import { initTheme, theme } from "../src/modes/theme/theme";
+import { initTheme } from "../src/modes/theme/theme";
 import type { ContextStatus, EnvironmentCredentialState } from "../src/services/xcsh-context";
 
 const unselected: ContextStatus = {
@@ -101,51 +101,26 @@ describe("startup context guidance", () => {
 		expect(guidance.render(7)).toEqual([]);
 	});
 
-	it.each([
-		["GPT-6.2 Sol", "gpt-6.2-sol", "GPT-6.2-Sol"],
-		[undefined, "gpt-6.2-sol", "GPT-6.2-Sol"],
-		["gpt-6.2-TERRA", "alternate-id", "GPT-6.2-Terra"],
-		["GPT-6 Luna", "alternate-id", "GPT-6-Luna"],
-		["My GPT-6.2 Sol", "gpt-6.2-sol", "My GPT-6.2 Sol"],
-		["Custom\nmodel\x07", "alternate-id", "Custom model"],
-		["   ", "alternate-id", "alternate-id"],
-	])("renders model name %s or falls back to ID %s", (name, id, label) => {
-		const banner = new StartupModelBanner(() => ({ state: "ready", model: { name, id }, fastMode: false }));
-		expect(banner.render(76)).toEqual([` ${theme.fg("text", label)}`]);
-	});
-
-	it("renders the startup settings in muted text and keeps XC guidance separate", () => {
-		let state: Extract<StartupModelState, { state: "ready" }> = {
-			state: "ready",
-			model: { name: "GPT-6.2 Sol", id: "gpt-6.2-sol" },
-			thinkingLevel: ThinkingLevel.High,
-			fastMode: true,
-		};
-		const context = new StartupContextGuidance(() => unselected, 1, {});
-		const guidance = new StartupGuidance(() => state, context);
-		expect(guidance.render(76).map(line => Bun.stripANSI(line).trim())).toEqual(setup);
+	it("renders only the committed family and separates its connection when they do not fit", () => {
+		const state: StartupModelState = { state: "ready", familyLabel: "OpenAI", connection: "ChatGPT Plus/Pro" };
 		const banner = new StartupModelBanner(() => state);
-		expect(banner.render(76)[0]).toBe(` ${theme.fg("text", "GPT-6.2-Sol")}${theme.fg("muted", " high fast")}`);
-		const text = () => Bun.stripANSI(new StartupModelBanner(() => state).render(76)[0]).trim();
-		state = { ...state, thinkingLevel: ThinkingLevel.Off };
-		expect(text()).toBe("GPT-6.2-Sol fast");
-		state = { ...state, thinkingLevel: ThinkingLevel.Inherit, fastMode: false };
-		expect(text()).toBe("GPT-6.2-Sol");
+		expect(plain(banner.render(76))).toEqual(["OpenAI · ChatGPT Plus/Pro"]);
+		expect(plain(banner.render(23))).toEqual(["OpenAI", "ChatGPT Plus/Pro"]);
+		expect(banner.render(5)).toEqual([]);
 	});
 
-	it("wraps the full display name and suffixes within the terminal width", () => {
-		const model = { id: `long-${"model".repeat(24)}` };
-		const banner = new StartupModelBanner(() => ({
-			state: "ready",
-			model,
-			thinkingLevel: ThinkingLevel.High,
-			fastMode: true,
-		}));
-		for (let width = 6; width <= 120; width++) {
-			const output = banner.render(width);
-			expect(output.every(line => visibleWidth(line) <= width)).toBe(true);
-			expect(Bun.stripANSI(output.join("")).replace(/\s/g, "")).toBe(`${model.id}highfast`);
-		}
-		expect(banner.render(5)).toEqual([]);
+	it("keeps model recovery and XC guidance distinct", () => {
+		let state: StartupModelState = {
+			state: "recover",
+			problem: "The gateway configuration no longer qualifies.",
+			action: "/model",
+		};
+		const guidance = new StartupGuidance(() => state, new StartupContextGuidance(() => unselected, 1, {}));
+		expect(guidance.render(76)).toEqual([]);
+		expect(plain(renderModelSetup(76, state))).toEqual(["The gateway configuration no longer qualifies.", "/model"]);
+		expect(plain(renderModelSetup(23, state))).toEqual(["Check model families", "/model"]);
+		state = { state: "ready", familyLabel: "OpenAI", connection: "LiteLLM" };
+		expect(plain(guidance.render(76))).toEqual(setup);
+		expect(renderModelSetup(76, state)).toEqual([]);
 	});
 });

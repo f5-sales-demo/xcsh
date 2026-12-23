@@ -33,8 +33,9 @@ independently authored holdout outside the checkout. Pass its author-supplied di
 the cohort for evaluation. [Holmes evaluation
 design](https://github.com/F5xc-Playground/f5xc-holmes/blob/727cc3380e1cb720ad0003ad8ff5668c72cb9339/docs/eval.md)
 
-Use the verified, installed signed candidate with `holmes_compare.py`. Select audited LiteLLM models on the managed
-MacBook and pass the candidate build ID and exact source commit. Supply the pinned Ansible extension entrypoint and
+The historical ordinary-versus-augmented comparison in `holmes_compare.py` uses the signed candidate from
+the experiment that produced the receipts below. Its opt-in control belongs to that candidate. For the current
+fixed policy, run `packages/coding-agent/test/holmes-intent.test.ts` with the source-matched native addon. Supply the pinned Ansible extension entrypoint and
 frozen cohort SHA-256. Each pair uses the same inputs, and the runner alternates arm order. It checks actual
 invocations, independently observed filesystem and HTTP effects, and one published answer before accepting the
 blind checklist score. The runner promotes a timing comparison only after all required pairs in both families pass.
@@ -81,9 +82,8 @@ The selected recipe supplies a bounded batch of reads. Holmes can make a second 
 first results. Its answer prompt carries scoped intent, rules, and design and knowledge retrieved for that question. Its
 pre-read data includes call references, coverage, and capped results. [Pinned Holmes turn](https://github.com/F5xc-Playground/f5xc-holmes/blob/727cc3380e1cb720ad0003ad8ff5668c72cb9339/server/src/agent/compose/turn.ts)
 
-The `routing.holmesReads` setting defaults to false. Exact supported requests take the deterministic path. Supported
-paraphrases use one bounded classification request on the compatible `smol` model, when configured, or the active
-model. Application code checks the returned question span, subjects, and namespace. The recipe supplies the registered
+Holmes handles supported requests in a qualified family. Exact supported requests take the deterministic path. Eligible
+paraphrases use at most one classification call on the family's utility model or its approved balanced fallback. Application code checks the returned question span, subjects, and namespace. The recipe supplies the registered
 tool and arguments. Explicit line ranges and other file selectors use ordinary read selection so the whole-file recipe
 cannot broaden the user's request. A comparison prepares two independently scoped origin-pool reads through the regular scheduler.
 When the namespace is missing, xcsh publishes a focused clarification locally after classification.

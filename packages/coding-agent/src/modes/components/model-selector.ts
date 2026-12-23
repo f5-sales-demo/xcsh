@@ -473,7 +473,6 @@ interface ModelFamilyPicker {
 }
 
 const FAMILY_CHOICES = [...LITELLM_FAMILY_IDS, "catalog"] as const;
-const ROUTING_MODE_LABELS = { auto: "Auto", shadow: "Shadow", off: "Routing off" } as const;
 const FAMILY_TIER_JOBS = {
 	"litellm/anthropic": {
 		utility: "Classify intent when needed",
@@ -1696,8 +1695,8 @@ export class ModelSelectorComponent extends Container {
 
 	#initialFamilyIndex(): number {
 		const picker = this.#familyPicker!;
-		const { family, manualPin } = picker.getStatus();
-		if (manualPin || this.#scopedModels.length) return LITELLM_FAMILY_IDS.length;
+		const { family } = picker.getStatus();
+		if (this.#scopedModels.length) return LITELLM_FAMILY_IDS.length;
 		if (family && isLiteLLMFamily(family)) return LITELLM_FAMILY_IDS.indexOf(family);
 		const configured = LITELLM_FAMILY_IDS.findIndex(candidate => picker.isConfigured(candidate));
 		return configured < 0 ? LITELLM_FAMILY_IDS.length : configured;
@@ -1705,19 +1704,16 @@ export class ModelSelectorComponent extends Container {
 
 	#renderFamilyChoices(width: number, height: number, selected: number): string[] {
 		const inner = selectorFrameContentWidth(width);
-		const { family, manualPin, launchModel, mode, model, pending, savedFamily, savedModel } =
-			this.#familyPicker!.getStatus();
+		const { family, launchModel, model, pending, savedFamily, savedModel } = this.#familyPicker!.getStatus();
 		const modelId = model ? `${model.provider}/${model.id}` : "No model";
 		const scoped = this.#scopedModels.length > 0;
 		const conversation = scoped
 			? `--models scope · ${modelId}`
-			: manualPin
-				? `Pinned · ${modelId}`
-				: launchModel
-					? `--model launch · ${modelId}`
-					: family
-						? `${MODEL_FAMILIES[family].label} · ${ROUTING_MODE_LABELS[mode]}`
-						: modelId;
+			: launchModel
+				? `--model launch · ${modelId}`
+				: family
+					? MODEL_FAMILIES[family].label
+					: modelId;
 		const saved = savedFamily === "none" ? (savedModel ?? "Automatic selection") : MODEL_FAMILIES[savedFamily].label;
 		const summary = [`This conversation · ${conversation}`, `Saved for new conversations · ${saved}`];
 		if (pending) summary.push("Model selection pending");
@@ -1747,7 +1743,6 @@ export class ModelSelectorComponent extends Container {
 	#renderFamilyPreview(width: number, height: number, preview: FamilyPreview): string[] {
 		const { family, result, loading } = preview;
 		const info = LITELLM_MODEL_FAMILIES[family];
-		const mode = ROUTING_MODE_LABELS[this.#settings.get(info.mode)];
 		const inner = selectorFrameContentWidth(width);
 		const error = preview.error ?? result?.error;
 		const action = loading
@@ -1774,7 +1769,7 @@ export class ModelSelectorComponent extends Container {
 			width,
 			height,
 			info.label,
-			`Routing mode · ${mode}`,
+			"Preview",
 			[],
 			page.map(line => selectorProse(line)),
 			[],
