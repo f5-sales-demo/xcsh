@@ -19,6 +19,7 @@ import { truncateToVisualLines } from "../modes/components/visual-truncate";
 import type { Theme } from "../modes/theme/theme";
 import bashDescription from "../prompts/tools/bash.md" with { type: "text" };
 import { type ContainmentFence, fenceVerdict, seatbeltFenceVerdict } from "../sandbox/containment";
+import { isRemoteAsk } from "../sandbox/remote-permissions";
 import {
 	resolveSessionFence,
 	SANDBOX_CHECK_NAMED_SIBLING_ENV,
@@ -28,6 +29,7 @@ import {
 	sandboxCheckSiblingRoot,
 } from "../sandbox/session-fence";
 import { SECRET_ENV_PATTERNS, type SecretObfuscator } from "../secrets";
+import { captureContextExecution, isCurrentXcshExecution } from "../services/context-execution";
 import { DEFAULT_MAX_BYTES, TailBuffer } from "../session/streaming-output";
 import { renderStatusLine } from "../tui";
 import { CachedOutputBlock } from "../tui/output-block";
@@ -42,6 +44,7 @@ import { type CommandExecutionContext, type CommandExecutionDetails, commandExec
 import { formatStyledTruncationWarning, type OutputMeta } from "./output-meta";
 import { resolveToCwd } from "./path-utils";
 import { formatToolWorkingDirectory, replaceTabs, truncateToWidth } from "./render-utils";
+import { startResumableTerminal, type TerminalDetails } from "./resumable-terminal";
 import { ToolAbortError, ToolError } from "./tool-errors";
 import { toolResult } from "./tool-result";
 import { clampTimeout } from "./tool-timeouts";
@@ -95,6 +98,14 @@ const bashSchemaBase = Type.Object({
 
 const bashSchemaWithAsync = Type.Object({
 	...bashSchemaBase.properties,
+	yield_time_ms: Type.Optional(
+		Type.Integer({
+			minimum: 1,
+			maximum: 30_000,
+			description:
+				"Start a resumable PTY and wait up to this many milliseconds. Use write_stdin with the returned session_id.",
+		}),
+	),
 	async: Type.Optional(
 		Type.Boolean({
 			description: "Run in background; returns immediately with a job ID. Result delivered as follow-up.",
@@ -115,6 +126,7 @@ export interface BashToolInput {
 	tail?: number;
 	async?: boolean;
 	pty?: boolean;
+	yield_time_ms?: number;
 }
 
 export interface BashToolDetails {
@@ -122,6 +134,7 @@ export interface BashToolDetails {
 	helpRoutes?: readonly string[];
 	/** Incremental output for this update only; absent from completed results. */
 	outputDelta?: string;
+	terminal?: TerminalDetails;
 	execution?: CommandExecutionDetails;
 	meta?: OutputMeta;
 	timeoutSeconds?: number;
@@ -669,6 +682,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			tail,
 			async: asyncRequested = false,
 			pty = false,
+			yield_time_ms: yieldMs,
 		}: BashToolInput,
 		signal?: AbortSignal,
 		onUpdate?: AgentToolUpdateCallback<BashToolDetails>,
@@ -699,6 +713,15 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		}
 		if (asyncRequested && !this.#asyncEnabled) {
 			throw new ToolError("Async bash execution is disabled. Enable async.enabled to use async mode.");
+		}
+
+		if (yieldMs !== undefined) {
+			if (!this.session.settings.get("async.enabled") || $env.PI_NO_PTY === "1")
+				throw new ToolError("Resumable terminals require async.enabled and PTY support.");
+			if (!Number.isInteger(yieldMs) || yieldMs < 1 || yieldMs > 30_000)
+				throw new ToolError("yield_time_ms must be between 1 and 30000.");
+			if (asyncRequested || head !== undefined || tail !== undefined)
+				throw new ToolError("Use yield_time_ms without async, head, or tail.");
 		}
 
 		// Only apply explicit head/tail params from tool input.
@@ -803,8 +826,48 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			cwd: commandCwd,
 			startedAt: performance.now(),
 		};
-		if (asyncRequested && sandboxCheckInvocation) {
+		if ((asyncRequested || yieldMs !== undefined) && sandboxCheckInvocation) {
 			throw new ToolError("Sandbox check must run synchronously so its synthetic fixtures can be removed.");
+		}
+
+		if (yieldMs !== undefined) {
+			const owner = this.session.getSessionId?.();
+			const admittedContext = captureContextExecution(this.session.settings);
+			const admittedAsk = isRemoteAsk(this.session.settings);
+			const admittedFence = JSON.stringify(fence);
+			if (admittedAsk) {
+				const choice = await ctx?.ui?.select(
+					`Approve terminal command\n${execution.command}`,
+					["Allow once", "Decline"],
+					{ signal },
+				);
+				if (choice !== "Allow once") throw new ToolError("Terminal execution declined.");
+			}
+			const result = await startResumableTerminal(
+				this.session,
+				{ command, cwd: commandCwd, timeoutMs, env, maskSecrets, fence },
+				execution.command,
+				yieldMs,
+				() =>
+					owner === this.session.getSessionId?.() &&
+					this.session.settings.get("async.enabled") &&
+					admittedAsk === isRemoteAsk(this.session.settings) &&
+					admittedFence === JSON.stringify(this.#containmentFence()) &&
+					isCurrentXcshExecution(this.session.settings, admittedContext),
+				signal,
+			);
+			const terminal = result.details;
+			const finished =
+				terminal.state === "running"
+					? undefined
+					: {
+							exitCode: terminal.exitCode,
+							failed: terminal.state !== "exited" || terminal.exitCode !== 0,
+						};
+			return {
+				...result,
+				details: { terminal, execution: commandExecution(execution, terminal.output, finished) },
+			};
 		}
 
 		if (asyncRequested) {

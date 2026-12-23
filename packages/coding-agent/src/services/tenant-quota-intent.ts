@@ -7,6 +7,8 @@ const needSelection = "Which quota and quantity should I check in the active ten
 const needObject = "Which exact object quota key should I check for that quantity?";
 const needInventory = "Provide an exact object kind and one namespace for the inventory lookup.";
 const counterOnly = /\b(?:counters?|quotas?) only\b|\b(?:only|just) (?:the )?(?:quotas?|counters?)\b/;
+const quotaTerms = /\b(?:quotas?|counters?|capacity|maximum|allowance|remaining|limits?|burst|rate|room|slots?)\b/;
+const telemetryTerms = /\b(?:telemetry|(?:access|request|security) logs?|security events?|log sources?)\b/;
 const resourceUnits =
 	/(?:[kmgtp]i?b|bytes?|kilobytes?|megabytes?|gigabytes?|terabytes?|v?cpus?|cores?|millicores?|requests per second|rps)/;
 
@@ -222,6 +224,7 @@ export function resolveTenantQuotaIntent(
 ): TenantQuotaIntent | undefined {
 	const text = question.trim().toLowerCase();
 	if (!text || text.startsWith("/") || /[\n"'“”]/.test(text)) return;
+	if (telemetryTerms.test(text) && !quotaTerms.test(text)) return;
 	if (last?.checks && /^(?:refresh|recheck|retry)(?: (?:that|the (?:same )?(?:checks|request)))?[.!?]*$/.test(text))
 		return { query: last };
 	if (!/\b(?:then|also|and)\s+(?:create|provision|deploy|delete|remove|update|write|run)\b/.test(text)) {
@@ -272,10 +275,7 @@ function resolveSingleQuotaIntent(
 	const verifyLimits =
 		/\bcompare again\b|\bboth (?:quota )?endpoints\b|\b(?:compare|verify)\b.*\bconfigured limits?\b/.test(text) ||
 		/\busage (?:vs\.?|versus|against) (?:(?:its|the) )?configured limits?\b/.test(text);
-	const quota =
-		/\b(?:quota(?:s)?|counter(?:s)?|capacity|maximum|allowance|remaining|limits?|burst|rate|room|slots?)\b/.test(
-			text,
-		);
+	const quota = quotaTerms.test(text);
 	const capacity = /\b(?:fits?|add|need|provision|create|room|capacity|reduce|more)\b/.test(text);
 	const quantifiedKind = kinds.length === 1 && leadingQuantity.test(text);
 	const countOnly =

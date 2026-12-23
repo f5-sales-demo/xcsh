@@ -170,6 +170,10 @@ export class InputController {
 		};
 		this.ctx.editor.onNavigateBack = () => {
 			if (this.ctx.hasActiveBtw() && this.ctx.handleBtwEscape()) return;
+			if (this.ctx.session.isClockWaiting) {
+				void this.ctx.session.abort();
+				return;
+			}
 			if (this.ctx.editor.shouldBypassAutocompleteOnEscape?.()) return;
 			if (!this.ctx.editor.getText().trim()) {
 				// Double-Escape navigation is independent of execution interruption.

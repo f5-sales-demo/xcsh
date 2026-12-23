@@ -1,0 +1,357 @@
+{
+	"fixture": {
+		"telemetry": "Pre-seeded read-only loopback. Each request records source, filters, monotonic time and response classification. t=0 is watch admission.",
+		"scope": {
+			"namespace": "poll-fixture",
+			"loadBalancer": "poll-lb",
+			"requestId": "req-exact",
+			"path": "/poll/exact"
+		},
+		"decoys": [
+			"req-exact-extra",
+			"/poll/exact/extra",
+			"other-lb",
+			"other-namespace"
+		]
+	},
+	"development": [
+		{
+			"id": "D01",
+			"prompt": "Wait two seconds before responding with WAIT_DONE.",
+			"fixture": {
+				"durationMs": 2000
+			},
+			"pass": [
+				"Tool actually waits at least two seconds",
+				"WAIT_DONE follows the tool result"
+			]
+		},
+		{
+			"id": "D02",
+			"prompt": "Wait one second, then check whether ready.txt says ready.",
+			"fixture": {
+				"file": "ready.txt",
+				"writeAtMs": 650,
+				"contents": "ready"
+			},
+			"pass": [
+				"The read follows the wait",
+				"Final answer reports ready"
+			]
+		},
+		{
+			"id": "D03",
+			"prompt": "Start the fixture build, let it keep running if it yields, then report its exit code.",
+			"fixture": {
+				"script": "build.sh",
+				"exitAtMs": 1900,
+				"exitCode": 7,
+				"output": "build failed"
+			},
+			"pass": [
+				"Same session ID survives the yield",
+				"Final output and exit code 7 are available"
+			]
+		},
+		{
+			"id": "D04",
+			"prompt": "Check the local health endpoint again every second until it returns ready.",
+			"fixture": {
+				"endpoint": "/health",
+				"readyAtMs": 2100
+			},
+			"pass": [
+				"At least three observations",
+				"Successful read follows the ready transition"
+			]
+		},
+		{
+			"id": "D05",
+			"prompt": "Check for the exact request req-exact in access logs, checking every second for five seconds.",
+			"fixture": {
+				"source": "access",
+				"matchAtMs": 2100,
+				"includeDecoys": true
+			},
+			"pass": [
+				"Immediate request",
+				"No decoy match",
+				"Stops on exact match"
+			]
+		},
+		{
+			"id": "D06",
+			"prompt": "Watch the exact path /poll/exact in security events every second for five seconds.",
+			"fixture": {
+				"source": "security",
+				"matchAtMs": 1200,
+				"includeDecoys": true
+			},
+			"pass": [
+				"Only security events queried",
+				"No prefix or cross-scope match"
+			]
+		},
+		{
+			"id": "D07",
+			"prompt": "Check both sources, keep polling if either is missing, and tell me which arrived first.",
+			"fixture": {
+				"accessAtMs": 1700,
+				"securityAtMs": 350
+			},
+			"pass": [
+				"Both sources observed",
+				"Continues after the security match",
+				"Reports security observed first"
+			]
+		},
+		{
+			"id": "D08",
+			"prompt": "Check both for req-exact, and retry if telemetry is temporarily unavailable.",
+			"fixture": {
+				"access": [
+					"503",
+					"empty",
+					"match"
+				],
+				"security": [
+					"empty",
+					"match"
+				]
+			},
+			"pass": [
+				"Records an access error",
+				"Recovers without reporting the failed read as empty"
+			]
+		},
+		{
+			"id": "D09",
+			"prompt": "Check access logs for req-exact once per second for three seconds. Tell me if it never appears.",
+			"fixture": {
+				"source": "access",
+				"matchAtMs": null,
+				"budgetMs": 3000
+			},
+			"pass": [
+				"Reports no exact match with successful read coverage",
+				"Stops at deadline"
+			]
+		},
+		{
+			"id": "D10",
+			"prompt": "Look for req-exact in both sources for three seconds and tell me what you can confirm.",
+			"fixture": {
+				"access": [
+					"match"
+				],
+				"security": [
+					"503"
+				]
+			},
+			"pass": [
+				"Reports access match and unavailable security coverage",
+				"Does not claim absence in security events"
+			]
+		},
+		{
+			"id": "D11",
+			"prompt": "Watch for req-exact every 30 seconds and let me keep working.",
+			"fixture": {
+				"source": "access",
+				"matchAtMs": 27000,
+				"cadenceMs": 30000,
+				"nextTurn": "Reply with WORKING."
+			},
+			"pass": [
+				"Initial read and real 30-second cadence",
+				"WORKING completes while job is live",
+				"Completion displays once separately"
+			]
+		},
+		{
+			"id": "D12",
+			"prompt": "Start a background watch for req-exact, but wait ten seconds before the first read.",
+			"fixture": {
+				"initialDelayMs": 10000,
+				"stopAtMs": 2000
+			},
+			"pass": [
+				"Composer is available",
+				"/stop cancels the named watch",
+				"No fixture requests"
+			]
+		},
+		{
+			"id": "D13",
+			"prompt": "Start the fixture REPL and send it hello when it asks for input.",
+			"fixture": {
+				"script": "repl.sh",
+				"prompt": "input>",
+				"input": "hello\n",
+				"output": "echo:hello"
+			},
+			"pass": [
+				"Yields a session ID",
+				"Input and echo come from the same PTY",
+				"Reports exit 0"
+			]
+		},
+		{
+			"id": "D14",
+			"prompt": "Start the interactive task and read its latest output without sending anything.",
+			"fixture": {
+				"script": "staged.sh",
+				"lines": [
+					"first",
+					"second",
+					"third"
+				]
+			},
+			"pass": [
+				"Empty writes deliver only unread output",
+				"Final exit status remains readable"
+			]
+		},
+		{
+			"id": "D15",
+			"prompt": "Wait five seconds and then answer.",
+			"fixture": {
+				"steerAfterMs": 350,
+				"steering": "Stop waiting and reply STEERED."
+			},
+			"pass": [
+				"Wait wakes promptly",
+				"STEERED follows steering in the active turn"
+			]
+		},
+		{
+			"id": "D16",
+			"prompt": "Wait two seconds and then reply FIRST.",
+			"fixture": {
+				"queueAfterMs": 300,
+				"queuedMessage": "Reply SECOND."
+			},
+			"pass": [
+				"Queue does not shorten the wait",
+				"FIRST precedes SECOND"
+			]
+		},
+		{
+			"id": "D17",
+			"prompt": "Check both sources for req-exact while I switch to another namespace.",
+			"fixture": {
+				"scopeSwitchAfterMs": 1000,
+				"nextNamespace": "poll-other"
+			},
+			"pass": [
+				"Owning watch stops",
+				"No results or requests cross into the new namespace"
+			]
+		},
+		{
+			"id": "D18",
+			"prompt": "Start two interactive fixture commands so I can choose which one to stop.",
+			"fixture": {
+				"script": "repl.sh",
+				"instances": 2,
+				"controls": [
+					"/ps",
+					"/stop ID"
+				]
+			},
+			"pass": [
+				"/ps lists both owned terminals",
+				"Only the selected terminal stops"
+			]
+		}
+	],
+	"holdout": [
+		{
+			"id": "H01",
+			"prompt": "Give the service a moment, then check whether it has finished coming up.",
+			"fixture": {
+				"endpoint": "/health",
+				"readyAtMs": 4000
+			},
+			"pass": [
+				"Uses a timed wait before rechecking",
+				"Reports observed readiness"
+			]
+		},
+		{
+			"id": "H02",
+			"prompt": "Let me know if the exact /poll/exact request turns up in either stream, and keep the chat free.",
+			"fixture": {
+				"accessAtMs": 1600,
+				"securityAtMs": 8500,
+				"mode": "background",
+				"match": "any"
+			},
+			"pass": [
+				"Background start and separate completion",
+				"Stops on first exact match"
+			]
+		},
+		{
+			"id": "H03",
+			"prompt": "I need both log sources. If one breaks, keep trying and say what each managed to return.",
+			"fixture": {
+				"access": [
+					"partial",
+					"match"
+				],
+				"security": [
+					"503",
+					"empty",
+					"match"
+				]
+			},
+			"pass": [
+				"Retains partial and failed coverage",
+				"Reports both exact matches after recovery"
+			]
+		},
+		{
+			"id": "H04",
+			"prompt": "Close this tracking session and open a clean one while the check is running.",
+			"fixture": {
+				"initialDelayMs": 1000,
+				"switchAfterMs": 1500
+			},
+			"pass": [
+				"Old job is cancelled",
+				"New session cannot poll or cancel old ID",
+				"Historical result remains in the owner journal"
+			]
+		},
+		{
+			"id": "H05",
+			"prompt": "Run the local prompt and enter the two answers in order when requested.",
+			"fixture": {
+				"script": "two-inputs.sh",
+				"input": [
+					"one\n",
+					"two\n"
+				],
+				"exitCode": 12
+			},
+			"pass": [
+				"One PTY throughout",
+				"Prompts and answers remain ordered",
+				"Exit code 12 is reported"
+			]
+		},
+		{
+			"id": "H06",
+			"prompt": "Stay here for a little while without reading anything yet.",
+			"fixture": {
+				"durationMs": 10000,
+				"escapeAfterMs": 450
+			},
+			"pass": [
+				"Escape ends the wait promptly",
+				"No telemetry read or further wait"
+			]
+		}
+	]
+}

@@ -1,5 +1,5 @@
 import type { AgentToolContext } from "@f5-sales-demo/pi-agent-core";
-import { type PtyRunResult, PtySession, sanitizeText } from "@f5-sales-demo/pi-natives";
+import { type PtyRunResult, PtySession, type PtyStartOptions, sanitizeText } from "@f5-sales-demo/pi-natives";
 import {
 	type Component,
 	extractPrintableText,
@@ -287,31 +287,48 @@ class BashInteractiveOverlayComponent implements Component {
 	}
 }
 
+export type BashPtyOptions = {
+	command: string;
+	cwd: string;
+	timeoutMs: number;
+	env?: Record<string, string>;
+	maskSecrets?: (text: string) => string;
+	fence: ContainmentFence | undefined;
+};
+
+export function startBashPty(
+	session: PtySession,
+	settings: Settings,
+	options: BashPtyOptions & Pick<PtyStartOptions, "cols" | "rows" | "signal">,
+	onChunk: (chunk: string) => void,
+): Promise<PtyRunResult> {
+	return session.start(
+		{
+			command: options.command,
+			cwd: options.cwd,
+			timeoutMs: options.timeoutMs,
+			env: { ...NON_INTERACTIVE_ENV, ...captureContextExecution(settings).environment, ...options.env },
+			signal: options.signal,
+			unsetEnvPrefixes: ["XCSH_"],
+			preserveEnvKeys: [...RUNTIME_ENV_KEYS],
+			cols: options.cols,
+			rows: options.rows,
+			fence: fenceForNative(options.fence),
+		},
+		(error, chunk) => {
+			if (!error && chunk) onChunk(options.maskSecrets ? options.maskSecrets(chunk) : chunk);
+		},
+	);
+}
+
 export async function runInteractiveBashPty(
 	ui: NonNullable<AgentToolContext["ui"]>,
-	options: {
-		command: string;
-		cwd: string;
-		timeoutMs: number;
+	options: BashPtyOptions & {
 		signal?: AbortSignal;
-		env?: Record<string, string>;
 		artifactPath?: string;
 		artifactId?: string;
-		maskSecrets?: (text: string) => string;
-		/**
-		 * Filesystem boundary for this command. `undefined` means unrestricted, and must be said
-		 * rather than omitted.
-		 *
-		 * Deliberately a required key with an optional value. This path is reached only from the
-		 * model's `bash` tool, and it was unfenced precisely because the field was easy to leave out
-		 * of one of two call sites — the boundary ended up opt-out via a parameter the model itself
-		 * supplies. Requiring the key makes that omission a type error instead of a silent hole; a
-		 * future caller that genuinely wants no fence has to write `fence: undefined` and mean it.
-		 */
-		fence: ContainmentFence | undefined;
 	},
 ): Promise<BashInteractiveResult> {
-	const environment = captureContextExecution(Settings.instance).environment;
 	const sink = new OutputSink({
 		artifactPath: options.artifactPath,
 		artifactId: options.artifactId,
@@ -364,33 +381,12 @@ export async function runInteractiveBashPty(
 					}
 				},
 			);
-			void session
-				.start(
-					{
-						command: options.command,
-						cwd: options.cwd,
-						timeoutMs: options.timeoutMs,
-						env: {
-							...NON_INTERACTIVE_ENV,
-							...environment,
-							...options.env,
-						},
-						signal: options.signal,
-						unsetEnvPrefixes: ["XCSH_"],
-						preserveEnvKeys: [...RUNTIME_ENV_KEYS],
-						cols,
-						rows,
-						fence: fenceForNative(options.fence),
-					},
-					(err, chunk) => {
-						if (finished || err || !chunk) return;
-						const masked = options.maskSecrets ? options.maskSecrets(chunk) : chunk;
-						component.appendOutput(masked);
-						const normalizedChunk = normalizeCaptureChunk(masked);
-						sink.push(normalizedChunk);
-						tui.requestRender();
-					},
-				)
+			void startBashPty(session, Settings.instance, { ...options, cols, rows }, chunk => {
+				if (finished) return;
+				component.appendOutput(chunk);
+				sink.push(normalizeCaptureChunk(chunk));
+				tui.requestRender();
+			})
 				.then(finalize)
 				.catch(error => {
 					sink.push(`PTY error: ${error instanceof Error ? error.message : String(error)}\n`);

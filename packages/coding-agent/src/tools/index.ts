@@ -25,6 +25,7 @@ import { CancelJobTool } from "./cancel-job";
 import { CatalogWorkflowRunnerTool } from "./catalog-workflow-runner";
 import { type CheckpointState, CheckpointTool, RewindTool } from "./checkpoint";
 import { ClassifyTool } from "./classify";
+import { ClockCurrTimeTool, ClockSleepTool } from "./clock";
 import { DebugTool } from "./debug";
 import type { DiscoverableTool, DiscoverableToolSearchIndex } from "./discoverable-tool-metadata";
 import { DisplayMediaTool } from "./display-media";
@@ -45,6 +46,7 @@ import { RenderMermaidTool } from "./render-mermaid";
 import { createReportToolIssueTool, isAutoQaEnabled } from "./report-tool-issue";
 import { RequestUserInputAsyncTool, RequestUserInputTool } from "./request-user-input";
 import { ResolveTool } from "./resolve";
+import { WriteStdinTool } from "./resumable-terminal";
 import { reportFindingTool } from "./review";
 import { SearchToolBm25Tool } from "./search-tool-bm25";
 import { SetPresentationProfileTool } from "./set-presentation-profile";
@@ -204,6 +206,7 @@ export interface ToolSession {
 	agentOutputManager?: AgentOutputManager;
 	/** Async background job manager for bash/task async execution */
 	asyncJobManager?: AsyncJobManager;
+	waitForSteering?: (signal: AbortSignal) => Promise<void>;
 	/** Shared async manager when the session supports certificate completion turns. */
 	certificateJobManager?: AsyncJobManager;
 	/** Settings instance for passing to subagents */
@@ -265,6 +268,9 @@ export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	request_user_input: s => new RequestUserInputTool(s),
 	request_user_input_async: s => new RequestUserInputAsyncTool(s),
 	bash: s => new BashTool(s),
+	write_stdin: s => (s.settings.get("async.enabled") ? new WriteStdinTool(s) : null),
+	clock_sleep: s => new ClockSleepTool(s),
+	clock_curr_time: () => new ClockCurrTimeTool(),
 	debug: DebugTool.createIf,
 	python: s => PythonTool.create(s),
 	calc: s => new CalculatorTool(s),
@@ -343,7 +349,7 @@ export async function createTools(session: ToolSession, toolNames?: string[]): P
 	const allTools: Record<string, ToolFactory> = { ...BUILTIN_TOOLS, ...HIDDEN_TOOLS };
 	const isToolAllowed = (name: string) => {
 		if (name === "lsp") return enableLsp && session.settings.get("lsp.enabled");
-		if (name === "bash") return allowBash;
+		if (name === "bash" || name === "write_stdin") return allowBash;
 		if (name === "python") return allowPython;
 		if (name === "debug") return session.settings.get("debug.enabled");
 		if (name === "todo_write") return !includeSubmitResult && session.settings.get("todo.enabled");

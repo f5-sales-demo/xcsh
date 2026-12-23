@@ -198,6 +198,18 @@ describe("InputController escape behavior", () => {
 		editor.onEscape?.();
 		expect(clear).toHaveBeenCalledTimes(1);
 	});
+	it("literal Escape interrupts an active clock wait", () => {
+		const { ctx, editor, spies } = createContext();
+		Object.assign(ctx.session, { isStreaming: true, isClockWaiting: true });
+		const controller = new InputController(ctx);
+		controller.setupKeyHandlers();
+
+		editor.onNavigateBack?.();
+
+		expect(spies.abort).toHaveBeenCalledTimes(1);
+		expect(spies.clearQueue).not.toHaveBeenCalled();
+	});
+
 	it("prefers canceling a pending optimistic submission before aborting the session", async () => {
 		const { ctx, editor, spies } = createContext();
 		const submission = createSubmission({ text: "hello" });

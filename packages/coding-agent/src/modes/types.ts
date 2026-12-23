@@ -203,7 +203,7 @@ export interface InteractiveModeContext {
 	handleOpenCommand(args?: string): Promise<void>;
 	handleMediaCommand(text: string): void;
 	handleSessionCommand(): Promise<void>;
-	handleJobsCommand(): Promise<void>;
+	handleJobsCommand(terminalsOnly?: boolean): Promise<void>;
 	handleUsageCommand(reports?: UsageReport[] | null): Promise<void>;
 	handleChangelogCommand(showFull?: boolean): Promise<void>;
 	handleHotkeysCommand(): Promise<void>;

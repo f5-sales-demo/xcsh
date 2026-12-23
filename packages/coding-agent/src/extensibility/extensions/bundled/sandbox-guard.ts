@@ -32,7 +32,9 @@ export default function sandboxGuard(pi: ExtensionAPI): void {
 		});
 		const ask = isRemoteAsk(sessionSettings);
 		if (!decision.block && !ask) return undefined;
-		if (ask && !decision.block && (event.toolName === "bash" || event.toolName === "python")) {
+		// Resumable Bash approves at the PTY boundary so direct tool execution shares the same gate.
+		const resumableBash = event.toolName === "bash" && event.input.yield_time_ms !== undefined;
+		if (ask && !decision.block && !resumableBash && (event.toolName === "bash" || event.toolName === "python")) {
 			const choice = await ctx.ui.select(`Approve ${event.toolName} execution`, ["Allow once", "Decline"]);
 			return choice === "Allow once" ? undefined : { block: true, reason: `${event.toolName} execution declined` };
 		}

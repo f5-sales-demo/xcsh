@@ -69,3 +69,7 @@ This exception applies only to the requested operation.
 - You **MUST NOT** use `2>&1` | `2>/dev/null` pattern, stdout and stderr are already merged.
 - You **MUST NOT** use `| head -n 50` or `| tail -n 100` pattern, use `head` and `tail` parameters instead.
 </critical>
+
+{{#if asyncEnabled}}
+Set `yield_time_ms` when a command should run in a resumable terminal, including commands that expect further input. Use `write_stdin` with the returned `session_id` to send input or read new output and the final exit status. Use an empty input string for a read. Use `async: true` for a background command that needs no further input.
+{{/if}}
