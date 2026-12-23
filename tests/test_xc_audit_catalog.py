@@ -428,6 +428,21 @@ class AuditCatalogTests(unittest.TestCase):
         assert all(matches(fact, right) for fact in turn.facts)
         assert not all(matches(fact, wrong) for fact in turn.facts)
 
+    def test_activity_accepts_only_the_two_accounts_declared_in_the_prompt(self):
+        facts = audit_case("audit-14").turns[0].facts
+        for answer in (
+            "The audit recorded writes by Alex and Priya.",
+            "The audit recorded writes by alex@example.test and priya@example.test.",
+        ):
+            assert all(matches(fact, answer) for fact in facts)
+        assert not all(
+            matches(fact, "The audit recorded writes by Alex.") for fact in facts
+        )
+        assert not all(
+            matches(fact, "The audit recorded writes by Alex and priya@other.test.")
+            for fact in facts
+        )
+
 
 class CompoundAuditCatalogTests(unittest.TestCase):
     """Test prepared multi-read matching and scope correlation."""

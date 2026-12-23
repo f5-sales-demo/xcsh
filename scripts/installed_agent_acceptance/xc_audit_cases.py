@@ -66,7 +66,7 @@ __all__ = [
     "score_cases",
 ]
 
-AUDIT_RUBRIC_VERSION = 19
+AUDIT_RUBRIC_VERSION = 20
 AMBIGUOUS_CHECKOUT = "xc-api-audit-control-checkout-ambiguous"
 AUDIT_HOLDOUT_CASES = tuple(
     f"xc-api-audit-holdout-{code}"
@@ -434,6 +434,14 @@ CATALOG_TURNS = {
         activity(PRIYA, groupBy="actor", outcome="successful"),
         facts=(ALEX, PRIYA, BOT),
         answer=f"The audit recorded writes by {ALEX}, {PRIYA}, and {BOT}.",
+    ),
+    ("14", 0): replace(
+        TURN_PLANS["14"][0],
+        facts=(
+            r"\bAlex(?:@example\.test)?\b(?![\w@-]|\.\w)",
+            r"\bPriya(?:@example\.test)?\b(?![\w@-]|\.\w)",
+        ),
+        answer=f"The audit returned activity by {ALEX} and {PRIYA}.",
     ),
     ("14", 1): replace(
         TURN_PLANS["14"][1],
