@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "e9b1470b0ee50c12da2291223274b0bf3bdc199a",
-  "fingerprint": "45fe4214f74e6bdef58b29b9a3c6fbbd4e9ae4bd91c13706477aeef1788bc8b9",
+  "revision": "2ca9f8089cd255c1a029c9086bc3b2aa45f596d6",
+  "fingerprint": "710479e0528a7404bc9094c3144d26b6f7d76fcfa641716d54cafa48b2606424",
   "counts": {
     "total": 279,
     "components": 122,
@@ -12740,7 +12740,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "d326aff96bd3253ab0dc902a821cb3f8685c32111231ffb577da9aaa7c44c506",
+      "sha256": "1da6d70a0df70123658ab6091e85c547904581fd2329ce44b093a77d79be6ea8",
       "exports": [
         "DOMAIN_CHALLENGE_TOOL",
         "DomainChallengePendingTool",
@@ -14680,6 +14680,7 @@
         "packages/coding-agent/test/bash-result-preview.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/browser/chat-handler.configure.test.ts",
+        "packages/coding-agent/test/certificate-repair.test.ts",
         "packages/coding-agent/test/chat-handler-slash-commands.test.ts",
         "packages/coding-agent/test/chat-handler-web-search.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",

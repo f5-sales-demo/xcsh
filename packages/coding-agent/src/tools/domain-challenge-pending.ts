@@ -14,6 +14,7 @@ import { namedHttpLoadBalancer } from "./xcsh-api-certificate";
 import { displayApiText } from "./xcsh-api-presentation";
 
 const repairSchema = Type.Union([
+	Type.Object({ kind: Type.Literal("cutover"), replacementName: Type.String() }),
 	Type.Object({ kind: Type.Union([Type.Literal("resume"), Type.Literal("restore")]), replacementId: Type.String() }),
 	Type.Object({
 		kind: Type.Literal("static_response"),
@@ -27,6 +28,7 @@ const repairSchema = Type.Union([
 		kind: Type.Literal("automatic_https"),
 		port: Type.Integer(),
 		recreate: Type.Optional(Type.Boolean()),
+		replacementName: Type.Optional(Type.String()),
 	}),
 ]);
 
@@ -151,8 +153,6 @@ export class DomainChallengePendingTool implements AgentTool<typeof schema, Deta
 					repair,
 				});
 			}
-			if (params.repair || params.proposalId || params.replacementId)
-				throw new Error("Repair parameters require a repair action.");
 			if (action === "status" || action === "cancel") {
 				if (!jobId) throw new Error("Provide the certificate job ID with status or cancel.");
 				const job = workflow.job(snapshot, jobId, { namespace, name, handoffId });
