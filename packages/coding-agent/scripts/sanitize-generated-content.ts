@@ -3,7 +3,7 @@ const DOTTED_VERSION_PREFIX_RE =
 	/(?:(?:chrome|headlesschrome|chromium|firefox|safari|edg|edge|opera)\/\s*$|[A-Za-z0-9_.-]*version[A-Za-z0-9_.-]*\s*[:=]\s*['"`]?\s*$|version[A-Za-z0-9_.-]*\)?\.to(?:be|equal)\(\s*['"`]?\s*$)/i;
 const SVG_PATH_ATTRIBUTE_RE = /(?:^|\s)d\s*=\s*(['"])/gi;
 const RFC_8555_TERM_RE =
-	/_acme-challenge|\bAutomated Certificate Management Environment\s*\(ACME\)|\bRFC\s*8555\s*\(ACME\)|\bACME\s*\(RFC\s*8555\)|\bACME\s+(?:account|authorization|certificate|challenge|client|directory|nonce|order|protocol|server|service)\b|\/api\/config\/namespaces\/\{(?:metadata\.)?namespace\}\/acme_issuers(?=\/|")|\bves\.io\.schema\.acme_issuer\.API(?:\.(?:Create|Delete|Get|List|Replace))?\b|(?<=["'])(?:acme-issuers|acme_issuer)(?=["']\s*:)/gi;
+	/_acme-challenge|\bAutomated Certificate Management Environment\s*\(ACME\)|\bRFC\s*8555\s*\(ACME\)|\bACME\s*\(RFC\s*8555\)|\bACME\s+(?:account|authorization|certificate|challenge|client|directory|issuers?|nonce|order|protocol|server|service)\b|\/certificate_management\/acme_issuer(?=[/"])|\/api\/config\/namespaces\/\{(?:metadata\.)?namespace\}\/acme_issuers(?=\/|")|\bves\.io\.schema\.acme_issuer\.API(?:\.(?:Create|Delete|Get|List|Replace))?\b|(?<=["'])(?:acme-issuers|acme_issuer)(?=["']\s*:)/gi;
 const RFC_8555_TOKEN_RE = /\0RFC8555_([0-9]+)\0/g;
 const SECRET_CONTEXT_TERM_RE = /access|auth|api|credential|creds|key|passw(?:or)?d|secret|token/i;
 const SYNTHETIC_NAMESPACE_EXAMPLE_RE = /When namespace = \\"system\\", all alerts for the tenant will be returned\./g;

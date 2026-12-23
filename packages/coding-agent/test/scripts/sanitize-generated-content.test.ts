@@ -74,6 +74,8 @@ describe("generated-content sanitization", () => {
 			"ACME protocol",
 			"ACME service",
 			"ACME challenge",
+			"ACME Issuers",
+			'"/web/workspaces/certificate_management/acme_issuer"',
 			"_acme-challenge",
 		].join("\n");
 

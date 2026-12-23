@@ -3,6 +3,7 @@
 export interface ModelBenchmarkTarget {
 	label: string;
 	selector: string;
+	family?: string;
 }
 
 export interface TimedJsonEvent {

@@ -60,6 +60,13 @@ describe("model scenario release matrix", () => {
 		} as any;
 		const args = benchmarkScenarioArgs(scenario, { label: "Example", selector: "provider/model" }, undefined, "high" as any, undefined);
 		expect(args).toContain("rpc");
+		const familyArgs = benchmarkScenarioArgs(scenario, {
+			label: "OpenAI", selector: "openai-codex/gpt-6.2-sol", family: "openai-codex/openai",
+		}, undefined, "high" as any, "/opt/xcsh/bin/xcsh");
+		expect(familyArgs.slice(familyArgs.indexOf("--model-family"), familyArgs.indexOf("--model-family") + 2))
+			.toEqual(["--model-family", "openai-codex/openai"]);
+		expect(familyArgs).not.toContain("--model");
+		expect(familyArgs).not.toContain("openai-codex/gpt-6.2-sol");
 		expect(args).not.toContain("first");
 		expect(args).not.toContain("follow up");
 	});
