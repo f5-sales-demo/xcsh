@@ -1,6 +1,6 @@
 import * as os from "node:os";
 import type { Agent, AgentMessage, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
-import type { AssistantMessage, ImageContent, Message, UsageReport } from "@f5-sales-demo/pi-ai";
+import type { AssistantMessage, ImageContent, Message, Model, UsageReport } from "@f5-sales-demo/pi-ai";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import {
 	Container,
@@ -31,6 +31,7 @@ import {
 	loadSlashCommands,
 } from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
+import { formatModelFamily } from "../routing/model-families";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
 import type { TenantContextSelection } from "../services/tenant-session";
 import { ContextService, type TokenValidationResult } from "../services/xcsh-context";
@@ -409,8 +410,12 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 
 		if (!startupQuiet) {
-			const modelState = () => (this.editor.focused ? this.#startupModelState() : undefined);
-			this.#startupGuidance = new StartupGuidance(modelState, startupContext, () => namespaces.guidance);
+			const modelState = () => this.#startupBannerState();
+			this.#startupGuidance = new StartupGuidance(
+				() => (this.editor.focused ? modelState() : undefined),
+				startupContext,
+				() => namespaces.guidance,
+			);
 			if (this.session.messages.some(message => message.role === "assistant")) this.finishStartupGuidance();
 			startup.addChild(new Spacer(1));
 			startup.addChild(new WelcomeComponent(this.#version));
@@ -562,9 +567,23 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.updateEditorTopBorder();
 	}
 
-	#startupModelState(): StartupModelState {
-		const model = this.session.model;
-		if (model && this.hasActiveLlmProvider()) {
+	#startupBannerState(): StartupModelState {
+		const { model, family, mode, manualPin, familyProblem, thinkingLevel, fastMode } =
+			this.session.getModelPickerStatus();
+		const usableModel =
+			familyProblem && model && !this.session.modelRegistry.isModelAvailable(model) ? undefined : model;
+		const state = this.#startupModelState(usableModel);
+		if (state.state !== "ready") return state;
+		return {
+			...state,
+			thinkingLevel,
+			fastMode,
+			familyLabel: family && !manualPin && !familyProblem ? formatModelFamily(family, mode) : undefined,
+		};
+	}
+
+	#startupModelState(model: Model | undefined): StartupModelState {
+		if (model && this.hasActiveLlmProvider(model)) {
 			return {
 				state: "ready",
 				model,
@@ -595,7 +614,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	getModelPromptBlock(): string | undefined {
-		return modelPromptBlock(this.#startupModelState());
+		return modelPromptBlock(this.#startupModelState(this.session.model));
 	}
 
 	finishStartupGuidance(): void {
@@ -1315,8 +1334,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#uiHelpers.showWarning(message);
 	}
 
-	hasActiveLlmProvider(): boolean {
-		const model = this.session.model;
+	hasActiveLlmProvider(model = this.session.model): boolean {
 		if (model && this.session.modelRegistry.getProviderAccessState(model.provider).status === "reauth-required")
 			return false;
 		return hasActiveLlmProvider(model, this.session.modelRegistry.authStorage, this.session.modelRegistry);
@@ -1587,8 +1605,6 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async refreshWelcomeAfterLogin(): Promise<void> {
-		// The welcome splash is static (logo + version only); after login the model
-		// gate lifts on its own (see applyModelAfterLogin). Just restore the editor.
 		this.editorContainer.clear();
 		this.editorContainer.addChild(this.editor);
 		this.ui.setFocus(this.editor);

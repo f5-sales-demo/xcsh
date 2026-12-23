@@ -853,13 +853,15 @@ export class SelectorController {
 						async () => {
 							if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
 							await session.applyModelFamily(id, review, true);
+						},
+						error => {
+							if (current()) this.ctx.showError(error instanceof Error ? error.message : String(error));
+						},
+						() => {
 							if (!current()) return;
 							this.ctx.statusLine.invalidate();
 							this.ctx.updateEditorBorderColor();
 							this.ctx.showStatus(`${label} applied and saved as default.`);
-						},
-						error => {
-							if (current()) this.ctx.showError(error instanceof Error ? error.message : String(error));
 						},
 					);
 					if (result === "pending") this.ctx.showStatus(`${label} will apply after this turn.`);

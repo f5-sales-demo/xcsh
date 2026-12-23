@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "8ffeceaa960cfed66eba94c1cb7ee893ade29a94",
-  "fingerprint": "5c6ee1a8e6d9a713dac37bb4b52382a3310662355e3673c8159391e83ec7cc26",
+  "revision": "d43cbe1cdccab87b77e2db195eef1828cb0b9936",
+  "fingerprint": "4cf423004ad599675f57c714df6231ff1c4bb12efacb6025ad28557b1da6690c",
   "counts": {
     "total": 279,
     "components": 122,
@@ -6225,7 +6225,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "60761f7d798095109c230031487d72ce2b29b602956ee25084de603f418786f9",
+      "sha256": "ebd91f5214216ae84a600ec58316a0240f898b31002957c759f80b3a80ce56ba",
       "exports": [
         "ModelFamilySelectorComponent"
       ],
@@ -6276,6 +6276,7 @@
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/gpt-61-sol-config.test.ts",
         "packages/coding-agent/test/gpt-61-terra-catalog.test.ts",
+        "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
@@ -7767,7 +7768,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "connections",
-      "sha256": "c3f3fc3d7667afb0a2ceed44f8a9abf58994181b6c18f25b1df0a936c2d94c62",
+      "sha256": "0ccc208e477b8b7e4e9346f373afad437fb35ebd5d43b0477336de7f1bb5bf60",
       "exports": [
         "StartupContextGuidance",
         "StartupGuidance",
@@ -9216,7 +9217,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "foundation",
-      "sha256": "2b2019595d90640334d231fff33e89b64e72510b13884e49297b59f2668f6eeb",
+      "sha256": "aeb718d4d4cd46ca1f91a28ac7cfa4a5c3e4a9846fadd2a686c31846fc1e36e8",
       "exports": [
         "applyModelSelection",
         "prepareModelSelection"
@@ -9292,7 +9293,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "461657a941066b34d49f5793cdab8ba6bca6d4963ee44c830c0fca29c9d428d7",
+      "sha256": "e64c884bc22cfd0902a2d0daccfff14b2bf3ee7bb47b492412ea75d54b2d19a5",
       "exports": [
         "SelectorController"
       ],
@@ -9791,7 +9792,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "3944d5d204f7fe47a87bc20d0527b71ab8c22885746b724452f8aba5f63047b1",
+      "sha256": "8d39053f4769fd61888cb90722aeaa54c0966352d85b33d5077acd6ba4760612",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
