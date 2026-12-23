@@ -66,15 +66,21 @@ describe("slash command discovery", () => {
 
 	it("reserves retired names and keeps case-insensitive built-in precedence", () => {
 		const builtins = getBuiltinSlashCommandDiscoveryCandidates();
-		expect(builtins).toHaveLength(60);
+		expect(builtins).toHaveLength(61);
 		const resolved = resolveSlashCommandDiscovery([
 			...builtins,
 			candidate("MODEL", "execution", "extension", "project"),
 			candidate("model", "prompt expansion", "template", "project"),
 			candidate("models", "execution", "extension", "project"),
 			candidate("plugin", "prompt expansion", "template", "project"),
+			candidate("CONSOLE", "execution", "extension", "project"),
 		]);
-		expect(resolved).toHaveLength(60);
+		expect(resolved).toHaveLength(61);
+		const consoleCommand = resolved.find(command => command.name === "console") as SlashCommandDiscoveryCandidate;
+		expect(consoleCommand.discovery).toMatchObject({
+			scope: "native",
+			shadowed: ["extension (project execution)"],
+		});
 		const model = resolved.find(command => command.name === "model") as SlashCommandDiscoveryCandidate;
 		expect(model.discovery).toMatchObject({
 			scope: "native",

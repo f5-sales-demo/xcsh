@@ -88,6 +88,21 @@ function candidateFiles(): string[] {
 	}
 }
 
+/** Ignore the derived search term only when every posting identifies an RFC 8555 issuer screen. */
+function placeholderScanInput(relative: string, text: string): string {
+	if (relative !== "packages/coding-agent/src/internal-urls/console-navigation.generated.json") return text;
+	const catalog = JSON.parse(text) as { entries: unknown[][]; tokens: Record<string, number[]> };
+	const postings = catalog.tokens.acme;
+	if (!Array.isArray(postings) || postings.length === 0) return text;
+	const issuers = postings.every(index => {
+		const entry = Number.isInteger(index) ? catalog.entries[index] : undefined;
+		return (entry?.[0] === "route" || entry?.[0] === "navigation") && entry[2] === "ACME Issuers";
+	});
+	if (!issuers) return text;
+	delete catalog.tokens.acme;
+	return JSON.stringify(catalog);
+}
+
 describe("placeholder hygiene", () => {
 	it(
 		"no tracked file uses ACME as a placeholder organisation, tenant or domain",
@@ -108,7 +123,7 @@ describe("placeholder hygiene", () => {
 				}
 				if (!/acme/i.test(text)) continue;
 
-				const count = countAcmePlaceholderOccurrences(text);
+				const count = countAcmePlaceholderOccurrences(placeholderScanInput(rel, text));
 				if (count > 0) offenders.push(`${rel} (${count})`);
 			}
 
