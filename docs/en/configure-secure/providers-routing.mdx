@@ -76,7 +76,7 @@ Run `xcsh --list-models <PROVIDER>`, then pass one returned name to `--model`. E
 
 Open `/model` or press Ctrl+L. The picker shows **This conversation**, **Saved for new
 conversations**, and your configured providers with supported families. Select **LiteLLM** to choose
-**Anthropic** or **OpenAI**. Select **ChatGPT Plus/Pro** to review its OpenAI family directly.
+**Anthropic** or **OpenAI**. Select **ChatGPT Plus/Pro** or **Abliteration** to review that family directly.
 Use **Open /login** to add or reconnect a provider. After sign-in, Escape keeps the connection
 and the previous model selection. Alt+P, Ctrl+P, and Ctrl+Shift+P also open the family picker.
 
@@ -86,19 +86,25 @@ selection. Fresh conversations resolve the saved family against the current cata
 Resumed conversations use their committed assignments.
 
 - **LiteLLM Anthropic** uses Anthropic Messages through the gateway. Sonnet answers ordinary and
-  quick requests, Opus handles complex work and planning, and Holmes uses Haiku to classify
-  intent when needed. Direct Anthropic API credentials are managed separately in `/login`.
+  quick requests, Opus handles complex work and planning, and Haiku classifies intent when
+  needed. Direct Anthropic API credentials are managed separately in `/login`.
 - **LiteLLM OpenAI** assigns quick requests to Luna, ordinary requests to Terra, and complex
   work and planning to Sol.
 - **ChatGPT Plus/Pro** uses the signed-in `openai-codex` provider. It requires an entitled Sol
   route for the approved default. If optional assignments are unavailable, the review shows
   which tasks use the default.
 
+- **Abliteration** uses three distinct models from the selected project's live catalog. Flash v2
+  handles ordinary turns and turns with images. Large v2 handles complex text and text-only
+  planning. Flash v2 also handles planning when the retained conversation includes images.
+
 Use `/route status`, `/route off`, `/route shadow`, or `/route auto` to inspect or change routing
-mode. For LiteLLM Anthropic, `/route off` also disables the family's automatic Holmes behavior.
-The `routing.holmesReads` setting can enable Holmes independently. If a LiteLLM review identifies
-an unqualified tier, run `xcsh models audit --provider litellm --model MODEL_ID` and check the routes
-again.
+mode. In **Auto**, a committed family can prepare scoped, read-only XC requests. xcsh checks
+deterministic reads first and uses the family's reviewed Utility route when it needs to classify
+intent. It can ask for a missing namespace and uses verified read results in the answer. **Shadow**
+and **Off** disable this family behavior. `routing.holmesReads` is available for conversations
+without a committed family. If the LiteLLM review identifies an unqualified tier, run
+`xcsh models audit --provider litellm --model MODEL_ID` and check the routes again.
 
 ## How do I choose an exact model?
 

@@ -5,6 +5,13 @@ import { join } from "node:path";
 import { ABLITERATION_ROUTE_IDS, getEnvApiKey, getOAuthProviders } from "@f5-sales-demo/pi-ai";
 import { ModelRegistry } from "../src/config/model-registry";
 import { buildProviderModelGroups } from "../src/modes/components/model-selector";
+import {
+	ABLITERATION_FAMILY_ID,
+	completeFamilyReview,
+	resolveCommittedFamily,
+	reviewModelFamily,
+	validateModelFamily,
+} from "../src/routing/model-families";
 import { AuthStorage } from "../src/session/auth-storage";
 import { resolveSearchExecution } from "../src/web/search/context";
 import { runSearchQuery } from "../src/web/search/index";
@@ -317,3 +324,69 @@ test("Abliteration hosted search uses the active route, keeps citations and chec
 		rmSync(tmp, { recursive: true, force: true });
 	}
 }, 60_000);
+
+test("the Abliteration family requires exact entitled models on its built-in route and binds Apply to the reviewed project", async () => {
+	const tmp = mkdtempSync(join(tmpdir(), "xcsh-abliteration-family-"));
+	const auth = await AuthStorage.create(join(tmp, "auth.db"));
+	const family = ABLITERATION_FAMILY_ID;
+	const base = { ...catalogModel, id: "abliterated-model" };
+	const flash = { ...catalogModel, id: "abliterated-model-large-flash" };
+	const balanced = { ...catalogModel, id: "abliterated-model-large-flash-v2" };
+	const frontier = { ...catalogModel, input_modalities: ["text"] };
+	const entitled = [base, flash, balanced, frontier, { ...frontier, id: "abliterated-model-large" }];
+	let catalog = entitled;
+	let status = 200;
+	let calls = 0;
+	const mock = vi.spyOn(globalThis, "fetch").mockImplementation(
+		Object.assign(
+			async () => {
+				calls++;
+				return Response.json(status === 200 ? { data: catalog } : { error: { code: "invalid_api_key" } }, {
+					status,
+				});
+			},
+			{ preconnect: fetch.preconnect },
+		),
+	);
+	try {
+		await auth.set("abliteration", { type: "api_key", key: projectKey });
+		const registry = new ModelRegistry(auth, join(tmp, "models.yml"));
+		const review = await reviewModelFamily(registry, "current", family);
+		expect(completeFamilyReview(review)).toBe(true);
+		expect(review.models).toMatchObject({
+			utility: { provider: "abliteration", api: "openai-completions" },
+			balanced: { provider: "abliteration", api: "openai-completions", id: balanced.id },
+			frontier: { provider: "abliteration", api: "openai-completions", id: frontier.id },
+		});
+		expect(new Set(Object.values(review.models).map(model => model.id)).size).toBe(3);
+		expect(review.plan).toBe(review.models.frontier);
+		expect(calls).toBe(1);
+		const { selection } = await validateModelFamily(registry, "current", family, review, true);
+		expect(calls).toBe(2);
+		expect(JSON.stringify(selection)).not.toContain(review.credentialBinding!);
+		expect(resolveCommittedFamily(registry, selection)?.models.balanced.id).toBe(balanced.id);
+		expect(
+			resolveCommittedFamily(registry, {
+				...selection,
+				tiers: { ...selection.tiers, utility: selection.tiers.balanced },
+			}),
+		).toBeUndefined();
+
+		await auth.set("abliteration", { type: "api_key", key: rotatedKey });
+		await expect(validateModelFamily(registry, "current", family, review, true)).rejects.toThrow("routes changed");
+		catalog = entitled.filter(item => item !== balanced);
+		const incomplete = await reviewModelFamily(registry, "current", family);
+		expect(incomplete.unavailable).toEqual(["balanced"]);
+		expect(completeFamilyReview(incomplete)).toBe(false);
+
+		catalog = entitled;
+		status = 401;
+		const rejected = await reviewModelFamily(registry, "current", family);
+		expect(rejected.error).toContain("reauthentication");
+		expect(resolveCommittedFamily(registry, selection)).toBeUndefined();
+	} finally {
+		mock.mockRestore();
+		auth.close();
+		rmSync(tmp, { recursive: true, force: true });
+	}
+});
