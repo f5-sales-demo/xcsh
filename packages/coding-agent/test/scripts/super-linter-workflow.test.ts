@@ -14,7 +14,12 @@ describe("Super-Linter workflow", () => {
 		const source = await Bun.file(SUPER_LINTER_WORKFLOW).text();
 
 		expect(hasImmutableGovernedSuperLinter(source)).toBe(true);
-		expect(source).toContain(`rust_edition: \${{ github.repository == 'f5-sales-demo/xcsh' && '2024' || '2021' }}`);
+		const workflow = Bun.YAML.parse(source) as {
+			jobs: Record<"lint" | "lint-xcsh", { with: { rust_edition: string } }>;
+		};
+		const edition = "${{ github.repository == 'f5-sales-demo/xcsh' && '2024' || '2021' }}";
+		expect(workflow.jobs.lint.with.rust_edition).toBe(edition);
+		expect(workflow.jobs["lint-xcsh"].with.rust_edition).toBe(edition);
 	});
 
 	it("accepts pin rolls while rejecting mutable or noncanonical references", () => {
