@@ -26,7 +26,9 @@ RUNNER_INPUTS = (
 def route_errors(path: Path) -> list[str]:
     """Compare parsed runner expressions at their required job paths."""
     jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
-    routes = [(("linked-issue", "runs-on"), LINKED_ISSUE_ROUTE)]
+    routes: list[tuple[tuple[str, ...], str]] = [
+        (("linked-issue", "runs-on"), LINKED_ISSUE_ROUTE),
+    ]
     routes.extend(
         ((job, "with", field), expected)
         for job in ("lint", "lint-xcsh")
@@ -42,7 +44,8 @@ def route_errors(path: Path) -> list[str]:
     return errors
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Report workflow route mismatches to the container smoke check."""
     try:
         errors = route_errors(WORKFLOW)
     except (KeyError, OSError, TypeError, yaml.YAMLError) as error:
@@ -50,3 +53,7 @@ if __name__ == "__main__":
     if errors:
         message = "\n".join(f"ERROR: {WORKFLOW}: {error}" for error in errors)
         raise SystemExit(message)
+
+
+if __name__ == "__main__":
+    main()
