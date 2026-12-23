@@ -75,7 +75,7 @@ def exchanges(turn):
     return messages, events
 
 
-class AuditCatalogTests(unittest.TestCase):
+class AuditAnswerCatalogTests(unittest.TestCase):
     def test_denied_audit_answer_can_explain_the_missing_attribution(self):
         turn = audit_case("audit-39").turns[1]
         for answer in (
@@ -110,6 +110,8 @@ class AuditCatalogTests(unittest.TestCase):
         assert not matches(clock, "2026-12-21T14:06:00Z")
         assert not matches(clock, "2026-12-20T14:06:59Z")
 
+
+class AuditCatalogTests(unittest.TestCase):
     def test_scoped_supplemental_read_and_runtime_kind_spelling(self):
         turn = audit_case("audit-01").turns[1]
         messages, events = exchanges(turn)
