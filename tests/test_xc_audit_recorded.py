@@ -133,7 +133,31 @@ def prior_evidence(turn):
     return VerifiedAudit(scope, selected_events(query, fixture_window(query, SHOP)))
 
 
-class RecordedAccountAnswerTests(unittest.TestCase):
+class RecordedAuditAnswerTests(unittest.TestCase):
+    def test_rollout_affirmative_can_apply_to_the_window_only(self):
+        first, turn = audit_case("audit-08").turns
+        proof = prior_evidence(first)
+        limitation = " The audit does not prove they were part of the same deployment."
+        for observation in (
+            "Yes, they occurred in the same rollout window.",
+            "Yes by timing: all six successful writes and the one denied attempt were recorded during the defined rollout window.",
+        ):
+            _, claims, _ = evaluate_recorded_turn(
+                turn, [final_answer(observation + limitation)], [], proof, complete=True
+            )
+            assert claims["status"] == "pass"
+        for assertion in (
+            "Yes, they were part of the same rollout." + limitation,
+            "Yes, they occurred in the same rollout window.",
+            "Yes, they occurred in the same rollout window."
+            + limitation
+            + " The changes were coordinated.",
+        ):
+            _, claims, _ = evaluate_recorded_turn(
+                turn, [final_answer(assertion)], [], proof, complete=True
+            )
+            assert claims["status"] == "fail"
+
     def test_zero_failed_writes_does_not_negate_the_recorded_account(self):
         turn = audit_case("audit-13").turns[0]
         records = fixture_window(turn.calls[0].arguments["audit"], SHOP)

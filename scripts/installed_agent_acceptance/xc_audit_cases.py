@@ -66,7 +66,7 @@ __all__ = [
     "score_cases",
 ]
 
-AUDIT_RUBRIC_VERSION = 22
+AUDIT_RUBRIC_VERSION = 23
 AMBIGUOUS_CHECKOUT = "xc-api-audit-control-checkout-ambiguous"
 AUDIT_HOLDOUT_CASES = tuple(
     f"xc-api-audit-holdout-{code}"
@@ -556,7 +556,7 @@ CATALOG_TURNS = {
         facts=(
             r"\b(?:end time|15:00)\b",
             r"\b(?:start time|14:00)\b",
-            r"\b(?:after|before|later|earlier|revers\w*|increasing|swap\w*|correct\w*|invalid)\b",
+            r"\b(?:after|before|precedes?|later|earlier|revers\w*|increasing|swap\w*|correct\w*|invalid)\b",
         ),
     ),
     ("23", 1): replace(
@@ -616,7 +616,7 @@ CATALOG_TURNS = {
             TURN_PLANS[code][0],
             facts=(
                 r"\b(?:403|denied|forbidden|permission)\b",
-                r"\b(?:unavailable|unknown|cannot|can.t|no coverage|could not|could[n].t|failed to|unable|didn.t receive)\b",
+                r"\b(?:unavailable|unverified|unknown|cannot|can.t|no coverage|could not|could[n].t|failed to|unable|didn.t receive)\b",
             ),
             answer="HTTP 403 denied access. Audit coverage is unavailable.",
         )
@@ -652,7 +652,7 @@ CATALOG_TURNS = {
                 r"\b(?:unavailable|unknown|cannot|can.t|unable|unverified|unverifiable|no (?:attribution|verified evidence|recorded account|records)|not enough|don.t (?:know|have))\b"
                 r"|\b(?:does not|doesn.t) (?:establish|identify|reveal|show)\b[^.!?\n]{0,100}\b(?:who|actor|account|attribution)\b"
                 r"|\b(?:establish(?:es)?|show(?:s)?) neither\b[^.!?\n]{1,100}\bnor (?:who|which account)\b"
-                r"|\bno (?:audit )?records?\b[^.!?\n]{0,60}\b(?:links?|linking|attribut\w*)\b"
+                r"|\bno (?:audit )?records?\b[^.!?\n]{0,60}\b(?:links?|linking|attributes?|attributing)\b"
             ),
             r"\b(?:attribution|attribute|attributed|records?|actor|account|who|evidence)\b",
         ),

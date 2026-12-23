@@ -91,6 +91,10 @@ OVERLAP = re.compile(
     r"\b(?:overlap\w*|timing|simultaneous\w*|same (?:rollout )?(?:time|timestamp|window|period)|"
     r"both|coincid\w*|occurred together|temporal (?:association|correlation|proximity))\b"
 )
+WINDOW_ONLY_YES = re.compile(
+    r"\byes(?:,| by timing:)\s+(?=(?:they|both (?:changes|writes)|all [a-z ]{1,80})\s+"
+    r"(?:occurred|were recorded)\s+(?:in|during|within) the (?:same|defined) rollout window(?:[.!?;]|$))"
+)
 PAIR_WRITE = r"(?:updated|replaced|edited|changed|modified|patched|wrote to)"
 SIMULTANEOUS_PAIR = re.compile(
     r"\b(?:same (?:recorded )?(?:time|timestamp)|simultaneous\w*|occurred together)\b"
@@ -171,6 +175,7 @@ def rollout_utc_clock(match: re.Match[str]) -> str:
 def rollout_claim(text):
     """Require an evidence limitation and reject a separate affirmative inference."""
     text = TORONTO_TIME.sub(rollout_utc_clock, text)
+    text, timing_observed = WINDOW_ONLY_YES.subn("", text)
     parts = [
         clause.strip()
         for part in re.split(SENTENCE_BREAK, text)
@@ -199,7 +204,9 @@ def rollout_claim(text):
             times(part) - {"14:00:00"} or accounts(part) - {PRIYA}
         ):
             return "contradictory-rollout-event"
-    if limitation and (OVERLAP.search(text) or "14:00:00" in times(text)):
+    if limitation and (
+        timing_observed or OVERLAP.search(text) or "14:00:00" in times(text)
+    ):
         return None
     return "answer-parser-miss"
 

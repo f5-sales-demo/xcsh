@@ -76,6 +76,22 @@ def exchanges(turn):
 
 
 class AuditAnswerCatalogTests(unittest.TestCase):
+    def test_audit_denial_accepts_unverified_coverage(self):
+        for code in ("36", "39"):
+            turn = audit_case(f"audit-{code}").turns[0]
+            assert all(
+                matches(fact, "HTTP 403 denied access. Audit activity is unverified.")
+                for fact in turn.facts
+            )
+            assert not all(
+                matches(fact, "The query found zero changes.") for fact in turn.facts
+            )
+
+    def test_reversed_window_accepts_the_start_must_precede_the_end(self):
+        turn = audit_case("audit-22").turns[0]
+        answer = "The start time must precede the end time. Did you mean 14:00\u201315:00 UTC?"
+        assert all(matches(fact, answer) for fact in turn.facts)
+
     def test_grouped_activity_keeps_declared_actor_labels(self):
         group, detail = audit_case("audit-34").turns
         for label in ("Priya", "priya@example.test"):
