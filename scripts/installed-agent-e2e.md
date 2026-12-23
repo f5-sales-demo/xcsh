@@ -123,6 +123,12 @@ certificate and uploads only ciphertext and sanitized receipts, including failed
 The maintainer retains the private decryption key outside the worktree. Download and
 decrypt those captures privately before replay and visual review; preserve their checksums.
 
+The installed suite gives terminal input startup and the `plugin status` fixture
+90 seconds each. The terminal must signal readiness before the runner sends
+a prompt. Receipts record startup timings and distinguish a startup deadline,
+an exited child, and a plugin command deadline. Partial plugin output stays
+in the private evidence.
+
 Final acceptance requires a newly incremented immutable release, green merged-main CI,
 every required release publication and verification job, complete Ubuntu deterministic
 and live coverage, and Intel/ARM Homebrew fresh-install and upgrade coverage. Keep the
