@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { jsonFields, mutationUid } from "@f5-sales-demo/pi-resource-management";
 import { CertificateDns, configuredDomain, sameValues } from "../services/certificate-dns";
 import { dnsName } from "../services/certificate-dns-wire";
-import { verifyCertificateTls } from "../services/certificate-tls";
+import { shouldRetryCertificateTls, verifyCertificateTls } from "../services/certificate-tls";
 import { type ContextExecutionSnapshot, captureNextContextExecution } from "../services/context-execution";
 import { XCSHApiClient } from "../services/xcsh-api-client";
 import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME, XCSH_NAMESPACE } from "../services/xcsh-env";
@@ -22,7 +22,7 @@ import { XcApiReadScope } from "./xcsh-api-read-scope";
 
 type Fields = Record<string, unknown>;
 export type Target = NonNullable<ReturnType<typeof namedHttpLoadBalancer>>;
-type Binding = { target: Target; uid: string; domains: string[]; listener: string };
+type Binding = { target: Target; uid: string; domains: string[]; listener: string; publicPort?: number };
 type Admission = { sessionId: string | null; scope: string };
 type Handoff = { binding: Binding; admission: Admission };
 type JobReference = { target: Target; binding?: Binding; admission: Admission };
@@ -56,6 +56,7 @@ type StoredProposal = {
 	created: number;
 	applying?: boolean;
 };
+type CertificateTlsTargets = Awaited<ReturnType<typeof verifyCertificateTls>>;
 export type CertificateResult = {
 	status: Status;
 	target: Target;
@@ -70,7 +71,8 @@ export type CertificateResult = {
 		caa: Awaited<ReturnType<CertificateDnsChecks["caa"]>>[];
 		observations: CertificateDnsChecks["observations"];
 	};
-	tls?: Awaited<ReturnType<typeof verifyCertificateTls>>;
+	tls?: CertificateTlsTargets;
+	tlsHistory?: { elapsedSeconds: number; targets: CertificateTlsTargets }[];
 	proposals?: DnsProposal[];
 	jobId?: string;
 };
@@ -132,7 +134,7 @@ function bind(target: Target, uid: string | undefined, resource: Fields | undefi
 		return;
 	const [domains = [], ...other] = domainLists.map(list => [...new Set(list.map(dnsName))].sort());
 	if (other.some(list => !sameValues(domains, list))) return;
-	return { target, uid, domains, listener: JSON.stringify(canonical(listener)) };
+	return { target, uid, domains, listener: JSON.stringify(canonical(listener)), publicPort: publicPort(resource) };
 }
 
 function publicPort(resource: Fields | undefined) {
@@ -176,6 +178,7 @@ function sameBinding(left: Binding, right: Binding) {
 		left.target.path === right.target.path &&
 		left.uid === right.uid &&
 		left.listener === right.listener &&
+		left.publicPort === right.publicPort &&
 		sameValues(left.domains, right.domains)
 	);
 }
@@ -260,6 +263,14 @@ export function certificateReport(result: CertificateResult) {
 				(row.negativeTtl !== undefined ? ` · SOA negative TTL ${row.negativeTtl}s` : "") +
 				(row.extendedErrors?.length ? ` · EDE ${row.extendedErrors.join(", ")}` : ""), // codespell:ignore ede
 		) ?? []),
+		...(result.tlsHistory?.slice(0, result.tls ? -1 : undefined).map(({ elapsedSeconds, targets }) => {
+			const verified = targets.filter(target => target.status === "verified").length;
+			const reasons = [...new Set(targets.flatMap(target => (target.reason ? [target.reason] : [])))];
+			return (
+				`+${elapsedSeconds}s · Live TLS ${verified}/${targets.length} verified` +
+				(reasons.length ? ` · ${reasons.join(", ")}` : "")
+			);
+		}) ?? []),
 		...(result.tls?.map(
 			row =>
 				`Live TLS ${row.host} · ${row.status}` +
@@ -463,6 +474,7 @@ export class CertificateWorkflow {
 		const bounded = AbortSignal.any([AbortSignal.timeout(budgetMs), ...(signal ? [signal] : [])]);
 		const requests: CertificateResult["requests"] = [];
 		const timeline: CertificateResult["timeline"] = [];
+		const tlsHistory: NonNullable<CertificateResult["tlsHistory"]> = [];
 		let observations = 0;
 		const elapsed = () => Math.max(0, Math.round((this.#now() - start) / 1000));
 		let result: CertificateResult = {
@@ -522,7 +534,15 @@ export class CertificateWorkflow {
 						? (certificate.reason ?? "unknown")
 						: (state ?? `XC HTTP ${status || "unavailable"}`);
 				if (timeline.at(-1)?.state !== stateLabel) timeline.push({ elapsedSeconds: time, state: stateLabel });
-				const base = { target, attempts: observations, elapsedSeconds: time, requests, timeline, certificate };
+				const base = {
+					target,
+					attempts: observations,
+					elapsedSeconds: time,
+					requests,
+					timeline,
+					certificate,
+					tlsHistory: tlsHistory.length ? [...tlsHistory] : undefined,
+				};
 				const verified = bind(target, certificate?.uid, resource);
 				if (
 					reference.binding &&
@@ -536,58 +556,75 @@ export class CertificateWorkflow {
 					return finish();
 				}
 				if (!verified || !certificate || certificate.status === "unknown") {
-					result = {
-						...base,
-						status: "unavailable",
-						next: "Read the named load balancer in the intended XC scope.",
-					};
-					if (!canRetry(status)) return finish();
+					const retryRead = canRetry(status);
+					result =
+						retryRead && result.status === "valid"
+							? {
+									...result,
+									attempts: observations,
+									elapsedSeconds: time,
+									next: "An earlier XC read confirmed issuance. The job will retry the named read before probing TLS.",
+								}
+							: {
+									...base,
+									status: "unavailable",
+									next: "Read the named load balancer in the intended XC scope.",
+								};
+					if (!retryRead) return finish();
 				} else {
 					reference.binding ??= verified;
 					if (certificate.status === "valid") {
-						result = {
-							...base,
-							status: "valid",
-							next: "XC confirmed issuance. Live TLS observations are reported separately.",
-						};
-						result.tls = await (this.deps.tls ?? verifyCertificateTls)(
+						const tls = await (this.deps.tls ?? verifyCertificateTls)(
 							verified.domains,
-							publicPort(resource),
+							verified.publicPort,
 							attempt,
 						).catch(() =>
 							verified.domains.map(host => ({
 								host,
 								status: "skipped" as const,
 								reason: "TLS evidence unavailable within the check budget",
+								retryable: attempt.aborted && !bounded.aborted,
 							})),
 						);
-						return finish();
-					}
-					if (state && (certificateRateLimited.has(state) || certificateErrors.has(state))) {
+						tlsHistory.push({ elapsedSeconds: elapsed(), targets: tls });
+						const retryTls = minutes > 0 && shouldRetryCertificateTls(tls);
 						result = {
 							...base,
-							status: certificateRateLimited.has(state) ? "ca_rate_limit" : "certificate_error",
-							next: certificate.recheck.guidance,
+							status: "valid",
+							tls,
+							tlsHistory: [...tlsHistory],
+							next: retryTls
+								? "XC confirmed issuance. The job will retry public TLS after rechecking the listener."
+								: "XC confirmed issuance. Live TLS observations are reported separately.",
 						};
-						return finish();
-					}
-					result = {
-						...base,
-						status: "pending",
-						next: "Check this job or repeat a named certificate check after XC processes the request.",
-					};
-					if (state && certificateDnsWaiting.has(state)) {
-						const diagnosed = await this.#diagnose(
-							read,
-							verified,
-							admission,
-							certificate,
-							knownIssuer(resource),
-							attempt,
-						).catch(() => undefined);
-						if (diagnosed) result = { ...result, ...diagnosed };
-						else result.next = "XC is waiting for DNS. DNS evidence was unavailable within the check budget.";
-						if (result.status === "dns_action") return finish();
+						if (!retryTls) return finish();
+					} else {
+						if (state && (certificateRateLimited.has(state) || certificateErrors.has(state))) {
+							result = {
+								...base,
+								status: certificateRateLimited.has(state) ? "ca_rate_limit" : "certificate_error",
+								next: certificate.recheck.guidance,
+							};
+							return finish();
+						}
+						result = {
+							...base,
+							status: "pending",
+							next: "Check this job or repeat a named certificate check after XC processes the request.",
+						};
+						if (state && certificateDnsWaiting.has(state)) {
+							const diagnosed = await this.#diagnose(
+								read,
+								verified,
+								admission,
+								certificate,
+								knownIssuer(resource),
+								attempt,
+							).catch(() => undefined);
+							if (diagnosed) result = { ...result, ...diagnosed };
+							else result.next = "XC is waiting for DNS. DNS evidence was unavailable within the check budget.";
+							if (result.status === "dns_action") return finish();
+						}
 					}
 				}
 				if (!minutes) return finish();
@@ -611,6 +648,10 @@ export class CertificateWorkflow {
 				status: "deadline",
 				next: "XC still reported pending issuance. Start a new check when ready.",
 			};
+		if (result.status === "valid") {
+			result.next =
+				"XC confirmed issuance. Public TLS verification remained incomplete at the job deadline. Check the public listener and run a fresh certificate check.";
+		}
 		return finish();
 	}
 

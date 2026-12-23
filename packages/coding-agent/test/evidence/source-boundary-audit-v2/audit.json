@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "ab63c99e412451f52a1833db145d7395a125fb0d",
-  "fingerprint": "24840a82f354c0f3adc3c84fcb64210ee1e23605ce7196d1e6529c395744a745",
+  "revision": "fdc13a50e800c99203069d139724e7d28b9802cc",
+  "fingerprint": "597b5d855a0239dd211bb51d6b96e821da708e415aae8416930fcd2b33dcff96",
   "counts": {
     "total": 279,
     "components": 122,
@@ -13206,6 +13206,7 @@
         "packages/coding-agent/test/xcsh-context-tool.test.ts",
         "packages/coding-agent/test/xcsh-delegated-access.test.ts",
         "packages/tui/test/editor.test.ts",
+        "packages/tui/test/fullscreen-overlay.test.ts",
         "packages/tui/test/loader.test.ts",
         "packages/tui/test/markdown.test.ts",
         "packages/tui/test/select-list.test.ts",
@@ -15296,6 +15297,7 @@
         "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/terminal-restart-pty.test.ts",
+        "packages/coding-agent/test/tls-audit-evidence-intent.test.ts",
         "packages/coding-agent/test/tls-audit-inventory-intent.test.ts",
         "packages/coding-agent/test/tls-audit-upstream.test.ts",
         "packages/coding-agent/test/tool-choice-queue.test.ts",
@@ -20061,7 +20063,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "6d343f8ec3dbdf1c7b10b7ff6d11ca9157468683f05965326100bd0ae60b72be",
+      "sha256": "2b4f2791195c1b7e06670a7e0779f40903981ad508ea341f2280153a4843b293",
       "exports": [
         "CURSOR_MARKER",
         "Component",

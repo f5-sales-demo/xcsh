@@ -4,6 +4,7 @@ import type { SgrMouseEvent } from "../src/mouse";
 import type { Terminal, TerminalAppearance } from "../src/terminal";
 import { type Component, Container, TUI } from "../src/tui";
 import { defaultEditorTheme } from "./test-themes";
+import { VirtualTerminal } from "./virtual-terminal";
 
 class RecordingTerminal implements Terminal {
 	columns = 40;
@@ -257,6 +258,36 @@ it("routes inline mouse reports relative to visible rows after a resize and rest
 		tui.requestRender();
 		await Bun.sleep(0);
 		expect(terminal.writes.join("")).toContain("[?1006l");
+	} finally {
+		tui.stop();
+	}
+});
+
+it("routes the first inline click after startup output when no projection is needed", async () => {
+	const terminal = new VirtualTerminal(40, 8);
+	terminal.write("Retained shell history\r\n" + "Startup output\r\n".repeat(10) + "\x1b[3;1H");
+	await terminal.flush();
+	expect(terminal.getCursorPosition().row).toBe(2);
+
+	const tui = new TUI(terminal);
+	const viewport = Object.assign(new MouseComponent(), {
+		render: () => ["+ Show details"],
+		project: (lines: string[]) => lines,
+		paint: (lines: string[]) => lines,
+		hasMouseCapture: false,
+		cancelInteraction() {},
+	});
+	tui.addChild(viewport);
+	tui.setInlineViewport(viewport, () => true);
+	tui.start(false);
+	try {
+		await Bun.sleep(0);
+		const rows = await terminal.flushAndGetViewport();
+		const row = rows.findIndex(line => line.includes("Show details"));
+		expect(row).toBeGreaterThanOrEqual(0);
+		terminal.sendInput(`\x1b[<0;1;${row + 1}M`);
+		expect(viewport.events.map(event => event.row)).toEqual([0]);
+		expect(terminal.getScrollBuffer()).toContain("Retained shell history");
 	} finally {
 		tui.stop();
 	}

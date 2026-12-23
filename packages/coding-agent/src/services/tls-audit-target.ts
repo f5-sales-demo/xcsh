@@ -370,14 +370,14 @@ function precedingTlsAudit(
 }
 
 export function tlsRemediationIntent(question: string): boolean {
-	const match = /^(?:please\s+)?(?:verify|recheck|check)\s+(?:the\s+)?(?:tls\s+)?remediation(?:\s+again)?\b/i.exec(
-		question.trim(),
-	);
+	const match =
+		/^(?:(?:now|please)\s+)*(?:verify|recheck|check)\s+(?:the\s+)?(?:tls\s+)?remediation(?:\s+again)?\b/i.exec(
+			question.trim(),
+		);
 	if (!match) return false;
 	const rest = question.trim().slice(match[0].length).trim();
-	return (
-		/^[.!?]*$/.test(rest) || statedEvidenceMode(rest) === "configuration" || statedEvidenceMode(rest) === "recorded"
-	);
+	const mode = statedEvidenceMode(rest);
+	return /^(?:live)?[.!?]*$/i.test(rest) || mode === "configuration" || mode === "recorded";
 }
 
 export function tlsRemediationBaseline(question: string, branch: readonly SessionEntry[]): TlsAuditReport | undefined {
@@ -626,9 +626,13 @@ export function barePqcBalancer(question: string): string | undefined {
 	const mode = statedEvidenceMode(rest);
 	if (/^[.!?]*$/.test(rest) || mode === "configuration" || mode === "recorded") return name;
 	const checks = requestedListenerChecks(rest);
+	const joinedChecks = /^[,.!?]?\s*(?:and|also)\s+/i.test(rest) && (checks.headers || checks.mtls);
+	const listenerCheck =
+		/^[.!?]\s+(?:please\s+)?(?:verify|check|confirm)\s+its\s+(?:tls\s+)?(?:certificate|https|hsts|http redirect|mtls)\b/i.test(
+			rest,
+		);
 	if (
-		/^[,.!?]?\s*(?:and|also)\s+/i.test(rest) &&
-		(checks.headers || checks.mtls) &&
+		(joinedChecks || listenerCheck) &&
 		!writesConfiguration(text) &&
 		!/\b(?:origin|upstream|route|pool|or|another|different|compare|versus)\b/i.test(rest) &&
 		!endpointsIn(rest).size
