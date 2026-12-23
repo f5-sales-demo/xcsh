@@ -8,7 +8,8 @@ describe("system prompt command execution", () => {
 	for (const loadingMode of ["eager", "progressive"] as const) {
 		it(`routes local CLI and direct SSH through Bash in ${loadingMode} mode`, async () => {
 			const systemPrompt = await buildSystemPrompt({ loadingMode, toolNames: ["bash", "read"] });
-			expect(systemPrompt).toContain("use Bash to execute it in the requested directory");
+			expect(systemPrompt).toContain("or explicitly requests Bash for a task");
+			expect(systemPrompt).toContain("Wait for the answer before running a command.");
 			expect(systemPrompt).toContain("explain it without executing it");
 			expect(systemPrompt).toContain("any execution error or nonzero status");
 			expect(systemPrompt).toContain("Use the Bash tool and the installed OpenSSH client");
