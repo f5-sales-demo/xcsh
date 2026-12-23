@@ -723,8 +723,12 @@ export async function runRpcMode(session: AgentSession): Promise<never> {
 			// =================================================================
 
 			case "set_model_family": {
-				await session.setModelFamily(command.family);
-				return success(id, "set_model_family", { family: session.modelFamily });
+				try {
+					await session.setModelFamily(command.family);
+					return success(id, command.type, { family: session.modelFamily });
+				} catch (cause) {
+					return error(id, command.type, cause instanceof Error ? cause.message : String(cause));
+				}
 			}
 
 			case "get_available_model_families":

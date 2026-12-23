@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "ab70575431ff6c100fa3033940feba665b39d228",
-  "fingerprint": "3b23802ec8d9c4bea48fff51760b430b98f40fc997021a3355a83b2d233b313b",
+  "revision": "7605a7a7ec4e2eef17db45725b6c5bfe4837266c",
+  "fingerprint": "085b6440aeac9b9ff6f052becf899261f945ff5f16777d282ecafab9c1c91e28",
   "counts": {
     "total": 279,
     "components": 122,
@@ -558,6 +558,7 @@
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/lm-studio-fix.test.ts",
         "packages/coding-agent/test/machine-profile.test.ts",
+        "packages/coding-agent/test/main-extension-model.test.ts",
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/map-tile-cache.test.ts",
         "packages/coding-agent/test/marketplace-presentation.test.ts",
@@ -9993,7 +9994,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "5ac31798411f8998678a107c86cd033c004678eab4fa1403c5d51c3b917c7518",
+      "sha256": "2fdd2b0c46eb40315cb464aac5fb3caf4f8dce715a33982ee7bb127e37a27c50",
       "exports": [
         "PendingExtensionRequest",
         "requestRpcEditor",
