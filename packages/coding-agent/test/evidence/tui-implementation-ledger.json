@@ -3423,6 +3423,65 @@
     },
     {
       "surface": {
+        "id": "/inventory",
+        "kind": "command",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts"
+      },
+      "status": "in-progress",
+      "adapter": "Direct namespace-scoped HTTP load balancer inventory.",
+      "reviewPolicy": "Read-only XC GETs require one authorized namespace. Column choices change local display.",
+      "states": [
+        "collection",
+        "partial coverage",
+        "verified empty",
+        "cancelled"
+      ],
+      "tests": [
+        "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
+        "packages/coding-agent/test/holmes-intent.test.ts"
+      ],
+      "persistence": [
+        "Projected rows and column selections stay in their branch-scoped transcript card."
+      ],
+      "captures": [
+        "Issue #6591 tracks signed candidate and installed Homebrew acceptance."
+      ],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": []
+    },
+    {
+      "surface": {
+        "id": "/inventory <arguments>",
+        "kind": "typed-arguments",
+        "parent": "/inventory",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts"
+      },
+      "status": "in-progress",
+      "adapter": "Accept a namespace and page size or open columns and full values.",
+      "reviewPolicy": "Read-only XC GETs require one authorized namespace. Column choices change local display.",
+      "states": [
+        "namespace",
+        "page size",
+        "columns",
+        "details"
+      ],
+      "tests": [
+        "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
+        "packages/coding-agent/test/holmes-intent.test.ts"
+      ],
+      "persistence": [
+        "Projected rows and column selections stay in their branch-scoped transcript card."
+      ],
+      "captures": [
+        "Issue #6591 tracks signed candidate and installed Homebrew acceptance."
+      ],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": []
+    },
+    {
+      "surface": {
         "id": "/jobs",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
@@ -10761,6 +10820,66 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/inventory-card.ts",
+        "kind": "component",
+        "source": "packages/coding-agent/src/modes/components/inventory-card.ts"
+      },
+      "status": "in-progress",
+      "adapter": "Use the shared table renderer and labeled narrow records.",
+      "reviewPolicy": "Read-only XC GETs require one authorized namespace. Column choices change local display.",
+      "states": [
+        "wide",
+        "narrow",
+        "page",
+        "details"
+      ],
+      "tests": [
+        "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
+        "packages/coding-agent/test/holmes-intent.test.ts"
+      ],
+      "persistence": [
+        "Projected rows and column selections stay in their branch-scoped transcript card."
+      ],
+      "captures": [
+        "Issue #6591 tracks signed candidate and installed Homebrew acceptance."
+      ],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": []
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/inventory-columns.ts",
+        "kind": "component",
+        "source": "packages/coding-agent/src/modes/components/inventory-columns.ts"
+      },
+      "status": "in-progress",
+      "adapter": "Use the shared selector frame to search schema paths and apply selected columns.",
+      "reviewPolicy": "Read-only XC GETs require one authorized namespace. Column choices change local display.",
+      "states": [
+        "all",
+        "selected",
+        "search",
+        "restore defaults",
+        "apply",
+        "cancel"
+      ],
+      "tests": [
+        "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
+        "packages/coding-agent/test/holmes-intent.test.ts"
+      ],
+      "persistence": [
+        "Projected rows and column selections stay in their branch-scoped transcript card."
+      ],
+      "captures": [
+        "Issue #6591 tracks signed candidate and installed Homebrew acceptance."
+      ],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": []
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/keybinding-hints.ts",
         "source": "packages/coding-agent/src/modes/components/keybinding-hints.ts",
         "kind": "component"
@@ -16524,6 +16643,36 @@
         "Ownership: reviewed-mutation-adapter; domain: core; direct tests: 1.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
       ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/slash-commands/inventory.ts",
+        "kind": "integration",
+        "source": "packages/coding-agent/src/slash-commands/inventory.ts"
+      },
+      "status": "in-progress",
+      "adapter": "Connect the command and card controls to the scoped session inventory.",
+      "reviewPolicy": "Read-only XC GETs require one authorized namespace. Column choices change local display.",
+      "states": [
+        "list",
+        "picker",
+        "full values",
+        "paging",
+        "context changed"
+      ],
+      "tests": [
+        "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
+        "packages/coding-agent/test/holmes-intent.test.ts"
+      ],
+      "persistence": [
+        "Projected rows and column selections stay in their branch-scoped transcript card."
+      ],
+      "captures": [
+        "Issue #6591 tracks signed candidate and installed Homebrew acceptance."
+      ],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": []
     },
     {
       "surface": {
