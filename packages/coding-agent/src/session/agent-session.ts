@@ -31,6 +31,7 @@ import {
 	captureXcshToolExecution,
 	contextExecutionScope,
 	currentContextExecution,
+	isUnchangedConsoleExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
 import { admitTenantQuotaIntent } from "../services/tenant-quotas";
@@ -5452,17 +5453,23 @@ export class AgentSession {
 			const clarification = holmes?.plan.missing === "namespace" ? holmes.plan : undefined;
 			const clarificationText = clarification && holmesNamespaceQuestion(clarification);
 			let publishedClarification = false;
-			const preparedResponse = portRecap
-				? () => (this.#isPromptCurrent(generation) && !options?.signal?.aborted ? portRecap : undefined)
-				: tlsReviewRequested && !tlsReview
-					? () => "There is no recorded TLS audit evidence in the current XC context to review."
-					: clarificationText && holmes
-						? () => {
-								if (!holmes.isCurrent()) return;
-								publishedClarification = true;
-								return clarificationText;
-							}
-						: undefined;
+			const preparedResponse =
+				portRecap && execution
+					? () =>
+							this.#isPromptCurrent(generation) &&
+							!options?.signal?.aborted &&
+							isUnchangedConsoleExecution(this.settings, execution)
+								? portRecap
+								: undefined
+					: tlsReviewRequested && !tlsReview
+						? () => "There is no recorded TLS audit evidence in the current XC context to review."
+						: clarificationText && holmes
+							? () => {
+									if (!holmes.isCurrent()) return;
+									publishedClarification = true;
+									return clarificationText;
+								}
+							: undefined;
 			const preparedCallsOnChat = nativeRead?.name === "tls_audit" || nativeRead?.name === "xcsh_api";
 			const agentPromptOptions =
 				preparedResponse ||
