@@ -214,6 +214,33 @@ it("groups all-namespace inventory into separate tables with populated fields pe
 	expect(current).not.toContain("│ Namespace");
 });
 
+it("preserves the authenticated username as a Creator ID and masks credential values", () => {
+	const username = "operator@example.test";
+	const token = "fixture-auth-secret";
+	const response = {
+		status: 200,
+		body: {
+			items: [
+				{ name: "alpha", description: username, system_metadata: { creator_id: username } },
+				{ name: "beta", description: token, system_metadata: { creator_id: token } },
+				{ name: "gamma", system_metadata: { creator_id: "other-operator@example.test" } },
+			],
+		},
+	};
+	const query = { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name", "description", "creatorId"] };
+	const result = readConsoleCollection(
+		response,
+		query,
+		{ namespace: "demo", secrets: [username, token], contextUsername: username },
+		signal,
+	);
+	expect(result.rows).toEqual([
+		["alpha", "[Redacted]", username],
+		["beta", "[Redacted]", "[Redacted]"],
+		["gamma", null, "other-operator@example.test"],
+	]);
+});
+
 it("requests system metadata only when projecting a system metadata column", async () => {
 	const requests: URL[] = [];
 	const settings = Settings.isolated({});

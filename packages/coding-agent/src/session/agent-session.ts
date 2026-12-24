@@ -5348,15 +5348,26 @@ export class AgentSession {
 				if (!allNamespaces && !query.namespace && tenantId && route.reader?.kind !== "namespaces")
 					await client.readNamespaceInventory(signal);
 				checkCurrent();
-				const secrets = Object.entries(execution.environment)
-					.filter(([key]) => key === "XCSH_API_TOKEN" || execution.sensitiveKeys.includes(key))
-					.map(([, value]) => value);
+				const sensitive = Object.entries(execution.environment).filter(
+					([key]) => key === "XCSH_API_TOKEN" || execution.sensitiveKeys.includes(key),
+				);
+				const secrets = sensitive.map(([, value]) => value);
+				const username = execution.environment.XCSH_USERNAME;
+				const contextUsername = sensitive.some(([key, value]) => key !== "XCSH_USERNAME" && value === username)
+					? undefined
+					: username;
 				const readRoute = (name: string, discoveredTenantId?: string) =>
 					readConsoleInventoryRoute(
 						route,
 						{ ...query, namespace: name },
 						client,
-						{ namespace: name, tenant, tenantId: tenantId ?? discoveredTenantId ?? namespace?.tenantId, secrets },
+						{
+							namespace: name,
+							tenant,
+							tenantId: tenantId ?? discoveredTenantId ?? namespace?.tenantId,
+							secrets,
+							contextUsername,
+						},
 						this.settings,
 						execution,
 						signal,

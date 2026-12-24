@@ -168,6 +168,7 @@ export interface InventorySubject {
 	tenantId?: string;
 	namespace?: string;
 	secrets?: readonly string[];
+	contextUsername?: string;
 }
 
 export interface InventoryResponse {
@@ -202,12 +203,17 @@ export function projectConsoleRows(
 	query: InventoryQuery,
 	incomplete: boolean,
 	secrets: readonly string[] = [],
+	contextUsername?: string,
 ): InventoryResults {
-	const clean = (value: unknown) => {
+	const clean = (value: unknown, id: string) => {
 		if (typeof value === "number" && Number.isFinite(value)) return String(value);
 		if (typeof value !== "string") return null;
 		let text = value;
-		for (const secret of secrets) if (secret) text = text.replaceAll(secret, "[Redacted]");
+		for (const secret of secrets) {
+			// Creator IDs contain account names, including the context username.
+			if (secret && !(id === "creatorId" && secret === contextUsername))
+				text = text.replaceAll(secret, "[Redacted]");
+		}
 		return safeApiText(text).slice(0, 4000);
 	};
 	const name = query.filters.name?.toLowerCase();
@@ -219,7 +225,7 @@ export function projectConsoleRows(
 		})
 		.sort((a, b) => String(a.name).localeCompare(String(b.name), "en"));
 	return {
-		rows: matches.map(row => query.columns.map(id => clean(row[id]))),
+		rows: matches.map(row => query.columns.map(id => clean(row[id], id))),
 		matched: matches.length,
 		examined: input.length,
 		unclassified: 0,
@@ -284,5 +290,5 @@ export function readConsoleCollection(
 		body.partial === true ||
 		(typeof body.total_count === "number" && body.total_count !== rows.length) ||
 		(body.errors != null && (!Array.isArray(body.errors) || body.errors.length > 0));
-	return projectConsoleRows(rows, query, incomplete, scope.secrets);
+	return projectConsoleRows(rows, query, incomplete, scope.secrets, scope.contextUsername);
 }
