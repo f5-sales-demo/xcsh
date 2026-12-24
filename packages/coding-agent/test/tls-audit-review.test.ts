@@ -261,6 +261,12 @@ for (const capability of ["agent", "chat"] as const) {
 			manager.appendMessage(assistant(model, [{ type: "text", text: "Release work is pending." }], "stop"));
 			expect(prepareTlsAuditStatus("What remains?", manager.getBranch(), report.configurationScope)).toBeUndefined();
 
+			manager.appendContextChange("example-corp", "example-corp", "demo-app");
+			appendAudit({ ...report, inventoryBatch: undefined, live: [] }, "call_assessed");
+			expect(prepareTlsAuditStatus("What remains?", manager.getBranch(), report.configurationScope)).toBe(
+				"Namespace demo-app · Configuration only. 20 listener authorities need live TLS and hybrid PQC checks. No new checks ran.",
+			);
+
 			expect(fetch).not.toHaveBeenCalled();
 			expect(resolve).not.toHaveBeenCalled();
 			expect(probe).not.toHaveBeenCalled();

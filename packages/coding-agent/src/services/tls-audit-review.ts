@@ -99,7 +99,15 @@ function tlsAuditStatus(report: TlsAuditReport): string {
 		unresolved = authorities.filter(
 			row => row.state === "Unresolved" || (row.state === "Observed" && row.verdict === "unverified"),
 		).length;
-		if (!live.length && !report.inventoryBatch) notes.push("Live TLS and hybrid PQC remain unchecked.");
+		if (!live.length && !report.inventoryBatch) {
+			const listeners = unchecked === 1 ? "listener authority needs" : "listener authorities need";
+			notes.push(
+				unchecked
+					? `Configuration only. ${unchecked} ${listeners} live TLS and hybrid PQC checks.`
+					: "Configuration only. Live TLS and hybrid PQC remain unchecked.",
+			);
+			unchecked = 0;
+		}
 		if (
 			inventory.coverage !== "observed" ||
 			inventory.gaps.length ||
