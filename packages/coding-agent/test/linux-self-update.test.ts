@@ -62,6 +62,41 @@ describe("Linux standalone self-update integrity", () => {
 	});
 
 	it.each([
+		["GH_TOKEN", "fixture-gh-token", "fixture-github-token", "Bearer fixture-gh-token"],
+		["GITHUB_TOKEN", undefined, "fixture-github-token", "Bearer fixture-github-token"],
+		["anonymous", undefined, undefined, null],
+	])("uses %s for the fixed GitHub metadata requests", async (_name, ghToken, githubToken, authorization) => {
+		const previous = { GH_TOKEN: process.env.GH_TOKEN, GITHUB_TOKEN: process.env.GITHUB_TOKEN };
+		const environment = { GH_TOKEN: ghToken, GITHUB_TOKEN: githubToken };
+		const keys = ["GH_TOKEN", "GITHUB_TOKEN"] as const;
+		const h = harness();
+		try {
+			for (const key of keys) {
+				const value = environment[key];
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+			await replaceStandaloneExecutable(version, {
+				...h.options,
+				fetchImpl: async (input, init) => {
+					if (new Headers(init?.headers).get("authorization") !== authorization)
+						return new Response(null, { status: 403 });
+					expect(init?.redirect).toBe("error");
+					return h.options.fetchImpl(input);
+				},
+			});
+			expect(h.requests).toHaveLength(2);
+			expect(h.executions).toHaveLength(1);
+		} finally {
+			for (const key of keys) {
+				const value = previous[key];
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		}
+	});
+
+	it.each([
 		["mutable", { ...release, immutable: false }],
 		["draft", { ...release, draft: true }],
 		["prerelease", { ...release, prerelease: true }],
