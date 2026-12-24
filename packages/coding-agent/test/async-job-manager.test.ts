@@ -33,6 +33,28 @@ describe("AsyncJobManager", () => {
 		expect(manager.getJob(jobId)?.status).toBe("completed");
 	});
 
+	test("delivers an independent outcome while an earlier receipt waits for retry", async () => {
+		const firstAttempt = Promise.withResolvers<void>();
+		const deliveries: string[] = [];
+		const manager = new AsyncJobManager({
+			onJobComplete: id => {
+				deliveries.push(id);
+				if (deliveries.length !== 1) return;
+				firstAttempt.resolve();
+				throw new Error("Temporary fixture receipt failure");
+			},
+		});
+		try {
+			const first = manager.register("telemetry", "first", async () => "first result");
+			await firstAttempt.promise;
+			const second = manager.register("telemetry", "second", async () => "second result");
+			await manager.drainDeliveries({ timeoutMs: 2_000 });
+			expect(deliveries).toEqual([first, second, first]);
+		} finally {
+			await manager.dispose();
+		}
+	});
+
 	test("swallows progress callback errors without failing the job", async () => {
 		const completions: Array<{ jobId: string; text: string }> = [];
 		const manager = new AsyncJobManager({

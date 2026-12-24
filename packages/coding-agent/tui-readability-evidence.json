@@ -131,6 +131,16 @@
       "6dddd877",
       "d847ab61"
     ],
+    "packages/coding-agent/src/modes/components/background-jobs.ts": [
+      "846f1d81",
+      "6d7287d7",
+      "5c50db02",
+      "99c27a5b",
+      "50019006",
+      "0ae7002b",
+      "a029807a",
+      "d882346f"
+    ],
     "packages/coding-agent/src/modes/components/btw-panel.ts": [
       "a575bef8",
       "f298befd",
@@ -472,14 +482,14 @@
       "494d8e41"
     ],
     "packages/coding-agent/src/modes/components/status-line.ts": [
-      "beeb2d42",
-      "59d7a6c7",
-      "5c860e3d",
-      "fa1d9e09",
-      "f1133ca0",
-      "e36b3bfe",
-      "8b40c0b7",
-      "69edda92"
+      "9819a685",
+      "9bac975a",
+      "67fd7e3c",
+      "57b01174",
+      "981f1a6d",
+      "51fa1ef9",
+      "c281c098",
+      "256639b0"
     ],
     "packages/coding-agent/src/modes/components/tenant-quota-report.ts": [
       "8e243dcd",
@@ -1223,6 +1233,18 @@
       "file": "packages/coding-agent/src/modes/components/async-question.ts",
       "line": 117,
       "sink": "selectorFrame",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/background-jobs.ts",
+      "line": 29,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/background-jobs.ts",
+      "line": 36,
+      "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
@@ -2151,7 +2173,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/status-line.ts",
-      "line": 724,
+      "line": 713,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

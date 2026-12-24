@@ -101,6 +101,9 @@ export class EventController {
 		this.ctx.updateEditorTopBorder();
 
 		switch (event.type) {
+			case "async_job_update":
+				this.ctx.ui.requestRender();
+				break;
 			case "interaction": {
 				const recap = event.event.presentation;
 				if (!recap) break;

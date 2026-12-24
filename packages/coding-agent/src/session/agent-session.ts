@@ -283,6 +283,7 @@ import { DEFAULT_PRUNE_CONFIG, pruneToolOutputs } from "./compaction/pruning";
 import { requestsContextActivation } from "./context-selection-intent";
 import { finalAnswerText } from "./final-answer";
 import {
+	BACKGROUND_OUTCOME_PREFIX,
 	type BashExecutionMessage,
 	type CompactionSummaryMessage,
 	type CustomMessage,
@@ -413,7 +414,10 @@ interface AgentSessionEventSubscription {
 	listener: AgentSessionEventListener;
 	waitForTurnSettlement: boolean;
 }
-export type AsyncJobSnapshotItem = Pick<AsyncJob, "id" | "type" | "status" | "label" | "startTime">;
+export type AsyncJobSnapshotItem = Pick<
+	AsyncJob,
+	"id" | "type" | "status" | "label" | "startTime" | "settledAt" | "progress"
+>;
 
 export interface AsyncJobSnapshot {
 	running: AsyncJobSnapshotItem[];
@@ -1525,61 +1529,86 @@ export class AgentSession {
 
 	getAsyncJobSnapshot(options?: { recentLimit?: number }): AsyncJobSnapshot | null {
 		if (!this.#asyncJobManager) return null;
-		const running = this.#asyncJobManager.getRunningJobs().map(job => ({
-			id: job.id,
-			type: job.type,
-			status: job.status,
-			label: job.label,
-			startTime: job.startTime,
-		}));
-		const recent = this.#asyncJobManager.getRecentJobs(options?.recentLimit ?? 5).map(job => ({
-			id: job.id,
-			type: job.type,
-			status: job.status,
-			label: job.label,
-			startTime: job.startTime,
-		}));
-		return { running, recent };
+		const summarize = ({
+			id,
+			type,
+			status,
+			label,
+			startTime,
+			settledAt,
+			progress,
+		}: AsyncJob): AsyncJobSnapshotItem => ({
+			id,
+			type,
+			status,
+			label,
+			startTime,
+			settledAt,
+			progress,
+		});
+		return {
+			running: this.#asyncJobManager.getRunningJobs().map(summarize),
+			recent:
+				options?.recentLimit === 0
+					? []
+					: this.#asyncJobManager.getRecentJobs(options?.recentLimit ?? 5).map(summarize),
+		};
 	}
 
 	stopSessionJobs(id?: string): string[] {
 		const manager = this.#asyncJobManager;
-		const jobs =
-			manager
-				?.getRunningJobs()
-				.filter(job =>
-					id ? job.id === id && (job.type === "terminal" || job.type === "telemetry") : job.type === "terminal",
-				) ?? [];
+		const jobs = manager?.getRunningJobs().filter(job => (id ? job.id === id : job.type === "terminal")) ?? [];
 		return jobs.filter(job => manager?.cancel(job.id)).map(job => job.id);
 	}
 
 	#publishedBackgroundOutcomes = new WeakSet<AsyncJob>();
+	#pendingWatchOutcomes = new Map<AsyncJob, string>();
+
+	/** Add a settled watch to the next provider request without changing conversation history. */
+	takeBackgroundOutcomes(): string[] {
+		const outcomes: string[] = [];
+		for (const [job, outcome] of this.#pendingWatchOutcomes) {
+			if (
+				!this.isSessionChanging &&
+				!this.isDisposing &&
+				this.#asyncJobManager?.isAccessible(job) &&
+				!this.#asyncJobManager.isOutcomeAcknowledged(job)
+			)
+				outcomes.push(outcome);
+		}
+		this.#pendingWatchOutcomes.clear();
+		return outcomes;
+	}
 
 	/** Display and persist asynchronously observed outcomes without starting a model turn. */
 	async recordBackgroundOutcome(job: AsyncJob, outcome: string): Promise<void> {
 		if (job.ownerId !== this.sessionId || this.#publishedBackgroundOutcomes.has(job)) return;
-		const customType = `async-result-${job.id}`;
+		const customType = `${BACKGROUND_OUTCOME_PREFIX}${job.id}`;
 		const existing = this.sessionManager
 			.getBranch()
 			.find(entry => entry.type === "custom_message" && entry.customType === customType);
+		const scopeChanged = job.isCurrent?.() === false;
 		const timestamp = existing ? Date.parse(existing.timestamp) : Date.now();
-		const details = { jobId: job.id, type: job.type, status: job.status, ...job.resultDetails };
+		const content = scopeChanged ? `${job.id} · Telemetry watch stopped because the XC scope changed.` : outcome;
+		const resultDetails = job.status === "cancelled" && job.type === "certificate" ? undefined : job.resultDetails;
+		const details = scopeChanged
+			? { jobId: job.id, type: job.type, status: "cancelled", watch: { status: "scope_changed" } }
+			: { jobId: job.id, type: job.type, status: job.status, ...resultDetails };
 		if (!existing)
-			this.sessionManager.appendCustomMessageEntry(customType, outcome, true, details, "agent", timestamp);
+			this.sessionManager.appendCustomMessageEntry(customType, content, true, details, "agent", timestamp);
+		if (!existing && job.type === "telemetry" && !scopeChanged && !this.isSessionChanging && !this.isDisposing) {
+			for (const pending of this.#pendingWatchOutcomes.keys()) {
+				if (!this.#asyncJobManager?.isAccessible(pending)) this.#pendingWatchOutcomes.delete(pending);
+			}
+			if (!this.#asyncJobManager?.isOutcomeAcknowledged(job)) this.#pendingWatchOutcomes.set(job, content);
+		}
 		await this.sessionManager.flush();
 		if (job.ownerId !== this.sessionId || this.#publishedBackgroundOutcomes.has(job)) return;
 		this.#publishedBackgroundOutcomes.add(job);
+		if (!scopeChanged && job.isCurrent?.() === false) return;
 		await this.#emitSessionEvent({
 			type: "message_start",
-			message: {
-				role: "custom",
-				customType,
-				content: outcome,
-				details,
-				display: true,
-				attribution: "agent",
-				timestamp,
-			},
+			message: { role: "custom", customType, content, details, display: true, attribution: "agent", timestamp },
 		});
 	}
 
@@ -1590,8 +1619,11 @@ export class AgentSession {
 	#notifiedCancelledJobs = new WeakSet<AsyncJob>();
 	/** Persist cancellation as an execution fact, without submitting another model prompt. */
 	async recordCancelledAsyncJob(job: AsyncJob): Promise<void> {
-		if (job.type === "terminal" || job.type === "telemetry") {
-			const result = job.resultText ?? `Background ${job.type} job ${job.id} cancelled.`;
+		if (job.type === "terminal" || job.type === "telemetry" || job.type === "certificate" || job.type === "task") {
+			const result =
+				job.type === "certificate"
+					? `Stopped certificate observation ${job.id}. XC handles certificate issuance independently.`
+					: (job.resultText ?? `Background ${job.type} job ${job.id} cancelled.`);
 			await this.recordBackgroundOutcome(job, job.type === "telemetry" ? `${job.id} · ${result}` : result);
 			return;
 		}
@@ -3450,6 +3482,7 @@ export class AgentSession {
 	}
 
 	async #settleBackgroundJobsForTransition(): Promise<void> {
+		this.#pendingWatchOutcomes.clear();
 		const manager = this.#asyncJobManager;
 		if (!manager) return;
 		manager.acknowledgeDeliveries([

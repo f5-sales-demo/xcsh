@@ -34,6 +34,37 @@ PROMPTS = pathlib.Path(__file__).resolve().parents[2] / (
     "packages/coding-agent/test/fixtures/background-poll/prompts.json"
 )
 
+NAMED_LOAD_BALANCER = (
+    f"/api/config/namespaces/{NAMESPACE}/http_loadbalancers/{BALANCER}"
+)
+WATCH_OUTCOME_MARKER = "Background watch outcomes from xcsh."
+CONCURRENT_CASES = {"I02", "I03", "I04"}
+HELD_READ_CASES = {"I05", "I06", "I07"}
+INTEGRATION_WATCHES = {
+    "I01": {"source": "both", "access": ["empty", "match"], "security": ["match"]},
+    "I02": {"source": "access", "matchAtMs": 8_000, "budgetMs": 20_000},
+    "I03": {"source": "access", "matchAtMs": 15_000, "budgetMs": 25_000},
+    "I04": {"source": "access", "matchAtMs": 8_000, "budgetMs": 20_000},
+    "I05": {"source": "access", "access": ["match"], "budgetMs": 30_000},
+    "I06": {
+        "source": "both",
+        "access": ["match"],
+        "security": ["match"],
+        "budgetMs": 30_000,
+    },
+    "I07": {"source": "access", "access": ["match"], "budgetMs": 45_000},
+    "I08": {"source": "access", "initialDelayMs": 12_000, "budgetMs": 20_000},
+    "I09": {
+        "source": "both",
+        "access": ["empty", "partial"],
+        "security": ["empty", "503"],
+        "budgetMs": 2_700,
+    },
+    "I10": {"source": "access", "matchAtMs": 3_500, "budgetMs": 10_000},
+    "I11": {"source": "access", "matchAtMs": 12_000, "budgetMs": 25_000},
+    "I12": {"source": "access", "matchAtMs": 1_500},
+}
+
 
 WATCH_CASES = {
     "D05",
@@ -82,6 +113,12 @@ def load_cases() -> dict[str, Json]:
     }
 
 
+def load_integration_cases() -> dict[str, Json]:
+    """Read frozen development scenarios without opening the holdout partition."""
+    cases = json.loads(PROMPTS.with_name("integration-development.json").read_text())
+    return {case["id"]: case for case in cases if case["id"] in INTEGRATION_WATCHES}
+
+
 @dataclass
 class PollReplay:
     """Keep per-replay clock and job handles together."""
@@ -101,14 +138,19 @@ class PollFixture(Fixture):
         self, private: pathlib.Path, tls: pathlib.Path, scope: str, case: str
     ) -> None:
         """Create a fresh backend, provider, and receipt for one installed replay."""
+        general_context = scope == "general" and case in INTEGRATION_WATCHES
+        scenario = (
+            "explicit"
+            if scope == "tenant"
+            else ("saved-general" if general_context else "no-context")
+        )
         super().__init__(
-            private,
-            tls,
-            "explicit" if scope == "tenant" else "no-context",
-            shared_profiles=scope == "tenant",
+            private, tls, scenario, shared_profiles=scope == "tenant" or general_context
         )
         self.case = case
-        self.spec = load_cases().get(case, {}).get("fixture", {})
+        self.spec = INTEGRATION_WATCHES.get(case) or load_cases().get(case, {}).get(
+            "fixture", {}
+        )
         self.replay = PollReplay()
         self.reads: list[Json] = []
         self.read_lock = threading.Lock()
@@ -116,6 +158,13 @@ class PollFixture(Fixture):
         self.schemas: list[Json] = []
         self.actions: list[Json] = []
         self.answers: list[str] = []
+        self.named_reads: list[Json] = []
+        self.other_job: str | None = None
+        self.trace_reads: list[str] = []
+        self.task_started = threading.Event()
+        self.release_task = threading.Event()
+        self.late_request = threading.Event()
+        self.release_late_request = threading.Event()
 
     def elapsed(self) -> int:
         """Measure elapsed time from the prompt's admission on the fixture clock."""
@@ -145,7 +194,11 @@ class PollFixture(Fixture):
                     else {"requestId": REQUEST}
                 ),
                 "source": self.spec.get("source", "both"),
-                "mode": "background" if self.case in BACKGROUND_CASES else "foreground",
+                "mode": (
+                    "background"
+                    if self.case in BACKGROUND_CASES or self.case in INTEGRATION_WATCHES
+                    else "foreground"
+                ),
                 **({"match": "any"} if self.case == "H02" else {}),
                 **(
                     {
@@ -154,7 +207,7 @@ class PollFixture(Fixture):
                             "budgetMs", 15_000 if self.case == "D12" else 5_000
                         ),
                     }
-                    if self.case != "D11"
+                    if self.case not in {"D11", "I01"}
                     else {}
                 ),
                 **(
@@ -169,18 +222,57 @@ class PollFixture(Fixture):
         self, event: Json, payload: object = None
     ) -> FixtureResponse | None:
         """Dispatch only namespace discovery and the two exact telemetry endpoints."""
-        path = event["path"]
+        path = event["path"].split("?", 1)[0]
+        if self.case == "I07":
+            if path == "/api/web/namespaces/system/managed_tenants_by_user":
+                return HTTPStatus.OK, {
+                    "access_config": [{"name": "alpha-id", "link": {"name": "alpha"}}]
+                }
+            path = path.removeprefix("/managed_tenant/alpha")
         if event["method"] in ("GET", "HEAD"):
-            return self.read_resource(path)
+            return (
+                self.read_named_load_balancer(path, event["credentialMatches"])
+                if path == NAMED_LOAD_BALANCER
+                else self.read_resource(path)
+            )
         route = ROUTES.get(path)
         if event["method"] != "POST" or route is None or not isinstance(payload, dict):
             return None
         if not event["credentialMatches"]:
             return HTTPStatus.UNAUTHORIZED, {}
         source, collection = route
+        if self.case == "I11" and "vh_name" not in payload.get("query", ""):
+            self.trace_reads.append(source)
+            return HTTPStatus.OK, {collection: [], "total_hits": 0}
+        if self.case in HELD_READ_CASES:
+            self.late_request.set()
+            require(
+                self.release_late_request.wait(20),
+                "The driver did not release the held telemetry response",
+            )
         with self.read_lock:
             started = self.reads[0]["at"] if self.reads else time.monotonic()
             return self.telemetry_response(source, collection, payload, started)
+
+    def read_named_load_balancer(
+        self, path: str, credential_matches: bool
+    ) -> FixtureResponse:
+        """Return only the selected synthetic certificate and load balancer."""
+        self.named_reads.append({"path": path, "credentialMatches": credential_matches})
+        if not credential_matches:
+            return HTTPStatus.UNAUTHORIZED, {}
+        return HTTPStatus.OK, {
+            "metadata": {
+                "name": BALANCER,
+                "namespace": NAMESPACE,
+                "uid": "fixture-lb-uid",
+            },
+            "spec": {
+                "domains": ["fixture.invalid"],
+                "https_auto_cert": {"port": 443},
+                "cert_state": "AutoCertStarted",
+            },
+        }
 
     def read_resource(self, path: str) -> FixtureResponse | None:
         """Serve the fixture namespace catalog and optional local readiness."""
@@ -254,15 +346,34 @@ class PollFixture(Fixture):
             tool["name"]: tool.get("input_schema") for tool in body.get("tools", [])
         }
         messages = body.get("messages", [])
-        results = (
-            [
-                text_content(block)
-                for block in messages[-1].get("content", [])
-                if block.get("type") == "tool_result"
-            ]
-            if messages and isinstance(messages[-1].get("content"), list)
-            else []
-        )
+        if self.case == "I03" and "submit_result" in tools:
+            self.task_started.set()
+            require(self.release_task.wait(25), "Background task was never released")
+            return message_events(
+                body["model"],
+                name="submit_result",
+                arguments={
+                    "result": {"data": {"summary": "FIXTURE_BACKGROUND_TASK_DONE"}}
+                },
+            )
+        active_messages = []
+        for message in reversed(messages):
+            if message.get("role") == "assistant":
+                break
+            active_messages.insert(0, message)
+        results = [
+            text_content(block)
+            for message in active_messages
+            for block in (
+                message["content"] if isinstance(message.get("content"), list) else []
+            )
+            if block.get("type") == "tool_result"
+        ]
+        watch_outcomes = [
+            text
+            for message in messages
+            if (text := text_content(message)).startswith(WATCH_OUTCOME_MARKER)
+        ]
         self.schemas.append(
             {
                 "phase": self.replay.phase,
@@ -272,9 +383,16 @@ class PollFixture(Fixture):
                 "bashYield": "yield_time_ms"
                 in (tools.get("bash") or {}).get("properties", {}),
                 "results": results,
+                "watchOutcomes": watch_outcomes,
             }
         )
 
+        if self.case == "I03" and any(
+            "FIXTURE_BACKGROUND_TASK_DONE" in text_content(message)
+            for message in messages
+        ):
+            self.answers.append("FIXTURE_TASK_FOLLOWUP")
+            return message_events(body["model"], text="FIXTURE_TASK_FOLLOWUP")
         operation = self.next_operation(
             results, text_content(messages[-1]) if messages else ""
         )
@@ -293,7 +411,7 @@ class PollFixture(Fixture):
         phase = self.phase_operation(results)
         if phase is not None:
             return phase
-        if self.case in WATCH_CASES:
+        if self.case in WATCH_CASES or self.case in INTEGRATION_WATCHES:
             return self.watch_operation(results)
         if self.case in TERMINAL_CASES:
             return self.terminal_operation(results) or "FIXTURE_TERMINAL_DONE"
@@ -305,26 +423,119 @@ class PollFixture(Fixture):
 
     def phase_operation(self, results: list[str]) -> Operation | None:
         """Handle the scripted baseline and the two overlapping follow-up turns."""
-        if self.case == "D11":
+        if self.case in {"D11", "I01"} and self.replay.phase in {
+            SECOND_TURN,
+            THIRD_TURN,
+        }:
             if self.replay.phase == SECOND_TURN:
                 return "WORKING"
-            if self.replay.phase == THIRD_TURN:
-                return (
-                    "FIXTURE_THIRD_DONE"
-                    if results
-                    else ("clock_sleep", {"duration_ms": 12_000})
-                )
+            return (
+                "FIXTURE_THIRD_DONE"
+                if results
+                else ("clock_sleep", {"duration_ms": 12_000})
+            )
+        if self.case in INTEGRATION_WATCHES and self.replay.phase > 1:
+            return self.integration_followup(results)
         if self.case != "baseline":
             return None
         if self.replay.phase != 1:
             return "FIXTURE_BASELINE_NO_WATCH"
-        if results:
-            return "FIXTURE_INITIAL_EMPTY"
-        return "xcsh_api", {
-            "method": "POST",
-            "path": next(iter(ROUTES)),
-            "payload": {"namespace": NAMESPACE, "query": '{req_id="req-exact"}'},
-        }
+        return (
+            "FIXTURE_INITIAL_EMPTY"
+            if results
+            else (
+                "xcsh_api",
+                {
+                    "method": "POST",
+                    "path": next(iter(ROUTES)),
+                    "payload": {
+                        "namespace": NAMESPACE,
+                        "query": '{req_id="req-exact"}',
+                    },
+                },
+            )
+        )
+
+    def integration_followup(self, results: list[str]) -> Operation:
+        """Handle explicit consumers within the second integration turn."""
+        if self.replay.phase == SECOND_TURN:
+            if self.case == "I11":
+                return self.read_only_operation()
+            if self.case == "I10" and not results:
+                return "poll", {"jobs": [self.replay.job_id]}
+            if self.case == "I04" and not any(
+                "exited with status 7" in result for result in results
+            ):
+                return "write_stdin", {
+                    "session_id": self.other_job,
+                    "chars": "" if results else "hello\n",
+                    "yield_time_ms": 750,
+                }
+        return "FIXTURE_NEXT_DONE"
+
+    def concurrent_operation(self, results: list[str]) -> Operation:
+        """Start and identify the other job while leaving telemetry active."""
+        if self.case == "I02" and len(self.actions) == 1:
+            return "domain_challenge_pending", {
+                "action": "start",
+                "namespace": NAMESPACE,
+                "name": BALANCER,
+                "maxMinutes": 1,
+            }
+        if self.case == "I03":
+            if len(self.actions) == 1:
+                return "task", {
+                    "agent": "explore",
+                    "tasks": [
+                        {
+                            "id": "FixtureTask",
+                            "description": "Run the independent fixture task",
+                            "assignment": "Return the supplied summary marker using submit_result.",
+                        }
+                    ],
+                }
+            require(
+                "Started 1 background task job" in results[-1],
+                "The fixture task did not start",
+            )
+            return "FIXTURE_WATCH_STARTED"
+        if self.case == "I04" and len(self.actions) == 1:
+            return "bash", {
+                "command": "IFS= read -r line; printf 'terminal-receipt:%s\\n' \"$line\"; exit 7",
+                "yield_time_ms": 300,
+            }
+        pattern = (
+            r"Certificate job (\w+) started"
+            if self.case == "I02"
+            else r"Terminal (terminal-[\w-]+) running"
+        )
+        started = re.search(pattern, results[-1])
+        require(started, "Expected the second background job to be admitted")
+        self.other_job = started[1]
+        return "FIXTURE_WATCH_STARTED"
+
+    def read_only_operation(self) -> Operation:
+        """Compose one named read, request trace and saved TLS audit."""
+        phase = len(self.actions)
+        if phase == 1:
+            return "xcsh_api", {"method": "GET", "path": NAMED_LOAD_BALANCER}
+        if phase == SECOND_TURN:
+            return "xcsh_api", {
+                "method": "POST",
+                "trace": {
+                    "namespace": NAMESPACE,
+                    "requestId": REQUEST,
+                    "startTime": "2026-12-23T20:00:00Z",
+                    "endTime": "2026-12-23T20:01:00Z",
+                },
+            }
+        if phase == THIRD_TURN:
+            return "tls_audit", {
+                "namespace": NAMESPACE,
+                "loadBalancer": BALANCER,
+                "verifyListener": False,
+            }
+        return "FIXTURE_NEXT_DONE"
 
     def watch_operation(self, results: list[str]) -> Operation:
         """Start the declared watch or look up its old ID after a session change."""
@@ -334,13 +545,16 @@ class PollFixture(Fixture):
                 if results
                 else ("poll", {"jobs": [self.replay.job_id]})
             )
-        if not results:
+        if self.case == "I01" and not self.actions:
+            return "xcsh_api", {"method": "GET", "path": NAMED_LOAD_BALANCER}
+        if not results or (self.case == "I01" and len(self.actions) == 1):
             return "xcsh_api", self.watch_arguments()
         started = re.search(r"Started telemetry watch (telemetry-[\w-]+)", results[-1])
         if started:
             self.replay.job_id = started[1]
-            return "FIXTURE_WATCH_STARTED"
-        return "FIXTURE_WATCH_DONE"
+        if self.case in CONCURRENT_CASES:
+            return self.concurrent_operation(results)
+        return "FIXTURE_WATCH_STARTED" if started else "FIXTURE_WATCH_DONE"
 
     def wait_operation(self, results: list[str], user_text: str) -> Operation:
         """Keep explicit steering and queued follow-up handling visible to the harness."""
