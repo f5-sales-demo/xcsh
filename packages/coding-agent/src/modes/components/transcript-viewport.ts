@@ -6,9 +6,10 @@ import {
 	truncateToWidth,
 	visibleWidth,
 } from "@f5-sales-demo/pi-tui";
-import type { MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
+import type { MarkdownLinkSpan, MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
 import { theme } from "../theme/theme";
+import { isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
 import { InventoryCardComponent } from "./inventory-card";
@@ -34,6 +35,7 @@ type Control = Pick<Header, "start" | "end"> & {
 	id: string;
 	action: () => void;
 	separate?: boolean;
+	destination?: string;
 	component?: Component;
 };
 type Layout = {
@@ -75,6 +77,7 @@ export class TranscriptViewport extends DisposableContainer {
 	#painted = new Map<number, Control[]>();
 	#pressed?: { control: Control; row: number; col: number };
 	#hover?: string;
+	#keyboardLink?: string;
 	#selection: TranscriptSelection;
 	#tail?: { component?: Component; text?: string; length: number };
 	#newActivity = false;
@@ -208,6 +211,16 @@ export class TranscriptViewport extends DisposableContainer {
 						const content = transcriptText(row);
 						rendered.rows.set(start + index, { start: offset, text: content.slice(offset), after: "\n" });
 					}
+				}
+				const link = card?.artifactLink;
+				if (link && link.row < rows.length) {
+					const row = start + link.row;
+					rendered.rows.set(row, {
+						start: offset + link.start,
+						text: transcriptText(rows[link.row]!).slice(link.start),
+						after: "\n",
+						links: [{ ...link, start: offset + link.start, end: offset + link.end }],
+					});
 				}
 			} catch {
 				// A transcript component may fail without affecting its neighbors.
@@ -447,11 +460,12 @@ export class TranscriptViewport extends DisposableContainer {
 		}
 		const hovered = [...this.#painted]
 			.flatMap(([row, controls]) => controls.map(control => ({ row, control })))
-			.find(({ control }) => control.id === this.#hover);
+			.find(({ control }) => control.id === (this.#keyboardLink ?? this.#hover));
 		if (hovered && hovered.control.id !== RETURN && !this.#selection.hasMouseCapture) {
 			const { row, control } = hovered;
 			painted = painted.slice();
 			painted[row] = highlightTranscript(painted[row]!, control.start, control.end, width);
+			if (control.destination) paintLinkDestination(painted, row, width, control.destination);
 		}
 		if (this.#pressed && !this.#sameControl(this.#hit(this.#pressed.row, this.#pressed.col), this.#pressed.control))
 			this.#pressed = undefined;
@@ -461,16 +475,55 @@ export class TranscriptViewport extends DisposableContainer {
 	#paintLinks(lines: string[], visible: number): void {
 		for (let row = 0; row < visible; row++) {
 			const line = lines[row]!;
+			const sourceRow = this.#sourceTop + row;
+			const add = ({ href, start, end }: MarkdownLinkSpan) => {
+				if (!isReaderLink(href)) return;
+				this.#addControl(row, {
+					id: `${LINK}${sourceRow}:${start}:${href}`,
+					start,
+					end: Math.min(end, this.#width),
+					destination: href,
+					action: () => this.options.openLink?.(href),
+				});
+			};
+			for (const link of this.#projected.rows.get(sourceRow)?.links ?? []) add(link);
+			// Existing console cards render ordinary OSC 8 web links.
 			for (const match of line.matchAll(
 				/\x1b\]8;[^;]*;(https?:\/\/[^\p{Cc}]+)(?:\x07|\x1b\\)(.*?)\x1b\]8;;(?:\x07|\x1b\\)/gu,
 			)) {
-				const url = match[1]!;
-				if (safeToolText(url) !== url || !URL.canParse(url)) continue;
+				const href = match[1]!;
+				if (safeToolText(href) !== href) continue;
 				const start = visibleWidth(line.slice(0, match.index));
-				const end = start + visibleWidth(match[2]!);
-				this.#addControl(row, { id: LINK + url, start, end, action: () => this.options.openLink?.(url) });
+				add({ href, start, end: start + visibleWidth(match[2]!) });
 			}
 		}
+	}
+
+	focusLink(backward = false): boolean {
+		const links = [...this.#painted.entries()]
+			.sort(([a], [b]) => a - b)
+			.flatMap(([, controls]) => controls.filter(control => control.destination));
+		if (!links.length) return false;
+		const current = links.findIndex(link => link.id === this.#keyboardLink);
+		const next =
+			current < 0
+				? backward
+					? links.length - 1
+					: 0
+				: (current + links.length + (backward ? -1 : 1)) % links.length;
+		this.#keyboardLink = links[next]!.id;
+		return true;
+	}
+
+	handleLinkKey(data: string): boolean {
+		if (!this.#keyboardLink) return false;
+		if (matchesKey(data, "tab") || matchesKey(data, "shift+tab"))
+			return this.focusLink(matchesKey(data, "shift+tab"));
+		const link = [...this.#painted.values()].flat().find(control => control.id === this.#keyboardLink);
+		this.#keyboardLink = undefined;
+		if (!link || !matchesKey(data, "enter")) return matchesKey(data, "escape");
+		link.action();
+		return true;
 	}
 
 	get hasMouseCapture(): boolean {
@@ -486,7 +539,7 @@ export class TranscriptViewport extends DisposableContainer {
 		else if (this.#copy) this.#position = this.#copy.before;
 		else if (this.#find?.editing) this.#position = this.#find.before;
 		this.#browser = this.#find = this.#copy = undefined;
-		this.#searchCard = this.#hover = undefined;
+		this.#searchCard = this.#hover = this.#keyboardLink = undefined;
 		this.#pressed = this.#pinned = this.#selectionSeed = this.#revealRow = undefined;
 		this.#revealFind = false;
 		this.#painted.clear();
@@ -600,7 +653,10 @@ export class TranscriptViewport extends DisposableContainer {
 		}
 		const hit = this.#hit(row, col);
 		if (event.motion) this.#hover = (event.button & 3) === 3 ? hit?.id : undefined;
-		if (event.leftClick && event.button === 0) this.#pressed = hit ? { control: hit, row, col } : undefined;
+		if (event.leftClick && event.button === 0) {
+			this.#keyboardLink = undefined;
+			this.#pressed = hit ? { control: hit, row, col } : undefined;
+		}
 		const press = this.#pressed;
 		if (press?.control.separate || (hit?.separate && !this.#selection.hasMouseCapture)) {
 			if (event.release) {

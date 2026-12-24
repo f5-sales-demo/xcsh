@@ -9184,6 +9184,44 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/artifact-destination.ts",
+        "kind": "component",
+        "source": "packages/coding-agent/src/modes/components/artifact-destination.ts"
+      },
+      "status": "required",
+      "adapter": "Resolve transcript artifact links for the session artifact reader.",
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Source boundary added by #6596. This entry classifies the source and records no acceptance result."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/artifact-reader.ts",
+        "kind": "component",
+        "source": "packages/coding-agent/src/modes/components/artifact-reader.ts"
+      },
+      "status": "required",
+      "adapter": "Render the read-only session artifact sidebar and its controls.",
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Source boundary added by #6596. This entry classifies the source and records no acceptance result."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/assistant-message.ts",
         "source": "packages/coding-agent/src/modes/components/assistant-message.ts",
         "kind": "component"

@@ -65,9 +65,10 @@ import {
 	openPathWithResult,
 } from "../../utils/open";
 import { setSessionTerminalTitle } from "../../utils/title-generator";
+import { resolveArtifactDesktop } from "../components/artifact-reader";
 import { ReferenceReportComponent } from "../components/reference-report";
 import { reviewClipboardAction } from "../utils/clipboard-action";
-import { reviewExternalUrlAction } from "../utils/open-action";
+import { reviewExternalUrlAction, reviewLocalPathAction } from "../utils/open-action";
 
 /** Accept macOS's documented logical temporary-directory aliases, but not arbitrary symlinks. */
 function isExpectedResolvedDirectory(requested: string, resolved: string): boolean {
@@ -599,6 +600,22 @@ export class CommandController {
 				this.ctx.session === session && this.ctx.sessionManager === manager && manager.getSessionId() === sessionId,
 			resolveText,
 		});
+	}
+
+	async handleArtifactDesktop(file: string, reveal: boolean, current: () => boolean): Promise<void> {
+		const outcome = await reviewLocalPathAction(this.ctx, {
+			title: reveal ? "reveal local artifact" : "open local artifact",
+			identity: `artifact-desktop:${file}`,
+			scope: "Desktop launch from the artifact reader",
+			current,
+			resolvePath: () => resolveArtifactDesktop(file, reveal),
+			open: async target => {
+				if (!reveal) return this.openLocalPath(target);
+				const stat = await fs.lstat(target);
+				return this.openLocalPath(stat.isDirectory() ? target : path.dirname(target));
+			},
+		});
+		if (outcome === "missing") this.ctx.showWarning("The artifact is unavailable for desktop handoff.");
 	}
 
 	async handlePaintedLink(url: string): Promise<void> {

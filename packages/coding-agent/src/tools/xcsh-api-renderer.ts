@@ -116,10 +116,6 @@ function securityCard(args: Args, result: Result | undefined, pending: boolean):
 	const value = legacyText ? decodeBlock(legacyText).value : undefined;
 	const page = !metrics && !failed ? (d?.securityEvents ?? projectSecurityEvents(value)) : undefined;
 	const series = metrics && !failed ? (d?.securityMetrics ?? projectSecurityMetrics(value)) : undefined;
-	const legacyArtifact = !metrics && d?.meta?.truncation?.artifactId;
-	const artifact =
-		page?.artifactUrl ??
-		(legacyArtifact && /^\d+$/.test(legacyArtifact) ? `artifact://${legacyArtifact}` : undefined);
 	const outcome = waiting
 		? "Pending"
 		: failed
@@ -159,7 +155,6 @@ function securityCard(args: Args, result: Result | undefined, pending: boolean):
 			if (series?.undecodable) notes.push(`Undecodable entries: ${countLabel(series.undecodable)}`);
 			if (series && series.points > rows.length)
 				notes.push(`Showing ${rows.length} of ${countLabel(series.points)} points.`);
-			if (artifact) notes.push(`Complete redacted page: ${artifact}`);
 			if (d?.securityQueryError) notes.push(d.securityQueryError);
 			if (failed && !d?.status && args.securityEventContinuation && !d?.securityQueryError)
 				notes.push("Security event continuation is unavailable. Start a fresh query.");

@@ -32,6 +32,7 @@ import type { ImageDraftSnapshot } from "../modes/components/image-draft";
 import { sameTenantSessionBinding, type TenantSessionBinding } from "../services/tenant-session-binding";
 import { MANAGED_TENANT_WORKSPACE_LAYOUT, type TenantWorkspace } from "../services/tenant-workspace";
 import { legacySecurityEventArtifact, securityTelemetryRoute } from "../services/xcsh-security-telemetry";
+import { readBoundedFile } from "../utils/bounded-file";
 import { MAX_IMAGE_SOURCE_BYTES, normalizeImageAttachment } from "../utils/image-loading";
 import { ArtifactManager } from "./artifacts";
 import {
@@ -2783,10 +2784,14 @@ export class SessionManager {
 	}
 
 	/** Read a retained output only for the session that owns the transcript card. */
-	async readToolOutputArtifact(id: string, sessionId: string): Promise<string | undefined> {
+	async readToolOutputArtifact(id: string, sessionId: string, limit?: number): Promise<string | undefined> {
 		if (sessionId !== this.#sessionId || !/^\d+$/.test(id)) return undefined;
 		const memory = this.#inMemoryArtifacts?.get(id);
-		if (memory !== undefined) return memory;
+		if (memory !== undefined) {
+			if (limit !== undefined && Buffer.byteLength(memory) > limit)
+				throw new Error("Output exceeds the reader size limit.");
+			return memory;
+		}
 		const artifact = await this.getArtifactPath(id);
 		if (!artifact || sessionId !== this.#sessionId) return undefined;
 		const directory = path.dirname(artifact);
@@ -2807,7 +2812,10 @@ export class SessionManager {
 			);
 			const stat = await file.stat();
 			if (!stat.isFile() || (workspace && stat.nlink !== 1)) return undefined;
-			const text = await file.readFile("utf8");
+			const text =
+				limit === undefined
+					? await file.readFile("utf8")
+					: (await readBoundedFile(file, stat.size, limit)).toString("utf8");
 			if (sessionId !== this.#sessionId) return undefined;
 			return artifact.endsWith(".xcsh_api.log") && this.#isSecurityEventArtifact(id)
 				? legacySecurityEventArtifact(text)

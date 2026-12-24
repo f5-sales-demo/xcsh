@@ -2,11 +2,12 @@ import type { AssistantMessage, ImageContent, Usage } from "@f5-sales-demo/pi-ai
 import { isAbliterationRoute } from "@f5-sales-demo/pi-ai/providers/abliteration";
 import { Container, Image, Markdown, type MarkdownMediaOptions, Spacer, Text } from "@f5-sales-demo/pi-tui";
 import type { MarkdownTranscriptBlock, MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
-import { formatNumber, getProjectDir, logger } from "@f5-sales-demo/pi-utils";
+import { formatNumber, logger } from "@f5-sales-demo/pi-utils";
 import { type Settings, settings } from "../../config/settings";
 import { hasPendingMermaid, mermaidThemeSignature, prerenderMermaid } from "../../modes/theme/mermaid-cache";
 import { getMarkdownTheme, theme } from "../../modes/theme/theme";
 import { resolveImageOptions } from "../../tools/render-utils";
+import { isReaderLink } from "./artifact-destination";
 import { PlanPreviewComponent, splitProposedPlan } from "./plan-preview";
 import { offsetTranscriptRow, safeTranscriptCopy } from "./transcript-selection";
 
@@ -150,7 +151,7 @@ export class AssistantMessageComponent extends Container {
 				codeBlockIndent: 2,
 				trackTranscript: true,
 				mediaOptions: this.markdownMediaOptions,
-				linkBasePath: getProjectDir(),
+				interactiveLink: isReaderLink,
 			}),
 		);
 	}

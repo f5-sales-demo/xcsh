@@ -246,6 +246,8 @@ export interface MarkdownOptions {
 	/** Complete data-row preview; omitted means show every row. */
 	tablePreviewRows?: number;
 	trackTranscript?: boolean;
+	/** Record accepted link spans after layout and render only their labels. */
+	interactiveLink?: (href: string) => boolean;
 	/** Render supported LaTeX expressions as Unicode text (default: true). */
 	renderLatex?: boolean;
 	/** Number of spaces used to indent fenced code content (default: 2). */
@@ -375,11 +377,23 @@ function formatHyperlink(text: string, target: string, linkBasePath?: string): s
 	return `\x1b]8;;${safeTarget}\x07${safeLabel}\x1b]8;;\x07`;
 }
 
+export interface MarkdownLinkSpan {
+	href: string;
+	start: number;
+	end: number;
+}
+
+// Private OSC 8 markers survive the same wrapping and table clipping as ordinary hyperlinks.
+// They are removed before rendering to the terminal, regardless of its hyperlink capability.
+const INTERACTIVE_MARKER = /\x1b\]8;;xcsh-link:\d+\x07/gu;
+const INTERACTIVE_SPAN = /\x1b\]8;;xcsh-link:(\d+)\x07(.*?)\x1b\]8;;\x07/gu;
+
 export interface MarkdownTranscriptRow {
 	start: number;
 	text: string;
 	after: string;
 	copy?: boolean;
+	links?: MarkdownLinkSpan[];
 	table?: { id: object; cells: PaintedTableCell[] };
 }
 
@@ -410,6 +424,8 @@ export class Markdown implements Component {
 	#renderLatex: boolean;
 	#tablePreviewRows?: number;
 	#trackTranscript = false;
+	#interactiveLink?: MarkdownOptions["interactiveLink"];
+	#linkTargets: string[] = [];
 	#linkBasePath?: string;
 	#mediaCache = new Map<
 		string,
@@ -486,7 +502,8 @@ export class Markdown implements Component {
 		this.#renderLatex = options.renderLatex !== false;
 		this.#linkBasePath = options.linkBasePath;
 		this.#tablePreviewRows = options.tablePreviewRows;
-		this.#trackTranscript = options.trackTranscript ?? false;
+		this.#interactiveLink = options.interactiveLink;
+		this.#trackTranscript = options.trackTranscript === true || this.#interactiveLink !== undefined;
 	}
 
 	setText(text: string): void {
@@ -510,6 +527,7 @@ export class Markdown implements Component {
 		const contentWidth = Math.max(1, width - this.#paddingX * 2);
 		this.transcriptRows = Array(this.#paddingY).fill(undefined);
 		this.transcriptBlocks = [];
+		this.#linkTargets = [];
 
 		// Don't render anything if there's no actual text
 		if (!this.#text || this.#text.trim() === "") {
@@ -527,7 +545,9 @@ export class Markdown implements Component {
 		const normalizedText = normalizeOsc8Terminators(this.#text);
 
 		// Parse markdown to HTML-like tokens
-		const tokens = markdownParser.lexer(normalizedText);
+		const tokens = markdownParser.lexer(
+			this.#interactiveLink ? normalizedText.replace(OSC8_SEQUENCE_RE, "") : normalizedText,
+		);
 
 		const wrappedLines: string[] = [];
 		this.#mediaSeen.clear();
@@ -636,6 +656,23 @@ export class Markdown implements Component {
 
 		// Combine top padding, content, and bottom padding
 		const result = [...emptyLines, ...contentLines, ...emptyLines];
+		if (this.#linkTargets.length) {
+			for (const [row, line] of result.entries()) {
+				const entry = this.transcriptRows[row];
+				if (entry) {
+					for (const match of line.matchAll(INTERACTIVE_SPAN)) {
+						const href = this.#linkTargets[Number(match[1])];
+						const start = visibleWidth(line.slice(0, match.index));
+						const end = start + visibleWidth(match[2]!);
+						if (href && end > start) {
+							entry.links ??= [];
+							entry.links.push({ href, start, end });
+						}
+					}
+				}
+				result[row] = line.replace(INTERACTIVE_SPAN, "$2").replace(INTERACTIVE_MARKER, "");
+			}
+		}
 
 		// Update cache
 		this.#cachedText = this.#text;
@@ -1092,7 +1129,15 @@ export class Markdown implements Component {
 				case "link": {
 					const linkText = this.#renderInlineTokens(token.tokens || [], resolvedStyleContext);
 					const styledLinkText = this.#theme.link(this.#theme.underline(linkText));
-					const clickableLinkText = formatHyperlink(styledLinkText, token.href, this.#linkBasePath);
+					if (this.#interactiveLink?.(token.href)) {
+						const index = this.#linkTargets.push(token.href) - 1;
+						const label = styledLinkText.replace(OSC8_SEQUENCE_RE, "");
+						result += `\x1b]8;;xcsh-link:${index}\x07${label}\x1b]8;;\x07${stylePrefix}`;
+						break;
+					}
+					const clickableLinkText = this.#interactiveLink
+						? styledLinkText
+						: formatHyperlink(styledLinkText, token.href, this.#linkBasePath);
 					// If link text matches href, only show the link once
 					// Compare raw text (token.text) not styled text (linkText) since linkText has ANSI codes
 					// For mailto: links, strip the prefix before comparing (autolinked emails have
@@ -1103,7 +1148,11 @@ export class Markdown implements Component {
 					else {
 						const styledLinkUrl = this.#theme.linkUrl(` (${token.href})`);
 						result +=
-							clickableLinkText + formatHyperlink(styledLinkUrl, token.href, this.#linkBasePath) + stylePrefix;
+							clickableLinkText +
+							(this.#interactiveLink
+								? styledLinkUrl
+								: formatHyperlink(styledLinkUrl, token.href, this.#linkBasePath)) +
+							stylePrefix;
 					}
 					break;
 				}

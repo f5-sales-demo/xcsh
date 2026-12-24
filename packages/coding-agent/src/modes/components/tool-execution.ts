@@ -15,6 +15,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
+import type { MarkdownLinkSpan } from "@f5-sales-demo/pi-tui/components/markdown";
 import { getProjectDir, logger } from "@f5-sales-demo/pi-utils";
 import { settings } from "../../config/settings";
 import { computeEditDiff, computeHashlineDiff, computePatchDiff, type DiffError, type DiffResult } from "../../edit";
@@ -23,7 +24,6 @@ import type { ConsoleLink } from "../../internal-urls/console-links";
 import { theme } from "../../modes/theme/theme";
 import { quotaDecision, quotaPressureSummary, quotaReportFromToolResult } from "../../services/tenant-quota-report";
 import { hasNamedTlsConfigurationSummary } from "../../services/tls-audit-summary";
-import { securityTelemetryRoute } from "../../services/xcsh-security-telemetry";
 import { questionToolRecap } from "../../shared-interactions/answer-recap";
 import { BASH_DEFAULT_PREVIEW_LINES } from "../../tools/bash";
 import { DOMAIN_CHALLENGE_TOOL } from "../../tools/domain-challenge-pending";
@@ -75,7 +75,6 @@ export interface ToolExecutionOptions {
 	showImages?: boolean; // default: true (only used if terminal supports images)
 	editFuzzyThreshold?: number;
 	editAllowFuzzy?: boolean;
-	readArtifact?: (id: string) => Promise<string | undefined>;
 }
 
 type ToolCardResult = {
@@ -86,7 +85,6 @@ type ToolCardResult = {
 };
 
 type DisclosureControl = { row: number; start: number; end: number };
-type DisclosureArtifact = { id: string; status: "loading" | "ready" | "missing"; text?: string };
 
 export interface ToolExecutionHandle {
 	stopAnimation?(): void;
@@ -108,7 +106,6 @@ export function createTranscriptToolCard(
 	args: unknown,
 	id: string,
 ) {
-	const sessionId = ctx.session.sessionId;
 	const component = new ToolExecutionComponent(
 		name,
 		args,
@@ -116,7 +113,6 @@ export function createTranscriptToolCard(
 			showImages: settings.get("terminal.showImages"),
 			editFuzzyThreshold: settings.get("edit.fuzzyThreshold"),
 			editAllowFuzzy: settings.get("edit.fuzzyMatch"),
-			readArtifact: artifactId => ctx.sessionManager.readToolOutputArtifact(artifactId, sessionId),
 		},
 		ctx.session.getToolByName(name),
 		ctx.ui,
@@ -142,8 +138,7 @@ export class ToolExecutionComponent extends Container {
 	readonly disclosureId?: string;
 	disclosureControl?: DisclosureControl;
 	disclosureDetailsStart?: number;
-	#readArtifact?: ToolExecutionOptions["readArtifact"];
-	#artifact?: DisclosureArtifact;
+	artifactLink?: MarkdownLinkSpan & { row: number };
 	#incomplete = false;
 	#apiCard?: ReturnType<typeof xcshApiTranscriptView>;
 	#disclosureSelected = false;
@@ -193,7 +188,6 @@ export class ToolExecutionComponent extends Container {
 		super();
 		this.#toolName = toolName;
 		this.disclosureId = toolCallId;
-		this.#readArtifact = options.readArtifact;
 		this.#toolLabel =
 			tool?.label ??
 			(toolName === TLS_AUDIT_NAME
@@ -711,6 +705,7 @@ export class ToolExecutionComponent extends Container {
 	#renderDisclosure(width: number): string[] {
 		this.disclosureControl = undefined;
 		this.disclosureDetailsStart = undefined;
+		this.artifactLink = undefined;
 		if (width < 1) return [];
 		const detailIndent = this.#toolName === "xcsh_tenant_quotas" || width < 3 ? "" : "  ";
 		const innerWidth = width - detailIndent.length;
@@ -781,6 +776,16 @@ export class ToolExecutionComponent extends Container {
 		lines.push(truncateToWidth(theme.fg(this.#disclosureSelected ? "accent" : "dim", control), width));
 		for (const warning of view?.warnings ?? []) lines.push(...wrapTextWithAnsi(theme.fg("warning", warning), width));
 		this.disclosureDetailsStart = lines.length;
+		const id = (result?.details?.meta as OutputMeta | undefined)?.truncation?.artifactId;
+		const href =
+			result?.details?.securityEvents?.artifactUrl ?? (id && /^\d+$/.test(id) ? `artifact://${id}` : undefined);
+		if (this.#expanded && !pending && !this.#incomplete && href) {
+			const label = truncateToWidth("Full output", innerWidth);
+			const start = detailIndent.length;
+			this.artifactLink = { href, row: lines.length, start, end: start + visibleWidth(label) };
+			lines.push(detailIndent + theme.fg("accent", theme.underline(label)));
+		}
+
 		if (tlsCard) {
 			for (const line of this.#framedPluginView(width)) lines.push(line);
 		} else if (iamCard && result) {
@@ -910,27 +915,12 @@ ${link.url}`,
 			for (const { label, link } of links.rows) lines.push(...this.#renderConsoleLink(link, width, true, label));
 		}
 		const truncation = (result?.details?.meta as OutputMeta | undefined)?.truncation;
-		const explicitSecurityPage =
-			this.#toolName === "xcsh_api" &&
-			(result?.details?.securityEvents ||
-				securityTelemetryRoute(result?.details?.resolvedPath ?? this.#args?.path ?? "")?.route.includes("events"));
-		if (!explicitSecurityPage && !this.#isPartial && truncation?.artifactId && /^\d+$/.test(truncation.artifactId)) {
-			const artifact = this.#loadArtifact(truncation.artifactId);
-			const reference = `artifact://${artifact.id}`;
-			if (artifact.status === "ready") {
-				append(`Full output (${reference})`);
-				append(artifact.text ?? "");
-			} else {
-				append(
-					artifact.status === "loading"
-						? "Loading retained output…"
-						: `Retained output unavailable (${reference}).`,
-				);
-			}
-		}
-		const notice = truncation && Number.isFinite(truncation.totalLines) && formatTruncationMetaNotice(truncation);
-		if (notice && !result?.content.some(block => block.text?.includes(notice))) append(safeToolText(notice));
-		if (!notice && result?.details?.truncation?.truncated === true) append("Only part of the output was retained.");
+		const coverage =
+			truncation &&
+			Number.isFinite(truncation.totalLines) &&
+			formatTruncationMetaNotice({ ...truncation, artifactId: undefined });
+		if (coverage && !result?.content.some(block => block.text?.includes(coverage))) append(safeToolText(coverage));
+		if (!coverage && result?.details?.truncation?.truncated === true) append("Only part of the output was retained.");
 		return lines;
 	}
 
@@ -984,22 +974,6 @@ ${link.url}`,
 			if (!image.data) lines.push(...wrapTextWithAnsi(imageFallback(image.mimeType ?? "image/unknown"), width));
 		}
 		return lines;
-	}
-
-	#loadArtifact(id: string): DisclosureArtifact {
-		if (this.#artifact?.id === id) return this.#artifact;
-		const artifact: DisclosureArtifact = { id, status: this.#readArtifact ? "loading" : "missing" };
-		this.#artifact = artifact;
-		void this.#readArtifact?.(id)
-			.then(text => {
-				artifact.text = text === undefined ? undefined : safeToolText(text);
-				artifact.status = text === undefined ? "missing" : "ready";
-			})
-			.catch(() => {
-				artifact.status = "missing";
-			})
-			.finally(() => this.#ui.requestRender());
-		return artifact;
 	}
 
 	#getCallArgsForRender(): any {

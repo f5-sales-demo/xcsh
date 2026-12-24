@@ -15,11 +15,11 @@ const text = (card: ToolExecutionComponent, width = 76) => Bun.stripANSI(card.re
 const ui = new TUI(new VirtualTerminal(76, 18));
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/q842xAAAAABJRU5ErkJggg==";
 
-function readCard(readArtifact?: (id: string) => Promise<string | undefined>) {
+function readCard() {
 	return new ToolExecutionComponent(
 		"read",
 		{ path: "fixture.txt" },
-		{ readArtifact, showImages: false },
+		{ showImages: false },
 		undefined,
 		ui,
 		"/tmp",
@@ -49,42 +49,23 @@ function completion(artifactId: string) {
 	};
 }
 
-test("loads a read artifact lazily, keeps its image under the same control, and reuses loaded text", async () => {
-	const requested: string[] = [];
-	const card = readCard(async id => {
-		requested.push(id);
-		return "Beginning of artifact\nAuthorization: Bearer private-credential\nLast retained line";
-	});
+test("the disclosure exposes the retained preview and a reader link", () => {
+	const card = readCard();
 	const result = completion("7");
 	card.updateResult(result, true);
 	expect(text(card)).toContain("Show details");
 	expect(text(card)).not.toContain("Retained tail");
-	expect(requested).toEqual([]);
 	card.setDisclosure(true, false, "Alt+O");
 	expect(text(card)).toContain("Retained tail");
 	expect(text(card)).toContain("image");
-	expect(requested).toEqual([]);
+	expect(text(card)).not.toContain("Full output");
 	card.updateResult(result);
-	expect(text(card)).toContain("Loading retained output");
-	await new Promise(resolve => setImmediate(resolve));
-	expect(text(card)).toContain("Beginning of artifact");
-	expect(text(card)).toContain("Last retained line");
-	expect(text(card)).not.toContain("private-credential");
+	expect(text(card)).toContain("Full output");
+	expect(card.artifactLink?.href).toBe("artifact://7");
+	expect(text(card)).not.toContain("artifact://7");
 	card.setDisclosure(false, false, "Alt+O");
-	expect(text(card)).not.toContain("Beginning of artifact");
-	card.setDisclosure(true, false, "Alt+O");
-	expect(text(card)).toContain("Beginning of artifact");
-	expect(requested).toEqual(["7"]);
-});
-
-test("shows the retained tail and missing-artifact notice when the artifact cannot be opened", async () => {
-	const card = readCard(async () => undefined);
-	card.updateResult(completion("8"));
-	card.setDisclosure(true, false, "Ctrl+O");
-	text(card);
-	await new Promise(resolve => setImmediate(resolve));
-	expect(text(card)).toContain("Retained output unavailable (artifact://8).");
-	expect(text(card)).toContain("Retained tail");
+	expect(text(card)).not.toContain("Full output");
+	expect(card.artifactLink).toBeUndefined();
 });
 
 test("keeps complete plugin sections and retained evidence when adapters throw", () => {

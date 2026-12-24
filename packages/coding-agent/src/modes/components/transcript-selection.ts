@@ -75,6 +75,7 @@ export function offsetTranscriptRow(
 		...entry,
 		start: entry.start + offset,
 		text: safe ? entry.text : "",
+		links: entry.links?.map(link => ({ ...link, start: link.start + offset, end: link.end + offset })),
 		table:
 			safe && entry.table
 				? {

@@ -1,0 +1,772 @@
+import { constants, unwatchFile, watchFile } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
+import * as path from "node:path";
+import {
+	type Focusable,
+	Image,
+	Input,
+	Markdown,
+	type MarkdownLinkSpan,
+	type MarkdownTranscriptRow,
+	matchesKey,
+	padding,
+	replaceTabs,
+	type SgrMouseEvent,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@f5-sales-demo/pi-tui";
+import { getImageDimensions } from "@f5-sales-demo/pi-tui/terminal-capabilities";
+import { readBoundedFile } from "../../utils/bounded-file";
+import { getMarkdownTheme, theme } from "../theme/theme";
+import {
+	isReaderLink,
+	paintLinkDestination,
+	type ReaderDestination,
+	resolveReaderDestination,
+} from "./artifact-destination";
+import { safeToolText } from "./tool-evidence";
+import {
+	findTranscriptRanges,
+	highlightTranscript,
+	type TranscriptRange,
+	TranscriptSelection,
+	type TranscriptSelectionOptions,
+} from "./transcript-selection";
+
+const TEXT_LIMIT = 2 * 1024 * 1024;
+const IMAGE_LIMIT = 8 * 1024 * 1024;
+const MIN_SPLIT_WIDTH = 100;
+const imageTypes: Record<string, string> = {
+	".png": "image/png",
+	".jpeg": "image/jpeg",
+	".jpg": "image/jpeg",
+	".webp": "image/webp",
+};
+const desktopTypes =
+	/^(?:html?|svg|gif|hei[cf]|tiff?|bmp|avif|pdf|docx?|odt|rtf|xlsx?|ods|pptx?|odp|mp4|mov|webm|mkv|m4v|avi|mp3|wav|m4a|ogg|flac|aac)$/i;
+const revealTypes = /(?:\.(?:zip|tar|gz|tgz|7z|rar|exe|app|dmg|pkg|msi|msix|command)|\.tar\.xz)$/i;
+
+type DocumentTarget = Exclude<ReaderDestination, { kind: "web" }>;
+type Content =
+	| { kind: "text"; text: string }
+	| { kind: "image"; data: string; mime: string }
+	| { kind: "desktop"; reveal: boolean }
+	| { kind: "error"; message: string };
+
+interface Scope {
+	owner: object;
+	id: string;
+	cwd: string;
+}
+
+interface ReaderOptions extends TranscriptSelectionOptions {
+	scope(): Scope;
+	readArtifact(id: string, session: string, limit: number): Promise<string | undefined>;
+	openWeb(url: string): void;
+	openDesktop(file: string, reveal: boolean, current: () => boolean): void;
+	showImages(): boolean;
+	focus(reader: boolean): void;
+}
+
+interface DocumentLayout {
+	width: number;
+	lines: string[];
+	rows: Map<number, MarkdownTranscriptRow>;
+	anchors: number[];
+	sourceRows: number[];
+	links: ReaderLink[];
+}
+
+type ReaderLink = MarkdownLinkSpan & { row: number };
+
+interface Tab {
+	key: string;
+	target: DocumentTarget;
+	label: string;
+	generation: number;
+	loading?: boolean;
+	content?: Content;
+	text?: Markdown;
+	image?: Image;
+	imageHeight?: number;
+	layout?: DocumentLayout;
+	selection: TranscriptSelection;
+	top: number;
+	jump: boolean;
+	highlight: boolean;
+	query: string;
+	hits: TranscriptRange[];
+	hit: number;
+}
+
+function safeDocumentText(text: string): string {
+	return Bun.stripANSI(text)
+		.replace(/\r\n?/g, "\n")
+		.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Bidi_Control}]/gu, "");
+}
+
+/** Re-resolve Desktop targets for the existing review and confirmation flow. */
+export async function resolveArtifactDesktop(file: string, reveal: boolean) {
+	try {
+		const resolved = await realpath(file);
+		const stat = await lstat(resolved);
+		const extension = path.extname(resolved).toLowerCase();
+		if (reveal) {
+			if (!stat.isDirectory() && (!stat.isFile() || !revealTypes.test(resolved))) return undefined;
+		} else if (
+			!stat.isFile() ||
+			stat.mode & 0o111 ||
+			!(desktopTypes.test(extension.slice(1)) || imageTypes[extension])
+		) {
+			return undefined;
+		}
+		return {
+			path: resolved,
+			revision: [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeMs, stat.ctimeMs].join(":"),
+			description: reveal ? "File manager" : "Default desktop application",
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+async function readLocalDocument(file: string, addressed: boolean): Promise<Content> {
+	const resolved = await realpath(file);
+	const ext = path.extname(resolved).toLowerCase();
+	const fileHandle = await open(resolved, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+	try {
+		const stat = await fileHandle.stat();
+		if (stat.isDirectory() && !addressed) return { kind: "desktop", reveal: true };
+		if (!stat.isFile()) throw new Error("Only regular files can be previewed.");
+		if (!addressed && revealTypes.test(resolved)) return { kind: "desktop", reveal: true };
+		if (!addressed && desktopTypes.test(ext.slice(1))) return { kind: "desktop", reveal: false };
+		const mime = addressed ? undefined : imageTypes[ext];
+		const bytes = await readBoundedFile(fileHandle, stat.size, mime ? IMAGE_LIMIT : TEXT_LIMIT);
+		if (mime) {
+			const data = bytes.toString("base64");
+			if (!getImageDimensions(data, mime)) throw new Error("The file is not a supported image.");
+			return { kind: "image", data, mime };
+		}
+		if (bytes.includes(0)) throw new Error("Binary files cannot be previewed as text.");
+		let text: string;
+		try {
+			text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+		} catch {
+			throw new Error("The file is not UTF-8 text.");
+		}
+		return { kind: "text", text: safeDocumentText(text) };
+	} finally {
+		await fileHandle.close();
+	}
+}
+
+export class ArtifactReader implements Focusable {
+	focused = false;
+	#scope?: Scope;
+	#tabs: Tab[] = [];
+	#history: Tab[] = [];
+	#active?: Tab;
+	#visible = false;
+	#widthRatio = 1 / 3;
+	#terminalWidth = 0;
+	#height = 0;
+	#watch?: () => void;
+	#resizeStart?: number;
+	#drag?: { col: number; width: number };
+	#search?: Input;
+	#tabFocus = false;
+	#tabSpans: { tab: Tab; start: number; end: number; close: number }[] = [];
+	#links: ReaderLink[] = [];
+	#link?: ReaderLink;
+	#pressed?: ReaderLink;
+	#hover?: ReaderLink;
+
+	constructor(private readonly options: ReaderOptions) {}
+
+	#sync(): Scope {
+		const scope = this.options.scope();
+		if (this.#scope?.owner !== scope.owner || this.#scope.id !== scope.id) {
+			this.reset();
+			this.#scope = scope;
+		}
+		return scope;
+	}
+
+	reset(): void {
+		this.#watch?.();
+		this.#watch = undefined;
+		for (const tab of this.#tabs) tab.image?.dispose();
+		this.#tabs = [];
+		this.#history = [];
+		this.#active = undefined;
+		this.#visible = false;
+		this.#clearControls();
+		if (this.focused) this.options.focus(false);
+	}
+
+	#clearControls(): void {
+		this.#search = undefined;
+		this.#tabFocus = false;
+		this.#resizeStart = undefined;
+		this.#drag = undefined;
+		this.#link = this.#pressed = this.#hover = undefined;
+		this.#links = [];
+		this.#tabSpans = [];
+	}
+
+	open(href: string, from?: DocumentTarget): boolean {
+		const scope = this.#sync();
+		const destination = resolveReaderDestination(href, from?.kind === "file" ? path.dirname(from.path) : scope.cwd);
+		if (!destination) return false;
+		if (destination.kind === "web") {
+			this.options.openWeb(destination.url);
+			return true;
+		}
+		const key =
+			destination.kind === "file"
+				? destination.path
+				: `artifact:${destination.session ?? scope.id}:${destination.id}`;
+		const existing = this.#tabs.find(tab => tab.key === key);
+		const tab = existing ?? {
+			key,
+			target: destination,
+			label:
+				destination.kind === "file"
+					? safeDocumentText(path.basename(destination.path))
+					: `Output ${destination.id}`,
+			generation: 0,
+			selection: new TranscriptSelection(this.options),
+			top: 0,
+			jump: false,
+			highlight: false,
+			query: "",
+			hits: [],
+			hit: 0,
+		};
+		const oldRange = tab.target.kind === "file" ? tab.target.range : undefined;
+		const range = destination.kind === "file" ? destination.range : undefined;
+		if (range) {
+			tab.jump = tab.highlight = true;
+			tab.selection.reset();
+		}
+		if (Boolean(oldRange) !== Boolean(range)) {
+			tab.loading = false;
+			tab.content = undefined;
+			tab.layout = undefined;
+		}
+		tab.target = destination;
+		if (!existing) this.#tabs.push(tab);
+		this.#activate(tab, true);
+		return true;
+	}
+
+	#activate(tab: Tab, focus: boolean): void {
+		if (this.#active !== tab) this.#active?.image?.invalidate();
+		this.#active = tab;
+		this.#history = this.#history.filter(entry => entry !== tab);
+		this.#history.push(tab);
+		this.#visible = true;
+		this.#clearControls();
+		this.#watch?.();
+		this.#watch = undefined;
+		if (tab.target.kind === "file") {
+			const file = tab.target.path;
+			const listener = () => void this.#load(tab);
+			watchFile(file, { persistent: false, interval: 500 }, listener);
+			this.#watch = () => unwatchFile(file, listener);
+		}
+		if (!tab.loading && (tab.target.kind === "file" || !tab.content)) void this.#load(tab);
+		if (focus) this.options.focus(true);
+		this.options.requestRender();
+	}
+
+	async #load(tab: Tab): Promise<void> {
+		const scope = this.#scope!;
+		const generation = ++tab.generation;
+		tab.loading = true;
+		let content: Content;
+		try {
+			const target = tab.target;
+			if (target.kind === "file") {
+				content = await readLocalDocument(target.path, target.range !== undefined);
+			} else {
+				if (target.session !== undefined && target.session !== scope.id)
+					throw new Error("Output is unavailable in this session.");
+				const text = await this.options.readArtifact(target.id, scope.id, TEXT_LIMIT);
+				if (text === undefined) throw new Error("Output is unavailable in this session.");
+				content = { kind: "text", text: safeDocumentText(safeToolText(text)) };
+			}
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			content = {
+				kind: "error",
+				message:
+					code === "ENOENT" || code === "ENOTDIR"
+						? "File unavailable."
+						: code
+							? "Unable to read the file."
+							: safeDocumentText(String((error as Error).message ?? error)),
+			};
+		}
+		const now = this.#sync();
+		if (
+			scope.owner !== now.owner ||
+			scope.id !== now.id ||
+			tab.generation !== generation ||
+			!this.#tabs.includes(tab)
+		)
+			return;
+		tab.loading = false;
+		if (tab.content?.kind === "text" && content.kind === "text" && tab.content.text === content.text) return;
+		tab.image?.dispose();
+		tab.image = undefined;
+		tab.imageHeight = undefined;
+		tab.text = undefined;
+		tab.content = content;
+		if (
+			content.kind === "text" &&
+			tab.target.kind === "file" &&
+			!tab.target.range &&
+			/\.(?:md|markdown|mdown)$/i.test(tab.target.path)
+		) {
+			tab.text = new Markdown(content.text, 0, 0, getMarkdownTheme(), undefined, { interactiveLink: isReaderLink });
+		}
+		// Keep the previous layout long enough to map the reading position to the new content.
+		if (tab.layout) tab.layout.width = 0;
+		this.options.requestRender();
+	}
+
+	available(): boolean {
+		this.#sync();
+		return this.#active !== undefined;
+	}
+
+	action(action: string): boolean {
+		if (!this.available()) return false;
+		const tab = this.#active!;
+		switch (action) {
+			case "app.artifacts.focus":
+				if (!this.#visible) this.#activate(tab, true);
+				else this.options.focus(true);
+				break;
+			case "app.artifacts.tabs":
+				if (!this.#visible) this.#activate(tab, true);
+				else this.options.focus(true);
+				this.#tabFocus = true;
+				break;
+			case "app.artifacts.composer":
+				this.options.focus(false);
+				break;
+			case "app.artifacts.hide":
+				if (!this.#visible) this.#activate(tab, true);
+				else this.#hide();
+				break;
+			case "app.artifacts.close":
+				this.#close(tab);
+				break;
+			case "app.artifacts.resize":
+				if (!this.#visible || this.#terminalWidth < MIN_SPLIT_WIDTH) return false;
+				this.#resizeStart = this.#widthRatio;
+				this.options.focus(true);
+				break;
+			default:
+				return false;
+		}
+		this.options.requestRender();
+		return true;
+	}
+
+	#hide(): void {
+		this.#active?.image?.invalidate();
+		this.#visible = false;
+		this.#watch?.();
+		this.#watch = undefined;
+		this.#clearControls();
+		this.options.focus(false);
+	}
+
+	#close(tab: Tab): void {
+		tab.image?.dispose();
+		this.#tabs = this.#tabs.filter(entry => entry !== tab);
+		this.#history = this.#history.filter(entry => entry !== tab);
+		if (tab !== this.#active) return;
+		const previous = this.#history.at(-1);
+		if (previous) this.#activate(previous, this.focused);
+		else {
+			this.#hide();
+			this.#active = undefined;
+		}
+	}
+
+	width(columns: number): number {
+		this.#sync();
+		this.#terminalWidth = columns;
+		if (!this.#visible) {
+			if (!this.#active && this.focused) this.options.focus(false);
+			return 0;
+		}
+		if (columns < MIN_SPLIT_WIDTH) return this.focused ? columns : 0;
+		return Math.max(22, Math.min(columns - 23, Math.round(columns * this.#widthRatio)));
+	}
+
+	#layoutDocument(tab: Tab, width: number): DocumentLayout {
+		if (tab.layout?.width === width) return tab.layout;
+		const old = tab.layout;
+		const layout: DocumentLayout = { width, lines: [], rows: new Map(), anchors: [], sourceRows: [], links: [] };
+		const content = tab.content;
+		if (content?.kind === "text") {
+			if (tab.text) {
+				layout.lines = tab.text.render(width);
+				tab.text.transcriptRows.forEach((entry, row) => {
+					if (entry) {
+						layout.rows.set(row, entry);
+						for (const link of entry.links ?? []) layout.links.push({ ...link, row });
+					}
+				});
+			} else {
+				const source = content.text.split("\n");
+				const numbers = tab.target.kind === "file" && tab.target.range !== undefined;
+				const numberWidth = numbers && width > 12 ? String(source.length).length + 1 : 0;
+				for (const [index, line] of source.entries()) {
+					const parts = wrapTextWithAnsi(replaceTabs(line), Math.max(1, width - numberWidth));
+					for (const [partIndex, part] of parts.entries()) {
+						const prefix =
+							partIndex === 0 && numberWidth
+								? theme.fg("dim", String(index + 1).padStart(numberWidth - 1) + " ")
+								: padding(numberWidth);
+						layout.rows.set(layout.lines.length, {
+							start: numberWidth,
+							text: part,
+							after: partIndex === parts.length - 1 ? "\n" : "",
+						});
+						layout.lines.push(prefix + part);
+						layout.sourceRows.push(index + 1);
+					}
+				}
+			}
+		}
+		let offset = 0;
+		for (const [row, line] of layout.lines.entries()) {
+			layout.anchors.push(offset);
+			const entry = layout.rows.get(row);
+			offset += Math.max(1, entry ? entry.text.length + entry.after.length : Bun.stripANSI(line).length);
+		}
+		if (old && old !== layout) {
+			const previous = old.anchors[tab.top] ?? 0;
+			tab.top = Math.max(
+				0,
+				layout.anchors.findLastIndex(anchor => anchor <= previous),
+			);
+			tab.selection.reset();
+		}
+		tab.layout = layout;
+		this.#find(tab, false);
+		return layout;
+	}
+
+	#find(tab: Tab, reveal: boolean, step = 0): void {
+		if (!tab.layout) return;
+		if (!step) tab.hits = findTranscriptRanges(tab.layout, tab.query);
+		const count = tab.hits.length;
+		tab.hit = step && count ? (tab.hit + count + step) % count : Math.min(tab.hit, Math.max(0, count - 1));
+		const hit = tab.hits[tab.hit];
+		if (reveal && hit) tab.top = hit.anchor.row;
+	}
+
+	#tabsLine(width: number, active: Tab): string {
+		let line = "";
+		let cells = 0;
+		this.#tabSpans = [];
+		const index = this.#tabs.indexOf(active);
+		const itemWidth = Math.max(4, Math.min(24, Math.floor(width / Math.min(3, this.#tabs.length))));
+		const capacity = Math.max(1, Math.floor(width / itemWidth));
+		const first = Math.max(0, Math.min(index, this.#tabs.length - capacity));
+		for (const tab of this.#tabs.slice(first, first + capacity)) {
+			const label = truncateToWidth(` ${tab.label} `, itemWidth - 2);
+			const text = label + "× ";
+			const end = cells + visibleWidth(text);
+			this.#tabSpans.push({ tab, start: cells, end, close: end - 2 });
+			cells = end;
+			line += theme.fg(
+				tab === active ? "accent" : "dim",
+				tab === active && this.#tabFocus ? theme.bold(text) : text,
+			);
+		}
+		return truncateToWidth(line, width);
+	}
+
+	render(width: number, height = this.#height): string[] {
+		this.#height = height;
+		const tab = this.#active;
+		if (!tab || height < 1) return [];
+		const header = this.#tabsLine(width, tab);
+		if (height === 1) return [header];
+		const bodyHeight = Math.max(0, height - 2);
+		const layout = this.#layoutDocument(tab, width);
+		const range = tab.target.kind === "file" ? tab.target.range : undefined;
+		if (tab.jump && range && layout.sourceRows.length) {
+			const index = layout.sourceRows.indexOf(range.start);
+			tab.top = index < 0 ? Math.max(0, layout.lines.length - bodyHeight) : index;
+			tab.jump = false;
+		}
+		tab.top = Math.max(0, Math.min(tab.top, Math.max(0, layout.lines.length - 1)));
+		let lines: string[];
+		if (tab.content?.kind === "image") {
+			if (bodyHeight && tab.imageHeight !== bodyHeight) {
+				tab.image?.dispose();
+				tab.imageHeight = bodyHeight;
+				tab.image = new Image(
+					tab.content.data,
+					tab.content.mime,
+					{ fallbackColor: text => theme.fg("dim", text) },
+					{
+						filename: tab.label,
+						disabled: () => !this.options.showImages(),
+						onReady: this.options.requestRender,
+						maxHeightCells: bodyHeight,
+					},
+				);
+			}
+			lines = tab.image?.render(width).slice(0, bodyHeight) ?? [];
+		} else if (tab.content?.kind === "text") {
+			lines = layout.lines.slice(tab.top, tab.top + bodyHeight);
+			if (range && tab.highlight) {
+				lines = lines.map((line, row) => {
+					const source = layout.sourceRows[tab.top + row]!;
+					const start =
+						range.column && source === range.start && layout.sourceRows[tab.top + row - 1] !== source
+							? (layout.rows.get(tab.top + row)?.start ?? 0) + range.column - 1
+							: 0;
+					return source >= range.start && source <= range.end
+						? highlightTranscript(
+								line + padding(width - visibleWidth(line)),
+								Math.min(width - 1, start),
+								width,
+								width,
+							)
+						: line;
+				});
+			}
+			lines = tab.selection.paint(
+				lines,
+				{
+					lines: layout.lines,
+					rows: layout.rows,
+					sourceTop: tab.top,
+					screenRow: 1,
+					width,
+					height,
+					visible: lines.length,
+				},
+				tab.hits[tab.hit],
+			);
+		} else {
+			const message =
+				tab.content?.kind === "error"
+					? tab.content.message
+					: tab.content?.kind === "desktop"
+						? tab.content.reveal
+							? "Reveal in file manager"
+							: "Open in desktop application"
+						: "Loading…";
+			lines = wrapTextWithAnsi(theme.fg("dim", message), width).slice(0, bodyHeight);
+		}
+		this.#links = layout.links;
+		const link = this.#link ?? this.#hover;
+		const linkRow = link && link.row - tab.top;
+		if (link && linkRow !== undefined && lines[linkRow] !== undefined) {
+			lines[linkRow] = highlightTranscript(lines[linkRow]!, link.start, link.end, width);
+			paintLinkDestination(lines, linkRow, width, link.href);
+		}
+		const footer = this.#search
+			? `Find ${this.#search.render(Math.max(1, width - 18))[0]} ${tab.hits.length ? `${tab.hit + 1}/${tab.hits.length}` : "No matches"}`
+			: this.#resizeStart !== undefined
+				? "Resize · ←/→ · Enter/Esc"
+				: tab.content?.kind === "desktop" || tab.content?.kind === "image"
+					? "o open · Esc close"
+					: "↑/↓ read · F3 find · Tab link · Esc close";
+		return [
+			header,
+			...Array.from({ length: bodyHeight }, (_, row) => lines[row] ?? ""),
+			theme.fg("dim", truncateToWidth(footer, width)),
+		];
+	}
+
+	invalidate(): void {
+		for (const tab of this.#tabs) if (tab.layout) tab.layout.width = 0;
+	}
+
+	#move(tab: Tab, top: number): void {
+		tab.top = Math.max(0, Math.min(top, Math.max(0, (tab.layout?.lines.length ?? 0) - 1)));
+		this.#hover = this.#link = undefined;
+	}
+
+	#resize(width: number): void {
+		this.#widthRatio = Math.max(22, Math.min(this.#terminalWidth - 23, width)) / this.#terminalWidth;
+	}
+
+	#cycleTab(delta: number): void {
+		const index = this.#tabs.indexOf(this.#active!);
+		this.#activate(this.#tabs[(index + this.#tabs.length + delta) % this.#tabs.length]!, true);
+		this.#tabFocus = true;
+	}
+
+	handleInput(data: string): void {
+		if (!this.available()) return;
+		const tab = this.#active!;
+		const is = (key: Parameters<typeof matchesKey>[1]) => matchesKey(data, key);
+		if (this.#resizeStart !== undefined) {
+			const step =
+				is("left") || is("h")
+					? 1
+					: is("right") || is("l")
+						? -1
+						: is("shift+left")
+							? 10
+							: is("shift+right")
+								? -10
+								: 0;
+			if (step) this.#resize(this.width(this.#terminalWidth) + step);
+			if (is("escape")) this.#widthRatio = this.#resizeStart;
+			if (is("escape") || is("enter")) this.#resizeStart = undefined;
+		} else if (this.#search) {
+			if (is("escape") || is("enter")) {
+				if (is("escape")) {
+					tab.query = "";
+					this.#find(tab, false);
+				}
+				this.#search = undefined;
+			} else if (is("ctrl+n") || is("ctrl+p")) this.#find(tab, true, is("ctrl+p") ? -1 : 1);
+			else {
+				this.#search.handleInput(data);
+				tab.query = this.#search.getValue();
+				tab.hit = 0;
+				this.#find(tab, true);
+			}
+		} else if (
+			tab.selection.handleKey(
+				data,
+				row => this.#move(tab, row),
+				() => {},
+			)
+		) {
+			return;
+		} else if (is("escape")) {
+			if (this.#link) this.#link = undefined;
+			else if (this.#tabFocus) this.#tabFocus = false;
+			else if (tab.query) {
+				tab.query = "";
+				this.#find(tab, false);
+			} else if (tab.highlight) tab.highlight = false;
+			else this.#close(tab);
+		} else if (is("f3")) {
+			this.#search = new Input();
+			this.#search.setValue(tab.query);
+		} else if (is("ctrl+n") || is("ctrl+p")) {
+			this.#find(tab, true, is("ctrl+p") ? -1 : 1);
+		} else if (is("ctrl+space")) {
+			tab.selection.start(tab.hits[tab.hit]?.anchor);
+		} else if (this.#tabFocus && (is("left") || is("right") || is("tab") || is("shift+tab"))) {
+			this.#cycleTab(is("left") || is("shift+tab") ? -1 : 1);
+		} else if (this.#tabFocus && is("enter")) {
+			this.#tabFocus = false;
+		} else if (is("tab") || is("shift+tab")) {
+			const previous = this.#links.findIndex(
+				link => link.row === this.#link?.row && link.start === this.#link.start,
+			);
+			const reverse = is("shift+tab");
+			const next =
+				previous < 0
+					? reverse
+						? this.#links.length - 1
+						: 0
+					: (previous + this.#links.length + (reverse ? -1 : 1)) % this.#links.length;
+			const link = this.#links[next];
+			if (link) {
+				if (link.row < tab.top || link.row >= tab.top + this.#height - 2) this.#move(tab, link.row);
+				this.#link = link;
+			}
+		} else if (is("enter") && this.#link) {
+			this.open(this.#link.href, tab.target);
+		} else if (
+			is("o") &&
+			tab.target.kind === "file" &&
+			(tab.content?.kind === "desktop" || tab.content?.kind === "image")
+		) {
+			this.options.openDesktop(
+				tab.target.path,
+				tab.content.kind === "desktop" && tab.content.reveal,
+				() => this.available() && this.#active === tab,
+			);
+		} else if (is("up") || is("down") || is("pageUp") || is("pageDown") || is("home") || is("end")) {
+			if (is("home")) this.#move(tab, 0);
+			else if (is("end")) this.#move(tab, (tab.layout?.lines.length ?? 0) - Math.max(1, this.#height - 2));
+			else
+				this.#move(
+					tab,
+					tab.top +
+						(is("up") || is("pageUp") ? -1 : 1) *
+							(is("pageUp") || is("pageDown") ? Math.max(1, this.#height - 3) : 1),
+				);
+		}
+		this.options.requestRender();
+	}
+
+	get hasMouseCapture(): boolean {
+		return !!this.#pressed || !!this.#drag || this.#active?.selection.hasMouseCapture === true;
+	}
+
+	leaveMouse(): void {
+		this.#hover = undefined;
+	}
+
+	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
+		if (!this.available()) return;
+		const tab = this.#active!;
+		if (col === -1 && event.leftClick) {
+			this.#drag = { col: event.col, width: this.width(this.#terminalWidth) };
+			return;
+		}
+		if (this.#drag) {
+			if (event.motion || event.release) this.#resize(this.#drag.width + this.#drag.col - event.col);
+			if (event.release) this.#drag = undefined;
+			return;
+		}
+		if (event.wheel !== null) {
+			this.#move(tab, tab.top + event.wheel * 3);
+			return;
+		}
+		if (event.leftClick) this.options.focus(true);
+		if (row === 0 && event.leftClick) {
+			const span = this.#tabSpans.find(span => col >= span.start && col < span.end);
+			if (span) {
+				if (col === span.close) this.#close(span.tab);
+				else this.#activate(span.tab, true);
+			}
+			return;
+		}
+		const link =
+			row > 0 && row < this.#height - 1
+				? this.#links.find(link => link.row === tab.top + row - 1 && col >= link.start && col < link.end)
+				: undefined;
+		if (event.motion) this.#hover = (event.button & 3) === 3 ? link : undefined;
+		if (event.leftClick) {
+			this.#link = undefined;
+			this.#pressed = link;
+		}
+		const click = tab.selection.routeMouse(event, { row: row - 1, col }, this.#pressed !== undefined);
+		if (event.release) {
+			if (
+				click &&
+				link &&
+				link.row === this.#pressed?.row &&
+				link.start === this.#pressed.start &&
+				link.href === this.#pressed.href
+			) {
+				this.open(link.href, tab.target);
+			}
+			this.#pressed = undefined;
+		}
+	}
+}
