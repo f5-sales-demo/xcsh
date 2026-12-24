@@ -109,7 +109,7 @@ def _bindings(source: Inventory) -> dict[str, str]:
     return {
         "owner": next(row["name"] for row in source["users"] if row["domain_owner"]),
         "group": group["name"],
-        "namespace": group["namespace_roles"][0]["namespace"],
+        "namespace": min(role["namespace"] for role in group["namespace_roles"]),
         "role": role["name"],
         "apiGroup": min(api_groups.intersection(role["api_groups"])),
         "credential": next(row["name"] for row in source["serviceCredentials"]),
