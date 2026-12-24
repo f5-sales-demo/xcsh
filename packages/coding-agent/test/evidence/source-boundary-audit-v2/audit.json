@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "91dd8fada5ce18ce7e10f2fdda86ca3762cb95da",
-  "fingerprint": "e79c3c43fbc465db6b723735e5a1d2c018e8023dd1b13d6b699f89cf6cf93b74",
+  "revision": "037efb7393ec7c58ed708706efcaadc744dcb2c2",
+  "fingerprint": "dadb9c8afb4b4b0876a93b04739d26a6a7e5e984d3606446fdf5b9218a1de863",
   "counts": {
-    "total": 285,
-    "components": 125,
+    "total": 287,
+    "components": 127,
     "integrations": 160
   },
   "audits": [
@@ -4476,6 +4476,48 @@
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/answer-recap.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/modes/components/artifact-destination.ts",
+      "kind": "component",
+      "ownership": "read-only-renderer",
+      "domain": "core",
+      "sha256": "f07765a2ae7e8301babedd9439bf9dd65c95dfb45e943ef6d96afa4a177d7598",
+      "exports": [
+        "ReaderDestination",
+        "SourceRange",
+        "isReaderLink",
+        "paintLinkDestination",
+        "resolveReaderDestination"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/artifact-reader.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/artifact-destination.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/modes/components/artifact-reader.ts",
+      "kind": "component",
+      "ownership": "caller-owned-draft",
+      "domain": "core",
+      "sha256": "d169c70db3ebbe2c6b58d713885209373e3c86c6df1be61409943cfe87e01b51",
+      "exports": [
+        "ArtifactReader",
+        "resolveArtifactDesktop"
+      ],
+      "interactionSignals": [
+        "render",
+        "keyboard-input"
+      ],
+      "persistenceSignals": [
+        "session-persistence"
+      ],
+      "testCandidates": [
+        "packages/coding-agent/test/artifact-reader.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/artifact-reader.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/components/assistant-message.ts",
