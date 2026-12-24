@@ -481,23 +481,25 @@ describe("Holmes initial intent", () => {
 		}
 	});
 
-	test("retains requested linked health-check evidence when the classifier selects a single pool", async () => {
+	test("retains explicit linked health-check evidence even when classification is unusable", async () => {
 		const prompt =
 			"For origin pool iris in namespace demo, give the configured port, its linked health check HTTP path and interval, and what remains unknown about current health. Keep it short.";
-		const plan = await evaluateHolmesIntent(
-			prompt,
-			"/tmp",
-			execution,
-			() => true,
-			async () =>
-				JSON.stringify({
-					recipe: "origin_pool",
-					evidence: "origin pool iris",
-					targets: ["iris"],
-					namespace: "demo",
-				}),
-		);
-		expect(plan).toMatchObject({ recipe: "origin_pool_healthcheck", reads: [{ objectName: "iris" }] });
+		const poolOnly = JSON.stringify({
+			recipe: "origin_pool",
+			evidence: "origin pool iris",
+			targets: ["iris"],
+			namespace: "demo",
+		});
+		for (const raw of [poolOnly, '{"recipe":"ordinary"}', undefined]) {
+			const plan = await evaluateHolmesIntent(
+				prompt,
+				"/tmp",
+				execution,
+				() => true,
+				async () => raw,
+			);
+			expect(plan).toMatchObject({ recipe: "origin_pool_healthcheck", reads: [{ objectName: "iris" }] });
+		}
 	});
 
 	test("rejects invented scope and subjects, and clarifies a missing namespace", async () => {

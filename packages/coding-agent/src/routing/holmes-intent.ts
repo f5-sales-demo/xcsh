@@ -237,6 +237,14 @@ export async function evaluateHolmesIntent(
 		pool &&
 		named.length === 1 &&
 		/\b(?:linked health[- ]check|health[- ]check (?:configuration )?linked)\b/i.test(text);
+	const ambiguousNamespace =
+		namespaces.length > 1 || /\b(?:across|another) namespace\b|\bnamespace [a-z0-9-]+ or [a-z0-9-]+\b/i.test(text);
+	if (linkedHealthcheck && namespaces.length === 1 && !ambiguousNamespace && named[0] !== namespaces[0]) {
+		const parent = bindHolmesPool(named[0], namespaces[0], execution);
+		return parent
+			? { recipe: "origin_pool_healthcheck", source: "rules", reads: [parent] }
+			: { recipe: "origin_pool_healthcheck", source: "rules", reads: [], missing: "evidence" };
+	}
 	const raw = await classify(text, signal);
 	signal?.throwIfAborted();
 	if (!raw || raw.length > 2000) return comparisonWithoutScope;
@@ -278,8 +286,7 @@ export async function evaluateHolmesIntent(
 		return comparisonWithoutScope;
 	if (named.length !== proposal.targets.length || !proposal.targets.every(target => named.includes(target)))
 		return comparisonWithoutScope;
-	if (namespaces.length > 1 || /\b(?:across|another) namespace\b|\bnamespace [a-z0-9-]+ or [a-z0-9-]+\b/i.test(text))
-		return;
+	if (ambiguousNamespace) return;
 	if (namespaces.length === 0 && (proposal.namespace === undefined || proposal.namespace === null))
 		return { recipe, source: "model", reads: [], missing: "namespace", targets: named };
 	if (namespaces.length !== 1 || proposal.namespace !== namespaces[0]) return comparisonWithoutScope;
