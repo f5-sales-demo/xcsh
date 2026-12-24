@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { HerdrClient } from "../herdr/client";
 import { HerdrInteractionBridge } from "../herdr/interactions";
+import { consoleContext, lookupConsole } from "../internal-urls/console-links";
 import {
 	AI_ASSISTANT_TRANSCRIPT_TYPE,
 	type AIAssistantConversation,
@@ -34,12 +35,37 @@ import {
 	isUnchangedConsoleExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
+import { HTTP_LOAD_BALANCER_SCHEMA_VERSION, httpLoadBalancerRoute } from "../services/http-load-balancer-fields";
+import {
+	INVENTORY_CLASSIFIER_PROMPT,
+	type InventoryAction,
+	inventoryClassifierInput,
+	inventoryPriorForClassification,
+	mayClassifyInventory,
+	prepareInventoryAction,
+} from "../services/http-load-balancer-intent";
+import {
+	type InventoryCard,
+	type InventoryQuery,
+	InventoryReadError,
+	type InventoryReceipt,
+	readHttpLoadBalancerInventory,
+} from "../services/http-load-balancer-inventory";
 import { admitTenantQuotaIntent } from "../services/tenant-quotas";
 import { sameTenantSessionBinding } from "../services/tenant-session-binding";
 import { resolveTenantWorkspacePath } from "../services/tenant-workspace";
 import type { ContextService } from "../services/xcsh-context";
 import { coordinateSessionTitle } from "../utils/title-generator";
 import { resolveAnthropicSessionControls } from "./anthropic-controls";
+import {
+	findInventoryCard,
+	inventoryAnalysis,
+	inventoryAnalysisQuery,
+	inventoryCard,
+	inventoryMessage,
+	inventoryReadFailed,
+	inventoryScope,
+} from "./http-load-balancer-inventory";
 /**
  * AgentSession - Core abstraction for agent lifecycle and session management.
  *
@@ -916,6 +942,7 @@ export class AgentSession {
 	#pendingHolmesClarification?: PendingHolmesClarification;
 	#activeTlsEvidenceMode: TlsEvidenceMode | undefined;
 	#assistantRequest?: AbortController;
+	#inventoryRequest?: AbortController;
 	#assistantAdmission?: AIAssistantQuestion;
 	#modelChangeRevision = 0;
 	#toolChangeRevision = 0;
@@ -3729,6 +3756,7 @@ export class AgentSession {
 	 */
 	beginDispose(): void {
 		if (this.isDisposing) return;
+		this.#inventoryRequest?.abort();
 		this.#promptGeneration++;
 		for (const controller of this.#terraformPreflightControllers)
 			controller.abort(new Error("Terraform preflight cancelled"));
@@ -3851,7 +3879,12 @@ export class AgentSession {
 
 	/** Whether agent is currently streaming a response */
 	get isStreaming(): boolean {
-		return this.agent.state.isStreaming || this.#promptInFlightCount > 0 || this.#assistantRequest !== undefined;
+		return (
+			this.agent.state.isStreaming ||
+			this.#promptInFlightCount > 0 ||
+			this.#assistantRequest !== undefined ||
+			this.#inventoryRequest !== undefined
+		);
 	}
 
 	getActiveAIAssistantAdmission(): AIAssistantQuestion | undefined {
@@ -5047,6 +5080,176 @@ export class AgentSession {
 		await this.#promptWithMessage(customMessage, textContent, options);
 	}
 
+	getInventoryCard(id?: string, adjacent = false): InventoryCard | undefined {
+		const scope = inventoryScope(this.contextService?.getStatus());
+		return scope ? findInventoryCard(this.sessionManager.getBranch(), scope, id, adjacent) : undefined;
+	}
+
+	async showHttpLoadBalancerInventory(query: InventoryQuery, input?: string, cardId?: string): Promise<void> {
+		this.#sessionTransitions.assertAvailable();
+		await this.#assertTenantWorkspaceContext();
+		if (this.isStreaming || this.isCompacting) throw new AgentBusyError();
+		this.#turnPhase.startTurn();
+		const turnId = this.#turnPhase.current.turnId;
+		const user = input
+			? ({ role: "user", content: input, attribution: "user", timestamp: Date.now() } as const)
+			: undefined;
+		try {
+			const result = await this.#readInventoryTurn({ kind: "list", query }, undefined, cardId);
+			if (result) await this.#publishInventoryTurn(user, result.message);
+			if (this.#turnPhase.current.turnId === turnId)
+				this.#turnPhase.settle(result ? (inventoryReadFailed(result.message) ? "error" : "stop") : "aborted");
+		} catch (error) {
+			if (this.#turnPhase.current.turnId === turnId) this.#turnPhase.settle("error");
+			throw error;
+		}
+	}
+
+	async #publishInventoryTurn(
+		user: Extract<AgentMessage, { role: "user" }> | undefined,
+		message: CustomMessage,
+	): Promise<void> {
+		if (user) {
+			this.agent.appendMessage(user);
+			this.sessionManager.appendMessage(user);
+			this.#emit({ type: "message_start", message: user });
+		}
+		this.agent.appendMessage(message);
+		this.sessionManager.appendCustomMessageEntry(
+			message.customType,
+			message.content,
+			true,
+			message.details,
+			"agent",
+			message.timestamp,
+		);
+		this.#emit({ type: "message_start", message });
+		await this.sessionManager.ensureOnDisk();
+		await this.sessionManager.flush();
+	}
+
+	async #readInventoryTurn(
+		action: Exclude<InventoryAction, { kind: "other" | "clarify" }>,
+		externalSignal?: AbortSignal,
+		cardId?: string,
+	): Promise<
+		{ message: CustomMessage; analysis?: import("@f5-sales-demo/pi-agent-core").PreparedAnalysis } | undefined
+	> {
+		const context = this.contextService;
+		const status = context?.getStatus();
+		const scope = inventoryScope(status);
+		const client = context?.getActiveApiClient();
+		if (!context || !status || !scope || !client)
+			return {
+				message: inventoryMessage("Select an XC context with /context before reading the inventory.", {
+					failed: true,
+				}),
+			};
+
+		const execution = captureNextContextExecution(this.settings);
+		const tenant = status.activeContextTenant ?? execution.delegatedTenant?.routeName;
+		const generation = this.#promptGeneration;
+		const leaf = this.sessionManager.getLeafId();
+		const controller = new AbortController();
+		const checkCurrent = () => {
+			const current = context.getStatus();
+			if (
+				!this.#isPromptCurrent(generation) ||
+				this.sessionManager.getLeafId() !== leaf ||
+				current.contextRevision !== status.contextRevision ||
+				inventoryScope(current) !== scope
+			)
+				controller.abort();
+			controller.signal.throwIfAborted();
+		};
+		const changed = () => {
+			if (context.getStatus().contextRevision !== status.contextRevision) controller.abort();
+		};
+		const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal;
+		const { query } = action;
+		const receipts: InventoryReceipt[] = [];
+		let message: CustomMessage | undefined;
+		this.#inventoryRequest = controller;
+		context.onContextChange(changed);
+		this.#turnPhase.startTool("xcsh_inventory");
+		try {
+			checkCurrent();
+			signal.throwIfAborted();
+			if (cardId && !this.getInventoryCard(cardId))
+				throw new InventoryReadError("This inventory belongs to a different XC scope or branch.");
+			const tenantId = execution.delegatedTenant?.tenantId;
+			const namespace = await client.readNamespace(query.namespace, signal).catch(() => undefined);
+			checkCurrent();
+			signal.throwIfAborted();
+			if (!namespace) throw new InventoryReadError("XC could not verify access to the requested namespace.");
+			const read = (readQuery: InventoryQuery, kind: InventoryReceipt["kind"], name?: string) =>
+				readHttpLoadBalancerInventory(client, readQuery, checkCurrent, signal, receipt => receipts.push(receipt), {
+					kind,
+					name,
+					tenant,
+					tenantId: tenantId ?? namespace.tenantId,
+				});
+			if (action.kind === "list" || action.kind === "compound") {
+				const results = await read(query, "inventory");
+				const route = httpLoadBalancerRoute();
+				const link = lookupConsole(consoleContext(execution), {
+					action: "link",
+					query: "http_loadbalancer",
+					workspace: route.workspace,
+					namespace: query.namespace,
+				}).links[0]?.url;
+				const card: InventoryCard = {
+					...results,
+					version: 1,
+					id: cardId ?? crypto.randomUUID(),
+					scope,
+					tenant: tenant ?? "Unavailable",
+					query: { ...query, page: results.page },
+					title: route.label,
+					breadcrumbs: route.breadcrumbs.map(label => label.replace("{namespace}", query.namespace)),
+					link,
+					schemaVersion: HTTP_LOAD_BALANCER_SCHEMA_VERSION,
+				};
+				message = inventoryMessage("", card);
+			}
+			if (action.kind === "list" && message) return { message };
+			const analysisQuery = inventoryAnalysisQuery(action);
+			const results = await read(analysisQuery, "analysis", action.object);
+			checkCurrent();
+			return {
+				message: message ?? inventoryMessage("", {}),
+				analysis: inventoryAnalysis(analysisQuery, results, () => {
+					const current = context.getStatus();
+					return current.contextRevision === status.contextRevision && inventoryScope(current) === scope;
+				}),
+			};
+		} catch (error) {
+			if (signal.aborted || !this.#isPromptCurrent(generation)) return;
+			const warning =
+				error instanceof InventoryReadError ? error.message : "The HTTP load balancer inventory could not be read.";
+			if (message)
+				return {
+					message,
+					analysis: {
+						instructions: warning,
+						projectContext: messages => messages.filter(entry => entry.role === "user").slice(-1),
+					},
+				};
+			return { message: inventoryMessage(warning, { failed: true }) };
+		} finally {
+			context.offContextChange(changed);
+			if (this.#inventoryRequest === controller) this.#inventoryRequest = undefined;
+			if (
+				receipts.length &&
+				!signal.aborted &&
+				this.#isPromptCurrent(generation) &&
+				this.sessionManager.getLeafId() === leaf
+			) {
+				this.sessionManager.appendCustomEntry("xcsh_inventory_reads", { receipts });
+			}
+		}
+	}
+
 	async #assertModelFamilyReady(): Promise<void> {
 		const family = this.#activeModelFamily();
 		if (family && !this.isStreaming && !resolveCommittedFamily(this.#modelRegistry, family))
@@ -5225,6 +5428,110 @@ export class AgentSession {
 				: nativeQuestion
 					? this.#prepareNativeRead(nativeQuestion)
 					: undefined;
+			const priorInventory = humanQuestion && this.getInventoryCard(undefined, true)?.query;
+			if (
+				message.role === "user" &&
+				humanQuestion &&
+				!options?.beforeAdmission &&
+				!this.#planModeState?.enabled &&
+				!tlsReviewRequested &&
+				!evidenceOnly &&
+				(nativeCall?.name !== "tls_audit" ||
+					("inventory" in nativeCall.arguments && nativeCall.arguments.inventory === "list")) &&
+				inventoryScope(this.contextService?.getStatus()) &&
+				mayClassifyInventory(humanQuestion, priorInventory || undefined)
+			) {
+				const family = this.#activeModelFamily();
+				const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
+				if (
+					!family ||
+					!utility ||
+					!["litellm/anthropic", "litellm/openai"].includes(family.id) ||
+					!/(?:haiku|luna)/i.test(utility.id)
+				)
+					throw new ModelFamilyRequiredError(
+						"Select a qualified Haiku or Luna family with /model for inventory requests.",
+					);
+				const contextRevision = this.contextService?.getStatus().contextRevision;
+				const controller = new AbortController();
+				this.#holmesIntentControllers.add(controller);
+				const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+				let classifier: string | undefined;
+				let raw: string | undefined;
+				try {
+					raw = await this.#classifyHolmesQuestion(
+						humanQuestion,
+						utility,
+						utility,
+						signal,
+						model => {
+							classifier = modelSelector(model);
+						},
+						{
+							systemPrompt: INVENTORY_CLASSIFIER_PROMPT,
+							input: inventoryClassifierInput(
+								humanQuestion,
+								inventoryPriorForClassification(humanQuestion, priorInventory || undefined),
+							),
+							timeoutMs: 10_000,
+							authorize: async model => (await this.authorizeFamilyRequest(model)).apiKey,
+						},
+					);
+				} finally {
+					this.#holmesIntentControllers.delete(controller);
+				}
+				if (
+					!this.#isPromptCurrent(generation) ||
+					signal.aborted ||
+					this.contextService?.getStatus().contextRevision !== contextRevision
+				)
+					return;
+				if (!classifier)
+					throw new ModelFamilyRequiredError("Inventory classifier authorization is unavailable. Review /model.");
+				const activeNamespace = this.contextService?.getStatus().activeContextNamespace ?? "";
+				const action = prepareInventoryAction(raw, humanQuestion, activeNamespace, priorInventory || undefined);
+				this.sessionManager.appendCustomEntry("xcsh_inventory_route", {
+					classifier,
+					action: action.kind,
+					classifierOutcome: raw === undefined ? "unavailable" : "completed",
+					turnId: phaseTurnId,
+				});
+				if (action.kind !== "other") {
+					const result =
+						action.kind === "clarify"
+							? { message: inventoryMessage(action.message, {}) }
+							: await this.#readInventoryTurn(action, signal);
+					if (!result || !this.#isPromptCurrent(generation) || signal.aborted) return;
+					if (result.analysis) {
+						const balanced = resolveCommittedFamily(this.#modelRegistry, family)?.models.balanced;
+						const current = () =>
+							this.#isPromptCurrent(generation) &&
+							!signal.aborted &&
+							this.contextService?.getStatus().contextRevision === contextRevision;
+						if (
+							!balanced ||
+							!(await this.#selectHolmesAnswer(balanced, balanced, "balanced", current, () => true)) ||
+							!current()
+						)
+							return;
+						agentLoopStarted = true;
+						await this.#promptAgentWithIdleRetry(
+							result.message.content || inventoryCard(result.message.details)
+								? [message, result.message]
+								: [message],
+							{ preparedAnalysis: result.analysis },
+						);
+						if (current() && !inventoryCard(result.message.details))
+							this.sessionManager.appendCustomEntry("xcsh_inventory_analysis_turn", {});
+					} else {
+						await this.#publishInventoryTurn(message, result.message);
+						if (this.#turnPhase.current.turnId === phaseTurnId)
+							this.#turnPhase.settle(inventoryReadFailed(result.message) ? "error" : "stop");
+						settled = true;
+					}
+					return;
+				}
+			}
 			const family = this.#activeModelFamily();
 			const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
 			if (family && !committed) throw new Error("The selected family is unavailable. Review /model.");
@@ -5871,13 +6178,20 @@ export class AgentSession {
 		balanced: Model,
 		signal: AbortSignal | undefined,
 		onRequest: (model: Model) => void,
+		request?: {
+			systemPrompt: string;
+			input: string;
+			timeoutMs: number;
+			authorize: (model: Model) => Promise<string | undefined>;
+		},
 	): Promise<string | undefined> {
 		const started = performance.now();
-		const deadline = AbortSignal.timeout(6000);
+		const deadline = AbortSignal.timeout(request?.timeoutMs ?? 6000);
 		const cancellation = signal ? AbortSignal.any([signal, deadline]) : deadline;
 		try {
 			return await untilAborted(cancellation, async () => {
-				const authorize = (model: Model) => this.#getRequestApiKey(model).catch(() => undefined);
+				const authorize = (model: Model) =>
+					(request?.authorize(model) ?? this.#getRequestApiKey(model)).catch(() => undefined);
 				let model = utility;
 				let apiKey = await authorize(model);
 				if (!apiKey && utility !== balanced) {
@@ -5889,8 +6203,10 @@ export class AgentSession {
 				const stream = await this.agent.streamFn(
 					model,
 					{
-						systemPrompt: HOLMES_ROUTE_PROMPT,
-						messages: [{ role: "user", content: JSON.stringify({ question }), timestamp: Date.now() }],
+						systemPrompt: request?.systemPrompt ?? HOLMES_ROUTE_PROMPT,
+						messages: [
+							{ role: "user", content: request?.input ?? JSON.stringify({ question }), timestamp: Date.now() },
+						],
 					},
 					{
 						apiKey,
@@ -5903,7 +6219,7 @@ export class AgentSession {
 				);
 				const response = await stream.result();
 				recordRoutingBenchmark({
-					type: "holmes_intent_classifier",
+					type: request ? "xcsh_inventory_classifier" : "holmes_intent_classifier",
 					model: modelSelector(model),
 					stop: cancellation.aborted ? "aborted" : response.stopReason,
 					elapsedMs: performance.now() - started,
@@ -6665,6 +6981,7 @@ export class AgentSession {
 	async abort(): Promise<void> {
 		this.#cancelXcshMutationReview?.();
 		this.#assistantRequest?.abort();
+		this.#inventoryRequest?.abort();
 		this.#activeHumanInput = undefined;
 		this.#invalidatePlanReview();
 		this.userInteractions.cancelAll("interrupted");

@@ -281,6 +281,26 @@
       "da3beaeb",
       "72a91f32"
     ],
+    "packages/coding-agent/src/modes/components/inventory-card.ts": [
+      "a7c055bf",
+      "99acee6f",
+      "c761d789",
+      "46080638",
+      "b0979d93",
+      "42f90be2",
+      "c58028e4",
+      "687d80b3"
+    ],
+    "packages/coding-agent/src/modes/components/inventory-columns.ts": [
+      "f677d9db",
+      "d3c0ae8a",
+      "3d726aff",
+      "7cc85aa4",
+      "5d00e971",
+      "b7825591",
+      "3c96f37d",
+      "c7ded0ee"
+    ],
     "packages/coding-agent/src/modes/components/login-dialog.ts": [
       "09ef1119",
       "87a43764",
@@ -552,14 +572,14 @@
       "67c9fc23"
     ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "c2803530",
-      "74d10b05",
-      "10968719",
-      "1c880f43",
-      "0e002ac9",
-      "d1c6b698",
-      "6f112b20",
-      "f232c926"
+      "3447172d",
+      "16d0643f",
+      "631c2520",
+      "163b48ee",
+      "d55fa024",
+      "c09fad67",
+      "c9c9e616",
+      "9131be74"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -602,14 +622,14 @@
       "15ff8c9e"
     ],
     "packages/coding-agent/src/modes/utils/ui-helpers.ts": [
-      "bbd8add5",
-      "e4dd3bac",
-      "2bd52ec0",
-      "6babb2ed",
-      "ab61071f",
-      "cb0a2633",
-      "72260833",
-      "9ec7788b"
+      "e2640800",
+      "c20a10f9",
+      "67a3ea4f",
+      "502bb751",
+      "f5b3dd1b",
+      "b638a3a7",
+      "5c6f75c8",
+      "39d1687e"
     ],
     "packages/coding-agent/src/task/render.ts": [
       "f395a34f",
@@ -1584,6 +1604,48 @@
       "entry": "image-inspector-5365"
     },
     {
+      "file": "packages/coding-agent/src/modes/components/inventory-card.ts",
+      "line": 110,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/inventory-card.ts",
+      "line": 115,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/inventory-columns.ts",
+      "line": 109,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/inventory-columns.ts",
+      "line": 110,
+      "sink": "selectorRow",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/inventory-columns.ts",
+      "line": 110,
+      "sink": "selectorProse",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/inventory-columns.ts",
+      "line": 112,
+      "sink": "selectorFrame",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/inventory-columns.ts",
+      "line": 121,
+      "sink": "selectorProse",
+      "entry": "selector-surfaces"
+    },
+    {
       "file": "packages/coding-agent/src/modes/components/login-dialog.ts",
       "line": 87,
       "sink": "selectorFrame",
@@ -2371,7 +2433,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
-      "line": 395,
+      "line": 409,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -2509,13 +2571,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/utils/ui-helpers.ts",
-      "line": 564,
+      "line": 605,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/modes/utils/ui-helpers.ts",
-      "line": 570,
+      "line": 611,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },
