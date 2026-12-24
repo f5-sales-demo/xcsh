@@ -71,11 +71,13 @@ Run `xcsh --list-models <PROVIDER>`, then pass one returned name to `--model`. E
 ## How do I choose a model family?
 
 Open `/model` or press Ctrl+L. The picker shows your current and saved default families.
-Select **LiteLLM** to review Anthropic or OpenAI, or **ChatGPT Plus/Pro** to review its OpenAI
-family. Select **Abliteration** for the project's Chat Completions family. The welcome line shows the committed family and connection. Use **Open /login** to
-add or reconnect a provider.
+Highlight an Anthropic or OpenAI family under **LiteLLM**, **ChatGPT Plus/Pro**, or
+**Abliteration** to review its assignments. On a row marked **Login Required**, press Enter
+or click the row to open provider setup. Use **Refresh catalog** to recheck available routes
+after a catalog failure or an access change. The picker keeps your current model and saved
+default during setup and catalog refresh.
 
-Choose **Apply to this conversation and save as default** after reviewing the model assignments.
+Press Enter on a ready family to apply it to this conversation and save it as the default.
 If a turn is in progress, xcsh saves and applies the selection after it finishes. Fresh
 conversations use the qualified saved default and resumed conversations restore their
 committed family. If that choice is unavailable, xcsh checks the connected providers. It saves

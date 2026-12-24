@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -73,6 +73,40 @@ const GPT = LITELLM_LOGIN_MODEL_CHOICES.find(choice => choice.modelId === "gpt-6
 const OPUS = LITELLM_LOGIN_MODEL_CHOICES.find(choice => choice.modelId === "claude-opus-5-5")!;
 
 describe("commitLiteLLMLogin", () => {
+	it("restores only the connection file when a connection-only save fails", async () => {
+		const paths = createPaths();
+		const state = createSession();
+		fs.writeFileSync(paths.modelsPath, "previous models");
+		fs.writeFileSync(paths.configPath, "previous settings");
+		const write = spyOn(fs.promises, "writeFile").mockImplementationOnce(async () => {
+			fs.writeFileSync(paths.modelsPath, "partial connection");
+			throw new Error("connection write failed");
+		});
+
+		try {
+			await expect(
+				commitLiteLLMLogin({
+					...paths,
+					credentials: { baseUrl: "https://litellm.example.test", apiKey: "sk-test" },
+					probe: { reachable: false, models: [] },
+					connectionOnly: true,
+					session: state.session,
+				}),
+			).rejects.toThrow("connection write failed");
+			expect(write.mock.calls.map(([file]) => file)).toEqual([paths.modelsPath, paths.modelsPath]);
+		} finally {
+			write.mockRestore();
+		}
+
+		expect(fs.readFileSync(paths.modelsPath, "utf8")).toBe("previous models");
+		expect(fs.readFileSync(paths.configPath, "utf8")).toBe("previous settings");
+		expect(state.settings.set).not.toHaveBeenCalled();
+		expect(state.refresh).not.toHaveBeenCalled();
+		expect(state.setModel).not.toHaveBeenCalled();
+		expect(state.setModelTemporary).not.toHaveBeenCalled();
+		expect(state.setThinkingLevel).not.toHaveBeenCalled();
+	});
+
 	it("writes the URL-bearing profiles, refreshes, and applies the selected model", async () => {
 		const paths = createPaths();
 		const state = createSession();

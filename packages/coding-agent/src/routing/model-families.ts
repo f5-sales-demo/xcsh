@@ -54,8 +54,8 @@ function approvedSubscriptionModel(selector: string, candidates: Model[]): Model
 function subscriptionReview(balanced?: Model, utility?: Model, frontier?: Model, plan?: Model): ModelFamilyReview {
 	if (!balanced)
 		return {
-			models: {},
-			error: "The approved OpenAI default is unavailable. Check your ChatGPT entitlements or sign in again with /login.",
+			models: { utility, frontier },
+			error: "The catalog is missing the approved OpenAI default (latest Sol). Check your ChatGPT model access.",
 		};
 	const fallback: NonNullable<ModelFamilyReview["fallback"]>[number][] = [];
 	if (!utility) fallback.push("utility");
@@ -272,6 +272,48 @@ export function inspectModelFamily(registry: ModelRegistry, id: ModelFamilyId): 
 	return definition.inspect(registry);
 }
 
+export type ModelFamilyPickerState = {
+	review: ModelFamilyReview;
+	recovery?: { kind: "login" | "checking" | "refresh" | "unqualified"; provider: string };
+};
+
+/** Read credential and discovery state without refreshing the provider or authorizing routes. */
+export function inspectModelFamilyPicker(registry: ModelRegistry, id: ModelFamilyId): ModelFamilyPickerState {
+	const definition = getModelFamilyDefinition(id);
+	const provider = definition.provider(registry);
+	const target = provider ?? definition.group.id;
+	const access = registry.getProviderAccessState(target);
+	const blocked = (kind: NonNullable<ModelFamilyPickerState["recovery"]>["kind"], error: string) => ({
+		review: { models: {}, error },
+		recovery: { kind, provider: kind === "login" ? definition.group.id : target },
+	});
+	if (
+		access.status === "reauth-required" ||
+		!access.credentialSource ||
+		(target === SUBSCRIPTION_PROVIDER &&
+			(access.credentialSource !== "stored-oauth" || !registry.authStorage.hasOAuth(target)))
+	)
+		return blocked(
+			"login",
+			target === SUBSCRIPTION_PROVIDER
+				? "Sign in to ChatGPT Plus/Pro."
+				: `Update the ${definition.group.label} connection.`,
+		);
+	if (access.status === "checking") return blocked("checking", "Checking the provider catalog…");
+	if (access.status === "unreachable" || access.catalogFreshness !== "fresh")
+		return blocked(
+			"refresh",
+			access.failureReason ??
+				(access.catalogFreshness === "stale"
+					? "The provider catalog is out of date."
+					: "A fresh provider catalog is needed."),
+		);
+	const review = provider
+		? definition.inspect(registry)
+		: { models: {}, error: "Configure a LiteLLM Anthropic Messages route, then refresh the catalog." };
+	return isCompleteFamilyReview(review) ? { review } : { review, recovery: { kind: "unqualified", provider: target } };
+}
+
 export function reviewModelFamily(
 	registry: ModelRegistry,
 	sessionId: string,
@@ -314,7 +356,6 @@ export function listModelFamilyProviders(
 			if (route && route !== provider.id && !excluded.includes(route))
 				states.push(registry.getProviderAccessState(route));
 		}
-		if (!states.some(state => state.configured)) return [];
 		const usable = states.some(
 			state => state.selectable && (!provider.subscription || state.credentialSource === "stored-oauth"),
 		);

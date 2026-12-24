@@ -117,9 +117,7 @@ export class ManagedTenantPicker extends Container {
 		const rows = this.rows();
 		const details = [
 			...[this.message, status].filter((value): value is string => !!value),
-			...(tenant
-				? [`Managed tenant · ${tenant.routeName}`, `Full name: ${tenant.tenantId}`]
-				: ["Operating tenant · Use the profile's own tenant."]),
+			...(tenant ? [`Full name: ${tenant.tenantId}`] : ["Use the profile's own tenant."]),
 		];
 		const body = [
 			selectorRow(["Operating tenant"], [inner - 2], group === "results" && result === operatingTenant),
@@ -136,12 +134,11 @@ export class ManagedTenantPicker extends Container {
 			body,
 			details,
 			selectorPickerHints(
-				group === "results" ? "use tenant" : action ? "select" : undefined,
+				group === "results" ? "use tenant" : action && actionLabels[action].toLowerCase(),
 				actions.length > 0,
 				this.#query.getValue() ? "clear search" : "back",
 			),
 			{
-				bodyHeading: "Tenants",
 				detailPager: this.#details,
 				stickyBodyRows: 1,
 				selectedBodyIndex: ids.indexOf(result ?? operatingTenant),

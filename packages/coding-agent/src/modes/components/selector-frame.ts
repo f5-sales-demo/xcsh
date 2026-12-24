@@ -1,6 +1,7 @@
 import {
 	Container,
 	getKeybindings,
+	isKeyRepeat,
 	matchesKey,
 	type SgrMouseEvent,
 	truncateToWidth,
@@ -470,6 +471,11 @@ export class SelectorGroupSelection<Result, Action> {
 		this.#group = "results";
 	}
 
+	selectResult(result: Result): void {
+		this.#result = result;
+		this.focusResults();
+	}
+
 	focusActions(): void {
 		this.#group = "actions";
 	}
@@ -689,7 +695,7 @@ export class ConnectionChoiceComponent extends Container {
 		else if (matchesSelectorKey(data, "up"))
 			this.#selected = (this.#selected - 1 + this.choices.length) % this.choices.length;
 		else if (matchesSelectorKey(data, "down")) this.#selected = (this.#selected + 1) % this.choices.length;
-		else if (matchesSelectorKey(data, "confirm")) this.onSelect(this.#selected);
+		else if (matchesSelectorKey(data, "confirm") && !isKeyRepeat(data)) this.onSelect(this.#selected);
 	}
 }
 

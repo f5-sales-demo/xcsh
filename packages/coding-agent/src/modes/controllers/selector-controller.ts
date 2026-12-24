@@ -37,8 +37,9 @@ import {
 } from "../../modes/theme/theme";
 import type { InteractiveModeContext } from "../../modes/types";
 import {
-	inspectModelFamily,
+	inspectModelFamilyPicker,
 	listModelFamilyProviders,
+	MODEL_FAMILIES,
 	MODEL_FAMILY_PROVIDERS,
 	modelFamilyProvider,
 	reviewModelFamily,
@@ -56,7 +57,7 @@ import { ExtensionDashboard } from "../components/extensions";
 import { GutterBlock } from "../components/gutter-block";
 import { HistorySearchComponent } from "../components/history-search";
 import { createLoginPromptInput } from "../components/login-prompt-input";
-import { ModelFamilySelectorComponent } from "../components/model-family-selector";
+import { type FamilyPickerPosition, ModelFamilySelectorComponent } from "../components/model-family-selector";
 import { OAuthSelectorComponent } from "../components/oauth-selector";
 import { PluginDashboard } from "../components/plugins";
 import { ActionInterruptedError, runReviewedAction } from "../components/reviewed-action-dialog";
@@ -107,6 +108,7 @@ interface ProviderSetupOptions {
 	onModelApplied?: () => void;
 	initialProvider?: string;
 	status?: string;
+	modelPickerRecovery?: { current: () => boolean; returnToPicker: () => void };
 }
 
 export class SelectorController {
@@ -860,7 +862,6 @@ export class SelectorController {
 				initialProvider,
 				onCancel: onFinish,
 				onApplied: onFinish,
-				onLogin: showLogin,
 			});
 		if (action === "/login") await showLogin();
 		else showFamilies();
@@ -868,9 +869,9 @@ export class SelectorController {
 
 	showModelSelector(options?: {
 		initialProvider?: string;
+		position?: FamilyPickerPosition;
 		onCancel?: () => void;
 		onApplied?: () => void;
-		onLogin?: () => Promise<void>;
 	}): void {
 		this.modelSelectorOpen = true;
 		this.showSelector(close => {
@@ -880,24 +881,28 @@ export class SelectorController {
 			};
 			const session = this.ctx.session;
 			const sessionId = session.sessionId;
-			const current = () => this.ctx.session === session && session.sessionId === sessionId;
+			const current = () => this.ctx.session === session && session.sessionId === sessionId && !session.isDisposing;
 			const resolvedScope = session.scopedModels.map(({ model }) => `${model.provider}/${model.id}`);
 			const launchScope = session.getModelPickerStatus().launchScope;
 			const selector = new ModelFamilySelectorComponent(this.ctx.ui, {
 				providers: () => this.#modelFamilyProviders(),
 				initialProvider: options?.initialProvider,
+				position: options?.position,
 				scope: resolvedScope.length ? resolvedScope : (launchScope ?? []),
 				scopeUnavailable: !resolvedScope.length && !!launchScope?.length,
 				getStatus: () => session.getModelPickerStatus(),
-				inspect: id => inspectModelFamily(session.modelRegistry, id),
-				prepare: id => reviewModelFamily(session.modelRegistry, sessionId, id),
-				refresh: async () => {
-					const routes = this.#modelFamilyProviders()
-						.flatMap(provider => provider.families.map(id => modelFamilyProvider(session.modelRegistry, id)))
-						.filter(route => route !== undefined);
-					await session.modelRegistry.refreshProviders([...new Set(routes)], "online");
+				inspect: id => inspectModelFamilyPicker(session.modelRegistry, id),
+				prepare: id => {
+					if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
+					return reviewModelFamily(session.modelRegistry, sessionId, id);
+				},
+				refresh: async id => {
+					if (!current()) return;
+					const provider = modelFamilyProvider(session.modelRegistry, id) ?? MODEL_FAMILIES[id].group.id;
+					await session.modelRegistry.refreshProvider(provider, "online");
 				},
 				apply: async (id, review) => {
+					if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
 					const result = await session.scheduleModelSelection(
 						async () => {
 							if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
@@ -917,19 +922,30 @@ export class SelectorController {
 							this.ctx.setHookStatus("model-family", "Model family saved.");
 						},
 					);
-					if (result === "pending")
+					if (current() && result === "pending")
 						this.ctx.setHookStatus("model-family", "Model family will save after this turn.");
 					if (current()) {
 						done();
 						options?.onApplied?.();
 					}
 				},
-				onLogin: () => {
+				onLogin: (position, provider) => {
+					if (!current()) return;
 					done();
-					if (options?.onLogin) void options.onLogin();
-					else void this.#showProviderSelector("login", { onReturn: () => this.showModelSelector(options) });
+					const returnToPicker = () => {
+						if (current()) this.showModelSelector({ ...options, position });
+					};
+					const setup = { onReturn: returnToPicker, modelPickerRecovery: { current, returnToPicker } };
+					if (provider) {
+						void this.#handleOAuthLogin(provider, setup).then(success => {
+							if (!success) returnToPicker();
+						});
+					} else {
+						void this.#showProviderSelector("login", setup);
+					}
 				},
 				onCancel: () => {
+					if (!current()) return;
 					done();
 					options?.onCancel?.();
 				},
@@ -944,6 +960,8 @@ export class SelectorController {
 		discoveryError?: string,
 		reloadConnection = false,
 	): Promise<void> {
+		const recovery = options.modelPickerRecovery;
+		if (recovery && !recovery.current()) return;
 		this.ctx.showStatus("Credentials saved. Checking connection…");
 		const registry = this.ctx.session.modelRegistry;
 		try {
@@ -956,6 +974,10 @@ export class SelectorController {
 			discoveryError = access.selectable ? undefined : (access.failureReason ?? "Check connection");
 		} catch {
 			discoveryError = "The connection could not be verified.";
+		}
+		if (recovery) {
+			recovery.returnToPicker();
+			return;
 		}
 		if (!discoveryError && options.onConnected) {
 			await options.onConnected(provider);
@@ -1002,10 +1024,11 @@ export class SelectorController {
 		});
 	}
 
-	async #promptLoginValue(prompt: OAuthPrompt): Promise<string> {
+	async #promptLoginValue(prompt: OAuthPrompt, current = () => true): Promise<string> {
 		const { promise, resolve, reject } = Promise.withResolvers<string>();
 		const input = createLoginPromptInput(prompt);
 		const closeInput = () => {
+			if (!current()) return;
 			this.ctx.editorContainer.clear();
 			this.ctx.editorContainer.addChild(this.ctx.editor);
 			this.ctx.ui.setFocus(this.ctx.editor);
@@ -1760,6 +1783,8 @@ export class SelectorController {
 	}
 
 	async #handleLiteLLMLogin(options: ProviderSetupOptions): Promise<boolean> {
+		const current = options.modelPickerRecovery?.current ?? (() => true);
+		const session = this.ctx.session;
 		this.ctx.showStatus("Configuring LiteLLM proxy…");
 		const modelsPath = path.join(getAgentDir(), "models.yml");
 		const configPath = path.join(path.dirname(modelsPath), "config.yml");
@@ -1771,8 +1796,12 @@ export class SelectorController {
 					try {
 						const credentials = await loginLiteLLM({
 							defaults,
-							onPrompt: prompt => this.#promptLoginValue(prompt),
+							onPrompt: prompt => {
+								if (!current()) throw new LoginPromptCancelled();
+								return this.#promptLoginValue(prompt, current);
+							},
 						});
+						if (!current()) return null;
 						defaults = credentials;
 						return credentials;
 					} catch (error) {
@@ -1787,7 +1816,7 @@ export class SelectorController {
 					);
 					this.ctx.ui.requestRender();
 					const probe = await probeLiteLLMConnection(credentials.baseUrl, credentials.apiKey);
-					if (probe.reachable) {
+					if (current() && probe.reachable) {
 						this.ctx.chatContainer.addChild(
 							new Text(
 								theme.fg("success", `${theme.status.success} OK — ${probe.models.length} models listed`),
@@ -1799,19 +1828,23 @@ export class SelectorController {
 					}
 					return probe;
 				},
-				review: input => this.#reviewLiteLLMConnection(input.credentials, input.probe, modelsPath, configPath),
-				commit: input =>
-					commitLiteLLMLogin({
+				review: async input =>
+					current() && this.#reviewLiteLLMConnection(input.credentials, input.probe, modelsPath, configPath),
+				commit: input => {
+					if (!current()) throw new LoginPromptCancelled();
+					return commitLiteLLMLogin({
 						credentials: input.credentials,
 						probe: input.probe ?? { reachable: false, models: [] },
 						modelsPath,
 						configPath,
-						session: this.ctx.session,
+						session,
 						connectionOnly: true,
-					}),
-				recover: request => this.#showLoginRecovery(request),
+					});
+				},
+				recover: async request => (current() ? this.#showLoginRecovery(request) : "cancel"),
 			});
 
+			if (!current()) return false;
 			if (flowResult.status === "cancelled") {
 				this.ctx.showStatus("LiteLLM login cancelled. Existing configuration unchanged.");
 				return false;
@@ -1820,7 +1853,8 @@ export class SelectorController {
 			await this.#showProviderConnected("litellm", options, flowResult.discoveryError, true);
 			return true;
 		} catch (error: unknown) {
-			this.ctx.showError(`LiteLLM login failed: ${error instanceof Error ? error.message : String(error)}`);
+			if (current())
+				this.ctx.showError(`LiteLLM login failed: ${error instanceof Error ? error.message : String(error)}`);
 			return false;
 		}
 	}
@@ -1905,6 +1939,8 @@ export class SelectorController {
 	}
 
 	async #handleOAuthLogin(providerId: string, options: ProviderSetupOptions, reviewed = false): Promise<boolean> {
+		const current = options.modelPickerRecovery?.current;
+		if (current && !current()) return false;
 		switch (providerId) {
 			case "anthropic":
 				this.ctx.showStatus(ANTHROPIC_SUBSCRIPTION_RETIRED);
@@ -1921,6 +1957,7 @@ export class SelectorController {
 		}
 
 		const openAICodexMethod = providerId === "openai-codex" ? await this.#selectOpenAICodexLoginMethod() : undefined;
+		if (current && !current()) return false;
 		if (providerId === "openai-codex" && !openAICodexMethod) {
 			this.ctx.showStatus("ChatGPT login cancelled.");
 			return false;
@@ -1928,11 +1965,13 @@ export class SelectorController {
 		if (!reviewed && !(await this.#reviewProviderLogin(providerId))) return false;
 		const provider = canonicalizeOAuthProviderId(providerId);
 		while (true) {
+			if (current && !current()) return false;
 			this.ctx.showStatus(`Logging in to ${providerId}…`);
 			try {
-				await this.#authorizeProvider(providerId, openAICodexMethod);
+				await this.#authorizeProvider(providerId, openAICodexMethod, current);
 				break;
 			} catch (error) {
+				if (current && !current()) return false;
 				if (error instanceof LoginPromptCancelled) {
 					this.ctx.showStatus("Login cancelled.");
 					return false;
@@ -1960,8 +1999,13 @@ export class SelectorController {
 		return true;
 	}
 
-	async #authorizeProvider(providerId: string, openAICodexMethod?: "browser" | "device"): Promise<void> {
+	async #authorizeProvider(
+		providerId: string,
+		openAICodexMethod?: "browser" | "device",
+		current = () => true,
+	): Promise<void> {
 		const manualInput = this.ctx.oauthManualInput;
+		const { authStorage } = this.ctx.session.modelRegistry;
 		const useManualInput =
 			CALLBACK_SERVER_PROVIDERS.has(providerId as OAuthProvider) || providerId === "openai-codex";
 		const shouldOpenBrowser =
@@ -2010,6 +2054,7 @@ export class SelectorController {
 			return input;
 		};
 		const showAuthFrame = () => {
+			if (!current()) throw new LoginPromptCancelled();
 			if (authFrame) return authFrame;
 			authFrame = new ConnectionInputComponent(
 				`Sign in to ${getProviderDisplayName(providerId)}`,
@@ -2027,6 +2072,7 @@ export class SelectorController {
 			signal: abort.signal,
 			method: openAICodexMethod,
 			onAuth: (info: OAuthAuthInfo) => {
+				if (!current()) throw new LoginPromptCancelled();
 				authorizationUrl = safeRecoveryUrl(info.url);
 				authorizationKind = info.kind ?? "browser";
 				if (useManualInput) {
@@ -2055,7 +2101,7 @@ export class SelectorController {
 				this.ctx.ui.requestRender();
 				if (shouldOpenBrowser && info.kind !== "api-key")
 					void this.#launchHttpUrl(info.openUrl ?? info.url).then(result => {
-						if (!result.ok)
+						if (!result.ok && current())
 							this.ctx.showWarning(
 								"Could not open the browser. Open the sign-in link above or type c to copy it.",
 							);
@@ -2123,12 +2169,12 @@ export class SelectorController {
 			onManualCodeInput: useManualInput ? () => manualInput.waitForInput(providerId) : undefined,
 		};
 		try {
-			await this.ctx.session.modelRegistry.authStorage.login(providerId as OAuthProvider, loginCallbacks);
+			await authStorage.login(providerId as OAuthProvider, loginCallbacks);
 		} catch (error) {
 			if (abort.signal.aborted) throw new LoginPromptCancelled();
 			throw error;
 		} finally {
-			closeAuthFrame?.();
+			if (current()) closeAuthFrame?.();
 			manualInput.clearAuthorizationUrl(providerId);
 			if (useManualInput) {
 				manualInput.clear(`Manual OAuth input cleared for ${providerId}`);
@@ -2337,7 +2383,7 @@ export class SelectorController {
 	}
 
 	async #showProviderSelector(mode: "login" | "logout", options: ProviderSetupOptions): Promise<void> {
-		const { onReturn } = options;
+		const { onReturn, modelPickerRecovery } = options;
 		if (mode === "logout") {
 			await this.#refreshOAuthProviderAuthState();
 			const loggedInProviders = getLoginOptions().filter(
@@ -2376,16 +2422,19 @@ export class SelectorController {
 						mode,
 						this.ctx.session.modelRegistry.authStorage,
 						async (selectedProviderId: string) => {
+							if (modelPickerRecovery && !modelPickerRecovery.current()) return;
 							if (mode === "login") {
 								const needsReview = this.#usesStandaloneCredentialReview(selectedProviderId);
 								if (needsReview && !(await this.#reviewProviderLogin(selectedProviderId))) {
-									selector?.resumeValidation();
+									if (!modelPickerRecovery || modelPickerRecovery.current()) selector?.resumeValidation();
 									return;
 								}
+								if (modelPickerRecovery && !modelPickerRecovery.current()) return;
 								selector?.stopValidation();
 								closeSelector();
 								const setupOptions = {
 									onReturn: showProviderSelector,
+									modelPickerRecovery,
 									onConnected:
 										options.onConnected ??
 										((provider: string) => {
@@ -2398,8 +2447,11 @@ export class SelectorController {
 											}
 										}),
 								};
-								if (!(await this.#handleOAuthLogin(selectedProviderId, setupOptions, needsReview)))
-									showProviderSelector();
+								if (
+									!(await this.#handleOAuthLogin(selectedProviderId, setupOptions, needsReview)) &&
+									(!modelPickerRecovery || modelPickerRecovery.current())
+								)
+									setupOptions.onReturn();
 							} else {
 								if (!(await this.#handleOAuthLogout(selectedProviderId))) {
 									selector?.resumeValidation();
@@ -2424,6 +2476,10 @@ export class SelectorController {
 								),
 							onChooseModel: selectedProvider => {
 								closeSelector();
+								if (modelPickerRecovery) {
+									modelPickerRecovery.returnToPicker();
+									return;
+								}
 								this.showModelSelector({
 									initialProvider: selectedProvider,
 									onCancel: showProviderSelector,
@@ -2443,12 +2499,11 @@ export class SelectorController {
 							initialProvider: options.initialProvider,
 							status: options.status,
 							catalogProviders: getLoginOptions().map(option => ({ ...option, providerIds: [option.id] })),
-							getAccessState: provider => this.ctx.session.modelRegistry.getProviderAccessState?.(provider),
-							getDiscoveryState: provider =>
-								this.ctx.session.modelRegistry.getProviderDiscoveryState?.(provider),
+							getAccessState: provider => registry.getProviderAccessState?.(provider),
+							getDiscoveryState: provider => registry.getProviderDiscoveryState?.(provider),
 							validateAccess: async selectedProviderId => {
-								await this.ctx.session.modelRegistry.refreshProvider(selectedProviderId, "online");
-								return this.ctx.session.modelRegistry.getProviderAccessState?.(selectedProviderId);
+								await registry.refreshProvider(selectedProviderId, "online");
+								return registry.getProviderAccessState(selectedProviderId);
 							},
 							isExcluded: provider => {
 								return providerAllowlist.length > 0 && !providerAllowlist.includes(provider);
