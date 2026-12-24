@@ -285,7 +285,7 @@ def _read_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         "missing-healthcheck": "Not found",
         "denied": "Access denied",
     }.get(name)
-    card_details = (expanded, "Request evidence")
+    card_details: tuple[str, ...] = (expanded, "Request evidence")
     if read_error:
         card_details += (f"HTTP {final_status}",)
     return (
@@ -719,6 +719,13 @@ def _write(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
     return create_turn, reconciliation
 
 
+BLOCKED_REVIEW_CASES = {
+    "duplicate-create": "The resource already exists.",
+    "update-missing": "The resource does not exist.",
+    "absent-healthcheck": "The resource does not exist.",
+}
+
+
 def _crud_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
     prompt = bind_prompt(name, names)
     method, statuses, evidence, evidence_in_card = CRUD_CASES[name]
@@ -749,12 +756,10 @@ def _crud_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             r"\btimeout\b[^\n\d]{0,40}\b4\b|\b4(?:[- ]+seconds?)?[- ]+timeout\b",
             r"\b(?:readback|read it back|verified|verification|confirmed)\b",
         )
-    blocked_review = {
-        "duplicate-create": "The resource already exists.",
-        "update-missing": "The resource does not exist.",
-        "absent-healthcheck": "The resource does not exist.",
-    }.get(name)
-    error = bool(blocked_review) or name in ("invalid-create", "delete-still-present")
+    error = name in BLOCKED_REVIEW_CASES or name in (
+        "invalid-create",
+        "delete-still-present",
+    )
     call = api(
         method,
         collection if method == "POST" else target,
@@ -772,13 +777,6 @@ def _crud_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             call,
             follow_up="Report the tool's built-in verification or rejection.",
         )
-    card = (
-        CardEvidence("Request failed", (blocked_review,))
-        if blocked_review
-        else CardEvidence(
-            prompt.collapsed, ("Before", "Write", "After", evidence_in_card)
-        )
-    )
     return (
         Turn(
             user_prompt,
@@ -786,7 +784,13 @@ def _crud_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             _wire(prompt.request_sequence, statuses),
             answer=answer,
             facts=facts,
-            card=card,
+            card=(
+                CardEvidence("Request failed", (BLOCKED_REVIEW_CASES[name],))
+                if name in BLOCKED_REVIEW_CASES
+                else CardEvidence(
+                    prompt.collapsed, ("Before", "Write", "After", evidence_in_card)
+                )
+            ),
         ),
     )
 

@@ -27,7 +27,6 @@ from scripts.installed_agent_acceptance.conversation_diagnostics import (
 )
 from scripts.installed_agent_acceptance.conversations import (
     ConversationFixture,
-    ConversationRun,
     check_calls,
     check_exchanges,
     check_payload,
@@ -41,13 +40,14 @@ from scripts.installed_agent_acceptance.xc_api_cases import (
     catalog_case,
 )
 from scripts.installed_agent_acceptance.xc_api_prompts import PROMPTS
+from tests.installed_conversation_review_cases import ConversationReviewTest
 from tests.installed_startup_cases import load_tests
 
 if TYPE_CHECKING:
     from scripts.installed_agent_acceptance.common import Json
 
 
-__all__ = ["load_tests"]
+__all__ = ["ConversationReviewTest", "load_tests"]
 
 
 @contextmanager
@@ -61,40 +61,6 @@ def expected_rejection():
 
 
 class XcApiCatalogTest(unittest.TestCase):
-    def test_review_never_approves_outside_the_exact_loopback_scope(self):
-        run = ConversationRun.__new__(ConversationRun)
-        run.scripted = True
-        run.fixture = Mock(urls={"context-a": "https://127.0.0.1:7000"})
-        turn = catalog_case("create-healthcheck", "fixture").turns[0]
-        call = turn.calls[0]
-        proposal = {
-            "preview": f"POST https://127.0.0.1:7001{call.arguments['path']}\n"
-            + json.dumps(call.arguments["payload"]),
-        }
-        messages = [
-            {"role": "assistant", "content": [{"type": "toolCall", "id": "preview"}]},
-            {
-                "role": "toolResult",
-                "toolName": "xcsh_api",
-                "toolCallId": "preview",
-                "details": {"mutationProposal": proposal, "writeAttempted": False},
-            },
-        ]
-        with expected_rejection():
-            run.prepare_approval(Mock(), turn, messages, [], 1)
-        proposal["preview"] = proposal["preview"].replace(":7001", ":7000")
-        with expected_rejection():
-            run.prepare_approval(
-                Mock(),
-                turn,
-                messages,
-                [{"method": "POST", "credentialMatches": True}],
-                1,
-            )
-        run.scripted = False
-        with expected_rejection():
-            run.prepare_approval(Mock(), turn, messages, [], 1)
-
     def test_every_catalog_prompt_can_construct_an_installed_case(self):
         assert set(CASE_NAMES) == set(PROMPTS)
         for name in CASE_NAMES:

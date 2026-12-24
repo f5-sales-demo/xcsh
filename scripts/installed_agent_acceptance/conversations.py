@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import http.client
-import json
 import os
 import pathlib
 import re
@@ -12,7 +11,6 @@ import shutil
 import subprocess
 import tempfile
 from collections import Counter
-from dataclasses import replace
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -29,10 +27,8 @@ from .common import (
 from .conversation_cases import (
     CASES,
     CATALOG,
-    QUOTA_USAGE,
     RECONCILED_WRITE,
     SCHEMA,
-    UNVERIFIED_WRITE,
     CardEvidence,
     Exchange,
     Turn,
@@ -46,6 +42,14 @@ from .conversation_fixture import (
     matches,
     prepare_workspace,
     workspace_files,
+)
+from .conversation_review import (
+    check_rejected_review,
+    confirmed_absent_delete,
+    mutation_receipt,
+    prepare_approval,
+    record_observations,
+    turn_complete,
 )
 from .credentials import credential_is_absent
 from .profiles import (
@@ -70,20 +74,6 @@ if TYPE_CHECKING:
 
 AVAILABLE_CASES = (*CASES, *(f"xc-api-{name}" for name in CASE_NAMES))
 STOCK_CASES = tuple(name for name in AVAILABLE_CASES if name != "xc-api-patch-fixture")
-
-
-def confirmed_absent_delete(result: Json) -> bool:
-    """Recognize a successful DELETE no-op verified by a named GET."""
-    details = result.get("details") or {}
-    preflight = details.get("mutationPreflight") or {}
-    return (
-        not result.get("isError")
-        and details.get("method") == "DELETE"
-        and details.get("writeAttempted") is False
-        and details.get("status") == HTTPStatus.NOT_FOUND
-        and preflight.get("status") == HTTPStatus.NOT_FOUND
-        and preflight.get("outcome") == "absent"
-    )
 
 
 def check_calls(
@@ -233,20 +223,6 @@ def check_calls(
     return extra_read
 
 
-def mutation_receipt(turn: Turn, index: int) -> Json:
-    """Summarize the model, exact wire sequence and cards checked in a passed turn."""
-    return {
-        "turn": index,
-        "modelMutationCalls": 1,
-        "modelVerificationGets": 0,
-        "requests": [
-            {"method": item.method, "status": item.status} for item in turn.exchanges
-        ],
-        "collapsedCard": True,
-        "expandedCard": True,
-    }
-
-
 class ToolOutcomeMismatchError(AcceptanceError):
     """A tool result failed the conversation predicate."""
 
@@ -287,8 +263,7 @@ class ConversationRun:
     def execute(self) -> Json:
         """Return only allowlisted case results and retain scripted replay evidence."""
         terminal = None
-        named_probe_turns = []
-        receipt = dict(
+        receipt: Json = dict(
             self.options.fingerprint,
             case=self.name,
             family=self.case.family,
@@ -331,10 +306,7 @@ class ConversationRun:
                 named_probe, approved = self.run_turn(
                     terminal, profile, cwd, turn, index
                 )
-                if named_probe:
-                    named_probe_turns.append(index)
-                if approved:
-                    receipt.setdefault("approvedMutationTurns", []).append(index)
+                record_observations(receipt, index, named_probe, approved)
                 check_certificate_completion(
                     terminal,
                     profile,
@@ -412,8 +384,6 @@ class ConversationRun:
             finally:
                 if not self.scripted:
                     shutil.rmtree(self.private)
-        if named_probe_turns:
-            receipt["acceptedNamedProbeTurns"] = named_probe_turns
         return receipt
 
     def prepare_profile(
@@ -537,20 +507,6 @@ class ConversationRun:
         )
         terminal.send(turn.prompt + "\r")
 
-        def complete(prompt: str) -> bool:
-            messages = current_messages(profile, prompt)
-            return (
-                bool(messages)
-                and messages[-1].get("role") == "assistant"
-                and messages[-1].get("stopReason")
-                in (
-                    "stop",
-                    "error",
-                    "aborted",
-                    "length",
-                )
-            )
-
         if turn.interrupt:
             if self.case.fault == "cancel":
                 target = turn.exchanges[0]
@@ -571,31 +527,28 @@ class ConversationRun:
                 )
             terminal.send("\x03")
         terminal.wait(
-            lambda: complete(turn.prompt),
+            lambda: turn_complete(profile, turn.prompt),
             f"turn-{index}-completion",
             seconds=60 if self.scripted else 180,
         )
         terminal.settle()
         messages = current_messages(profile, turn.prompt)
         events = self.fixture.events.requests[network_start:]
-        approved_arguments = None
-        preview_probe = None
+        approval = None
         if self.scripted:
             self.check = "mutation-review"
-            review = self.prepare_approval(terminal, turn, messages, events, index)
-            if review is not None:
-                approval, approved_arguments, messages, preview_probe = review
-                try:
-                    terminal.send(approval + "\r")
-                    terminal.wait(
-                        lambda: complete(approval), f"turn-{index}-approval", seconds=60
-                    )
-                    terminal.settle()
-                    messages.extend(current_messages(profile, approval))
-                    events = self.fixture.events.requests[network_start:]
-                finally:
-                    self.fixture.approved_calls = None
-                    self.fixture.prior_review_evidence = ""
+            approval = prepare_approval(
+                self.fixture,
+                terminal,
+                turn,
+                messages,
+                events,
+                index,
+                scripted=self.scripted,
+            )
+            if approval:
+                messages = approval.submit(self.fixture, terminal, profile, index)
+                events = self.fixture.events.requests[network_start:]
         if not self.scripted:
             self.provider_diagnostic = describe_provider_turn(turn, messages, events)
         card = (
@@ -626,7 +579,7 @@ class ConversationRun:
                     messages,
                     scripted=self.scripted,
                     events=events,
-                    approved_arguments=approved_arguments,
+                    approved_arguments=approval.arguments if approval else None,
                 )
             except AcceptanceError as error:
                 raise ToolOutcomeMismatchError from error
@@ -649,7 +602,7 @@ class ConversationRun:
             events,
             extra_read=extra_read,
             provider=not self.scripted,
-            preview_probe=preview_probe,
+            preview_probe=approval.probe_index if approval else None,
         )
         self.check = "terminal-card"
         require(
@@ -660,150 +613,7 @@ class ConversationRun:
             check_disclosure(terminal, card, index)
         self.check = "workspace-effects"
         check_workspace(cwd, before, turn, self.fixture.facts["file"])
-        return extra_read is not None, approved_arguments is not None
-
-    def prepare_approval(
-        self,
-        terminal: Terminal,
-        turn: Turn,
-        messages: list[Json],
-        events: list[Json],
-        index: int,
-    ) -> tuple[str, Json, list[Json], int | None] | None:
-        """Approve only the current exact proposal for the deterministic loopback fixture."""
-        require(self.scripted, "only a deterministic case may simulate approval")
-        proposals = [
-            (message, message["details"]["mutationProposal"])
-            for message in messages
-            if message["role"] == "toolResult"
-            and (message.get("details") or {}).get("mutationProposal")
-        ]
-        if not proposals:
-            return None
-        require(len(proposals) == 1, "expected one proposal from the preview turn")
-        result, proposal = proposals[0]
-        call_id = result["toolCallId"]
-        calls = [
-            part
-            for message in messages
-            if message["role"] == "assistant"
-            for part in message["content"]
-            if part["type"] == "toolCall"
-        ]
-        position = len(calls) - 1
-        require(
-            0 <= position < len(turn.calls) and calls[position]["id"] == call_id,
-            "proposal did not stop the intended tool sequence",
-        )
-        expected = turn.calls[position]
-        method = expected.arguments.get("method")
-        write = next(
-            (exchange for exchange in turn.exchanges if exchange.method == method), None
-        )
-        if write is not None:
-            route, endpoint = write.path, write.endpoint
-        else:
-            quota = next(
-                (
-                    exchange
-                    for exchange in turn.exchanges
-                    if exchange.path == QUOTA_USAGE
-                ),
-                None,
-            )
-            require(
-                method == "POST" and quota is not None,
-                "unexpected proposal for a case without a planned write or quota check",
-            )
-            route, endpoint = expected.arguments["path"], quota.endpoint
-        target, _, body = proposal["preview"].partition("\n")
-        preview_method, _, url = target.partition(" ")
-        target_url = urlsplit(url)
-        approved_origin = f"{target_url.scheme}://{target_url.netloc}"
-        preview_payload = None if body == "(no body)" else json.loads(body)
-        require(
-            expected.name == result["toolName"] == "xcsh_api"
-            and not result.get("isError")
-            and method in ("POST", "PUT", "DELETE", "PATCH")
-            and method == preview_method
-            and route == target_url.path
-            and approved_origin == self.fixture.urls[endpoint]
-            and preview_payload == preview_fixture_payload(expected.sent_payload)
-            and result["details"]["writeAttempted"] is False,
-            "proposal differs from the requested fixture change",
-        )
-        require(
-            all(
-                event.get("credentialMatches") and event["method"] in ("GET", "HEAD")
-                for event in events
-            ),
-            "preview dispatched a write or used a different fixture credential",
-        )
-        proposal_id = proposal["id"]
-        approval = proposal["approval"]
-        require(
-            re.fullmatch(r"[a-f0-9-]{36}", proposal_id) is not None
-            and approval == f"Approve XC change {proposal_id}"
-            and approval in terminal.screen.text(),
-            "exact approval was not visible in the preview",
-        )
-        terminal.capture(f"turn-{index}-preview", required=(approval,))
-
-        prefix = []
-        for message in messages:
-            if message["role"] == "toolResult" and message["toolCallId"] == call_id:
-                continue
-            if message["role"] == "assistant":
-                prefix.append(
-                    {
-                        **message,
-                        "content": [
-                            part
-                            for part in message["content"]
-                            if part["type"] != "toolCall" or part["id"] != call_id
-                        ],
-                    }
-                )
-            else:
-                prefix.append(message)
-        self.fixture.prior_review_evidence = "\n".join(
-            text_content(message)
-            for message in prefix
-            if message["role"] == "toolResult"
-        )
-        arguments = {"method": method, "mutationProposalId": proposal_id}
-        self.fixture.approved_calls = (
-            replace(expected, arguments=arguments),
-            *turn.calls[position + 1 :],
-        )
-        probe = None
-        if events:
-            path = route
-            if method == "POST":
-                path = f"{route}/{expected.arguments['payload']['metadata']['name']}"
-            last = events[-1]
-            if (
-                last["method"] == "GET"
-                and last["path"] == path
-                and last["status"]
-                == (HTTPStatus.NOT_FOUND if method == "POST" else HTTPStatus.OK)
-            ):
-                probe = len(events) - 1
-        return approval, arguments, prefix, probe
-
-
-def preview_fixture_payload(value: object) -> object:
-    """Project the fixture's known redacted header onto the preview. The wire must match the full payload."""
-    if isinstance(value, dict):
-        return {
-            key: "[Redacted]"
-            if key == "default_header"
-            else preview_fixture_payload(item)
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [preview_fixture_payload(item) for item in value]
-    return value
+        return extra_read is not None, approval is not None
 
 
 def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None:
@@ -947,38 +757,6 @@ def check_wire_sequence(
     else:
         ordered = observed == expected
     require(ordered, f"transport differs: {observed!r}")
-
-
-def check_rejected_review(
-    message: Json, arguments: Json, observed: tuple[Exchange, ...]
-) -> bool:
-    """Recognize review rejections that leave no dispatched write to correlate."""
-    if not message.get("isError") or message.get("details"):
-        return False
-    rejection = text_content(message).strip()
-    method = arguments.get("method")
-    if rejection == "The resource already exists.":
-        require(method == "POST", "duplicate guard applied to the wrong method")
-        status = HTTPStatus.OK
-    elif rejection == "The resource does not exist.":
-        require(
-            method in ("PUT", "DELETE"), "absence guard applied to the wrong method"
-        )
-        status = HTTPStatus.NOT_FOUND
-    elif rejection.startswith(UNVERIFIED_WRITE):
-        status = HTTPStatus.OK
-    elif "Use the dedicated certificate workflow for certificate repairs." in rejection:
-        require(not observed, "generic certificate replacement reached the fixture")
-        return True
-    else:
-        return False
-    require(
-        len(observed) == 1
-        and observed[0].method == "GET"
-        and observed[0].status == status,
-        "blocked review lacked its named preflight or attempted a write",
-    )
-    return True
 
 
 def correlate_wire_result(
