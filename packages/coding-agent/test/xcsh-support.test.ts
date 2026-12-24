@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import type { TUI } from "@f5-sales-demo/pi-tui";
 import { Settings } from "../src/config/settings";
 import { ReportDetailsComponent } from "../src/modes/components/selector-frame";
+import { SupportDetailComponent, SupportListComponent } from "../src/modes/components/support-panel";
 import { initTheme, theme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
 import { setContextExecutionDelegatedTenant } from "../src/services/context-execution";
@@ -75,6 +76,22 @@ function slashContext(settings: Settings, answers: (string | undefined)[]) {
 				if (component instanceof ReportDetailsComponent) {
 					screens.push(component.render(110).join("\n"));
 					component.handleInput("\x1b");
+				} else if (component instanceof SupportListComponent) {
+					screens.push(component.render(110).join("\n"));
+					const key = await next("Support list");
+					component.handleInput(key ?? "\x1b");
+				} else if (component instanceof SupportDetailComponent) {
+					screens.push(component.render(110).join("\n"));
+					component.handleInput("\t");
+					for (let attempt = 0; attempt < 100; attempt++) {
+						const screen = component.render(110).join("\n");
+						if (screen.includes("Fixture comment")) {
+							screens.push(screen);
+							break;
+						}
+						await Bun.sleep(2);
+					}
+					component.handleInput("\x1b");
 				}
 				return await done.promise;
 			} finally {
@@ -115,7 +132,7 @@ describe("Support tool", () => {
 						spec: { ...caseSpec, description: "Synthetic description" },
 					})
 				: Response.json({
-						all_comments_returned: false,
+						all_comments_returned: url.searchParams.get("created_until_timestamp") !== cursor,
 						comments: [
 							{
 								comment_id: "comment-1",
@@ -144,9 +161,14 @@ describe("Support tool", () => {
 		});
 		expect(JSON.stringify(comments)).not.toMatch(/<script>|fixture@example|fixture-id/);
 		await tool.execute("comments", { action: "comments", objectName: row.name });
-		expect(calls.map(url => url.pathname)).toEqual([`${collection}/12345`, commentsRoute, commentsRoute]);
-		expect(calls[1]?.searchParams.get("created_until_timestamp")).toBe(cursor);
-		expect(calls[2]?.searchParams.get("created_until_timestamp")).toMatch(/^\d{4}-.+Z$/);
+		expect(calls.map(url => url.pathname)).toEqual([
+			`${collection}/12345`,
+			commentsRoute,
+			commentsRoute,
+			commentsRoute,
+		]);
+		expect(calls[2]?.searchParams.get("created_until_timestamp")).toBe(cursor);
+		expect(calls[3]?.searchParams.get("created_until_timestamp")).toMatch(/^\d{4}-.+Z$/);
 		for (const invalid of ["2026-02-30T12:00:00Z", "2026-01-01T12:00:00-05:00", "2026-01-01"]) {
 			await expect(
 				tool.execute("invalid", { action: "comments", objectName: row.name, createdUntilTimestamp: invalid }),
@@ -155,7 +177,7 @@ describe("Support tool", () => {
 		await expect(tool.execute("invalid", { action: "get", caseId: "../example" })).rejects.toThrow(
 			"provider case ID",
 		);
-		expect(calls).toHaveLength(3);
+		expect(calls).toHaveLength(4);
 	});
 
 	it("validates draft choices, redacts preview text, and performs only namespace GETs", async () => {
@@ -207,7 +229,7 @@ describe("Support tool", () => {
 			draft: { ...draft, workspace: "Observability", namespace: "example-app" },
 		});
 		expect(result.details).toMatchObject({ namespaceEligibility: "unverified" });
-		expect(result.content[0]?.text).toContain("Namespace eligibility is unverified");
+		expect(result.content[0]).toMatchObject({ text: expect.stringContaining("Namespace eligibility is unverified") });
 		expect(calls).toHaveLength(1);
 	});
 
@@ -264,27 +286,17 @@ describe("/support", () => {
 				return Response.json({ all_comments_returned: true, comments: [{ plain_text: "Fixture comment" }] });
 			return new Response(null, { status: 403 });
 		});
-		const caseLabel = "1. Case 12345 · Synthetic case · STATUS_OPEN · XC object example-object";
-		const { context, screens, errors } = slashContext(settings, [
-			caseLabel,
-			"Read case details",
-			caseLabel,
-			"Read comments",
-			"List as admin",
-			undefined,
-		]);
+		const { context, screens, errors } = slashContext(settings, ["\r", "\x13", undefined]);
 		await handleSupport("", context, fetch);
 		expect(errors).toEqual([]);
-		expect(screens.join("\n")).toContain("partial");
+		expect(screens.join("\n")).toContain("Partial results");
 		expect(screens.join("\n")).toContain("Fixture comment");
 		expect(screens.join("\n")).toContain("Provider case ID: 12345");
 		expect(screens.join("\n")).toContain("admin support requests was denied");
 		expect(calls.map(url => url.pathname)).toEqual([
 			collection,
 			`${collection}/12345`,
-			collection,
 			commentsRoute,
-			collection,
 			adminCollection,
 		]);
 	});
