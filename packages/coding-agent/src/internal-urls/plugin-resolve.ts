@@ -150,8 +150,8 @@ export class PluginResolver {
 
 		const selector = segments.slice(1);
 
-		// xcsh://plugin/<name> -> summary
-		if (selector.length === 0) {
+		// xcsh://plugin/<name> and xcsh://plugin/<name>/ -> summary
+		if (selector.length === 0 || (selector.length === 1 && selector[0] === "")) {
 			const [identity, manifestProbe] = await Promise.all([readPluginSummary(root), this.#probeManifest(root.path)]);
 			const hasResourcesManifest = manifestProbe.status !== "absent";
 			const resources = manifestProbe.status === "valid" ? Object.keys(manifestProbe.manifest).sort() : [];
