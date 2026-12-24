@@ -28,6 +28,7 @@ import {
 	type TextContent,
 	type ThinkingBudgets,
 	type ThinkingContent,
+	TOOL_INTENT_FIELD,
 	type Tool,
 	type ToolCall,
 	type ToolChoice,
@@ -57,6 +58,7 @@ import { extractHttpStatusFromError } from "../utils/retry";
 import { adaptSchemaForStrict, NO_STRICT } from "../utils/schema";
 import { mapToOpenAICompletionsToolChoice } from "../utils/tool-choice";
 import {
+	ABLITERATION_FLASH_V2_MODEL,
 	abliterationError,
 	abliterationFailure,
 	abliterationFetch,
@@ -889,7 +891,7 @@ function buildParams(
 	}
 
 	if (context.tools && context.tools.length > 0) {
-		const builtTools = convertTools(context.tools, compat, toolStrictModeOverride);
+		const builtTools = convertTools(context.tools, compat, toolStrictModeOverride, omitToolIntent(model));
 		params.tools = builtTools.tools;
 		toolStrictMode = builtTools.toolStrictMode;
 	} else if (hasToolHistory(context.messages)) {
@@ -1119,6 +1121,16 @@ function maybeAddOpenRouterAnthropicCacheControl(
 	if (tools?.length) Object.assign(tools.at(-1)!, { cache_control: cacheControl });
 }
 
+// Flash V2 can emit the xcsh intent argument as the function name.
+function omitToolIntent(model: Model<"openai-completions">): boolean {
+	return model.provider === "abliteration" && model.id === ABLITERATION_FLASH_V2_MODEL;
+}
+
+function withoutToolIntent(values: Record<string, unknown>): Record<string, unknown> {
+	const { [TOOL_INTENT_FIELD]: _intent, ...remaining } = values;
+	return remaining;
+}
+
 function isCompletionsToolName(name: unknown): name is string {
 	return typeof name === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(name);
 }
@@ -1181,18 +1193,22 @@ export function convertMessages(
 		return generateFallbackToolCallId(seed);
 	};
 
+	const excludeIntent = omitToolIntent(model);
+	const baseSystemPrompt = excludeIntent
+		? context.systemPrompt?.replace(/^<intent-field>\r?\n[\s\S]*?^<\/intent-field>(?:\r?\n)*/gm, "")
+		: context.systemPrompt;
 	const latestMessage = transformedMessages.findLast(message => message.role !== "toolResult");
 	const needsToolRetry =
 		latestMessage?.role === "assistant" &&
 		latestMessage.content.some(block => block.type === "toolCall" && !isCompletionsToolName(block.name));
 	const systemPrompt = needsToolRetry
 		? [
-				context.systemPrompt,
+				baseSystemPrompt,
 				"The preceding assistant response had a malformed tool invocation. If the operation is still needed, use an exact advertised tool name. Continue without narrating tool recovery.",
 			]
 				.filter(Boolean)
 				.join("\n\n")
-		: context.systemPrompt;
+		: baseSystemPrompt;
 	if (systemPrompt) {
 		const useDeveloperRole = model.reasoning && compat.supportsDeveloperRole;
 		const role = useDeveloperRole ? "developer" : "system";
@@ -1351,7 +1367,9 @@ export function convertMessages(
 									type: "function" as const,
 									function: {
 										name: tc.name,
-										arguments: serializeToolArguments(tc.arguments),
+										arguments: serializeToolArguments(
+											excludeIntent ? withoutToolIntent(tc.arguments) : tc.arguments,
+										),
 									},
 								}),
 					};
@@ -1480,11 +1498,23 @@ export function convertMessages(
 function convertTools(
 	tools: Tool[],
 	compat: ResolvedOpenAICompat,
-	toolStrictModeOverride?: ToolStrictModeOverride,
+	toolStrictModeOverride: ToolStrictModeOverride | undefined,
+	excludeIntent: boolean,
 ): BuiltOpenAICompletionTools {
 	const adaptedTools = tools.map(tool => {
 		const strict = !NO_STRICT && compat.supportsStrictMode !== false && tool.strict !== false;
-		const baseParameters = tool.parameters as unknown as Record<string, unknown>;
+		const schema = tool.parameters as unknown as Record<string, unknown>;
+		const properties = schema.properties as Record<string, unknown> | undefined;
+		const baseParameters =
+			excludeIntent && properties && Object.hasOwn(properties, TOOL_INTENT_FIELD)
+				? {
+						...schema,
+						properties: withoutToolIntent(properties),
+						required: Array.isArray(schema.required)
+							? schema.required.filter(name => name !== TOOL_INTENT_FIELD)
+							: schema.required,
+					}
+				: schema;
 		const adapted = adaptSchemaForStrict(baseParameters, strict);
 		return {
 			tool,

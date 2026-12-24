@@ -33,6 +33,9 @@ export type { AssistantMessageEventStream } from "./utils/event-stream";
 /** Internal credential sentinel that keeps keyless providers selectable without sending authentication. */
 export const NO_AUTH_API_KEY = "N/A";
 
+/** Reserved argument for xcsh tool intent tracing. */
+export const TOOL_INTENT_FIELD = "_i";
+
 export type KnownApi =
 	| "kiro-api"
 	| "pi-messages"
