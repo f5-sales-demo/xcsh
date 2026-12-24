@@ -30,11 +30,12 @@ import {
 	consoleInventoryColumns,
 	consoleInventoryLink,
 	consoleInventoryRoute,
+	inventoryBreadcrumbs,
 	newConsoleInventoryQuery,
 	resolveInventoryScope,
 } from "../services/console-inventory";
 import { consoleInventoryIntent } from "../services/console-inventory-intent";
-import { readConsoleInventoryRoute } from "../services/console-inventory-read";
+import { readConsoleInventoryRoute, readInventoryAcrossNamespaces } from "../services/console-inventory-read";
 import {
 	type ContextExecutionSnapshot,
 	captureContextExecution,
@@ -4594,7 +4595,13 @@ export class AgentSession {
 					return (
 						route &&
 						this.#readInventoryTurn(
-							{ kind: "list", query: newConsoleInventoryQuery(route, direct.namespace) },
+							{
+								kind: "list",
+								query: {
+									...newConsoleInventoryQuery(route, direct.namespace),
+									namespaceScope: direct.namespaceScope,
+								},
+							},
 							options?.signal,
 						)
 					);
@@ -5211,15 +5218,20 @@ export class AgentSession {
 		if (input.routeId && !route)
 			return { message: inventoryMessage("Unknown Console inventory route.", { failed: true }) };
 		const activeNamespace = status?.activeContextNamespace ?? undefined;
-		const binding = route ? resolveInventoryScope(route, input.namespace, activeNamespace) : undefined;
+		const allNamespaces = input.namespaceScope === "all" && (!route || route.scope.kind === "namespace");
+		const binding =
+			route && !allNamespaces ? resolveInventoryScope(route, input.namespace, activeNamespace) : undefined;
 		const query: InventoryQuery = {
-			namespace: binding?.namespace ?? input.namespace,
+			namespace: allNamespaces ? "" : (binding?.namespace ?? input.namespace),
+			namespaceScope: input.namespaceScope ?? (input.namespace ? "explicit" : "selected"),
 			routeId: input.routeId,
 			columns: input.columns,
 			filters: input.filters,
 		};
+		const namespaceLabel = allNamespaces ? "All namespaces" : query.namespace;
+		const linkNamespace = allNamespaces ? "default" : query.namespace || undefined;
 		const console = consoleContext(execution);
-		const link = route && !binding?.error ? consoleInventoryLink(console, route, activeNamespace)?.url : undefined;
+		const link = route && !binding?.error ? consoleInventoryLink(console, route, linkNamespace)?.url : undefined;
 		const base = route && {
 			version: 1 as const,
 			id: cardId ?? crypto.randomUUID(),
@@ -5227,7 +5239,7 @@ export class AgentSession {
 			tenant: tenant ?? "Unavailable",
 			query,
 			title: route.label,
-			breadcrumbs: route.breadcrumbs,
+			breadcrumbs: inventoryBreadcrumbs(route.breadcrumbs, namespaceLabel),
 			link,
 		};
 		const state = (kind: NonNullable<InventoryCard["state"]>, note: string) => ({
@@ -5244,6 +5256,10 @@ export class AgentSession {
 					})
 				: inventoryMessage(note, { failed: true }),
 		});
+		if (input.namespaceScope === "all" && route?.scope.kind === "fixed")
+			return state("missing-scope", "This Console destination uses a fixed namespace.");
+		if (allNamespaces && action.kind === "detail")
+			return state("missing-scope", "Give one namespace for this HTTP load balancer detail.");
 		if (binding?.error) return state("missing-scope", binding.error);
 		if (route && !route.reader)
 			return state("coverage", route.unavailable ?? "This Console destination has no verified list reader.");
@@ -5280,7 +5296,12 @@ export class AgentSession {
 			signal.throwIfAborted();
 			if (cardId) {
 				const previous = this.getInventoryCard(cardId);
-				if (!previous || previous.query.routeId !== query.routeId || previous.query.namespace !== query.namespace)
+				if (
+					!previous ||
+					previous.query.routeId !== query.routeId ||
+					previous.query.namespace !== query.namespace ||
+					(previous.query.namespaceScope === "all") !== (query.namespaceScope === "all")
+				)
 					throw new InventoryReadError("This inventory belongs to a different XC scope or branch.");
 			}
 			if (route) {
@@ -5304,44 +5325,56 @@ export class AgentSession {
 			if (query.namespace && !namespace)
 				return state("missing-scope", "XC could not verify the requested namespace.");
 			if (route && base && route.reader?.kind !== "http-load-balancers") {
-				if (!query.namespace && tenantId && route.reader?.kind !== "namespaces")
+				if (!allNamespaces && !query.namespace && tenantId && route.reader?.kind !== "namespaces")
 					await client.readNamespaceInventory(signal);
 				checkCurrent();
 				const secrets = Object.entries(execution.environment)
 					.filter(([key]) => key === "XCSH_API_TOKEN" || execution.sensitiveKeys.includes(key))
 					.map(([, value]) => value);
-				const result = await readConsoleInventoryRoute(
-					route,
-					query,
-					client,
-					{ namespace: query.namespace, tenant, tenantId: tenantId ?? namespace?.tenantId, secrets },
-					this.settings,
-					execution,
-					signal,
-				);
+				const readRoute = (name: string, discoveredTenantId?: string) =>
+					readConsoleInventoryRoute(
+						route,
+						{ ...query, namespace: name },
+						client,
+						{ namespace: name, tenant, tenantId: tenantId ?? discoveredTenantId ?? namespace?.tenantId, secrets },
+						this.settings,
+						execution,
+						signal,
+					);
+				const result = allNamespaces
+					? await readInventoryAcrossNamespaces(client, readRoute, checkCurrent, signal)
+					: await readRoute(query.namespace);
 				checkCurrent();
 				signal.throwIfAborted();
 				return { message: inventoryMessage("", { ...base, ...result }) };
 			}
 
-			const read = (readQuery: InventoryQuery, kind: InventoryReceipt["kind"], name?: string) =>
-				readHttpLoadBalancerInventory(client, readQuery, checkCurrent, signal, receipt => receipts.push(receipt), {
-					kind,
-					name,
-					tenant,
-					tenantId: tenantId ?? namespace?.tenantId,
-				});
+			const read = (readQuery: InventoryQuery, kind: InventoryReceipt["kind"], name?: string) => {
+				const readNamespace = (namespaceName: string, discoveredTenantId?: string) =>
+					readHttpLoadBalancerInventory(
+						client,
+						{ ...readQuery, namespace: namespaceName },
+						checkCurrent,
+						signal,
+						receipt => receipts.push(receipt),
+						{ kind, name, tenant, tenantId: tenantId ?? discoveredTenantId ?? namespace?.tenantId },
+					);
+				return allNamespaces
+					? readInventoryAcrossNamespaces(client, readNamespace, checkCurrent, signal)
+					: readNamespace(readQuery.namespace);
+			};
 			if (action.kind === "list" || action.kind === "compound") {
 				const results = await read(query, "inventory");
 				const legacyRoute = httpLoadBalancerRoute();
-				const legacyLink = activeNamespace
-					? lookupConsole(console, {
-							action: "link",
-							query: "http_loadbalancer",
-							workspace: legacyRoute.workspace,
-							namespace: activeNamespace,
-						}).links[0]?.url
-					: undefined;
+				const legacyLink =
+					!base && linkNamespace
+						? lookupConsole(console, {
+								action: "link",
+								query: "http_loadbalancer",
+								workspace: legacyRoute.workspace,
+								namespace: linkNamespace,
+							}).links[0]?.url
+						: undefined;
 				const card: InventoryCard = {
 					...results,
 					version: 1,
@@ -5350,9 +5383,7 @@ export class AgentSession {
 					tenant: tenant ?? "Unavailable",
 					query,
 					title: base?.title ?? legacyRoute.label,
-					breadcrumbs:
-						base?.breadcrumbs ??
-						legacyRoute.breadcrumbs.map(label => label.replace("{namespace}", query.namespace)),
+					breadcrumbs: base?.breadcrumbs ?? inventoryBreadcrumbs(legacyRoute.breadcrumbs, namespaceLabel),
 					link: base ? link : legacyLink,
 					schemaVersion: HTTP_LOAD_BALANCER_SCHEMA_VERSION,
 				};
@@ -5665,6 +5696,7 @@ export class AgentSession {
 					classifier,
 					action: action.kind,
 					classifierOutcome: raw === undefined ? "unavailable" : "completed",
+					namespaceScope: "query" in action ? action.query.namespaceScope : undefined,
 					turnId: phaseTurnId,
 				});
 				if (action.kind !== "other") {

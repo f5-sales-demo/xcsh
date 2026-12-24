@@ -3,6 +3,7 @@ import { Settings } from "../src/config/settings";
 import {
 	consoleInventoryLink,
 	consoleInventoryRoutes,
+	inventoryBreadcrumbs,
 	inventoryCollectionPath,
 	newConsoleInventoryQuery,
 	readConsoleCollection,
@@ -10,7 +11,7 @@ import {
 	searchInventoryRoutes,
 } from "../src/services/console-inventory";
 import { consoleInventoryIntent } from "../src/services/console-inventory-intent";
-import { readConsoleInventoryRoute } from "../src/services/console-inventory-read";
+import { readConsoleInventoryRoute, readInventoryAcrossNamespaces } from "../src/services/console-inventory-read";
 import { captureNextContextExecution } from "../src/services/context-execution";
 import { XCSHApiClient } from "../src/services/xcsh-api-client";
 import { iamCollections, iamListPath } from "../src/services/xcsh-iam-paths";
@@ -35,9 +36,24 @@ it("resolves grounded requests and reports ambiguous workspaces", () => {
 	const request = consoleInventoryIntent("Show origin pools in namespace demo");
 	expect(request?.kind).toBe("clarify");
 	const scoped = consoleInventoryIntent("Show origin pools in Web App & API Protection in namespace demo");
-	expect(scoped).toEqual({ kind: "list", routeId: origin.id, namespace: "demo" });
+	expect(scoped).toEqual({ kind: "list", routeId: origin.id, namespace: "demo", namespaceScope: "explicit" });
 	expect(consoleInventoryIntent("Delete origin pools in namespace demo")).toBeUndefined();
 	expect(consoleInventoryIntent("Explain how to list origin pools")).toBeUndefined();
+});
+
+it("classifies selected, explicit, and all-namespace reads", () => {
+	const request = (suffix: string, quantifier = "") =>
+		consoleInventoryIntent(`Show ${quantifier}origin pools in Web App & API Protection${suffix}`);
+	expect(request("")).toMatchObject({ kind: "list", namespaceScope: "selected" });
+	expect(request(" in the selected namespace", "all ")).toMatchObject({ kind: "list", namespaceScope: "selected" });
+	expect(request(" in namespace demo", "all ")).toMatchObject({
+		kind: "list",
+		namespaceScope: "explicit",
+		namespace: "demo",
+	});
+	expect(request("", "all ")).toMatchObject({ kind: "list", namespaceScope: "all" });
+	expect(request(" across all namespaces")).toMatchObject({ kind: "list", namespaceScope: "all" });
+	expect(request(" in namespace demo across all namespaces")).toMatchObject({ kind: "clarify" });
 });
 
 it("exercises the projected collection contract for each registered route and access mode", async () => {
@@ -146,19 +162,74 @@ it("uses the route and scope from the referenced card for follow-ups", () => {
 	expect(consoleInventoryIntent("show HTTP load balancers in namespace demo", card)).toBeUndefined();
 });
 
-it("links to the active namespace while reading rows from the requested namespace", () => {
-	const active = "default";
+it("uses the searched namespace in the breadcrumb and the default link for an aggregate", () => {
 	const context = {
 		mode: "direct" as const,
 		base: "https://synthetic.console.ves.volterra.io",
-		namespace: "requested",
+		namespace: "selected",
 	};
-	const binding = resolveInventoryScope(origin, "requested", active);
-	expect(binding).toEqual({ namespace: "requested" });
-	expect(consoleInventoryLink(context, origin, active)?.url).toBe(
-		`${context.base}/web/workspaces/web-app-and-api-protection/namespaces/default/manage/load_balancers/origin_pools`,
-	);
+	const path = (name: string) =>
+		`${context.base}/web/workspaces/web-app-and-api-protection/namespaces/${name}/manage/load_balancers/origin_pools`;
+	expect(inventoryBreadcrumbs(origin.breadcrumbs, "requested")).toEqual([
+		"Web App & API Protection",
+		"requested",
+		"Manage",
+		"Load Balancers",
+		"Origin Pools",
+	]);
+	expect(inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces")[1]).toBe("All namespaces");
+	expect(consoleInventoryLink(context, origin, "requested")?.url).toBe(path("requested"));
+	expect(consoleInventoryLink(context, origin, "default")?.url).toBe(path("default"));
 	expect(consoleInventoryLink(context, origin)).toBeUndefined();
+});
+
+it("aggregates the verified tenant namespaces and marks unavailable reads as partial", async () => {
+	const calls: [string, string | undefined][] = [];
+	const client = { readNamespaceInventory: async () => ({ names: ["a", "b", "c"], tenantId: "tenant" }) };
+	const result = await readInventoryAcrossNamespaces(
+		client,
+		async (namespace, tenant) => {
+			calls.push([namespace, tenant]);
+			if (namespace === "b") throw new Error("fixture denial");
+			return { rows: [["same-name", namespace]], matched: 1, examined: 1, unclassified: 0, incomplete: false };
+		},
+		() => {},
+		signal,
+	);
+	expect(calls).toEqual([
+		["a", "tenant"],
+		["b", "tenant"],
+		["c", "tenant"],
+	]);
+	expect(result).toEqual({
+		rows: [
+			["same-name", "a"],
+			["same-name", "c"],
+		],
+		examined: 2,
+		matched: 2,
+		unclassified: 0,
+		incomplete: true,
+		namespaceFailures: 1,
+	});
+});
+
+it("stops namespace fan-out on cancellation", async () => {
+	const controller = new AbortController();
+	const calls: string[] = [];
+	await expect(
+		readInventoryAcrossNamespaces(
+			{ readNamespaceInventory: async () => ({ names: ["a", "b", "c", "d", "e"] }) },
+			async name => {
+				calls.push(name);
+				controller.abort();
+				return { rows: [], matched: 0, examined: 0, unclassified: 0, incomplete: false };
+			},
+			() => {},
+			controller.signal,
+		),
+	).rejects.toThrow();
+	expect(calls).not.toContain("e");
 });
 
 it("uses verified Console evidence for every route and access mode", () => {

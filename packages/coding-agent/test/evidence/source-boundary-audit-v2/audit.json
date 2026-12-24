@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b46d8ad9179e3b998cdaf67d1ffbb37977fe1cf3",
-  "fingerprint": "98e0cda1329dce7abb888c8b93bd000bfa3ab2aa31e4befc8bdaeef58460a55f",
+  "revision": "a09cc5575e02e210eb84a7c7e6ee676ba45d45fe",
+  "fingerprint": "e1f2cea7ab7410c738991ab6a18f4a7402dab00593f99c98dc5ce766bf5e58b6",
   "counts": {
     "total": 290,
     "components": 129,
@@ -6307,7 +6307,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "ca435abb3ee19bf72eb898a545f651d56d6f6fed0c1e87370b984738da78edb9",
+      "sha256": "edd75b3ed327f2bc06209b26c8e1c173f10baaa1878a07ee8a09ad6619769752",
       "exports": [
         "InventoryCardComponent",
         "inventoryDetails"
@@ -12373,7 +12373,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "893554005c1ba65d1b2cea5278cf7a34dc51c82e85699f3f8995c4cf3a79315a",
+      "sha256": "d050e3d140fda8abba64059459083fcad344a6fdd30c66d0238f15d0da5a2a32",
       "exports": [
         "handleInventoryCommand"
       ],

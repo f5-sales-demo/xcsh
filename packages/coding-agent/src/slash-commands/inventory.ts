@@ -103,5 +103,8 @@ export async function handleInventoryCommand(args: string, ctx: InteractiveModeC
 		);
 	if (!namespace || !isNamespaceName(namespace)) return ctx.showWarning("Select an XC context and namespace first.");
 	if (ctx.session.isStreaming) return ctx.showWarning("Wait for the current turn to finish.");
-	await ctx.session.showInventory(newInventoryQuery(namespace), args ? `/inventory ${args}` : "/inventory");
+	await ctx.session.showInventory(
+		{ ...newInventoryQuery(namespace), namespaceScope: match[1] ? "explicit" : "selected" },
+		args ? `/inventory ${args}` : "/inventory",
+	);
 }

@@ -8,8 +8,16 @@ import {
 } from "./console-inventory";
 import type { InventoryCard, InventoryQuery } from "./http-load-balancer-inventory";
 
+import {
+	allInventoryNamespaces,
+	type InventoryNamespaceScope,
+	namedInventoryNamespace,
+	requestsAllInventoryNamespaces,
+	selectedInventoryNamespace,
+} from "./inventory-namespace-intent";
+
 type LocalIntent =
-	| { kind: "list"; routeId: string; namespace?: string }
+	| { kind: "list"; routeId: string; namespace?: string; namespaceScope: InventoryNamespaceScope }
 	| { kind: "update"; query: InventoryQuery; cardId: string }
 	| { kind: "details"; card: InventoryCard }
 	| { kind: "clarify"; message: string };
@@ -62,7 +70,12 @@ export function consoleInventoryIntent(question: string, prior?: InventoryCard):
 	if (/^\/inventory\s+--route(?:\s|$)/.test(text)) {
 		const selected = parseInventoryRouteSelection(text.replace(/^\/inventory\s+/, ""));
 		return selected
-			? { kind: "list", routeId: selected.route.id, namespace: selected.namespace }
+			? {
+					kind: "list",
+					routeId: selected.route.id,
+					namespace: selected.namespace,
+					namespaceScope: selected.namespace ? "explicit" : "selected",
+				}
 			: {
 					kind: "clarify",
 					message: "Use /inventory --route ROUTE_ID [--namespace NAMESPACE] with a registered Console route ID.",
@@ -78,14 +91,15 @@ export function consoleInventoryIntent(question: string, prior?: InventoryCard):
 		const intent = followUp(text, prior);
 		if (intent) return intent;
 	}
-	const request = /^(?:show(?: me)?|list|display|give me (?:a list of)|what are)\s+(?:(?:all|the|my)\s+)*(.*)$/i.exec(
-		text,
-	);
+	const request =
+		/^(?:show(?: me)?|list|display|give me (?:a list of)|what are)\s+(?:(?:all|every|the|my)\s+)*(.*)$/i.exec(text);
 	if (!request) return;
 	let subject = request[1]!;
-	const namespace =
-		/(?:\s+(?:in|for)\s+(?:the\s+)?namespace\s+|\s+--namespace\s+)["']?([a-z][a-z0-9-]*)["']?(?=\s|$)/i.exec(subject);
+	const namespace = namedInventoryNamespace.exec(subject);
+	const all = requestsAllInventoryNamespaces(text);
+	const selected = selectedInventoryNamespace.test(subject);
 	if (namespace) subject = subject.slice(0, namespace.index) + subject.slice(namespace.index + namespace[0].length);
+	subject = subject.replace(allInventoryNamespaces, "").replace(selectedInventoryNamespace, "");
 	const terms = normalize(subject.replace(/\s+please$/i, ""));
 	if (!terms) return;
 	const candidates = consoleInventoryRoutes().filter(route => {
@@ -117,10 +131,21 @@ export function consoleInventoryIntent(question: string, prior?: InventoryCard):
 	});
 	// An explicit namespace excludes fixed variants belonging to a different namespace.
 	const matches =
-		namespace && candidates.some(route => route.scope.kind === "namespace")
-			? candidates.filter(route => route.scope.kind !== "fixed" || route.scope.namespace === namespace[1])
+		(namespace || all || selected) && candidates.some(route => route.scope.kind === "namespace")
+			? candidates.filter(
+					route => route.scope.kind !== "fixed" || route.scope.namespace === namespace?.[1]?.toLowerCase(),
+				)
 			: candidates;
-	if (matches.length === 1) return { kind: "list", routeId: matches[0]!.id, namespace: namespace?.[1] };
+	if (matches.length && ((all && (namespace || selected)) || (namespace && selected)))
+		return { kind: "clarify", message: "Choose one namespace or request all namespaces." };
+	const match = matches.length === 1 ? matches[0] : matches.find(route => route.id === prior?.query.routeId);
+	if (match)
+		return {
+			kind: "list",
+			routeId: match.id,
+			namespace: namespace?.[1]?.toLowerCase(),
+			namespaceScope: all ? "all" : namespace ? "explicit" : "selected",
+		};
 	if (matches.length > 1)
 		return {
 			kind: "clarify",

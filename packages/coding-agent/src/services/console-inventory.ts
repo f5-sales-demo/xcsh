@@ -61,13 +61,20 @@ export function resolveInventoryScope(route: ConsoleInventoryRoute, requested?: 
 	return { namespace: namespace ?? "" };
 }
 
+export function inventoryBreadcrumbs(breadcrumbs: string[], namespace: string): string[] {
+	if (!namespace || breadcrumbs.length === 0) return breadcrumbs;
+	if (breadcrumbs.some(label => label.includes("{namespace}")))
+		return breadcrumbs.map(label => label.replace("{namespace}", namespace));
+	return [breadcrumbs[0]!, namespace, ...breadcrumbs.slice(1)];
+}
+
 export function consoleInventoryLink(
 	context: ConsoleContext | undefined,
 	route: ConsoleInventoryRoute,
-	activeNamespace?: string,
+	namespace?: string,
 ) {
 	if (!context || !route.consoleLinks[context.mode]) return undefined;
-	const binding = resolveInventoryScope(route, undefined, activeNamespace);
+	const binding = resolveInventoryScope(route, undefined, namespace);
 	if (binding.error) return undefined;
 	return lookupConsole(context, { action: "link", query: route.id, namespace: binding.namespace || undefined })
 		.links[0];

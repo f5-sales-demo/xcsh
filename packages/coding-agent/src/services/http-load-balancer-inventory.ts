@@ -4,11 +4,13 @@ import {
 	inventoryFieldValue,
 	inventoryRecord,
 } from "./http-load-balancer-fields";
+import type { InventoryNamespaceScope } from "./inventory-namespace-intent";
 import { isNamespaceName } from "./xcsh-namespace";
 
 export const INVENTORY_TRANSCRIPT = "xcsh-inventory";
 export interface InventoryQuery {
 	namespace: string;
+	namespaceScope?: InventoryNamespaceScope;
 	routeId?: string;
 	columns: string[];
 	filters: { discovery?: boolean; dns?: string; name?: string; exactName?: string };
@@ -28,6 +30,7 @@ export interface InventoryResults {
 	examined: number;
 	unclassified: number;
 	incomplete: boolean;
+	namespaceFailures?: number;
 }
 
 export interface InventoryCard extends InventoryResults {

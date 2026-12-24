@@ -95,7 +95,7 @@ export function inventoryAnalysis(
 	// Keep the separately requested model analysis bounded even when the transcript lists all rows.
 	const rows = results.rows.slice(0, 100);
 	const evidence = JSON.stringify({
-		namespace: query.namespace,
+		namespace: query.namespaceScope === "all" ? "All namespaces" : query.namespace,
 		fields: query.columns.map(inventoryFieldLabel),
 		...results,
 		rows,

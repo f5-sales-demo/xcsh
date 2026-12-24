@@ -454,7 +454,7 @@ it("validates classifier scope, filters, columns, and named drill-down before an
 		route({ action: "clarify" }, "List all HTTP load balancers", { ...base, filters: { name: "app" } }),
 	).toMatchObject({
 		kind: "list",
-		query: { filters: {}, columns: base.columns },
+		query: { namespace: "", namespaceScope: "all", filters: {}, columns: base.columns },
 	});
 	expect(
 		route(
@@ -466,7 +466,27 @@ it("validates classifier scope, filters, columns, and named drill-down before an
 		kind: "list",
 		query: { namespace: "demo", filters: { discovery: false } },
 	});
-	expect(route({ action: "list" }, "Show load balancers in all namespaces")).toMatchObject({ kind: "clarify" });
+	expect(route({ action: "list" }, "Show load balancers in all namespaces")).toMatchObject({
+		kind: "list",
+		query: { namespace: "", namespaceScope: "all" },
+	});
+	expect(route({ action: "list" }, "Show all HTTP load balancers in the selected namespace")).toMatchObject({
+		kind: "list",
+		query: { namespace: "demo", namespaceScope: "selected" },
+	});
+	expect(route({ action: "list" }, "Show all HTTP load balancers in namespace other")).toMatchObject({
+		kind: "list",
+		query: { namespace: "other", namespaceScope: "explicit" },
+	});
+	expect(
+		route(
+			{
+				action: "list",
+				namespaceScope: "all",
+			},
+			"Which HTTP load balancers are listed here?",
+		),
+	).toMatchObject({ kind: "clarify" });
 	expect(route({ action: "list", namespace: "buy" }, "List load balancers so I can buy lunch")).toMatchObject({
 		kind: "clarify",
 	});

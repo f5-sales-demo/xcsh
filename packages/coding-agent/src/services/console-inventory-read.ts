@@ -74,3 +74,49 @@ export async function readConsoleInventoryRoute(
 			throw new ConsoleInventoryError("failed", "This Console destination has no collection reader.");
 	}
 }
+
+// Enumerate the active tenant once, then run bounded batches of the existing namespace readers.
+export async function readInventoryAcrossNamespaces(
+	client: Pick<XCSHApiClient, "readNamespaceInventory">,
+	read: (namespace: string, tenantId?: string) => Promise<InventoryResults>,
+	checkCurrent: () => void,
+	signal: AbortSignal,
+): Promise<InventoryResults> {
+	checkCurrent();
+	signal.throwIfAborted();
+	const { names, tenantId } = await client.readNamespaceInventory(signal);
+	checkCurrent();
+	signal.throwIfAborted();
+	const result: InventoryResults = { rows: [], matched: 0, examined: 0, unclassified: 0, incomplete: false };
+	let failures = 0;
+	let firstFailure: unknown;
+	const concurrency = 4;
+	for (let offset = 0; offset < names.length; offset += concurrency) {
+		checkCurrent();
+		signal.throwIfAborted();
+		const batch = await Promise.allSettled(
+			names.slice(offset, offset + concurrency).map(name => read(name, tenantId)),
+		);
+		checkCurrent();
+		signal.throwIfAborted();
+		for (const outcome of batch) {
+			if (outcome.status === "rejected") {
+				failures++;
+				firstFailure ??= outcome.reason;
+				continue;
+			}
+			const inventory = outcome.value;
+			for (const row of inventory.rows) result.rows.push(row);
+			result.matched += inventory.matched;
+			result.examined += inventory.examined;
+			result.unclassified += inventory.unclassified;
+			result.incomplete ||= inventory.incomplete;
+		}
+	}
+	if (failures && failures === names.length) throw firstFailure;
+	if (failures) {
+		result.incomplete = true;
+		result.namespaceFailures = failures;
+	}
+	return result;
+}

@@ -11,6 +11,7 @@ function inventoryCoverage(card: InventoryCard): string[] {
 	return [
 		...(card.note ? [card.note] : []),
 		...(card.incomplete ? ["Partial coverage. Some rows or values may be unavailable."] : []),
+		...(card.namespaceFailures ? [`Namespaces unavailable: ${card.namespaceFailures}.`] : []),
 		...(card.unclassified ? [`${card.unclassified} rows could not be evaluated against the filters.`] : []),
 		...(!card.state && !card.rows.length && !card.incomplete
 			? [card.query.routeId ? "No matching rows." : "No matching HTTP load balancers."]

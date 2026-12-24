@@ -244,7 +244,7 @@
         }
       },
       {
-        "prompt": "List all HTTP load balancers",
+        "prompt": "List all HTTP load balancers in namespace webapp-api-protection",
         "expect": "list",
         "query": {
           "namespace": "webapp-api-protection",
@@ -436,7 +436,7 @@
     "id": "clarify-scope",
     "turns": [
       {
-        "prompt": "Show HTTP load balancers across all namespaces",
+        "prompt": "Show HTTP load balancers across multiple namespaces",
         "expect": "clarify"
       },
       {
