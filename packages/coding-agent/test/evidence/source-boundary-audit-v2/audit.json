@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d8418c4ee7c75e4c3ab2e4fa6fa3ce049a6ff784",
-  "fingerprint": "36714aa44350c04ffb0a6f69331bed1ed715994192225a333133280d09593d3e",
+  "revision": "230bea0e3bb61742b00968333f0c4e5c205cb448",
+  "fingerprint": "50e47555ff10b5036554a0b0dabc7a1c02bdca6e3b9963d2616fb50e3d49b58e",
   "counts": {
     "total": 284,
     "components": 125,
@@ -1272,7 +1272,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "reports",
-      "sha256": "d68ffe60b9ff5daacaab1a1374b7eecc76e9eeee25e4a67e1e267caf23df6599",
+      "sha256": "9df43b05b942f7dea95fe59922164e3028eb4a58cf911ce29d89d8f9cdc92647",
       "exports": [
         "DebugSelectorComponent",
         "ProfilerControlComponent",
@@ -1980,7 +1980,7 @@
       "kind": "integration",
       "ownership": "public-extension-contract",
       "domain": "reports",
-      "sha256": "79f82929768c0759ce71f389a4c448794f5210ad71b87ca14b7a58ac6f808c43",
+      "sha256": "2d0a8a23cd6b71f11b2cc75ed8d5054df4aff97b259fa43ec1c6a8f11c09d1db",
       "exports": [
         "ExtensionRuntime",
         "ExtensionRuntimeNotInitializedError",
@@ -2043,7 +2043,7 @@
       "kind": "integration",
       "ownership": "public-extension-contract",
       "domain": "extensions",
-      "sha256": "0dea4e43dff53a40ee356c5683a79f09ec27c86b267abe1d9600c9533cbad65e",
+      "sha256": "0ec0f14f465a9c88b24eecaa971d5656799121e896394f0964d5edc2a3f82522",
       "exports": [
         "BranchHandler",
         "ExtensionErrorListener",
@@ -3776,6 +3776,7 @@
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
+        "packages/coding-agent/test/input-controller-keybindings.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
@@ -4460,9 +4461,10 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "d19fbdeadba0ba2933ae93a922561f20bc4d5aaaca65cc6177dd4269d2ea077b",
+      "sha256": "891420a210789292aa1ec3286b864fa9628f90bf0aa10fdada2accf17e08e0a0",
       "exports": [
-        "AssistantMessageComponent"
+        "AssistantMessageComponent",
+        "shouldHideThinkingBlock"
       ],
       "interactionSignals": [
         "render"
@@ -6886,7 +6888,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "settings",
-      "sha256": "ab54a9d9e5872fd099f763694526b723947b8d31fb05191894bae2b6aaa34a3b",
+      "sha256": "8e4b1f9ab2c61134019027ef3f94d9faac97d4fc1462db630e540b7b09622b96",
       "exports": [
         "PluginDashboard"
       ],
@@ -7791,7 +7793,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "d3003ea3d8b733b1cf63b26374ac4b5fe40e1d0a5a89a96876e403505a7ea0ed",
+      "sha256": "a2dffae744bdcde3a6d09967c1ba13977582e4645240af781ee6e1071c675fab",
       "exports": [
         "BooleanSettingDef",
         "EnumSettingDef",
@@ -9190,7 +9192,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "8ce2202e1ce6a232dea392d62965a29084c5eedf13d22939154f55e134c9df8c",
+      "sha256": "8f9570a3faa2a7ddb5c4b26f00af67abdaa1fef7e57d518b715eb53a12e53667",
       "exports": [
         "EventController"
       ],
@@ -9246,7 +9248,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "36fa4affee29aba10248ec5908e72e5b2c655f67e41c15125d32ca9cfe3495c5",
+      "sha256": "98e303c493422c1e079efe7ecf86854384f2fba592e0603f345c82b0cc148112",
       "exports": [
         "InputController"
       ],
@@ -9461,7 +9463,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "722a95c666bf4b3d0cdbde40b9bc87d538755f564e53edf38e42a99aff1b8701",
+      "sha256": "50f15f57a6943895564f88a2180917558ae2bd621b65031d6b98542f9296e757",
       "exports": [
         "SelectorController"
       ],
@@ -9967,7 +9969,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "31bc2a57e5153e70ea41265e9f5bd98f1d7bcf954897a253d058d1e15f02af79",
+      "sha256": "d4056de7a73d35f39a14a9c43326b4b149494cb73b2fc560c946b878eaa9926e",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -11010,7 +11012,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "7510ca1cc63da487cd7b74e7f333f886c8b9b8e8f9ea4683198bb51c525ad98e",
+      "sha256": "8c1f4233a993ef390e309bce45c9fadc4308c049de7aa7b92af86c0391e5b9ba",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -11376,7 +11378,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "c620bca17818adbafaa215f0b581c0e0316c7711561ff441a38892de8609d129",
+      "sha256": "bbd8add5e4dd3bac2bd52ec06babb2edab61071fcb0a2633722608339ec7788b",
       "exports": [
         "UiHelpers"
       ],
@@ -11512,6 +11514,7 @@
         "packages/coding-agent/test/headless-bridge.test.ts",
         "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/image-display-source.test.ts",
+        "packages/coding-agent/test/input-controller-keybindings.test.ts",
         "packages/coding-agent/test/interactive-mode-extension-shutdown.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
@@ -12571,6 +12574,7 @@
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
+        "packages/coding-agent/test/input-controller-keybindings.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
@@ -16404,6 +16408,7 @@
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
+        "packages/coding-agent/test/input-controller-keybindings.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
@@ -16725,6 +16730,7 @@
         "packages/coding-agent/test/image-inspector.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
+        "packages/coding-agent/test/input-controller-keybindings.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
@@ -18815,6 +18821,7 @@
         "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
         "packages/coding-agent/test/model-selector-registry-integration.test.ts",
         "packages/coding-agent/test/model-selector-role-badge-thinking.test.ts",
+        "packages/coding-agent/test/modes/components/assistant-message-outcomes.test.ts",
         "packages/coding-agent/test/modes/components/copy-selector.test.ts",
         "packages/coding-agent/test/modes/components/session-selector-mouse.test.ts",
         "packages/coding-agent/test/modes/components/session-selector-readability.test.ts",
@@ -20635,6 +20642,7 @@
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/input-controller-clipboard-review.test.ts",
         "packages/coding-agent/test/input-controller-escape.test.ts",
+        "packages/coding-agent/test/input-controller-keybindings.test.ts",
         "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/interactive-mode-finish-pending.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
