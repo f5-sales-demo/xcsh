@@ -114,13 +114,49 @@ function requestedColumns(value: unknown): string[] | undefined {
 }
 
 const plainList =
-	/^(?:please\s+)?(?:list|show|display|inventory|give)(?:\s+me)?\s+(?:(?:the|all|every)\s+)*(?:https?[ -]+)?load[ -]+balancers?(?:\s+in\s+(?:(?:the|this|my|current|active)\s+)*namespace(?:\s+["'\x60]?([a-z][a-z0-9-]{0,62})["'\x60]?)?)?[.!?]*$/i;
+	/^(?:please\s+)?(?:list|show|display|inventory|give)(?:\s+me)?\s+(?:(?:the|all|every)\s+)*(?:https?[ -]+)?load[ -]+balancers?(?:\s+in\s+(?:(?:the|this|my|current|active)\s+)*namespace(?:\s+["'\x60]?([a-z][a-z0-9-]{0,62})["'\x60]?)?)?(?:\s+again)?[.!?]*$/i;
+
+function analysisFocus(text: string): string | undefined {
+	const purpose = text
+		.trim()
+		.replace(/[.!?]+$/, "")
+		.replace(/^(?:its|their|the)\s+/i, "");
+	if (/^(?:which (?:ones|load balancers) )?need attention$/i.test(purpose)) return "attention";
+	if (/^dns(?: readiness| status)?$/i.test(purpose)) return "dns";
+	if (/^certificates?(?: validity| expiration)?$/i.test(purpose)) return "certificates";
+	if (/^api discovery(?: settings?)?$/i.test(purpose)) return "discovery";
+	if (/^(?:routing|origin pools?)(?: configuration)?$/i.test(purpose)) return "routing";
+}
 
 function groundedInventoryRequest(question: string, prior?: InventoryQuery): Record<string, unknown> | undefined {
 	const text = question.trim();
-	const list = plainList.exec(text);
-	if (list && (!list[1] || isNamespaceName(list[1].toLowerCase())))
-		return { action: "list", ...(list[1] && { namespace: list[1].toLowerCase() }) };
+	const parts = text.split(/\s+and\s+(?:then\s+)?(?:explain|review|assess|describe)\s+/i);
+	const focus = parts.length === 2 ? analysisFocus(parts[1]!) : undefined;
+	const subject = focus ? parts[0]! : text;
+	const list = plainList.exec(subject);
+	if (list && (!list[1] || isNamespaceName(list[1].toLowerCase()))) {
+		const refresh = !list[1] && prior && /\bagain[.!?]*$/i.test(subject);
+		return {
+			action: focus ? "compound" : refresh ? "refine" : "list",
+			focus,
+			...(list[1] && { namespace: list[1].toLowerCase() }),
+		};
+	}
+	const detail =
+		/^(?:please\s+)?(?:inspect|describe|show|get)\s+(?:the\s+)?(?:https?[ -]+)?load[ -]balancer\s+["'\x60]?([a-z][a-z0-9-]{0,62})["'\x60]?(?:\s+in\s+namespace\s+["'\x60]?([a-z][a-z0-9-]{0,62})["'\x60]?)?[.!?]*$/i.exec(
+			subject,
+		);
+	if (
+		detail?.[1] &&
+		isInventoryObjectName(detail[1].toLowerCase()) &&
+		(!detail[2] || isNamespaceName(detail[2].toLowerCase()))
+	)
+		return {
+			action: "detail",
+			focus,
+			object: detail[1].toLowerCase(),
+			...(detail[2] && { namespace: detail[2].toLowerCase() }),
+		};
 	if (!prior) return;
 	const page =
 		/^(?:please\s+)?(?:(?:go to|show)(?:\s+me)?\s+(?:the\s+)?)?(next|previous|first|last)\s+page[.!?]*$/i.exec(text);
@@ -133,7 +169,7 @@ function groundedInventoryRequest(question: string, prior?: InventoryQuery): Rec
 }
 
 export function inventoryPriorForClassification(question: string, prior?: InventoryQuery): InventoryQuery | undefined {
-	return plainList.test(question.trim()) ? undefined : prior;
+	return plainList.test(question.trim()) && !/\bagain[.!?]*$/i.test(question.trim()) ? undefined : prior;
 }
 
 export function prepareInventoryAction(

@@ -447,4 +447,18 @@ it("validates classifier scope, filters, columns, pagination, and named drill-do
 		kind: "detail",
 		object: "app-x",
 	});
+	expect(route({ action: "clarify" }, "Show the load balancers and explain which ones need attention")).toMatchObject({
+		kind: "compound",
+		focus: "attention",
+	});
+	expect(
+		route({ action: "clarify" }, "Inspect HTTP load balancer app-x and describe its routing", base),
+	).toMatchObject({
+		kind: "detail",
+		object: "app-x",
+		focus: "routing",
+	});
+	expect(route({ action: "clarify" }, "Show the load balancers and delete those that need attention")).toMatchObject({
+		kind: "clarify",
+	});
 });
