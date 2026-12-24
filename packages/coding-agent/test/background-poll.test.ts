@@ -261,6 +261,8 @@ describe("background polling", () => {
 				"fixture terminal",
 				300,
 				() => true,
+				undefined,
+				[12],
 			);
 			expect(initial.details).toMatchObject({ state: "running" });
 			expect(initial.content[0]).toMatchObject({ text: expect.stringContaining("input>") });
@@ -272,6 +274,7 @@ describe("background polling", () => {
 			}
 			expect(results.map(result => result.details.output).join("")).toContain("receipt:hello");
 			expect(results.at(-1)?.details.exitCode).toBe(12);
+			expect(results.at(-1)?.content[0]).toMatchObject({ text: expect.stringContaining("expected status 12") });
 			expect((await tool.execute("again", { session_id: id, chars: "" })).details).toMatchObject({
 				output: "",
 				exitCode: 12,

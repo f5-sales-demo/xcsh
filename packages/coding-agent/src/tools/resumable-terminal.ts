@@ -33,10 +33,16 @@ export type TerminalDetails = {
 
 type TerminalResult = AgentToolResult<TerminalDetails> & { details: TerminalDetails };
 
-function statusText(details: Pick<TerminalDetails, "state" | "exitCode">): string {
+function statusText(
+	details: Pick<TerminalDetails, "state" | "exitCode">,
+	expectedExitCodes: readonly number[],
+): string {
 	switch (details.state) {
-		case "exited":
-			return `exited${details.exitCode === undefined ? "" : ` with status ${details.exitCode}`}`;
+		case "exited": {
+			if (details.exitCode === undefined) return "exited";
+			const expected = details.exitCode !== 0 && expectedExitCodes.includes(details.exitCode) ? "expected " : "";
+			return `exited with ${expected}status ${details.exitCode}`;
+		}
 		case "timed_out":
 			return "timed out";
 		case "cancelled":
@@ -57,7 +63,10 @@ class ResumableTerminal {
 	#state: TerminalDetails["state"] = "running";
 	#exitCode?: number;
 
-	constructor(readonly isCurrent: () => boolean) {}
+	constructor(
+		readonly isCurrent: () => boolean,
+		readonly expectedExitCodes: readonly number[],
+	) {}
 
 	async run(session: ToolSession, options: BashPtyOptions, id: string, signal: AbortSignal): Promise<string> {
 		const finish = (result: PtyRunResult) => {
@@ -76,7 +85,7 @@ class ResumableTerminal {
 		} finally {
 			this.#changed.resolve();
 		}
-		return `Terminal ${id} ${statusText({ state: this.#state, exitCode: this.#exitCode })}.`;
+		return `Terminal ${id} ${statusText({ state: this.#state, exitCode: this.#exitCode }, this.expectedExitCodes)}.`;
 	}
 
 	#append(text: string): void {
@@ -127,7 +136,7 @@ class ResumableTerminal {
 			this.#buffer = new TailBuffer(DEFAULT_MAX_BYTES);
 			this.#unreadBytes = 0;
 			const details = { session_id: id, state: this.#state, exitCode: this.#exitCode, output, truncated };
-			const status = `Terminal ${id} ${statusText(details)}.`;
+			const status = `Terminal ${id} ${statusText(details, this.expectedExitCodes)}.`;
 			const nextStep = details.state === "running" ? " Use write_stdin with this session_id to continue." : "";
 			const text = [status + nextStep, truncated ? "Older unread output was truncated." : "", output]
 				.filter(Boolean)
@@ -148,6 +157,7 @@ export async function startResumableTerminal(
 	yieldMs: number,
 	isCurrent: () => boolean,
 	signal?: AbortSignal,
+	expectedExitCodes: readonly number[] = [],
 ): Promise<TerminalResult> {
 	throwIfAborted(signal);
 	const manager = session.asyncJobManager;
@@ -155,7 +165,7 @@ export async function startResumableTerminal(
 	const context = await session.getContextService?.();
 	throwIfAborted(signal);
 	if (!isCurrent()) throw new ToolError("The terminal's session or permissions changed.");
-	const terminal = new ResumableTerminal(isCurrent);
+	const terminal = new ResumableTerminal(isCurrent, expectedExitCodes);
 	const id = manager.register("terminal", label, async ({ jobId, signal }) => {
 		const revalidate = () => {
 			try {

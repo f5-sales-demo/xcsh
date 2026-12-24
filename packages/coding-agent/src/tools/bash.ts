@@ -38,7 +38,7 @@ import type { ToolSession } from ".";
 import { findXcshHelpRoutes } from "./bash-cli-help";
 import { type BashInteractiveResult, runInteractiveBashPty } from "./bash-interactive";
 import { checkBashInterception } from "./bash-interceptor";
-import { applyHeadTail } from "./bash-normalize";
+import { applyHeadTail, isAcceptedBashExitCode } from "./bash-normalize";
 import { expandInternalUrls, type InternalUrlExpansionOptions } from "./bash-skill-urls";
 import { type CommandExecutionContext, type CommandExecutionDetails, commandExecution } from "./execution-metadata";
 import { formatStyledTruncationWarning, type OutputMeta } from "./output-meta";
@@ -85,6 +85,13 @@ const bashSchemaBase = Type.Object({
 				"Additional environment variables passed to the command and rendered inline as shell assignments; prefer this for multiline or quote-heavy content",
 		}),
 	),
+	expected_exit_codes: Type.Optional(
+		Type.Array(Type.Integer({ minimum: 0, maximum: 255 }), {
+			maxItems: 256,
+			description:
+				"Additional successful final exit codes. Exit 0 is always accepted. Use [1] for valid diff differences.",
+		}),
+	),
 	timeout: Type.Optional(Type.Number({ description: "Timeout in seconds (default: 300)" })),
 	cwd: Type.Optional(Type.String({ description: "Working directory (default: cwd)" })),
 	head: Type.Optional(Type.Number({ description: "Return only first N lines of output" })),
@@ -117,6 +124,7 @@ type BashToolSchema = typeof bashSchemaBase | typeof bashSchemaWithAsync;
 
 export interface BashToolInput {
 	command: string;
+	expected_exit_codes?: number[];
 	expand_urls?: boolean;
 	description?: string;
 	env?: Record<string, string>;
@@ -408,7 +416,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		if (result.exitCode === undefined) {
 			throw new ToolError(`${outputText}\n\nCommand failed: missing exit status`, undefined, { ...details });
 		}
-		if (result.exitCode !== 0) {
+		if (details.execution?.status === "failed") {
 			throw new ToolError(`${outputText}\n\nCommand exited with code ${result.exitCode}`, undefined, { ...details });
 		}
 		return outputText;
@@ -418,6 +426,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		result: BashResult | BashInteractiveResult,
 		timeoutSec: number,
 		execution: CommandExecutionContext,
+		expectedExitCodes: readonly number[],
 		headLines?: number,
 		tailLines?: number,
 		aborted = false,
@@ -427,12 +436,16 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			timeoutSeconds: timeoutSec,
 			execution: commandExecution(execution, normalizeResultOutput(result), {
 				exitCode: result.exitCode,
-				failed: result.cancelled || (isInteractiveResult(result) && result.timedOut) || result.exitCode !== 0,
+				failed:
+					result.cancelled ||
+					(isInteractiveResult(result) && result.timedOut) ||
+					!isAcceptedBashExitCode(result.exitCode, expectedExitCodes),
 			}),
 		};
-		const resultBuilder = toolResult(details).text(outputText).truncationFromSummary(result, { direction: "tail" });
 		this.#buildResultText(result, timeoutSec, outputText, details, aborted);
-		return resultBuilder.done();
+		const text =
+			result.exitCode === 0 ? outputText : `${outputText}\n\nCommand exited with expected code ${result.exitCode}.`;
+		return toolResult(details).text(text).truncationFromSummary(result, { direction: "tail" }).done();
 	}
 
 	#buildBackgroundStartResult(
@@ -489,6 +502,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		commandCwd: string;
 		timeoutMs: number;
 		timeoutSec: number;
+		expectedExitCodes: readonly number[];
 		headLines?: number;
 		tailLines?: number;
 		resolvedEnv?: Record<string, string>;
@@ -538,6 +552,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 						result,
 						options.timeoutSec,
 						options.execution,
+						options.expectedExitCodes,
 						options.headLines,
 						options.tailLines,
 					);
@@ -676,6 +691,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			command: rawCommand,
 			expand_urls: expandUrls = true,
 			env: rawEnv,
+			expected_exit_codes: rawExpectedExitCodes = [],
 			timeout: rawTimeout = 300,
 			cwd,
 			head,
@@ -702,6 +718,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		}
 		let command = rawCommand;
 		const requestedEnv = normalizeBashEnv(rawEnv);
+		const expectedExitCodes = [...rawExpectedExitCodes];
 
 		// Extract leading `cd <path> && ...` into cwd when the model ignores the cwd parameter.
 		if (!cwd) {
@@ -862,6 +879,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 					admittedFence === JSON.stringify(this.#containmentFence()) &&
 					isCurrentXcshExecution(this.session.settings, admittedContext),
 				signal,
+				expectedExitCodes,
 			);
 			const terminal = result.details;
 			const finished =
@@ -869,10 +887,12 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 					? undefined
 					: {
 							exitCode: terminal.exitCode,
-							failed: terminal.state !== "exited" || terminal.exitCode !== 0,
+							failed:
+								terminal.state !== "exited" || !isAcceptedBashExitCode(terminal.exitCode, expectedExitCodes),
 						};
 			return {
 				...result,
+				...(finished?.failed ? { isError: true } : {}),
 				details: { terminal, execution: commandExecution(execution, terminal.output, finished) },
 			};
 		}
@@ -887,6 +907,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				commandCwd,
 				timeoutMs,
 				timeoutSec,
+				expectedExitCodes,
 				headLines,
 				tailLines,
 				resolvedEnv: env,
@@ -906,6 +927,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				commandCwd,
 				timeoutMs,
 				timeoutSec,
+				expectedExitCodes,
 				headLines,
 				tailLines,
 				resolvedEnv: env,
@@ -1014,7 +1036,15 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				await fs.promises.rm(sandboxCheckSibling, { recursive: true, force: true });
 			}
 		}
-		return this.#buildCompletedResult(result, timeoutSec, execution, headLines, tailLines, signal?.aborted);
+		return this.#buildCompletedResult(
+			result,
+			timeoutSec,
+			execution,
+			expectedExitCodes,
+			headLines,
+			tailLines,
+			signal?.aborted,
+		);
 	}
 }
 
