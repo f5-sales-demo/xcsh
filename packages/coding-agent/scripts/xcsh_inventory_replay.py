@@ -328,7 +328,14 @@ class _Pane:
         if not self.shell_active():
             self.key("esc")
             self.submit("/exit")
-            _wait_for(self.shell_active, 8)
+            _wait_for(
+                lambda: self.shell_active() or "Review exit session" in self.screen(),
+                15,
+            )
+            if not self.shell_active():
+                self.key("down")
+                self.key("enter")
+                _wait_for(self.shell_active, 20)
 
 
 def _settled(entries: list[dict], expected: str) -> bool:
