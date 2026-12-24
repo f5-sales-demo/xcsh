@@ -120,7 +120,7 @@ describe("interactive marketplace refresh surfaces", () => {
 	// Tests below launch up to four fresh CLI processes. Each child has a 10s deadline;
 	// the 60s outer budget lets the helper stop/reap it before afterEach removes fixtures.
 	it.each(["user", "project"] as const)(
-		"discovers manifest-only integrations after first %s install with a cached registry miss",
+		"discovers and reloads manifest-only integrations for a %s installation",
 		async scope => {
 			const { home, source } = makeEnvironment();
 			const extensionSource = `export default async function (pi) {
@@ -185,6 +185,20 @@ describe("interactive marketplace refresh surfaces", () => {
 			     registry: await Bun.file(registryPath).text(),
 			     errors: loaded.errors,
 			   }));
+			 }
+			 const catalogPath = process.env.TEST_MARKETPLACE_SOURCE + "/.xcsh-plugin/marketplace.json";
+			 const catalog = await Bun.file(catalogPath).json();
+			 catalog.plugins[0].version = "2.0.0";
+			 await Bun.write(catalogPath, JSON.stringify(catalog));
+			 await installManager.refreshMarketplaces(["test-marketplace"]);
+			 const upgraded = await installManager.upgradePlugin("hello-plugin@test-marketplace", scope);
+			 const owners = loaded.extensions.map(extension => extension.resolvedPath);
+			 const reloaded = await discoverAndLoadExtensions([], cwd, undefined, [], undefined, owners);
+			 const replacement = reloaded.extensions
+			   .find(extension => extension.resolvedPath.startsWith(upgraded.installPath + "/"))
+			   ?.integrations.get("hello_ready");
+			 if (upgraded.version !== "2.0.0" || (await replacement?.get())?.state !== "ready") {
+			   throw new Error("Upgraded integration did not become ready: " + JSON.stringify(reloaded.errors));
 			 }`,
 				home,
 				source,

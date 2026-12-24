@@ -656,6 +656,7 @@ export async function discoverAndLoadExtensions(
 	eventBus?: EventBus,
 	disabledExtensionIds: string[] = [],
 	pluginHome: string = os.homedir(),
+	previousOwners: readonly string[] = [],
 ): Promise<LoadExtensionsResult> {
 	// Plugin lifecycle operations can change the registry while this process is
 	// running. Clear cached registry misses before rebuilding the synchronous
@@ -789,6 +790,14 @@ export async function discoverAndLoadExtensions(
 	}
 
 	const resolvedEventBus = eventBus ?? new EventBus();
+	// Resolve the desired paths before retiring previous file-based registrations.
+	// A version or scope switch may keep the integration ID but change its owner.
+	for (const owner of previousOwners) {
+		if (!path.isAbsolute(owner) || seen.has(owner)) continue;
+		integrationRegistry.unregisterOwner(owner);
+		personProfileService.unregisterProfileCollectorsByRegistrant(owner);
+	}
+
 	const result = await logger.time("ext:loadLoop", () => loadExtensions(allPaths, cwd, resolvedEventBus));
 	result.errors.push(...marketplaceDiagnostics);
 	await logger.time("ext:loadBundled", () => loadBundledExtensions(result, cwd, resolvedEventBus, isDisabledName));
