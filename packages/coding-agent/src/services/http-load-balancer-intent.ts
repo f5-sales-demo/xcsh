@@ -113,20 +113,45 @@ function requestedColumns(value: unknown): string[] | undefined {
 	return ids;
 }
 
+const plainList =
+	/^(?:please\s+)?(?:list|show|display|inventory|give)(?:\s+me)?\s+(?:(?:the|all|every)\s+)*(?:https?[ -]+)?load[ -]+balancers?(?:\s+in\s+(?:(?:the|this|my|current|active)\s+)*namespace(?:\s+["'\x60]?([a-z][a-z0-9-]{0,62})["'\x60]?)?)?[.!?]*$/i;
+
+function groundedInventoryRequest(question: string, prior?: InventoryQuery): Record<string, unknown> | undefined {
+	const text = question.trim();
+	const list = plainList.exec(text);
+	if (list && (!list[1] || isNamespaceName(list[1].toLowerCase())))
+		return { action: "list", ...(list[1] && { namespace: list[1].toLowerCase() }) };
+	if (!prior) return;
+	const page =
+		/^(?:please\s+)?(?:(?:go to|show)(?:\s+me)?\s+(?:the\s+)?)?(next|previous|first|last)\s+page[.!?]*$/i.exec(text);
+	if (page?.[1]) return { action: "refine", page: page[1].toLowerCase() };
+	const columns = /^(?:please\s+)?(add|include|remove|hide)\s+(.+?)[.!?]*$/i.exec(text);
+	if (!columns?.[1] || !columns[2]) return;
+	const labels = columns[2].split(/,\s*(?:and\s+)?|\s+and\s+/i).map(label => label.trim());
+	if (!requestedColumns(labels)) return;
+	return { action: "refine", [/^(?:add|include)$/i.test(columns[1]) ? "add" : "remove"]: labels };
+}
+
+export function inventoryPriorForClassification(question: string, prior?: InventoryQuery): InventoryQuery | undefined {
+	return plainList.test(question.trim()) ? undefined : prior;
+}
+
 export function prepareInventoryAction(
 	raw: string | undefined,
 	question: string,
 	namespace: string,
 	prior?: InventoryQuery,
 ): InventoryAction {
-	if (!raw || raw.length > 4000) return generic();
-	let result: Record<string, unknown> | undefined;
+	if (raw === undefined || raw.length > 4000) return generic();
+	let classified: Record<string, unknown> | undefined;
 	try {
-		result = inventoryRecord(JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi, "")));
+		classified = inventoryRecord(JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi, "")));
 	} catch {
-		return generic();
+		// A completed structured reply can have a prose wrapper. Only exact local commands can recover it.
 	}
-	if (!result || Object.keys(result).some(key => !keys.has(key))) return generic();
+	if (classified && Object.keys(classified).some(key => !keys.has(key))) return generic();
+	const result = groundedInventoryRequest(question, prior) ?? classified;
+	if (!result) return generic();
 	const action = result.action;
 	if (action === "other") return { kind: "other" };
 	if (action === "clarify") return generic();
@@ -145,7 +170,11 @@ export function prepareInventoryAction(
 	)
 		return generic();
 	if (action === "refine" && !prior) return clarify("Run an HTTP load balancer inventory first.");
-	const namedNamespace = result.namespace;
+	const inheritedScope =
+		prior &&
+		(action === "refine" ||
+			(["analysis", "compound", "detail"].includes(String(action)) && !loadBalancer.test(question)));
+	const namedNamespace = inheritedScope && result.namespace === prior.namespace ? undefined : result.namespace;
 	const explicit = [
 		...question.matchAll(
 			/\b(?:(?:in|under|within|from|for)(?:\s+the)?\s+namespace\s*(?:[:=]\s*|\s+(?:named\s+)?)|namespace\s*[:=]\s*)[\x60"']?([a-z][a-z0-9-]{0,62})(?![a-z0-9-])/gi,
@@ -167,15 +196,14 @@ export function prepareInventoryAction(
 		(explicit.length > 0 && /\b(?:and|or)\s+(?:the\s+)?namespace\s+[a-z][a-z0-9-]*/i.test(question))
 	)
 		return clarify("Give one exact namespace name for this inventory.");
-	const inherit =
-		prior &&
-		(action === "refine" ||
-			((action === "analysis" || action === "compound" || action === "detail") && !loadBalancer.test(question)));
-	const query = inherit
-		? { ...prior, filters: { ...prior.filters }, columns: [...prior.columns] }
-		: newInventoryQuery(namespace);
+
+	const query =
+		inheritedScope && prior
+			? { ...prior, filters: { ...prior.filters }, columns: [...prior.columns] }
+			: newInventoryQuery(namespace);
 	if (typeof namedNamespace === "string") {
-		if (inherit && namedNamespace !== query.namespace) return clarify("Start a new inventory to change namespaces.");
+		if (inheritedScope && namedNamespace !== query.namespace)
+			return clarify("Start a new inventory to change namespaces.");
 		query.namespace = namedNamespace;
 	}
 	const add = requestedColumns(result.add);
@@ -195,7 +223,7 @@ export function prepareInventoryAction(
 	if (!query.columns.length) return clarify("Select at least one inventory column.");
 	for (const key of ["discovery", "dns", "name"] as const) {
 		const value = result[key];
-		if (value === undefined) continue;
+		if (value === undefined || value === query.filters[key]) continue;
 		if (key === "discovery") {
 			if (!/\bapi\s+discovery\b/i.test(question) || (value !== null && typeof value !== "boolean")) return generic();
 			if (value === null) {
@@ -220,7 +248,7 @@ export function prepareInventoryAction(
 		}
 		query.page = 1;
 	}
-	if (result.pageSize !== undefined) {
+	if (result.pageSize !== undefined && result.pageSize !== query.pageSize) {
 		if (
 			!INVENTORY_PAGE_SIZES.includes(result.pageSize as InventoryPageSize) ||
 			!includesWord(question, String(result.pageSize))

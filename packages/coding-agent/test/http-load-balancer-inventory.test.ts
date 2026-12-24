@@ -381,7 +381,27 @@ it("validates classifier scope, filters, columns, pagination, and named drill-do
 		kind: "list",
 		query: { namespace: "other" },
 	});
-	expect(route({ action: "list" }, "Show load balancers in namespace other")).toMatchObject({ kind: "clarify" });
+	expect(route({ action: "list" }, "Show load balancers in namespace other")).toMatchObject({
+		kind: "list",
+		query: { namespace: "other" },
+	});
+	expect(
+		route({ action: "clarify" }, "List all HTTP load balancers", { ...base, filters: { name: "app" } }),
+	).toMatchObject({
+		kind: "list",
+		query: { filters: {}, columns: base.columns },
+	});
+	expect(route({ action: "clarify" }, "Next page", base)).toMatchObject({ kind: "list", query: { page: 2 } });
+	expect(
+		route(
+			{ action: "refine", namespace: "demo", discovery: false },
+			"Only the ones with API Discovery disabled",
+			base,
+		),
+	).toMatchObject({
+		kind: "list",
+		query: { namespace: "demo", filters: { discovery: false } },
+	});
 	expect(route({ action: "list" }, "Show load balancers in all namespaces")).toMatchObject({ kind: "clarify" });
 	expect(route({ action: "list", namespace: "buy" }, "List load balancers so I can buy lunch")).toMatchObject({
 		kind: "clarify",

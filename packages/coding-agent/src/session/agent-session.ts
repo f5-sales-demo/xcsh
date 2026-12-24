@@ -40,6 +40,7 @@ import {
 	INVENTORY_CLASSIFIER_PROMPT,
 	type InventoryAction,
 	inventoryClassifierInput,
+	inventoryPriorForClassification,
 	mayClassifyInventory,
 	prepareInventoryAction,
 } from "../services/http-load-balancer-intent";
@@ -5452,7 +5453,10 @@ export class AgentSession {
 						},
 						{
 							systemPrompt: INVENTORY_CLASSIFIER_PROMPT,
-							input: inventoryClassifierInput(humanQuestion, priorInventory || undefined),
+							input: inventoryClassifierInput(
+								humanQuestion,
+								inventoryPriorForClassification(humanQuestion, priorInventory || undefined),
+							),
 							timeoutMs: 10_000,
 							authorize: async model => (await this.authorizeFamilyRequest(model)).apiKey,
 						},

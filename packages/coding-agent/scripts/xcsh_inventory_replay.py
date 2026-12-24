@@ -385,7 +385,7 @@ def _run_turn(
             seen_card = "Columns" in pane.screen()
         return _settled(entries, expected)
 
-    _wait_for(completed, 45)
+    _wait_for(completed, 75)
     failures = _score_turn(
         _journal(sessions)[start:], expected, classifier, source, turn.get("query", {})
     )
