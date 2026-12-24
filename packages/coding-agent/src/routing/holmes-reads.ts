@@ -9,7 +9,7 @@ import { type ContextExecutionSnapshot, contextExecutionScope } from "../service
 import { XCSH_API_URL, XCSH_CONTEXT_NAME } from "../services/xcsh-env";
 import { type XcshRequestScope, xcshRequestScope } from "../services/xcsh-request-scope";
 import type { ReadToolDetails } from "../tools/read";
-import type { XcshApiToolDetails } from "../tools/xcsh-api";
+import type { XcshApiReadOutcome, XcshApiToolDetails } from "../tools/xcsh-api";
 import { apiFields, parseApiJson, safeApiText, sensitiveField } from "../tools/xcsh-api-presentation";
 
 const ANSIBLE_GUIDE_SOURCE = "3d091b809aa2c6a1f98063d98fa5a788c39e1dd75171cbb4b0a6b179dce8e238";
@@ -198,6 +198,73 @@ export async function isPinnedAnsibleGuide(tools: RegisteredTool[]): Promise<boo
 	}
 }
 
+function matchedXcshRequest(read: HolmesXcshRead, result: HolmesEvidence): XcshApiToolDetails | undefined {
+	const details = result.details as XcshApiToolDetails | undefined;
+	if (
+		details?.url === read.expected.url &&
+		details.contextName === read.expected.contextName &&
+		details.contextScope === read.expected.contextScope &&
+		isDeepStrictEqual(details.scope, read.expected.scope) &&
+		details.method === "GET" &&
+		details.resolvedPath === read.arguments.path &&
+		details.requestId
+	)
+		return details;
+}
+
+export type HolmesXcReadEvidence = {
+	namespace: string;
+	name: string;
+	resource: HolmesXcshRead["resource"];
+	outcome: XcshApiReadOutcome | "verified";
+	httpStatus?: number;
+	port?: number;
+	path?: string;
+	interval?: number;
+};
+
+export function summarizeHolmesXcRead(read: HolmesRead, result: HolmesEvidence): HolmesXcReadEvidence | undefined {
+	if (read.name !== "xcsh_api") return;
+	const details = matchedXcshRequest(read, result);
+	if (!details) return;
+	const outcome = details.readOutcome ?? (matchesHolmesEvidence(read, result) ? "verified" : undefined);
+	if (!outcome) return;
+	const receipt: HolmesXcReadEvidence = {
+		namespace: read.namespace,
+		name: read.objectName,
+		resource: read.resource,
+		outcome,
+		httpStatus: details.status || undefined,
+	};
+	if (outcome !== "verified") return receipt;
+	const spec = apiFields(xcshEvidenceBody(result)?.spec);
+	if (read.resource === "origin_pools") {
+		if (typeof spec?.port === "number") receipt.port = spec.port;
+	} else {
+		const probe = apiFields(spec?.http_health_check);
+		if (typeof probe?.path === "string") receipt.path = safeApiText(probe.path).slice(0, 256);
+		if (typeof spec?.interval === "number") receipt.interval = spec.interval;
+	}
+	return receipt;
+}
+
+export function formatHolmesXcOutcome(evidence: HolmesXcReadEvidence): string {
+	const labels: Record<HolmesXcReadEvidence["outcome"], string> = {
+		"access-denied": "Access denied",
+		"not-found": "Named resource not found",
+		"visibility-unknown": "Resource visibility unknown",
+		empty: "Successful response with no configuration fields",
+		cancelled: "Read cancelled",
+		timeout: "Read timed out",
+		unimplemented: "Read operation unavailable",
+		failed: "Read failed",
+		verified: "Configuration verified",
+	};
+	const kind = evidence.resource === "origin_pools" ? "origin pool" : "health check";
+	const status = evidence.httpStatus ? ` (HTTP ${evidence.httpStatus})` : "";
+	return `${labels[evidence.outcome]}${status} for ${kind} ${evidence.name} in namespace ${evidence.namespace}.`;
+}
+
 export function matchesHolmesEvidence(read: HolmesRead, result: HolmesEvidence): boolean {
 	switch (read.name) {
 		case "read": {
@@ -212,20 +279,15 @@ export function matchesHolmesEvidence(read: HolmesRead, result: HolmesEvidence):
 			}
 		}
 		case "xcsh_api": {
-			const details = result.details as XcshApiToolDetails | undefined;
+			const details = matchedXcshRequest(read, result);
 			const metadata = apiFields(xcshEvidenceBody(result)?.metadata);
 			return (
 				metadata?.namespace === read.namespace &&
 				metadata?.name === read.objectName &&
-				details?.url === read.expected.url &&
-				details.contextName === read.expected.contextName &&
-				details.contextScope === read.expected.contextScope &&
-				isDeepStrictEqual(details.scope, read.expected.scope) &&
-				details.method === "GET" &&
-				details.resolvedPath === read.arguments.path &&
-				Boolean(details.requestId) &&
+				!!details &&
 				details.status >= 200 &&
-				details.status < 300
+				details.status < 300 &&
+				details.readOutcome !== "empty"
 			);
 		}
 		case "ansible_guide":

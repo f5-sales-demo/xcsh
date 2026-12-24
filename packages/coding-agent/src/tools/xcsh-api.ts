@@ -104,7 +104,13 @@ import {
 	requestsAutomaticCertificate,
 } from "./xcsh-api-certificate";
 import { consoleRowLimit, consoleRows, publishConsoleCard, withConsoleRows } from "./xcsh-api-console";
-import { apiFields, parseApiJson, xcshQueryCollectionCoverage } from "./xcsh-api-presentation";
+import {
+	apiFields,
+	parseApiJson,
+	safeApiText,
+	sensitiveField,
+	xcshQueryCollectionCoverage,
+} from "./xcsh-api-presentation";
 import { XcApiReadScope } from "./xcsh-api-read-scope";
 import { type MutationReadback, mutationReadbackTarget } from "./xcsh-api-readback";
 import { checkImmutableMutation } from "./xcsh-api-replacement";
@@ -184,6 +190,12 @@ function loadAllowedNamespaceTypes(domain?: string): ReadonlySet<NamespaceType> 
 }
 
 const xcshApiSchema = Type.Object({
+	mutationProposalId: Type.Optional(
+		Type.String({
+			description:
+				"Apply the exact reviewed request. Supply only its original method and this ID after the human enters the approval phrase.",
+		}),
+	),
 	securityEventContinuation: Type.Optional(
 		Type.String({
 			description:
@@ -327,6 +339,42 @@ const xcshApiSchema = Type.Object({
 });
 
 type XcshApiParams = Static<typeof xcshApiSchema>;
+type MutationReview = {
+	id: string;
+	sessionId: string;
+	userEntryId: string;
+	expires: number;
+	epoch: number;
+	execution: ContextExecutionSnapshot;
+	params: XcshApiParams;
+	url: string;
+	payload?: string;
+	state: string;
+};
+const mutationReviewLifetimeMs = 5 * 60_000;
+
+function mutationState(observation: MutationObservation): string | undefined {
+	if (observation.evidence.outcome === "unavailable") return;
+	return sha256(
+		JSON.stringify([observation.evidence.outcome, observation.etag, observation.resource], (_, value) =>
+			apiFields(value)
+				? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)))
+				: value,
+		),
+	);
+}
+
+function humanTurnEntries(owner: NonNullable<SecurityExecution["owner"]>) {
+	return owner
+		.getBranch()
+		.filter(
+			entry =>
+				entry.type === "message" &&
+				entry.message.role === "user" &&
+				entry.message.attribution === "user" &&
+				!entry.message.synthetic,
+		);
+}
 
 export interface XcshApiBatchOutcome {
 	path: string;
@@ -335,9 +383,18 @@ export interface XcshApiBatchOutcome {
 	morePages?: boolean;
 }
 
-type XcshApiReadOutcome = "unimplemented" | "access-denied" | "not-found" | "visibility-unknown";
+export type XcshApiReadOutcome =
+	| "unimplemented"
+	| "access-denied"
+	| "not-found"
+	| "visibility-unknown"
+	| "empty"
+	| "cancelled"
+	| "timeout"
+	| "failed";
 
 export interface XcshApiToolDetails {
+	mutationProposal?: { id: string; approval: string; preview: string };
 	replacementId?: string;
 	replacementUid?: string;
 	replacementCode?: string;
@@ -515,22 +572,26 @@ const XCSH_ERROR_CODES: Record<number, string> = {
 function classifyReadOutcome(
 	status: number,
 	path: string,
-	managed: boolean,
 	body: Record<string, unknown> | null,
+	emptyBody: boolean,
 ): XcshApiReadOutcome | undefined {
 	if (status === 501) return "unimplemented";
-	if (status === 403 && managed) return "access-denied";
-	if (status !== 404 || body?.code !== 5 || typeof body.message !== "string") return;
-	if (
-		/^\/api\/web\/custom\/namespaces\/shared\/addon_services\/[^/?]+\/?$/.test(path) &&
-		/restricted from tenant view or not found/i.test(body.message)
-	)
-		return "visibility-unknown";
-	if (
-		/^\/api\/web\/namespaces\/[^/]+\/addon_services\/[^/?]+\/?$/.test(path) &&
-		/does not exist in namespace\b/i.test(body.message)
-	)
+	if (status === 403) return "access-denied";
+	if (status === 404) {
+		if (
+			/^\/api\/web\/custom\/namespaces\/shared\/addon_services\/[^/?]+\/?$/.test(path) &&
+			body?.code === 5 &&
+			typeof body.message === "string" &&
+			/restricted from tenant view or not found/i.test(body.message)
+		)
+			return "visibility-unknown";
 		return "not-found";
+	}
+	if (status >= 200 && status < 300) {
+		if (emptyBody || (Array.isArray(body?.items) && body.items.length === 0)) return "empty";
+		return;
+	}
+	return "failed";
 }
 
 const configurationRead = (details?: XcshApiToolDetails): boolean =>
@@ -545,6 +606,8 @@ const verifiedConfiguration = {
 	type: "text",
 	text: "This response contains configured values. Live reachability remains unverified. Runtime listener state, health, and DNS resolution require separate observations.",
 } as const;
+
+export const kPrepareOriginPoolPortReview = Symbol("xcsh_api.prepareOriginPoolPortReview");
 
 export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolDetails> {
 	readonly name = "xcsh_api";
@@ -562,10 +625,22 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	#autoExpandPathsCache: string[] | null = null;
 	#expandedNamespaces = new Set<string>();
 	#auditCursors = new XcshAuditCursors();
+	#mutationReview?: MutationReview;
+	#mutationReviewEpoch = 0;
+	#applyingMutation = false;
+	readonly #uncertainMutations = new Map<string, (observation: MutationObservation) => boolean>();
+	#lastNamedRead?: {
+		url: string;
+		sessionId: string;
+		execution: ContextExecutionSnapshot;
+		at: number;
+		response: HttpTransportResponse;
+	};
 
 	constructor(
 		private readonly session: ToolSession,
 		private readonly cacheDir = BATCH_CACHE_DIR,
+		private readonly reviewMutations = false,
 	) {
 		this.description = prompt.render(xcshApiDescription, {
 			compact: session.settings.get("context.loadingMode") === "progressive",
@@ -1314,7 +1389,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				if (readOutcome === "visibility-unknown")
 					return "The catalog lookup could not distinguish restricted visibility from an absent add-on. Subscription status remains unverified.";
 				const namespace = xcshPathNamespace(resolvedPath);
-				if (readOutcome === "not-found")
+				if (readOutcome === "not-found" && /\/addon_services\//.test(resolvedPath))
 					return "F5 XC found no add-on service record in the requested namespace. Subscription status remains unverified.";
 				const location = namespace ? ` in namespace \`${namespace}\`` : "";
 				return `Endpoint or resource not found${location}${ctxHint}. Verify the API path and resource name.`;
@@ -1347,11 +1422,100 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		return true;
 	}
 
+	cancelMutationReview(): void {
+		this.#mutationReviewEpoch++;
+		this.#mutationReview = undefined;
+	}
+
+	renderMutationReview(result: {
+		content: Array<{ type: string; text?: string }>;
+		details?: unknown;
+	}): string | undefined {
+		const review = (result.details as XcshApiToolDetails | undefined)?.mutationProposal;
+		if (!review || review.id !== this.#mutationReview?.id) return;
+		return result.content.find(part => part.type === "text")?.text;
+	}
+
+	/** Prepare the review request when the human explicitly names the pool, namespace, and port. */
+	readonly [kPrepareOriginPoolPortReview] = (question: string): XcshApiParams | undefined => {
+		if (!this.reviewMutations) return;
+		const match =
+			/^(?:Please )?Change (?:the )?origin pool ([a-z0-9][a-z0-9-]{0,62}) in namespace ([a-z0-9][a-z0-9-]{0,62}) to use port ([1-9][0-9]{0,4})\.?$/i.exec(
+				question.trim(),
+			);
+		if (!match || !this.#canReviewMutation()) return;
+		const [, name, namespace, portText] = match;
+		const port = Number(portText);
+		if (port > 65535) return;
+		return {
+			method: "PUT",
+			path: `/api/config/namespaces/${namespace}/origin_pools/${name}`,
+			payload: { spec: { port } },
+			mergeUpdate: true,
+		};
+	};
+
+	#canReviewMutation(): boolean {
+		return !this.session.getPlanModeState?.()?.enabled && !isRemoteAsk(this.session.settings);
+	}
+
+	#takeMutationReview(params: XcshApiParams, snapshot: ContextExecutionSnapshot): MutationReview | undefined {
+		const proposal = this.#mutationReview;
+		const owner = this.session.getSessionManager?.();
+		const human = this.session.getActiveHumanInput?.();
+		if (!proposal || !owner || !human || Date.now() >= proposal.expires || !this.#canReviewMutation()) return;
+		const { method, mutationProposalId, ...other } = params;
+		if (
+			method !== proposal.params.method ||
+			mutationProposalId !== proposal.id ||
+			Object.values(other).some(value => value !== undefined)
+		)
+			return;
+		if (human.text.trim() !== `Approve XC change ${proposal.id}`) return;
+		const entries = humanTurnEntries(owner);
+		const latest = entries.at(-1);
+		if (
+			entries.at(-2)?.id !== proposal.userEntryId ||
+			latest?.type !== "message" ||
+			latest.message.timestamp !== human.timestamp ||
+			owner.getSessionId() !== proposal.sessionId ||
+			!isUnchangedConsoleExecution(this.session.settings, proposal.execution) ||
+			!isUnchangedConsoleExecution(this.session.settings, snapshot)
+		)
+			return;
+		this.#mutationReview = undefined;
+		return proposal;
+	}
+
 	async execute(
 		toolCallId: string,
 		params: XcshApiParams,
 		signal?: AbortSignal,
 		onUpdate?: AgentToolUpdateCallback<XcshApiToolDetails>,
+	): Promise<XcshApiResult> {
+		if (params.mutationProposalId !== undefined) {
+			if (signal?.aborted || this.#applyingMutation)
+				return this.#errorResult("The XC change review is cancelled or already applying.");
+			const snapshot = captureXcshToolExecution(this.session.settings);
+			const proposal = this.#takeMutationReview(params, snapshot);
+			if (!proposal)
+				return this.#errorResult("An active proposal and its exact next-turn human approval are required.");
+			this.#applyingMutation = true;
+			try {
+				return await this.#executeTool(toolCallId, proposal.params, signal, onUpdate, proposal);
+			} finally {
+				this.#applyingMutation = false;
+			}
+		}
+		return this.#executeTool(toolCallId, params, signal, onUpdate);
+	}
+
+	async #executeTool(
+		toolCallId: string,
+		params: XcshApiParams,
+		signal?: AbortSignal,
+		onUpdate?: AgentToolUpdateCallback<XcshApiToolDetails>,
+		approvedMutation?: MutationReview,
 	): Promise<XcshApiResult> {
 		const admitted = currentContextExecution() !== undefined;
 		const snapshot = captureXcshToolExecution(this.session.settings);
@@ -1575,6 +1739,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					controller && signal ? AbortSignal.any([controller.signal, signal]) : (controller?.signal ?? signal);
 				result = await this.#execute(params, validate, readSignal, {
 					requiresTypedAudit: relativeWindow !== undefined,
+					approvedMutation,
 					security: { owner: sessionOwner, sessionId, snapshot },
 				});
 			} finally {
@@ -1927,8 +2092,14 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		params: XcshApiParams,
 		validateAdmitted: boolean,
 		signal?: AbortSignal,
-		execution?: { requiresTypedAudit?: boolean; literalWatch?: boolean; security?: SecurityExecution },
+		execution?: {
+			requiresTypedAudit?: boolean;
+			literalWatch?: boolean;
+			security?: SecurityExecution;
+			approvedMutation?: MutationReview;
+		},
 	): Promise<XcshApiResult> {
+		const originalParams = params;
 		const effectivePaths = params.paths?.filter(p => p.trim().length > 0);
 		const requestPaths = effectivePaths?.length ? effectivePaths : params.path ? [params.path] : [];
 		const resolvePath = (path: string) => this.#contextEnv.resolvePath(path, params.params);
@@ -2191,7 +2362,10 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			method: params.method,
 			headers,
 			signal: fetchSignal,
-			...((securityRoute || execution?.literalWatch || (params.method !== "GET" && !query)) && {
+			...((securityRoute ||
+				execution?.literalWatch ||
+				(params.method !== "GET" && (!query || this.reviewMutations)) ||
+				(this.reviewMutations && resolvedDisplayPath.startsWith("/api/config/"))) && {
 				redirect: "manual",
 			}),
 		};
@@ -2245,7 +2419,10 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			scope,
 		};
 		const mutationPath = resolvedPath.split("?", 1)[0]!;
-		if (params.method !== "GET" && !query) {
+		const genericMutation = params.method !== "GET" && !query;
+		if (execution?.approvedMutation && !genericMutation)
+			return this.#errorResult("The approved write no longer resolves to its original operation.");
+		if (genericMutation) {
 			const base = URL.parse(apiBase);
 			const parsed = URL.parse(url);
 			if (
@@ -2258,7 +2435,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		}
 
 		let target: ReturnType<typeof mutationReadbackTarget>;
-		if (params.method !== "GET" && !query) {
+		if (genericMutation) {
 			try {
 				target = mutationReadbackTarget(params.method, apiBase, resolvedPath, resolvedPayload);
 			} catch {
@@ -2286,9 +2463,35 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				redirect: "manual",
 				signal,
 			});
+		const approved = execution?.approvedMutation;
+		const reviewRequired = this.reviewMutations && genericMutation;
+		const owner = this.session.getSessionManager?.();
 		const assertCurrent = () => {
 			signal?.throwIfAborted();
 			if (!isCurrentXcshExecution(this.session.settings, admitted)) throw new Error("The active XC scope changed.");
+			if (
+				approved &&
+				(!this.#canReviewMutation() ||
+					approved.epoch !== this.#mutationReviewEpoch ||
+					approved.expires <= Date.now() ||
+					owner?.getSessionId() !== approved.sessionId ||
+					!isUnchangedConsoleExecution(this.session.settings, approved.execution))
+			)
+				throw new Error("The XC change approval is no longer active.");
+		};
+		const readMutationTarget = async (readSignal: AbortSignal): Promise<MutationObservation> => {
+			const readId = crypto.randomUUID();
+			try {
+				const response = await mutationHttpResponse(
+					await fetchNamed(target!.readPath!, readSignal, readId),
+					readId,
+				);
+				if (target!.resource === "certificates")
+					response.body = jsonFields(response.body?.replace_form) ?? response.body;
+				return observeMutation(response, target!.identity, target!.notFound ?? false);
+			} catch {
+				return observeMutation({ httpStatus: 0, requestId: readId }, target!.identity, false);
+			}
 		};
 		const quotaReads: NonNullable<MutationOutcome["quotaReads"]> = [];
 		const createQuota = () =>
@@ -2337,6 +2540,126 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						return merged.outgoing;
 					}
 				: undefined;
+		const reviewTarget = target?.readPath && apiBase + target.readPath;
+		const uncertaintyKey = reviewTarget && JSON.stringify([tenant?.tenantId, reviewTarget]);
+		if (reviewRequired) {
+			const human = this.session.getActiveHumanInput?.();
+			const entry = owner && humanTurnEntries(owner).at(-1);
+			if (
+				!this.#canReviewMutation() ||
+				!owner ||
+				!human ||
+				entry?.type !== "message" ||
+				entry.message.timestamp !== human.timestamp
+			)
+				return this.#errorResult("A human turn in a mutation-capable session is required to review an XC change.");
+			if (
+				!reviewTarget ||
+				!uncertaintyKey ||
+				!target ||
+				target.problem ||
+				params.replacementId ||
+				params.onImmutableSelectionChange
+			)
+				return this.#errorResult(
+					"This change requires a named verification read and an exact write. Use the dedicated certificate workflow for certificate repairs.",
+				);
+			if (!approved && (this.#applyingMutation || human.text.trim().startsWith("Approve XC change ")))
+				return this.#errorResult("Apply an approved XC change using only its original method and proposal ID.");
+			const epoch = this.#mutationReviewEpoch;
+			try {
+				assertCurrent();
+				const lastRead = this.#lastNamedRead;
+				const reconcile = this.#uncertainMutations.get(uncertaintyKey);
+				const cached =
+					!approved &&
+					!reconcile &&
+					lastRead?.url === reviewTarget &&
+					lastRead.sessionId === owner.getSessionId() &&
+					Date.now() - lastRead.at < mutationReviewLifetimeMs &&
+					isUnchangedConsoleExecution(this.session.settings, lastRead.execution)
+						? observeMutation(lastRead.response, target.identity, target.notFound ?? false)
+						: undefined;
+				before = cached?.evidence.outcome === "present" ? cached : await readMutationTarget(fetchSignal);
+				fetchSignal.throwIfAborted();
+				assertCurrent();
+				const state = mutationState(before);
+				if (!state || epoch !== this.#mutationReviewEpoch)
+					return this.#errorResult("The current named configuration could not be verified for review.");
+				if (reconcile) {
+					if (!reconcile(before))
+						return this.#errorResult(
+							"The previous write is still unverified. The named readback could not confirm its effect.",
+						);
+					this.#uncertainMutations.delete(uncertaintyKey);
+					return {
+						content: [
+							{
+								type: "text",
+								text: "Named readback verified the previous write. Submit a new request if another change is needed.",
+							},
+						],
+						details: { ...requestDetails, status: before.evidence.status ?? 0, writeAttempted: false },
+					};
+				}
+				if ((operation === "create") === (before.evidence.outcome === "present"))
+					return this.#errorResult(
+						operation === "create" ? "The resource already exists." : "The resource does not exist.",
+					);
+				if (mergePayload && before.resource) mergePayload(before.resource);
+				const outgoing = merged ? JSON.stringify(merged.outgoing) : resolvedPayload;
+				if (approved) {
+					if (approved.url !== url || approved.payload !== outgoing || approved.state !== state)
+						return this.#errorResult(
+							"The target, payload, or resource version changed after preview. Request a fresh review.",
+						);
+					init.body = approved.payload;
+				} else {
+					const id = crypto.randomUUID();
+					const approval = `Approve XC change ${id}`;
+					const payloadPreview =
+						outgoing === undefined
+							? "(no body)"
+							: JSON.stringify(
+									JSON.parse(outgoing),
+									(key, value) =>
+										sensitiveField(key)
+											? "[Redacted]"
+											: typeof value === "string"
+												? safeApiText(value)
+												: value,
+									2,
+								);
+					const preview = `${params.method} ${url}\n${payloadPreview}`;
+					this.#mutationReview = {
+						id,
+						sessionId: owner.getSessionId(),
+						userEntryId: entry.id,
+						epoch,
+						expires: Date.now() + mutationReviewLifetimeMs,
+						execution: admitted,
+						params: structuredClone(originalParams),
+						url,
+						payload: outgoing,
+						state,
+					};
+					const body = outgoing === undefined ? "(no body)" : `\`\`\`json\n${payloadPreview}\n\`\`\``;
+					const text = `XC change review. No write sent.\n\n${params.method} ${url}\n\n${body}\n\nEnter the exact approval within five minutes to apply this change.\n\n\`${approval}\``;
+					return {
+						content: [{ type: "text", text }],
+						details: {
+							...requestDetails,
+							status: 0,
+							writeAttempted: false,
+							mutationProposal: { id, approval, preview },
+						},
+					};
+				}
+			} catch {
+				return this.#errorResult("XC change review ended before dispatch. Request a fresh review.");
+			}
+		}
+
 		if (params.method === "PUT") {
 			try {
 				const { API_SPEC_DATA } = require("../internal-urls/api-spec-index.generated") as {
@@ -2358,14 +2681,17 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						headers,
 						signal,
 						createQuota: createQuota(),
-						mergePayload,
+						mergePayload: approved && merged ? () => merged!.outgoing : mergePayload,
 						onCurrentVerified: (status, body, requestId, etag) => {
-							if (target?.readPath === resolvedPath)
-								before = observeMutation(
-									{ httpStatus: status, body, requestId, etag },
-									target.identity,
-									target.notFound ?? false,
-								);
+							if (target?.readPath !== resolvedPath) return;
+							const current = observeMutation(
+								{ httpStatus: status, body, requestId, etag },
+								target.identity,
+								target.notFound ?? false,
+							);
+							if (approved && mutationState(current) !== approved.state)
+								throw new Error("The resource changed after approval.");
+							before = current;
 						},
 						stateDir: process.env.XCSH_REPLACEMENT_STATE_DIR,
 						contextMatches: () => {
@@ -2401,7 +2727,6 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					JSON.stringify({ ts: 0 }),
 				).catch(() => {});
 		};
-		const genericMutation = params.method !== "GET" && !query;
 		let genericDispatched = false;
 		try {
 			if (target) {
@@ -2427,25 +2752,21 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					unchanged: mergePayload && (current => merged?.compare(current) === undefined),
 					quota: operation === "create" ? createQuota() : undefined,
 					writeRequestId: requestId,
-					read: async readSignal => {
-						const readId = crypto.randomUUID();
-						try {
-							const response = await mutationHttpResponse(
-								await fetchNamed(target.readPath!, readSignal, readId),
-								readId,
-							);
-							if (target.resource === "certificates")
-								response.body = jsonFields(response.body?.replace_form) ?? response.body;
-							return observeMutation(response, target.identity, target.notFound ?? false);
-						} catch {
-							return observeMutation({ httpStatus: 0, requestId: readId }, target.identity, false);
-						}
-					},
+					read: readMutationTarget,
 					write: async conditions => {
+						if (approved && uncertaintyKey) {
+							this.#lastNamedRead = undefined;
+							const compare = merged?.compare ?? target.compare;
+							this.#uncertainMutations.set(uncertaintyKey, observation =>
+								operation === "delete"
+									? observation.evidence.outcome === "absent"
+									: !!observation.resource && !!compare && compare(observation.resource) === undefined,
+							);
+						}
 						writeResponse = await mutationHttpResponse(
 							await this.#fetch(apiBase, url, {
 								...init,
-								...(merged && { body: JSON.stringify(merged.outgoing) }),
+								...(merged && !approved && { body: JSON.stringify(merged.outgoing) }),
 								headers: { ...headers, ...conditions },
 							}),
 							requestId,
@@ -2453,6 +2774,8 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						return writeResponse;
 					},
 				});
+				if (approved && uncertaintyKey && ["verified", "unchanged", "rejected"].includes(evidence.outcome))
+					this.#uncertainMutations.delete(uncertaintyKey);
 				if (quotaReads.length) evidence.quotaReads = quotaReads;
 				if (evidence.dispatch.disposition !== "skipped") await invalidateInventory();
 				const verification = evidence.verification;
@@ -2606,13 +2929,36 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 						? classifyReadOutcome(
 								response.status,
 								xcshPathname(resolvedDisplayPath),
-								tenant !== undefined,
 								parsedBody,
+								raw.trim() === "",
 							)
 						: undefined,
 				retried: retried || undefined,
 				resolvedPayload,
 			};
+			if (
+				this.reviewMutations &&
+				owner &&
+				params.method === "GET" &&
+				response.status === 200 &&
+				!response.redirected &&
+				configurationRead(detail) &&
+				apiFields(parsedBody?.metadata)?.name &&
+				isUnchangedConsoleExecution(this.session.settings, admitted)
+			) {
+				this.#lastNamedRead = {
+					url,
+					sessionId: owner.getSessionId(),
+					execution: admitted,
+					at: Date.now(),
+					response: {
+						httpStatus: response.status,
+						body: parsedBody!,
+						requestId,
+						etag: response.headers.get("etag") ?? undefined,
+					},
+				};
+			}
 			const loadBalancer = params.method === "GET" && namedHttpLoadBalancer(resolvedPath);
 			const certificate =
 				loadBalancer && !response.redirected
@@ -2767,11 +3113,14 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					{ ...requestDetails, status: 0, durationMs },
 				);
 			const loadBalancer = params.method === "GET" && namedHttpLoadBalancer(resolvedPath);
-			const detail = {
+			const timedOut = timeoutSignal.aborted || (err instanceof Error && err.name === "TimeoutError");
+			const detail: XcshApiToolDetails = {
 				...requestDetails,
 				status: 0,
 				durationMs,
 				resolvedPayload,
+				readOutcome:
+					params.method === "GET" ? (signal?.aborted ? "cancelled" : timedOut ? "timeout" : "failed") : undefined,
 				...(loadBalancer && {
 					certificateProvisioning: observeCertificate(loadBalancer, undefined, {
 						expectedUid: params.expectedCertificateUid,
@@ -2796,8 +3145,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				});
 			}
 			const ctxLabel = contextLabel ? ` (context: \`${contextLabel}\`)` : "";
-			if (err instanceof Error && err.name === "AbortError") {
-				// User abort vs 30s timeout produce different AbortErrors
+			if (signal?.aborted || timedOut || (err instanceof Error && err.name === "AbortError")) {
 				const message = signal?.aborted
 					? "Request cancelled."
 					: `Request timed out after 30s${ctxLabel}. The API endpoint may be unreachable. Verify the API URL with \`/context show\`.`;

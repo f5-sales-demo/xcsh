@@ -28,13 +28,13 @@ Use UTC and the requested namespace under `/api/data/namespaces/{namespace}/`.
 Report returned records, bucket counts, `total_hits`, missing fields, and failed calls separately.
 **List**: `{"items": […], "errors": []}` with names, namespaces and UIDs.
 **Single resource**: `{"metadata": {…}, "system_metadata": {…}, "spec": {…}}`.
-**Mutation** uses one call per requested operation. For field changes, send PUT with `mergeUpdate: true` and only the changed fields. The tool reads the named target before and after the write. Report its evidence. Use a separate GET only for an explicit inspection.
+**Mutation** requires human review. Request a preview with the documented method, exact path, and payload. For field changes, use PUT with `mergeUpdate: true` and only the changed fields. Show the preview and quote the exact approval phrase. Wait for the human to enter it. Then call this tool with only the original method and `mutationProposalId`. Report the named readback evidence. Use a separate GET only for an explicit inspection.
 After reporting the mutation evidence, answer any other part of the user's request from its applicable source.
 State which requested facts remain unavailable.
 For create, relay verified quota warnings and report an existing name as a successful no-op. Report an already absent delete, pending operation, ambiguous acknowledgement, or unverified state using the tool's disposition.
 Report saved HTTPS auto-cert settings and issuance separately. Start `domain_challenge_pending` once from the create handoff unless asked for create-only. Discover it by name when deferred. A valid or duplicate create ends with CRUD. For readiness use the existing job or one named check. Apply DNS only after exact human approval using POST with `certificateDnsProposalId`. Start again after a verified DNS change when requested.
 **Error**: `{"code": <int>, "message": "…"}` includes details.
-For LB conversion, PUT with `onImmutableSelectionChange: "recreate"` without extra approval. Use `https_auto_cert` for HTTPS. Explain downtime and UID/VIP changes. Resume with the same `replacementId` and a corrected payload. Never DELETE again or restore. Require `replacement_complete`.
+For LB listener conversion, use the dedicated certificate repair workflow. Explain downtime and possible UID or VIP changes in the preview.
 
 Standard GETs retry once on 429/503. Mutations run once.
 For unfiltered inventory use `paths: ["*"]` and `params: {namespace: "*"}` across namespaces. For creator-filtered tenant inventory, list accessible namespaces, then query each relevant collection.

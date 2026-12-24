@@ -2218,6 +2218,10 @@ async function createAgentSessionInternal(
 			getPreparedToolCall: () => session?.toolChoiceQueue.peekPreparedToolCall(),
 			getPreparedTool: name => session?.getPreparedTool(name),
 			renderPreparedAnswer: (result, clientPrepared) => {
+				if (result.toolName === "xcsh_api") {
+					const review = xcshApi?.renderMutationReview(result);
+					if (review) return review;
+				}
 				if (result.toolName === "xcsh_tenant_quotas") {
 					const report = quotaReportFromToolResult(result);
 					if (
@@ -2285,6 +2289,7 @@ async function createAgentSessionInternal(
 		session = new AgentSession({
 			contextService: contextServiceRef,
 			cancelXcshRead: xcshApi?.cancelRead.bind(xcshApi),
+			cancelXcshMutationReview: xcshApi?.cancelMutationReview.bind(xcshApi),
 			taskDepth,
 			questionToolNames: options.toolNames,
 			allowedToolNames: options.toolNames,

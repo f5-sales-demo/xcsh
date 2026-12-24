@@ -59,6 +59,59 @@ describe("AgentSession normalized turn phases", () => {
 		tempDir?.removeSync();
 	});
 
+	it("persists a failed outcome when a provider stops without a final answer", async () => {
+		const model = getBundledModel("openai", "gpt-4o-mini")!;
+		authStorage = await AuthStorage.create(":memory:");
+		authStorage.setRuntimeApiKey(model.provider, "synthetic-key");
+		const tool: AgentTool = {
+			name: "fixture_read",
+			label: "Fixture read",
+			description: "Read a synthetic fixture.",
+			parameters: Type.Object({}),
+			execute: async () => ({ content: [{ type: "text", text: "Synthetic evidence" }], details: {} }),
+		};
+		let round = 0;
+		const agent = new Agent({
+			getApiKey: () => "synthetic-key",
+			initialState: { model, systemPrompt: "Fixture.", tools: [tool], messages: [] },
+			streamFn: () => {
+				const stream = new MockAssistantStream();
+				round++;
+				const result =
+					round === 1
+						? assistant(model, [{ type: "toolCall", id: "fixture", name: tool.name, arguments: {} }], "toolUse")
+						: assistant(model, [], "stop");
+				stream.push({
+					type: "done",
+					reason: result.stopReason === "toolUse" ? "toolUse" : "stop",
+					message: result,
+				});
+				return stream;
+			},
+		});
+		const manager = SessionManager.inMemory();
+		session = new AgentSession({
+			agent,
+			sessionManager: manager,
+			settings: Settings.isolated({ "compaction.enabled": false }),
+			modelRegistry: new ModelRegistry(authStorage),
+		});
+		const terminal: string[] = [];
+		session.subscribe(event => {
+			if (event.type === "turn_phase" && ["error", "idle", "aborted"].includes(event.phase))
+				terminal.push(event.phase);
+		});
+		await session.prompt("Read the fixture and summarize it.");
+		expect(terminal).toEqual(["error"]);
+		const final = manager
+			.getBranch()
+			.findLast(entry => entry.type === "message" && entry.message.role === "assistant");
+		expect(final).toMatchObject({
+			message: { stopReason: "error", errorMessage: expect.stringContaining("without an answer") },
+		});
+		expect(round).toBe(2);
+	});
+
 	it("keeps the turn active until delayed post-tool consumer work settles", async () => {
 		const model = getBundledModel("openai", "gpt-4o-mini");
 		if (!model) throw new Error("Expected bundled OpenAI test model");

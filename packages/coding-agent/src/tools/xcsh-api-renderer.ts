@@ -274,6 +274,16 @@ function makeCard(args: Args, result?: Result, pending = false): Card {
 	const mutation = d?.mutationOutcome;
 	const certificate = d?.certificateProvisioning;
 	const repair = d?.certificateRepair;
+	if (d?.mutationProposal) {
+		const { approval, preview } = d.mutationProposal;
+		return {
+			purpose: "Review XC change",
+			compactPurpose: "XC change review",
+			outcome: "Awaiting human approval",
+			tone: "warning",
+			sections: () => [{ lines: [preview, approval] }],
+		};
+	}
 	if (repair) {
 		return {
 			purpose: "Apply approved certificate repair",

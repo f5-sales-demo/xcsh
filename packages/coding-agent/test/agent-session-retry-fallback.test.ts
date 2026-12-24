@@ -100,6 +100,7 @@ describe("AgentSession retry fallback", () => {
 			streamFn: () => {
 				const failed = requests++ < 3;
 				const message = createAssistantMessage(model, {
+					text: failed ? undefined : "Recovered.",
 					stopReason: failed ? "error" : "stop",
 					errorMessage: failed ? "overloaded_error" : undefined,
 				});

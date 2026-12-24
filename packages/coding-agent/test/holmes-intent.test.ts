@@ -17,6 +17,7 @@ import {
 	evaluateHolmesIntent,
 	holmesAnswerTier,
 	holmesIntentContext,
+	isHolmesEvidenceOnly,
 	resumeHolmesIntent,
 } from "../src/routing/holmes-intent";
 import { ABLITERATION_FAMILY_ID, type ModelFamilyId } from "../src/routing/model-families";
@@ -78,7 +79,7 @@ function enableFamily(registry: ModelRegistry, family: ModelFamilyId) {
 				api,
 				id,
 				...(provider === "abliteration" && { input: tier === "frontier" ? ["text"] : ["text", "image"] }),
-				litellmAudit: { capability: "agent", credential: "synthetic", expiresAt: Date.now() + 60_000 },
+				litellmAudit: { capability: "agent", credential: "synthetic", expiresAt: Date.now() + 3_600_000 },
 			} satisfies Model,
 		]),
 	) as Record<keyof typeof ids, Model>;
@@ -113,8 +114,224 @@ function enableFamily(registry: ModelRegistry, family: ModelFamilyId) {
 }
 
 const linkedHealthcheckQuestion = "Show the health check configuration linked from origin pool iris in namespace demo.";
+const configurationHandoff =
+	"Make a two-sentence handoff that pairs orchid's configured port with iris's configured probe path and interval, and distinguishes those observations from current health.";
+
+test("requires review before a model can change an XC resource", async () => {
+	const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-review-"));
+	const auth = await AuthStorage.create(":memory:");
+	auth.setRuntimeApiKey("openai", "synthetic-key");
+	auth.setRuntimeApiKey("litellm", "synthetic-key");
+	const path = "/api/config/namespaces/demo/origin_pools/iris";
+	const metadata = { name: "iris", namespace: "demo" };
+	const calls: { method: string; body?: unknown }[] = [];
+	let version = "1";
+	let port = 8080;
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch(request) {
+			const url = new URL(request.url);
+			if (url.pathname === "/api/web/namespaces") return Response.json({ items: [{ name: "demo" }] });
+			if (url.pathname !== path) {
+				calls.push({ method: request.method });
+				return new Response(null, { status: 404 });
+			}
+			if (request.method === "PUT") {
+				const body = (await request.json()) as { spec: { port: number } };
+				calls.push({ method: request.method, body });
+				port = body.spec.port;
+				version = String(Number(version) + 1);
+				return Response.json({});
+			}
+			calls.push({ method: request.method });
+			return Response.json({
+				metadata,
+				spec: { port },
+				system_metadata: { uid: "iris-uid" },
+				resource_version: version,
+			});
+		},
+	});
+	let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+	try {
+		const settings = Settings.isolated({
+			"compaction.enabled": false,
+			"bash.environment": { XCSH_API_URL: server.url.origin, XCSH_API_TOKEN: "synthetic", XCSH_NAMESPACE: "demo" },
+		});
+		const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
+		enableFamily(registry, "litellm/openai");
+		({ session } = await createAgentSession({
+			cwd,
+			agentDir: join(cwd, "agent"),
+			sessionManager: SessionManager.inMemory(cwd),
+			useDefaultContext: false,
+			authStorage: auth,
+			modelRegistry: registry,
+			modelFamily: "litellm/openai",
+			settings,
+			disableExtensionDiscovery: true,
+			contextFiles: [],
+			skills: [],
+			rules: [],
+			promptTemplates: [],
+			slashCommands: [],
+			toolNames: ["xcsh_api"],
+		}));
+
+		let next: Record<string, unknown> | undefined;
+		session.agent.streamFn = (model, context) => {
+			const content: AssistantMessage["content"] = [];
+			if (context.systemPrompt?.startsWith("Classify the question.")) {
+				content.push({ type: "text", text: '{"recipe":"ordinary"}' });
+			} else if (next) {
+				content.push({ type: "toolCall", id: crypto.randomUUID(), name: "xcsh_api", arguments: next });
+				next = undefined;
+			} else {
+				const result = context.messages.findLast(message => message.role === "toolResult");
+				const text = result?.content.find(part => part.type === "text")?.text;
+				content.push({ type: "text", text: text ?? "Fixture response." });
+			}
+			const stopReason = content[0]?.type === "toolCall" ? "toolUse" : "stop";
+			const message: AssistantMessage = {
+				role: "assistant",
+				content,
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+				timestamp: Date.now(),
+				stopReason,
+				usage: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				},
+			};
+			const stream = new AssistantMessageEventStream();
+			stream.push({ type: "done", reason: stopReason, message });
+			return stream;
+		};
+		const payload = { metadata, spec: { port: 8111 } };
+		const request = { method: "PUT", path, payload };
+		const prompt = "Change origin pool iris in namespace demo to use port 8111.";
+		const send = async (text: string, args?: Record<string, unknown>) => {
+			next = args;
+			await session!.prompt(text);
+			const last = session!.messages.findLast(message => message.role === "assistant");
+			return last?.content.find(part => part.type === "text")?.text ?? "";
+		};
+		const writes = () => calls.filter(call => call.method === "PUT");
+		const propose = async (reviewPrompt = "Prepare the requested port change for review.") => {
+			const text = await send(reviewPrompt, request);
+			const approval = /Approve XC change ([a-f0-9-]{36})/.exec(text);
+			expect(approval).not.toBeNull();
+			expect(text).toContain(`PUT ${server.url.origin}${path}`);
+			expect(text).toContain("8111");
+			if (reviewPrompt === prompt) expect(text).toContain(`"resource_version": "${version}"`);
+			return { phrase: approval![0], id: approval![1] };
+		};
+		const apply = (approval: Awaited<ReturnType<typeof propose>>, extra?: Record<string, unknown>) =>
+			send(approval.phrase, { method: "PUT", mutationProposalId: approval.id, ...extra });
+
+		await send("Show origin pool iris in namespace demo.");
+		const readsBeforeReview = calls.filter(call => call.method === "GET").length;
+		const namedReview = await send(prompt, { method: "GET", path });
+		expect(calls.filter(call => call.method === "GET")).toHaveLength(readsBeforeReview);
+		expect(namedReview).toContain(`PUT ${server.url.origin}${path}`);
+		expect(namedReview).toContain("8111");
+		expect(namedReview).toContain("Approve XC change");
+		expect(writes()).toEqual([]);
+
+		let approval = await propose();
+		expect(writes()).toEqual([]);
+		expect(calls.filter(call => call.method === "GET")).toHaveLength(readsBeforeReview);
+		expect(port).toBe(8080);
+		await send("I decline this change.", { method: "PUT", mutationProposalId: approval.id });
+		await apply(approval);
+		expect(writes()).toEqual([]);
+
+		approval = await propose();
+		await apply(approval, { path, payload: { metadata, spec: { port: 8222 } } });
+		expect(writes()).toEqual([]);
+
+		approval = await propose();
+		version = "2";
+		expect(await apply(approval)).toContain("resource version changed");
+		expect(writes()).toEqual([]);
+
+		approval = await propose();
+		const environment = settings.get("bash.environment");
+		settings.override("bash.environment", { ...environment, XCSH_API_TOKEN: "changed-authorization" });
+		await apply(approval);
+		expect(writes()).toEqual([]);
+
+		approval = await propose();
+		const pastDeadline = Date.now() + 301_000;
+		const clock = vi.spyOn(Date, "now").mockReturnValue(pastDeadline);
+		try {
+			await apply(approval);
+			expect(writes()).toEqual([]);
+		} finally {
+			clock.mockRestore();
+		}
+
+		approval = await propose();
+		await session.abort();
+		await apply(approval);
+		expect(writes()).toEqual([]);
+
+		approval = await propose(prompt);
+		const result = await apply(approval);
+		expect(result).toContain("verified by readback");
+		expect(writes()).toEqual([{ method: "PUT", body: { ...payload, resource_version: "2" } }]);
+		expect(port).toBe(8111);
+		expect(calls.at(-1)).toEqual({ method: "GET" });
+		await apply(approval);
+		expect(writes()).toHaveLength(1);
+
+		session.toolChoiceQueue.pushOnce(
+			{ type: "function", name: "xcsh_api" },
+			{
+				label: "fixture-prepared-write",
+				preparedCall: {
+					type: "toolCall",
+					name: "xcsh_api",
+					id: "prepared-write",
+					arguments: { ...request, payload: { metadata, spec: { port: 8222 } } },
+				},
+			},
+		);
+		expect(await send("Change the fixture port to 8222.")).toContain("Approve XC change");
+		expect(writes()).toHaveLength(1);
+
+		const readQueryPath = "/api/data/namespaces/demo/graph/service";
+		await send("Query the service graph.", { method: "POST", path: readQueryPath, payload: {} });
+		expect(calls).toContainEqual({ method: "POST" });
+
+		const unsupported = await send("Change the synthetic fixture settings.", {
+			method: "PUT",
+			path: "/api/config/synthetic-unknown",
+			payload,
+		});
+		expect(unsupported).toContain("named verification read");
+		expect(writes()).toHaveLength(1);
+	} finally {
+		await session?.dispose();
+		auth.close();
+		server.stop(true);
+		await rm(cwd, { recursive: true, force: true });
+	}
+});
 
 describe("Holmes initial intent", () => {
+	test("keeps configuration handoffs scoped to prior observations unless the user asks for new data", () => {
+		expect(isHolmesEvidenceOnly(configurationHandoff)).toBe(true);
+		expect(isHolmesEvidenceOnly(`${configurationHandoff} Also check current health before writing.`)).toBe(false);
+		expect(isHolmesEvidenceOnly("Make a handoff that describes the configured probe.")).toBe(false);
+	});
 	test("uses a fixed tier for validated work and deterministic fallback", () => {
 		expect(holmesAnswerTier("compare_origin_pools", "Show these")).toBe("frontier");
 		expect(holmesAnswerTier("origin_pool_healthcheck", "Why is this configured?")).toBe("balanced");
@@ -254,9 +471,85 @@ describe("Holmes initial intent", () => {
 		});
 	});
 
+	test.each([
+		"Compare origin pools iris and orchid.",
+		"How do the settings differ between origin pool iris and origin pool orchid?",
+		"How do the settings differ between origin pool iris and origin pool orchid? Include both configured ports and say whether either is healthy right now.",
+	])("keeps grounded namespace clarification when the classifier is unusable (%s)", async prompt => {
+		for (const raw of [undefined, "invalid JSON", '{"recipe":"ordinary"}']) {
+			const plan = await evaluateHolmesIntent(
+				prompt,
+				"/tmp",
+				execution,
+				() => true,
+				async () => raw,
+			);
+			expect(plan).toMatchObject({
+				recipe: "compare_origin_pools",
+				missing: "namespace",
+				reads: [],
+				targets: ["iris", "orchid"],
+			});
+			if (plan?.missing !== "namespace") throw new Error("Expected a namespace clarification");
+			expect(resumeHolmesIntent(plan, "Use namespace demo.", execution)?.reads.map(read => read.arguments)).toEqual([
+				{ method: "GET", path: "/api/config/namespaces/demo/origin_pools/iris", expandDiscovery: false },
+				{ method: "GET", path: "/api/config/namespaces/demo/origin_pools/orchid", expandDiscovery: false },
+			]);
+		}
+	});
+
+	test("accepts sentence punctuation while preserving dotted-name rejection", async () => {
+		const stated = "What differs between origin pools iris and orchid in namespace demo.";
+		const valid = { ...proposal, evidence: "differs between origin pools iris and orchid" };
+		const ask = (prompt: string, route: object) =>
+			evaluateHolmesIntent(
+				prompt,
+				"/tmp",
+				execution,
+				() => true,
+				async () => JSON.stringify(route),
+			);
+		expect(await ask(stated, valid)).toMatchObject({
+			recipe: "compare_origin_pools",
+			reads: [
+				{ objectName: "iris", namespace: "demo" },
+				{ objectName: "orchid", namespace: "demo" },
+			],
+		});
+		expect(
+			await ask("Compare origin pools iris and orchid.example.", {
+				recipe: "compare_origin_pools",
+				evidence: "origin pools iris and orchid.example",
+				targets: ["iris", "orchid"],
+			}),
+		).toBeUndefined();
+		expect((await ask(stated.replace("demo.", "demo.example."), valid))?.reads ?? []).toEqual([]);
+	});
+
+	test("retains explicit linked health-check evidence even when classification is unusable", async () => {
+		const prompt =
+			"For origin pool iris in namespace demo, give the configured port, its linked health check HTTP path and interval, and what remains unknown about current health. Keep it short.";
+		const poolOnly = JSON.stringify({
+			recipe: "origin_pool",
+			evidence: "origin pool iris",
+			targets: ["iris"],
+			namespace: "demo",
+		});
+		for (const raw of [poolOnly, '{"recipe":"ordinary"}', undefined]) {
+			const plan = await evaluateHolmesIntent(
+				prompt,
+				"/tmp",
+				execution,
+				() => true,
+				async () => raw,
+			);
+			expect(plan).toMatchObject({ recipe: "origin_pool_healthcheck", reads: [{ objectName: "iris" }] });
+		}
+	});
+
 	test("rejects invented scope and subjects, and clarifies a missing namespace", async () => {
 		for (const bad of [
-			{ ...proposal, namespace: "other" },
+			{ ...proposal, namespace: "staging" },
 			{ ...proposal, targets: ["iris", "example"] },
 			{ ...proposal, targets: ["demo", "iris"] },
 			{ ...proposal, evidence: "words outside the question" },
@@ -321,11 +614,15 @@ describe("Holmes initial intent", () => {
 				const path = new URL(request.url).pathname;
 				if (path === "/api/web/namespaces") return Response.json({ items: [{ name: "demo" }] });
 				requests.push(`${request.method} ${path}`);
+				if (path.endsWith("/restricted-pool"))
+					return Response.json({ message: "Synthetic denial" }, { status: 403 });
 				if (path.endsWith("/iris"))
 					return Response.json({ metadata: { name: "iris", namespace: "demo" }, spec: { port: 8443 } });
+				if (path.endsWith("/cypress"))
+					return Response.json({ metadata: { name: "cypress", namespace: "demo" }, spec: { port: 443 } });
 				if (path.endsWith("/orchid"))
 					return Response.json({
-						metadata: { name: "wrong-object", namespace: "other" },
+						metadata: { name: "wrong-object", namespace: "staging" },
 						spec: { port: 31719 },
 					});
 				return new Response("No fixture", { status: 404 });
@@ -581,6 +878,33 @@ describe("Holmes initial intent", () => {
 			expect(requests).toHaveLength(beforeFailure);
 			expect(classifiers.slice(previous)).toEqual([tiers.balanced.id, tiers.balanced.id]);
 			expect(answerModels.at(-1)).toBe(tiers.frontier.id);
+			session.agent.streamFn = streamAnswer;
+			await session.prompt("Compare origin pools iris and restricted-pool in namespace demo.");
+			expect(packets.at(-1)?.messages).toContain("Access denied (HTTP 403)");
+			expect(packets.at(-1)?.messages).toContain("8443");
+			const afterComparison = requests.length;
+			await session.prompt(
+				"Explain the difference between the two outcomes and give the single verified port. Use the existing results only.",
+			);
+			expect(requests).toHaveLength(afterComparison);
+			expect(packets.at(-1)?.messages).toContain("Access denied (HTTP 403)");
+			expect(packets.at(-1)?.messages).toContain("8443");
+
+			await session.prompt("Compare origin pools iris and cypress in namespace demo.");
+			const beforePortRecap = requests.length;
+			const answersBeforePortRecap = packets.length;
+			await session.prompt(
+				"Which of these ports is smaller, by how much, and does that alone establish TLS? Use only the configuration above.",
+			);
+			expect(requests).toHaveLength(beforePortRecap);
+			expect(packets).toHaveLength(answersBeforePortRecap);
+			const recap = session.messages.findLast(message => message.role === "assistant");
+			const text = recap?.content.find(part => part.type === "text")?.text;
+			expect(text).toContain("cypress");
+			expect(text).toContain("443");
+			expect(text).toContain("8000");
+			expect(text).toContain("does not establish TLS");
+
 			if (family === ABLITERATION_FAMILY_ID) {
 				await session.prompt("Compare the images.", {
 					images: [
@@ -715,6 +1039,16 @@ describe("Holmes initial intent", () => {
 			expect(results.map(result => result.isError)).toEqual([false, false]);
 			expect(JSON.stringify(results[1].content)).toContain("interval");
 			expect(JSON.stringify(answerContext)).not.toContain("fixture-secret");
+			requests.length = 0;
+			packets.length = 0;
+			await agentSession.prompt(configurationHandoff);
+			expect(requests).toEqual([]);
+			expect(packets).toHaveLength(1);
+			const handoffContext = JSON.stringify(packets[0].messages);
+			expect(handoffContext).toContain("priorConfigurationEvidence");
+			expect(handoffContext).toContain("/ready");
+			expect(handoffContext).toContain("Configuration alone cannot establish current health");
+			expect(handoffContext).not.toContain("fixture-secret");
 			references = [{ name: "readiness" }];
 			await replay(poolPath, checkPath);
 			for (const invalid of [
@@ -724,8 +1058,8 @@ describe("Holmes initial intent", () => {
 				[reference, reference],
 				[reference, { ...reference, name: "another" }],
 				[{ ...reference, name: "../readiness" }],
-				[{ ...reference, namespace: "other" }],
-				[{ ...reference, tenant: "other" }],
+				[{ ...reference, namespace: "staging" }],
+				[{ ...reference, tenant: "staging" }],
 			]) {
 				references = invalid;
 				await replay(poolPath);
