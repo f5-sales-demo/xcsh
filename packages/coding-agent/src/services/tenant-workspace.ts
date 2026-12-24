@@ -10,6 +10,7 @@ import {
 	normalizePathForComparison,
 	pathIsWithin,
 } from "@f5-sales-demo/pi-utils";
+import { resolveToCwd } from "../tools/path-utils";
 import type { TenantSessionBinding } from "./tenant-session-binding";
 
 export const MANAGED_TENANT_WORKSPACE_LAYOUT = "console-name";
@@ -215,7 +216,12 @@ export function resolveTenantWorkspacePath(workspace: TenantWorkspace, input: st
 	) {
 		throw outside();
 	}
-	let current = cwd;
+	assertUnlinkedPath(cwd, relative, outside);
+	return requested;
+}
+
+function assertUnlinkedPath(root: string, relative: string, outside: () => Error): void {
+	let current = root;
 	for (const component of relative.split(path.sep).filter(Boolean)) {
 		current = path.join(current, component);
 		try {
@@ -227,7 +233,6 @@ export function resolveTenantWorkspacePath(workspace: TenantWorkspace, input: st
 			throw error;
 		}
 	}
-	return requested;
 }
 
 const WORKSPACE_REGISTRY_DIR = ".xcsh-workspaces";
@@ -308,6 +313,32 @@ export function createTenantReadPathResolver(
 			const code = (error as NodeJS.ErrnoException).code;
 			if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
 		}
+		return resolved;
+	};
+}
+
+/** Admit ordinary named writes without crossing into adjacent projects or another tenant workspace. */
+export function createTenantWritePathResolver(
+	workspace: TenantWorkspace,
+	resolveReadablePath: (absolutePath: string) => string,
+): (input: string) => string {
+	const project = workspace.binding.projectRoot;
+	const parent = path.dirname(project);
+	const outside = () =>
+		new Error("The path is outside the active tenant workspace and belongs to a protected location.");
+	const assertExternalLocation = (file: string) => {
+		const relative = path.relative(parent, file);
+		if (isWithin(project, file) || (isWithin(parent, file) && relative.includes(path.sep))) throw outside();
+	};
+
+	return input => {
+		const requested = path.resolve(resolveToCwd(input, workspace.cwd));
+		if (isWithin(workspace.cwd, requested)) return resolveTenantWorkspacePath(workspace, requested);
+		assertExternalLocation(requested);
+		const resolved = resolveReadablePath(requested);
+		assertExternalLocation(resolved);
+		const root = path.parse(resolved).root;
+		assertUnlinkedPath(root, path.relative(root, resolved), outside);
 		return resolved;
 	};
 }
