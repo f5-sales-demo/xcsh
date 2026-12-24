@@ -55,6 +55,39 @@ describe("AsyncJobManager", () => {
 		}
 	});
 
+	test("publishes the watch transcript while a task follow-up is still running", async () => {
+		const taskStarted = Promise.withResolvers<void>();
+		const finishTask = Promise.withResolvers<void>();
+		const watchRecorded = Promise.withResolvers<void>();
+		const manager = new AsyncJobManager({
+			onJobComplete: (_id, _text, job) => {
+				if (job?.type === "task") {
+					taskStarted.resolve();
+					return finishTask.promise;
+				}
+				watchRecorded.resolve();
+			},
+		});
+		let timeout: ReturnType<typeof setTimeout> | undefined;
+		try {
+			manager.register("task", "fixture task", async () => "task result");
+			await taskStarted.promise;
+			manager.register("telemetry", "fixture watch", async () => "watch result");
+			expect(
+				await Promise.race([
+					watchRecorded.promise.then(() => true),
+					new Promise(resolve => {
+						timeout = setTimeout(() => resolve(false), 500);
+					}),
+				]),
+			).toBe(true);
+		} finally {
+			clearTimeout(timeout);
+			finishTask.resolve();
+			await manager.dispose();
+		}
+	});
+
 	test("swallows progress callback errors without failing the job", async () => {
 		const completions: Array<{ jobId: string; text: string }> = [];
 		const manager = new AsyncJobManager({

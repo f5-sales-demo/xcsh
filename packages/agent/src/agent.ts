@@ -206,7 +206,7 @@ export interface AgentPromptOptions {
 	preparedAnalysis?: AgentLoopConfig["preparedAnalysis"];
 	preparedCallsOnChat?: AgentLoopConfig["preparedCallsOnChat"];
 	/** Publish a host-prepared reply for this turn when it is still applicable. */
-	preparedResponse?: () => string | undefined;
+	preparedResponse?: AgentLoopConfig["preparedResponse"];
 	responseMedia?: readonly import("@f5-sales-demo/pi-ai").OpenAIResponseMedia[];
 	toolChoice?: ToolChoice;
 	/**

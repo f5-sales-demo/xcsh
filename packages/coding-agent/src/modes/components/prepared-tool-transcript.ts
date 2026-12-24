@@ -1,4 +1,5 @@
 import type { AssistantMessage, ToolResultMessage } from "@f5-sales-demo/pi-ai";
+import { hasNamedTlsConfigurationSummary, renderPreparedTlsAuditAnswer } from "../../services/tls-audit-summary";
 import { TLS_AUDIT_NAME, tlsAuditReport } from "../../tools/tls-audit";
 
 function plainText(content: ToolResultMessage["content"]): string {
@@ -20,11 +21,13 @@ export class PreparedToolTranscript {
 
 	onToolResult(name: string, result: Pick<ToolResultMessage, "content" | "details" | "isError">): void {
 		this.#toolCount++;
-		if (
-			!result.isError &&
-			(name === "xcsh_tenant_quotas" || (name === TLS_AUDIT_NAME && tlsAuditReport(result.details)?.inventory))
-		)
-			this.#card = { name, text: plainText(result.content) };
+		if (result.isError) return;
+		const report = name === TLS_AUDIT_NAME ? tlsAuditReport(result.details) : undefined;
+		if (name === "xcsh_tenant_quotas" || report?.inventory) this.#card = { name, text: plainText(result.content) };
+		else if (report && hasNamedTlsConfigurationSummary(report)) {
+			const text = renderPreparedTlsAuditAnswer(report);
+			if (text) this.#card = { name, text };
+		}
 	}
 
 	isDuplicate(message: AssistantMessage): boolean {

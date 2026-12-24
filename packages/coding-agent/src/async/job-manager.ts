@@ -43,6 +43,7 @@ export interface AsyncJobManagerOptions {
 }
 
 interface AsyncJobDelivery {
+	channel: "transcript" | "followUp";
 	jobId: string;
 	job: AsyncJob;
 	cancelled: boolean;
@@ -80,7 +81,7 @@ export class AsyncJobManager {
 	readonly #onJobChanged: AsyncJobManagerOptions["onJobChanged"];
 	readonly #maxRunningJobs: number;
 	readonly #retentionMs: number;
-	#deliveryLoop: Promise<void> | undefined;
+	readonly #deliveryLoops = new Map<AsyncJobDelivery["channel"], Promise<void>>();
 	#deliveryWakeup = Promise.withResolvers<void>();
 	#disposed = false;
 
@@ -228,7 +229,7 @@ export class AsyncJobManager {
 
 		return {
 			queued: this.#deliveries.length,
-			delivering: this.#deliveryLoop !== undefined,
+			delivering: this.#deliveryLoops.size > 0,
 			nextRetryAt,
 			pendingJobIds: this.#deliveries.map(delivery => delivery.jobId),
 		};
@@ -298,11 +299,8 @@ export class AsyncJobManager {
 		const deadline = hasDeadline ? Date.now() + Math.max(timeoutMs, 0) : Number.POSITIVE_INFINITY;
 
 		while (this.hasPendingDeliveries()) {
-			this.#ensureDeliveryLoop();
-			const loop = this.#deliveryLoop;
-			if (!loop) {
-				continue;
-			}
+			this.#ensureDeliveryLoops();
+			const loop = Promise.all(this.#deliveryLoops.values());
 
 			if (!hasDeadline) {
 				await loop;
@@ -412,6 +410,7 @@ export class AsyncJobManager {
 			return;
 		}
 		this.#deliveries.push({
+			channel: cancelled || job.type === "telemetry" || job.type === "terminal" ? "transcript" : "followUp",
 			jobId,
 			job,
 			cancelled,
@@ -420,7 +419,7 @@ export class AsyncJobManager {
 			nextAttemptAt: Date.now(),
 		});
 		this.#wakeDeliveryLoop();
-		this.#ensureDeliveryLoop();
+		this.#ensureDeliveryLoops();
 	}
 
 	#wakeDeliveryLoop(): void {
@@ -428,21 +427,22 @@ export class AsyncJobManager {
 		this.#deliveryWakeup = Promise.withResolvers<void>();
 	}
 
-	#ensureDeliveryLoop(): void {
-		if (this.#deliveryLoop) {
-			return;
+	#ensureDeliveryLoops(): void {
+		for (const { channel } of this.#deliveries) {
+			if (this.#deliveryLoops.has(channel)) continue;
+			// A task or certificate follow-up can run a full model turn. Keep terminal
+			// records independent of that turn and preserve the order of follow-ups.
+			const loop = Promise.resolve()
+				.then(() => this.#runDeliveryLoop(channel))
+				.catch(error => {
+					logger.error("Async job delivery loop crashed", { channel, error: String(error) });
+				})
+				.finally(() => {
+					this.#deliveryLoops.delete(channel);
+					this.#ensureDeliveryLoops();
+				});
+			this.#deliveryLoops.set(channel, loop);
 		}
-
-		this.#deliveryLoop = this.#runDeliveryLoop()
-			.catch(error => {
-				logger.error("Async job delivery loop crashed", { error: String(error) });
-			})
-			.finally(() => {
-				this.#deliveryLoop = undefined;
-				if (this.#deliveries.length > 0) {
-					this.#ensureDeliveryLoop();
-				}
-			});
 	}
 
 	#removeDelivery(delivery: AsyncJobDelivery): void {
@@ -450,11 +450,16 @@ export class AsyncJobManager {
 		if (index >= 0) this.#deliveries.splice(index, 1);
 	}
 
-	async #runDeliveryLoop(): Promise<void> {
-		while (this.#deliveries.length > 0) {
-			const delivery = this.#deliveries.reduce((earliest, candidate) =>
-				candidate.nextAttemptAt < earliest.nextAttemptAt ? candidate : earliest,
+	async #runDeliveryLoop(channel: AsyncJobDelivery["channel"]): Promise<void> {
+		while (true) {
+			const delivery = this.#deliveries.reduce<AsyncJobDelivery | undefined>(
+				(earliest, candidate) =>
+					candidate.channel === channel && (!earliest || candidate.nextAttemptAt < earliest.nextAttemptAt)
+						? candidate
+						: earliest,
+				undefined,
 			);
+			if (!delivery) return;
 			if (this.#skipDelivery(delivery.job, delivery.cancelled)) {
 				this.#removeDelivery(delivery);
 				continue;

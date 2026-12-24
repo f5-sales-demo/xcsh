@@ -6,23 +6,31 @@ sidebar:
   label: "Support"
 ---
 
-Run `/support` to open the support request list in the active XC context. The
-standard list uses the scope of your credential. Choose **List as admin** or run
-`/support list admin` when you need the tenant-wide view and have access. Each
-scope reports its own access failures and partial results.
+Run `/support` to open the newest-first case table in the active XC context.
+Type to search and press Tab to switch between **All**, **Active**, and **Closed**.
+Press Enter to open a case and Escape to return to the same list position and search.
+The table defaults to standard scope. Use Ctrl+S or `/support list admin` for the
+tenant-wide view when you have access. Each scope reports its own access failures
+and partial results.
 
-- Run `/support get CASE-ID` for case detail. Use the provider case ID in the list.
-- Run `/support comments OBJECT-NAME [UTC]` to read comments. Use the XC object
-  name from the list or the case detail. The cutoff is a UTC RFC 3339 timestamp
-  and defaults to the current time.
-- Run `/support draft` to choose the Workspace, Type, Topic, and Priority and
-  enter a Subject and Product Data. The wizard asks for Namespace when the
-  workspace requires it. It shows when namespace eligibility is unverified.
-  Timeline, Ongoing, Timezone, and Additional Details are optional. Choose
-  **Preview draft** to review it locally.
+- Run `/support get CASE-ID` to open a case directly by provider ID. Press Tab to
+  switch among **Case**, **Conversation**, and **Analysis**. Conversation shows
+  the original request and the latest comments first. Press L when older comments
+  are available.
+- Analysis uses the active model and the case's verified XC namespace. It describes
+  reported symptoms, current configuration, historical audit events and recommended
+  checks. Select an exact resource when the case name matches multiple candidates.
+  The view shows any missing evidence and the audit interval XC could search.
+- Run `/support comments OBJECT-NAME [UTC]` for a direct comment read. The cutoff is
+  a UTC RFC 3339 timestamp and defaults to the current time.
+- Run `/support draft` to choose the Workspace, Namespace when required, Type, Topic,
+  and Priority, then enter a Subject and Product Data. The wizard shows whether
+  namespace eligibility was verified. Choose **Preview draft** to review locally.
 
-In chat, `xcsh_support` provides the same `list`, `get`, `comments`, and
-`draft` actions. The choices come from the pinned
+In chat, ask for recent or closed cases, include the provider ID when opening one,
+and reply with the displayed resource kind and exact name when analysis asks you
+to choose. Expand the Support result for the conversation and source evidence.
+Draft choices come from the pinned
 [Console catalog](https://github.com/f5-sales-demo/console/releases/tag/catalog-v1.1.0).
 
 ## Published support API operations
@@ -31,14 +39,14 @@ xcsh uses the support list, detail, and comment-read operations. The draft stops
 at the preview. The [published Customer Support specification](https://github.com/f5-sales-demo/api-specs/blob/05af56d342a6de0c9f1cee2808544fa8bfd9292c/release/specs/docs-cloud-f5-com.0094.public.ves.io.schema.customer_support.ves-swagger.json)
 defines these operations for future qualification.
 
-| Operation | Published endpoint |
-| --- | --- |
-| Create | `POST /api/web/namespaces/{metadata.namespace}/customer_supports` |
-| Add a comment | `POST /api/web/namespaces/{namespace}/customer_support/{name}/comment` |
-| Set priority | `POST /api/web/namespaces/{namespace}/customer_support/{name}/priority` |
-| Escalate | `POST /api/web/namespaces/{namespace}/customer_support/{name}/escalate` |
-| Close | `POST /api/web/namespaces/{namespace}/customer_support/{name}/close` |
-| Reopen | `POST /api/web/namespaces/{namespace}/customer_support/{name}/reopen` |
+| Operation          | Published endpoint                                                                                       |
+| ------------------ | -------------------------------------------------------------------------------------------------------- |
+| Create             | `POST /api/web/namespaces/{metadata.namespace}/customer_supports`                                        |
+| Add a comment      | `POST /api/web/namespaces/{namespace}/customer_support/{name}/comment`                                   |
+| Set priority       | `POST /api/web/namespaces/{namespace}/customer_support/{name}/priority`                                  |
+| Escalate           | `POST /api/web/namespaces/{namespace}/customer_support/{name}/escalate`                                  |
+| Close              | `POST /api/web/namespaces/{namespace}/customer_support/{name}/close`                                     |
+| Reopen             | `POST /api/web/namespaces/{namespace}/customer_support/{name}/reopen`                                    |
 | Read an attachment | `GET /api/web/namespaces/system/customer_support/{name}/comment/{comment_id}/attachment/{attachment_id}` |
 
 The contract exposes case changes through the dedicated operations in the table

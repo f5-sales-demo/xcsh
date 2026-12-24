@@ -1274,6 +1274,13 @@ async function createAgentSessionInternal(
 			getSessionManager: () => sessionManager,
 			getActiveHumanQuestion: () => session.getActiveHumanQuestion(),
 			getActiveHumanInput: () => session.getActiveHumanInput(),
+			resolveSupportModel: async () => {
+				const model = session.model;
+				if (!model) return;
+				if (familyOnly || (options.hasUI && taskDepth === 0)) return session.authorizeFamilyRequest(model);
+				const apiKey = await modelRegistry.getApiKey(model, session.sessionId);
+				if (apiKey && model === session.model) return { model, apiKey };
+			},
 			getActiveTlsEvidenceMode: () => session.getActiveTlsEvidenceMode(),
 			getActiveAIAssistantAdmission: () => session.getActiveAIAssistantAdmission(),
 			mediaBlobStore: sessionManager.getBlobStore(),
