@@ -5,9 +5,12 @@ Use overview for collection counts and availability. Use list for inventory
 and filters. Use show with the canonical user ID or object name for details.
 If a name matches several records, ask which canonical ID to use. On follow-up,
 reuse IDs, scope, and filters from the earlier report only if still applicable.
-For the next page, reuse the query with the reported next page number and
-same contextName when supplied. The default page size is 10. For an explicit
-request to show all, use pageSize 100 and tell the user if more rows remain.
+Return one page per collection in a turn. Omit pageSize unless the user
+specified a size or explicitly asked to show all. For show all, request the
+first page at size 100 and report the continuation if more rows remain. Stop
+after that page. Fetch a later page only when the user explicitly requests it.
+Reuse the earlier filters and page size, the reported next page number, and
+the same contextName when supplied.
 
 Use tenantOwner for tenant-owner filtering. Use namespace for configured
 namespace relationships. For groups, show returns member IDs and configured

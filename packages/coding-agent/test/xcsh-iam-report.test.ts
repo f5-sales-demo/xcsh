@@ -307,3 +307,20 @@ it("admits only exact IAM projection paths and compatible filters", () => {
 		validateIamQuery({ action: "list", collection: "serviceCredentials", filters: { status: "all" } }),
 	).toBeUndefined();
 });
+
+it("returns a continuation after 100 API groups and reads the next page only on a separate call", async () => {
+	const items = Array.from({ length: 230 }, (_, index) => ({
+		name: `synthetic-api-${String(index).padStart(3, "0")}`,
+		get_spec: { elements: [] },
+	}));
+	const path = iamListPath("apiGroups", false);
+	const iam = fixture({ [path]: { items } });
+	const first = await iam.report({ action: "list", collection: "apiGroups", pageSize: 100 });
+	expect(first.counts).toEqual({ inventory: 230, matched: 230, returned: 100 });
+	expect(first.page).toEqual({ number: 1, size: 100, next: 2 });
+	expect(iam.paths).toEqual([path]);
+	const next = await iam.report({ action: "list", collection: "apiGroups", pageSize: 100, page: first.page!.next! });
+	expect(next.rows[0]?.name).toBe("synthetic-api-100");
+	expect(next.page?.next).toBe(3);
+	expect(iam.paths).toEqual([path, path]);
+});
