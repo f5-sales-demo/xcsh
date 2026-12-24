@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "9c18316e761914f98fe329a9d0c1755f159a8f7e",
+  "revision": "1df93cd0de7a818d4b3e029f6f698ab31c957027",
   "fingerprint": "fde3d821196c674f7b0978cbfc802ee7c33d94d6a849d2038909cd72f3089b77",
   "counts": {
     "total": 282,
@@ -1618,6 +1618,7 @@
         "packages/coding-agent/test/blindfold-interchangeability.test.ts",
         "packages/coding-agent/test/blindfold-producer-matrix.test.ts",
         "packages/coding-agent/test/browser/chat-handler.host-tools.test.ts",
+        "packages/coding-agent/test/certificate-repair.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/code-presentation-source.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",
@@ -4805,6 +4806,7 @@
         "packages/coding-agent/test/browser/office-pane-server.test.ts",
         "packages/coding-agent/test/browser/stealth-bundle.test.ts",
         "packages/coding-agent/test/browser/user-agent-override.test.ts",
+        "packages/coding-agent/test/certificate-repair.test.ts",
         "packages/coding-agent/test/compaction-hooks.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config/resolve-config-value.test.ts",
