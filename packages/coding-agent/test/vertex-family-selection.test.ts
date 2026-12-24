@@ -109,7 +109,7 @@ async function harness() {
 		},
 		render,
 		cancel: () => active.handleInput?.("\x1b"),
-		pressEnter: async () => {
+		confirmPicker: async () => {
 			active.handleInput?.("\r");
 			rendered = Promise.withResolvers<void>();
 			await rendered.promise;
@@ -134,7 +134,7 @@ test("reviews, applies and resumes the production Gemini assignments through the
 		h.openPicker();
 		expect(h.render()).toContain("Check model access on the confirmed Vertex project.");
 		expect(h.requests).toEqual([]);
-		await h.pressEnter();
+		await h.confirmPicker();
 
 		const details = h.render();
 		expect(details).toContain(`Utility · ${routes.utility} · Low`);
@@ -156,7 +156,7 @@ test("reviews, applies and resumes the production Gemini assignments through the
 
 		h.openPicker();
 		expect(h.render()).toContain("Enter: apply and save");
-		await h.pressEnter();
+		await h.confirmPicker();
 		await h.applied();
 		expect(h.settings.get("routing.defaultModelFamily")).toBe(family);
 		expect(h.session.model?.id).toBe("gemini-4-neon");
@@ -201,11 +201,11 @@ test("denied, transient and rejected Vertex checks cannot replace a saved defaul
 		expect(h.render()).not.toContain("apply and save");
 
 		h.errors.set("gemini-helium", { status: 429 });
-		await h.pressEnter();
+		await h.confirmPicker();
 		expect(h.render()).toContain("Enter: refresh catalog");
 		expect(h.inspect().review.error).toContain("Refresh to retry");
 		h.errors.set("gemini-helium", { status: 401 });
-		await h.pressEnter();
+		await h.confirmPicker();
 		expect(h.render()).toContain("Enter: sign in");
 		expect(h.settings.get("routing.defaultModelFamily")).toBe(family);
 		expect(await Bun.file(file).text()).toBe(before);
