@@ -327,6 +327,7 @@ import {
 	type FileMentionMessage,
 	type PythonExecutionMessage,
 } from "./messages";
+import { planQuestionRecovery } from "./plan-question-recovery";
 import { RealtimeContext, type RealtimeModeInstructions } from "./realtime-context";
 import { countCompletedTurns, RECAP_ENTRY_TYPE, type RecapRecord, RecapService, readRecaps } from "./recap";
 import { formatSessionDumpText } from "./session-dump-format";
@@ -1105,6 +1106,21 @@ export class AgentSession {
 		this.agent.setAssistantCheckpointHandler(async message => {
 			this.sessionManager.appendAssistantCheckpoint(message);
 			await this.sessionManager.flush();
+		});
+		this.agent.setProseToolRecovery(() => {
+			const mode = this.#planModeState;
+			if (!mode?.enabled || this.#taskDepth !== 0) return undefined;
+			const generation = this.#promptGeneration;
+			const revision = this.#planInputRevision;
+			return planQuestionRecovery(
+				() =>
+					this.#isPromptCurrent(generation) &&
+					this.#planModeState === mode &&
+					this.#planInputRevision === revision &&
+					!this.agent.hasQueuedMessages() &&
+					this.queuedMessageCount === 0 &&
+					this.agent.state.tools.some(tool => tool.name === "request_user_input"),
+			);
 		});
 		this.agent.setAssistantMessageEventInterceptor((message, assistantMessageEvent) => {
 			const event: AgentEvent = {

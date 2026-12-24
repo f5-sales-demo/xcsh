@@ -151,6 +151,48 @@ describe("openai-codex request transformer", () => {
 		expect(normalize(liteLLMPayload)).toEqual(normalize(codexPayload));
 	});
 
+	it("preserves an exact named choice on Codex and LiteLLM Responses", async () => {
+		const codexModel = applyCodexInteractionMetadata(createCodexModel("gpt-6-sol"));
+		const liteLLMModel = {
+			...codexModel,
+			api: "openai-responses" as const,
+			provider: "litellm",
+			baseUrl: "https://proxy.example.com/openai/v1",
+		};
+		const name = "request_user_input";
+		const choice = { type: "function", name } as const;
+		const codex = await transformRequestBody(
+			{
+				model: codexModel.id,
+				input: [],
+				tools: [{ type: "function", name, description: "Question", parameters: {} }],
+				tool_choice: choice,
+			},
+			codexModel,
+		);
+
+		const controller = new AbortController();
+		controller.abort();
+		const { promise, resolve } = Promise.withResolvers<Record<string, unknown>>();
+		streamOpenAIResponses(
+			liteLLMModel,
+			{
+				messages: [{ role: "user", content: "hello", timestamp: 1 }],
+				tools: [{ name, description: "Question", parameters: Type.Object({}) }],
+			},
+			{
+				apiKey: "test-key",
+				toolChoice: { type: "tool", name },
+				signal: controller.signal,
+				onPayload: payload => resolve(payload as Record<string, unknown>),
+			},
+		);
+		expect({ codex: codex.tool_choice, liteLLM: (await promise).tool_choice }).toEqual({
+			codex: choice,
+			liteLLM: choice,
+		});
+	});
+
 	it("lets explicit none override a LiteLLM catalog summary", async () => {
 		const codexModel = applyCodexInteractionMetadata(createCodexModel("gpt-5.6-terra"));
 		const liteLLMModel: Model<"openai-responses"> = {

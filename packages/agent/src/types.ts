@@ -27,6 +27,14 @@ export interface PreparedAnalysis {
 	projectContext?: (messages: AgentMessage[], model: Model) => AgentMessage[];
 }
 
+export interface ProseToolRecovery {
+	toolName: string;
+	instructions: string;
+	isCurrent: () => boolean;
+	matches: (text: string) => boolean;
+	validate: (args: Record<string, unknown>) => boolean;
+}
+
 /**
  * Configuration for the agent loop.
  */
@@ -167,6 +175,8 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	 * When set and returns a value, overrides the static `toolChoice`.
 	 */
 	getToolChoice?: () => ToolChoice | undefined;
+	/** Optional host policy for one named-tool correction within an admitted user turn. */
+	getProseToolRecovery?: () => ProseToolRecovery | undefined;
 	/** One or more invocations already bound by the client for the current named choice. */
 	getPreparedToolCall?: () =>
 		| import("@f5-sales-demo/pi-ai").ToolCall

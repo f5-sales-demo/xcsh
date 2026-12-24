@@ -7709,6 +7709,7 @@
       "testCandidates": [
         "packages/coding-agent/test/codex-interaction-source.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/normal-work-question-matrix.test.ts",
         "packages/coding-agent/test/question-parity-4749.test.ts",
         "packages/coding-agent/test/remote-control/interaction-host.test.ts",
