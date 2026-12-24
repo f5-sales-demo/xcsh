@@ -105,3 +105,7 @@ export function applyHeadTail(
 		tailApplied,
 	};
 }
+
+export function isAcceptedBashExitCode(exitCode: number | undefined, expected: readonly number[]): boolean {
+	return exitCode !== undefined && (exitCode === 0 || expected.includes(exitCode));
+}
