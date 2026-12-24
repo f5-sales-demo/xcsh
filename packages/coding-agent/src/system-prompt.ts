@@ -1051,7 +1051,7 @@ export function renderSystemPrompt(
 		eagerTasks,
 		secretsEnabled,
 		context,
-		locale: options.locale,
+		locale: options.locale ?? { code: "en", name: "English" },
 		knowledgeTopics: options.knowledgeTopics,
 		startFolder: {
 			isGitHub: startFolder.kind === "github",

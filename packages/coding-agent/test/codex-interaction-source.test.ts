@@ -53,10 +53,20 @@ test("waiting field descriptions match pinned Codex source text", () => {
 	}
 	visit(requestUserInputSchema);
 });
-test("plan instructions and action labels match pinned source", () => {
-	expect(readFileSync(resolve(import.meta.dir, "../src/prompts/system/plan-mode-active.md"), "utf8")).toBe(
-		readFileSync(resolve(root, "codex-rs/collaboration-mode-templates/templates/plan.source"), "utf8"),
-	);
+test("plan prompt applies the xcsh question policy to pinned source", () => {
+	const upstream = readFileSync(resolve(root, "codex-rs/collaboration-mode-templates/templates/plan.source"), "utf8");
+	const upstreamQuestionRules = [
+		"* Strongly prefer using the `request_user_input` tool to ask any questions.",
+		"* Offer only meaningful multiple‑choice options; don’t include filler choices that are obviously wrong or irrelevant.",
+		"* In rare cases where an unavoidable, important question can’t be expressed with reasonable multiple‑choice options (due to extreme ambiguity), you may ask it directly without the tool.",
+	].join("\n");
+	const xcshQuestionRules = [
+		"* When a material choice blocks the plan and `request_user_input` is available, call it before presenting a plan. Put the question and meaningful choices in the tool call and wait for the answer.",
+		"* When the tool is unavailable, ask one concise question in the composer. If a material question cannot be expressed as a choice, ask it directly.",
+	].join("\n");
+	expect(upstream.split(upstreamQuestionRules)).toHaveLength(2);
+	const actual = readFileSync(resolve(import.meta.dir, "../src/prompts/system/plan-mode-active.md"), "utf8");
+	expect(actual).toBe(upstream.replace(upstreamQuestionRules, xcshQuestionRules));
 	const implementation = readFileSync(resolve(root, "codex-rs/tui/src/chatwidget/plan_implementation.source"), "utf8");
 	for (const action of PLAN_ACTIONS) expect(implementation).toContain(action.label);
 	expect(implementation).toContain("AppEvent::FollowTranscript");
