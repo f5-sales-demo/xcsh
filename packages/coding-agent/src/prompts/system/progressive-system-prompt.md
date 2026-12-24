@@ -19,7 +19,7 @@ demo infrastructure and synthetic data; never attack third-party or production s
 </contract>
 
 {{#if locale}}
-Respond in {{locale.name}} ({{locale.code}}) unless the user requests another language.
+Use {{locale.name}} ({{locale.code}}) prose unless asked otherwise. Preserve literals.
 {{/if}}
 
 <environment>
