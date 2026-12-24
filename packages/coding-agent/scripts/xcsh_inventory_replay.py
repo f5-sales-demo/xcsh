@@ -1,16 +1,19 @@
 """Score the HTTP load balancer replay in a task-owned Herdr pane on the managed MacBook."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +99,55 @@ def _matching(
     return result
 
 
+def _session_root() -> Path:
+    agent = Path.home() / os.environ.get("PI_CONFIG_DIR", ".xcsh") / "agent"
+    override = os.environ.get("PI_CODING_AGENT_DIR")
+    if override and Path(override).resolve() != agent.resolve():
+        return Path(override).resolve() / "sessions" / ".tenant-workspaces"
+    data = (
+        Path(os.environ["XDG_DATA_HOME"]) / "xcsh"
+        if os.environ.get("XDG_DATA_HOME")
+        else None
+    )
+    if data and data.is_dir():
+        agent = data
+    return agent / "sessions" / ".tenant-workspaces"
+
+
+def _selection_record(project: Path) -> Path:
+    digest = hashlib.sha256(str(project.resolve()).encode()).hexdigest()
+    return _session_root() / f"project-{digest}.json"
+
+
+def _tenant_workspace(project: Path, record: Path) -> Path:
+    (selection,) = json.loads(record.read_text())
+    if selection["scope"] != {"kind": "operating"} or selection["origin"] != CONSOLE:
+        message = "The replay did not activate the authorized operating tenant."
+        raise ValueError(message)
+    binding = [str(project.resolve()), selection["target"]["name"], CONSOLE, None]
+    digest = hashlib.sha256(
+        json.dumps(binding, separators=(",", ":")).encode()
+    ).hexdigest()
+    return record.parent / digest
+
+
+def _release_workspace(project: Path, record: Path, workspace: Path) -> None:
+    if (
+        workspace.is_symlink()
+        or record.is_symlink()
+        or any(
+            Path(json.loads(path.read_text().splitlines()[0])["cwd"]).resolve()
+            != project.resolve()
+            for path in (workspace / "sessions").glob("*.jsonl")
+        )
+    ):
+        message = "The journal backing the replay has an unexpected project binding."
+        raise ValueError(message)
+    if workspace.exists():
+        shutil.rmtree(workspace)
+    record.unlink(missing_ok=True)
+
+
 def _journal(folder: Path) -> list[dict[str, Any]]:
     paths = list(folder.glob("*.jsonl"))
     if not paths:
@@ -111,14 +163,78 @@ def _journal(folder: Path) -> list[dict[str, Any]]:
     return records
 
 
-def _score_turn(
-    entries: list[dict[str, Any]],
-    expected: str,
-    classifier: str,
-    source: dict,
-    expected_query: dict[str, Any],
+_CARD_ACTIONS = {"list", "compound", "slash"}
+_ANALYSIS_ACTIONS = {"compound", "analysis", "detail", "other"}
+
+
+def _query_matches(query: dict, key: str, expected: Any) -> bool:
+    if key == "requireColumns":
+        return set(expected) <= set(query["columns"])
+    if key == "excludeColumns":
+        return not set(expected) & set(query["columns"])
+    if key == "filters" and "dns" in expected:
+        actual = query["filters"].copy()
+        actual["dns"] = _normalized_domain(actual.get("dns", ""))
+        return actual == {**expected, "dns": _normalized_domain(expected["dns"])}
+    return query.get(key) == expected
+
+
+def _score_card(card: dict, source: dict, expected_query: dict) -> list[str]:
+    query = card["query"]
+    failures = [
+        "query-" + key
+        for key, value in expected_query.items()
+        if not _query_matches(query, key, value)
+    ]
+    try:
+        names = _matching(card, source)
+        start = (query["page"] - 1) * query["pageSize"]
+        page = names[start : start + query["pageSize"]]
+        name_index = query["columns"].index("metadata.name")
+        if (
+            card["incomplete"]
+            or card["matched"] != len(names)
+            or [row[name_index] for row in card["rows"]] != page
+        ):
+            failures.append("reference")
+    except (KeyError, ValueError, IndexError, TypeError):
+        failures.append("reference")
+    return failures
+
+
+def _receipt_scope(receipt: dict, namespaces: set[str]) -> bool:
+    route = ROUTE.fullmatch(receipt["path"])
+    return receipt["method"] == "GET" and bool(route and route.group(1) in namespaces)
+
+
+def _score_reads(
+    receipts: list[dict], expected: str, namespaces: set[str], query: dict
 ) -> list[str]:
+    required = {
+        "list": {"inventory"},
+        "slash": {"inventory"},
+        "compound": {"inventory", "analysis"},
+        "detail": {"analysis"},
+        "analysis": {"analysis"},
+    }.get(expected, set())
     failures = []
+    if {receipt["kind"] for receipt in receipts} != required:
+        failures.append("read-kind")
+    if any(not _receipt_scope(receipt, namespaces) for receipt in receipts):
+        failures.append("read-scope")
+    if len({receipt["requestId"] for receipt in receipts}) != len(receipts):
+        failures.append("request-identity")
+    if expected == "detail" and any(
+        not receipt["path"].endswith("/http_loadbalancers/" + query["object"])
+        for receipt in receipts
+    ):
+        failures.append("named-read")
+    return failures
+
+
+def _score_turn(
+    entries: list[dict], expected: str, classifier: str, source: dict, query: dict
+) -> list[str]:
     routes = [
         entry["data"]
         for entry in entries
@@ -136,9 +252,7 @@ def _score_turn(
         if entry.get("customType") == "xcsh-inventory"
         and entry.get("details", {}).get("version") == 1
     ]
-    roles = [
-        entry.get("message", {}) for entry in entries if entry.get("type") == "message"
-    ]
+    failures = _score_reads(receipts, expected, set(source), query)
     if expected in {"list", "analysis", "compound", "detail", "clarify"}:
         if (
             len(routes) != 1
@@ -148,65 +262,13 @@ def _score_turn(
             failures.append("classifier")
     elif expected in {"slash", "picker"} and routes:
         failures.append("slash-classifier")
-    if expected in {"list", "compound", "slash"}:
-        if len(cards) != 1:
-            failures.append("card")
-        else:
-            (card,) = cards
-            try:
-                names = _matching(card, source)
-                query = card["query"]
-                for key, expected_value in expected_query.items():
-                    if key == "requireColumns":
-                        matched = set(expected_value) <= set(query["columns"])
-                    elif key == "excludeColumns":
-                        matched = not set(expected_value) & set(query["columns"])
-                    elif key == "filters" and "dns" in expected_value:
-                        actual_value = query["filters"].copy()
-                        actual_value["dns"] = _normalized_domain(
-                            actual_value.get("dns", "")
-                        )
-                        matched = actual_value == {
-                            **expected_value,
-                            "dns": _normalized_domain(expected_value["dns"]),
-                        }
-                    else:
-                        matched = query.get(key) == expected_value
-                    if not matched:
-                        failures.append("query-" + key)
-                start = (query["page"] - 1) * query["pageSize"]
-                page = names[start : start + query["pageSize"]]
-                name_index = query["columns"].index("metadata.name")
-                if (
-                    card["incomplete"]
-                    or card["matched"] != len(names)
-                    or [row[name_index] for row in card["rows"]] != page
-                ):
-                    failures.append("reference")
-            except (KeyError, ValueError, IndexError, TypeError):
-                failures.append("reference")
+    if expected in _CARD_ACTIONS:
+        failures.extend(
+            _score_card(cards[0], source, query) if len(cards) == 1 else ["card"]
+        )
     elif cards:
         failures.append("unexpected-card")
-    required = {
-        "list": {"inventory"},
-        "slash": {"inventory"},
-        "compound": {"inventory", "analysis"},
-        "detail": {"analysis"},
-        "analysis": {"analysis"},
-    }.get(expected, set())
-    if {receipt["kind"] for receipt in receipts} != required:
-        failures.append("read-kind")
-    for receipt in receipts:
-        route = ROUTE.fullmatch(receipt["path"])
-        if receipt["method"] != "GET" or not route or route.group(1) not in source:
-            failures.append("read-scope")
-    if len({receipt["requestId"] for receipt in receipts}) != len(receipts):
-        failures.append("request-identity")
-    if expected == "detail" and any(
-        not receipt["path"].endswith("/http_loadbalancers/" + expected_query["object"])
-        for receipt in receipts
-    ):
-        failures.append("named-read")
+    roles = [entry["message"] for entry in entries if entry.get("type") == "message"]
     if expected != "other" and any(
         role.get("role") == "toolResult"
         or any(
@@ -216,6 +278,13 @@ def _score_turn(
         for role in roles
     ):
         failures.append("provider-tool")
+    if expected in _ANALYSIS_ACTIONS and not any(
+        role.get("role") == "assistant"
+        and role.get("stopReason") == "stop"
+        and role.get("content")
+        for role in roles
+    ):
+        failures.append("analysis-answer")
     return failures
 
 
@@ -228,6 +297,147 @@ def _wait_for(predicate: Callable[[], object], timeout: float = 30) -> None:
     raise TimeoutError
 
 
+@dataclass(frozen=True)
+class _Pane:
+    id: str
+
+    def screen(self) -> str:
+        """Read the currently visible terminal without publishing its contents."""
+        return _run("herdr", "pane", "read", self.id, "--source", "visible")
+
+    def submit(self, prompt: str) -> None:
+        """Submit text and Enter atomically to the owned pane."""
+        _run("herdr", "pane", "run", self.id, prompt)
+
+    def key(self, key: str) -> None:
+        """Send one logical key to the owned pane."""
+        _run("herdr", "pane", "send-keys", self.id, key)
+
+    def shell_active(self) -> bool:
+        """Require the pane's own shell before launching or releasing a session."""
+        info = json.loads(_run("herdr", "pane", "process-info", "--pane", self.id))[
+            "result"
+        ]["process_info"]
+        return bool(info["foreground_processes"]) and all(
+            process["pid"] == info["shell_pid"]
+            for process in info["foreground_processes"]
+        )
+
+    def exit(self) -> None:
+        """Settle the current replay session through its normal exit command."""
+        if not self.shell_active():
+            self.key("esc")
+            self.submit("/exit")
+            _wait_for(self.shell_active, 8)
+
+
+def _settled(entries: list[dict], expected: str) -> bool:
+    for entry in entries:
+        message = entry.get("message", {})
+        if (
+            entry.get("type") == "message"
+            and message.get("role") == "assistant"
+            and message.get("stopReason") != "toolUse"
+        ):
+            return True
+        if entry.get("customType") == "xcsh-inventory" and (
+            expected not in _ANALYSIS_ACTIONS or entry.get("content")
+        ):
+            return True
+    return False
+
+
+def _run_turn(
+    pane: _Pane, turn: dict, sessions: Path, classifier: str, source: dict
+) -> list[str]:
+    expected = turn["expect"]
+    start = len(_journal(sessions))
+    pane.submit(turn["prompt"])
+    if expected == "picker":
+        _wait_for(lambda: "HTTP Load Balancer Columns" in pane.screen())
+        pane.key("esc")
+        return _score_turn(_journal(sessions)[start:], expected, classifier, source, {})
+    seen_card = False
+
+    def completed() -> bool:
+        nonlocal seen_card
+        entries = _journal(sessions)[start:]
+        if (
+            expected == "compound"
+            and not seen_card
+            and any(entry.get("customType") == "xcsh-inventory" for entry in entries)
+        ):
+            seen_card = "Columns" in pane.screen()
+        return _settled(entries, expected)
+
+    _wait_for(completed, 45)
+    failures = _score_turn(
+        _journal(sessions)[start:], expected, classifier, source, turn.get("query", {})
+    )
+    if not failures and expected in _CARD_ACTIONS and not seen_card:
+        _wait_for(lambda: "Columns" in pane.screen())
+    return failures
+
+
+def _commands(case: dict, bindings: dict[str, str]) -> list[dict]:
+    encoded = json.dumps(case["turns"])
+    for token, value in bindings.items():
+        encoded = encoded.replace(token, json.dumps(value)[1:-1])
+    return json.loads(encoded)
+
+
+def _run_case(
+    pane: _Pane,
+    case: dict,
+    project: Path,
+    command: list[str],
+    classifier: str,
+    source: dict,
+) -> list[dict]:
+    selection = _selection_record(project)
+    if selection.exists() or not pane.shell_active():
+        message = (
+            "The replay needs a fresh project and an idle shell in the owned pane."
+        )
+        raise ValueError(message)
+    pane.submit(
+        shlex.join(
+            [*command, "--session-dir", str(project / "sessions"), "--cd", str(project)]
+        )
+    )
+    outcomes = []
+    try:
+        _wait_for(lambda: selection.is_file() and "f5-sales-demo" in pane.screen())
+        sessions = _tenant_workspace(project, selection) / "sessions"
+        pane.submit("/namespace " + NAMESPACE)
+        _wait_for(lambda: f"f5-sales-demo:{NAMESPACE}" in pane.screen())
+        for index, turn in enumerate(case["turns"], 1):
+            failures = _run_turn(pane, turn, sessions, classifier, source)
+            outcomes.append(
+                {
+                    "case": case["id"],
+                    "turn": index,
+                    "expected": turn["expect"],
+                    "failures": failures,
+                }
+            )
+    except TimeoutError:
+        outcomes.append(
+            {
+                "case": case["id"],
+                "turn": len(outcomes) + 1,
+                "failures": ["settlement-or-render-timeout"],
+            }
+        )
+    finally:
+        pane.exit()
+        if selection.is_file():
+            _release_workspace(
+                project, selection, _tenant_workspace(project, selection)
+            )
+    return outcomes
+
+
 def _replay(
     binary: str, pane: str, family: str, classifier: str, chosen: set[str], parent: Path
 ) -> list[dict]:
@@ -238,147 +448,27 @@ def _replay(
         if isinstance(row["get_spec"].get("disable_api_discovery"), dict)
     )
     bindings = {"{{name}}": row["name"], "{{dns}}": row["get_spec"]["domains"][0]}
+    command = [
+        binary,
+        "--context",
+        "f5-sales-demo",
+        "--model-family",
+        family,
+        "--no-memories",
+        "--no-extensions",
+        "--no-skills",
+        "--no-rules",
+        "--no-title",
+    ]
     outcomes = []
-
-    def screen() -> str:
-        return _run("herdr", "pane", "read", pane, "--source", "visible")
-
-    def submit(prompt: str) -> None:
-        _run("herdr", "pane", "run", pane, prompt)
-
-    def shell_active() -> bool:
-        info = json.loads(_run("herdr", "pane", "process-info", "--pane", pane))[
-            "result"
-        ]["process_info"]
-        return bool(info["foreground_processes"]) and all(
-            process["pid"] == info["shell_pid"]
-            for process in info["foreground_processes"]
-        )
-
-    if not shell_active():
-        message = "The replay pane must be at its shell prompt."
-        raise ValueError(message)
-
     for case in json.loads(CORPUS.read_text()):
         if chosen and case["id"] not in chosen:
             continue
+        case["turns"] = _commands(case, bindings)
         with tempfile.TemporaryDirectory(prefix="session-", dir=parent) as temp:
-            root = Path(temp)
-            (root / "sessions").mkdir()
-            command = shlex.join(
-                [
-                    binary,
-                    "--context",
-                    "f5-sales-demo",
-                    "--model-family",
-                    family,
-                    "--session-dir",
-                    str(root / "sessions"),
-                    "--no-memories",
-                    "--no-extensions",
-                    "--no-skills",
-                    "--no-rules",
-                    "--no-title",
-                    "--cd",
-                    temp,
-                ]
+            outcomes.extend(
+                _run_case(_Pane(pane), case, Path(temp), command, classifier, source)
             )
-            submit(command)
-            try:
-                _wait_for(lambda: "f5-sales-demo" in screen())
-                submit("/namespace " + NAMESPACE)
-                _wait_for(lambda: NAMESPACE in screen())
-                for index, template in enumerate(case["turns"], 1):
-                    turn_json = json.dumps(template)
-                    for token, value in bindings.items():
-                        turn_json = turn_json.replace(token, json.dumps(value)[1:-1])
-                    turn = json.loads(turn_json)
-                    prompt = turn["prompt"]
-                    start = len(_journal(root / "sessions"))
-                    expected = turn["expect"]
-                    submit(prompt)
-                    failures = []
-                    try:
-                        if expected == "picker":
-                            _wait_for(lambda: "HTTP Load Balancer Columns" in screen())
-                            _run("herdr", "pane", "send-keys", pane, "esc")
-                        else:
-
-                            def settled(
-                                directory: Path = root / "sessions",
-                                offset: int = start,
-                                outcome: str = expected,
-                            ) -> list[dict[str, Any]] | None:
-                                delta = _journal(directory)[offset:]
-                                if outcome in {
-                                    "compound",
-                                    "analysis",
-                                    "detail",
-                                    "other",
-                                }:
-                                    return (
-                                        delta
-                                        if any(
-                                            entry.get("message", {}).get("role")
-                                            == "assistant"
-                                            for entry in delta
-                                        )
-                                        else None
-                                    )
-                                return (
-                                    delta
-                                    if any(
-                                        entry.get("customType") == "xcsh-inventory"
-                                        for entry in delta
-                                    )
-                                    else None
-                                )
-
-                            _wait_for(settled, 50)
-                            delta = _journal(root / "sessions")[start:]
-                            failures.extend(
-                                _score_turn(
-                                    delta,
-                                    expected,
-                                    classifier,
-                                    source,
-                                    turn.get("query", {}),
-                                )
-                            )
-                            if expected in {"list", "compound", "slash"}:
-                                _wait_for(lambda: "Columns" in screen())
-                    except TimeoutError:
-                        failures.append("settlement-or-render-timeout")
-                    outcomes.append(
-                        {
-                            "case": case["id"],
-                            "turn": index,
-                            "expected": expected,
-                            "failures": failures,
-                        }
-                    )
-                    if "settlement-or-render-timeout" in failures:
-                        break
-            except TimeoutError:
-                outcomes.append(
-                    {"case": case["id"], "turn": 0, "failures": ["context-or-startup"]}
-                )
-            finally:
-                if not shell_active():
-                    _run("herdr", "pane", "send-keys", pane, "esc")
-                    submit("/quit")
-                    try:
-                        _wait_for(shell_active, 8)
-                    except TimeoutError:
-                        outcomes.append(
-                            {
-                                "case": case["id"],
-                                "turn": 0,
-                                "failures": ["pane-did-not-exit"],
-                            }
-                        )
-            if not shell_active():
-                break
     return outcomes
 
 
