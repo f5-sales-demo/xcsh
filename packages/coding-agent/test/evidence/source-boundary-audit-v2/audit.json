@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "dfc74568393edd629f518609da31c855937c0650",
-  "fingerprint": "bdd0cc018bfab69f99412fdac48fe42b74fb1f8c2ade88e6c80ae33d9b79aa1b",
+  "revision": "25476b57dfbabf2028532ca0f20c055393862cb0",
+  "fingerprint": "98bb7d08c3baff1206a35ceb30b51359148b182ce6cae2ca96cca45fbc875b79",
   "counts": {
     "total": 291,
     "components": 129,
@@ -6329,7 +6329,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "e6ea9ee403fd0fd0da73caea9fb26df84c2e3b5e0f210a46d0f3eb4cadbae3a2",
+      "sha256": "2f1bd420c4ddbefdcd015c90850bb220cd7daac33f0f315baa69b718e4904d1e",
       "exports": [
         "InventoryCardComponent",
         "inventoryDetails"
@@ -8985,7 +8985,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "c7bc3332221b60685fe729e01c34fe593d065dfcb16977cd9b5418ae8e47d6f9",
+      "sha256": "2062b21b84efc04a544816e4d525be6a174331dba5cc9bee8dcdc5d9ec00b24f",
       "exports": [
         "TranscriptViewport"
       ],
@@ -18620,11 +18620,13 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "9d5278f8ef629f426b8aac8ac59e828e363152a03211382b226064c46cec3e43",
+      "sha256": "7dde8213ec4826aebd77850ea39022dead981e2fea55e84ae2c92cb18d54880e",
       "exports": [
         "PaintedTableCell",
+        "PaintedTableDetail",
         "PaintedTableRows",
         "SpanningTableRow",
+        "TableRowDetails",
         "TableTheme",
         "renderTable",
         "renderTableWithSpans"

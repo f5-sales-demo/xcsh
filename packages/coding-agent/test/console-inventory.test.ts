@@ -453,9 +453,9 @@ it("shows origin pool overrides per namespace and skips materialized defaults", 
 	expect(JSON.stringify(inline.rows)).not.toContain("fixture-private-key");
 });
 
-it("expands Origin Pool JSON below its table with only non-default configuration", async () => {
+it("expands Origin Pool JSON across the table directly beneath its row", async () => {
 	await initTheme();
-	const query = { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name"] };
+	const query = { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name", "description"] };
 	const result = readConsoleCollection(
 		{
 			status: 200,
@@ -522,11 +522,13 @@ it("expands Origin Pool JSON below its table with only non-default configuration
 			tenant: "fixture",
 		}),
 	);
-	const render = (height = 28) =>
+	const render = (height = 40) =>
 		viewport.paint(viewport.project(viewport.render(100), height), 0, 100, height).map(Bun.stripANSI);
 	const click = (lines: string[], marker: string, details = false) => {
 		const label = marker + " a-overridden";
-		const row = lines.findIndex(line => (details ? line === label : line.includes(label)));
+		const row = details
+			? lines.findLastIndex(line => line.includes(label))
+			: lines.findIndex(line => line.includes(label));
 		expect(row).toBeGreaterThan(-1);
 		const col = lines[row]!.indexOf(marker);
 		for (const suffix of ["M", "m"]) {
@@ -538,13 +540,19 @@ it("expands Origin Pool JSON below its table with only non-default configuration
 	expect(collapsed.join("\n")).not.toContain("origin.example.test");
 	click(collapsed, theme.nav.expand);
 	const expanded = render();
-	const json = expanded.findIndex(line => line.includes('"dns_name": "origin.example.test"'));
+	const json = expanded.findIndex(line => line.includes('"dns_name":'));
 	expect(json).toBeGreaterThan(expanded.findIndex(line => line.includes("a-overridden")));
-	expect(json).toBeGreaterThan(expanded.findIndex(line => line.includes("z-default")));
-	expect(json).toBeGreaterThan(
-		expanded.findIndex(line => line.trimStart().startsWith(getSymbolTheme().table.bottomLeft)),
-	);
-	expect(expanded).toContain(theme.nav.collapse + " a-overridden");
+	expect(json).toBeLessThan(expanded.findIndex(line => line.includes("z-default")));
+	const symbols = getSymbolTheme().table;
+	const bottom = expanded.findIndex(line => line.trimStart().startsWith(symbols.bottomLeft));
+	expect(bottom).toBeGreaterThan(json);
+	expect(expanded[json]).toStartWith(symbols.vertical);
+	expect(expanded[json]).toEndWith(symbols.vertical);
+	expect(expanded[json]!.split(symbols.vertical)).toHaveLength(3);
+	expect(expanded[json]!.length).toBe(expanded[bottom]!.length);
+	expect(expanded.slice(0, json).some(line => line.includes(symbols.teeUp))).toBe(true);
+	expect(expanded.slice(json + 1, bottom).some(line => line.includes(symbols.teeDown))).toBe(true);
+	expect(expanded.join("\n")).toContain("origin.example.test");
 	expect(expanded.join("\n")).not.toMatch(/ROUND_ROBIN|private-fixture|connection_timeout/);
 	click(expanded, theme.nav.collapse, true);
 	expect(render().join("\n")).not.toContain("origin.example.test");

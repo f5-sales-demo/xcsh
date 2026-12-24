@@ -172,8 +172,8 @@ export class TranscriptViewport extends DisposableContainer {
 						details: disclosure.details && {
 							startRow: start + disclosure.details.startRow,
 							endRow: start + disclosure.details.endRow,
-							start: offset,
-							end: offset + disclosure.details.buttonWidth,
+							start: offset + disclosure.details.buttonStart,
+							end: offset + disclosure.details.buttonStart + disclosure.details.buttonWidth,
 						},
 					});
 				}

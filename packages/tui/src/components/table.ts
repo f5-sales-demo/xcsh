@@ -28,6 +28,18 @@ export interface PaintedTableCell {
 /** Optional cell map keyed by rendered line index. */
 export type PaintedTableRows = Map<number, PaintedTableCell[]>;
 
+export interface PaintedTableDetail {
+	startRow: number;
+	endRow: number;
+	start: number;
+}
+
+export interface TableRowDetails {
+	/** Full-width content keyed by zero-based data row, excluding the header. */
+	rows: ReadonlyMap<number, readonly string[]>;
+	painted?: Map<number, PaintedTableDetail>;
+}
+
 /** Width includes borders and cell padding. Narrow records reflow without losing fields. */
 export function renderTable(
 	headers: readonly string[],
@@ -37,6 +49,7 @@ export function renderTable(
 	alignment?: readonly ("left" | "right" | "center" | null)[],
 	columnSizing?: readonly { minWidth?: number; maxWidth?: number }[],
 	painted?: PaintedTableRows,
+	details?: TableRowDetails,
 ): string[] {
 	const lines: string[] = [];
 	const numCols = headers.length;
@@ -49,6 +62,15 @@ export function renderTable(
 	// = 2 + (n-1) * 3 + 2 = 3n + 1
 	const borderOverhead = theme.compact ? 4 * numCols - 2 : 3 * numCols + 1;
 	const availableForCells = availableWidth - borderOverhead;
+	const renderDetails = (row: number, width: number, decorate = (line: string) => line, start = 0) => {
+		const content = details?.rows.get(row);
+		if (!content?.length) return;
+		const startRow = lines.length;
+		for (const line of content) {
+			for (const part of wrapTextWithAnsi(line, width)) lines.push(decorate(part));
+		}
+		details?.painted?.set(row, { startRow, endRow: lines.length - 1, start });
+	};
 	const reflow = (): string[] => {
 		const records = rows.length ? rows : [headers.map(() => "")];
 		for (const [rowIndex, row] of records.entries()) {
@@ -74,6 +96,7 @@ export function renderTable(
 					lines.push(line);
 				}
 			}
+			renderDetails(rowIndex, Math.max(1, availableWidth));
 			lines.push("");
 		}
 		return lines;
@@ -236,8 +259,16 @@ export function renderTable(
 
 	// Render separator
 	const separatorCells = columnWidths.map(w => h.repeat(w));
-	const separatorLine = border(`${t.teeRight}${h}${separatorCells.join(`${h}${t.cross}${h}`)}${h}${t.teeLeft}`);
+	const separator = (join: string) =>
+		border(`${t.teeRight}${h}${separatorCells.join(`${h}${join}${h}`)}${h}${t.teeLeft}`);
+	const separatorLine = separator(t.cross);
 	lines.push(theme.compact ? border(columnWidths.map(width => h.repeat(width + 2)).join("  ")) : separatorLine);
+	const tableWidth = columnWidths.reduce((sum, width) => sum + width, borderOverhead);
+	const detailWidth = theme.compact ? tableWidth : tableWidth - 4;
+	const detailStart = theme.compact ? 0 : visibleWidth(v) + 1;
+	const decorateDetail = theme.compact
+		? undefined
+		: (part: string) => `${v} ${part}${padding(Math.max(0, detailWidth - visibleWidth(part)))} ${v}`;
 
 	// Render rows with wrapping
 	for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
@@ -266,15 +297,23 @@ export function renderTable(
 			lines.push(renderRow(rowParts));
 		}
 
+		const expanded = !!details?.rows.get(rowIndex)?.length;
+		if (expanded) {
+			if (!theme.compact) lines.push(separator(t.teeUp));
+			renderDetails(rowIndex, detailWidth, decorateDetail, detailStart);
+		}
 		if (!theme.compact && rowIndex < rows.length - 1) {
-			lines.push(separatorLine);
+			lines.push(expanded ? separator(t.teeDown) : separatorLine);
 		}
 	}
 
 	// Render bottom border
-	const bottomBorderCells = columnWidths.map(w => h.repeat(w));
-	if (!theme.compact)
-		lines.push(border(`${t.bottomLeft}${h}${bottomBorderCells.join(`${h}${t.teeUp}${h}`)}${h}${t.bottomRight}`));
+	if (!theme.compact) {
+		const bottom = details?.rows.get(rows.length - 1)?.length
+			? h.repeat(tableWidth - 2)
+			: h + separatorCells.join(`${h}${t.teeUp}${h}`) + h;
+		lines.push(border(`${t.bottomLeft}${bottom}${t.bottomRight}`));
+	}
 
 	return lines;
 }

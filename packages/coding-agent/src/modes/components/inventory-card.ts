@@ -1,5 +1,6 @@
 import {
 	type Component,
+	type PaintedTableDetail,
 	type PaintedTableRows,
 	renderTable,
 	type TableTheme,
@@ -107,7 +108,7 @@ interface InventoryRowDisclosure {
 	row: number;
 	start: number;
 	end: number;
-	details?: { startRow: number; endRow: number; buttonWidth: number };
+	details?: { startRow: number; endRow: number; buttonStart: number; buttonWidth: number };
 }
 
 interface TableColumn {
@@ -189,6 +190,14 @@ export class InventoryCardComponent implements Component {
 			return { id, name, expanded, marker: expanded ? theme.nav.collapse : theme.nav.expand };
 		});
 		const painted: PaintedTableRows | undefined = disclosures.some(Boolean) ? new Map() : undefined;
+		const details = new Map<number, string[]>();
+		for (const [row, disclosure] of disclosures.entries()) {
+			if (!disclosure?.expanded) continue;
+			const heading = theme.fg("accent", disclosure.marker) + " " + theme.bold(disclosure.name);
+			const configuration = card.rowConfigurations?.[rows[row]!];
+			details.set(row, [heading, ...JSON.stringify(configuration, null, 2).split("\n")]);
+		}
+		const paintedDetails = new Map<number, PaintedTableDetail>();
 		const table = renderTable(
 			columns.map(({ id }) => cardColumnLabel(card, id)),
 			rows.map((rowIndex, tableRow) =>
@@ -204,41 +213,33 @@ export class InventoryCardComponent implements Component {
 			undefined,
 			undefined,
 			painted,
+			details.size ? { rows: details, painted: paintedDetails } : undefined,
 		);
 		const tableStart = lines.length;
 		lines.push(...table);
 		if (!painted) return;
 
-		const controls = new Map<number, InventoryRowDisclosure>();
+		const registered = new Set<number>();
 		for (const [line, cells] of painted) {
 			const name = cells.find(cell => cell.column === nameColumn);
 			const row = (name?.row ?? 0) - 1;
 			const disclosure = disclosures[row];
-			if (!name || !disclosure || !name.text.startsWith(disclosure.marker) || controls.has(row)) continue;
-			const control = {
+			if (!name || !disclosure || !name.text.startsWith(disclosure.marker) || registered.has(row)) continue;
+			const detail = paintedDetails.get(row);
+			const buttonWidth = visibleWidth(disclosure.marker);
+			this.rowDisclosures.push({
 				id: disclosure.id,
 				row: tableStart + line,
 				start: name.start,
-				end: name.start + visibleWidth(disclosure.marker),
-			};
-			controls.set(row, control);
-			this.rowDisclosures.push(control);
-		}
-
-		const indent = width > 2 ? "  " : "";
-		for (const [row, control] of controls) {
-			const disclosure = disclosures[row]!;
-			if (!disclosure.expanded) continue;
-			lines.push("");
-			const startRow = lines.length;
-			const heading = theme.fg("accent", disclosure.marker) + " " + theme.bold(disclosure.name);
-			lines.push(...wrapTextWithAnsi(heading, width));
-			const configuration = card.rowConfigurations?.[rows[row]!];
-			for (const text of JSON.stringify(configuration, null, 2).split("\n")) {
-				const parts = wrapTextWithAnsi(text, width - indent.length);
-				for (const part of parts) lines.push(indent + part);
-			}
-			control.details = { startRow, endRow: lines.length - 1, buttonWidth: visibleWidth(disclosure.marker) };
+				end: name.start + buttonWidth,
+				details: detail && {
+					startRow: tableStart + detail.startRow,
+					endRow: tableStart + detail.endRow,
+					buttonStart: detail.start,
+					buttonWidth,
+				},
+			});
+			registered.add(row);
 		}
 	}
 }
