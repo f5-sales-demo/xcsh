@@ -206,6 +206,53 @@ test.each([
 	}
 });
 
+test("keeps the heading and disclosure control together after collapsing at the top edge", async () => {
+	await initTheme(false, "ascii");
+	const width = 110;
+	const height = 46;
+	const ui = new TUI(new VirtualTerminal(width, height));
+	const viewport = new TranscriptViewport(
+		() => "fixture",
+		() => "ctrl+o",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: true, delivery: "copied" }),
+			requestRender: () => ui.requestRender(),
+		},
+	);
+	const path = "/api/config/namespaces/lab/healthchecks/edge-healthcheck";
+	const component = new ToolExecutionComponent("xcsh_api", { method: "GET", path }, {}, undefined, ui, "/tmp", "edge");
+	const card = createToolGutter(ui, component);
+	card.setDone("success");
+	component.updateResult(
+		{
+			content: [
+				{
+					type: "text",
+					text: JSON.stringify({ rows: Array.from({ length: 130 }, (_, i) => `fixture-row-${i}`) }),
+				},
+			],
+		},
+		false,
+	);
+	viewport.addChild(new Text("Earlier transcript\n".repeat(50), 0, 0));
+	viewport.addChild(card);
+	viewport.addChild(new Text("Following reply", 0, 0));
+	const view = (rows = height) => viewport.project(viewport.render(width), rows).map(line => Bun.stripANSI(line));
+	expect(view()[height - 2]).toContain("Show details");
+	expect(viewport.toggleFocused()).toBe(true);
+	expect(view()[height - 2]).toContain("Hide details");
+	expect(viewport.navigate("\x1b[6~")).toBe(true);
+	expect(view()[0]).toContain("Hide details");
+
+	expect(viewport.toggleFocused()).toBe(true);
+	const collapsed = view();
+	expect(collapsed[0]).toContain("edge-healthcheck");
+	expect(collapsed[1]).toContain("Show details");
+	expect(view(1)).toEqual([expect.stringContaining("Show details")]);
+	viewport.clear();
+});
+
 test("gives composer text precedence over passive card focus on Enter", async () => {
 	await initTheme(false, "ascii");
 	const ui = new TUI(new VirtualTerminal(80, 24));
