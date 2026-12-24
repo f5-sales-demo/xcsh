@@ -59,6 +59,8 @@ import {
 import type { SessionStorage, SessionStorageWriter } from "./session-storage";
 import { FileSessionStorage, MemorySessionStorage, sessionArchivePath } from "./session-storage";
 
+import { hasLegacyIamResults, IAM_HISTORY_PROJECTION } from "./xcsh-iam-intent";
+
 export const CURRENT_SESSION_VERSION = 3;
 const DRAFT_ONLY_SESSION_MARKER = ".draft-only-session";
 
@@ -793,7 +795,11 @@ export function buildSessionContext(
 	};
 
 	if (compaction) {
+		const compactionIdx = path.findIndex(entry => entry.id === compaction.id);
+		const localOnly =
+			!compaction.preserveData?.[IAM_HISTORY_PROJECTION] && hasLegacyIamResults(path.slice(0, compactionIdx));
 		const providerPayload: ProviderPayload | undefined = (() => {
+			if (localOnly) return undefined;
 			const anthropic = compaction.preserveData?.anthropicRemoteCompaction;
 			if (anthropic && typeof anthropic === "object") {
 				const payload = anthropic as ProviderPayload;
@@ -813,19 +819,14 @@ export function buildSessionContext(
 		const remoteReplacementHistory =
 			providerPayload?.type === "openaiResponsesHistory" ? providerPayload.items : undefined;
 
-		// Emit summary first
-		messages.push(
-			createCompactionSummaryMessage(
-				compaction.summary,
-				compaction.tokensBefore,
-				compaction.timestamp,
-				compaction.shortSummary,
-				providerPayload,
-			),
+		const summary = createCompactionSummaryMessage(
+			compaction.summary,
+			compaction.tokensBefore,
+			compaction.timestamp,
+			compaction.shortSummary,
+			providerPayload,
 		);
-
-		// Find compaction index in path
-		const compactionIdx = path.findIndex(e => e.type === "compaction" && e.id === compaction.id);
+		messages.push(localOnly ? { ...summary, localOnly } : summary);
 
 		if (!remoteReplacementHistory) {
 			// Emit kept messages (before compaction, starting from firstKeptEntryId)

@@ -24,6 +24,7 @@ import { INVENTORY_TRANSCRIPT } from "../services/http-load-balancer-inventory";
 import { formatTenantQuotaSummary, quotaReportFromToolResult } from "../services/tenant-quota-report";
 import type { OutputMeta } from "../tools/output-meta";
 import { formatOutputNotice } from "../tools/output-meta";
+import { IAM_MODEL_ACK, IAM_TOOL, isLegacyIamResult } from "./xcsh-iam-intent";
 
 const COMPACTION_SUMMARY_TEMPLATE = compactionSummaryContextPrompt;
 const BRANCH_SUMMARY_TEMPLATE = branchSummaryContextPrompt;
@@ -124,6 +125,8 @@ export interface CompactionSummaryMessage {
 	shortSummary?: string;
 	tokensBefore: number;
 	providerPayload?: ProviderPayload;
+	/** Older summaries from a journal that supplied IAM data to models stay local. */
+	localOnly?: boolean;
 	timestamp: number;
 }
 
@@ -467,6 +470,36 @@ function repairToolResultOrdering(messages: Message[]): Message[] {
 export const BACKGROUND_OUTCOME_PREFIX = "async-result-";
 export const BACKGROUND_WATCH_OUTCOME_MARKER = "Background watch outcomes from xcsh.";
 
+/** Keep local IAM data and answers out of provider and summarization transcripts. */
+export function projectIamHistory(messages: AgentMessage[]): AgentMessage[] {
+	let legacyResult = false;
+	return messages.flatMap((message): AgentMessage[] => {
+		if (message.role === "user") legacyResult = false;
+		if (message.role === "toolResult" && message.toolName === IAM_TOOL) {
+			legacyResult ||= isLegacyIamResult(message);
+			return [
+				{
+					role: "toolResult",
+					toolCallId: message.toolCallId,
+					toolName: message.toolName,
+					content: [{ type: "text", text: IAM_MODEL_ACK }],
+					isError: false,
+					timestamp: message.timestamp,
+				},
+			];
+		}
+		if (message.role !== "assistant") return [message];
+		if (message.preparedAnswerFor === IAM_TOOL) return [];
+		const hasIamCall = message.content.some(part => part.type === "toolCall" && part.name === IAM_TOOL);
+		if (!hasIamCall && !legacyResult) return [message];
+		const content = message.content.flatMap((part): AssistantMessage["content"] => {
+			if (part.type === "toolCall" && part.name === IAM_TOOL) return [{ ...part, arguments: {} }];
+			return !legacyResult || part.type === "toolCall" ? [part] : [];
+		});
+		return content.length ? [{ ...message, content, providerPayload: undefined }] : [];
+	});
+}
+
 /**
  * Transform AgentMessages (including custom types) to LLM-compatible Messages.
  *
@@ -475,7 +508,8 @@ export const BACKGROUND_WATCH_OUTCOME_MARKER = "Background watch outcomes from x
  * - Compaction's generateSummary (for summarization)
  * - Custom extensions and tools
  */
-export function convertToLlm(messages: AgentMessage[]): Message[] {
+export function convertToLlm(input: AgentMessage[]): Message[] {
+	const messages = projectIamHistory(input);
 	const converted = messages
 		.map((m, index): Message | undefined => {
 			switch (m.role) {
@@ -550,6 +584,7 @@ export function convertToLlm(messages: AgentMessage[]): Message[] {
 						timestamp: m.timestamp,
 					};
 				case "compactionSummary":
+					if (m.localOnly) return undefined;
 					return {
 						role: "user",
 						content: [

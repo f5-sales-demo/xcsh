@@ -430,6 +430,7 @@ async function runLoop(
 	let firstTurn = true;
 	let preparedResponse = config.preparedResponse;
 	let preparedAnalysis = config.preparedAnalysis;
+	let preparedToolAnswer = config.preparedToolAnswer;
 	let preparedCallsOnChat = config.preparedCallsOnChat;
 	// Check for steering messages at start (user may have typed while waiting)
 	let pendingMessages: AgentMessage[] = (await config.getSteeringMessages?.()) || [];
@@ -459,6 +460,7 @@ async function runLoop(
 						proseToolRecoveryAttempted = false;
 						preparedResponse = undefined;
 						preparedAnalysis = undefined;
+						preparedToolAnswer = undefined;
 						preparedCallsOnChat = false;
 					}
 					for (const message of pendingMessages) {
@@ -511,7 +513,8 @@ async function runLoop(
 						?.supportsWebSocketSteering &&
 					config.waitForSteeringMessages &&
 					config.getSteeringMessages &&
-					!exactToolName(selectedToolChoice)
+					!exactToolName(selectedToolChoice) &&
+					!preparedToolAnswer
 						? new LiveSteeringChannel({
 								wait: config.waitForSteeringMessages,
 								take: () => config.getSteeringMessages!(),
@@ -551,10 +554,9 @@ async function runLoop(
 					responseSignal.throwIfAborted();
 					const lastResult = currentContext.messages.at(-1);
 					const answer =
-						lastResult?.role === "toolResult" &&
-						!lastResult.isError &&
-						(preparedAnswer || lastResult === singleToolResult)
-							? config.renderPreparedAnswer?.(lastResult, preparedAnswer)
+						lastResult?.role === "toolResult" && (preparedAnswer || lastResult === singleToolResult)
+							? ((preparedAnswer && preparedToolAnswer ? preparedToolAnswer(lastResult) : undefined) ??
+								(!lastResult.isError ? config.renderPreparedAnswer?.(lastResult, preparedAnswer) : undefined))
 							: undefined;
 					const reply = preparedResponse?.();
 					preparedResponse = undefined;
@@ -570,11 +572,15 @@ async function runLoop(
 						preparedTool = config.getPreparedTool?.(calls[0].name);
 						message = presentPreparedMessage(currentContext, config.model, calls, stream);
 						preparedAnswer = true;
-					} else if (typeof answer === "string" && answer && lastResult?.role === "toolResult") {
+					} else if (
+						typeof answer === "string" &&
+						(answer || preparedToolAnswer) &&
+						lastResult?.role === "toolResult"
+					) {
 						message = presentPreparedMessage(
 							currentContext,
 							config.model,
-							{ type: "text", text: answer },
+							answer ? { type: "text", text: answer } : [],
 							stream,
 							lastResult.toolName,
 						);
@@ -894,6 +900,7 @@ async function streamAssistantResponse(
 	// Apply context transform if configured (AgentMessage[] → AgentMessage[])
 	let messages = context.messages;
 	const projection = typeof preparedAnswer === "object" ? preparedAnswer.projectContext : undefined;
+	const localTranscriptFor = typeof preparedAnswer === "object" ? preparedAnswer.localTranscriptFor : undefined;
 	if (projection) {
 		messages = projection(messages, config.model);
 	} else if (config.transformContext) {
@@ -1166,6 +1173,14 @@ async function streamAssistantResponse(
 	const response = await logger.ttftAttr("ttft.stream-fn", () =>
 		streamFunction(config.model, llmContext, {
 			...config,
+			...(localTranscriptFor
+				? {
+						sessionId: undefined,
+						providerSessionState: undefined,
+						preferWebsockets: false,
+						liveSteering: undefined,
+					}
+				: {}),
 			apiKey: resolvedApiKey,
 			toolChoice: preparedAnswer ? undefined : selectedToolChoice,
 			signal,
@@ -1173,6 +1188,10 @@ async function streamAssistantResponse(
 	);
 	if (preparedAnswer) {
 		const { message, events } = await bufferAssistantResponse(response, config.model, signal);
+		if (localTranscriptFor) {
+			message.preparedAnswerFor = localTranscriptFor;
+			message.providerPayload = undefined;
+		}
 		const content = message.content.filter(block => block.type !== "toolCall");
 		if (content.length !== message.content.length) {
 			const textOnly = {

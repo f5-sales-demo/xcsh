@@ -1,0 +1,413 @@
+import { expect, it, spyOn } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type AssistantMessage, type Context, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
+import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
+import { type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { Settings } from "../src/config/settings";
+import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
+import { buildJsonAgentEventLine, runPrintMode } from "../src/modes/print-mode";
+import { initTheme } from "../src/modes/theme/theme";
+import { createAgentSessionFixture } from "../src/sdk";
+import { isIamToolReport } from "../src/services/xcsh-iam";
+import { iamElementsPath } from "../src/services/xcsh-iam-paths";
+import { AuthStorage } from "../src/session/auth-storage";
+import { serializeConversationForSummary } from "../src/session/compaction/utils";
+import { convertToLlm } from "../src/session/messages";
+import { SessionManager } from "../src/session/session-manager";
+import { IAM_MODEL_ACK, IAM_TOOL, parseIamRoute, prepareIamIntent } from "../src/session/xcsh-iam-intent";
+import { formatIamReportText } from "../src/tools/xcsh-iam-renderer";
+
+const host = "https://fixture.console.ves.volterra.io";
+const mockFetch = (implementation: (input: string | Request | URL, init?: RequestInit) => Promise<Response>) =>
+	Object.assign(implementation, { preconnect() {} });
+const model = getBundledModel("openai", "gpt-4o-mini");
+const identity = (index: number) => `account-${String(index).padStart(3, "0")}@example.test`;
+const users = (count: number) =>
+	Array.from({ length: count }, (_, index) => ({
+		name: identity(index),
+		email: identity(index),
+		first_name: "Fixture",
+		last_name: "Account",
+		type: "USER",
+		disabled: index === 1,
+		domain_owner: index === 2,
+		group_names: ["private-fixture-group"],
+		namespace_roles: [{ namespace: "private-fixture-namespace", role: "fixture-viewer" }],
+		last_login_timestamp: "",
+		private_key: "synthetic-secret-material",
+	}));
+
+function reply(selected: Model, content: AssistantMessage["content"]) {
+	const stream = new AssistantMessageEventStream();
+	const reason = content.some(part => part.type === "toolCall") ? "toolUse" : "stop";
+	stream.push({
+		type: "done",
+		reason,
+		message: {
+			role: "assistant",
+			api: selected.api,
+			provider: selected.provider,
+			model: selected.id,
+			content,
+			stopReason: reason,
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			timestamp: Date.now(),
+		},
+	});
+	return stream;
+}
+
+async function fixture(
+	action: (
+		session: Awaited<ReturnType<typeof createAgentSessionFixture>>["session"],
+		manager: SessionManager,
+	) => Promise<void>,
+) {
+	const cwd = await mkdtemp(join(tmpdir(), "xcsh-iam-turn-"));
+	const auth = await AuthStorage.create(join(cwd, "auth.db"));
+	const manager = SessionManager.create(cwd, join(cwd, "sessions"));
+	const settings = Settings.isolated({
+		"bash.environment": { XCSH_API_URL: host, XCSH_API_TOKEN: "synthetic-api-token" },
+		"retry.enabled": false,
+	});
+	auth.setRuntimeApiKey("openai", "synthetic-model-key");
+	let session: Awaited<ReturnType<typeof createAgentSessionFixture>>["session"] | undefined;
+	try {
+		({ session } = await createAgentSessionFixture({
+			cwd,
+			agentDir: cwd,
+			settings,
+			authStorage: auth,
+			sessionManager: manager,
+			model,
+			toolNames: [IAM_TOOL],
+			skipPythonPreflight: true,
+			disableExtensionDiscovery: true,
+			extensions: [],
+			skills: [],
+			contextFiles: [],
+			promptTemplates: [],
+			slashCommands: [],
+			enableLsp: false,
+		}));
+		await action(session, manager);
+	} finally {
+		await session?.dispose();
+		await rm(cwd, { recursive: true, force: true });
+	}
+}
+
+it("keeps mixed requests out of local completion and validates classifier arguments", () => {
+	expect(prepareIamIntent("Can you show me all the configured users?")).toEqual({
+		queries: [{ action: "list", collection: "users" }],
+	});
+	expect(prepareIamIntent("List the configured users and write a separate message.")).toBeUndefined();
+	expect(prepareIamIntent("Only the expired ones.")).toEqual({ message: "Which IAM collection should I filter?" });
+	expect(
+		parseIamRoute('{"action":"list","collection":"users","filters":{"status":false}}', "show disabled users"),
+	).toBeUndefined();
+	expect(
+		parseIamRoute('{"action":"list","collection":"users","filters":{"status":"disabled"}}', "show disabled users"),
+	).toEqual({ action: "list", collection: "users", filters: { status: "disabled" } });
+});
+
+for (const count of [44, 137]) {
+	it(`completes ${count} users once with wide, narrow and structured output`, async () => {
+		await initTheme();
+		await fixture(async session => {
+			const fetch = spyOn(globalThis, "fetch").mockImplementation(
+				mockFetch(async () => Response.json({ items: users(count) })),
+			);
+			const events: string[] = [];
+			const requests: Context[] = [];
+			session.agent.streamFn = (selected, context) => {
+				requests.push(context);
+				return reply(selected, [{ type: "text", text: "Unexpected provider response" }]);
+			};
+			const unsubscribe = session.subscribe(event => {
+				if (event.type === "tool_execution_end") events.push(buildJsonAgentEventLine(event)!);
+			});
+			try {
+				await session.prompt("Can you show me all the configured users?");
+				expect(requests).toHaveLength(0);
+				expect(events).toHaveLength(1);
+				expect(fetch).toHaveBeenCalledTimes(1);
+				const result = JSON.parse(events[0]!).result;
+				expect(result.details.rows).toHaveLength(count);
+				expect(result.details.page).toBeUndefined();
+				expect(session.messages.at(-1)).toMatchObject({
+					role: "assistant",
+					preparedAnswerFor: IAM_TOOL,
+					content: [],
+				});
+				const card = new ToolExecutionComponent(
+					IAM_TOOL,
+					{},
+					{},
+					undefined,
+					{ requestRender() {} } as TUI,
+					"/tmp",
+					"fixture",
+				);
+				card.updateResult(result);
+				for (const width of [48, 160]) {
+					const lines = card.render(width);
+					expect(lines.every(line => visibleWidth(line) <= width)).toBe(true);
+					const text = Bun.stripANSI(lines.join("\n"));
+					expect(text).toContain(identity(0));
+					expect(text).toContain(identity(count - 1));
+					expect(text).toContain(`${count} records`);
+					expect(text).not.toMatch(/more rows|next page|synthetic-secret-material/);
+					expect(text.match(/Users · Tenant/g)).toHaveLength(1);
+				}
+				const printText = formatIamReportText(result, 160);
+				expect(printText.match(/Users · Tenant/g)).toHaveLength(1);
+				expect(printText).toContain(identity(count - 1));
+				await session.prompt("Which are tenant owners?");
+				expect(fetch).toHaveBeenCalledTimes(1);
+				expect(requests).toHaveLength(0);
+				const local = JSON.parse(events.at(-1)!).result.details;
+				expect(local.reused).toBe(true);
+				expect(local.rows.map((row: { name: string }) => row.name)).toEqual([identity(2)]);
+			} finally {
+				unsubscribe();
+				fetch.mockRestore();
+			}
+		});
+	});
+}
+
+it("routes before reading, projects mixed results and admits only the requested analysis facts", async () => {
+	await fixture(async (session, manager) => {
+		const fetch = spyOn(globalThis, "fetch").mockImplementation(
+			mockFetch(async () => Response.json({ items: users(44) })),
+		);
+		const requests: Context[] = [];
+		const states: { sessionId?: string; preferWebsockets?: boolean }[] = [];
+		session.agent.streamFn = (selected, context, options) => {
+			requests.push(context);
+			states.push({ sessionId: options?.sessionId, preferWebsockets: options?.preferWebsockets });
+			if (context.systemPrompt?.startsWith("Return JSON only. Classify whether")) {
+				expect(fetch).toHaveBeenCalledTimes(0);
+				return reply(selected, [{ type: "text", text: '{"action":"list","collection":"users"}' }]);
+			}
+			if (requests.length === 2)
+				return reply(selected, [
+					{
+						type: "toolCall",
+						id: "iam_mixed",
+						name: IAM_TOOL,
+						arguments: { action: "list", collection: "users" },
+					},
+				]);
+			if (context.systemPrompt?.includes("Analyze only the requested IAM field"))
+				return reply(selected, [{ type: "text", text: "LOCAL_ANALYSIS_ANSWER" }]);
+			return reply(selected, [{ type: "text", text: "Other requested work is complete." }]);
+		};
+		try {
+			await session.prompt("Would you show what configured users we currently have?");
+			expect(requests).toHaveLength(1);
+			expect(fetch).toHaveBeenCalledTimes(1);
+			expect(JSON.stringify(requests[0])).not.toContain(identity(0));
+
+			await session.prompt("List the configured users and write a short limerick about a cat.");
+			expect(requests).toHaveLength(3);
+			const mixed = requests.at(-1)!;
+			expect(mixed.messages.filter(message => message.role === "toolResult").at(-1)?.content).toEqual([
+				{ type: "text", text: IAM_MODEL_ACK },
+			]);
+			expect(JSON.stringify(mixed)).not.toMatch(/account-000|private-fixture|synthetic-secret/);
+
+			await session.prompt("Analyze the status of users.");
+			expect(requests).toHaveLength(4);
+			const analysis = requests.at(-1)!;
+			expect(analysis.tools).toBeUndefined();
+			expect(states.at(-1)).toEqual({ sessionId: undefined, preferWebsockets: false });
+			expect(JSON.stringify(analysis.messages)).toContain("Active");
+			expect(JSON.stringify(analysis.messages)).toContain("Disabled");
+			expect(JSON.stringify(analysis.messages)).not.toMatch(
+				/account-000|private-fixture|synthetic-secret|tenantOwner/,
+			);
+			expect(session.messages.at(-1)).toMatchObject({ preparedAnswerFor: IAM_TOOL });
+
+			await manager.flush();
+			const restored = await SessionManager.open(manager.getSessionFile()!);
+			const messages = restored.buildSessionContext().messages;
+			expect(
+				messages.filter(message => message.role === "toolResult" && isIamToolReport(message.details)),
+			).toHaveLength(3);
+			const serialized = serializeConversationForSummary(convertToLlm(messages));
+			expect(serialized).toContain(IAM_MODEL_ACK);
+			expect(serialized).not.toMatch(/account-000|private-fixture|LOCAL_ANALYSIS_ANSWER/);
+			session.agent.replaceMessages(messages);
+			await session.prompt("Write another short limerick.");
+			expect(JSON.stringify(requests.at(-1)?.messages)).not.toMatch(
+				/account-000|private-fixture|LOCAL_ANALYSIS_ANSWER/,
+			);
+		} finally {
+			fetch.mockRestore();
+		}
+	});
+});
+
+it("renders every named element and wraps long values without clipping", async () => {
+	await initTheme();
+	await fixture(async session => {
+		const refs = Array.from({ length: 15 }, (_, index) => ({
+			name: `element-${String(index).padStart(2, "0")}`,
+			namespace: "system",
+		}));
+		const expression = `^/long/${"segment/".repeat(550)}final-marker$`;
+		const fetch = spyOn(globalThis, "fetch").mockImplementation(
+			mockFetch(async input => {
+				return String(input).endsWith(iamElementsPath)
+					? Response.json({
+							items: refs.map(ref => ({ ...ref, get_spec: { methods: ["GET"], path_regex: expression } })),
+						})
+					: Response.json({ items: [{ name: "fixture-api", get_spec: { elements: refs } }] });
+			}),
+		);
+		try {
+			const tool = session.getPreparedTool(IAM_TOOL)!;
+			const result = await tool.execute("fixture", { action: "show", collection: "apiGroups", name: "fixture-api" });
+			expect(result.details.rows[0].elementRefs.at(-1).pathRegex).toBe(expression);
+			for (const width of [48, 160]) {
+				const text = formatIamReportText(result, width);
+				expect(text).toContain("element-00");
+				expect(text).toContain("element-14");
+				expect(text.replace(/[^a-z$]/g, "")).toContain("finalmarker$");
+				expect(text).not.toMatch(/more elements|more rows/);
+			}
+			await expect(tool.execute("old", { action: "list", collection: "apiGroups", page: 1 })).rejects.toThrow(
+				"Omit page and pageSize",
+			);
+		} finally {
+			fetch.mockRestore();
+		}
+	});
+});
+
+it("completes denied and empty reports locally and invalidates references at context changes", async () => {
+	await initTheme();
+	await fixture(async (session, manager) => {
+		const fetch = spyOn(globalThis, "fetch").mockImplementation(
+			mockFetch(async () => Response.json({ items: users(2) })),
+		);
+		session.agent.streamFn = () => {
+			throw new Error("Unexpected model call");
+		};
+		try {
+			await session.prompt("Open user account-000@example.test.");
+			manager.appendContextChange("different", "different", "sandbox");
+			await session.prompt("Show that user again.");
+			expect(session.messages.at(-1)).toMatchObject({
+				content: [{ type: "text", text: expect.stringContaining("Which IAM record") }],
+			});
+			expect(fetch).toHaveBeenCalledTimes(1);
+
+			fetch.mockImplementation(mockFetch(async () => Response.json({}, { status: 403 })));
+			expect(await runPrintMode(session, { mode: "text", initialMessage: "List users." })).toBe(1);
+			const denied = session.messages.findLast(message => message.role === "toolResult");
+			expect(denied).toMatchObject({ isError: true, details: { warnings: [expect.stringContaining("HTTP 403")] } });
+
+			fetch.mockImplementation(mockFetch(async () => Response.json({ items: [] })));
+			await session.prompt("List users.");
+			const empty = session.messages.findLast(message => message.role === "toolResult");
+			expect(empty).toMatchObject({ isError: false, details: { rows: [], counts: { matched: 0, returned: 0 } } });
+		} finally {
+			fetch.mockRestore();
+		}
+	});
+});
+
+it("cancels an admitted IAM turn before publishing rows or requesting analysis", async () => {
+	await fixture(async session => {
+		const controller = new AbortController();
+		const started = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const fetch = spyOn(globalThis, "fetch").mockImplementation(
+			mockFetch(async () => {
+				started.resolve();
+				await release.promise;
+				return Response.json({ items: users(44) });
+			}),
+		);
+		let calls = 0;
+		session.agent.streamFn = selected => {
+			calls++;
+			return reply(selected, [{ type: "text", text: "Unexpected analysis" }]);
+		};
+		try {
+			const pending = session.prompt("Analyze the status of users.", { signal: controller.signal });
+			await started.promise;
+			controller.abort();
+			release.resolve();
+			await pending;
+			expect(calls).toBe(0);
+			expect(session.messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "aborted" });
+			expect(
+				session.messages.some(message => message.role === "toolResult" && isIamToolReport(message.details)),
+			).toBe(false);
+		} finally {
+			release.resolve();
+			fetch.mockRestore();
+		}
+	});
+});
+
+it("keeps a legacy report and compaction summary readable locally while projecting neither to models", async () => {
+	await fixture(async (session, manager) => {
+		const fetch = spyOn(globalThis, "fetch").mockImplementation(
+			mockFetch(async () => Response.json({ items: users(2) })),
+		);
+		try {
+			const result = await session
+				.getPreparedTool(IAM_TOOL)!
+				.execute("legacy", { action: "list", collection: "users" });
+			const { binding: _binding, ...details } = result.details;
+			const id = "old_iam_call";
+			manager.appendMessage({
+				role: "assistant",
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+				content: [{ type: "toolCall", id, name: IAM_TOOL, arguments: {} }],
+				stopReason: "toolUse",
+				usage: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				},
+				timestamp: Date.now(),
+			});
+			manager.appendMessage({
+				role: "toolResult",
+				toolCallId: id,
+				toolName: IAM_TOOL,
+				content: result.content,
+				details: { ...details, page: { number: 1, size: 10, next: null } },
+				isError: false,
+				timestamp: Date.now(),
+			});
+			const firstKept = manager.appendMessage({ role: "user", content: "Continue.", timestamp: Date.now() });
+			manager.appendCompaction(`An old summary repeated ${identity(0)}`, undefined, firstKept, 100);
+			const restored = manager.buildSessionContext().messages;
+			expect(restored.find(message => message.role === "compactionSummary")?.summary).toContain(identity(0));
+			expect(JSON.stringify(convertToLlm(restored))).not.toContain(identity(0));
+		} finally {
+			fetch.mockRestore();
+		}
+	});
+});

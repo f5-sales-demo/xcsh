@@ -1,3 +1,4 @@
+import type { ConsoleLink } from "../internal-urls/console-links";
 import {
 	type IamCollection,
 	iamCollectionNames,
@@ -23,8 +24,6 @@ export interface IamQuery {
 	collection?: IamCollection;
 	name?: string;
 	filters?: IamFilters;
-	page?: number;
-	pageSize?: 10 | 50 | 100;
 	contextName?: string;
 }
 
@@ -44,17 +43,16 @@ const statuses: Partial<Record<IamCollection, readonly string[]>> = {
 };
 
 export function validateIamQuery(query: IamQuery): string | undefined {
-	const { action, collection, filters, name, page, pageSize } = query;
+	const { action, collection, filters, name } = query;
 	const filtered = filters && Object.keys(filters).length > 0;
 	if (action === "overview") {
-		if (filtered || [collection, name, page, pageSize].some(value => value !== undefined))
-			return "Use overview without a collection, filters, a name, or paging.";
+		if (filtered || collection !== undefined || name !== undefined)
+			return "Use overview without a collection, filters, or a name.";
 		return;
 	}
 	if (!collection) return "Choose an IAM collection.";
 	if (action === "show") {
-		if (!name?.trim() || filtered || page !== undefined || pageSize !== undefined)
-			return "Use show with a canonical user ID or object name and omit filters and paging.";
+		if (!name?.trim() || filtered) return "Use show with a canonical user ID or object name and omit filters.";
 		return;
 	}
 	if (name !== undefined) return "Use show for a named result or filters.search to search a collection.";
@@ -74,7 +72,7 @@ export function validateIamQuery(query: IamQuery): string | undefined {
 type Assignment = { namespace: string; role: string };
 type Element = { name: string; namespace: string | null; methods?: string[] | null; pathRegex?: string | null };
 type Coverage = "complete" | "partial" | "unavailable";
-type Row = {
+export type IamRow = {
 	name: string;
 	[key: string]: string | number | boolean | null | string[] | Assignment[] | Element[];
 };
@@ -96,14 +94,31 @@ export interface IamReport {
 	collection?: IamCollection;
 	name?: string;
 	filters: IamFilters;
-	rows: Row[];
+	rows: IamRow[];
 	availability?: { collection: IamCollection; count: number | null; completeness: Coverage }[];
 	completeness: Coverage;
 	counts: { inventory: number | null; matched: number | null; returned: number };
+	/** Saved reports from before complete lists can still contain paging metadata. */
 	page?: { number: number; size: number; next: number | null };
 	lookup?: "found" | "not-found" | "ambiguous" | "unavailable";
 	warnings: string[];
 	requests: { source: string; requestId: string; status: number }[];
+}
+
+export type IamToolReport = IamReport & { consoleLinks: ConsoleLink[]; binding?: string; reused?: true };
+
+export function isIamToolReport(value: unknown): value is IamToolReport {
+	if (!value || typeof value !== "object") return false;
+	const report = value as Partial<IamToolReport>;
+	return (
+		report.schemaVersion === 1 &&
+		!!report.scope &&
+		!!report.counts &&
+		(report.collection === undefined || Object.hasOwn(iamCollections, report.collection)) &&
+		Array.isArray(report.rows) &&
+		Array.isArray(report.warnings) &&
+		Array.isArray(report.consoleLinks)
+	);
 }
 
 function fields(value: unknown): Fields | undefined {
@@ -112,12 +127,7 @@ function fields(value: unknown): Fields | undefined {
 
 function text(value: unknown): string | null {
 	if (typeof value !== "string") return null;
-	return (
-		value
-			.replace(/[\p{Cc}\p{Cf}]/gu, " ")
-			.trim()
-			.slice(0, 4000) || null
-	);
+	return value.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim() || null;
 }
 
 function description(value: unknown): string | null {
@@ -178,7 +188,7 @@ function canonicalName(listItem: Fields): string | null {
 	return text(listItem.name) ?? text(fields(listItem.metadata)?.name);
 }
 
-function normalize(collection: IamCollection, raw: Fields, name: string, now: number): Row {
+function normalize(collection: IamCollection, raw: Fields, name: string, now: number): IamRow {
 	switch (collection) {
 		case "users": {
 			const configured = assignments(raw.namespace_roles);
@@ -261,12 +271,12 @@ const requiredFields: Record<IamCollection, readonly string[]> = {
 	serviceCredentials: ["email", "type", "namespaces", "groups", "created", "expiry", "status"],
 };
 
-function missing(row: Row, keys: readonly string[]): string[] {
+function missing(row: IamRow, keys: readonly string[]): string[] {
 	return keys.filter(key => row[key] == null);
 }
 
 interface Inventory {
-	rows: Row[];
+	rows: IamRow[];
 	completeness: Coverage;
 }
 
@@ -281,7 +291,7 @@ const configuredRole = (role: string, namespace: string | undefined, value: unkn
 	Array.isArray(value) &&
 	value.some(item => exact(role, item.role) && (!namespace || exact(namespace, item.namespace)));
 
-function matches(row: Row, filters: IamFilters): boolean {
+function matches(row: IamRow, filters: IamFilters): boolean {
 	const { search, status, namespace, group, role, apiGroup, tenantOwner } = filters;
 	return (
 		(!search ||
@@ -297,13 +307,50 @@ function matches(row: Row, filters: IamFilters): boolean {
 	);
 }
 
-function lookupRows(rows: Row[], name: string): Row[] {
+function lookupRows(rows: IamRow[], name: string): IamRow[] {
 	const canonical = rows.filter(row => row.name === name);
 	if (canonical.length) return canonical;
 	const equivalent = rows.filter(row => exact(name, row.name));
 	return equivalent.length
 		? equivalent
 		: rows.filter(row => [row.userName, row.displayName, row.email, row.tenantId].some(value => exact(name, value)));
+}
+
+function iamFilterFields(filters: IamFilters): string[] {
+	return Object.entries(filters).flatMap(([key, value]) => {
+		if (key === "search" || (key === "status" && exact("all", value))) return [];
+		const rowFields: Record<string, string> = {
+			group: "groups",
+			apiGroup: "apiGroups",
+			role: "assignments",
+			namespace: "namespaces",
+		};
+		return [rowFields[key] ?? key];
+	});
+}
+
+export function reuseIamList(report: IamToolReport, query: IamQuery): IamToolReport | undefined {
+	if (
+		query.action !== "list" ||
+		report.action !== "list" ||
+		report.collection !== query.collection ||
+		report.completeness !== "complete" ||
+		Object.keys(report.filters).length ||
+		report.rows.length !== report.counts.inventory
+	)
+		return;
+	const filters = query.filters ?? {};
+	if (!Object.keys(filters).length) return;
+	if (report.rows.some(row => missing(row, iamFilterFields(filters)).length)) return;
+	const rows = report.rows.filter(row => matches(row, filters));
+	const { page: _page, ...source } = report;
+	return {
+		...source,
+		filters,
+		rows,
+		counts: { inventory: report.counts.inventory, matched: rows.length, returned: rows.length },
+		reused: true,
+	};
 }
 
 function availabilityWarning(status: number, failure?: IamReadResult["failure"]): string {
@@ -417,19 +464,10 @@ export async function readIamReport(
 	}
 
 	// Fetch projected metadata for all rows before filtering only when a filter needs it.
-	const filterFields = Object.entries(report.filters).flatMap(([key, value]) => {
-		if (key === "search" || (key === "status" && exact("all", value))) return [];
-		const rowFields: Record<string, string> = {
-			group: "groups",
-			apiGroup: "apiGroups",
-			role: "assignments",
-			namespace: "namespaces",
-		};
-		return [rowFields[key] ?? key];
-	});
+	const filterFields = iamFilterFields(report.filters);
 	const detailKeys = collection === "roles" ? ["apiGroups"] : requiredFields[collection];
-	const attempted = new Set<Row>();
-	const mergeDetail = async (row: Row, keys: readonly string[]) => {
+	const attempted = new Set<IamRow>();
+	const mergeDetail = async (row: IamRow, keys: readonly string[]) => {
 		if (attempted.has(row) || !missing(row, keys).length) return;
 		const path = iamNamedPath(collection, row.name);
 		if (!path) return;
@@ -444,7 +482,7 @@ export async function readIamReport(
 			if (row[key] == null && value !== null) row[key] = value;
 		}
 	};
-	const enrich = async (targets: Row[], keys: readonly string[]) => {
+	const enrich = async (targets: IamRow[], keys: readonly string[]) => {
 		const required = targets.filter(row => missing(row, keys).length);
 		for (let index = 0; index < required.length; index += 6)
 			await Promise.all(required.slice(index, index + 6).map(row => mergeDetail(row, keys)));
@@ -496,13 +534,6 @@ export async function readIamReport(
 	}
 	rows.sort((a, b) => a.name.localeCompare(b.name, "en-US"));
 	report.counts.matched = rows.length;
-	if (!named || report.lookup === "ambiguous") {
-		const number = query.page ?? 1;
-		const size = query.pageSize ?? 10;
-		const offset = (number - 1) * size;
-		report.page = { number, size, next: rows.length > offset + size ? number + 1 : null };
-		rows = rows.slice(offset, offset + size);
-	}
 	if (collection !== "users" && report.lookup !== "ambiguous") await enrich(rows, detailKeys);
 	if (collection === "apiGroups" && report.lookup === "found") {
 		const row = rows[0]!;
@@ -538,7 +569,7 @@ export async function readIamReport(
 	const unavailable = new Set(rows.flatMap(row => missing(row, requiredFields[collection])));
 	if (unavailable.size && report.lookup !== "ambiguous")
 		warn(`${label}: some values are unavailable (${[...unavailable].join(", ")}).`);
-	// Keep large element inventories out of list pages. Named pages retain the requested relationships.
+	// List rows use the inventory fields. Named reports include membership and element definitions.
 	report.rows = rows.map(row => {
 		if (report.lookup === "found") return row;
 		const { members: _members, elementRefs: _elements, ...summary } = row;

@@ -282,15 +282,7 @@ def _verify_report(
     ):
         return False
     if action == "list":
-        page, size = call.get("page", 1), call.get("pageSize", 10)
-        expected_page = {
-            "number": page,
-            "size": size,
-            "next": page + 1 if len(expected) > page * size else None,
-        }
-        if report["page"] != expected_page or len(rows) != min(
-            size, max(0, len(expected) - (page - 1) * size)
-        ):
+        if report.get("page") is not None or len(rows) != len(expected):
             return False
     elif report["lookup"] != "found" or len(rows) != 1:
         return False
@@ -304,24 +296,6 @@ def _verify_report(
         )
         for row in rows
     )
-
-
-def _valid_reuse(
-    turn: Record, reports: list[Record], earlier: list[Record], answer: str
-) -> bool:
-    if not turn.get("reuse") or reports:
-        return False
-    if turn["calls"]:
-        # The preceding full user report already returned the facts for this subset.
-        return any(
-            report.get("collection") == "users"
-            and report["completeness"] == "complete"
-            and not report["filters"]
-            and report["counts"]["inventory"] == report["counts"]["returned"]
-            and "owner" in answer.lower()
-            for report in earlier
-        )
-    return bool(answer)
 
 
 def _user_prompt_matches(content: str | list[Record], prompt: str) -> bool:
@@ -349,7 +323,6 @@ def _verify_journal(
     if len(starts) != len(conversation["turns"]):
         return False
     now = dt.datetime.now(dt.UTC)
-    earlier: list[Record] = []
     for index, turn in enumerate(conversation["turns"]):
         segment = messages[
             starts[index] : starts[index + 1] if index + 1 < len(starts) else None
@@ -374,18 +347,28 @@ def _verify_journal(
             for part in responses[-1].get("content", [])
             if part.get("type") == "text"
         )
-        if not _valid_reuse(turn, reports, earlier, answer) and (
-            len(reports) != len(calls)
-            or any(
-                not any(
-                    _verify_report(call, report, source, profile, now)
-                    for report in reports
-                )
-                for call in calls
+        if len(reports) != len(calls) or any(
+            not any(
+                _verify_report(call, report, source, profile, now) for report in reports
             )
+            for call in calls
         ):
             return False
-        earlier.extend(reports)
+        final = responses[-1]
+        local_only = final.get("preparedAnswerFor") == "xcsh_iam"
+        report_completion = calls and (
+            answer
+            or not local_only
+            or any(
+                report.get("reused", False) != turn.get("reuse", False)
+                for report in reports
+            )
+        )
+        clarification = turn.get("localReply") and (
+            not answer.startswith(turn["localReply"]) or not local_only
+        )
+        if report_completion or clarification:
+            return False
     return True
 
 
