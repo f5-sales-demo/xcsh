@@ -23,6 +23,7 @@ import {
 	getProjectDir,
 	getXCSHConfigDir,
 	logger,
+	pathIsWithin,
 	postmortem,
 	prompt,
 	Snowflake,
@@ -111,7 +112,7 @@ import asyncResultTemplate from "./prompts/tools/async-result.md" with { type: "
 import quotaAssessmentPrompt from "./prompts/tools/quota-assessment.md" with { type: "text" };
 import { containmentStatus } from "./sandbox/containment";
 import { evaluateToolCall } from "./sandbox/enforce";
-import { resolveSessionFence } from "./sandbox/session-fence";
+import { resolveSessionFence, type SessionFenceExtras } from "./sandbox/session-fence";
 import {
 	builtinCredentialSecretEntries,
 	collectEnvSecrets,
@@ -129,6 +130,7 @@ import {
 	createTenantReadPathResolver,
 	createTenantWritePathResolver,
 	loadTenantInstructions,
+	tenantSiblingDirectories,
 } from "./services/tenant-workspace";
 import type { TlsAuditReport } from "./services/tls-audit";
 import { renderPreparedTlsAuditAnswer } from "./services/tls-audit-summary";
@@ -670,17 +672,6 @@ function createCustomToolsExtension(tools: CustomTool[]): ExtensionFactory {
  */
 const clockToolNames = ["clock_sleep", "clock_curr_time"] as const;
 
-const tenantWorkspaceNetworkTools = [
-	"xcsh_api",
-	"xcsh_iam",
-	"domain_challenge_pending",
-	"xcsh_tenant_quotas",
-	"xcsh_console",
-	"xcsh_support",
-	"xc_configuration_guidance",
-	"tls_audit",
-];
-
 export async function createAgentSession(options: CreateAgentSessionOptions = {}): Promise<CreateAgentSessionResult> {
 	for (const key of [
 		"model",
@@ -723,33 +714,12 @@ async function createAgentSessionInternal(
 		: undefined;
 	if (workspace) {
 		await assertWorkspaceContext!();
-		const allowed = [
-			"read",
-			"write",
-			"web_search",
-			...clockToolNames,
-			"poll",
-			"cancel_job",
-			...tenantWorkspaceNetworkTools,
-		];
 		options = {
 			...options,
 			cwd: workspace.cwd,
 			preparedSystemPromptInputs: undefined,
 			systemPrompt: undefined,
 			profileDiscovery: false,
-			toolNames: options.toolNames ? allowed.filter(name => options.toolNames!.includes(name)) : allowed,
-			disableExtensionDiscovery: true,
-			preloadedExtensions: undefined,
-			additionalExtensionPaths: [],
-			bundledExtensions: [],
-			extensions: [],
-			customTools: [],
-			promptTemplates: [],
-			slashCommands: [],
-			skills: [],
-			rules: [],
-			enableLsp: false,
 			providerSessionId: undefined,
 		};
 	}
@@ -1235,6 +1205,13 @@ async function createAgentSessionInternal(
 		};
 		const profileService = options.personProfileService ?? personProfileService;
 		const deviceService = options.machineProfileService ?? machineProfileService;
+		const getTenantFilesystemFence = workspace
+			? (extras: SessionFenceExtras = {}) =>
+					resolveSessionFence(workspace.cwd, toolSettings, {
+						...extras,
+						tenantSiblingRoots: tenantSiblingDirectories(workspace),
+					})
+			: undefined;
 		const toolSession: ToolSession = {
 			getModel: () => agent?.state.model ?? model,
 			getThinkingLevel: () => session?.thinkingLevel ?? thinkingLevel,
@@ -1248,6 +1225,7 @@ async function createAgentSessionInternal(
 			personProfileService: profileService,
 			machineProfileService: deviceService,
 			cwd,
+			getTenantFilesystemFence,
 			resolveTenantReadPath:
 				workspace &&
 				createTenantReadPathResolver(
@@ -1402,7 +1380,7 @@ async function createAgentSessionInternal(
 				// Read live rather than captured, for the same reason as the model: `--no-sandbox` and
 				// `sandbox.enabled` are per-session, so the answer must reflect this session (#2554).
 				getContainment: () => {
-					const fence = resolveSessionFence(process.cwd(), settings);
+					const fence = getTenantFilesystemFence?.() ?? resolveSessionFence(process.cwd(), settings);
 					return containmentStatus(fence !== undefined, process.platform, undefined, fence);
 				},
 				// Read live rather than captured: `session.model` is a read-through to agent state, so a
@@ -1455,16 +1433,14 @@ async function createAgentSessionInternal(
 
 		// Discover and load custom tools from .omp/tools/, .xcsh/tools/, etc.
 		const builtInToolNames = builtinTools.map(t => t.name);
-		const discoveredCustomTools = workspace
-			? { tools: [], errors: [] }
-			: await logger.time(
-					"discoverAndLoadCustomTools",
-					discoverAndLoadCustomTools,
-					[],
-					cwd,
-					builtInToolNames,
-					action => queueResolveHandler(toolSession, action),
-				);
+		const discoveredCustomTools = await logger.time(
+			"discoverAndLoadCustomTools",
+			discoverAndLoadCustomTools,
+			[],
+			cwd,
+			builtInToolNames,
+			action => queueResolveHandler(toolSession, action),
+		);
 		for (const { path, error } of discoveredCustomTools.errors) {
 			logger.error("Custom tool load failed", { path, error });
 		}
@@ -1473,7 +1449,7 @@ async function createAgentSessionInternal(
 		}
 
 		const inlineExtensions: ExtensionFactory[] = options.extensions ? [...options.extensions] : [];
-		if (!workspace) inlineExtensions.push(createAutoresearchExtension);
+		inlineExtensions.push(createAutoresearchExtension);
 		if (customTools.length > 0) {
 			inlineExtensions.push(createCustomToolsExtension(customTools));
 		}
@@ -1698,29 +1674,32 @@ async function createAgentSessionInternal(
 		const resolveTenantWritePath =
 			workspace && createTenantWritePathResolver(workspace, toolSession.resolveTenantReadPath!);
 		const toolRegistry = new Map<string, Tool>();
-		for (const tool of builtinTools) {
+		const registerTool = (tool: Tool) => {
 			if (workspace) {
 				const execute: typeof tool.execute = async (id, params, ...rest) => {
 					await assertWorkspaceContext!();
-					if (tool.name !== "write") return tool.execute(id, params, ...rest);
-					const input = params.path;
-					if (typeof input !== "string" || input.includes("::") || input.includes("://")) {
-						throw new Error(
-							"Provide a filesystem path for Write in the active tenant workspace or an allowed named location.",
-						);
+					let input = params;
+					if (tool.name === "write") {
+						const file = params.path;
+						if (typeof file !== "string" || file.includes("::") || file.includes("://")) {
+							throw new Error(
+								"Provide a filesystem path for Write in the active tenant workspace or an allowed named location.",
+							);
+						}
+						input = { ...params, path: resolveTenantWritePath!(file) };
 					}
-					const file = resolveTenantWritePath!(input);
-					const fence = resolveSessionFence(workspace.cwd, toolSettings);
+					const fence = getTenantFilesystemFence!();
 					if (fence) {
-						const decision = evaluateToolCall({
-							toolName: "write",
-							input: { path: file },
-							cwd: workspace.cwd,
-							fence,
-						});
-						if (decision.block) throw new Error(decision.reason);
+						const decision = evaluateToolCall({ toolName: tool.name, input, cwd: workspace.cwd, fence });
+						if (decision.block) {
+							const blockedPath = decision.path;
+							if (blockedPath && fence.deny.some(root => pathIsWithin(root, blockedPath))) {
+								throw new Error("The path is in a sibling directory outside the active tenant workspace.");
+							}
+							throw new Error(decision.reason);
+						}
 					}
-					return tool.execute(id, { ...params, path: file }, ...rest);
+					return tool.execute(id, input, ...rest);
 				};
 				toolRegistry.set(
 					tool.name,
@@ -1733,10 +1712,9 @@ async function createAgentSessionInternal(
 			} else {
 				toolRegistry.set(tool.name, tool);
 			}
-		}
-		for (const tool of wrappedExtensionTools) {
-			toolRegistry.set(tool.name, wrapAsyncTool(tool, toolSession));
-		}
+		};
+		for (const tool of builtinTools) registerTool(tool);
+		for (const tool of wrappedExtensionTools) registerTool(wrapAsyncTool(tool, toolSession));
 		if (extensionRunner) {
 			for (const tool of toolRegistry.values()) {
 				toolRegistry.set(tool.name, new ExtensionToolWrapper(tool, extensionRunner));

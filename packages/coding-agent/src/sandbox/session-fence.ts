@@ -65,6 +65,8 @@ function readSetting<T>(settings: SettingsReader, key: string, fallback: T): T {
 export interface SessionFenceExtras {
 	sessionTmp?: string;
 	extraRoots?: readonly string[];
+	/** Directory roots fenced by the tenant project boundary, even in the remote Full profile. */
+	tenantSiblingRoots?: readonly string[];
 }
 
 /**
@@ -81,13 +83,24 @@ export function resolveSessionFence(
 	settings: SettingsReader,
 	extras: SessionFenceExtras = {},
 ): ContainmentFence | undefined {
-	// Fail closed: if `sandbox.enabled` cannot be read, keep isolation on rather than silently
-	// dropping it. In a normal session, settings resolves the real default.
+	const ask = isRemoteAsk(settings as import("./remote-permissions").RuntimeSandboxSettings);
+	const tenantSiblingRoots = extras.tenantSiblingRoots;
+	if (tenantSiblingRoots !== undefined && !ask) {
+		return {
+			allow: [workspace],
+			allowReadOnly: [],
+			allowWriteOnly: [],
+			deny: [...tenantSiblingRoots],
+			denyOnSeatbelt: [],
+			denyEnumerate: [],
+		};
+	}
+
+	// Fail closed if the enable flag cannot be read.
 	if (!readSetting(settings, "sandbox.enabled", true)) return undefined;
 
 	const allowRead = readSetting<string[]>(settings, "sandbox.allowRead", []);
 	const allowWrite = readSetting<string[]>(settings, "sandbox.allowWrite", []);
-	const ask = isRemoteAsk(settings as import("./remote-permissions").RuntimeSandboxSettings);
 	const signature = [
 		workspace,
 		ask ? "remote-ask" : "operator-rights",
@@ -95,6 +108,7 @@ export function resolveSessionFence(
 		JSON.stringify(allowWrite),
 		extras.sessionTmp ?? "",
 		JSON.stringify(extras.extraRoots ?? []),
+		JSON.stringify(tenantSiblingRoots ?? []),
 	].join(" ");
 
 	const cached = cache.get(signature);
@@ -105,7 +119,7 @@ export function resolveSessionFence(
 	// allow-list as a full named-path grant so an old `sandbox.allowRead` entry cannot make a professional
 	// tool fail when it writes credentials, state, or build output there. The low-level fence keeps
 	// directional roots for specialized callers and tests, but ordinary xcsh sessions never emit them.
-	const fence = buildContainmentFence({
+	const baseFence = buildContainmentFence({
 		workspace,
 		sessionTmp: extras.sessionTmp,
 		extraRoots: ask
@@ -114,6 +128,9 @@ export function resolveSessionFence(
 		readOnlyRoots: ask ? [path.parse(workspace).root, ...allowRead] : undefined,
 		strictWorkspaceWrite: ask,
 	});
+	const fence = tenantSiblingRoots?.length
+		? { ...baseFence, deny: [...baseFence.deny, ...tenantSiblingRoots] }
+		: baseFence;
 	if (cache.size >= CACHE_LIMIT) {
 		const oldest = cache.keys().next();
 		if (!oldest.done) cache.delete(oldest.value);
