@@ -425,7 +425,7 @@ describe("agentLoop with AgentMessage", () => {
 		expect(contexts[1]?.index).toBe(1);
 	});
 
-	it("should handle tool calls and results", async () => {
+	it.each([false, true])("propagates returned tool failure status %s", async returnedFailure => {
 		const toolSchema = Type.Object({ value: Type.String() });
 		const executed: string[] = [];
 		const tool: AgentTool<typeof toolSchema, { value: string }> = {
@@ -438,6 +438,7 @@ describe("agentLoop with AgentMessage", () => {
 				return {
 					content: [{ type: "text", text: `echoed: ${params.value}` }],
 					details: { value: params.value },
+					...(returnedFailure ? { isError: true } : {}),
 				};
 			},
 		};
@@ -490,10 +491,15 @@ describe("agentLoop with AgentMessage", () => {
 		const toolStart = events.find(e => e.type === "tool_execution_start");
 		const toolEnd = events.find(e => e.type === "tool_execution_end");
 		expect(toolStart).toBeDefined();
-		expect(toolEnd).toBeDefined();
-		if (toolEnd?.type === "tool_execution_end") {
-			expect(toolEnd.isError).toBeFalsy();
-		}
+		expect(toolEnd).toMatchObject({
+			isError: returnedFailure,
+			result: { details: { value: "hello" } },
+		});
+		expect((await stream.result()).find(message => message.role === "toolResult")).toMatchObject({
+			isError: returnedFailure,
+			content: [{ type: "text", text: "echoed: hello" }],
+			details: { value: "hello" },
+		});
 	});
 
 	it("reports successful tools with empty output explicitly to the next model call", async () => {

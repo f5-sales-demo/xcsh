@@ -237,6 +237,8 @@ export interface AgentToolResult<T = any, _TInput = unknown> {
 	content: (TextContent | ImageContent)[];
 	// Details to be displayed in a UI or logged
 	details?: T;
+	/** The tool returned a failure with output and optional structured error details. */
+	isError?: boolean;
 	/**
 	 * Tool completed without an error but produced a degraded or empty
 	 * result (e.g. grep with 0 matches, fallback path). Surfaces as an

@@ -1444,7 +1444,7 @@ function createToolScheduler(
 			record.skipped = true;
 			emitToolResult(record, createSkippedToolResult(), true);
 		} else {
-			emitToolResult(record, result, isError);
+			emitToolResult(record, result, isError || result.isError === true);
 		}
 
 		await checkSteering();

@@ -22,8 +22,8 @@ const unavailablePromptReferences =
 
 const origin = "https://operator.example.test";
 const connection = "613d9e06-1dd0-427d-866e-a3c5e1047d07";
-const first = { kind: "managed", routeName: "first-customer", tenantId: "customer-A" } as const;
-const second = { kind: "managed", routeName: "second-customer", tenantId: "customer-B" } as const;
+const first = { kind: "managed", routeName: "first-customer", tenantId: "example-tenant-a" } as const;
+const second = { kind: "managed", routeName: "second-customer", tenantId: "example-tenant-b" } as const;
 
 async function withProject(run: (project: string, state: string) => void | Promise<void>): Promise<void> {
 	const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "xcsh-tenant-workspace-")));
@@ -83,7 +83,7 @@ test("reserves a private fallback for colliding profiles, existing paths and non
 		const a = prepare(first);
 		const b = prepare(first, other);
 		const c = prepare(second);
-		const d = prepare({ kind: "managed", routeName: "portable-short", tenantId: "AUX.test" });
+		const d = prepare({ kind: "managed", routeName: "portable-short", tenantId: "AUX" });
 		for (const workspace of [a, b, c, d]) {
 			const relative = path.relative(tenants, workspace.cwd);
 			expect(relative).toMatch(/^\.xcsh-workspaces[/\\][a-f0-9]{64}[/\\]/);
@@ -442,11 +442,22 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			]) {
 				expect(JSON.stringify((await read.execute("embedded", { path: uri })).content)).toContain(expected);
 			}
+			const originPoolSearch = "origin%20pool%20health%20status";
+			const canonicalSearch = await read.execute("canonical-query", {
+				path: `xcsh://documentation/?search=${originPoolSearch}`,
+			});
+			const aliasSearch = await read.execute("alias-query", {
+				path: `xcsh://documentation/?q=${originPoolSearch}`,
+			});
+			expect(aliasSearch.content).toEqual(canonicalSearch.content);
+			expect(JSON.stringify(aliasSearch.content)).toContain(
+				"Offline documentation search: origin pool health status",
+			);
 			await expect(
 				read.execute("ambiguous-query", {
-					path: "xcsh://documentation/?search=client+side+defense&query=health+check",
+					path: "xcsh://documentation/?search=client+side+defense&q=health+check",
 				}),
-			).rejects.toThrow("Supply one documentation search value using search= or query=.");
+			).rejects.toThrow("Supply one documentation search value using search=, query=, or q=.");
 			for (const input of [ordinaryFile, `file://${ordinaryFile}`, "ordinary-link.txt"]) {
 				expect(JSON.stringify((await read.execute("ordinary", { path: input, sel: "L1" })).content)).toContain(
 					"ordinary-file marker",
