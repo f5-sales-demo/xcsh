@@ -46,9 +46,13 @@ export async function updateLinuxStandalone(version: string, options: LinuxStand
 	if (arch !== "x64" && arch !== "arm64") throw new Error("Unsupported Linux standalone update architecture");
 
 	const fetchImpl = options.fetchImpl ?? fetch;
+	const githubToken = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+	const headers = githubToken ? { Authorization: `Bearer ${githubToken}` } : undefined;
 	const tag = `v${version}`;
 	const api = `https://api.github.com/repos/${REPO}`;
 	const releaseResponse = await fetchImpl(`${api}/releases/tags/${tag}`, {
+		headers,
+		redirect: "error",
 		signal: AbortSignal.timeout(30_000),
 	});
 	if (!releaseResponse.ok) throw new Error(`Cannot read immutable release metadata: ${releaseResponse.status}`);
@@ -81,6 +85,8 @@ export async function updateLinuxStandalone(version: string, options: LinuxStand
 	}
 
 	const sourceResponse = await fetchImpl(`${api}/contents/scripts/install.sh?ref=${tag}`, {
+		headers,
+		redirect: "error",
 		signal: AbortSignal.timeout(30_000),
 	});
 	if (!sourceResponse.ok) throw new Error(`Cannot read tagged installer source: ${sourceResponse.status}`);
