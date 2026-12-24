@@ -224,11 +224,12 @@ import {
 } from "../routing/model-families";
 import type { RoutingTier } from "../routing/types";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
-import { prepareTlsAuditReview, requestsTlsAuditReview } from "../services/tls-audit-review";
+import { prepareTlsAuditReview, prepareTlsAuditStatus, requestsTlsAuditReview } from "../services/tls-audit-review";
 import {
 	preparedLoadBalancerInventory,
 	preparedTlsAuditArguments,
 	requestsTlsAudit,
+	TLS_AUDIT_STATUS,
 	type TlsEvidenceMode,
 	tlsEvidenceMode,
 } from "../services/tls-audit-target";
@@ -5071,6 +5072,23 @@ export class AgentSession {
 				execution && namespace
 					? xcshRequestScope(execution, [`/api/config/namespaces/${namespace}/http_loadbalancers`])
 					: undefined;
+			const tlsStatus =
+				humanQuestion && !options?.beforeAdmission && prepareTlsAuditStatus(humanQuestion, branch, reviewScope);
+			if (tlsStatus) {
+				if (options?.signal?.aborted) return;
+				this.#tlsReviewTurnId = phaseTurnId;
+				await this.#promptAgentWithIdleRetry(
+					[message],
+					{ preparedResponse: () => ({ text: tlsStatus, preparedAnswerFor: TLS_AUDIT_STATUS }) },
+					() => {
+						if (!this.#isPromptCurrent(generation)) throw new Error("TLS audit status was superseded.");
+						options?.signal?.throwIfAborted();
+					},
+				);
+				agentLoopStarted = true;
+				if (!options?.skipPostPromptRecoveryWait) await this.#drainFamilyFollowUps(generation);
+				return;
+			}
 			const tlsReview = tlsReviewRequested ? prepareTlsAuditReview(branch, reviewScope) : undefined;
 			const nativeRead = humanQuestion && !tlsReviewRequested ? this.#prepareNativeRead(humanQuestion) : undefined;
 			const family = this.#activeModelFamily();

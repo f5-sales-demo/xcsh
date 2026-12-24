@@ -14,7 +14,7 @@ import type { TenantQuotaReport } from "../src/services/tenant-quotas";
 import { convertToLlm } from "../src/session/messages";
 import type { SessionContext } from "../src/session/session-manager";
 import { auditSummaryText } from "../src/tools/tls-audit";
-import { report as tlsReport } from "./fixtures/tls-readiness-report";
+import { namedReport, report as tlsReport } from "./fixtures/tls-readiness-report";
 
 const call = { type: "toolCall", id: "quota-1", name: "xcsh_tenant_quotas", arguments: {} } as const;
 const report: TenantQuotaReport = {
@@ -255,6 +255,57 @@ test("the local report completion neither flashes in live chat nor reappears on 
 	expect(transcript.match(/Tenant quota report/g)).toHaveLength(1);
 	expect(transcript).toContain(overview.observedAt);
 	expect(transcript).toContain("Selected namespace demo-app");
+	expect(displayed).toEqual([sender, interpretation]);
+});
+
+test("the named configuration card replaces the historical prepared reply and keeps technical evidence expandable", () => {
+	const { ctx, children } = fixture();
+	const displayed: AssistantMessage[] = [];
+	ctx.addMessageToChat = message => {
+		if (message.role === "assistant") displayed.push(message);
+	};
+	const tlsCall = { ...call, name: "tls_audit", arguments: { loadBalancer: "edge" } };
+	const sender: AssistantMessage = { ...makeReply(""), content: [tlsCall], stopReason: "toolUse" };
+	const policy = namedReport.configuration!.policyEvidence!;
+	const oldReply = [
+		`**demo-app/edge** · ${policy.value} (configured at \`${policy.path}\`). [Policy definition](${policy.reference})`,
+		"Configured HSTS · Enabled.",
+		"Configured HTTP redirect · Disabled.",
+		"Live TLS and HTTPS remain unverified.",
+	].join("\n");
+	const interpretation = makeReply("Review whether enabling the redirect is appropriate.");
+	new UiHelpers(ctx).renderSessionContext({
+		messages: [
+			sender,
+			{
+				...result,
+				toolCallId: tlsCall.id,
+				toolName: tlsCall.name,
+				content: [{ type: "text", text: auditSummaryText(namedReport) }],
+				details: namedReport,
+			},
+			{ ...makeReply(oldReply), preparedAnswerFor: tlsCall.name },
+			{ role: "user", content: "Please explain the evidence.", timestamp: 4 },
+			interpretation,
+		],
+	} as SessionContext);
+	const transcript = quotaTranscript(children);
+	for (const width of [49, 144]) {
+		const collapsed = transcript.render(width).map(Bun.stripANSI).join("\n");
+		for (const value of ["demo-app/edge", "High", "PQC", "HSTS", "HTTP redirect", "Show details"])
+			expect(collapsed).toContain(value);
+		for (const value of [policy.path, policy.reference, "Configuration requests"])
+			expect(collapsed).not.toContain(value);
+	}
+	expect(transcript.toggleFocused()).toBe(true);
+	for (const width of [49, 144]) {
+		const expanded = transcript.render(width).map(Bun.stripANSI).join("\n");
+		for (const value of ["TLS policy source", "Configuration requests"]) expect(expanded).toContain(value);
+		if (width === 144) {
+			expect(expanded).toContain(policy.path);
+			expect(expanded).toContain(policy.reference);
+		}
+	}
 	expect(displayed).toEqual([sender, interpretation]);
 });
 

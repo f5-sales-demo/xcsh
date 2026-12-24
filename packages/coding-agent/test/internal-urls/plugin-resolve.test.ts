@@ -104,16 +104,19 @@ describe("optional resources manifest", () => {
 			await fs.mkdir(path.join(pluginRoot, ".xcsh-plugin"), { recursive: true });
 			await fs.writeFile(
 				path.join(pluginRoot, ".xcsh-plugin", "plugin.json"),
-				JSON.stringify({ name: "Azure", description: "Azure cloud operations" }),
+				JSON.stringify({ name: "Docs Pipeline", description: "Documentation pipeline guidance" }),
 			);
-			const summary = await createPluginResolver(async () => [
-				{ plugin: "azure", version: "3.0.0", path: pluginRoot },
-			]).resolve(u("xcsh://plugin/azure"));
+			const resolver = createPluginResolver(async () => [
+				{ plugin: "docs-pipeline", version: "1.2.2", path: pluginRoot },
+			]);
+			const summary = await resolver.resolve(u("xcsh://plugin/docs-pipeline"));
+			const withTrailingSlash = await resolver.resolve(u("xcsh://plugin/docs-pipeline/"));
+			expect(withTrailingSlash.content).toBe(summary.content);
 			expect(JSON.parse(summary.content)).toEqual({
-				id: "azure",
-				name: "Azure",
-				description: "Azure cloud operations",
-				version: "3.0.0",
+				id: "docs-pipeline",
+				name: "Docs Pipeline",
+				description: "Documentation pipeline guidance",
+				version: "1.2.2",
 				hasResourcesManifest: false,
 				resourcesManifestStatus: "absent",
 				resources: [],
@@ -221,7 +224,10 @@ describe("optional resources manifest", () => {
 				{ name: "invalid", version: "3", hasResourcesManifest: true, resourcesManifestStatus: "invalid" },
 			]);
 			for (const entry of index) {
-				const summary = JSON.parse((await resolver.resolve(u(`xcsh://plugin/${entry.name}`))).content);
+				const direct = await resolver.resolve(u(`xcsh://plugin/${entry.name}`));
+				const withTrailingSlash = await resolver.resolve(u(`xcsh://plugin/${entry.name}/`));
+				expect(withTrailingSlash.content).toBe(direct.content);
+				const summary = JSON.parse(direct.content);
 				expect(summary.hasResourcesManifest).toBe(entry.hasResourcesManifest);
 				expect(summary.resourcesManifestStatus).toBe(entry.resourcesManifestStatus);
 			}

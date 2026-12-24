@@ -94,6 +94,7 @@ export interface DocumentationResolver {
 const SOURCE_SET = new Set<string>(DOCUMENTATION_SOURCES);
 const IMAGE_NAME = /^[a-f0-9]{64}\.(?:gif|jpe?g|png|svg|webp)$/;
 const SAFE_SEGMENT = /^[A-Za-z0-9._~-]+$/;
+const SEARCH_PARAMETERS = ["search", "query", "q"] as const;
 const MAX_QUERY_BYTES = 512;
 const MAX_SNIPPET_CHARS = 600;
 const PRODUCT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -106,8 +107,7 @@ function validateQuery(url: InternalUrl): {
 	filters: DocumentationSearchFilters;
 } {
 	const allowed = new Set([
-		"search",
-		"query",
+		...SEARCH_PARAMETERS,
 		"source",
 		"limit",
 		"product",
@@ -116,9 +116,9 @@ function validateQuery(url: InternalUrl): {
 		"language",
 		"lifecycle",
 	]);
-	const searchValues = [...url.searchParams.getAll("search"), ...url.searchParams.getAll("query")];
+	const searchValues = SEARCH_PARAMETERS.flatMap(parameter => url.searchParams.getAll(parameter));
 	if (searchValues.length > 1) {
-		throw new Error("Supply one documentation search value using search= or query=.");
+		throw new Error("Supply one documentation search value using search=, query=, or q=.");
 	}
 	for (const key of url.searchParams.keys()) {
 		if (!allowed.has(key)) throw new Error(`Unknown documentation parameter: ${key}`);

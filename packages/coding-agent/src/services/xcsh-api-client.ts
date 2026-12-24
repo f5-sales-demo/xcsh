@@ -113,15 +113,30 @@ export class XCSHApiClient {
 	}
 
 	/** Read one exact configuration object for administrative guidance. */
-	readGuidanceObject(path: string, signal?: AbortSignal) {
+	readGuidanceObject(path: string, signal?: AbortSignal, inventory = false) {
 		if (
-			!/^\/api\/config\/namespaces\/[a-z0-9.-]+\/(?:http_loadbalancers|origin_pools|healthchecks|app_firewalls)\/[a-z0-9.-]+$/.test(
+			!/^\/api\/config\/namespaces\/[a-z0-9.-]+\/(?:http_loadbalancers|origin_pools|healthchecks|app_firewalls)(?:\/[a-z0-9.-]+)?$/.test(
 				path,
 			) ||
-			path.includes("..")
+			path.includes("..") ||
+			inventory === (path.split("/").length === 7)
 		)
-			throw new Error("Configuration guidance requires an exact supported object.");
-		return this.#jsonOnce(path, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs);
+			throw new Error("Configuration guidance requires a supported configuration read.");
+		const requestId = crypto.randomUUID();
+		return this.#jsonOnce(path, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs, requestId).then(
+			response => ({ ...response, requestId }),
+		);
+	}
+
+	/** Audit POSTs are queries and scrolls on the verified namespace. */
+	readSupportAudit(namespace: string, path: string, body: unknown, signal: AbortSignal) {
+		const root = `/api/data/namespaces/${namespace}/audit_logs`;
+		if (!isNamespaceName(namespace) || (path !== root && path !== `${root}/scroll`))
+			throw new Error("Unsupported Support audit read.");
+		const requestId = crypto.randomUUID();
+		return this.#jsonOnce(path, "POST", body, signal, 12 * 1024 * 1024, this.#timeoutMs, requestId).then(
+			response => ({ ...response, requestId }),
+		);
 	}
 
 	/** Certificate workflow transport. Every request is exact, bounded, and sent once. */

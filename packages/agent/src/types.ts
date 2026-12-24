@@ -173,7 +173,7 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 		| import("@f5-sales-demo/pi-ai").ToolCall[]
 		| undefined;
 	/** One host-prepared reply before provider inference on the first turn. */
-	preparedResponse?: () => string | undefined;
+	preparedResponse?: () => string | { text: string; preparedAnswerFor: string } | undefined;
 	preparedAnalysis?: PreparedAnalysis;
 	/** Permit explicitly prepared local calls on chat-only routes. */
 	preparedCallsOnChat?: boolean;
@@ -237,6 +237,8 @@ export interface AgentToolResult<T = any, _TInput = unknown> {
 	content: (TextContent | ImageContent)[];
 	// Details to be displayed in a UI or logged
 	details?: T;
+	/** The tool returned a failure with output and optional structured error details. */
+	isError?: boolean;
 	/**
 	 * Tool completed without an error but produced a degraded or empty
 	 * result (e.g. grep with 0 matches, fallback path). Surfaces as an

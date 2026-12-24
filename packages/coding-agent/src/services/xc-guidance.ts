@@ -7,7 +7,7 @@ import {
 	unattachedHealthSection,
 } from "./xc-guidance-content";
 import type { GuidanceContinuation, GuidanceQuery, GuidanceTarget } from "./xc-guidance-intent";
-import { guidanceName } from "./xc-guidance-intent";
+import { guidanceGoals, guidanceName } from "./xc-guidance-intent";
 import type { XcshRequestScope } from "./xcsh-request-scope";
 
 export interface GuidanceFact {
@@ -296,6 +296,45 @@ function currentFacts(query: GuidanceQuery, config: GuidanceConfiguration): Guid
 			return facts;
 		}
 	}
+}
+
+/** The same allowlisted projections used by configuration guidance. */
+export function inspectGuidanceConfiguration(
+	target: GuidanceTarget,
+	spec: Record<string, unknown>,
+	acceptTenant: (tenant: unknown) => boolean,
+) {
+	const families = {
+		listener: ["listener", "routing", "waf"],
+		pool: ["origin", "health"],
+		"health-check": ["health"],
+		"waf-policy": ["waf"],
+	} as const;
+	const queries = families[target.kind].map(family => ({ family, goal: guidanceGoals[family][0]!, target }));
+	const related: GuidanceTarget[] = [];
+	const addReference = (value: unknown, kind: GuidanceTarget["kind"]) => {
+		const ref = guidanceReference(value, target.namespace);
+		if (ref && acceptTenant(object(value).tenant)) related.push({ ...ref, kind });
+	};
+	if (target.kind === "pool") {
+		for (const row of objects(spec.healthcheck).slice(0, 8)) addReference(row, "health-check");
+	}
+	if (target.kind === "listener") {
+		addReference(spec.app_firewall, "waf-policy");
+		const routes = objects(spec.routes)
+			.slice(0, 12)
+			.map(route => object(route.simple_route));
+		const pools = [...objects(spec.default_route_pools), ...routes.flatMap(route => objects(route.origin_pools))];
+		for (const pool of pools.slice(0, 48)) addReference(pool.pool, "pool");
+		for (const route of routes) addReference(object(route.advanced_options).app_firewall, "waf-policy");
+	}
+	const facts = queries.flatMap(query => currentFacts(query, { spec }));
+	if (target.kind === "pool") {
+		if (typeof spec.port === "number") facts.push({ field: "spec.port", value: String(spec.port) });
+		if (Array.isArray(spec.origin_servers))
+			facts.push({ field: "spec.origin_servers", value: String(spec.origin_servers.length) });
+	}
+	return { facts, related };
 }
 
 export function relatedGuidanceTargets(query: GuidanceQuery, spec: Record<string, unknown>): GuidanceTarget[] {
