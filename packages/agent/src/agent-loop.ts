@@ -14,7 +14,7 @@ import { classifyRecoveryFailure, RecoveryState, raceRecoveryAbort } from "@f5-s
 import { logger } from "@f5-sales-demo/pi-utils";
 import { LiveSteeringChannel } from "./live-steering";
 import emptyToolSuccess from "./prompts/empty-tool-success.md" with { type: "text" };
-import { AgentToolError } from "./tool-error";
+import { AgentAbortError, AgentToolError } from "./tool-error";
 import type {
 	AgentContext,
 	AgentEvent,
@@ -1432,7 +1432,7 @@ function createToolScheduler(
 				steeringMessages = [...(steeringMessages ?? []), ...steering];
 				if (steering.some(message => message.role !== "user" || !isStructuredInputReply(message))) {
 					interruptState.triggered = true;
-					steeringAbortController.abort();
+					steeringAbortController.abort(new AgentAbortError("steering"));
 				}
 			}
 		})().finally(() => {
@@ -1684,7 +1684,7 @@ function createAbortedToolResult(
 function createSkippedToolResult(): AgentToolResult<any> {
 	return {
 		content: [{ type: "text", text: "Skipped due to queued user message." }],
-		details: {},
+		details: { terminationReason: "steering" },
 	};
 }
 

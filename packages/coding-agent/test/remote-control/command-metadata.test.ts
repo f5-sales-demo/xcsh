@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import * as path from "node:path";
-import { AgentToolError } from "@f5-sales-demo/pi-agent-core";
+import { AgentAbortError, AgentToolError } from "@f5-sales-demo/pi-agent-core";
 import { AsyncJobManager } from "../../src/async";
 import { Settings } from "../../src/config/settings";
 import * as executor from "../../src/exec/bash-executor";
@@ -98,7 +98,7 @@ test.each([undefined, 1])("cancelled command remains failed with exit code %s", 
 	cleanup.push(() => mock.mockRestore());
 	const f = await fixture();
 	const signal = new AbortController();
-	signal.abort();
+	signal.abort(new AgentAbortError("user_interrupt"));
 	const error = await f.tool
 		.execute("call-1", { command: "fixture-command", expected_exit_codes: [1] }, signal.signal)
 		.catch(error => error);
@@ -106,6 +106,7 @@ test.each([undefined, 1])("cancelled command remains failed with exit code %s", 
 	expect(error.result.details.execution).toMatchObject({
 		status: "failed",
 		exitCode: exitCode ?? null,
+		terminationReason: "user_interrupt",
 		aggregatedOutput: "Fixture output\n",
 	});
 });

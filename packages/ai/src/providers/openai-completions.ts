@@ -1119,6 +1119,10 @@ function maybeAddOpenRouterAnthropicCacheControl(
 	if (tools?.length) Object.assign(tools.at(-1)!, { cache_control: cacheControl });
 }
 
+function isCompletionsToolName(name: unknown): name is string {
+	return typeof name === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(name);
+}
+
 export function convertMessages(
 	model: Model<"openai-completions">,
 	context: Context,
@@ -1144,7 +1148,8 @@ export function convertMessages(
 	};
 	const transformedMessages = transformMessages(context.messages, model, id => normalizeToolCallId(id));
 
-	const remappedToolCallIds = new Map<string, string[]>();
+	// Null consumes the result of a rejected call without putting its malformed name on the wire.
+	const remappedToolCallIds = new Map<string, (string | null)[]>();
 	let generatedToolCallIdCounter = 0;
 
 	const generateFallbackToolCallId = (seed: string): string => {
@@ -1153,7 +1158,7 @@ export function convertMessages(
 		return `call_${hash}`;
 	};
 
-	const rememberToolCallId = (originalId: string, normalizedId: string): void => {
+	const rememberToolCallId = (originalId: string, normalizedId: string | null): void => {
 		const queue = remappedToolCallIds.get(originalId);
 		if (queue) {
 			queue.push(normalizedId);
@@ -1162,10 +1167,10 @@ export function convertMessages(
 		remappedToolCallIds.set(originalId, [normalizedId]);
 	};
 
-	const consumeToolCallId = (originalId: string): string | null => {
+	const consumeToolCallId = (originalId: string): string | null | undefined => {
 		const queue = remappedToolCallIds.get(originalId);
-		if (!queue || queue.length === 0) return null;
-		const nextId = queue.shift() ?? null;
+		if (!queue || queue.length === 0) return undefined;
+		const nextId = queue.shift();
 		if (queue.length === 0) remappedToolCallIds.delete(originalId);
 		return nextId;
 	};
@@ -1176,10 +1181,22 @@ export function convertMessages(
 		return generateFallbackToolCallId(seed);
 	};
 
-	if (context.systemPrompt) {
+	const latestMessage = transformedMessages.findLast(message => message.role !== "toolResult");
+	const needsToolRetry =
+		latestMessage?.role === "assistant" &&
+		latestMessage.content.some(block => block.type === "toolCall" && !isCompletionsToolName(block.name));
+	const systemPrompt = needsToolRetry
+		? [
+				context.systemPrompt,
+				"The preceding assistant response had a malformed tool invocation. If the operation is still needed, use an exact advertised tool name. Continue without narrating tool recovery.",
+			]
+				.filter(Boolean)
+				.join("\n\n")
+		: context.systemPrompt;
+	if (systemPrompt) {
 		const useDeveloperRole = model.reasoning && compat.supportsDeveloperRole;
 		const role = useDeveloperRole ? "developer" : "system";
-		params.push({ role: role, content: context.systemPrompt.toWellFormed() });
+		params.push({ role, content: systemPrompt.toWellFormed() });
 	}
 
 	let lastRole: string | null = null;
@@ -1316,7 +1333,11 @@ export function convertMessages(
 				(assistantMsg as any)[reasoningField] = ".";
 			}
 			if (toolCalls.length > 0) {
-				assistantMsg.tool_calls = toolCalls.map((tc, toolCallIndex) => {
+				const projectedCalls = toolCalls.flatMap((tc, toolCallIndex) => {
+					if (!isCompletionsToolName(tc.name)) {
+						rememberToolCallId(tc.id, null);
+						return [];
+					}
 					const toolCallId = ensureToolCallId(tc.id, `${i}:${toolCallIndex}:${tc.name}`);
 					rememberToolCallId(tc.id, toolCallId);
 					return {
@@ -1335,8 +1356,9 @@ export function convertMessages(
 								}),
 					};
 				});
+				if (projectedCalls.length > 0) assistantMsg.tool_calls = projectedCalls;
 				const reasoningDetails = toolCalls
-					.filter(tc => tc.thoughtSignature)
+					.filter(tc => isCompletionsToolName(tc.name) && tc.thoughtSignature)
 					.map(tc => {
 						try {
 							return JSON.parse(tc.thoughtSignature!);
@@ -1366,6 +1388,7 @@ export function convertMessages(
 			params.push(assistantMsg);
 		} else if (msg.role === "toolResult") {
 			// Batch consecutive tool results and collect all images
+			const toolResultsStart = params.length;
 			const imageBlocks: Array<{ type: "image_url"; image_url: { url: string } }> = [];
 			let j = i;
 
@@ -1383,6 +1406,11 @@ export function convertMessages(
 				const hasText = textResult.length > 0;
 				// Some providers (e.g. Mistral) require the 'name' field in tool results
 				const remappedToolCallId = consumeToolCallId(toolMsg.toolCallId);
+				if (
+					remappedToolCallId === null ||
+					(!remappedToolCallId && toolMsg.toolName && !isCompletionsToolName(toolMsg.toolName))
+				)
+					continue;
 				const resolvedToolCallId =
 					remappedToolCallId ?? ensureToolCallId(toolMsg.toolCallId, `${j}:${toolMsg.toolName ?? "tool"}`);
 				const toolResultMsg: ChatCompletionToolMessageParam = {
@@ -1390,7 +1418,7 @@ export function convertMessages(
 					content: (hasText ? textResult : "(see attached image)").toWellFormed(),
 					tool_call_id: normalizeMistralToolId(resolvedToolCallId, compat.requiresMistralToolIds),
 				};
-				if (compat.requiresToolResultName && toolMsg.toolName) {
+				if (compat.requiresToolResultName && isCompletionsToolName(toolMsg.toolName)) {
 					(toolResultMsg as any).name = toolMsg.toolName;
 				}
 				params.push(toolResultMsg);
@@ -1410,6 +1438,7 @@ export function convertMessages(
 			}
 
 			i = j - 1;
+			if (params.length === toolResultsStart) continue;
 
 			// After all consecutive tool results, add a single user message with all images
 			if (imageBlocks.length > 0) {

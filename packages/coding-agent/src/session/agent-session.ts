@@ -97,6 +97,8 @@ import { isDeepStrictEqual } from "node:util";
 
 import {
 	type Agent,
+	AgentAbortError,
+	type AgentAbortSource,
 	AgentBusyError,
 	type AgentEvent,
 	type AgentMessage,
@@ -7148,7 +7150,7 @@ export class AgentSession {
 	/**
 	 * Abort current operation and wait for agent to become idle.
 	 */
-	async abort(): Promise<void> {
+	async abort(source?: AgentAbortSource): Promise<void> {
 		this.#cancelXcshMutationReview?.();
 		this.#assistantRequest?.abort();
 		this.#inventoryRequest?.abort();
@@ -7164,7 +7166,7 @@ export class AgentSession {
 		this.#scheduledHiddenNextTurnGeneration = undefined;
 		this.#resolveTtsrResume();
 		this.#cancelPostPromptTasks();
-		this.agent.abort();
+		this.agent.abort(source ? new AgentAbortError(source) : undefined);
 		await this.agent.waitForIdle();
 		// Clear prompt-in-flight state: waitForIdle resolves when the agent loop's finally
 		// block runs, but nested prompt setup/finalizers may still be unwinding. Without this,
