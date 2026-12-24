@@ -290,6 +290,10 @@ export class ExtensionRunner {
 		return this.extensions.map(e => e.path);
 	}
 
+	getExtensionOwners(): string[] {
+		return this.extensions.map(extension => extension.resolvedPath);
+	}
+
 	/** Get all registered tools from all extensions. */
 	getAllRegisteredTools(): RegisteredTool[] {
 		const tools: RegisteredTool[] = [];

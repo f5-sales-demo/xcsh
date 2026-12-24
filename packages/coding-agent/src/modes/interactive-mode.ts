@@ -738,9 +738,17 @@ export class InteractiveMode implements InteractiveModeContext {
 	/** Reload slash commands and autocomplete for the provided working directory. */
 	async refreshSlashCommandState(cwd?: string, options?: { reloadExtensions?: boolean }): Promise<void> {
 		const basePath = cwd ?? this.sessionManager.getCwd();
-		if (options?.reloadExtensions && this.session.extensionRunner) {
-			const result = await discoverAndLoadExtensions([], basePath);
-			await this.session.extensionRunner.reloadExtensions(result.extensions, result.runtime);
+		const runner = this.session.extensionRunner;
+		if (options?.reloadExtensions && runner) {
+			const result = await discoverAndLoadExtensions(
+				[],
+				basePath,
+				undefined,
+				[],
+				undefined,
+				runner.getExtensionOwners(),
+			);
+			await runner.reloadExtensions(result.extensions, result.runtime);
 			await this.session.refreshExtensionTools();
 			for (const error of result.errors) {
 				logger.warn("Plugin extension reload skipped an extension", error);
