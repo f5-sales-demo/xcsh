@@ -13,18 +13,20 @@ export const VERTEX_FAMILY_PROVIDER = "google-vertex";
 export const VERTEX_FAMILY_ID = "google-vertex/gemini";
 export const VERTEX_FAMILY_EFFORTS = { utility: "Low", balanced: "Medium", frontier: "High", plan: "High" } as const;
 
-export const GEMINI_FAMILY_ROUTES = [
+// Add exact model and effort pairs only when their Holmes qualification passes.
+const admittedRoutes = [
 	{ tier: "utility", modelId: "gemini-helium", level: "LOW" },
-	{ tier: "utility", modelId: "gemini-4-hydrogen", level: "LOW" },
 	{ tier: "balanced", modelId: "gemini-4-neon", level: "MEDIUM" },
-	{ tier: "balanced", modelId: "gemini-4-hydrogen", level: "MEDIUM" },
-	{ tier: "frontier", modelId: "gemini-4-carbon", level: "HIGH" },
 	{ tier: "frontier", modelId: "gemini-4-argon", level: "HIGH" },
 ] as const;
-type Route = (typeof GEMINI_FAMILY_ROUTES)[number];
 
-// Add exact model and effort pairs only when their Holmes qualification passes.
-const admittedRoutes: readonly Route[] = [];
+export const GEMINI_FAMILY_ROUTES = [
+	...admittedRoutes,
+	{ tier: "utility", modelId: "gemini-4-hydrogen", level: "LOW" },
+	{ tier: "balanced", modelId: "gemini-4-hydrogen", level: "MEDIUM" },
+	{ tier: "frontier", modelId: "gemini-4-carbon", level: "HIGH" },
+] as const;
+type Route = (typeof GEMINI_FAMILY_ROUTES)[number];
 
 type Result = "allowed" | "model-denied" | "project-denied" | "login" | "retry";
 type Results = ReadonlyMap<Route, Result>;
@@ -111,7 +113,7 @@ export class VertexFamilyAccess {
 		for (const tier of MODEL_FAMILY_TIERS) {
 			const [preferred, alternative] = GEMINI_FAMILY_ROUTES.filter(route => route.tier === tier);
 			const status = results.get(preferred);
-			const route = status === "model-denied" ? alternative : preferred;
+			const route = status === "model-denied" && this.admitted.includes(alternative) ? alternative : preferred;
 			const outcome = results.get(route);
 			const model = outcome === "allowed" && this.admitted.includes(route) ? modelFor(route) : undefined;
 			if (model) {

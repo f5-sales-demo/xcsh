@@ -5856,6 +5856,7 @@ export class AgentSession {
 		signal: AbortSignal | undefined,
 		onRequest: (model: Model) => void,
 	): Promise<string | undefined> {
+		const started = performance.now();
 		const deadline = AbortSignal.timeout(6000);
 		const cancellation = signal ? AbortSignal.any([signal, deadline]) : deadline;
 		try {
@@ -5877,7 +5878,8 @@ export class AgentSession {
 					},
 					{
 						apiKey,
-						maxTokens: 350,
+						// Vertex counts thinking tokens against the same budget as the JSON response.
+						maxTokens: model.provider === VERTEX_FAMILY_PROVIDER ? 768 : 350,
 						signal: cancellation,
 						maxRetries: 0,
 						reasoning: toReasoningEffort(resolveThinkingLevelForModel(model, ThinkingLevel.Low)),
@@ -5888,6 +5890,15 @@ export class AgentSession {
 					type: "holmes_intent_classifier",
 					model: modelSelector(model),
 					stop: cancellation.aborted ? "aborted" : response.stopReason,
+					elapsedMs: performance.now() - started,
+					usage: {
+						input: response.usage.input,
+						output: response.usage.output,
+						cacheRead: response.usage.cacheRead,
+						cacheWrite: response.usage.cacheWrite,
+						total: response.usage.totalTokens,
+						estimatedUsd: response.usage.cost.total,
+					},
 				});
 				if (!cancellation.aborted && response.stopReason === "stop")
 					return response.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("");
