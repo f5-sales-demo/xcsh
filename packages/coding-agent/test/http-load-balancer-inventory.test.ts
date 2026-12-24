@@ -374,6 +374,8 @@ it("validates classifier scope, filters, columns, pagination, and named drill-do
 		prepareInventoryAction(JSON.stringify(raw), question, "demo", prior);
 	expect(mayClassifyInventory("Show me the load balancers")).toBe(true);
 	expect(mayClassifyInventory("Add Description and Origin Pools", base)).toBe(true);
+	expect(mayClassifyInventory("Also filter by name containing webapp", base)).toBe(true);
+	expect(mayClassifyInventory("Add connection idle timeout", base)).toBe(true);
 	expect(mayClassifyInventory("What is an IVA?", base)).toBe(false);
 	expect(route({ action: "list", namespace: "other" }, "Show load balancers in namespace other")).toMatchObject({
 		kind: "list",

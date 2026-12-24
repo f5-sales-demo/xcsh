@@ -26,14 +26,16 @@ const readRequest =
 const followup =
 	/^(?:now\s+|and\s+|also\s+|please\s+|go\s+to\s+the\s+)*(?:next|prev(?:ious)?|page|first|last|only|clear|filter|add|remove|include|hide|show|list|sort|limit|use|keep|what about|how about|same|which|explain|analy[sz]e|tell me about|details? for)\b/i;
 const inventoryCue =
-	/\b(?:pages?|rows?|per page|columns?|those|ones?|them|these|api discovery|dns|description|origin pools?|validity|expiration)\b/i;
+	/\b(?:pages?|rows?|per page|columns?|names?|those|ones?|them|these|api discovery|dns|description|origin pools?|validity|expiration)\b/i;
 
 export function mayClassifyInventory(question: string, prior?: InventoryQuery): boolean {
 	if (question.length > 4000 || ordinary.test(question) || /^\s*\//.test(question)) return false;
 	return (
 		(loadBalancer.test(question) &&
 			(readRequest.test(question) || /^\s*(?:http[ -]+)?load[ -]+balancers?\s*[?!.]*\s*$/i.test(question))) ||
-		(!!prior && followup.test(question.trim()) && inventoryCue.test(question))
+		(!!prior &&
+			followup.test(question.trim()) &&
+			(inventoryCue.test(question) || /^(?:please\s+)?(?:add|remove|include|hide|keep)\b/i.test(question.trim())))
 	);
 }
 
