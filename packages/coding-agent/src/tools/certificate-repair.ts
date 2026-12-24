@@ -94,6 +94,19 @@ export function writableRepairConfig(resource: Fields, contract: MutationContrac
 	return projected;
 }
 
+function matchesStagedConfig(resource: Fields, contract: MutationContract, expected: Fields) {
+	const observed = writableRepairConfig(resource, contract, true);
+	const https = jsonFields(jsonFields(observed.spec)?.https_auto_cert);
+	const planned = jsonFields(jsonFields(expected.spec)?.https_auto_cert);
+	if (!https || !planned) return false;
+	// XC echoes these values when the staging POST omits the corresponding settings.
+	const defaults = { add_hsts: false, enable_path_normalize: {}, no_mtls: {} };
+	for (const [key, value] of Object.entries(defaults)) {
+		if (!Object.hasOwn(planned, key) && isDeepStrictEqual(https[key], value)) delete https[key];
+	}
+	return isDeepStrictEqual(observed, expected);
+}
+
 export function repairIdentity(resource: Fields | undefined, target: Target) {
 	const meta = jsonFields(resource?.metadata);
 	const system = jsonFields(resource?.system_metadata);
@@ -427,10 +440,7 @@ export class CertificateRepairs {
 		}
 		const observed = current.status === 200 ? jsonFields(current.body) : undefined;
 		const stagedIdentity = repairIdentity(observed, staged);
-		if (
-			stagedIdentity.uid === identity.uid ||
-			!isDeepStrictEqual(writableRepairConfig(observed!, contract, true), after)
-		) {
+		if (stagedIdentity.uid === identity.uid || !matchesStagedConfig(observed!, contract, after)) {
 			throw new Error("The named replacement does not match the staged HTTPS configuration.");
 		}
 		const delivery = await this.deps.verify(staged, stagedIdentity.uid, signal);
@@ -574,7 +584,7 @@ export class CertificateRepairs {
 			if (
 				(staged.uid && (identity.uid !== staged.uid || identity.resourceVersion !== staged.resourceVersion)) ||
 				identity.uid === preview.uid ||
-				!isDeepStrictEqual(writableRepairConfig(obj!, contract, true), after)
+				!matchesStagedConfig(obj!, contract, after)
 			) {
 				throw new Error("The staged load balancer identity or configuration changed.");
 			}

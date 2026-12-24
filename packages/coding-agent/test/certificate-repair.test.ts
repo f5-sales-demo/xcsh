@@ -133,10 +133,25 @@ describe("staged HTTP to automatic HTTPS conversion", () => {
 					actions.push("POST");
 					if (hostnameConflict) return { status: 409, body: null, requestId: crypto.randomUUID() };
 					const payload = body as ReturnType<typeof resource>;
+					expect<unknown>(payload.spec.https_auto_cert).toEqual({ port: 443, http_redirect: false });
 					sources.set(replacementPath, {
 						...payload,
 						system_metadata: { uid: "staged" },
 						resource_version: "staged-version",
+						spec: {
+							...payload.spec,
+							https_auto_cert: {
+								...payload.spec.https_auto_cert,
+								add_hsts: false,
+								coalescing_options: null,
+								connection_idle_timeout: 0,
+								enable_path_normalize: {},
+								header_transformation_type: null,
+								http_protocol_options: null,
+								no_mtls: {},
+								tls_config: null,
+							},
+						},
 					});
 					throw new Error("Create response lost");
 				}
@@ -183,12 +198,56 @@ describe("staged HTTP to automatic HTTPS conversion", () => {
 		const cutover = { kind: "cutover" as const, replacementName: replacement };
 		await expect(repairs.propose(target, cutover)).rejects.toThrow("trusted TLS");
 		tls = true;
+		const staged = sources.get(replacementPath)!;
+		const stagedSpec = staged.spec as ReturnType<typeof resource>["spec"];
+		for (const drift of [
+			{ https_auto_cert: { ...stagedSpec.https_auto_cert, http_redirect: true } },
+			{ https_auto_cert: { ...stagedSpec.https_auto_cert, port: 8443 } },
+			{ https_auto_cert: { ...stagedSpec.https_auto_cert, add_hsts: true } },
+			{
+				https_auto_cert: { ...stagedSpec.https_auto_cert, enable_path_normalize: null, disable_path_normalize: {} },
+			},
+			{ https_auto_cert: { ...stagedSpec.https_auto_cert, tls_config: { low_security: {} } } },
+			{
+				https_auto_cert: {
+					...stagedSpec.https_auto_cert,
+					no_mtls: null,
+					use_mtls: { trusted_ca_url: "string:///ca" },
+				},
+			},
+			{ domains: ["different.example.test"] },
+			{ advertise_on_public_default_vip: null, do_not_advertise: {} },
+			{
+				routes: [
+					{
+						direct_response_route: {
+							path: { path: "/ready" },
+							http_method: "GET",
+							route_direct_response: { response_code: 200, response_body_encoded: "string:///b2s=" },
+						},
+					},
+				],
+			},
+		]) {
+			sources.set(replacementPath, { ...staged, spec: { ...stagedSpec, ...drift } });
+			await expect(repairs.propose(target, cutover), JSON.stringify(drift)).rejects.toThrow("does not match");
+		}
+		sources.set(replacementPath, staged);
 		const preview = await repairs.propose(target, cutover);
 		await expect(repairs.apply(preview.id)).rejects.toThrow("human confirmation");
 		expect(actions).toEqual(["POST"]);
 		approval = preview.approval;
+		sources.set(replacementPath, {
+			...staged,
+			spec: { ...stagedSpec, https_auto_cert: { ...stagedSpec.https_auto_cert, http_redirect: true } },
+		});
+		await expect(repairs.apply(preview.id)).rejects.toThrow("configuration changed");
+		expect(actions).toEqual(["POST"]);
+		sources.set(replacementPath, staged);
+		const versionBound = await repairs.propose(target, cutover);
+		approval = versionBound.approval;
 		sources.set(replacementPath, { ...sources.get(replacementPath), resource_version: "changed" });
-		await expect(repairs.apply(preview.id)).rejects.toThrow("changed");
+		await expect(repairs.apply(versionBound.id)).rejects.toThrow("changed");
 		expect(actions).toEqual(["POST"]);
 		const current = await repairs.propose(target, cutover);
 		approval = current.approval;
