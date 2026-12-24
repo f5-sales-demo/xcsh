@@ -456,6 +456,7 @@ describe("Holmes initial intent", () => {
 	});
 
 	test.each([
+		"Compare origin pools iris and orchid.",
 		"How do the settings differ between origin pool iris and origin pool orchid?",
 		"How do the settings differ between origin pool iris and origin pool orchid? Include both configured ports and say whether either is healthy right now.",
 	])("keeps grounded namespace clarification when the classifier is unusable (%s)", async prompt => {
@@ -479,6 +480,34 @@ describe("Holmes initial intent", () => {
 				{ method: "GET", path: "/api/config/namespaces/demo/origin_pools/orchid", expandDiscovery: false },
 			]);
 		}
+	});
+
+	test("accepts sentence punctuation while preserving dotted-name rejection", async () => {
+		const stated = "What differs between origin pools iris and orchid in namespace demo.";
+		const valid = { ...proposal, evidence: "differs between origin pools iris and orchid" };
+		const ask = (prompt: string, route: object) =>
+			evaluateHolmesIntent(
+				prompt,
+				"/tmp",
+				execution,
+				() => true,
+				async () => JSON.stringify(route),
+			);
+		expect(await ask(stated, valid)).toMatchObject({
+			recipe: "compare_origin_pools",
+			reads: [
+				{ objectName: "iris", namespace: "demo" },
+				{ objectName: "orchid", namespace: "demo" },
+			],
+		});
+		expect(
+			await ask("Compare origin pools iris and orchid.example.", {
+				recipe: "compare_origin_pools",
+				evidence: "origin pools iris and orchid.example",
+				targets: ["iris", "orchid"],
+			}),
+		).toBeUndefined();
+		expect((await ask(stated.replace("demo.", "demo.example."), valid))?.reads ?? []).toEqual([]);
 	});
 
 	test("retains explicit linked health-check evidence even when classification is unusable", async () => {

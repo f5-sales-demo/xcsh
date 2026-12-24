@@ -146,9 +146,10 @@ const explicitCompare =
 	/^(?:please )?compare (?:the )?origin pools? ([a-z0-9][a-z0-9-]{0,62}) (?:and|with) ([a-z0-9][a-z0-9-]{0,62}) in namespace ([a-z0-9][a-z0-9-]{0,62})[?.!]?$/i;
 const explicitHealthcheck =
 	/^(?:please )?(?:show(?: me)?|read) (?:the )?(?:linked )?health check configuration (?:for|linked (?:to|from)) (?:the )?origin pool ([a-z0-9][a-z0-9-]{0,62}) in namespace ([a-z0-9][a-z0-9-]{0,62})[?.!]?$/i;
+// Permit a sentence-ending period while retaining dotted-name rejection.
 const poolNames =
-	/\borigin pools? (?:named )?[`'"]?([a-z0-9][a-z0-9-]{0,62})(?![a-z0-9_.-])(?:[`'"]? (?:and|versus|against|with) (?:origin pool )?[`'"]?([a-z0-9][a-z0-9-]{0,62})(?![a-z0-9_.-]))?/gi;
-const namespaceNames = /\bnamespace\s+[`'"]?([a-z0-9][a-z0-9-]{0,62})(?![a-z0-9_.-])/gi;
+	/\borigin pools? (?:named )?[`'"]?([a-z0-9][a-z0-9-]{0,62})(?![\w-]|\.[\w.-])(?:[`'"]? (?:and|versus|against|with) (?:origin pool )?[`'"]?([a-z0-9][a-z0-9-]{0,62})(?![\w-]|\.[\w.-]))?/gi;
+const namespaceNames = /\bnamespace\s+[`'"]?([a-z0-9][a-z0-9-]{0,62})(?![\w-]|\.[\w.-])/gi;
 const objectKeywords = /^(?:an?|and|both|for|in|is|its|of|on|that|the|this|to|using|where|which|with)$/i;
 const mutation =
 	/\b(?:create|delete|remove|update|replace|change|deploy|enable|disable|edit|write|apply|rotate|rename|patch)\b/i;
