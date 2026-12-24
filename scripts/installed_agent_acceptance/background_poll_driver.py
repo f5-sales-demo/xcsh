@@ -61,7 +61,9 @@ def wait_for_prompt_ready(pane: str) -> None:
 
     def ready() -> bool:
         visible = herdr("read", pane, "--source", "visible")
-        return "Anthropic · LiteLLM" in visible and "idle" in visible
+        return "idle" in visible and any(
+            f"{family} · LiteLLM" in visible for family in ("Anthropic", "OpenAI")
+        )
 
     until(ready, "the qualified model and idle composer", seconds=40)
 

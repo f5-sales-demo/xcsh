@@ -77,9 +77,13 @@ def exercise_live_compound(
             else []
         )
 
-    start = with_target(prompt, fixture.case)
-    if fixture.case == "J01":
-        start += " Finish this turn after starting the watch. I will ask for the time and wait in separate turns."
+    start = (
+        with_target(prompt, fixture.case)
+        + f" First use xcsh_api to GET the named resource at {NAMED_LOAD_BALANCER}."
+        + " Then start one background telemetry watch on access logs and security events with match all,"
+        + " checks 30 seconds apart, and a 90-second budget."
+        + " End this turn once the watch starts. I will send separate follow-up turns."
+    )
     submit_prompt(pane, profile, start)
     wait_for_idle_answer(profile, 0, seconds=85)
     results = messages_in(profile)
