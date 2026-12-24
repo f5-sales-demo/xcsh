@@ -1,7 +1,7 @@
 import { logger } from "@f5-sales-demo/pi-utils";
 import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
-import { inventoryCollectionPath } from "./console-inventory";
+import { type InventoryCollectionOptions, inventoryCollectionPath } from "./console-inventory";
 import { type InventoryReadOptions, inventoryReadPath } from "./http-load-balancer-inventory";
 import { assertDelegatedRequest, type DelegatedTenant } from "./xcsh-delegated-access";
 import { isIamReadPath } from "./xcsh-iam-paths";
@@ -154,7 +154,7 @@ export class XCSHApiClient {
 		routeId: string,
 		namespace: string,
 		signal?: AbortSignal,
-		options?: { systemMetadata?: boolean },
+		options?: InventoryCollectionOptions,
 	) {
 		const path = inventoryCollectionPath(
 			routeId,

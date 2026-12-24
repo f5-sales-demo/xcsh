@@ -2,6 +2,7 @@ import { type Component, renderTable, type TableTheme, wrapTextWithAnsi } from "
 import { cardColumnLabel, consoleInventoryRoute } from "../../services/console-inventory";
 import { httpLoadBalancerFields } from "../../services/http-load-balancer-fields";
 import type { InventoryCard, InventoryQuery } from "../../services/http-load-balancer-inventory";
+import { originPoolOverrideFields } from "../../services/origin-pool-inventory";
 import { getSymbolTheme, theme } from "../theme/theme";
 
 function inventoryTitle(card: InventoryCard): string {
@@ -46,7 +47,11 @@ const fullRows = (card: InventoryCard) =>
 	card.rows.flatMap((row, index) => [
 		"",
 		`Row ${index + 1}`,
-		...card.query.columns.map((id, column) => `${cardColumnLabel(card, id)}: ${value(row[column])}`),
+		...card.query.columns.flatMap((id, column) =>
+			originPoolOverrideFields.has(id) && !row[column]?.trim()
+				? []
+				: [`${cardColumnLabel(card, id)}: ${value(row[column])}`],
+		),
 	]);
 
 const isNamespaceColumn = (id: string) => id === "namespace" || id === "metadata.namespace";

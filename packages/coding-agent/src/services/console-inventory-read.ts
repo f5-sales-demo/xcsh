@@ -8,6 +8,7 @@ import {
 } from "./console-inventory";
 import type { ContextExecutionSnapshot, isUnchangedConsoleExecution } from "./context-execution";
 import type { InventoryQuery, InventoryResults } from "./http-load-balancer-inventory";
+import { originPoolOverrideFields } from "./origin-pool-inventory";
 import { queryTenantQuotas } from "./tenant-quotas";
 import type { XCSHApiClient } from "./xcsh-api-client";
 import { parseIamInventory } from "./xcsh-iam";
@@ -36,6 +37,7 @@ export async function readConsoleInventoryRoute(
 		case "collection": {
 			const response = await client.readConsoleInventory(route.id, query.namespace, signal, {
 				systemMetadata: query.columns.includes("creatorId") || query.columns.includes("createdAt"),
+				originPoolSpec: query.columns.some(id => originPoolOverrideFields.has(id)),
 			});
 			return readConsoleCollection(response, query, subject, signal);
 		}

@@ -127,7 +127,8 @@ it("distinguishes empty, denied and malformed collections and marks partial data
 		scope,
 		signal,
 	);
-	expect(rows).toMatchObject({ rows: [["same", "demo", null, null, null, "false"]], incomplete: true, matched: 1 });
+	expect(rows).toMatchObject({ incomplete: true, matched: 1 });
+	expect(rows.rows[0]?.slice(0, 6)).toEqual(["same", "demo", null, null, null, "false"]);
 });
 
 it("shows populated fields and omits the namespace column for a single namespace", async () => {
@@ -287,6 +288,168 @@ it("requests system metadata only when projecting a system metadata column", asy
 	expect((await read(["name", "creatorId"])).rows).toEqual([["example", "fixture-creator"]]);
 	expect((await read(["name"])).rows).toEqual([["example"]]);
 	expect(requests.map(url => url.search)).toEqual(["?report_fields=system_metadata", ""]);
+});
+
+it("shows origin pool overrides per namespace and skips materialized defaults", async () => {
+	await initTheme();
+	const query = newConsoleInventoryQuery(origin, "demo");
+	const defaults = {
+		loadbalancer_algorithm: "ROUND_ROBIN",
+		advanced_options: {
+			connection_timeout: 2000,
+			http_idle_timeout: 0,
+			default_circuit_breaker: {},
+			disable_subsets: {},
+			disable_outlier_detection: {},
+			no_panic_threshold: {},
+			no_request_limit_per_connection: {},
+			http2_options: { enabled: false },
+		},
+		same_as_endpoint_port: {},
+		use_tls: {
+			default_session_key_caching: {},
+			use_host_header_as_sni: {},
+			no_mtls: {},
+			tls_config: { custom_security: { cipher_suites: [], min_version: "TLS_AUTO", max_version: "TLS_AUTO" } },
+		},
+	};
+	const overrides = {
+		loadbalancer_algorithm: "LEAST_REQUEST",
+		health_check_port: 8443,
+		advanced_options: {
+			circuit_breaker: {
+				connection_limit: 50,
+				max_requests: 60,
+				pending_requests: 70,
+				retries: 0,
+				priority: "HIGH",
+			},
+			connection_timeout: 1500,
+			enable_subsets: { endpoint_subsets: [{ keys: ["region", "version"] }] },
+			http_idle_timeout: 120000,
+			http2_options: { enabled: true },
+			max_requests_per_connection: 10,
+			outlier_detection: {
+				base_ejection_time: 45000,
+				consecutive_5xx: 5,
+				consecutive_gateway_failure: 8,
+				interval: 10000,
+				max_ejection_percent: 20,
+			},
+			panic_threshold: 30,
+		},
+		use_tls: {
+			max_session_keys: 8,
+			sni: "fixture.example.test",
+			tls_config: {
+				custom_security: {
+					cipher_suites: ["ECDHE-RSA-AES128-GCM-SHA256"],
+					min_version: "TLSv1_2",
+					max_version: "TLSv1_3",
+				},
+			},
+			use_mtls_obj: { name: "fixture-cert", namespace: "fixtures" },
+		},
+	};
+	const read = (namespace: string, spec?: Record<string, unknown>) =>
+		readConsoleCollection(
+			{ status: 200, body: { items: [{ name: "fixture", get_spec: spec }] } },
+			{ ...query, namespace },
+			{ namespace },
+			signal,
+		);
+	const [baseline, changed] = [read("default-ns", defaults), read("override-ns", overrides)];
+	const cells = Object.fromEntries(query.columns.map((id, index) => [id, changed.rows[0]?.[index]]));
+	expect(cells).toMatchObject({
+		"spec.advanced_options.circuit_breaker.connection_limit": "50",
+		"spec.advanced_options.circuit_breaker.max_requests": "60",
+		"spec.advanced_options.circuit_breaker.pending_requests": "70",
+		"spec.advanced_options.circuit_breaker.priority": "HIGH",
+		"spec.advanced_options.circuit_breaker.retries": "0",
+		"spec.advanced_options.connection_timeout": "1500",
+		"spec.advanced_options.enable_subsets": "region, version",
+		"spec.advanced_options.http2_options.enabled": "true",
+		"spec.advanced_options.http_idle_timeout": "120000",
+		"spec.advanced_options.max_requests_per_connection": "10",
+		"spec.advanced_options.outlier_detection.base_ejection_time": "45000",
+		"spec.advanced_options.outlier_detection.consecutive_5xx": "",
+		"spec.advanced_options.outlier_detection.consecutive_gateway_failure": "8",
+		"spec.advanced_options.outlier_detection.interval": "",
+		"spec.advanced_options.outlier_detection.max_ejection_percent": "20",
+		"spec.advanced_options.panic_threshold": "30",
+		"spec.health_check_port": "8443",
+		"spec.use_tls.max_session_keys": "8",
+		"spec.use_tls.sni": "fixture.example.test",
+		"spec.use_tls.tls_config.custom_security.cipher_suites": "ECDHE-RSA-AES128-GCM-SHA256",
+		"spec.use_tls.tls_config.custom_security.max_version": "TLSv1_3",
+		"spec.use_tls.tls_config.custom_security.min_version": "TLSv1_2",
+		"spec.use_tls.use_mtls": "fixtures/fixture-cert",
+		"spec.loadbalancer_algorithm": "LEAST_REQUEST",
+	});
+	const card = {
+		...baseline,
+		matched: 2,
+		examined: 2,
+		rows: [...baseline.rows, ...changed.rows],
+		rowNamespaces: ["default-ns", "override-ns"],
+		version: 1 as const,
+		id: "origin-override-fixture",
+		scope: "active",
+		query: { ...query, namespace: "", namespaceScope: "all" as const },
+		title: origin.label,
+		breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces"),
+		tenant: "fixture",
+	};
+	const render = Bun.stripANSI(new InventoryCardComponent(card).render(600).join("\n"));
+	const [before, after] = render.split("\noverride-ns\n");
+	expect(before).toContain("default-ns");
+	expect(before).not.toMatch(/ROUND_ROBIN|TLS_AUTO|HTTP2 Enabled|Connection Timeout|Load Balancer Algorithm/);
+	expect(after).toContain("Load Balancer Algorithm");
+	expect(after).toContain("LEAST_REQUEST");
+	expect(after).not.toContain("Consecutive 5xx Count");
+	expect(after).not.toContain("│ Interval");
+	expect(read("demo")).toMatchObject({ incomplete: true, matched: 1 });
+	const inline = read("demo", {
+		...overrides,
+		use_tls: {
+			...overrides.use_tls,
+			use_mtls_obj: undefined,
+			use_mtls: {
+				tls_certificates: [{ certificate_url: "fixture-certificate", private_key: "fixture-private-key" }],
+			},
+		},
+	});
+	expect(inline.rows[0]?.[query.columns.indexOf("spec.use_tls.use_mtls")]).toBe("1 inline certificate");
+	expect(JSON.stringify(inline.rows)).not.toContain("fixture-private-key");
+});
+
+it("requests origin pool overrides in the same GET as system metadata", async () => {
+	const requests: URL[] = [];
+	const settings = Settings.isolated({});
+	const execution = captureNextContextExecution(settings);
+	const client = new XCSHApiClient({
+		apiUrl: "https://fixture.console.ves.volterra.io",
+		apiToken: "fixture-token",
+		async fetch(input, init) {
+			const url = new URL(String(input));
+			requests.push(url);
+			expect(init?.method).toBe("GET");
+			return Response.json({ items: [{ name: "example", get_spec: { loadbalancer_algorithm: "RANDOM" } }] });
+		},
+	});
+	const query = newConsoleInventoryQuery(origin, "demo");
+	const result = await readConsoleInventoryRoute(
+		origin,
+		query,
+		client,
+		{ namespace: "demo" },
+		settings,
+		execution,
+		signal,
+	);
+	expect(result.rows[0]?.[query.columns.indexOf("spec.loadbalancer_algorithm")]).toBe("RANDOM");
+	expect(requests).toHaveLength(1);
+	expect(requests[0]?.searchParams.getAll("report_fields")).toEqual(["system_metadata", "get_spec"]);
 });
 
 it("uses the route and scope from the referenced card for follow-ups", () => {
@@ -467,5 +630,7 @@ it("returns all sorted rows, including matches beyond the former largest page", 
 		signal,
 	);
 	expect(result.matched).toBe(105);
-	expect(result.rows).toEqual(names.map(name => [name, "demo", null, null, null, "false"]));
+	expect(result.rows.map(row => row.slice(0, 6))).toEqual(
+		names.map(name => [name, "demo", null, null, null, "false"]),
+	);
 });

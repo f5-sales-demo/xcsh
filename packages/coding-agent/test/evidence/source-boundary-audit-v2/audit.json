@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "0ec7d0f584697fb24ffcdb4a641a46855d1781e4",
-  "fingerprint": "9897bedcfb64bb161a66c73e2a6e494f6e78a50ac6b8fa401f0679e14e7bff4d",
+  "revision": "929682dbe9d22b4f74632a2e76b8ce58d3111b35",
+  "fingerprint": "0e983be653a777593da32b1ccd72d4c468cd1a8ab3242ab5ec7f27688d6c4c68",
   "counts": {
     "total": 290,
     "components": 129,
@@ -6329,7 +6329,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "223ed4b6cb76608fb304d432cd5f5806dac0e244beb4c4f0620a71e8e5e60a48",
+      "sha256": "b77185b3f31fb59ca659d359d14eaf6b2565ce26d09d71e66ceef9cb96c1174b",
       "exports": [
         "InventoryCardComponent",
         "inventoryDetails"
@@ -20352,6 +20352,7 @@
         "packages/coding-agent/test/compaction.test.ts",
         "packages/coding-agent/test/config/resolve-config-value.test.ts",
         "packages/coding-agent/test/console-catalog-types.test.ts",
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/context-authority.test.ts",
         "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/context-operations.test.ts",

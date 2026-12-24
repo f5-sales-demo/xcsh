@@ -11,6 +11,11 @@ import {
 	InventoryReadError,
 	type InventoryResults,
 } from "./http-load-balancer-inventory";
+import {
+	ORIGIN_POOL_COLLECTION_PATH,
+	originPoolOverrideFields,
+	originPoolOverrideValue,
+} from "./origin-pool-inventory";
 import { isNamespaceName } from "./xcsh-namespace";
 
 const byId = new Map((coverage as ConsoleInventoryRoute[]).map(route => [route.id, route]));
@@ -80,11 +85,16 @@ export function consoleInventoryLink(
 		.links[0];
 }
 
+export interface InventoryCollectionOptions {
+	systemMetadata?: boolean;
+	originPoolSpec?: boolean;
+}
+
 export function inventoryCollectionPath(
 	id: string,
 	namespace: string,
 	mode: ConsoleAccess,
-	options: { systemMetadata?: boolean } = {},
+	options: InventoryCollectionOptions = {},
 ): string {
 	const route = byId.get(id);
 	const reader = route?.reader;
@@ -93,7 +103,11 @@ export function inventoryCollectionPath(
 	const scope = resolveInventoryScope(route, namespace);
 	if ("error" in scope) throw new InventoryReadError(scope.error!);
 	const path = reader.path.replace("{namespace}", scope.namespace);
-	return options.systemMetadata && reader.reportsSystemMetadata ? path + "?report_fields=system_metadata" : path;
+	const params = new URLSearchParams();
+	if (options.systemMetadata && reader.reportsSystemMetadata) params.append("report_fields", "system_metadata");
+	if (options.originPoolSpec && reader.path === ORIGIN_POOL_COLLECTION_PATH)
+		params.append("report_fields", "get_spec");
+	return params.size ? `${path}?${params}` : path;
 }
 
 const labels: Record<string, string> = {
@@ -123,8 +137,12 @@ export function consoleInventoryColumns(route: ConsoleInventoryRoute): Inventory
 	switch (route.reader?.kind) {
 		case "http-load-balancers":
 			return [...httpLoadBalancerFields().values()];
-		case "collection":
-			return fields(["name", "namespace", "description", "creatorId", "createdAt", "disabled"]);
+		case "collection": {
+			const columns = fields(["name", "namespace", "description", "creatorId", "createdAt", "disabled"]);
+			return route.reader.path === ORIGIN_POOL_COLLECTION_PATH
+				? [...columns, ...originPoolOverrideFields.values()]
+				: columns;
+		}
 		case "namespaces":
 			return fields(["name"]);
 		case "iam":
@@ -166,7 +184,9 @@ export function newConsoleInventoryQuery(route: ConsoleInventoryRoute, namespace
 
 export function cardColumnLabel(card: InventoryCard, id: string): string {
 	const route = card.query.routeId && byId.get(card.query.routeId);
-	return route && route.reader?.kind !== "http-load-balancers" ? (labels[id] ?? id) : inventoryFieldLabel(id);
+	return route && route.reader?.kind !== "http-load-balancers"
+		? (labels[id] ?? originPoolOverrideFields.get(id)?.label ?? id)
+		: inventoryFieldLabel(id);
 }
 
 export interface InventorySubject {
@@ -260,6 +280,12 @@ export function readConsoleCollection(
 		ids.every(id => id == null || (typeof id === "string" && tenants.includes(id)));
 	if (!matchesTenant(body.tenant)) throw new ConsoleInventoryError("failed", "XC returned a different tenant.");
 	const items = body.items ?? [];
+	const route = query.routeId ? byId.get(query.routeId) : undefined;
+	const originPoolColumns =
+		route?.reader?.kind === "collection" && route.reader.path === ORIGIN_POOL_COLLECTION_PATH
+			? query.columns.filter(id => originPoolOverrideFields.has(id))
+			: [];
+	let specMissing = false;
 	const rows: Row[] = [];
 	const seen = new Set<string>();
 	for (const value of items) {
@@ -281,16 +307,26 @@ export function readConsoleCollection(
 		const key = JSON.stringify([namespace, name]);
 		if (seen.has(key)) continue;
 		seen.add(key);
-		rows.push({
+		const row: Row = {
 			name,
 			namespace: namespace ?? scope.namespace,
 			description: metadata?.description ?? item?.description,
 			disabled: metadata?.disable ?? item?.disabled ?? false,
 			creatorId: systemMetadata?.creator_id,
 			createdAt: systemMetadata?.creation_timestamp,
-		});
+		};
+		if (originPoolColumns.length) {
+			const spec = apiFields(item?.get_spec);
+			if (spec) {
+				for (const column of originPoolColumns) row[column] = originPoolOverrideValue(spec, column);
+			} else {
+				specMissing = true;
+			}
+		}
+		rows.push(row);
 	}
 	const incomplete =
+		specMissing ||
 		rows.length !== items.length ||
 		hasContinuation(body) ||
 		body.has_more === true ||
