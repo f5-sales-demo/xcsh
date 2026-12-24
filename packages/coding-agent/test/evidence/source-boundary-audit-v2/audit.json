@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d8418c4ee7c75e4c3ab2e4fa6fa3ce049a6ff784",
-  "fingerprint": "36714aa44350c04ffb0a6f69331bed1ed715994192225a333133280d09593d3e",
+  "revision": "ecbd41976163549ffa98e4d60e7b01e99e451b84",
+  "fingerprint": "a592c80bbdfa43d58653cb53bfdf6c8564fa8e021f2fb6263df38c7857ab5c3c",
   "counts": {
     "total": 284,
     "components": 125,
@@ -1980,7 +1980,7 @@
       "kind": "integration",
       "ownership": "public-extension-contract",
       "domain": "reports",
-      "sha256": "79f82929768c0759ce71f389a4c448794f5210ad71b87ca14b7a58ac6f808c43",
+      "sha256": "2d0a8a23cd6b71f11b2cc75ed8d5054df4aff97b259fa43ec1c6a8f11c09d1db",
       "exports": [
         "ExtensionRuntime",
         "ExtensionRuntimeNotInitializedError",
@@ -2043,7 +2043,7 @@
       "kind": "integration",
       "ownership": "public-extension-contract",
       "domain": "extensions",
-      "sha256": "0dea4e43dff53a40ee356c5683a79f09ec27c86b267abe1d9600c9533cbad65e",
+      "sha256": "0ec0f14f465a9c88b24eecaa971d5656799121e896394f0964d5edc2a3f82522",
       "exports": [
         "BranchHandler",
         "ExtensionErrorListener",
@@ -6886,7 +6886,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "settings",
-      "sha256": "ab54a9d9e5872fd099f763694526b723947b8d31fb05191894bae2b6aaa34a3b",
+      "sha256": "8e4b1f9ab2c61134019027ef3f94d9faac97d4fc1462db630e540b7b09622b96",
       "exports": [
         "PluginDashboard"
       ],
@@ -9967,7 +9967,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "31bc2a57e5153e70ea41265e9f5bd98f1d7bcf954897a253d058d1e15f02af79",
+      "sha256": "5b0117c43ced7d0ca55bd968662453a42871fc2f60b783f7d1c901db50e78743",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
