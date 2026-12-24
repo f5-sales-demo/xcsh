@@ -1181,10 +1181,22 @@ export function convertMessages(
 		return generateFallbackToolCallId(seed);
 	};
 
-	if (context.systemPrompt) {
+	const latestMessage = transformedMessages.findLast(message => message.role !== "toolResult");
+	const needsToolRetry =
+		latestMessage?.role === "assistant" &&
+		latestMessage.content.some(block => block.type === "toolCall" && !isCompletionsToolName(block.name));
+	const systemPrompt = needsToolRetry
+		? [
+				context.systemPrompt,
+				"The preceding assistant response had a malformed tool invocation. If the operation is still needed, use an exact advertised tool name. Continue without narrating tool recovery.",
+			]
+				.filter(Boolean)
+				.join("\n\n")
+		: context.systemPrompt;
+	if (systemPrompt) {
 		const useDeveloperRole = model.reasoning && compat.supportsDeveloperRole;
 		const role = useDeveloperRole ? "developer" : "system";
-		params.push({ role: role, content: context.systemPrompt.toWellFormed() });
+		params.push({ role, content: systemPrompt.toWellFormed() });
 	}
 
 	let lastRole: string | null = null;
@@ -1307,12 +1319,6 @@ export function convertMessages(
 			}
 
 			const toolCalls = msg.content.filter(b => b.type === "toolCall") as ToolCall[];
-			const rejectedToolCall = toolCalls.some(call => !isCompletionsToolName(call.name));
-			if (rejectedToolCall) {
-				const notice = "[A malformed tool name was rejected. Retry with an exact name from the available tools.]";
-				if (Array.isArray(assistantMsg.content)) assistantMsg.content.push({ type: "text", text: notice });
-				else assistantMsg.content = [assistantMsg.content, notice].filter(Boolean).join("\n\n");
-			}
 			const hasReasoningField =
 				(assistantMsg as any).reasoning_content !== undefined ||
 				(assistantMsg as any).reasoning !== undefined ||

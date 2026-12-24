@@ -274,6 +274,7 @@ export class Agent {
 	#contextMessages?: AgentLoopConfig["getContextMessages"];
 	#applyFollowUpModelSelection?: () => Promise<boolean>;
 	#runConversationTurn?: AgentLoopConfig["runConversationTurn"];
+	#getProseToolRecovery?: AgentLoopConfig["getProseToolRecovery"];
 	#transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
 	#sessionContextTransform?: (messages: AgentMessage[]) => AgentMessage[];
 	#steeringQueue: AgentMessage[] = [];
@@ -610,6 +611,10 @@ export class Agent {
 
 	setFollowUpModelSelectionHandler(apply: () => Promise<boolean>): void {
 		this.#applyFollowUpModelSelection = apply;
+	}
+
+	setProseToolRecovery(policy: AgentLoopConfig["getProseToolRecovery"]): void {
+		this.#getProseToolRecovery = policy;
 	}
 
 	setConversationTurnScope(scope: AgentLoopConfig["runConversationTurn"]): void {
@@ -955,6 +960,7 @@ export class Agent {
 				onAssistantMessageEvent: this.#onAssistantMessageEvent,
 				onAssistantCheckpoint: this.#onAssistantCheckpoint,
 				getToolChoice,
+				getProseToolRecovery: this.#getProseToolRecovery,
 				getPreparedToolCall: this.#getPreparedToolCall,
 				getPreparedTool: this.#getPreparedTool,
 				renderPreparedAnswer: this.#renderPreparedAnswer,

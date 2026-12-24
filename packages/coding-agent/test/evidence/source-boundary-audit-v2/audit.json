@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "7bc62c58382f3fb4fb0016d306c937e95fe7f8f5",
-  "fingerprint": "bbf850c1919fa728c5928323eff3bc9aead153a44bf62db15fbd47b037980825",
+  "revision": "83e1f246602e9e4dc3dfa0a61a7b673d66422523",
+  "fingerprint": "6659ac90baf5c0d74c99f264d99f740d85347207f0438403e059abe590371f0f",
   "counts": {
     "total": 290,
     "components": 129,
@@ -4532,7 +4532,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "2eaa5cc33bb89ee1f944de096c0617751a42590015f8b2fb66a91b0367b79eda",
+      "sha256": "257e36e4ef2af8d6c527807ab5d6d1614c59628fa878bb359969e90ec91e661a",
       "exports": [
         "AssistantMessageComponent",
         "shouldHideThinkingBlock"
@@ -7709,6 +7709,7 @@
       "testCandidates": [
         "packages/coding-agent/test/codex-interaction-source.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/normal-work-question-matrix.test.ts",
         "packages/coding-agent/test/question-parity-4749.test.ts",
         "packages/coding-agent/test/remote-control/interaction-host.test.ts",
@@ -14379,6 +14380,7 @@
         "packages/coding-agent/test/mermaid-renderer.test.ts",
         "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
+        "packages/coding-agent/test/modes/components/assistant-message-outcomes.test.ts",
         "packages/coding-agent/test/modes/components/session-selector-readability.test.ts",
         "packages/coding-agent/test/modes/controllers/btw-controller.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-compact.test.ts",

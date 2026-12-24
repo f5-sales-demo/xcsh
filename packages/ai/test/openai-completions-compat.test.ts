@@ -381,7 +381,7 @@ describe("kimi model detection via detectCompat", () => {
 		expect(compat.requiresAssistantContentForToolCalls).toBe(true);
 	});
 
-	it("projects malformed tool calls as retry guidance while preserving valid calls", () => {
+	it("scopes malformed tool recovery to the next request while preserving valid calls", () => {
 		const model: Model<"openai-completions"> = {
 			...getBundledModel("openai", "gpt-4o-mini"),
 			id: "abliterated-model-large-flash-v2",
@@ -412,6 +412,7 @@ describe("kimi model detection via detectCompat", () => {
 			timestamp: 1,
 		};
 		const context: Context = {
+			systemPrompt: "Act on the fixture.",
 			messages: [
 				assistant,
 				{
@@ -435,9 +436,10 @@ describe("kimi model detection via detectCompat", () => {
 		const original = structuredClone(context);
 		const projected = convertMessages(model, context, detectCompat(model));
 		expect(projected).toEqual([
+			{ role: "system", content: expect.stringMatching(/^Act on the fixture\.[\s\S]+malformed tool invocation/) },
 			expect.objectContaining({
 				role: "assistant",
-				content: expect.stringContaining("malformed tool name"),
+				content: "Checking the fixtures.",
 				tool_calls: [
 					expect.objectContaining({
 						id: "valid",
@@ -455,17 +457,29 @@ describe("kimi model detection via detectCompat", () => {
 		const malformedOnly = convertMessages(
 			model,
 			{
-				messages: [
-					{ ...assistant, content: assistant.content.slice(0, 2) },
-					context.messages[1],
-					{ role: "user", content: "Try again", timestamp: 4 },
-				],
+				messages: [{ ...assistant, content: [assistant.content[1]] }, context.messages[1]],
 			},
 			{ ...detectCompat(model), requiresAssistantAfterToolResult: true },
 		);
 		expect(malformedOnly).toEqual([
-			{ role: "assistant", content: expect.stringContaining("malformed tool name") },
-			{ role: "user", content: "Try again" },
+			{ role: "system", content: expect.stringContaining("malformed tool invocation") },
+		]);
+
+		const recovered = convertMessages(
+			model,
+			{
+				...context,
+				messages: [
+					...context.messages,
+					{ ...assistant, content: [{ type: "text", text: "The fixture was read." }], stopReason: "stop" },
+				],
+			},
+			detectCompat(model),
+		);
+		expect(recovered).toEqual([
+			{ role: "system", content: "Act on the fixture." },
+			...projected.slice(1),
+			{ role: "assistant", content: "The fixture was read." },
 		]);
 	});
 

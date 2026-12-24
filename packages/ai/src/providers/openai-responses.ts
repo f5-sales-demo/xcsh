@@ -590,11 +590,10 @@ export function buildParams(
 				parameters: search.parameters,
 			} as OpenAITool);
 		}
-		if (!hasCodexInteractionDefaults && options?.toolChoice) {
-			params.tool_choice = mapToOpenAIResponsesToolChoice(options.toolChoice);
-		}
+		const choice = mapToOpenAIResponsesToolChoice(options?.toolChoice);
+		if (!hasCodexInteractionDefaults || typeof choice === "object") params.tool_choice = choice;
 	}
-	if (hasCodexInteractionDefaults) params.tool_choice = "auto";
+	if (hasCodexInteractionDefaults) params.tool_choice ??= "auto";
 	if (model.supportsParallelToolCalls !== undefined) {
 		params.parallel_tool_calls = model.supportsParallelToolCalls;
 	}
