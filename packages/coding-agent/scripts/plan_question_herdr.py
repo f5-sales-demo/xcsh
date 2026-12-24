@@ -12,7 +12,9 @@ import shlex
 import tempfile
 import threading
 import time
+from functools import partial
 from pathlib import Path
+from typing import TypedDict, cast
 
 from ai_assistant_herdr import (
     FixtureHandler,
@@ -30,7 +32,52 @@ MODELS = ("gpt-6-luna", "gpt-5.6-terra", "gpt-6.2-sol")
 TOOL = "request_user_input"
 CALL = "call_fixture_choices"
 PROMPT = "Plan the synthetic report."
-QUESTIONS = [
+
+
+class Option(TypedDict):
+    """One available picker choice."""
+
+    label: str
+    description: str
+
+
+class Question(TypedDict):
+    """Wire arguments for one blocking question."""
+
+    id: str
+    header: str
+    question: str
+    options: list[Option]
+
+
+class ResponseInput(TypedDict, total=False):
+    """Fields examined on the provider's transcript items."""
+
+    role: str
+    type: str
+    content: list[dict[str, str]]
+    call_id: str
+    output: str
+
+
+class ProviderRequest(TypedDict):
+    """Fields used to verify composition and exact tool choice."""
+
+    tools: list[dict[str, str]]
+    tool_choice: dict[str, str]
+    input: list[ResponseInput]
+
+
+class QuestionFixture(FixtureServer):
+    """Capture the requests for this fixture."""
+
+    def __init__(self, root: Path) -> None:
+        """Bind the HTTPS provider to one disposable profile."""
+        self.requests: list[ProviderRequest] = []
+        super().__init__(root, QuestionResponses)
+
+
+QUESTIONS: list[Question] = [
     {
         "id": field.lower(),
         "header": field,
@@ -107,10 +154,13 @@ class QuestionResponses(FixtureHandler):
         if self.path != "/v1/responses":
             self.reply(404, b"{}")
             return
-        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        with self.server.lock:
-            self.server.posts.append((self.path, request))
-            number = len(self.server.posts)
+        request: ProviderRequest = json.loads(
+            self.rfile.read(int(self.headers["Content-Length"]))
+        )
+        server = cast("QuestionFixture", self.server)
+        with server.lock:
+            server.requests.append(request)
+            number = len(server.requests)
         if number > 3:
             self.reply(400, b"{}")
             return
@@ -170,7 +220,7 @@ class QuestionResponses(FixtureHandler):
             )
 
 
-def launch(pane: str, root: Path, executable: Path, fixture: FixtureServer) -> None:
+def launch(pane: str, root: Path, executable: Path, fixture: QuestionFixture) -> None:
     """Bind the isolated session and its synthetic model receipts to loopback."""
     agent = root / "agent"
     agent.mkdir()
@@ -263,7 +313,7 @@ def launch(pane: str, root: Path, executable: Path, fixture: FixtureServer) -> N
     herdr("pane", "run", pane, f"/bin/sh {shlex.quote(str(script))}")
 
 
-def replay(pane: str, root: Path, executable: Path, fixture: FixtureServer) -> None:
+def replay(pane: str, root: Path, executable: Path, fixture: QuestionFixture) -> None:
     """Answer through the picker and correlate the proposal with the same turn."""
     launch(pane, root, executable, fixture)
     wait_for(
@@ -277,7 +327,7 @@ def replay(pane: str, root: Path, executable: Path, fixture: FixtureServer) -> N
     )
 
     with fixture.lock:
-        requests = [request for _, request in fixture.posts]
+        requests = fixture.requests.copy()
     assert len(requests) == 2, "The picker must follow exactly one correction"
     first, correction = requests
     assert TOOL in {tool.get("name") for tool in first["tools"]}
@@ -288,9 +338,12 @@ def replay(pane: str, root: Path, executable: Path, fixture: FixtureServer) -> N
         for item in correction["input"]
     ), "The correction must receive the original prose as assistant context"
 
+    def question_visible(position: int) -> bool:
+        return f"{position} of 3" in screen(pane)
+
     for position, choice in enumerate(("down", None, "down"), start=1):
         wait_for(
-            lambda position=position: f"{position} of 3" in screen(pane),
+            partial(question_visible, position),
             8,
             f"Question {position} did not appear",
         )
@@ -304,10 +357,10 @@ def replay(pane: str, root: Path, executable: Path, fixture: FixtureServer) -> N
     )
 
     with fixture.lock:
-        assert len(fixture.posts) == 3, (
+        assert len(fixture.requests) == 3, (
             "The picker must continue the original turn once"
         )
-        continuation = fixture.posts[2][1]
+        continuation = fixture.requests[2]
     outputs = [
         item
         for item in continuation["input"]
@@ -339,10 +392,7 @@ def main() -> None:
     version = executable_version(executable)
     with (
         tempfile.TemporaryDirectory(prefix="xcsh-plan-question-") as temporary,
-        FixtureServer(
-            Path(temporary),
-            QuestionResponses,
-        ) as fixture,
+        QuestionFixture(Path(temporary)) as fixture,
     ):
         root = Path(temporary)
         (root / ".zshrc").write_text(
@@ -382,7 +432,7 @@ def main() -> None:
             replay(pane, root, executable, fixture)
         except AssertionError as error:
             message = (
-                f"{error} ({len(fixture.posts)} provider requests)\n{screen(pane)}"
+                f"{error} ({len(fixture.requests)} provider requests)\n{screen(pane)}"
             )
             raise AssertionError(message) from error
         finally:
