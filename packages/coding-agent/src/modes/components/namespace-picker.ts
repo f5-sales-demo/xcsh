@@ -96,19 +96,18 @@ export class NamespacePicker extends Container {
 			width,
 			this.rows(),
 			"Session namespace",
-			this.current ? `Current: ${this.current}` : "",
+			this.current && this.current !== result ? `Current: ${this.current}` : "",
 			this.#search.render(inner, "Search namespaces: "),
 			guidance
 				? [selectorProse(guidance, "muted")]
 				: matches.map(name => selectorRow([name], [inner - 2], group === "results" && name === result)),
 			details,
 			selectorPickerHints(
-				group === "results" ? (result ? "use namespace" : undefined) : action ? "select" : undefined,
+				group === "results" ? (result ? "use namespace" : undefined) : action && actionLabels[action].toLowerCase(),
 				actions.length > 0,
 				this.#search.getValue() ? "clear search" : "back",
 			),
 			{
-				bodyHeading: "Namespaces",
 				detailPager: this.#details,
 				selectedBodyIndex: result === undefined ? undefined : matches.indexOf(result),
 				actions: actions.map(id =>

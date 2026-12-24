@@ -76,7 +76,7 @@ async function restoreFile(filePath: string, snapshot: FileSnapshot): Promise<vo
 export async function commitLiteLLMLogin(options: CommitLiteLLMLoginOptions): Promise<void> {
 	const { modelsPath, configPath, credentials, probe, choice, session } = options;
 	const modelsSnapshot = captureFile(modelsPath);
-	const configSnapshot = captureFile(configPath);
+	const configSnapshot = options.connectionOnly ? undefined : captureFile(configPath);
 	const previousModel = session.model;
 	const previousThinkingLevel = session.thinkingLevel;
 	const previousModelRoles = Object.fromEntries(
@@ -111,11 +111,21 @@ export async function commitLiteLLMLogin(options: CommitLiteLLMLoginOptions): Pr
 			[configPath, configSnapshot],
 			[modelsPath, modelsSnapshot],
 		] as const) {
+			if (!snapshot) continue;
 			try {
 				await restoreFile(filePath, snapshot);
 			} catch (rollbackError) {
 				rollbackErrors.push(rollbackError);
 			}
+		}
+
+		if (options.connectionOnly) {
+			if (rollbackErrors.length)
+				throw new AggregateError(
+					[error, ...rollbackErrors],
+					"LiteLLM connection save failed and rollback was incomplete",
+				);
+			throw error;
 		}
 
 		try {

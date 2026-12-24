@@ -115,16 +115,17 @@ export class ContextPicker extends Container {
 		const commands: PickerCommand[] = ["create", "manage"];
 		if (query) commands.push("clear");
 		if (profile?.available) commands.push("actions");
+		const recovery = profile && !profile.available ? "manage" : undefined;
 		if (!ids.length && this.#selection.state.group === "results") {
 			this.#selection = new SelectorGroupSelection({ group: "actions", action: query ? "clear" : "create" });
 		}
-		return { profiles, ids, profile, commands };
+		return { profiles, ids, profile, commands, recovery };
 	}
 
 	override render(width: number): string[] {
 		const height = this.rows();
 		const inner = selectorFrameContentWidth(width);
-		const { profiles, ids, profile, commands } = this.#view();
+		const { profiles, ids, profile, commands, recovery } = this.#view();
 		const command = this.#selection.action(commands);
 		const profileFocused = this.#selection.state.group === "results";
 		if (width < 4 || height < 4) {
@@ -148,7 +149,12 @@ export class ContextPicker extends Container {
 			"",
 			[...this.#search.render(inner, "Search: "), ...warnings],
 			body.length ? body : [selectorProse(this.#search.getValue() ? "No matches" : "No saved profiles", "muted")],
-			profile ? profile.details : [],
+			profile
+				? [
+						...(recovery ? ["Press Tab and choose Manage profiles to repair this connection."] : []),
+						...profile.details,
+					]
+				: [],
 			selectorPickerHints(primary, commands.length > 0, this.#search.getValue() ? "clear search" : "close"),
 			{
 				bodyHeading: "Saved profiles",

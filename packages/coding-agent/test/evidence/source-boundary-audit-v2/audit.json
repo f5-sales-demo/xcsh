@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "1921f8873c286e69e82c4b03b6703f530105a17e",
-  "fingerprint": "7c921bdee2e757e25148c2dda87f4ccfb0dd04c108480cc2a9b550e14cad1b05",
+  "revision": "9c18316e761914f98fe329a9d0c1755f159a8f7e",
+  "fingerprint": "fde3d821196c674f7b0978cbfc802ee7c33d94d6a849d2038909cd72f3089b77",
   "counts": {
     "total": 282,
     "components": 123,
@@ -4625,7 +4625,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "connections",
-      "sha256": "ec9caadc4e42e10097d92362c5b6b90bc419fc919ac1ac65ac03e03624953295",
+      "sha256": "8d4440238a3360745c6e132e88d39ccbd4d10a6c1774bac0b730d9ee611f5703",
       "exports": [
         "ContextInput",
         "ContextMenu",
@@ -6247,7 +6247,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "824101dacf3d2da0ae19daf102bb6ede177a354814830493a811f4723993bbb1",
+      "sha256": "db930d72aca3a000b4d69bbd0fdd9d64a5cdad0e4706801fbc518b2c72c47a76",
       "exports": [
         "ManagedTenantChoice",
         "ManagedTenantPicker"
@@ -6292,8 +6292,9 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "8bcd0729862a83f8d271f79cc2b74a4fd6930c175e20b5f2a2390767f53e3d3e",
+      "sha256": "1ead3d0a5c86be7518cf431cd8941c058099b6501b950274730825c695aa100c",
       "exports": [
+        "FamilyPickerPosition",
         "ModelFamilySelectorComponent"
       ],
       "interactionSignals": [
@@ -6355,6 +6356,7 @@
         "packages/coding-agent/test/model-selector-registry-integration.test.ts",
         "packages/coding-agent/test/model-selector-role-badge-thinking.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-model-selection.test.ts",
+        "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/provider-selector-layout.test.ts",
         "packages/coding-agent/test/scripts/bun-test-guarded.test.ts"
       ],
@@ -6365,7 +6367,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "bae8fdc1e400a59f048cdd77f8a697e6b40d99099502c1d2c14ab817891c58cb",
+      "sha256": "df143fdc58e69f6952bf8010cd175f75c2044c07024eb8919f2cfe370a3e2ece",
       "exports": [
         "NamespacePicker",
         "NamespacePickerChoice",
@@ -6387,7 +6389,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "7f679a42b233d21f78544de90eecceb1d6bdb114040cfa7bc5ccca7e57e7c1d6",
+      "sha256": "adf666947dd84b3f96b33d520116803c5a3ed39885f395b49e29485572393965",
       "exports": [
         "OAuthSelectorComponent"
       ],
@@ -7610,7 +7612,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "fa4acb5af8b03f67ef34d5d5193d4a4f75a60c66641c8a79ecdc851ed2dbcd66",
+      "sha256": "19af564fa0028dfd44a5e3331f0b2aaacb59988ac700809cc4a987c4a821f8a2",
       "exports": [
         "ConnectionChoiceComponent",
         "ConnectionInputComponent",
@@ -9227,7 +9229,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "foundation",
-      "sha256": "227c9bac911d24bb72cde972ae49426bcf91429e8cdfdce130b7979f08d79e9a",
+      "sha256": "451e2cac93ce522e6c860816006d2375d7731dc77fd56900b29c9962d346953e",
       "exports": [
         "commitLiteLLMLogin"
       ],
@@ -9386,7 +9388,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "7d3cc1be00ae974a4560a66c2130f24b48b6ebea57c27ee6aaeb4ee6a81e5152",
+      "sha256": "816672001dfdd7a988c2bdffd5c52d28371117cb9d5149e3c9e70687ed7d13f0",
       "exports": [
         "SelectorController"
       ],
@@ -13411,6 +13413,7 @@
         "packages/coding-agent/test/marketplace/recommended.test.ts",
         "packages/coding-agent/test/media-schema.test.ts",
         "packages/coding-agent/test/memories-runtime.test.ts",
+        "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/model-registry-runtime-cleanup.test.ts",
         "packages/coding-agent/test/model-registry-runtime-provider.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
@@ -14037,6 +14040,7 @@
         "packages/coding-agent/test/memories/isolation.test.ts",
         "packages/coding-agent/test/mermaid-cache.test.ts",
         "packages/coding-agent/test/mermaid-renderer.test.ts",
+        "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
         "packages/coding-agent/test/modes/components/session-selector-readability.test.ts",
         "packages/coding-agent/test/modes/controllers/btw-controller.test.ts",
@@ -19867,6 +19871,7 @@
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/marketplace/discovery.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
+        "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/model-registry-runtime-provider.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
         "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
@@ -20040,6 +20045,7 @@
         "packages/coding-agent/test/e2e/extension-e2e.test.ts",
         "packages/coding-agent/test/extension-dashboard.test.ts",
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
+        "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/modes/components/session-selector-mouse.test.ts",
         "packages/coding-agent/test/modes/components/tree-selector-navigation.test.ts",
         "packages/coding-agent/test/modes/components/user-message-selector-navigation.test.ts",

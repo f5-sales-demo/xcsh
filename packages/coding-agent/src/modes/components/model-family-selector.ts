@@ -1,4 +1,12 @@
-import { Container, Input, matchesKey, type TUI } from "@f5-sales-demo/pi-tui";
+import {
+	Container,
+	Input,
+	isKeyRepeat,
+	matchesKey,
+	type SgrMouseEvent,
+	type TUI,
+	visibleWidth,
+} from "@f5-sales-demo/pi-tui";
 import {
 	completeFamilyReview,
 	getModelFamilyDefinition,
@@ -6,6 +14,7 @@ import {
 	type listModelFamilyProviders,
 	MODEL_FAMILIES,
 	type ModelFamilyId,
+	type ModelFamilyPickerState,
 	type ModelFamilyReview,
 	modelSelector,
 } from "../../routing/model-families";
@@ -24,20 +33,34 @@ import {
 } from "./selector-frame";
 
 type Providers = ReturnType<typeof listModelFamilyProviders>;
-const actionLabels = { refresh: "Refresh qualified routes", login: "Open /login" } as const;
+const actionLabels = { refresh: "Refresh provider catalog", login: "Open /login" } as const;
 type FamilyAction = keyof typeof actionLabels;
+type Recovery = NonNullable<ModelFamilyPickerState["recovery"]>;
+const recoveryLabels: Record<Recovery["kind"], string> = {
+	login: "Login Required",
+	checking: "Checking catalog",
+	refresh: "Refresh catalog",
+	unqualified: "No approved route",
+};
+
+export interface FamilyPickerPosition {
+	query: string;
+	cursor: number;
+	family?: ModelFamilyId;
+}
 
 interface FamilySelectorOptions {
 	providers: () => Providers;
 	initialProvider?: string;
+	position?: FamilyPickerPosition;
 	scope: readonly string[];
 	scopeUnavailable?: boolean;
 	getStatus: AgentSession["getModelPickerStatus"];
-	inspect: (id: ModelFamilyId) => ModelFamilyReview;
+	inspect: (id: ModelFamilyId) => ModelFamilyPickerState;
 	prepare: (id: ModelFamilyId) => Promise<ModelFamilyReview>;
 	apply: (id: ModelFamilyId, review: ModelFamilyReview) => Promise<void>;
-	refresh: () => Promise<void>;
-	onLogin: () => void;
+	refresh: (id: ModelFamilyId) => Promise<void>;
+	onLogin: (position: FamilyPickerPosition, provider?: string) => void;
 	onCancel: () => void;
 }
 
@@ -53,11 +76,13 @@ export class ModelFamilySelectorComponent extends Container {
 	#search = new Input();
 	#details = new SelectorDetailPager();
 	#selection: SelectorGroupSelection<ModelFamilyId, FamilyAction>;
-	#displayed?: { id: ModelFamilyId; review: ModelFamilyReview };
+	#displayed?: { id: ModelFamilyId } & ModelFamilyPickerState;
 	#verified?: { id: ModelFamilyId; catalog: ModelFamilyReview; review: ModelFamilyReview };
+	#hitRows = new Map<number, { id: ModelFamilyId; recovery?: Recovery }>();
 	#message?: string;
 	#pending = false;
 	#closed = false;
+	readonly inlineMouseTracking = true;
 
 	get focused(): boolean {
 		return this.#search.focused;
@@ -77,29 +102,40 @@ export class ModelFamilySelectorComponent extends Container {
 		const families = providers.flatMap(provider => provider.families);
 		const preferred = providers.find(provider => provider.id === options.initialProvider);
 		const candidates = preferred?.families ?? families;
+		if (options.position) {
+			this.#search.setValue(options.position.query);
+			this.#search.setCursorPosition(options.position.cursor);
+		}
 		const result =
+			options.position?.family ??
 			[status.family, status.savedFamily].find(
 				(id): id is ModelFamilyId => isModelFamilyId(id) && candidates.includes(id),
 			) ??
-			candidates.find(id => completeFamilyReview(options.inspect(id))) ??
+			candidates.find(id => completeFamilyReview(options.inspect(id).review)) ??
 			candidates[0];
 		this.#selection = new SelectorGroupSelection({ group: result ? "results" : "actions", result });
 	}
 
 	#view() {
 		const query = this.#search.getValue().trim().toLowerCase();
-		const groups = this.options.providers().map(provider => ({
-			...provider,
-			families: provider.families.filter(id =>
-				`${provider.label} ${MODEL_FAMILIES[id].name}`.toLowerCase().includes(query),
-			),
-		}));
-		const ids = groups.flatMap(provider => provider.families);
-		const actions: FamilyAction[] = groups.length ? ["login", "refresh"] : ["login"];
-		return { groups, ids, actions };
+		const groups = this.options
+			.providers()
+			.map(provider => ({
+				...provider,
+				visible: provider.families.filter(id =>
+					`${provider.label} ${MODEL_FAMILIES[id].name}`.toLowerCase().includes(query),
+				),
+			}))
+			.filter(provider => provider.visible.length > 0);
+		const ids = groups.flatMap(provider => provider.visible);
+		const id = this.#selection.result(ids);
+		const state = id ? this.options.inspect(id) : undefined;
+		const actions: FamilyAction[] = state && !state.recovery ? ["login", "refresh"] : ["login"];
+		return { groups, ids, id, state, actions } as const;
 	}
 
 	override render(width: number): string[] {
+		this.#hitRows.clear();
 		const { scope, scopeUnavailable } = this.options;
 		const height = Math.max(7, (this.tui.terminal?.rows ?? 24) - 2);
 		const inner = selectorFrameContentWidth(width);
@@ -129,52 +165,92 @@ export class ModelFamilySelectorComponent extends Container {
 			);
 		}
 
-		const { groups, ids, actions } = this.#view();
+		const { groups, ids, id, state, actions } = this.#view();
 		if (!ids.length) this.#selection.focusActions();
-		const id = this.#selection.result(ids);
 		const inResults = this.#selection.state.group === "results";
 		const selectedAction = this.#selection.action(actions);
-		const catalog = id && this.options.inspect(id);
+		const catalog = state?.review;
 		const review =
 			id &&
 			catalog &&
 			this.#verified?.id === id &&
-			sameAssignments(this.#verified.catalog, catalog) &&
-			!catalog.error
+			!catalog.error &&
+			sameAssignments(this.#verified.catalog, catalog)
 				? this.#verified.review
 				: catalog;
-		this.#displayed = id && review ? { id, review } : undefined;
-		let selectedBodyIndex: number | undefined;
-		let selectedBodyStartIndex: number | undefined;
-		const body: SelectorFrameLine[] = [];
+		const recovery = state?.recovery;
+		this.#displayed = id && review ? { id, review, recovery } : undefined;
+		const labels = new Map<ModelFamilyId, string>();
 		for (const provider of groups) {
-			if (!provider.families.length) continue;
-			const start = body.length;
-			body.push(selectorProse(provider.label, "muted"));
-			for (const family of provider.families) {
-				if (family === id) {
-					selectedBodyIndex = body.length;
-					selectedBodyStartIndex = start;
-				}
-				const blocked = family === id ? review?.error : this.options.inspect(family).error;
-				body.push(
-					selectorRow(
-						[`${MODEL_FAMILIES[family].name}${blocked ? " · Unavailable" : ""}`],
-						[inner - 2],
-						inResults && family === id,
-						blocked ? "muted" : "text",
-					),
+			for (const family of provider.visible) {
+				const definition = MODEL_FAMILIES[family];
+				labels.set(
+					family,
+					provider.subscription || definition.name === provider.label ? provider.label : definition.name,
 				);
 			}
 		}
-		if (!body.length)
+		const names = [...labels.values()];
+		const body: SelectorFrameLine[] = [];
+		const hits = new Map<number, { id: ModelFamilyId; recovery?: Recovery }>();
+		let selectedBodyIndex: number | undefined;
+		let selectedBodyStartIndex: number | undefined;
+		let selectedLabel: string | undefined;
+		for (const provider of groups) {
+			const start = body.length;
+			const heading = provider.visible.length > 1;
+			if (heading) body.push(selectorProse(provider.label, "muted"));
+			for (const family of provider.visible) {
+				const blocked = family === id ? recovery : this.options.inspect(family).recovery;
+				const name = labels.get(family)!;
+				const label = names.indexOf(name) === names.lastIndexOf(name) ? name : `${name} · ${provider.label}`;
+				const suffix = blocked ? recoveryLabels[blocked.kind] : undefined;
+				const rowLabel = suffix ? `${label} · ${suffix}` : label;
+				const narrow = visibleWidth(rowLabel) > inner - 2;
+				if (family === id) {
+					selectedBodyIndex = body.length;
+					selectedBodyStartIndex = heading ? start : undefined;
+					if (narrow) selectedLabel = rowLabel;
+				}
+				hits.set(body.length, { id: family, recovery: blocked });
+				const focused = inResults && family === id;
+				if (suffix && narrow && visibleWidth(suffix) < inner - 5) {
+					body.push(
+						selectorRow(
+							[label, suffix],
+							[inner - 4 - visibleWidth(suffix), visibleWidth(suffix)],
+							focused,
+							"muted",
+						),
+					);
+				} else {
+					body.push(selectorRow([rowLabel], [inner - 2], focused, blocked ? "muted" : "text"));
+				}
+			}
+		}
+		if (!body.length) {
 			body.push(
-				selectorProse(groups.length ? "No matching families." : "Connect a provider to choose a model family."),
+				selectorProse(
+					this.#search.getValue() ? "No matching families." : "No families match your provider settings.",
+				),
 			);
+		}
 		const details = [
-			...(this.#message ? [this.#message] : status.pending ? ["Model family change pending"] : []),
+			...(this.#message && this.#message !== review?.error
+				? [this.#message]
+				: status.pending
+					? ["Model family change pending"]
+					: []),
+			...(selectedLabel ? [selectedLabel] : []),
 			...(id && review ? this.#assignmentDetails(id, review) : []),
 		];
+		let primary: string | undefined;
+		if (!this.#pending) {
+			if (!inResults && selectedAction) primary = actionLabels[selectedAction];
+			else if (recovery?.kind === "login") primary = "sign in";
+			else if (recovery?.kind === "refresh" || recovery?.kind === "unqualified") primary = "refresh catalog";
+			else if (review && completeFamilyReview(review)) primary = "apply and save";
+		}
 		return selectorFrame(
 			width,
 			height,
@@ -184,13 +260,7 @@ export class ModelFamilySelectorComponent extends Container {
 			body,
 			details,
 			selectorPickerHints(
-				this.#pending
-					? undefined
-					: !inResults
-						? "select"
-						: review && completeFamilyReview(review)
-							? "apply and save"
-							: undefined,
+				primary,
 				actions.length > 0,
 				this.#search.getValue() ? "clear search" : this.options.initialProvider ? "back" : "close",
 			),
@@ -199,7 +269,11 @@ export class ModelFamilySelectorComponent extends Container {
 				selectedBodyStartIndex,
 				selectedDetail: "provided",
 				detailPager: this.#details,
-				actions: actions.map(action =>
+				onBodyLine: (row, index) => {
+					const hit = hits.get(index);
+					if (hit) this.#hitRows.set(row, hit);
+				},
+				actions: (height >= 14 || !inResults ? actions : []).map(action =>
 					selectorRow([actionLabels[action]], [inner - 2], !inResults && action === selectedAction),
 				),
 			},
@@ -208,15 +282,20 @@ export class ModelFamilySelectorComponent extends Container {
 
 	#assignmentDetails(id: ModelFamilyId, review: ModelFamilyReview): string[] {
 		const { tierLabels } = getModelFamilyDefinition(id);
-		const assignment = (tier: (typeof MODEL_FAMILY_TIERS)[number] | "plan", model: ModelFamilyReview["plan"]) => {
+		const assignment = (
+			tier: (typeof MODEL_FAMILY_TIERS)[number] | "plan",
+			model: NonNullable<ModelFamilyReview["plan"]>,
+		) => {
 			const name = tier === "plan" ? "Plan" : (tierLabels?.[tier] ?? tier[0].toUpperCase() + tier.slice(1));
 			const fallback = review.fallback?.includes(tier) ? " · Uses default" : "";
-			const route = model ? `${modelSelector(model)} · ${model.api}` : "No qualified route";
-			return `${name}${fallback} · ${route}`;
+			return `${name}${fallback} · ${modelSelector(model)} · ${model.api}`;
 		};
 		return [
 			...(review.error ? [review.error] : []),
-			...(["balanced", "utility", "frontier"] as const).map(tier => assignment(tier, review.models[tier])),
+			...(["balanced", "utility", "frontier"] as const).flatMap(tier => {
+				const model = review.models[tier];
+				return model ? [assignment(tier, model)] : [];
+			}),
 			...(review.plan && (!sameModelRoute(review.plan, review.models.frontier) || review.fallback?.includes("plan"))
 				? [assignment("plan", review.plan)]
 				: []),
@@ -236,7 +315,7 @@ export class ModelFamilySelectorComponent extends Container {
 				return;
 			}
 			if (!sameAssignments(displayed, review)) {
-				this.#verified = { id, catalog: this.options.inspect(id), review };
+				this.#verified = { id, catalog: this.options.inspect(id).review, review };
 				this.#message = "Assignments changed. Check the updated routes before applying.";
 				return;
 			}
@@ -246,34 +325,81 @@ export class ModelFamilySelectorComponent extends Container {
 			this.#verified = undefined;
 			this.#message = error instanceof Error ? error.message : "Could not verify the connection.";
 		} finally {
+			this.#hitRows.clear();
+			this.#displayed = undefined;
 			this.#pending = false;
 			this.tui.requestRender();
 		}
 	}
 
-	async #refresh(): Promise<void> {
+	async #refresh(id: ModelFamilyId): Promise<void> {
 		this.#pending = true;
-		this.#message = "Refreshing qualified routes…";
+		this.#message = "Refreshing provider catalog…";
 		this.tui.requestRender();
 		try {
-			await this.options.refresh();
-			this.#message = "Routes refreshed.";
+			await this.options.refresh(id);
+			this.#message = undefined;
 		} catch {
-			this.#message = "Could not refresh the routes. Check the connection in /login.";
+			this.#message = "Could not refresh the provider catalog. Press Enter to retry.";
 		} finally {
+			this.#hitRows.clear();
+			this.#displayed = undefined;
 			this.#verified = undefined;
 			this.#pending = false;
 			this.tui.requestRender();
 		}
 	}
 
+	#login(family?: ModelFamilyId, provider?: string): void {
+		this.#closed = true;
+		this.options.onLogin(
+			{
+				query: this.#search.getValue(),
+				cursor: this.#search.getCursorPosition(),
+				family,
+			},
+			provider,
+		);
+	}
+
+	#recover(id: ModelFamilyId, recovery: Recovery): void {
+		const current = this.options.inspect(id).recovery;
+		if (current?.kind !== recovery.kind || current.provider !== recovery.provider) return;
+		if (recovery.kind === "login") this.#login(id, recovery.provider);
+		if (recovery.kind === "refresh" || recovery.kind === "unqualified") void this.#refresh(id);
+	}
+
+	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
+		if (
+			this.#closed ||
+			this.#pending ||
+			!event.leftClick ||
+			col <= 0 ||
+			col >= Math.min(100, this.tui.terminal.columns) - 1
+		)
+			return;
+		const hit = this.#hitRows.get(row);
+		if (!hit || !this.#view().ids.includes(hit.id)) return;
+		this.#selection.selectResult(hit.id);
+		this.#clearSelectionRender();
+		if (hit.recovery) this.#recover(hit.id, hit.recovery);
+		this.tui.requestRender();
+	}
+
+	#clearSelectionRender(): void {
+		this.#displayed = undefined;
+		this.#hitRows.clear();
+		this.#message = undefined;
+	}
+
 	handleInput(data: string): void {
-		if (this.#closed || this.#pending) return;
-		const { ids, actions } = this.#view();
+		if (this.#closed || this.#pending || (matchesSelectorKey(data, "confirm") && isKeyRepeat(data))) return;
+		const { ids, id, actions } = this.#view();
 		if (matchesSelectorKey(data, "cancel")) {
 			if (this.#search.getValue()) {
 				this.#search.setValue("");
 				this.#selection.focusResults();
+				this.#clearSelectionRender();
 			} else {
 				this.#closed = true;
 				this.options.onCancel();
@@ -285,25 +411,27 @@ export class ModelFamilySelectorComponent extends Container {
 				return;
 			}
 			if (this.#selection.handleInput(data, ids, actions)) {
-				this.#message = undefined;
+				this.#clearSelectionRender();
 			} else if (matchesSelectorKey(data, "confirm") || matchesKey(data, "ctrl+l")) {
-				if (
-					matchesKey(data, "ctrl+l") ||
-					(this.#selection.state.group === "actions" && this.#selection.action(actions) === "login")
-				) {
-					this.#closed = true;
-					this.options.onLogin();
-				} else if (this.#selection.state.group === "actions") {
-					void this.#refresh();
+				const action = this.#selection.state.group === "actions" ? this.#selection.action(actions) : undefined;
+				if (matchesKey(data, "ctrl+l") || action === "login") {
+					this.#login(id);
+				} else if (action === "refresh" && id) {
+					void this.#refresh(id);
 				} else {
 					const displayed = this.#displayed;
-					if (displayed && displayed.id === this.#selection.result(ids) && completeFamilyReview(displayed.review))
-						void this.#apply(displayed.id, displayed.review);
+					if (displayed && displayed.id === id) {
+						if (displayed.recovery) this.#recover(id, displayed.recovery);
+						else if (completeFamilyReview(displayed.review)) void this.#apply(id, displayed.review);
+					}
 				}
 			} else {
 				const previous = this.#search.getValue();
 				this.#search.handleInput(data);
-				if (this.#search.getValue() !== previous) this.#selection.focusResults();
+				if (this.#search.getValue() !== previous) {
+					this.#selection.focusResults();
+					this.#clearSelectionRender();
+				}
 			}
 		}
 		this.tui.requestRender();

@@ -1,4 +1,4 @@
-import { Container, Input } from "@f5-sales-demo/pi-tui";
+import { Container, Input, isKeyRepeat, visibleWidth } from "@f5-sales-demo/pi-tui";
 import type { ProviderAccessState } from "../../config/model-registry";
 import { theme } from "../../modes/theme/theme";
 import { matchesSelectCancel } from "../../modes/utils/keybinding-matchers";
@@ -292,13 +292,26 @@ export class OAuthSelectorComponent extends Container {
 		return this.#canManage(provider) && !!this.#onChooseModel && !!this.#canChooseModel?.(provider.id);
 	}
 
+	#requiresReconnect(provider: LoginOption): boolean {
+		return (
+			this.#mode === "login" &&
+			(this.#getCombinedAccess(provider)?.status === "reauth-required" ||
+				this.#providerIds(provider).some(id => this.#authState.get(id) === "invalid"))
+		);
+	}
+
 	#view() {
 		const ids = this.#filteredProviders.map(provider => provider.id);
 		const id = this.#selection.result(ids);
 		const provider = this.#filteredProviders.find(option => option.id === id);
 		const actions: ProviderAction[] = [];
 		if (this.#mode === "login" && !this.#catalogMode) actions.push("add");
-		if (provider?.available && provider.action !== "manage-only" && this.#canManage(provider)) {
+		if (
+			provider?.available &&
+			provider.action !== "manage-only" &&
+			this.#canManage(provider) &&
+			!this.#requiresReconnect(provider)
+		) {
 			const subscription = providerPresentation(provider.id).access === "Subscription";
 			actions.push(subscription ? "reconnect" : "edit");
 		}
@@ -317,8 +330,11 @@ export class OAuthSelectorComponent extends Container {
 		const inResults = this.#selection.state.group === "results";
 		const action = this.#selection.action(actions);
 		const presentation = provider && providerPresentation(provider.id);
-		const canOpen = provider && this.#canOpenModels(provider);
+		const canReconnect =
+			provider?.available && provider.action !== "manage-only" && this.#requiresReconnect(provider);
+		const canOpen = provider && !canReconnect && this.#canOpenModels(provider);
 		const canConnect = provider?.available && provider.action !== "manage-only" && !this.#canManage(provider);
+		const wide = inner >= 70;
 		const title =
 			this.#mode === "logout"
 				? "Disconnect a provider"
@@ -330,17 +346,21 @@ export class OAuthSelectorComponent extends Container {
 				? "select"
 				: this.#mode === "logout" && provider
 					? "disconnect"
-					: canOpen
-						? "choose family"
-						: canConnect
-							? "connect"
-							: undefined;
+					: canReconnect
+						? "reconnect"
+						: canOpen
+							? "choose family"
+							: canConnect
+								? "connect"
+								: undefined;
 		const details = [
 			...(this.#statusMessage ? [this.#statusMessage] : []),
 			...(provider
 				? [
-						`${provider.name} · ${presentation?.access}`,
-						this.#getStatusText(provider),
+						visibleWidth(provider.name) > (wide ? inner - 42 : inner - 20)
+							? `${provider.name} · ${presentation?.access}`
+							: undefined,
+						!wide && this.#getStatusText(provider),
 						this.#getCombinedAccess(provider)?.failureReason,
 						...(canOpen ? ["Choose a model family for this provider."] : []),
 						provider.description ?? presentation?.description,
@@ -352,7 +372,6 @@ export class OAuthSelectorComponent extends Container {
 		].filter((value): value is string => !!value);
 		const body = this.#filteredProviders.map(option => {
 			const access = providerPresentation(option.id).access;
-			const wide = inner >= 70;
 			return selectorRow(
 				wide ? [option.name, access, this.#getStatusText(option)] : [option.name, access],
 				wide ? [inner - 42, 16, 20] : [Math.max(1, inner - 20), 16],
@@ -411,6 +430,7 @@ export class OAuthSelectorComponent extends Container {
 			this.#statusMessage = undefined;
 			this.#updateList();
 		} else if (matchesSelectorKey(data, "confirm")) {
+			if (isKeyRepeat(data)) return;
 			const action = this.#selection.state.group === "actions" ? this.#selection.action(actions) : undefined;
 			if (action === "add") {
 				this.stopValidation();
@@ -418,14 +438,14 @@ export class OAuthSelectorComponent extends Container {
 				this.#allProviders = this.#catalogProviders;
 				this.#filterProviders(this.#searchInput.getValue());
 				this.#startValidation();
-			} else if (provider && !action && this.#canOpenModels(provider)) {
+			} else if (provider && !action && !this.#requiresReconnect(provider) && this.#canOpenModels(provider)) {
 				this.#dispatching = true;
 				this.stopValidation();
 				this.#onChooseModel?.(provider.id);
 			} else if (
 				provider?.available &&
 				provider.action !== "manage-only" &&
-				(action || this.#mode === "logout" || !this.#canManage(provider))
+				(action || this.#mode === "logout" || this.#requiresReconnect(provider) || !this.#canManage(provider))
 			) {
 				this.#dispatching = true;
 				this.stopValidation();
