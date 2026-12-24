@@ -14,6 +14,7 @@ import { SelectorController } from "../../../src/modes/controllers/selector-cont
 import { initTheme } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
 import type { AgentSession } from "../../../src/session/agent-session";
+import { signedOutVertexFamilyAccess } from "../../helpers/provider-selector-fixture";
 
 beforeAll(() => initTheme());
 
@@ -39,6 +40,7 @@ test("a launch scope is visible and read-only in the provider picker", () => {
 			scopedModels: [{ model }],
 			getModelPickerStatus: () => ({ launchModel: true, model, savedFamily: "none" }),
 			modelRegistry: {
+				vertexFamilyAccess: signedOutVertexFamilyAccess,
 				getProviderAccessState: () => ({ configured: false }),
 				getLiteLLMAnthropicMessagesRoute: () => undefined,
 				refreshProvider,
