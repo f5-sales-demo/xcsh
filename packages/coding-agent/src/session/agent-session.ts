@@ -4592,7 +4592,11 @@ export class AgentSession {
 			!this.#toolChoiceQueue.inspect().length
 				? consoleInventoryIntent(humanText, this.getInventoryCard(undefined, true))
 				: undefined;
-		if (direct && (!this.isStreaming || !options?.streamingBehavior)) {
+		if (
+			direct &&
+			(!this.isStreaming || !options?.streamingBehavior) &&
+			!(this.getPreparedTool(IAM_TOOL) && prepareIamIntent(humanText))
+		) {
 			if (options?.signal?.aborted) return;
 			this.endAIAssistantCarryover();
 			await this.#showInventoryTurn(

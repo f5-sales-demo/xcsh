@@ -64,7 +64,7 @@ const collections: Record<string, IamCollection> = {
 	"service credentials": "serviceCredentials",
 };
 const collectionPattern = "service credentials?|api groups?|users?|groups?|roles?|tenant access|allowed tenants";
-const readVerb = "(?:show|list|display|get|open|give|what|which|who)";
+const readVerb = "(?:show|list|display|get|open|give me a list of|give|what are|what|which|who)";
 const canonical = '("[^"]+"|`[^`]+`|[a-zA-Z0-9_@.+%-][a-zA-Z0-9_@.+%-]*)';
 const clarification = "Which IAM record do you mean? Provide its exact user ID or object name.";
 
@@ -140,7 +140,7 @@ function parseIamRead(question: string, prior?: IamToolReport): IamQuery | strin
 		return validateIamQuery(query) ?? query;
 	}
 	const inventory = targeted(
-		`(?:${readVerb})(?: me)? (?:all )?(?:the )?(?:(?:configured|iam|xc|f5 xc) )*(${collectionPattern})(?: (?:are there|are configured|in (?:the |this )?(?:active |current )?(?:xc )?tenant))?`,
+		`${readVerb}(?: me)? (?:all )?(?:(?:the|my) )?(?:(?:configured|iam|xc|f5 xc) )*(${collectionPattern})(?: (?:are there|are configured|in (?:the |this )?(?:active |current )?(?:xc )?tenant))?`,
 		question,
 	);
 	if (inventory) return list(collectionFor(inventory[1]));
