@@ -1,5 +1,5 @@
 import { type Component, renderTable, type TableTheme, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
-import { cardColumnLabel } from "../../services/console-inventory";
+import { cardColumnLabel, consoleInventoryRoute } from "../../services/console-inventory";
 import type { InventoryCard, InventoryQuery } from "../../services/http-load-balancer-inventory";
 import { getSymbolTheme, theme } from "../theme/theme";
 
@@ -19,7 +19,7 @@ function inventoryCoverage(card: InventoryCard): string[] {
 	];
 }
 
-const value = (cell: string | null | undefined) => (cell === null || cell === undefined ? "Unavailable" : cell || "—");
+const value = (cell: string | null | undefined) => (cell == null ? "Unavailable" : cell.trim() ? cell : "—");
 const filterSummary = ({ filters }: InventoryQuery) =>
 	[
 		filters.discovery === undefined ? undefined : `API Discovery ${filters.discovery ? "enabled" : "disabled"}`,
@@ -36,6 +36,20 @@ const fullRows = (card: InventoryCard) =>
 		`Row ${index + 1}`,
 		...card.query.columns.map((id, column) => `${cardColumnLabel(card, id)}: ${value(row[column])}`),
 	]);
+
+const isNamespaceColumn = (id: string) => id === "namespace" || id === "metadata.namespace";
+
+function rowsByNamespace(card: InventoryCard): [string, InventoryCard["rows"]][] {
+	const namespaceColumn = card.query.columns.findIndex(isNamespaceColumn);
+	const groups = new Map<string, InventoryCard["rows"]>();
+	for (const [index, row] of card.rows.entries()) {
+		const namespace = card.rowNamespaces?.[index] ?? row[namespaceColumn] ?? "";
+		const group = groups.get(namespace);
+		if (group) group.push(row);
+		else groups.set(namespace, [row]);
+	}
+	return [...groups].sort(([left], [right]) => left.localeCompare(right));
+}
 
 export function inventoryDetails(card: InventoryCard): string {
 	return [
@@ -72,17 +86,35 @@ export class InventoryCardComponent implements Component {
 		if (card.view === "details") {
 			for (const line of fullRows(card)) wrap(line);
 		} else if (card.rows.length) {
-			lines.push("");
 			const tableTheme: TableTheme = { symbols: getSymbolTheme().table, bold: text => theme.bold(text) };
-			const headers = query.columns.map(id => cardColumnLabel(card, id));
-			lines.push(
-				...renderTable(
-					headers,
-					card.rows.map(row => row.map(value)),
-					width,
-					tableTheme,
-				),
-			);
+			const grouped =
+				query.namespaceScope === "all" &&
+				(!query.routeId || consoleInventoryRoute(query.routeId)?.scope.kind === "namespace");
+			const showNamespaceColumn = !grouped && !query.namespace;
+			const columns = query.columns
+				.map((id, index) => ({ id, index }))
+				.filter(({ id }) => showNamespaceColumn || !isNamespaceColumn(id));
+			const groups = grouped ? rowsByNamespace(card) : [["", card.rows] as const];
+			for (const [namespace, rows] of groups) {
+				lines.push("");
+				if (grouped) {
+					wrap(theme.bold(namespace || "Namespace unavailable"));
+					lines.push("");
+				}
+				const populated = columns.filter(({ index }) => rows.some(row => row[index]?.trim()));
+				if (!populated.length) {
+					wrap("No table columns to display for this result.");
+					continue;
+				}
+				lines.push(
+					...renderTable(
+						populated.map(({ id }) => cardColumnLabel(card, id)),
+						rows.map(row => populated.map(({ index }) => value(row[index]))),
+						width,
+						tableTheme,
+					),
+				);
+			}
 		}
 		return lines;
 	}

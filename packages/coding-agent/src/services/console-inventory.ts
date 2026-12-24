@@ -80,19 +80,27 @@ export function consoleInventoryLink(
 		.links[0];
 }
 
-export function inventoryCollectionPath(id: string, namespace: string, mode: ConsoleAccess): string {
+export function inventoryCollectionPath(
+	id: string,
+	namespace: string,
+	mode: ConsoleAccess,
+	options: { systemMetadata?: boolean } = {},
+): string {
 	const route = byId.get(id);
 	const reader = route?.reader;
 	if (!route || reader?.kind !== "collection" || !reader.modes.includes(mode))
 		throw new InventoryReadError("The active access mode has no verified collection reader for this destination.");
 	const scope = resolveInventoryScope(route, namespace);
 	if ("error" in scope) throw new InventoryReadError(scope.error!);
-	return reader.path.replace("{namespace}", scope.namespace);
+	const path = reader.path.replace("{namespace}", scope.namespace);
+	return options.systemMetadata && reader.reportsSystemMetadata ? path + "?report_fields=system_metadata" : path;
 }
 
 const labels: Record<string, string> = {
 	name: "Name",
 	namespace: "Namespace",
+	description: "Description",
+	creatorId: "Creator ID",
 	category: "Category",
 	usage: "Usage",
 	maximum: "Maximum",
@@ -115,7 +123,7 @@ export function consoleInventoryColumns(route: ConsoleInventoryRoute): Inventory
 		case "http-load-balancers":
 			return [...httpLoadBalancerFields().values()];
 		case "collection":
-			return fields(["name", "namespace"]);
+			return fields(["name", "namespace", "description", "creatorId", "createdAt"]);
 		case "namespaces":
 			return fields(["name"]);
 		case "iam":
@@ -245,6 +253,7 @@ export function readConsoleCollection(
 	for (const value of items) {
 		const item = apiFields(value);
 		const metadata = apiFields(item?.metadata);
+		const systemMetadata = apiFields(item?.system_metadata);
 		const name = item?.name ?? metadata?.name;
 		const namespace = item?.namespace ?? metadata?.namespace;
 		if (
@@ -254,13 +263,19 @@ export function readConsoleCollection(
 			(metadata?.name != null && metadata.name !== name) ||
 			(metadata?.namespace != null && metadata.namespace !== namespace) ||
 			(namespace != null && (typeof namespace !== "string" || (scope.namespace && namespace !== scope.namespace))) ||
-			!matchesTenant(item?.tenant, metadata?.tenant, apiFields(item?.system_metadata)?.tenant)
+			!matchesTenant(item?.tenant, metadata?.tenant, systemMetadata?.tenant)
 		)
 			continue;
 		const key = JSON.stringify([namespace, name]);
 		if (seen.has(key)) continue;
 		seen.add(key);
-		rows.push({ name, namespace: namespace ?? scope.namespace });
+		rows.push({
+			name,
+			namespace: namespace ?? scope.namespace,
+			description: metadata?.description ?? item?.description,
+			creatorId: systemMetadata?.creator_id,
+			createdAt: systemMetadata?.creation_timestamp,
+		});
 	}
 	const incomplete =
 		rows.length !== items.length ||

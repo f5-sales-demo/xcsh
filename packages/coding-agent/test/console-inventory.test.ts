@@ -1,5 +1,7 @@
 import { expect, it } from "bun:test";
 import { Settings } from "../src/config/settings";
+import { InventoryCardComponent, inventoryDetails } from "../src/modes/components/inventory-card";
+import { initTheme } from "../src/modes/theme/theme";
 import {
 	consoleInventoryLink,
 	consoleInventoryRoutes,
@@ -125,7 +127,122 @@ it("distinguishes empty, denied and malformed collections and marks partial data
 		scope,
 		signal,
 	);
-	expect(rows).toMatchObject({ rows: [["same", "demo"]], incomplete: true, matched: 1 });
+	expect(rows).toMatchObject({ rows: [["same", "demo", null, null, null]], incomplete: true, matched: 1 });
+});
+
+it("shows populated fields and omits the namespace column for a single namespace", async () => {
+	await initTheme();
+	const query = newConsoleInventoryQuery(origin, "demo");
+	const items = [
+		{ name: "alpha", metadata: { description: "   " }, system_metadata: { creator_id: "creator-a" } },
+		{ name: "beta", description: "A fixture pool", system_metadata: { creation_timestamp: "2030-01-02T03:04:05Z" } },
+	];
+	const results = (filters: typeof query.filters) =>
+		readConsoleCollection({ status: 200, body: { items } }, { ...query, filters }, { namespace: "demo" }, signal);
+	const card = {
+		...results({}),
+		version: 1 as const,
+		id: "card",
+		scope: "active",
+		query: { ...query, namespaceScope: "explicit" as const },
+		title: origin.label,
+		breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "demo"),
+		tenant: "fixture",
+	};
+	const render = (component: InventoryCardComponent) => Bun.stripANSI(component.render(120).join("\n"));
+	const table = render(new InventoryCardComponent(card));
+	expect(table).not.toContain("Namespace");
+	for (const value of ["Description", "A fixture pool", "Creator ID", "creator-a", "Created", "2030-01-02T03:04:05Z"])
+		expect(table).toContain(value);
+	expect(inventoryDetails(card)).toContain("Namespace: demo");
+
+	const filtered = render(new InventoryCardComponent({ ...card, ...results({ exactName: "alpha" }) }));
+	expect(filtered).toContain("creator-a");
+	expect(filtered).not.toContain("Description");
+	expect(filtered).not.toContain("Created");
+
+	const selected = { ...card, query: { ...query, namespaceScope: "selected" as const } };
+	expect(render(new InventoryCardComponent(selected))).not.toContain("Namespace");
+});
+
+it("groups all-namespace inventory into separate tables with populated fields per namespace", async () => {
+	await initTheme();
+	const card = {
+		version: 1 as const,
+		id: "aggregate",
+		scope: "active",
+		query: {
+			...newConsoleInventoryQuery(origin),
+			namespaceScope: "all" as const,
+			columns: ["name", "namespace", "description", "creatorId"],
+		},
+		title: origin.label,
+		breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces"),
+		tenant: "fixture",
+		rows: [
+			["same-name", "demo-b", null, "creator-b"],
+			["same-name", "demo-a", "A fixture pool", null],
+		],
+		matched: 2,
+		examined: 2,
+		unclassified: 0,
+		incomplete: false,
+	};
+
+	const render = (component: InventoryCardComponent) => Bun.stripANSI(component.render(100).join("\n"));
+	// Saved cards can derive their groups from the old Namespace column.
+	const legacy = render(new InventoryCardComponent(card));
+	// New cards can group even if an explicit column selection excluded Namespace.
+	const current = render(
+		new InventoryCardComponent({
+			...card,
+			query: { ...card.query, columns: ["name", "description", "creatorId"] },
+			rows: card.rows.map(([name, , description, creator]) => [name!, description ?? null, creator ?? null]),
+			rowNamespaces: ["demo-b", "demo-a"],
+		}),
+	);
+	expect(current).toBe(legacy);
+	const [title, first, second] = current.split(/^demo-[ab]$/m);
+	expect(title).toContain("All namespaces");
+	expect(current.indexOf("\ndemo-a\n")).toBeLessThan(current.indexOf("\ndemo-b\n"));
+	expect(first).toContain("Description");
+	expect(first).toContain("A fixture pool");
+	expect(first).not.toContain("Creator ID");
+	expect(second).toContain("Creator ID");
+	expect(second).toContain("creator-b");
+	expect(second).not.toContain("Description");
+	expect(current).not.toContain("│ Namespace");
+});
+
+it("requests system metadata only when projecting a system metadata column", async () => {
+	const requests: URL[] = [];
+	const settings = Settings.isolated({});
+	const execution = captureNextContextExecution(settings);
+	const client = new XCSHApiClient({
+		apiUrl: "https://fixture.console.ves.volterra.io",
+		apiToken: "fixture-token",
+		async fetch(input) {
+			const url = new URL(String(input));
+			requests.push(url);
+			const system_metadata =
+				url.searchParams.get("report_fields") === "system_metadata" ? { creator_id: "fixture-creator" } : undefined;
+			return Response.json({ items: [{ name: "example", system_metadata }] });
+		},
+	});
+	const query = newConsoleInventoryQuery(origin, "demo");
+	const read = (columns: string[]) =>
+		readConsoleInventoryRoute(
+			origin,
+			{ ...query, columns },
+			client,
+			{ namespace: "demo" },
+			settings,
+			execution,
+			signal,
+		);
+	expect((await read(["name", "creatorId"])).rows).toEqual([["example", "fixture-creator"]]);
+	expect((await read(["name"])).rows).toEqual([["example"]]);
+	expect(requests.map(url => url.search)).toEqual(["?report_fields=system_metadata", ""]);
 });
 
 it("uses the route and scope from the referenced card for follow-ups", () => {
@@ -206,6 +323,7 @@ it("aggregates the verified tenant namespaces and marks unavailable reads as par
 			["same-name", "a"],
 			["same-name", "c"],
 		],
+		rowNamespaces: ["a", "c"],
 		examined: 2,
 		matched: 2,
 		unclassified: 0,
@@ -305,5 +423,5 @@ it("returns all sorted rows, including matches beyond the former largest page", 
 		signal,
 	);
 	expect(result.matched).toBe(105);
-	expect(result.rows).toEqual(names.map(name => [name, "demo"]));
+	expect(result.rows).toEqual(names.map(name => [name, "demo", null, null, null]));
 });

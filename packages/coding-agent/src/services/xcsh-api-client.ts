@@ -2,7 +2,7 @@ import { logger } from "@f5-sales-demo/pi-utils";
 import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 import { inventoryCollectionPath } from "./console-inventory";
-import { inventoryReadPath } from "./http-load-balancer-inventory";
+import { type InventoryReadOptions, inventoryReadPath } from "./http-load-balancer-inventory";
 import { assertDelegatedRequest, type DelegatedTenant } from "./xcsh-delegated-access";
 import { isIamReadPath } from "./xcsh-iam-paths";
 
@@ -134,7 +134,7 @@ export class XCSHApiClient {
 	/** The inventory transport admits only the HTTP load balancer collection or an exact named GET. */
 	readHttpLoadBalancerInventory(
 		namespace: string,
-		options: { name?: string; spec?: boolean; status?: boolean },
+		options: InventoryReadOptions,
 		requestId: string,
 		signal?: AbortSignal,
 	) {
@@ -150,8 +150,18 @@ export class XCSHApiClient {
 	}
 
 	/** Read a documented inventory collection bound to this client's access mode. */
-	readConsoleInventory(routeId: string, namespace: string, signal?: AbortSignal) {
-		const path = inventoryCollectionPath(routeId, namespace, this.#delegatedTenant ? "managed_support" : "direct");
+	readConsoleInventory(
+		routeId: string,
+		namespace: string,
+		signal?: AbortSignal,
+		options?: { systemMetadata?: boolean },
+	) {
+		const path = inventoryCollectionPath(
+			routeId,
+			namespace,
+			this.#delegatedTenant ? "managed_support" : "direct",
+			options,
+		);
 		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
 	}
 

@@ -109,6 +109,9 @@ it("derives scoped, searchable leaf columns and a verified WAAP Console link fro
 		"Validity",
 		"Certificate Expiration",
 		"Domains",
+		"Description",
+		"Creator ID",
+		"Created",
 	]);
 	expect(fields.size).toBeGreaterThan(100);
 	expect(fields.has("spec.routes[].simple_route.origin_pools[].pool.name")).toBe(true);
@@ -232,7 +235,7 @@ it("lets the picker search and toggle a leaf, restore defaults, apply, and cance
 	let closed = 0;
 	const picker = new InventoryColumnsComponent(
 		fields,
-		DEFAULT_INVENTORY_COLUMNS,
+		DEFAULT_INVENTORY_COLUMNS.filter(id => id !== "metadata.description"),
 		result => {
 			applied = result;
 			closed++;
@@ -270,6 +273,20 @@ it("filters normalized DNS, explicit discovery and name with AND and returns eve
 	expect(disabled.rows.map(row => row[0])).toEqual(["disabled"]);
 });
 
+it("projects optional list metadata without scheduling detail reads for absent values", async () => {
+	const fixture = client({
+		items: [
+			{ ...item("app"), system_metadata: { creator_id: "creator-a", creation_timestamp: "2030-01-02T03:04:05Z" } },
+			{ ...item("bare"), metadata: { name: "bare", namespace: "demo" } },
+		],
+	});
+	const result = await run(fixture.transport);
+	expect(result.rows[0]?.slice(-3)).toEqual([sentinel, "creator-a", "2030-01-02T03:04:05Z"]);
+	expect(result.rows[1]?.slice(-3)).toEqual([null, null, null]);
+	expect(fixture.reads).toEqual(["collection"]);
+	expect(result.incomplete).toBe(false);
+});
+
 it("bounds fallback, keeps missing fields unavailable and distinguishes partial from verified empty", async () => {
 	const fixture = client(
 		{
@@ -286,7 +303,6 @@ it("bounds fallback, keeps missing fields unavailable and distinguishes partial 
 	const result = await run(fixture.transport, {
 		...base,
 		filters: { discovery: true },
-		columns: [...base.columns, "metadata.description"],
 	});
 	expect(result).toMatchObject({ incomplete: true, unclassified: 1, matched: 1, examined: 2 });
 	expect(result.rows[0]).toContain(sentinel);
@@ -330,6 +346,8 @@ it("verifies delegated collection and detail wire paths and never emits a write"
 	expect(calls[1]?.url).toEndWith("/managed_tenant/demo-tenant/api/config/namespaces/demo/http_loadbalancers/app");
 	expect(calls.every(call => call.method === "GET")).toBe(true);
 	expect(calls.map(call => call.requestId)).toEqual(receipts.map(receipt => receipt.requestId));
+	await run(active, { ...base, columns: ["metadata.name", "system_metadata.creator_id"] });
+	expect(calls.at(-1)?.url).toEndWith("/api/config/namespaces/demo/http_loadbalancers?report_fields=system_metadata");
 	expect(() => active.readHttpLoadBalancerInventory("demo", { name: "../app" }, "fixture")).toThrow("exact");
 });
 
@@ -362,7 +380,7 @@ it("uses separate, focused analysis reads and never substitutes the projected ca
 			{ ...item("app"), get_spec: { ...spec, state: "VIRTUAL_HOST_PENDING", host_name: "fixture.example.test" } },
 		],
 	});
-	const query = { ...base, columns: [...base.columns, "metadata.description"] };
+	const query = base;
 	const receipts: InventoryReceipt[] = [];
 	const result = await run(first.transport, query, receipts);
 	const analysisQuery = inventoryAnalysisQuery({ kind: "compound", query, focus: "dns" });
@@ -516,13 +534,13 @@ it("validates classifier scope, filters, columns, and named drill-down before an
 		route({ action: "refine", add: ["Description", "Origin Pools"] }, "Add Description and Origin Pools", base),
 	).toMatchObject({
 		kind: "list",
-		query: { columns: [...base.columns, "metadata.description", "spec.default_route_pools[].pool.name"] },
+		query: { columns: [...base.columns, "spec.default_route_pools[].pool.name"] },
 	});
 	expect(
 		route(
 			{ action: "refine", remove: ["DNS Info", "DNS Zones", "Validity", "Certificate Expiration", "Domains"] },
 			"Keep the Name and Namespace columns and remove DNS Info, DNS Zones, Validity, Certificate Expiration and Domains",
-			base,
+			{ ...base, columns: base.columns.slice(0, 7) },
 		),
 	).toMatchObject({ kind: "list", query: { columns: ["metadata.name", "metadata.namespace"] } });
 	expect(route({ action: "list", namespace: "demo" }, "List load balancers in demo-two")).toMatchObject({

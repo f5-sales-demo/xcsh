@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "85246f0e54d3bef5ee4a59a20fa8cda645d647da",
-  "fingerprint": "660fb096b439bbc46bc43f14ea7933e77d3233d299b8e49e5e778dc161a5cd1a",
+  "revision": "709f33fcf2a61519ad0e8dcbf6828c3a4c4893f5",
+  "fingerprint": "2f05b8d4cdbd7f1d6a16f4ffe2787b67887b016151b99769e45208f89e8f140d",
   "counts": {
     "total": 290,
     "components": 129,
@@ -3780,6 +3780,7 @@
         "packages/coding-agent/test/config-cli.test.ts",
         "packages/coding-agent/test/config/prompt-templates-helpers.test.ts",
         "packages/coding-agent/test/connected-provider-reload.test.ts",
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
@@ -6320,7 +6321,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "22d7b4cf2b537ff989a25af9ca0cd40d92b5843debb483405e9ea1a7a79cbf2f",
+      "sha256": "c19eb28bb11484868a300893b6e509e2b45cfefce0bae4380d7562f5ea0cd07f",
       "exports": [
         "InventoryCardComponent",
         "inventoryDetails"
@@ -6330,6 +6331,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/inventory-card.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -10984,6 +10986,7 @@
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
         "packages/coding-agent/test/connected-provider-reload.test.ts",
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/custom-editor-keybindings.test.ts",
         "packages/coding-agent/test/debug/debug-selector-review.test.ts",
@@ -12805,6 +12808,7 @@
         "packages/coding-agent/test/config-cli.test.ts",
         "packages/coding-agent/test/config/prompt-templates-helpers.test.ts",
         "packages/coding-agent/test/connected-provider-reload.test.ts",
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
@@ -16698,6 +16702,7 @@
         "packages/coding-agent/test/config-cli.test.ts",
         "packages/coding-agent/test/config/prompt-templates-helpers.test.ts",
         "packages/coding-agent/test/connected-provider-reload.test.ts",
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
@@ -17024,6 +17029,7 @@
         "packages/coding-agent/test/config-cli.test.ts",
         "packages/coding-agent/test/config/prompt-templates-helpers.test.ts",
         "packages/coding-agent/test/connected-provider-reload.test.ts",
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
@@ -17926,6 +17932,7 @@
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/config/resolve-config-value.test.ts",
         "packages/coding-agent/test/connected-provider-reload.test.ts",
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/context-add-wizard.test.ts",
         "packages/coding-agent/test/context-authority.test.ts",
         "packages/coding-agent/test/context-cli.test.ts",
@@ -18625,6 +18632,7 @@
         "packages/coding-agent/test/cli/herdr-native-flags.test.ts",
         "packages/coding-agent/test/codex-interaction-source.test.ts",
         "packages/coding-agent/test/compaction.test.ts",
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
@@ -20985,6 +20993,7 @@
         "packages/coding-agent/test/components/read-tool-group.test.ts",
         "packages/coding-agent/test/components/todo-reminder.test.ts",
         "packages/coding-agent/test/connected-provider-reload.test.ts",
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/context-picker.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/custom-editor-keybindings.test.ts",

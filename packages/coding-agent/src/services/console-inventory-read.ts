@@ -34,7 +34,9 @@ export async function readConsoleInventoryRoute(
 			);
 		}
 		case "collection": {
-			const response = await client.readConsoleInventory(route.id, query.namespace, signal);
+			const response = await client.readConsoleInventory(route.id, query.namespace, signal, {
+				systemMetadata: query.columns.includes("creatorId") || query.columns.includes("createdAt"),
+			});
 			return readConsoleCollection(response, query, subject, signal);
 		}
 		case "iam": {
@@ -87,7 +89,15 @@ export async function readInventoryAcrossNamespaces(
 	const { names, tenantId } = await client.readNamespaceInventory(signal);
 	checkCurrent();
 	signal.throwIfAborted();
-	const result: InventoryResults = { rows: [], matched: 0, examined: 0, unclassified: 0, incomplete: false };
+	const rowNamespaces: string[] = [];
+	const result: InventoryResults = {
+		rows: [],
+		rowNamespaces,
+		matched: 0,
+		examined: 0,
+		unclassified: 0,
+		incomplete: false,
+	};
 	let failures = 0;
 	let firstFailure: unknown;
 	const concurrency = 4;
@@ -99,14 +109,17 @@ export async function readInventoryAcrossNamespaces(
 		);
 		checkCurrent();
 		signal.throwIfAborted();
-		for (const outcome of batch) {
+		for (const [index, outcome] of batch.entries()) {
 			if (outcome.status === "rejected") {
 				failures++;
 				firstFailure ??= outcome.reason;
 				continue;
 			}
 			const inventory = outcome.value;
-			for (const row of inventory.rows) result.rows.push(row);
+			for (const row of inventory.rows) {
+				result.rows.push(row);
+				rowNamespaces.push(names[offset + index]!);
+			}
 			result.matched += inventory.matched;
 			result.examined += inventory.examined;
 			result.unclassified += inventory.unclassified;

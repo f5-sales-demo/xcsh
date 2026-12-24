@@ -93,13 +93,13 @@ export function inventoryAnalysis(
 	current = () => true,
 ): PreparedAnalysis {
 	// Keep the separately requested model analysis bounded even when the transcript lists all rows.
-	const rows = results.rows.slice(0, 100);
+	const { rows, rowNamespaces: _rowNamespaces, ...coverage } = results;
 	const evidence = JSON.stringify({
 		namespace: query.namespaceScope === "all" ? "All namespaces" : query.namespace,
 		fields: query.columns.map(inventoryFieldLabel),
-		...results,
-		rows,
-		incomplete: results.incomplete || rows.length < results.rows.length,
+		...coverage,
+		rows: rows.slice(0, 100),
+		incomplete: coverage.incomplete || rows.length > 100,
 	});
 	return {
 		instructions:
