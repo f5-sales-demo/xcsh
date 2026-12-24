@@ -522,8 +522,8 @@ it("expands Origin Pool JSON across the table directly beneath its row", async (
 			tenant: "fixture",
 		}),
 	);
-	const render = (height = 40) =>
-		viewport.paint(viewport.project(viewport.render(100), height), 0, 100, height).map(Bun.stripANSI);
+	const renderFrame = (height = 40) => viewport.paint(viewport.project(viewport.render(100), height), 0, 100, height);
+	const render = (height = 40) => renderFrame(height).map(Bun.stripANSI);
 	const click = (lines: string[], marker: string) => {
 		const row = lines.findIndex(line => line.includes(marker + " a-overridden"));
 		expect(row).toBeGreaterThan(-1);
@@ -534,6 +534,16 @@ it("expands Origin Pool JSON across the table directly beneath its row", async (
 		}
 	};
 	const collapsed = render();
+	const row = collapsed.findIndex(line => line.includes(theme.nav.expand + " a-overridden"));
+	const col = collapsed[row]!.indexOf(theme.nav.expand);
+	const move = parseSgrMouse("\x1b[<35;" + (col + 1) + ";" + (row + 1) + "M")!;
+	viewport.routeMouse(move, row, col);
+	const hovered = renderFrame()[row]!;
+	const arrow = hovered.indexOf(theme.nav.expand);
+	expect(hovered.slice(0, arrow)).toContain("\x1b[7m");
+	const reset = hovered.indexOf("\x1b[0m", arrow);
+	expect(reset).toBeGreaterThan(arrow);
+	expect(hovered.slice(reset + 4)).toBe(collapsed[row]!.slice(col + theme.nav.expand.length));
 	expect(collapsed.join("\n")).not.toContain("origin.example.test");
 	click(collapsed, theme.nav.expand);
 	const expanded = render();

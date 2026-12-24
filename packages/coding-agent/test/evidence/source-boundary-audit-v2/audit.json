@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "18efa7e096d270d9903704e39148882a7d9d0095",
-  "fingerprint": "c994e31ab2e41da0f66ab41558e6539fe585109a8cd52d518896a0c803943718",
+  "revision": "87eab4a546b13c6e20c4de604a6677777939c164",
+  "fingerprint": "7fe04e3cbe032d9c52f60b17b11cf9767c44e5b449b603b4d020e1edd04a56fc",
   "counts": {
     "total": 291,
     "components": 129,
@@ -8960,7 +8960,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "22e45afdd90cef935cb8f6beb76f9e424c903af90331e90b541c4f63f4edd6d5",
+      "sha256": "71e4c3bf2fc939a78e8a19d062a16a9b2c662fd3b201d64b898c8a6fd8ca58ae",
       "exports": [
         "TranscriptFrame",
         "TranscriptPoint",
