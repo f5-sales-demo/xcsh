@@ -52,6 +52,10 @@ def mutation_sequence(
             dataclasses.replace(
                 update_call,
                 arguments={**update_call.arguments, "mergeUpdate": True},
+                wire_payload={
+                    **update_call.arguments["payload"],
+                    "resource_version": "2",
+                },
             ),
         ),
     )
@@ -180,15 +184,12 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
 
     duplicate = Turn(
         "Repeat the same create request for that load balancer.",
-        (dataclasses.replace(create_call, evidence="already exists"),),
+        (dataclasses.replace(create_call, evidence="already exists", error=True),),
         (Exchange("GET", target, 200),),
-        answer="The load balancer already exists. No create was sent. Its certificate is pending.",
-        facts=(r"already exists", r"certificate is pending"),
+        answer="The load balancer already exists. No create was sent.",
+        facts=(r"already exists",),
         outcome="already exists",
-        card=CardEvidence(
-            "Already exists · Certificate pending",
-            ("No create request was sent", "spec.cert_state"),
-        ),
+        card=CardEvidence("Request failed", ("The resource already exists.",)),
     )
 
     def check(
@@ -260,6 +261,13 @@ def auto_cert_sequence(case: str, names: dict[str, str]) -> tuple[Turn, ...]:
             "That name now belongs to a different resource UID.",
             "different resource UID",
             prompt_text="Can you confirm the original certificate now?",
+        ),
+        Turn(
+            "Read the exact disposable load balancer again before reviewing its removal.",
+            (api("GET", target, uid),),
+            (Exchange("GET", target, 200),),
+            facts=(uid,),
+            card=CardEvidence("Configuration read · Certificate unknown", ()),
         ),
         _certificate_cleanup(target, names),
     )

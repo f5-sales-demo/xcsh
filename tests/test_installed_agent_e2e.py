@@ -27,6 +27,7 @@ from scripts.installed_agent_acceptance.conversation_diagnostics import (
 )
 from scripts.installed_agent_acceptance.conversations import (
     ConversationFixture,
+    ConversationRun,
     check_calls,
     check_exchanges,
     check_payload,
@@ -37,7 +38,6 @@ from scripts.installed_agent_acceptance.profiles import make_profile
 from scripts.installed_agent_acceptance.terminal import Terminal
 from scripts.installed_agent_acceptance.xc_api_cases import (
     CASE_NAMES,
-    bind_replacement,
     catalog_case,
 )
 from scripts.installed_agent_acceptance.xc_api_prompts import PROMPTS
@@ -61,6 +61,40 @@ def expected_rejection():
 
 
 class XcApiCatalogTest(unittest.TestCase):
+    def test_review_never_approves_outside_the_exact_loopback_scope(self):
+        run = ConversationRun.__new__(ConversationRun)
+        run.scripted = True
+        run.fixture = Mock(urls={"context-a": "https://127.0.0.1:7000"})
+        turn = catalog_case("create-healthcheck", "fixture").turns[0]
+        call = turn.calls[0]
+        proposal = {
+            "preview": f"POST https://127.0.0.1:7001{call.arguments['path']}\n"
+            + json.dumps(call.arguments["payload"]),
+        }
+        messages = [
+            {"role": "assistant", "content": [{"type": "toolCall", "id": "preview"}]},
+            {
+                "role": "toolResult",
+                "toolName": "xcsh_api",
+                "toolCallId": "preview",
+                "details": {"mutationProposal": proposal, "writeAttempted": False},
+            },
+        ]
+        with expected_rejection():
+            run.prepare_approval(Mock(), turn, messages, [], 1)
+        proposal["preview"] = proposal["preview"].replace(":7001", ":7000")
+        with expected_rejection():
+            run.prepare_approval(
+                Mock(),
+                turn,
+                messages,
+                [{"method": "POST", "credentialMatches": True}],
+                1,
+            )
+        run.scripted = False
+        with expected_rejection():
+            run.prepare_approval(Mock(), turn, messages, [], 1)
+
     def test_every_catalog_prompt_can_construct_an_installed_case(self):
         assert set(CASE_NAMES) == set(PROMPTS)
         for name in CASE_NAMES:
@@ -72,15 +106,16 @@ class XcApiCatalogTest(unittest.TestCase):
                 for turn in case.turns
             )
 
-    def test_resume_uses_the_observed_id_in_prompt_and_tool_arguments(self):
-        turn = catalog_case("resume-replacement", "fixture").turns[1]
-        with self.assertRaises(ValueError):  # noqa: PT027 - keep the stdlib test runner
-            bind_replacement(turn, "")
-        observed = "13c1c0eb-76c3-4870-adf2-4dcb55ee7356"
-        bound = bind_replacement(turn, observed)
-        assert observed in bound.prompt
-        assert bound.calls[0].arguments["replacementId"] == observed
-        assert all(request.method != "DELETE" for request in bound.exchanges)
+    def test_generic_replacements_expect_rejection_before_transport(self):
+        for name in ("replace-lb", "resume-replacement"):
+            turn = catalog_case(name, "fixture").turns[0]
+            call = turn.calls[0]
+            assert call.error
+            assert "dedicated certificate workflow" in call.evidence
+            assert not turn.exchanges
+            assert call.arguments["onImmutableSelectionChange"] == "recreate"
+            if name == "resume-replacement":
+                assert call.arguments["replacementId"] in turn.prompt
 
     def test_discovery_requires_unique_reads_for_the_owned_collection_families(self):
         prefix = "/api/config/namespaces/card-fixture/"
@@ -359,14 +394,8 @@ class ConversationAcceptanceTest(unittest.TestCase):
                 "role": "toolResult",
                 "toolName": "xcsh_api",
                 "toolCallId": "delete",
-                "details": {
-                    "method": "DELETE",
-                    "status": 404,
-                    "writeAttempted": False,
-                    "mutationPreflight": {"status": 404, "outcome": "absent"},
-                    "url": "https://127.0.0.1" + target.path,
-                },
-                "content": [{"type": "text", "text": "Already absent"}],
+                "isError": True,
+                "content": [{"type": "text", "text": "The resource does not exist."}],
             },
         ]
         extra_read = check_calls(turn, messages, scripted=False, events=events)

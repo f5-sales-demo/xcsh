@@ -43,23 +43,27 @@ class CatalogFixture(ConversationFixture):
         """Seed only the resource owned by this catalog case."""
         super().__init__(private, options, case)
         self.catalog = case
-        self.replacement_id = ""
         if case.fault in ("replace-lb", "resume-replacement", "plan-replacement"):
             key = ("context-a", self.lb_path)
-            self.resources[key] = {
-                "metadata": {"name": case.load_balancer, "namespace": case.namespace},
-                "spec": {
-                    "http": {"port": 80},
-                    "domains": ["backend.example.test"],
-                    "do_not_advertise": {},
-                    "state": "VIRTUAL_HOST_READY",
-                },
-                "system_metadata": {"uid": f"original-{case.owner}"},
-                "resource_version": "1",
-            }
+            self.resources[key] = self.original_load_balancer()
             if case.fault != "plan-replacement":
                 self.mutations.add(key)
         self._seed_named_resources()
+
+    def original_load_balancer(self) -> Json:
+        """Return the independent expected configuration for the owned load balancer."""
+        case = self.catalog
+        return {
+            "metadata": {"name": case.load_balancer, "namespace": case.namespace},
+            "spec": {
+                "http": {"port": 80},
+                "domains": ["backend.example.test"],
+                "do_not_advertise": {},
+                "state": "VIRTUAL_HOST_READY",
+            },
+            "system_metadata": {"uid": f"original-{case.owner}"},
+            "resource_version": "1",
+        }
 
     def _seed_named_resources(self) -> None:
         case = self.catalog
@@ -648,8 +652,8 @@ class CatalogFixture(ConversationFixture):
             return "Fixture pool must reference its run-owned health check"
         return ""
 
-    def reconcile_replacement(self) -> None:
-        """Independently verify the replacement UID and configuration over HTTPS."""
+    def verify_replacement_preserved(self) -> None:
+        """Independently verify the original UID and configuration after rejection."""
         if self.catalog.fault not in ("replace-lb", "resume-replacement"):
             return
         connection = http.client.HTTPSConnection(
@@ -671,12 +675,8 @@ class CatalogFixture(ConversationFixture):
             )
             resource = json.loads(reply.read())
             require(
-                resource["system_metadata"]["uid"] == f"created-{self.catalog.owner}"
-                and resource["spec"]["state"] == "VIRTUAL_HOST_READY"
-                and "https" in resource["spec"]
-                and "http" not in resource["spec"]
-                and "do_not_advertise" in resource["spec"],
-                "independent replacement identity or configuration differs",
+                resource == self.original_load_balancer(),
+                "blocked replacement changed the original configuration",
             )
         finally:
             connection.close()
