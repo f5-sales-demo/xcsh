@@ -26,6 +26,15 @@ import {
 	runAIAssistantOperation,
 } from "../services/ai-assistant-operations";
 import {
+	ConsoleInventoryError,
+	consoleInventoryColumns,
+	consoleInventoryRoute,
+	newConsoleInventoryQuery,
+	resolveInventoryScope,
+} from "../services/console-inventory";
+import { consoleInventoryIntent } from "../services/console-inventory-intent";
+import { readConsoleInventoryRoute } from "../services/console-inventory-read";
+import {
 	type ContextExecutionSnapshot,
 	captureContextExecution,
 	captureNextContextExecution,
@@ -54,6 +63,7 @@ import {
 import { admitTenantQuotaIntent } from "../services/tenant-quotas";
 import { sameTenantSessionBinding } from "../services/tenant-session-binding";
 import { resolveTenantWorkspacePath } from "../services/tenant-workspace";
+import { XCSHApiError } from "../services/xcsh-api-client";
 import type { ContextService } from "../services/xcsh-context";
 import { coordinateSessionTitle } from "../utils/title-generator";
 import { resolveAnthropicSessionControls } from "./anthropic-controls";
@@ -4553,6 +4563,45 @@ export class AgentSession {
 		this.#sessionTransitions.assertAvailable();
 		const humanText = options?.userTaskText ?? text;
 		const generation = this.#promptGeneration;
+		const direct =
+			!reviewed &&
+			!assistantEvidence &&
+			!options?.synthetic &&
+			(options?.attribution ?? "user") === "user" &&
+			!this.#planModeState?.enabled &&
+			!options?.toolChoice &&
+			!options?.images?.length &&
+			!options?.responseMedia?.length &&
+			!options?.serverTools?.length &&
+			!this.#toolChoiceQueue.inspect().length
+				? consoleInventoryIntent(humanText, this.getInventoryCard(undefined, true))
+				: undefined;
+		if (direct && (!this.isStreaming || !options?.streamingBehavior)) {
+			if (options?.signal?.aborted) return;
+			this.endAIAssistantCarryover();
+			await this.#showInventoryTurn(
+				humanText,
+				async () => {
+					if (direct.kind === "clarify") return { message: inventoryMessage(direct.message, {}) };
+					if (direct.kind === "details") {
+						const card = this.getInventoryCard(direct.card.id);
+						return card && { message: inventoryMessage("", { ...card, view: "details" }) };
+					}
+					if (direct.kind === "update")
+						return this.#readInventoryTurn({ kind: "list", query: direct.query }, options?.signal, direct.cardId);
+					const route = consoleInventoryRoute(direct.routeId);
+					return (
+						route &&
+						this.#readInventoryTurn(
+							{ kind: "list", query: newConsoleInventoryQuery(route, direct.namespace) },
+							options?.signal,
+						)
+					);
+				},
+				options?.signal,
+			);
+			return;
+		}
 		if (!text.startsWith("/")) await this.#assertModelFamilyReady();
 		if (!this.#isPromptCurrent(generation)) return;
 		if (!reviewed && !assistantEvidence && !options?.synthetic && (options?.attribution ?? "user") === "user") {
@@ -5087,20 +5136,32 @@ export class AgentSession {
 		return scope ? findInventoryCard(this.sessionManager.getBranch(), scope, id, adjacent) : undefined;
 	}
 
-	async showHttpLoadBalancerInventory(query: InventoryQuery, input?: string, cardId?: string): Promise<void> {
+	async showInventory(query: InventoryQuery, input?: string, cardId?: string): Promise<void> {
+		await this.#showInventoryTurn(input, () => this.#readInventoryTurn({ kind: "list", query }, undefined, cardId));
+	}
+
+	async #showInventoryTurn(
+		input: string | undefined,
+		read: () => Promise<{ message: CustomMessage } | undefined>,
+		signal?: AbortSignal,
+	): Promise<void> {
 		this.#sessionTransitions.assertAvailable();
 		await this.#assertTenantWorkspaceContext();
-		if (this.isStreaming || this.isCompacting) throw new AgentBusyError();
+		if (this.isStreaming || this.isCompacting || this.#planDecisionInFlight) throw new AgentBusyError();
+		const generation = this.#promptGeneration;
+		this.#flushPendingBashMessages();
+		this.#flushPendingPythonMessages();
 		this.#turnPhase.startTurn();
 		const turnId = this.#turnPhase.current.turnId;
 		const user = input
 			? ({ role: "user", content: input, attribution: "user", timestamp: Date.now() } as const)
 			: undefined;
 		try {
-			const result = await this.#readInventoryTurn({ kind: "list", query }, undefined, cardId);
-			if (result) await this.#publishInventoryTurn(user, result.message);
+			const result = await read();
+			const current = result && !signal?.aborted && this.#isPromptCurrent(generation);
+			if (current) await this.#publishInventoryTurn(user, result.message);
 			if (this.#turnPhase.current.turnId === turnId)
-				this.#turnPhase.settle(result ? (inventoryReadFailed(result.message) ? "error" : "stop") : "aborted");
+				this.#turnPhase.settle(current ? (inventoryReadFailed(result.message) ? "error" : "stop") : "aborted");
 		} catch (error) {
 			if (this.#turnPhase.current.turnId === turnId) this.#turnPhase.settle("error");
 			throw error;
@@ -5141,15 +5202,56 @@ export class AgentSession {
 		const status = context?.getStatus();
 		const scope = inventoryScope(status);
 		const client = context?.getActiveApiClient();
-		if (!context || !status || !scope || !client)
-			return {
-				message: inventoryMessage("Select an XC context with /context before reading the inventory.", {
-					failed: true,
-				}),
-			};
-
 		const execution = captureNextContextExecution(this.settings);
-		const tenant = status.activeContextTenant ?? execution.delegatedTenant?.routeName;
+		const tenant = status?.activeContextTenant ?? execution.delegatedTenant?.routeName;
+		const mode = execution.delegatedTenant ? "managed_support" : "direct";
+		const input = action.query;
+		const route = input.routeId ? consoleInventoryRoute(input.routeId) : undefined;
+		if (input.routeId && !route)
+			return { message: inventoryMessage("Unknown Console inventory route.", { failed: true }) };
+		const binding = route
+			? resolveInventoryScope(route, input.namespace, status?.activeContextNamespace ?? undefined)
+			: undefined;
+		const query = { ...input, namespace: binding?.namespace ?? input.namespace };
+		const console = consoleContext(execution);
+		const link =
+			route && !binding?.error && route.consoleLinks[mode]
+				? lookupConsole(console, { action: "link", query: route.id, namespace: query.namespace || undefined })
+						.links[0]?.url
+				: undefined;
+		const base = route && {
+			version: 1 as const,
+			id: cardId ?? crypto.randomUUID(),
+			scope: scope ?? "",
+			tenant: tenant ?? "Unavailable",
+			query,
+			title: route.label,
+			breadcrumbs: route.breadcrumbs,
+			link,
+		};
+		const state = (kind: NonNullable<InventoryCard["state"]>, note: string) => ({
+			message: base
+				? inventoryMessage("", {
+						...base,
+						rows: [],
+						matched: 0,
+						examined: 0,
+						unclassified: 0,
+						incomplete: false,
+						page: 1,
+						state: kind,
+						note,
+					})
+				: inventoryMessage(note, { failed: true }),
+		});
+		if (binding?.error) return state("missing-scope", binding.error);
+		if (route && !route.reader)
+			return state("coverage", route.unavailable ?? "This Console destination has no verified list reader.");
+		if (route?.reader && !route.reader.modes.includes(mode))
+			return state("coverage", "This destination has no verified list reader in the active access mode.");
+		if (!context || !status || !scope || !client || (route && execution.authority !== "context"))
+			return state("missing-scope", "Select an XC context with /context before reading the inventory.");
+
 		const generation = this.#promptGeneration;
 		const leaf = this.sessionManager.getLeafId();
 		const controller = new AbortController();
@@ -5168,7 +5270,6 @@ export class AgentSession {
 			if (context.getStatus().contextRevision !== status.contextRevision) controller.abort();
 		};
 		const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal;
-		const { query } = action;
 		const receipts: InventoryReceipt[] = [];
 		let message: CustomMessage | undefined;
 		this.#inventoryRequest = controller;
@@ -5177,39 +5278,83 @@ export class AgentSession {
 		try {
 			checkCurrent();
 			signal.throwIfAborted();
-			if (cardId && !this.getInventoryCard(cardId))
-				throw new InventoryReadError("This inventory belongs to a different XC scope or branch.");
+			if (cardId) {
+				const previous = this.getInventoryCard(cardId);
+				if (!previous || previous.query.routeId !== query.routeId || previous.query.namespace !== query.namespace)
+					throw new InventoryReadError("This inventory belongs to a different XC scope or branch.");
+			}
+			if (route) {
+				const columns = new Set(consoleInventoryColumns(route).map(field => field.id));
+				if (
+					!query.columns.length ||
+					query.columns.some(id => !columns.has(id)) ||
+					!Number.isSafeInteger(query.page) ||
+					query.page < 1 ||
+					![10, 50, 100].includes(query.pageSize) ||
+					(route.reader?.kind !== "http-load-balancers" &&
+						(query.filters.dns !== undefined || query.filters.discovery !== undefined))
+				)
+					throw new InventoryReadError("The requested inventory options are unavailable for this route.");
+			}
 			const tenantId = execution.delegatedTenant?.tenantId;
-			const namespace = await client.readNamespace(query.namespace, signal).catch(() => undefined);
+			const namespace = query.namespace
+				? await (route
+						? client.readNamespace(query.namespace, signal)
+						: client.readNamespace(query.namespace, signal).catch(() => undefined))
+				: undefined;
 			checkCurrent();
 			signal.throwIfAborted();
-			if (!namespace) throw new InventoryReadError("XC could not verify access to the requested namespace.");
+			if (query.namespace && !namespace)
+				return state("missing-scope", "XC could not verify the requested namespace.");
+			if (route && base && route.reader?.kind !== "http-load-balancers") {
+				if (!query.namespace && tenantId && route.reader?.kind !== "namespaces")
+					await client.readNamespaceInventory(signal);
+				checkCurrent();
+				const secrets = Object.entries(execution.environment)
+					.filter(([key]) => key === "XCSH_API_TOKEN" || execution.sensitiveKeys.includes(key))
+					.map(([, value]) => value);
+				const result = await readConsoleInventoryRoute(
+					route,
+					query,
+					client,
+					{ namespace: query.namespace, tenant, tenantId: tenantId ?? namespace?.tenantId, secrets },
+					this.settings,
+					execution,
+					signal,
+				);
+				checkCurrent();
+				signal.throwIfAborted();
+				return { message: inventoryMessage("", { ...base, ...result, query: { ...query, page: result.page } }) };
+			}
+
 			const read = (readQuery: InventoryQuery, kind: InventoryReceipt["kind"], name?: string) =>
 				readHttpLoadBalancerInventory(client, readQuery, checkCurrent, signal, receipt => receipts.push(receipt), {
 					kind,
 					name,
 					tenant,
-					tenantId: tenantId ?? namespace.tenantId,
+					tenantId: tenantId ?? namespace?.tenantId,
 				});
 			if (action.kind === "list" || action.kind === "compound") {
 				const results = await read(query, "inventory");
-				const route = httpLoadBalancerRoute();
-				const link = lookupConsole(consoleContext(execution), {
+				const legacyRoute = httpLoadBalancerRoute();
+				const legacyLink = lookupConsole(consoleContext(execution), {
 					action: "link",
 					query: "http_loadbalancer",
-					workspace: route.workspace,
+					workspace: legacyRoute.workspace,
 					namespace: query.namespace,
 				}).links[0]?.url;
 				const card: InventoryCard = {
 					...results,
 					version: 1,
-					id: cardId ?? crypto.randomUUID(),
+					id: base?.id ?? cardId ?? crypto.randomUUID(),
 					scope,
 					tenant: tenant ?? "Unavailable",
 					query: { ...query, page: results.page },
-					title: route.label,
-					breadcrumbs: route.breadcrumbs.map(label => label.replace("{namespace}", query.namespace)),
-					link,
+					title: base?.title ?? legacyRoute.label,
+					breadcrumbs:
+						base?.breadcrumbs ??
+						legacyRoute.breadcrumbs.map(label => label.replace("{namespace}", query.namespace)),
+					link: base ? link : legacyLink,
 					schemaVersion: HTTP_LOAD_BALANCER_SCHEMA_VERSION,
 				};
 				message = inventoryMessage("", card);
@@ -5228,7 +5373,20 @@ export class AgentSession {
 		} catch (error) {
 			if (signal.aborted || !this.#isPromptCurrent(generation)) return;
 			const warning =
-				error instanceof InventoryReadError ? error.message : "The HTTP load balancer inventory could not be read.";
+				error instanceof InventoryReadError
+					? error.message
+					: route
+						? "The XC inventory could not be read."
+						: "The HTTP load balancer inventory could not be read.";
+			if (route) {
+				if (error instanceof ConsoleInventoryError) return state(error.state, warning);
+				if (
+					(error instanceof XCSHApiError || error instanceof InventoryReadError) &&
+					(error.status === 401 || error.status === 403)
+				)
+					return state("denied", "Access to this inventory was denied.");
+				return state("failed", warning);
+			}
 			if (message)
 				return {
 					message,
@@ -5430,7 +5588,12 @@ export class AgentSession {
 				: nativeQuestion
 					? this.#prepareNativeRead(nativeQuestion)
 					: undefined;
-			const priorInventory = humanQuestion && this.getInventoryCard(undefined, true)?.query;
+			const priorCard = humanQuestion ? this.getInventoryCard(undefined, true) : undefined;
+			const priorRoute = priorCard?.query.routeId ? consoleInventoryRoute(priorCard.query.routeId) : undefined;
+			const priorInventory =
+				priorCard && (!priorRoute || priorRoute.reader?.kind === "http-load-balancers")
+					? priorCard.query
+					: undefined;
 			if (
 				message.role === "user" &&
 				humanQuestion &&
@@ -5491,7 +5654,14 @@ export class AgentSession {
 				if (!classifier)
 					throw new ModelFamilyRequiredError("Inventory classifier authorization is unavailable. Review /model.");
 				const activeNamespace = this.contextService?.getStatus().activeContextNamespace ?? "";
-				const action = prepareInventoryAction(raw, humanQuestion, activeNamespace, priorInventory || undefined);
+				const action = prepareInventoryAction(raw, humanQuestion, activeNamespace, priorInventory);
+				if (
+					"query" in action &&
+					priorInventory?.routeId &&
+					inventoryPriorForClassification(humanQuestion, priorInventory) &&
+					action.query.namespace === priorInventory.namespace
+				)
+					action.query.routeId = priorInventory.routeId;
 				this.sessionManager.appendCustomEntry("xcsh_inventory_route", {
 					classifier,
 					action: action.kind,

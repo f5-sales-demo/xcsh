@@ -42,6 +42,8 @@ export class InventoryColumnsComponent implements Component {
 		defaults: readonly string[],
 		private readonly close: (ids?: string[]) => void,
 		private readonly rows: () => number,
+		private readonly resetColumns: readonly string[] = DEFAULT_INVENTORY_COLUMNS,
+		private readonly title = "HTTP Load Balancer Columns",
 	) {
 		this.#selected = new Set(defaults);
 	}
@@ -59,7 +61,7 @@ export class InventoryColumnsComponent implements Component {
 			return;
 		}
 		if (matchesKey(data, "ctrl+r")) {
-			this.#selected = new Set(DEFAULT_INVENTORY_COLUMNS);
+			this.#selected = new Set(this.resetColumns);
 			this.#index = 0;
 			return;
 		}
@@ -112,7 +114,7 @@ export class InventoryColumnsComponent implements Component {
 		return selectorFrame(
 			width,
 			rows,
-			"HTTP Load Balancer Columns",
+			this.title,
 			"",
 			[
 				`${this.#selectedOnly ? "Selected" : "All"} · ${this.#selected.size} selected · Tab All / Selected`,
