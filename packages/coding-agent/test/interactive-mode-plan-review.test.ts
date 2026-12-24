@@ -428,6 +428,23 @@ describe("InteractiveMode plan review rendering", () => {
 				.join("\n"),
 		],
 		["a code block", `Example:\n\n\`\`\`md\n${proseChoice}\n\`\`\``],
+		[
+			"a nested code block",
+			"- Example format:\n  ```md\n" +
+				proseChoice
+					.split("\n")
+					.map(line => "  " + line)
+					.join("\n") +
+				"\n  ```",
+		],
+		[
+			"a nested quote",
+			"- Example:\n" +
+				proseChoice
+					.split("\n")
+					.map(line => "  > " + line)
+					.join("\n"),
+		],
 		["a composer question without options", "Which report should I use?"],
 	])("does not correct %s", async (_case, text) => {
 		installQuestionTool();

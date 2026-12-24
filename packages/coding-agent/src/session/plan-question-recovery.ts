@@ -1,23 +1,32 @@
 import type { Static } from "@sinclair/typebox";
-import { marked } from "marked";
+import { marked, type Token, type Tokens } from "marked";
 import type { requestUserInputSchema } from "../tools/request-user-input";
 
 const choiceRequest =
 	/(?:^|[,:.!?]\s+)(?:(?:please |just )?(?:pick|choose|select)\s+(?:one|an?|your|which|between|from|the)\b|(?:please |just )?(?:reply|respond|answer)\s+with\s+(?:(?:your|the|an?)\s+(?:choices?|options?|picks?|selections?|letters?|numbers?)\b|one\b|[A-D1-9]\b)|(?:please )?(?:tell me|let me know)\s+which\b|which\s+[^?]+\?)/i;
 const choiceItem = /^(?:[-+*]\s+\S|(?:option\s+)?(?:[A-D1-9][.):]|\(?[1-9][A-D]\)?[.):]?)\s+\S)/i;
 
+// Walk list contents separately so embedded code or quotations cannot supply a question.
+function proseLines(tokens: Token[]): string[] {
+	return tokens.flatMap(token => {
+		if (token.type === "blockquote" || token.type === "code" || token.type === "html") return [""];
+		if (token.type !== "list") return token.raw.split("\n");
+		return (token as Tokens.List).items.flatMap(item => {
+			const lines = proseLines(item.tokens);
+			// Keep the marker on each list item's first line for the option detector.
+			const marker = /^[ \t]*(?:[-+*]|\d+[.)])\s+/.exec(item.raw)?.[0];
+			if (marker && lines[0]?.trim() && item.tokens[0]?.type !== "list") lines[0] = marker + lines[0];
+			return lines;
+		});
+	});
+}
+
 function matchesProseChoices(text: string): boolean {
 	if (/<\/?proposed_plan>/i.test(text)) return false;
-	const prose = marked
-		.lexer(text)
-		.map(token =>
-			token.type === "blockquote" || token.type === "code" || token.type === "html" ? "\n\n" : token.raw,
-		)
-		.join("");
 	let asksForChoice = false;
 	let consecutiveChoices = 0;
 	let hasChoices = false;
-	for (const line of prose.split("\n")) {
+	for (const line of proseLines(marked.lexer(text))) {
 		const plain = line.trim().replace(/\*\*|__/g, "");
 		if (!plain) continue;
 		if (plain.startsWith(">")) {

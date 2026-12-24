@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "f051055a1ef7f170f4e0381e97a3086f1c5e2169",
+  "revision": "69f75e8a6eb4469615744d1df3b8ca8a86deef6f",
   "fingerprint": "6023f016e100c21c8e99a38f1c43b528511546e2fe17373d0f9b4086fda55be9",
   "counts": {
     "total": 287,
@@ -7654,6 +7654,7 @@
       "testCandidates": [
         "packages/coding-agent/test/codex-interaction-source.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
+        "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/normal-work-question-matrix.test.ts",
         "packages/coding-agent/test/question-parity-4749.test.ts",
         "packages/coding-agent/test/remote-control/interaction-host.test.ts",
