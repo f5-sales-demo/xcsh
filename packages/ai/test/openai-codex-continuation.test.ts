@@ -9,6 +9,7 @@ import { agentLoopContinue } from "../../agent/src/agent-loop";
 import { applyCodexInteractionMetadata } from "../src/codex-model-interaction";
 import { Effort } from "../src/model-thinking";
 import { RecoveryState } from "../src/utils/recovery";
+import { completedTextResponse } from "./fixtures/completed-text-response";
 
 type Frame = Record<string, any>;
 const originalSocket = global.WebSocket;
@@ -76,10 +77,14 @@ class Socket {
 		});
 	}
 }
-function complete(socket: Socket, id = "resp_test"): void {
+const recoveredAnswer = "Recovered answer.";
+
+function complete(socket: Socket, id = "resp_test", answer?: string): void {
 	socket.emit(
 		{ type: "response.created", response: { id } },
-		{ type: "response.completed", response: { id, status: "completed", output: [] } },
+		...(answer === undefined
+			? [{ type: "response.completed", response: { id, status: "completed", output: [] } }]
+			: completedTextResponse(id, answer)),
 	);
 }
 let state: Map<string, ProviderSessionState>;
@@ -135,7 +140,8 @@ const rejected = {
 describe("Codex continuation recovery", () => {
 	it("recovers a WebSocket close through the sampling budget and hides the first notice", async () => {
 		await seed();
-		Socket.onSend = (_frame, socket) => (Socket.sent.length === 2 ? socket.lose() : complete(socket));
+		Socket.onSend = (_frame, socket) =>
+			Socket.sent.length === 2 ? socket.lose() : complete(socket, "resp_recovered", recoveredAnswer);
 		const loop = agentLoopContinue(
 			{ systemPrompt: context.systemPrompt ?? "", messages: context.messages },
 			{
@@ -151,7 +157,10 @@ describe("Codex continuation recovery", () => {
 		);
 		const events = [];
 		for await (const event of loop) events.push(event);
-		expect((await loop.result()).at(-1)).toMatchObject({ stopReason: "stop" });
+		expect((await loop.result()).at(-1)).toMatchObject({
+			stopReason: "stop",
+			content: [{ type: "text", text: recoveredAnswer }],
+		});
 		expect(Socket.sent).toHaveLength(3);
 		expect(events.filter(event => event.type === "recovery_status" && event.status.phase === "waiting")).toHaveLength(
 			0,
@@ -194,7 +203,7 @@ describe("Codex continuation recovery", () => {
 	it("regenerates a rejected native pointer through the sampling budget", async () => {
 		await seed();
 		Socket.onSend = (_frame, socket) =>
-			Socket.sent.length === 2 ? socket.emit(rejected) : complete(socket, "resp_recovered");
+			Socket.sent.length === 2 ? socket.emit(rejected) : complete(socket, "resp_recovered", recoveredAnswer);
 		const loop = agentLoopContinue(
 			{ systemPrompt: context.systemPrompt ?? "", messages: context.messages },
 			{
@@ -211,7 +220,10 @@ describe("Codex continuation recovery", () => {
 		);
 		const events = [];
 		for await (const event of loop) events.push(event);
-		expect((await loop.result()).at(-1)).toMatchObject({ stopReason: "stop" });
+		expect((await loop.result()).at(-1)).toMatchObject({
+			stopReason: "stop",
+			content: [{ type: "text", text: recoveredAnswer }],
+		});
 		expect(Socket.sent).toHaveLength(3);
 		expect(Socket.sent[1].previous_response_id).toBe("resp_test");
 		expect(Socket.sent[2].previous_response_id).toBeUndefined();

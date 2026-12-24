@@ -388,10 +388,10 @@ test("the model picker previews exact routes and cancellation leaves the model u
 
 test("the controller shows the committed family and saved default across answer-model changes and pending apply", async () => {
 	await initTheme();
-	await withFamilyFixture(async ({ session, settings, manager, registry }) => {
-		const getAccessState = registry.getProviderAccessState.bind(registry);
+	await withFamilyFixture(async ({ session, settings, registry, manager }) => {
+		const getAccess = registry.getProviderAccessState.bind(registry);
 		vi.spyOn(registry, "getProviderAccessState").mockImplementation(provider => {
-			const access = getAccessState(provider);
+			const access = getAccess(provider);
 			if (provider !== "litellm" && provider !== "anthropic") return access;
 			return {
 				...access,
