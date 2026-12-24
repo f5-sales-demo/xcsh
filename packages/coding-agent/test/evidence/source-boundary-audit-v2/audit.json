@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "f39d82bcde191b614b59cb682b67efee8b7f4d2f",
-  "fingerprint": "dcaf879664e28d73e7f4c423e2972ec2a41544da2307630c498f88b9968ed666",
+  "revision": "dfc74568393edd629f518609da31c855937c0650",
+  "fingerprint": "bdd0cc018bfab69f99412fdac48fe42b74fb1f8c2ade88e6c80ae33d9b79aa1b",
   "counts": {
     "total": 291,
     "components": 129,
@@ -6329,7 +6329,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "8f0d5e5e0ef152b80ba6e100a823acaa65e079f789a0f326708edf665d661e16",
+      "sha256": "e6ea9ee403fd0fd0da73caea9fb26df84c2e3b5e0f210a46d0f3eb4cadbae3a2",
       "exports": [
         "InventoryCardComponent",
         "inventoryDetails"
@@ -8985,7 +8985,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "622928a1933155bfa511a7d4281a1e2d0d9374b2bd682fedfca5a8f625e0e4e9",
+      "sha256": "c7bc3332221b60685fe729e01c34fe593d065dfcb16977cd9b5418ae8e47d6f9",
       "exports": [
         "TranscriptViewport"
       ],
@@ -20638,6 +20638,7 @@
       "testCandidates": [
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/highlight-languages.test.ts",
         "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",

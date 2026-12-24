@@ -27,7 +27,13 @@ import {
 } from "./transcript-selection";
 import { UserMessageComponent } from "./user-message";
 
-type Header = { row: number; headingRow: number; start: number; end: number; detailEnd?: number };
+type Header = {
+	row: number;
+	headingRow: number;
+	start: number;
+	end: number;
+	details?: { startRow: number; endRow: number; start: number; end: number };
+};
 type Span = { component: Component; start: number; end: number };
 type ReadingPosition = { component: Component; row: number; logical?: number } | number | undefined;
 type CopyTarget = { component: Component; part: number; start: number; end: number; label: string; text: string };
@@ -163,7 +169,12 @@ export class TranscriptViewport extends DisposableContainer {
 						headingRow: row,
 						start: offset + disclosure.start,
 						end: offset + disclosure.end,
-						detailEnd: disclosure.detailEnd === undefined ? undefined : start + disclosure.detailEnd,
+						details: disclosure.details && {
+							startRow: start + disclosure.details.startRow,
+							endRow: start + disclosure.details.endRow,
+							start: offset,
+							end: offset + disclosure.details.buttonWidth,
+						},
 					});
 				}
 				const control = card?.disclosureControl;
@@ -320,22 +331,25 @@ export class TranscriptViewport extends DisposableContainer {
 		return Math.min(Math.max(top, row - Math.max(1, height) + 1), row);
 	}
 
+	#anchorTop(header: Header | undefined, height: number): number | undefined {
+		if (!header || !this.#anchor) return undefined;
+		const details = header.details;
+		const visibleRows = Math.max(1, height - 1);
+		// Keep as much of the JSON in view as possible when it cannot fit with the open row.
+		if (details && details.endRow - header.row >= visibleRows)
+			return Math.max(0, Math.min(details.startRow, details.endRow - visibleRows + 1));
+		const room = details ? details.endRow - header.row + 2 : 1;
+		const anchor = Math.min(Math.max(this.#anchor.row, header.row - header.headingRow), Math.max(0, height - room));
+		return header.row - anchor;
+	}
+
 	project(lines: string[], height: number, width = this.#width): string[] {
 		this.#painted.clear();
 		this.#available = height;
 		const source = this.#projected;
 		const bottom = Math.max(0, lines.length - height);
 		const anchorHeader = this.#anchor && source.headers.get(this.#anchor.id);
-		const anchorRoom = anchorHeader?.detailEnd === undefined ? 1 : anchorHeader.detailEnd - anchorHeader.row + 2;
-		const anchored =
-			anchorHeader && this.#anchor
-				? anchorHeader.row -
-					Math.min(
-						Math.max(this.#anchor.row, anchorHeader.row - anchorHeader.headingRow),
-						Math.max(0, height - anchorRoom),
-					)
-				: undefined;
-		let top = anchored ?? this.#resolve(this.#position, bottom);
+		let top = this.#anchorTop(anchorHeader, height) ?? this.#resolve(this.#position, bottom);
 		const target =
 			this.#copy &&
 			source.targets.find(
@@ -365,6 +379,11 @@ export class TranscriptViewport extends DisposableContainer {
 			if (header.row >= top && header.row < top + visible.length) {
 				const row = header.row - top;
 				this.#addControl(row, { id, start: header.start, end: header.end, action: () => this.#toggle(id, row) });
+			}
+			const details = header.details;
+			if (details && details.startRow >= top && details.startRow < top + visible.length) {
+				const row = details.startRow - top;
+				this.#addControl(row, { id, start: details.start, end: details.end, action: () => this.#toggle(id, row) });
 			}
 		}
 		let earlierPrompt: Component | undefined;

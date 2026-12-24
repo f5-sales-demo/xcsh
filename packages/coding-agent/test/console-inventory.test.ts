@@ -3,7 +3,7 @@ import { parseSgrMouse } from "@f5-sales-demo/pi-tui";
 import { Settings } from "../src/config/settings";
 import { InventoryCardComponent, inventoryDetails } from "../src/modes/components/inventory-card";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
-import { initTheme, theme } from "../src/modes/theme/theme";
+import { getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
 import {
 	consoleInventoryLink,
 	consoleInventoryNamespaceLink,
@@ -453,7 +453,7 @@ it("shows origin pool overrides per namespace and skips materialized defaults", 
 	expect(JSON.stringify(inline.rows)).not.toContain("fixture-private-key");
 });
 
-it("expands Origin Pool JSON inline with only non-default configuration", async () => {
+it("expands Origin Pool JSON below its table with only non-default configuration", async () => {
 	await initTheme();
 	const query = { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name"] };
 	const result = readConsoleCollection(
@@ -524,8 +524,9 @@ it("expands Origin Pool JSON inline with only non-default configuration", async 
 	);
 	const render = (height = 28) =>
 		viewport.paint(viewport.project(viewport.render(100), height), 0, 100, height).map(Bun.stripANSI);
-	const click = (lines: string[], marker: string) => {
-		const row = lines.findIndex(line => line.includes(marker + " a-overridden"));
+	const click = (lines: string[], marker: string, details = false) => {
+		const label = marker + " a-overridden";
+		const row = lines.findIndex(line => (details ? line === label : line.includes(label)));
 		expect(row).toBeGreaterThan(-1);
 		const col = lines[row]!.indexOf(marker);
 		for (const suffix of ["M", "m"]) {
@@ -539,13 +540,20 @@ it("expands Origin Pool JSON inline with only non-default configuration", async 
 	const expanded = render();
 	const json = expanded.findIndex(line => line.includes('"dns_name": "origin.example.test"'));
 	expect(json).toBeGreaterThan(expanded.findIndex(line => line.includes("a-overridden")));
-	expect(json).toBeLessThan(expanded.findIndex(line => line.includes("z-default")));
+	expect(json).toBeGreaterThan(expanded.findIndex(line => line.includes("z-default")));
+	expect(json).toBeGreaterThan(
+		expanded.findIndex(line => line.trimStart().startsWith(getSymbolTheme().table.bottomLeft)),
+	);
+	expect(expanded).toContain(theme.nav.collapse + " a-overridden");
 	expect(expanded.join("\n")).not.toMatch(/ROUND_ROBIN|private-fixture|connection_timeout/);
-	click(expanded, theme.nav.collapse);
+	click(expanded, theme.nav.collapse, true);
 	expect(render().join("\n")).not.toContain("origin.example.test");
 	const short = render(8);
 	click(short, theme.nav.expand);
-	expect(render(8).join("\n")).toContain('"spec": {');
+	const shortDetails = render(8);
+	expect(shortDetails.join("\n")).toContain('"spec": {');
+	click(shortDetails, theme.nav.collapse, true);
+	expect(render(8).join("\n")).not.toContain('"spec": {');
 });
 
 it("requests origin pool overrides in the same GET as system metadata", async () => {

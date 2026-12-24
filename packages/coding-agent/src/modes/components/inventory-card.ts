@@ -107,7 +107,7 @@ interface InventoryRowDisclosure {
 	row: number;
 	start: number;
 	end: number;
-	detailEnd?: number;
+	details?: { startRow: number; endRow: number; buttonWidth: number };
 }
 
 interface TableColumn {
@@ -186,7 +186,7 @@ export class InventoryCardComponent implements Component {
 			const namespace = card.rowNamespaces?.[rowIndex] ?? card.query.namespace;
 			const id = "inventory:" + JSON.stringify([card.id, namespace, name]);
 			const expanded = this.#expanded?.has(id) === true;
-			return { id, expanded, marker: expanded ? theme.nav.collapse : theme.nav.expand };
+			return { id, name, expanded, marker: expanded ? theme.nav.collapse : theme.nav.expand };
 		});
 		const painted: PaintedTableRows | undefined = disclosures.some(Boolean) ? new Map() : undefined;
 		const table = renderTable(
@@ -205,42 +205,40 @@ export class InventoryCardComponent implements Component {
 			undefined,
 			painted,
 		);
-		if (!painted) {
-			lines.push(...table);
-			return;
-		}
-		const lastLineOfRow = new Map<number, number>();
+		const tableStart = lines.length;
+		lines.push(...table);
+		if (!painted) return;
+
 		const controls = new Map<number, InventoryRowDisclosure>();
 		for (const [line, cells] of painted) {
-			const row = cells[0]?.row;
-			if (row) lastLineOfRow.set(row, line);
+			const name = cells.find(cell => cell.column === nameColumn);
+			const row = (name?.row ?? 0) - 1;
+			const disclosure = disclosures[row];
+			if (!name || !disclosure || !name.text.startsWith(disclosure.marker) || controls.has(row)) continue;
+			const control = {
+				id: disclosure.id,
+				row: tableStart + line,
+				start: name.start,
+				end: name.start + visibleWidth(disclosure.marker),
+			};
+			controls.set(row, control);
+			this.rowDisclosures.push(control);
 		}
+
 		const indent = width > 2 ? "  " : "";
-		for (const [index, line] of table.entries()) {
-			const cells = painted.get(index);
-			const row = cells?.[0]?.row ?? 0;
-			const disclosure = disclosures[row - 1];
-			const name = cells?.find(cell => cell.column === nameColumn);
-			if (disclosure && name?.text.startsWith(disclosure.marker)) {
-				const control = {
-					id: disclosure.id,
-					row: lines.length,
-					start: name.start,
-					end: name.start + visibleWidth(disclosure.marker),
-				};
-				controls.set(row, control);
-				this.rowDisclosures.push(control);
+		for (const [row, control] of controls) {
+			const disclosure = disclosures[row]!;
+			if (!disclosure.expanded) continue;
+			lines.push("");
+			const startRow = lines.length;
+			const heading = theme.fg("accent", disclosure.marker) + " " + theme.bold(disclosure.name);
+			lines.push(...wrapTextWithAnsi(heading, width));
+			const configuration = card.rowConfigurations?.[rows[row]!];
+			for (const text of JSON.stringify(configuration, null, 2).split("\n")) {
+				const parts = wrapTextWithAnsi(text, width - indent.length);
+				for (const part of parts) lines.push(indent + part);
 			}
-			lines.push(line);
-			if (disclosure?.expanded && lastLineOfRow.get(row) === index) {
-				const configuration = card.rowConfigurations?.[rows[row - 1]!];
-				for (const text of JSON.stringify(configuration, null, 2).split("\n")) {
-					const parts = wrapTextWithAnsi(text, width - indent.length);
-					for (const part of parts) lines.push(indent + part);
-				}
-				const control = controls.get(row);
-				if (control) control.detailEnd = lines.length - 1;
-			}
+			control.details = { startRow, endRow: lines.length - 1, buttonWidth: visibleWidth(disclosure.marker) };
 		}
 	}
 }
