@@ -66,7 +66,7 @@ describe("slash command discovery", () => {
 
 	it("reserves retired names and keeps case-insensitive built-in precedence", () => {
 		const builtins = getBuiltinSlashCommandDiscoveryCandidates();
-		expect(builtins).toHaveLength(62);
+		expect(builtins).toHaveLength(63);
 		const resolved = resolveSlashCommandDiscovery([
 			...builtins,
 			candidate("MODEL", "execution", "extension", "project"),
