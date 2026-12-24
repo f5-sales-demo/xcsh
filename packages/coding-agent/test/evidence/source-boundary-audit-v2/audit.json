@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "eb703a9c299333fd58f967295491ecfad2203770",
-  "fingerprint": "3dd5d71fcea2006a3f57b12e333fd852390eb09350e0f43c6eb3146dfcef2d1d",
+  "revision": "74ec43af7f3f3d2440a3074edb12735b9460e154",
+  "fingerprint": "ec4ca951dc14d011c9b7ea6e7b2391d51f3cf113d2619077daebdad8ec9d57b2",
   "counts": {
     "total": 290,
     "components": 129,
@@ -5733,6 +5733,7 @@
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/core/apply-patch.test.ts",
         "packages/coding-agent/test/core/hashline.test.ts",
+        "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
         "packages/coding-agent/test/modes/components/session-selector-mouse.test.ts",
         "packages/coding-agent/test/python-execution-outcome.test.ts",
         "packages/coding-agent/test/remote-control/trace-assembler.test.ts",
@@ -6301,10 +6302,9 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "61bd020a6d6ef37ca4fe3014ef36c61bb9b11f024834d771a66b2f55a92af242",
+      "sha256": "03125837ff93a4287a5ce4b83b812753a0292bec0e01cd32c0454c4f9c0d9b12",
       "exports": [
         "InventoryCardComponent",
-        "InventoryControl",
         "inventoryCount",
         "inventoryDetails"
       ],
@@ -8950,7 +8950,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "3447172d16d0643f631c2520163b48eed55fa024c09fad67c9c9e6169131be74",
+      "sha256": "c280353074d10b05109687191c880f430e002ac9d1c6b6986f112b20f232c926",
       "exports": [
         "TranscriptViewport"
       ],
@@ -11528,7 +11528,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "e2640800c20a10f967a3ea4f502bb751f5b3dd1bb638a3a75c6f75c839d1687e",
+      "sha256": "446215c1c75e0710f70285bbdab849f883b6c672e80ac62d03763a3aee81e44f",
       "exports": [
         "UiHelpers"
       ],
@@ -12364,12 +12364,9 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "60d776e5e8dc559ada4e29a1d7fad9157d3f2a5c023c3a10006f1e5c528b0102",
+      "sha256": "6585d79327ae9a104e305415a1458fcf34084943e44de42cb74f7177eb4c7803",
       "exports": [
-        "handleInventoryCommand",
-        "openInventoryColumns",
-        "openInventoryDetails",
-        "updateInventoryCard"
+        "handleInventoryCommand"
       ],
       "interactionSignals": [],
       "persistenceSignals": [],

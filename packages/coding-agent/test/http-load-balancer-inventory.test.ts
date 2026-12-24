@@ -136,7 +136,7 @@ it("derives scoped, searchable leaf columns and a verified WAAP Console link fro
 	);
 });
 
-it("renders narrow and wide cards and keeps full values in the details view", async () => {
+it("renders narrow and wide cards without the footer and keeps links in coverage and details", async () => {
 	await initTheme();
 	const card: InventoryCard = {
 		...(await run(client({ items: [item("app")] }).transport)),
@@ -147,16 +147,24 @@ it("renders narrow and wide cards and keeps full values in the details view", as
 		title: "HTTP Load Balancers",
 		tenant: "fixture",
 		breadcrumbs: ["Web App & API Protection", "demo", "HTTP Load Balancers"],
+		link: "https://fixture.console.ves.volterra.io/web/workspaces/example/list",
 	};
-	const rendered = new InventoryCardComponent(card, { columns() {}, details() {}, page() {} });
+	const rendered = new InventoryCardComponent(card);
 	for (const width of [46, 150]) {
 		const lines = rendered.render(width);
 		expect(lines.every(line => visibleWidth(line) <= width)).toBe(true);
-		expect(Bun.stripANSI(lines.join("\n"))).toContain("Certificate Expiration");
-		expect(rendered.controls.some(control => control.id.endsWith(":Columns"))).toBe(true);
+		const text = Bun.stripANSI(lines.join("\n"));
+		expect(text).toContain("Certificate Expiration");
+		expect(text).not.toMatch(/Open in Console|Columns|Full values|50 per page|100 per page/);
 	}
+	expect(inventoryDetails(card)).toContain(card.link!);
 	expect(inventoryDetails(card)).toContain("Domains: Example.test.");
 	expect(inventoryDetails(card)).not.toContain("fixture-secret");
+	rendered.card = { ...card, rows: [], state: "coverage", note: "Coverage only." };
+	const coverage = Bun.stripANSI(rendered.render(80).join("\n"));
+	expect(coverage).toContain("Coverage only.");
+	expect(coverage).toContain("Open in Console");
+	expect(coverage).not.toMatch(/Columns|Full values|50 per page|100 per page/);
 });
 
 it("lets the picker search and toggle a leaf, restore defaults, apply, and cancel", async () => {

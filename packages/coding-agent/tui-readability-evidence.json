@@ -282,14 +282,14 @@
       "72a91f32"
     ],
     "packages/coding-agent/src/modes/components/inventory-card.ts": [
-      "61bd020a",
-      "6d6ef37c",
-      "a4fe3014",
-      "ef36c61b",
-      "b9b11f02",
-      "4834d771",
-      "a66b2f55",
-      "a92af242"
+      "03125837",
+      "ff93a428",
+      "7a5ce4b8",
+      "3b812753",
+      "a0292bec",
+      "0e01cd32",
+      "c0454c4f",
+      "9c0d9b12"
     ],
     "packages/coding-agent/src/modes/components/inventory-columns.ts": [
       "af1eef58",
@@ -572,14 +572,14 @@
       "67c9fc23"
     ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "3447172d",
-      "16d0643f",
-      "631c2520",
-      "163b48ee",
-      "d55fa024",
-      "c09fad67",
-      "c9c9e616",
-      "9131be74"
+      "c2803530",
+      "74d10b05",
+      "10968719",
+      "1c880f43",
+      "0e002ac9",
+      "d1c6b698",
+      "6f112b20",
+      "f232c926"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -622,14 +622,14 @@
       "15ff8c9e"
     ],
     "packages/coding-agent/src/modes/utils/ui-helpers.ts": [
-      "e2640800",
-      "c20a10f9",
-      "67a3ea4f",
-      "502bb751",
-      "f5b3dd1b",
-      "b638a3a7",
-      "5c6f75c8",
-      "39d1687e"
+      "446215c1",
+      "c75e0710",
+      "f70285bb",
+      "dab849f8",
+      "83b6c672",
+      "e80ac62d",
+      "03763a3a",
+      "ee81e44f"
     ],
     "packages/coding-agent/src/task/render.ts": [
       "f395a34f",
@@ -1605,13 +1605,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/inventory-card.ts",
-      "line": 122,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/inventory-card.ts",
-      "line": 128,
+      "line": 92,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -2433,7 +2427,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
-      "line": 409,
+      "line": 395,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -2571,13 +2565,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/utils/ui-helpers.ts",
-      "line": 605,
+      "line": 590,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/modes/utils/ui-helpers.ts",
-      "line": 611,
+      "line": 596,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },

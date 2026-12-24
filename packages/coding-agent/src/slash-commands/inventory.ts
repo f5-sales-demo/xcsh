@@ -20,7 +20,7 @@ import {
 } from "../services/http-load-balancer-inventory";
 import { isNamespaceName } from "../services/xcsh-namespace";
 
-export async function updateInventoryCard(ctx: InteractiveModeContext, card: InventoryCard, query: InventoryQuery) {
+async function updateInventoryCard(ctx: InteractiveModeContext, card: InventoryCard, query: InventoryQuery) {
 	if (ctx.session.isStreaming) return ctx.showWarning("Wait for the current turn to finish.");
 	try {
 		await ctx.session.showInventory(query, undefined, card.id);
@@ -29,8 +29,8 @@ export async function updateInventoryCard(ctx: InteractiveModeContext, card: Inv
 	}
 }
 
-export async function openInventoryColumns(ctx: InteractiveModeContext, card?: InventoryCard) {
-	const current = ctx.session.getInventoryCard(card?.id);
+async function openInventoryColumns(ctx: InteractiveModeContext) {
+	const current = ctx.session.getInventoryCard();
 	if (!current) return ctx.showWarning("Run /inventory in this XC context first.");
 	if (ctx.session.isStreaming) return ctx.showWarning("Wait for the current turn to finish.");
 	const route = current.query.routeId ? consoleInventoryRoute(current.query.routeId) : undefined;
@@ -51,7 +51,7 @@ export async function openInventoryColumns(ctx: InteractiveModeContext, card?: I
 		await updateInventoryCard(ctx, current, { ...current.query, columns });
 }
 
-export async function openInventoryDetails(ctx: InteractiveModeContext, card: InventoryCard) {
+async function openInventoryDetails(ctx: InteractiveModeContext, card: InventoryCard) {
 	await ctx.showHookCustom<void>(
 		(ui, _theme, _keys, done) =>
 			new ReportDetailsComponent(
