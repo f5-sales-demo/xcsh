@@ -5,10 +5,17 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { $flag, getDebugLogPath } from "@f5-sales-demo/pi-utils";
 import { setImageLifecycleCallbacks } from "./components/image";
+import { visibleImageIds } from "./image-frame";
 import { isKeyRelease, matchesKey } from "./keys";
 import { type MouseRoutable, routeSgrMouseInput } from "./mouse";
 import { setAlternateScreenActive, type Terminal } from "./terminal";
-import { ImageProtocol, setCellDimensions, setTerminalImageProtocol, TERMINAL } from "./terminal-capabilities";
+import {
+	deleteKittyImage,
+	ImageProtocol,
+	setCellDimensions,
+	setTerminalImageProtocol,
+	TERMINAL,
+} from "./terminal-capabilities";
 import { isInsideHerdr, isInsideTerminalMultiplexer } from "./terminal-multiplexer";
 import { extractSegments, getSegmenter, padding, sliceByColumn, sliceWithWidth, visibleWidth } from "./utils";
 
@@ -399,6 +406,7 @@ export class TUI extends Container {
 	#focusedComponent: Component | null = null;
 	#inputListeners = new Set<InputListener>();
 	#imageLifecycleRelease?: () => void;
+	#paintedImageIds = new Set<number>();
 
 	/** Global callback for debug key (Shift+Ctrl+D). Called before input is forwarded to focused component. */
 	onDebug?: () => void;
@@ -647,7 +655,11 @@ export class TUI extends Container {
 				this.#inlineViewport?.component.cancelInteraction();
 				this.requestRender();
 			},
-			sequence => this.terminal.write(sequence),
+			sequence => {
+				const id = /\bi=(\d+)/u.exec(sequence)?.[1];
+				if (id) this.#paintedImageIds.delete(Number(id));
+				this.terminal.write(sequence);
+			},
 		);
 		this.invalidate();
 		this.terminal.start(
@@ -1406,7 +1418,7 @@ export class TUI extends Container {
 				buffer += TERMINAL.isImageLine(line) ? line : line + reset;
 			}
 			buffer += "\x1b[?2026l"; // End synchronized output
-			this.terminal.write(buffer);
+			this.terminal.write(this.#retireImageFrames(newLines, height) + buffer);
 			this.#cursorRow = Math.max(0, newLines.length - 1);
 			this.#hardwareCursorRow = this.#cursorRow;
 			// Reset max lines when clearing, otherwise track growth
@@ -1496,6 +1508,12 @@ export class TUI extends Container {
 		}
 		const appendStart = appendedLines && firstChanged === this.#previousLines.length && firstChanged > 0;
 
+		// Fullscreen retirement removed graphics even when the transcript text is unchanged.
+		if (restoredFromFullscreen && visibleImageIds(newLines, height).size > 0) {
+			fullRender(true, true);
+			return;
+		}
+
 		// No changes - but still need to update hardware cursor position if it moved
 		if (firstChanged === -1) {
 			this.#positionHardwareCursor(cursorPos, newLines.length);
@@ -1533,7 +1551,7 @@ export class TUI extends Container {
 					buffer += `\x1b[${moveUp}A`;
 				}
 				buffer += "\x1b[?2026l";
-				this.terminal.write(buffer);
+				this.terminal.write(this.#retireImageFrames(newLines, height) + buffer);
 				this.#cursorRow = targetRow;
 				this.#hardwareCursorRow = targetRow;
 			}
@@ -1643,7 +1661,7 @@ export class TUI extends Container {
 		}
 
 		// Write entire buffer at once
-		this.terminal.write(buffer);
+		this.terminal.write(this.#retireImageFrames(newLines, height) + buffer);
 
 		// Track cursor position for next render
 		// cursorRow tracks end of content (for viewport calculation)
@@ -1810,7 +1828,7 @@ export class TUI extends Container {
 		}
 		buffer += "\x1b[?2026l";
 		this.terminal.hideCursor();
-		this.terminal.write(buffer);
+		this.terminal.write(this.#retireImageFrames(frame, height) + buffer);
 		this.#fullscreenLines = frame;
 		this.#fullscreenWidth = width;
 		this.#fullscreenHeight = height;
@@ -1820,6 +1838,17 @@ export class TUI extends Container {
 		if (enabled === this.#mouseTrackingActive) return;
 		this.terminal.write(enabled ? MOUSE_TRACKING_ON : MOUSE_TRACKING_OFF);
 		this.#mouseTrackingActive = enabled;
+	}
+
+	#retireImageFrames(lines: string[], height: number): string {
+		const visible =
+			this.#inlineViewport || this.#fullscreenActive ? visibleImageIds(lines, height) : new Set<number>();
+		const retired = [...this.#paintedImageIds]
+			.filter(id => !visible.has(id))
+			.map(deleteKittyImage)
+			.join("");
+		this.#paintedImageIds = visible;
+		return retired;
 	}
 
 	#leaveFullscreen(): void {

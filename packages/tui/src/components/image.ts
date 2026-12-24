@@ -1,3 +1,4 @@
+import { imageFrameMarker } from "../image-frame";
 import { type ImagePreviewBounds, imagePreviewCache } from "../image-preview";
 import {
 	deleteKittyImage,
@@ -192,6 +193,7 @@ export class Image implements Component {
 		const cap = this.options.maxWidthCells;
 		const maxWidth = Math.max(1, cap != null && cap > 0 ? Math.min(width - 2, cap) : width - 2);
 		let lines: string[];
+		let raster = this.#dimensions;
 		this.#renderedColumns = maxWidth;
 		const disabled = typeof this.options.disabled === "function" ? this.options.disabled() : this.options.disabled;
 		if (!TERMINAL.imageProtocol || disabled) {
@@ -212,10 +214,12 @@ export class Image implements Component {
 					),
 				];
 			} else {
+				raster = entry.preview;
 				const result = renderImage(entry.preview.data, entry.preview, {
 					maxWidthCells: maxWidth,
 					maxHeightCells: this.options.maxHeightCells,
 					imageId: this.#id,
+					placementId: 1,
 				});
 				if (result) {
 					const cells = getCellDimensions();
@@ -248,7 +252,13 @@ export class Image implements Component {
 					),
 				),
 			];
-		lines[lines.length - 1] += `\x1b]777;xcsh-image-frame;${this.#id};${this.#revision}\x07`;
+		lines[lines.length - 1] += imageFrameMarker(
+			this.#id,
+			this.#revision,
+			lines.length,
+			raster.widthPx,
+			raster.heightPx,
+		);
 		return lines;
 	}
 }
