@@ -92,6 +92,16 @@ describe("system Handlebars prompt templates", () => {
 		registerCodingAgentPromptHelpers();
 	});
 
+	test("sets English for assistant prose when no language is selected", async () => {
+		await withTempDir(async cwd => {
+			for (const loadingMode of ["eager", "progressive"] as const) {
+				const rendered = await buildSystemPrompt({ loadingMode, cwd, contextFiles: [], skills: [], rules: [] });
+				expect(rendered).toContain("English (en)");
+				expect(rendered).toMatch(/(?:respond|write assistant prose) in English/i);
+			}
+		});
+	});
+
 	test("custom-system-prompt renders without depending on coding-agent helpers", async () => {
 		const templatePath = path.join(systemPromptsDir, "custom-system-prompt.md");
 		const template = await Bun.file(templatePath).text();

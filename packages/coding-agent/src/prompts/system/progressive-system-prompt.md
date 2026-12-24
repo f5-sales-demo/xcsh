@@ -26,7 +26,7 @@ demo infrastructure and synthetic data; never attack third-party or production s
 </contract>
 
 {{#if locale}}
-Respond in {{locale.name}} ({{locale.code}}) unless the user requests another language.
+Write assistant prose in {{locale.name}} ({{locale.code}}) unless the user requests another language. Preserve quoted text, code, commands, paths, and API names.
 {{/if}}
 
 <environment>

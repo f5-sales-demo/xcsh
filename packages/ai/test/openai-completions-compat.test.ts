@@ -477,7 +477,10 @@ describe("kimi model detection via detectCompat", () => {
 		const assistant: AssistantMessage = {
 			role: "assistant",
 			content: [
-				{ type: "text", text: "Checking the fixtures." },
+				{
+					type: "text",
+					text: "Checking the fixtures.\n[A malformed tool name was rejected. Retry with an exact name from the available tools.] Retrying the read.",
+				},
 				{ type: "toolCall", id: "invalid", name: malformed, arguments: { path: "discarded-argument" } },
 				{ type: "toolCall", id: "valid", name: "read", arguments: { path: "fixture.txt" } },
 			],
@@ -523,7 +526,7 @@ describe("kimi model detection via detectCompat", () => {
 			{ role: "system", content: expect.stringMatching(/^Act on the fixture\.[\s\S]+malformed tool invocation/) },
 			expect.objectContaining({
 				role: "assistant",
-				content: "Checking the fixtures.",
+				content: "Checking the fixtures.\nRetrying the read.",
 				tool_calls: [
 					expect.objectContaining({
 						id: "valid",
