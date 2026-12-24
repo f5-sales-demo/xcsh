@@ -176,13 +176,13 @@ export class InputController {
 				this.ctx.isPythonMode = false;
 				this.ctx.updateEditorBorderColor();
 			} else if (this.ctx.session.isStreaming) {
-				void this.ctx.session.abort();
+				void this.ctx.session.abort("user_interrupt");
 			} else this.handleCtrlC();
 		};
 		this.ctx.editor.onNavigateBack = () => {
 			if (this.ctx.hasActiveBtw() && this.ctx.handleBtwEscape()) return;
 			if (this.ctx.session.isClockWaiting) {
-				void this.ctx.session.abort();
+				void this.ctx.session.abort("user_interrupt");
 				return;
 			}
 			if (this.ctx.editor.shouldBypassAutocompleteOnEscape?.()) return;
@@ -741,7 +741,7 @@ export class InputController {
 		if (allQueued.length === 0) {
 			this.ctx.updatePendingMessagesDisplay();
 			if (options?.abort) {
-				this.ctx.session.abort();
+				this.ctx.session.abort("user_interrupt");
 			}
 			return 0;
 		}
@@ -768,7 +768,7 @@ export class InputController {
 		} else this.ctx.editor.setText(combinedText);
 		this.ctx.updatePendingMessagesDisplay();
 		if (options?.abort) {
-			this.ctx.session.abort();
+			this.ctx.session.abort("user_interrupt");
 		}
 		return allQueued.length;
 	}

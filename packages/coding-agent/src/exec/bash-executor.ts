@@ -10,6 +10,7 @@ import type { ContainmentFence } from "../sandbox/containment";
 import { captureContextExecution } from "../services/context-execution";
 import { RUNTIME_ENV_KEYS } from "../services/effective-f5-config";
 import { OutputSink } from "../session/streaming-output";
+import { type CommandTerminationReason, commandAbortReason } from "../tools/execution-metadata";
 import { getOrCreateSnapshot } from "../utils/shell-snapshot";
 import { NON_INTERACTIVE_ENV } from "./non-interactive-env";
 import { ShellOutputFilter } from "./shell-output-filter";
@@ -62,6 +63,7 @@ export interface BashResult {
 	output: string;
 	exitCode: number | undefined;
 	cancelled: boolean;
+	terminationReason?: CommandTerminationReason;
 	truncated: boolean;
 	totalLines: number;
 	totalBytes: number;
@@ -162,6 +164,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 		return {
 			exitCode: undefined,
 			cancelled: true,
+			terminationReason: commandAbortReason(options?.signal),
 			...(await dump("Command cancelled")),
 		};
 	}
@@ -268,6 +271,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 			return {
 				exitCode: undefined,
 				cancelled: true,
+				terminationReason: "hard_timeout",
 				...(await dump(`Command exceeded hard timeout after ${Math.round(hardTimeoutMs / 1000)} seconds`)),
 			};
 		}
@@ -281,6 +285,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 			return {
 				exitCode: undefined,
 				cancelled: true,
+				terminationReason: "timeout",
 				...(await dump(annotation)),
 			};
 		}
@@ -291,6 +296,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 			return {
 				exitCode: undefined,
 				cancelled: true,
+				terminationReason: commandAbortReason(userSignal),
 				...(await dump("Command cancelled")),
 			};
 		}

@@ -40,7 +40,12 @@ import { type BashInteractiveResult, runInteractiveBashPty } from "./bash-intera
 import { checkBashInterception } from "./bash-interceptor";
 import { applyHeadTail, isAcceptedBashExitCode } from "./bash-normalize";
 import { expandInternalUrls, type InternalUrlExpansionOptions } from "./bash-skill-urls";
-import { type CommandExecutionContext, type CommandExecutionDetails, commandExecution } from "./execution-metadata";
+import {
+	type CommandExecutionContext,
+	type CommandExecutionDetails,
+	commandAbortReason,
+	commandExecution,
+} from "./execution-metadata";
 import { formatStyledTruncationWarning, type OutputMeta } from "./output-meta";
 import { resolveToCwd } from "./path-utils";
 import { formatToolWorkingDirectory, replaceTabs, truncateToWidth } from "./render-utils";
@@ -429,20 +434,27 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		expectedExitCodes: readonly number[],
 		headLines?: number,
 		tailLines?: number,
-		aborted = false,
+		signal?: AbortSignal,
 	): AgentToolResult<BashToolDetails> {
 		const outputText = this.#formatResultOutput(result, headLines, tailLines);
+		let terminationReason: BashResult["terminationReason"];
+		if (result.cancelled) {
+			terminationReason =
+				("terminationReason" in result ? result.terminationReason : undefined) ?? commandAbortReason(signal);
+		}
+		if (isInteractiveResult(result) && result.timedOut) terminationReason = "timeout";
 		const details: BashToolDetails = {
 			timeoutSeconds: timeoutSec,
 			execution: commandExecution(execution, normalizeResultOutput(result), {
 				exitCode: result.exitCode,
+				terminationReason,
 				failed:
 					result.cancelled ||
 					(isInteractiveResult(result) && result.timedOut) ||
 					!isAcceptedBashExitCode(result.exitCode, expectedExitCodes),
 			}),
 		};
-		this.#buildResultText(result, timeoutSec, outputText, details, aborted);
+		this.#buildResultText(result, timeoutSec, outputText, details, signal?.aborted);
 		const text =
 			result.exitCode === 0 ? outputText : `${outputText}\n\nCommand exited with expected code ${result.exitCode}.`;
 		return toolResult(details).text(text).truncationFromSummary(result, { direction: "tail" }).done();
@@ -555,6 +567,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 						options.expectedExitCodes,
 						options.headLines,
 						options.tailLines,
+						runSignal,
 					);
 					const finalText = this.#extractTextResult(finalResult);
 					latestText = finalText;
@@ -948,9 +961,16 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				throw waitResult.error;
 			}
 			if (waitResult.kind === "aborted") {
-				this.session.asyncJobManager.cancel(job.jobId);
+				this.session.asyncJobManager.cancel(job.jobId, signal?.reason);
 				this.session.asyncJobManager.acknowledgeDeliveries([job.jobId]);
-				throw new ToolAbortError(job.getLatestText() || "Command aborted");
+				const output = job.getLatestText();
+				throw new ToolAbortError(output || "Command aborted", {
+					execution: commandExecution(execution, output, {
+						exitCode: undefined,
+						failed: true,
+						terminationReason: commandAbortReason(signal),
+					}),
+				});
 			}
 			job.setBackgrounded(true);
 			return this.#buildBackgroundStartResult(job.jobId, job.label, job.getLatestText(), timeoutSec, execution);
@@ -1036,15 +1056,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				await fs.promises.rm(sandboxCheckSibling, { recursive: true, force: true });
 			}
 		}
-		return this.#buildCompletedResult(
-			result,
-			timeoutSec,
-			execution,
-			expectedExitCodes,
-			headLines,
-			tailLines,
-			signal?.aborted,
-		);
+		return this.#buildCompletedResult(result, timeoutSec, execution, expectedExitCodes, headLines, tailLines, signal);
 	}
 }
 
