@@ -636,11 +636,22 @@ export class CertificateWorkflow {
 			"certificate",
 			`Certificate ${reference.target.namespace}/${reference.target.name}`,
 			async ({ signal, jobId, reportProgress }) => {
-				const result = await this.#run(request, reference, signal, minutes, async result => {
-					await reportProgress(certificateSummary(result), { certificate: { ...result, jobId } });
+				const deadlineAt = this.#wallNow() + minutes * 60_000;
+				const result = await this.#run(request, reference, signal, minutes, async (result, nextCheckAt) => {
+					await reportProgress(
+						certificateSummary(result),
+						{ certificate: { ...result, jobId } },
+						{
+							state: nextCheckAt ? "waiting" : "checking",
+							lastObservation: result.timeline.at(-1)?.state,
+							nextCheckAt,
+							deadlineAt,
+						},
+					);
 				});
 				return certificateReport({ ...result, jobId });
 			},
+			{ progress: { state: "checking", deadlineAt: this.#wallNow() + minutes * 60_000 } },
 		);
 		retain(this.#jobs, id, reference);
 		return { id, existing: false };
@@ -655,7 +666,7 @@ export class CertificateWorkflow {
 		reference: JobReference,
 		signal: AbortSignal | undefined,
 		minutes: number,
-		progress?: (result: CertificateResult) => Promise<void>,
+		progress?: (result: CertificateResult, nextCheckAt?: number) => Promise<void>,
 	): Promise<CertificateResult> {
 		const { target, admission } = reference;
 		const start = this.#now();
@@ -878,7 +889,10 @@ export class CertificateWorkflow {
 				if (!minutes) return finish();
 				const delay = retryDelay(xc?.retryAfter, this.#wallNow());
 				const remaining = budgetMs - (this.#now() - start);
-				await progress?.(withLifecycle({ ...result, requests: [...requests], timeline: [...timeline] }));
+				await progress?.(
+					withLifecycle({ ...result, requests: [...requests], timeline: [...timeline] }),
+					delay < remaining ? this.#wallNow() + delay : undefined,
+				);
 				await this.#pause(Math.max(0, Math.min(delay, remaining)), bounded);
 				if (delay >= remaining) break;
 			}

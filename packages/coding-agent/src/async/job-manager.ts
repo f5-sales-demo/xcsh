@@ -6,6 +6,13 @@ const DELIVERY_RETRY_JITTER_MS = 200;
 const DEFAULT_RETENTION_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_RUNNING_JOBS = 15;
 
+export interface AsyncJobProgress {
+	state: string;
+	lastObservation?: string;
+	nextCheckAt?: number;
+	deadlineAt?: number;
+}
+
 export interface AsyncJob {
 	id: string;
 	type: "bash" | "task" | "certificate" | "terminal" | "telemetry";
@@ -13,6 +20,10 @@ export interface AsyncJob {
 	startTime: number;
 	ownerId?: string;
 	label: string;
+	/** Private scope check. Never serialize this closure or its captured state. */
+	isCurrent?: () => boolean;
+	progress?: AsyncJobProgress;
+	settledAt?: number;
 	abortController: AbortController;
 	promise: Promise<void>;
 	resultText?: string;
@@ -25,12 +36,14 @@ export interface AsyncJobManagerOptions {
 	onJobComplete: (jobId: string, text: string, job?: AsyncJob) => void | Promise<void>;
 	getOwnerId?: () => string | undefined;
 	onJobCancelled?: (job: AsyncJob) => void | Promise<void>;
+	onJobChanged?: (job: AsyncJob) => void;
 	onJobProgress?: (jobId: string, details?: Record<string, unknown>) => void | Promise<void>;
 	maxRunningJobs?: number;
 	retentionMs?: number;
 }
 
 interface AsyncJobDelivery {
+	channel: "transcript" | "followUp";
 	jobId: string;
 	job: AsyncJob;
 	cancelled: boolean;
@@ -49,6 +62,8 @@ export interface AsyncJobDeliveryState {
 
 export interface AsyncJobRegisterOptions {
 	id?: string;
+	isCurrent?: () => boolean;
+	progress?: AsyncJobProgress;
 	onProgress?: (text: string, details?: Record<string, unknown>) => void | Promise<void>;
 }
 
@@ -56,15 +71,18 @@ export class AsyncJobManager {
 	readonly #jobs = new Map<string, AsyncJob>();
 	readonly #deliveries: AsyncJobDelivery[] = [];
 	readonly #suppressedDeliveries = new Set<string>();
-	readonly #watchedJobs = new Set<string>();
+	readonly #watchedJobs = new Map<string, number>();
+	readonly #acknowledgedOutcomes = new WeakSet<AsyncJob>();
 	readonly #evictionTimers = new Map<string, NodeJS.Timeout>();
 	readonly #onJobCancelled: AsyncJobManagerOptions["onJobCancelled"];
 	readonly #getOwnerId: AsyncJobManagerOptions["getOwnerId"];
 	readonly #onJobComplete: AsyncJobManagerOptions["onJobComplete"];
 	readonly #onJobProgress: AsyncJobManagerOptions["onJobProgress"];
+	readonly #onJobChanged: AsyncJobManagerOptions["onJobChanged"];
 	readonly #maxRunningJobs: number;
 	readonly #retentionMs: number;
-	#deliveryLoop: Promise<void> | undefined;
+	readonly #deliveryLoops = new Map<AsyncJobDelivery["channel"], Promise<void>>();
+	#deliveryWakeup = Promise.withResolvers<void>();
 	#disposed = false;
 
 	constructor(options: AsyncJobManagerOptions) {
@@ -72,6 +90,7 @@ export class AsyncJobManager {
 		this.#onJobCancelled = options.onJobCancelled;
 		this.#getOwnerId = options.getOwnerId;
 		this.#onJobProgress = options.onJobProgress;
+		this.#onJobChanged = options.onJobChanged;
 		this.#maxRunningJobs = Math.max(1, Math.floor(options.maxRunningJobs ?? DEFAULT_MAX_RUNNING_JOBS));
 		this.#retentionMs = Math.max(0, Math.floor(options.retentionMs ?? DEFAULT_RETENTION_MS));
 	}
@@ -82,7 +101,11 @@ export class AsyncJobManager {
 		run: (ctx: {
 			jobId: string;
 			signal: AbortSignal;
-			reportProgress: (text: string, details?: Record<string, unknown>) => Promise<void>;
+			reportProgress: (
+				text: string,
+				details?: Record<string, unknown>,
+				progress?: AsyncJobProgress,
+			) => Promise<void>;
 		}) => Promise<string>,
 		options?: AsyncJobRegisterOptions,
 	): string {
@@ -110,12 +133,19 @@ export class AsyncJobManager {
 			startTime,
 			ownerId: this.#getOwnerId?.(),
 			label,
+			isCurrent: options?.isCurrent,
+			progress: options?.progress,
 			abortController,
 			promise: Promise.resolve(),
 		};
 
-		const reportProgress = async (text: string, details?: Record<string, unknown>): Promise<void> => {
+		const reportProgress = async (
+			text: string,
+			details?: Record<string, unknown>,
+			progress?: AsyncJobProgress,
+		): Promise<void> => {
 			if (details) job.resultDetails = details;
+			if (progress) job.progress = progress;
 			try {
 				const notified = this.#onJobProgress?.(id, details);
 				if (notified) await notified;
@@ -127,35 +157,21 @@ export class AsyncJobManager {
 				});
 			}
 		};
+		this.#jobs.set(id, job);
 		job.promise = (async () => {
 			try {
-				const text = await run({ jobId: id, signal: abortController.signal, reportProgress });
-				if (job.status === "cancelled") {
-					job.resultText = text;
-					this.#enqueueDelivery(id, text, true);
-					this.#scheduleEviction(id);
-					return;
-				}
-				job.status = "completed";
-				job.resultText = text;
-				this.#enqueueDelivery(id, text);
-				this.#scheduleEviction(id);
+				job.resultText = await run({ jobId: id, signal: abortController.signal, reportProgress });
+				if (job.status !== "cancelled") job.status = "completed";
 			} catch (error) {
-				if (job.status === "cancelled") {
-					job.errorText = error instanceof Error ? error.message : String(error);
-					this.#enqueueDelivery(id, job.errorText, true);
-					this.#scheduleEviction(id);
-					return;
-				}
-				const errorText = error instanceof Error ? error.message : String(error);
-				job.status = "failed";
-				job.errorText = errorText;
-				this.#enqueueDelivery(id, errorText);
-				this.#scheduleEviction(id);
+				job.errorText = error instanceof Error ? error.message : String(error);
+				if (job.status !== "cancelled") job.status = "failed";
 			}
+			job.settledAt = Date.now();
+			this.#enqueueDelivery(id, job.resultText ?? job.errorText ?? "", job.status === "cancelled");
+			this.#scheduleEviction(id);
+			this.#notifyChanged(job);
 		})();
-
-		this.#jobs.set(id, job);
+		this.#notifyChanged(job);
 		return id;
 	}
 
@@ -165,12 +181,29 @@ export class AsyncJobManager {
 		if (job.status !== "running") return false;
 		job.status = "cancelled";
 		job.abortController.abort();
+		this.#notifyChanged(job);
 		return true;
 	}
 
 	getJob(id: string): AsyncJob | undefined {
 		const job = this.#jobs.get(id);
-		return job?.ownerId === this.#getOwnerId?.() ? job : undefined;
+		return job && this.isAccessible(job) ? job : undefined;
+	}
+
+	isAccessible(job: AsyncJob): boolean {
+		return job.ownerId === this.#getOwnerId?.() && (job.isCurrent?.() ?? true);
+	}
+
+	isOutcomeAcknowledged(job: AsyncJob): boolean {
+		return this.#acknowledgedOutcomes.has(job);
+	}
+
+	#notifyChanged(job: AsyncJob): void {
+		try {
+			this.#onJobChanged?.(job);
+		} catch (error) {
+			logger.warn("Async job state callback failed", { jobId: job.id, error: String(error) });
+		}
 	}
 
 	getRunningJobs(): AsyncJob[] {
@@ -185,8 +218,7 @@ export class AsyncJobManager {
 	}
 
 	getAllJobs(): AsyncJob[] {
-		const owner = this.#getOwnerId?.();
-		return Array.from(this.#jobs.values()).filter(job => job.ownerId === owner);
+		return Array.from(this.#jobs.values()).filter(job => this.isAccessible(job));
 	}
 
 	getDeliveryState(): AsyncJobDeliveryState {
@@ -197,7 +229,7 @@ export class AsyncJobManager {
 
 		return {
 			queued: this.#deliveries.length,
-			delivering: this.#deliveryLoop !== undefined,
+			delivering: this.#deliveryLoops.size > 0,
 			nextRetryAt,
 			pendingJobIds: this.#deliveries.map(delivery => delivery.jobId),
 		};
@@ -210,7 +242,7 @@ export class AsyncJobManager {
 	watchJobs(jobIds: string[]): number {
 		const uniqueJobIds = Array.from(new Set(jobIds.map(id => id.trim()).filter(id => id.length > 0)));
 		for (const jobId of uniqueJobIds) {
-			this.#watchedJobs.add(jobId);
+			this.#watchedJobs.set(jobId, (this.#watchedJobs.get(jobId) ?? 0) + 1);
 		}
 		return uniqueJobIds.length;
 	}
@@ -219,9 +251,11 @@ export class AsyncJobManager {
 		const uniqueJobIds = Array.from(new Set(jobIds.map(id => id.trim()).filter(id => id.length > 0)));
 		let removed = 0;
 		for (const jobId of uniqueJobIds) {
-			if (this.#watchedJobs.delete(jobId)) {
-				removed += 1;
-			}
+			const count = this.#watchedJobs.get(jobId);
+			if (!count) continue;
+			if (count === 1) this.#watchedJobs.delete(jobId);
+			else this.#watchedJobs.set(jobId, count - 1);
+			removed += 1;
 		}
 		return removed;
 	}
@@ -232,14 +266,17 @@ export class AsyncJobManager {
 
 		for (const jobId of uniqueJobIds) {
 			this.#suppressedDeliveries.add(jobId);
+			const job = this.#jobs.get(jobId);
+			if (job) this.#acknowledgedOutcomes.add(job);
 		}
 
 		const before = this.#deliveries.length;
 		this.#deliveries.splice(
 			0,
 			this.#deliveries.length,
-			...this.#deliveries.filter(delivery => delivery.cancelled || !this.isDeliverySuppressed(delivery.jobId)),
+			...this.#deliveries.filter(delivery => !this.#skipDelivery(delivery.job, delivery.cancelled)),
 		);
+		if (before !== this.#deliveries.length) this.#wakeDeliveryLoop();
 		return before - this.#deliveries.length;
 	}
 
@@ -248,6 +285,7 @@ export class AsyncJobManager {
 			if (job.status !== "running") continue;
 			job.status = "cancelled";
 			job.abortController.abort();
+			this.#notifyChanged(job);
 		}
 	}
 
@@ -261,11 +299,8 @@ export class AsyncJobManager {
 		const deadline = hasDeadline ? Date.now() + Math.max(timeoutMs, 0) : Number.POSITIVE_INFINITY;
 
 		while (this.hasPendingDeliveries()) {
-			this.#ensureDeliveryLoop();
-			const loop = this.#deliveryLoop;
-			if (!loop) {
-				continue;
-			}
+			this.#ensureDeliveryLoops();
+			const loop = Promise.all(this.#deliveryLoops.values());
 
 			if (!hasDeadline) {
 				await loop;
@@ -295,6 +330,7 @@ export class AsyncJobManager {
 		this.#clearEvictionTimers();
 		this.#jobs.clear();
 		this.#deliveries.length = 0;
+		this.#wakeDeliveryLoop();
 		this.#suppressedDeliveries.clear();
 		this.#watchedJobs.clear();
 		return drained;
@@ -361,15 +397,20 @@ export class AsyncJobManager {
 		return this.#suppressedDeliveries.has(jobId) || this.#watchedJobs.has(jobId);
 	}
 
+	#skipDelivery(job: AsyncJob, cancelled: boolean): boolean {
+		// A tool can consume the result while the user still needs the terminal transcript record.
+		return !cancelled && job.type !== "telemetry" && job.type !== "terminal" && this.isDeliverySuppressed(job.id);
+	}
+
 	#enqueueDelivery(jobId: string, text: string, cancelled = false): void {
 		if (cancelled && !this.#onJobCancelled) return;
 		const job = this.#jobs.get(jobId);
 		if (!job) return;
-		// Skip delivery if already acknowledged
-		if (!cancelled && this.isDeliverySuppressed(jobId)) {
+		if (this.#skipDelivery(job, cancelled)) {
 			return;
 		}
 		this.#deliveries.push({
+			channel: cancelled || job.type === "telemetry" || job.type === "terminal" ? "transcript" : "followUp",
 			jobId,
 			job,
 			cancelled,
@@ -377,24 +418,31 @@ export class AsyncJobManager {
 			attempt: 0,
 			nextAttemptAt: Date.now(),
 		});
-		this.#ensureDeliveryLoop();
+		this.#wakeDeliveryLoop();
+		this.#ensureDeliveryLoops();
 	}
 
-	#ensureDeliveryLoop(): void {
-		if (this.#deliveryLoop) {
-			return;
-		}
+	#wakeDeliveryLoop(): void {
+		this.#deliveryWakeup.resolve();
+		this.#deliveryWakeup = Promise.withResolvers<void>();
+	}
 
-		this.#deliveryLoop = this.#runDeliveryLoop()
-			.catch(error => {
-				logger.error("Async job delivery loop crashed", { error: String(error) });
-			})
-			.finally(() => {
-				this.#deliveryLoop = undefined;
-				if (this.#deliveries.length > 0) {
-					this.#ensureDeliveryLoop();
-				}
-			});
+	#ensureDeliveryLoops(): void {
+		for (const { channel } of this.#deliveries) {
+			if (this.#deliveryLoops.has(channel)) continue;
+			// A task or certificate follow-up can run a full model turn. Keep terminal
+			// records independent of that turn and preserve the order of follow-ups.
+			const loop = Promise.resolve()
+				.then(() => this.#runDeliveryLoop(channel))
+				.catch(error => {
+					logger.error("Async job delivery loop crashed", { channel, error: String(error) });
+				})
+				.finally(() => {
+					this.#deliveryLoops.delete(channel);
+					this.#ensureDeliveryLoops();
+				});
+			this.#deliveryLoops.set(channel, loop);
+		}
 	}
 
 	#removeDelivery(delivery: AsyncJobDelivery): void {
@@ -402,26 +450,31 @@ export class AsyncJobManager {
 		if (index >= 0) this.#deliveries.splice(index, 1);
 	}
 
-	async #runDeliveryLoop(): Promise<void> {
-		while (this.#deliveries.length > 0) {
-			const delivery = this.#deliveries[0];
-			if (!delivery.cancelled && this.isDeliverySuppressed(delivery.jobId)) {
-				this.#deliveries.shift();
+	async #runDeliveryLoop(channel: AsyncJobDelivery["channel"]): Promise<void> {
+		while (true) {
+			const delivery = this.#deliveries.reduce<AsyncJobDelivery | undefined>(
+				(earliest, candidate) =>
+					candidate.channel === channel && (!earliest || candidate.nextAttemptAt < earliest.nextAttemptAt)
+						? candidate
+						: earliest,
+				undefined,
+			);
+			if (!delivery) return;
+			if (this.#skipDelivery(delivery.job, delivery.cancelled)) {
+				this.#removeDelivery(delivery);
 				continue;
 			}
 			const waitMs = delivery.nextAttemptAt - Date.now();
 			if (waitMs > 0) {
-				await Bun.sleep(waitMs);
-			}
-			if (this.#deliveries[0] !== delivery) {
+				let timer: ReturnType<typeof setTimeout> | undefined;
+				await Promise.race([
+					this.#deliveryWakeup.promise,
+					new Promise<void>(resolve => {
+						timer = setTimeout(resolve, waitMs);
+					}),
+				]).finally(() => clearTimeout(timer));
 				continue;
 			}
-			// Check again after sleep
-			if (!delivery.cancelled && this.isDeliverySuppressed(delivery.jobId)) {
-				this.#deliveries.shift();
-				continue;
-			}
-
 			try {
 				if (delivery.cancelled) await this.#onJobCancelled?.(delivery.job);
 				else await this.#onJobComplete(delivery.jobId, delivery.text, delivery.job);
@@ -431,7 +484,7 @@ export class AsyncJobManager {
 				delivery.lastError = error instanceof Error ? error.message : String(error);
 				delivery.nextAttemptAt = Date.now() + this.#getRetryDelay(delivery.attempt);
 				this.#removeDelivery(delivery);
-				if (delivery.cancelled || !this.isDeliverySuppressed(delivery.jobId)) {
+				if (!this.#skipDelivery(delivery.job, delivery.cancelled)) {
 					this.#deliveries.push(delivery);
 				}
 				logger.warn("Async job completion delivery failed", {

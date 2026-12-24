@@ -88,6 +88,7 @@ import {
 import {
 	formatTelemetryWatch,
 	type TelemetryWatchResult,
+	telemetryCoverageSummary,
 	validateTelemetryWatch,
 	watchXcTelemetry,
 } from "../services/xcsh-telemetry-watch";
@@ -1850,14 +1851,14 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			return this.#errorResult("Background watches require async.enabled. A foreground watch is available.");
 		const owner = this.session.getSessionId?.();
 		const isCurrent = () =>
-			owner === this.session.getSessionId?.() && isCurrentXcshExecution(this.session.settings, snapshot);
+			owner === this.session.getSessionId?.() && isUnchangedConsoleExecution(this.session.settings, snapshot);
 		const contextService = await this.#getContextService?.();
 		const makeResult = (text: string, facts: { watch?: TelemetryWatchResult; watchJobId?: string }): XcshApiResult =>
 			this.#maskOutput({
 				content: [{ type: "text", text }],
 				details: { method, url: "", status: 0, requestId: "", ...facts },
 			});
-		const run = async (runSignal?: AbortSignal, report?: (result: TelemetryWatchResult) => void) => {
+		const run = async (runSignal?: AbortSignal, report?: Parameters<typeof watchXcTelemetry>[1]["onProgress"]) => {
 			const scopeChange = new AbortController();
 			const onContextChange = () => {
 				if (!isCurrent()) scopeChange.abort();
@@ -1868,13 +1869,14 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 					isCurrent: () => !scopeChange.signal.aborted && isCurrent(),
 					signal: runSignal ? AbortSignal.any([runSignal, scopeChange.signal]) : scopeChange.signal,
 					read: async (_source, path, payload, readSignal) => {
+						readSignal.throwIfAborted();
+						if (!isCurrent()) throw new Error("The active XC scope changed.");
 						const response = await this.#execute({ method, path, payload, fresh: true }, validate, readSignal, {
 							literalWatch: true,
 						});
 						return {
 							status: response.details?.status ?? 0,
 							body: xcshReadJsonBody(response),
-							readId: response.details?.requestId,
 						};
 					},
 					onProgress: report,
@@ -1886,14 +1888,29 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		if (signal?.aborted || !isCurrent())
 			return this.#errorResult("The watch scope changed or the turn was cancelled.");
 		if (background && manager) {
-			const jobId = manager.register("telemetry", `${watch.namespace}/${watch.loadBalancer}`, async job => {
-				const result = await run(job.signal, progress => {
-					void job.reportProgress("", { watch: progress });
-				});
-				const text = formatTelemetryWatch(result);
-				await job.reportProgress("", { watch: result });
-				return text;
-			});
+			const jobId = manager.register(
+				"telemetry",
+				`${watch.namespace}/${watch.loadBalancer}`,
+				async job => {
+					const result = await run(job.signal, (watch, progress) => {
+						void job.reportProgress("", { watch }, progress);
+					});
+					const outcome =
+						job.signal.aborted && result.status !== "scope_changed"
+							? { ...result, status: "cancelled" as const }
+							: result;
+					void job.reportProgress(
+						"",
+						{ watch: outcome },
+						{
+							state: outcome.status,
+							lastObservation: telemetryCoverageSummary(outcome),
+						},
+					);
+					return formatTelemetryWatch(outcome);
+				},
+				{ isCurrent },
+			);
 			return makeResult(
 				`Started telemetry watch ${jobId}. Completion will appear separately. Use /stop ${jobId} to cancel.`,
 				{ watchJobId: jobId },
@@ -1902,6 +1919,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const result = await run(signal, progress =>
 			onUpdate?.(makeResult(formatTelemetryWatch(progress), { watch: progress })),
 		);
+		if (!isCurrent()) return this.#errorResult("Telemetry watch stopped because the XC scope changed.");
 		return makeResult(formatTelemetryWatch(result), { watch: result });
 	}
 

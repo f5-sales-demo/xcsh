@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import { type AssistantMessage, getModelEffectiveContextWindow } from "@f5-sales-demo/pi-ai";
 import { type Component, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
-import { formatCount, getShellPwd } from "@f5-sales-demo/pi-utils";
+import { getShellPwd } from "@f5-sales-demo/pi-utils";
 import { $ } from "bun";
 import { formatKeyHint } from "../../config/keybindings";
 import { settings } from "../../config/settings";
@@ -525,17 +525,6 @@ export class StatusLineComponent implements Component {
 
 		const left = collectParts(effectiveSettings.leftSegments);
 		const right = collectParts(effectiveSettings.rightSegments);
-
-		const runningBackgroundJobs = this.session.getAsyncJobSnapshot()?.running.length ?? 0;
-		if (runningBackgroundJobs > 0) {
-			const icon = theme.icon.agents ? `${theme.icon.agents} ` : "";
-			const label = `${formatCount("job", runningBackgroundJobs)} running`;
-			right.push({
-				content: theme.fg("statusLineSubagents", `${icon}${label}`),
-				bg: defaultBg,
-				fg: defaultFg,
-			});
-		}
 
 		right.push({
 			content: theme.fg("statusLineContext", this.#turnPhase),

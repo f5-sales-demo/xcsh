@@ -770,17 +770,14 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	},
 	{
 		name: "stop",
-		description: "Stop running terminals or a named terminal or telemetry watch",
+		description: "Stop running terminals or a named background job",
 		allowArgs: true,
 		inlineHint: "[job-id]",
 		handle: (command, { ctx }) => {
 			const id = command.args.trim();
 			const stopped = ctx.session.stopSessionJobs(id || undefined);
 			if (stopped.length) ctx.showStatus(`Stopping ${stopped.join(", ")}.`);
-			else
-				ctx.showWarning(
-					id ? `No running terminal or telemetry watch with ID ${id}.` : "No running terminal sessions.",
-				);
+			else ctx.showWarning(id ? `No running background job with ID ${id}.` : "No running terminal sessions.");
 			ctx.editor.setText("");
 		},
 	},

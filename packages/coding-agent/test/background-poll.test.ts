@@ -1,11 +1,22 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { getBundledModel } from "@f5-sales-demo/pi-ai";
 import { AsyncJobManager } from "../src/async/job-manager";
+import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
+import { backgroundJobsLine } from "../src/modes/components/background-jobs";
 import { applyRemotePermissionProfile, registerRemotePermissionSettingsAlias } from "../src/sandbox/remote-permissions";
+import { createAgentSessionFixture } from "../src/sdk";
 import { watchXcTelemetry } from "../src/services/xcsh-telemetry-watch";
+import { AuthStorage } from "../src/session/auth-storage";
+import { convertToLlm, createCustomMessage } from "../src/session/messages";
+import { SessionManager } from "../src/session/session-manager";
 import { BashTool } from "../src/tools/bash";
 import { ClockSleepTool } from "../src/tools/clock";
 import type { ToolSession } from "../src/tools/index";
+import { PollTool } from "../src/tools/poll-tool";
 import { startResumableTerminal, WriteStdinTool } from "../src/tools/resumable-terminal";
 import { XcshApiTool } from "../src/tools/xcsh-api";
 
@@ -55,6 +66,146 @@ describe("background polling", () => {
 			expect(manager.cancel(id)).toBe(false);
 		} finally {
 			await manager.dispose();
+		}
+	});
+
+	test("keeps the historical background outcome visible without replaying it to the model", () => {
+		const outcome = createCustomMessage(
+			"async-result-telemetry-fixture",
+			"Prior scoped result",
+			true,
+			undefined,
+			new Date().toISOString(),
+		);
+		expect(outcome.display).toBe(true);
+		expect(convertToLlm([outcome])).toEqual([]);
+	});
+
+	test("polling a running watch consumes its result and preserves the terminal record", async () => {
+		const completed: string[] = [];
+		const manager = new AsyncJobManager({
+			onJobComplete: id => {
+				completed.push(id);
+			},
+		});
+		try {
+			const result = Promise.withResolvers<string>();
+			const id = manager.register("telemetry", "fixture/watch", () => result.promise);
+			const poll = new PollTool(testSession({ asyncJobManager: manager })).execute("poll", { jobs: [id] });
+			result.resolve("exact fixture match");
+			expect((await poll).details?.jobs[0]?.resultText).toBe("exact fixture match");
+			await manager.drainDeliveries();
+			expect(completed).toEqual([id]);
+		} finally {
+			await manager.dispose();
+		}
+	});
+
+	test("a poll cannot consume an in-flight result after its original scope changes", async () => {
+		let scopeCurrent = true;
+		const manager = new AsyncJobManager({ onJobComplete: () => {} });
+		try {
+			const result = Promise.withResolvers<string>();
+			const id = manager.register("telemetry", "fixture/watch", () => result.promise, {
+				isCurrent: () => scopeCurrent,
+			});
+			const poll = new PollTool(testSession({ asyncJobManager: manager })).execute("poll", { jobs: [id] });
+			scopeCurrent = false;
+			result.resolve("late fixture match");
+			expect((await poll).details?.jobs).toEqual([]);
+			expect(manager.getJob(id)).toBeUndefined();
+		} finally {
+			await manager.dispose();
+		}
+	});
+
+	test("composer shows watch cadence and adapts to a narrow pane or multiple jobs", () => {
+		const now = Date.now();
+		const watch = {
+			id: "telemetry-fixture",
+			type: "telemetry" as const,
+			status: "running" as const,
+			label: "fixture/poll-lb",
+			startTime: now,
+			progress: { state: "waiting", nextCheckAt: now + 30_000 },
+		};
+		expect(backgroundJobsLine([watch], 60, now)).toContain("Telemetry watch waiting | next check");
+		expect(backgroundJobsLine([watch], 24, now)).toBe("Telemetry watch waiting");
+		expect(backgroundJobsLine([watch, { ...watch, id: "terminal", type: "terminal" }], 24, now)).toBe(
+			"2 jobs running | /jobs",
+		);
+		expect(backgroundJobsLine([], 60, now)).toBe("");
+	});
+
+	test("uses one outgoing provider request for the visible background result", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "xcsh-watch-delivery-"));
+		const requests: string[] = [];
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			async fetch(request) {
+				requests.push(await request.text());
+				const events = [
+					{ type: "message_start", message: { id: "fixture", usage: { input_tokens: 1 } } },
+					{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+					{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } },
+					{ type: "content_block_stop", index: 0 },
+					{ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+					{ type: "message_stop" },
+				];
+				return new Response(
+					events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""),
+					{
+						headers: { "Content-Type": "text/event-stream" },
+					},
+				);
+			},
+		});
+		const auth = await AuthStorage.create(join(directory, "fixture-auth.db"));
+		try {
+			auth.setRuntimeApiKey("anthropic", "fixture-provider-key");
+			const model = { ...getBundledModel("anthropic", "claude-sonnet-4-5")!, baseUrl: server.url.origin };
+			const { session } = await createAgentSessionFixture({
+				cwd: directory,
+				agentDir: directory,
+				authStorage: auth,
+				modelRegistry: new ModelRegistry(auth),
+				model,
+				sessionManager: SessionManager.inMemory(directory),
+				settings: Settings.isolated({ "async.enabled": true }),
+				toolNames: [],
+				skills: [],
+				rules: [],
+				disableExtensionDiscovery: true,
+				enableLsp: false,
+			});
+			try {
+				await session.recordBackgroundOutcome(
+					{
+						id: "telemetry-fixture",
+						ownerId: session.sessionId,
+						type: "telemetry",
+						status: "completed",
+						startTime: Date.now(),
+						label: "fixture/poll-lb",
+						abortController: new AbortController(),
+						promise: Promise.resolve(),
+					},
+					"Sanitized fixture match",
+				);
+				expect(requests).toHaveLength(0);
+				await session.prompt("Continue with the investigation.");
+				await session.prompt("Answer a different question.");
+				expect(requests).toHaveLength(2);
+				expect(requests[0]).toContain("Sanitized fixture match");
+				expect(requests[1]).not.toContain("Sanitized fixture match");
+			} finally {
+				await session.dispose();
+			}
+		} finally {
+			auth.close();
+			server.stop(true);
+			await rm(directory, { recursive: true, force: true });
 		}
 	});
 
