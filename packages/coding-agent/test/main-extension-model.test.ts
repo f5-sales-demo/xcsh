@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { generateModelsYml } from "../src/config/auto-config";
+import { liteLLMGateway } from "../src/config/litellm-audit";
+import { seedLiteLLMQualifications } from "./helpers/litellm-qualification";
 
 test.each([
 	{ selection: ["--model", "cli-fixture/model"] },
@@ -77,6 +80,69 @@ export default function (pi) {
 	},
 	20000,
 );
+
+test("CLI gives recovery guidance when an explicitly requested LiteLLM family lacks qualified routes", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "xcsh-cli-family-"));
+	const models = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
+	const requests: string[] = [];
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		fetch(request) {
+			requests.push(`${request.method} ${new URL(request.url).pathname}`);
+			return Response.json({ data: models.map(id => ({ id, mode: "chat" })) });
+		},
+	});
+	try {
+		const profile = join(dir, "agent");
+		await mkdir(profile);
+		const gateway = server.url.origin;
+		const key = "synthetic-test-key";
+		await Bun.write(
+			join(profile, "models.yml"),
+			generateModelsYml(gateway, { apiBasePath: "/api/v1", apiKeyLiteral: key }),
+		);
+		seedLiteLLMQualifications(profile, liteLLMGateway(`${gateway}/api/v1`, key), [models[0]]);
+		const child = Bun.spawn(
+			[
+				process.execPath,
+				join(import.meta.dir, "../src/cli.ts"),
+				"--model-family",
+				"litellm/anthropic",
+				"--no-session",
+				"--no-extensions",
+				"--no-memories",
+				"--no-skills",
+				"--no-lsp",
+				"--print",
+				"Fixture response",
+			],
+			{
+				cwd: dir,
+				env: { PATH: process.env.PATH, HOME: dir, PI_CODING_AGENT_DIR: profile, XCSH_PROFILE_DISCOVERY: "0" },
+				stdout: "pipe",
+				stderr: "pipe",
+			},
+		);
+		const deadline = setTimeout(() => child.kill(), 15000);
+		try {
+			const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+			expect(stderr).toContain("no live agent-qualified route for Sonnet, Opus");
+			expect(stderr).toContain("xcsh models audit --provider litellm");
+			expect(stderr).not.toContain("Uncaught Exception");
+			expect(code).toBe(2);
+			expect(requests.length).toBeGreaterThan(0);
+			expect(requests.every(request => request.startsWith("GET ") && request.endsWith("/models"))).toBe(true);
+		} finally {
+			clearTimeout(deadline);
+			if (child.exitCode === null) child.kill();
+			await child.exited;
+		}
+	} finally {
+		await server.stop(true);
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 20_000);
 
 test("RPC replies to a rejected family selection with the caller's request ID", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "xcsh-rpc-family-"));

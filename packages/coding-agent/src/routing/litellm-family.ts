@@ -97,7 +97,7 @@ export function inspectLiteLLMFamilyModels(registry: ModelRegistry, family: Lite
 		? {
 				models,
 				unavailable,
-				error: `LiteLLM has no live agent-qualified route for ${missing.join(", ")}. Check the gateway catalog and model audit.`,
+				error: `LiteLLM has no live agent-qualified route for ${missing.join(", ")}. Check the gateway catalog and run xcsh models audit --provider litellm.`,
 			}
 		: { models: models as LiteLLMFamilyModels };
 }

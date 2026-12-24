@@ -31,6 +31,7 @@ import {
 	captureXcshToolExecution,
 	contextExecutionScope,
 	currentContextExecution,
+	isUnchangedConsoleExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
 import { admitTenantQuotaIntent } from "../services/tenant-quotas";
@@ -195,15 +196,20 @@ import {
 	holmesHistoryContext,
 	holmesIntentContext,
 	holmesNamespaceQuestion,
+	holmesPortRecap,
 	holmesReadContext,
+	isHolmesEvidenceOnly,
 	resumeHolmesIntent,
 } from "../routing/holmes-intent";
 import {
 	bindHolmesHealthcheck,
+	formatHolmesXcOutcome,
 	type HolmesRead,
+	type HolmesXcReadEvidence,
 	isPinnedAnsibleGuide,
 	matchesHolmesEvidence,
 	projectHolmesReadEvidence,
+	summarizeHolmesXcRead,
 } from "../routing/holmes-reads";
 import {
 	authorizeCommittedFamily,
@@ -263,6 +269,7 @@ import { getLatestTodoPhasesFromEntries, type TodoItem, type TodoPhase } from ".
 import { ToolError } from "../tools/tool-errors";
 import { clampTimeout } from "../tools/tool-timeouts";
 import { guidanceExecutionScope, XC_GUIDANCE_NAME } from "../tools/xc-configuration-guidance";
+import { kPrepareOriginPoolPortReview, type XcshApiTool } from "../tools/xcsh-api";
 import { parseCommandArgs } from "../utils/command-args";
 import { type EditMode, resolveEditMode } from "../utils/edit-mode";
 import { resolveFileDisplayMode } from "../utils/file-display-mode";
@@ -405,7 +412,28 @@ interface PendingHolmesClarification {
 	assistantTimestamp: number;
 }
 
-type HolmesHistory = Map<string, { tool: string; status: HolmesReceiptStatus }>;
+type HolmesHistory = Map<
+	string,
+	{ tool: string; status: HolmesReceiptStatus; scope?: string; evidence?: HolmesXcReadEvidence }
+>;
+
+function holmesEvidenceScope(sessionId: string, cwd: string, execution: ContextExecutionSnapshot): string {
+	const environment = execution.environment;
+	return createHash("sha256")
+		.update(
+			JSON.stringify([
+				sessionId,
+				cwd,
+				execution.authority,
+				execution.delegatedTenant?.tenantId,
+				environment.XCSH_API_URL,
+				environment.XCSH_API_TOKEN,
+				environment.XCSH_CONTEXT_NAME,
+				environment.XCSH_NAMESPACE,
+			]),
+		)
+		.digest("hex");
+}
 
 export interface AgentSessionEventSubscriptionOptions {
 	/** Delay normalized turn settlement until this listener finishes handling agent_end. */
@@ -439,6 +467,7 @@ export interface AgentSessionConfig {
 	settings: Settings;
 	contextService?: ContextService;
 	cancelXcshRead?: (toolCallId: string) => boolean;
+	cancelXcshMutationReview?: () => void;
 	/** Async background jobs launched by tools */
 	asyncJobManager?: AsyncJobManager;
 	/** Models to cycle through with Ctrl+P (from --models flag) */
@@ -716,6 +745,7 @@ export class AgentSession {
 	readonly settings: Settings;
 	readonly contextService?: ContextService;
 	readonly #cancelXcshRead?: (toolCallId: string) => boolean;
+	readonly #cancelXcshMutationReview?: () => void;
 	#powerAssertion: PowerAssertion | undefined;
 
 	readonly configWarnings: string[] = [];
@@ -936,6 +966,7 @@ export class AgentSession {
 		this.settings = config.settings;
 		this.contextService = config.contextService;
 		this.#cancelXcshRead = config.cancelXcshRead;
+		this.#cancelXcshMutationReview = config.cancelXcshMutationReview;
 		this.#startPowerAssertion();
 		this.#asyncJobManager = config.asyncJobManager;
 		this.#pythonKernelOwnerId = config.pythonKernelOwnerId ?? `agent-session:${Snowflake.next()}`;
@@ -1883,6 +1914,10 @@ export class AgentSession {
 						tool: event.toolName,
 						scope: planned.scope,
 						status,
+						...(planned.started &&
+							status !== "superseded" && {
+								evidence: summarizeHolmesXcRead(planned.read, event.result),
+							}),
 					});
 					recordRoutingBenchmark({ type: "holmes_read_evidence", tool: event.toolName, status });
 					if (status === "completed") planned.onVerified?.(event.result);
@@ -5123,7 +5158,24 @@ export class AgentSession {
 				return;
 			}
 			const tlsReview = tlsReviewRequested ? prepareTlsAuditReview(branch, reviewScope) : undefined;
-			const nativeRead = humanQuestion && !tlsReviewRequested ? this.#prepareNativeRead(humanQuestion) : undefined;
+			const evidenceOnly = !!humanQuestion && isHolmesEvidenceOnly(humanQuestion);
+			const portRecap =
+				evidenceOnly && humanQuestion && execution && !tlsReviewRequested
+					? this.#prepareHolmesPortRecap(humanQuestion, branch, execution)
+					: undefined;
+			const nativeQuestion = humanQuestion && !evidenceOnly && !tlsReviewRequested ? humanQuestion : undefined;
+			const portReviewTool =
+				nativeQuestion && execution && !options?.beforeAdmission && this.getActiveToolNames().includes("xcsh_api")
+					? (this.getPreparedTool("xcsh_api") as
+							| (AgentTool & Partial<Pick<XcshApiTool, typeof kPrepareOriginPoolPortReview>>)
+							| undefined)
+					: undefined;
+			const portReview = nativeQuestion && portReviewTool?.[kPrepareOriginPoolPortReview]?.(nativeQuestion);
+			const nativeCall = portReview
+				? { name: "xcsh_api", arguments: portReview }
+				: nativeQuestion
+					? this.#prepareNativeRead(nativeQuestion)
+					: undefined;
 			const family = this.#activeModelFamily();
 			const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
 			if (family && !committed) throw new Error("The selected family is unavailable. Review /model.");
@@ -5142,7 +5194,7 @@ export class AgentSession {
 			const definition = family && getModelFamilyDefinition(family.id);
 			let classifierModel: string | undefined;
 			const holmes =
-				humanQuestion && !nativeRead && !tlsReviewRequested && committed
+				humanQuestion && !evidenceOnly && !nativeCall && !tlsReviewRequested && committed
 					? await this.#prepareHolmesIntent(
 							humanQuestion,
 							generation,
@@ -5192,13 +5244,14 @@ export class AgentSession {
 				this.sessionManager.appendCustomEntry("holmes_turn", {
 					family: family.id,
 					classifierModel,
-					answerModel: holmes?.plan.missing === "namespace" ? undefined : modelSelector(selected.model),
+					answerModel:
+						holmes?.plan.missing === "namespace" || portRecap ? undefined : modelSelector(selected.model),
 					tier: selected.tier,
 					recipe: holmes?.plan.recipe,
 				});
 			}
 			const planned = holmes?.plan.reads ?? [];
-			const prepared = nativeRead ? [nativeRead] : planned;
+			const prepared = nativeCall ? [nativeCall] : planned;
 
 			// Classified F5 XC API/schema intent is discovered locally before any
 			// compaction or provider inference. A QMD/index error is deliberately
@@ -5269,7 +5322,7 @@ export class AgentSession {
 
 			// Check if we need to compact before sending (catches aborted responses)
 			const lastAssistant = this.#findLastAssistantMessage();
-			if (lastAssistant && !options?.skipCompactionCheck && !tlsReviewRequested && !nativeRead) {
+			if (lastAssistant && !options?.skipCompactionCheck && !tlsReviewRequested && !nativeCall) {
 				await this.#checkCompaction(lastAssistant, false);
 			}
 
@@ -5419,8 +5472,13 @@ export class AgentSession {
 				}
 				const choice = { type: "function", name: calls[0].name } as const;
 				const register = this.#registerHolmesRead.bind(this);
+				const portReviewCurrent = () =>
+					!portReview ||
+					(execution &&
+						this.getPreparedTool("xcsh_api") === portReviewTool &&
+						isUnchangedConsoleExecution(this.settings, execution));
 				const choices = (function* () {
-					if (!holmes || holmes.isCurrent()) yield choice;
+					if ((!holmes || holmes.isCurrent()) && portReviewCurrent()) yield choice;
 					if (holmes?.isCurrent() && dependentRead) {
 						const call: ToolCall = {
 							type: "toolCall",
@@ -5438,7 +5496,7 @@ export class AgentSession {
 					label: directive,
 					preparedCall: calls.length === 1 ? calls[0] : calls,
 				});
-			} else if (holmes?.isCurrent()) {
+			} else if (evidenceOnly || holmes?.isCurrent()) {
 				this.#toolChoiceQueue.pushOnce("none", { label: directive });
 			}
 
@@ -5446,16 +5504,23 @@ export class AgentSession {
 			const clarificationText = clarification && holmesNamespaceQuestion(clarification);
 			let publishedClarification = false;
 			const preparedResponse =
-				tlsReviewRequested && !tlsReview
-					? () => "There is no recorded TLS audit evidence in the current XC context to review."
-					: clarificationText && holmes
-						? () => {
-								if (!holmes.isCurrent()) return;
-								publishedClarification = true;
-								return clarificationText;
-							}
-						: undefined;
-			const preparedCallsOnChat = nativeRead?.name === "tls_audit" || nativeRead?.name === "xcsh_api";
+				portRecap && execution
+					? () =>
+							this.#isPromptCurrent(generation) &&
+							!options?.signal?.aborted &&
+							isUnchangedConsoleExecution(this.settings, execution)
+								? portRecap
+								: undefined
+					: tlsReviewRequested && !tlsReview
+						? () => "There is no recorded TLS audit evidence in the current XC context to review."
+						: clarificationText && holmes
+							? () => {
+									if (!holmes.isCurrent()) return;
+									publishedClarification = true;
+									return clarificationText;
+								}
+							: undefined;
+			const preparedCallsOnChat = nativeCall?.name === "tls_audit" || nativeCall?.name === "xcsh_api";
 			const agentPromptOptions =
 				preparedResponse ||
 				tlsReview ||
@@ -5598,11 +5663,37 @@ export class AgentSession {
 		});
 	}
 
+	#prepareHolmesPortRecap(
+		question: string,
+		branch: ReturnType<SessionManager["getBranch"]>,
+		execution: ContextExecutionSnapshot,
+	): string | undefined {
+		const previous = branch.findLastIndex(entry => entry.type === "message" && entry.message.role === "user");
+		if (previous < 0) return;
+		const scope = holmesEvidenceScope(this.sessionId, this.sessionManager.getCwd(), execution);
+		const evidence = branch.slice(previous + 1).flatMap(entry => {
+			if (entry.type !== "custom" || entry.customType !== "holmes_read_evidence") return [];
+			const receipt = entry.data as { status?: string; scope?: string; evidence?: HolmesXcReadEvidence } | undefined;
+			return receipt?.status === "completed" && receipt.scope === scope && receipt.evidence
+				? [receipt.evidence]
+				: [];
+		});
+		return holmesPortRecap(question, evidence);
+	}
+
 	#historicalHolmesReads(): HolmesHistory {
 		const receipts: HolmesHistory = new Map();
 		for (const entry of this.sessionManager.getBranch()) {
 			if (entry.type !== "custom" || entry.customType !== "holmes_read_evidence") continue;
-			const receipt = entry.data as { callId?: unknown; tool?: unknown; status?: unknown } | undefined;
+			const receipt = entry.data as
+				| {
+						callId?: unknown;
+						tool?: unknown;
+						status?: unknown;
+						scope?: string;
+						evidence?: HolmesXcReadEvidence;
+				  }
+				| undefined;
 			if (
 				typeof receipt?.callId === "string" &&
 				typeof receipt.tool === "string" &&
@@ -5611,7 +5702,12 @@ export class AgentSession {
 					receipt.status === "superseded" ||
 					receipt.status === "unverified")
 			)
-				receipts.set(receipt.callId, { tool: receipt.tool, status: receipt.status });
+				receipts.set(receipt.callId, {
+					tool: receipt.tool,
+					status: receipt.status,
+					scope: receipt.scope,
+					evidence: receipt.evidence,
+				});
 		}
 		return receipts;
 	}
@@ -5634,6 +5730,24 @@ export class AgentSession {
 			message.role === "toolResult" && historical(message.toolCallId, index) ? [message] : [],
 		);
 		const history = prior.length ? this.#historicalHolmesReads() : undefined;
+		const humanQuestion = this.getActiveHumanQuestion();
+		const scope =
+			humanQuestion && isHolmesEvidenceOnly(humanQuestion)
+				? holmesEvidenceScope(this.sessionId, this.sessionManager.getCwd(), captureXcshToolExecution(this.settings))
+				: undefined;
+		const priorEvidence = scope
+			? prior.slice(-16).flatMap(message => {
+					const receipt = history?.get(message.toolCallId);
+					if (receipt?.scope !== scope || receipt.tool !== message.toolName || !receipt.evidence) return [];
+					return [
+						{
+							callId: message.toolCallId,
+							evidence: receipt.evidence,
+							description: formatHolmesXcOutcome(receipt.evidence),
+						},
+					];
+				})
+			: undefined;
 		const receipts = prior.map(message => {
 			const receipt = history?.get(message.toolCallId);
 			return {
@@ -5666,9 +5780,17 @@ export class AgentSession {
 					matchesHolmesEvidence(planned.read, message)
 						? projectHolmesReadEvidence(planned.read, message)
 						: undefined;
+				const failedRead =
+					!evidence && planned?.started && planned.isCurrent() && planned.read.name === message.toolName
+						? summarizeHolmesXcRead(planned.read, message)
+						: undefined;
 				projected.push({
 					...message,
-					content: holmesReadContext(evidence ?? [], evidence ? "verified" : "unavailable"),
+					content: holmesReadContext(
+						evidence ?? [],
+						evidence ? "verified" : "unavailable",
+						failedRead && formatHolmesXcOutcome(failedRead),
+					),
 					isError: !evidence,
 					details: undefined,
 				});
@@ -5682,7 +5804,7 @@ export class AgentSession {
 					display: false,
 					attribution: "agent",
 					timestamp: message.timestamp,
-					content: holmesHistoryContext(receipts),
+					content: holmesHistoryContext(receipts, priorEvidence),
 				});
 			}
 			projected.push(message);
@@ -5802,9 +5924,7 @@ export class AgentSession {
 			plan,
 			execution,
 			isCurrent: () => isCurrent() === true,
-			scope: createHash("sha256")
-				.update(JSON.stringify([sessionId, cwd, contextExecutionScope(execution)]))
-				.digest("hex"),
+			scope: holmesEvidenceScope(sessionId, cwd, execution),
 		};
 	}
 
@@ -6479,6 +6599,7 @@ export class AgentSession {
 	 * Abort current operation and wait for agent to become idle.
 	 */
 	async abort(): Promise<void> {
+		this.#cancelXcshMutationReview?.();
 		this.#assistantRequest?.abort();
 		this.#activeHumanInput = undefined;
 		this.#invalidatePlanReview();

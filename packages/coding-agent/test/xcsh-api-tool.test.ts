@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import { PersonProfileService } from "../src/person-profile/service";
 import { WHOAMI_PATH } from "../src/services/xcsh-api-paths";
-import { XcshApiTool } from "../src/tools/xcsh-api";
+import { kPrepareOriginPoolPortReview, XcshApiTool } from "../src/tools/xcsh-api";
 
 function mockSession(bashEnv?: Record<string, string>, authority = "environment"): any {
 	return {
@@ -35,7 +35,7 @@ describe("XcshApiTool", () => {
 	it("records a successful authenticated user as scoped account evidence", async () => {
 		const profile = new PersonProfileService(path.join(cacheDir, "person.json"));
 		const session = mockSession({
-			XCSH_API_URL: "https://fixture.console.ves.volterra.io",
+			XCSH_API_URL: "https://example-corp.console.ves.volterra.io",
 			XCSH_API_TOKEN: "synthetic-token",
 		});
 		session.personProfileService = profile;
@@ -55,7 +55,7 @@ describe("XcshApiTool", () => {
 				principalType: "user" as const,
 				identifier: "synthetic-user-id",
 				username: "synthetic-login",
-				tenantId: "fixture",
+				tenantId: "example-corp",
 			};
 			const learned = await profile.get();
 			expect(learned.facts).toEqual({ accounts: [identity] });
@@ -94,6 +94,24 @@ describe("XcshApiTool", () => {
 		const tool = new XcshApiTool(mockSession());
 		expect(tool.name).toBe("xcsh_api");
 		expect(tool.label).toBe("API");
+	});
+
+	it("keeps port preview preparation bound through the workspace tool proxy", () => {
+		const tool = new XcshApiTool(mockSession(), cacheDir, true);
+		const wrapped = new Proxy(tool, {
+			get(target, property) {
+				return Reflect.get(target, property, target);
+			},
+		});
+		expect(wrapped[kPrepareOriginPoolPortReview]("Read the load balancers.")).toBeUndefined();
+		expect(
+			wrapped[kPrepareOriginPoolPortReview]("Change origin pool iris in namespace demo to use port 443."),
+		).toEqual({
+			method: "PUT",
+			path: "/api/config/namespaces/demo/origin_pools/iris",
+			payload: { spec: { port: 443 } },
+			mergeUpdate: true,
+		});
 	});
 
 	it.each([undefined, true])(
@@ -142,7 +160,7 @@ describe("XcshApiTool", () => {
 				mockSession({ XCSH_API_URL: "https://fixture.example.test", XCSH_API_TOKEN: "fixture-token" }),
 				cacheDir,
 			);
-			const settings = { method: "GET", params: { namespace: "lab" }, fresh: true } as const;
+			const settings = { method: "GET", params: { namespace: "demo-app" }, fresh: true } as const;
 			for (const value of ["REPLACE", "GET_RSP_FORMAT_GET_SPEC", "", "GET_RSP_FORMAT_READ&response_format=4"]) {
 				const path = `${named}?response_format=${value}`;
 				for (const input of [{ path }, { paths: [named, path] }]) {
@@ -166,12 +184,12 @@ describe("XcshApiTool", () => {
 	});
 
 	it("preserves valid forms and leaves other route contracts on their existing dispatch path", async () => {
-		const named = "/api/config/namespaces/lab/http_loadbalancers/shop";
+		const named = "/api/config/namespaces/demo-app/http_loadbalancers/shop";
 		const dispatched: string[] = [];
 		const fetch = async (input: string | URL | Request) => {
 			const url = new URL(String(input));
 			dispatched.push(url.pathname + url.search);
-			return Response.json({ metadata: { namespace: "lab", name: "shop" }, spec: {} });
+			return Response.json({ metadata: { namespace: "demo-app", name: "shop" }, spec: {} });
 		};
 		const fetcher = spyOn(globalThis, "fetch").mockImplementation(Object.assign(fetch, { preconnect: () => {} }));
 		try {
@@ -183,7 +201,7 @@ describe("XcshApiTool", () => {
 				named,
 				`${named}?response_format=GET_RSP_FORMAT_READ`,
 				`${named}?response_format=4`,
-				"/api/config/namespaces/lab/origin_pools/shop?response_format=REPLACE",
+				"/api/config/namespaces/demo-app/origin_pools/shop?response_format=REPLACE",
 			];
 			for (const path of paths) {
 				const result = await tool.execute("load-balancer-format", { method: "GET", path, fresh: true });
@@ -231,7 +249,7 @@ describe("XcshApiTool", () => {
 		const started = Promise.withResolvers<void>();
 		const response = Promise.withResolvers<Response>();
 		const requests: Array<[string, string]> = [];
-		const resource = "/api/config/namespaces/cancel-fixture/origin_pools/amber";
+		const resource = "/api/config/namespaces/staging/origin_pools/amber";
 		const server = Bun.serve({
 			hostname: "127.0.0.1",
 			port: 0,
@@ -255,7 +273,7 @@ describe("XcshApiTool", () => {
 				{
 					method: "GET",
 					path: "/api/config/namespaces/{namespace}/origin_pools/amber",
-					params: { namespace: "cancel-fixture" },
+					params: { namespace: "staging" },
 					expandDiscovery: false,
 				},
 				AbortSignal.any([controller.signal, AbortSignal.timeout(3500)]),
@@ -533,7 +551,7 @@ describe("XcshApiTool", () => {
 				...object,
 				"metadata.oper_name": "Replace",
 				"metadata.oper_diff": '@@ -1 +1 @@\n-  "idle_timeout": 30,\n+  "idle_timeout": 45,',
-				user: "operator@example.test",
+				user: "operator@example.com",
 				time: "2026-12-18T09:00:00Z",
 			}),
 			{ ...object, rpc: "ves.io.schema.views.http_loadbalancer.API.Replace", rsp_code: 200 },
@@ -579,7 +597,7 @@ describe("XcshApiTool", () => {
 				expect(result.details?.audit?.pages).toHaveLength(capped ? 3 : 1);
 				expect(result.details?.audit?.changes).toMatchObject([
 					{
-						actor: "operator@example.test",
+						actor: "operator@example.com",
 						operation: "Replace",
 						diff: "available",
 						fields: [{ field: "idle_timeout", before: "30", after: "45" }],
@@ -622,8 +640,8 @@ describe("XcshApiTool", () => {
 			const payload = { namespace: "demo", scroll_id: "private-fixture-cursor" };
 			const mismatch = await tool.execute("mismatch", {
 				method: "POST",
-				path: "/api/data/namespaces/other/audit_logs/scroll",
-				payload: { ...payload, namespace: "other" },
+				path: "/api/data/namespaces/staging/audit_logs/scroll",
+				payload: { ...payload, namespace: "staging" },
 			});
 			expect(mismatch.isError).toBe(true);
 			const result = await tool.execute("next", { method: "POST", path: `${path}/scroll`, payload });
@@ -1091,21 +1109,21 @@ describe("XcshApiTool", () => {
 		globalThis.fetch = (async (input: any, init?: RequestInit) => {
 			if (init?.method === "POST") capturedUrl = typeof input === "string" ? input : input.url;
 			if (init?.method === "GET" && !capturedUrl) return Response.json({}, { status: 404 });
-			return Response.json({ metadata: { name: "example-lb", namespace: "auto-ns" } });
+			return Response.json({ metadata: { name: "example-lb", namespace: "demo-app" } });
 		}) as typeof fetch;
 		const originalUrl = process.env.XCSH_API_URL;
 		const originalToken = process.env.XCSH_API_TOKEN;
 		process.env.XCSH_API_URL = "https://test.console.ves.volterra.io";
 		process.env.XCSH_API_TOKEN = "test-token";
 		try {
-			const tool = new XcshApiTool(mockSession({ XCSH_NAMESPACE: "auto-ns" }));
+			const tool = new XcshApiTool(mockSession({ XCSH_NAMESPACE: "demo-app" }));
 			// Use a POST path so auto-expand does not intercept (auto-expand only fires for GET without payload)
 			await tool.execute("call-9", {
 				method: "POST",
 				path: "/api/config/namespaces/{namespace}/http_loadbalancers",
 				payload: { metadata: { name: "example-lb" } },
 			});
-			expect(capturedUrl).toContain("auto-ns");
+			expect(capturedUrl).toContain("demo-app");
 		} finally {
 			globalThis.fetch = originalFetch;
 			if (originalUrl) process.env.XCSH_API_URL = originalUrl;
@@ -1152,23 +1170,23 @@ describe("XcshApiTool", () => {
 		globalThis.fetch = (async (_input: any, init?: any) => {
 			if (init?.method === "POST") wrote = true;
 			if (init?.method === "GET" && !wrote) return Response.json({}, { status: 404 });
-			return Response.json({ metadata: { name: "test", namespace: "resolved-ns" } });
+			return Response.json({ metadata: { name: "test", namespace: "staging" } });
 		}) as typeof fetch;
 		const originalUrl = process.env.XCSH_API_URL;
 		const originalToken = process.env.XCSH_API_TOKEN;
 		process.env.XCSH_API_URL = "https://test.console.ves.volterra.io";
 		process.env.XCSH_API_TOKEN = "test-token";
 		try {
-			const tool = new XcshApiTool(mockSession({ XCSH_NAMESPACE: "resolved-ns" }));
+			const tool = new XcshApiTool(mockSession({ XCSH_NAMESPACE: "staging" }));
 			const result = await tool.execute("call-resolved", {
 				method: "POST",
-				path: "/api/config/namespaces/resolved-ns/healthchecks",
+				path: "/api/config/namespaces/staging/healthchecks",
 				payload: { metadata: { name: "test", namespace: "$XCSH_NAMESPACE" } },
 			});
 			const details = (result as any).details;
 			expect(details?.resolvedPayload).toBeDefined();
 			const parsed = JSON.parse(details.resolvedPayload);
-			expect(parsed.metadata.namespace).toBe("resolved-ns");
+			expect(parsed.metadata.namespace).toBe("staging");
 		} finally {
 			globalThis.fetch = originalFetch;
 			if (originalUrl) process.env.XCSH_API_URL = originalUrl;
@@ -1607,7 +1625,7 @@ describe("XcshApiTool", () => {
 });
 
 describe("XC API HTTPS automatic certificate provisioning", () => {
-	const namespace = `cert-fixture-${crypto.randomUUID()}`;
+	const namespace = crypto.randomUUID();
 	const collection = `/api/config/namespaces/${namespace}/http_loadbalancers`;
 	const named = `${collection}/cert-lb`;
 	const metadata = { name: "cert-lb", namespace };
@@ -1766,9 +1784,9 @@ describe("XC API HTTPS automatic certificate provisioning", () => {
 });
 
 describe("XC API configuration readback", () => {
-	const collection = "/api/config/namespaces/fixture-ns/healthchecks";
+	const collection = "/api/config/namespaces/demo-app/healthchecks";
 	const resource = `${collection}/fixture`;
-	const metadata = { name: "fixture", namespace: "fixture-ns" };
+	const metadata = { name: "fixture", namespace: "demo-app" };
 	const spec = { http_health_check: { path: "/ready", use_origin_server_name: {} }, interval: 15 };
 	const matching = () => Response.json({ metadata, spec: { ...spec, timeout: 3 }, system_metadata: { uid: "uid" } });
 	const missing = () => Response.json({ code: 5, message: "fixture does not exist" }, { status: 404 });
@@ -1862,7 +1880,7 @@ describe("XC API configuration readback", () => {
 		{ method: "DELETE", before: forbidden, outcome: "unavailable", status: 403, error: true, message: "No write" },
 		{
 			method: "DELETE",
-			before: () => Response.json({ metadata: { ...metadata, namespace: "another" } }),
+			before: () => Response.json({ metadata: { ...metadata, namespace: "staging" } }),
 			outcome: "unavailable",
 			status: 200,
 			error: true,
@@ -1963,7 +1981,7 @@ describe("XC API configuration readback", () => {
 				]);
 				expect(result.content).toHaveLength(1);
 				expect(result.details?.status).toBe(204);
-				expect(result.details?.scope?.namespaces).toEqual(["fixture-ns"]);
+				expect(result.details?.scope?.namespaces).toEqual(["demo-app"]);
 				expect(result.details?.mutationPreflight).toMatchObject(
 					test.method === "POST" ? { outcome: "absent", status: 404 } : { outcome: "present", status: 200 },
 				);
@@ -2056,7 +2074,7 @@ describe("XC API configuration readback", () => {
 			);
 			const result = await tool.execute("generic", {
 				method: "POST",
-				path: "/api/config/namespaces/fixture-ns/fixture_action",
+				path: "/api/config/namespaces/demo-app/fixture_action",
 				payload,
 			});
 			expect(calls).toEqual(["POST"]);
@@ -2135,6 +2153,71 @@ describe("XC API configuration readback", () => {
 });
 
 describe("XC API query outcomes", () => {
+	it.each([
+		[403, "access-denied"],
+		[404, "not-found"],
+		[204, "empty"],
+		[500, "failed"],
+	] as const)("records HTTP %s as %s for an ordinary configuration GET", async (status, outcome) => {
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(async () => new Response(null, { status }), { preconnect: () => {} }),
+		);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({
+					XCSH_API_URL: "https://fixture.example.test",
+					XCSH_API_TOKEN: "synthetic",
+				}),
+			);
+			const result = await tool.execute("outcome", {
+				method: "GET",
+				path: "/api/config/namespaces/demo/origin_pools/iris",
+				fresh: true,
+			});
+			expect(result.details?.readOutcome).toBe(outcome);
+			expect(!!result.isError).toBe(status >= 400);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
+	it.each(["cancelled", "timeout"] as const)("records a %s configuration GET", async outcome => {
+		const controller = new AbortController();
+		const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(
+				async () => {
+					if (outcome === "cancelled") controller.abort();
+					throw new DOMException(
+						"Synthetic interruption",
+						outcome === "cancelled" ? "AbortError" : "TimeoutError",
+					);
+				},
+				{ preconnect: () => {} },
+			),
+		);
+		try {
+			const tool = new XcshApiTool(
+				mockSession({
+					XCSH_API_URL: "https://fixture.example.test",
+					XCSH_API_TOKEN: "synthetic",
+				}),
+			);
+			const result = await tool.execute(
+				"outcome",
+				{
+					method: "GET",
+					path: "/api/config/namespaces/demo/origin_pools/iris",
+					fresh: true,
+				},
+				controller.signal,
+			);
+			expect(result.details?.readOutcome).toBe(outcome);
+			expect(result.isError).toBe(true);
+		} finally {
+			fetcher.mockRestore();
+		}
+	});
+
 	it.each([
 		["/api/data/namespaces/demo/graph/service", false],
 		["/api/data/namespaces/system/graph/all_ns_service", true],

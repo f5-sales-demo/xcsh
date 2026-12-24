@@ -6,6 +6,8 @@ import type { RoutingTier } from "./types";
 export const MODEL_FAMILY_TIERS = ["utility", "balanced", "frontier"] as const;
 export type FamilyModels = Record<RoutingTier, Model>;
 
+export class ModelFamilyReviewError extends Error {}
+
 export interface FamilyReview {
 	models: Partial<FamilyModels>;
 	plan?: Model;
@@ -126,9 +128,11 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 		reviewed: FamilyReview,
 		refresh: boolean,
 	) => {
-		if (!isCompleteFamilyReview(reviewed)) throw new Error(reviewed.error ?? "The family review is incomplete.");
+		if (!isCompleteFamilyReview(reviewed))
+			throw new ModelFamilyReviewError(reviewed.error ?? "The family review is incomplete.");
 		const checked = await review(registry, sessionId, id, refresh);
-		if (!isCompleteFamilyReview(checked)) throw new Error(checked.error ?? "The family review is incomplete.");
+		if (!isCompleteFamilyReview(checked))
+			throw new ModelFamilyReviewError(checked.error ?? "The family review is incomplete.");
 		if (
 			!MODEL_FAMILY_TIERS.every(tier => sameModelRoute(reviewed.models[tier], checked.models[tier])) ||
 			!sameModelRoute(reviewed.plan, checked.plan) ||

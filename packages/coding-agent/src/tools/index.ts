@@ -298,7 +298,7 @@ export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	web_search: s => new SearchTool(s),
 	search_tool_bm25: SearchToolBm25Tool.createIf,
 	write: s => new WriteTool(s),
-	xcsh_api: s => new XcshApiTool(s),
+	xcsh_api: s => new XcshApiTool(s, undefined, true),
 	xcsh_console: s => new XcshConsoleTool(s),
 	xcsh_support: s => new XcshSupportTool(s),
 	domain_challenge_pending: s => new DomainChallengePendingTool(s),
