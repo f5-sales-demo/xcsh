@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "134a72abb59436df4a26904ef18fe8cfa4162006",
-  "fingerprint": "c50a8d6bcefa5e3c9ab96fee4c33219e4408044cf6a9972d4f9cc5160f3a3d41",
+  "revision": "2fb23bbca5e38464a0d32dd9e535611a55c551b3",
+  "fingerprint": "d66b6ea28b68060076f54608ed625dc356f58ec98ceb8115c4d93082935e6376",
   "counts": {
-    "total": 282,
-    "components": 123,
+    "total": 283,
+    "components": 124,
     "integrations": 159
   },
   "audits": [
@@ -8559,6 +8559,29 @@
         "packages/tui/test/markdown.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/status-line/types.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/coding-agent/src/modes/components/support-panel.ts",
+      "kind": "component",
+      "ownership": "caller-owned-draft",
+      "domain": "core",
+      "sha256": "fc0fc50d560cb328c2f67fb1709b24c475c67b3f3f8fa9ef3fa3240d7fa5effa",
+      "exports": [
+        "SupportDetailComponent",
+        "SupportListAction",
+        "SupportListComponent",
+        "SupportListState"
+      ],
+      "interactionSignals": [
+        "render",
+        "keyboard-input"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
+        "packages/coding-agent/test/xcsh-support.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/support-panel.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
