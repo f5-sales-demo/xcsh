@@ -9,7 +9,7 @@ import { OAuthManualInputManager } from "../../../src/modes/oauth-manual-input";
 import { initTheme } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
 import * as clipboardAction from "../../../src/modes/utils/clipboard-action";
-import { providerSelectorFixture } from "../../helpers/provider-selector-fixture";
+import { providerSelectorFixture, signedOutVertexFamilyAccess } from "../../helpers/provider-selector-fixture";
 
 const LONG_AUTH_URL =
 	"https://login.example.test/authorize?client_id=synthetic-client&redirect_uri=https%3A%2F%2Flocalhost%2Fcallback&scope=openid%20profile&state=synthetic-state&code_challenge=synthetic-challenge";
@@ -902,6 +902,7 @@ describe("SelectorController ChatGPT device login", () => {
 					initializeModelFamily: vi.fn(async () => undefined),
 					applyModelFamily,
 					modelRegistry: {
+						vertexFamilyAccess: signedOutVertexFamilyAccess,
 						authStorage: { login, hasOAuth: () => true },
 						refreshProvider: vi.fn(async () => undefined),
 						getAvailable: () => [model],
