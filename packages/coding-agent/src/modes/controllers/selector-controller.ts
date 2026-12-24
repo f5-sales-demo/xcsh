@@ -1024,10 +1024,11 @@ export class SelectorController {
 		});
 	}
 
-	async #promptLoginValue(prompt: OAuthPrompt): Promise<string> {
+	async #promptLoginValue(prompt: OAuthPrompt, current = () => true): Promise<string> {
 		const { promise, resolve, reject } = Promise.withResolvers<string>();
 		const input = createLoginPromptInput(prompt);
 		const closeInput = () => {
+			if (!current()) return;
 			this.ctx.editorContainer.clear();
 			this.ctx.editorContainer.addChild(this.ctx.editor);
 			this.ctx.ui.setFocus(this.ctx.editor);
@@ -1782,6 +1783,8 @@ export class SelectorController {
 	}
 
 	async #handleLiteLLMLogin(options: ProviderSetupOptions): Promise<boolean> {
+		const current = options.modelPickerRecovery?.current ?? (() => true);
+		const session = this.ctx.session;
 		this.ctx.showStatus("Configuring LiteLLM proxy…");
 		const modelsPath = path.join(getAgentDir(), "models.yml");
 		const configPath = path.join(path.dirname(modelsPath), "config.yml");
@@ -1793,8 +1796,12 @@ export class SelectorController {
 					try {
 						const credentials = await loginLiteLLM({
 							defaults,
-							onPrompt: prompt => this.#promptLoginValue(prompt),
+							onPrompt: prompt => {
+								if (!current()) throw new LoginPromptCancelled();
+								return this.#promptLoginValue(prompt, current);
+							},
 						});
+						if (!current()) return null;
 						defaults = credentials;
 						return credentials;
 					} catch (error) {
@@ -1809,7 +1816,7 @@ export class SelectorController {
 					);
 					this.ctx.ui.requestRender();
 					const probe = await probeLiteLLMConnection(credentials.baseUrl, credentials.apiKey);
-					if (probe.reachable) {
+					if (current() && probe.reachable) {
 						this.ctx.chatContainer.addChild(
 							new Text(
 								theme.fg("success", `${theme.status.success} OK — ${probe.models.length} models listed`),
@@ -1821,19 +1828,23 @@ export class SelectorController {
 					}
 					return probe;
 				},
-				review: input => this.#reviewLiteLLMConnection(input.credentials, input.probe, modelsPath, configPath),
-				commit: input =>
-					commitLiteLLMLogin({
+				review: async input =>
+					current() && this.#reviewLiteLLMConnection(input.credentials, input.probe, modelsPath, configPath),
+				commit: input => {
+					if (!current()) throw new LoginPromptCancelled();
+					return commitLiteLLMLogin({
 						credentials: input.credentials,
 						probe: input.probe ?? { reachable: false, models: [] },
 						modelsPath,
 						configPath,
-						session: this.ctx.session,
+						session,
 						connectionOnly: true,
-					}),
-				recover: request => this.#showLoginRecovery(request),
+					});
+				},
+				recover: async request => (current() ? this.#showLoginRecovery(request) : "cancel"),
 			});
 
+			if (!current()) return false;
 			if (flowResult.status === "cancelled") {
 				this.ctx.showStatus("LiteLLM login cancelled. Existing configuration unchanged.");
 				return false;
@@ -1842,7 +1853,8 @@ export class SelectorController {
 			await this.#showProviderConnected("litellm", options, flowResult.discoveryError, true);
 			return true;
 		} catch (error: unknown) {
-			this.ctx.showError(`LiteLLM login failed: ${error instanceof Error ? error.message : String(error)}`);
+			if (current())
+				this.ctx.showError(`LiteLLM login failed: ${error instanceof Error ? error.message : String(error)}`);
 			return false;
 		}
 	}
