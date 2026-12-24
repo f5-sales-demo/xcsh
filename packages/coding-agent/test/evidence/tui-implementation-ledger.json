@@ -9227,6 +9227,25 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/background-jobs.ts",
+        "source": "packages/coding-agent/src/modes/components/background-jobs.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/bash-execution.ts",
         "source": "packages/coding-agent/src/modes/components/bash-execution.ts",
         "kind": "component"
