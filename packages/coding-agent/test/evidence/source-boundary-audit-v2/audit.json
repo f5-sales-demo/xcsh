@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "9c18316e761914f98fe329a9d0c1755f159a8f7e",
-  "fingerprint": "fde3d821196c674f7b0978cbfc802ee7c33d94d6a849d2038909cd72f3089b77",
+  "revision": "8d5282c90630d0a98f8625d6d95d9df73750948c",
+  "fingerprint": "17391cd006e69ec66db42226ae1da9eea8f8a547ec3450e683b9f5d7df5be420",
   "counts": {
     "total": 282,
     "components": 123,
@@ -11317,7 +11317,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "aec5dcb8f884b0c1b85a135fdf10a358fbb4e9b581de0a8d7a90e346232b9827",
+      "sha256": "3868f0b5501ce2a09e25c1d3ee158a1806e41b79c3dd33fff17ddd39c8f54b25",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -12267,6 +12267,7 @@
         "packages/coding-agent/test/gutter-block.test.ts",
         "packages/coding-agent/test/hcl-presentation.test.ts",
         "packages/coding-agent/test/herdr-terminal.test.ts",
+        "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/host-software.test.ts",
         "packages/coding-agent/test/html-math-export.test.ts",
@@ -13316,6 +13317,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/agent-session-terraform-preflight.test.ts",
         "packages/coding-agent/test/agent-session-tree-navigation.test.ts",
+        "packages/coding-agent/test/agent-session-turn-phase.test.ts",
         "packages/coding-agent/test/auto-config-websearch.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -13825,6 +13827,7 @@
         "packages/coding-agent/test/agent-session-new-session-todos.test.ts",
         "packages/coding-agent/test/agent-session-openai-responses-replay.test.ts",
         "packages/coding-agent/test/agent-session-terraform-preflight.test.ts",
+        "packages/coding-agent/test/agent-session-turn-phase.test.ts",
         "packages/coding-agent/test/agent-storage-sqlite-compat.test.ts",
         "packages/coding-agent/test/answer-presentation-recovery.test.ts",
         "packages/coding-agent/test/archive-install.test.ts",
@@ -15081,6 +15084,7 @@
         "packages/coding-agent/test/file-mentions.test.ts",
         "packages/coding-agent/test/herdr-reporter.test.ts",
         "packages/coding-agent/test/herdr-terminal.test.ts",
+        "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/hook-editor.test.ts",
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
         "packages/coding-agent/test/host-software.test.ts",
@@ -15781,7 +15785,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "a1191ca417607a022486946c10739342c3ceec03408a47d041f952b4987c7988",
+      "sha256": "c3588e39ba401abbdb63a2f7c55a3afeea20e89131de18967e0f1e37d654a16e",
       "exports": [
         "xcshApiToolRenderer",
         "xcshApiTranscriptView"
@@ -20240,6 +20244,7 @@
       ],
       "testCandidates": [
         "packages/coding-agent/test/agent-session-retry-fallback.test.ts",
+        "packages/coding-agent/test/agent-session-turn-phase.test.ts",
         "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/background-poll.test.ts",
