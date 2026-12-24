@@ -24,12 +24,17 @@ import {
 } from "./transcript-selection";
 import { UserMessageComponent } from "./user-message";
 
-type Header = { row: number; start: number; end: number };
+type Header = { row: number; headingRow: number; start: number; end: number };
 type Span = { component: Component; start: number; end: number };
 type ReadingPosition = { component: Component; row: number; logical?: number } | number | undefined;
 type CopyTarget = { component: Component; part: number; start: number; end: number; label: string; text: string };
 type FindHit = { component: Component; range: TranscriptRange; folded: boolean };
-type Control = Omit<Header, "row"> & { id: string; action: () => void; separate?: boolean; component?: Component };
+type Control = Pick<Header, "start" | "end"> & {
+	id: string;
+	action: () => void;
+	separate?: boolean;
+	component?: Component;
+};
 type Layout = {
 	lines: string[];
 	rows: Map<number, MarkdownTranscriptRow>;
@@ -154,6 +159,7 @@ export class TranscriptViewport extends DisposableContainer {
 					});
 					rendered.headers.set(id, {
 						row: start + control.row,
+						headingRow: start,
 						start: offset + control.start,
 						end: offset + control.end,
 					});
@@ -295,7 +301,8 @@ export class TranscriptViewport extends DisposableContainer {
 		const anchorHeader = this.#anchor && source.headers.get(this.#anchor.id);
 		const anchored =
 			anchorHeader && this.#anchor
-				? anchorHeader.row - Math.min(this.#anchor.row, Math.max(0, height - 1))
+				? anchorHeader.row -
+					Math.min(Math.max(this.#anchor.row, anchorHeader.row - anchorHeader.headingRow), Math.max(0, height - 1))
 				: undefined;
 		let top = anchored ?? this.#resolve(this.#position, bottom);
 		const target =
@@ -317,6 +324,7 @@ export class TranscriptViewport extends DisposableContainer {
 		const showReturn = roomForBar && (top < bottom || (jump !== undefined && jump < bottom));
 		const bar = roomForBar && (hasMode || showReturn);
 		this.#height = Math.max(0, height - Number(bar));
+		if (anchorHeader) top = Math.max(top, anchorHeader.row - Math.max(0, this.#height - 1));
 		if (jump !== undefined) top = this.#focusRow(top, jump, this.#height);
 		top = Math.max(0, Math.min(top, Math.max(0, lines.length - 1)));
 		this.#sourceTop = top;
