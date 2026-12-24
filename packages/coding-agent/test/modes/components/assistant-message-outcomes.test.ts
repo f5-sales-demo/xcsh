@@ -12,6 +12,97 @@ beforeAll(async () => {
 afterAll(() => _resetSettingsForTest());
 
 describe("AssistantMessageComponent outcomes", () => {
+	it.each([
+		["a word", "B", "_RESPONSE_BEGIN"],
+		["a sentence", "The quick brown fox", " jumps over the fence."],
+		["inline code", "Literal `render", "Probe` complete."],
+		["a fenced code block", "Before\n\n```text\nleft", "Right\n```\n\nAfter"],
+		["a paragraph boundary", "First paragraph.\n", "\nSecond paragraph."],
+	])("joins %s across hidden thinking in streaming, finished and resumed messages", (_case, first, second) => {
+		const display = Settings.isolated();
+		const message = {
+			role: "assistant",
+			provider: "abliteration",
+			content: [
+				{ type: "text", text: first },
+				{ type: "thinking", thinking: "retained thinking", thinkingSignature: "signature" },
+				{ type: "thinking", thinking: "another retained block" },
+				{ type: "text", text: second },
+			],
+			stopReason: "stop",
+		} as AssistantMessage;
+		const original = structuredClone(message);
+		const joined: AssistantMessage = { ...message, content: [{ type: "text", text: first + second }] };
+		const component = new AssistantMessageComponent(undefined, display);
+		const control = new AssistantMessageComponent(undefined, display);
+
+		component.updateContent({ ...message, content: message.content.slice(0, -1) }, true);
+		expect(Bun.stripANSI(component.render(80).join("\n"))).toContain("Thinking...");
+
+		component.updateContent(message, true);
+		control.updateContent(joined, true);
+		expect(component.render(80)).toEqual(control.render(80));
+
+		component.updateContent(message);
+		control.updateContent(joined);
+		expect(component.render(80)).toEqual(control.render(80));
+		expect(component.transcriptCopyText).toBe(first + second);
+		const resumed = new AssistantMessageComponent(JSON.parse(JSON.stringify(message)), display);
+		expect(resumed.render(80)).toEqual(control.render(80));
+		expect(message).toEqual(original);
+	});
+
+	it("keeps displayed thinking in order when the preference changes", () => {
+		const display = Settings.isolated();
+		const message = {
+			role: "assistant",
+			provider: "abliteration",
+			content: [
+				{ type: "text", text: "left" },
+				{ type: "thinking", thinking: "retained thinking" },
+				{ type: "text", text: "Right" },
+			],
+			stopReason: "stop",
+		} as AssistantMessage;
+		const component = new AssistantMessageComponent(message, display);
+		const lines = () =>
+			component
+				.render(80)
+				.map(line => Bun.stripANSI(line).trim())
+				.filter(Boolean);
+
+		expect(lines()).toEqual(["leftRight"]);
+		display.set("display.abliterationThinkingBlocks", "show");
+		component.invalidate();
+		expect(lines()).toEqual(["left", "retained thinking", "Right"]);
+	});
+
+	it("preserves tool, text phase, and separate text block boundaries", () => {
+		const display = Settings.isolated();
+		const message = {
+			role: "assistant",
+			provider: "abliteration",
+			content: [
+				{ type: "text", text: "Preparing", phase: "commentary" },
+				{ type: "thinking", thinking: "hidden after commentary" },
+				{ type: "text", text: "Read next", phase: "final_answer" },
+				{ type: "thinking", thinking: "hidden before tool" },
+				{ type: "toolCall", id: "call_fixture", name: "read", arguments: { path: "fixture.txt" } },
+				{ type: "thinking", thinking: "hidden after tool" },
+				{ type: "text", text: "Result" },
+				{ type: "text", text: "Summary" },
+			],
+			stopReason: "toolUse",
+		} as AssistantMessage;
+		const component = new AssistantMessageComponent(message, display);
+		const lines = component
+			.render(80)
+			.map(line => Bun.stripANSI(line).trim())
+			.filter(Boolean);
+		expect(lines).toEqual(["Preparing", "Read next", "Result", "Summary"]);
+		expect(component.transcriptCopyText).toBe("Preparing\nRead next\nResult\nSummary");
+	});
+
 	it("shows a single live indicator and hides completed Abliteration thinking by default", () => {
 		const message = {
 			role: "assistant",

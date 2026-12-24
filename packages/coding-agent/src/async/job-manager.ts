@@ -175,12 +175,12 @@ export class AsyncJobManager {
 		return id;
 	}
 
-	cancel(id: string): boolean {
+	cancel(id: string, reason?: unknown): boolean {
 		const job = this.getJob(id);
 		if (!job) return false;
 		if (job.status !== "running") return false;
 		job.status = "cancelled";
-		job.abortController.abort();
+		job.abortController.abort(reason);
 		this.#notifyChanged(job);
 		return true;
 	}

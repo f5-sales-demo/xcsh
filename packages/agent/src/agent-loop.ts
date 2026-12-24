@@ -14,7 +14,7 @@ import { classifyRecoveryFailure, RecoveryState, raceRecoveryAbort } from "@f5-s
 import { logger } from "@f5-sales-demo/pi-utils";
 import { LiveSteeringChannel } from "./live-steering";
 import emptyToolSuccess from "./prompts/empty-tool-success.md" with { type: "text" };
-import { AgentToolError } from "./tool-error";
+import { AgentAbortError, AgentToolError } from "./tool-error";
 import type {
 	AgentContext,
 	AgentEvent,
@@ -175,6 +175,11 @@ function exactToolName(choice: AgentLoopConfig["toolChoice"]): string | undefine
 	if (!choice || typeof choice === "string") return undefined;
 	if (choice.type === "tool") return choice.name;
 	return "function" in choice ? choice.function.name : choice.name;
+}
+
+function exactToolCall(message: AssistantMessage, name: string) {
+	const calls = message.content.filter(block => block.type === "toolCall");
+	return calls.length === 1 && calls[0]?.name === name ? calls[0] : undefined;
 }
 
 function forcedToolRetryContext(context: Context, toolName: string): Context {
@@ -435,6 +440,7 @@ async function runLoop(
 		const stopped = await runTurn(async () => {
 			let hasMoreToolCalls = true;
 			let preparedAnswer = false;
+			let proseToolRecoveryAttempted = false;
 			let singleToolResult: ToolResultMessage | undefined;
 
 			// Inner loop: process tool calls and steering messages
@@ -449,6 +455,7 @@ async function runLoop(
 				if (pendingMessages.length > 0) {
 					if (pendingMessages.some(message => message.role === "user")) {
 						preparedAnswer = false;
+						proseToolRecoveryAttempted = false;
 						preparedResponse = undefined;
 						preparedAnalysis = undefined;
 						preparedCallsOnChat = false;
@@ -538,6 +545,7 @@ async function runLoop(
 				let message: AssistantMessage;
 				let lastCheckpoint: AssistantMessage | undefined;
 				let preparedTool: AgentTool | undefined;
+				let recoveredToolIsCurrent: (() => boolean) | undefined;
 				try {
 					responseSignal.throwIfAborted();
 					const lastResult = currentContext.messages.at(-1);
@@ -570,6 +578,8 @@ async function runLoop(
 							lastResult.toolName,
 						);
 					} else {
+						const proseToolRecovery =
+							!proseToolRecoveryAttempted && !toolsDisabled ? config.getProseToolRecovery?.() : undefined;
 						message = await streamAssistantResponse(
 							currentContext,
 							newMessages,
@@ -581,6 +591,21 @@ async function runLoop(
 									lastCheckpoint = checkpoint;
 								},
 								getToolChoice: undefined,
+								getProseToolRecovery: () => {
+									if (!proseToolRecovery) return undefined;
+									const isCurrent = () =>
+										!live?.accepted.length && !live?.deferred.length && proseToolRecovery.isCurrent();
+									return {
+										...proseToolRecovery,
+										isCurrent,
+										matches: text => {
+											if (!proseToolRecovery.matches(text)) return false;
+											proseToolRecoveryAttempted = true;
+											recoveredToolIsCurrent = isCurrent;
+											return true;
+										},
+									};
+								},
 								toolChoice: selectedToolChoice,
 								recovery,
 								maxRetries: Math.max(0, recovery.options.maxRetries - recovery.counters.stream),
@@ -654,6 +679,7 @@ async function runLoop(
 								c.type === "toolCall" && (!required || c.name === required),
 						),
 						preparedTool,
+						recoveredToolIsCurrent,
 					);
 				}
 				if (
@@ -796,7 +822,9 @@ async function runLoop(
 
 				// Check for tool calls
 				const toolCalls = message.content.filter(c => c.type === "toolCall");
-				hasMoreToolCalls = toolCalls.length > 0 || Boolean(live?.accepted.length);
+				hasMoreToolCalls =
+					(toolCalls.length > 0 && (!recoveredToolIsCurrent || !executionResult.allSkipped)) ||
+					Boolean(live?.accepted.length);
 				if (!hasMoreToolCalls) config.responseMedia = undefined;
 
 				const toolResults = dispatchedResults;
@@ -936,6 +964,21 @@ async function streamAssistantResponse(
 	const dynamicToolChoice = config.getToolChoice?.();
 	const selectedToolChoice = dynamicToolChoice ?? config.toolChoice;
 	if (preparedAnswer) llmContext.tools = undefined;
+	const requestNamedTool = async (
+		attemptContext: Context,
+		name: string,
+		options: Parameters<StreamFn>[2],
+		onConfirmed?: Parameters<typeof bufferAssistantResponse>[3],
+	) => {
+		const response = await logger.ttftAttr("ttft.stream-fn", () =>
+			streamFunction(config.model, attemptContext, {
+				...options,
+				apiKey: resolvedApiKey,
+				toolChoice: options?.toolChoice ?? { type: "tool", name },
+			}),
+		);
+		return bufferAssistantResponse(response, config.model, options?.signal, onConfirmed, name);
+	};
 	const requiredToolName = preparedAnswer ? undefined : exactToolName(selectedToolChoice);
 	if (requiredToolName) {
 		// A named choice is a safety boundary, not a hint. Keep each attempt private until the
@@ -944,19 +987,11 @@ async function streamAssistantResponse(
 		// call; retry that pre-invocation failure once with the exact same choice.
 		for (let attempt = 0; attempt < 2; attempt++) {
 			const attemptContext = attempt === 0 ? llmContext : forcedToolRetryContext(llmContext, requiredToolName);
-			const response = await logger.ttftAttr("ttft.stream-fn", () =>
-				streamFunction(config.model, attemptContext, {
-					...config,
-					apiKey: resolvedApiKey,
-					toolChoice: selectedToolChoice,
-					signal,
-				}),
-			);
 			let confirmed: AssistantMessage | undefined;
-			const buffered = await bufferAssistantResponse(
-				response,
-				config.model,
-				signal,
+			const buffered = await requestNamedTool(
+				attemptContext,
+				requiredToolName,
+				{ ...config, signal, toolChoice: selectedToolChoice },
 				onCompletedCall
 					? async (partial, call) => {
 							confirmed = structuredClone({
@@ -968,7 +1003,6 @@ async function streamAssistantResponse(
 							onCompletedCall(confirmed, call);
 						}
 					: undefined,
-				requiredToolName,
 			);
 			if (confirmed && (buffered.message.stopReason === "error" || buffered.message.stopReason === "aborted")) {
 				const failure = {
@@ -1002,14 +1036,13 @@ async function streamAssistantResponse(
 				return failure;
 			}
 
-			const toolCalls = buffered.message.content.filter(content => content.type === "toolCall");
-			const exactInvocation = toolCalls.length === 1 && toolCalls[0]?.name === requiredToolName;
-			if (exactInvocation) {
+			const call = exactToolCall(buffered.message, requiredToolName);
+			if (call) {
 				if (onCompletedCall && !confirmed) {
 					const checkpoint = structuredClone(buffered.message);
 					await config.onAssistantCheckpoint?.(checkpoint);
 					stream.push({ type: "assistant_checkpoint", message: checkpoint });
-					onCompletedCall(checkpoint, toolCalls[0]);
+					onCompletedCall(checkpoint, call);
 				}
 				context.messages.push(buffered.message);
 				for (const event of buffered.events) {
@@ -1031,7 +1064,12 @@ async function streamAssistantResponse(
 				stream.push(assistantEndEvent(failure, config, signal));
 				return failure;
 			}
-			if (attempt === 0 && buffered.message.stopReason === "length" && toolCalls.length === 0) continue;
+			if (
+				attempt === 0 &&
+				buffered.message.stopReason === "length" &&
+				!buffered.message.content.some(block => block.type === "toolCall")
+			)
+				continue;
 			break;
 		}
 
@@ -1041,6 +1079,89 @@ async function streamAssistantResponse(
 		stream.push({ type: "message_end", message: failure });
 		return failure;
 	}
+	const recoveryPolicy =
+		!preparedAnswer && !chatOnly && (!selectedToolChoice || selectedToolChoice === "auto")
+			? config.getProseToolRecovery?.()
+			: undefined;
+	const recoveryTool = recoveryPolicy && context.tools?.find(tool => tool.name === recoveryPolicy.toolName);
+
+	async function finalizeProse(message: AssistantMessage): Promise<AssistantMessage> {
+		if (
+			!recoveryPolicy ||
+			!recoveryTool ||
+			signal?.aborted ||
+			!recoveryPolicy.isCurrent() ||
+			message.stopReason !== "stop" ||
+			message.content.some(block => block.type === "toolCall")
+		)
+			return message;
+		const content = message.content.flatMap(block =>
+			block.type === "text" ? [{ type: "text" as const, text: block.text }] : [],
+		);
+		if (!recoveryPolicy.matches(content.map(block => block.text).join("\n"))) return message;
+
+		// The draft is visible while streaming but only the validated call is committed.
+		// Give the correction its own transport state so it cannot change normal continuation.
+		const deadline = AbortSignal.timeout(30_000);
+		const correctionSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+		try {
+			const corrected = await raceRecoveryAbort(
+				requestNamedTool(
+					{
+						...llmContext,
+						messages: [
+							...llmContext.messages,
+							{ ...message, content, providerPayload: undefined },
+							{
+								role: "developer",
+								content: recoveryPolicy.instructions,
+								attribution: "agent",
+								timestamp: Date.now(),
+							},
+						],
+						tools: [recoveryTool],
+					},
+					recoveryTool.name,
+					{
+						...config,
+						toolChoice: undefined,
+						signal: correctionSignal,
+						liveSteering: undefined,
+						providerSessionState: undefined,
+						preferWebsockets: false,
+						recovery: undefined,
+						maxRetries: 0,
+					},
+				),
+				correctionSignal,
+			);
+			const call = exactToolCall(corrected.message, recoveryTool.name);
+			if (
+				!correctionSignal.aborted &&
+				recoveryPolicy.isCurrent() &&
+				(corrected.message.stopReason === "toolUse" || corrected.message.stopReason === "stop") &&
+				call &&
+				recoveryPolicy.validate(
+					validateToolArguments(recoveryTool, {
+						...call,
+						arguments: config.intentTracing ? extractIntent(call.arguments).strippedArgs : call.arguments,
+					}),
+				)
+			) {
+				return {
+					...corrected.message,
+					content: [call],
+					providerPayload: undefined,
+					stopReason: "toolUse",
+					timestamp: message.timestamp,
+				};
+			}
+		} catch {
+			// The prose remains usable when the provider or argument validation fails.
+		}
+		return signal?.aborted ? { ...message, stopReason: "aborted", errorMessage: "Request was aborted" } : message;
+	}
+
 	const response = await logger.ttftAttr("ttft.stream-fn", () =>
 		streamFunction(config.model, llmContext, {
 			...config,
@@ -1186,7 +1307,8 @@ async function streamAssistantResponse(
 
 			case "done":
 			case "error": {
-				const finalMessage = await response.result();
+				const received = await response.result();
+				const finalMessage = !unsafeServerToolActivity && recoveryTool ? await finalizeProse(received) : received;
 				if (
 					(finalMessage.stopReason === "stop" || finalMessage.stopReason === "toolUse") &&
 					!finalMessage.content.some(part => (part.type === "text" ? part.text.trim() : part.type !== "thinking"))
@@ -1276,8 +1398,13 @@ function createToolScheduler(
 	let steeringMessages: AgentMessage[] | undefined;
 	let steeringCheck: Promise<void> | null = null;
 
-	const makeRecord = (toolCall: ToolCallContent, preparedTool: AgentTool | undefined) => ({
+	const makeRecord = (
+		toolCall: ToolCallContent,
+		preparedTool: AgentTool | undefined,
+		isCurrent: (() => boolean) | undefined,
+	) => ({
 		toolCall,
+		isCurrent,
 		tool:
 			advertisedTools?.find(t => t.name === toolCall.name) ??
 			(preparedTool?.name === toolCall.name ? preparedTool : undefined),
@@ -1305,7 +1432,7 @@ function createToolScheduler(
 				steeringMessages = [...(steeringMessages ?? []), ...steering];
 				if (steering.some(message => message.role !== "user" || !isStructuredInputReply(message))) {
 					interruptState.triggered = true;
-					steeringAbortController.abort();
+					steeringAbortController.abort(new AgentAbortError("steering"));
 				}
 			}
 		})().finally(() => {
@@ -1370,7 +1497,7 @@ function createToolScheduler(
 			emittedToolResults.push(completed);
 			return;
 		}
-		if (interruptState.triggered || signal?.aborted) {
+		if (interruptState.triggered || signal?.aborted || record.isCurrent?.() === false) {
 			record.skipped = true;
 			return;
 		}
@@ -1464,6 +1591,7 @@ function createToolScheduler(
 		assistant: AssistantMessage,
 		calls = assistant.content.filter((c): c is ToolCallContent => c.type === "toolCall"),
 		preparedTool?: AgentTool,
+		isCurrent?: () => boolean,
 	) => {
 		if (signal?.aborted || interruptState.triggered) return;
 		batchId ||= `${assistant.timestamp}_${calls[0]?.id ?? "batch"}`;
@@ -1478,7 +1606,7 @@ function createToolScheduler(
 			}
 			toolCalls.push(call);
 			toolCallInfos.push({ id: call.id, name: call.name });
-			const record = makeRecord(call, preparedTool);
+			const record = makeRecord(call, preparedTool, isCurrent);
 			const index = records.length;
 			records.push(record);
 			const concurrency = record.tool?.concurrency ?? "shared";
@@ -1501,7 +1629,7 @@ function createToolScheduler(
 			}
 		}
 
-		return { toolResults: emittedToolResults, steeringMessages };
+		return { toolResults: emittedToolResults, steeringMessages, allSkipped: records.every(record => record.skipped) };
 	};
 	return { admit, drain, has: (call: ToolCallContent) => admitted.has(toolKey(call)) };
 }
@@ -1556,7 +1684,7 @@ function createAbortedToolResult(
 function createSkippedToolResult(): AgentToolResult<any> {
 	return {
 		content: [{ type: "text", text: "Skipped due to queued user message." }],
-		details: {},
+		details: { terminationReason: "steering" },
 	};
 }
 

@@ -61,9 +61,8 @@ Do not ask questions that can be answered from the repo or system (for example, 
 
 Critical rules:
 
-* Strongly prefer using the `request_user_input` tool to ask any questions.
-* Offer only meaningful multiple‑choice options; don’t include filler choices that are obviously wrong or irrelevant.
-* In rare cases where an unavoidable, important question can’t be expressed with reasonable multiple‑choice options (due to extreme ambiguity), you may ask it directly without the tool.
+* When a material choice blocks the plan and `request_user_input` is available, call it before presenting a plan. Put the question and meaningful choices in the tool call and wait for the answer.
+* When the tool is unavailable, ask one concise question in the composer. If a material question cannot be expressed as a choice, ask it directly.
 
 You SHOULD ask many questions, but each question must:
 

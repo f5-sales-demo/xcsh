@@ -9,9 +9,12 @@ import type { AgentMessage, ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
 import type { AssistantMessage, ImageContent, Model } from "@f5-sales-demo/pi-ai";
 import { projectDocumentationTranscript } from "../internal-urls/public-citations";
 import { AI_ASSISTANT_TRANSCRIPT_TYPE } from "../services/ai-assistant";
+import { INVENTORY_TRANSCRIPT } from "../services/http-load-balancer-inventory";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import { finalAnswerText } from "../session/final-answer";
+import { inventoryCard } from "../session/http-load-balancer-inventory";
 import type { SessionHeader } from "../session/session-manager";
+import { inventoryDetails } from "./components/inventory-card";
 
 /**
  * Options for print mode.
@@ -204,6 +207,18 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 	// Always subscribe to enable session persistence via _handleAgentEvent
 	session.subscribe(event => {
 		if (event.type === "tool_execution_start") toolCalls++;
+		if (
+			mode === "text" &&
+			event.type === "message_start" &&
+			event.message.role === "custom" &&
+			event.message.customType === INVENTORY_TRANSCRIPT
+		) {
+			const card = inventoryCard(event.message.details);
+			const output = card ? inventoryDetails(card) : event.message.content;
+			if (typeof output === "string" && output)
+				writeOutput(`${output}
+`);
+		}
 		if (mode === "json") {
 			const line = buildJsonAgentEventLine(event);
 			if (line) writeOutput(line);
@@ -224,7 +239,10 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 		}
 		await session.prompt(message, { images });
 		const submitted = session.state.messages.at(-1);
-		if (submitted?.role === "custom" && submitted.customType === AI_ASSISTANT_TRANSCRIPT_TYPE) {
+		if (
+			submitted?.role === "custom" &&
+			[AI_ASSISTANT_TRANSCRIPT_TYPE, INVENTORY_TRANSCRIPT].includes(submitted.customType)
+		) {
 			if (options.requireToolCall && toolCalls === before) missingRequiredToolCall = true;
 			return;
 		}
@@ -257,7 +275,8 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 	const lastMessage = projected[projected.length - 1];
 	const assistantMsg = lastMessage?.role === "assistant" ? (lastMessage as AssistantMessage) : undefined;
 	const direct =
-		lastMessage?.role === "custom" && lastMessage.customType === AI_ASSISTANT_TRANSCRIPT_TYPE
+		lastMessage?.role === "custom" &&
+		[AI_ASSISTANT_TRANSCRIPT_TYPE, INVENTORY_TRANSCRIPT].includes(lastMessage.customType)
 			? lastMessage
 			: undefined;
 	const failed =
@@ -268,7 +287,7 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 	if (missingRequiredToolCall) process.stderr.write("Model returned without the required fresh tool call\n");
 
 	// In text mode, output final response or the terminal model error.
-	if (mode === "text" && typeof direct?.content === "string") {
+	if (mode === "text" && direct?.customType === AI_ASSISTANT_TRANSCRIPT_TYPE && typeof direct.content === "string") {
 		writeOutput(`${direct.content}\n`);
 	} else if (mode === "text" && assistantMsg) {
 		if (failed) {

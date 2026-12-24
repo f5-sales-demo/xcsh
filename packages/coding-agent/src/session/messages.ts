@@ -20,6 +20,7 @@ import type { MediaMessage } from "../media/types";
 import branchSummaryContextPrompt from "../prompts/compaction/branch-summary-context.md" with { type: "text" };
 import compactionSummaryContextPrompt from "../prompts/compaction/compaction-summary-context.md" with { type: "text" };
 import { AI_ASSISTANT_TRANSCRIPT_TYPE } from "../services/ai-assistant";
+import { INVENTORY_TRANSCRIPT } from "../services/http-load-balancer-inventory";
 import { formatTenantQuotaSummary, quotaReportFromToolResult } from "../services/tenant-quota-report";
 import type { OutputMeta } from "../tools/output-meta";
 import { formatOutputNotice } from "../tools/output-meta";
@@ -505,6 +506,7 @@ export function convertToLlm(messages: AgentMessage[]): Message[] {
 					if (
 						m.customType === "async-user-input" ||
 						m.customType === AI_ASSISTANT_TRANSCRIPT_TYPE ||
+						m.customType === INVENTORY_TRANSCRIPT ||
 						m.customType.startsWith(BACKGROUND_OUTCOME_PREFIX)
 					)
 						return undefined;
