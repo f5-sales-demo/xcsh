@@ -1284,7 +1284,15 @@ export function convertMessages(
 				// Always send assistant content as a plain string. Some OpenAI-compatible
 				// backends mirror array-of-text-block payloads back to the model literally,
 				// causing recursive nested content in subsequent turns.
-				assistantMsg.content = nonEmptyTextBlocks.map(b => b.text.toWellFormed()).join("");
+				const text = nonEmptyTextBlocks
+					.map(b => b.text.toWellFormed())
+					.join("")
+					// Early builds exposed this retry instruction as assistant prose.
+					.replace(
+						/^\[A malformed tool name was rejected\. Retry with an exact name from the available tools\.\][ \t]*/gm,
+						"",
+					);
+				if (text.trim()) assistantMsg.content = text;
 			}
 
 			// Handle thinking blocks
