@@ -281,10 +281,9 @@ impl Shell {
 	///
 	/// The options set session-scoped environment variables and a snapshot path.
 	pub fn new(options: Option<ShellOptions>) -> Self {
-		let config = options.map_or_else(
-			|| ShellConfig { session_env: None, snapshot_path: None },
-			|opt| ShellConfig { session_env: opt.session_env, snapshot_path: opt.snapshot_path },
-		);
+		let config = options.map_or(ShellConfig { session_env: None, snapshot_path: None }, |opt| {
+			ShellConfig { session_env: opt.session_env, snapshot_path: opt.snapshot_path }
+		});
 		Self {
 			session: Arc::new(TokioMutex::new(None)),
 			abort_state: ShellAbortState::default(),
