@@ -124,7 +124,9 @@ def with_target(prompt: str, case: str) -> str:
         return prompt + " Use the two fixture inputs in answers.txt."
     if case in WATCH_CASES or case in INTEGRATION_WATCHES:
         target = f"Fixture namespace {NAMESPACE}, HTTP load balancer {BALANCER}."
-        if case not in {"D06", "H02"}:
+        if case == "J01":
+            target += " Watch exactly /poll/exact in both telemetry sources, every 30 seconds. Start the watch in the background."
+        elif case not in {"D06", "H02"}:
             target += f" Fixture request ID {REQUEST}."
         return prompt + " " + target
     return prompt

@@ -35,6 +35,7 @@ from .background_poll_fixture import (
     HOST,
     INTEGRATION_WATCHES,
     NAMESPACE,
+    OVERLAP_CASES,
     REQUEST,
     SECOND_TURN,
     TERMINAL_CASES,
@@ -45,9 +46,9 @@ from .background_poll_fixture import (
     load_integration_cases,
 )
 from .background_poll_integration import (
+    enable_fixture_delegation,
     exercise_integration,
     exercise_live_compound,
-    seed_managed_context,
 )
 from .common import (
     AcceptanceError,
@@ -59,7 +60,7 @@ from .common import (
 )
 from .profiles import make_profile, messages_in, session_files
 
-LIVE_CASES = {"D01", "D07", "D13", "H02", "H05", "I01"}
+LIVE_CASES = {"D01", "D07", "D13", "H02", "H05"} | OVERLAP_CASES
 D11_OVERLAP_DELAY_SECONDS = 23
 CADENCE_BOUNDS_MS = (29_800, 31_500)
 ESCAPE_LIMIT_MS = 3_500
@@ -536,7 +537,7 @@ def configure_profile(
         config["context"]["loadingMode"] = "eager"
         launch.extend(["--tools", "xcsh_api,task,clock_sleep,poll"])
     if args.case == "I07":
-        seed_managed_context(profile)
+        enable_fixture_delegation(profile)
     if args.async_enabled is not None:
         config["async"] = {"enabled": args.async_enabled}
     if args.live_model_dir:
@@ -554,7 +555,7 @@ def configure_profile(
                     receipt_directory.resolve()
                 )
     write_json(config_path, config)
-    if args.live_model_dir and args.case == "I01":
+    if args.live_model_dir and args.case in OVERLAP_CASES:
         env["XCSH_BACKGROUND_OUTCOME_TRACE"] = str(
             private / "watch-payload-counts.jsonl"
         )
@@ -637,16 +638,94 @@ def exercise_baseline(pane: str, profile: pathlib.Path, fixture: PollFixture) ->
     )
 
 
+def report_fixture_failure(pane: str, fixture: PollFixture, error: Exception) -> None:
+    """Write only fixture operation names and observed readiness markers."""
+    visible = herdr("read", pane, "--source", "visible")
+    markers = [
+        marker
+        for marker in (
+            "Startup is in progress",
+            "Select a model",
+            "Reply after reopening.",
+            "Anthropic · LiteLLM",
+            "idle",
+            "127:",
+            "alpha:",
+            "Delegated Access",
+            "Managed tenant discovery",
+            "No managed tenant",
+            "Select a saved profile",
+        )
+        if marker in visible
+    ]
+    print(
+        json.dumps(
+            {
+                "case": fixture.case,
+                "stage": str(error),
+                "screenMarkers": markers,
+                "scopedRequests": [
+                    request["path"].split("?", 1)[0]
+                    for request in fixture.events.requests
+                    if "managed_tenant" in request["path"]
+                ],
+                "actions": [action["tool"] for action in fixture.actions],
+                "results": tool_results(fixture)[-4:],
+                "answers": fixture.answers[-4:],
+                "telemetryReads": len(fixture.reads),
+                "healthReads": len(fixture.health),
+            }
+        ),
+        file=sys.stderr,
+    )
+
+
+def run_fixture_in_pane(
+    pane: str,
+    private: pathlib.Path,
+    cwd: pathlib.Path,
+    env: dict[str, str],
+    launch: list[str],
+) -> tuple[str, str]:
+    """Launch the disposable profile and return the distinct process markers."""
+    script, started, stopped = write_launch_script(private, cwd, env, launch)
+    herdr("run", pane, shlex.join(["/bin/sh", str(script)]))
+    return started, stopped
+
+
+def submit_saved_journal_request(
+    pane: str,
+    profile: pathlib.Path,
+    cwd: pathlib.Path,
+    env: dict[str, str],
+    launch: list[str],
+) -> None:
+    """Inspect an actual request from the persisted journal after the TUI closes."""
+    journal = session_files(profile)[0]
+    resumed = launch[:]
+    if "--context" in resumed:
+        option = resumed.index("--context")
+        del resumed[option : option + 2]
+    resumed.extend([f"--resume={journal}", "--print", "Reply after reopening."])
+    started, stopped = run_fixture_in_pane(pane, profile.parent, cwd, env, resumed)
+    wait_for(pane, started)
+    wait_for(pane, stopped, 25_000)
+
+
 def replay(args: argparse.Namespace) -> Json:
     """Exercise the installed application and report sanitized observations."""
     require(
         os.environ.get("HERDR_ENV") == "1", "Run the replay in a managed Herdr pane"
     )
-    case = load_cases().get(args.case) or load_integration_cases().get(args.case)
+    case = load_cases().get(args.case) or load_integration_cases(
+        include_holdouts=args.holdouts
+    ).get(args.case)
+    if args.case != "baseline" and not case:
+        fail("Unknown scenario or holdout partition has not been enabled")
     prompt = case["prompt"] if case else ""
     scope = args.scope or (
         "general"
-        if args.case in {"I03", "I04", "I07"}
+        if args.case in {"I03", "I04", "I07", "J02", "J03"}
         else "tenant"
         if args.case in WATCH_CASES
         or args.case in INTEGRATION_WATCHES
@@ -662,18 +741,23 @@ def replay(args: argparse.Namespace) -> Json:
         try:
             profile, cwd, env, launch = configure_profile(args, private, fixture)
             prepare_workspace(cwd, private, fixture)
-            launch_file, start_marker, exit_marker = write_launch_script(
-                private, cwd, env, launch
+            start_marker, exit_marker = run_fixture_in_pane(
+                args.pane, private, cwd, env, launch
             )
             live_result = None
             integration = None
-            herdr("run", args.pane, shlex.join(["/bin/sh", str(launch_file)]))
+            app_active = True
             try:
                 wait_for(args.pane, start_marker)
                 wait_for_prompt_ready(args.pane)
+                if args.case == "I07":
+                    herdr("run", args.pane, "/tenant alpha@alpha-id")
+                    wait_for(args.pane, "alpha:")
+                    wait_for_prompt_ready(args.pane)
                 if scope == "tenant" or args.case in INTEGRATION_WATCHES:
                     herdr("run", args.pane, f"/namespace {NAMESPACE}")
-                    wait_for(args.pane, f"127:{NAMESPACE}")
+                    route_name = "alpha" if args.case == "I07" else "127"
+                    wait_for(args.pane, f"{route_name}:{NAMESPACE}")
                 fixture.replay.started = time.monotonic()
                 fixture.replay.phase = 1
                 if args.case == "baseline":
@@ -681,26 +765,18 @@ def replay(args: argparse.Namespace) -> Json:
                 elif args.live_model_dir:
                     live_result = (
                         exercise_live_compound(args.pane, profile, prompt, fixture)
-                        if args.case == "I01"
+                        if args.case in OVERLAP_CASES
                         else exercise_live(args.pane, profile, prompt, fixture)
                     )
                 elif args.case in INTEGRATION_WATCHES:
 
-                    def reopen() -> None:
-                        nonlocal exit_marker
-                        journal = session_files(profile)[-1]
+                    def request_from_saved_journal() -> None:
+                        nonlocal app_active
                         exit_fixture(args.pane, exit_marker)
-                        resumed = launch[:]
-                        if "--context" in resumed:
-                            option = resumed.index("--context")
-                            del resumed[option : option + 2]
-                        resumed.extend(["--session", str(journal)])
-                        script, started, exit_marker = write_launch_script(
-                            private, cwd, env, resumed
+                        app_active = False
+                        submit_saved_journal_request(
+                            args.pane, profile, cwd, env, launch
                         )
-                        herdr("run", args.pane, shlex.join(["/bin/sh", str(script)]))
-                        wait_for(args.pane, started)
-                        wait_for_prompt_ready(args.pane)
 
                     integration = exercise_integration(
                         args.pane,
@@ -708,7 +784,7 @@ def replay(args: argparse.Namespace) -> Json:
                         prompt,
                         fixture,
                         baseline=args.baseline_integration,
-                        reopen=reopen,
+                        request_from_saved_journal=request_from_saved_journal,
                     )
                 else:
                     exercise_case(args.pane, profile, cwd, prompt, fixture)
@@ -730,26 +806,13 @@ def replay(args: argparse.Namespace) -> Json:
                         for message in messages_in(profile)
                     ),
                 }
-            except (AcceptanceError, subprocess.CalledProcessError):
+            except (AcceptanceError, subprocess.CalledProcessError) as error:
                 if not args.live_model_dir:
-                    print(
-                        json.dumps(
-                            {
-                                "case": args.case,
-                                "actions": [
-                                    action["tool"] for action in fixture.actions
-                                ],
-                                "results": tool_results(fixture)[-4:],
-                                "answers": fixture.answers[-4:],
-                                "telemetryReads": len(fixture.reads),
-                                "healthReads": len(fixture.health),
-                            }
-                        ),
-                        file=sys.stderr,
-                    )
+                    report_fixture_failure(args.pane, fixture, error)
                 raise
             finally:
-                exit_fixture(args.pane, exit_marker)
+                if app_active:
+                    exit_fixture(args.pane, exit_marker)
                 if fixture.replay.confirmed_exit_terminal:
                     outcomes = watch_completion(
                         profile, fixture.replay.confirmed_exit_terminal
@@ -773,10 +836,11 @@ def main() -> None:
     parser.add_argument(
         "--pane", required=True, help="ID of a caller-owned idle Herdr pane"
     )
+    parser.add_argument("--case", required=True)
     parser.add_argument(
-        "--case",
-        choices=("baseline", *load_cases(), *load_integration_cases()),
-        required=True,
+        "--holdouts",
+        action="store_true",
+        help="Open the frozen holdout partition after development qualification.",
     )
     parser.add_argument(
         "--baseline-integration",
