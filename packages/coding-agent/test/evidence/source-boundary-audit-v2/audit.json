@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "dfc93507355fb1499b35207c1cea22846c884eba",
-  "fingerprint": "6c2210e2538f44aa48a53658f2ec7368337f14cc67085219e5b540ec8e6a373d",
+  "revision": "4776c0b32a7c5554edf150eff495e48423f1f416",
+  "fingerprint": "ec2a192fda17d8d49dd268c1bf753619b9ab8f8d0dccc99e93166f980ca0c39d",
   "counts": {
     "total": 287,
     "components": 127,
@@ -11489,7 +11489,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "ff934233ce79701a688667b085aed43bf1925175cb3ea8a19505ea04048c1522",
+      "sha256": "dce840a773aaf9680b912a51a26091d5ea063dde94579606a25b7a1f403055f2",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -12404,7 +12404,6 @@
         "packages/coding-agent/test/services/ai-assistant-operations.test.ts",
         "packages/coding-agent/test/session-manager/signature-persistence.test.ts",
         "packages/coding-agent/test/session/messages-sanitize.test.ts",
-        "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/waf-evidence.test.ts",
         "packages/coding-agent/test/waf-qualification.test.ts",
         "packages/coding-agent/test/waf-research.test.ts",
@@ -13024,7 +13023,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "bce909262e6e7d3ff7a3505382a6bc951c44a755a402f01e81625d80dd10ce65",
+      "sha256": "13da73f69b2a6bf326d10f2844ba1ee970c814b26a59bf111c1d5bd0c2879bd4",
       "exports": [
         "BASH_DEFAULT_PREVIEW_LINES",
         "BashTool",
@@ -13832,6 +13831,7 @@
         "packages/coding-agent/test/scripts/homebrew-formula.test.ts",
         "packages/coding-agent/test/session/messages-repair.test.ts",
         "packages/coding-agent/test/system-prompt-templates.test.ts",
+        "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/tools.test.ts",
         "packages/coding-agent/test/tools/ast-grep.test.ts",
         "packages/coding-agent/test/tools/bash-normalize.test.ts",

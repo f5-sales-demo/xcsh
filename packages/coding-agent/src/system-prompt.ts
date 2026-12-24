@@ -909,7 +909,7 @@ export function assertPreparedSystemPromptCwd(snapshot: PreparedSystemPromptInpu
 }
 
 export interface RenderSystemPromptOptions extends BuildSystemPromptOptions {
-	/** Omit operator-level capabilities unavailable to tenant workspace tools. */
+	/** Render tenant-specific resource and filesystem guidance. */
 	tenantWorkspace?: boolean;
 	/** Already resolved dynamic source. Presence overrides the prepared value, including with undefined. */
 	resolvedCustomPrompt?: string;
@@ -1067,7 +1067,7 @@ export function renderSystemPrompt(
 	// These blocks remain mandatory after every customization path. A transform receives the
 	// complete default prompt, then its result goes through the same replace-or-append pass as
 	// a string override so it cannot silently discard the session boundary or guardrails.
-	const workspaceBoundary = workspaceBoundaryTemplate.trimEnd();
+	const workspaceBoundary = prompt.render(workspaceBoundaryTemplate, data).trimEnd();
 	const startFolderBlock = prompt.render(startFolderTemplate, data).trimEnd();
 	const deprecationGuardrails = renderDeprecationGuardrails();
 	const personAwareness = prompt.render(personAwarenessTemplate, data).trimEnd();
