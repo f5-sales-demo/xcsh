@@ -90,6 +90,16 @@ def until(  # noqa: UP047 - the acceptance runner supports Python 3.11
     return fail(f"Timed out waiting for {description}")
 
 
+def wait_for_prompt_ready(pane: str) -> None:
+    """Require a qualified model and the idle composer from the same viewport."""
+
+    def ready() -> bool:
+        visible = herdr("read", pane, "--source", "visible")
+        return "Anthropic · LiteLLM" in visible and "idle" in visible
+
+    until(ready, "the qualified model and idle composer", seconds=40)
+
+
 def submit_prompt(pane: str, profile: pathlib.Path, prompt: str) -> None:
     """Submit text and Enter together and verify admission in the session journal."""
 
@@ -498,6 +508,7 @@ def exercise_integration(
     case = fixture.case
     submit_prompt(pane, profile, with_target(prompt, case))
     wait_for(pane, "FIXTURE_WATCH_STARTED")
+    wait_for_idle_answer(profile, 0)
     job_id = until(lambda: fixture.replay.job_id, "the watch ID")
     screen = herdr("read", pane, "--source", "visible")
     composer_status = (
@@ -514,6 +525,7 @@ def exercise_integration(
         fixture.replay.phase = SECOND_TURN
         submit_prompt(pane, profile, "Reply with WORKING.")
         until(lambda: "WORKING" in fixture.answers, "the independent second turn")
+        wait_for_idle_answer(profile, 1)
         require(
             len(fixture.reads) == SECOND_TURN,
             "The second turn did not fit between sweeps",
@@ -1188,17 +1200,7 @@ def replay(args: argparse.Namespace) -> Json:
             herdr("run", args.pane, shlex.join(["/bin/sh", str(launch_file)]))
             try:
                 wait_for(args.pane, start_marker)
-                wait_for(args.pane, "idle", 25_000)
-                if args.live_model_dir:
-                    # The idle footer is visible while model discovery still blocks input.
-                    until(
-                        lambda: (
-                            "Anthropic · LiteLLM"
-                            in herdr("read", args.pane, "--source", "visible")
-                        ),
-                        "the qualified LiteLLM family",
-                        seconds=40,
-                    )
+                wait_for_prompt_ready(args.pane)
                 if scope == "tenant" or args.case in INTEGRATION_WATCHES:
                     herdr("run", args.pane, f"/namespace {NAMESPACE}")
                     wait_for(args.pane, f"127:{NAMESPACE}")
@@ -1228,7 +1230,7 @@ def replay(args: argparse.Namespace) -> Json:
                         )
                         herdr("run", args.pane, shlex.join(["/bin/sh", str(script)]))
                         wait_for(args.pane, started)
-                        wait_for(args.pane, "idle", 25_000)
+                        wait_for_prompt_ready(args.pane)
 
                     integration = exercise_integration(
                         args.pane,

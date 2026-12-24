@@ -384,6 +384,14 @@ class PollFixture(Fixture):
                 in (tools.get("bash") or {}).get("properties", {}),
                 "results": results,
                 "watchOutcomes": watch_outcomes,
+                "systemChars": len(text_content({"content": body.get("system") or []})),
+                "toolPayloadChars": len(
+                    json.dumps(
+                        body.get("tools") or [],
+                        separators=(",", ":"),
+                        ensure_ascii=False,
+                    )
+                ),
             }
         )
 
