@@ -10,6 +10,8 @@ import type {
 } from "../src/internal-urls/console-link-types";
 import { type ConsoleSearchIndex, normalizeConsoleTerm as normalize } from "../src/internal-urls/console-link-types";
 
+import { projectConsoleInventory } from "./project-console-inventory";
+
 const revision = "2e1e17907df2644d21cc9543cf1f8b8698a0c689";
 const release = "catalog-v1.1.0";
 const digests = {
@@ -42,7 +44,11 @@ type Route = {
 	labels: string[];
 	page_types: string[];
 	object_view: boolean;
-	bindings: { object_kind: string | null };
+	bindings: {
+		page_namespace: { type: "absent" | "parameter" } | { type: "fixed"; value: string };
+		object_namespace: { type: "absent" | "parameter" } | { type: "fixed"; value: string };
+		object_kind: string | null;
+	};
 	evidence: Record<ConsoleAccess, Evidence>;
 };
 type Catalog = {
@@ -180,7 +186,7 @@ for (const row of catalog.corrected_rows) {
 		rejected.push([row.id, "no unique GET collection with the same kind"]);
 		continue;
 	}
-	const detailPath = row.list_path + "/{name}";
+	const detailPath = `${row.list_path}/{name}`;
 	const getOp = operation(detailPath, row.kind, "Get");
 	const entry = mappings.get(row.list_path) ?? [row.list_path, row.kind, listOp, getOp ?? null, [], []];
 	if (entry[1] !== row.kind) throw new Error(`Conflicting resource identity for ${row.list_path}`);
@@ -342,6 +348,15 @@ async function emit(name: string, value: unknown) {
 }
 
 await emit("links", projection);
+await emit(
+	"inventory",
+	projectConsoleInventory(
+		catalog,
+		projection,
+		[...mappings.values()],
+		Object.values(API_CATALOG_DATA).flatMap(category => category.operations),
+	),
+);
 await emit("navigation", buildSearchIndex(navigation));
 await emit("search-metadata", buildSearchIndex(extra));
 await emit(

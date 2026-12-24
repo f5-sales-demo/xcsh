@@ -11,8 +11,9 @@ export const INVENTORY_PAGE_SIZES = [10, 50, 100] as const;
 export type InventoryPageSize = (typeof INVENTORY_PAGE_SIZES)[number];
 export interface InventoryQuery {
 	namespace: string;
+	routeId?: string;
 	columns: string[];
-	filters: { discovery?: boolean; dns?: string; name?: string };
+	filters: { discovery?: boolean; dns?: string; name?: string; exactName?: string };
 	page: number;
 	pageSize: InventoryPageSize;
 }
@@ -44,6 +45,9 @@ export interface InventoryCard extends InventoryResults {
 	tenant: string;
 	link?: string;
 	schemaVersion?: string;
+	state?: "coverage" | "missing-scope" | "denied" | "failed";
+	note?: string;
+	view?: "details";
 }
 
 export interface InventoryTransport {
@@ -107,7 +111,14 @@ const DETAIL_LIMIT = 100;
 const DETAIL_CONCURRENCY = 5;
 type ReadOptions = Parameters<InventoryTransport["readHttpLoadBalancerInventory"]>[1];
 
-export class InventoryReadError extends Error {}
+export class InventoryReadError extends Error {
+	constructor(
+		message: string,
+		readonly status?: number,
+	) {
+		super(message);
+	}
+}
 
 export async function readHttpLoadBalancerInventory(
 	client: InventoryTransport,
@@ -143,6 +154,7 @@ export async function readHttpLoadBalancerInventory(
 					: status === 404
 						? "XC could not find the requested HTTP load balancer or namespace."
 						: `XC returned an unavailable HTTP load balancer response (HTTP ${status}).`,
+				status,
 			);
 		} catch (error) {
 			checkCurrent();
@@ -221,7 +233,11 @@ export async function readHttpLoadBalancerInventory(
 	}
 	const candidates = [...resources.keys()]
 		.sort()
-		.filter(name => !filters.name || name.includes(filters.name.toLowerCase()));
+		.filter(
+			name =>
+				(!filters.name || name.includes(filters.name.toLowerCase())) &&
+				(!filters.exactName || name === filters.exactName.toLowerCase()),
+		);
 	const resolved = new Set<string>();
 	async function fill(names: string[]) {
 		const limited = names.slice(0, remaining);
