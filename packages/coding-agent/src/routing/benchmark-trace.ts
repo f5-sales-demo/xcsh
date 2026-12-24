@@ -3,8 +3,10 @@ import { appendFileSync, constants } from "node:fs";
 import type { AgentSessionEvent } from "../session/agent-session";
 
 /** Opt-in evidence for the synthetic Herdr benchmark. Keep the trace in its private run directory. */
-export function recordRoutingBenchmark(event: Record<string, unknown>): void {
-	const file = process.env.XCSH_ROUTING_BENCHMARK_TRACE;
+export function recordRoutingBenchmark(
+	event: Record<string, unknown>,
+	file = process.env.XCSH_ROUTING_BENCHMARK_TRACE,
+): void {
 	if (!file) return;
 	try {
 		appendFileSync(file, `${JSON.stringify({ at: Date.now(), ...event })}\n`, {

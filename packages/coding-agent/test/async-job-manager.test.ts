@@ -33,6 +33,61 @@ describe("AsyncJobManager", () => {
 		expect(manager.getJob(jobId)?.status).toBe("completed");
 	});
 
+	test("delivers an independent outcome while an earlier receipt waits for retry", async () => {
+		const firstAttempt = Promise.withResolvers<void>();
+		const deliveries: string[] = [];
+		const manager = new AsyncJobManager({
+			onJobComplete: id => {
+				deliveries.push(id);
+				if (deliveries.length !== 1) return;
+				firstAttempt.resolve();
+				throw new Error("Temporary fixture receipt failure");
+			},
+		});
+		try {
+			const first = manager.register("telemetry", "first", async () => "first result");
+			await firstAttempt.promise;
+			const second = manager.register("telemetry", "second", async () => "second result");
+			await manager.drainDeliveries({ timeoutMs: 2_000 });
+			expect(deliveries).toEqual([first, second, first]);
+		} finally {
+			await manager.dispose();
+		}
+	});
+
+	test("publishes the watch transcript while a task follow-up is still running", async () => {
+		const taskStarted = Promise.withResolvers<void>();
+		const finishTask = Promise.withResolvers<void>();
+		const watchRecorded = Promise.withResolvers<void>();
+		const manager = new AsyncJobManager({
+			onJobComplete: (_id, _text, job) => {
+				if (job?.type === "task") {
+					taskStarted.resolve();
+					return finishTask.promise;
+				}
+				watchRecorded.resolve();
+			},
+		});
+		let timeout: ReturnType<typeof setTimeout> | undefined;
+		try {
+			manager.register("task", "fixture task", async () => "task result");
+			await taskStarted.promise;
+			manager.register("telemetry", "fixture watch", async () => "watch result");
+			expect(
+				await Promise.race([
+					watchRecorded.promise.then(() => true),
+					new Promise(resolve => {
+						timeout = setTimeout(() => resolve(false), 500);
+					}),
+				]),
+			).toBe(true);
+		} finally {
+			clearTimeout(timeout);
+			finishTask.resolve();
+			await manager.dispose();
+		}
+	});
+
 	test("swallows progress callback errors without failing the job", async () => {
 		const completions: Array<{ jobId: string; text: string }> = [];
 		const manager = new AsyncJobManager({

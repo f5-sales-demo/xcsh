@@ -463,6 +463,9 @@ function repairToolResultOrdering(messages: Message[]): Message[] {
 	return repaired ? result : messages;
 }
 
+export const BACKGROUND_OUTCOME_PREFIX = "async-result-";
+export const BACKGROUND_WATCH_OUTCOME_MARKER = "Background watch outcomes from xcsh.";
+
 /**
  * Transform AgentMessages (including custom types) to LLM-compatible Messages.
  *
@@ -499,7 +502,11 @@ export function convertToLlm(messages: AgentMessage[]): Message[] {
 					};
 				case "custom":
 				case "hookMessage": {
-					if (m.customType === "async-user-input" || m.customType === AI_ASSISTANT_TRANSCRIPT_TYPE)
+					if (
+						m.customType === "async-user-input" ||
+						m.customType === AI_ASSISTANT_TRANSCRIPT_TYPE ||
+						m.customType.startsWith(BACKGROUND_OUTCOME_PREFIX)
+					)
 						return undefined;
 					const content = typeof m.content === "string" ? [{ type: "text" as const, text: m.content }] : m.content;
 					const role = [

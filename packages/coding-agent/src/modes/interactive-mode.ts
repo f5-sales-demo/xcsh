@@ -48,6 +48,7 @@ import type { EventBus } from "../utils/event-bus";
 import type { OpenHttpUrlResult } from "../utils/open";
 import { popTerminalTitle, pushTerminalTitle, setSessionTerminalTitle } from "../utils/title-generator";
 import type { AssistantMessageComponent } from "./components/assistant-message";
+import { backgroundJobsLine } from "./components/background-jobs";
 import type { BashExecutionComponent } from "./components/bash-execution";
 import type { ContextProfileList } from "./components/context-profile-list";
 import { CustomEditor } from "./components/custom-editor";
@@ -482,6 +483,15 @@ export class InteractiveMode implements InteractiveModeContext {
 			render: width => (this.editor.focused ? this.#renderComposerModelSetup(width) : []),
 		});
 		this.ui.addChild(this.imageDraft);
+		this.ui.addChild({
+			invalidate() {},
+			render: width => {
+				if (!this.editor.focused) return [];
+				const running = this.session.getAsyncJobSnapshot({ recentLimit: 0 })?.running ?? [];
+				const line = backgroundJobsLine(running, width - 2);
+				return line ? [` ${theme.fg("muted", line)}`] : [];
+			},
+		});
 		this.ui.addChild(this.editorContainer);
 		this.ui.addChild(this.hookWidgetContainerBelow);
 		this.ui.setFocus(this.editor);
