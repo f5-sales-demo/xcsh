@@ -1437,13 +1437,13 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	}
 
 	/** Prepare the review request when the human explicitly names the pool, namespace, and port. */
-	[kPrepareOriginPoolPortReview](question: string): XcshApiParams | undefined {
-		if (!this.reviewMutations || !this.#canReviewMutation()) return;
+	readonly [kPrepareOriginPoolPortReview] = (question: string): XcshApiParams | undefined => {
+		if (!this.reviewMutations) return;
 		const match =
 			/^(?:Please )?Change (?:the )?origin pool ([a-z0-9][a-z0-9-]{0,62}) in namespace ([a-z0-9][a-z0-9-]{0,62}) to use port ([1-9][0-9]{0,4})\.?$/i.exec(
 				question.trim(),
 			);
-		if (!match) return;
+		if (!match || !this.#canReviewMutation()) return;
 		const [, name, namespace, portText] = match;
 		const port = Number(portText);
 		if (port > 65535) return;
@@ -1453,7 +1453,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 			payload: { spec: { port } },
 			mergeUpdate: true,
 		};
-	}
+	};
 
 	#canReviewMutation(): boolean {
 		return !this.session.getPlanModeState?.()?.enabled && !isRemoteAsk(this.session.settings);

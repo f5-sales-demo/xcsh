@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { QUOTA_USAGE_PATH } from "@f5-sales-demo/xcsh-f5-core";
 import { PersonProfileService } from "../src/person-profile/service";
 import { WHOAMI_PATH } from "../src/services/xcsh-api-paths";
-import { XcshApiTool } from "../src/tools/xcsh-api";
+import { kPrepareOriginPoolPortReview, XcshApiTool } from "../src/tools/xcsh-api";
 
 function mockSession(bashEnv?: Record<string, string>, authority = "environment"): any {
 	return {
@@ -94,6 +94,24 @@ describe("XcshApiTool", () => {
 		const tool = new XcshApiTool(mockSession());
 		expect(tool.name).toBe("xcsh_api");
 		expect(tool.label).toBe("API");
+	});
+
+	it("keeps port preview preparation bound through the workspace tool proxy", () => {
+		const tool = new XcshApiTool(mockSession(), cacheDir, true);
+		const wrapped = new Proxy(tool, {
+			get(target, property) {
+				return Reflect.get(target, property, target);
+			},
+		});
+		expect(wrapped[kPrepareOriginPoolPortReview]("Read the load balancers.")).toBeUndefined();
+		expect(
+			wrapped[kPrepareOriginPoolPortReview]("Change origin pool iris in namespace demo to use port 443."),
+		).toEqual({
+			method: "PUT",
+			path: "/api/config/namespaces/demo/origin_pools/iris",
+			payload: { spec: { port: 443 } },
+			mergeUpdate: true,
+		});
 	});
 
 	it.each([undefined, true])(

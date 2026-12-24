@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "7d202d34a1de411f48aa01b6d28195e2060fefd2",
+  "revision": "fbcc36f5cc8433fbcdc0f455f107e5b18c19967b",
   "fingerprint": "f92a25b2feac613c2eb4932c8f6832dfce41406191f0983585145a151a4aea37",
   "counts": {
     "total": 284,
@@ -15289,6 +15289,7 @@
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xc-guidance.test.ts",
         "packages/coding-agent/test/xcsh-api-replacement.test.ts",
+        "packages/coding-agent/test/xcsh-api-tool.test.ts",
         "packages/coding-agent/test/xcsh-namespace.test.ts",
         "packages/coding-agent/test/xcsh-security-telemetry.test.ts",
         "packages/coding-agent/test/xcsh-support.test.ts",
