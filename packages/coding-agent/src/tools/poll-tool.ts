@@ -84,7 +84,7 @@ export class PollTool implements AgentTool<typeof pollSchema, PollToolDetails> {
 		}
 
 		// If all watched jobs are already done, return immediately
-		const runningJobs = jobsToWatch.filter(j => j.status === "running");
+		const runningJobs = jobsToWatch.filter(job => job.settledAt === undefined);
 		if (runningJobs.length === 0) {
 			return this.#buildResult(manager, jobsToWatch);
 		}
@@ -95,7 +95,7 @@ export class PollTool implements AgentTool<typeof pollSchema, PollToolDetails> {
 		manager.watchJobs(watchedJobIds);
 
 		try {
-			if (signal) {
+			if (signal && !signal.aborted) {
 				const { promise: abortPromise, resolve: abortResolve } = Promise.withResolvers<void>();
 				const onAbort = () => abortResolve();
 				signal.addEventListener("abort", onAbort, { once: true });
@@ -105,44 +105,40 @@ export class PollTool implements AgentTool<typeof pollSchema, PollToolDetails> {
 				} finally {
 					signal.removeEventListener("abort", onAbort);
 				}
-			} else {
+			} else if (!signal?.aborted) {
 				await Promise.race(racePromises);
 			}
 		} finally {
 			manager.unwatchJobs(watchedJobIds);
 		}
 
-		if (signal?.aborted) {
-			return this.#buildResult(manager, jobsToWatch);
-		}
-
-		return this.#buildResult(manager, jobsToWatch);
+		return this.#buildResult(manager, jobsToWatch, !signal?.aborted);
 	}
 
 	#buildResult(
 		manager: NonNullable<ToolSession["asyncJobManager"]>,
-		jobs: {
-			id: string;
-			type: AsyncJob["type"];
-			status: string;
-			label: string;
-			startTime: number;
-			resultText?: string;
-			errorText?: string;
-		}[],
+		jobs: AsyncJob[],
+		acknowledge = true,
 	): AgentToolResult<PollToolDetails> {
 		const now = Date.now();
-		const jobResults: PollResult[] = jobs.map(j => ({
-			id: j.id,
-			type: j.type,
-			status: j.status as PollResult["status"],
-			label: j.label,
-			durationMs: Math.max(0, now - j.startTime),
-			...(j.resultText ? { resultText: j.resultText } : {}),
-			...(j.errorText ? { errorText: j.errorText } : {}),
+		const accessible = jobs.filter(job => manager.isAccessible(job));
+		const jobResults: PollResult[] = accessible.map(job => ({
+			id: job.id,
+			type: job.type,
+			status: job.status,
+			label: job.label,
+			durationMs: Math.max(0, (job.settledAt ?? now) - job.startTime),
+			...(job.resultText ? { resultText: job.resultText } : {}),
+			...(job.errorText ? { errorText: job.errorText } : {}),
 		}));
 
-		manager.acknowledgeDeliveries(jobResults.filter(j => j.status !== "running").map(j => j.id));
+		if (acknowledge)
+			manager.acknowledgeDeliveries(accessible.filter(job => job.settledAt !== undefined).map(job => job.id));
+		if (!accessible.length)
+			return {
+				content: [{ type: "text", text: "The selected jobs are no longer in the active scope." }],
+				details: { jobs: [] },
+			};
 
 		const completed = jobResults.filter(j => j.status !== "running");
 		const running = jobResults.filter(j => j.status === "running");

@@ -15,21 +15,27 @@ import tempfile
 import threading
 import time
 import uuid
-from typing import TYPE_CHECKING, TypeVar
 
-from .common import AcceptanceError, Json, fail, require, text_content, write_json
-from .profiles import make_profile, messages_in, persisted_entries
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
+from .background_poll_driver import (
+    exit_fixture,
+    herdr,
+    submit_prompt,
+    tool_results,
+    until,
+    wait_for,
+    wait_for_prompt_ready,
+    watch_completion,
+    with_target,
+)
 from .background_poll_fixture import (
     BACKGROUND_CASES,
     BALANCER,
     CASE_SCRIPTS,
     HEALTH_CASES,
     HOST,
+    INTEGRATION_WATCHES,
     NAMESPACE,
+    OVERLAP_CASES,
     REQUEST,
     SECOND_TURN,
     TERMINAL_CASES,
@@ -37,95 +43,28 @@ from .background_poll_fixture import (
     WATCH_CASES,
     PollFixture,
     load_cases,
+    load_integration_cases,
 )
+from .background_poll_integration import (
+    enable_fixture_delegation,
+    exercise_integration,
+    exercise_live_compound,
+)
+from .common import (
+    AcceptanceError,
+    Json,
+    fail,
+    require,
+    text_content,
+    write_json,
+)
+from .profiles import make_profile, messages_in, session_files
 
-LIVE_CASES = {"D01", "D07", "D13", "H02", "H05"}
+LIVE_CASES = {"D01", "D07", "D13", "H02", "H05"} | OVERLAP_CASES
 D11_OVERLAP_DELAY_SECONDS = 23
 CADENCE_BOUNDS_MS = (29_800, 31_500)
 ESCAPE_LIMIT_MS = 3_500
 WAIT_CASE_MS = 2_000
-TOOLS_READY = 15.0
-T = TypeVar("T")
-
-
-def herdr(*args: str) -> str:
-    """Run a pane operation against the inherited Herdr server."""
-    binary = shutil.which("herdr")
-    if not binary:
-        fail("Herdr is required for this replay")
-    return subprocess.run(  # noqa: S603 - resolved executable and fixture-owned pane
-        [binary, "pane", *args], check=True, capture_output=True, text=True
-    ).stdout
-
-
-def wait_for(pane: str, marker: str, timeout_ms: int = 15_000) -> None:
-    """Wait for the response marker within the owned pane."""
-    herdr("wait-output", pane, "--match", marker, "--timeout", str(timeout_ms))
-
-
-def until(  # noqa: UP047 - the acceptance runner supports Python 3.11
-    condition: Callable[[], T], description: str, seconds: float = TOOLS_READY
-) -> T:
-    """Wait for fresh fixture or journal evidence before issuing the next input."""
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        result = condition()
-        if result:
-            return result
-        time.sleep(0.02)
-    return fail(f"Timed out waiting for {description}")
-
-
-def submit_prompt(pane: str, profile: pathlib.Path, prompt: str) -> None:
-    """Submit text and Enter together and verify admission in the session journal."""
-
-    def submissions() -> int:
-        return sum(
-            message.get("role") == "user" and text_content(message) == prompt
-            for message in messages_in(profile)
-        )
-
-    before = submissions()
-    herdr("run", pane, prompt)
-    until(lambda: submissions() > before, "the exact submitted prompt")
-    require(submissions() == before + 1, "The prompt was submitted more than once")
-
-
-def exit_fixture(pane: str, marker: str) -> None:
-    """Interrupt a failed disposable session if needed and await process exit."""
-    herdr("send-keys", pane, "esc", "ctrl+u")
-    herdr("send-text", pane, "/exit")
-    herdr("send-keys", pane, "enter")
-    try:
-        wait_for(pane, "Review exit session", 600)
-    except subprocess.CalledProcessError:
-        pass
-    else:
-        herdr("send-keys", pane, "down", "enter")
-    try:
-        wait_for(pane, marker, 5_000)
-    except subprocess.CalledProcessError:
-        herdr("send-keys", pane, "ctrl+c")
-        herdr("send-text", pane, "/exit")
-        herdr("send-keys", pane, "enter")
-        wait_for(pane, marker, 5_000)
-
-
-def tool_results(fixture: PollFixture) -> list[str]:
-    """Read what the model actually received from the tool calls."""
-    return [part for item in fixture.schemas for part in item["results"]]
-
-
-def watch_completion(profile: pathlib.Path, job_id: str) -> list[Json]:
-    """Find the completed or cancelled outcome in the owning journal."""
-    try:
-        return [
-            entry
-            for entry in persisted_entries(profile)
-            if entry.get("customType") == "async-result-" + job_id
-        ]
-    except json.JSONDecodeError:
-        return []
 
 
 def finish_background(pane: str, profile: pathlib.Path, fixture: PollFixture) -> None:
@@ -529,18 +468,6 @@ def verify_live_both_sources(profile: pathlib.Path, results: list[Json]) -> None
     )
 
 
-def with_target(prompt: str, case: str) -> str:
-    """Supply the inputs needed to run the frozen prompt in isolation."""
-    if case == "H05":
-        return prompt + " Use the two fixture inputs in answers.txt."
-    if case in WATCH_CASES:
-        target = f"Fixture namespace {NAMESPACE}, HTTP load balancer {BALANCER}."
-        if case not in {"D06", "H02"}:
-            target += f" Fixture request ID {REQUEST}."
-        return prompt + " " + target
-    return prompt
-
-
 def certificate(directory: pathlib.Path) -> None:
     """Create a one-day certificate limited to the loopback fixture."""
     openssl = shutil.which("openssl")
@@ -606,6 +533,11 @@ def configure_profile(
     config_path = profile / "config/agent/config.yml"
     config = json.loads(config_path.read_text())
     config["context"] = {"loadingMode": args.loading}
+    if args.case == "I03":
+        config["context"]["loadingMode"] = "eager"
+        launch.extend(["--tools", "xcsh_api,task,clock_sleep,poll"])
+    if args.case == "I07":
+        enable_fixture_delegation(profile)
     if args.async_enabled is not None:
         config["async"] = {"enabled": args.async_enabled}
     if args.live_model_dir:
@@ -623,6 +555,10 @@ def configure_profile(
                     receipt_directory.resolve()
                 )
     write_json(config_path, config)
+    if args.live_model_dir and args.case in OVERLAP_CASES:
+        env["XCSH_BACKGROUND_OUTCOME_TRACE"] = str(
+            private / "watch-payload-counts.jsonl"
+        )
     if not fixture.workspace_active:
         env.update(
             XCSH_API_URL=fixture.urls["context-a"],
@@ -702,15 +638,99 @@ def exercise_baseline(pane: str, profile: pathlib.Path, fixture: PollFixture) ->
     )
 
 
+def report_fixture_failure(pane: str, fixture: PollFixture, error: Exception) -> None:
+    """Write only fixture operation names and observed readiness markers."""
+    visible = herdr("read", pane, "--source", "visible")
+    markers = [
+        marker
+        for marker in (
+            "Startup is in progress",
+            "Select a model",
+            "Reply after reopening.",
+            "Anthropic · LiteLLM",
+            "idle",
+            "127:",
+            "alpha:",
+            "Delegated Access",
+            "Managed tenant discovery",
+            "No managed tenant",
+            "Select a saved profile",
+        )
+        if marker in visible
+    ]
+    print(
+        json.dumps(
+            {
+                "case": fixture.case,
+                "stage": str(error),
+                "screenMarkers": markers,
+                "scopedRequests": [
+                    request["path"].split("?", 1)[0]
+                    for request in fixture.events.requests
+                    if "managed_tenant" in request["path"]
+                ],
+                "actions": [action["tool"] for action in fixture.actions],
+                "results": tool_results(fixture)[-4:],
+                "answers": fixture.answers[-4:],
+                "telemetryReads": len(fixture.reads),
+                "healthReads": len(fixture.health),
+            }
+        ),
+        file=sys.stderr,
+    )
+
+
+def run_fixture_in_pane(
+    pane: str,
+    private: pathlib.Path,
+    cwd: pathlib.Path,
+    env: dict[str, str],
+    launch: list[str],
+) -> tuple[str, str]:
+    """Launch the disposable profile and return the distinct process markers."""
+    script, started, stopped = write_launch_script(private, cwd, env, launch)
+    herdr("run", pane, shlex.join(["/bin/sh", str(script)]))
+    return started, stopped
+
+
+def submit_saved_journal_request(
+    pane: str,
+    profile: pathlib.Path,
+    cwd: pathlib.Path,
+    env: dict[str, str],
+    launch: list[str],
+) -> None:
+    """Inspect an actual request from the persisted journal after the TUI closes."""
+    journal = session_files(profile)[0]
+    resumed = launch[:]
+    if "--context" in resumed:
+        option = resumed.index("--context")
+        del resumed[option : option + 2]
+    resumed.extend([f"--resume={journal}", "--print", "Reply after reopening."])
+    started, stopped = run_fixture_in_pane(pane, profile.parent, cwd, env, resumed)
+    wait_for(pane, started)
+    wait_for(pane, stopped, 25_000)
+
+
 def replay(args: argparse.Namespace) -> Json:
     """Exercise the installed application and report sanitized observations."""
     require(
         os.environ.get("HERDR_ENV") == "1", "Run the replay in a managed Herdr pane"
     )
-    case = load_cases().get(args.case)
+    case = load_cases().get(args.case) or load_integration_cases(
+        include_holdouts=args.holdouts
+    ).get(args.case)
+    if args.case != "baseline" and not case:
+        fail("Unknown scenario or holdout partition has not been enabled")
     prompt = case["prompt"] if case else ""
     scope = args.scope or (
-        "tenant" if args.case in WATCH_CASES or args.case == "baseline" else "general"
+        "general"
+        if args.case in {"I03", "I04", "I07", "J02", "J03"}
+        else "tenant"
+        if args.case in WATCH_CASES
+        or args.case in INTEGRATION_WATCHES
+        or args.case == "baseline"
+        else "general"
     )
     with tempfile.TemporaryDirectory(
         prefix="xcsh-poll-replay-", dir=args.scratch
@@ -721,33 +741,51 @@ def replay(args: argparse.Namespace) -> Json:
         try:
             profile, cwd, env, launch = configure_profile(args, private, fixture)
             prepare_workspace(cwd, private, fixture)
-            launch_file, start_marker, exit_marker = write_launch_script(
-                private, cwd, env, launch
+            start_marker, exit_marker = run_fixture_in_pane(
+                args.pane, private, cwd, env, launch
             )
             live_result = None
-            herdr("run", args.pane, shlex.join(["/bin/sh", str(launch_file)]))
+            integration = None
+            app_active = True
             try:
                 wait_for(args.pane, start_marker)
-                wait_for(args.pane, "idle", 25_000)
-                if args.live_model_dir:
-                    # The idle footer is visible while model discovery still blocks input.
-                    until(
-                        lambda: (
-                            "Anthropic · LiteLLM"
-                            in herdr("read", args.pane, "--source", "visible")
-                        ),
-                        "the qualified LiteLLM family",
-                        seconds=40,
-                    )
-                if scope == "tenant":
+                wait_for_prompt_ready(args.pane)
+                if args.case == "I07":
+                    herdr("run", args.pane, "/tenant alpha@alpha-id")
+                    wait_for(args.pane, "alpha:")
+                    wait_for_prompt_ready(args.pane)
+                if scope == "tenant" or args.case in INTEGRATION_WATCHES:
                     herdr("run", args.pane, f"/namespace {NAMESPACE}")
-                    wait_for(args.pane, f"127:{NAMESPACE}")
+                    route_name = "alpha" if args.case == "I07" else "127"
+                    wait_for(args.pane, f"{route_name}:{NAMESPACE}")
                 fixture.replay.started = time.monotonic()
                 fixture.replay.phase = 1
                 if args.case == "baseline":
                     exercise_baseline(args.pane, profile, fixture)
                 elif args.live_model_dir:
-                    live_result = exercise_live(args.pane, profile, prompt, fixture)
+                    live_result = (
+                        exercise_live_compound(args.pane, profile, prompt, fixture)
+                        if args.case in OVERLAP_CASES
+                        else exercise_live(args.pane, profile, prompt, fixture)
+                    )
+                elif args.case in INTEGRATION_WATCHES:
+
+                    def request_from_saved_journal() -> None:
+                        nonlocal app_active
+                        exit_fixture(args.pane, exit_marker)
+                        app_active = False
+                        submit_saved_journal_request(
+                            args.pane, profile, cwd, env, launch
+                        )
+
+                    integration = exercise_integration(
+                        args.pane,
+                        profile,
+                        prompt,
+                        fixture,
+                        baseline=args.baseline_integration,
+                        request_from_saved_journal=request_from_saved_journal,
+                    )
                 else:
                     exercise_case(args.pane, profile, cwd, prompt, fixture)
                 return {
@@ -760,6 +798,7 @@ def replay(args: argparse.Namespace) -> Json:
                         for read in fixture.reads
                     ],
                     "live": live_result,
+                    "integration": integration,
                     "health": fixture.health,
                     "actions": fixture.actions,
                     "journalToolResults": sum(
@@ -767,26 +806,13 @@ def replay(args: argparse.Namespace) -> Json:
                         for message in messages_in(profile)
                     ),
                 }
-            except (AcceptanceError, subprocess.CalledProcessError):
+            except (AcceptanceError, subprocess.CalledProcessError) as error:
                 if not args.live_model_dir:
-                    print(
-                        json.dumps(
-                            {
-                                "case": args.case,
-                                "actions": [
-                                    action["tool"] for action in fixture.actions
-                                ],
-                                "results": tool_results(fixture)[-4:],
-                                "answers": fixture.answers[-4:],
-                                "telemetryReads": len(fixture.reads),
-                                "healthReads": len(fixture.health),
-                            }
-                        ),
-                        file=sys.stderr,
-                    )
+                    report_fixture_failure(args.pane, fixture, error)
                 raise
             finally:
-                exit_fixture(args.pane, exit_marker)
+                if app_active:
+                    exit_fixture(args.pane, exit_marker)
                 if fixture.replay.confirmed_exit_terminal:
                     outcomes = watch_completion(
                         profile, fixture.replay.confirmed_exit_terminal
@@ -797,6 +823,8 @@ def replay(args: argparse.Namespace) -> Json:
                         "Confirmed exit did not cancel and record the remaining terminal",
                     )
         finally:
+            fixture.integration.release_late_request.set()
+            fixture.integration.release_task.set()
             fixture.close()
 
 
@@ -808,7 +836,17 @@ def main() -> None:
     parser.add_argument(
         "--pane", required=True, help="ID of a caller-owned idle Herdr pane"
     )
-    parser.add_argument("--case", choices=("baseline", *load_cases()), required=True)
+    parser.add_argument("--case", required=True)
+    parser.add_argument(
+        "--holdouts",
+        action="store_true",
+        help="Open the frozen holdout partition after development qualification.",
+    )
+    parser.add_argument(
+        "--baseline-integration",
+        action="store_true",
+        help="Expect v27.1.0 to omit watch injection.",
+    )
     parser.add_argument("--scope", choices=("general", "tenant"))
     parser.add_argument(
         "--loading", choices=("progressive", "eager"), default="progressive"

@@ -313,6 +313,7 @@ export class TaskTool implements AgentTool<TaskSchema, TaskToolDetails, Theme> {
 						await reportProgress(
 							`Running background task ${taskItem.id}...`,
 							buildAsyncDetails("running", startedJobs[0]?.jobId ?? label) as unknown as Record<string, unknown>,
+							{ state: "running", lastObservation: "Agent started" },
 						);
 						try {
 							const result = await this.#executeSync(_toolCallId, singleParams, runSignal, undefined, [
@@ -383,6 +384,7 @@ export class TaskTool implements AgentTool<TaskSchema, TaskToolDetails, Theme> {
 					},
 					{
 						id: label,
+						progress: { state: "queued" },
 						onProgress: (text, details) => {
 							const progressDetails =
 								(details as TaskToolDetails | undefined) ??

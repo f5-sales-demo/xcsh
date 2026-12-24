@@ -52,6 +52,7 @@ import { createCustomToolContext } from "./extensibility/custom-tools/context";
 import { ProfileBuilder } from "./person-profile/builder";
 import { type MachineProfileService, machineProfileService } from "./person-profile/machine-profile";
 import { type PersonProfileService, personProfileService } from "./person-profile/service";
+import { recordRoutingBenchmark } from "./routing/benchmark-trace";
 import { isPinnedAnsibleGuide, projectOrdinaryAnsibleGuide } from "./routing/holmes-reads";
 import { isModelFamilyId, type ModelFamilyId } from "./routing/model-families";
 import { registerRemotePermissionSettingsAlias } from "./sandbox/remote-permissions";
@@ -133,7 +134,7 @@ import { isLoadBalancerInventoryResult } from "./services/tls-audit-target";
 import { buildActiveModelSnapshot, type ModelResolutionSource } from "./session/active-model";
 import { AgentSession } from "./session/agent-session";
 import { AuthStorage } from "./session/auth-storage";
-import { convertToLlm } from "./session/messages";
+import { BACKGROUND_WATCH_OUTCOME_MARKER, convertToLlm } from "./session/messages";
 import { SessionManager } from "./session/session-manager";
 import { closeAllConnections } from "./ssh/connection-manager";
 import { unmountAll } from "./ssh/sshfs-mount";
@@ -1184,13 +1185,15 @@ async function createAgentSessionInternal(
 					getOwnerId: () => session?.sessionId,
 					onJobCancelled: job => session?.recordCancelledAsyncJob(job),
 					onJobProgress: (jobId, details) => session?.reportAsyncJobProgress(jobId, details),
+					onJobChanged: job => session?.reportAsyncJobProgress(job.id),
 					onJobComplete: async (jobId, result, job) => {
-						if (!session || asyncJobManager!.isDeliverySuppressed(jobId)) return;
+						if (!session) return;
 						if (job?.type === "telemetry" || job?.type === "terminal") {
 							const text = job.type === "telemetry" ? `${job.id} · ${result}` : result;
 							await session.recordBackgroundOutcome(job, text);
 							return;
 						}
+						if (asyncJobManager!.isDeliverySuppressed(jobId)) return;
 						const formattedResult = await formatAsyncResultForFollowUp(result);
 						if (asyncJobManager!.isDeliverySuppressed(jobId)) return;
 
@@ -2075,11 +2078,19 @@ async function createAgentSessionInternal(
 					);
 				}
 			: undefined;
-		const onPayload = extensionRunner
-			? async (payload: unknown, _model?: Model) => {
-					return await extensionRunner.emitBeforeProviderRequest(payload);
-				}
-			: undefined;
+		const watchOutcomeTrace = process.env.XCSH_BACKGROUND_OUTCOME_TRACE;
+		const onPayload =
+			extensionRunner || watchOutcomeTrace
+				? async (payload: unknown, _model?: Model) => {
+						const replacement = await extensionRunner?.emitBeforeProviderRequest(payload);
+						if (watchOutcomeTrace) {
+							const serialized = JSON.stringify(replacement ?? payload);
+							const count = serialized ? serialized.split(BACKGROUND_WATCH_OUTCOME_MARKER).length - 1 : 0;
+							recordRoutingBenchmark({ type: "background_outcome_payload", count }, watchOutcomeTrace);
+						}
+						return replacement;
+					}
+				: undefined;
 
 		const setToolUIContext = (uiContext: ExtensionUIContext, hasUI: boolean) => {
 			toolContextStore.setUIContext(uiContext, hasUI);
@@ -2155,19 +2166,40 @@ async function createAgentSessionInternal(
 				) {
 					throw new Error("The selected XC context does not own this tenant session.");
 				}
-				const providerContext = obfuscateProviderContext(obfuscator, context);
-				if (requestModel.provider !== "google-vertex") {
-					return streamSimple(requestModel, providerContext, requestOptions);
-				}
-				const project = settings.get("providers.vertexProject");
-				if (!project) {
+				const vertex = requestModel.provider === "google-vertex";
+				const project = vertex ? settings.get("providers.vertexProject") : undefined;
+				if (vertex && !project)
 					throw new Error("Corporate Vertex requires a confirmed project. Run /login google-vertex.");
-				}
-				return streamSimple(requestModel, providerContext, {
-					...requestOptions,
-					project,
-					location: "global",
-				});
+				requestOptions?.signal?.throwIfAborted();
+				const outcomes = session?.takeBackgroundOutcomes();
+				const providerContext = obfuscateProviderContext(
+					obfuscator,
+					outcomes?.length
+						? {
+								...context,
+								messages: [
+									...context.messages,
+									{
+										role: "user",
+										synthetic: true,
+										attribution: "agent",
+										timestamp: Date.now(),
+										content: [
+											{
+												type: "text",
+												text: `${BACKGROUND_WATCH_OUTCOME_MARKER} Use these observations as reference for the current request.\n\n${outcomes.join("\n\n")}`,
+											},
+										],
+									},
+								],
+							}
+						: context,
+				);
+				return streamSimple(
+					requestModel,
+					providerContext,
+					vertex ? { ...requestOptions, project, location: "global" } : requestOptions,
+				);
 			},
 			cursorExecHandlers: workspace ? undefined : cursorExecHandlers,
 			transformToolCallArguments: (args, _toolName) => {

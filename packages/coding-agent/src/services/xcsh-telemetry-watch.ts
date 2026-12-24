@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import type { AsyncJobProgress } from "../async";
 import { apiFields, parseApiJson } from "../tools/xcsh-api-presentation";
 
 type Source = "access" | "security";
@@ -20,7 +21,6 @@ type Coverage = {
 	partial: number;
 	errors: number;
 	lastStatus?: number;
-	lastReadId?: string;
 	firstObservedAt?: string;
 };
 type Query = {
@@ -40,7 +40,6 @@ type Read = (
 ) => Promise<{
 	status: number;
 	body?: unknown;
-	readId?: string;
 }>;
 export type TelemetryWatchResult = {
 	status: "running" | "matched" | "timeout" | "cancelled" | "scope_changed";
@@ -54,7 +53,7 @@ type WatchOptions = {
 	read: Read;
 	isCurrent: () => boolean;
 	signal?: AbortSignal;
-	onProgress?: (result: TelemetryWatchResult) => void;
+	onProgress?: (result: TelemetryWatchResult, progress: AsyncJobProgress) => void;
 };
 
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
@@ -125,13 +124,31 @@ export async function watchXcTelemetry(
 		if (deadlineSignal.aborted || performance.now() >= deadline) return "timeout";
 	};
 
+	const deadlineAt = startedWall + timeoutMs;
+	let lastObservation: string | undefined;
+	const publish = (state: string, next?: number) => {
+		onProgress?.(structuredClone(result), {
+			state,
+			lastObservation,
+			nextCheckAt: next !== undefined && next < deadline ? startedWall + Math.ceil(next - started) : undefined,
+			deadlineAt,
+		});
+	};
+
+	const initialStop = stopReason();
+	if (initialStop) return { ...result, status: initialStop };
+
 	for (let next = started + initialDelayMs; ; next += intervalMs) {
 		const remaining = Math.min(next, deadline) - performance.now();
-		if (remaining > 0) await delay(Math.ceil(remaining), undefined, { signal: watchSignal }).catch(() => {});
+		if (remaining > 0) {
+			publish("waiting", next);
+			await delay(Math.ceil(remaining), undefined, { signal: watchSignal }).catch(() => {});
+		}
 		const stop = stopReason();
 		if (stop) return { ...result, status: stop };
 
 		result.attempts += 1;
+		publish("checking");
 		const end_time = new Date(startedWall + Math.ceil(performance.now() - started)).toISOString();
 		const stopSweep = new AbortController();
 		const readSignal = match === "any" ? AbortSignal.any([watchSignal, stopSweep.signal]) : watchSignal;
@@ -139,6 +156,7 @@ export async function watchXcTelemetry(
 			pending
 				.filter(({ coverage }) => !coverage.firstObservedAt)
 				.map(async ({ source, coverage }) => {
+					if (stopReason() || readSignal.aborted) return;
 					const route = ROUTES[source];
 					const path = `/api/data/namespaces/${namespace}/${route.path}`;
 					const response = await read(
@@ -146,10 +164,9 @@ export async function watchXcTelemetry(
 						path,
 						{ namespace, query, start_time, end_time, limit: LIMIT, sort: "DESCENDING", scroll: false },
 						readSignal,
-					).catch(() => ({ status: 0, body: undefined, readId: undefined }));
+					).catch(() => ({ status: 0, body: undefined }));
 					if (stopReason() || stopSweep.signal.aborted) return;
 					coverage.lastStatus = response.status;
-					coverage.lastReadId = response.readId;
 					const body = apiFields(response.body);
 					const raw = body?.[route.collection];
 					const total = body?.total_hits === undefined ? NaN : Number(body.total_hits);
@@ -188,10 +205,20 @@ export async function watchXcTelemetry(
 		if (stopped) return { ...result, status: stopped };
 		if (match === "any" ? result.firstObserved : pending.every(({ coverage }) => coverage.firstObservedAt))
 			return { ...result, status: "matched" };
-		onProgress?.(structuredClone(result));
+		lastObservation = telemetryCoverageSummary(result);
 		// Skip missed slots when a request took longer than the cadence.
 		next += Math.floor(Math.max(0, performance.now() - next) / intervalMs) * intervalMs;
 	}
+}
+
+export function telemetryCoverageSummary(result: TelemetryWatchResult): string {
+	return Object.entries(result.sources)
+		.map(([source, coverage]) => {
+			const name = source === "access" ? "Access" : "Security";
+			const observed = coverage.firstObservedAt ? ", matched" : "";
+			return `${name} ${coverage.complete} complete (${coverage.empty} empty), ${coverage.partial} partial, ${coverage.errors} failed${observed}`;
+		})
+		.join(" | ");
 }
 
 export function formatTelemetryWatch(result: TelemetryWatchResult): string {

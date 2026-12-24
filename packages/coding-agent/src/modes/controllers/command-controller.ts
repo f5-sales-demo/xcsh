@@ -35,6 +35,7 @@ import {
 	inspectMemoryClear,
 	inspectMemoryConsolidation,
 } from "../../memories";
+import { jobKind, jobSchedule } from "../../modes/components/background-jobs";
 import { BashExecutionComponent } from "../../modes/components/bash-execution";
 import { BorderedLoader } from "../../modes/components/bordered-loader";
 import { createToolGutter } from "../../modes/components/gutter-block";
@@ -44,6 +45,7 @@ import type { ActionReview } from "../../modes/components/reviewed-action";
 import { ActionInterruptedError, runReviewedAction } from "../../modes/components/reviewed-action-dialog";
 import { ReportDetailsComponent } from "../../modes/components/selector-frame";
 import { SettingsTextEditor } from "../../modes/components/settings-editors";
+import { sanitizeStatusText } from "../../modes/shared";
 import { getCurrentThemeName, getMarkdownTheme, getSymbolTheme, theme } from "../../modes/theme/theme";
 import type { InteractiveModeContext } from "../../modes/types";
 import { extractLastLink } from "../../modes/utils/copy-targets";
@@ -770,16 +772,16 @@ export class CommandController {
 		if (snapshot.running.length > 0) {
 			info += `\n${theme.bold(t("controller.jobs.runningJobs"))}\n`;
 			for (const job of snapshot.running) {
-				info += `${renderJobLine(job, now)}\n`;
-				info += `  ${theme.fg("dim", truncateJobLabel(job.label, lineWidth))}\n`;
+				info += renderJobLine(job, now, lineWidth);
+				const action = job.type === "certificate" ? "Stop observation" : "Stop";
+				info += `  ${action} with /stop ${job.id}\n`;
 			}
 		}
 
 		if (snapshot.recent.length > 0) {
 			info += `\n${theme.bold(t("controller.jobs.recentJobs"))}\n`;
 			for (const job of snapshot.recent) {
-				info += `${renderJobLine(job, now)}\n`;
-				info += `  ${theme.fg("dim", truncateJobLabel(job.label, lineWidth))}\n`;
+				info += renderJobLine(job, now, lineWidth);
 			}
 		}
 
@@ -2200,14 +2202,22 @@ export class CommandController {
 const BAR_WIDTH = 24;
 const COLUMN_WIDTH = BAR_WIDTH + 2;
 
-function renderJobLine(job: AsyncJobSnapshotItem, now: number): string {
-	const duration = formatDuration(Math.max(0, now - job.startTime));
-	const status = formatJobStatus(job.status);
-	return `${theme.fg("dim", job.id)} ${theme.fg("dim", `[${job.type}]`)} ${status} ${theme.fg("dim", `(${duration})`)}`;
+function renderJobLine(job: AsyncJobSnapshotItem, now: number, lineWidth: number): string {
+	const duration = formatDuration(Math.max(0, (job.settledAt ?? now) - job.startTime));
+	const status = formatJobStatus(job.status, job.progress?.state);
+	const lines = [
+		`${theme.fg("dim", job.id)} ${jobKind[job.type]} ${status} ${theme.fg("dim", `(${duration})`)}`,
+		`  ${theme.fg("dim", truncateJobLabel(sanitizeStatusText(job.label), lineWidth))}`,
+	];
+	if (job.progress?.lastObservation)
+		lines.push(`  Last observation: ${sanitizeStatusText(job.progress.lastObservation)}`);
+	const schedule = job.status === "running" ? jobSchedule(job.progress, now) : undefined;
+	if (schedule) lines.push(`  ${schedule}`);
+	return `${lines.join("\n")}\n`;
 }
 
-function formatJobStatus(status: AsyncJobSnapshotItem["status"]): string {
-	if (status === "running") return theme.fg("warning", "running");
+function formatJobStatus(status: AsyncJobSnapshotItem["status"], progress?: string): string {
+	if (status === "running") return theme.fg("warning", progress ?? "running");
 	if (status === "completed") return theme.fg("success", "completed");
 	if (status === "cancelled") return theme.fg("dim", "cancelled");
 	return theme.fg("error", "failed");
