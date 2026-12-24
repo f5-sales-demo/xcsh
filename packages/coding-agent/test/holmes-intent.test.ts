@@ -573,6 +573,8 @@ describe("Holmes initial intent", () => {
 					return Response.json({ message: "Synthetic denial" }, { status: 403 });
 				if (path.endsWith("/iris"))
 					return Response.json({ metadata: { name: "iris", namespace: "demo" }, spec: { port: 8443 } });
+				if (path.endsWith("/cypress"))
+					return Response.json({ metadata: { name: "cypress", namespace: "demo" }, spec: { port: 443 } });
 				if (path.endsWith("/orchid"))
 					return Response.json({
 						metadata: { name: "wrong-object", namespace: "staging" },
@@ -842,6 +844,21 @@ describe("Holmes initial intent", () => {
 			expect(requests).toHaveLength(afterComparison);
 			expect(packets.at(-1)?.messages).toContain("Access denied (HTTP 403)");
 			expect(packets.at(-1)?.messages).toContain("8443");
+
+			await session.prompt("Compare origin pools iris and cypress in namespace demo.");
+			const beforePortRecap = requests.length;
+			const answersBeforePortRecap = packets.length;
+			await session.prompt(
+				"Which of these ports is smaller, by how much, and does that alone establish TLS? Use only the configuration above.",
+			);
+			expect(requests).toHaveLength(beforePortRecap);
+			expect(packets).toHaveLength(answersBeforePortRecap);
+			const recap = session.messages.findLast(message => message.role === "assistant");
+			const text = recap?.content.find(part => part.type === "text")?.text;
+			expect(text).toContain("cypress");
+			expect(text).toContain("443");
+			expect(text).toContain("8000");
+			expect(text).toContain("does not establish TLS");
 
 			if (family === ABLITERATION_FAMILY_ID) {
 				await session.prompt("Compare the images.", {

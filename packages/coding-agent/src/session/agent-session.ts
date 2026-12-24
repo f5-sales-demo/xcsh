@@ -195,6 +195,7 @@ import {
 	holmesHistoryContext,
 	holmesIntentContext,
 	holmesNamespaceQuestion,
+	holmesPortRecap,
 	holmesReadContext,
 	isHolmesEvidenceOnly,
 	resumeHolmesIntent,
@@ -5105,6 +5106,10 @@ export class AgentSession {
 					: undefined;
 			const tlsReview = tlsReviewRequested ? prepareTlsAuditReview(branch, reviewScope) : undefined;
 			const evidenceOnly = !!humanQuestion && isHolmesEvidenceOnly(humanQuestion);
+			const portRecap =
+				evidenceOnly && humanQuestion && execution && !tlsReviewRequested
+					? this.#prepareHolmesPortRecap(humanQuestion, branch, execution)
+					: undefined;
 			const nativeRead =
 				humanQuestion && !evidenceOnly && !tlsReviewRequested ? this.#prepareNativeRead(humanQuestion) : undefined;
 			const family = this.#activeModelFamily();
@@ -5428,8 +5433,9 @@ export class AgentSession {
 			const clarification = holmes?.plan.missing === "namespace" ? holmes.plan : undefined;
 			const clarificationText = clarification && holmesNamespaceQuestion(clarification);
 			let publishedClarification = false;
-			const preparedResponse =
-				tlsReviewRequested && !tlsReview
+			const preparedResponse = portRecap
+				? () => (this.#isPromptCurrent(generation) && !options?.signal?.aborted ? portRecap : undefined)
+				: tlsReviewRequested && !tlsReview
 					? () => "There is no recorded TLS audit evidence in the current XC context to review."
 					: clarificationText && holmes
 						? () => {
@@ -5579,6 +5585,24 @@ export class AgentSession {
 			scope,
 			status: "planned",
 		});
+	}
+
+	#prepareHolmesPortRecap(
+		question: string,
+		branch: ReturnType<SessionManager["getBranch"]>,
+		execution: ContextExecutionSnapshot,
+	): string | undefined {
+		const previous = branch.findLastIndex(entry => entry.type === "message" && entry.message.role === "user");
+		if (previous < 0) return;
+		const scope = holmesEvidenceScope(this.sessionId, this.sessionManager.getCwd(), execution);
+		const evidence = branch.slice(previous + 1).flatMap(entry => {
+			if (entry.type !== "custom" || entry.customType !== "holmes_read_evidence") return [];
+			const receipt = entry.data as { status?: string; scope?: string; evidence?: HolmesXcReadEvidence } | undefined;
+			return receipt?.status === "completed" && receipt.scope === scope && receipt.evidence
+				? [receipt.evidence]
+				: [];
+		});
+		return holmesPortRecap(question, evidence);
 	}
 
 	#historicalHolmesReads(): HolmesHistory {
