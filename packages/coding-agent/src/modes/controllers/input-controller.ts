@@ -6,8 +6,9 @@ import {
 	supportsOpenAIResponseMedia,
 	validateOpenAIResponseMedia,
 } from "@f5-sales-demo/pi-ai/providers/openai-response-media";
-import { type AutocompleteProvider, ChordDispatcher, type SlashCommand } from "@f5-sales-demo/pi-tui";
+import { type AutocompleteProvider, ChordDispatcher, type KeyId, type SlashCommand } from "@f5-sales-demo/pi-tui";
 import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
+import { parseKey } from "@f5-sales-demo/pi-tui/keys";
 import { settings } from "../../config/settings";
 import { createPromptActionAutocompleteProvider } from "../../modes/prompt-action-autocomplete";
 import type { InteractiveModeContext, SubmittedUserInput } from "../../modes/types";
@@ -125,6 +126,15 @@ export class InputController {
 	 */
 	getChordDispatcher(): ChordDispatcher | null {
 		return this.#dispatcher;
+	}
+
+	/** The reader owns these chords only while it has tabs to act on. */
+	handleArtifactChord(data: string, available: boolean, dispatch: (action: string) => void): boolean {
+		const key = parseKey(data) as KeyId | undefined;
+		if (!key || !this.#dispatcher) return false;
+		const result = this.#dispatcher.feedKey(key, action => available && action.startsWith("app.artifacts."));
+		if (result.kind === "dispatched") dispatch(result.action);
+		return result.kind !== "passthrough";
 	}
 
 	setupKeyHandlers(): void {

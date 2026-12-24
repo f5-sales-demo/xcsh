@@ -5,6 +5,7 @@ import type { MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/mar
 import { settings } from "../../config/settings";
 import { getMarkdownTheme, theme } from "../../modes/theme/theme";
 import { resolveImageOptions } from "../../tools/render-utils";
+import { isReaderLink } from "./artifact-destination";
 import { offsetTranscriptRow, safeTranscriptCopy } from "./transcript-selection";
 
 // U+2503 BOX DRAWINGS HEAVY VERTICAL — continuation bar on wrapped lines.
@@ -70,7 +71,16 @@ export class UserMessageComponent extends Container {
 			: (value: string) => `\x1b[3m${theme.fg("userMessageText", value)}\x1b[23m`;
 		this.addChild(new Spacer(1));
 		if (this.#text.trim())
-			this.addChild(new Markdown(this.#text, 0, 0, getMarkdownTheme(), { color }, { trackTranscript: true }));
+			this.addChild(
+				new Markdown(
+					this.#text,
+					0,
+					0,
+					getMarkdownTheme(),
+					{ color },
+					{ trackTranscript: true, interactiveLink: isReaderLink },
+				),
+			);
 		for (const [index, image] of this.images.entries()) {
 			this.addChild(
 				new Image(

@@ -34,11 +34,15 @@ export class ChordDispatcher {
 		this.#callbacks = callbacks;
 	}
 
-	feedKey(key: KeyId): ChordResult {
+	feedKey(key: KeyId, enabled: (action: string) => boolean = () => true): ChordResult {
 		// Phase 1: pending chord is active — interpret this key as the 2nd stroke.
 		if (this.#pending) {
 			const match = this.#bindings.find(
-				b => b.sequence.length === 2 && b.sequence[0] === this.#pending!.leader && b.sequence[1] === key,
+				b =>
+					b.sequence.length === 2 &&
+					b.sequence[0] === this.#pending!.leader &&
+					b.sequence[1] === key &&
+					enabled(b.action),
 			);
 			this.#clearPending();
 			if (match) return { kind: "dispatched", action: match.action };
@@ -48,12 +52,12 @@ export class ChordDispatcher {
 		// Phase 2: no pending chord.
 		// Single-stroke match wins first.
 		for (const b of this.#bindings) {
-			if (b.sequence.length === 1 && b.sequence[0] === key) {
+			if (b.sequence.length === 1 && b.sequence[0] === key && enabled(b.action)) {
 				return { kind: "dispatched", action: b.action };
 			}
 		}
 		// Chord leader?
-		const isLeader = this.#bindings.some(b => b.sequence.length === 2 && b.sequence[0] === key);
+		const isLeader = this.#bindings.some(b => b.sequence.length === 2 && b.sequence[0] === key && enabled(b.action));
 		if (isLeader) {
 			this.#setPending(key);
 			return { kind: "pending", leader: key };

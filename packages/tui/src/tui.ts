@@ -10,7 +10,7 @@ import { type MouseRoutable, routeSgrMouseInput } from "./mouse";
 import { setAlternateScreenActive, type Terminal } from "./terminal";
 import { ImageProtocol, setCellDimensions, setTerminalImageProtocol, TERMINAL } from "./terminal-capabilities";
 import { isInsideHerdr, isInsideTerminalMultiplexer } from "./terminal-multiplexer";
-import { extractSegments, getSegmenter, sliceByColumn, sliceWithWidth, visibleWidth } from "./utils";
+import { extractSegments, getSegmenter, padding, sliceByColumn, sliceWithWidth, visibleWidth } from "./utils";
 
 const SEGMENT_RESET = "\x1b[0m";
 const LINE_FIT_MIN_SOURCE_CODE_UNITS = 4096;
@@ -319,6 +319,14 @@ export type InlineViewport = Component &
 		cancelInteraction(): void;
 	};
 
+/** Companion for an inline viewport. Its frames use the alternate screen. */
+export interface InlineSidePane extends MouseRoutable {
+	width(columns: number): number;
+	render(width: number, height: number): string[];
+	readonly hasMouseCapture: boolean;
+	leaveMouse(): void;
+}
+
 interface RenderedComponent {
 	component: Component;
 	start: number;
@@ -416,6 +424,8 @@ export class TUI extends Container {
 	#editorMouseTarget?: RenderedComponent;
 	#inlineViewport?: { component: InlineViewport; canInteract: () => boolean };
 	#viewportProjected = false;
+	#inlineSidePane?: { pane: InlineSidePane; primary: Component };
+	#sideFrame?: { width: number; height: number; divider: number };
 	#fullscreenLines: string[] = [];
 	#fullscreenWidth = 0;
 	#fullscreenHeight = 0;
@@ -446,6 +456,10 @@ export class TUI extends Container {
 
 	setInlineViewport(component: InlineViewport, canInteract: () => boolean): void {
 		this.#inlineViewport = { component, canInteract };
+	}
+
+	setInlineSidePane(pane: InlineSidePane, primary: Component): void {
+		this.#inlineSidePane = { pane, primary };
 	}
 
 	get fullRedraws(): number {
@@ -913,18 +927,19 @@ export class TUI extends Container {
 		if (
 			this.#mouseTrackingActive &&
 			routeSgrMouseInput(data, event => {
-				if (this.#fullscreenActive) {
+				if (this.#sideFrame && this.#routeSideMouse(event)) return true;
+				if (this.#fullscreenActive && !this.#sideFrame) {
 					focusedComponent?.routeMouse?.(event, event.row, event.col);
 					return true;
 				}
 				const transcript = this.#inlineMouseTarget;
 				const editor = this.#editorMouseTarget;
 				const viewport = this.#inlineViewport;
-				const row = this.#viewportTopRow + event.row;
+				const row = (this.#sideFrame ? 0 : this.#viewportTopRow) + event.row;
 				if (
 					!this.hasOverlay() &&
-					this.#previousWidth === this.terminal.columns &&
-					this.#previousHeight === this.terminal.rows &&
+					(this.#sideFrame?.width ?? this.#previousWidth) === this.terminal.columns &&
+					(this.#sideFrame?.height ?? this.#previousHeight) === this.terminal.rows &&
 					event.row >= 0 &&
 					event.row < this.terminal.rows &&
 					event.col >= 0 &&
@@ -940,6 +955,8 @@ export class TUI extends Container {
 					const target =
 						captured || [editor, transcript].find(entry => entry && row >= entry.start && row < entry.end);
 					if (target !== transcript) viewport?.component.leaveMouse?.();
+					if (this.#sideFrame && event.leftClick && this.#inlineSidePane)
+						this.setFocus(this.#inlineSidePane.primary);
 					if (target && (target.component === focusedComponent || viewport?.canInteract())) {
 						const localRow = row - target.start;
 						target.component.routeMouse?.({ ...event, row: localRow }, localRow, event.col);
@@ -963,6 +980,22 @@ export class TUI extends Container {
 			this.#focusedComponent.handleInput(data);
 			this.requestRender();
 		}
+	}
+
+	#routeSideMouse(event: Parameters<MouseRoutable["routeMouse"]>[0]): boolean {
+		const frame = this.#sideFrame!;
+		const side = this.#inlineSidePane!.pane;
+		if (frame.width !== this.terminal.columns || frame.height !== this.terminal.rows) return true;
+		const captured = event.motion || event.release;
+		const primaryCaptured =
+			this.#inlineMouseTarget?.component.hasMouseCapture || this.#editorMouseTarget?.component.hasMouseCapture;
+		if ((captured && side.hasMouseCapture) || (event.col >= frame.divider && !(captured && primaryCaptured))) {
+			this.#inlineViewport?.component.leaveMouse?.();
+			side.routeMouse(event, event.row, frame.divider === 0 ? event.col : event.col - frame.divider - 1);
+			return true;
+		}
+		side.leaveMouse();
+		return false;
 	}
 
 	#parseCellSizeResponse(): string {
@@ -1313,16 +1346,16 @@ export class TUI extends Container {
 		const wantFullscreen = topOverlay?.options?.fullscreen === true;
 		if (wantFullscreen && topOverlay) {
 			const wantMouse = topOverlay.options?.mouseTracking ?? typeof topOverlay.component.routeMouse === "function";
-			if (!this.#fullscreenActive) {
-				this.#setMouseTracking(false);
-				this.#inlineMouseTarget = undefined;
-				this.terminal.write(`\x1b[?1049h${wantMouse ? MOUSE_TRACKING_ON : ""}`);
-				setAlternateScreenActive(true);
-				this.#fullscreenActive = true;
-				this.#mouseTrackingActive = wantMouse;
-				this.#fullscreenLines = [];
-			} else this.#setMouseTracking(wantMouse);
+			this.#sideFrame = undefined;
+			this.#enterFullscreen(wantMouse);
 			this.#renderFullscreen(topOverlay.component, width, height);
+			return;
+		}
+		const companion = this.#inlineSidePane;
+		const rightWidth = topOverlay ? 0 : (companion?.pane.width(width) ?? 0);
+		if (companion && rightWidth > 0) {
+			this.#enterFullscreen(true);
+			this.#renderSideFrame(companion, width, height, rightWidth);
 			return;
 		}
 		const restoredFromFullscreen = this.#fullscreenActive;
@@ -1338,55 +1371,12 @@ export class TUI extends Container {
 			return targetScreenRow - currentScreenRow;
 		};
 
-		// Project the transcript using the rows left after rendering the composer and its widgets.
-		const focused = this.#focusedComponent;
 		const viewport = this.#inlineViewport;
-		const mouseComponent = !topOverlay && focused?.inlineMouseTracking && focused.routeMouse ? focused : undefined;
-		const editor = mouseComponent ? { component: mouseComponent, start: 0, end: 0 } : undefined;
-		const tracked = viewport ? { component: viewport.component, start: 0, end: 0 } : undefined;
-		let newLines = this.render(
-			width,
-			[tracked, editor].filter(entry => entry !== undefined),
-		);
-		let projected = false;
-		if (viewport && tracked && tracked.end > tracked.start) {
-			const after = newLines.length - tracked.end;
-			const available = Math.max(0, height - after - Math.min(tracked.start, Math.max(0, height - after - 3)));
-			const source = newLines.slice(tracked.start, tracked.end);
-			const visible = viewport.component.project(source, available, width);
-			if (visible !== source) {
-				projected = true;
-				const diff = visible.length - source.length;
-				if (editor && editor.start >= tracked.end) {
-					editor.start += diff;
-					editor.end += diff;
-				}
-				newLines = newLines.slice(0, tracked.start).concat(visible, newLines.slice(tracked.end));
-				tracked.end = tracked.start + visible.length;
-			}
-		}
+		const { lines, projected } = this.#renderInline(width, height, topOverlay !== undefined);
+		let newLines = lines;
 		const projectionChanged = projected !== this.#viewportProjected;
 		this.#viewportProjected = projected;
-		this.#inlineMouseTarget =
-			!topOverlay && tracked && tracked.end > tracked.start && viewport?.canInteract() ? tracked : undefined;
-		this.#editorMouseTarget = editor && editor.end > editor.start ? editor : undefined;
 		this.#setMouseTracking(this.#inlineMouseTarget !== undefined || this.#editorMouseTarget !== undefined);
-		this.#updateViewportObservers(newLines, height);
-
-		// Clamp any oversized lines before dirty-checking so the truncated form
-		// matches what we store in #previousLines, preventing perpetual repaints.
-		// Preserve CURSOR_MARKER's visual column while keeping width work bounded.
-		for (let i = 0; i < newLines.length; i++) {
-			if (TERMINAL.isImageLine(newLines[i])) continue;
-			newLines[i] = fitLinePreservingCursor(newLines[i], width);
-		}
-		if (viewport && tracked && this.#inlineMouseTarget === tracked && tracked.component === viewport.component) {
-			const screenRow = tracked.start - Math.max(0, newLines.length - height);
-			const painted = viewport.component.paint(newLines.slice(tracked.start, tracked.end), screenRow, width, height);
-			for (let i = 0; i < painted.length; i++) newLines[tracked.start + i] = painted[i];
-		} else {
-			viewport?.component.cancelInteraction();
-		}
 
 		// Composite overlays into the rendered lines (before differential compare)
 		if (this.overlayStack.length > 0) {
@@ -1670,6 +1660,123 @@ export class TUI extends Container {
 		this.#previousHeight = height;
 	}
 
+	#renderInline(
+		width: number,
+		height: number,
+		blocked: boolean,
+		primary?: Component,
+	): { lines: string[]; projected: boolean } {
+		// Project the transcript using the rows left after rendering the composer and its widgets.
+		const focused = primary ?? this.#focusedComponent;
+		const viewport = this.#inlineViewport;
+		const mouseComponent = !blocked && focused?.inlineMouseTracking && focused.routeMouse ? focused : undefined;
+		const editor = mouseComponent ? { component: mouseComponent, start: 0, end: 0 } : undefined;
+		const tracked = viewport ? { component: viewport.component, start: 0, end: 0 } : undefined;
+		let newLines = this.render(
+			width,
+			[tracked, editor].filter(entry => entry !== undefined),
+		);
+		let projected = false;
+		if (viewport && tracked && tracked.end > tracked.start) {
+			const after = newLines.length - tracked.end;
+			const available = Math.max(0, height - after - Math.min(tracked.start, Math.max(0, height - after - 3)));
+			const source = newLines.slice(tracked.start, tracked.end);
+			const visible = viewport.component.project(source, available, width);
+			if (visible !== source) {
+				projected = true;
+				const diff = visible.length - source.length;
+				if (editor && editor.start >= tracked.end) {
+					editor.start += diff;
+					editor.end += diff;
+				}
+				newLines = newLines.slice(0, tracked.start).concat(visible, newLines.slice(tracked.end));
+				tracked.end = tracked.start + visible.length;
+			}
+		}
+		if (primary && tracked && newLines.length < height) {
+			const gap = height - newLines.length;
+			newLines = newLines.slice(0, tracked.end).concat(Array<string>(gap).fill(""), newLines.slice(tracked.end));
+			if (editor && editor.start >= tracked.end) {
+				editor.start += gap;
+				editor.end += gap;
+			}
+		}
+
+		this.#inlineMouseTarget =
+			!blocked && tracked && tracked.end > tracked.start && viewport?.canInteract() ? tracked : undefined;
+		this.#editorMouseTarget = editor && editor.end > editor.start ? editor : undefined;
+		this.#updateViewportObservers(newLines, height);
+
+		// Clamp any oversized lines before dirty-checking so the truncated form
+		// matches what we store in #previousLines, preventing perpetual repaints.
+		// Preserve CURSOR_MARKER's visual column while keeping width work bounded.
+		for (let i = 0; i < newLines.length; i++) {
+			if (TERMINAL.isImageLine(newLines[i])) continue;
+			newLines[i] = fitLinePreservingCursor(newLines[i], width);
+		}
+		if (viewport && tracked && this.#inlineMouseTarget === tracked && tracked.component === viewport.component) {
+			const screenRow = tracked.start - Math.max(0, newLines.length - height);
+			const painted = viewport.component.paint(newLines.slice(tracked.start, tracked.end), screenRow, width, height);
+			for (let i = 0; i < painted.length; i++) newLines[tracked.start + i] = painted[i];
+		} else {
+			viewport?.component.cancelInteraction();
+		}
+
+		return { lines: newLines, projected };
+	}
+
+	#enterFullscreen(mouse: boolean): void {
+		if (this.#fullscreenActive) {
+			this.#setMouseTracking(mouse);
+			return;
+		}
+		this.#setMouseTracking(false);
+		this.#inlineMouseTarget = this.#editorMouseTarget = undefined;
+		this.terminal.write("\x1b[?1049h");
+		setAlternateScreenActive(true);
+		this.#fullscreenActive = true;
+		this.#fullscreenLines = [];
+		this.#setMouseTracking(mouse);
+	}
+
+	#renderSideFrame(
+		companion: { pane: InlineSidePane; primary: Component },
+		width: number,
+		height: number,
+		rightWidth: number,
+	): void {
+		const divider = rightWidth < width ? width - rightWidth - 1 : 0;
+		this.#sideFrame = { width, height, divider };
+		const right = companion.pane.render(rightWidth, height);
+		if (!divider) {
+			this.#inlineMouseTarget = this.#editorMouseTarget = undefined;
+			this.#updateViewportObservers([], height);
+			this.#writeFullscreenFrame(right, width, height, true);
+			return;
+		}
+		const { lines } = this.#renderInline(divider, height, false, companion.primary);
+		const dropped = Math.max(0, lines.length - height);
+		for (const target of [this.#inlineMouseTarget, this.#editorMouseTarget]) {
+			if (target) {
+				target.start -= dropped;
+				target.end -= dropped;
+			}
+		}
+		const frame = Array.from({ length: height }, (_, row) => {
+			const left = lines[row + dropped] ?? "";
+			const primary = TERMINAL.isImageLine(left)
+				? left + `\x1b[${row + 1};${divider + 1}H`
+				: left + padding(divider - visibleWidth(left));
+			return primary + SEGMENT_RESET + "│" + (right[row] ?? "");
+		});
+		const cursor = this.#extractCursorPosition(frame, height);
+		this.#writeFullscreenFrame(frame, width, height, true);
+		if (cursor) {
+			this.terminal.write(`\x1b[${cursor.row + 1};${cursor.col + 1}H`);
+			if (this.#showHardwareCursor) this.terminal.showCursor();
+		}
+	}
+
 	#renderFullscreen(component: Component, width: number, height: number): void {
 		const rendered = component
 			.render(width)
@@ -1678,6 +1785,10 @@ export class TUI extends Container {
 				const withoutCursor = line.replaceAll(CURSOR_MARKER, "");
 				return visibleWidth(withoutCursor) > width ? sliceByColumn(withoutCursor, 0, width, true) : withoutCursor;
 			});
+		this.#writeFullscreenFrame(rendered, width, height);
+	}
+
+	#writeFullscreenFrame(rendered: string[], width: number, height: number, absoluteRows = false): void {
 		const frame = Array.from({ length: height }, (_, row) => rendered[row] ?? "");
 		if (
 			frame.length === this.#fullscreenLines.length &&
@@ -1689,7 +1800,8 @@ export class TUI extends Container {
 		}
 		let buffer = "\x1b[?2026h\x1b[H";
 		for (let row = 0; row < height; row++) {
-			if (row > 0) buffer += "\r\n";
+			if (absoluteRows) buffer += `\x1b[${row + 1};1H`;
+			else if (row > 0) buffer += "\r\n";
 			buffer += `\x1b[2K${frame[row]}${SEGMENT_RESET}`;
 		}
 		buffer += "\x1b[?2026l";
@@ -1711,6 +1823,7 @@ export class TUI extends Container {
 		this.terminal.write(`${this.#mouseTrackingActive ? MOUSE_TRACKING_OFF : ""}\x1b[?1049l`);
 		setAlternateScreenActive(false);
 		this.#fullscreenActive = false;
+		this.#sideFrame = undefined;
 		this.#mouseTrackingActive = false;
 		this.#fullscreenLines = [];
 		this.#fullscreenWidth = 0;
