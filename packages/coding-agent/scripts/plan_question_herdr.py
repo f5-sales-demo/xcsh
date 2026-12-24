@@ -267,7 +267,7 @@ def replay(pane: str, root: Path, executable: Path, fixture: FixtureServer) -> N
     """Answer through the picker and correlate the proposal with the same turn."""
     launch(pane, root, executable, fixture)
     wait_for(
-        lambda: "terra" in screen(pane).lower() and "idle" in screen(pane).lower(),
+        lambda: "OpenAI · LiteLLM" in screen(pane) and "idle" in screen(pane),
         25,
         "Fixture model family did not start",
     )
