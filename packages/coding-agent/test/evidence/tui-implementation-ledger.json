@@ -9185,39 +9185,69 @@
     {
       "surface": {
         "id": "source:packages/coding-agent/src/modes/components/artifact-destination.ts",
-        "kind": "component",
-        "source": "packages/coding-agent/src/modes/components/artifact-destination.ts"
+        "source": "packages/coding-agent/src/modes/components/artifact-destination.ts",
+        "kind": "component"
       },
-      "status": "required",
-      "adapter": "Resolve transcript artifact links for the session artifact reader.",
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
+      "status": "in-progress",
+      "adapter": "Local file, source coordinate, and session link resolution.",
+      "reviewPolicy": "Web destinations enter the existing reviewed browser action.",
+      "states": [
+        "local path",
+        "source range",
+        "session link",
+        "invalid destination"
+      ],
+      "tests": [
+        "packages/coding-agent/test/artifact-reader.test.ts",
+        "packages/coding-agent/test/artifact-sidebar-pty.test.ts"
+      ],
+      "persistence": [
+        "The reader uses existing session artifacts and keeps document content outside the journal."
+      ],
+      "captures": [
+        "https://github.com/f5-sales-demo/xcsh/issues/6593#issuecomment-8039510395"
+      ],
+      "visualVerdicts": [
+        "Signed Herdr split and narrow viewport replay passed."
+      ],
+      "fingerprint": "f07765a2ae7e8301babedd9439bf9dd65c95dfb45e943ef6d96afa4a177d7598",
       "notes": [
-        "Source boundary added by #6596. This entry classifies the source and records no acceptance result."
+        "Official Homebrew acceptance is tracked in issue #6595."
       ]
     },
     {
       "surface": {
         "id": "source:packages/coding-agent/src/modes/components/artifact-reader.ts",
-        "kind": "component",
-        "source": "packages/coding-agent/src/modes/components/artifact-reader.ts"
+        "source": "packages/coding-agent/src/modes/components/artifact-reader.ts",
+        "kind": "component"
       },
-      "status": "required",
-      "adapter": "Render the read-only session artifact sidebar and its controls.",
-      "reviewPolicy": null,
-      "states": [],
-      "tests": [],
-      "persistence": [],
-      "captures": [],
-      "visualVerdicts": [],
-      "fingerprint": null,
+      "status": "in-progress",
+      "adapter": "Session-scoped artifact tabs with search, selection, file refresh, and focus.",
+      "reviewPolicy": "Desktop handoff uses the reviewed action. Retained bodies stay in reader frames.",
+      "states": [
+        "split",
+        "narrow",
+        "loading",
+        "unavailable",
+        "nested link",
+        "session change"
+      ],
+      "tests": [
+        "packages/coding-agent/test/artifact-reader.test.ts",
+        "packages/coding-agent/test/artifact-sidebar-pty.test.ts"
+      ],
+      "persistence": [
+        "The reader uses existing session artifacts and keeps document content outside the journal."
+      ],
+      "captures": [
+        "https://github.com/f5-sales-demo/xcsh/issues/6593#issuecomment-8039510395"
+      ],
+      "visualVerdicts": [
+        "Signed Herdr split and narrow viewport replay passed."
+      ],
+      "fingerprint": "d169c70db3ebbe2c6b58d713885209373e3c86c6df1be61409943cfe87e01b51",
       "notes": [
-        "Source boundary added by #6596. This entry classifies the source and records no acceptance result."
+        "Official Homebrew acceptance is tracked in issue #6595."
       ]
     },
     {
