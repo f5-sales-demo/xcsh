@@ -632,8 +632,7 @@ fn split_into_tokens_with_ansi(line: &[u16]) -> SmallVec<[Vec<u16>; 4]> {
 		let ch = line[i];
 		let char_is_space = ch == b' ' as u16;
 		if char_is_space != in_whitespace && !current.is_empty() {
-			tokens.push(current);
-			current = Vec::new();
+			tokens.push(std::mem::take(&mut current));
 		}
 
 		if !pending_ansi.is_empty() {
@@ -695,8 +694,7 @@ fn break_long_word(
 				let gw = ascii_cell_width_u16(u, tab_width);
 				if current_width + gw > width {
 					write_line_end_reset(state, &mut current_line);
-					lines.push(current_line);
-					current_line = Vec::new();
+					lines.push(std::mem::take(&mut current_line));
 					write_active_codes(state, &mut current_line);
 					current_width = 0;
 				}
@@ -753,8 +751,7 @@ fn wrap_single_line(line: &[u16], width: usize, tab_width: usize) -> SmallVec<[V
 		if token_width > width && !is_whitespace {
 			if !current_line.is_empty() {
 				write_line_end_reset(&state, &mut current_line);
-				wrapped.push(current_line);
-				current_line = Vec::new();
+				wrapped.push(std::mem::take(&mut current_line));
 				current_width = 0;
 			}
 
@@ -769,12 +766,11 @@ fn wrap_single_line(line: &[u16], width: usize, tab_width: usize) -> SmallVec<[V
 
 		let total_needed = current_width + token_width;
 		if total_needed > width && current_width > 0 {
-			let mut line_to_wrap = current_line;
+			let mut line_to_wrap = std::mem::take(&mut current_line);
 			trim_end_spaces_in_place(&mut line_to_wrap);
 			write_line_end_reset(&state, &mut line_to_wrap);
 			wrapped.push(line_to_wrap);
 
-			current_line = Vec::new();
 			write_active_codes(&state, &mut current_line);
 			if is_whitespace {
 				current_width = 0;

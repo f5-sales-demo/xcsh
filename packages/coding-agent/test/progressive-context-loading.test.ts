@@ -129,6 +129,30 @@ describe("progressive context loading", () => {
 		}
 	});
 
+	it.each(["eager", "progressive"] as const)("makes the built-in IAM tool available in %s mode", async mode => {
+		const { session } = await create(mode);
+		try {
+			if (mode === "progressive") {
+				expect(session.getActiveToolNames()).not.toContain("xcsh_iam");
+				expect(session.searchDiscoverableTools("xcsh_iam", 1)[0]?.tool.name).toBe("xcsh_iam");
+				await session.activateDiscoveredTools(["xcsh_iam"]);
+			}
+			expect(session.getActiveToolNames()).toContain("xcsh_iam");
+			expect(session.getToolByName("xcsh_iam")?.parameters.type).toBe("object");
+		} finally {
+			await session.dispose();
+		}
+	});
+
+	it("honors an explicit IAM tool selection in progressive mode", async () => {
+		const { session } = await create("progressive", SessionManager.inMemory(), ["xcsh_iam"]);
+		try {
+			expect(session.getActiveToolNames()).toEqual(["xcsh_iam"]);
+		} finally {
+			await session.dispose();
+		}
+	});
+
 	it("discovers and activates deferred built-ins and extensions through one index", async () => {
 		const { session } = await create("progressive");
 		try {

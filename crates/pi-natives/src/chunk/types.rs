@@ -222,7 +222,7 @@ impl ChunkAnchorStyle {
 		line_count_suffix: &str,
 	) -> String {
 		fn extract_kind(name: &str) -> &str {
-			name.find('_').map_or_else(|| name, |index| &name[..index])
+			name.find('_').map_or(name, |index| &name[..index])
 		}
 		let (open, close) = marker;
 		match self {

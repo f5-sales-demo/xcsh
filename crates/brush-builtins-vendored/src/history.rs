@@ -214,7 +214,7 @@ fn get_effective_history_file_path(
 	default_history_file_path: Option<PathBuf>,
 	option: Option<&String>,
 ) -> Option<PathBuf> {
-	option.map_or_else(|| default_history_file_path, |file_path| Some(PathBuf::from(file_path)))
+	option.map_or(default_history_file_path, |file_path| Some(PathBuf::from(file_path)))
 }
 
 #[cfg(test)]
