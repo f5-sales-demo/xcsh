@@ -7,15 +7,11 @@ import {
 import { isNamespaceName } from "./xcsh-namespace";
 
 export const INVENTORY_TRANSCRIPT = "xcsh-inventory";
-export const INVENTORY_PAGE_SIZES = [10, 50, 100] as const;
-export type InventoryPageSize = (typeof INVENTORY_PAGE_SIZES)[number];
 export interface InventoryQuery {
 	namespace: string;
 	routeId?: string;
 	columns: string[];
 	filters: { discovery?: boolean; dns?: string; name?: string; exactName?: string };
-	page: number;
-	pageSize: InventoryPageSize;
 }
 
 export interface InventoryReceipt {
@@ -32,7 +28,6 @@ export interface InventoryResults {
 	examined: number;
 	unclassified: number;
 	incomplete: boolean;
-	page: number;
 }
 
 export interface InventoryCard extends InventoryResults {
@@ -128,7 +123,7 @@ export async function readHttpLoadBalancerInventory(
 	record: (receipt: InventoryReceipt) => void,
 	options: { kind?: InventoryReceipt["kind"]; name?: string; tenant?: string; tenantId?: string } = {},
 ): Promise<InventoryResults> {
-	const { namespace, columns, filters, pageSize } = query;
+	const { namespace, columns, filters } = query;
 	const kind = options.kind ?? "inventory";
 	const allowedTenants = [options.tenant, options.tenantId].filter(Boolean);
 	const scopeMatches = (tenant: unknown) =>
@@ -182,7 +177,6 @@ export async function readHttpLoadBalancerInventory(
 			examined: 1,
 			unclassified: 0,
 			incomplete: false,
-			page: 1,
 		};
 	}
 
@@ -275,11 +269,9 @@ export async function readHttpLoadBalancerInventory(
 		if (match === undefined) unclassified++;
 		return match === true;
 	});
-	const page = Math.max(1, Math.min(query.page, Math.ceil(matched.length / pageSize)));
-	const shown = matched.slice((page - 1) * pageSize, page * pageSize);
 	const fields = httpLoadBalancerFields();
 	await fill(
-		shown.filter(
+		matched.filter(
 			name =>
 				!resolved.has(name) &&
 				columns.some(id => fields.has(id) && inventoryFieldValue(resources.get(name), id) === null),
@@ -288,11 +280,10 @@ export async function readHttpLoadBalancerInventory(
 	checkCurrent();
 	signal.throwIfAborted();
 	return {
-		rows: shown.map(name => columns.map(id => inventoryFieldValue(resources.get(name), id))),
+		rows: matched.map(name => columns.map(id => inventoryFieldValue(resources.get(name), id))),
 		matched: matched.length,
 		examined: resources.size,
 		unclassified,
 		incomplete: incomplete || unclassified > 0,
-		page,
 	};
 }

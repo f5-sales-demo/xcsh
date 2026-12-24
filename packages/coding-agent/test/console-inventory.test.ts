@@ -124,14 +124,14 @@ it("uses the route and scope from the referenced card for follow-ups", () => {
 		breadcrumbs: origin.breadcrumbs,
 		tenant: "fixture",
 	};
-	expect(consoleInventoryIntent("next page", card)).toMatchObject({
-		kind: "update",
-		cardId: "card",
-		query: { routeId: origin.id, namespace: "demo", page: 2 },
-	});
+	for (const prompt of ["next page", "show 50 rows per page", "Use a page size of 50"])
+		expect(consoleInventoryIntent(prompt, card)).toEqual({
+			kind: "clarify",
+			message: "Use scrollback to browse the inventory.",
+		});
 	expect(consoleInventoryIntent("filter name contains origin", card)).toMatchObject({
 		kind: "update",
-		query: { filters: { name: "origin" }, page: 1 },
+		query: { filters: { name: "origin" } },
 	});
 	expect(consoleInventoryIntent("Show only Name", card)).toMatchObject({
 		kind: "update",
@@ -214,21 +214,15 @@ it("uses the dedicated namespace and IAM list shapes on the bound client", async
 	).toBe(6);
 });
 
-it("pages sorted rows after projecting only supported inventory fields", () => {
-	const query = { ...newConsoleInventoryQuery(origin, "demo"), page: 2 };
-	const items = Array.from({ length: 13 }, (_, i) => ({
-		name: `item-${String(13 - i).padStart(2, "0")}`,
-		namespace: "demo",
-		spec: "hidden value",
-	}));
-	const result = readConsoleCollection({ status: 200, body: { items } }, query, { namespace: "demo" }, signal);
-	expect(result).toMatchObject({
-		rows: [
-			["item-11", "demo"],
-			["item-12", "demo"],
-			["item-13", "demo"],
-		],
-		page: 2,
-		matched: 13,
-	});
+it("returns all sorted rows, including matches beyond the former largest page", () => {
+	const query = newConsoleInventoryQuery(origin, "demo");
+	const names = Array.from({ length: 105 }, (_, index) => `app-${String(index).padStart(3, "0")}`);
+	const result = readConsoleCollection(
+		{ status: 200, body: { items: [...names].reverse().map(name => ({ name, namespace: "demo" })) } },
+		query,
+		{ namespace: "demo", tenant: "fixture" },
+		signal,
+	);
+	expect(result.matched).toBe(105);
+	expect(result.rows).toEqual(names.map(name => [name, "demo"]));
 });

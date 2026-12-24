@@ -5212,7 +5212,12 @@ export class AgentSession {
 		const binding = route
 			? resolveInventoryScope(route, input.namespace, status?.activeContextNamespace ?? undefined)
 			: undefined;
-		const query = { ...input, namespace: binding?.namespace ?? input.namespace };
+		const query: InventoryQuery = {
+			namespace: binding?.namespace ?? input.namespace,
+			routeId: input.routeId,
+			columns: input.columns,
+			filters: input.filters,
+		};
 		const console = consoleContext(execution);
 		const link =
 			route && !binding?.error && route.consoleLinks[mode]
@@ -5238,7 +5243,6 @@ export class AgentSession {
 						examined: 0,
 						unclassified: 0,
 						incomplete: false,
-						page: 1,
 						state: kind,
 						note,
 					})
@@ -5288,9 +5292,6 @@ export class AgentSession {
 				if (
 					!query.columns.length ||
 					query.columns.some(id => !columns.has(id)) ||
-					!Number.isSafeInteger(query.page) ||
-					query.page < 1 ||
-					![10, 50, 100].includes(query.pageSize) ||
 					(route.reader?.kind !== "http-load-balancers" &&
 						(query.filters.dns !== undefined || query.filters.discovery !== undefined))
 				)
@@ -5324,7 +5325,7 @@ export class AgentSession {
 				);
 				checkCurrent();
 				signal.throwIfAborted();
-				return { message: inventoryMessage("", { ...base, ...result, query: { ...query, page: result.page } }) };
+				return { message: inventoryMessage("", { ...base, ...result }) };
 			}
 
 			const read = (readQuery: InventoryQuery, kind: InventoryReceipt["kind"], name?: string) =>
@@ -5349,7 +5350,7 @@ export class AgentSession {
 					id: base?.id ?? cardId ?? crypto.randomUUID(),
 					scope,
 					tenant: tenant ?? "Unavailable",
-					query: { ...query, page: results.page },
+					query,
 					title: base?.title ?? legacyRoute.label,
 					breadcrumbs:
 						base?.breadcrumbs ??

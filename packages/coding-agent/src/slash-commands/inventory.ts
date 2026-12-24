@@ -12,12 +12,7 @@ import {
 } from "../services/console-inventory";
 import { httpLoadBalancerFields } from "../services/http-load-balancer-fields";
 import { newInventoryQuery } from "../services/http-load-balancer-intent";
-import {
-	INVENTORY_PAGE_SIZES,
-	type InventoryCard,
-	type InventoryPageSize,
-	type InventoryQuery,
-} from "../services/http-load-balancer-inventory";
+import type { InventoryCard, InventoryQuery } from "../services/http-load-balancer-inventory";
 import { isNamespaceName } from "../services/xcsh-namespace";
 
 async function updateInventoryCard(ctx: InteractiveModeContext, card: InventoryCard, query: InventoryQuery) {
@@ -100,14 +95,13 @@ export async function handleInventoryCommand(args: string, ctx: InteractiveModeC
 		);
 		return;
 	}
-	const match = /^(?:([a-z][a-z0-9-]*)\s*)?(?:--page-size\s+(10|50|100))?$/.exec(args);
+	const match = /^([a-z][a-z0-9-]*)?$/.exec(args);
 	const namespace = match?.[1] ?? ctx.session.contextService?.getStatus().activeContextNamespace;
-	const size = Number(match?.[2] ?? 10) as InventoryPageSize;
-	if (!match || !INVENTORY_PAGE_SIZES.includes(size))
+	if (!match)
 		return ctx.showWarning(
-			"Usage: /inventory [NAMESPACE] [--page-size 10|50|100] · /inventory routes [QUERY] · /inventory --route ROUTE_ID [--namespace NAMESPACE] · /inventory columns · /inventory details",
+			"Usage: /inventory [NAMESPACE] · /inventory routes [QUERY] · /inventory --route ROUTE_ID [--namespace NAMESPACE] · /inventory columns · /inventory details",
 		);
 	if (!namespace || !isNamespaceName(namespace)) return ctx.showWarning("Select an XC context and namespace first.");
 	if (ctx.session.isStreaming) return ctx.showWarning("Wait for the current turn to finish.");
-	await ctx.session.showInventory(newInventoryQuery(namespace, size), args ? `/inventory ${args}` : "/inventory");
+	await ctx.session.showInventory(newInventoryQuery(namespace), args ? `/inventory ${args}` : "/inventory");
 }

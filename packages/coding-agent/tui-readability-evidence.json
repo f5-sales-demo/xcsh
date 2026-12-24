@@ -281,16 +281,6 @@
       "da3beaeb",
       "72a91f32"
     ],
-    "packages/coding-agent/src/modes/components/inventory-card.ts": [
-      "03125837",
-      "ff93a428",
-      "7a5ce4b8",
-      "3b812753",
-      "a0292bec",
-      "0e01cd32",
-      "c0454c4f",
-      "9c0d9b12"
-    ],
     "packages/coding-agent/src/modes/components/inventory-columns.ts": [
       "af1eef58",
       "9e3e8011",
@@ -1602,12 +1592,6 @@
       "line": 172,
       "sink": "truncateToWidth",
       "entry": "image-inspector-5365"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/inventory-card.ts",
-      "line": 92,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/inventory-columns.ts",

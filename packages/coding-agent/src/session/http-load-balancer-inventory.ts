@@ -84,8 +84,6 @@ export function inventoryAnalysisQuery(action: ReadAction): InventoryQuery {
 	return {
 		...action.query,
 		columns: [name!, namespace!, ...columns],
-		page: 1,
-		pageSize: 100,
 	};
 }
 
@@ -94,10 +92,14 @@ export function inventoryAnalysis(
 	results: InventoryResults,
 	current = () => true,
 ): PreparedAnalysis {
+	// Keep the separately requested model analysis bounded even when the transcript lists all rows.
+	const rows = results.rows.slice(0, 100);
 	const evidence = JSON.stringify({
 		namespace: query.namespace,
 		fields: query.columns.map(inventoryFieldLabel),
 		...results,
+		rows,
+		incomplete: results.incomplete || rows.length < results.rows.length,
 	});
 	return {
 		instructions:

@@ -6,6 +6,7 @@ import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { lookupConsole } from "../src/internal-urls/console-links";
 import { InventoryCardComponent, inventoryDetails } from "../src/modes/components/inventory-card";
 import { InventoryColumnsComponent, inventoryFieldTree } from "../src/modes/components/inventory-columns";
+import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { initTheme } from "../src/modes/theme/theme";
 import {
 	DEFAULT_INVENTORY_COLUMNS,
@@ -153,17 +154,50 @@ it("renders narrow and wide cards without the footer and keeps links in coverage
 	for (const width of [46, 150]) {
 		const lines = rendered.render(width);
 		expect(lines.every(line => visibleWidth(line) <= width)).toBe(true);
+		expect(lines[0]).toBe("");
 		const text = Bun.stripANSI(lines.join("\n"));
+		const titleEnd = lines.indexOf("", 1);
+		expect(lines.slice(1, titleEnd).every(line => line.includes(card.link!))).toBe(true);
+		expect(
+			lines
+				.slice(1, titleEnd)
+				.map(line => Bun.stripANSI(line).trim())
+				.join(" "),
+		).toBe(card.breadcrumbs.join(" › "));
 		expect(text).toContain("Certificate Expiration");
+		expect(text).not.toMatch(/Tenant fixture|examined|per page/);
 		expect(text).not.toMatch(/Open in Console|Columns|Full values|50 per page|100 per page/);
 	}
+	const destinations: string[] = [];
+	const transcript = new TranscriptViewport(
+		() => "fixture-session",
+		() => "ctrl+o",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: false, error: "fixture" }),
+			requestRender() {},
+			openLink: url => destinations.push(url),
+		},
+	);
+	transcript.addChild({ invalidate() {}, render: () => ["Show the HTTP load balancers"] });
+	transcript.addChild(rendered);
+	const screen = transcript.paint(transcript.project(transcript.render(150), 30), 0, 150, 30);
+	expect(screen.slice(0, 3).map(line => Bun.stripANSI(line).trim())).toEqual([
+		"Show the HTTP load balancers",
+		"",
+		card.breadcrumbs.join(" › "),
+	]);
+	expect(transcript.focusLink()).toBe(true);
+	expect(transcript.handleLinkKey("\r")).toBe(true);
+	expect(destinations).toEqual([card.link!]);
 	expect(inventoryDetails(card)).toContain(card.link!);
 	expect(inventoryDetails(card)).toContain("Domains: Example.test.");
 	expect(inventoryDetails(card)).not.toContain("fixture-secret");
 	rendered.card = { ...card, rows: [], state: "coverage", note: "Coverage only." };
 	const coverage = Bun.stripANSI(rendered.render(80).join("\n"));
 	expect(coverage).toContain("Coverage only.");
-	expect(coverage).toContain("Open in Console");
+	expect(coverage).not.toContain("Open in Console");
+	expect(rendered.render(80)[1]).toContain(card.link!);
 	expect(coverage).not.toMatch(/Columns|Full values|50 per page|100 per page/);
 });
 
@@ -196,15 +230,17 @@ it("lets the picker search and toggle a leaf, restore defaults, apply, and cance
 	expect(closed).toBe(3);
 });
 
-it("filters normalized DNS, explicit discovery and name with AND before stable paging", async () => {
+it("filters normalized DNS, explicit discovery and name with AND and returns every sorted match", async () => {
 	const items = Array.from({ length: 13 }, (_, index) => item(`app-${String(index).padStart(2, "0")}`)).reverse();
 	items.push(item("disabled", { ...spec, enable_api_discovery: undefined, disable_api_discovery: {} }));
 	items.push(item("app-other", { ...spec, domains: ["not-example.test"] }));
 	const fixture = client({ items });
-	const query = { ...base, filters: { dns: "EXAMPLE.TEST", discovery: true, name: "APP" }, page: 2 };
+	const query = { ...base, filters: { dns: "EXAMPLE.TEST", discovery: true, name: "APP" } };
 	const result = await run(fixture.transport, query);
-	expect(result).toMatchObject({ matched: 13, examined: 15, page: 2, incomplete: false });
-	expect(result.rows.map(row => row[0])).toEqual(["app-10", "app-11", "app-12"]);
+	expect(result).toMatchObject({ matched: 13, examined: 15, incomplete: false });
+	expect(result.rows.map(row => row[0])).toEqual(
+		Array.from({ length: 13 }, (_, index) => `app-${String(index).padStart(2, "0")}`),
+	);
 	expect(fixture.reads).toEqual(["collection"]);
 	const disabled = await run(fixture.transport, { ...base, filters: { discovery: false } });
 	expect(disabled.rows.map(row => row[0])).toEqual(["disabled"]);
@@ -345,9 +381,15 @@ it("restores projected cards locally and excludes their sentinel from all model-
 			examined: 1,
 			unclassified: 0,
 			incomplete: false,
-			page: 1,
 		};
-		session.appendCustomMessageEntry(INVENTORY_TRANSCRIPT, sentinel, true, card, "agent", 2);
+		session.appendCustomMessageEntry(
+			INVENTORY_TRANSCRIPT,
+			sentinel,
+			true,
+			{ ...card, page: 2, query: { ...card.query, page: 2, pageSize: 10 } },
+			"agent",
+			2,
+		);
 		await session.ensureOnDisk();
 		await session.flush();
 		const restored = await SessionManager.open(session.getSessionFile()!);
@@ -355,7 +397,7 @@ it("restores projected cards locally and excludes their sentinel from all model-
 		expect(findInventoryCard(branch, scope)?.rows).toEqual([[sentinel]]);
 		expect(findInventoryCard(restored.getBranch(userId), scope)).toBeUndefined();
 		expect(findInventoryCard(branch, "changed")).toBeUndefined();
-		const request = JSON.parse(inventoryClassifierInput("Next page", findInventoryCard(branch, scope)?.query));
+		const request = JSON.parse(inventoryClassifierInput("Add Description", findInventoryCard(branch, scope)?.query));
 		expect(JSON.stringify(request)).not.toContain(sentinel);
 		expect(JSON.stringify(convertToLlm(restored.buildSessionContext().messages))).not.toContain(sentinel);
 		const summary = prepareBranchEntries(branch);
@@ -377,7 +419,7 @@ it("restores projected cards locally and excludes their sentinel from all model-
 	}
 });
 
-it("validates classifier scope, filters, columns, pagination, and named drill-down before any read", () => {
+it("validates classifier scope, filters, columns, and named drill-down before any read", () => {
 	const route = (raw: unknown, question: string, prior?: InventoryQuery) =>
 		prepareInventoryAction(JSON.stringify(raw), question, "demo", prior);
 	expect(mayClassifyInventory("Show me the load balancers")).toBe(true);
@@ -399,7 +441,6 @@ it("validates classifier scope, filters, columns, pagination, and named drill-do
 		kind: "list",
 		query: { filters: {}, columns: base.columns },
 	});
-	expect(route({ action: "clarify" }, "Next page", base)).toMatchObject({ kind: "list", query: { page: 2 } });
 	expect(
 		route(
 			{ action: "refine", namespace: "demo", discovery: false },
@@ -447,10 +488,7 @@ it("validates classifier scope, filters, columns, pagination, and named drill-do
 		route({ action: "list", namespace: "other" }, "List load balancers in namespace other and namespace demo"),
 	).toMatchObject({ kind: "clarify" });
 
-	expect(route({ action: "refine", page: "next" }, "Next page", base)).toMatchObject({
-		kind: "list",
-		query: { page: 2 },
-	});
+	expect(route({ action: "refine", page: "next" }, "Next page", base)).toMatchObject({ kind: "clarify" });
 	expect(route({ action: "detail", object: "app-x" }, "Inspect HTTP load balancer app-x")).toMatchObject({
 		kind: "detail",
 		object: "app-x",

@@ -6,7 +6,7 @@ import {
 	inventoryRouteLabel,
 	parseInventoryRouteSelection,
 } from "./console-inventory";
-import type { InventoryCard, InventoryPageSize, InventoryQuery } from "./http-load-balancer-inventory";
+import type { InventoryCard, InventoryQuery } from "./http-load-balancer-inventory";
 
 type LocalIntent =
 	| { kind: "list"; routeId: string; namespace?: string }
@@ -24,14 +24,7 @@ function followUp(text: string, card: InventoryCard): LocalIntent | undefined {
 		cardId: card.id,
 	});
 	if (/^(?:(?:show|open)(?: me)? (?:the )?)?(?:details|full values)$/i.test(text)) return { kind: "details", card };
-	const paging = /^(?:(?:show|go to) (?:the )?)?(?:(next|previous|first) page|page (\d+))$/i.exec(text);
-	if (paging) {
-		const page = paging[2] ? Number(paging[2]) : query.page + (paging[1]?.toLowerCase() === "next" ? 1 : -1);
-		return update({ page: paging[1]?.toLowerCase() === "first" ? 1 : Math.max(1, page) });
-	}
-	const size = /^(?:(?:show|use|set) )?(10|50|100) (?:rows )?per page$/i.exec(text);
-	if (size) return update({ page: 1, pageSize: Number(size[1]) as InventoryPageSize });
-	if (/^(?:clear|reset|remove)(?: all)? (?:the )?filters$/i.test(text)) return update({ filters: {}, page: 1 });
+	if (/^(?:clear|reset|remove)(?: all)? (?:the )?filters$/i.test(text)) return update({ filters: {} });
 	const named =
 		/^(?:(?:show (?:the )?)?details (?:for|of)|(?:filter(?: by)? name(?: contains)?|names containing))\s+["']?([\w.@ -]{1,253}?)["']?$/i.exec(
 			text,
@@ -40,7 +33,6 @@ function followUp(text: string, card: InventoryCard): LocalIntent | undefined {
 		const exact = /details/i.test(text.split(/\s+(?:of|for)\s+/i)[0]!);
 		return update({
 			filters: exact ? { exactName: named[1] } : { name: named[1] },
-			page: 1,
 			...(exact && { columns: consoleInventoryColumns(route).map(column => column.id) }),
 		});
 	}
@@ -77,6 +69,12 @@ export function consoleInventoryIntent(question: string, prior?: InventoryCard):
 				};
 	}
 	if (prior) {
+		if (
+			/^(?:(?:show|go to) (?:me )?(?:the )?)?(?:(?:next|previous|first|last) page|page \d+)$|^(?:(?:show|use|set) )?(?:\d+ (?:rows )?per page|(?:a )?page size of \d+)$/i.test(
+				text,
+			)
+		)
+			return { kind: "clarify", message: "Use scrollback to browse the inventory." };
 		const intent = followUp(text, prior);
 		if (intent) return intent;
 	}

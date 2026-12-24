@@ -190,15 +190,12 @@ export function projectConsoleRows(
 			return (!name || key.includes(name)) && (!exact || key === exact);
 		})
 		.sort((a, b) => String(a.name).localeCompare(String(b.name), "en"));
-	const page = Math.min(query.page, Math.max(1, Math.ceil(matches.length / query.pageSize)));
-	const start = (page - 1) * query.pageSize;
 	return {
-		rows: matches.slice(start, start + query.pageSize).map(row => query.columns.map(id => clean(row[id]))),
+		rows: matches.map(row => query.columns.map(id => clean(row[id]))),
 		matched: matches.length,
 		examined: input.length,
 		unclassified: 0,
 		incomplete,
-		page,
 	};
 }
 
