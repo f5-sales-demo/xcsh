@@ -47,6 +47,7 @@ import { copyToClipboardWithDelivery } from "../utils/clipboard";
 import type { EventBus } from "../utils/event-bus";
 import type { OpenHttpUrlResult } from "../utils/open";
 import { popTerminalTitle, pushTerminalTitle, setSessionTerminalTitle } from "../utils/title-generator";
+import { ArtifactReader } from "./components/artifact-reader";
 import type { AssistantMessageComponent } from "./components/assistant-message";
 import { backgroundJobsLine } from "./components/background-jobs";
 import type { BashExecutionComponent } from "./components/bash-execution";
@@ -134,6 +135,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	ui: TUI;
 	chatContainer: TranscriptViewport;
+	#artifactReader: ArtifactReader;
 	pendingMessagesContainer: Container;
 	statusContainer: Container;
 	todoContainer: Container;
@@ -262,7 +264,9 @@ export class InteractiveMode implements InteractiveModeContext {
 			{
 				copyOnRelease: !forwardsTerminalCopyShortcut(),
 				copy: copyToClipboardWithDelivery,
-				openLink: url => void this.#commandController.handlePaintedLink(url),
+				openLink: url => {
+					this.#artifactReader.open(url);
+				},
 				requestRender: () => this.ui.requestRender(),
 			},
 		);
@@ -271,6 +275,24 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.todoContainer = new Container();
 		this.btwContainer = new Container();
 		this.editor = new CustomEditor(getEditorTheme());
+		this.#artifactReader = new ArtifactReader({
+			scope: () => ({
+				owner: this.sessionManager,
+				id: this.sessionManager.getSessionId(),
+				cwd: this.sessionManager.getCwd(),
+			}),
+			readArtifact: (id, session, limit) => this.sessionManager.readToolOutputArtifact(id, session, limit),
+			openWeb: url => void this.#commandController.handlePaintedLink(url),
+			openDesktop: (file, reveal, current) =>
+				void this.#commandController.handleArtifactDesktop(file, reveal, current),
+			showImages: () => this.settings.get("terminal.showImages"),
+			focus: reader => this.ui.setFocus(reader ? this.#artifactReader : this.editor),
+			copyOnRelease: !forwardsTerminalCopyShortcut(),
+			copy: copyToClipboardWithDelivery,
+			requestRender: () => this.ui.requestRender(),
+		});
+		this.ui.setInlineSidePane(this.#artifactReader, this.editor);
+
 		this.imageDraft = new ImageDraft(this.editor, {
 			autoResize: () => this.settings.get("images.autoResize"),
 			showImages: () => this.settings.get("terminal.showImages"),
@@ -432,21 +454,32 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.ui.addChild(this.chatContainer);
 		this.ui.setInlineViewport(
 			this.chatContainer,
-			() => this.editor.focused && !this.editor.inlineQuestion && !this.editor.isShowingAutocomplete(),
+			() =>
+				(this.editor.focused || this.#artifactReader.focused) &&
+				!this.editor.inlineQuestion &&
+				!this.editor.isShowingAutocomplete(),
 		);
 		this.ui.addInputListener(data => {
 			if (
-				!this.editor.focused ||
 				this.ui.hasOverlay() ||
 				this.editor.inlineQuestion ||
 				this.editor.isShowingAutocomplete() ||
 				isKeyRelease(data)
 			)
 				return;
+			const reader = this.#artifactReader;
+			if (!this.editor.focused && !reader.focused) return;
+			if (this.#inputController.handleArtifactChord(data, reader.available(), action => reader.action(action))) {
+				this.ui.requestRender();
+				return { consume: true };
+			}
+			if (reader.focused) return;
 			const keys = this.keybindings;
 			const viewport = this.chatContainer;
 			let handled = matchesKey(data, "escape") && this.editor.clearMouseSelection();
 			handled ||= viewport.handleSelectionKey(data);
+			handled ||=
+				viewport.handleLinkKey(data) || (keys.matches(data, "app.transcript.links") && viewport.focusLink());
 			if (!handled && keys.matches(data, "app.transcript.find")) {
 				viewport.openFind();
 				handled = true;
@@ -1264,6 +1297,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	stop(): void {
+		this.#artifactReader.reset();
+		this.#inputController.dispose();
 		TenantSelectionController.for(this).dispose();
 		NamespaceController.for(this).dispose();
 		this.#stopRemoteBridge?.();

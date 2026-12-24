@@ -3586,6 +3586,13 @@
           "text": "How do I read the active keyboard map?"
         },
         {
+          "evidence": ["source-authority"],
+          "legacyConceptIds": [],
+          "purpose": "Explain opening, navigating, and closing local documents and retained tool output.",
+          "readerQuestion": "How do I read an artifact?",
+          "text": "How do I read an artifact?"
+        },
+        {
           "evidence": [
             "source-authority",
             "candidate-cli",

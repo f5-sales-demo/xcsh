@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, test } from "bun:test";
 import type { Terminal as XtermTerminalType } from "@xterm/headless";
 import { Chalk } from "chalk";
 import { extractMarkdownLinks, Markdown, renderInlineMarkdown } from "../src/components/markdown.js";
@@ -1325,4 +1325,30 @@ bar`,
 			).toBeTruthy();
 		});
 	});
+});
+
+test("lays out repeated interactive links by final display cells with hyperlinks disabled", () => {
+	const original = TERMINAL.hyperlinks;
+	setTerminalHyperlinks(false);
+	try {
+		const markdown = new Markdown(
+			"前 [👩‍💻 same long label 文字](one.md) [👩‍💻 same long label 文字](two.md)",
+			1,
+			0,
+			defaultMarkdownTheme,
+			undefined,
+			{ interactiveLink: () => true },
+		);
+		const lines = markdown.render(18);
+		const spans = markdown.transcriptRows.flatMap((entry, row) =>
+			(entry?.links ?? []).map(link => ({ ...link, row })),
+		);
+		expect(spans.filter(link => link.href === "one.md").length).toBeGreaterThan(1);
+		expect(spans.filter(link => link.href === "two.md").length).toBeGreaterThan(1);
+		expect(spans[0]).toMatchObject({ row: 0, start: 4, href: "one.md" });
+		expect(lines.join("\n")).not.toContain("xcsh-link:");
+		expect(lines.join("\n")).not.toContain(".md");
+	} finally {
+		setTerminalHyperlinks(original);
+	}
 });

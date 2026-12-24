@@ -32,6 +32,13 @@ interface AppKeybindings {
 	"app.transcript.select": true;
 	"app.transcript.browse": true;
 	"app.transcript.copy": true;
+	"app.transcript.links": true;
+	"app.artifacts.focus": true;
+	"app.artifacts.tabs": true;
+	"app.artifacts.composer": true;
+	"app.artifacts.hide": true;
+	"app.artifacts.close": true;
+	"app.artifacts.resize": true;
 	"app.context.actions": true;
 	"app.editor.external": true;
 	"app.message.followUp": true;
@@ -119,6 +126,19 @@ export const KEYBINDINGS = {
 	"app.transcript.select": { defaultKeys: "ctrl+space", description: "Select transcript text" },
 	"app.transcript.browse": { defaultKeys: "alt+shift+t", description: "Browse transcript prompts" },
 	"app.transcript.copy": { defaultKeys: "alt+shift+y", description: "Copy from the transcript" },
+	"app.transcript.links": { defaultKeys: "alt+shift+l", description: "Focus a visible transcript link" },
+	"app.artifacts.focus": {
+		defaultKeys: ["ctrl+x s", "ctrl+x right", "ctrl+x l"],
+		description: "Focus or restore the artifact reader",
+	},
+	"app.artifacts.tabs": { defaultKeys: "ctrl+x t", description: "Focus the artifact tabs" },
+	"app.artifacts.composer": {
+		defaultKeys: ["ctrl+x c", "ctrl+x left", "ctrl+x h"],
+		description: "Return to the composer",
+	},
+	"app.artifacts.hide": { defaultKeys: ["ctrl+x -", "ctrl+x o"], description: "Hide or restore the artifact reader" },
+	"app.artifacts.close": { defaultKeys: "ctrl+x w", description: "Close the current artifact tab" },
+	"app.artifacts.resize": { defaultKeys: "ctrl+x r", description: "Resize the artifact reader" },
 	"app.editor.external": {
 		defaultKeys: "ctrl+g",
 		description: "Open external editor",

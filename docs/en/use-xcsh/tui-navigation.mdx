@@ -21,6 +21,20 @@ Use `/tree` to open the branch navigator. Arrow keys move between visible nodes,
 
 Open `/hotkeys` for the bindings registered by the running build. The prompt editor handles text navigation before global shortcuts, while overlays receive keys while focused. Treat the displayed map as current, because terminal key encodings and extension-provided actions change the available set between builds.
 
+## How do I read an artifact?
+
+Click a local file link or expand a tool card and select **Full output**. Press
+`Alt+Shift+L` to focus a visible transcript link, then use `Tab` and `Enter`.
+The reader opens on the right at 100 columns or wider. At narrower widths, it
+fills the screen while it has focus. Links can jump to source locations such as
+`sample.ts#L5-L7` or `sample.ts:5:2`.
+
+Use `F3` to search the reader and `Tab` to move through links in a document.
+Drag the divider or press `Ctrl+X`, then `R`, to resize. Press `Ctrl+X`, then
+`C`, to return to the composer. After `Ctrl+X`, `O` hides or restores the
+reader, `S` focuses it, and `W` closes the current tab. Closing a nested
+document returns to the previous tab. The composer keeps its draft.
+
 ## How do I select and customize a theme?
 
 Open `/settings` to reach the theme selector, or set the keys directly:
