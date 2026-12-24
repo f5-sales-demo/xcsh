@@ -8,7 +8,7 @@ import {
 } from "./console-inventory";
 import type { ContextExecutionSnapshot, isUnchangedConsoleExecution } from "./context-execution";
 import type { InventoryQuery, InventoryResults } from "./http-load-balancer-inventory";
-import { originPoolOverrideFields } from "./origin-pool-inventory";
+import { ORIGIN_POOL_COLLECTION_PATH, originPoolOverrideFields } from "./origin-pool-inventory";
 import { queryTenantQuotas } from "./tenant-quotas";
 import type { XCSHApiClient } from "./xcsh-api-client";
 import { parseIamInventory } from "./xcsh-iam";
@@ -37,7 +37,9 @@ export async function readConsoleInventoryRoute(
 		case "collection": {
 			const response = await client.readConsoleInventory(route.id, query.namespace, signal, {
 				systemMetadata: query.columns.some(id => id === "creatorId" || id === "createdAt" || id === "modifiedAt"),
-				originPoolSpec: query.columns.some(id => originPoolOverrideFields.has(id)),
+				originPoolSpec:
+					route.reader.path === ORIGIN_POOL_COLLECTION_PATH &&
+					query.columns.some(id => id === "name" || originPoolOverrideFields.has(id)),
 			});
 			return readConsoleCollection(response, query, subject, signal);
 		}
@@ -118,9 +120,11 @@ export async function readInventoryAcrossNamespaces(
 				continue;
 			}
 			const inventory = outcome.value;
-			for (const row of inventory.rows) {
+			if (inventory.rowConfigurations) result.rowConfigurations ??= result.rows.map(() => null);
+			for (const [rowIndex, row] of inventory.rows.entries()) {
 				result.rows.push(row);
 				rowNamespaces.push(names[offset + index]!);
+				result.rowConfigurations?.push(inventory.rowConfigurations?.[rowIndex] ?? null);
 			}
 			result.matched += inventory.matched;
 			result.examined += inventory.examined;

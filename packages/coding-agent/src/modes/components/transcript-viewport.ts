@@ -27,7 +27,7 @@ import {
 } from "./transcript-selection";
 import { UserMessageComponent } from "./user-message";
 
-type Header = { row: number; headingRow: number; start: number; end: number };
+type Header = { row: number; headingRow: number; start: number; end: number; detailEnd?: number };
 type Span = { component: Component; start: number; end: number };
 type ReadingPosition = { component: Component; row: number; logical?: number } | number | undefined;
 type CopyTarget = { component: Component; part: number; start: number; end: number; label: string; text: string };
@@ -143,7 +143,9 @@ export class TranscriptViewport extends DisposableContainer {
 		for (const child of this.children) {
 			const component = child instanceof GutterBlock ? child.child : child;
 			const card = this.#card(component);
+			const inventory = component instanceof InventoryCardComponent ? component : undefined;
 			try {
+				inventory?.setExpandedRows(this.#expanded);
 				const id = card?.disclosureId;
 				if (card && id)
 					card.setDisclosure(this.#expanded.has(id) || id === this.#searchCard, this.#focused === id, shortcut);
@@ -154,6 +156,16 @@ export class TranscriptViewport extends DisposableContainer {
 				const span = { component, start, end: rendered.lines.length };
 				rendered.spans.push(span);
 				const offset = child instanceof GutterBlock ? child.childColumnOffset : 0;
+				for (const disclosure of inventory?.rowDisclosures ?? []) {
+					const row = start + disclosure.row;
+					rendered.headers.set(disclosure.id, {
+						row,
+						headingRow: row,
+						start: offset + disclosure.start,
+						end: offset + disclosure.end,
+						detailEnd: disclosure.detailEnd === undefined ? undefined : start + disclosure.detailEnd,
+					});
+				}
 				const control = card?.disclosureControl;
 				if (id && control && control.row < rows.length) {
 					rendered.rows.set(start + control.row, {
@@ -314,10 +326,14 @@ export class TranscriptViewport extends DisposableContainer {
 		const source = this.#projected;
 		const bottom = Math.max(0, lines.length - height);
 		const anchorHeader = this.#anchor && source.headers.get(this.#anchor.id);
+		const anchorRoom = anchorHeader?.detailEnd === undefined ? 1 : anchorHeader.detailEnd - anchorHeader.row + 2;
 		const anchored =
 			anchorHeader && this.#anchor
 				? anchorHeader.row -
-					Math.min(Math.max(this.#anchor.row, anchorHeader.row - anchorHeader.headingRow), Math.max(0, height - 1))
+					Math.min(
+						Math.max(this.#anchor.row, anchorHeader.row - anchorHeader.headingRow),
+						Math.max(0, height - anchorRoom),
+					)
 				: undefined;
 		let top = anchored ?? this.#resolve(this.#position, bottom);
 		const target =

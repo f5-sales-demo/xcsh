@@ -1,4 +1,11 @@
-import { type Component, renderTable, type TableTheme, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
+import {
+	type Component,
+	type PaintedTableRows,
+	renderTable,
+	type TableTheme,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@f5-sales-demo/pi-tui";
 import {
 	cardColumnLabel,
 	consoleInventoryNamespaceLink,
@@ -71,14 +78,14 @@ const fullRows = (card: InventoryCard) =>
 
 const isNamespaceColumn = (id: string) => id === "namespace" || id === "metadata.namespace";
 
-function rowsByNamespace(card: InventoryCard): [string, InventoryCard["rows"]][] {
+function rowsByNamespace(card: InventoryCard): [string, number[]][] {
 	const namespaceColumn = card.query.columns.findIndex(isNamespaceColumn);
-	const groups = new Map<string, InventoryCard["rows"]>();
+	const groups = new Map<string, number[]>();
 	for (const [index, row] of card.rows.entries()) {
 		const namespace = card.rowNamespaces?.[index] ?? row[namespaceColumn] ?? "";
 		const group = groups.get(namespace);
-		if (group) group.push(row);
-		else groups.set(namespace, [row]);
+		if (group) group.push(index);
+		else groups.set(namespace, [index]);
 	}
 	return [...groups].sort(([left], [right]) => left.localeCompare(right));
 }
@@ -95,12 +102,34 @@ export function inventoryDetails(card: InventoryCard): string {
 		.join("\n");
 }
 
+interface InventoryRowDisclosure {
+	id: string;
+	row: number;
+	start: number;
+	end: number;
+	detailEnd?: number;
+}
+
+interface TableColumn {
+	id: string;
+	index: number;
+	timestamp: boolean;
+}
+
 export class InventoryCardComponent implements Component {
+	#expanded?: ReadonlySet<string>;
+	readonly rowDisclosures: InventoryRowDisclosure[] = [];
+
 	constructor(public card: InventoryCard) {}
+
+	setExpandedRows(expanded: ReadonlySet<string>): void {
+		this.#expanded = expanded;
+	}
 
 	invalidate(): void {}
 
 	render(width: number): string[] {
+		this.rowDisclosures.length = 0;
 		const { card } = this;
 		const { query } = card;
 		const lines = ["", ...renderHeading(inventoryTitle(card), width, card.link)];
@@ -119,7 +148,7 @@ export class InventoryCardComponent implements Component {
 			const columns = query.columns
 				.map((id, index) => ({ id, index, timestamp: timestampColumn(id) }))
 				.filter(({ id }) => showNamespaceColumn || !isNamespaceColumn(id));
-			const groups = grouped ? rowsByNamespace(card) : [["", card.rows] as const];
+			const groups = grouped ? rowsByNamespace(card) : [["", card.rows.map((_, index) => index)] as const];
 			for (const [namespace, rows] of groups) {
 				lines.push("");
 				if (grouped) {
@@ -127,28 +156,91 @@ export class InventoryCardComponent implements Component {
 					lines.push(...renderHeading(namespace || "Namespace unavailable", width, link), "");
 				}
 				const populated = columns.filter(({ id, index }) => {
-					if (id === "disabled" || id === "metadata.disable") return rows.some(row => row[index] === "true");
-					return rows.some(row => row[index]?.trim());
+					if (id === "disabled" || id === "metadata.disable")
+						return rows.some(row => card.rows[row]?.[index] === "true");
+					return rows.some(row => card.rows[row]?.[index]?.trim());
 				});
 				if (!populated.length) {
 					wrap("No table columns to display for this result.");
 					continue;
 				}
-				lines.push(
-					...renderTable(
-						populated.map(({ id }) => cardColumnLabel(card, id)),
-						rows.map(row =>
-							populated.map(({ index, timestamp }) => {
-								const cell = value(row[index]);
-								return timestamp ? cell.split(", ").map(formatTableTimestamp).join(", ") : cell;
-							}),
-						),
-						width,
-						tableTheme,
-					),
-				);
+				this.#renderTable(lines, populated, rows, width, tableTheme);
 			}
 		}
 		return lines;
+	}
+
+	#renderTable(
+		lines: string[],
+		columns: readonly TableColumn[],
+		rows: readonly number[],
+		width: number,
+		tableTheme: TableTheme,
+	): void {
+		const { card } = this;
+		const nameColumn = columns.findIndex(({ id }) => id === "name" || id === "metadata.name");
+		const disclosures = rows.map(rowIndex => {
+			if (nameColumn < 0 || !card.rowConfigurations?.[rowIndex]) return undefined;
+			const name = card.rows[rowIndex]?.[columns[nameColumn]!.index];
+			if (!name) return undefined;
+			const namespace = card.rowNamespaces?.[rowIndex] ?? card.query.namespace;
+			const id = "inventory:" + JSON.stringify([card.id, namespace, name]);
+			const expanded = this.#expanded?.has(id) === true;
+			return { id, expanded, marker: expanded ? theme.nav.collapse : theme.nav.expand };
+		});
+		const painted: PaintedTableRows | undefined = disclosures.some(Boolean) ? new Map() : undefined;
+		const table = renderTable(
+			columns.map(({ id }) => cardColumnLabel(card, id)),
+			rows.map((rowIndex, tableRow) =>
+				columns.map(({ index, timestamp }, column) => {
+					const text = value(card.rows[rowIndex]?.[index]);
+					const disclosure = disclosures[tableRow];
+					if (column === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
+					return timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;
+				}),
+			),
+			width,
+			tableTheme,
+			undefined,
+			undefined,
+			painted,
+		);
+		if (!painted) {
+			lines.push(...table);
+			return;
+		}
+		const lastLineOfRow = new Map<number, number>();
+		const controls = new Map<number, InventoryRowDisclosure>();
+		for (const [line, cells] of painted) {
+			const row = cells[0]?.row;
+			if (row) lastLineOfRow.set(row, line);
+		}
+		const indent = width > 2 ? "  " : "";
+		for (const [index, line] of table.entries()) {
+			const cells = painted.get(index);
+			const row = cells?.[0]?.row ?? 0;
+			const disclosure = disclosures[row - 1];
+			const name = cells?.find(cell => cell.column === nameColumn);
+			if (disclosure && name?.text.startsWith(disclosure.marker)) {
+				const control = {
+					id: disclosure.id,
+					row: lines.length,
+					start: name.start,
+					end: name.start + visibleWidth(disclosure.marker),
+				};
+				controls.set(row, control);
+				this.rowDisclosures.push(control);
+			}
+			lines.push(line);
+			if (disclosure?.expanded && lastLineOfRow.get(row) === index) {
+				const configuration = card.rowConfigurations?.[rows[row - 1]!];
+				for (const text of JSON.stringify(configuration, null, 2).split("\n")) {
+					const parts = wrapTextWithAnsi(text, width - indent.length);
+					for (const part of parts) lines.push(indent + part);
+				}
+				const control = controls.get(row);
+				if (control) control.detailEnd = lines.length - 1;
+			}
+		}
 	}
 }

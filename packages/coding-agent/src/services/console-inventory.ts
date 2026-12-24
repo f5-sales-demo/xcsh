@@ -13,6 +13,7 @@ import {
 } from "./http-load-balancer-inventory";
 import {
 	ORIGIN_POOL_COLLECTION_PATH,
+	originPoolConfiguration,
 	originPoolOverrideFields,
 	originPoolOverrideValue,
 } from "./origin-pool-inventory";
@@ -241,7 +242,8 @@ export function checkInventoryResponse(status?: number): void {
 		);
 }
 
-type Row = Record<string, unknown>;
+const configuration = Symbol("inventory configuration");
+type Row = Record<string, unknown> & { [configuration]?: Record<string, unknown> };
 
 export function projectConsoleRows(
 	input: readonly Row[],
@@ -271,6 +273,9 @@ export function projectConsoleRows(
 		.sort((a, b) => String(a.name).localeCompare(String(b.name), "en"));
 	return {
 		rows: matches.map(row => query.columns.map(id => clean(row[id], id))),
+		...(matches.some(row => row[configuration]) && {
+			rowConfigurations: matches.map(row => row[configuration] ?? null),
+		}),
 		matched: matches.length,
 		examined: input.length,
 		unclassified: 0,
@@ -300,10 +305,9 @@ export function readConsoleCollection(
 	if (!matchesTenant(body.tenant)) throw new ConsoleInventoryError("failed", "XC returned a different tenant.");
 	const items = body.items ?? [];
 	const route = query.routeId ? byId.get(query.routeId) : undefined;
-	const originPoolColumns =
-		route?.reader?.kind === "collection" && route.reader.path === ORIGIN_POOL_COLLECTION_PATH
-			? query.columns.filter(id => originPoolOverrideFields.has(id))
-			: [];
+	const originPool = route?.reader?.kind === "collection" && route.reader.path === ORIGIN_POOL_COLLECTION_PATH;
+	const originPoolColumns = originPool ? query.columns.filter(id => originPoolOverrideFields.has(id)) : [];
+	const includeConfiguration = originPool && query.columns.includes("name");
 	let specMissing = false;
 	const rows: Row[] = [];
 	const seen = new Set<string>();
@@ -335,10 +339,22 @@ export function readConsoleCollection(
 			createdAt: systemMetadata?.creation_timestamp,
 			modifiedAt: systemMetadata?.modification_timestamp,
 		};
-		if (originPoolColumns.length) {
+		if (originPoolColumns.length || includeConfiguration) {
 			const spec = apiFields(item?.get_spec);
 			if (spec) {
 				for (const column of originPoolColumns) row[column] = originPoolOverrideValue(spec, column);
+				if (includeConfiguration) {
+					row[configuration] = originPoolConfiguration(
+						spec,
+						{
+							description: row.description,
+							disable: row.disabled,
+							labels: metadata?.labels ?? item?.labels,
+							annotations: metadata?.annotations ?? item?.annotations,
+						},
+						scope.secrets ?? [],
+					);
+				}
 			} else {
 				specMissing = true;
 			}

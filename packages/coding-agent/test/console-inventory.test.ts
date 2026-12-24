@@ -1,7 +1,9 @@
 import { expect, it } from "bun:test";
+import { parseSgrMouse } from "@f5-sales-demo/pi-tui";
 import { Settings } from "../src/config/settings";
 import { InventoryCardComponent, inventoryDetails } from "../src/modes/components/inventory-card";
-import { initTheme } from "../src/modes/theme/theme";
+import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
+import { initTheme, theme } from "../src/modes/theme/theme";
 import {
 	consoleInventoryLink,
 	consoleInventoryNamespaceLink,
@@ -312,9 +314,9 @@ it("requests system metadata only when projecting a system metadata column", asy
 	expect((await read(["name", "modifiedAt"])).rows).toEqual([["example", "2030-01-02T03:04:05Z"]]);
 	expect((await read(["name"])).rows).toEqual([["example"]]);
 	expect(requests.map(url => url.search)).toEqual([
-		"?report_fields=system_metadata",
-		"?report_fields=system_metadata",
-		"",
+		"?report_fields=system_metadata&report_fields=get_spec",
+		"?report_fields=system_metadata&report_fields=get_spec",
+		"?report_fields=get_spec",
 	]);
 });
 
@@ -451,6 +453,101 @@ it("shows origin pool overrides per namespace and skips materialized defaults", 
 	expect(JSON.stringify(inline.rows)).not.toContain("fixture-private-key");
 });
 
+it("expands Origin Pool JSON inline with only non-default configuration", async () => {
+	await initTheme();
+	const query = { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name"] };
+	const result = readConsoleCollection(
+		{
+			status: 200,
+			body: {
+				items: [
+					{ name: "z-default", get_spec: { no_tls: {}, loadbalancer_algorithm: "ROUND_ROBIN" } },
+					{
+						name: "a-overridden",
+						disabled: false,
+						metadata: { description: "A fixture pool", annotations: { api_token: "private-fixture-token" } },
+						system_metadata: { uid: "private-fixture-uid", creation_timestamp: "2030-01-02T03:04:00Z" },
+						get_spec: {
+							origin_servers: [
+								{ public_name: { dns_name: "origin.example.test", refresh_interval: 0 }, labels: {} },
+							],
+							port: 8443,
+							no_tls: {},
+							loadbalancer_algorithm: "ROUND_ROBIN",
+							endpoint_selection: "DISTRIBUTED",
+							advanced_options: {
+								no_request_limit_per_connection: {},
+								connection_timeout: 2000,
+								http_idle_timeout: 45000,
+								disable_proxy_protocol: {},
+							},
+						},
+					},
+				],
+			},
+		},
+		query,
+		{ namespace: "demo" },
+		signal,
+	);
+	expect(result.rowConfigurations).toEqual([
+		{
+			metadata: { description: "A fixture pool" },
+			spec: {
+				origin_servers: [{ public_name: { dns_name: "origin.example.test" } }],
+				port: 8443,
+				advanced_options: { http_idle_timeout: 45000 },
+			},
+		},
+		{},
+	]);
+	const viewport = new TranscriptViewport(
+		() => "fixture",
+		() => "ctrl+o",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: false, error: "fixture" }),
+			requestRender() {},
+		},
+	);
+	viewport.addChild(
+		new InventoryCardComponent({
+			...result,
+			query,
+			version: 1,
+			id: "pool-card",
+			scope: "fixture",
+			title: origin.label,
+			breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "demo"),
+			tenant: "fixture",
+		}),
+	);
+	const render = (height = 28) =>
+		viewport.paint(viewport.project(viewport.render(100), height), 0, 100, height).map(Bun.stripANSI);
+	const click = (lines: string[], marker: string) => {
+		const row = lines.findIndex(line => line.includes(marker + " a-overridden"));
+		expect(row).toBeGreaterThan(-1);
+		const col = lines[row]!.indexOf(marker);
+		for (const suffix of ["M", "m"]) {
+			const event = parseSgrMouse("\x1b[<0;" + (col + 1) + ";" + (row + 1) + suffix)!;
+			viewport.routeMouse(event, row, col);
+		}
+	};
+	const collapsed = render();
+	expect(collapsed.join("\n")).not.toContain("origin.example.test");
+	click(collapsed, theme.nav.expand);
+	const expanded = render();
+	const json = expanded.findIndex(line => line.includes('"dns_name": "origin.example.test"'));
+	expect(json).toBeGreaterThan(expanded.findIndex(line => line.includes("a-overridden")));
+	expect(json).toBeLessThan(expanded.findIndex(line => line.includes("z-default")));
+	expect(expanded.join("\n")).not.toMatch(/ROUND_ROBIN|private-fixture|connection_timeout/);
+	click(expanded, theme.nav.collapse);
+	expect(render().join("\n")).not.toContain("origin.example.test");
+	const short = render(8);
+	click(short, theme.nav.expand);
+	expect(render(8).join("\n")).toContain('"spec": {');
+});
+
 it("requests origin pool overrides in the same GET as system metadata", async () => {
 	const requests: URL[] = [];
 	const settings = Settings.isolated({});
@@ -547,7 +644,14 @@ it("aggregates the verified tenant namespaces and marks unavailable reads as par
 		async (namespace, tenant) => {
 			calls.push([namespace, tenant]);
 			if (namespace === "b") throw new Error("fixture denial");
-			return { rows: [["same-name", namespace]], matched: 1, examined: 1, unclassified: 0, incomplete: false };
+			return {
+				rows: [["same-name", namespace]],
+				...(namespace === "a" && { rowConfigurations: [{ spec: { port: 8443 } }] }),
+				matched: 1,
+				examined: 1,
+				unclassified: 0,
+				incomplete: false,
+			};
 		},
 		() => {},
 		signal,
@@ -563,6 +667,7 @@ it("aggregates the verified tenant namespaces and marks unavailable reads as par
 			["same-name", "c"],
 		],
 		rowNamespaces: ["a", "c"],
+		rowConfigurations: [{ spec: { port: 8443 } }, null],
 		examined: 2,
 		matched: 2,
 		unclassified: 0,

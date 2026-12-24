@@ -964,7 +964,7 @@ function renderPathSpec(_domain: string, pathKey: string, spec: OpenAPISpec): st
 	return sections.join("\n");
 }
 
-function resolveSchemaRef(schema: Record<string, unknown>, spec: OpenAPISpec): Record<string, unknown> {
+export function resolveSchemaRef(schema: Record<string, unknown>, spec: OpenAPISpec): Record<string, unknown> {
 	let ref = schema.$ref as string | undefined;
 
 	if (!ref && Array.isArray(schema.allOf)) {

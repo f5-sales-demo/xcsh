@@ -29,6 +29,8 @@ export interface InventoryResults {
 	rows: (string | null)[][];
 	/** Namespace of each aggregate row, aligned with rows even when Namespace is not selected. */
 	rowNamespaces?: string[];
+	/** Sanitized configuration aligned with the projected rows. */
+	rowConfigurations?: (Record<string, unknown> | null)[];
 	matched: number;
 	examined: number;
 	unclassified: number;

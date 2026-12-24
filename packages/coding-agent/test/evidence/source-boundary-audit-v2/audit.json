@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "1491687276c6803eca98b11fd2354458b99315da",
-  "fingerprint": "e90e567fd8352d44294dba8d39ec7b9b890f4dc9cc0b81dad4b19103088d5191",
+  "revision": "f39d82bcde191b614b59cb682b67efee8b7f4d2f",
+  "fingerprint": "dcaf879664e28d73e7f4c423e2972ec2a41544da2307630c498f88b9968ed666",
   "counts": {
     "total": 291,
     "components": 129,
@@ -6329,7 +6329,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "c8435f2b3b245342fe6e1df864e1164031ce5e15b45a2d8bac7994fd005f1a10",
+      "sha256": "8f0d5e5e0ef152b80ba6e100a823acaa65e079f789a0f326708edf665d661e16",
       "exports": [
         "InventoryCardComponent",
         "inventoryDetails"
@@ -8985,7 +8985,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "e41ebcdcdfe633e22181153b10a61a783b744e4832e6f10b13dc253b494afe69",
+      "sha256": "622928a1933155bfa511a7d4281a1e2d0d9374b2bd682fedfca5a8f625e0e4e9",
       "exports": [
         "TranscriptViewport"
       ],
@@ -8996,6 +8996,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/transcript-image-scroll.test.ts",
@@ -20574,6 +20575,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/agent-dashboard.test.ts",
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/debug/log-viewer.test.ts",
         "packages/coding-agent/test/e2e/extension-e2e.test.ts",
