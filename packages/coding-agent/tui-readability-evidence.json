@@ -562,14 +562,14 @@
       "67c9fc23"
     ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "c2803530",
-      "74d10b05",
-      "10968719",
-      "1c880f43",
-      "0e002ac9",
-      "d1c6b698",
-      "6f112b20",
-      "f232c926"
+      "6a0bea5c",
+      "43544779",
+      "0b36e684",
+      "bc3e09ca",
+      "7a3f3f37",
+      "e462f4ca",
+      "74fbf385",
+      "506ca801"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -2411,7 +2411,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
-      "line": 395,
+      "line": 396,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

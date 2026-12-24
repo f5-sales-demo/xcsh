@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d9e6a44351dce21c24092278e99b17abbed75c66",
-  "fingerprint": "2b19a93cbc14fccd7d72e330e4a2fcf3e12ed49630464e5d9bb214207a48527e",
+  "revision": "b46d8ad9179e3b998cdaf67d1ffbb37977fe1cf3",
+  "fingerprint": "98e0cda1329dce7abb888c8b93bd000bfa3ab2aa31e4befc8bdaeef58460a55f",
   "counts": {
     "total": 290,
     "components": 129,
@@ -8956,7 +8956,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "c280353074d10b05109687191c880f430e002ac9d1c6b6986f112b20f232c926",
+      "sha256": "6a0bea5c435447790b36e684bc3e09ca7a3f3f37e462f4ca74fbf385506ca801",
       "exports": [
         "TranscriptViewport"
       ],
@@ -20485,6 +20485,7 @@
         "packages/coding-agent/test/e2e/extension-e2e.test.ts",
         "packages/coding-agent/test/extension-dashboard.test.ts",
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
+        "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
         "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/modes/components/session-selector-mouse.test.ts",
         "packages/coding-agent/test/modes/components/tree-selector-navigation.test.ts",

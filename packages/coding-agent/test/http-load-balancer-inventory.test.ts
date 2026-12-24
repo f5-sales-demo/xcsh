@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { visibleWidth } from "@f5-sales-demo/pi-tui";
+import { parseSgrMouse, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { lookupConsole } from "../src/internal-urls/console-links";
 import { InventoryCardComponent, inventoryDetails } from "../src/modes/components/inventory-card";
 import { InventoryColumnsComponent, inventoryFieldTree } from "../src/modes/components/inventory-columns";
@@ -187,8 +187,23 @@ it("renders narrow and wide cards without the footer and keeps links in coverage
 		"",
 		card.breadcrumbs.join(" › "),
 	]);
-	expect(transcript.focusLink()).toBe(true);
-	expect(transcript.handleLinkKey("\r")).toBe(true);
+	expect(screen[2]).toContain(`\x1b]8;;${card.link}\x07`);
+	const click = (row: number) => {
+		transcript.routeMouse(parseSgrMouse(`\x1b[<0;1;${row + 1}M`)!, row, 0);
+		transcript.routeMouse(parseSgrMouse(`\x1b[<0;1;${row + 1}m`)!, row, 0);
+	};
+	click(2);
+	expect(destinations).toEqual([]);
+	expect(transcript.focusLink()).toBe(false);
+
+	transcript.addChild({
+		invalidate() {},
+		render: () => [`\x1b]8;;${card.link}\x07Transcript link\x1b]8;;\x07`],
+	});
+	const withTranscriptLink = transcript.paint(transcript.project(transcript.render(150), 30), 0, 150, 30);
+	const transcriptLink = withTranscriptLink.findIndex(line => Bun.stripANSI(line) === "Transcript link");
+	expect(transcriptLink).toBeGreaterThan(2);
+	click(transcriptLink);
 	expect(destinations).toEqual([card.link!]);
 	expect(inventoryDetails(card)).toContain(card.link!);
 	expect(inventoryDetails(card)).toContain("Domains: Example.test.");

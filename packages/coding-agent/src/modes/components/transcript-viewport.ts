@@ -12,6 +12,7 @@ import { theme } from "../theme/theme";
 import { isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
+import { InventoryCardComponent } from "./inventory-card";
 import { safeToolText } from "./tool-evidence";
 import { ToolExecutionComponent } from "./tool-execution";
 import {
@@ -473,7 +474,15 @@ export class TranscriptViewport extends DisposableContainer {
 				});
 			};
 			for (const link of this.#projected.rows.get(sourceRow)?.links ?? []) add(link);
-			// Existing console cards render ordinary OSC 8 web links.
+			if (!line.includes("\x1b]8;")) continue;
+			// Inventory titles belong to the terminal on the user's side of the SSH connection.
+			if (
+				this.#projected.spans.some(
+					({ component, start, end }) =>
+						component instanceof InventoryCardComponent && sourceRow >= start && sourceRow < end,
+				)
+			)
+				continue;
 			for (const match of line.matchAll(
 				/\x1b\]8;[^;]*;(https?:\/\/[^\p{Cc}]+)(?:\x07|\x1b\\)(.*?)\x1b\]8;;(?:\x07|\x1b\\)/gu,
 			)) {
