@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { Type } from "@sinclair/typebox";
 import { getBundledModel } from "../src/models";
 import { convertMessages, detectCompat, streamOpenAICompletions } from "../src/providers/openai-completions";
 import type { AssistantMessage, Context, Model, OpenAICompat } from "../src/types";
@@ -61,6 +62,89 @@ function baseContext(): Context {
 }
 
 describe("openai-completions compatibility", () => {
+	it("omits the xcsh intent field on fresh and resumed Flash V2 requests", async () => {
+		const model: Model<"openai-completions"> = {
+			...getBundledModel("openai", "gpt-4o-mini"),
+			id: "abliterated-model-large-flash-v2",
+			provider: "abliteration",
+			baseUrl: "https://api.abliteration.ai/v1",
+			api: "openai-completions",
+		};
+		const systemPrompt =
+			"Use Bash when needed.\n\n<intent-field>\nSet `_i` to the tool intent.\n</intent-field>\n\nKeep the answer concise.";
+		const tools = [
+			{
+				name: "bash",
+				description: "Run the fixture",
+				parameters: Type.Object({ _i: Type.String(), command: Type.String() }),
+			},
+		];
+		const initial: Context = { ...baseContext(), systemPrompt, tools };
+		const assistant: AssistantMessage = {
+			role: "assistant",
+			content: [
+				{
+					type: "toolCall",
+					id: "fixture-call",
+					name: "bash",
+					arguments: { _i: "Inspecting fixture", command: "printf fixture" },
+				},
+			],
+			api: model.api,
+			provider: model.provider,
+			model: model.id,
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "toolUse",
+			timestamp: 1,
+		};
+		const resumed: Context = {
+			...initial,
+			messages: [
+				...initial.messages,
+				assistant,
+				{
+					role: "toolResult",
+					toolCallId: "fixture-call",
+					toolName: "bash",
+					content: [{ type: "text", text: "fixture" }],
+					isError: false,
+					timestamp: 2,
+				},
+			],
+		};
+		const original = JSON.stringify(resumed);
+		const send = async (selected: typeof model, context: Context) => {
+			let payload: unknown;
+			await streamOpenAICompletions(selected, context, {
+				apiKey: "fixture-key",
+				fetch: createMockFetch(["[DONE]"]),
+				onPayload: body => {
+					payload = body;
+				},
+			}).result();
+			expect(payload).toBeDefined();
+			return JSON.stringify(payload);
+		};
+		for (const context of [initial, resumed]) {
+			const wire = await send(model, context);
+			expect(wire).not.toContain('"_i"');
+			expect(wire).not.toContain("Inspecting fixture");
+			expect(wire).not.toContain("<intent-field>");
+			expect(wire).toContain('"required":["command"]');
+			expect(wire).toContain("Keep the answer concise.");
+		}
+		expect(await send(model, resumed)).toContain("printf fixture");
+		expect(await send({ ...model, id: "abliterated-model-large-flash" }, resumed)).toContain("Inspecting fixture");
+		expect(JSON.stringify(resumed)).toBe(original);
+	});
+
 	it("serializes image input for the bundled LiteLLM GPT-5.6 Sol model", () => {
 		const bundled = getBundledModel("litellm", "gpt-5.6-sol");
 		if (bundled.api !== "openai-completions") throw new Error("GPT-5.6 Sol must use Chat Completions");
