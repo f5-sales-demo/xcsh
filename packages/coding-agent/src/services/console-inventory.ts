@@ -129,6 +129,7 @@ const labels: Record<string, string> = {
 	type: "Type",
 	workspace: "Workspace",
 	createdAt: "Created",
+	modifiedAt: "Modification Timestamp",
 	updatedAt: "Updated",
 };
 const fields = (keys: string[]) => keys.map(id => ({ id, label: labels[id]! })) satisfies InventoryField[];
@@ -138,7 +139,15 @@ export function consoleInventoryColumns(route: ConsoleInventoryRoute): Inventory
 		case "http-load-balancers":
 			return [...httpLoadBalancerFields().values()];
 		case "collection": {
-			const columns = fields(["name", "namespace", "description", "creatorId", "createdAt", "disabled"]);
+			const columns = fields([
+				"name",
+				"namespace",
+				"description",
+				"creatorId",
+				"createdAt",
+				"modifiedAt",
+				"disabled",
+			]);
 			return route.reader.path === ORIGIN_POOL_COLLECTION_PATH
 				? [...columns, ...originPoolOverrideFields.values()]
 				: columns;
@@ -314,6 +323,7 @@ export function readConsoleCollection(
 			disabled: metadata?.disable ?? item?.disabled ?? false,
 			creatorId: systemMetadata?.creator_id,
 			createdAt: systemMetadata?.creation_timestamp,
+			modifiedAt: systemMetadata?.modification_timestamp,
 		};
 		if (originPoolColumns.length) {
 			const spec = apiFields(item?.get_spec);

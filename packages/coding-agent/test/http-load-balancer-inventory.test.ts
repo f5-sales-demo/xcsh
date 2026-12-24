@@ -113,6 +113,7 @@ it("derives scoped, searchable leaf columns and a verified WAAP Console link fro
 		"Description",
 		"Creator ID",
 		"Created",
+		"Modification Timestamp",
 	]);
 	expect(fields.size).toBeGreaterThan(100);
 	expect(fields.has("spec.routes[].simple_route.origin_pools[].pool.name")).toBe(true);
@@ -282,14 +283,18 @@ it("projects optional list metadata without scheduling detail reads for absent v
 			{
 				...item("app"),
 				disabled: true,
-				system_metadata: { creator_id: "creator-a", creation_timestamp: "2030-01-02T03:04:05Z" },
+				system_metadata: {
+					creator_id: "creator-a",
+					creation_timestamp: "2030-01-02T03:04:05Z",
+					modification_timestamp: "2030-01-03T09:15:06Z",
+				},
 			},
 			{ ...item("bare"), metadata: { name: "bare", namespace: "demo" } },
 		],
 	});
 	const result = await run(fixture.transport);
-	expect(result.rows[0]?.slice(-3)).toEqual([sentinel, "creator-a", "2030-01-02T03:04:05Z"]);
-	expect(result.rows[1]?.slice(-3)).toEqual([null, null, null]);
+	expect(result.rows[0]?.slice(-4)).toEqual([sentinel, "creator-a", "2030-01-02T03:04:05Z", "2030-01-03T09:15:06Z"]);
+	expect(result.rows[1]?.slice(-4)).toEqual([null, null, null, null]);
 	const disabledColumn = base.columns.indexOf("metadata.disable");
 	expect(result.rows.map(row => row[disabledColumn])).toEqual(["true", "false"]);
 	expect(fixture.reads).toEqual(["collection"]);

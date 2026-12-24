@@ -23,7 +23,10 @@ function inventoryCoverage(card: InventoryCard): string[] {
 
 const value = (cell: string | null | undefined) => (cell == null ? "Unavailable" : cell.trim() ? cell : "—");
 const timestampColumn = (id: string) =>
-	id === "createdAt" || id === "updatedAt" || httpLoadBalancerFields().get(id)?.format === "date-time";
+	id === "createdAt" ||
+	id === "updatedAt" ||
+	id === "modifiedAt" ||
+	httpLoadBalancerFields().get(id)?.format === "date-time";
 
 const isoTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 

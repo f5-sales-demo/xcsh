@@ -53,6 +53,7 @@ const names: Record<string, string> = {
 	"metadata.disable": "Disabled",
 	"system_metadata.creator_id": "Creator ID",
 	"system_metadata.creation_timestamp": "Created",
+	"system_metadata.modification_timestamp": "Modification Timestamp",
 	"spec.default_route_pools[].pool.name": "Origin Pools",
 };
 
@@ -61,6 +62,7 @@ export const OPTIONAL_LIST_METADATA_COLUMNS = [
 	"metadata.description",
 	"system_metadata.creator_id",
 	"system_metadata.creation_timestamp",
+	"system_metadata.modification_timestamp",
 ];
 
 export const DEFAULT_INVENTORY_COLUMNS = [

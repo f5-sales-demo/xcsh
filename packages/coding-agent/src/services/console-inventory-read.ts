@@ -36,7 +36,7 @@ export async function readConsoleInventoryRoute(
 		}
 		case "collection": {
 			const response = await client.readConsoleInventory(route.id, query.namespace, signal, {
-				systemMetadata: query.columns.includes("creatorId") || query.columns.includes("createdAt"),
+				systemMetadata: query.columns.some(id => id === "creatorId" || id === "createdAt" || id === "modifiedAt"),
 				originPoolSpec: query.columns.some(id => originPoolOverrideFields.has(id)),
 			});
 			return readConsoleCollection(response, query, subject, signal);

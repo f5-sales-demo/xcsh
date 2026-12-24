@@ -128,7 +128,7 @@ it("distinguishes empty, denied and malformed collections and marks partial data
 		signal,
 	);
 	expect(rows).toMatchObject({ incomplete: true, matched: 1 });
-	expect(rows.rows[0]?.slice(0, 6)).toEqual(["same", "demo", null, null, null, "false"]);
+	expect(rows.rows[0]?.slice(0, 7)).toEqual(["same", "demo", null, null, null, null, "false"]);
 });
 
 it("shows populated fields and omits the namespace column for a single namespace", async () => {
@@ -140,7 +140,10 @@ it("shows populated fields and omits the namespace column for a single namespace
 			name: "beta",
 			disabled: true,
 			description: "A fixture pool",
-			system_metadata: { creation_timestamp: "2030-01-02T11:04:05.123+08:00" },
+			system_metadata: {
+				creation_timestamp: "2030-01-02T11:04:05.123+08:00",
+				modification_timestamp: "2030-01-02T11:34:59.123+08:00",
+			},
 		},
 	];
 	const results = (filters: typeof query.filters) =>
@@ -159,6 +162,8 @@ it("shows populated fields and omits the namespace column for a single namespace
 	const table = render(new InventoryCardComponent(card));
 	expect(table).not.toContain("Namespace");
 	expect(table).toContain("Disabled");
+	expect(table).toContain("Modification Timestamp");
+	expect(table).toContain("2030-01-02-03:34");
 	expect(table).toMatch(/│ alpha\s*│[^\n]+│ false\s*│/);
 	expect(table).toMatch(/│ beta\s*│[^\n]+│ true\s*│/);
 	for (const value of ["Description", "A fixture pool", "Creator ID", "creator-a", "Created", "2030-01-02-03:04"])
@@ -170,6 +175,7 @@ it("shows populated fields and omits the namespace column for a single namespace
 	expect(filtered).toContain("creator-a");
 	expect(filtered).not.toContain("Description");
 	expect(filtered).not.toContain("Created");
+	expect(filtered).not.toContain("Modification Timestamp");
 	expect(filtered).not.toContain("Disabled");
 
 	const selected = { ...card, query: { ...query, namespaceScope: "selected" as const } };
@@ -270,7 +276,9 @@ it("requests system metadata only when projecting a system metadata column", asy
 			const url = new URL(String(input));
 			requests.push(url);
 			const system_metadata =
-				url.searchParams.get("report_fields") === "system_metadata" ? { creator_id: "fixture-creator" } : undefined;
+				url.searchParams.get("report_fields") === "system_metadata"
+					? { creator_id: "fixture-creator", modification_timestamp: "2030-01-02T03:04:05Z" }
+					: undefined;
 			return Response.json({ items: [{ name: "example", system_metadata }] });
 		},
 	});
@@ -286,8 +294,13 @@ it("requests system metadata only when projecting a system metadata column", asy
 			signal,
 		);
 	expect((await read(["name", "creatorId"])).rows).toEqual([["example", "fixture-creator"]]);
+	expect((await read(["name", "modifiedAt"])).rows).toEqual([["example", "2030-01-02T03:04:05Z"]]);
 	expect((await read(["name"])).rows).toEqual([["example"]]);
-	expect(requests.map(url => url.search)).toEqual(["?report_fields=system_metadata", ""]);
+	expect(requests.map(url => url.search)).toEqual([
+		"?report_fields=system_metadata",
+		"?report_fields=system_metadata",
+		"",
+	]);
 });
 
 it("shows origin pool overrides per namespace and skips materialized defaults", async () => {
@@ -630,7 +643,7 @@ it("returns all sorted rows, including matches beyond the former largest page", 
 		signal,
 	);
 	expect(result.matched).toBe(105);
-	expect(result.rows.map(row => row.slice(0, 6))).toEqual(
-		names.map(name => [name, "demo", null, null, null, "false"]),
+	expect(result.rows.map(row => row.slice(0, 7))).toEqual(
+		names.map(name => [name, "demo", null, null, null, null, "false"]),
 	);
 });
