@@ -606,6 +606,8 @@ const verifiedConfiguration = {
 	text: "This response contains configured values. Live reachability remains unverified. Runtime listener state, health, and DNS resolution require separate observations.",
 } as const;
 
+export const kPrepareOriginPoolPortReview = Symbol("xcsh_api.prepareOriginPoolPortReview");
+
 export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolDetails> {
 	readonly name = "xcsh_api";
 	readonly label = "API";
@@ -1431,6 +1433,25 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 		const review = (result.details as XcshApiToolDetails | undefined)?.mutationProposal;
 		if (!review || review.id !== this.#mutationReview?.id) return;
 		return result.content.find(part => part.type === "text")?.text;
+	}
+
+	/** Prepare the review request when the human explicitly names the pool, namespace, and port. */
+	[kPrepareOriginPoolPortReview](question: string): XcshApiParams | undefined {
+		if (!this.reviewMutations || !this.#canReviewMutation()) return;
+		const match =
+			/^(?:Please )?Change (?:the )?origin pool ([a-z0-9][a-z0-9-]{0,62}) in namespace ([a-z0-9][a-z0-9-]{0,62}) to use port ([1-9][0-9]{0,4})\.?$/i.exec(
+				question.trim(),
+			);
+		if (!match) return;
+		const [, name, namespace, portText] = match;
+		const port = Number(portText);
+		if (port > 65535) return;
+		return {
+			method: "PUT",
+			path: `/api/config/namespaces/${namespace}/origin_pools/${name}`,
+			payload: { spec: { port } },
+			mergeUpdate: true,
+		};
 	}
 
 	#canReviewMutation(): boolean {

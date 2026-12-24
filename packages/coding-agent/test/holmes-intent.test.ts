@@ -221,12 +221,13 @@ test("requires review before a model can change an XC resource", async () => {
 			return last?.content.find(part => part.type === "text")?.text ?? "";
 		};
 		const writes = () => calls.filter(call => call.method === "PUT");
-		const propose = async () => {
-			const text = await send(prompt, request);
+		const propose = async (reviewPrompt = "Prepare the requested port change for review.") => {
+			const text = await send(reviewPrompt, request);
 			const approval = /Approve XC change ([a-f0-9-]{36})/.exec(text);
 			expect(approval).not.toBeNull();
 			expect(text).toContain(`PUT ${server.url.origin}${path}`);
 			expect(text).toContain("8111");
+			if (reviewPrompt === prompt) expect(text).toContain(`"resource_version": "${version}"`);
 			return { phrase: approval![0], id: approval![1] };
 		};
 		const apply = (approval: Awaited<ReturnType<typeof propose>>, extra?: Record<string, unknown>) =>
@@ -234,6 +235,13 @@ test("requires review before a model can change an XC resource", async () => {
 
 		await send("Show origin pool iris in namespace demo.");
 		const readsBeforeReview = calls.filter(call => call.method === "GET").length;
+		const namedReview = await send(prompt, { method: "GET", path });
+		expect(calls.filter(call => call.method === "GET")).toHaveLength(readsBeforeReview);
+		expect(namedReview).toContain(`PUT ${server.url.origin}${path}`);
+		expect(namedReview).toContain("8111");
+		expect(namedReview).toContain("Approve XC change");
+		expect(writes()).toEqual([]);
+
 		let approval = await propose();
 		expect(writes()).toEqual([]);
 		expect(calls.filter(call => call.method === "GET")).toHaveLength(readsBeforeReview);
@@ -272,10 +280,10 @@ test("requires review before a model can change an XC resource", async () => {
 		await apply(approval);
 		expect(writes()).toEqual([]);
 
-		approval = await propose();
+		approval = await propose(prompt);
 		const result = await apply(approval);
 		expect(result).toContain("verified by readback");
-		expect(writes()).toEqual([{ method: "PUT", body: payload }]);
+		expect(writes()).toEqual([{ method: "PUT", body: { ...payload, resource_version: "2" } }]);
 		expect(port).toBe(8111);
 		expect(calls.at(-1)).toEqual({ method: "GET" });
 		await apply(approval);

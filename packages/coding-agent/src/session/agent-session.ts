@@ -269,6 +269,7 @@ import { getLatestTodoPhasesFromEntries, type TodoItem, type TodoPhase } from ".
 import { ToolError } from "../tools/tool-errors";
 import { clampTimeout } from "../tools/tool-timeouts";
 import { guidanceExecutionScope, XC_GUIDANCE_NAME } from "../tools/xc-configuration-guidance";
+import { kPrepareOriginPoolPortReview, type XcshApiTool } from "../tools/xcsh-api";
 import { parseCommandArgs } from "../utils/command-args";
 import { type EditMode, resolveEditMode } from "../utils/edit-mode";
 import { resolveFileDisplayMode } from "../utils/file-display-mode";
@@ -5129,8 +5130,19 @@ export class AgentSession {
 				evidenceOnly && humanQuestion && execution && !tlsReviewRequested
 					? this.#prepareHolmesPortRecap(humanQuestion, branch, execution)
 					: undefined;
-			const nativeRead =
-				humanQuestion && !evidenceOnly && !tlsReviewRequested ? this.#prepareNativeRead(humanQuestion) : undefined;
+			const nativeQuestion = humanQuestion && !evidenceOnly && !tlsReviewRequested ? humanQuestion : undefined;
+			const portReviewTool =
+				nativeQuestion && execution && !options?.beforeAdmission && this.getActiveToolNames().includes("xcsh_api")
+					? (this.getPreparedTool("xcsh_api") as
+							| (AgentTool & Partial<Pick<XcshApiTool, typeof kPrepareOriginPoolPortReview>>)
+							| undefined)
+					: undefined;
+			const portReview = nativeQuestion && portReviewTool?.[kPrepareOriginPoolPortReview]?.(nativeQuestion);
+			const nativeCall = portReview
+				? { name: "xcsh_api", arguments: portReview }
+				: nativeQuestion
+					? this.#prepareNativeRead(nativeQuestion)
+					: undefined;
 			const family = this.#activeModelFamily();
 			const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
 			if (family && !committed) throw new Error("The selected family is unavailable. Review /model.");
@@ -5149,7 +5161,7 @@ export class AgentSession {
 			const definition = family && getModelFamilyDefinition(family.id);
 			let classifierModel: string | undefined;
 			const holmes =
-				humanQuestion && !evidenceOnly && !nativeRead && !tlsReviewRequested && committed
+				humanQuestion && !evidenceOnly && !nativeCall && !tlsReviewRequested && committed
 					? await this.#prepareHolmesIntent(
 							humanQuestion,
 							generation,
@@ -5206,7 +5218,7 @@ export class AgentSession {
 				});
 			}
 			const planned = holmes?.plan.reads ?? [];
-			const prepared = nativeRead ? [nativeRead] : planned;
+			const prepared = nativeCall ? [nativeCall] : planned;
 
 			// Classified F5 XC API/schema intent is discovered locally before any
 			// compaction or provider inference. A QMD/index error is deliberately
@@ -5277,7 +5289,7 @@ export class AgentSession {
 
 			// Check if we need to compact before sending (catches aborted responses)
 			const lastAssistant = this.#findLastAssistantMessage();
-			if (lastAssistant && !options?.skipCompactionCheck && !tlsReviewRequested && !nativeRead) {
+			if (lastAssistant && !options?.skipCompactionCheck && !tlsReviewRequested && !nativeCall) {
 				await this.#checkCompaction(lastAssistant, false);
 			}
 
@@ -5427,8 +5439,13 @@ export class AgentSession {
 				}
 				const choice = { type: "function", name: calls[0].name } as const;
 				const register = this.#registerHolmesRead.bind(this);
+				const portReviewCurrent = () =>
+					!portReview ||
+					(execution &&
+						this.getPreparedTool("xcsh_api") === portReviewTool &&
+						isUnchangedConsoleExecution(this.settings, execution));
 				const choices = (function* () {
-					if (!holmes || holmes.isCurrent()) yield choice;
+					if ((!holmes || holmes.isCurrent()) && portReviewCurrent()) yield choice;
 					if (holmes?.isCurrent() && dependentRead) {
 						const call: ToolCall = {
 							type: "toolCall",
@@ -5470,7 +5487,7 @@ export class AgentSession {
 									return clarificationText;
 								}
 							: undefined;
-			const preparedCallsOnChat = nativeRead?.name === "tls_audit" || nativeRead?.name === "xcsh_api";
+			const preparedCallsOnChat = nativeCall?.name === "tls_audit" || nativeCall?.name === "xcsh_api";
 			const agentPromptOptions =
 				preparedResponse ||
 				tlsReview ||
