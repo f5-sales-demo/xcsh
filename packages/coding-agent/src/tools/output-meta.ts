@@ -472,7 +472,7 @@ async function spillLargeResultToArtifact(
 	const existingMeta: OutputMeta | undefined = result.details?.meta;
 	if (existingMeta?.truncation?.artifactId) return result;
 	if (toolName === "xcsh_api" && (result.details?.securityEvents || result.details?.securityMetrics)) return result;
-	// IAM pages are already bounded and must remain valid JSON for model follow-ups.
+	// IAM reports remain complete in the local journal and structured clients.
 	if (toolName === "xcsh_iam" && result.details?.schemaVersion === 1) return result;
 
 	// Measure total text content

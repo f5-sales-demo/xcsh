@@ -1,12 +1,13 @@
 import type { AgentTool, AgentToolResult } from "@f5-sales-demo/pi-agent-core";
 import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import { type ConsoleLink, consoleContext, lookupConsole } from "../internal-urls/console-links";
+import { consoleContext, lookupConsole } from "../internal-urls/console-links";
 import iamDescription from "../prompts/tools/xcsh-iam.md" with { type: "text" };
 import { XCSH_CONTEXT_NAME } from "../services/xcsh-env";
-import { type IamQuery, type IamReport, readIamReport, validateIamQuery } from "../services/xcsh-iam";
+import { type IamQuery, type IamToolReport, readIamReport, reuseIamList, validateIamQuery } from "../services/xcsh-iam";
 import { iamCollectionNames, iamCollections } from "../services/xcsh-iam-paths";
 import { xcshRequestScope } from "../services/xcsh-request-scope";
+import { findIamReport, IAM_TOOL, iamBinding, isIamFollowUp } from "../session/xcsh-iam-intent";
 import type { ToolSession } from "./index";
 import { XcshApiTool } from "./xcsh-api";
 
@@ -30,48 +31,36 @@ const schema = Type.Object(
 				{ additionalProperties: false },
 			),
 		),
-		page: Type.Optional(Type.Integer({ minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / 100) })),
-		pageSize: Type.Optional(Type.Union([Type.Literal(10), Type.Literal(50), Type.Literal(100)])),
 		contextName: Type.Optional(inputText),
 	},
 	{ additionalProperties: false },
 );
 
-export type IamToolReport = IamReport & { consoleLinks: ConsoleLink[] };
+export { type IamToolReport, isIamToolReport } from "../services/xcsh-iam";
 export type IamToolResult = AgentToolResult<IamToolReport | undefined> & { isError?: boolean };
-
-export function isIamToolReport(value: unknown): value is IamToolReport {
-	if (!value || typeof value !== "object") return false;
-	const report = value as Partial<IamToolReport>;
-	return (
-		report.schemaVersion === 1 &&
-		!!report.scope &&
-		!!report.counts &&
-		(report.collection === undefined || Object.hasOwn(iamCollections, report.collection)) &&
-		Array.isArray(report.rows) &&
-		Array.isArray(report.warnings) &&
-		Array.isArray(report.consoleLinks)
-	);
-}
 
 function failure(message: string): IamToolResult {
 	return { content: [{ type: "text", text: message }], details: undefined, isError: true };
 }
 
 export class XcshIamTool implements AgentTool<typeof schema, IamToolReport | undefined> {
-	readonly name = "xcsh_iam";
+	readonly name = IAM_TOOL;
 	readonly label = "IAM";
 	readonly description = iamDescription.trim();
 	readonly parameters = schema;
 	readonly strict = false;
+	// Keep older arguments visible to execute so it can return a specific migration error.
+	readonly lenientArgValidation = true;
 	readonly concurrency = "exclusive";
 	readonly #api: XcshApiTool;
 
-	constructor(session: ToolSession) {
+	constructor(private readonly session: ToolSession) {
 		this.#api = new XcshApiTool(session);
 	}
 
 	async execute(_id: string, params: IamQuery, signal?: AbortSignal): Promise<IamToolResult> {
+		if (params && typeof params === "object" && ("page" in params || "pageSize" in params))
+			return failure("IAM reports now return all matches. Omit page and pageSize.");
 		if (!Value.Check(schema, params)) return failure("Provide a read-only IAM action and supported arguments.");
 		const issue = validateIamQuery(params);
 		if (issue) return failure(issue);
@@ -84,6 +73,21 @@ export class XcshIamTool implements AgentTool<typeof schema, IamToolReport | und
 						contextName:
 							snapshot.authority === "context" ? (snapshot.environment[XCSH_CONTEXT_NAME] ?? null) : null,
 					};
+					const binding = iamBinding(snapshot);
+					if (binding && isIamFollowUp(this.session.getActiveHumanQuestion?.() ?? "")) {
+						const previous = findIamReport(this.session.getSessionManager?.().getBranch() ?? [], binding);
+						const reused = previous && reuseIamList(previous, params);
+						if (reused) return reused;
+						if (
+							previous?.action === "show" &&
+							params.action === "show" &&
+							previous.lookup === "found" &&
+							previous.completeness === "complete" &&
+							previous.collection === params.collection &&
+							previous.rows[0]?.name === params.name
+						)
+							return { ...previous, reused: true };
+					}
 					const report = await readIamReport(params, scope, get, signal);
 					const context = consoleContext(snapshot);
 					const collections = report.collection ? [report.collection] : iamCollectionNames;
@@ -91,7 +95,7 @@ export class XcshIamTool implements AgentTool<typeof schema, IamToolReport | und
 						collection =>
 							lookupConsole(context, { action: "link", query: iamCollections[collection].route }).links,
 					);
-					return { ...report, consoleLinks };
+					return { ...report, consoleLinks, binding };
 				},
 				signal,
 			);

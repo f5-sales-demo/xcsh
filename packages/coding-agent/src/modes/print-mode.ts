@@ -14,6 +14,8 @@ import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import { finalAnswerText } from "../session/final-answer";
 import { inventoryCard } from "../session/http-load-balancer-inventory";
 import type { SessionHeader } from "../session/session-manager";
+import { IAM_TOOL } from "../session/xcsh-iam-intent";
+import { formatIamReportText } from "../tools/xcsh-iam-renderer";
 import { inventoryDetails } from "./components/inventory-card";
 
 /**
@@ -207,6 +209,10 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 	// Always subscribe to enable session persistence via _handleAgentEvent
 	session.subscribe(event => {
 		if (event.type === "tool_execution_start") toolCalls++;
+		if (mode === "text" && event.type === "tool_execution_end" && event.toolName === IAM_TOOL) {
+			const text = formatIamReportText(event.result, process.stdout.columns || 120);
+			if (text) writeOutput(`${text}\n`);
+		}
 		if (
 			mode === "text" &&
 			event.type === "message_start" &&
@@ -279,7 +285,13 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 		[AI_ASSISTANT_TRANSCRIPT_TYPE, INVENTORY_TRANSCRIPT].includes(lastMessage.customType)
 			? lastMessage
 			: undefined;
+	const iamFailure =
+		assistantMsg?.preparedAnswerFor === IAM_TOOL &&
+		state.messages
+			.slice(state.messages.findLastIndex(message => message.role === "user"))
+			.some(message => message.role === "toolResult" && message.toolName === IAM_TOOL && message.isError);
 	const failed =
+		iamFailure ||
 		missingRequiredToolCall ||
 		assistantMsg?.stopReason === "error" ||
 		assistantMsg?.stopReason === "aborted" ||
@@ -291,7 +303,7 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 		writeOutput(`${direct.content}\n`);
 	} else if (mode === "text" && assistantMsg) {
 		if (failed) {
-			if (!missingRequiredToolCall)
+			if (!missingRequiredToolCall && !iamFailure)
 				process.stderr.write(`${assistantMsg.errorMessage || `Request ${assistantMsg.stopReason}`}\n`);
 		} else {
 			const text = finalAnswerText(assistantMsg);
