@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "db0ccc7019f0721415e0623d8f6a95915d5a9254",
-  "fingerprint": "ddeff5aa7913973da0dfbfcb6260cfea24d93e3b4a0d1e2e5919ce8daa78ca05",
+  "revision": "4e5362caba8f5d4f34be25728af3e3ebc11c1244",
+  "fingerprint": "c82fc5f0ff4a8deaa7579e9999e815ca0cdf152cb478c64bd270ea46d851e534",
   "counts": {
     "total": 290,
     "components": 129,
@@ -4532,7 +4532,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "2eaa5cc33bb89ee1f944de096c0617751a42590015f8b2fb66a91b0367b79eda",
+      "sha256": "257e36e4ef2af8d6c527807ab5d6d1614c59628fa878bb359969e90ec91e661a",
       "exports": [
         "AssistantMessageComponent",
         "shouldHideThinkingBlock"
@@ -14380,6 +14380,7 @@
         "packages/coding-agent/test/mermaid-renderer.test.ts",
         "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
+        "packages/coding-agent/test/modes/components/assistant-message-outcomes.test.ts",
         "packages/coding-agent/test/modes/components/session-selector-readability.test.ts",
         "packages/coding-agent/test/modes/controllers/btw-controller.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-compact.test.ts",
