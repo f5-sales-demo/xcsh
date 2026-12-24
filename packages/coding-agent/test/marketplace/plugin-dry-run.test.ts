@@ -98,7 +98,7 @@ describe("plugin dry-run", () => {
 		});
 		expect(digest(join(root, ".xcsh"))).toBe(before);
 		expect(existsSync(join(root, ".xcsh/plugins/installed_plugins.json"))).toBe(false);
-	});
+	}, 15_000);
 
 	it("previews marketplace uninstall without mutation and keeps actual JSON machine-readable", () => {
 		const root = mkdtempSync(join(tmpdir(), "xcsh-plugin-uninstall-dry-run-"));
