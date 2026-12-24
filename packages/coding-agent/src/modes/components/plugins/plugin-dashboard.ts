@@ -14,12 +14,20 @@ import {
 	MarketplaceManager,
 	resolvePluginDependencyPlan,
 } from "../../../extensibility/plugins/marketplace";
+import {
+	executePluginUpgradeBatch,
+	type PluginUpgradeOutcome,
+	preparePluginUpgradeBatch,
+	type ReviewedPluginUpgrade,
+	StalePluginUpgradeError,
+} from "../../../extensibility/plugins/marketplace/batch-upgrade";
 import type { MarketplaceCatalog } from "../../../extensibility/plugins/marketplace/types";
 import { formatSetupCommand } from "../../../integrations/setup";
 import { theme } from "../../theme/theme";
 import { type ActionReview, executeReviewedAction, StaleActionReviewError } from "../reviewed-action";
 import {
 	matchesSelectorKey,
+	SelectorDetailPager,
 	type SelectorFrameLine,
 	selectorFrame,
 	selectorFrameContentWidth,
@@ -35,7 +43,7 @@ import type {
 	PluginTabId,
 } from "./types";
 
-type View = "browse" | "details" | "bulk-review";
+type View = "browse" | "details" | "bulk-review" | "upgrade-review" | "upgrade-results";
 
 const UPGRADE_PLUGIN = "Upgrade plugin";
 
@@ -64,6 +72,8 @@ const EMPTY_OPERATIONS: PluginDashboardOperations = {
 	remove: async () => {},
 	setEnabled: async () => {},
 	upgrade: async () => {},
+	prepareUpgradeAll: async () => [],
+	upgradeAll: async () => ({ outcomes: [], changed: false }),
 	installRecommended: async plugins => ({
 		installed: plugins.length,
 		failed: 0,
@@ -217,6 +227,10 @@ export class PluginDashboard extends Container {
 	#actionIndex = 0;
 	#detailOffset = 0;
 	#operationInFlight = false;
+	#upgradeReview: ReviewedPluginUpgrade[] = [];
+	#upgradeReviewShown = false;
+	#upgradeOutcomes: PluginUpgradeOutcome[] = [];
+	#upgradePager = new SelectorDetailPager();
 	#refreshGeneration = 0;
 	#closed = false;
 	#feedback?: Feedback;
@@ -387,6 +401,17 @@ export class PluginDashboard extends Container {
 						),
 				});
 			},
+			prepareUpgradeAll: plugins =>
+				preparePluginUpgradeBatch(
+					manager,
+					plugins.map(plugin => ({
+						pluginId: plugin.id,
+						scope: plugin.scope ?? "user",
+						from: plugin.version!,
+						to: plugin.updateVersion!,
+					})),
+				),
+			upgradeAll: (targets, progress) => executePluginUpgradeBatch(manager, targets, progress),
 			installRecommended: async plugins => {
 				let installed = 0;
 				const marketplaces = [
@@ -439,15 +464,23 @@ export class PluginDashboard extends Container {
 	}
 
 	#selectedPlugin(): DashboardPlugin | null {
-		return this.#state.searchFiltered[this.#state.selectedIndex] ?? null;
+		return this.#state.searchFiltered[this.#state.selectedIndex - Number(this.#hasUpgradeAll())] ?? null;
 	}
 
 	#hasBulkAction(): boolean {
 		return this.#activeTabId() === "recommended" && this.#state.searchFiltered.length > 0 && !this.#state.searchQuery;
 	}
 
+	#hasUpgradeAll(): boolean {
+		return this.#activeTabId() === "updates" && this.#state.tabFiltered.some(canUpgrade);
+	}
+
+	#upgradeAllSelected(): boolean {
+		return this.#hasUpgradeAll() && this.#state.selectedIndex === 0;
+	}
+
 	#choiceCount(): number {
-		return this.#state.searchFiltered.length + (this.#hasBulkAction() ? 1 : 0);
+		return this.#state.searchFiltered.length + Number(this.#hasBulkAction() || this.#hasUpgradeAll());
 	}
 
 	#bulkSelected(): boolean {
@@ -460,7 +493,7 @@ export class PluginDashboard extends Container {
 		this.#state.searchFiltered = applySearch(this.#state.tabFiltered, this.#state.searchQuery);
 		if (selectionKey) {
 			const index = this.#state.searchFiltered.findIndex(item => pluginSelectionKey(item) === selectionKey);
-			if (index >= 0) this.#state.selectedIndex = index;
+			if (index >= 0) this.#state.selectedIndex = index + Number(this.#hasUpgradeAll());
 		}
 		this.#clampSelection();
 	}
@@ -574,6 +607,10 @@ export class PluginDashboard extends Container {
 	}
 
 	#openDetails(selectedAction?: string): void {
+		if (this.#upgradeAllSelected()) {
+			if (!this.#state.loading) void this.#openUpgradeReview();
+			return;
+		}
 		if (this.#bulkSelected()) {
 			this.#view = "bulk-review";
 			this.#actionIndex = 0;
@@ -648,6 +685,78 @@ export class PluginDashboard extends Container {
 				message: `${label} failed for ${identity}: ${error instanceof Error ? error.message : String(error)}. Retry the action.`,
 			};
 		} finally {
+			this.#operationInFlight = false;
+			this.#requestRender();
+		}
+	}
+
+	async #openUpgradeReview(): Promise<void> {
+		const targets = this.#state.tabFiltered.filter(canUpgrade);
+		this.#operationInFlight = true;
+		this.#feedback = { kind: "progress", message: "Preparing plugin upgrade review…" };
+		this.#requestRender();
+		try {
+			this.#upgradeReview = await this.#operations.prepareUpgradeAll(targets);
+			if (!this.#upgradeReview.length) throw new StaleActionReviewError();
+			this.#upgradePager.reset();
+			this.#upgradeReviewShown = false;
+			this.#view = "upgrade-review";
+			this.#feedback = undefined;
+		} catch (error) {
+			await this.#handleUpgradeError(error);
+		} finally {
+			this.#operationInFlight = false;
+			this.#requestRender();
+		}
+	}
+
+	async #handleUpgradeError(error: unknown): Promise<void> {
+		this.#view = "browse";
+		if (error instanceof StalePluginUpgradeError || error instanceof StaleActionReviewError) {
+			try {
+				this.#replacePlugins(await this.#operations.load());
+			} catch {
+				// Keep the stale review message visible.
+			}
+		}
+		this.#feedback = {
+			kind: "failure",
+			message: `Batch upgrade · ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
+
+	async #runUpgradeAll(): Promise<void> {
+		if (!this.#upgradeReviewShown || this.#operationInFlight) return;
+		this.#operationInFlight = true;
+		const progress = (message: string) => {
+			this.#feedback = { kind: "progress", message };
+			this.#requestRender();
+		};
+		progress("Confirming plugin upgrades…");
+		try {
+			const result = await this.#operations.upgradeAll(this.#upgradeReview, progress);
+			this.#upgradeOutcomes = result.outcomes;
+			const warnings: string[] = [];
+			if (result.changed) {
+				progress("Reloading plugin contributions…");
+				try {
+					await this.onReloadContributions?.();
+				} catch {
+					warnings.push("Contribution reload failed. Restart to load the installed versions.");
+				}
+			}
+			try {
+				this.#replacePlugins(await this.#operations.load());
+			} catch {
+				warnings.push("Plugin status refresh failed. Ctrl+R: retry from Updates.");
+			}
+			this.#feedback = warnings.length ? { kind: "warning", message: warnings.join(" ") } : undefined;
+			this.#upgradePager.reset();
+			this.#view = "upgrade-results";
+		} catch (error) {
+			await this.#handleUpgradeError(error);
+		} finally {
+			this.#upgradeReview = [];
 			this.#operationInFlight = false;
 			this.#requestRender();
 		}
@@ -1053,6 +1162,20 @@ export class PluginDashboard extends Container {
 		const body: SelectorFrameLine[] = [];
 		let selectedBodyIndex: number | undefined;
 		if (wide) body.push(selectorRow(["Plugin", "Status", "Scope"], [inner - 33, 18, 9], false, "muted"));
+		const upgradeAll = this.#hasUpgradeAll();
+		if (upgradeAll) {
+			const count = this.#state.tabFiltered.filter(canUpgrade).length;
+			const countLabel = count === 1 ? "1 installation" : `${count} installations`;
+			const selected = this.#upgradeAllSelected();
+			if (selected) selectedBodyIndex = body.length;
+			body.push(
+				selectorRow(
+					wide ? ["Upgrade all plugins…", countLabel, ""] : [`Upgrade all plugins… (${count})`],
+					wide ? [inner - 33, 18, 9] : [inner - 2],
+					selected,
+				),
+			);
+		}
 		for (let index = 0; index < this.#state.searchFiltered.length; index++) {
 			const plugin = this.#state.searchFiltered[index]!;
 			const baseName = plugin.displayName || plugin.name;
@@ -1064,7 +1187,7 @@ export class PluginDashboard extends Container {
 			const listName = this.#reviewsUpgradeOnEnter(plugin)
 				? `${name} · ${plugin.version ?? "unknown"} → ${plugin.updateVersion ?? "latest"}`
 				: name;
-			const selected = index === this.#state.selectedIndex;
+			const selected = index + Number(upgradeAll) === this.#state.selectedIndex;
 			if (selected) selectedBodyIndex = body.length;
 			body.push(
 				selectorRow(
@@ -1088,7 +1211,7 @@ export class PluginDashboard extends Container {
 				),
 			);
 		}
-		if (!body.length || (wide && body.length === 1)) body.push(selectorProse(this.#emptyMessage()));
+		if (!this.#state.searchFiltered.length) body.push(selectorProse(this.#emptyMessage()));
 		return { body, selectedBodyIndex };
 	}
 
@@ -1143,9 +1266,11 @@ export class PluginDashboard extends Container {
 								: []),
 							selected.description ?? "",
 						]
-					: this.#bulkSelected()
-						? ["Review every recommended plugin and its prerequisite effects before installation."]
-						: []),
+					: this.#upgradeAllSelected()
+						? ["Enter: Review upgrades for every installation in Updates"]
+						: this.#bulkSelected()
+							? ["Review every recommended plugin and its prerequisite effects before installation."]
+							: []),
 				...(this.#state.warning ? [theme.fg("warning", this.#state.warning)] : []),
 				...(this.#state.loading && !feedback ? [theme.fg("contentAccent", "Loading plugin information…")] : []),
 				...(this.#state.loadError ? [theme.fg("error", `Unavailable: ${this.#state.loadError}`)] : []),
@@ -1157,7 +1282,7 @@ export class PluginDashboard extends Container {
 				"",
 				[
 					...this.#renderTabs(wide),
-					`${this.#searchInput.focused ? "Editing search · ↑/↓ for results" : "Search plugins"} (${this.#state.searchFiltered.length ? this.#state.selectedIndex + 1 : 0}/${this.#state.searchFiltered.length})`,
+					`${this.#searchInput.focused ? "Editing search · ↑/↓ for results" : "Search plugins"} (${selected ? this.#state.selectedIndex + 1 - Number(this.#hasUpgradeAll()) : 0}/${this.#state.searchFiltered.length})`,
 					...this.#searchInput.render(inner),
 				],
 				body,
@@ -1166,7 +1291,7 @@ export class PluginDashboard extends Container {
 					"←/→ or Tab to switch filters",
 					`F2: Details · Ctrl+R: ${this.#state.loadError || this.#state.warning ? "retry" : "refresh"} · Esc: ${this.#state.searchQuery ? "clear search" : "back"}`,
 				],
-				{ selectedBodyIndex, stickyBodyRows: wide ? 1 : 0, minimumDetailRows: 1 },
+				{ selectedBodyIndex, stickyBodyRows: Number(wide) + Number(this.#hasUpgradeAll()), minimumDetailRows: 1 },
 			);
 		}
 
@@ -1189,6 +1314,42 @@ export class PluginDashboard extends Container {
 				],
 				["Esc: back"],
 				{ selectedBodyIndex: 0 },
+			);
+		}
+
+		if (this.#view === "upgrade-review" || this.#view === "upgrade-results") {
+			const reviewing = this.#view === "upgrade-review";
+			const labels = { upgraded: "Upgraded", failed: "Failed", skipped: "Skipped", current: "Already current" };
+			const details = reviewing
+				? this.#upgradeReview.flatMap(target => [
+						`${target.pluginId} · ${target.scope} scope · ${target.from} → ${target.to}`,
+						...(target.plan.error
+							? [`Dependency plan unavailable · ${target.plan.error}`]
+							: target.dependencies.length
+								? target.dependencies
+								: ["No dependency changes"]),
+					])
+				: this.#upgradeOutcomes.map(
+						({ target, status, message }) =>
+							`${labels[status]} · ${target.pluginId} · ${target.scope} scope · ${target.from} → ${target.to}${message ? ` · ${message}` : ""}`,
+					);
+			const footer = reviewing ? ["Enter: Upgrade all", "Esc: cancel"] : ["Enter / Esc: Updates"];
+			const content = [...(feedback ? [feedback] : []), ...details];
+			if (reviewing) content.push("Setup can be completed from plugin details after the upgrade.");
+			const controls = footer.flatMap(line => wrapTextWithAnsi(line, inner)).length;
+			const capacity = Math.max(1, rows - controls - (reviewing ? 7 : 5));
+			const page = this.#upgradePager.render(content, inner, capacity);
+			const paging = this.#upgradePager.pagingHint("↑/↓ or PgUp/PgDn");
+			if (reviewing) this.#upgradeReviewShown = true;
+			return selectorFrame(
+				width,
+				rows,
+				reviewing ? "Review plugin upgrades" : "Plugin upgrade results",
+				reviewing ? `${this.#upgradeReview.length} installations` : "",
+				[],
+				[],
+				page,
+				[...footer, ...paging],
 			);
 		}
 
@@ -1303,6 +1464,22 @@ export class PluginDashboard extends Container {
 					this.#requestRender();
 				}
 			}
+			return;
+		}
+
+		if (this.#view === "upgrade-review" || this.#view === "upgrade-results") {
+			if (matchesKey(data, "escape") || (this.#view === "upgrade-results" && matchesSelectorKey(data, "confirm"))) {
+				this.#view = "browse";
+				this.#upgradeReview = [];
+				this.#upgradeOutcomes = [];
+				this.#feedback = undefined;
+			} else if (matchesSelectorKey(data, "confirm")) void this.#runUpgradeAll();
+			else if (!this.#upgradePager.handleInput(data)) {
+				if (matchesSelectorKey(data, "up")) this.#upgradePager.page(-1);
+				else if (matchesSelectorKey(data, "down")) this.#upgradePager.page(1);
+				else return;
+			}
+			this.#requestRender();
 			return;
 		}
 

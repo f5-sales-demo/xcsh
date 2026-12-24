@@ -66,6 +66,15 @@ export interface MarketplaceManagerOptions {
 	includeBuiltinMarketplace?: boolean;
 }
 
+interface InstallReview {
+	validate: (
+		marketplace: MarketplaceRegistryEntry,
+		catalog: MarketplaceCatalog,
+		installed: InstalledPluginsRegistry["plugins"],
+	) => void;
+	record: (installed: ReadonlyMap<string, InstalledPluginEntry>) => void;
+}
+
 export interface PluginUpdate {
 	pluginId: string;
 	scope: "user" | "project";
@@ -421,7 +430,7 @@ export class MarketplaceManager {
 						error: String(error),
 					});
 					result.failed.push(name);
-					catalog = await this.#readCatalog(marketplace).catch(() => undefined);
+					catalog = await this.readMarketplaceCatalog(marketplace).catch(() => undefined);
 				}
 
 				for (const plugin of catalog?.plugins ?? []) result.plugins.push({ marketplace: name, plugin });
@@ -443,7 +452,7 @@ export class MarketplaceManager {
 				throw new Error(`Marketplace "${marketplace}" not found`);
 			}
 			if (!entry.enabled) return [];
-			const catalog = await this.#readCatalog(entry);
+			const catalog = await this.readMarketplaceCatalog(entry);
 			return catalog.plugins;
 		}
 
@@ -451,7 +460,7 @@ export class MarketplaceManager {
 		for (const entry of reg.marketplaces) {
 			if (!entry.enabled) continue;
 			try {
-				const catalog = await this.#readCatalog(entry);
+				const catalog = await this.readMarketplaceCatalog(entry);
 				all.push(...catalog.plugins);
 			} catch (error) {
 				logger.debug("Skipping unavailable marketplace catalog", {
@@ -476,7 +485,7 @@ export class MarketplaceManager {
 		const marketplaces = await this.#readMarketplacesRegistry();
 		const entry = getMarketplaceEntry(marketplaces, marketplace);
 		if (!entry) throw new Error(`Marketplace "${marketplace}" not found`);
-		return resolvePluginDependencyPlan(await this.#readCatalog(entry), name, scope);
+		return resolvePluginDependencyPlan(await this.readMarketplaceCatalog(entry), name, scope);
 	}
 
 	// ── Install / uninstall ───────────────────────────────────────────────────
@@ -488,13 +497,14 @@ export class MarketplaceManager {
 			force?: boolean;
 			scope?: "user" | "project";
 			validateCatalog?: (catalog: MarketplaceCatalog) => void;
+			review?: InstallReview;
 		},
 	): Promise<InstalledPluginEntry> {
 		const scope = options?.scope ?? "user";
 		const marketplaces = await this.#readMarketplacesRegistry();
 		const entry = getMarketplaceEntry(marketplaces, marketplace);
 		if (!entry) throw new Error(`Marketplace "${marketplace}" not found`);
-		const catalog = await this.#readCatalog(entry);
+		const catalog = await this.readMarketplaceCatalog(entry);
 		options?.validateCatalog?.(catalog);
 		const plan = resolvePluginDependencyNames(catalog, name);
 		for (const pluginName of plan)
@@ -502,7 +512,8 @@ export class MarketplaceManager {
 		const retainReplacedCache = entry.sourceType === "local";
 		const registryPath = this.#registryPath(scope);
 		const before = await readInstalledPluginsRegistry(registryPath);
-		const staged: InstalledPluginEntry[] = [];
+		options?.review?.validate(entry, catalog, before.plugins);
+		const staged = new Map<string, InstalledPluginEntry>();
 		let result: InstalledPluginEntry | undefined;
 		try {
 			for (const pluginName of plan) {
@@ -513,12 +524,12 @@ export class MarketplaceManager {
 					enable: pluginName !== name,
 					cleanupExisting: false,
 				});
-				staged.push(result);
+				staged.set(buildPluginId(pluginName, marketplace), result);
 			}
 		} catch (error) {
 			await writeInstalledPluginsRegistry(registryPath, before);
 			const referenced = collectReferencedPaths(...(await this.#readInstalledRegistries()));
-			for (const stagedEntry of staged) {
+			for (const stagedEntry of staged.values()) {
 				if (!referenced.has(stagedEntry.installPath)) {
 					await fs.rm(stagedEntry.installPath, {
 						recursive: true,
@@ -530,6 +541,7 @@ export class MarketplaceManager {
 			throw error;
 		}
 		if (!result) throw new Error(`Plugin "${name}" not found in marketplace "${marketplace}"`);
+		options?.review?.record(staged);
 		const referenced = collectReferencedPaths(...(await this.#readInstalledRegistries()));
 		for (const pluginName of plan) {
 			const pluginId = buildPluginId(pluginName, marketplace);
@@ -1012,7 +1024,7 @@ export class MarketplaceManager {
 					catalogVersion = catalogs.get(mktEntry.name)?.plugins.find(p => p.name === parsed.name)?.version;
 				} else {
 					try {
-						const catalog = await this.#readCatalog(mktEntry);
+						const catalog = await this.readMarketplaceCatalog(mktEntry);
 						catalogVersion = catalog.plugins.find(p => p.name === parsed.name)?.version;
 					} catch {
 						continue;
@@ -1047,7 +1059,7 @@ export class MarketplaceManager {
 	async upgradePlugin(
 		pluginId: string,
 		scope?: "user" | "project",
-		opts?: { refresh?: boolean; validateCatalog?: (catalog: MarketplaceCatalog) => void },
+		opts?: { refresh?: boolean; validateCatalog?: (catalog: MarketplaceCatalog) => void; review?: InstallReview },
 	): Promise<InstalledPluginEntry> {
 		if (opts?.refresh) await this.refreshMarketplaces();
 		const parsed = parsePluginId(pluginId);
@@ -1084,6 +1096,7 @@ export class MarketplaceManager {
 			force: true,
 			scope: resolvedScope,
 			validateCatalog: opts?.validateCatalog,
+			review: opts?.review,
 		});
 	}
 
@@ -1172,7 +1185,7 @@ export class MarketplaceManager {
 		const marketplaces = await this.#readMarketplacesRegistry();
 		const marketplace = getMarketplaceEntry(marketplaces, target.marketplace);
 		if (!marketplace) return;
-		const catalog = await this.#readCatalog(marketplace);
+		const catalog = await this.readMarketplaceCatalog(marketplace);
 		for (const plugin of catalog.plugins) {
 			if (!plugin.lifecycle.pluginDependencies.includes(target.name)) continue;
 			const dependentId = buildPluginId(plugin.name, target.marketplace);
@@ -1205,7 +1218,7 @@ export class MarketplaceManager {
 		};
 	}
 
-	async #readCatalog(entry: MarketplaceRegistryEntry): Promise<MarketplaceCatalog> {
+	async readMarketplaceCatalog(entry: MarketplaceRegistryEntry): Promise<MarketplaceCatalog> {
 		try {
 			const content = await Bun.file(entry.catalogPath).text();
 			return parseMarketplaceCatalog(content, entry.catalogPath);

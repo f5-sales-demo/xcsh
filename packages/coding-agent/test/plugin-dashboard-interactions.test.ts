@@ -420,6 +420,7 @@ describe("PluginDashboard interaction contract", () => {
 			const setup = vi.fn();
 			const reload = vi.fn();
 			const dashboard = create([item, otherScope], "updates", { upgrade, load: async () => [current, otherScope] });
+			dashboard.handleInput("\x1b[B");
 			dashboard.onSetup = setup;
 			dashboard.onReloadContributions = reload;
 			expect(text(dashboard)).toContain("Enter: Review upgrade");
@@ -449,6 +450,114 @@ describe("PluginDashboard interaction contract", () => {
 			expect(text(dashboard)).toContain(`2.0.0 · ${item.enabled ? "Degraded" : "Disabled"}`);
 		},
 	);
+
+	it("reviews the full Updates list during search and pages outcomes in a narrow terminal", async () => {
+		const items = Array.from({ length: 7 }, (_, index) =>
+			plugin({
+				id: `plugin-${index}@catalog`,
+				name: `plugin-${index}`,
+				scope: "user",
+				installed: true,
+				enabled: true,
+				version: "1.0.0",
+				updateVersion: "2.0.0",
+				hasUpdate: true,
+			}),
+		);
+		const prepareUpgradeAll = vi.fn<PluginDashboardOperations["prepareUpgradeAll"]>(async plugins =>
+			plugins.map(item => ({
+				pluginId: item.id,
+				marketplace: "catalog",
+				name: item.name,
+				scope: "user",
+				from: "1.0.0",
+				to: "2.0.0",
+				source: {
+					name: "catalog",
+					sourceType: "local",
+					sourceUri: "/fixture",
+					catalogPath: "/fixture/marketplace.json",
+					addedAt: "2026-01-01",
+					enabled: true,
+					pluginsDisabledAt: undefined,
+				},
+				plan: { version: "2.0.0", steps: [], plugins: [], pluginRoot: undefined },
+				installed: new Map(),
+				dependencies: ["Install dependency prerequisite@catalog · user scope · 2.0.0"],
+			})),
+		);
+		const upgradeAll = vi.fn<PluginDashboardOperations["upgradeAll"]>(async (targets, progress) => {
+			progress("1 of 7 · plugin-0@catalog · user scope");
+			await Bun.sleep(0);
+			return {
+				changed: true,
+				outcomes: targets.map((target, index) =>
+					index === 0
+						? { target, status: "failed", message: "Fixture unavailable" }
+						: { target, status: "upgraded" },
+				),
+			};
+		});
+		const setup = vi.fn();
+		const reload = vi.fn(async () => {
+			throw new Error("fixture reload failed");
+		});
+		const load = vi.fn(async () => items.slice(0, 1));
+		const dashboard = create(items, "updates", { prepareUpgradeAll, upgradeAll, load }, 16);
+		dashboard.onSetup = setup;
+		dashboard.onReloadContributions = reload;
+		const render = () => {
+			const lines = dashboard.render(40);
+			expect(lines.length).toBeLessThanOrEqual(16);
+			expect(lines.every(line => visibleWidth(line) === 40)).toBe(true);
+			return Bun.stripANSI(lines.join("\n"));
+		};
+
+		dashboard.handleInput("missing");
+		expect(render()).toContain("Upgrade all plugins… (7)");
+		expect(render()).toContain("No plugins match");
+		dashboard.handleInput("\r");
+		await Bun.sleep(0);
+		expect(prepareUpgradeAll).toHaveBeenLastCalledWith(items);
+		dashboard.handleInput("\r");
+		expect(upgradeAll).not.toHaveBeenCalled();
+		expect(render()).toContain("Enter: Upgrade all");
+		expect(render()).toContain("plugin-0@catalog");
+		for (let index = 0; index < 6; index++) {
+			dashboard.handleInput("\x1b[6~");
+			render();
+		}
+		expect(render()).toContain("plugin-6@catalog");
+		dashboard.handleInput("\x1b");
+		expect(render()).toContain("Upgrade all plugins… (7)");
+		expect(upgradeAll).not.toHaveBeenCalled();
+
+		dashboard.handleInput("\r");
+		await Bun.sleep(0);
+		render();
+		dashboard.handleInput("\r");
+		dashboard.handleInput("\r");
+		expect(render()).toContain("1 of 7");
+		await Bun.sleep(10);
+		expect(upgradeAll).toHaveBeenCalledTimes(1);
+		expect(setup).not.toHaveBeenCalled();
+		expect(reload).toHaveBeenCalledTimes(1);
+		expect(load).toHaveBeenCalledTimes(1);
+		expect(render()).toContain("Contribution reload failed");
+		expect(render()).toContain("Failed · plugin-0@catalog");
+		expect(render()).toContain("unavailable");
+		dashboard.handleInput("\x1b");
+		expect(render()).toContain("Upgrade all plugins… (1)");
+		dashboard.handleInput("\r");
+		await Bun.sleep(0);
+		expect(prepareUpgradeAll).toHaveBeenLastCalledWith(items.slice(0, 1));
+	});
+
+	it("omits Upgrade all plugins when Updates is empty", () => {
+		const dashboard = create([], "updates");
+		expect(text(dashboard)).toContain("Installed plugins are up to date");
+		expect(text(dashboard)).not.toContain("Upgrade all plugins");
+	});
 
 	it("revalidates installation, update, and removal reviews before mutation", async () => {
 		const available = plugin({ id: "alpha@catalog", name: "alpha", catalogVersion: "1.0.0" });
@@ -480,6 +589,7 @@ describe("PluginDashboard interaction contract", () => {
 			upgrade,
 			load: async () => [{ ...installed, updateVersion: "3.0.0" }],
 		});
+		updater.handleInput("\x1b[B");
 		updater.handleInput("\r");
 		expect(text(updater)).toContain("Installed version: 1.0.0 → 2.0.0");
 		updater.handleInput("\r");
@@ -633,6 +743,7 @@ describe("PluginDashboard interaction contract", () => {
 			},
 			load: async () => [item],
 		});
+		dashboard.handleInput("\x1b[B");
 		dashboard.handleInput("\r");
 		expect(text(dashboard)).toContain("Status: Disabled");
 		expect(attempts).toBe(0);
