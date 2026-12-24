@@ -1127,7 +1127,7 @@ for (const family of ["litellm/anthropic", "litellm/openai"] as const) {
 				rules: [],
 				promptTemplates: [],
 				slashCommands: [],
-				toolNames: [],
+				toolNames: ["xcsh_api", "tls_audit"],
 			}));
 			const context = {
 				getStatus: () => ({
@@ -1216,7 +1216,7 @@ for (const family of ["litellm/anthropic", "litellm/openai"] as const) {
 				});
 				return result;
 			};
-			await session.prompt("Show the HTTP load balancers");
+			await session.prompt("List the HTTP load balancers");
 			expect(reads).toBe(1);
 			expect(provider).toEqual([]);
 			expect(JSON.stringify(cards[0])).toContain(sentinel);

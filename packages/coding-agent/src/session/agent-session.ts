@@ -5419,7 +5419,8 @@ export class AgentSession {
 				!this.#planModeState?.enabled &&
 				!tlsReviewRequested &&
 				!evidenceOnly &&
-				nativeCall?.name !== "tls_audit" &&
+				(nativeCall?.name !== "tls_audit" ||
+					("inventory" in nativeCall.arguments && nativeCall.arguments.inventory === "list")) &&
 				inventoryScope(this.contextService?.getStatus()) &&
 				mayClassifyInventory(humanQuestion, priorInventory || undefined)
 			) {
@@ -5452,6 +5453,7 @@ export class AgentSession {
 						{
 							systemPrompt: INVENTORY_CLASSIFIER_PROMPT,
 							input: inventoryClassifierInput(humanQuestion, priorInventory || undefined),
+							timeoutMs: 10_000,
 							authorize: async model => (await this.authorizeFamilyRequest(model)).apiKey,
 						},
 					);
@@ -5471,6 +5473,7 @@ export class AgentSession {
 				this.sessionManager.appendCustomEntry("xcsh_inventory_route", {
 					classifier,
 					action: action.kind,
+					classifierOutcome: raw === undefined ? "unavailable" : "completed",
 					turnId: phaseTurnId,
 				});
 				if (action.kind !== "other") {
@@ -6155,10 +6158,15 @@ export class AgentSession {
 		balanced: Model,
 		signal: AbortSignal | undefined,
 		onRequest: (model: Model) => void,
-		request?: { systemPrompt: string; input: string; authorize: (model: Model) => Promise<string | undefined> },
+		request?: {
+			systemPrompt: string;
+			input: string;
+			timeoutMs: number;
+			authorize: (model: Model) => Promise<string | undefined>;
+		},
 	): Promise<string | undefined> {
 		const started = performance.now();
-		const deadline = AbortSignal.timeout(6000);
+		const deadline = AbortSignal.timeout(request?.timeoutMs ?? 6000);
 		const cancellation = signal ? AbortSignal.any([signal, deadline]) : deadline;
 		try {
 			return await untilAborted(cancellation, async () => {

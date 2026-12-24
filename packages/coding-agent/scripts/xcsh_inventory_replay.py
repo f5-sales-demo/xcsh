@@ -259,7 +259,15 @@ def _score_turn(
             or routes[0]["classifier"] != classifier
             or routes[0]["action"] != expected
         ):
-            failures.append("classifier")
+            outcome = routes[0].get("classifierOutcome") if len(routes) == 1 else None
+            reason = (
+                "unavailable"
+                if outcome == "unavailable"
+                else "wrong-route"
+                if routes
+                else "missing"
+            )
+            failures.append("classifier-" + reason)
     elif expected in {"slash", "picker"} and routes:
         failures.append("slash-classifier")
     if expected in _CARD_ACTIONS:
