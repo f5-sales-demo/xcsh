@@ -138,7 +138,7 @@ export class ModelFamilySelectorComponent extends Container {
 	override render(width: number): string[] {
 		this.#hitRows.clear();
 		const { scope, scopeUnavailable } = this.options;
-		const height = Math.max(7, (this.tui.terminal?.rows ?? 24) - 2);
+		const height = this.tui.terminal?.rows ?? 24;
 		const inner = selectorFrameContentWidth(width);
 		const status = this.options.getStatus();
 		const active = status.family
@@ -247,7 +247,7 @@ export class ModelFamilySelectorComponent extends Container {
 		];
 		let primary: string | undefined;
 		if (!this.#pending) {
-			if (!inResults && selectedAction) primary = actionLabels[selectedAction];
+			if (!inResults && selectedAction) primary = "select";
 			else if (recovery?.kind === "login") primary = "sign in";
 			else if (recovery?.kind === "refresh" || recovery?.kind === "unqualified") primary = "refresh catalog";
 			else if (review && completeFamilyReview(review)) primary = "apply and save";
@@ -257,14 +257,10 @@ export class ModelFamilySelectorComponent extends Container {
 			height,
 			"Model families",
 			"",
-			[...summary, ...this.#search.render(inner, "Search families: ")],
+			this.#search.render(inner, "Search families: "),
 			body,
 			details,
-			selectorPickerHints(
-				primary,
-				actions.length > 0,
-				this.#search.getValue() ? "clear search" : this.options.initialProvider ? "back" : "close",
-			),
+			[],
 			{
 				selectedBodyIndex,
 				selectedBodyStartIndex,
@@ -274,7 +270,15 @@ export class ModelFamilySelectorComponent extends Container {
 					const hit = hits.get(index);
 					if (hit) this.#hitRows.set(row, hit);
 				},
-				actions: (height >= 14 || !inResults ? actions : []).map(action =>
+				pickerLayout: {
+					actionRows: Object.keys(actionLabels).length,
+					selectedActionIndex: selectedAction === undefined ? undefined : actions.indexOf(selectedAction),
+					confirm: primary,
+					confirmLabels: ["select", "sign in", "refresh catalog", "apply and save"],
+					cancel: this.#search.getValue() ? "clear search" : this.options.initialProvider ? "back" : "close",
+					summary,
+				},
+				actions: actions.map(action =>
 					selectorRow([actionLabels[action]], [inner - 2], !inResults && action === selectedAction),
 				),
 			},
