@@ -9227,6 +9227,25 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/background-jobs.ts",
+        "source": "packages/coding-agent/src/modes/components/background-jobs.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/modes/components/bash-execution.ts",
         "source": "packages/coding-agent/src/modes/components/bash-execution.ts",
         "kind": "component"
@@ -13112,6 +13131,25 @@
         "Individually classified from current source SHA-256 f728977278d24d61e599fe5616e4dd57a370e6795adf8e4181a38bec310709a8.",
         "Ownership: read-only-renderer; domain: reports; direct tests: 20.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/coding-agent/src/modes/components/support-panel.ts",
+        "source": "packages/coding-agent/src/modes/components/support-panel.ts",
+        "kind": "component"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
       ]
     },
     {

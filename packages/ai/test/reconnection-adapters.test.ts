@@ -4,6 +4,7 @@ import { getBundledModel } from "../src/models";
 import { streamOpenAIResponses } from "../src/providers/openai-responses";
 import type { Message, Model } from "../src/types";
 import { RecoveryState } from "../src/utils/recovery";
+import { completedTextResponse } from "./fixtures/completed-text-response";
 
 const model: Model<"openai-responses"> = {
 	...getBundledModel("openai", "gpt-4o-mini")!,
@@ -11,15 +12,8 @@ const model: Model<"openai-responses"> = {
 	baseUrl: "https://synthetic.example/v1",
 };
 const context = { messages: [{ role: "user" as const, content: "Original input", timestamp: 1 }] };
-const completed = {
-	type: "response.completed",
-	response: {
-		id: "test-response",
-		status: "completed",
-		output: [],
-		usage: { input_tokens: 1, output_tokens: 0, total_tokens: 1 },
-	},
-};
+const recoveredAnswer = "Recovered answer.";
+const completion = completedTextResponse("test-response", recoveredAnswer);
 function response(events: object[]) {
 	return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""), {
 		headers: { "content-type": "text/event-stream" },
@@ -35,7 +29,7 @@ test("OpenAI adapter uses four request retries independently of the stream budge
 		fetch: async () =>
 			++requests <= 4
 				? Response.json({ error: { code: "server_error", message: "Unavailable" } }, { status: 503 })
-				: response([completed]),
+				: response(completion),
 	});
 	for await (const _event of stream) {
 		/* drain */
@@ -102,7 +96,7 @@ test("a stream cut during text regenerates from confirmed history without an err
 				apiKey: "synthetic",
 				fetch: async (_url, init) => {
 					bodies.push(String(init?.body));
-					return response(++requests === 1 ? prefix : [completed]);
+					return response(++requests === 1 ? prefix : completion);
 				},
 			}),
 	);
@@ -116,7 +110,12 @@ test("a stream cut during text regenerates from confirmed history without an err
 				event.type === "message_end" && event.message.role === "assistant" && event.message.stopReason === "error",
 		),
 	).toHaveLength(0);
-	expect((await loop.result()).filter(message => message.role === "user")).toHaveLength(1);
+	const messages = await loop.result();
+	expect(messages.filter(message => message.role === "user")).toHaveLength(1);
+	expect(messages.at(-1)).toMatchObject({
+		stopReason: "stop",
+		content: [{ type: "text", text: recoveredAnswer }],
+	});
 });
 
 test("a local first-event watchdog recovers instead of being mistaken for user cancellation", async () => {
@@ -136,7 +135,7 @@ test("a local first-event watchdog recovers instead of being mistaken for user c
 				...options,
 				apiKey: "synthetic",
 				fetch: async (_input, init) => {
-					if (++requests > 1) return response([completed]);
+					if (++requests > 1) return response(completion);
 					return new Response(
 						new ReadableStream<Uint8Array>({
 							start(controller) {
@@ -154,5 +153,8 @@ test("a local first-event watchdog recovers instead of being mistaken for user c
 		/* drain */
 	}
 	expect(requests).toBe(2);
-	expect((await loop.result()).at(-1)).toMatchObject({ stopReason: "stop" });
+	expect((await loop.result()).at(-1)).toMatchObject({
+		stopReason: "stop",
+		content: [{ type: "text", text: recoveredAnswer }],
+	});
 });

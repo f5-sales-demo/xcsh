@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "134a72abb59436df4a26904ef18fe8cfa4162006",
-  "fingerprint": "c50a8d6bcefa5e3c9ab96fee4c33219e4408044cf6a9972d4f9cc5160f3a3d41",
+  "revision": "94f8681d962552cfd6665d7d979cecda792d91b5",
+  "fingerprint": "f309ea21448b8a76f5e7f0416b4067a0471441fdb258125d39deb10a4f90c277",
   "counts": {
-    "total": 282,
-    "components": 123,
+    "total": 284,
+    "components": 125,
     "integrations": 159
   },
   "audits": [
@@ -914,6 +914,7 @@
         "packages/coding-agent/test/auth-profile-rpc-uat.test.ts",
         "packages/coding-agent/test/autocomplete-max-visible.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
+        "packages/coding-agent/test/background-poll.test.ts",
         "packages/coding-agent/test/blindfold-process.test.ts",
         "packages/coding-agent/test/blindfold-tool.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
@@ -2267,6 +2268,7 @@
         "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
+        "packages/coding-agent/test/background-poll.test.ts",
         "packages/coding-agent/test/bench-instant-extension.test.ts",
         "packages/coding-agent/test/blindfold-native-guard.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
@@ -4506,6 +4508,26 @@
       "classification": "packages/coding-agent/src/modes/components/auth-link-presenter.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/modes/components/background-jobs.ts",
+      "kind": "component",
+      "ownership": "read-only-renderer",
+      "domain": "core",
+      "sha256": "846f1d816d7287d75c50db0299c27a5b500190060ae7002ba029807ad882346f",
+      "exports": [
+        "backgroundJobsLine",
+        "jobKind",
+        "jobSchedule"
+      ],
+      "interactionSignals": [
+        "terminal-control"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/background-poll.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/background-jobs.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/modes/components/bash-execution.ts",
       "kind": "component",
       "ownership": "read-only-renderer",
@@ -5346,6 +5368,7 @@
         "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
+        "packages/coding-agent/test/background-poll.test.ts",
         "packages/coding-agent/test/bench-instant-extension.test.ts",
         "packages/coding-agent/test/blindfold-native-guard.test.ts",
         "packages/coding-agent/test/browser/chat-conformance.test.ts",
@@ -7884,7 +7907,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "reports",
-      "sha256": "beeb2d4259d7a6c75c860e3dfa1d9e09f1133ca0e36b3bfe8b40c0b769edda92",
+      "sha256": "9819a6859bac975a67fd7e3c57b01174981f1a6d51fa1ef9c281c098256639b0",
       "exports": [
         "StatusLineComponent",
         "StatusLineSegmentOptions",
@@ -8561,6 +8584,29 @@
       "classification": "packages/coding-agent/src/modes/components/status-line/types.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/modes/components/support-panel.ts",
+      "kind": "component",
+      "ownership": "caller-owned-draft",
+      "domain": "core",
+      "sha256": "fc0fc50d560cb328c2f67fb1709b24c475c67b3f3f8fa9ef3fa3240d7fa5effa",
+      "exports": [
+        "SupportDetailComponent",
+        "SupportListAction",
+        "SupportListComponent",
+        "SupportListState"
+      ],
+      "interactionSignals": [
+        "render",
+        "keyboard-input"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/xcsh-support-analysis.test.ts",
+        "packages/coding-agent/test/xcsh-support.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/support-panel.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
       "kind": "component",
       "ownership": "caller-owned-draft",
@@ -8996,7 +9042,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "ee4b6786129c627a7d9ccee8a4ca2fa3c2e76609dacfb826ff78f8098288ddbe",
+      "sha256": "8f14cca9f4d657372bbdc880987f305fbb51598bce5a54641140db697fe0adfd",
       "exports": [
         "CommandController",
         "renderProviderSection",
@@ -9124,7 +9170,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "ed083bd26ebf43ce152bfd8fed5606d6d75400509d5b557a63f9d14775978cb0",
+      "sha256": "8ce2202e1ce6a232dea392d62965a29084c5eedf13d22939154f55e134c9df8c",
       "exports": [
         "EventController"
       ],
@@ -9897,7 +9943,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "d45230e14d8a4f695de361f8c22f843c5138866447be91359541cf8aeb5552aa",
+      "sha256": "31bc2a57e5153e70ea41265e9f5bd98f1d7bcf954897a253d058d1e15f02af79",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -11326,7 +11372,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "f5b9f894c1f14fce351ead7c99ec96ddc1f949f0b2f34449ed00784b4ddb1772",
+      "sha256": "bca74c41dec46908d66b93f3d0367d6450c96e0a0082e199708f73ffac02dba4",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -11747,6 +11793,7 @@
         "packages/coding-agent/test/agent-session-turn-phase.test.ts",
         "packages/coding-agent/test/agent-session-user-shortcut-hooks.test.ts",
         "packages/coding-agent/test/anthropic-compaction-persistence.test.ts",
+        "packages/coding-agent/test/background-poll.test.ts",
         "packages/coding-agent/test/browser/chat-handler.server-tools.test.ts",
         "packages/coding-agent/test/browser/chat-handler.tool-turn.test.ts",
         "packages/coding-agent/test/browser/host-tool-echo.e2e.test.ts",
@@ -11922,7 +11969,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "8de8494235a718ade752a078438246d84c6894cf880b4c88bcd92bedf0f7d04f",
+      "sha256": "67f29252c9bff3b1d45b0911850cddd97587d277a5ed3d0e7ee0f079052e7897",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
