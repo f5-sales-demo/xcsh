@@ -146,27 +146,26 @@ export function prepareInventoryAction(
 		return generic();
 	if (action === "refine" && !prior) return clarify("Run an HTTP load balancer inventory first.");
 	const namedNamespace = result.namespace;
+	const explicit = [
+		...question.matchAll(
+			/\b(?:(?:in|under|within|from|for)(?:\s+the)?\s+namespace\s*(?:[:=]\s*|\s+(?:named\s+)?)|namespace\s*[:=]\s*)[\x60"']?([a-z][a-z0-9-]{0,62})(?![a-z0-9-])/gi,
+		),
+	].map(match => match[1]!.toLowerCase());
 	if (
 		namedNamespace !== undefined &&
 		(typeof namedNamespace !== "string" ||
 			!isNamespaceName(namedNamespace) ||
-			!new RegExp(
-				`(?:\\b(?:namespace|in|under)\\s*(?:[:=]\\s*|\\s+(?:namespace\\s+|named\\s+)?)["'\x60]?${namedNamespace}\\b|\\b${namedNamespace}\\b["'\x60]?\\s+namespace\\b)`,
-				"i",
-			).test(question))
+			(!explicit.includes(namedNamespace) &&
+				!new RegExp(`\\b(?:in|under|within|from)\\s+(?:the\\s+)?["'\x60]?${namedNamespace}(?![a-z0-9-])`, "i").test(
+					question,
+				)))
 	)
 		return clarify("Give the exact namespace name for this inventory.");
-	const explicit = [
-		...question.matchAll(/\bnamespace\s*(?:[:=]\s*|\s+(?:named\s+)?)[\x60"']?([a-z][a-z0-9-]{0,62})/gi),
-	]
-		.map(match => match[1]!.toLowerCase())
-		.filter(
-			candidate =>
-				!/^(?:and|or|with|for|but|only|using|has|is|are|show|please|where|which|first|active|current|as)$/.test(
-					candidate,
-				),
-		);
-	if (new Set(explicit).size > 1 || explicit.some(name => name !== namedNamespace && name !== namespace))
+	if (
+		new Set(explicit).size > 1 ||
+		explicit.some(name => name !== namedNamespace && name !== namespace) ||
+		(explicit.length > 0 && /\b(?:and|or)\s+(?:the\s+)?namespace\s+[a-z][a-z0-9-]*/i.test(question))
+	)
 		return clarify("Give one exact namespace name for this inventory.");
 	const inherit =
 		prior &&

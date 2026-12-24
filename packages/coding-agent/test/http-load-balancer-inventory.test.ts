@@ -405,6 +405,20 @@ it("validates classifier scope, filters, columns, pagination, and named drill-do
 		kind: "list",
 		query: { columns: [...base.columns, "metadata.description", "spec.default_route_pools[].pool.name"] },
 	});
+	expect(
+		route(
+			{ action: "refine", remove: ["DNS Info", "DNS Zones", "Validity", "Certificate Expiration", "Domains"] },
+			"Keep the Name and Namespace columns and remove DNS Info, DNS Zones, Validity, Certificate Expiration and Domains",
+			base,
+		),
+	).toMatchObject({ kind: "list", query: { columns: ["metadata.name", "metadata.namespace"] } });
+	expect(route({ action: "list", namespace: "demo" }, "List load balancers in demo-two")).toMatchObject({
+		kind: "clarify",
+	});
+	expect(
+		route({ action: "list", namespace: "other" }, "List load balancers in namespace other and namespace demo"),
+	).toMatchObject({ kind: "clarify" });
+
 	expect(route({ action: "refine", page: "next" }, "Next page", base)).toMatchObject({
 		kind: "list",
 		query: { page: 2 },
