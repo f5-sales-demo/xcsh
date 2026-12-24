@@ -61,7 +61,7 @@ export class InventoryCardComponent implements Component {
 			"",
 			...wrapTextWithAnsi(inventoryTitle(card), width).map(line =>
 				card.link
-					? `\x1b]8;;${card.link}\x07${theme.bold(theme.fg("accent", line))}\x1b]8;;\x07`
+					? `\x1b]8;;${card.link}\x07${theme.bold(theme.fg("accent", theme.underline(line)))}\x1b]8;;\x07`
 					: theme.bold(line),
 			),
 		];

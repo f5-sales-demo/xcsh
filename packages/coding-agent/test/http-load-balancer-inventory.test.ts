@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseSgrMouse, visibleWidth } from "@f5-sales-demo/pi-tui";
+import chalk from "chalk";
 import { lookupConsole } from "../src/internal-urls/console-links";
 import { InventoryCardComponent, inventoryDetails } from "../src/modes/components/inventory-card";
 import { InventoryColumnsComponent, inventoryFieldTree } from "../src/modes/components/inventory-columns";
@@ -152,18 +153,26 @@ it("renders narrow and wide cards without the footer and keeps links in coverage
 	};
 	const rendered = new InventoryCardComponent(card);
 	for (const width of [46, 150]) {
-		const lines = rendered.render(width);
+		const previousLevel = chalk.level;
+		chalk.level = 1;
+		let lines: string[];
+		try {
+			lines = rendered.render(width);
+		} finally {
+			chalk.level = previousLevel;
+		}
 		expect(lines.every(line => visibleWidth(line) <= width)).toBe(true);
 		expect(lines[0]).toBe("");
 		const text = Bun.stripANSI(lines.join("\n"));
 		const titleEnd = lines.indexOf("", 1);
-		expect(lines.slice(1, titleEnd).every(line => line.includes(card.link!))).toBe(true);
-		expect(
-			lines
-				.slice(1, titleEnd)
-				.map(line => Bun.stripANSI(line).trim())
-				.join(" "),
-		).toBe(card.breadcrumbs.join(" › "));
+		const titleLines = lines.slice(1, titleEnd);
+		expect(titleLines.length).toBeGreaterThan(0);
+		for (const line of titleLines) {
+			expect(line).toStartWith("\x1b]8;;" + card.link + "\x07");
+			expect(line).toContain("\x1b[4m");
+			expect(line).toEndWith("\x1b]8;;\x07");
+		}
+		expect(titleLines.map(line => Bun.stripANSI(line).trim()).join(" ")).toBe(card.breadcrumbs.join(" › "));
 		expect(text).toContain("Certificate Expiration");
 		expect(text).not.toMatch(/Tenant fixture|examined|per page/);
 		expect(text).not.toMatch(/Open in Console|Columns|Full values|50 per page|100 per page/);
