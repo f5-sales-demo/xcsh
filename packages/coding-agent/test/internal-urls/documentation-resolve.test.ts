@@ -20,7 +20,12 @@ function repository(): DocumentationRepository {
 			assetCount: 1,
 		},
 		async search(query, source, limit, filters) {
-			expect(["protect applications", "what is client side defense", "client side defense"]).toContain(query);
+			expect([
+				"protect applications",
+				"what is client side defense",
+				"client side defense",
+				"origin pool health status",
+			]).toContain(query);
 			expect(limit).toBe(source === undefined ? 5 : 1);
 			const rows = [
 				{
@@ -143,11 +148,11 @@ function repository(): DocumentationRepository {
 	};
 }
 
-function router(): InternalUrlRouter {
+function router(documentationRepository = repository()): InternalUrlRouter {
 	const value = new InternalUrlRouter();
 	value.register({
 		scheme: "xcsh",
-		resolve: createDocumentationResolver(repository()).resolve,
+		resolve: createDocumentationResolver(documentationRepository).resolve,
 	});
 	return value;
 }
@@ -190,38 +195,52 @@ describe("xcsh://documentation", () => {
 		expect(document.content).toEndWith("# Client-Side Defense\n");
 	});
 
-	it("returns the same pinned results for query= and search=", async () => {
+	it.each(["query", "q"])("returns the same pinned results for %s= and search=", async alias => {
 		const value = router();
-		const canonical = await value.resolve("xcsh://documentation/?search=client+side+defense");
-		const alias = await value.resolve("xcsh://documentation/?query=client+side+defense");
-		expect(alias.content).toBe(canonical.content);
-		expect(alias.content).toContain("Client-Side Defense");
+		const canonical = await value.resolve("xcsh://documentation/?search=origin%20pool%20health%20status");
+		const result = await value.resolve(`xcsh://documentation/?${alias}=origin%20pool%20health%20status`);
+		expect(result.content).toBe(canonical.content);
+		expect(result.content).toContain("Offline documentation search: origin pool health status");
 	});
 
-	it("applies source and metadata filters and the limit to query=", async () => {
-		const result = await router().resolve(
-			"xcsh://documentation/?query=client+side+defense&source=www-f5-com&product=client-side-defense&limit=1",
-		);
+	it.each(["query", "q"])("applies the same source, metadata filters and limit to %s= and search=", async alias => {
+		const value = router();
+		const filters = "source=www-f5-com&product=client-side-defense&limit=1";
+		const canonical = await value.resolve(`xcsh://documentation/?search=client+side+defense&${filters}`);
+		const result = await value.resolve(`xcsh://documentation/?${alias}=client+side+defense&${filters}`);
+		expect(result.content).toBe(canonical.content);
 		expect(result.content).toContain("Client-Side Defense");
 		expect(result.content).not.toContain("Support article");
 	});
 
-	it.each(["search=x&search=y", "query=x&query=y", "search=x&query=y", "query=x&search=y"])(
-		"rejects multiple search values (%s) with guidance",
-		async params => {
-			await expect(router().resolve(`xcsh://documentation/?${params}`)).rejects.toThrow(
-				"Supply one documentation search value using search= or query=.",
-			);
-		},
-	);
-
-	it.each(["+", encodeURIComponent("é".repeat(257))])("rejects an empty or oversized query= value", async query => {
-		await expect(router().resolve(`xcsh://documentation/?query=${query}`)).rejects.toThrow("1 to 512 UTF-8 bytes");
+	it.each([
+		"search=x&search=y",
+		"query=x&query=y",
+		"q=x&q=y",
+		"search=x&query=y",
+		"query=x&search=y",
+		"search=x&q=y",
+		"q=x&query=y",
+		"q=x&search=y&query=z",
+	])("rejects multiple search values (%s) before retrieval", async params => {
+		const search = mock(repository().search);
+		await expect(router({ ...repository(), search }).resolve(`xcsh://documentation/?${params}`)).rejects.toThrow(
+			"Supply one documentation search value using search=, query=, or q=.",
+		);
+		expect(search).not.toHaveBeenCalled();
 	});
 
-	it("allows query= only at the documentation root", async () => {
+	it.each(["query", "q"])("rejects empty and oversized %s= values", async alias => {
+		for (const query of ["", "+", encodeURIComponent("é".repeat(257))]) {
+			await expect(router().resolve(`xcsh://documentation/?${alias}=${query}`)).rejects.toThrow(
+				"1 to 512 UTF-8 bytes",
+			);
+		}
+	});
+
+	it.each(["query", "q"])("allows %s= only at the documentation root", async alias => {
 		await expect(
-			router().resolve("xcsh://documentation/my-f5-com/K000000001/index.md?query=client+side+defense"),
+			router().resolve(`xcsh://documentation/my-f5-com/K000000001/index.md?${alias}=client+side+defense`),
 		).rejects.toThrow("Documentation search is available only at the root");
 	});
 
