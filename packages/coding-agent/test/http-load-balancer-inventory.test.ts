@@ -109,6 +109,7 @@ it("derives scoped, searchable leaf columns and a verified WAAP Console link fro
 		"Validity",
 		"Certificate Expiration",
 		"Domains",
+		"Disabled",
 		"Description",
 		"Creator ID",
 		"Created",
@@ -178,6 +179,7 @@ it("renders narrow and wide cards without the footer and keeps links in coverage
 		expect(titleLines.map(line => Bun.stripANSI(line).trim()).join(" ")).toBe(card.breadcrumbs.join(" › "));
 		expect(text).toContain("Certificate Expiration");
 		expect(text).toContain("2036-01-01-00:00");
+		expect(text).not.toContain("Disabled");
 		expect(text).not.toMatch(/Tenant fixture|examined|per page/);
 		expect(text).not.toMatch(/Open in Console|Columns|Full values|50 per page|100 per page/);
 	}
@@ -277,13 +279,19 @@ it("filters normalized DNS, explicit discovery and name with AND and returns eve
 it("projects optional list metadata without scheduling detail reads for absent values", async () => {
 	const fixture = client({
 		items: [
-			{ ...item("app"), system_metadata: { creator_id: "creator-a", creation_timestamp: "2030-01-02T03:04:05Z" } },
+			{
+				...item("app"),
+				disabled: true,
+				system_metadata: { creator_id: "creator-a", creation_timestamp: "2030-01-02T03:04:05Z" },
+			},
 			{ ...item("bare"), metadata: { name: "bare", namespace: "demo" } },
 		],
 	});
 	const result = await run(fixture.transport);
 	expect(result.rows[0]?.slice(-3)).toEqual([sentinel, "creator-a", "2030-01-02T03:04:05Z"]);
 	expect(result.rows[1]?.slice(-3)).toEqual([null, null, null]);
+	const disabledColumn = base.columns.indexOf("metadata.disable");
+	expect(result.rows.map(row => row[disabledColumn])).toEqual(["true", "false"]);
 	expect(fixture.reads).toEqual(["collection"]);
 	expect(result.incomplete).toBe(false);
 });

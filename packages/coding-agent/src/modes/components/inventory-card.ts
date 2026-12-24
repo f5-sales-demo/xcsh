@@ -113,7 +113,10 @@ export class InventoryCardComponent implements Component {
 					wrap(theme.bold(namespace || "Namespace unavailable"));
 					lines.push("");
 				}
-				const populated = columns.filter(({ index }) => rows.some(row => row[index]?.trim()));
+				const populated = columns.filter(({ id, index }) => {
+					if (id === "disabled" || id === "metadata.disable") return rows.some(row => row[index] === "true");
+					return rows.some(row => row[index]?.trim());
+				});
 				if (!populated.length) {
 					wrap("No table columns to display for this result.");
 					continue;

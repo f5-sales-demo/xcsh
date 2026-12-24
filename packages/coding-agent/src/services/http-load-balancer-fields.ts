@@ -50,6 +50,7 @@ const names: Record<string, string> = {
 	"spec.auto_cert_info.auto_cert_expiry": "Certificate Expiration",
 	"spec.domains[]": "Domains",
 	"metadata.description": "Description",
+	"metadata.disable": "Disabled",
 	"system_metadata.creator_id": "Creator ID",
 	"system_metadata.creation_timestamp": "Created",
 	"spec.default_route_pools[].pool.name": "Origin Pools",
@@ -70,6 +71,7 @@ export const DEFAULT_INVENTORY_COLUMNS = [
 	"spec.cert_state",
 	"spec.auto_cert_info.auto_cert_expiry",
 	"spec.domains[]",
+	"metadata.disable",
 	...OPTIONAL_LIST_METADATA_COLUMNS,
 ];
 export const INVENTORY_PREFERRED_LABELS = new Map(Object.entries(names).map(([id, label]) => [label, id]));

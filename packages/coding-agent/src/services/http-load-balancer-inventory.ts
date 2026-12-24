@@ -226,13 +226,14 @@ export async function readHttpLoadBalancerInventory(
 			incomplete = true;
 			continue;
 		}
+		const metadata = inventoryRecord(item.metadata);
 		resources.set(name, {
 			metadata: {
 				name,
 				namespace,
 				description: item.description,
-				disable: item.disabled,
-				...inventoryRecord(item.metadata),
+				...metadata,
+				disable: metadata?.disable ?? item.disabled ?? false,
 			},
 			spec: item.get_spec,
 			status: item.status_set,

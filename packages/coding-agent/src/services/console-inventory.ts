@@ -100,6 +100,7 @@ const labels: Record<string, string> = {
 	name: "Name",
 	namespace: "Namespace",
 	description: "Description",
+	disabled: "Disabled",
 	creatorId: "Creator ID",
 	category: "Category",
 	usage: "Usage",
@@ -123,7 +124,7 @@ export function consoleInventoryColumns(route: ConsoleInventoryRoute): Inventory
 		case "http-load-balancers":
 			return [...httpLoadBalancerFields().values()];
 		case "collection":
-			return fields(["name", "namespace", "description", "creatorId", "createdAt"]);
+			return fields(["name", "namespace", "description", "creatorId", "createdAt", "disabled"]);
 		case "namespaces":
 			return fields(["name"]);
 		case "iam":
@@ -154,7 +155,12 @@ export function newConsoleInventoryQuery(route: ConsoleInventoryRoute, namespace
 	return {
 		...base,
 		routeId: route.id,
-		columns: route.reader?.kind === "http-load-balancers" ? base.columns : columns.slice(0, 5),
+		columns:
+			route.reader?.kind === "http-load-balancers"
+				? base.columns
+				: route.reader?.kind === "collection"
+					? columns
+					: columns.slice(0, 5),
 	};
 }
 
@@ -206,7 +212,7 @@ export function projectConsoleRows(
 	contextUsername?: string,
 ): InventoryResults {
 	const clean = (value: unknown, id: string) => {
-		if (typeof value === "number" && Number.isFinite(value)) return String(value);
+		if (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return String(value);
 		if (typeof value !== "string") return null;
 		let text = value;
 		for (const secret of secrets) {
@@ -279,6 +285,7 @@ export function readConsoleCollection(
 			name,
 			namespace: namespace ?? scope.namespace,
 			description: metadata?.description ?? item?.description,
+			disabled: metadata?.disable ?? item?.disabled ?? false,
 			creatorId: systemMetadata?.creator_id,
 			createdAt: systemMetadata?.creation_timestamp,
 		});

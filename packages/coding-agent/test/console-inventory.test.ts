@@ -127,7 +127,7 @@ it("distinguishes empty, denied and malformed collections and marks partial data
 		scope,
 		signal,
 	);
-	expect(rows).toMatchObject({ rows: [["same", "demo", null, null, null]], incomplete: true, matched: 1 });
+	expect(rows).toMatchObject({ rows: [["same", "demo", null, null, null, "false"]], incomplete: true, matched: 1 });
 });
 
 it("shows populated fields and omits the namespace column for a single namespace", async () => {
@@ -137,6 +137,7 @@ it("shows populated fields and omits the namespace column for a single namespace
 		{ name: "alpha", metadata: { description: "   " }, system_metadata: { creator_id: "creator-a" } },
 		{
 			name: "beta",
+			disabled: true,
 			description: "A fixture pool",
 			system_metadata: { creation_timestamp: "2030-01-02T11:04:05.123+08:00" },
 		},
@@ -156,6 +157,9 @@ it("shows populated fields and omits the namespace column for a single namespace
 	const render = (component: InventoryCardComponent) => Bun.stripANSI(component.render(120).join("\n"));
 	const table = render(new InventoryCardComponent(card));
 	expect(table).not.toContain("Namespace");
+	expect(table).toContain("Disabled");
+	expect(table).toMatch(/│ alpha\s*│[^\n]+│ false\s*│/);
+	expect(table).toMatch(/│ beta\s*│[^\n]+│ true\s*│/);
 	for (const value of ["Description", "A fixture pool", "Creator ID", "creator-a", "Created", "2030-01-02-03:04"])
 		expect(table).toContain(value);
 	expect(inventoryDetails(card)).toContain("Namespace: demo");
@@ -165,6 +169,7 @@ it("shows populated fields and omits the namespace column for a single namespace
 	expect(filtered).toContain("creator-a");
 	expect(filtered).not.toContain("Description");
 	expect(filtered).not.toContain("Created");
+	expect(filtered).not.toContain("Disabled");
 
 	const selected = { ...card, query: { ...query, namespaceScope: "selected" as const } };
 	expect(render(new InventoryCardComponent(selected))).not.toContain("Namespace");
@@ -179,14 +184,14 @@ it("groups all-namespace inventory into separate tables with populated fields pe
 		query: {
 			...newConsoleInventoryQuery(origin),
 			namespaceScope: "all" as const,
-			columns: ["name", "namespace", "description", "creatorId"],
+			columns: ["name", "namespace", "description", "creatorId", "disabled"],
 		},
 		title: origin.label,
 		breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces"),
 		tenant: "fixture",
 		rows: [
-			["same-name", "demo-b", null, "creator-b"],
-			["same-name", "demo-a", "A fixture pool", null],
+			["same-name", "demo-b", null, "creator-b", "false"],
+			["same-name", "demo-a", "A fixture pool", null, "true"],
 		],
 		matched: 2,
 		examined: 2,
@@ -201,8 +206,13 @@ it("groups all-namespace inventory into separate tables with populated fields pe
 	const current = render(
 		new InventoryCardComponent({
 			...card,
-			query: { ...card.query, columns: ["name", "description", "creatorId"] },
-			rows: card.rows.map(([name, , description, creator]) => [name!, description ?? null, creator ?? null]),
+			query: { ...card.query, columns: ["name", "description", "creatorId", "disabled"] },
+			rows: card.rows.map(([name, , description, creator, disabled]) => [
+				name!,
+				description ?? null,
+				creator ?? null,
+				disabled ?? null,
+			]),
 			rowNamespaces: ["demo-b", "demo-a"],
 		}),
 	);
@@ -213,9 +223,11 @@ it("groups all-namespace inventory into separate tables with populated fields pe
 	expect(first).toContain("Description");
 	expect(first).toContain("A fixture pool");
 	expect(first).not.toContain("Creator ID");
+	expect(first).toContain("Disabled");
 	expect(second).toContain("Creator ID");
 	expect(second).toContain("creator-b");
 	expect(second).not.toContain("Description");
+	expect(second).not.toContain("Disabled");
 	expect(current).not.toContain("│ Namespace");
 });
 
@@ -455,5 +467,5 @@ it("returns all sorted rows, including matches beyond the former largest page", 
 		signal,
 	);
 	expect(result.matched).toBe(105);
-	expect(result.rows).toEqual(names.map(name => [name, "demo", null, null, null]));
+	expect(result.rows).toEqual(names.map(name => [name, "demo", null, null, null, "false"]));
 });
