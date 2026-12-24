@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "230bea0e3bb61742b00968333f0c4e5c205cb448",
+  "revision": "a1ec807813f64a573ee95cd57861333fe74fb488",
   "fingerprint": "50e47555ff10b5036554a0b0dabc7a1c02bdca6e3b9963d2616fb50e3d49b58e",
   "counts": {
     "total": 284,
@@ -11502,6 +11502,7 @@
         "packages/coding-agent/test/core/settings-manager-python.test.ts",
         "packages/coding-agent/test/curl-shell-execution.test.ts",
         "packages/coding-agent/test/cycle-order-custom-roles.test.ts",
+        "packages/coding-agent/test/debug/debug-selector-review.test.ts",
         "packages/coding-agent/test/default-model.test.ts",
         "packages/coding-agent/test/directory-context.test.ts",
         "packages/coding-agent/test/discovery/agents-md-walk.test.ts",

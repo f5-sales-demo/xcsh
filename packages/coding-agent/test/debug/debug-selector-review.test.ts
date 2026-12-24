@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { Component } from "@f5-sales-demo/pi-tui";
 import { getAgentDir, getSessionsDir, setAgentDir } from "@f5-sales-demo/pi-utils";
+import { Settings } from "../../src/config/settings";
 import { DebugSelectorComponent, ProfilerControlComponent } from "../../src/debug";
 import { getThemeByName, setThemeInstance } from "../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../src/modes/types";
@@ -50,7 +51,7 @@ async function harness(
 		sessionManager: manager,
 		planModeEnabled: false,
 		toolOutputExpanded: false,
-		hideThinkingBlock: false,
+		settings: Settings.isolated({ hideThinkingBlock: false }),
 		chatContainer: { addChild() {} },
 		statusContainer: { addChild() {}, clear() {} },
 		showStatus,
