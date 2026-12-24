@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "037efb7393ec7c58ed708706efcaadc744dcb2c2",
-  "fingerprint": "dadb9c8afb4b4b0876a93b04739d26a6a7e5e984d3606446fdf5b9218a1de863",
+  "revision": "d69fe4aae7755a6a2777b1a569a503e3ad094e83",
+  "fingerprint": "6625e3217aeea970be44198fe1f8c877cc01aab73b03e36884d9c509ceb15a38",
   "counts": {
     "total": 287,
     "components": 127,
@@ -4524,7 +4524,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "2eaa5cc33bb89ee1f944de096c0617751a42590015f8b2fb66a91b0367b79eda",
+      "sha256": "257e36e4ef2af8d6c527807ab5d6d1614c59628fa878bb359969e90ec91e661a",
       "exports": [
         "AssistantMessageComponent",
         "shouldHideThinkingBlock"
@@ -11489,7 +11489,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "4ca27bdf52556d3c6d14fd0917cddae7fdfe67d9affd23a42fdc450176ae983b",
+      "sha256": "ff934233ce79701a688667b085aed43bf1925175cb3ea8a19505ea04048c1522",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -14243,6 +14243,7 @@
         "packages/coding-agent/test/mermaid-renderer.test.ts",
         "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
+        "packages/coding-agent/test/modes/components/assistant-message-outcomes.test.ts",
         "packages/coding-agent/test/modes/components/session-selector-readability.test.ts",
         "packages/coding-agent/test/modes/controllers/btw-controller.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-compact.test.ts",
@@ -17328,6 +17329,7 @@
         "packages/coding-agent/test/streaming-edit-abort.test.ts",
         "packages/coding-agent/test/system-prompt-workspace-boundary.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
+        "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tool-result-errors.test.ts",
         "packages/coding-agent/test/tools/bash-skill-urls.test.ts",
@@ -20136,6 +20138,7 @@
         "packages/coding-agent/test/internal-urls/documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/map-constraints.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
+        "packages/coding-agent/test/linux-self-update.test.ts",
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/marketplace/discovery.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",

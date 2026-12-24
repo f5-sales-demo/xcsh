@@ -19,6 +19,31 @@ export function shouldHideThinkingBlock(displaySettings: Pick<Settings, "get">, 
 	return displaySettings.get("hideThinkingBlock");
 }
 
+function hideThinkingBlocks(content: AssistantMessage["content"]): AssistantMessage["content"] {
+	const visible: AssistantMessage["content"] = [];
+	let skippedThinking = false;
+	for (const block of content) {
+		if (block.type === "thinking" || block.type === "redactedThinking") {
+			skippedThinking = true;
+			continue;
+		}
+		const previous = visible.at(-1);
+		if (
+			skippedThinking &&
+			previous?.type === "text" &&
+			block.type === "text" &&
+			(previous.phase ?? "final_answer") === (block.phase ?? "final_answer")
+		) {
+			// Reasoning can interrupt a word or Markdown construct mid-stream.
+			visible[visible.length - 1] = { ...previous, text: previous.text + block.text };
+		} else {
+			visible.push(block);
+		}
+		skippedThinking = false;
+	}
+	return visible;
+}
+
 /**
  * Component that renders a complete assistant message
  */
@@ -33,8 +58,13 @@ export class AssistantMessageComponent extends Container {
 			this.#lastMessage.stopReason === "error"
 		)
 			return undefined;
+		const { content, provider } = this.#lastMessage;
+		const visibleContent =
+			this.displaySettings && shouldHideThinkingBlock(this.displaySettings, provider)
+				? hideThinkingBlocks(content)
+				: content;
 		return (
-			this.#lastMessage.content
+			visibleContent
 				.flatMap(part => (part.type === "text" ? [part.text] : []))
 				.join("\n")
 				.trim() || undefined
@@ -111,15 +141,13 @@ export class AssistantMessageComponent extends Container {
 				),
 			);
 	}
-	#triggerMermaidPrerender(message: AssistantMessage): void {
+	#triggerMermaidPrerender(content: AssistantMessage["content"]): void {
 		// ASCII/Unicode mermaid renders in any terminal — do NOT gate on image protocol.
 		if (this.#prerenderInFlight) return;
 
 		const sig = mermaidThemeSignature(theme);
 		// Check if any text content has pending mermaid blocks
-		const hasPending = message.content.some(
-			c => c.type === "text" && c.text.trim() && hasPendingMermaid(c.text, sig),
-		);
+		const hasPending = content.some(c => c.type === "text" && c.text.trim() && hasPendingMermaid(c.text, sig));
 		if (!hasPending) return;
 
 		this.#prerenderInFlight = true;
@@ -127,9 +155,9 @@ export class AssistantMessageComponent extends Container {
 		// Fire off background prerender
 		void (async () => {
 			try {
-				for (const content of message.content) {
-					if (content.type === "text" && content.text.trim() && hasPendingMermaid(content.text, sig)) {
-						prerenderMermaid(content.text, theme);
+				for (const block of content) {
+					if (block.type === "text" && block.text.trim() && hasPendingMermaid(block.text, sig)) {
+						prerenderMermaid(block.text, theme);
 					}
 				}
 			} catch (error) {
@@ -204,27 +232,25 @@ export class AssistantMessageComponent extends Container {
 		// Clear content container
 		this.#contentContainer.clear();
 
-		// Trigger background mermaid pre-rendering if needed
-		this.#triggerMermaidPrerender(message);
-
 		const hideThinking = this.displaySettings && shouldHideThinkingBlock(this.displaySettings, message.provider);
+		const visibleContent = hideThinking ? hideThinkingBlocks(message.content) : message.content;
+		this.#triggerMermaidPrerender(visibleContent);
 		const lastBlock = message.content.findLast(block => block.type !== "text" || block.text.trim());
 		const showThinkingIndicator = hideThinking && streaming && lastBlock?.type === "thinking";
 		const isVisible = (block: AssistantMessage["content"][number]) =>
-			(block.type === "text" && block.text.trim()) ||
-			(!hideThinking && block.type === "thinking" && block.thinking.trim());
+			(block.type === "text" && block.text.trim()) || (block.type === "thinking" && block.thinking.trim());
 
-		if (showThinkingIndicator || message.content.some(isVisible)) {
+		if (showThinkingIndicator || visibleContent.some(isVisible)) {
 			this.#contentContainer.addChild(new Spacer(1));
 		}
 
 		// Render content in order
-		for (let i = 0; i < message.content.length; i++) {
-			const content = message.content[i];
+		for (let i = 0; i < visibleContent.length; i++) {
+			const content = visibleContent[i];
 			if (content.type === "text") {
 				const parts = [content.text];
-				while (message.content[i + 1]?.type === "text") {
-					const part = message.content[++i];
+				while (visibleContent[i + 1]?.type === "text") {
+					const part = visibleContent[++i];
 					if (part.type === "text") parts.push(part.text);
 				}
 				const blocks = splitProposedPlan(parts.join("\n"), streaming);
@@ -236,7 +262,7 @@ export class AssistantMessageComponent extends Container {
 						else this.#addProse(block.markdown);
 					}
 				}
-			} else if (!hideThinking && content.type === "thinking" && content.thinking.trim()) {
+			} else if (content.type === "thinking" && content.thinking.trim()) {
 				this.#contentContainer.addChild(
 					new Markdown(content.thinking.trim(), 0, 0, getMarkdownTheme(), {
 						color: (text: string) => theme.fg("thinkingText", text),
@@ -245,7 +271,7 @@ export class AssistantMessageComponent extends Container {
 				);
 				// Add spacing only when another visible assistant content block follows.
 				// This avoids a superfluous blank line before separately-rendered tool execution blocks.
-				if (message.content.slice(i + 1).some(isVisible)) {
+				if (visibleContent.slice(i + 1).some(isVisible)) {
 					this.#contentContainer.addChild(new Spacer(1));
 				}
 			}
