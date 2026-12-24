@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "fd45dbd96c5f2967ad11c64d593b0b67a4c9534c",
-  "fingerprint": "8ed72b9e02c2bae95c1f40397532a5a317ed30f9b3b7fb0fe78f7a532f5759c3",
+  "revision": "c35f6bd8fa4777b2b147100bfd9427fde1b8c4ae",
+  "fingerprint": "36714aa44350c04ffb0a6f69331bed1ed715994192225a333133280d09593d3e",
   "counts": {
     "total": 284,
     "components": 125,
@@ -797,6 +797,7 @@
         "packages/coding-agent/test/user-interactions.test.ts",
         "packages/coding-agent/test/user-message.test.ts",
         "packages/coding-agent/test/utils/clipboard-result.test.ts",
+        "packages/coding-agent/test/vertex-family-access.test.ts",
         "packages/coding-agent/test/vllm-config.test.ts",
         "packages/coding-agent/test/waf-evidence.test.ts",
         "packages/coding-agent/test/waf-qualification.test.ts",
@@ -6328,7 +6329,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "1ead3d0a5c86be7518cf431cd8941c058099b6501b950274730825c695aa100c",
+      "sha256": "623448116781be8b0b5856c133889ac9539d9b5e4e320e27fd1c02d0feefb192",
       "exports": [
         "FamilyPickerPosition",
         "ModelFamilySelectorComponent"
@@ -9449,7 +9450,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "816672001dfdd7a988c2bdffd5c52d28371117cb9d5149e3c9e70687ed7d13f0",
+      "sha256": "722a95c666bf4b3d0cdbde40b9bc87d538755f564e53edf38e42a99aff1b8701",
       "exports": [
         "SelectorController"
       ],
@@ -11382,7 +11383,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "e8cc77126e0e44730ca00bb8f0ee2a167d345d5e3caeca89b929a43203c4d67d",
+      "sha256": "58201f41acc2cc4617f301a393474812746e573db5c145bfe8057fd0b9458885",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -13331,6 +13332,7 @@
         "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/update-cli.test.ts",
         "packages/coding-agent/test/update-recommendation.test.ts",
+        "packages/coding-agent/test/vertex-family-access.test.ts",
         "packages/coding-agent/test/vllm-config.test.ts",
         "packages/coding-agent/test/waf-qualification.test.ts",
         "packages/coding-agent/test/waf-research.test.ts",
@@ -15285,6 +15287,7 @@
         "packages/coding-agent/test/tools/vim.test.ts",
         "packages/coding-agent/test/transcript-prose-readability.test.ts",
         "packages/coding-agent/test/tui-tree-list-collapsed-lines.test.ts",
+        "packages/coding-agent/test/vertex-family-access.test.ts",
         "packages/coding-agent/test/waf-research.test.ts",
         "packages/coding-agent/test/waf-signatures.test.ts",
         "packages/coding-agent/test/xc-guidance.test.ts",
@@ -19215,6 +19218,7 @@
         "packages/coding-agent/test/utils/clipboard-result.test.ts",
         "packages/coding-agent/test/utils/clipboard-x11.test.ts",
         "packages/coding-agent/test/utils/open.test.ts",
+        "packages/coding-agent/test/vertex-family-access.test.ts",
         "packages/coding-agent/test/visual-truncate.test.ts",
         "packages/coding-agent/test/vllm-config.test.ts",
         "packages/coding-agent/test/vllm-login-flow.test.ts",
