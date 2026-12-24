@@ -7,6 +7,7 @@ import {
 	type Context,
 	EventStream,
 	streamSimple,
+	TOOL_INTENT_FIELD,
 	type ToolResultMessage,
 	validateToolArguments,
 } from "@f5-sales-demo/pi-ai";
@@ -340,7 +341,7 @@ async function bufferAssistantResponse(
 	return { message, events };
 }
 
-export const INTENT_FIELD = "_i";
+export const INTENT_FIELD = TOOL_INTENT_FIELD;
 
 function injectIntentIntoSchema(schema: unknown): unknown {
 	if (!schema || typeof schema !== "object" || Array.isArray(schema)) return schema;
