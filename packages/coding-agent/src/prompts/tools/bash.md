@@ -47,32 +47,23 @@ Returns the output, and an exit code from command execution.
 </output>
 
 <critical>
-For ordinary file operations, you **MUST** use specialized tools instead of bash.
-For an explicitly requested Bash operation or CLI command (`rg`, `ssh`, `aws`, `sf`), use Bash and report output and exit status.
-This exception applies only to the requested operation.
+For ordinary file operations use specialized tools. Use Bash for an explicitly requested shell operation or CLI command such as `rg`, `ssh`, `aws`, or `sf`. Report its output and exit status.
 
-|Instead of (WRONG)|Use (CORRECT)|
-|---|---|
-|`cat file`, `head -n N file`|`read(path="file", limit=N)`|
-|`cat -n file \|sed -n '50,150p'`|`read(path="file", offset=50, limit=100)`|
-<!-- markdownlint-disable MD055 MD056 -->
-{{#if hasGrep}}|`grep -A 20 'pat' file`|`grep(pattern="pat", path="file", post=20)`|
-|`grep -rn 'pat' dir/`|`grep(pattern="pat", path="dir/")`|
-|`rg 'pattern' dir/`|`grep(pattern="pattern", path="dir/")`|{{/if}}
-{{#if hasFind}}|`find dir -name '*.ts'`|`find(pattern="dir/**/*.ts")`|{{/if}}
-<!-- markdownlint-enable MD055 MD056 -->
-|`ls dir/`|`read(path="dir/")`|
-|`cat <<'EOF' > file`|`write(path="file", content="…")`|
-|`sed -i 's/old/new/' file`|`edit(edits=[{path:"file", …}])`|
-
-<!-- markdownlint-disable MD055 MD056 -->
-{{#if hasAstEdit}}|`sed -i 's/oldFn(/newFn(/' src/*.ts`|`ast_edit({ops:[{pat:"oldFn($$$A)", out:"newFn($$$A)"}], path:"src/"})`|{{/if}}
-<!-- markdownlint-enable MD055 MD056 -->
-{{#if hasAstGrep}}- You **MUST** use `ast_grep` for structural code search instead of bash `grep`/`awk`/`perl` pipelines{{/if}}
-{{#if hasAstEdit}}- You **MUST** use `ast_edit` for structural rewrites instead of bash `sed`/`awk`/`perl` pipelines{{/if}}
-- For ordinary file work, you **MUST NOT** use Bash for read, grep, find, edit, or write where specialized tools exist.
-- You **MUST NOT** use `2>&1` | `2>/dev/null` pattern, stdout and stderr are already merged.
-- You **MUST NOT** use `| head -n 50` or `| tail -n 100` pattern, use `head` and `tail` parameters instead.
+- Use `read` for files and directories, `write` to create files, and `edit` to replace text. Include a path in every batched edit.
+<!-- Keep these entries conditional on the file tools available in the session. -->
+{{#if hasGrep}}
+- Use `grep` for text search and its `post` parameter for lines after a match.
+{{/if}}
+{{#if hasFind}}
+- Use `find` for file discovery, such as `find(pattern="dir/**/*.ts")`.
+{{/if}}
+{{#if hasAstGrep}}
+- Use `ast_grep` for structural code search.
+{{/if}}
+{{#if hasAstEdit}}
+- Use `ast_edit` for structural rewrites.
+{{/if}}
+- Use the `head` and `tail` parameters to limit output. Stdout and stderr are already merged.
 </critical>
 
 {{#if asyncEnabled}}
