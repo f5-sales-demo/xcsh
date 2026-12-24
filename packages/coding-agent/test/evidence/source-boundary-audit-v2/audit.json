@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "5d66bc81a3905c74ef17402dae45da4f366c3da2",
-  "fingerprint": "6023f016e100c21c8e99a38f1c43b528511546e2fe17373d0f9b4086fda55be9",
+  "revision": "a7fafa2ef7d0ce842e481fa575701c18bcf3580f",
+  "fingerprint": "c381b58d1638ad72d1400735a4e9d440a7194a71e8f6ea0badd3b751f573b02e",
   "counts": {
     "total": 287,
     "components": 127,
@@ -11488,7 +11488,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "4ca27bdf52556d3c6d14fd0917cddae7fdfe67d9affd23a42fdc450176ae983b",
+      "sha256": "ff934233ce79701a688667b085aed43bf1925175cb3ea8a19505ea04048c1522",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -17326,6 +17326,7 @@
         "packages/coding-agent/test/streaming-edit-abort.test.ts",
         "packages/coding-agent/test/system-prompt-workspace-boundary.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
+        "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tool-result-errors.test.ts",
         "packages/coding-agent/test/tools/bash-skill-urls.test.ts",

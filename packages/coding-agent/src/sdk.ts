@@ -110,6 +110,7 @@ import { buildMemoryToolDeveloperInstructions, getMemoryRoot, startMemoryStartup
 import asyncResultTemplate from "./prompts/tools/async-result.md" with { type: "text" };
 import quotaAssessmentPrompt from "./prompts/tools/quota-assessment.md" with { type: "text" };
 import { containmentStatus } from "./sandbox/containment";
+import { evaluateToolCall } from "./sandbox/enforce";
 import { resolveSessionFence } from "./sandbox/session-fence";
 import {
 	builtinCredentialSecretEntries,
@@ -126,8 +127,8 @@ import { createContextEnv } from "./services/context-env";
 import { sameTenantSessionBinding } from "./services/tenant-session-binding";
 import {
 	createTenantReadPathResolver,
+	createTenantWritePathResolver,
 	loadTenantInstructions,
-	resolveTenantWorkspacePath,
 } from "./services/tenant-workspace";
 import type { TlsAuditReport } from "./services/tls-audit";
 import { renderPreparedTlsAuditAnswer } from "./services/tls-audit-summary";
@@ -1694,6 +1695,8 @@ async function createAgentSessionInternal(
 		}
 
 		// All built-in tools are active (conditional tools like git/ask return null from factory if disabled)
+		const resolveTenantWritePath =
+			workspace && createTenantWritePathResolver(workspace, toolSession.resolveTenantReadPath!);
 		const toolRegistry = new Map<string, Tool>();
 		for (const tool of builtinTools) {
 			if (workspace) {
@@ -1702,9 +1705,21 @@ async function createAgentSessionInternal(
 					if (tool.name !== "write") return tool.execute(id, params, ...rest);
 					const input = params.path;
 					if (typeof input !== "string" || input.includes("::") || input.includes("://")) {
-						throw new Error("Provide a file path in the active tenant workspace.");
+						throw new Error(
+							"Provide a filesystem path for Write in the active tenant workspace or an allowed named location.",
+						);
 					}
-					const file = resolveTenantWorkspacePath(workspace, input);
+					const file = resolveTenantWritePath!(input);
+					const fence = resolveSessionFence(workspace.cwd, toolSettings);
+					if (fence) {
+						const decision = evaluateToolCall({
+							toolName: "write",
+							input: { path: file },
+							cwd: workspace.cwd,
+							fence,
+						});
+						if (decision.block) throw new Error(decision.reason);
+					}
 					return tool.execute(id, { ...params, path: file }, ...rest);
 				};
 				toolRegistry.set(
