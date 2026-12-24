@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { prompt } from "@f5-sales-demo/pi-utils";
+import { Value } from "@sinclair/typebox/value";
+import { replaceEditSchema } from "../src/edit/modes/replace";
 
 describe("prompt.format renderPhase", () => {
 	test("Bash prompt directives remain valid HTML comments through formatting", async () => {
@@ -9,6 +11,14 @@ describe("prompt.format renderPhase", () => {
 		for (const comment of comments) expect(comment).toMatch(/^<!--.*-->$/);
 		const formatted = prompt.format(source, { renderPhase: "pre-render", replaceAsciiSymbols: true });
 		expect(formatted.split("\n").filter(line => line.startsWith("<!--"))).toEqual(comments);
+	});
+
+	test("the replace example supplies the required path for each edit", async () => {
+		const source = await Bun.file(new URL("../src/prompts/tools/replace.md", import.meta.url)).text();
+		const example = source.match(/```json\n([\s\S]*?)\n```/u)?.[1];
+		expect(example).toBeDefined();
+		expect(Value.Check(replaceEditSchema, JSON.parse(example!))).toBe(true);
+		expect(Value.Check(replaceEditSchema, { edits: [{ old_text: "old", new_text: "new" }] })).toBe(false);
 	});
 
 	test("pre-render preserves indentation on Handlebars block lines", () => {
@@ -70,13 +80,13 @@ describe("prompt.format renderPhase", () => {
 	});
 	test("pre-render compacts table rows and does not duplicate content when replacing ascii", () => {
 		const input =
-			'|`cat <<\'EOF\' > file`|`write(path="file", content="...")`|\n|`sed -i \'s/old/new/\' file`|`edit(path="file", edits=[...])`|';
+			'|`cat <<\'EOF\' > file`|`write(path="file", content="...")`|\n|`sed -i \'s/old/new/\' file`|`edit(edits=[{path:"file", ...}])`|';
 		const output = prompt.format(input, {
 			renderPhase: "pre-render",
 			replaceAsciiSymbols: true,
 		});
 		expect(output).toBe(
-			'|`cat <<\'EOF\' > file`|`write(path="file", content="…")`|\n|`sed -i \'s/old/new/\' file`|`edit(path="file", edits=[…])`|',
+			'|`cat <<\'EOF\' > file`|`write(path="file", content="…")`|\n|`sed -i \'s/old/new/\' file`|`edit(edits=[{path:"file", …}])`|',
 		);
 	});
 
