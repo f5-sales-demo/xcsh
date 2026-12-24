@@ -388,7 +388,19 @@ test("the model picker previews exact routes and cancellation leaves the model u
 
 test("the controller shows the committed family and saved default across answer-model changes and pending apply", async () => {
 	await initTheme();
-	await withFamilyFixture(async ({ session, settings, manager }) => {
+	await withFamilyFixture(async ({ session, settings, manager, registry }) => {
+		const getAccessState = registry.getProviderAccessState.bind(registry);
+		vi.spyOn(registry, "getProviderAccessState").mockImplementation(provider => {
+			const access = getAccessState(provider);
+			if (provider !== "litellm" && provider !== "anthropic") return access;
+			return {
+				...access,
+				credentialSource: "runtime",
+				status: "connected",
+				catalogFreshness: "fresh",
+				selectable: true,
+			};
+		});
 		await session.applyModelFamily(anthropicFamily, { models: claude }, true);
 		settings.set("routing.defaultModelFamily", openaiFamily);
 		let active: Component;

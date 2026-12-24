@@ -68,6 +68,7 @@ import { InteractiveMode, runAcpMode, runPrintMode, runRpcMode } from "./modes";
 import { StartupContextGuidance } from "./modes/components/startup-context";
 import { initTheme, stopThemeWatcher } from "./modes/theme/theme";
 import type { SubmittedUserInput } from "./modes/types";
+import { ModelFamilyReviewError } from "./routing/model-family-registry";
 import {
 	type CreateAgentSessionOptions,
 	type CreateAgentSessionResult,
@@ -1096,7 +1097,10 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		startupContextUnavailable,
 		startupUnavailableProfile,
 		startupContextValidation,
-	} = await logger.time("createAgentSession", createAgentSession, sessionOptions);
+	} = await logger.time("createAgentSession", createAgentSession, sessionOptions).catch(error => {
+		if (error instanceof ModelFamilyReviewError) throw new CliUsageError(error.message);
+		throw error;
+	});
 	logger.time("main:afterCreateSession");
 	if (startupTenantSelection) {
 		try {
