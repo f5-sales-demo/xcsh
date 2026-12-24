@@ -1,7 +1,10 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { visibleWidth } from "@f5-sales-demo/pi-tui";
+import { getKeybindings, setKeybindings, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { KeybindingsManager } from "../src/config/keybindings";
+
 import {
 	ConnectionChoiceComponent,
+	SelectorDetailPager,
 	selectorCompactRow,
 	selectorFrame,
 	selectorFrameContentWidth,
@@ -173,4 +176,84 @@ describe("ConnectionChoiceComponent complete detail", () => {
 		choice.handleInput("\r");
 		expect(selected).toBe(1);
 	});
+});
+
+describe("picker layout", () => {
+	for (const palette of ["dark", "light"] as const) {
+		for (const symbols of ["unicode", "ascii"] as const) {
+			test.each([
+				[50, 12],
+				[60, 20],
+				[80, 24],
+				[120, 40],
+			])(
+				`pages full details and keeps wrapped controls in ${palette}/${symbols} at %i×%i`,
+				async (width, height) => {
+					setThemeInstance((await getThemeByName(`xcsh-${palette}`))!);
+					await setSymbolPreset(symbols);
+					const original = getKeybindings();
+					setKeybindings(
+						KeybindingsManager.inMemory({
+							"tui.select.up": "ctrl+p",
+							"tui.select.down": "ctrl+n",
+							"tui.select.confirm": "ctrl+enter",
+							"tui.select.cancel": "alt+escape",
+							"tui.select.pageUp": "ctrl+left",
+							"tui.select.pageDown": "alt+shift+right",
+						}),
+					);
+					try {
+						const pager = new SelectorDetailPager();
+						const words = Array.from({ length: 130 }, (_, index) => `token-${index}`);
+						const selected = selectorRow(["Last result"], [20], true);
+						const body = [...Array.from({ length: 30 }, () => selectorProse("Result")), selected];
+						const actions = ["First action", "Another action", "Last action"].map(label =>
+							selectorRow([label], [20], label === "Last action"),
+						);
+						const frame = () =>
+							selectorFrame(width, height, "Picker", "", ["Search:"], body, [words.join(" ")], [], {
+								detailPager: pager,
+								pickerLayout: {
+									actionRows: actions.length,
+									selectedActionIndex: actions.length - 1,
+									confirm: "apply and save",
+									confirmLabels: ["apply and save"],
+									cancel: "clear search",
+								},
+								actions,
+							}).map(line => Bun.stripANSI(line));
+						const first = frame();
+						const actionsRow = first.findIndex(line => line.includes("Actions"));
+						const seen = new Set<string>();
+						let current = first;
+						for (let page = 0; page < words.length; page++) {
+							expect(current).toHaveLength(height);
+							expect(current.every(line => visibleWidth(line) === Math.min(width, 100))).toBe(true);
+							expect(current[actionsRow]).toBe(first[actionsRow]);
+							const text = current.map(line => line.slice(1, -1).trim()).join(" ");
+							expect(text).toContain("Last result");
+							expect(text).toContain("Last action");
+							expect(text).toContain("Ctrl+Enter: apply and save");
+							expect(text).toContain("Alt+Escape: clear search");
+							expect(text).toContain("Ctrl+Left/Alt+Shift+Right: details");
+							for (const word of text.match(/token-\d+/g) ?? []) seen.add(word);
+							if (!pager.hasNext) break;
+							pager.page(1);
+							current = frame();
+						}
+						expect([...seen]).toEqual(words);
+						while (!current.join(" ").includes("token-0")) {
+							pager.page(-1);
+							current = frame();
+						}
+						expect(current).toEqual(first);
+					} finally {
+						setKeybindings(original);
+						setThemeInstance((await getThemeByName("xcsh-dark"))!);
+						await setSymbolPreset("unicode");
+					}
+				},
+			);
+		}
+	}
 });

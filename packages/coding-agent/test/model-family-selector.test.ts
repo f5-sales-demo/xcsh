@@ -342,3 +342,42 @@ test("picker diagnosis distinguishes credentials, catalog states and a fresh unq
 	expect(inspect().review.error).toContain("missing the approved OpenAI default");
 	expect(refreshProvider).not.toHaveBeenCalled();
 });
+
+test.each([
+	[50, 12],
+	[60, 20],
+	[80, 24],
+	[120, 40],
+])("keeps the Actions boundary and frame stable at %i×%i", (width, rows) => {
+	const h = setup(["litellm", "openai-codex", "abliteration"], { width, rows });
+	const geometry = (frame: string) => {
+		const lines = frame.split("\n");
+		const actions = lines.findIndex(line => line.includes("Actions"));
+		expect(actions).toBeGreaterThan(0);
+		expect(lines.length).toBeLessThanOrEqual(rows);
+		if (rows === 12) expect(lines[actions]).toMatch(/^├.*Actions.*┤$/);
+		else expect(lines[actions - 1]).toMatch(/^│\s+│$/);
+		return { actions, rows: lines.length, first: lines[0], last: lines.at(-1) };
+	};
+	const initial = h.render();
+	const expected = geometry(initial);
+	expect(initial).toContain("Open /login");
+	h.selector.handleInput(down);
+	const selected = h.render();
+	expect(geometry(selected)).toEqual(expected);
+	expect(selected).toContain("❯ OpenAI");
+	h.selector.handleInput("\t");
+	expect(h.render()).toContain("❯ Open /login");
+	expect(geometry(h.render())).toEqual(expected);
+	h.selector.handleInput(down);
+	expect(h.render()).toContain("❯ Refresh provider catalog");
+	h.selector.handleInput("\x1b[Z");
+	expect(h.render()).toContain("❯ OpenAI");
+	expect(geometry(h.render())).toEqual(expected);
+	h.selector.handleInput("no-such-family");
+	expect(geometry(h.render())).toEqual(expected);
+	expect(h.render()).toContain("No matching families.");
+	h.selector.handleInput(esc);
+	expect(geometry(h.render())).toEqual(expected);
+	expect(h.render()).toContain("❯ OpenAI");
+});
