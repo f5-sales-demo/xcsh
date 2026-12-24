@@ -293,6 +293,7 @@ def prepare_build(root: Path, config: Json, source: Json) -> BuildContext:
         "TARGET_PLATFORM": "darwin",
         "TARGET_ARCH": "arm64",
         "XCSH_PROTOTYPE_QUIET": "1",
+        "XCSH_DOCUMENTATION_INDEX_MODE": "prebuilt",
     }
     env.update(builder_github_environment())
     run(["bash", "scripts/ci-bun-install.sh"], cwd=tree, env=env)

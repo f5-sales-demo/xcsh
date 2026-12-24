@@ -495,7 +495,10 @@ if run_uploader_case digest-mismatch final-mismatch 4 0; then
   fail "release published despite a final digest mismatch"
 fi
 test ! -f "$behavior_root/digest-mismatch/published" || fail "digest mismatch did not preserve the draft"
-grep -Fq 'inventory-read' "$behavior_root/digest-mismatch/events" || fail "final inventory was not queried"
+grep -Fq 'inventory-read' "$behavior_root/digest-mismatch/events" || {
+  cat "$behavior_root/digest-mismatch/output" >&2
+  fail "final inventory was not queried"
+}
 
 if run_uploader_case mutable-publication published-mutable 4 0; then
   fail "mutable publication unexpectedly reported success"
