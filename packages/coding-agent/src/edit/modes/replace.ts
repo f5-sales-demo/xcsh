@@ -996,7 +996,10 @@ export const replaceEditEntrySchema = Type.Object({
 });
 
 export const replaceEditSchema = Type.Object({
-	edits: Type.Array(replaceEditEntrySchema, { description: "Replacements", minItems: 1 }),
+	edits: Type.Array(replaceEditEntrySchema, {
+		description: "Replacements. Every entry requires its file path.",
+		minItems: 1,
+	}),
 });
 
 export type ReplaceEditEntry = Static<typeof replaceEditEntrySchema>;

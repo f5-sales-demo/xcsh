@@ -136,7 +136,9 @@ Matches activate for this session.
 {{/has}}
 
 {{#if intentTracing}}
-Every tool has a `{{intentField}}` field; use a concise 2–6 word present-participle intent.
+<intent-field>
+Use 2–6 words for `{{intentField}}`, starting with an -ing verb.
+</intent-field>
 {{/if}}
 
 {{#if secretsEnabled}}
