@@ -8,6 +8,11 @@ Run shell commands such as git, bun, cargo, or Python.
 - Quote variable expansions like `"$NAME"` to preserve exact content and avoid shell parsing bugs
 - PTY mode is opt-in: set `pty: true` only when command expects a real terminal (for example `sudo`, `ssh` where you need input from the user); default is `false`
 - You **MUST** use `;` only when later commands should run regardless of earlier failures
+- For a documented nonzero result that counts as completion, set `expected_exit_codes`. For `diff`, use
+  `[1]` when differences are valid. A command list reports its final status, so check each comparison
+  separately when earlier errors matter.
+- For SSH commands, quote literal shell arguments such as `"==="` for the remote shell.
+- Call the Read tool to open a file. Bash `read` consumes standard input into shell variables.
 - Whole-word internal URLs are auto-resolved to filesystem paths before execution
   - Set `expand_urls: false` when a whole-word internal URL must reach the command literally; command text is then left byte-for-byte unchanged
   - `python skill://my-skill/scripts/init.py` runs the script from the skill directory

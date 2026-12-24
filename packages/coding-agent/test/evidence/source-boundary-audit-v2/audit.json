@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "f1ed1d26c33ed9ef348944ff6faae7e29b9e4f6b",
-  "fingerprint": "ec2a192fda17d8d49dd268c1bf753619b9ab8f8d0dccc99e93166f980ca0c39d",
+  "revision": "c2afae8ac07c79c0ce2ecfdb2bd5f0e2c0ecb5ce",
+  "fingerprint": "636d0ec00b0474d7e034d083552c364c97f4d438e680b285d98e8e5adcdd1b5b",
   "counts": {
     "total": 287,
     "components": 127,
@@ -4960,6 +4960,7 @@
         "packages/coding-agent/test/prompt-history-storage.test.ts",
         "packages/coding-agent/test/provider-context-isolation.test.ts",
         "packages/coding-agent/test/remote-control/active-owner.test.ts",
+        "packages/coding-agent/test/remote-control/command-metadata.test.ts",
         "packages/coding-agent/test/remote-control/durable-history.test.ts",
         "packages/coding-agent/test/remote-control/file-changes.test.ts",
         "packages/coding-agent/test/remote-control/file-diffs.test.ts",
@@ -13024,7 +13025,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "13da73f69b2a6bf326d10f2844ba1ee970c814b26a59bf111c1d5bd0c2879bd4",
+      "sha256": "f736498bed92856085b8890caf7b2e9b7e0b4e01f35616cf4be5fe0cacf4efa1",
       "exports": [
         "BASH_DEFAULT_PREVIEW_LINES",
         "BashTool",
@@ -13648,6 +13649,7 @@
         "packages/coding-agent/test/remote-control/active-owner.test.ts",
         "packages/coding-agent/test/remote-control/background-command-storage.test.ts",
         "packages/coding-agent/test/remote-control/cancellation-owner.test.ts",
+        "packages/coding-agent/test/remote-control/command-metadata.test.ts",
         "packages/coding-agent/test/remote-control/command-stream-owner.test.ts",
         "packages/coding-agent/test/remote-control/durable-history.test.ts",
         "packages/coding-agent/test/remote-control/interaction-host.test.ts",
@@ -15769,6 +15771,7 @@
         "packages/coding-agent/test/qmd-readonly-current.test.ts",
         "packages/coding-agent/test/regression-guard.test.ts",
         "packages/coding-agent/test/remote-control/command-exec.test.ts",
+        "packages/coding-agent/test/remote-control/command-metadata.test.ts",
         "packages/coding-agent/test/remote-control/file-owner.test.ts",
         "packages/coding-agent/test/remote-control/host.test.ts",
         "packages/coding-agent/test/remote-control/interactions.test.ts",
