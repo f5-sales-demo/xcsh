@@ -1,6 +1,7 @@
 import { logger } from "@f5-sales-demo/pi-utils";
 import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
+import { inventoryReadPath } from "./http-load-balancer-inventory";
 import { assertDelegatedRequest, type DelegatedTenant } from "./xcsh-delegated-access";
 import { isIamReadPath } from "./xcsh-iam-paths";
 
@@ -8,6 +9,7 @@ import {
 	isNamespaceName,
 	NAMESPACE_PATH,
 	type NamespaceWrite,
+	namespaceRecord,
 	parseNamespaceInventory,
 	parseNamespaceObject,
 } from "./xcsh-namespace";
@@ -125,6 +127,24 @@ export class XCSHApiClient {
 		const requestId = crypto.randomUUID();
 		return this.#jsonOnce(path, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs, requestId).then(
 			response => ({ ...response, requestId }),
+		);
+	}
+
+	/** The inventory transport admits only the HTTP load balancer collection or an exact named GET. */
+	readHttpLoadBalancerInventory(
+		namespace: string,
+		options: { name?: string; spec?: boolean; status?: boolean },
+		requestId: string,
+		signal?: AbortSignal,
+	) {
+		return this.#jsonOnce(
+			inventoryReadPath(namespace, options),
+			"GET",
+			undefined,
+			signal,
+			8 * 1024 * 1024,
+			this.#timeoutMs,
+			requestId,
 		);
 	}
 
@@ -394,7 +414,9 @@ export class XCSHApiClient {
 		if (response.status !== 200) throw new Error(`Unable to read the namespace (HTTP ${response.status}).`);
 		const namespace = parseNamespaceObject(response.body, name, tenantId);
 		if (!namespace) throw new Error("The API returned an invalid namespace or a different target.");
-		return namespace;
+		const object = namespaceRecord(response.body);
+		const id = namespaceRecord(object?.system_metadata)?.tenant ?? object?.tenant;
+		return { ...namespace, ...(typeof id === "string" && id ? { tenantId: id } : {}) };
 	}
 
 	createQuota(signal: AbortSignal) {

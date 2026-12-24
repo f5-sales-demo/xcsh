@@ -26,17 +26,21 @@ import { UserMessageComponent } from "../../modes/components/user-message";
 import { theme } from "../../modes/theme/theme";
 import type { CompactionQueuedMessage, InteractiveModeContext } from "../../modes/types";
 import { AI_ASSISTANT_TRANSCRIPT_TYPE } from "../../services/ai-assistant";
+import { INVENTORY_TRANSCRIPT } from "../../services/http-load-balancer-inventory";
+import { inventoryCard } from "../../session/http-load-balancer-inventory";
 import { type CustomMessage, SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../../session/messages";
 import { readRecaps } from "../../session/recap";
 import type { SessionContext } from "../../session/session-manager";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
 import type { AsyncQuestionItem } from "../../shared-interactions/contract";
+import { openInventoryColumns, openInventoryDetails, updateInventoryCard } from "../../slash-commands/inventory";
 import { type CertificateResult, certificateReport, certificateSummary } from "../../tools/certificate-workflow";
 import { DOMAIN_CHALLENGE_TOOL } from "../../tools/domain-challenge-pending";
 import { formatBytes, formatDuration } from "../../tools/render-utils";
 import { WAF_SIGNATURE_TITLE, WAF_SIGNATURE_TOOL_NAME } from "../../tools/waf-signatures";
 import { consoleCardLinks } from "../../tools/xcsh-api-console";
 import { resolveRetainedImageSource } from "../components/image-source-records";
+import { InventoryCardComponent } from "../components/inventory-card";
 import { PreparedToolTranscript } from "../components/prepared-tool-transcript";
 
 type TextBlock = { type: "text"; text: string };
@@ -137,6 +141,43 @@ export class UiHelpers {
 						});
 				}
 				if (message.display) {
+					if (message.customType === INVENTORY_TRANSCRIPT) {
+						const card = inventoryCard(message.details);
+						if (!card) {
+							if (typeof message.content === "string" && message.content)
+								this.ctx.chatContainer.addChild(createTextGutter(this.ctx.ui, new Text(message.content, 1, 1)));
+							break;
+						}
+						const existing = this.ctx.chatContainer.children.find(
+							child =>
+								child instanceof GutterBlock &&
+								child.child instanceof InventoryCardComponent &&
+								child.child.card.id === card.id,
+						);
+						if (existing instanceof GutterBlock && existing.child instanceof InventoryCardComponent) {
+							existing.child.card = card;
+							this.ctx.chatContainer.removeChild(existing);
+							this.ctx.chatContainer.addChild(existing);
+						} else
+							this.ctx.chatContainer.addChild(
+								createTextGutter(
+									this.ctx.ui,
+									new InventoryCardComponent(card, {
+										columns: current => {
+											void openInventoryColumns(this.ctx, current);
+										},
+										details: current => {
+											void openInventoryDetails(this.ctx, current);
+										},
+										page: (current, query) => {
+											void updateInventoryCard(this.ctx, current, query);
+										},
+									}),
+								),
+							);
+						break;
+					}
+
 					if (
 						(message.customType === AI_ASSISTANT_TRANSCRIPT_TYPE ||
 							message.customType.startsWith("async-result-")) &&

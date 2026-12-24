@@ -11,6 +11,7 @@ import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
 import { theme } from "../theme/theme";
 import { AssistantMessageComponent } from "./assistant-message";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
+import { InventoryCardComponent } from "./inventory-card";
 import { safeToolText } from "./tool-evidence";
 import { ToolExecutionComponent } from "./tool-execution";
 import {
@@ -39,6 +40,7 @@ type Layout = {
 	lines: string[];
 	rows: Map<number, MarkdownTranscriptRow>;
 	headers: Map<string, Header>;
+	controls: Map<number, Control[]>;
 	spans: Span[];
 	targets: CopyTarget[];
 	prompts: Span[];
@@ -46,7 +48,7 @@ type Layout = {
 };
 
 function layout(lines: string[] = []): Layout {
-	return { lines, rows: new Map(), headers: new Map(), spans: [], targets: [], prompts: [] };
+	return { lines, rows: new Map(), headers: new Map(), controls: new Map(), spans: [], targets: [], prompts: [] };
 }
 
 const RETURN = "return";
@@ -149,6 +151,13 @@ export class TranscriptViewport extends DisposableContainer {
 				const span = { component, start, end: rendered.lines.length };
 				rendered.spans.push(span);
 				const offset = child instanceof GutterBlock ? child.childColumnOffset : 0;
+				if (component instanceof InventoryCardComponent) {
+					for (const { row, ...control } of component.controls) {
+						const entries = rendered.controls.get(start + row) ?? [];
+						entries.push({ ...control, component, start: offset + control.start, end: offset + control.end });
+						rendered.controls.set(start + row, entries);
+					}
+				}
 				const control = card?.disclosureControl;
 				if (id && control && control.row < rows.length) {
 					rendered.rows.set(start + control.row, {
@@ -334,6 +343,11 @@ export class TranscriptViewport extends DisposableContainer {
 			if (header.row >= top && header.row < top + visible.length) {
 				const row = header.row - top;
 				this.#addControl(row, { id, start: header.start, end: header.end, action: () => this.#toggle(id, row) });
+			}
+		}
+		if (!this.#copy && !this.#find?.editing) {
+			for (let row = 0; row < visible.length; row++) {
+				for (const control of source.controls.get(top + row) ?? []) this.#addControl(row, control);
 			}
 		}
 		let earlierPrompt: Component | undefined;

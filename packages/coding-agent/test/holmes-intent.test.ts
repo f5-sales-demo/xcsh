@@ -1094,3 +1094,153 @@ describe("Holmes initial intent", () => {
 		}
 	}, 30_000);
 });
+
+for (const family of ["litellm/anthropic", "litellm/openai"] as const) {
+	test(`routes inline inventory and isolated analysis through the qualified ${family} assignments`, async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "xcsh-inventory-session-"));
+		const auth = await AuthStorage.create(join(cwd, "auth.db"));
+		auth.setRuntimeApiKey("anthropic", "synthetic-key");
+		auth.setRuntimeApiKey("litellm", "synthetic-key");
+		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+		const sentinel = "INVENTORY_ONLY_SENTINEL_f2a4c4";
+		const cards: unknown[] = [];
+		const provider: string[] = [];
+		const classifiers: string[] = [];
+		let reads = 0;
+		try {
+			const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
+			const tiers = enableFamily(registry, family);
+			const namespace = "demo";
+			const manager = SessionManager.inMemory(cwd);
+			({ session } = await createAgentSession({
+				cwd,
+				agentDir: join(cwd, "agent"),
+				sessionManager: manager,
+				useDefaultContext: false,
+				authStorage: auth,
+				modelRegistry: registry,
+				modelFamily: family,
+				settings: Settings.isolated({ "compaction.enabled": false }),
+				disableExtensionDiscovery: true,
+				contextFiles: [],
+				skills: [],
+				rules: [],
+				promptTemplates: [],
+				slashCommands: [],
+				toolNames: [],
+			}));
+			const context = {
+				getStatus: () => ({
+					credentialSource: "context",
+					activeContextRestoreIdentity: "https://fixture.console.ves.volterra.io",
+					activeContextName: "fixture",
+					activeContextTenant: "fixture",
+					activeContextNamespace: namespace,
+					contextRevision: 1,
+				}),
+				getActiveApiClient: () => ({
+					async readNamespace() {
+						return { tenantId: "fixture-tenant-id" };
+					},
+					async readHttpLoadBalancerInventory() {
+						reads++;
+						return {
+							status: 200,
+							body: {
+								items: [
+									{
+										name: "demo-app",
+										namespace,
+										tenant: "fixture-tenant-id",
+										get_spec: {
+											domains: reads < 3 ? [sentinel] : ["analysis-domain.example.test"],
+											state: "VIRTUAL_HOST_READY",
+											cert_state: "CertificateValid",
+											auto_cert_info: { dns_zones: [], auto_cert_expiry: "2035-01-01T00:00:00Z" },
+											host_name: "analysis-host.example.test",
+										},
+									},
+								],
+							},
+						};
+					},
+				}),
+				onContextChange() {},
+				offContextChange() {},
+			};
+			Object.defineProperty(session, "contextService", { value: context });
+			session.subscribe(event => {
+				if (
+					event.type === "message_start" &&
+					event.message.role === "custom" &&
+					event.message.customType === "xcsh-inventory"
+				)
+					cards.push(event.message.details);
+			});
+			session.agent.streamFn = (model, context) => {
+				const input = JSON.stringify(context.messages);
+				expect(input).not.toContain(sentinel);
+				const isInventory = context.systemPrompt?.startsWith("Classify an xcsh user's request");
+				const isHolmes = context.systemPrompt?.startsWith("Classify the question.");
+				if (isInventory) classifiers.push(model.id);
+				else if (!isHolmes) provider.push(input);
+				const text = isInventory
+					? input.includes("explain")
+						? '{"action":"compound","focus":"dns"}'
+						: '{"action":"list"}'
+					: isHolmes
+						? '{"recipe":"ordinary"}'
+						: "Fixture answer.";
+				if (!isInventory && !isHolmes && input.includes("analysis-domain")) expect(context.tools).toBeUndefined();
+				const result = new AssistantMessageEventStream();
+				result.push({
+					type: "done",
+					reason: "stop",
+					message: {
+						role: "assistant",
+						api: model.api,
+						provider: model.provider,
+						model: model.id,
+						timestamp: Date.now(),
+						content: [{ type: "text", text }],
+						stopReason: "stop",
+						usage: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							totalTokens: 0,
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+						},
+					},
+				});
+				return result;
+			};
+			await session.prompt("Show the HTTP load balancers");
+			expect(reads).toBe(1);
+			expect(provider).toEqual([]);
+			expect(JSON.stringify(cards[0])).toContain(sentinel);
+			await session.prompt("Show the HTTP load balancers and explain their DNS readiness");
+			expect(reads).toBe(3);
+			expect(JSON.stringify(cards[1])).toContain(sentinel);
+			expect(session.messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "stop" });
+			expect(provider[0]).toContain("analysis-domain.example.test");
+			await session.prompt("Reply with exactly fixture");
+			expect(provider[1]).toBeDefined();
+			expect(classifiers).toEqual([tiers.utility.id, tiers.utility.id]);
+			expect(
+				manager
+					.getBranch()
+					.flatMap(entry =>
+						entry.type === "custom" && entry.customType === "xcsh_inventory_reads"
+							? (entry.data as { receipts: { kind: string }[] }).receipts.map(receipt => receipt.kind)
+							: [],
+					),
+			).toEqual(["inventory", "inventory", "analysis"]);
+		} finally {
+			await session?.dispose();
+			auth.close();
+			await rm(cwd, { recursive: true, force: true });
+		}
+	});
+}
