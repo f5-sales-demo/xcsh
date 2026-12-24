@@ -1,6 +1,5 @@
 import {
 	type Component,
-	type PaintedTableDetail,
 	type PaintedTableRows,
 	renderTable,
 	type TableTheme,
@@ -108,7 +107,7 @@ interface InventoryRowDisclosure {
 	row: number;
 	start: number;
 	end: number;
-	details?: { startRow: number; endRow: number; buttonStart: number; buttonWidth: number };
+	detailEnd?: number;
 }
 
 interface TableColumn {
@@ -187,17 +186,16 @@ export class InventoryCardComponent implements Component {
 			const namespace = card.rowNamespaces?.[rowIndex] ?? card.query.namespace;
 			const id = "inventory:" + JSON.stringify([card.id, namespace, name]);
 			const expanded = this.#expanded?.has(id) === true;
-			return { id, name, expanded, marker: expanded ? theme.nav.collapse : theme.nav.expand };
+			return { id, expanded, marker: expanded ? theme.nav.collapse : theme.nav.expand };
 		});
 		const painted: PaintedTableRows | undefined = disclosures.some(Boolean) ? new Map() : undefined;
 		const details = new Map<number, string[]>();
 		for (const [row, disclosure] of disclosures.entries()) {
 			if (!disclosure?.expanded) continue;
-			const heading = theme.fg("accent", disclosure.marker) + " " + theme.bold(disclosure.name);
 			const configuration = card.rowConfigurations?.[rows[row]!];
-			details.set(row, [heading, ...JSON.stringify(configuration, null, 2).split("\n")]);
+			details.set(row, JSON.stringify(configuration, null, 2).split("\n"));
 		}
-		const paintedDetails = new Map<number, PaintedTableDetail>();
+		const detailEndRows = new Map<number, number>();
 		const table = renderTable(
 			columns.map(({ id }) => cardColumnLabel(card, id)),
 			rows.map((rowIndex, tableRow) =>
@@ -213,7 +211,7 @@ export class InventoryCardComponent implements Component {
 			undefined,
 			undefined,
 			painted,
-			details.size ? { rows: details, painted: paintedDetails } : undefined,
+			details.size ? { rows: details, endRows: detailEndRows } : undefined,
 		);
 		const tableStart = lines.length;
 		lines.push(...table);
@@ -225,19 +223,14 @@ export class InventoryCardComponent implements Component {
 			const row = (name?.row ?? 0) - 1;
 			const disclosure = disclosures[row];
 			if (!name || !disclosure || !name.text.startsWith(disclosure.marker) || registered.has(row)) continue;
-			const detail = paintedDetails.get(row);
+			const detailEnd = detailEndRows.get(row);
 			const buttonWidth = visibleWidth(disclosure.marker);
 			this.rowDisclosures.push({
 				id: disclosure.id,
 				row: tableStart + line,
 				start: name.start,
 				end: name.start + buttonWidth,
-				details: detail && {
-					startRow: tableStart + detail.startRow,
-					endRow: tableStart + detail.endRow,
-					buttonStart: detail.start,
-					buttonWidth,
-				},
+				detailEnd: detailEnd === undefined ? undefined : tableStart + detailEnd,
 			});
 			registered.add(row);
 		}

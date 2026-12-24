@@ -524,11 +524,8 @@ it("expands Origin Pool JSON across the table directly beneath its row", async (
 	);
 	const render = (height = 40) =>
 		viewport.paint(viewport.project(viewport.render(100), height), 0, 100, height).map(Bun.stripANSI);
-	const click = (lines: string[], marker: string, details = false) => {
-		const label = marker + " a-overridden";
-		const row = details
-			? lines.findLastIndex(line => line.includes(label))
-			: lines.findIndex(line => line.includes(label));
+	const click = (lines: string[], marker: string) => {
+		const row = lines.findIndex(line => line.includes(marker + " a-overridden"));
 		expect(row).toBeGreaterThan(-1);
 		const col = lines[row]!.indexOf(marker);
 		for (const suffix of ["M", "m"]) {
@@ -553,15 +550,16 @@ it("expands Origin Pool JSON across the table directly beneath its row", async (
 	expect(expanded.slice(0, json).some(line => line.includes(symbols.teeUp))).toBe(true);
 	expect(expanded.slice(json + 1, bottom).some(line => line.includes(symbols.teeDown))).toBe(true);
 	expect(expanded.join("\n")).toContain("origin.example.test");
+	expect(expanded.filter(line => line.includes("a-overridden"))).toHaveLength(1);
 	expect(expanded.join("\n")).not.toMatch(/ROUND_ROBIN|private-fixture|connection_timeout/);
-	click(expanded, theme.nav.collapse, true);
+	click(expanded, theme.nav.collapse);
 	expect(render().join("\n")).not.toContain("origin.example.test");
 	const short = render(8);
 	click(short, theme.nav.expand);
 	const shortDetails = render(8);
-	expect(shortDetails.join("\n")).toContain('"spec": {');
-	click(shortDetails, theme.nav.collapse, true);
-	expect(render(8).join("\n")).not.toContain('"spec": {');
+	expect(shortDetails.join("\n")).toContain('"metadata": {');
+	click(shortDetails, theme.nav.collapse);
+	expect(render(8).join("\n")).not.toContain('"metadata": {');
 });
 
 it("requests origin pool overrides in the same GET as system metadata", async () => {

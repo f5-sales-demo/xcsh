@@ -28,16 +28,11 @@ export interface PaintedTableCell {
 /** Optional cell map keyed by rendered line index. */
 export type PaintedTableRows = Map<number, PaintedTableCell[]>;
 
-export interface PaintedTableDetail {
-	startRow: number;
-	endRow: number;
-	start: number;
-}
-
 export interface TableRowDetails {
 	/** Full-width content keyed by zero-based data row, excluding the header. */
 	rows: ReadonlyMap<number, readonly string[]>;
-	painted?: Map<number, PaintedTableDetail>;
+	/** Output line containing the end of each expanded row. */
+	endRows?: Map<number, number>;
 }
 
 /** Width includes borders and cell padding. Narrow records reflow without losing fields. */
@@ -62,14 +57,13 @@ export function renderTable(
 	// = 2 + (n-1) * 3 + 2 = 3n + 1
 	const borderOverhead = theme.compact ? 4 * numCols - 2 : 3 * numCols + 1;
 	const availableForCells = availableWidth - borderOverhead;
-	const renderDetails = (row: number, width: number, decorate = (line: string) => line, start = 0) => {
+	const renderDetails = (row: number, width: number, decorate = (line: string) => line) => {
 		const content = details?.rows.get(row);
 		if (!content?.length) return;
-		const startRow = lines.length;
 		for (const line of content) {
 			for (const part of wrapTextWithAnsi(line, width)) lines.push(decorate(part));
 		}
-		details?.painted?.set(row, { startRow, endRow: lines.length - 1, start });
+		details?.endRows?.set(row, lines.length - 1);
 	};
 	const reflow = (): string[] => {
 		const records = rows.length ? rows : [headers.map(() => "")];
@@ -265,7 +259,6 @@ export function renderTable(
 	lines.push(theme.compact ? border(columnWidths.map(width => h.repeat(width + 2)).join("  ")) : separatorLine);
 	const tableWidth = columnWidths.reduce((sum, width) => sum + width, borderOverhead);
 	const detailWidth = theme.compact ? tableWidth : tableWidth - 4;
-	const detailStart = theme.compact ? 0 : visibleWidth(v) + 1;
 	const decorateDetail = theme.compact
 		? undefined
 		: (part: string) => `${v} ${part}${padding(Math.max(0, detailWidth - visibleWidth(part)))} ${v}`;
@@ -300,7 +293,7 @@ export function renderTable(
 		const expanded = !!details?.rows.get(rowIndex)?.length;
 		if (expanded) {
 			if (!theme.compact) lines.push(separator(t.teeUp));
-			renderDetails(rowIndex, detailWidth, decorateDetail, detailStart);
+			renderDetails(rowIndex, detailWidth, decorateDetail);
 		}
 		if (!theme.compact && rowIndex < rows.length - 1) {
 			lines.push(expanded ? separator(t.teeDown) : separatorLine);
