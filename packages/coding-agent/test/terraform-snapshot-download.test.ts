@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fetchTerraformSnapshot } from "../scripts/terraform-snapshot-download";
+import { fetchTerraformSnapshot, resolveCorpusGitHubToken } from "../scripts/terraform-snapshot-download";
 
 test("snapshot transport retries transient failures and returns the successful response", async () => {
 	const statuses = [500, 503, 200];
@@ -56,6 +56,58 @@ test("snapshot transport returns the final transient HTTP failure for caller val
 	});
 	expect(calls).toBe(4);
 	expect(response.status).toBe(500);
+});
+
+test("corpus authentication prefers configured tokens and falls back to the GitHub CLI", () => {
+	let cliLookups = 0;
+	const readCliToken = () => {
+		cliLookups++;
+		return "cli-token";
+	};
+	expect(resolveCorpusGitHubToken({ GH_TOKEN: " gh-token ", GITHUB_TOKEN: "github-token" }, readCliToken)).toBe(
+		"gh-token",
+	);
+	expect(resolveCorpusGitHubToken({ GH_TOKEN: " ", GITHUB_TOKEN: " github-token " }, readCliToken)).toBe(
+		"github-token",
+	);
+	expect(cliLookups).toBe(0);
+	expect(resolveCorpusGitHubToken({}, readCliToken)).toBe("cli-token");
+	expect(cliLookups).toBe(1);
+	expect(resolveCorpusGitHubToken({}, () => undefined)).toBeUndefined();
+});
+
+test("corpus transport attaches authentication only to GitHub API requests that need it", async () => {
+	const api = "https://api.github.com/repos/example/repo/releases";
+	let tokenLookups = 0;
+	const requests: Headers[] = [];
+	const transport = {
+		fetch: async (_url: string, init?: RequestInit) => {
+			requests.push(new Headers(init?.headers));
+			return new Response();
+		},
+		sleep: async () => {},
+		githubToken: () => {
+			tokenLookups++;
+			return "corpus-token";
+		},
+	};
+	const headers = new Headers({ Accept: "application/vnd.github+json" });
+	await fetchTerraformSnapshot(api, { headers }, transport);
+	await fetchTerraformSnapshot(api, { headers: { Authorization: "Bearer caller-token" } }, transport);
+	await fetchTerraformSnapshot("https://api.github.com.example.test/releases", undefined, transport);
+	await fetchTerraformSnapshot("https://github.com/example/repo/releases/download/v1/file", undefined, transport);
+	await fetchTerraformSnapshot(api, undefined, { ...transport, githubToken: () => undefined });
+
+	expect(requests.map(request => request.get("Authorization"))).toEqual([
+		"Bearer corpus-token",
+		"Bearer caller-token",
+		null,
+		null,
+		null,
+	]);
+	expect(requests[0]?.get("Accept")).toBe("application/vnd.github+json");
+	expect(headers.has("Authorization")).toBe(false);
+	expect(tokenLookups).toBe(1);
 });
 
 test("GitHub secondary 403 honors Retry-After before recovering", async () => {

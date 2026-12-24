@@ -270,14 +270,7 @@ export async function generateTerraformDocumentationIndex(
 					await mkdir(input);
 					const identityResponse = await operations.request(
 						`https://api.github.com/repos/${pin.source_repository}/releases/tags/${pin.release_tag}`,
-						{
-							headers: {
-								Accept: "application/vnd.github+json",
-								...((process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN)
-									? { Authorization: `Bearer ${process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN}` }
-									: {}),
-							},
-						},
+						{ headers: { Accept: "application/vnd.github+json" } },
 					);
 					if (!identityResponse.ok) throw new Error("Terraform release identity lookup failed");
 					const release = (await identityResponse.json()) as {
