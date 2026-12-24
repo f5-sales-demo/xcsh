@@ -373,6 +373,83 @@ describe("PluginDashboard interaction contract", () => {
 		expect(text(dashboard)).toContain("Plugin details");
 	});
 
+	it.each([
+		{ status: "Ready", enabled: true, scope: "user", readiness: { state: "ready" } },
+		{
+			status: "Unavailable",
+			enabled: true,
+			scope: "user",
+			readiness: { state: "unavailable", reason: "dependency_missing" },
+		},
+		{ status: "Setup required", enabled: true, scope: "project", readiness: { state: "setup_required" } },
+		{ status: "Disabled", enabled: false, scope: "project", readiness: undefined },
+	] satisfies (Pick<DashboardPlugin, "enabled" | "scope" | "readiness"> & { status: string })[])(
+		"reviews the scoped upgrade from Updates when the installed status is $status",
+		async ({ status, ...installed }) => {
+			const item = plugin({
+				...installed,
+				id: "alpha@catalog",
+				name: "alpha",
+				installed: true,
+				version: "1.0.0",
+				hasUpdate: true,
+				updateVersion: "2.0.0",
+				lifecycle: {
+					mode: "integrated",
+					integrations: ["alpha"],
+					requirements: ["Old prerequisite"],
+					setupRequired: true,
+					collectedData: [],
+					pluginDependencies: [],
+				},
+			});
+			const otherScope = {
+				...item,
+				scope: item.scope === "user" ? ("project" as const) : ("user" as const),
+			};
+			let current = item;
+			const upgrade = vi.fn(async () => {
+				current = {
+					...item,
+					version: "2.0.0",
+					hasUpdate: false,
+					updateVersion: undefined,
+					readiness: item.enabled ? { state: "degraded" } : undefined,
+				};
+			});
+			const setup = vi.fn();
+			const reload = vi.fn();
+			const dashboard = create([item, otherScope], "updates", { upgrade, load: async () => [current, otherScope] });
+			dashboard.onSetup = setup;
+			dashboard.onReloadContributions = reload;
+			expect(text(dashboard)).toContain("Enter: Review upgrade");
+			expect(text(dashboard)).toContain("1.0.0 → 2.0.0");
+
+			dashboard.handleInput("\r");
+			expect(text(dashboard)).toContain("❯ Upgrade plugin");
+			expect(text(dashboard)).toContain("Enter: Confirm upgrade");
+			expect(text(dashboard)).toContain(`Scope: ${item.scope} plugin registry`);
+			expect(text(dashboard)).toContain("Installed version: 1.0.0 → 2.0.0");
+			expect(text(dashboard)).toContain(`Status: ${status}`);
+			expect(upgrade).not.toHaveBeenCalled();
+			expect(setup).not.toHaveBeenCalled();
+
+			dashboard.handleInput("\x1b");
+			expect(text(dashboard)).toContain("Plugin manager");
+			expect(upgrade).not.toHaveBeenCalled();
+
+			dashboard.handleInput("\r");
+			text(dashboard);
+			dashboard.handleInput("\r");
+			await Bun.sleep(0);
+			expect(upgrade).toHaveBeenCalledTimes(1);
+			expect(upgrade).toHaveBeenCalledWith(item);
+			expect(reload).toHaveBeenCalledTimes(1);
+			expect(setup).not.toHaveBeenCalled();
+			expect(text(dashboard)).toContain(`2.0.0 · ${item.enabled ? "Degraded" : "Disabled"}`);
+		},
+	);
+
 	it("revalidates installation, update, and removal reviews before mutation", async () => {
 		const available = plugin({ id: "alpha@catalog", name: "alpha", catalogVersion: "1.0.0" });
 		const install = vi.fn(async () => {});
@@ -404,8 +481,7 @@ describe("PluginDashboard interaction contract", () => {
 			load: async () => [{ ...installed, updateVersion: "3.0.0" }],
 		});
 		updater.handleInput("\r");
-		updater.handleInput("\x1b[B");
-		updater.handleInput("\x1b[B");
+		expect(text(updater)).toContain("Installed version: 1.0.0 → 2.0.0");
 		updater.handleInput("\r");
 		await Bun.sleep(0);
 		expect(upgrade).not.toHaveBeenCalled();
@@ -559,8 +635,6 @@ describe("PluginDashboard interaction contract", () => {
 		});
 		dashboard.handleInput("\r");
 		expect(text(dashboard)).toContain("Status: Disabled");
-		dashboard.handleInput("\x1b[B");
-		dashboard.handleInput("\x1b[B");
 		expect(attempts).toBe(0);
 		expect(text(dashboard)).toContain("Installed version: 1.0.0 → 2.0.0");
 		dashboard.handleInput("\r");
