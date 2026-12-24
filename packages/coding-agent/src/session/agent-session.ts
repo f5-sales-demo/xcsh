@@ -28,6 +28,7 @@ import {
 import {
 	ConsoleInventoryError,
 	consoleInventoryColumns,
+	consoleInventoryLink,
 	consoleInventoryRoute,
 	newConsoleInventoryQuery,
 	resolveInventoryScope,
@@ -5209,9 +5210,8 @@ export class AgentSession {
 		const route = input.routeId ? consoleInventoryRoute(input.routeId) : undefined;
 		if (input.routeId && !route)
 			return { message: inventoryMessage("Unknown Console inventory route.", { failed: true }) };
-		const binding = route
-			? resolveInventoryScope(route, input.namespace, status?.activeContextNamespace ?? undefined)
-			: undefined;
+		const activeNamespace = status?.activeContextNamespace ?? undefined;
+		const binding = route ? resolveInventoryScope(route, input.namespace, activeNamespace) : undefined;
 		const query: InventoryQuery = {
 			namespace: binding?.namespace ?? input.namespace,
 			routeId: input.routeId,
@@ -5219,11 +5219,7 @@ export class AgentSession {
 			filters: input.filters,
 		};
 		const console = consoleContext(execution);
-		const link =
-			route && !binding?.error && route.consoleLinks[mode]
-				? lookupConsole(console, { action: "link", query: route.id, namespace: query.namespace || undefined })
-						.links[0]?.url
-				: undefined;
+		const link = route && !binding?.error ? consoleInventoryLink(console, route, activeNamespace)?.url : undefined;
 		const base = route && {
 			version: 1 as const,
 			id: cardId ?? crypto.randomUUID(),
@@ -5338,12 +5334,14 @@ export class AgentSession {
 			if (action.kind === "list" || action.kind === "compound") {
 				const results = await read(query, "inventory");
 				const legacyRoute = httpLoadBalancerRoute();
-				const legacyLink = lookupConsole(consoleContext(execution), {
-					action: "link",
-					query: "http_loadbalancer",
-					workspace: legacyRoute.workspace,
-					namespace: query.namespace,
-				}).links[0]?.url;
+				const legacyLink = activeNamespace
+					? lookupConsole(console, {
+							action: "link",
+							query: "http_loadbalancer",
+							workspace: legacyRoute.workspace,
+							namespace: activeNamespace,
+						}).links[0]?.url
+					: undefined;
 				const card: InventoryCard = {
 					...results,
 					version: 1,

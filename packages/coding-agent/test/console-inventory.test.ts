@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { Settings } from "../src/config/settings";
-import { lookupConsole } from "../src/internal-urls/console-links";
 import {
+	consoleInventoryLink,
 	consoleInventoryRoutes,
 	inventoryCollectionPath,
 	newConsoleInventoryQuery,
@@ -146,18 +146,28 @@ it("uses the route and scope from the referenced card for follow-ups", () => {
 	expect(consoleInventoryIntent("show HTTP load balancers in namespace demo", card)).toBeUndefined();
 });
 
+it("links to the active namespace while reading rows from the requested namespace", () => {
+	const active = "default";
+	const context = {
+		mode: "direct" as const,
+		base: "https://synthetic.console.ves.volterra.io",
+		namespace: "requested",
+	};
+	const binding = resolveInventoryScope(origin, "requested", active);
+	expect(binding).toEqual({ namespace: "requested" });
+	expect(consoleInventoryLink(context, origin, active)?.url).toBe(
+		`${context.base}/web/workspaces/web-app-and-api-protection/namespaces/default/manage/load_balancers/origin_pools`,
+	);
+	expect(consoleInventoryLink(context, origin)).toBeUndefined();
+});
+
 it("uses verified Console evidence for every route and access mode", () => {
 	for (const route of routes) {
 		for (const mode of ["direct", "managed_support"] as const) {
 			const base = "https://synthetic.console.ves.volterra.io";
 			const context = { mode, base: mode === "managed_support" ? `${base}/managed_tenant/fixture` : base };
-			const scope = resolveInventoryScope(route, undefined, "demo");
-			const links = lookupConsole(context, {
-				action: "link",
-				query: route.id,
-				namespace: scope.namespace || undefined,
-			}).links;
-			expect((links[0]?.evidence ?? null) === route.consoleLinks[mode]).toBe(true);
+			const link = consoleInventoryLink(context, route, "demo");
+			expect((link?.evidence ?? null) === route.consoleLinks[mode]).toBe(true);
 		}
 	}
 });

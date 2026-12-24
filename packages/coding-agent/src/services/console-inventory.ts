@@ -1,6 +1,7 @@
 import coverage from "../internal-urls/console-inventory.generated.json";
 import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-types";
 import { type ConsoleAccess, normalizeConsoleTerm } from "../internal-urls/console-link-types";
+import { type ConsoleContext, lookupConsole } from "../internal-urls/console-links";
 import { apiFields, hasContinuation, safeApiText } from "../tools/xcsh-api-presentation";
 import { httpLoadBalancerFields, type InventoryField, inventoryFieldLabel } from "./http-load-balancer-fields";
 import { newInventoryQuery } from "./http-load-balancer-intent";
@@ -58,6 +59,18 @@ export function resolveInventoryScope(route: ConsoleInventoryRoute, requested?: 
 	if (scope.kind !== "tenant" && (!namespace || !isNamespaceName(namespace)))
 		return { error: "Select an XC namespace or specify one for this destination." };
 	return { namespace: namespace ?? "" };
+}
+
+export function consoleInventoryLink(
+	context: ConsoleContext | undefined,
+	route: ConsoleInventoryRoute,
+	activeNamespace?: string,
+) {
+	if (!context || !route.consoleLinks[context.mode]) return undefined;
+	const binding = resolveInventoryScope(route, undefined, activeNamespace);
+	if (binding.error) return undefined;
+	return lookupConsole(context, { action: "link", query: route.id, namespace: binding.namespace || undefined })
+		.links[0];
 }
 
 export function inventoryCollectionPath(id: string, namespace: string, mode: ConsoleAccess): string {
