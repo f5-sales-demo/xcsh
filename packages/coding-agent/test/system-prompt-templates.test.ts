@@ -97,7 +97,7 @@ describe("system Handlebars prompt templates", () => {
 			for (const loadingMode of ["eager", "progressive"] as const) {
 				const rendered = await buildSystemPrompt({ loadingMode, cwd, contextFiles: [], skills: [], rules: [] });
 				expect(rendered).toContain("English (en)");
-				expect(rendered).toMatch(/(?:respond|write assistant prose) in English/i);
+				expect(rendered).toMatch(/(?:Write assistant prose in English|Use English \(en\) prose)/u);
 			}
 		});
 	});
