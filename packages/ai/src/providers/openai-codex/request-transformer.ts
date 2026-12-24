@@ -158,7 +158,9 @@ export async function transformRequestBody(
 ): Promise<RequestBody> {
 	body.store = false;
 	body.stream = true;
-	body.tool_choice = "auto";
+	const choice = body.tool_choice;
+	if (!choice || typeof choice !== "object" || !("type" in choice) || choice.type !== "function")
+		body.tool_choice = "auto";
 	body.parallel_tool_calls = model.supportsParallelToolCalls ?? false;
 	// The ChatGPT Codex backend rejects sampling controls with `Unsupported parameter`.
 	// Generic stream options may supply defaults, so remove them at the provider boundary.

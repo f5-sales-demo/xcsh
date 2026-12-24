@@ -18,6 +18,7 @@ import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { convertToLlm } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
+import { RequestUserInputTool } from "../src/tools/request-user-input";
 
 describe("InteractiveMode plan review rendering", () => {
 	let tempDir: TempDir;
@@ -25,7 +26,7 @@ describe("InteractiveMode plan review rendering", () => {
 	let modelRegistry: ModelRegistry;
 	let session: AgentSession;
 	let mode: InteractiveMode;
-	let toolRegistry: Map<string, AgentTool>;
+	let toolRegistry: Map<string, AgentTool<any>>;
 	let proposalTokens: number;
 
 	beforeAll(() => {
@@ -269,6 +270,232 @@ describe("InteractiveMode plan review rendering", () => {
 		await mode.handlePlanModeCommand();
 		expect(mode.getRemoteCollaborationMode()).toBe("plan");
 		expect(status).not.toHaveBeenCalled();
+	});
+
+	const proseChoice = "Please pick one format:\n\nA. Compact — only the summary.\nB. Detailed — include the appendix.";
+	const options = [
+		{ label: "Compact", description: "Only the summary." },
+		{ label: "Detailed", description: "Include the appendix." },
+	];
+	const questionCall = {
+		type: "toolCall" as const,
+		name: "request_user_input",
+		id: "question",
+		arguments: { questions: [{ id: "format", header: "Format", question: "Which format?", options }] },
+	};
+
+	function installQuestionTool() {
+		toolRegistry.set(
+			questionCall.name,
+			new RequestUserInputTool({
+				cwd: tempDir.path(),
+				hasUI: true,
+				settings: session.settings,
+				getSessionFile: () => null,
+				getSessionSpawns: () => null,
+				getPlanModeState: () => session.getPlanModeState(),
+				getUserInteractions: () => session.userInteractions,
+			}),
+		);
+	}
+
+	function acceptQuestion() {
+		const picks: string[] = [];
+		session.userInteractions.setQuestionPresenter(async questions => {
+			expect(questions[0].options).toEqual(options);
+			picks.push("Detailed");
+			return { answers: { format: { answers: picks } } };
+		});
+		return picks;
+	}
+
+	it("turns a streamed prose choice into one picker and plans from its answer", async () => {
+		installQuestionTool();
+		await mode.handlePlanModeCommand();
+		const requests: unknown[] = [];
+		const streamed: string[] = [];
+		const proposals: string[] = [];
+		const picks = acceptQuestion();
+		session.subscribe(event => {
+			if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta")
+				streamed.push(event.assistantMessageEvent.delta);
+			if (event.type === "plan_available") proposals.push(event.plan.markdown);
+		});
+		session.agent.streamFn = (_model, context, options) => {
+			requests.push(options?.toolChoice);
+			switch (requests.length) {
+				case 1: {
+					expect(context.tools?.map(tool => tool.name)).toContain("request_user_input");
+					const message = assistant([{ type: "text", text: proseChoice }]);
+					const stream = new AssistantMessageEventStream();
+					stream.push({ type: "start", partial: { ...message, content: [] } });
+					stream.push({ type: "text_delta", contentIndex: 0, delta: proseChoice, partial: message });
+					stream.push({ type: "done", reason: "stop", message });
+					return stream;
+				}
+				case 2:
+					expect(context.messages).toContainEqual(
+						expect.objectContaining({ role: "assistant", content: [{ type: "text", text: proseChoice }] }),
+					);
+					return complete(assistant([questionCall], "toolUse"));
+				case 3:
+					expect(context.messages.at(-1)).toMatchObject({
+						role: "toolResult",
+						toolCallId: "question",
+						content: [{ type: "text", text: expect.stringContaining("Detailed") }],
+					});
+					expect(JSON.stringify(context.messages)).not.toContain("Please pick one format");
+					return complete(answer("Use the detailed format and include the appendix."));
+				default:
+					throw new Error("Unexpected provider request");
+			}
+		};
+		await session.prompt("Plan the report.");
+		await session.waitForIdle();
+		expect(requests).toEqual([undefined, { type: "tool", name: "request_user_input" }, undefined]);
+		expect(session.messages.find(message => message.role === "toolResult")).toMatchObject({
+			isError: false,
+			content: [{ type: "text", text: expect.stringContaining("Detailed") }],
+		});
+		expect(picks).toEqual(["Detailed"]);
+		expect(streamed).toContain(proseChoice);
+		expect(proposals).toEqual(["Use the detailed format and include the appendix."]);
+		expect(JSON.stringify(session.sessionManager.buildSessionContext().messages)).not.toContain(
+			"Please pick one format",
+		);
+	});
+
+	it("accepts a direct question call without a corrective request", async () => {
+		installQuestionTool();
+		await mode.handlePlanModeCommand();
+		const picks = acceptQuestion();
+		const requests: unknown[] = [];
+		session.agent.streamFn = (_model, _context, options) => {
+			requests.push(options?.toolChoice);
+			return complete(requests.length === 1 ? assistant([questionCall], "toolUse") : answer("Use Detailed."));
+		};
+		await session.prompt("Plan the report.");
+		expect(requests).toEqual([undefined, undefined]);
+		expect(picks).toEqual(["Detailed"]);
+	});
+
+	it.each(["invalid", "wrong tool", "duplicate", "truncated", "error"])(
+		"keeps the original composer question for a %s correction",
+		async failure => {
+			installQuestionTool();
+			await mode.handlePlanModeCommand();
+			const picks = acceptQuestion();
+			const requests: unknown[] = [];
+			session.agent.streamFn = (_model, _context, options) => {
+				requests.push(options?.toolChoice);
+				const prose = assistant([{ type: "text", text: proseChoice }]);
+				if (requests.length === 1) return complete(prose);
+				switch (failure) {
+					case "invalid":
+						return complete(assistant([{ ...questionCall, arguments: { questions: [] } }], "toolUse"));
+					case "wrong tool":
+						return complete(assistant([{ ...questionCall, name: "read" }], "toolUse"));
+					case "duplicate":
+						return complete(assistant([questionCall, { ...questionCall, id: "other_call" }], "toolUse"));
+					case "truncated": {
+						const response = new AssistantMessageEventStream();
+						response.push({ type: "done", reason: "length", message: { ...prose, stopReason: "length" } });
+						return response;
+					}
+					default:
+						throw new Error("Synthetic provider error");
+				}
+			};
+			await session.prompt("Plan the report.");
+			expect(requests).toEqual([undefined, { type: "tool", name: "request_user_input" }]);
+			expect(picks).toEqual([]);
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "assistant",
+				stopReason: "stop",
+				content: [{ type: "text", text: proseChoice }],
+			});
+		},
+	);
+
+	it.each([
+		["a completed plan", "<proposed_plan>\n1. Read the inputs.\n2. Summarize them.\n</proposed_plan>"],
+		["numbered steps", "1. Read the inputs.\n2. Summarize them.\nLet me know if you have feedback."],
+		[
+			"a quote",
+			proseChoice
+				.split("\n")
+				.map(line => `> ${line}`)
+				.join("\n"),
+		],
+		["a code block", `Example:\n\n\`\`\`md\n${proseChoice}\n\`\`\``],
+		["a composer question without options", "Which report should I use?"],
+	])("does not correct %s", async (_case, text) => {
+		installQuestionTool();
+		await mode.handlePlanModeCommand();
+		let requests = 0;
+		session.agent.streamFn = () => {
+			requests++;
+			return complete(assistant([{ type: "text", text }]));
+		};
+		await session.prompt("Plan the report.");
+		expect(requests).toBe(1);
+	});
+
+	it.each(["restricted tools", "no tool choice", "default mode", "chat-only route"])(
+		"keeps the composer when using %s",
+		async restriction => {
+			if (restriction !== "restricted tools") installQuestionTool();
+			if (restriction !== "default mode") await mode.handlePlanModeCommand();
+			if (restriction === "chat-only route")
+				session.agent.setModel({
+					...session.model!,
+					litellmAudit: { capability: "chat", credential: "synthetic", expiresAt: Number.MAX_SAFE_INTEGER },
+				});
+			let requests = 0;
+			session.agent.streamFn = () => {
+				requests++;
+				return complete(assistant([{ type: "text", text: proseChoice }]));
+			};
+			await session.prompt("Plan the report.", {
+				toolChoice: restriction === "no tool choice" ? "none" : undefined,
+			});
+			expect(requests).toBe(1);
+		},
+	);
+
+	it.each(["abort", "steer", "follow-up", "new session"])("drops the pending correction on %s", async action => {
+		installQuestionTool();
+		await mode.handlePlanModeCommand();
+		const picks = acceptQuestion();
+		const waiting = Promise.withResolvers<void>();
+		const correction = new AssistantMessageEventStream();
+		let requests = 0;
+		session.agent.streamFn = (_model, _context, options) => {
+			requests++;
+			if (options?.toolChoice) {
+				waiting.resolve();
+				return correction;
+			}
+			return complete(
+				requests === 1 ? assistant([{ type: "text", text: proseChoice }]) : answer("Use the new input."),
+			);
+		};
+		const turn = session.prompt("Plan the report.");
+		await Promise.race([
+			waiting.promise,
+			turn.then(() => {
+				throw new Error("The turn ended before requesting a correction");
+			}),
+		]);
+		if (action === "abort") await session.abort();
+		else if (action === "steer") await session.steer("Steered input.");
+		else if (action === "follow-up") await session.followUp("New input.");
+		else expect(await session.newSession()).toBe(true);
+		correction.push({ type: "done", reason: "toolUse", message: assistant([questionCall], "toolUse") });
+		await turn;
+		expect(picks).toEqual([]);
+		expect(session.messages.filter(message => message.role === "toolResult")).toEqual([]);
+		expect(requests).toBe(action === "steer" || action === "follow-up" ? 3 : 2);
 	});
 
 	it("warns about a busy /plan command while a typed planning request is streaming", async () => {
