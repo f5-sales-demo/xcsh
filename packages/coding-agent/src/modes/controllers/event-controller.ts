@@ -239,7 +239,7 @@ export class EventController {
 					this.#lastThinkingCount = 0;
 					this.ctx.streamingComponent = new AssistantMessageComponent(
 						undefined,
-						this.ctx.hideThinkingBlock,
+						this.ctx.settings,
 						createMarkdownMediaOptions(this.ctx.sessionManager, () => this.ctx.ui.requestRender()),
 					);
 					this.ctx.streamingMessage = event.message;

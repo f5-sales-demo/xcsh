@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "bun:test";
+import { Container } from "@f5-sales-demo/pi-tui";
+import { Settings } from "../src/config/settings";
 import { InputController } from "../src/modes/controllers/input-controller";
 import type { InteractiveModeContext } from "../src/modes/types";
 
@@ -101,6 +103,40 @@ async function createContext() {
 }
 
 describe("InputController keybinding setup", () => {
+	it("toggles the active provider's thinking preference without rebuilding the transcript", async () => {
+		const { ctx, editor } = await createContext();
+		const store = Settings.isolated();
+		const chat = new Container();
+		const activeTool = { invalidate: vi.fn(), unmount: vi.fn(), render: () => [] };
+		chat.addChild(activeTool);
+		const model = { provider: "abliteration" };
+		Object.assign(ctx, {
+			settings: store,
+			chatContainer: chat,
+			showStatus: vi.fn(),
+			rebuildChatFromMessages: vi.fn(),
+		});
+		Object.assign(ctx.session, { model });
+		const controller = new InputController(ctx);
+		ctx.toggleThinkingBlockVisibility = () => controller.toggleThinkingBlockVisibility();
+		controller.setupKeyHandlers();
+
+		store.set("display.abliterationThinkingBlocks", "follow-profile");
+		editor.onToggleThinking?.();
+		expect(store.get("display.abliterationThinkingBlocks")).toBe("show");
+		expect(store.get("hideThinkingBlock")).toBe(true);
+		editor.onToggleThinking?.();
+		expect(store.get("display.abliterationThinkingBlocks")).toBe("hide");
+
+		model.provider = "openai-codex";
+		editor.onToggleThinking?.();
+		expect(store.get("hideThinkingBlock")).toBe(false);
+		expect(store.get("display.abliterationThinkingBlocks")).toBe("hide");
+		expect(chat.children).toEqual([activeTool]);
+		expect(activeTool.unmount).not.toHaveBeenCalled();
+		expect(ctx.rebuildChatFromMessages).not.toHaveBeenCalled();
+	});
+
 	it("opens the family picker from every model shortcut", async () => {
 		const { InputController, ctx, editor, spies } = await createContext();
 		const controller = new InputController(ctx);

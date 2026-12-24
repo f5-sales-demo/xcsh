@@ -62,14 +62,14 @@
       "f3e901d4"
     ],
     "packages/coding-agent/src/debug/index.ts": [
-      "d68ffe60",
-      "b9ff5daa",
-      "caab1a13",
-      "74b7eecc",
-      "76e9eeee",
-      "25e4a67e",
-      "1e267caf",
-      "23df6599"
+      "9df43b05",
+      "b942f7de",
+      "a95fe599",
+      "22164e30",
+      "28eb4a58",
+      "cf911ce2",
+      "9d89d8f9",
+      "cdc92647"
     ],
     "packages/coding-agent/src/debug/log-formatting.ts": [
       "739352b6",
@@ -582,14 +582,14 @@
       "15ff8c9e"
     ],
     "packages/coding-agent/src/modes/utils/ui-helpers.ts": [
-      "c620bca1",
-      "7818adba",
-      "faa215f0",
-      "b581c0e0",
-      "316c7711",
-      "561ff441",
-      "a38892de",
-      "8609d129"
+      "bbd8add5",
+      "e4dd3bac",
+      "2bd52ec0",
+      "6babb2ed",
+      "ab61071f",
+      "cb0a2633",
+      "72260833",
+      "9ec7788b"
     ],
     "packages/coding-agent/src/task/render.ts": [
       "f395a34f",

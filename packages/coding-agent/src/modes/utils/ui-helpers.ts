@@ -310,7 +310,7 @@ export class UiHelpers {
 			case "assistant": {
 				const assistantComponent = new AssistantMessageComponent(
 					message,
-					this.ctx.hideThinkingBlock,
+					this.ctx.settings,
 					createMarkdownMediaOptions(this.ctx.sessionManager, () => this.ctx.ui.requestRender()),
 				);
 				this.ctx.chatContainer.addChild(createTextGutter(this.ctx.ui, assistantComponent));

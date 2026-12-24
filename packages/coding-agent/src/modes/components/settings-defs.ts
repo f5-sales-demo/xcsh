@@ -73,6 +73,11 @@ type OptionList = ReadonlyArray<{ value: string; label: string; description?: st
 type OptionProvider = (() => OptionList) | OptionList;
 
 const OPTION_PROVIDERS: Partial<Record<SettingPath, OptionProvider>> = {
+	"display.abliterationThinkingBlocks": [
+		{ value: "hide", label: "Hide" },
+		{ value: "show", label: "Show" },
+		{ value: "follow-profile", label: "Follow Profile", description: "Use the Hide Thinking Blocks setting" },
+	],
 	// Context maintenance strategy
 	"compaction.strategy": [
 		{ value: "context-full", label: "Context-full", description: "Summarize in-place and keep the current session" },

@@ -620,7 +620,8 @@ export class DebugSelectorComponent extends HookSelectorComponent {
 			thinkingLevel: this.ctx.session.thinkingLevel,
 			planModeEnabled: this.ctx.planModeEnabled,
 			toolOutputExpanded: this.ctx.toolOutputExpanded,
-			hideThinkingBlock: this.ctx.hideThinkingBlock,
+			hideThinkingBlock: this.ctx.settings.get("hideThinkingBlock"),
+			abliterationThinkingBlocks: this.ctx.settings.get("display.abliterationThinkingBlocks"),
 		};
 	}
 }
