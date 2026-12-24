@@ -15,33 +15,25 @@ import tempfile
 import threading
 import time
 import uuid
-from typing import TYPE_CHECKING, TypeVar
 
-from .common import (
-    CONTEXT_A,
-    CONTEXT_B,
-    CONTEXT_IDS,
-    AcceptanceError,
-    Json,
-    fail,
-    require,
-    text_content,
-    write_json,
+from .background_poll_driver import (
+    exit_fixture,
+    herdr,
+    submit_prompt,
+    tool_results,
+    until,
+    wait_for,
+    wait_for_prompt_ready,
+    watch_completion,
+    with_target,
 )
-from .profiles import make_profile, messages_in, persisted_entries, session_files
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
 from .background_poll_fixture import (
     BACKGROUND_CASES,
     BALANCER,
     CASE_SCRIPTS,
-    CONCURRENT_CASES,
     HEALTH_CASES,
     HOST,
     INTEGRATION_WATCHES,
-    NAMED_LOAD_BALANCER,
     NAMESPACE,
     REQUEST,
     SECOND_TURN,
@@ -52,104 +44,26 @@ from .background_poll_fixture import (
     load_cases,
     load_integration_cases,
 )
+from .background_poll_integration import (
+    exercise_integration,
+    exercise_live_compound,
+    seed_managed_context,
+)
+from .common import (
+    AcceptanceError,
+    Json,
+    fail,
+    require,
+    text_content,
+    write_json,
+)
+from .profiles import make_profile, messages_in, session_files
 
 LIVE_CASES = {"D01", "D07", "D13", "H02", "H05", "I01"}
 D11_OVERLAP_DELAY_SECONDS = 23
 CADENCE_BOUNDS_MS = (29_800, 31_500)
 ESCAPE_LIMIT_MS = 3_500
 WAIT_CASE_MS = 2_000
-TOOLS_READY = 15.0
-T = TypeVar("T")
-
-
-def herdr(*args: str) -> str:
-    """Run a pane operation against the inherited Herdr server."""
-    binary = shutil.which("herdr")
-    if not binary:
-        fail("Herdr is required for this replay")
-    return subprocess.run(  # noqa: S603 - resolved executable and fixture-owned pane
-        [binary, "pane", *args], check=True, capture_output=True, text=True
-    ).stdout
-
-
-def wait_for(pane: str, marker: str, timeout_ms: int = 15_000) -> None:
-    """Wait for the response marker within the owned pane."""
-    herdr("wait-output", pane, "--match", marker, "--timeout", str(timeout_ms))
-
-
-def until(  # noqa: UP047 - the acceptance runner supports Python 3.11
-    condition: Callable[[], T], description: str, seconds: float = TOOLS_READY
-) -> T:
-    """Wait for fresh fixture or journal evidence before issuing the next input."""
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        result = condition()
-        if result:
-            return result
-        time.sleep(0.02)
-    return fail(f"Timed out waiting for {description}")
-
-
-def wait_for_prompt_ready(pane: str) -> None:
-    """Require a qualified model and the idle composer from the same viewport."""
-
-    def ready() -> bool:
-        visible = herdr("read", pane, "--source", "visible")
-        return "Anthropic · LiteLLM" in visible and "idle" in visible
-
-    until(ready, "the qualified model and idle composer", seconds=40)
-
-
-def submit_prompt(pane: str, profile: pathlib.Path, prompt: str) -> None:
-    """Submit text and Enter together and verify admission in the session journal."""
-
-    def submissions() -> int:
-        return sum(
-            message.get("role") == "user" and text_content(message) == prompt
-            for message in messages_in(profile)
-        )
-
-    before = submissions()
-    herdr("run", pane, prompt)
-    until(lambda: submissions() > before, "the exact submitted prompt")
-    require(submissions() == before + 1, "The prompt was submitted more than once")
-
-
-def exit_fixture(pane: str, marker: str) -> None:
-    """Interrupt a failed disposable session if needed and await process exit."""
-    herdr("send-keys", pane, "esc", "ctrl+u")
-    herdr("send-text", pane, "/exit")
-    herdr("send-keys", pane, "enter")
-    try:
-        wait_for(pane, "Review exit session", 600)
-    except subprocess.CalledProcessError:
-        pass
-    else:
-        herdr("send-keys", pane, "down", "enter")
-    try:
-        wait_for(pane, marker, 5_000)
-    except subprocess.CalledProcessError:
-        herdr("send-keys", pane, "ctrl+c")
-        herdr("send-text", pane, "/exit")
-        herdr("send-keys", pane, "enter")
-        wait_for(pane, marker, 5_000)
-
-
-def tool_results(fixture: PollFixture) -> list[str]:
-    """Read what the model actually received from the tool calls."""
-    return [part for item in fixture.schemas for part in item["results"]]
-
-
-def watch_completion(profile: pathlib.Path, job_id: str) -> list[Json]:
-    """Find the completed or cancelled outcome in the owning journal."""
-    try:
-        return [
-            entry
-            for entry in persisted_entries(profile)
-            if entry.get("customType") == "async-result-" + job_id
-        ]
-    except json.JSONDecodeError:
-        return []
 
 
 def finish_background(pane: str, profile: pathlib.Path, fixture: PollFixture) -> None:
@@ -239,438 +153,6 @@ def finish_background(pane: str, profile: pathlib.Path, fixture: PollFixture) ->
             outcome.get("firstObserved") == "access",
             "The watch did not stop on the first source",
         )
-
-
-def wait_for_idle_answer(
-    profile: pathlib.Path, previous: int, *, seconds: float = 45
-) -> Json:
-    """Use persisted assistant settlement as evidence for one live turn."""
-
-    def completed() -> Json:
-        answers = [
-            message
-            for message in messages_in(profile)
-            if message.get("role") == "assistant"
-            and message.get("stopReason") == "stop"
-        ]
-        return answers[previous] if len(answers) > previous else {}
-
-    return until(completed, "the live turn's settled reply", seconds=seconds)
-
-
-def exercise_live_compound(
-    pane: str, profile: pathlib.Path, prompt: str, fixture: PollFixture
-) -> Json:
-    """Drive independent turns and inspect only live payload marker counts."""
-    trace = profile.parent / "watch-payload-counts.jsonl"
-
-    def counts() -> list[Json]:
-        return (
-            [json.loads(line) for line in trace.read_text().splitlines()]
-            if trace.exists()
-            else []
-        )
-
-    submit_prompt(pane, profile, with_target(prompt, fixture.case))
-    wait_for_idle_answer(profile, 0, seconds=85)
-    results = messages_in(profile)
-    job_id = next(
-        (
-            message["details"]["watchJobId"]
-            for message in results
-            if (message.get("details") or {}).get("watchJobId")
-        ),
-        None,
-    )
-    require(job_id, "The live model did not start the background watch")
-    require(fixture.named_reads, "The live model did not read the named load balancer")
-    require(
-        len(fixture.reads) == SECOND_TURN,
-        "The first turn did not finish during the watch interval",
-    )
-    wait_for(pane, "Telemetry watch waiting")
-    submit_prompt(pane, profile, "Reply with WORKING.")
-    wait_for_idle_answer(profile, 1, seconds=20)
-    require(
-        len(fixture.reads) == SECOND_TURN,
-        "The independent live turn missed the first interval",
-    )
-    before_third = fixture.reads[0]["at"] + D11_OVERLAP_DELAY_SECONDS - time.monotonic()
-    if before_third > 0:
-        time.sleep(before_third)
-    submit_prompt(
-        pane, profile, "Use clock_sleep to wait 12 seconds, then reply with DONE."
-    )
-    outcomes = until(
-        lambda: watch_completion(profile, job_id), "live watch completion", seconds=36
-    )
-    require(len(outcomes) == 1, "Expected one live watch outcome")
-    watch = outcomes[0]["details"]["watch"]
-    require(
-        watch["status"] == "matched" and watch["firstObserved"] == "security",
-        "Unexpected live coverage",
-    )
-    wait_for_idle_answer(profile, SECOND_TURN)
-    before_followup = len(counts())
-    submit_prompt(pane, profile, "Reply with FOLLOWUP.")
-    wait_for_idle_answer(profile, THIRD_TURN)
-    requests = counts()
-    require(
-        sum(request.get("count", 0) for request in requests[:before_followup]) == 1
-        and all(request.get("count") == 0 for request in requests[before_followup:]),
-        "The live request did not carry the watch once",
-    )
-    access = [read["elapsedMs"] for read in fixture.reads if read["source"] == "access"]
-    require(len(access) == SECOND_TURN, "Expected two live access-log reads")
-    cadence = access[1] - access[0]
-    require(
-        CADENCE_BOUNDS_MS[0] <= cadence <= CADENCE_BOUNDS_MS[1],
-        "Incorrect live cadence",
-    )
-    return {
-        "requestsWithWatchOutcome": 1,
-        "observedRequests": len(requests),
-        "cadenceMs": cadence,
-    }
-
-
-def exercise_concurrent_job(
-    pane: str, profile: pathlib.Path, fixture: PollFixture
-) -> None:
-    """Inspect two jobs and settle only the selected terminal or observation."""
-    if fixture.case == "I03":
-        require(
-            fixture.task_started.wait(15),
-            "The task did not reach its independent provider request",
-        )
-        wait_for(pane, "2 jobs running")
-        herdr("run", pane, f"/stop {fixture.replay.job_id}")
-        stopped = until(
-            lambda: watch_completion(profile, fixture.replay.job_id),
-            "the watch stop receipt",
-        )
-        require(len(stopped) == 1, "Expected one watch stop receipt")
-        fixture.release_task.set()
-        until(
-            lambda: "FIXTURE_TASK_FOLLOWUP" in fixture.answers,
-            "the independent task follow-up",
-            seconds=30,
-        )
-        return
-    other_id = fixture.other_job
-    require(other_id, "Missing second job ID")
-    wait_for(pane, "2 jobs running")
-    herdr("run", pane, "/jobs")
-    wait_for(pane, other_id)
-    wait_for(pane, fixture.replay.job_id)
-    if fixture.case == "I02":
-        wait_for(pane, "Stop observation with /stop")
-    herdr("send-keys", pane, "esc")
-    if fixture.case == "I02":
-        herdr("run", pane, f"/stop {other_id}")
-        records = until(
-            lambda: watch_completion(profile, other_id), "the certificate stop receipt"
-        )
-        require(
-            len(records) == 1
-            and "XC handles certificate issuance independently"
-            in records[0]["content"],
-            "Expected one observation-only stop receipt",
-        )
-    else:
-        fixture.replay.phase = SECOND_TURN
-        submit_prompt(
-            pane,
-            profile,
-            "Send hello to the waiting terminal, and report its exit code.",
-        )
-        until(lambda: "FIXTURE_NEXT_DONE" in fixture.answers, "the terminal result")
-        results = tool_results(fixture)
-        require(
-            any("terminal-receipt:hello" in result for result in results)
-            and any("exited with status 7" in result for result in results),
-            "Terminal output or exit status was lost",
-        )
-        records = until(
-            lambda: watch_completion(profile, other_id), "the terminal exit record"
-        )
-        require(len(records) == 1, "Expected one terminal exit record")
-    require(
-        not watch_completion(profile, fixture.replay.job_id),
-        "Settling the other job stopped the watch",
-    )
-
-
-def exercise_read_only_tools(
-    pane: str, profile: pathlib.Path, fixture: PollFixture
-) -> None:
-    """Resize the owned pane while scoped foreground reads share the running watch."""
-    split = json.loads(
-        herdr("split", "--pane", pane, "--direction", "right", "--no-focus")
-    )
-    sibling = split["result"]["pane"]["pane_id"]
-    try:
-        wait_for(pane, "Telemetry watch")
-        fixture.replay.phase = SECOND_TURN
-        submit_prompt(
-            pane,
-            profile,
-            "Read the named load balancer, trace req-exact, and review the saved TLS configuration.",
-        )
-        until(lambda: fixture.named_reads, "a named read at the narrow width")
-        herdr("resize", "--pane", pane, "--direction", "right", "--amount", "0.08")
-        until(lambda: "FIXTURE_NEXT_DONE" in fixture.answers, "read-only operations")
-        require(
-            set(fixture.trace_reads) == {"access", "security"},
-            "The request trace omitted a source",
-        )
-        require(
-            any(
-                message.get("toolName") == "tls_audit" and not message.get("isError")
-                for message in messages_in(profile)
-            ),
-            "The saved TLS audit did not return a report",
-        )
-    finally:
-        herdr("close", sibling)
-
-
-def seed_managed_context(profile: pathlib.Path) -> None:
-    """Make the seeded general journal reopen in the synthetic managed tenant."""
-    saved = profile / "xdg-config/xcsh/contexts" / f"{CONTEXT_IDS['context-a']}.json"
-    context = json.loads(saved.read_text())
-    context["delegatedAccess"] = True
-    write_json(saved, context)
-    journal = session_files(profile)[0]
-    entries = [json.loads(line) for line in journal.read_text().splitlines()]
-    for entry in entries:
-        binding = entry.get("contextBinding")
-        if binding:
-            binding["tenant"] = {"kind": "managed", "tenantId": "alpha-id"}
-    journal.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
-
-
-def rotate_fixture_credential(
-    pane: str, profile: pathlib.Path, fixture: PollFixture
-) -> None:
-    """Reapply the current profile after rotating just the fixture credential."""
-    file = profile / "xdg-config/xcsh/contexts" / f"{CONTEXT_IDS['context-a']}.json"
-    saved = json.loads(file.read_text())
-    token = "synthetic-rotated-" + uuid.uuid4().hex
-    saved["apiToken"] = token
-    fixture.state.tokens["context-a"] = token
-    write_json(file, saved)
-    herdr("run", pane, f"/context activate {CONTEXT_A}")
-
-
-def finish_delegated_watch(
-    pane: str, profile: pathlib.Path, fixture: PollFixture
-) -> Json:
-    """Confirm that the managed query cannot reach the operating turn."""
-    job_id = fixture.replay.job_id
-    records = until(
-        lambda: watch_completion(profile, job_id), "the old managed-tenant outcome"
-    )
-    require(
-        len(records) == 1
-        and records[0]["details"]["watch"]["status"] in {"scope_changed", "cancelled"},
-        "The managed watch did not stop",
-    )
-    require(
-        any(
-            request["path"].startswith("/managed_tenant/alpha/")
-            and request["credentialMatches"]
-            for request in fixture.events.requests
-            if request["method"] == "POST"
-        ),
-        "The telemetry read did not use the managed tenant route",
-    )
-    fixture.replay.phase = THIRD_TURN
-    submit_prompt(pane, profile, "Reply from the operating context.")
-    until(lambda: "FIXTURE_NEXT_DONE" in fixture.answers, "the operating turn")
-    require(
-        not any(schema["watchOutcomes"] for schema in fixture.schemas),
-        "Managed facts reached the operating request",
-    )
-    return {"composerStatus": True, "outcomeRequests": 0, "cadenceMs": None}
-
-
-def exercise_integration(
-    pane: str,
-    profile: pathlib.Path,
-    prompt: str,
-    fixture: PollFixture,
-    *,
-    baseline: bool,
-    reopen: Callable[[], None],
-) -> Json:
-    """Check the provider request and owning journal alongside the composer."""
-    case = fixture.case
-    submit_prompt(pane, profile, with_target(prompt, case))
-    wait_for(pane, "FIXTURE_WATCH_STARTED")
-    wait_for_idle_answer(profile, 0)
-    job_id = until(lambda: fixture.replay.job_id, "the watch ID")
-    screen = herdr("read", pane, "--source", "visible")
-    composer_status = (
-        "2 jobs running" if case in CONCURRENT_CASES else "Telemetry watch "
-    ) in screen
-    if not baseline:
-        require(composer_status, "Missing active watch progress by the composer")
-    if case == "I01":
-        require(
-            fixture.named_reads
-            == [{"path": NAMED_LOAD_BALANCER, "credentialMatches": True}],
-            "Expected one authorized GET of the named load balancer",
-        )
-        fixture.replay.phase = SECOND_TURN
-        submit_prompt(pane, profile, "Reply with WORKING.")
-        until(lambda: "WORKING" in fixture.answers, "the independent second turn")
-        wait_for_idle_answer(profile, 1)
-        require(
-            len(fixture.reads) == SECOND_TURN,
-            "The second turn did not fit between sweeps",
-        )
-        wait = fixture.reads[0]["at"] + D11_OVERLAP_DELAY_SECONDS - time.monotonic()
-        if wait > 0:
-            time.sleep(wait)
-        fixture.replay.phase = THIRD_TURN
-        submit_prompt(pane, profile, "Wait twelve seconds and then reply.")
-        until(
-            lambda: any(action["tool"] == "clock_sleep" for action in fixture.actions),
-            "the third turn clock tool",
-        )
-    elif case in CONCURRENT_CASES:
-        exercise_concurrent_job(pane, profile, fixture)
-    elif case == "I11":
-        exercise_read_only_tools(pane, profile, fixture)
-    elif case in {"I05", "I06", "I07"}:
-        require(fixture.late_request.wait(15), "No in-flight fixture read")
-        if case == "I05":
-            herdr("run", pane, "/namespace poll-other")
-            wait_for(pane, "127:poll-other")
-        else:
-            if case == "I07":
-                herdr("run", pane, "/tenant --operating")
-                wait_for(pane, "127:default")
-                fixture.release_late_request.set()
-                return finish_delegated_watch(pane, profile, fixture)
-            herdr("run", pane, f"/context activate {CONTEXT_B}")
-            until(
-                lambda: any(
-                    entry.get("contextName") == CONTEXT_IDS["context-b"]
-                    for entry in persisted_entries(profile)
-                ),
-                "activation of the second context",
-            )
-            herdr("run", pane, f"/context activate {CONTEXT_A}")
-        fixture.release_late_request.set()
-    elif case == "I08":
-        require(
-            "next check" in screen and not fixture.reads,
-            "The delayed watch started early",
-        )
-        rotate_fixture_credential(pane, profile, fixture)
-    elif case == "I10":
-        fixture.replay.phase = SECOND_TURN
-        submit_prompt(pane, profile, "Use poll to wait for the running watch.")
-        until(lambda: "FIXTURE_NEXT_DONE" in fixture.answers, "the poll result")
-
-    outcomes = until(
-        lambda: watch_completion(profile, job_id),
-        "the owning terminal record",
-        seconds=38,
-    )
-    require(len(outcomes) == 1, "Expected one terminal record")
-    watch = outcomes[0]["details"]["watch"]
-    scope_changes = {"I05", "I06", "I08"}
-    expected = (
-        "cancelled"
-        if case == "I03"
-        else "scope_changed"
-        if case in scope_changes
-        else ("timeout" if case == "I09" else "matched")
-    )
-    allowed = {expected, "cancelled"} if case in {"I06", "I08"} else {expected}
-    require(watch["status"] in allowed, "Unexpected watch outcome")
-    if case in scope_changes and watch["status"] == "scope_changed":
-        require(
-            watch == {"status": "scope_changed"}, "Old scope facts entered the journal"
-        )
-        if case == "I08":
-            require(not fixture.reads, "A read dispatched after credential rotation")
-    elif case == "I09":
-        access, security = (
-            watch["sources"][source] for source in ("access", "security")
-        )
-        require(
-            access["empty"] and access["partial"] and security["errors"],
-            "Incomplete coverage accounting",
-        )
-
-    if case == "I01":
-        wait_for(pane, "match observed")
-        require(
-            "FIXTURE_THIRD_DONE" not in fixture.answers,
-            "Watch settled outside the third turn",
-        )
-        until(lambda: "FIXTURE_THIRD_DONE" in fixture.answers, "the third turn reply")
-        access = [read for read in fixture.reads if read["source"] == "access"]
-        require(len(access) == SECOND_TURN, "Expected two access reads")
-        cadence = access[1]["elapsedMs"] - access[0]["elapsedMs"]
-        require(
-            CADENCE_BOUNDS_MS[0] <= cadence <= CADENCE_BOUNDS_MS[1],
-            "Incorrect watch cadence",
-        )
-        require(watch["firstObserved"] == "security", "Incorrect first observed source")
-    else:
-        cadence = None
-
-    if case not in {"I03", "I10"}:
-        count = len(fixture.schemas)
-        fixture.replay.phase = 4 if case == "I01" else THIRD_TURN
-        submit_prompt(pane, profile, "Reply to this follow-up.")
-        until(lambda: len(fixture.schemas) > count, "the next provider request")
-    if case == "I12":
-        before_reopen = len(fixture.schemas)
-        reopen()
-        wait_for(pane, "match observed")
-        submit_prompt(pane, profile, "Reply after reopening.")
-        until(lambda: len(fixture.schemas) > before_reopen, "a request after reopening")
-        require(
-            len(watch_completion(profile, job_id)) == 1,
-            "The historical outcome was duplicated",
-        )
-
-    requests = [schema for schema in fixture.schemas if schema["watchOutcomes"]]
-    expected_count = int(
-        not baseline and case in {"I01", "I02", "I04", "I09", "I11", "I12"}
-    )
-    require(
-        len(requests) == expected_count,
-        "Incorrect number of requests with a background outcome",
-    )
-    if expected_count:
-        require(
-            job_id in requests[0]["watchOutcomes"][0],
-            "Wrong job in the provider request",
-        )
-    if case == "I01" and expected_count:
-        require(
-            requests[0]["phase"] == THIRD_TURN
-            and any("Wait complete" in text for text in requests[0]["results"]),
-            "The completion did not follow the third turn tool-result batch",
-        )
-    if case == "I10":
-        require(
-            sum("requested match observed" in item for item in tool_results(fixture))
-            == 1,
-            "Expected the terminal observation in one poll result",
-        )
-    return {
-        "composerStatus": composer_status,
-        "outcomeRequests": len(requests),
-        "cadenceMs": cadence,
-    }
 
 
 def exercise_case(
@@ -985,18 +467,6 @@ def verify_live_both_sources(profile: pathlib.Path, results: list[Json]) -> None
     )
 
 
-def with_target(prompt: str, case: str) -> str:
-    """Supply the inputs needed to run the frozen prompt in isolation."""
-    if case == "H05":
-        return prompt + " Use the two fixture inputs in answers.txt."
-    if case in WATCH_CASES or case in INTEGRATION_WATCHES:
-        target = f"Fixture namespace {NAMESPACE}, HTTP load balancer {BALANCER}."
-        if case not in {"D06", "H02"}:
-            target += f" Fixture request ID {REQUEST}."
-        return prompt + " " + target
-    return prompt
-
-
 def certificate(directory: pathlib.Path) -> None:
     """Create a one-day certificate limited to the loopback fixture."""
     openssl = shutil.which("openssl")
@@ -1290,8 +760,8 @@ def replay(args: argparse.Namespace) -> Json:
                         "Confirmed exit did not cancel and record the remaining terminal",
                     )
         finally:
-            fixture.release_late_request.set()
-            fixture.release_task.set()
+            fixture.integration.release_late_request.set()
+            fixture.integration.release_task.set()
             fixture.close()
 
 

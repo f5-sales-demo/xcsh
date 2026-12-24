@@ -7,7 +7,7 @@ import pathlib
 import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
@@ -40,7 +40,7 @@ NAMED_LOAD_BALANCER = (
 WATCH_OUTCOME_MARKER = "Background watch outcomes from xcsh."
 CONCURRENT_CASES = {"I02", "I03", "I04"}
 HELD_READ_CASES = {"I05", "I06", "I07"}
-INTEGRATION_WATCHES = {
+INTEGRATION_WATCHES: dict[str, Json] = {
     "I01": {"source": "both", "access": ["empty", "match"], "security": ["match"]},
     "I02": {"source": "access", "matchAtMs": 8_000, "budgetMs": 20_000},
     "I03": {"source": "access", "matchAtMs": 15_000, "budgetMs": 25_000},
@@ -129,6 +129,19 @@ class PollReplay:
     confirmed_exit_terminal: str | None = None
 
 
+@dataclass
+class CompoundFixtureState:
+    """Keep the compound replay's auxiliary observations and release gates together."""
+
+    named_reads: list[Json] = field(default_factory=list)
+    trace_reads: list[str] = field(default_factory=list)
+    other_job: str | None = None
+    task_started: threading.Event = field(default_factory=threading.Event)
+    release_task: threading.Event = field(default_factory=threading.Event)
+    late_request: threading.Event = field(default_factory=threading.Event)
+    release_late_request: threading.Event = field(default_factory=threading.Event)
+
+
 class PollFixture(Fixture):
     """Serve prerecorded telemetry and literal scripted model tool calls."""
 
@@ -158,13 +171,7 @@ class PollFixture(Fixture):
         self.schemas: list[Json] = []
         self.actions: list[Json] = []
         self.answers: list[str] = []
-        self.named_reads: list[Json] = []
-        self.other_job: str | None = None
-        self.trace_reads: list[str] = []
-        self.task_started = threading.Event()
-        self.release_task = threading.Event()
-        self.late_request = threading.Event()
-        self.release_late_request = threading.Event()
+        self.integration = CompoundFixtureState()
 
     def elapsed(self) -> int:
         """Measure elapsed time from the prompt's admission on the fixture clock."""
@@ -242,12 +249,12 @@ class PollFixture(Fixture):
             return HTTPStatus.UNAUTHORIZED, {}
         source, collection = route
         if self.case == "I11" and "vh_name" not in payload.get("query", ""):
-            self.trace_reads.append(source)
+            self.integration.trace_reads.append(source)
             return HTTPStatus.OK, {collection: [], "total_hits": 0}
         if self.case in HELD_READ_CASES:
-            self.late_request.set()
+            self.integration.late_request.set()
             require(
-                self.release_late_request.wait(20),
+                self.integration.release_late_request.wait(20),
                 "The driver did not release the held telemetry response",
             )
         with self.read_lock:
@@ -258,7 +265,9 @@ class PollFixture(Fixture):
         self, path: str, credential_matches: bool
     ) -> FixtureResponse:
         """Return only the selected synthetic certificate and load balancer."""
-        self.named_reads.append({"path": path, "credentialMatches": credential_matches})
+        self.integration.named_reads.append(
+            {"path": path, "credentialMatches": credential_matches}
+        )
         if not credential_matches:
             return HTTPStatus.UNAUTHORIZED, {}
         return HTTPStatus.OK, {
@@ -347,8 +356,11 @@ class PollFixture(Fixture):
         }
         messages = body.get("messages", [])
         if self.case == "I03" and "submit_result" in tools:
-            self.task_started.set()
-            require(self.release_task.wait(25), "Background task was never released")
+            self.integration.task_started.set()
+            require(
+                self.integration.release_task.wait(25),
+                "Background task was never released",
+            )
             return message_events(
                 body["model"],
                 name="submit_result",
@@ -356,7 +368,7 @@ class PollFixture(Fixture):
                     "result": {"data": {"summary": "FIXTURE_BACKGROUND_TASK_DONE"}}
                 },
             )
-        active_messages = []
+        active_messages: list[Json] = []
         for message in reversed(messages):
             if message.get("role") == "assistant":
                 break
@@ -475,7 +487,7 @@ class PollFixture(Fixture):
                 "exited with status 7" in result for result in results
             ):
                 return "write_stdin", {
-                    "session_id": self.other_job,
+                    "session_id": self.integration.other_job,
                     "chars": "" if results else "hello\n",
                     "yield_time_ms": 750,
                 }
@@ -518,8 +530,9 @@ class PollFixture(Fixture):
             else r"Terminal (terminal-[\w-]+) running"
         )
         started = re.search(pattern, results[-1])
-        require(started, "Expected the second background job to be admitted")
-        self.other_job = started[1]
+        if not started:
+            return fail("Expected the second background job to be admitted")
+        self.integration.other_job = started[1]
         return "FIXTURE_WATCH_STARTED"
 
     def read_only_operation(self) -> Operation:
