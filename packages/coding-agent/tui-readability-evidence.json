@@ -481,6 +481,16 @@
       "8b40c0b7",
       "69edda92"
     ],
+    "packages/coding-agent/src/modes/components/support-panel.ts": [
+      "fc0fc50d",
+      "560cb328",
+      "c2f67fb1",
+      "709b24c4",
+      "75c67b3f",
+      "3f8fa9ef",
+      "3fa3240d",
+      "7fa5effa"
+    ],
     "packages/coding-agent/src/modes/components/tenant-quota-report.ts": [
       "8e243dcd",
       "f5d06ad5",
@@ -2147,6 +2157,54 @@
       "file": "packages/coding-agent/src/modes/components/status-line.ts",
       "line": 724,
       "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/support-panel.ts",
+      "line": 114,
+      "sink": "selectorRow",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/support-panel.ts",
+      "line": 138,
+      "sink": "selectorFrame",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/support-panel.ts",
+      "line": 148,
+      "sink": "selectorRow",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/support-panel.ts",
+      "line": 155,
+      "sink": "selectorCompactRow",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/support-panel.ts",
+      "line": 324,
+      "sink": "selectorCompactRow",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/support-panel.ts",
+      "line": 326,
+      "sink": "selectorCompactRow",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/support-panel.ts",
+      "line": 332,
+      "sink": "selectorCompactRow",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/support-panel.ts",
+      "line": 333,
+      "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {

@@ -6,7 +6,8 @@ import { type AuditWindow, boundAuditWindow } from "./xcsh-audit-window";
 
 type AuditInput = AuditWindow & { namespace: string; kind: string; name: string };
 type ApiResult = AgentToolResult<XcshApiToolDetails> & { isError?: boolean };
-type Read = (path: string, payload: unknown) => Promise<ApiResult>;
+type AuditResponse = { body?: unknown; status: number; requestId?: string };
+type Read = (path: string, payload: unknown) => Promise<ApiResult | AuditResponse>;
 type FieldChange = { field: string; before?: string; after?: string };
 type Change = {
 	time?: string;
@@ -117,6 +118,7 @@ export async function readXcshAuditHistory(
 	input: AuditInput,
 	read: Read,
 	now = Date.now(),
+	options?: { intersectRetention: boolean; accept?: (record: Record<string, unknown>) => boolean },
 ): Promise<{ history: XcshAuditHistory; details?: XcshApiToolDetails } | { error: string }> {
 	const { namespace, kind, name, startTime, endTime } = input;
 	const identity = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -136,7 +138,7 @@ export async function readXcshAuditHistory(
 		return { error: "Use increasing UTC timestamps (YYYY-MM-DDTHH:mm:ssZ)." };
 	}
 
-	const window = boundAuditWindow({ startTime, endTime }, now);
+	const window = boundAuditWindow({ startTime, endTime }, now, options?.intersectRetention);
 	if ("error" in window) return window;
 
 	const path = `/api/data/namespaces/${namespace}/audit_logs`;
@@ -171,16 +173,18 @@ export async function readXcshAuditHistory(
 						scroll: true,
 					},
 		);
-		details ??= result.details;
+		if ("content" in result) details ??= result.details;
 		const exchange: XcshAuditHistory["pages"][number] = {
 			path: route,
-			status: result.details?.status ?? 0,
-			requestId: result.details?.requestId,
+			status: "content" in result ? (result.details?.status ?? 0) : result.status,
+			requestId: "content" in result ? result.details?.requestId : result.requestId,
 		};
 		history.pages.push(exchange);
-		const text = result.content[0];
+		const text = "content" in result ? result.content[0] : undefined;
 		const body =
-			!result.isError && text?.type === "text" && apiFields(parseApiJson(text.text.split("\n\n", 3)[1] ?? ""));
+			"content" in result
+				? !result.isError && text?.type === "text" && apiFields(parseApiJson(text.text.split("\n\n", 3)[1] ?? ""))
+				: result.status === 200 && apiFields(result.body);
 		if (!body) break;
 		const total = auditMatching(body.total_hits);
 		exchange.matching = total;
@@ -201,7 +205,7 @@ export async function readXcshAuditHistory(
 			seen.add(identity);
 			history.scanned++;
 			const entry = apiFields(typeof row === "string" ? parseApiJson(row) : row);
-			if (!entry) {
+			if (!entry || (options?.accept && !options.accept(entry))) {
 				unreadable++;
 				continue;
 			}

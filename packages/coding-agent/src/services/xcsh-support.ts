@@ -27,28 +27,34 @@ export interface SupportDraft {
 	additionalDetails?: string;
 }
 
+export type SupportFilter = "all" | "active" | "closed";
+
 export type SupportQuery =
-	| { action: "list"; scope?: SupportScope }
+	| { action: "list"; scope?: SupportScope; filter?: SupportFilter }
 	| { action: "get"; caseId: string }
 	| { action: "comments"; objectName: string; createdUntilTimestamp?: string }
 	| ({ action: "draft" } & SupportDraft);
 
-interface SupportCase {
+export interface SupportCase {
 	caseId?: string;
 	objectName?: string;
 	subject?: string;
 	status?: string;
 	priority?: string;
 	type?: string;
+	topic?: string;
+	author?: string;
 	workspace?: string;
 	namespace?: string;
+	namespaceUid?: string;
 	createdAt?: string;
 	updatedAt?: string;
 }
 
-interface SupportComment {
+export interface SupportComment {
 	id?: string;
 	author?: string;
+	f5Author?: true;
 	createdAt?: string;
 	text?: string;
 	attachments: number;
@@ -61,7 +67,14 @@ interface NamespaceChoices {
 }
 
 export type SupportResult =
-	| { action: "list"; tenant: string; scope: SupportScope; cases: SupportCase[]; partial: boolean }
+	| {
+			action: "list";
+			tenant: string;
+			scope: SupportScope;
+			filter: SupportFilter;
+			cases: SupportCase[];
+			partial: boolean;
+	  }
 	| {
 			action: "get";
 			tenant: string;
@@ -83,6 +96,9 @@ export type SupportResult =
 	  }
 	| { action: "draft"; tenant: string; draft: SupportDraft; namespaceEligibility: NamespaceEligibility };
 
+export type SupportDetail = Extract<SupportResult, { action: "get" }>;
+export type SupportCommentPage = Extract<SupportResult, { action: "comments" }>;
+
 const basePath = "/api/web/namespaces/system";
 const segment = /^[\w.-]{1,256}$/;
 const reserved = new Set(["system", "shared", "default"]);
@@ -94,14 +110,77 @@ function exactId(id: string, label: string): string {
 	return encodeURIComponent(id);
 }
 
-function utcTimestamp(value: unknown): value is string {
+export function supportUtcTimestamp(value: unknown): value is string {
 	if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(value)) return false;
 	const time = new Date(value);
 	return !Number.isNaN(time.valueOf()) && time.toISOString().slice(0, 19) === value.slice(0, 19);
 }
 
-function hasErrors(body: Fields) {
+export function supportHasErrors(body: Fields) {
 	return body.errors !== undefined && (!Array.isArray(body.errors) || body.errors.length > 0);
+}
+
+const statusAliases = { ONHOLD: "On Hold" };
+const topicAliases = {
+	ACCOUNT: "Account / IAM",
+	RMA: "Return Merchandise Authorization",
+	OTHERS: "Other",
+	PUBLIC_IPV6: "Public IPv6",
+	PUBLIC_DUALSTACK_IP: "Public Dual-Stack IP",
+};
+const workspaceAliases = {
+	BILLING: "Usage & Billing",
+	BOT_DEFENSE: "Bot and Risk Management",
+	CLIENT_SIDE_DEFENSE: "Client-Side Defense",
+	WEB_APP_AND_API_PROTECTION: "Web App & API Protection",
+	LOAD_BALANCERS: "Multi-Cloud App Connect",
+	CLOUD_AND_EDGE_SITES: "Multi-Cloud Network Connect",
+	DDOS_AND_TRANSIT_SERVICES: "Routed DDoS",
+	CDN: "Content Delivery Network",
+};
+const labelKey = (value: string) =>
+	value
+		.toUpperCase()
+		.replaceAll("&", "AND")
+		.replace(/[^A-Z0-9]/g, "");
+
+function supportLabel(
+	value: string | undefined,
+	prefix: RegExp,
+	labels: readonly string[] = [],
+	aliases: Readonly<Record<string, string>> = {},
+): string | undefined {
+	if (!value) return;
+	const key = value.replace(prefix, "");
+	if (key === "UNKNOWN" || key === "UNSPECIFIED") return;
+	const label = labels.find(label => labelKey(label) === labelKey(key));
+	if (label) return label;
+	if (Object.hasOwn(aliases, key)) return aliases[key];
+	if (!/^[A-Z][A-Z0-9_]+$/.test(key)) return value;
+	return key
+		.toLowerCase()
+		.replaceAll("_", " ")
+		.replace(/(^| )([a-z])/g, (_, space, letter) => space + letter.toUpperCase());
+}
+
+function supportTime(value?: string) {
+	return (value && Date.parse(value)) || 0;
+}
+
+// XC comment cursors can carry nanoseconds. Date.parse alone rounds distinct cursors to the same millisecond.
+export function compareSupportTime(left?: string, right?: string): number {
+	const key = (value: string) => value.slice(0, 19) + (value.slice(20, -1) || "").padEnd(9, "0");
+	if (supportUtcTimestamp(left) && supportUtcTimestamp(right)) return key(left).localeCompare(key(right));
+	return supportTime(left) - supportTime(right);
+}
+
+export function supportMatchesFilter(item: SupportCase, filter: SupportFilter): boolean {
+	if (filter === "all") return true;
+	const status = item.status?.toLowerCase();
+	if (filter === "closed") return status === "closed" || status === "solved" || status === "resolved";
+	return (
+		!!status && ["new", "open", "pending", "hold", "on hold", "on-hold", "in progress", "active"].includes(status)
+	);
 }
 
 export class SupportService {
@@ -109,6 +188,7 @@ export class SupportService {
 	readonly #token?: string;
 	readonly #secrets: string[];
 	readonly #tenant: string;
+	readonly #tenantId?: string;
 
 	constructor(
 		private readonly settings: Settings,
@@ -122,7 +202,8 @@ export class SupportService {
 			throw new Error("Select a configured F5 Distributed Cloud context to use Support.");
 		this.#apiUrl = base;
 		this.#token = env[XCSH_API_TOKEN];
-		this.#tenant = snapshot.delegatedTenant?.routeName ?? deriveTenantFromUrl(base) ?? "active context";
+		this.#tenantId = snapshot.delegatedTenant?.tenantId ?? deriveTenantFromUrl(base) ?? undefined;
+		this.#tenant = snapshot.delegatedTenant?.routeName ?? this.#tenantId ?? "active context";
 		this.#secrets = Object.entries(env)
 			.filter(
 				([key, value]) =>
@@ -139,7 +220,12 @@ export class SupportService {
 			throw new Error("The XC context changed. Open Support again in the active context.");
 	}
 
-	#client() {
+	async verifyNamespace(name: string, uid: string | undefined, signal: AbortSignal) {
+		const result = await this.client().readNamespace(name, signal, this.#tenantId);
+		return !!result && (uid === undefined || result.uid === uid);
+	}
+
+	client() {
 		if (!this.#token) throw new Error("The active XC context has no API credential for Support reads.");
 		return new XCSHApiClient({
 			apiUrl: this.#apiUrl,
@@ -149,7 +235,7 @@ export class SupportService {
 		});
 	}
 
-	#text(value: unknown): string | undefined {
+	redact(value: unknown): string | undefined {
 		if (typeof value !== "string") return;
 		let text = value;
 		for (const secret of this.#secrets) text = text.replaceAll(secret, "[Redacted]");
@@ -158,38 +244,58 @@ export class SupportService {
 
 	#id(value: unknown): string | undefined {
 		if (typeof value !== "string" || !segment.test(value) || value === "." || value === "..") return;
-		return this.#text(value) === value ? value : undefined;
+		return this.redact(value) === value ? value : undefined;
 	}
 
-	#matchesTenant(...values: unknown[]): boolean {
-		const delegated = this.snapshot.delegatedTenant;
-		return !delegated || values.every(value => value == null || value === "" || value === delegated.tenantId);
+	matchesTenant(...values: unknown[]): boolean {
+		return values.every(value => value == null || value === "" || value === this.#tenantId);
 	}
 
 	#case(row: Fields, spec: Fields | undefined): SupportCase | undefined {
 		const metadata = apiFields(row.metadata);
-		if (!this.#matchesTenant(row.tenant, metadata?.tenant, apiFields(row.system_metadata)?.tenant)) return;
+		if (!this.matchesTenant(row.tenant, metadata?.tenant, apiFields(row.system_metadata)?.tenant)) return;
 		const objectName = this.#id(row.name ?? metadata?.name);
 		const caseId = this.#id(spec?.tp_id);
 		if (!objectName && !caseId) return;
-		const namespace = apiFields(Array.isArray(spec?.namespace) ? spec.namespace[0] : undefined);
+		const systemMetadata = apiFields(row.system_metadata);
+		const references = Array.isArray(spec?.namespace) ? spec.namespace : [];
+		const reference = references.length === 1 ? apiFields(references[0]) : undefined;
+		const namespace = reference && this.matchesTenant(reference.tenant) && this.#id(reference.name);
 		return {
 			caseId,
 			objectName,
-			subject: this.#text(spec?.subject),
-			status: this.#text(spec?.status),
-			priority: this.#text(spec?.priority),
-			type: this.#text(spec?.type),
-			workspace: this.#text(spec?.service),
-			namespace: this.#text(namespace?.name ?? row.namespace ?? metadata?.namespace),
-			createdAt: this.#text(spec?.created_at),
-			updatedAt: this.#text(spec?.update_at),
+			subject: this.redact(spec?.subject),
+			status: supportLabel(this.redact(spec?.status), /^STATUS_/, undefined, statusAliases),
+			priority:
+				supportPriorities.find(entry => entry.value === spec?.priority)?.label ?? this.redact(spec?.priority),
+			type: supportLabel(this.redact(spec?.type), /^(?:TYPE_|SUPPORT_TYPE_)/, Object.keys(supportTypes)),
+			topic: supportLabel(
+				this.redact(spec?.topic),
+				/^(?:(?:ACCOUNT_SUPPORT|TECHNICAL_SUPPORT|INCIDENT_SUPPORT|TASK|PROBLEM|QUESTION)_)?TOPIC_/,
+				Object.values(supportTypes).flat(),
+				topicAliases,
+			),
+			workspace: supportLabel(
+				this.redact(spec?.service),
+				/^SS_/,
+				supportWorkspaces.map(entry => entry.label),
+				workspaceAliases,
+			),
+			namespace: namespace || undefined,
+			namespaceUid: namespace ? this.#id(reference?.uid) : undefined,
+			author: this.redact(
+				spec?.author_name ?? spec?.created_by ?? row.creator_name ?? row.creator ?? systemMetadata?.creator_id,
+			),
+			createdAt: this.redact(spec?.created_at ?? row.creation_timestamp ?? systemMetadata?.creation_timestamp),
+			updatedAt: this.redact(
+				spec?.update_at ?? spec?.updated_at ?? row.modification_timestamp ?? systemMetadata?.modification_timestamp,
+			),
 		};
 	}
 
 	async #read(path: string, scope: string, signal?: AbortSignal): Promise<Fields> {
 		this.assertCurrent(signal);
-		const client = this.#client();
+		const client = this.client();
 		let response: Awaited<ReturnType<XCSHApiClient["readSupport"]>>;
 		try {
 			response = await client.readSupport(path, signal);
@@ -213,7 +319,7 @@ export class SupportService {
 		const { rule, built_ins } = workspace.namespace;
 		if (rule === "omitted") return { names: [], eligibility: "omitted" };
 		try {
-			const inventory = await this.#client().readNamespaceInventory(signal);
+			const inventory = await this.client().readNamespaceInventory(signal);
 			this.assertCurrent(signal);
 			return {
 				names: inventory.names.filter(
@@ -240,8 +346,8 @@ export class SupportService {
 		if (!priority) throw new Error(`Choose Priority from ${supportPriorities.map(entry => entry.value).join(", ")}.`);
 		if (query.timezone !== undefined && !supportTimezones.includes(query.timezone))
 			throw new Error("Choose an exact Timezone label from the Console catalog, or leave Timezone empty.");
-		const subject = this.#text(query.subject);
-		const productData = this.#text(query.productData);
+		const subject = this.redact(query.subject);
+		const productData = this.redact(query.productData);
 		if (!subject || !productData) throw new Error("Subject and Product Data are required.");
 		const { namespace } = query;
 		const rule = workspace.namespace.rule;
@@ -271,19 +377,27 @@ export class SupportService {
 				priority: priority.label,
 				subject,
 				productData,
-				timeline: this.#text(query.timeline),
+				timeline: this.redact(query.timeline),
 				ongoing: query.ongoing ?? false,
 				timezone: query.timezone,
-				additionalDetails: this.#text(query.additionalDetails),
+				additionalDetails: this.redact(query.additionalDetails),
 			},
 		};
 	}
 
+	execute(query: Extract<SupportQuery, { action: "get" }>, signal?: AbortSignal): Promise<SupportDetail>;
+	execute(query: Extract<SupportQuery, { action: "comments" }>, signal?: AbortSignal): Promise<SupportCommentPage>;
+	execute(
+		query: Extract<SupportQuery, { action: "list" }>,
+		signal?: AbortSignal,
+	): Promise<Extract<SupportResult, { action: "list" }>>;
+	execute(query: SupportQuery, signal?: AbortSignal): Promise<SupportResult>;
 	async execute(query: SupportQuery, signal?: AbortSignal): Promise<SupportResult> {
 		this.assertCurrent(signal);
 		if (query.action === "draft") return this.#draft(query, signal);
 		if (query.action === "list") {
 			const scope = query.scope ?? "standard";
+			const filter = query.filter ?? "all";
 			const path = `${basePath}${scope === "admin" ? "/admin" : ""}/customer_supports?report_fields=spec`;
 			const body = await this.#read(path, `${scope} support requests`, signal);
 			if (body.items !== undefined && !Array.isArray(body.items))
@@ -298,9 +412,12 @@ export class SupportService {
 				action: "list",
 				tenant: this.#tenant,
 				scope,
-				cases,
+				filter,
+				cases: cases
+					.sort((left, right) => compareSupportTime(right.createdAt, left.createdAt))
+					.filter(item => supportMatchesFilter(item, filter)),
 				partial:
-					hasErrors(body) ||
+					supportHasErrors(body) ||
 					hasContinuation(body) ||
 					body.partial === true ||
 					body.has_more === true ||
@@ -314,21 +431,22 @@ export class SupportService {
 			const body = await this.#read(path, "support case detail", signal);
 			const spec = apiFields(body.spec);
 			const detail = this.#case(body, spec);
-			if (!detail || !spec || hasErrors(body) || (spec.tp_id != null && spec.tp_id !== query.caseId))
+			if (!detail || !spec || supportHasErrors(body) || (spec.tp_id != null && spec.tp_id !== query.caseId))
 				throw new Error("XC could not confirm detail for the requested provider case ID and scope.");
 			return {
 				action: "get",
 				tenant: this.#tenant,
 				case: { ...detail, caseId: this.#id(query.caseId) },
-				description: this.#text(spec.description),
-				productData: this.#text(spec.product_data),
-				timeline: this.#text(spec.timeline),
+				description: this.redact(spec.description),
+				productData: this.redact(spec.product_data),
+				timeline: this.redact(spec.timeline),
 				ongoing: typeof spec.ongoing === "boolean" ? spec.ongoing : undefined,
-				timezone: this.#text(spec.timezone),
+				timezone: this.redact(spec.timezone),
 			};
 		}
 		const until = query.createdUntilTimestamp ?? new Date().toISOString();
-		if (!utcTimestamp(until)) throw new Error("Use a UTC RFC 3339 comment timestamp such as 2026-01-01T12:00:00Z.");
+		if (!supportUtcTimestamp(until))
+			throw new Error("Use a UTC RFC 3339 comment timestamp such as 2026-01-01T12:00:00Z.");
 		const name = exactId(query.objectName, "XC object name");
 		if (!this.#id(query.objectName)) throw new Error("Provide an exact XC object name.");
 		const cursor = new URLSearchParams({ created_until_timestamp: until });
@@ -342,13 +460,15 @@ export class SupportService {
 		const items: unknown[] = Array.isArray(body.comments) ? body.comments : [];
 		const comments = items.flatMap(value => {
 			const item = apiFields(value);
-			return item
+			return item && this.matchesTenant(item.tenant)
 				? [
 						{
 							id: this.#id(item.comment_id),
-							author: this.#text(item.author_name),
-							createdAt: this.#text(item.created_at),
-							text: this.#text(item.plain_text),
+							author: this.redact(item.author_name),
+							...(typeof item.author_email === "string" &&
+								/@(?:f5|f5networks)\.com$/i.test(item.author_email) && { f5Author: true as const }),
+							createdAt: this.redact(item.created_at),
+							text: this.redact(item.plain_text),
 							attachments: Array.isArray(item.attachments_info)
 								? item.attachments_info.length
 								: Array.isArray(item.attachment_ids)
@@ -358,12 +478,15 @@ export class SupportService {
 					]
 				: [];
 		});
-		const partial = body.all_comments_returned !== true || hasErrors(body) || comments.length !== items.length;
+		if (!this.matchesTenant(body.tenant, apiFields(body.metadata)?.tenant))
+			throw new Error("XC returned comments for a different tenant.");
+		comments.sort((left, right) => compareSupportTime(right.createdAt, left.createdAt));
+		const partial = body.all_comments_returned !== true || supportHasErrors(body) || comments.length !== items.length;
 		const oldest = partial
 			? comments
 					.map(comment => comment.createdAt)
-					.filter(utcTimestamp)
-					.sort((a, b) => Date.parse(a) - Date.parse(b))[0]
+					.filter(supportUtcTimestamp)
+					.sort(compareSupportTime)[0]
 			: undefined;
 		return {
 			action: "comments",
@@ -375,4 +498,86 @@ export class SupportService {
 			oldest,
 		};
 	}
+}
+
+export interface SupportThread {
+	comments: SupportComment[];
+	coverage: "loading" | "complete" | "partial" | "unavailable";
+	next?: string;
+	problem?: string;
+}
+
+export async function readSupportThread(
+	service: SupportService,
+	item: SupportCase,
+	signal: AbortSignal,
+	prior?: SupportThread,
+): Promise<SupportThread> {
+	if (prior && !prior.next) return prior;
+	if (!item.objectName) return { comments: [], coverage: "unavailable", problem: "XC object name is unavailable." };
+	const seen = new Map((prior?.comments ?? []).map(comment => [commentKey(comment), comment]));
+	const finish = (coverage: SupportThread["coverage"], next?: string, problem?: string): SupportThread => ({
+		comments: [...seen.values()].sort((a, b) => compareSupportTime(b.createdAt, a.createdAt)),
+		coverage,
+		next,
+		problem,
+	});
+	let cutoff = prior?.next ?? new Date().toISOString();
+	for (let page = 0; page < 3; page++) {
+		const result = await service
+			.execute({ action: "comments", objectName: item.objectName, createdUntilTimestamp: cutoff }, signal)
+			.catch(() => {
+				service.assertCurrent(signal);
+				return undefined;
+			});
+		if (!result)
+			return finish(seen.size ? "partial" : "unavailable", cutoff, "Comments request failed. Retry comments.");
+		let rejected = 0;
+		for (const comment of result.comments) {
+			if (supportUtcTimestamp(comment.createdAt) && compareSupportTime(comment.createdAt, cutoff) > 0) rejected++;
+			else seen.set(commentKey(comment), comment);
+		}
+		if (result.comments.length > 0 && rejected === result.comments.length)
+			return finish("partial", undefined, "XC returned comments outside the requested cutoff.");
+		if (!result.partial)
+			return rejected
+				? finish("partial", undefined, "Some comments were outside the requested cutoff.")
+				: finish("complete");
+		if (!result.oldest || compareSupportTime(result.oldest, cutoff) >= 0)
+			return finish("partial", undefined, "The comment cursor stopped advancing.");
+		cutoff = result.oldest;
+	}
+	return finish("partial", cutoff, "Older comments are available to load.");
+}
+
+function commentKey(comment: SupportComment): string {
+	return comment.id ?? JSON.stringify([comment.createdAt, comment.author, comment.text, comment.attachments]);
+}
+
+/** Abort an in-flight provider or XC read when its session or admitted context moves. */
+export function watchSupportScope(service: SupportService, isCurrent: () => boolean, parent?: AbortSignal) {
+	const owner = new AbortController();
+	const signal = parent ? AbortSignal.any([parent, owner.signal]) : owner.signal;
+	const check = () => {
+		if (signal.aborted) return;
+		try {
+			if (!isCurrent()) throw new Error("Support session changed.");
+			service.assertCurrent();
+		} catch {
+			owner.abort();
+		}
+	};
+	check();
+	const timer = setInterval(check, 150);
+	return {
+		signal,
+		check() {
+			check();
+			signal.throwIfAborted();
+		},
+		dispose() {
+			clearInterval(timer);
+			owner.abort();
+		},
+	};
 }
