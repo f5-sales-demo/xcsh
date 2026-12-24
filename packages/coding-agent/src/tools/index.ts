@@ -119,6 +119,7 @@ export type ActiveHumanInput = Readonly<{ text: string; timestamp: number }>;
 
 export interface ToolSession {
 	getModel?: () => import("@f5-sales-demo/pi-ai").Model | undefined;
+	resolveSupportModel?: () => Promise<{ model: import("@f5-sales-demo/pi-ai").Model; apiKey: string } | undefined>;
 	getThinkingLevel?: () => string | undefined;
 	getUserInteractions?: () => import("../session/user-interactions").UserInteractions;
 	getInteractionIdentity?: (itemId: string) => import("../session/user-interactions").InteractionIdentity;

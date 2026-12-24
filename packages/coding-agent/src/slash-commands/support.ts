@@ -1,5 +1,11 @@
 import { BorderedLoader } from "../modes/components/bordered-loader";
 import { ReportDetailsComponent } from "../modes/components/selector-frame";
+import {
+	SupportDetailComponent,
+	type SupportListAction,
+	SupportListComponent,
+	SupportListState,
+} from "../modes/components/support-panel";
 import type { InteractiveModeContext } from "../modes/types";
 import { captureContextExecution } from "../services/context-execution";
 import {
@@ -13,6 +19,7 @@ import {
 	supportTypes,
 	supportWorkspaces,
 } from "../services/xcsh-support";
+import { supportModel } from "../services/xcsh-support-analysis";
 import { formatSupportResult } from "../services/xcsh-support-presentation";
 
 const usage = "/support [list [standard|admin] | get CASE-ID | comments OBJECT-NAME [UTC] | draft]";
@@ -34,6 +41,7 @@ class SupportPanel {
 	readonly #cancelled = new AbortController();
 	readonly #owner: InteractiveModeContext["sessionManager"];
 	readonly #sessionId: string;
+	readonly #session: InteractiveModeContext["session"];
 
 	constructor(
 		private readonly ctx: InteractiveModeContext,
@@ -41,13 +49,23 @@ class SupportPanel {
 	) {
 		this.#service = new SupportService(ctx.settings, captureContextExecution(ctx.settings), fetch);
 		this.#owner = ctx.sessionManager;
+		this.#session = ctx.session;
 		this.#sessionId = this.#owner.getSessionId();
 	}
 
 	#assertCurrent() {
-		if (this.ctx.sessionManager !== this.#owner || this.#owner.getSessionId() !== this.#sessionId)
-			this.#cancelled.abort();
+		if (!this.#isCurrent()) this.#cancelled.abort();
 		this.#service.assertCurrent(this.#cancelled.signal);
+	}
+
+	#isCurrent() {
+		return (
+			!this.#session?.isDisposing &&
+			!this.#session?.isSessionChanging &&
+			this.ctx.session === this.#session &&
+			this.ctx.sessionManager === this.#owner &&
+			this.#owner.getSessionId() === this.#sessionId
+		);
 	}
 
 	async #pick(title: string, options: readonly string[]) {
@@ -177,71 +195,71 @@ class SupportPanel {
 		if (result) await this.#report(result);
 	}
 
-	async #read(query: Extract<SupportQuery, { action: "get" | "comments" }>) {
-		const result = await this.#collect("Reading support request", signal => this.#service.execute(query, signal));
+	async #case(caseId: string) {
+		const detail = await this.#collect("Reading support case", signal =>
+			this.#service.execute({ action: "get", caseId }, signal),
+		);
+		if (!detail) return;
+		await this.ctx.showHookCustom<void>(
+			(ui, _theme, _keys, done) =>
+				new SupportDetailComponent(
+					detail,
+					this.#service,
+					supportModel(async () => {
+						const model = this.#session?.model;
+						return model ? this.#session.authorizeFamilyRequest(model) : undefined;
+					}),
+					() => this.#isCurrent(),
+					() => ui.terminal.rows,
+					() => ui.requestRender(),
+					() => done(),
+				),
+			{ overlay: true, fullscreen: true },
+		);
+		this.#assertCurrent();
+	}
+
+	async #comments(query: Extract<SupportQuery, { action: "comments" }>) {
+		const result = await this.#collect("Reading support comments", signal => this.#service.execute(query, signal));
 		if (result) await this.#report(result);
 	}
 
 	async #list(scope: SupportScope) {
+		const states = { standard: new SupportListState(), admin: new SupportListState() };
+		let list: Extract<SupportResult, { action: "list" }> | undefined;
+		let error: string | undefined;
+		let reload = true;
 		for (;;) {
-			let list: Extract<SupportResult, { action: "list" }> | undefined;
-			let title: string;
-			try {
-				const result = await this.#collect("Listing support requests", signal =>
-					this.#service.execute({ action: "list", scope }, signal),
-				);
-				if (result?.action !== "list") return;
-				list = result;
-				title = `Support requests · ${list.tenant} · ${scope} · ${list.cases.length} returned${list.partial ? " · partial" : ""}`;
-			} catch (error) {
-				this.#assertCurrent();
-				title = (error as Error).message;
+			if (reload) {
+				error = undefined;
+				list = undefined;
+				try {
+					list = await this.#collect("Listing support requests", signal =>
+						this.#service.execute({ action: "list", scope }, signal),
+					);
+					if (!list) return;
+				} catch (failure) {
+					this.#assertCurrent();
+					error = (failure as Error).message;
+				}
+				reload = false;
 			}
-			const changeScope = scope === "standard" ? "List as admin" : "List standard requests";
-			const rows =
-				list?.cases.map((item, i) =>
-					[
-						`${i + 1}. Case ${item.caseId ?? "ID unavailable"}`,
-						item.subject?.replaceAll("\n", " "),
-						item.status,
-						item.objectName ? `XC object ${item.objectName}` : undefined,
-					]
-						.filter(Boolean)
-						.join(" · "),
-				) ?? [];
-			const action = await this.#pick(title, [
-				...rows,
-				"Preview a draft",
-				"Read case by provider ID",
-				"Read comments by XC object name",
-				changeScope,
-			]);
+			const action = await this.ctx.showHookCustom<SupportListAction>(
+				(ui, _theme, _keys, done) =>
+					new SupportListComponent(states[scope], scope, list, error, () => ui.terminal.rows, done),
+				{ overlay: true, fullscreen: true },
+			);
+			this.#assertCurrent();
 			if (!action) return;
 			try {
-				if (action === changeScope) scope = scope === "standard" ? "admin" : "standard";
-				else if (action === "Preview a draft") await this.#draft();
-				else if (action === "Read case by provider ID") {
-					const caseId = (await this.#input("Provider case ID"))?.trim();
-					if (caseId) await this.#read({ action: "get", caseId });
-				} else if (action === "Read comments by XC object name") {
-					const objectName = (await this.#input("XC object name"))?.trim();
-					if (objectName) await this.#read({ action: "comments", objectName });
-				} else {
-					const item = list?.cases[rows.indexOf(action)];
-					if (!item) continue;
-					const options = [
-						...(item.caseId ? ["Read case details"] : []),
-						...(item.objectName ? ["Read comments"] : []),
-					];
-					const selection = await this.#pick(action, options);
-					if (selection === "Read case details" && item.caseId)
-						await this.#read({ action: "get", caseId: item.caseId });
-					if (selection === "Read comments" && item.objectName)
-						await this.#read({ action: "comments", objectName: item.objectName });
-				}
-			} catch (error) {
+				if (action === "scope") {
+					scope = scope === "standard" ? "admin" : "standard";
+					reload = true;
+				} else if (action === "draft") await this.#draft();
+				else await this.#case(action.caseId);
+			} catch (failure) {
 				this.#assertCurrent();
-				this.ctx.showError((error as Error).message);
+				this.ctx.showError((failure as Error).message);
 			}
 		}
 	}
@@ -251,8 +269,9 @@ class SupportPanel {
 			case "list":
 				return this.#list(command.scope ?? "standard");
 			case "get":
+				return this.#case(command.caseId);
 			case "comments":
-				return this.#read(command);
+				return this.#comments(command);
 			case "draft":
 				return this.#draft();
 		}

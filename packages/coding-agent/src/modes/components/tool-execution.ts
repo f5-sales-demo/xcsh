@@ -22,6 +22,7 @@ import { usablePluginView } from "../../extensibility/presentation-validity";
 import type { ConsoleLink } from "../../internal-urls/console-links";
 import { theme } from "../../modes/theme/theme";
 import { quotaDecision, quotaPressureSummary, quotaReportFromToolResult } from "../../services/tenant-quota-report";
+import { hasNamedTlsConfigurationSummary } from "../../services/tls-audit-summary";
 import { securityTelemetryRoute } from "../../services/xcsh-security-telemetry";
 import { questionToolRecap } from "../../shared-interactions/answer-recap";
 import { BASH_DEFAULT_PREVIEW_LINES } from "../../tools/bash";
@@ -722,13 +723,14 @@ export class ToolExecutionComponent extends Container {
 			}
 		}
 		const api = this.#apiCard;
-		const tlsInventory =
+		const tlsReport =
 			this.#toolName === TLS_AUDIT_NAME &&
 			!pending &&
 			!this.#incomplete &&
 			!result?.isError &&
-			tlsAuditReport(result?.details)?.inventory;
-		const view = tlsInventory ? undefined : this.#pluginDisclosureView(width, false);
+			tlsAuditReport(result?.details);
+		const tlsCard = tlsReport && (tlsReport.inventory || hasNamedTlsConfigurationSummary(tlsReport));
+		const view = tlsCard ? undefined : this.#pluginDisclosureView(width, false);
 		const context = this.#toolName === "xcsh_context" ? this.#contextDisclosure(false, width)[0] : undefined;
 		const label = this.#disclosureSummary();
 		const status = this.#incomplete
@@ -757,7 +759,7 @@ export class ToolExecutionComponent extends Container {
 			result && !pending && !this.#incomplete
 				? quotaReportFromToolResult({ ...result, toolName: this.#toolName })
 				: undefined;
-		const lines = tlsInventory
+		const lines = tlsCard
 			? []
 			: quota
 				? [
@@ -775,7 +777,7 @@ export class ToolExecutionComponent extends Container {
 		lines.push(truncateToWidth(theme.fg(this.#disclosureSelected ? "accent" : "dim", control), width));
 		for (const warning of view?.warnings ?? []) lines.push(...wrapTextWithAnsi(theme.fg("warning", warning), width));
 		this.disclosureDetailsStart = lines.length;
-		if (tlsInventory) {
+		if (tlsCard) {
 			for (const line of this.#framedPluginView(width)) lines.push(line);
 		} else if (this.#expanded) {
 			for (const line of this.#disclosureDetails(innerWidth, api)) lines.push(detailIndent + line);

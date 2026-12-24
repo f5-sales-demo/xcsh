@@ -550,7 +550,13 @@ async function runLoop(
 					const reply = preparedResponse?.();
 					preparedResponse = undefined;
 					if (reply) {
-						message = presentPreparedMessage(currentContext, config.model, { type: "text", text: reply }, stream);
+						message = presentPreparedMessage(
+							currentContext,
+							config.model,
+							{ type: "text", text: typeof reply === "string" ? reply : reply.text },
+							stream,
+							typeof reply === "string" ? undefined : reply.preparedAnswerFor,
+						);
 					} else if (usePreparedCalls) {
 						preparedTool = config.getPreparedTool?.(calls[0].name);
 						message = presentPreparedMessage(currentContext, config.model, calls, stream);
