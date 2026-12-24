@@ -339,8 +339,19 @@ export function holmesIntentContext(plan: HolmesIntent, calls: { id: string; nam
 }
 
 export function isHolmesEvidenceOnly(text: string): boolean {
-	return /\b(?:use|using|from) (?:only (?:the )?(?:existing (?:results|evidence)|earlier evidence|evidence already shown|configuration above|values already shown|what you just read)|(?:the )?(?:existing (?:results|evidence)|previous results|earlier evidence|those reads) only)\b/i.test(
-		text,
+	if (
+		/\b(?:use|using|from) (?:only (?:the )?(?:existing (?:results|evidence)|earlier evidence|evidence already shown|configuration above|values already shown|what you just read)|(?:the )?(?:existing (?:results|evidence)|previous results|earlier evidence|those reads) only)\b/i.test(
+			text,
+		)
+	)
+		return true;
+	return (
+		/^\s*(?:please\s+)?(?:draft|make|prepare|write)\s+(?:an?\s+)?(?:[a-z0-9-]+\s+){0,3}handoff\b/i.test(text) &&
+		/\bconfigured\s+(?:port|probe|path|interval)\b/i.test(text) &&
+		/\b(?:distinguish(?:es)?|separate(?:s)?)\b[^.?!]*\bfrom\s+current health\b/i.test(text) &&
+		!/\b(?:fetch|query|recheck|refresh|(?:check|verify|inspect|read)\s+(?:the\s+)?(?:current|live|fresh|new)\b)/i.test(
+			text,
+		)
 	);
 }
 

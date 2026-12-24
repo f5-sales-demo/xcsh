@@ -17,6 +17,7 @@ import {
 	evaluateHolmesIntent,
 	holmesAnswerTier,
 	holmesIntentContext,
+	isHolmesEvidenceOnly,
 	resumeHolmesIntent,
 } from "../src/routing/holmes-intent";
 import { ABLITERATION_FAMILY_ID, type ModelFamilyId } from "../src/routing/model-families";
@@ -113,6 +114,8 @@ function enableFamily(registry: ModelRegistry, family: ModelFamilyId) {
 }
 
 const linkedHealthcheckQuestion = "Show the health check configuration linked from origin pool iris in namespace demo.";
+const configurationHandoff =
+	"Make a two-sentence handoff that pairs orchid's configured port with iris's configured probe path and interval, and distinguishes those observations from current health.";
 
 test("requires review before a model can change an XC resource", async () => {
 	const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-review-"));
@@ -324,6 +327,11 @@ test("requires review before a model can change an XC resource", async () => {
 });
 
 describe("Holmes initial intent", () => {
+	test("keeps configuration handoffs scoped to prior observations unless the user asks for new data", () => {
+		expect(isHolmesEvidenceOnly(configurationHandoff)).toBe(true);
+		expect(isHolmesEvidenceOnly(`${configurationHandoff} Also check current health before writing.`)).toBe(false);
+		expect(isHolmesEvidenceOnly("Make a handoff that describes the configured probe.")).toBe(false);
+	});
 	test("uses a fixed tier for validated work and deterministic fallback", () => {
 		expect(holmesAnswerTier("compare_origin_pools", "Show these")).toBe("frontier");
 		expect(holmesAnswerTier("origin_pool_healthcheck", "Why is this configured?")).toBe("balanced");
@@ -1031,6 +1039,16 @@ describe("Holmes initial intent", () => {
 			expect(results.map(result => result.isError)).toEqual([false, false]);
 			expect(JSON.stringify(results[1].content)).toContain("interval");
 			expect(JSON.stringify(answerContext)).not.toContain("fixture-secret");
+			requests.length = 0;
+			packets.length = 0;
+			await agentSession.prompt(configurationHandoff);
+			expect(requests).toEqual([]);
+			expect(packets).toHaveLength(1);
+			const handoffContext = JSON.stringify(packets[0].messages);
+			expect(handoffContext).toContain("priorConfigurationEvidence");
+			expect(handoffContext).toContain("/ready");
+			expect(handoffContext).toContain("Configuration alone cannot establish current health");
+			expect(handoffContext).not.toContain("fixture-secret");
 			references = [{ name: "readiness" }];
 			await replay(poolPath, checkPath);
 			for (const invalid of [
