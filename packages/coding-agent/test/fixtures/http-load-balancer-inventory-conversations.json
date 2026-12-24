@@ -1,0 +1,492 @@
+[
+  {
+    "id": "default-list",
+    "turns": [
+      {
+        "prompt": "Show me the load balancers",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection"
+        }
+      },
+      {
+        "prompt": "Add Description and Origin Pools",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "requireColumns": [
+            "metadata.description",
+            "spec.default_route_pools[].pool.name"
+          ]
+        }
+      },
+      {
+        "prompt": "Next page",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "page": 2,
+          "requireColumns": [
+            "metadata.description",
+            "spec.default_route_pools[].pool.name"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "explicit-http",
+    "turns": [
+      {
+        "prompt": "List the HTTP load balancers in namespace webapp-api-protection",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection"
+        }
+      },
+      {
+        "prompt": "Only the ones with API Discovery disabled",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {
+            "discovery": false
+          }
+        }
+      },
+      {
+        "prompt": "Use a page size of 50",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {
+            "discovery": false
+          },
+          "pageSize": 50
+        }
+      }
+    ]
+  },
+  {
+    "id": "namespace-empty",
+    "turns": [
+      {
+        "prompt": "Show the HTTP load balancers in namespace shared",
+        "expect": "list",
+        "query": {
+          "namespace": "shared"
+        }
+      },
+      {
+        "prompt": "Add Description",
+        "expect": "list",
+        "query": {
+          "namespace": "shared",
+          "requireColumns": [
+            "metadata.description"
+          ]
+        }
+      },
+      {
+        "prompt": "Show the first page",
+        "expect": "list",
+        "query": {
+          "namespace": "shared",
+          "page": 1,
+          "requireColumns": [
+            "metadata.description"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "discovery",
+    "turns": [
+      {
+        "prompt": "Display load balancers with API Discovery enabled",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {
+            "discovery": true
+          }
+        }
+      },
+      {
+        "prompt": "Only the ones with API Discovery disabled",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {
+            "discovery": false
+          }
+        }
+      },
+      {
+        "prompt": "Clear the API Discovery filter",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {}
+        }
+      }
+    ]
+  },
+  {
+    "id": "dns",
+    "turns": [
+      {
+        "prompt": "List HTTP load balancers configured for the DNS name {{dns}}",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {
+            "dns": "{{dns}}"
+          }
+        }
+      },
+      {
+        "prompt": "Use 100 rows per page",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {
+            "dns": "{{dns}}"
+          },
+          "pageSize": 100
+        }
+      },
+      {
+        "prompt": "Add Origin Pools",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {
+            "dns": "{{dns}}"
+          },
+          "pageSize": 100,
+          "requireColumns": [
+            "spec.default_route_pools[].pool.name"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "compound-filters",
+    "turns": [
+      {
+        "prompt": "Show HTTP load balancers with API Discovery disabled and the exact DNS name {{dns}}",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {
+            "discovery": false,
+            "dns": "{{dns}}"
+          }
+        }
+      },
+      {
+        "prompt": "Also filter by name containing {{name}}",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {
+            "discovery": false,
+            "dns": "{{dns}}",
+            "name": "{{name}}"
+          }
+        }
+      },
+      {
+        "prompt": "Remove Domains from the columns",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {
+            "discovery": false,
+            "dns": "{{dns}}",
+            "name": "{{name}}"
+          },
+          "excludeColumns": [
+            "spec.domains[]"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "name-search",
+    "turns": [
+      {
+        "prompt": "Which load balancers have names containing {{name}}?",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {
+            "name": "{{name}}"
+          }
+        }
+      },
+      {
+        "prompt": "Add Description",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {
+            "name": "{{name}}"
+          },
+          "requireColumns": [
+            "metadata.description"
+          ]
+        }
+      },
+      {
+        "prompt": "List all HTTP load balancers",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {},
+          "excludeColumns": [
+            "metadata.description"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "exact-dns-unmatched",
+    "turns": [
+      {
+        "prompt": "Show load balancers with the exact configured DNS name nonmatching-inventory.example.invalid",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {
+            "dns": "nonmatching-inventory.example.invalid"
+          }
+        }
+      },
+      {
+        "prompt": "Go to the last page",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "filters": {
+            "dns": "nonmatching-inventory.example.invalid"
+          },
+          "page": 1
+        }
+      },
+      {
+        "prompt": "Keep the Name and Namespace columns and remove DNS Info, DNS Zones, Validity, Certificate Expiration and Domains",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "columns": [
+            "metadata.name",
+            "metadata.namespace"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "column-adjustment",
+    "turns": [
+      {
+        "prompt": "Inventory the HTTP load balancers in this namespace",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection"
+        }
+      },
+      {
+        "prompt": "Add Origin Pools and Description",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "requireColumns": [
+            "metadata.description",
+            "spec.default_route_pools[].pool.name"
+          ]
+        }
+      },
+      {
+        "prompt": "Remove Description",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "requireColumns": [
+            "spec.default_route_pools[].pool.name"
+          ],
+          "excludeColumns": [
+            "metadata.description"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "page-controls",
+    "turns": [
+      {
+        "prompt": "Show me the HTTP load balancers",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection"
+        }
+      },
+      {
+        "prompt": "Show 50 rows per page",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "pageSize": 50
+        }
+      },
+      {
+        "prompt": "Go to the previous page",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection",
+          "pageSize": 50,
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "assessment",
+    "turns": [
+      {
+        "prompt": "Show the load balancers and explain which ones need attention",
+        "expect": "compound",
+        "query": {
+          "namespace": "webapp-api-protection"
+        }
+      },
+      {
+        "prompt": "Show me the load balancers again",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection"
+        }
+      },
+      {
+        "prompt": "Explain which of these have certificates expiring soon",
+        "expect": "analysis"
+      }
+    ]
+  },
+  {
+    "id": "dns-assessment",
+    "turns": [
+      {
+        "prompt": "Show HTTP load balancers and explain their DNS readiness",
+        "expect": "compound",
+        "query": {
+          "namespace": "webapp-api-protection"
+        }
+      },
+      {
+        "prompt": "What is DNS?",
+        "expect": "other"
+      },
+      {
+        "prompt": "List the HTTP load balancers",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection"
+        }
+      }
+    ]
+  },
+  {
+    "id": "named-drilldown",
+    "turns": [
+      {
+        "prompt": "List the HTTP load balancers",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection"
+        }
+      },
+      {
+        "prompt": "Inspect HTTP load balancer {{name}} and describe its routing",
+        "expect": "detail",
+        "query": {
+          "object": "{{name}}"
+        }
+      },
+      {
+        "prompt": "Describe the certificates for HTTP load balancer {{name}}",
+        "expect": "detail",
+        "query": {
+          "object": "{{name}}"
+        }
+      }
+    ]
+  },
+  {
+    "id": "clarify-scope",
+    "turns": [
+      {
+        "prompt": "Show HTTP load balancers across all namespaces",
+        "expect": "clarify"
+      },
+      {
+        "prompt": "List load balancers in namespace webapp-api-protection",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection"
+        }
+      },
+      {
+        "prompt": "Show load balancers across all tenants",
+        "expect": "clarify"
+      }
+    ]
+  },
+  {
+    "id": "clarify-filter",
+    "turns": [
+      {
+        "prompt": "List HTTP load balancers with unhealthy origins",
+        "expect": "clarify"
+      },
+      {
+        "prompt": "Show me the load balancers",
+        "expect": "list",
+        "query": {
+          "namespace": "webapp-api-protection"
+        }
+      },
+      {
+        "prompt": "Only the ones with expired certificates",
+        "expect": "clarify"
+      }
+    ]
+  },
+  {
+    "id": "slash-and-unrelated",
+    "turns": [
+      {
+        "prompt": "/inventory",
+        "expect": "slash",
+        "query": {
+          "namespace": "webapp-api-protection"
+        }
+      },
+      {
+        "prompt": "/inventory columns",
+        "expect": "picker"
+      },
+      {
+        "prompt": "Reply with exactly INVENTORY_OTHER.",
+        "expect": "other"
+      }
+    ]
+  }
+]
