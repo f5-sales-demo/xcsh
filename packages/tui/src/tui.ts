@@ -955,8 +955,10 @@ export class TUI extends Container {
 					const target =
 						captured || [editor, transcript].find(entry => entry && row >= entry.start && row < entry.end);
 					if (target !== transcript) viewport?.component.leaveMouse?.();
-					if (this.#sideFrame && event.leftClick && this.#inlineSidePane)
-						this.setFocus(this.#inlineSidePane.primary);
+					const companion = this.#inlineSidePane;
+					if (this.#sideFrame && event.leftClick && companion && Object.is(focusedComponent, companion.pane)) {
+						this.setFocus(companion.primary);
+					}
 					if (target && (target.component === focusedComponent || viewport?.canInteract())) {
 						const localRow = row - target.start;
 						target.component.routeMouse?.({ ...event, row: localRow }, localRow, event.col);
@@ -1667,7 +1669,9 @@ export class TUI extends Container {
 		primary?: Component,
 	): { lines: string[]; projected: boolean } {
 		// Project the transcript using the rows left after rendering the composer and its widgets.
-		const focused = primary ?? this.#focusedComponent;
+		const focused = Object.is(this.#focusedComponent, this.#inlineSidePane?.pane)
+			? primary
+			: (this.#focusedComponent ?? primary);
 		const viewport = this.#inlineViewport;
 		const mouseComponent = !blocked && focused?.inlineMouseTracking && focused.routeMouse ? focused : undefined;
 		const editor = mouseComponent ? { component: mouseComponent, start: 0, end: 0 } : undefined;

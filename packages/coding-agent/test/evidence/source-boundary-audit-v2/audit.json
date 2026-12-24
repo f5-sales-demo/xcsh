@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "69f75e8a6eb4469615744d1df3b8ca8a86deef6f",
-  "fingerprint": "6023f016e100c21c8e99a38f1c43b528511546e2fe17373d0f9b4086fda55be9",
+  "revision": "e64878128d2527acc28322dd200f5726bc3cb4fb",
+  "fingerprint": "6c2210e2538f44aa48a53658f2ec7368337f14cc67085219e5b540ec8e6a373d",
   "counts": {
     "total": 287,
     "components": 127,
@@ -1260,6 +1260,7 @@
         "packages/coding-agent/test/request-user-input-polish.test.ts",
         "packages/coding-agent/test/reviewed-action-dialog.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
+        "packages/coding-agent/test/selector-frame-layout.test.ts",
         "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/settings-chordtimeout.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts",
@@ -6363,7 +6364,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "db930d72aca3a000b4d69bbd0fdd9d64a5cdad0e4706801fbc518b2c72c47a76",
+      "sha256": "532ae06bd25f251bf87503d9d48c51e61e6d460b5f51fb66417b78a382697f1e",
       "exports": [
         "ManagedTenantChoice",
         "ManagedTenantPicker"
@@ -6408,7 +6409,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "623448116781be8b0b5856c133889ac9539d9b5e4e320e27fd1c02d0feefb192",
+      "sha256": "a1de99515136bac889bac72a5f0e236a5f3bf896e82d6552c5ba1f477cff5e7e",
       "exports": [
         "FamilyPickerPosition",
         "ModelFamilySelectorComponent"
@@ -6483,7 +6484,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "df143fdc58e69f6952bf8010cd175f75c2044c07024eb8919f2cfe370a3e2ece",
+      "sha256": "bc6d55a88c59792a240cb82daaf01461561691b5137ec7b3266e92398aee219b",
       "exports": [
         "NamespacePicker",
         "NamespacePickerChoice",
@@ -6505,7 +6506,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "foundation",
-      "sha256": "adf666947dd84b3f96b33d520116803c5a3ed39885f395b49e29485572393965",
+      "sha256": "6842a2a83c24f9833146fe428feb34103ba34373b2f44f63005cffd4aacf5a83",
       "exports": [
         "OAuthSelectorComponent"
       ],
@@ -7735,7 +7736,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "19af564fa0028dfd44a5e3331f0b2aaacb59988ac700809cc4a987c4a821f8a2",
+      "sha256": "666e190808077e0feab3394e19dadde8d59235a994275c7f5184759cf327977c",
       "exports": [
         "ConnectionChoiceComponent",
         "ConnectionInputComponent",
@@ -11489,7 +11490,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "4ca27bdf52556d3c6d14fd0917cddae7fdfe67d9affd23a42fdc450176ae983b",
+      "sha256": "ff934233ce79701a688667b085aed43bf1925175cb3ea8a19505ea04048c1522",
       "exports": [
         "// Individual tool classes (for custom usage)\n\tBashTool",
         "// Tool classes and factories\n\tBUILTIN_TOOLS",
@@ -13700,6 +13701,7 @@
         "packages/coding-agent/test/sdk-custom-search-context.test.ts",
         "packages/coding-agent/test/sdk-model-selection.test.ts",
         "packages/coding-agent/test/searchable-select-list.test.ts",
+        "packages/coding-agent/test/selector-frame-layout.test.ts",
         "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/services/ai-assistant-admission.test.ts",
         "packages/coding-agent/test/services/ai-assistant.test.ts",
@@ -17327,6 +17329,7 @@
         "packages/coding-agent/test/streaming-edit-abort.test.ts",
         "packages/coding-agent/test/system-prompt-workspace-boundary.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
+        "packages/coding-agent/test/tenant-workspace.test.ts",
         "packages/coding-agent/test/tls-audit.test.ts",
         "packages/coding-agent/test/tool-result-errors.test.ts",
         "packages/coding-agent/test/tools/bash-skill-urls.test.ts",
@@ -20052,6 +20055,7 @@
         "packages/coding-agent/test/reviewed-action-dialog.test.ts",
         "packages/coding-agent/test/searchable-select-list.test.ts",
         "packages/coding-agent/test/selector-contextual-bindings.test.ts",
+        "packages/coding-agent/test/selector-frame-layout.test.ts",
         "packages/coding-agent/test/selector-search-caret.test.ts",
         "packages/coding-agent/test/settings-chordtimeout.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts",
@@ -20134,6 +20138,7 @@
         "packages/coding-agent/test/internal-urls/documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/map-constraints.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
+        "packages/coding-agent/test/linux-self-update.test.ts",
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/marketplace/discovery.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
@@ -20224,6 +20229,7 @@
         "packages/tui/test/chord-dispatcher.test.ts",
         "packages/tui/test/chord-parser.test.ts",
         "packages/tui/test/editor.test.ts",
+        "packages/tui/test/fullscreen-overlay.test.ts",
         "packages/tui/test/input.test.ts",
         "packages/tui/test/keys.test.ts",
         "packages/tui/test/stdin-buffer.test.ts",
@@ -20375,6 +20381,7 @@
         "packages/coding-agent/test/request-user-input-polish.test.ts",
         "packages/coding-agent/test/sanitize-error-message.test.ts",
         "packages/coding-agent/test/scripts/terminal-uat-profile.test.ts",
+        "packages/coding-agent/test/selector-frame-layout.test.ts",
         "packages/coding-agent/test/tenant-quota-report.test.ts",
         "packages/coding-agent/test/terminal-capture.test.ts",
         "packages/coding-agent/test/tls-audit-readiness-view.test.ts",
@@ -20719,7 +20726,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "163b5770949971d4d1690068b380f9a4c3df9b89adbc05d2de4f9a9288919870",
+      "sha256": "43dcb3d6cced838b41e5aec2501cfdc2ac962f964f8d6c6f0cfee41e2fe50f76",
       "exports": [
         "CURSOR_MARKER",
         "Component",
