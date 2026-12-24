@@ -11,10 +11,10 @@ import urllib.request
 import uuid
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-type Record = dict[str, Any]
-type Inventory = dict[str, list[Record]]
+Record = dict[str, Any]
+Inventory = dict[str, list[Record]]
 
 _MIN_WORD = 4
 _AMBIGUITY = 2
@@ -212,9 +212,10 @@ def _verify_report(  # noqa: PLR0911
     if action == "show" and (report["lookup"] != "found" or len(report["rows"]) != 1):
         return False
     for row in report["rows"]:
-        raw = rows.get(row["name"])
-        if raw is None:
+        matched = rows.get(row["name"])
+        if matched is None:
             return False
+        raw = matched
         if collection == "users" and (
             row["groups"] != raw["group_names"]
             or row["assignments"] != raw["namespace_roles"]
@@ -319,7 +320,7 @@ def _main() -> int:
     if not Path(options.binary).is_absolute():
         parser.error("--binary must be absolute")
     profile, source = _inventory(options.binary)
-    corpus = _expand(json.loads(CORPUS.read_text()), _bindings(source))
+    corpus = cast("Record", _expand(json.loads(CORPUS.read_text()), _bindings(source)))
     if options.conversation:
         corpus["conversations"] = [
             item
