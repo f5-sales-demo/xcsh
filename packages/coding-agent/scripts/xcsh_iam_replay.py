@@ -306,6 +306,27 @@ def _user_prompt_matches(content: str | list[Record], prompt: str) -> bool:
     )
 
 
+def _verify_completion(turn: Record, reports: list[Record], final: Record) -> bool:
+    answer = " ".join(
+        part.get("text", "")
+        for part in final.get("content", [])
+        if part.get("type") == "text"
+    )
+    local_only = final.get("preparedAnswerFor") == "xcsh_iam"
+    if turn["calls"]:
+        return (
+            local_only
+            and not answer
+            and all(
+                report.get("reused", False) == turn.get("reuse", False)
+                for report in reports
+            )
+        )
+    if turn.get("localReply"):
+        return local_only and answer.startswith(turn["localReply"])
+    return all(field in answer.lower() for field in turn.get("answerFields", []))
+
+
 def _verify_journal(
     path: Path,
     conversation: Record,
@@ -342,11 +363,6 @@ def _verify_journal(
             return False
         calls = turn["calls"]
         reports = [json.loads(message["content"][0]["text"]) for message in results]
-        answer = " ".join(
-            part.get("text", "")
-            for part in responses[-1].get("content", [])
-            if part.get("type") == "text"
-        )
         if len(reports) != len(calls) or any(
             not any(
                 _verify_report(call, report, source, profile, now) for report in reports
@@ -354,20 +370,7 @@ def _verify_journal(
             for call in calls
         ):
             return False
-        final = responses[-1]
-        local_only = final.get("preparedAnswerFor") == "xcsh_iam"
-        report_completion = calls and (
-            answer
-            or not local_only
-            or any(
-                report.get("reused", False) != turn.get("reuse", False)
-                for report in reports
-            )
-        )
-        clarification = turn.get("localReply") and (
-            not answer.startswith(turn["localReply"]) or not local_only
-        )
-        if report_completion or clarification:
+        if not _verify_completion(turn, reports, responses[-1]):
             return False
     return True
 
