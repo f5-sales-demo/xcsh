@@ -1181,6 +1181,14 @@ async function streamAssistantResponse(
 			case "done":
 			case "error": {
 				const finalMessage = await response.result();
+				if (
+					(finalMessage.stopReason === "stop" || finalMessage.stopReason === "toolUse") &&
+					!finalMessage.content.some(part => (part.type === "text" ? part.text.trim() : part.type !== "thinking"))
+				) {
+					finalMessage.stopReason = "error";
+					finalMessage.errorMessage = "The provider completed without an answer.";
+					finalMessage.recoveryFailure = { kind: "terminal", stage: "stream", reason: finalMessage.errorMessage };
+				}
 				if (finalMessage.stopReason === "error") {
 					finalMessage.recoveryFailure ??= recoveryFailureForMessage(finalMessage);
 					if (unsafeServerToolActivity && finalMessage.recoveryFailure.kind !== "terminal")

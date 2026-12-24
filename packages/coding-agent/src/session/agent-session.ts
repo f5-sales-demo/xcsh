@@ -196,14 +196,18 @@ import {
 	holmesIntentContext,
 	holmesNamespaceQuestion,
 	holmesReadContext,
+	isHolmesEvidenceOnly,
 	resumeHolmesIntent,
 } from "../routing/holmes-intent";
 import {
 	bindHolmesHealthcheck,
+	formatHolmesXcOutcome,
 	type HolmesRead,
+	type HolmesXcReadEvidence,
 	isPinnedAnsibleGuide,
 	matchesHolmesEvidence,
 	projectHolmesReadEvidence,
+	summarizeHolmesXcRead,
 } from "../routing/holmes-reads";
 import {
 	authorizeCommittedFamily,
@@ -403,7 +407,28 @@ interface PendingHolmesClarification {
 	assistantTimestamp: number;
 }
 
-type HolmesHistory = Map<string, { tool: string; status: HolmesReceiptStatus }>;
+type HolmesHistory = Map<
+	string,
+	{ tool: string; status: HolmesReceiptStatus; scope?: string; evidence?: HolmesXcReadEvidence }
+>;
+
+function holmesEvidenceScope(sessionId: string, cwd: string, execution: ContextExecutionSnapshot): string {
+	const environment = execution.environment;
+	return createHash("sha256")
+		.update(
+			JSON.stringify([
+				sessionId,
+				cwd,
+				execution.authority,
+				execution.delegatedTenant?.tenantId,
+				environment.XCSH_API_URL,
+				environment.XCSH_API_TOKEN,
+				environment.XCSH_CONTEXT_NAME,
+				environment.XCSH_NAMESPACE,
+			]),
+		)
+		.digest("hex");
+}
 
 export interface AgentSessionEventSubscriptionOptions {
 	/** Delay normalized turn settlement until this listener finishes handling agent_end. */
@@ -434,6 +459,7 @@ export interface AgentSessionConfig {
 	settings: Settings;
 	contextService?: ContextService;
 	cancelXcshRead?: (toolCallId: string) => boolean;
+	cancelXcshMutationReview?: () => void;
 	/** Async background jobs launched by tools */
 	asyncJobManager?: AsyncJobManager;
 	/** Models to cycle through with Ctrl+P (from --models flag) */
@@ -711,6 +737,7 @@ export class AgentSession {
 	readonly settings: Settings;
 	readonly contextService?: ContextService;
 	readonly #cancelXcshRead?: (toolCallId: string) => boolean;
+	readonly #cancelXcshMutationReview?: () => void;
 	#powerAssertion: PowerAssertion | undefined;
 
 	readonly configWarnings: string[] = [];
@@ -931,6 +958,7 @@ export class AgentSession {
 		this.settings = config.settings;
 		this.contextService = config.contextService;
 		this.#cancelXcshRead = config.cancelXcshRead;
+		this.#cancelXcshMutationReview = config.cancelXcshMutationReview;
 		this.#startPowerAssertion();
 		this.#asyncJobManager = config.asyncJobManager;
 		this.#pythonKernelOwnerId = config.pythonKernelOwnerId ?? `agent-session:${Snowflake.next()}`;
@@ -1850,6 +1878,10 @@ export class AgentSession {
 						tool: event.toolName,
 						scope: planned.scope,
 						status,
+						...(planned.started &&
+							status !== "superseded" && {
+								evidence: summarizeHolmesXcRead(planned.read, event.result),
+							}),
 					});
 					recordRoutingBenchmark({ type: "holmes_read_evidence", tool: event.toolName, status });
 					if (status === "completed") planned.onVerified?.(event.result);
@@ -5072,7 +5104,9 @@ export class AgentSession {
 					? xcshRequestScope(execution, [`/api/config/namespaces/${namespace}/http_loadbalancers`])
 					: undefined;
 			const tlsReview = tlsReviewRequested ? prepareTlsAuditReview(branch, reviewScope) : undefined;
-			const nativeRead = humanQuestion && !tlsReviewRequested ? this.#prepareNativeRead(humanQuestion) : undefined;
+			const evidenceOnly = !!humanQuestion && isHolmesEvidenceOnly(humanQuestion);
+			const nativeRead =
+				humanQuestion && !evidenceOnly && !tlsReviewRequested ? this.#prepareNativeRead(humanQuestion) : undefined;
 			const family = this.#activeModelFamily();
 			const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
 			if (family && !committed) throw new Error("The selected family is unavailable. Review /model.");
@@ -5091,7 +5125,7 @@ export class AgentSession {
 			const definition = family && getModelFamilyDefinition(family.id);
 			let classifierModel: string | undefined;
 			const holmes =
-				humanQuestion && !nativeRead && !tlsReviewRequested && committed
+				humanQuestion && !evidenceOnly && !nativeRead && !tlsReviewRequested && committed
 					? await this.#prepareHolmesIntent(
 							humanQuestion,
 							generation,
@@ -5387,7 +5421,7 @@ export class AgentSession {
 					label: directive,
 					preparedCall: calls.length === 1 ? calls[0] : calls,
 				});
-			} else if (holmes?.isCurrent()) {
+			} else if (evidenceOnly || holmes?.isCurrent()) {
 				this.#toolChoiceQueue.pushOnce("none", { label: directive });
 			}
 
@@ -5551,7 +5585,15 @@ export class AgentSession {
 		const receipts: HolmesHistory = new Map();
 		for (const entry of this.sessionManager.getBranch()) {
 			if (entry.type !== "custom" || entry.customType !== "holmes_read_evidence") continue;
-			const receipt = entry.data as { callId?: unknown; tool?: unknown; status?: unknown } | undefined;
+			const receipt = entry.data as
+				| {
+						callId?: unknown;
+						tool?: unknown;
+						status?: unknown;
+						scope?: string;
+						evidence?: HolmesXcReadEvidence;
+				  }
+				| undefined;
 			if (
 				typeof receipt?.callId === "string" &&
 				typeof receipt.tool === "string" &&
@@ -5560,7 +5602,12 @@ export class AgentSession {
 					receipt.status === "superseded" ||
 					receipt.status === "unverified")
 			)
-				receipts.set(receipt.callId, { tool: receipt.tool, status: receipt.status });
+				receipts.set(receipt.callId, {
+					tool: receipt.tool,
+					status: receipt.status,
+					scope: receipt.scope,
+					evidence: receipt.evidence,
+				});
 		}
 		return receipts;
 	}
@@ -5583,6 +5630,24 @@ export class AgentSession {
 			message.role === "toolResult" && historical(message.toolCallId, index) ? [message] : [],
 		);
 		const history = prior.length ? this.#historicalHolmesReads() : undefined;
+		const humanQuestion = this.getActiveHumanQuestion();
+		const scope =
+			humanQuestion && isHolmesEvidenceOnly(humanQuestion)
+				? holmesEvidenceScope(this.sessionId, this.sessionManager.getCwd(), captureXcshToolExecution(this.settings))
+				: undefined;
+		const priorEvidence = scope
+			? prior.slice(-16).flatMap(message => {
+					const receipt = history?.get(message.toolCallId);
+					if (receipt?.scope !== scope || receipt.tool !== message.toolName || !receipt.evidence) return [];
+					return [
+						{
+							callId: message.toolCallId,
+							evidence: receipt.evidence,
+							description: formatHolmesXcOutcome(receipt.evidence),
+						},
+					];
+				})
+			: undefined;
 		const receipts = prior.map(message => {
 			const receipt = history?.get(message.toolCallId);
 			return {
@@ -5615,9 +5680,17 @@ export class AgentSession {
 					matchesHolmesEvidence(planned.read, message)
 						? projectHolmesReadEvidence(planned.read, message)
 						: undefined;
+				const failedRead =
+					!evidence && planned?.started && planned.isCurrent() && planned.read.name === message.toolName
+						? summarizeHolmesXcRead(planned.read, message)
+						: undefined;
 				projected.push({
 					...message,
-					content: holmesReadContext(evidence ?? [], evidence ? "verified" : "unavailable"),
+					content: holmesReadContext(
+						evidence ?? [],
+						evidence ? "verified" : "unavailable",
+						failedRead && formatHolmesXcOutcome(failedRead),
+					),
 					isError: !evidence,
 					details: undefined,
 				});
@@ -5631,7 +5704,7 @@ export class AgentSession {
 					display: false,
 					attribution: "agent",
 					timestamp: message.timestamp,
-					content: holmesHistoryContext(receipts),
+					content: holmesHistoryContext(receipts, priorEvidence),
 				});
 			}
 			projected.push(message);
@@ -5751,9 +5824,7 @@ export class AgentSession {
 			plan,
 			execution,
 			isCurrent: () => isCurrent() === true,
-			scope: createHash("sha256")
-				.update(JSON.stringify([sessionId, cwd, contextExecutionScope(execution)]))
-				.digest("hex"),
+			scope: holmesEvidenceScope(sessionId, cwd, execution),
 		};
 	}
 
@@ -6428,6 +6499,7 @@ export class AgentSession {
 	 * Abort current operation and wait for agent to become idle.
 	 */
 	async abort(): Promise<void> {
+		this.#cancelXcshMutationReview?.();
 		this.#assistantRequest?.abort();
 		this.#activeHumanInput = undefined;
 		this.#invalidatePlanReview();
