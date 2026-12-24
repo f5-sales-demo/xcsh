@@ -41,6 +41,7 @@ import {
 } from "../../tools/waf-signatures";
 import type { ConsoleCardLinks } from "../../tools/xcsh-api-console";
 import { xcshApiToolRenderer, xcshApiTranscriptView } from "../../tools/xcsh-api-renderer";
+import { isIamToolReport } from "../../tools/xcsh-iam";
 import { xcshTenantQuotasRenderer } from "../../tools/xcsh-tenant-quotas";
 import { F5_TOOL_BORDER_COLOR, type OutputBlockSection, renderOutputBlock, renderStatusLine } from "../../tui";
 import { urlHyperlink } from "../../tui/hyperlink";
@@ -730,7 +731,9 @@ export class ToolExecutionComponent extends Container {
 			!result?.isError &&
 			tlsAuditReport(result?.details);
 		const tlsCard = tlsReport && (tlsReport.inventory || hasNamedTlsConfigurationSummary(tlsReport));
-		const view = tlsCard ? undefined : this.#pluginDisclosureView(width, false);
+		const iamCard =
+			this.#toolName === "xcsh_iam" && !pending && !this.#incomplete && isIamToolReport(result?.details);
+		const view = tlsCard || iamCard ? undefined : this.#pluginDisclosureView(width, false);
 		const context = this.#toolName === "xcsh_context" ? this.#contextDisclosure(false, width)[0] : undefined;
 		const label = this.#disclosureSummary();
 		const status = this.#incomplete
@@ -759,14 +762,15 @@ export class ToolExecutionComponent extends Container {
 			result && !pending && !this.#incomplete
 				? quotaReportFromToolResult({ ...result, toolName: this.#toolName })
 				: undefined;
-		const lines = tlsCard
-			? []
-			: quota
-				? [
-						`Tenant quotas · ${quota.checks ? quotaDecision(quota)[0] : quotaPressureSummary(quota.rows, true)}`,
-						...(quota.completeness.startsWith("Complete") ? [] : [quota.completeness]),
-					].flatMap(text => wrapTextWithAnsi(safeToolText(text).replaceAll(" · ", theme.sep.dot), width))
-				: [truncateToWidth(summary, width)];
+		const lines =
+			tlsCard || iamCard
+				? []
+				: quota
+					? [
+							`Tenant quotas · ${quota.checks ? quotaDecision(quota)[0] : quotaPressureSummary(quota.rows, true)}`,
+							...(quota.completeness.startsWith("Complete") ? [] : [quota.completeness]),
+						].flatMap(text => wrapTextWithAnsi(safeToolText(text).replaceAll(" · ", theme.sep.dot), width))
+					: [truncateToWidth(summary, width)];
 		const namedLink = this.#consoleLinks?.named;
 		if (namedLink && !this.#incomplete) lines.push(...this.#renderConsoleLink(namedLink, width, false));
 		const arrow = this.#expanded ? theme.nav.collapse : theme.nav.expand;
@@ -779,6 +783,9 @@ export class ToolExecutionComponent extends Container {
 		this.disclosureDetailsStart = lines.length;
 		if (tlsCard) {
 			for (const line of this.#framedPluginView(width)) lines.push(line);
+		} else if (iamCard && result) {
+			const options = { expanded: this.#expanded, isPartial: false };
+			lines.push(...toolRenderers.xcsh_iam.renderResult(result, options, theme).render(width));
 		} else if (this.#expanded) {
 			for (const line of this.#disclosureDetails(innerWidth, api)) lines.push(detailIndent + line);
 			for (const image of this.#imageComponents) lines.push(...image.render(width));

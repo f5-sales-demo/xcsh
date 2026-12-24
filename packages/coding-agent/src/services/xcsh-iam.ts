@@ -45,14 +45,15 @@ const statuses: Partial<Record<IamCollection, readonly string[]>> = {
 
 export function validateIamQuery(query: IamQuery): string | undefined {
 	const { action, collection, filters, name, page, pageSize } = query;
+	const filtered = filters && Object.keys(filters).length > 0;
 	if (action === "overview") {
-		if ([collection, filters, name, page, pageSize].some(value => value !== undefined))
+		if (filtered || [collection, name, page, pageSize].some(value => value !== undefined))
 			return "Use overview without a collection, filters, a name, or paging.";
 		return;
 	}
 	if (!collection) return "Choose an IAM collection.";
 	if (action === "show") {
-		if (!name?.trim() || filters || page !== undefined || pageSize !== undefined)
+		if (!name?.trim() || filtered || page !== undefined || pageSize !== undefined)
 			return "Use show with a canonical user ID or object name and omit filters and paging.";
 		return;
 	}

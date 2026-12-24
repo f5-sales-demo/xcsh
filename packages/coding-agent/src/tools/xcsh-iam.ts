@@ -40,6 +40,20 @@ const schema = Type.Object(
 export type IamToolReport = IamReport & { consoleLinks: ConsoleLink[] };
 export type IamToolResult = AgentToolResult<IamToolReport | undefined> & { isError?: boolean };
 
+export function isIamToolReport(value: unknown): value is IamToolReport {
+	if (!value || typeof value !== "object") return false;
+	const report = value as Partial<IamToolReport>;
+	return (
+		report.schemaVersion === 1 &&
+		!!report.scope &&
+		!!report.counts &&
+		(report.collection === undefined || Object.hasOwn(iamCollections, report.collection)) &&
+		Array.isArray(report.rows) &&
+		Array.isArray(report.warnings) &&
+		Array.isArray(report.consoleLinks)
+	);
+}
+
 function failure(message: string): IamToolResult {
 	return { content: [{ type: "text", text: message }], details: undefined, isError: true };
 }

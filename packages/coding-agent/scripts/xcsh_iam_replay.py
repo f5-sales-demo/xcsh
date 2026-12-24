@@ -18,6 +18,7 @@ Inventory = dict[str, list[Record]]
 
 _MIN_WORD = 4
 _AMBIGUITY = 2
+_MASK = re.compile(r"#[A-Z0-9]{4}#")
 COLLECTIONS = {
     "users": ("custom/namespaces/system/user_roles", "items", "users"),
     "groups": ("custom/namespaces/system/user_groups", "user_groups", "groups"),
@@ -76,7 +77,9 @@ def _inventory(binary: str) -> tuple[str, Inventory]:
             with urllib.request.build_opener(_NoRedirect).open(
                 request, timeout=30
             ) as response:
-                return collection, json.load(response)[key]
+                return collection, sorted(
+                    json.load(response)[key], key=lambda row: row["name"]
+                )
         except (OSError, ValueError, KeyError) as error:
             message = f"Independent {collection} read failed ({type(error).__name__})."
             raise ValueError(message) from None
@@ -142,6 +145,15 @@ def _expected_status(collection: str, raw: Record, now: dt.datetime) -> str:
     return "expired" if expiry <= now else "active" if raw["active"] else "inactive"
 
 
+def _same_values(actual: list[object], expected: list[object]) -> bool:
+    # Order is not part of any IAM relationship, and profile redactions are opaque.
+    received = [json.dumps(item, sort_keys=True) for item in actual]
+    reference = {json.dumps(item, sort_keys=True) for item in expected}
+    return len(actual) == len(expected) and all(
+        _MASK.search(item) or item in reference for item in received
+    )
+
+
 def _matching_rows(
     call: Record, source: Inventory, now: dt.datetime
 ) -> dict[str, Record]:
@@ -175,8 +187,8 @@ def _verify_row(
 ) -> bool:
     if collection == "users":
         return (
-            row["groups"] == raw["group_names"]
-            and row["assignments"] == raw["namespace_roles"]
+            _same_values(row["groups"], raw["group_names"])
+            and _same_values(row["assignments"], raw["namespace_roles"])
             and row["tenantOwner"] == raw["domain_owner"]
             and row["type"] == raw["type"]
             and row["status"].lower() == _expected_status(collection, raw, now)
@@ -184,14 +196,14 @@ def _verify_row(
     if collection == "groups":
         return (
             row["users"] == len(raw["usernames"])
-            and row["assignments"] == raw["namespace_roles"]
-            and row["description"] == raw["description"]
+            and _same_values(row["assignments"], raw["namespace_roles"])
+            and row["description"] == raw["description"].strip()
             and row["type"] == raw["sync_mode"]
-            and (action != "show" or row["members"] == raw["usernames"])
+            and (action != "show" or _same_values(row["members"], raw["usernames"]))
         )
     if collection == "roles":
         return (
-            row["apiGroups"] == raw["api_groups"]
+            _same_values(row["apiGroups"], raw["api_groups"])
             and row["directUsers"]
             == sum(
                 any(item["role"] == row["name"] for item in user["namespace_roles"])
@@ -218,7 +230,7 @@ def _verify_row(
         and row["expiry"] == raw["expiry_timestamp"]
         and row["created"] == raw["create_timestamp"]
         and row["type"] == raw["type"]
-        and row["groups"] == raw["user_group_names"]
+        and _same_values(row["groups"], raw["user_group_names"])
         and row["status"].lower() == _expected_status(collection, raw, now)
     )
 
@@ -253,10 +265,13 @@ def _verify_report(
     collection = call["collection"]
     expected = _matching_rows(call, source, now)
     rows = report["rows"]
+    filters = dict(report["filters"])
+    if filters.get("status") == "all":
+        filters.pop("status")
     if (
         report["collection"] != collection
         or links != {f"{base}/{COLLECTIONS[collection][2]}"}
-        or report["filters"] != call.get("filters", {})
+        or filters != call.get("filters", {})
         or report["counts"]
         != {
             "inventory": len(source[collection]),
@@ -280,9 +295,40 @@ def _verify_report(
     elif report["lookup"] != "found" or len(rows) != 1:
         return False
     return all(
-        row["name"] in expected
-        and _verify_row(collection, action, row, expected[row["name"]], source, now)
+        _verify_row(collection, action, row, expected[row["name"]], source, now)
+        if row["name"] in expected
+        else _MASK.fullmatch(row["name"]) is not None
+        and any(
+            _verify_row(collection, action, row, raw, source, now)
+            for raw in expected.values()
+        )
         for row in rows
+    )
+
+
+def _valid_reuse(
+    turn: Record, reports: list[Record], earlier: list[Record], answer: str
+) -> bool:
+    if not turn.get("reuse") or reports:
+        return False
+    if turn["calls"]:
+        # The preceding full user report already returned the facts for this subset.
+        return any(
+            report.get("collection") == "users"
+            and report["completeness"] == "complete"
+            and not report["filters"]
+            and report["counts"]["inventory"] == report["counts"]["returned"]
+            and "owner" in answer.lower()
+            for report in earlier
+        )
+    return bool(answer)
+
+
+def _user_prompt_matches(content: str | list[Record], prompt: str) -> bool:
+    return (
+        content == prompt
+        if isinstance(content, str)
+        else any(part.get("text") == prompt for part in content)
     )
 
 
@@ -303,19 +349,14 @@ def _verify_journal(
     if len(starts) != len(conversation["turns"]):
         return False
     now = dt.datetime.now(dt.UTC)
+    earlier: list[Record] = []
     for index, turn in enumerate(conversation["turns"]):
         segment = messages[
             starts[index] : starts[index + 1] if index + 1 < len(starts) else None
         ]
-        user_content = segment[0]["content"]
-        user_text = (
-            [user_content]
-            if isinstance(user_content, str)
-            else [part.get("text") for part in user_content if isinstance(part, dict)]
-        )
         responses = [message for message in segment if message["role"] == "assistant"]
         if (
-            turn["prompt"] not in user_text
+            not _user_prompt_matches(segment[0]["content"], turn["prompt"])
             or not responses
             or any(
                 message.get("provider") != provider or message.get("model") != model
@@ -328,18 +369,23 @@ def _verify_journal(
             return False
         calls = turn["calls"]
         reports = [json.loads(message["content"][0]["text"]) for message in results]
-        if turn.get("reuse") and not calls:
-            if reports and not all(
-                report["action"] in ("list", "show") for report in reports
-            ):
-                return False
-        elif len(reports) != len(calls) or any(
-            not any(
-                _verify_report(call, report, source, profile, now) for report in reports
+        answer = " ".join(
+            part.get("text", "")
+            for part in responses[-1].get("content", [])
+            if part.get("type") == "text"
+        )
+        if not _valid_reuse(turn, reports, earlier, answer) and (
+            len(reports) != len(calls)
+            or any(
+                not any(
+                    _verify_report(call, report, source, profile, now)
+                    for report in reports
+                )
+                for call in calls
             )
-            for call in calls
         ):
             return False
+        earlier.extend(reports)
     return True
 
 

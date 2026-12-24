@@ -1,9 +1,12 @@
 import { expect, it } from "bun:test";
-import { visibleWidth } from "@f5-sales-demo/pi-tui";
+import type { AgentTool, AgentToolContext } from "@f5-sales-demo/pi-agent-core";
+import { type TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
 import { initTheme } from "../src/modes/theme/theme";
 import { iamCollections } from "../src/services/xcsh-iam-paths";
-import { XcshIamTool } from "../src/tools/xcsh-iam";
-import { iamReportView, xcshIamRenderer } from "../src/tools/xcsh-iam-renderer";
+import { wrapToolWithMetaNotice } from "../src/tools/output-meta";
+import { type IamToolReport, XcshIamTool } from "../src/tools/xcsh-iam";
+import { iamReportView } from "../src/tools/xcsh-iam-renderer";
 
 const base = "https://fixture.console.ves.volterra.io";
 const token = "fixture-standard-api-token";
@@ -84,8 +87,18 @@ it("sends only authenticated GETs, renders safe metadata and reuses Console list
 		expect(JSON.stringify(result)).not.toMatch(/fixture-secret-material|fixture-standard-api-token|private_key/);
 		expect(iamReportView(report, 145, false).sections?.[0]?.kind).toBe("table");
 		expect(iamReportView(report, 36, false).sections?.[0]?.kind).toBe("fields");
+		const card = new ToolExecutionComponent(
+			"xcsh_iam",
+			{ action: "show", collection: "serviceCredentials" },
+			{},
+			undefined,
+			{ requestRender() {} } as TUI,
+			"/tmp",
+			"iam-report",
+		);
+		card.updateResult(result);
 		for (const width of [36, 145]) {
-			const rendered = xcshIamRenderer.renderResult(result, { expanded: true, isPartial: false }).render(width);
+			const rendered = card.render(width);
 			expect(rendered.every(line => visibleWidth(line) <= width)).toBe(true);
 			const joined = Bun.stripANSI(rendered.join("\n"));
 			expect(joined).toContain("report-fixture");
@@ -120,6 +133,43 @@ it("discards results from a switched context and rejects invalid actions before 
 		expect(calls).toBe(1);
 	} finally {
 		environment.XCSH_CONTEXT_NAME = contextName;
+		globalThis.fetch = original;
+	}
+});
+
+it("keeps a large IAM page as one valid model-visible JSON report", async () => {
+	const original = globalThis.fetch;
+	const user_groups = Array.from({ length: 18 }, (_, index) => ({
+		name: `group-${index}`,
+		description: "fixture description ".repeat(175),
+		sync_mode: "SELF",
+		usernames: [],
+		namespace_roles: [],
+	}));
+	globalThis.fetch = (async () => Response.json({ user_groups })) as unknown as typeof fetch;
+	try {
+		const context = {
+			sessionManager: {
+				async saveArtifact() {
+					throw new Error("IAM reports should be kept as JSON");
+				},
+			},
+		} as unknown as AgentToolContext;
+		const tool: AgentTool<XcshIamTool["parameters"], IamToolReport | undefined> = wrapToolWithMetaNotice(setup());
+		const result = await tool.execute(
+			"large-report",
+			{ action: "list", collection: "groups", pageSize: 100 },
+			undefined,
+			undefined,
+			context,
+		);
+		const content = result.content[0];
+		expect(content?.type).toBe("text");
+		if (content?.type !== "text") throw new Error("Expected an IAM JSON report.");
+		expect(Buffer.byteLength(content.text)).toBeGreaterThan(50 * 1024);
+		expect(JSON.parse(content.text)).toEqual(result.details);
+		expect(result.details?.counts.returned).toBe(18);
+	} finally {
 		globalThis.fetch = original;
 	}
 });

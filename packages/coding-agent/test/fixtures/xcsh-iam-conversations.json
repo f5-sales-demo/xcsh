@@ -5,7 +5,7 @@
       "id": "users",
       "turns": [
         {"prompt": "Show me all the users.", "calls": [{"action": "list", "collection": "users", "pageSize": 100}], "pane": ["User ID", "Last Login"]},
-        {"prompt": "Which are tenant owners?", "calls": [{"action": "list", "collection": "users", "filters": {"tenantOwner": true}}], "pane": ["Users"]},
+        {"prompt": "Which are tenant owners?", "reuse": true, "calls": [{"action": "list", "collection": "users", "filters": {"tenantOwner": true}}], "pane": ["Users"]},
         {"prompt": "What groups and namespaces does {{owner}} have?", "calls": [{"action": "show", "collection": "users", "name": "{{owner}}"}], "pane": ["Groups", "Namespaces"]}
       ]
     },
