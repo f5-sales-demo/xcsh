@@ -77,24 +77,18 @@ def until(  # noqa: UP047 - the acceptance runner supports Python 3.11
 
 
 def submit_prompt(pane: str, profile: pathlib.Path, prompt: str) -> None:
-    """Submit a prompt and confirm admission before evaluating the fixture."""
-    users = sum(message.get("role") == "user" for message in messages_in(profile))
+    """Submit text and Enter together and verify admission in the session journal."""
 
-    def accepted() -> bool:
-        return (
-            sum(message.get("role") == "user" for message in messages_in(profile))
-            > users
+    def submissions() -> int:
+        return sum(
+            message.get("role") == "user" and text_content(message) == prompt
+            for message in messages_in(profile)
         )
 
-    herdr("send-text", pane, prompt)
-    herdr("send-keys", pane, "enter")
-    try:
-        until(accepted, "prompt admission", seconds=2.0)
-    except AcceptanceError:
-        visible = herdr("read", pane, "--source", "visible")
-        if not accepted() and prompt[:24] in visible:
-            herdr("send-keys", pane, "enter")
-        until(accepted, "the submitted prompt")
+    before = submissions()
+    herdr("run", pane, prompt)
+    until(lambda: submissions() > before, "the exact submitted prompt")
+    require(submissions() == before + 1, "The prompt was submitted more than once")
 
 
 def exit_fixture(pane: str, marker: str) -> None:
@@ -735,6 +729,16 @@ def replay(args: argparse.Namespace) -> Json:
             try:
                 wait_for(args.pane, start_marker)
                 wait_for(args.pane, "idle", 25_000)
+                if args.live_model_dir:
+                    # The idle footer is visible while model discovery still blocks input.
+                    until(
+                        lambda: (
+                            "Anthropic · LiteLLM"
+                            in herdr("read", args.pane, "--source", "visible")
+                        ),
+                        "the qualified LiteLLM family",
+                        seconds=40,
+                    )
                 if scope == "tenant":
                     herdr("run", args.pane, f"/namespace {NAMESPACE}")
                     wait_for(args.pane, f"127:{NAMESPACE}")
