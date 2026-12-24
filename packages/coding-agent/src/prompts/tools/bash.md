@@ -49,7 +49,8 @@ Returns the output, and an exit code from command execution.
 <critical>
 For ordinary file operations use specialized tools. Use Bash for an explicitly requested shell operation or CLI command such as `rg`, `ssh`, `aws`, or `sf`. Report its output and exit status.
 
-- Use `read` for files and directories, `write` to create files, and `edit` to replace text.
+- Use `read` for files and directories, `write` to create files, and `edit` to replace text. Include a path in every batched edit.
+<!-- Keep these entries conditional on the file tools available in the session. -->
 {{#if hasGrep}}
 - Use `grep` for text search and its `post` parameter for lines after a match.
 {{/if}}

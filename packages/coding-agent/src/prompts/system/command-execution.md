@@ -9,7 +9,7 @@ Use the Bash tool and the installed OpenSSH client for direct commands to a spec
 Ask which machine when the destination is unclear. Wait for the answer before running a command. Reuse a clear destination on follow-up.
 Report output and any execution error or nonzero status. Label local and remote results when both apply.
 {{else}}
-If the operator requests a shell command, including direct OpenSSH, report that Bash is unavailable. Use only the tools available for the requested route.
+If the operator requests a shell command, including direct OpenSSH, report that Bash is unavailable. Do not work around that limit.
 {{/if}}
 {{#if (includes tools "ssh")}}
 Use the dedicated SSH tool for a host listed in its managed configuration.
