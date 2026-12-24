@@ -672,14 +672,14 @@
       "97dd93ec"
     ],
     "packages/coding-agent/src/tools/bash.ts": [
-      "f736498b",
-      "ed928560",
-      "85b8890c",
-      "af7b2e9b",
-      "7e0b4e01",
-      "f35616cf",
-      "4be5fe0c",
-      "acf4efa1"
+      "1a12a086",
+      "70d87931",
+      "46431fbb",
+      "93784146",
+      "a38a1f74",
+      "9a54e258",
+      "07d321a2",
+      "b21045af"
     ],
     "packages/coding-agent/src/tools/calculator.ts": [
       "eab664e8",
@@ -2709,7 +2709,7 @@
     },
     {
       "file": "packages/coding-agent/src/tools/bash.ts",
-      "line": 1161,
+      "line": 1173,
       "sink": "truncateToWidth",
       "entry": "tool-output-previews"
     },

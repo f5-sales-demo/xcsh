@@ -208,6 +208,7 @@ describe("executeBash", () => {
 		const result = await executeBash("sleep 10", { cwd: tempDir, timeout: 50 });
 		expect(result.cancelled).toBe(true);
 		expect(result.output).toContain("timed out");
+		expect(result.terminationReason).toBe("timeout");
 	});
 
 	it("times out before follow-up output", async () => {
@@ -235,6 +236,7 @@ describe("executeBash", () => {
 		const result = await promise;
 		expect(result.cancelled).toBe(true);
 		expect(result.output).toContain("Command cancelled");
+		expect(result.terminationReason).toBe("abort_signal");
 	});
 
 	it("aborts before follow-up output", async () => {

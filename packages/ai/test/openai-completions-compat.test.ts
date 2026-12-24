@@ -381,6 +381,94 @@ describe("kimi model detection via detectCompat", () => {
 		expect(compat.requiresAssistantContentForToolCalls).toBe(true);
 	});
 
+	it("projects malformed tool calls as retry guidance while preserving valid calls", () => {
+		const model: Model<"openai-completions"> = {
+			...getBundledModel("openai", "gpt-4o-mini"),
+			id: "abliterated-model-large-flash-v2",
+			provider: "abliteration",
+			baseUrl: "https://api.abliteration.ai/v1",
+			api: "openai-completions",
+		};
+		const malformed = '_i" string="true';
+		const assistant: AssistantMessage = {
+			role: "assistant",
+			content: [
+				{ type: "text", text: "Checking the fixtures." },
+				{ type: "toolCall", id: "invalid", name: malformed, arguments: { path: "discarded-argument" } },
+				{ type: "toolCall", id: "valid", name: "read", arguments: { path: "fixture.txt" } },
+			],
+			api: model.api,
+			provider: model.provider,
+			model: model.id,
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "toolUse",
+			timestamp: 1,
+		};
+		const context: Context = {
+			messages: [
+				assistant,
+				{
+					role: "toolResult",
+					toolCallId: "invalid",
+					toolName: malformed,
+					content: [{ type: "text", text: "discarded-result" }],
+					isError: true,
+					timestamp: 2,
+				},
+				{
+					role: "toolResult",
+					toolCallId: "valid",
+					toolName: "read",
+					content: [{ type: "text", text: "valid-result" }],
+					isError: false,
+					timestamp: 3,
+				},
+			],
+		};
+		const original = structuredClone(context);
+		const projected = convertMessages(model, context, detectCompat(model));
+		expect(projected).toEqual([
+			expect.objectContaining({
+				role: "assistant",
+				content: expect.stringContaining("malformed tool name"),
+				tool_calls: [
+					expect.objectContaining({
+						id: "valid",
+						function: { name: "read", arguments: '{"path":"fixture.txt"}' },
+					}),
+				],
+			}),
+			expect.objectContaining({ role: "tool", tool_call_id: "valid", content: "valid-result" }),
+		]);
+		const wire = JSON.stringify(projected);
+		expect(wire).not.toContain("discarded-argument");
+		expect(wire).not.toContain("discarded-result");
+		expect(context).toEqual(original);
+
+		const malformedOnly = convertMessages(
+			model,
+			{
+				messages: [
+					{ ...assistant, content: assistant.content.slice(0, 2) },
+					context.messages[1],
+					{ role: "user", content: "Try again", timestamp: 4 },
+				],
+			},
+			{ ...detectCompat(model), requiresAssistantAfterToolResult: true },
+		);
+		expect(malformedOnly).toEqual([
+			{ role: "assistant", content: expect.stringContaining("malformed tool name") },
+			{ role: "user", content: "Try again" },
+		]);
+	});
+
 	it("injects reasoning_content placeholder when assistant with tool calls has no reasoning field", () => {
 		const model = kimiOpenCodeModel("kimi-k2.5");
 		const compat = detectCompat(model);

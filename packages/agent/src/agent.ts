@@ -743,8 +743,8 @@ export class Agent {
 		this.#state.messages = [];
 	}
 
-	abort() {
-		this.#abortController?.abort();
+	abort(reason?: unknown) {
+		this.#abortController?.abort(reason);
 	}
 
 	waitForIdle(): Promise<void> {

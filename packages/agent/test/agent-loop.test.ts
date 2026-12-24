@@ -877,6 +877,7 @@ describe("agentLoop with AgentMessage", () => {
 		expect(toolEnds.length).toBe(2);
 		expect(toolEnds[0].isError).toBe(false);
 		expect(toolEnds[1].isError).toBe(true);
+		expect(toolEnds[1].result.details).toMatchObject({ terminationReason: "steering" });
 		if (toolEnds[1].result.content[0]?.type === "text") {
 			expect(toolEnds[1].result.content[0].text).toContain("Skipped due to queued user message");
 		}
