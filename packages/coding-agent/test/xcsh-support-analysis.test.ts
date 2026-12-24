@@ -10,6 +10,7 @@ import { supportAnalysisLines, supportCaseLines } from "../src/services/xcsh-sup
 
 const base = "https://fixture.console.ves.volterra.io";
 const token = "synthetic-auth-secret";
+const tenantId = "immutable-fixture-tenant-id";
 const listPath = "/api/web/namespaces/system/customer_supports";
 const detailPath = `${listPath}/412`;
 const commentsPath = "/api/web/namespaces/system/customer_support/xc-object/comments";
@@ -29,10 +30,14 @@ const detailSpec = {
 	author_name: "Case author",
 	created_at: "2026-11-20T12:00:00Z",
 	update_at: "2026-12-22T12:00:00Z",
-	namespace: [{ name: "demo", namespace: "system" }],
+	namespace: [{ name: "demo", namespace: "system", tenant: tenantId }],
 };
-const row = { name: "xc-object", namespace: "system", get_spec: detailSpec };
-const detailFixture = { metadata: { name: "xc-object", namespace: "system" }, spec: detailSpec };
+const row = { name: "xc-object", namespace: "system", tenant: tenantId, get_spec: detailSpec };
+const detailFixture = {
+	metadata: { name: "xc-object", namespace: "system" },
+	system_metadata: { tenant: tenantId },
+	spec: detailSpec,
+};
 const completeThread = { coverage: "complete" as const, comments: [] };
 const successfulReport = {
 	summary: [{ text: "The case reported origin pool errors.", basis: "reported", refs: ["case"] }],
@@ -206,18 +211,18 @@ describe("Support case workflow", () => {
 				case detailPath:
 					return Response.json(detailFixture);
 				case namespacePath:
-					return Response.json({ metadata: { name: "demo" }, system_metadata: { tenant: "fixture" } });
+					return Response.json({ metadata: { name: "demo" }, system_metadata: { tenant: tenantId } });
 				case `${config}/origin_pools`:
 					return Response.json({
 						items: [
-							{ name: "web-a", namespace: "demo" },
-							{ name: "web-b", namespace: "demo" },
+							{ name: "web-a", namespace: "demo", tenant: tenantId },
+							{ name: "web-b", namespace: "demo", tenant: tenantId },
 							{ name: "web-other", namespace: "outside" },
 						],
 					});
 				case `${config}/origin_pools/web-b`:
 					return Response.json({
-						metadata: { name: "web-b", namespace: "demo" },
+						metadata: { name: "web-b", namespace: "demo", tenant: tenantId },
 						spec: { port: 443, healthcheck: [{ name: "probe", namespace: "shared" }] },
 					});
 				case audit:

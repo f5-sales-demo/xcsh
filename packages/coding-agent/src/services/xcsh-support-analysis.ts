@@ -230,7 +230,9 @@ export class SupportCaseAnalysis {
 		};
 		scope();
 		if (this.#state.status === "complete") return structuredClone(this.#state);
-		const namespace = this.detail.case.namespace;
+		const item = this.detail.case;
+		const namespace = item.namespace;
+		const tenantId = this.service.caseTenant(item);
 		const gap = (message: string) => {
 			if (!this.#state.gaps.includes(message)) this.#state.gaps.push(message);
 		};
@@ -259,11 +261,7 @@ export class SupportCaseAnalysis {
 				else if (clues.some(clue => clue.kind !== "unsupported")) {
 					update("loading", "Verifying case namespace");
 					try {
-						this.#verified = !!(await this.service.verifyNamespace(
-							namespace,
-							this.detail.case.namespaceUid,
-							signal,
-						));
+						this.#verified = await this.service.verifyNamespace(item, namespace, signal);
 					} catch {
 						scope();
 					}
@@ -312,6 +310,7 @@ export class SupportCaseAnalysis {
 									!scopes.length ||
 									scopes.some(value => value !== namespace) ||
 									!this.service.matchesTenant(
+										tenantId,
 										entry.tenant,
 										metadata?.tenant,
 										apiFields(entry.system_metadata)?.tenant,
@@ -397,10 +396,15 @@ export class SupportCaseAnalysis {
 						metadata.namespace === namespace &&
 						spec &&
 						!supportHasErrors(body) &&
-						this.service.matchesTenant(body.tenant, metadata.tenant, apiFields(body.system_metadata)?.tenant)
+						this.service.matchesTenant(
+							tenantId,
+							body.tenant,
+							metadata.tenant,
+							apiFields(body.system_metadata)?.tenant,
+						)
 					) {
 						const { facts, related } = inspectGuidanceConfiguration(target, spec, tenant =>
-							this.service.matchesTenant(tenant),
+							this.service.matchesTenant(tenantId, tenant),
 						);
 						this.#state.evidence.push({
 							id: `config-${this.#reads.size}`,
@@ -436,12 +440,14 @@ export class SupportCaseAnalysis {
 									requestId: reply?.requestId,
 								});
 								const envelope = apiFields(reply?.body);
-								return reply && envelope && this.service.matchesTenant(envelope.tenant) ? reply : { status: 0 };
+								return reply && envelope && this.service.matchesTenant(tenantId, envelope.tenant)
+									? reply
+									: { status: 0 };
 							},
 							now,
 							{
 								intersectRetention: true,
-								accept: record => this.service.matchesTenant(record.tenant, record["tenant.id"]),
+								accept: record => this.service.matchesTenant(tenantId, record.tenant, record["tenant.id"]),
 							},
 						);
 						if ("error" in audit)

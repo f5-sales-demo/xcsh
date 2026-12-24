@@ -32,12 +32,13 @@ export type SupportFilter = "all" | "active" | "closed";
 export type SupportQuery =
 	| { action: "list"; scope?: SupportScope; filter?: SupportFilter }
 	| { action: "get"; caseId: string }
-	| { action: "comments"; objectName: string; createdUntilTimestamp?: string }
+	| { action: "comments"; objectName: string; createdUntilTimestamp?: string; tenantId?: string }
 	| ({ action: "draft" } & SupportDraft);
 
 export interface SupportCase {
 	caseId?: string;
 	objectName?: string;
+	tenantId?: string;
 	subject?: string;
 	status?: string;
 	priority?: string;
@@ -202,8 +203,8 @@ export class SupportService {
 			throw new Error("Select a configured F5 Distributed Cloud context to use Support.");
 		this.#apiUrl = base;
 		this.#token = env[XCSH_API_TOKEN];
-		this.#tenantId = snapshot.delegatedTenant?.tenantId ?? deriveTenantFromUrl(base) ?? undefined;
-		this.#tenant = snapshot.delegatedTenant?.routeName ?? this.#tenantId ?? "active context";
+		this.#tenantId = snapshot.delegatedTenant?.tenantId;
+		this.#tenant = snapshot.delegatedTenant?.routeName ?? deriveTenantFromUrl(base) ?? "active context";
 		this.#secrets = Object.entries(env)
 			.filter(
 				([key, value]) =>
@@ -220,9 +221,13 @@ export class SupportService {
 			throw new Error("The XC context changed. Open Support again in the active context.");
 	}
 
-	async verifyNamespace(name: string, uid: string | undefined, signal: AbortSignal) {
-		const result = await this.client().readNamespace(name, signal, this.#tenantId);
-		return !!result && (uid === undefined || result.uid === uid);
+	caseTenant(item: SupportCase): string | undefined {
+		return this.#tenantId ?? item.tenantId ?? deriveTenantFromUrl(this.#apiUrl) ?? undefined;
+	}
+
+	async verifyNamespace(item: SupportCase, name: string, signal: AbortSignal) {
+		const result = await this.client().readNamespace(name, signal, this.caseTenant(item));
+		return !!result && (item.namespaceUid === undefined || result.uid === item.namespaceUid);
 	}
 
 	client() {
@@ -248,22 +253,29 @@ export class SupportService {
 	}
 
 	matchesTenant(...values: unknown[]): boolean {
-		return values.every(value => value == null || value === "" || value === this.#tenantId);
+		const identifiers = values.filter(value => value != null && value !== "");
+		const expected = this.#tenantId ?? identifiers[0];
+		return identifiers.every(value => typeof value === "string" && segment.test(value) && value === expected);
 	}
 
-	#case(row: Fields, spec: Fields | undefined): SupportCase | undefined {
+	#case(row: Fields, spec: Fields | undefined, envelopeTenant?: unknown): SupportCase | undefined {
 		const metadata = apiFields(row.metadata);
-		if (!this.matchesTenant(row.tenant, metadata?.tenant, apiFields(row.system_metadata)?.tenant)) return;
+		const systemMetadata = apiFields(row.system_metadata);
+		const authorities = [envelopeTenant, row.tenant, metadata?.tenant, systemMetadata?.tenant];
+		// The HTTPS route binds operating reads. XC object metadata can use an opaque
+		// tenant ID that differs from the console hostname's first label.
+		if (!this.matchesTenant(...authorities)) return;
+		const tenantId = authorities.find((value): value is string => typeof value === "string" && value !== "");
 		const objectName = this.#id(row.name ?? metadata?.name);
 		const caseId = this.#id(spec?.tp_id);
 		if (!objectName && !caseId) return;
-		const systemMetadata = apiFields(row.system_metadata);
 		const references = Array.isArray(spec?.namespace) ? spec.namespace : [];
 		const reference = references.length === 1 ? apiFields(references[0]) : undefined;
-		const namespace = reference && this.matchesTenant(reference.tenant) && this.#id(reference.name);
+		const namespace = reference && this.matchesTenant(tenantId, reference.tenant) && this.#id(reference.name);
 		return {
 			caseId,
 			objectName,
+			tenantId,
 			subject: this.redact(spec?.subject),
 			status: supportLabel(this.redact(spec?.status), /^STATUS_/, undefined, statusAliases),
 			priority:
@@ -405,8 +417,10 @@ export class SupportService {
 			const items: unknown[] = Array.isArray(body.items) ? body.items : [];
 			const cases = items.flatMap(value => {
 				const row = apiFields(value);
-				const item = row && this.#case(row, apiFields(row.get_spec));
-				return item ? [item] : [];
+				const item = row && this.#case(row, apiFields(row.get_spec), body.tenant);
+				if (!item) return [];
+				const { tenantId: _, ...overview } = item;
+				return [overview];
 			});
 			return {
 				action: "list",
@@ -460,7 +474,7 @@ export class SupportService {
 		const items: unknown[] = Array.isArray(body.comments) ? body.comments : [];
 		const comments = items.flatMap(value => {
 			const item = apiFields(value);
-			return item && this.matchesTenant(item.tenant)
+			return item && this.matchesTenant(query.tenantId, body.tenant, item.tenant)
 				? [
 						{
 							id: this.#id(item.comment_id),
@@ -478,7 +492,7 @@ export class SupportService {
 					]
 				: [];
 		});
-		if (!this.matchesTenant(body.tenant, apiFields(body.metadata)?.tenant))
+		if (!this.matchesTenant(query.tenantId, body.tenant, apiFields(body.metadata)?.tenant))
 			throw new Error("XC returned comments for a different tenant.");
 		comments.sort((left, right) => compareSupportTime(right.createdAt, left.createdAt));
 		const partial = body.all_comments_returned !== true || supportHasErrors(body) || comments.length !== items.length;
@@ -525,7 +539,10 @@ export async function readSupportThread(
 	let cutoff = prior?.next ?? new Date().toISOString();
 	for (let page = 0; page < 3; page++) {
 		const result = await service
-			.execute({ action: "comments", objectName: item.objectName, createdUntilTimestamp: cutoff }, signal)
+			.execute(
+				{ action: "comments", objectName: item.objectName, createdUntilTimestamp: cutoff, tenantId: item.tenantId },
+				signal,
+			)
 			.catch(() => {
 				service.assertCurrent(signal);
 				return undefined;
