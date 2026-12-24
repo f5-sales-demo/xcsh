@@ -282,24 +282,24 @@
       "72a91f32"
     ],
     "packages/coding-agent/src/modes/components/inventory-card.ts": [
-      "a7c055bf",
-      "99acee6f",
-      "c761d789",
-      "46080638",
-      "b0979d93",
-      "42f90be2",
-      "c58028e4",
-      "687d80b3"
+      "61bd020a",
+      "6d6ef37c",
+      "a4fe3014",
+      "ef36c61b",
+      "b9b11f02",
+      "4834d771",
+      "a66b2f55",
+      "a92af242"
     ],
     "packages/coding-agent/src/modes/components/inventory-columns.ts": [
-      "f677d9db",
-      "d3c0ae8a",
-      "3d726aff",
-      "7cc85aa4",
-      "5d00e971",
-      "b7825591",
-      "3c96f37d",
-      "c7ded0ee"
+      "af1eef58",
+      "9e3e8011",
+      "0b897233",
+      "e275fc5f",
+      "db7ff8b8",
+      "160274ac",
+      "b985f301",
+      "4ae30bcc"
     ],
     "packages/coding-agent/src/modes/components/login-dialog.ts": [
       "09ef1119",
@@ -1605,43 +1605,43 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/inventory-card.ts",
-      "line": 110,
+      "line": 122,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/inventory-card.ts",
-      "line": 115,
+      "line": 128,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/inventory-columns.ts",
-      "line": 109,
+      "line": 111,
       "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/inventory-columns.ts",
-      "line": 110,
-      "sink": "selectorRow",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/inventory-columns.ts",
-      "line": 110,
-      "sink": "selectorProse",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/inventory-columns.ts",
       "line": 112,
+      "sink": "selectorRow",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/inventory-columns.ts",
+      "line": 112,
+      "sink": "selectorProse",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/inventory-columns.ts",
+      "line": 114,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/inventory-columns.ts",
-      "line": 121,
+      "line": 123,
       "sink": "selectorProse",
       "entry": "selector-surfaces"
     },
