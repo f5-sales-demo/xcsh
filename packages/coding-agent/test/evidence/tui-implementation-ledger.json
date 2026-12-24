@@ -3424,8 +3424,8 @@
     {
       "surface": {
         "id": "/inventory",
-        "kind": "command",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts"
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "command"
       },
       "status": "in-progress",
       "adapter": "Direct namespace-scoped HTTP load balancer inventory.",
@@ -3453,9 +3453,9 @@
     {
       "surface": {
         "id": "/inventory <arguments>",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "typed-arguments",
-        "parent": "/inventory",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts"
+        "parent": "/inventory"
       },
       "status": "in-progress",
       "adapter": "Accept a namespace and page size or open columns and full values.",
@@ -10889,8 +10889,8 @@
     {
       "surface": {
         "id": "source:packages/coding-agent/src/modes/components/inventory-card.ts",
-        "kind": "component",
-        "source": "packages/coding-agent/src/modes/components/inventory-card.ts"
+        "source": "packages/coding-agent/src/modes/components/inventory-card.ts",
+        "kind": "component"
       },
       "status": "in-progress",
       "adapter": "Use the shared table renderer and labeled narrow records.",
@@ -10918,8 +10918,8 @@
     {
       "surface": {
         "id": "source:packages/coding-agent/src/modes/components/inventory-columns.ts",
-        "kind": "component",
-        "source": "packages/coding-agent/src/modes/components/inventory-columns.ts"
+        "source": "packages/coding-agent/src/modes/components/inventory-columns.ts",
+        "kind": "component"
       },
       "status": "in-progress",
       "adapter": "Use the shared selector frame to search schema paths and apply selected columns.",
@@ -16715,8 +16715,8 @@
     {
       "surface": {
         "id": "source:packages/coding-agent/src/slash-commands/inventory.ts",
-        "kind": "integration",
-        "source": "packages/coding-agent/src/slash-commands/inventory.ts"
+        "source": "packages/coding-agent/src/slash-commands/inventory.ts",
+        "kind": "integration"
       },
       "status": "in-progress",
       "adapter": "Connect the command and card controls to the scoped session inventory.",
@@ -20239,6 +20239,25 @@
         "Individually classified from current source SHA-256 8340c359b27116a65afa37e4de6b0f3e7a12618573c6ef8b6f1f4887725010a4.",
         "Ownership: runtime-lifecycle; domain: core; direct tests: 3.",
         "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+      ]
+    },
+    {
+      "surface": {
+        "id": "source:packages/tui/src/image-frame.ts",
+        "source": "packages/tui/src/image-frame.ts",
+        "kind": "integration"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
       ]
     },
     {
