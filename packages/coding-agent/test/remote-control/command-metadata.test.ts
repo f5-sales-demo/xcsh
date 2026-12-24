@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import * as path from "node:path";
 import { AgentToolError } from "@f5-sales-demo/pi-agent-core";
 import { AsyncJobManager } from "../../src/async";
 import { Settings } from "../../src/config/settings";
@@ -68,17 +69,43 @@ test.each([0, 7, undefined])(
 	},
 );
 
-test("cancelled command metadata does not turn a missing exit status into success", async () => {
-	const mock = spyOn(executor, "executeBash").mockImplementation(async () => result(undefined, true));
+test.skipIf(process.platform === "win32")("diff differences are complete when exit 1 is expected", async () => {
+	const { tool, cwd } = await fixture();
+	await writeFile(path.join(cwd, "before.txt"), "before\n");
+	await writeFile(path.join(cwd, "after.txt"), "after\n");
+	const command = 'diff -u before.txt after.txt; echo "---SECOND---"; diff -u before.txt after.txt';
+	const differences = await tool.execute("diff", { command, expected_exit_codes: [1] });
+	expect(differences.isError).not.toBe(true);
+	expect(differences.details?.execution).toMatchObject({ command, status: "completed", exitCode: 1 });
+	const output = differences.content.find(block => block.type === "text")?.text;
+	expect(output).toContain("---SECOND---");
+	expect(output).toContain("-before");
+	expect(output).toContain("+after");
+	expect(output).toContain("expected code 1");
+	const identical = await tool.execute("identical", {
+		command: "diff -u before.txt before.txt",
+		expected_exit_codes: [1],
+	});
+	expect(identical.details?.execution).toMatchObject({ status: "completed", exitCode: 0 });
+	await expect(
+		tool.execute("missing", { command: "diff -u before.txt missing.txt", expected_exit_codes: [1] }),
+	).rejects.toThrow("Command exited with code 2");
+	await expect(tool.execute("false", { command: "false" })).rejects.toThrow("Command exited with code 1");
+});
+
+test.each([undefined, 1])("cancelled command remains failed with exit code %s", async exitCode => {
+	const mock = spyOn(executor, "executeBash").mockImplementation(async () => result(exitCode, true));
 	cleanup.push(() => mock.mockRestore());
 	const f = await fixture();
 	const signal = new AbortController();
 	signal.abort();
-	const error = await f.tool.execute("call-1", { command: "fixture-command" }, signal.signal).catch(error => error);
+	const error = await f.tool
+		.execute("call-1", { command: "fixture-command", expected_exit_codes: [1] }, signal.signal)
+		.catch(error => error);
 	expect(error.name).toBe("ToolAbortError");
 	expect(error.result.details.execution).toMatchObject({
 		status: "failed",
-		exitCode: null,
+		exitCode: exitCode ?? null,
 		aggregatedOutput: "Fixture output\n",
 	});
 });
@@ -104,7 +131,7 @@ test("streamed command metadata carries the actual resolved working directory", 
 	});
 });
 
-test.each([0, 7])("background command keeps structured final metadata for delivery: exit %s", async exitCode => {
+test.each([0, 1, 7])("background command keeps structured final metadata for delivery: exit %s", async exitCode => {
 	const release = Promise.withResolvers<void>();
 	const mock = spyOn(executor, "executeBash").mockImplementation(async () => {
 		await release.promise;
@@ -122,7 +149,11 @@ test.each([0, 7])("background command keeps structured final metadata for delive
 		release.resolve();
 		await manager.dispose();
 	});
-	const started = await f.tool.execute("call-1", { command: "fixture-command", async: true });
+	const started = await f.tool.execute("call-1", {
+		command: "fixture-command",
+		async: true,
+		expected_exit_codes: [1],
+	});
 	expect(started.details?.execution).toMatchObject({
 		kind: "command",
 		status: "inProgress",
@@ -133,7 +164,7 @@ test.each([0, 7])("background command keeps structured final metadata for delive
 	const job = await delivered.promise;
 	expect(job.resultDetails.execution).toMatchObject({
 		kind: "command",
-		status: exitCode === 0 ? "completed" : "failed",
+		status: exitCode === 0 || exitCode === 1 ? "completed" : "failed",
 		exitCode,
 		aggregatedOutput: "Fixture output\n",
 	});
