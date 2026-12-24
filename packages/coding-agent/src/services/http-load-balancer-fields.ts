@@ -24,6 +24,7 @@ interface Schema {
 export interface InventoryField {
 	id: string;
 	label: string;
+	format?: "date-time";
 }
 
 export const inventoryRecord = (value: unknown): Record<string, unknown> | undefined =>
@@ -112,7 +113,12 @@ export function httpLoadBalancerFields(): ReadonlyMap<string, InventoryField> {
 				schema.properties &&
 				!Object.keys(schema.properties).length &&
 				!schema.additionalProperties);
-		if (path && (leaf || marker)) fields.set(path, { id: path, label: names[path] ?? label });
+		if (path && (leaf || marker))
+			fields.set(path, {
+				id: path,
+				label: names[path] ?? label,
+				...(schema.format === "date-time" && { format: "date-time" }),
+			});
 	}
 	if (root) walk(root, "", "", new Set());
 	cachedFields = fields;

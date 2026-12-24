@@ -177,6 +177,7 @@ it("renders narrow and wide cards without the footer and keeps links in coverage
 		}
 		expect(titleLines.map(line => Bun.stripANSI(line).trim()).join(" ")).toBe(card.breadcrumbs.join(" › "));
 		expect(text).toContain("Certificate Expiration");
+		expect(text).toContain("2036-01-01-00:00");
 		expect(text).not.toMatch(/Tenant fixture|examined|per page/);
 		expect(text).not.toMatch(/Open in Console|Columns|Full values|50 per page|100 per page/);
 	}

@@ -1,5 +1,6 @@
 import { type Component, renderTable, type TableTheme, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import { cardColumnLabel, consoleInventoryRoute } from "../../services/console-inventory";
+import { httpLoadBalancerFields } from "../../services/http-load-balancer-fields";
 import type { InventoryCard, InventoryQuery } from "../../services/http-load-balancer-inventory";
 import { getSymbolTheme, theme } from "../theme/theme";
 
@@ -20,6 +21,17 @@ function inventoryCoverage(card: InventoryCard): string[] {
 }
 
 const value = (cell: string | null | undefined) => (cell == null ? "Unavailable" : cell.trim() ? cell : "—");
+const timestampColumn = (id: string) =>
+	id === "createdAt" || id === "updatedAt" || httpLoadBalancerFields().get(id)?.format === "date-time";
+
+const isoTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function formatTableTimestamp(timestamp: string): string {
+	if (!isoTimestamp.test(timestamp)) return timestamp;
+	const time = Date.parse(timestamp);
+	return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 16).replace("T", "-") : timestamp;
+}
+
 const filterSummary = ({ filters }: InventoryQuery) =>
 	[
 		filters.discovery === undefined ? undefined : `API Discovery ${filters.discovery ? "enabled" : "disabled"}`,
@@ -92,7 +104,7 @@ export class InventoryCardComponent implements Component {
 				(!query.routeId || consoleInventoryRoute(query.routeId)?.scope.kind === "namespace");
 			const showNamespaceColumn = !grouped && !query.namespace;
 			const columns = query.columns
-				.map((id, index) => ({ id, index }))
+				.map((id, index) => ({ id, index, timestamp: timestampColumn(id) }))
 				.filter(({ id }) => showNamespaceColumn || !isNamespaceColumn(id));
 			const groups = grouped ? rowsByNamespace(card) : [["", card.rows] as const];
 			for (const [namespace, rows] of groups) {
@@ -109,7 +121,12 @@ export class InventoryCardComponent implements Component {
 				lines.push(
 					...renderTable(
 						populated.map(({ id }) => cardColumnLabel(card, id)),
-						rows.map(row => populated.map(({ index }) => value(row[index]))),
+						rows.map(row =>
+							populated.map(({ index, timestamp }) => {
+								const cell = value(row[index]);
+								return timestamp ? cell.split(", ").map(formatTableTimestamp).join(", ") : cell;
+							}),
+						),
 						width,
 						tableTheme,
 					),

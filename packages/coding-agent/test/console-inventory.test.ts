@@ -135,7 +135,11 @@ it("shows populated fields and omits the namespace column for a single namespace
 	const query = newConsoleInventoryQuery(origin, "demo");
 	const items = [
 		{ name: "alpha", metadata: { description: "   " }, system_metadata: { creator_id: "creator-a" } },
-		{ name: "beta", description: "A fixture pool", system_metadata: { creation_timestamp: "2030-01-02T03:04:05Z" } },
+		{
+			name: "beta",
+			description: "A fixture pool",
+			system_metadata: { creation_timestamp: "2030-01-02T11:04:05.123+08:00" },
+		},
 	];
 	const results = (filters: typeof query.filters) =>
 		readConsoleCollection({ status: 200, body: { items } }, { ...query, filters }, { namespace: "demo" }, signal);
@@ -152,9 +156,10 @@ it("shows populated fields and omits the namespace column for a single namespace
 	const render = (component: InventoryCardComponent) => Bun.stripANSI(component.render(120).join("\n"));
 	const table = render(new InventoryCardComponent(card));
 	expect(table).not.toContain("Namespace");
-	for (const value of ["Description", "A fixture pool", "Creator ID", "creator-a", "Created", "2030-01-02T03:04:05Z"])
+	for (const value of ["Description", "A fixture pool", "Creator ID", "creator-a", "Created", "2030-01-02-03:04"])
 		expect(table).toContain(value);
 	expect(inventoryDetails(card)).toContain("Namespace: demo");
+	expect(inventoryDetails(card)).toContain("2030-01-02T11:04:05.123+08:00");
 
 	const filtered = render(new InventoryCardComponent({ ...card, ...results({ exactName: "alpha" }) }));
 	expect(filtered).toContain("creator-a");
