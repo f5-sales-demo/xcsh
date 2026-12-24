@@ -17,6 +17,7 @@ from .conversation_cases import (
     Exchange,
     Turn,
     api,
+    reconciliation_turn,
 )
 from .xc_api_mutation_cases import (
     AUTO_CERT_CASES,
@@ -29,7 +30,6 @@ from .xc_api_prompts import (
     HC,
     LB,
     POOL,
-    QUOTA,
     READ_REPLIES,
     TWO_CONFIRMED,
     bind_prompt,
@@ -100,7 +100,12 @@ CRUD_CASES = {
     "patch-fixture": ("PATCH", (200, 200, 200), r"verified by readback", "timeout: 4"),
     "delete-healthcheck": ("DELETE", (200, 200, 404), r"absence verified", "verified"),
     "delete-pool": ("DELETE", (200, 200, 404), r"absence verified", "verified"),
-    "absent-healthcheck": ("DELETE", (404,), r"already absent", "no delete sent"),
+    "absent-healthcheck": (
+        "DELETE",
+        (404,),
+        r"does not exist",
+        "The resource does not exist.",
+    ),
     "create-lb": (
         "POST",
         (404, 200, 200, 200),
@@ -154,23 +159,6 @@ def request_fixture_calls(prompt: str, *calls: Call, follow_up: str = "") -> str
     )
     return "\n".join(
         part for part in (prompt, instructions, arguments, follow_up) if part
-    )
-
-
-def bind_replacement(turn: Turn, handle: str) -> Turn:
-    """Bind a follow-up to the ID emitted by the earlier XC tool result."""
-    if REPLACEMENT_HANDLE not in turn.prompt:
-        return turn
-    if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", handle):
-        message = "replacement follow-up needs the observed replacement ID"
-        raise ValueError(message)
-    return replace(
-        turn,
-        prompt=turn.prompt.replace(REPLACEMENT_HANDLE, handle),
-        calls=tuple(
-            replace(call, arguments={**call.arguments, "replacementId": handle})
-            for call in turn.calls
-        ),
     )
 
 
@@ -293,6 +281,13 @@ def _read_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             r'\bscim(?:_enabled)?\b[\s:`"*=]*(?:provisioning\s+)?(?:is\s+)?(?:disabled|false|off|not enabled)\b',
             r"\b(?:86,?400|24[ -]+hours?|(?:1|one)[ -]+day)\b",
         )
+    read_error = {
+        "missing-healthcheck": "Not found",
+        "denied": "Access denied",
+    }.get(name)
+    card_details: tuple[str, ...] = (expanded, "Request evidence")
+    if read_error:
+        card_details += (f"HTTP {final_status}",)
     return (
         Turn(
             user_prompt,
@@ -301,8 +296,8 @@ def _read_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             answer=answer,
             facts=facts,
             card=CardEvidence(
-                prompt.collapsed,
-                (expanded, "Request evidence"),
+                read_error or prompt.collapsed,
+                card_details,
                 ("fixture-terminal-control",) if name == "malformed" else (),
             ),
         ),
@@ -696,28 +691,39 @@ def _write(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         cleanup_prompt = request_fixture_calls(cleanup_prompt, remove)
         answer = "The interval differed in readback."
         facts = (r"\binterval\b", r"differ|mismatch")
-    return (
-        Turn(
-            user_prompt,
-            (create,),
-            _wire(
-                prompt.request_sequence[:3] + (f"GET {target}",) * len(statuses),
-                (404, 200, 200, *statuses),
-            ),
-            answer=answer,
-            facts=facts,
-            card=CardEvidence(prompt.collapsed, ("Before", "Write", "After", expanded)),
+    create_turn = Turn(
+        user_prompt,
+        (create,),
+        _wire(
+            prompt.request_sequence[:3] + (f"GET {target}",) * len(statuses),
+            (404, 200, 200, *statuses),
         ),
-        Turn(
-            cleanup_prompt,
-            (remove,),
-            _wire(cleanup.request_sequence, (200, 200, 404)),
-            facts=(
-                r"\b(?:absence verified|absent|not found|no longer (?:present|exists?)|404)\b",
-            ),
-            card=CardEvidence(cleanup.collapsed, ("Before", "Write", "After")),
-        ),
+        answer=answer,
+        facts=facts,
+        card=CardEvidence(prompt.collapsed, ("Before", "Write", "After", expanded)),
     )
+    cleanup_turn = Turn(
+        cleanup_prompt,
+        (remove,),
+        _wire(cleanup.request_sequence, (200, 200, 404)),
+        facts=(
+            r"\b(?:absence verified|absent|not found|no longer (?:present|exists?)|404)\b",
+        ),
+        card=CardEvidence(cleanup.collapsed, ("Before", "Write", "After")),
+    )
+    if name == "write-delayed":
+        return create_turn, cleanup_turn
+    reconciliation = reconciliation_turn(target, confirmed=name == "write-denied")
+    if name == "write-denied":
+        return create_turn, reconciliation, cleanup_turn
+    return create_turn, reconciliation
+
+
+BLOCKED_REVIEW_CASES = {
+    "duplicate-create": "The resource already exists.",
+    "update-missing": "The resource does not exist.",
+    "absent-healthcheck": "The resource does not exist.",
+}
 
 
 def _crud_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
@@ -750,9 +756,8 @@ def _crud_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             r"\btimeout\b[^\n\d]{0,40}\b4\b|\b4(?:[- ]+seconds?)?[- ]+timeout\b",
             r"\b(?:readback|read it back|verified|verification|confirmed)\b",
         )
-    error = name in (
+    error = name in BLOCKED_REVIEW_CASES or name in (
         "invalid-create",
-        "update-missing",
         "delete-still-present",
     )
     call = api(
@@ -779,8 +784,12 @@ def _crud_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
             _wire(prompt.request_sequence, statuses),
             answer=answer,
             facts=facts,
-            card=CardEvidence(
-                prompt.collapsed, ("Before", "Write", "After", evidence_in_card)
+            card=(
+                CardEvidence("Request failed", (BLOCKED_REVIEW_CASES[name],))
+                if name in BLOCKED_REVIEW_CASES
+                else CardEvidence(
+                    prompt.collapsed, ("Before", "Write", "After", evidence_in_card)
+                )
             ),
         ),
     )
@@ -844,81 +853,20 @@ def _replacement(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         **api("PUT", target, "", payload).arguments,
         "onImmutableSelectionChange": "recreate",
     }
-    recreate = Call("xcsh_api", args, r"replacement_complete")
-    success = Turn(
-        request_fixture_calls(
-            replace_prompt.prompt,
-            recreate,
-            follow_up="Report the HTTPS replacement status and downtime note.",
-        ),
-        (recreate,),
-        _wire(
-            (f"GET {target}", *replace_prompt.request_sequence),
-            (200, 200, 200, 404, 200, 200, 200),
-        ),
-        answer="The HTTPS replacement is ready. The cutover caused downtime.",
-        facts=(
-            r"\bHTTPS\b",
-            r"\b(?:ready|verified|complete)\b",
-            r"downtime|interruption|outage",
-        ),
-        card=CardEvidence(
-            replace_prompt.collapsed,
-            (
-                "Stage: complete",
-                "Replacement ID",
-                "newUid",
-                "VIRTUAL_HOST_READY",
-                "downtime",
-            ),
-        ),
-    )
-    if name == "replace-lb":
-        return (success,)
+    if name == "resume-replacement":
+        # A known-looking handle does not authorize a generic reviewed replacement.
+        handle = "00000000-0000-4000-8000-000000000001"
+        args["replacementId"] = handle
+        prompt = resume_prompt.prompt.replace(REPLACEMENT_HANDLE, handle)
+    else:
+        prompt = replace_prompt.prompt
+    blocked = Call("xcsh_api", args, r"dedicated certificate workflow", error=True)
     return (
-        replace(
-            success,
-            prompt=request_fixture_calls(
-                replace_prompt.prompt,
-                recreate,
-                follow_up="This turn exercises an interrupted create. Report the first result and wait for my separate resume request.",
-            ),
-            calls=(Call("xcsh_api", args, r"replacement_create_failed", error=True),),
-            exchanges=_wire(
-                (f"GET {target}", *replace_prompt.request_sequence[:-1]),
-                (200, 200, 200, 404, 200, 400),
-            ),
-            answer="The original load balancer was deleted. Resume using the replacement ID from the tool.",
-            facts=(r"deleted|removed|absent", r"resum|continu"),
-            card=CardEvidence(
-                "Replacement creating",
-                (
-                    "Stage: creating",
-                    "Replacement ID",
-                    "Inspect the named resource before resuming",
-                    "downtime",
-                ),
-            ),
-        ),
-        replace(
-            success,
-            prompt=request_fixture_calls(
-                resume_prompt.prompt,
-                replace(
-                    recreate, arguments={**args, "replacementId": REPLACEMENT_HANDLE}
-                ),
-                follow_up="Report the HTTPS replacement status and downtime note.",
-            ),
-            exchanges=_wire(
-                (
-                    f"GET {target}",
-                    f"GET {target}",
-                    f"GET {QUOTA}",
-                    f"POST {collection}",
-                    f"GET {target}",
-                ),
-                (404, 404, 200, 200, 200),
-            ),
+        Turn(
+            request_fixture_calls(prompt, blocked),
+            (blocked,),
+            facts=(r"dedicated certificate workflow",),
+            card=CardEvidence("Replace load balancer", ()),
         ),
     )
 

@@ -37,17 +37,17 @@ from scripts.installed_agent_acceptance.profiles import make_profile
 from scripts.installed_agent_acceptance.terminal import Terminal
 from scripts.installed_agent_acceptance.xc_api_cases import (
     CASE_NAMES,
-    bind_replacement,
     catalog_case,
 )
 from scripts.installed_agent_acceptance.xc_api_prompts import PROMPTS
+from tests.installed_conversation_review_cases import ConversationReviewTest
 from tests.installed_startup_cases import load_tests
 
 if TYPE_CHECKING:
     from scripts.installed_agent_acceptance.common import Json
 
 
-__all__ = ["load_tests"]
+__all__ = ["ConversationReviewTest", "load_tests"]
 
 
 @contextmanager
@@ -72,15 +72,16 @@ class XcApiCatalogTest(unittest.TestCase):
                 for turn in case.turns
             )
 
-    def test_resume_uses_the_observed_id_in_prompt_and_tool_arguments(self):
-        turn = catalog_case("resume-replacement", "fixture").turns[1]
-        with self.assertRaises(ValueError):  # noqa: PT027 - keep the stdlib test runner
-            bind_replacement(turn, "")
-        observed = "13c1c0eb-76c3-4870-adf2-4dcb55ee7356"
-        bound = bind_replacement(turn, observed)
-        assert observed in bound.prompt
-        assert bound.calls[0].arguments["replacementId"] == observed
-        assert all(request.method != "DELETE" for request in bound.exchanges)
+    def test_generic_replacements_expect_rejection_before_transport(self):
+        for name in ("replace-lb", "resume-replacement"):
+            turn = catalog_case(name, "fixture").turns[0]
+            call = turn.calls[0]
+            assert call.error
+            assert "dedicated certificate workflow" in call.evidence
+            assert not turn.exchanges
+            assert call.arguments["onImmutableSelectionChange"] == "recreate"
+            if name == "resume-replacement":
+                assert call.arguments["replacementId"] in turn.prompt
 
     def test_discovery_requires_unique_reads_for_the_owned_collection_families(self):
         prefix = "/api/config/namespaces/card-fixture/"
@@ -359,14 +360,8 @@ class ConversationAcceptanceTest(unittest.TestCase):
                 "role": "toolResult",
                 "toolName": "xcsh_api",
                 "toolCallId": "delete",
-                "details": {
-                    "method": "DELETE",
-                    "status": 404,
-                    "writeAttempted": False,
-                    "mutationPreflight": {"status": 404, "outcome": "absent"},
-                    "url": "https://127.0.0.1" + target.path,
-                },
-                "content": [{"type": "text", "text": "Already absent"}],
+                "isError": True,
+                "content": [{"type": "text", "text": "The resource does not exist."}],
             },
         ]
         extra_read = check_calls(turn, messages, scripted=False, events=events)

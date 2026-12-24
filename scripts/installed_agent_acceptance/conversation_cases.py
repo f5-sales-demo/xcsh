@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -36,6 +37,16 @@ class Call:
     error: bool = False
     exit_code: int | None = None
     strict_mutation: bool = False
+    wire_payload: Json | None = None
+
+    @property
+    def sent_payload(self) -> Json | None:
+        """Return the expected transport payload after an explicitly modeled merge."""
+        return (
+            self.wire_payload
+            if self.wire_payload is not None
+            else self.arguments.get("payload")
+        )
 
 
 @dataclass(frozen=True)
@@ -274,6 +285,21 @@ def remove(
     )
 
 
+RECONCILED_WRITE = "Named readback verified the previous write."
+UNVERIFIED_WRITE = "The previous write is still unverified."
+
+
+def reconciliation_turn(target: str, *, confirmed: bool) -> Turn:
+    """Exercise a retry while an earlier write still requires reconciliation."""
+    evidence = RECONCILED_WRITE if confirmed else UNVERIFIED_WRITE
+    return Turn(
+        "Review removal of the same disposable health check after checking the earlier write.",
+        (api("DELETE", target, re.escape(evidence), error=not confirmed),),
+        (exchange("GET", target, 200),),
+        facts=(re.escape(evidence),),
+    )
+
+
 def discover_plugin() -> Call:
     """Find the deferred extension through the installed search tool."""
     return Call(
@@ -436,13 +462,14 @@ CASES.update(
                         api(
                             "DELETE",
                             f"{POOL_ROUTE}/{POOL_NAME}",
-                            r"already absent",
+                            r"does not exist",
+                            error=True,
                         ),
                     ),
                     (exchange("GET", f"{POOL_ROUTE}/{POOL_NAME}", 404),),
                     answer="The origin pool was already absent. No delete was sent.",
                     facts=(r"already absent|already gone|already deleted",),
-                    card="Already absent",
+                    card="Request failed",
                 ),
             ),
             workspace=True,
@@ -525,9 +552,8 @@ CASES.update(
                         r"unverif|not verif|verification (?:was )?unavailable|could not verify",
                     ),
                 ),
-                remove(
-                    "Delete the test object even though the earlier readback was denied."
-                ),
+                reconciliation_turn(HEALTH_TARGET, confirmed=True),
+                remove("Delete the verified test health check."),
             ),
             workspace=True,
             fault="deny-readback",

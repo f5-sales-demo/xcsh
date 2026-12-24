@@ -24,7 +24,7 @@ from .provider import message_events
 if TYPE_CHECKING:
     import pathlib
 
-    from .conversation_cases import Conversation, Exchange, Turn
+    from .conversation_cases import Call, Conversation, Exchange, Turn
     from .fixtures import FixtureResponse
     from .scenarios import RunOptions
 
@@ -265,6 +265,23 @@ def implicit_namespace_probe(
     return lookups[0] if len(lookups) == 1 else None
 
 
+def review_or_invalid_result(
+    calls: tuple[Call, ...], results: list[Json]
+) -> str | None:
+    """Stop scripted dispatch at a preview or at a result that lacks expected evidence."""
+    if results:
+        text = text_content(results[-1])
+        approval = re.search(r"\bApprove XC change [a-f0-9-]{36}\b", text)
+        if approval and "XC change review. No write sent." in text:
+            return approval[0]
+    if any(
+        not matches(expected.evidence, text_content(result))
+        for expected, result in zip(calls, results)  # noqa: B905 - prefix of expected results
+    ):
+        return "The expected evidence was unavailable."
+    return None
+
+
 class ConversationFixture(Fixture):
     """Run a conversation against independent state and an optional scripted provider."""
 
@@ -276,6 +293,8 @@ class ConversationFixture(Fixture):
         """Give every test its own withheld facts and resource state."""
         self.case = case
         self.turn: Turn | None = None
+        self.approved_calls: tuple[Call, ...] | None = None
+        self.prior_review_evidence = ""
         self.resources: dict[tuple[str, str], Json] = {}
         self.mutations: set[tuple[str, str]] = set()
         self.pending_readbacks: set[tuple[str, str]] = set()
@@ -458,13 +477,12 @@ class ConversationFixture(Fixture):
             elif isinstance(content, list):
                 blocks.extend(content)
         results = [block for block in blocks if block.get("type") == "tool_result"]
-        for expected, result in zip(turn.calls, results):  # noqa: B905 - results are a prefix; Python 3.9 controller
-            if not matches(expected.evidence, text_content(result)):
-                return message_events(
-                    body["model"], text="The expected evidence was unavailable."
-                )
-        if len(results) < len(turn.calls):
-            call = turn.calls[len(results)]
+        calls = self.approved_calls if self.approved_calls is not None else turn.calls
+        pause = review_or_invalid_result(calls, results)
+        if pause:
+            return message_events(body["model"], text=pause)
+        if len(results) < len(calls):
+            call = calls[len(results)]
             if call.name not in {tool["name"] for tool in body.get("tools", [])}:
                 return message_events(
                     body["model"], text=f"Tool {call.name} was unavailable."
@@ -478,7 +496,9 @@ class ConversationFixture(Fixture):
                     fail("verified create returned no certificate handoff")
                 arguments = {**arguments, "handoffId": handoff[1]}
             return message_events(body["model"], name=call.name, arguments=arguments)
-        observed = "\n".join(text_content(result) for result in results)
+        observed = "\n".join(
+            [self.prior_review_evidence, *(text_content(result) for result in results)]
+        )
         answer = [turn.answer]
         for fact in turn.facts:
             match = re.search(self.pattern(fact), observed, re.IGNORECASE)
