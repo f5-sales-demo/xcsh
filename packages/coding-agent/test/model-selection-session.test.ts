@@ -424,6 +424,24 @@ function codexFixture() {
 	return { url: server.url.origin, requests, next: () => pending.promise };
 }
 
+function codexAnswer(text: string) {
+	const id = `msg_${crypto.randomUUID()}`;
+	const message = { type: "message", id, role: "assistant" };
+	const part = { type: "output_text", text, annotations: [] };
+	return [
+		{ type: "response.output_item.added", item: { ...message, content: [], status: "in_progress" } },
+		{
+			type: "response.content_part.added",
+			item_id: id,
+			output_index: 0,
+			content_index: 0,
+			part: { ...part, text: "" },
+		},
+		{ type: "response.output_text.delta", item_id: id, output_index: 0, content_index: 0, delta: text },
+		{ type: "response.output_item.done", item: { ...message, content: [part], status: "completed" } },
+	];
+}
+
 async function codexSession(tools?: AgentTool[]) {
 	const fixture = codexFixture();
 	const { session } = await harness({ codexEndpoint: fixture.url, tools });
@@ -483,9 +501,9 @@ test("a queued follow-up uses the latest selection after Codex completes its too
 	const finishContinuation = await toolContinuation;
 	expect(execute).toHaveBeenCalledTimes(1);
 	const followUp = fixture.next();
-	finishContinuation([]);
+	finishContinuation(codexAnswer("First fixture answer."));
 	const finishFollowUp = await followUp;
-	finishFollowUp([]);
+	finishFollowUp(codexAnswer("Queued fixture answer."));
 	await turn;
 	expect(fixture.requests.map(request => request.model)).toEqual([sol61.id, sol61.id, sol62.id]);
 	expect(fixture.requests.map(request => request.reasoning?.effort)).toEqual(["low", "low", "high"]);
@@ -511,7 +529,7 @@ test.each(["success", "error", "abort", "replace", "dispose"] as const)(
 		const finish = await firstFrame;
 		await select(sol62);
 		expect(session.model?.id).toBe(sol61.id);
-		if (outcome === "success") finish([]);
+		if (outcome === "success") finish(codexAnswer("Fixture answer."));
 		if (outcome === "error") finish([{ type: "error", code: "invalid_request_error", message: "fixture failure" }]);
 		if (outcome === "abort") await session.abort();
 		if (outcome === "replace") await session.newSession();
