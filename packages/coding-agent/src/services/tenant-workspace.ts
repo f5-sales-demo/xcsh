@@ -220,6 +220,20 @@ export function resolveTenantWorkspacePath(workspace: TenantWorkspace, input: st
 	return requested;
 }
 
+/** The physical project and tenant working directory each have their own neighboring directories. */
+export function tenantSiblingDirectories(workspace: TenantWorkspace): string[] {
+	const denied = new Set<string>();
+	for (const root of new Set([workspace.binding.projectRoot, workspace.cwd])) {
+		const parent = path.dirname(root);
+		if (parent === root) continue;
+		for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+			const candidate = path.join(parent, entry.name);
+			if (entry.isDirectory() && !isWithin(candidate, root)) denied.add(candidate);
+		}
+	}
+	return [...denied].sort();
+}
+
 function assertUnlinkedPath(root: string, relative: string, outside: () => Error): void {
 	let current = root;
 	for (const component of relative.split(path.sep).filter(Boolean)) {
