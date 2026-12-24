@@ -19,6 +19,7 @@ import {
 } from "./litellm-family";
 import {
 	createModelFamilyRegistry,
+	type FamilyRecoveryKind,
 	type FamilyReview,
 	type FamilySelection,
 	isCompleteFamilyReview,
@@ -27,6 +28,7 @@ import {
 	modelSelector,
 } from "./model-family-registry";
 import type { RoutingTier } from "./types";
+import { VERTEX_FAMILY_EFFORTS, VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "./vertex-family-access";
 
 export { modelSelector };
 
@@ -216,6 +218,25 @@ export const MODEL_FAMILIES = {
 			return resolveSubscriptionFamily(registry, sessionId);
 		},
 	},
+	[VERTEX_FAMILY_ID]: {
+		name: "Gemini",
+		label: "Gemini · Vertex AI",
+		connection: "Corporate Vertex AI",
+		group: { id: VERTEX_FAMILY_PROVIDER, label: "Vertex AI" },
+		provider: () => VERTEX_FAMILY_PROVIDER,
+		available: registry => registry.vertexFamilyAccess.models,
+		inspect: (registry, sessionId) => registry.vertexFamilyAccess.inspect(sessionId),
+		review: (registry, sessionId, refresh) => registry.vertexFamilyAccess.review(sessionId, refresh),
+		checkAssignments: (routes, registry) => registry.vertexFamilyAccess.accepts(routes),
+		checkCommittedAccess: (registry, sessionId) => registry.vertexFamilyAccess.check(sessionId),
+		bindCredential: async (registry, sessionId, routes) => registry.vertexFamilyAccess.binding(sessionId, routes),
+		authorizeCredential: (registry, sessionId, routes) => registry.vertexFamilyAccess.authorize(sessionId, routes),
+		explicitSetup: true,
+		tierEfforts: VERTEX_FAMILY_EFFORTS,
+		alternativeLabel: "Alternative",
+		retainImageHistory: true,
+		checkContextCapacity: true,
+	},
 	[ABLITERATION_FAMILY_ID]: {
 		name: "Abliteration",
 		label: "Abliteration · Chat Completions",
@@ -274,14 +295,22 @@ export function inspectModelFamily(registry: ModelRegistry, id: ModelFamilyId): 
 
 export type ModelFamilyPickerState = {
 	review: ModelFamilyReview;
-	recovery?: { kind: "login" | "checking" | "refresh" | "unqualified"; provider: string };
+	recovery?: { kind: FamilyRecoveryKind; provider: string };
 };
 
 /** Read credential and discovery state without refreshing the provider or authorizing routes. */
-export function inspectModelFamilyPicker(registry: ModelRegistry, id: ModelFamilyId): ModelFamilyPickerState {
+export function inspectModelFamilyPicker(
+	registry: ModelRegistry,
+	id: ModelFamilyId,
+	sessionId?: string,
+): ModelFamilyPickerState {
 	const definition = getModelFamilyDefinition(id);
 	const provider = definition.provider(registry);
 	const target = provider ?? definition.group.id;
+	if (definition.explicitSetup) {
+		const review = definition.inspect(registry, sessionId);
+		return { review, ...(review.recovery && { recovery: { kind: review.recovery, provider: target } }) };
+	}
 	const access = registry.getProviderAccessState(target);
 	const blocked = (kind: NonNullable<ModelFamilyPickerState["recovery"]>["kind"], error: string) => ({
 		review: { models: {}, error },

@@ -846,6 +846,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	const registrySettings = await Settings.init({ cwd: getProjectDir() });
 	const modelRegistry = new ModelRegistry(authStorage, undefined, {
 		getProviderOrder: () => registrySettings.get("modelProviderOrder"),
+		getVertexProject: () => registrySettings.get("providers.vertexProject"),
 		getOpenAIContextTier: () => registrySettings.get("providers.openaiContextTier"),
 		getLiteLLMContextTier: () => registrySettings.get("providers.litellmContextTier"),
 	});

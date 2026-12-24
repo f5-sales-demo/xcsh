@@ -8,11 +8,14 @@ export type FamilyModels = Record<RoutingTier, Model>;
 
 export class ModelFamilyReviewError extends Error {}
 
+export type FamilyRecoveryKind = "login" | "checking" | "refresh" | "unqualified";
+
 export interface FamilyReview {
 	models: Partial<FamilyModels>;
 	plan?: Model;
 	credentialBinding?: string;
 	error?: string;
+	recovery?: FamilyRecoveryKind;
 	unavailable?: readonly RoutingTier[];
 	fallback?: readonly (RoutingTier | "plan")[];
 }
@@ -30,6 +33,11 @@ export interface FamilyRoutes {
 	plan: Model;
 }
 
+export interface FamilyRequestAuth {
+	apiKey: string;
+	project?: string;
+}
+
 export interface ModelFamilyDefinition {
 	name: string;
 	label: string;
@@ -38,10 +46,19 @@ export interface ModelFamilyDefinition {
 	group: { id: string; label: string; subscription?: boolean };
 	provider(registry: ModelRegistry): string | undefined;
 	available(registry: ModelRegistry): Model[];
-	inspect(registry: ModelRegistry): FamilyReview;
+	inspect(registry: ModelRegistry, sessionId?: string): FamilyReview;
 	review(registry: ModelRegistry, sessionId: string, refresh: boolean): Promise<FamilyReview>;
-	checkAssignments?(routes: FamilyRoutes): boolean;
+	checkAssignments?(routes: FamilyRoutes, registry: ModelRegistry): boolean;
+	checkCommittedAccess?(registry: ModelRegistry, sessionId: string): Promise<void>;
+	authorizeCredential?(
+		registry: ModelRegistry,
+		sessionId: string,
+		routes: FamilyRoutes,
+	): Promise<(FamilyRequestAuth & { binding: string }) | undefined>;
 	bindCredential?(registry: ModelRegistry, sessionId: string, routes: FamilyRoutes): Promise<string | undefined>;
+	explicitSetup?: boolean;
+	tierEfforts?: Readonly<Record<RoutingTier | "plan", string>>;
+	alternativeLabel?: string;
 	balancedEffort?: "medium" | "high";
 	retainImageHistory?: boolean;
 	checkContextCapacity?: boolean;
@@ -98,7 +115,7 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 		const plan = find(selection.plan ?? tiers.frontier);
 		if (!utility || !balanced || !frontier || !plan) return;
 		const routes = { models: { utility, balanced, frontier }, plan };
-		if (definition.checkAssignments?.(routes) === false) return;
+		if (definition.checkAssignments?.(routes, registry) === false) return;
 		if (selection.routeBinding && selection.routeBinding !== bindRoutes(routes)) return;
 		return routes;
 	};
@@ -171,11 +188,19 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 	const authorizeRoutes = async (registry: ModelRegistry, sessionId: string, selection: FamilySelection<Id>) => {
 		const routes = resolve(registry, selection);
 		if (!routes) throw new Error("A committed family route is unavailable. Review /model.");
+		const definition = definitions[selection.id];
+		await definition.checkCommittedAccess?.(registry, sessionId);
 		const credentialBinding = await bindCredential(registry, sessionId, selection, routes);
 		const approved = new Set([...Object.values(routes.models), routes.plan]);
-		for (const model of approved) {
-			if (!(await registry.getApiKey(model, sessionId).catch(() => undefined)))
+		if (definition.authorizeCredential) {
+			const auth = await definition.authorizeCredential(registry, sessionId, routes).catch(() => undefined);
+			if (!auth || auth.binding !== credentialBinding?.binding)
 				throw new Error("A committed family route could not be authorized. Review /model.");
+		} else {
+			for (const model of approved) {
+				if (!(await registry.getApiKey(model, sessionId).catch(() => undefined)))
+					throw new Error("A committed family route could not be authorized. Review /model.");
+			}
 		}
 		const bound = {
 			...selection,
@@ -199,11 +224,20 @@ export function createModelFamilyRegistry<const Definitions extends Record<strin
 			[...Object.values(routes.models), routes.plan].find(candidate => sameModelRoute(candidate, requested));
 		if (!selection.routeBinding || !routes || !model)
 			throw new Error("The requested model is outside the committed family. Review /model.");
-		await bindCredential(registry, sessionId, selection, routes);
-		const apiKey = await registry.getApiKey(model, sessionId);
-		if (!apiKey || !resolve(registry, selection))
+		const credential = await bindCredential(registry, sessionId, selection, routes);
+		const authorize = definitions[selection.id].authorizeCredential;
+		let auth: FamilyRequestAuth | undefined;
+		if (authorize) {
+			const result = await authorize(registry, sessionId, routes).catch(() => undefined);
+			if (result && result.binding === credential?.binding)
+				auth = { apiKey: result.apiKey, project: result.project };
+		} else {
+			const apiKey = await registry.getApiKey(model, sessionId);
+			if (apiKey) auth = { apiKey };
+		}
+		if (!auth || !resolve(registry, selection))
 			throw new Error("The committed family route could not be authorized. Review /model.");
-		return { model, apiKey };
+		return { model, ...auth };
 	};
 
 	return { ids, has, review, validate, resolve, authorizeRoutes, authorizeRequest };

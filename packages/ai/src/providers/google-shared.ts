@@ -64,8 +64,14 @@ function resolveThoughtSignature(isSameProviderAndModel: boolean, signature: str
 /**
  * Models with strict Google tool round trips require explicit matching call/response IDs.
  */
+export const GEMINI_HELIUM_ID = "gemini-helium";
+
 export function requiresToolCallId(modelId: string): boolean {
-	return modelId.startsWith("claude-") || modelId === "gemini-3.8-flash";
+	return modelId.startsWith("claude-") || vertexSupportsToolCallId(modelId);
+}
+
+function vertexSupportsToolCallId(modelId: string): boolean {
+	return modelId === "gemini-3.8-flash" || modelId === GEMINI_HELIUM_ID;
 }
 
 export function getGeminiMajorVersion(modelId: string): number | undefined {
@@ -94,6 +100,9 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 
 	const transformedMessages = transformMessages(context.messages, model, normalizeToolCallId);
 	const geminiMajorVersion = getGeminiMajorVersion(model.id) ?? 0;
+	const requiresFirstCallSignature = geminiMajorVersion >= 4 || model.id === GEMINI_HELIUM_ID;
+	const includeToolCallId =
+		model.provider === "google-vertex" ? vertexSupportsToolCallId(model.id) : requiresToolCallId(model.id);
 
 	for (const msg of transformedMessages) {
 		if (msg.role === "user" || msg.role === "developer") {
@@ -165,8 +174,8 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 					}
 				} else if (block.type === "toolCall") {
 					const thoughtSignature = resolveThoughtSignature(isSameProviderAndModel, block.thoughtSignature);
-					// Gemini 4 validates the first call's signature and expects parallel siblings without one.
-					const needsFallbackSignature = geminiMajorVersion >= 4 ? !hasToolCall : model.id.includes("gemini-3");
+					// Gemini 4 and Helium validate the first call's signature and expects parallel siblings without one.
+					const needsFallbackSignature = requiresFirstCallSignature ? !hasToolCall : model.id.includes("gemini-3");
 					const effectiveSignature =
 						thoughtSignature ?? (needsFallbackSignature ? SKIP_THOUGHT_SIGNATURE : undefined);
 					hasToolCall = true;
@@ -175,12 +184,9 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 						functionCall: {
 							name: block.name,
 							args: block.arguments ?? {},
-							...(requiresToolCallId(model.id) ? { id: block.id } : {}),
+							...(includeToolCallId ? { id: block.id } : {}),
 						},
 					};
-					if (model.provider === "google-vertex" && model.id !== "gemini-3.8-flash" && part?.functionCall?.id) {
-						delete part.functionCall.id; // Vertex AI does not support 'id' in functionCall
-					}
 					if (effectiveSignature) {
 						part.thoughtSignature = effectiveSignature;
 					}
@@ -219,23 +225,14 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 				},
 			}));
 
-			const includeId = requiresToolCallId(model.id);
 			const functionResponsePart: Part = {
 				functionResponse: {
 					name: msg.toolName,
 					response: msg.isError ? { error: responseValue } : { output: responseValue },
 					...(hasImages && modelSupportsMultimodalFunctionResponse && { parts: imageParts }),
-					...(includeId ? { id: msg.toolCallId } : {}),
+					...(includeToolCallId ? { id: msg.toolCallId } : {}),
 				},
 			};
-
-			if (
-				model.provider === "google-vertex" &&
-				model.id !== "gemini-3.8-flash" &&
-				functionResponsePart.functionResponse?.id
-			) {
-				delete functionResponsePart.functionResponse.id; // Vertex AI does not support 'id' in functionResponse
-			}
 
 			// Cloud Code Assist API requires all function responses to be in a single user turn.
 			// Check if the last content is already a user turn with function responses and merge.

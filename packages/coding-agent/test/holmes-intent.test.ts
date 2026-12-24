@@ -20,7 +20,7 @@ import {
 	isHolmesEvidenceOnly,
 	resumeHolmesIntent,
 } from "../src/routing/holmes-intent";
-import { ABLITERATION_FAMILY_ID, type ModelFamilyId } from "../src/routing/model-families";
+import { ABLITERATION_FAMILY_ID } from "../src/routing/model-families";
 import { createAgentSession } from "../src/sdk";
 import { captureNextContextExecution } from "../src/services/context-execution";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -47,9 +47,10 @@ const familyIds = {
 		balanced: "abliterated-model-large-flash-v2",
 		frontier: "abliterated-model-large-v2",
 	},
-} satisfies Record<ModelFamilyId, Record<string, string>>;
+};
+type FixtureFamilyId = keyof typeof familyIds;
 
-function enableFamily(registry: ModelRegistry, family: ModelFamilyId) {
+function enableFamily(registry: ModelRegistry, family: FixtureFamilyId) {
 	const ids = familyIds[family];
 	const provider =
 		family === ABLITERATION_FAMILY_ID
@@ -598,7 +599,7 @@ describe("Holmes initial intent", () => {
 		).toBeUndefined();
 	});
 
-	async function verifyHolmesContinuity(family: ModelFamilyId) {
+	async function verifyHolmesContinuity(family: FixtureFamilyId) {
 		const cwd = await mkdtemp(join(tmpdir(), "xcsh-holmes-intent-"));
 		const auth = await AuthStorage.create(":memory:");
 		auth.setRuntimeApiKey("openai", "synthetic-key");
@@ -927,7 +928,7 @@ describe("Holmes initial intent", () => {
 		}
 	}
 
-	for (const family of Object.keys(familyIds) as ModelFamilyId[]) {
+	for (const family of Object.keys(familyIds) as FixtureFamilyId[]) {
 		test(
 			`${family} validates plans before choosing a tier and preserves bound read receipts`,
 			() => verifyHolmesContinuity(family),

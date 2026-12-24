@@ -94,7 +94,9 @@ export interface SupportAnalysis {
 
 export type SupportModel = (phase: "plan" | "report", evidence: unknown, signal: AbortSignal) => Promise<unknown>;
 
-export function supportModel(resolve: () => Promise<{ model: Model; apiKey: string } | undefined>): SupportModel {
+export function supportModel(
+	resolve: () => Promise<{ model: Model; apiKey: string; project?: string } | undefined>,
+): SupportModel {
 	return async (phase, evidence, signal) => {
 		const route = await resolve();
 		signal.throwIfAborted();
@@ -109,6 +111,7 @@ export function supportModel(resolve: () => Promise<{ model: Model; apiKey: stri
 			},
 			{
 				apiKey: route.apiKey,
+				project: route.project,
 				signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
 				maxTokens: phase === "plan" ? 1300 : 2800,
 			},

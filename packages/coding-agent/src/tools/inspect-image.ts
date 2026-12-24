@@ -97,10 +97,10 @@ export class InspectImageTool implements AgentTool<typeof inspectImageSchema, In
 		if (!model) throw new ToolError("The active model family has no qualified route for image input.");
 		if (!model.input.includes("image")) throw new ToolError("The selected route does not support image input.");
 
-		const apiKey = this.session.authorizeModel
-			? (await this.session.authorizeModel(model)).apiKey
-			: await modelRegistry.getApiKey(model);
-		if (!apiKey) throw new ToolError("No API key available for the selected image route.");
+		const auth = this.session.authorizeModel
+			? await this.session.authorizeModel(model)
+			: { apiKey: await modelRegistry.getApiKey(model) };
+		if (!auth.apiKey) throw new ToolError("No API key available for the selected image route.");
 
 		let imageInput: LoadedImageInput | null;
 		try {
@@ -136,7 +136,7 @@ export class InspectImageTool implements AgentTool<typeof inspectImageSchema, In
 					},
 				],
 			},
-			{ apiKey, signal },
+			{ apiKey: auth.apiKey, project: "project" in auth ? auth.project : undefined, signal },
 		);
 
 		if (response.stopReason === "error") {

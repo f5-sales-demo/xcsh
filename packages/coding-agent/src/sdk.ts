@@ -55,6 +55,7 @@ import { type PersonProfileService, personProfileService } from "./person-profil
 import { recordRoutingBenchmark } from "./routing/benchmark-trace";
 import { isPinnedAnsibleGuide, projectOrdinaryAnsibleGuide } from "./routing/holmes-reads";
 import { isModelFamilyId, type ModelFamilyId } from "./routing/model-families";
+import { VERTEX_FAMILY_ID } from "./routing/vertex-family-access";
 import { registerRemotePermissionSettingsAlias } from "./sandbox/remote-permissions";
 import {
 	captureNextContextExecution,
@@ -792,6 +793,7 @@ async function createAgentSessionInternal(
 		options.modelRegistry ??
 		new ModelRegistry(authStorage, undefined, {
 			getProviderOrder: () => settings.get("modelProviderOrder"),
+			getVertexProject: () => settings.get("providers.vertexProject"),
 			getOpenAIContextTier: () => settings.get("providers.openaiContextTier"),
 			getLiteLLMContextTier: () => settings.get("providers.litellmContextTier"),
 		});
@@ -2144,6 +2146,9 @@ async function createAgentSessionInternal(
 			preferWebsockets: preferOpenAICodexWebsockets,
 			getToolContext: tc => toolContextStore.getContext(tc),
 			getApiKey: async provider => {
+				const activeModel = session?.model;
+				if (session?.modelFamily === VERTEX_FAMILY_ID && activeModel?.provider === provider)
+					return (await session.authorizeFamilyRequest(activeModel)).apiKey;
 				// Use the provider-facing session id for sticky credential selection so cache keys
 				// and provider auth affinity stay aligned across fresh benchmark sessions.
 				const key = await modelRegistry.getApiKeyForProvider(provider, providerSessionId);
@@ -2153,11 +2158,13 @@ async function createAgentSessionInternal(
 				return key;
 			},
 			streamFn: async (requestModel, context, requestOptions) => {
-				if (familyOnly) {
+				let authorizedVertexProject: string | undefined;
+				if (familyOnly || session?.modelFamily === VERTEX_FAMILY_ID) {
 					if (!session) throw new Error("Select a qualified model family before starting a request.");
 					const authorized = await session.authorizeFamilyRequest(requestModel);
 					requestOptions?.signal?.throwIfAborted();
 					requestModel = authorized.model;
+					authorizedVertexProject = authorized.project;
 					requestOptions = { ...requestOptions, apiKey: authorized.apiKey };
 				}
 				if (
@@ -2167,7 +2174,7 @@ async function createAgentSessionInternal(
 					throw new Error("The selected XC context does not own this tenant session.");
 				}
 				const vertex = requestModel.provider === "google-vertex";
-				const project = vertex ? settings.get("providers.vertexProject") : undefined;
+				const project = vertex ? (authorizedVertexProject ?? settings.get("providers.vertexProject")) : undefined;
 				if (vertex && !project)
 					throw new Error("Corporate Vertex requires a confirmed project. Run /login google-vertex.");
 				requestOptions?.signal?.throwIfAborted();

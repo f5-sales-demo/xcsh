@@ -33,6 +33,7 @@ import type { GoogleThinkingLevel } from "./google-gemini-cli";
 import {
 	convertMessages,
 	convertTools,
+	GEMINI_HELIUM_ID,
 	getGeminiMajorVersion,
 	isThinkingPart,
 	mapStopReason,
@@ -500,8 +501,9 @@ export function buildGoogleVertexParams(
 	const contents = convertMessages(model, context);
 	const isGemini38Flash = model.id === "gemini-3.8-flash";
 	const isGemini4 = getGeminiMajorVersion(model.id) === 4;
-	const hasFixedSampling = isGemini38Flash || isGemini4;
-	if (hasFixedSampling && options.thinking?.level === "MINIMAL") {
+	const isHelium = model.id === GEMINI_HELIUM_ID;
+	const hasFixedSampling = isGemini38Flash || isGemini4 || isHelium;
+	if (!isHelium && hasFixedSampling && options.thinking?.level === "MINIMAL") {
 		throw new Error(`MINIMAL thinking is not supported by ${model.name}`);
 	}
 
@@ -552,7 +554,7 @@ export function buildGoogleVertexParams(
 			cfg.thinkingLevel = THINKING_LEVEL_MAP[options.thinking.level];
 		} else if (isGemini38Flash) {
 			cfg.thinkingLevel = ThinkingLevel.HIGH;
-		} else if (isGemini4) {
+		} else if (isGemini4 || isHelium) {
 			if (model.thinking?.mode === "google-level") {
 				const defaultEffort = getSupportedEfforts(model).find(effort => effort === model.thinking?.defaultLevel);
 				if (defaultEffort !== undefined) {

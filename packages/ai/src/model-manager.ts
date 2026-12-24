@@ -5,7 +5,7 @@ import { isRetiredAbliterationModel } from "./providers/abliteration";
 import type { Api, Model, Provider } from "./types";
 import { isRecord } from "./utils";
 
-const DEFAULT_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+export const MODEL_DISCOVERY_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 const NON_AUTHORITATIVE_RETRY_MS = 5 * 60 * 1000;
 
 /**
@@ -96,7 +96,7 @@ export async function resolveProviderModels<TApi extends Api = Api, TModelsDevPa
 ): Promise<ModelResolutionResult<TApi>> {
 	request?.signal?.throwIfAborted();
 	const now = options.now ?? Date.now;
-	const ttlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
+	const ttlMs = options.cacheTtlMs ?? MODEL_DISCOVERY_CACHE_TTL_MS;
 	const dbPath = options.cacheDbPath;
 	const staticModels = normalizeModelList<TApi>(
 		options.staticModels ?? getBundledModels(options.providerId as GeneratedProvider),

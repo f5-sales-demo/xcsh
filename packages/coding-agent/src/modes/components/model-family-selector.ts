@@ -68,6 +68,7 @@ function sameAssignments(displayed: ModelFamilyReview, checked: ModelFamilyRevie
 	return (
 		MODEL_FAMILY_TIERS.every(tier => sameModelRoute(displayed.models[tier], checked.models[tier])) &&
 		sameModelRoute(displayed.plan, checked.plan) &&
+		(displayed.credentialBinding === undefined || displayed.credentialBinding === checked.credentialBinding) &&
 		String(displayed.fallback ?? []) === String(checked.fallback ?? [])
 	);
 }
@@ -281,14 +282,15 @@ export class ModelFamilySelectorComponent extends Container {
 	}
 
 	#assignmentDetails(id: ModelFamilyId, review: ModelFamilyReview): string[] {
-		const { tierLabels } = getModelFamilyDefinition(id);
+		const { alternativeLabel, tierEfforts, tierLabels } = getModelFamilyDefinition(id);
 		const assignment = (
 			tier: (typeof MODEL_FAMILY_TIERS)[number] | "plan",
 			model: NonNullable<ModelFamilyReview["plan"]>,
 		) => {
 			const name = tier === "plan" ? "Plan" : (tierLabels?.[tier] ?? tier[0].toUpperCase() + tier.slice(1));
-			const fallback = review.fallback?.includes(tier) ? " · Uses default" : "";
-			return `${name}${fallback} · ${modelSelector(model)} · ${model.api}`;
+			const fallback = review.fallback?.includes(tier) ? ` · ${alternativeLabel ?? "Uses default"}` : "";
+			const effort = tierEfforts ? ` · ${tierEfforts[tier]}` : "";
+			return `${name}${fallback} · ${modelSelector(model)}${effort} · ${model.api}`;
 		};
 		return [
 			...(review.error ? [review.error] : []),
@@ -296,7 +298,8 @@ export class ModelFamilySelectorComponent extends Container {
 				const model = review.models[tier];
 				return model ? [assignment(tier, model)] : [];
 			}),
-			...(review.plan && (!sameModelRoute(review.plan, review.models.frontier) || review.fallback?.includes("plan"))
+			...(review.plan &&
+			(tierEfforts || !sameModelRoute(review.plan, review.models.frontier) || review.fallback?.includes("plan"))
 				? [assignment("plan", review.plan)]
 				: []),
 			...(!review.error ? ["Applies to this conversation and saves as default."] : []),
