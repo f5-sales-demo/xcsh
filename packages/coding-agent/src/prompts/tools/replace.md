@@ -1,11 +1,16 @@
 Performs string replacements in files with fuzzy whitespace matching.
 
 <instruction>
+- Supply `path` in every edit entry, even when all entries target the same file
 - You **MUST** use the smallest edit that uniquely identifies the change
 - If `old_text` not unique, you **MUST** expand to include more context or use `all: true` to replace all occurrences
 - Fuzzy matching handles minor whitespace/indentation differences automatically
 - You **SHOULD** prefer editing existing files over creating new ones
 </instruction>
+
+```json
+{"edits": [{"path": "notes.txt", "old_text": "pending", "new_text": "done"}]}
+```
 
 <output>
 Returns success/failure status. On success, file modified in place with replacement applied. On failure (e.g., `old_text` not found or matches multiple locations without `all: true`), returns error describing issue.

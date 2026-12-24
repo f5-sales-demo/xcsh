@@ -1,6 +1,7 @@
 import { logger } from "@f5-sales-demo/pi-utils";
 import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
+import { inventoryCollectionPath } from "./console-inventory";
 import { inventoryReadPath } from "./http-load-balancer-inventory";
 import { assertDelegatedRequest, type DelegatedTenant } from "./xcsh-delegated-access";
 import { isIamReadPath } from "./xcsh-iam-paths";
@@ -146,6 +147,12 @@ export class XCSHApiClient {
 			this.#timeoutMs,
 			requestId,
 		);
+	}
+
+	/** Read a documented inventory collection bound to this client's access mode. */
+	readConsoleInventory(routeId: string, namespace: string, signal?: AbortSignal) {
+		const path = inventoryCollectionPath(routeId, namespace, this.#delegatedTenant ? "managed_support" : "direct");
+		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
 	}
 
 	/** Internal IAM inventory reads use exact Console API projections. */
@@ -394,7 +401,12 @@ export class XCSHApiClient {
 
 	async readNamespaceInventory(signal?: AbortSignal) {
 		const response = await this.#jsonOnce(NAMESPACE_PATH, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs);
-		if (response.status !== 200) throw new Error(`Namespace inventory is unavailable (HTTP ${response.status}).`);
+		if (response.status !== 200)
+			throw new XCSHApiError(
+				`Namespace inventory is unavailable (HTTP ${response.status}).`,
+				response.status === 401 || response.status === 403 ? "auth" : "server",
+				response.status,
+			);
 		const inventory = parseNamespaceInventory(response.body, this.#delegatedTenant?.tenantId);
 		if (!inventory) throw new Error("Namespace inventory is incomplete or invalid.");
 		return inventory;
@@ -411,7 +423,12 @@ export class XCSHApiClient {
 			this.#timeoutMs,
 		);
 		if (response.status === 404) return undefined;
-		if (response.status !== 200) throw new Error(`Unable to read the namespace (HTTP ${response.status}).`);
+		if (response.status !== 200)
+			throw new XCSHApiError(
+				`Unable to read the namespace (HTTP ${response.status}).`,
+				response.status === 401 || response.status === 403 ? "auth" : "server",
+				response.status,
+			);
 		const namespace = parseNamespaceObject(response.body, name, tenantId);
 		if (!namespace) throw new Error("The API returned an invalid namespace or a different target.");
 		const object = namespaceRecord(response.body);

@@ -12,8 +12,7 @@ import type { CustomMessage } from "./messages";
 import type { SessionEntry } from "./session-manager";
 
 export function inventoryScope(status: ContextStatus | undefined): string | undefined {
-	if (status?.credentialSource !== "context" || !status.activeContextRestoreIdentity || !status.activeContextNamespace)
-		return undefined;
+	if (status?.credentialSource !== "context" || !status.activeContextRestoreIdentity) return undefined;
 	return JSON.stringify([
 		status.activeContextSelector ?? status.activeContextName,
 		status.activeContextRestoreIdentity,
@@ -61,7 +60,10 @@ export function inventoryMessage(content: string, details: InventoryCard | { fai
 	};
 }
 
-export const inventoryReadFailed = (message: CustomMessage) => inventoryRecord(message.details)?.failed === true;
+export const inventoryReadFailed = (message: CustomMessage) => {
+	const details = inventoryRecord(message.details);
+	return details?.failed === true || ["failed", "denied", "missing-scope"].includes(String(details?.state));
+};
 
 type ReadAction = Extract<InventoryAction, { query: InventoryQuery }>;
 

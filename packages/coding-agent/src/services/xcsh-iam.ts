@@ -314,6 +314,20 @@ function availabilityWarning(status: number, failure?: IamReadResult["failure"])
 	return status ? `HTTP ${status}` : "request failed";
 }
 
+export function parseIamInventory(collection: IamCollection, value: unknown, now = Date.now()): Inventory {
+	const collectionRows = fields(value)?.[collection === "groups" ? "user_groups" : "items"];
+	if (!Array.isArray(collectionRows)) return { rows: [], completeness: "unavailable" };
+	const rows = collectionRows.flatMap(item => {
+		const object = fields(item);
+		const name = object && canonicalName(object);
+		return name ? [normalize(collection, object, name, now)] : [];
+	});
+	const errors = fields(value)?.errors;
+	const incomplete =
+		rows.length !== collectionRows.length || (errors != null && (!Array.isArray(errors) || errors.length > 0));
+	return { rows, completeness: incomplete ? "partial" : "complete" };
+}
+
 export async function readIamReport(
 	query: IamQuery,
 	scope: IamScope,
@@ -349,21 +363,11 @@ export async function readIamReport(
 	const inventory = async (collection: IamCollection, inventoryOnly = false): Promise<Inventory> => {
 		const label = iamCollections[collection].label;
 		const value = await request(label, iamListPath(collection, inventoryOnly));
-		const collectionRows = value?.[collection === "groups" ? "user_groups" : "items"];
-		if (!Array.isArray(collectionRows)) {
-			if (value) warn(`${label}: inventory did not contain an array of records.`);
-			return { rows: [], completeness: "unavailable" };
-		}
-		const rows = collectionRows.flatMap(item => {
-			const object = fields(item);
-			const name = object && canonicalName(object);
-			return name ? [normalize(collection, object, name, now)] : [];
-		});
-		const incomplete =
-			rows.length !== collectionRows.length ||
-			(value?.errors != null && (!Array.isArray(value.errors) || value.errors.length > 0));
-		if (incomplete) warn(`${label}: some inventory records are missing or invalid.`);
-		return { rows, completeness: incomplete ? "partial" : "complete" };
+		const result = parseIamInventory(collection, value, now);
+		if (value && result.completeness === "unavailable")
+			warn(`${label}: inventory did not contain an array of records.`);
+		if (result.completeness === "partial") warn(`${label}: some inventory records are missing or invalid.`);
+		return result;
 	};
 
 	if (query.action === "overview") {

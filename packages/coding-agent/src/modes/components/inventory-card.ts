@@ -6,7 +6,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
-import { inventoryFieldLabel } from "../../services/http-load-balancer-fields";
+import { cardColumnLabel } from "../../services/console-inventory";
 import {
 	INVENTORY_PAGE_SIZES,
 	type InventoryCard,
@@ -23,9 +23,12 @@ export function inventoryCount(card: InventoryCard): string {
 
 function inventoryCoverage(card: InventoryCard): string[] {
 	return [
+		...(card.note ? [card.note] : []),
 		...(card.incomplete ? ["Partial coverage. Counts include verified rows only."] : []),
 		...(card.unclassified ? [`${card.unclassified} rows could not be evaluated against the filters.`] : []),
-		...(!card.rows.length && !card.incomplete ? ["No matching HTTP load balancers."] : []),
+		...(!card.state && !card.rows.length && !card.incomplete
+			? [card.query.routeId ? "No matching rows." : "No matching HTTP load balancers."]
+			: []),
 	];
 }
 
@@ -35,23 +38,30 @@ const filterSummary = ({ filters }: InventoryQuery) =>
 		filters.discovery === undefined ? undefined : `API Discovery ${filters.discovery ? "enabled" : "disabled"}`,
 		filters.dns && `DNS ${filters.dns}`,
 		filters.name && `Name contains ${filters.name}`,
+		filters.exactName && `Name is ${filters.exactName}`,
 	]
 		.filter(Boolean)
 		.join(" · ");
 
+const scopeLine = (card: InventoryCard) =>
+	card.query.namespace ? `Tenant ${card.tenant} · Namespace ${card.query.namespace}` : `Tenant ${card.tenant}`;
+
+const fullRows = (card: InventoryCard) =>
+	card.rows.flatMap((row, index) => [
+		"",
+		`Row ${(card.query.page - 1) * card.query.pageSize + index + 1}`,
+		...card.query.columns.map((id, column) => `${cardColumnLabel(card, id)}: ${value(row[column])}`),
+	]);
+
 export function inventoryDetails(card: InventoryCard): string {
 	return [
 		card.breadcrumbs.join(" › "),
-		`Tenant ${card.tenant} · Namespace ${card.query.namespace}`,
+		scopeLine(card),
 		filterSummary(card.query),
-		inventoryCount(card),
+		...(!card.state ? [inventoryCount(card)] : []),
 		...inventoryCoverage(card),
 		...(card.link ? [card.link] : []),
-		...card.rows.flatMap((row, index) => [
-			"",
-			`Row ${(card.query.page - 1) * card.query.pageSize + index + 1}`,
-			...card.query.columns.map((id, column) => `${inventoryFieldLabel(id)}: ${value(row[column])}`),
-		]),
+		...fullRows(card),
 	]
 		.filter((line, i, lines) => line || lines[i + 1]?.startsWith("Row "))
 		.join("\n");
@@ -87,15 +97,17 @@ export class InventoryCardComponent implements Component {
 		const wrap = (text: string) => lines.push(...wrapTextWithAnsi(text, width));
 		wrap(theme.bold(card.title));
 		wrap(theme.fg("muted", card.breadcrumbs.join(" › ")));
-		wrap(`Tenant ${card.tenant} · Namespace ${query.namespace}`);
+		wrap(scopeLine(card));
 		const filters = filterSummary(query);
 		if (filters) wrap(filters);
-		wrap(inventoryCount(card));
+		if (!card.state) wrap(inventoryCount(card));
 		for (const note of inventoryCoverage(card)) wrap(note);
 		lines.push("");
-		if (card.rows.length) {
+		if (card.view === "details") {
+			for (const line of fullRows(card)) wrap(line);
+		} else if (card.rows.length) {
 			const tableTheme: TableTheme = { symbols: getSymbolTheme().table, bold: text => theme.bold(text) };
-			const headers = query.columns.map(inventoryFieldLabel);
+			const headers = query.columns.map(id => cardColumnLabel(card, id));
 			lines.push(
 				...renderTable(
 					headers,
@@ -110,6 +122,7 @@ export class InventoryCardComponent implements Component {
 			const label = truncateToWidth("Open in Console", width);
 			lines.push(`\x1b]8;;${card.link}\x07${theme.fg("accent", label)}\x1b]8;;\x07`);
 		}
+		if (card.state) return lines;
 		let line = "";
 		const action = (label: string, run: () => void) => {
 			const item = truncateToWidth(label, width);
