@@ -57,7 +57,7 @@ it("inspects without network and binds successful reviews to the project and log
 	expect(Object.values(review.models).map(model => model?.id)).toEqual([
 		"gemini-helium",
 		"gemini-4-neon",
-		"gemini-4-carbon",
+		"gemini-4-argon",
 	]);
 	expect(f.requests).toHaveLength(6);
 	const binding = review.credentialBinding;
