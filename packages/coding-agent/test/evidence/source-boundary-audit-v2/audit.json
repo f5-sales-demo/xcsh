@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "f051055a1ef7f170f4e0381e97a3086f1c5e2169",
+  "revision": "5d66bc81a3905c74ef17402dae45da4f366c3da2",
   "fingerprint": "6023f016e100c21c8e99a38f1c43b528511546e2fe17373d0f9b4086fda55be9",
   "counts": {
     "total": 287,
@@ -20133,6 +20133,7 @@
         "packages/coding-agent/test/internal-urls/documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/map-constraints.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
+        "packages/coding-agent/test/linux-self-update.test.ts",
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/marketplace/discovery.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
