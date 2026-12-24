@@ -4,7 +4,7 @@ import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { presentation } from "../extensibility/presentation";
 import { PluginViewComponent } from "../modes/components/plugin-view";
 import { type IamCollection, iamCollections } from "../services/xcsh-iam-paths";
-import type { IamToolReport, IamToolResult } from "./xcsh-iam";
+import { type IamToolReport, type IamToolResult, isIamToolReport } from "./xcsh-iam";
 
 const tables: Record<IamCollection, [string, string][]> = {
 	users: [
@@ -62,7 +62,7 @@ function displayRows(rows: Record<string, unknown>[], entries: [string, string][
 	if (!rows.length) return [];
 	if (width >= Math.max(56, minWidth)) {
 		const values = rows.map(row => Object.fromEntries(entries.map(([key]) => [key, valueText(row[key])])));
-		return [{ ...presentation.table(values, columns), layout: "spans", previewRows: 100 }];
+		return [{ ...presentation.table(values, columns), layout: "spans" }];
 	}
 	return rows.map(row =>
 		presentation.fields(
@@ -82,7 +82,12 @@ function formatAssignments(value: IamToolReport["rows"][number][string]): string
 	);
 }
 
-export function iamReportView(report: IamToolReport, width: number, expanded: boolean): PluginView {
+export function iamReportView(
+	report: IamToolReport,
+	width: number,
+	expanded: boolean,
+	consoleLinks = true,
+): PluginView {
 	const title = report.collection ? iamCollections[report.collection].label : "IAM overview";
 	const { inventory, matched, returned } = report.counts;
 	const count =
@@ -92,7 +97,9 @@ export function iamReportView(report: IamToolReport, width: number, expanded: bo
 				: "Inventory unavailable"
 			: report.lookup === "not-found"
 				? "No matching record"
-				: `${returned} shown · ${matched} matched${inventory !== matched ? ` · ${inventory} in inventory` : ""}`;
+				: returned === matched
+					? `${matched} ${matched === 1 ? "record" : "records"}${inventory !== matched ? ` · ${inventory} in inventory` : ""}`
+					: `${returned} shown · ${matched} matched${inventory !== matched ? ` · ${inventory} in inventory` : ""}`;
 	const warnings = [...report.warnings];
 	if (report.page?.next) warnings.push(`More rows are available on page ${report.page.next}.`);
 	const sections: PluginSection[] = [];
@@ -141,7 +148,7 @@ export function iamReportView(report: IamToolReport, width: number, expanded: bo
 					);
 					sections.push(
 						...displayRows(
-							elements.slice(0, expanded ? undefined : 10),
+							elements,
 							[
 								["name", "Element"],
 								["methods", "Methods"],
@@ -150,13 +157,11 @@ export function iamReportView(report: IamToolReport, width: number, expanded: bo
 							width,
 						),
 					);
-					if (!expanded && elements.length > 10)
-						warnings.push(`${elements.length - 10} more elements in expanded view.`);
 				}
 			}
 		}
 	}
-	if (report.consoleLinks.length) {
+	if (consoleLinks && report.consoleLinks.length) {
 		sections.push({
 			kind: "markdown",
 			text: report.consoleLinks.map(link => `[Open ${link.label} in Console](${link.url})`).join(" · "),
@@ -169,16 +174,27 @@ export function iamReportView(report: IamToolReport, width: number, expanded: bo
 	};
 }
 
+export function formatIamReportText(result: Pick<IamToolResult, "content" | "details">, width: number): string {
+	const report = result.details;
+	if (!isIamToolReport(report)) {
+		const content = result.content[0];
+		return content?.type === "text" ? content.text : "";
+	}
+	const card = new PluginViewComponent(columns => iamReportView(report, columns, false, false), false, true);
+	const links = report.consoleLinks.map(link => `Open ${link.label} in Console: ${link.url}`);
+	return [...card.render(width).map(line => Bun.stripANSI(line).trimEnd()), ...links].join("\n");
+}
+
 export const xcshIamRenderer = {
 	inline: true,
 	mergeCallAndResult: true,
 	renderCall: () => new Text("Reading XC IAM", 0, 0),
 	renderResult(result: IamToolResult, options: RenderResultOptions) {
 		const report = result.details;
-		if (!report) {
+		if (!isIamToolReport(report)) {
 			const content = result.content[0];
 			return new Text(content?.type === "text" ? content.text : "", 0, 0);
 		}
-		return new PluginViewComponent(width => iamReportView(report, width, options.expanded), options.expanded);
+		return new PluginViewComponent(width => iamReportView(report, width, options.expanded), options.expanded, true);
 	},
 };

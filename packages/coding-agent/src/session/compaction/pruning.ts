@@ -4,6 +4,7 @@
 import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import type { ToolResultMessage } from "@f5-sales-demo/pi-ai";
 import type { SessionEntry, SessionMessageEntry } from "../session-manager";
+import { IAM_TOOL } from "../xcsh-iam-intent";
 import { estimateTokens } from "./compaction";
 
 export interface PruneConfig {
@@ -52,7 +53,7 @@ export function pruneToolOutputs(entries: SessionEntry[], config: PruneConfig = 
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i];
 		const message = getToolResultMessage(entry);
-		if (!message) continue;
+		if (!message || message.toolName === IAM_TOOL) continue;
 
 		const tokens = estimateTokens(message as AgentMessage);
 		const isProtected = config.protectedTools.includes(message.toolName);

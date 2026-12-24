@@ -24,6 +24,8 @@ export type StreamFn = (
 /** Analyze host-selected evidence in a single tools-disabled response phase. */
 export interface PreparedAnalysis {
 	instructions: string;
+	/** Mark the response for local transcript handling and use an isolated provider request. */
+	localTranscriptFor?: string;
 	projectContext?: (messages: AgentMessage[], model: Model) => AgentMessage[];
 }
 
@@ -185,6 +187,8 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	/** One host-prepared reply before provider inference on the first turn. */
 	preparedResponse?: () => string | { text: string; preparedAnswerFor: string } | undefined;
 	preparedAnalysis?: PreparedAnalysis;
+	/** Host-owned completion policy for the admitted prepared call, including errors. */
+	preparedToolAnswer?: (result: ToolResultMessage) => string | PreparedAnalysis | undefined;
 	/** Permit explicitly prepared local calls on chat-only routes. */
 	preparedCallsOnChat?: boolean;
 	/** Resolve an allowed, deferred implementation for an already prepared client call. */

@@ -728,6 +728,8 @@ export class ToolExecutionComponent extends Container {
 		const tlsCard = tlsReport && (tlsReport.inventory || hasNamedTlsConfigurationSummary(tlsReport));
 		const iamCard =
 			this.#toolName === "xcsh_iam" && !pending && !this.#incomplete && isIamToolReport(result?.details);
+		if (this.#toolName === "xcsh_iam" && !pending && !this.#incomplete && result?.isError && !iamCard)
+			return toolRenderers.xcsh_iam.renderResult(result, { expanded: false, isPartial: false }, theme).render(width);
 		const view = tlsCard || iamCard ? undefined : this.#pluginDisclosureView(width, false);
 		const context = this.#toolName === "xcsh_context" ? this.#contextDisclosure(false, width)[0] : undefined;
 		const label = this.#disclosureSummary();

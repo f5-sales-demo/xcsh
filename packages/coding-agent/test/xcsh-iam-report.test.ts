@@ -38,22 +38,22 @@ function fixture(data: Record<string, unknown>, statuses: Record<string, number>
 	return { paths, report: (query: IamQuery) => readIamReport(query, scope, read, undefined, now) };
 }
 
-it("filters users by configured access, tenant ownership and status, then pages the matches", async () => {
-	const rows = Array.from({ length: 23 }, (_, index) => ({
+it("filters users by configured access, tenant ownership and status, and returns every match", async () => {
+	const rows = Array.from({ length: 144 }, (_, index) => ({
 		...user,
-		name: `account-${String(index).padStart(2, "0")}@example.test`,
-		disabled: index > 16,
+		name: `account-${String(index).padStart(3, "0")}@example.test`,
+		disabled: index > 116,
 	}));
 	const iam = fixture({ [iamCollections.users.path]: { items: rows } });
 	const result = await iam.report({
 		action: "list",
 		collection: "users",
 		filters: { status: "active", group: "reporters", namespace: "sandbox", role: "report-reader", tenantOwner: true },
-		page: 2,
 	});
-	expect(result.counts).toEqual({ inventory: 23, matched: 17, returned: 7 });
-	expect(result.page).toEqual({ number: 2, size: 10, next: null });
-	expect(result.rows[0]?.name).toBe("account-10@example.test");
+	expect(result.counts).toEqual({ inventory: 144, matched: 117, returned: 117 });
+	expect(result.page).toBeUndefined();
+	expect(result.rows.at(-1)?.name).toBe("account-116@example.test");
+	expect(result.rows[0]?.name).toBe("account-000@example.test");
 	expect(result.rows[0]?.lastLogin).toBe(recent);
 	expect(result.scope).toEqual(scope);
 	expect(result.completeness).toBe("complete");
@@ -308,19 +308,16 @@ it("admits only exact IAM projection paths and compatible filters", () => {
 	).toBeUndefined();
 });
 
-it("returns a continuation after 100 API groups and reads the next page only on a separate call", async () => {
+it("returns all API groups in one read", async () => {
 	const items = Array.from({ length: 230 }, (_, index) => ({
 		name: `synthetic-api-${String(index).padStart(3, "0")}`,
 		get_spec: { elements: [] },
 	}));
 	const path = iamListPath("apiGroups", false);
 	const iam = fixture({ [path]: { items } });
-	const first = await iam.report({ action: "list", collection: "apiGroups", pageSize: 100 });
-	expect(first.counts).toEqual({ inventory: 230, matched: 230, returned: 100 });
-	expect(first.page).toEqual({ number: 1, size: 100, next: 2 });
+	const result = await iam.report({ action: "list", collection: "apiGroups" });
+	expect(result.counts).toEqual({ inventory: 230, matched: 230, returned: 230 });
+	expect(result.page).toBeUndefined();
+	expect(result.rows.at(-1)?.name).toBe("synthetic-api-229");
 	expect(iam.paths).toEqual([path]);
-	const next = await iam.report({ action: "list", collection: "apiGroups", pageSize: 100, page: first.page!.next! });
-	expect(next.rows[0]?.name).toBe("synthetic-api-100");
-	expect(next.page?.next).toBe(3);
-	expect(iam.paths).toEqual([path, path]);
 });
