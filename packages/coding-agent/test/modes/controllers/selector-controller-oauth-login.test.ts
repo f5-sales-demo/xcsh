@@ -902,7 +902,7 @@ describe("SelectorController ChatGPT device login", () => {
 					initializeModelFamily: vi.fn(async () => undefined),
 					applyModelFamily,
 					modelRegistry: {
-						authStorage: { login },
+						authStorage: { login, hasOAuth: () => true },
 						refreshProvider: vi.fn(async () => undefined),
 						getAvailable: () => [model],
 						getLiteLLMAnthropicMessagesRoute: () => undefined,
@@ -912,6 +912,8 @@ describe("SelectorController ChatGPT device login", () => {
 							configured: provider === "openai-codex",
 							selectable: provider === "openai-codex",
 							credentialSource: "stored-oauth",
+							status: "connected",
+							catalogFreshness: "fresh",
 						}),
 						getApiKey: vi.fn(async () => "synthetic-entitlement"),
 					},
@@ -1107,4 +1109,118 @@ it("cancels an in-flight browser wait through the provider abort signal", async 
 	expect(login.mock.calls[0][1].signal.aborted).toBe(true);
 	expect(showStatus).toHaveBeenCalledWith("Login cancelled.");
 	expect(setModel).not.toHaveBeenCalled();
+});
+
+describe("/model provider recovery", () => {
+	for (const outcome of ["cancelled", "failed", "connected", "conversation changed"] as const) {
+		it(`preserves picker state and the conversation when ChatGPT sign-in is ${outcome}`, async () => {
+			const model = {
+				...getBundledModel("anthropic", "claude-sonnet-4-5")!,
+				id: "gpt-6-sol",
+				provider: "openai-codex",
+				api: "openai-codex-responses",
+			} satisfies Model;
+			const settings = Settings.isolated({ modelProviderAllowlist: ["openai-codex"] });
+			let authenticated = false;
+			const login = vi.fn(async (_provider: string) => {
+				if (outcome === "failed") throw new Error("Synthetic sign-in failure");
+				authenticated = true;
+			});
+			const catalog = Promise.withResolvers<void>();
+			const refreshProvider = vi.fn(async (_provider: string) => {
+				if (outcome === "conversation changed") await catalog.promise;
+			});
+			const initializeModelFamily = vi.fn();
+			const applyModelFamily = vi.fn(async () => {});
+			const scheduleModelSelection = vi.fn(async (apply: () => Promise<void>) => apply());
+			const onFinish = vi.fn();
+			const editor = { render: () => ["replacement editor"] };
+			const editorContainer = {
+				children: [] as Array<{ handleInput?(key: string): void; render(width: number): string[] }>,
+				clear() {
+					this.children = [];
+				},
+				addChild(child: (typeof this.children)[number]) {
+					this.children.push(child);
+				},
+			};
+			const session = {
+				sessionId: "original",
+				scopedModels: [],
+				initializeModelFamily,
+				applyModelFamily,
+				scheduleModelSelection,
+				getModelPickerStatus: () => ({
+					savedFamily: "abliteration/abliteration",
+					family: "abliteration/abliteration",
+				}),
+				modelRegistry: {
+					authStorage: { login, hasOAuth: () => authenticated },
+					getProviderAccessState: (provider: string) => ({
+						provider,
+						configured: authenticated,
+						selectable: authenticated,
+						credentialSource: authenticated ? "stored-oauth" : undefined,
+						status: authenticated ? "connected" : "unconfigured",
+						catalogFreshness: authenticated ? "fresh" : "none",
+					}),
+					getProviderDiscoveryState: () => ({ status: "ok", stale: false, models: [model.id] }),
+					getLiteLLMAnthropicMessagesRoute: () => undefined,
+					getAvailable: () => [model],
+					getApiKey: vi.fn(async () => "synthetic"),
+					refreshProvider,
+				},
+			};
+			const ctx = {
+				settings,
+				session,
+				editor,
+				editorContainer,
+				oauthManualInput: new OAuthManualInputManager(),
+				ui: { requestRender: vi.fn(), setFocus: vi.fn(), terminal: { rows: 24, columns: 80 } },
+				statusLine: { invalidate: vi.fn() },
+				updateEditorBorderColor: vi.fn(),
+				setHookStatus: vi.fn(),
+				showStatus: vi.fn(),
+				showError: vi.fn(),
+				showHookCustom: confirmReviewedAction,
+			};
+			const controller = new SelectorController(ctx as unknown as InteractiveModeContext);
+			const screen = () => renderVisible(editorContainer.children, 80);
+			const key = (data: string) => editorContainer.children[0]?.handleInput?.(data);
+			await controller.showModelSetup("/model", onFinish);
+			key("chatgpt");
+			expect(screen()).toContain("ChatGPT Plus/Pro · Login Required");
+			expect(refreshProvider).not.toHaveBeenCalled();
+			key("\r");
+			expect(screen()).toContain("Sign in to ChatGPT");
+			key(outcome === "cancelled" ? "\x1b" : "\r");
+			await Bun.sleep(0);
+			if (outcome === "conversation changed") {
+				expect(refreshProvider).toHaveBeenCalledWith("openai-codex", "online");
+				session.sessionId = "replacement";
+				editorContainer.clear();
+				editorContainer.addChild(editor);
+				catalog.resolve();
+				await Bun.sleep(0);
+				expect(screen()).toBe("replacement editor");
+			} else {
+				expect(screen()).toContain("Search families: chatgpt");
+				expect(screen()).toContain("Current and default · Abliteration");
+				expect(screen()).toContain(outcome === "connected" ? "Enter: apply and save" : "Login Required");
+			}
+			if (outcome === "cancelled") expect(login).not.toHaveBeenCalled();
+			else expect(login).toHaveBeenCalledTimes(1);
+			expect(onFinish).not.toHaveBeenCalled();
+			expect(initializeModelFamily).not.toHaveBeenCalled();
+			expect(scheduleModelSelection).not.toHaveBeenCalled();
+			expect(applyModelFamily).not.toHaveBeenCalled();
+			if (outcome === "connected") {
+				key("\r");
+				await Bun.sleep(0);
+				expect(applyModelFamily).toHaveBeenCalledTimes(1);
+				expect(onFinish).toHaveBeenCalledTimes(1);
+			}
+		});
+	}
 });

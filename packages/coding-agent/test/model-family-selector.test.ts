@@ -1,12 +1,15 @@
 import { beforeAll, expect, test, vi } from "bun:test";
 import { getBundledModel } from "@f5-sales-demo/pi-ai";
+import { parseSgrMouse, setKittyProtocolActive } from "@f5-sales-demo/pi-tui";
 import type { ModelRegistry, ProviderAccessState } from "../src/config/model-registry";
 import { ModelFamilySelectorComponent } from "../src/modes/components/model-family-selector";
 import { initTheme } from "../src/modes/theme/theme";
 import {
 	inspectModelFamily,
+	inspectModelFamilyPicker,
 	listModelFamilyProviders,
 	type ModelFamilyId,
+	type ModelFamilyPickerState,
 	type ModelFamilyReview,
 } from "../src/routing/model-families";
 
@@ -39,7 +42,7 @@ function setup(
 			}),
 		},
 		[],
-	);
+	).filter(provider => configured.includes(provider.id));
 	const inspect = vi.fn((id: ModelFamilyId): ModelFamilyReview => {
 		if (id === "openai-codex/openai") return { ...ordinary, fallback: ["utility"] };
 		const model = { ...sol, id, provider: "fixture" };
@@ -50,14 +53,15 @@ function setup(
 	const onCancel = vi.fn();
 	const onLogin = vi.fn();
 	const refresh = vi.fn(async () => {});
+	const recovery = vi.fn((_id: ModelFamilyId): ModelFamilyPickerState["recovery"] => undefined);
 	const selector = new ModelFamilySelectorComponent(
-		{ terminal: { rows } as never, requestRender: vi.fn() },
+		{ terminal: { rows, columns: width } as never, requestRender: vi.fn() },
 		{
 			providers: () => providers,
 			initialProvider,
 			scope,
 			getStatus: () => ({ savedFamily: "none", launchModel: false, pending: false, fastMode: false }),
-			inspect,
+			inspect: id => ({ review: inspect(id), recovery: recovery(id) }),
 			prepare,
 			apply,
 			refresh,
@@ -74,6 +78,7 @@ function setup(
 		refresh,
 		onCancel,
 		onLogin,
+		recovery,
 	};
 }
 
@@ -154,9 +159,11 @@ test("verification failure stays inline and refresh and login are separate actio
 test("unqualified Abliteration and restricted --models scope cannot apply", () => {
 	const h = setup(["abliteration"], { initialProvider: "abliteration" });
 	h.inspect.mockReturnValue({ models: {}, error: "A fresh Abliteration project catalog is unavailable." });
-	expect(h.render()).toContain("Abliteration · Unavailable");
+	h.recovery.mockReturnValue({ kind: "refresh", provider: "abliteration" });
+	expect(h.render()).toContain("Abliteration · Refresh catalog");
 	expect(h.render()).toContain("fresh Abliteration project catalog");
 	h.selector.handleInput(enter);
+	expect(h.refresh).toHaveBeenCalledWith("abliteration/abliteration");
 	expect(h.prepare).not.toHaveBeenCalled();
 
 	const restricted = setup(["litellm"], { scope: ["fixture/only"] });
@@ -193,4 +200,144 @@ test("cached LiteLLM details exclude unqualified models without discovery or aut
 	expect(review.models.balanced?.id).toBe("gpt-6-terra");
 	expect(registry.getApiKey).not.toHaveBeenCalled();
 	expect(registry.refreshProvider).not.toHaveBeenCalled();
+});
+
+test("groups render headings only for multiple matching families", () => {
+	const h = setup(["litellm", "openai-codex", "abliteration"], { rows: 40, width: 120 });
+	expect(h.render().match(/ChatGPT Plus\/Pro/g)).toHaveLength(1);
+	expect(h.render().match(/Abliteration/g)).toHaveLength(1);
+	expect(h.render()).toMatch(/│\s+LiteLLM\s+│/);
+	h.selector.handleInput("openai");
+	expect(h.render()).not.toMatch(/│\s+LiteLLM\s+│/);
+	expect(h.render()).toContain("ChatGPT Plus/Pro");
+	expect(h.render()).toMatch(/│\s+❯ OpenAI\s+│/);
+});
+
+test("a blocked ChatGPT row opens its setup from Enter and a rendered mouse click", () => {
+	for (const keyboard of [true, false]) {
+		const h = setup(["litellm", "openai-codex"], { rows: 14, width: 36 });
+		h.inspect.mockImplementation(id =>
+			id === "openai-codex/openai" ? { models: {}, error: "Sign in or update the connection." } : ordinary,
+		);
+		h.recovery.mockImplementation(id =>
+			id === "openai-codex/openai" ? { kind: "login", provider: "openai-codex" } : undefined,
+		);
+		h.selector.handleInput("chatgpt");
+		const lines = h.render().split("\n");
+		const row = lines.findIndex(line => line.includes("Login Required"));
+		expect(row).toBeGreaterThan(-1);
+		expect(lines.join("\n")).toContain("Enter: sign in");
+		expect(lines.join("\n")).not.toContain("No qualified route");
+		for (const [button, end] of [
+			[0, "m"],
+			[32, "M"],
+			[64, "M"],
+		] as const) {
+			const ignored = parseSgrMouse(`\x1b[<${button};5;${row + 1}${end}`)!;
+			h.selector.routeMouse(ignored, row, 4);
+		}
+		setKittyProtocolActive(true);
+		try {
+			h.selector.handleInput("\x1b[13;1:2u");
+		} finally {
+			setKittyProtocolActive(false);
+		}
+		expect(h.onLogin).not.toHaveBeenCalled();
+		if (keyboard) h.selector.handleInput(enter);
+		else h.selector.routeMouse(parseSgrMouse(`\x1b[<0;5;${row + 1}M`)!, row, 4);
+		expect(h.onLogin).toHaveBeenCalledTimes(1);
+		expect(h.onLogin).toHaveBeenCalledWith(
+			{ query: "chatgpt", cursor: 7, family: "openai-codex/openai" },
+			"openai-codex",
+		);
+		expect(h.prepare).not.toHaveBeenCalled();
+		expect(h.refresh).not.toHaveBeenCalled();
+		expect(h.apply).not.toHaveBeenCalled();
+	}
+});
+
+test("clicking a ready family highlights it and only a fresh Enter after rendering can apply", async () => {
+	const h = setup(["litellm"], { rows: 32 });
+	const row = h
+		.render()
+		.split("\n")
+		.findIndex(line => /│\s+OpenAI\s+│/.test(line));
+	expect(row).toBeGreaterThan(-1);
+	h.selector.routeMouse(parseSgrMouse(`\x1b[<0;5;${row + 1}M`)!, row, 4);
+	h.selector.handleInput(enter);
+	expect(h.prepare).not.toHaveBeenCalled();
+	expect(h.render()).toContain("fixture/litellm/openai");
+	h.selector.handleInput(enter);
+	await Bun.sleep(0);
+	expect(h.apply).toHaveBeenCalledWith("litellm/openai", h.inspect("litellm/openai"));
+});
+
+test("refresh runs once for the selected provider and keeps partial assignments", async () => {
+	const h = setup(["abliteration"], { rows: 32 });
+	h.inspect.mockReturnValue({ models: { utility: sol }, error: "The catalog is missing the default assignment." });
+	h.recovery.mockReturnValue({ kind: "unqualified", provider: "abliteration" });
+	const pending = Promise.withResolvers<void>();
+	h.refresh.mockReturnValue(pending.promise);
+	const row = h
+		.render()
+		.split("\n")
+		.findIndex(line => line.includes("No approved route"));
+	expect(row).toBeGreaterThan(-1);
+	expect(h.render()).toContain("Utility · ");
+	expect(h.render()).not.toContain("No qualified route");
+	h.selector.handleInput(enter);
+	h.selector.routeMouse(parseSgrMouse(`\x1b[<0;5;${row + 1}M`)!, row, 4);
+	h.selector.handleInput(enter);
+	expect(h.refresh).toHaveBeenCalledTimes(1);
+	expect(h.refresh).toHaveBeenCalledWith("abliteration/abliteration");
+	expect(h.prepare).not.toHaveBeenCalled();
+	expect(h.apply).not.toHaveBeenCalled();
+	pending.resolve();
+	await Bun.sleep(0);
+	expect(h.render()).toContain("No approved route");
+});
+
+test("picker diagnosis distinguishes credentials, catalog states and a fresh unqualified subscription", () => {
+	const access: ProviderAccessState = {
+		provider: "openai-codex",
+		status: "unconfigured",
+		configured: false,
+		selectable: false,
+		catalogFreshness: "none",
+	};
+	const getAvailable = vi.fn(() => []);
+	const hasOAuth = vi.fn(() => false);
+	const refreshProvider = vi.fn();
+	const registry = {
+		getProviderAccessState: () => access,
+		getProviderDiscoveryState: () => ({ status: "ok", stale: false, models: [] }),
+		getLiteLLMAnthropicMessagesRoute: () => undefined,
+		getAvailable,
+		authStorage: { hasOAuth },
+		refreshProvider,
+	};
+	const inspect = () => inspectModelFamilyPicker(registry as unknown as ModelRegistry, "openai-codex/openai");
+	expect(listModelFamilyProviders(registry, ["abliteration"]).map(group => group.id)).toEqual([
+		"litellm",
+		"openai-codex",
+	]);
+	expect(inspect().recovery?.kind).toBe("login");
+	Object.assign(access, { configured: true, status: "connected", credentialSource: "stored-oauth" });
+	expect(inspect().recovery?.kind).toBe("login");
+	hasOAuth.mockReturnValue(true);
+	access.status = "reauth-required";
+	expect(inspect().recovery?.kind).toBe("login");
+	access.status = "checking";
+	expect(inspect().recovery?.kind).toBe("checking");
+	access.status = "configured-unverified";
+	expect(inspect().recovery?.kind).toBe("refresh");
+	access.status = "unreachable";
+	access.catalogFreshness = "stale";
+	expect(inspect().recovery?.kind).toBe("refresh");
+	expect(getAvailable).not.toHaveBeenCalled();
+	access.status = "connected";
+	access.catalogFreshness = "fresh";
+	expect(inspect().recovery?.kind).toBe("unqualified");
+	expect(inspect().review.error).toContain("missing the approved OpenAI default");
+	expect(refreshProvider).not.toHaveBeenCalled();
 });

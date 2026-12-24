@@ -518,3 +518,28 @@ describe("OAuthSelectorComponent provider search", () => {
 		expect(rendered).toContain("Search providers: antigravity");
 	});
 });
+
+it("uses reconnect as the primary action when stored ChatGPT credentials were rejected", () => {
+	const onChooseModel = vi.fn();
+	const { selector, onSelect } = createSelector("login", true, {
+		initialProvider: "openai-codex",
+		canChooseModel: () => true,
+		onChooseModel,
+		getAccessState: provider => ({
+			provider,
+			configured: true,
+			credentialSource: "stored-oauth",
+			status: "reauth-required",
+			catalogFreshness: "stale",
+			selectable: false,
+		}),
+	});
+	const wide = renderText(selector);
+	const narrow = Bun.stripANSI(selector.render(40).join("\n"));
+	expect(wide.match(/Sign-in required/g)?.length).toBeGreaterThan(0);
+	expect(wide).toContain("Enter: reconnect");
+	expect(narrow).toContain("Enter: reconnect");
+	selector.handleInput("\r");
+	expect(onSelect).toHaveBeenCalledWith("openai-codex");
+	expect(onChooseModel).not.toHaveBeenCalled();
+});

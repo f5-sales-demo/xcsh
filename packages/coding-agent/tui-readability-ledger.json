@@ -16,6 +16,25 @@
   ],
   "entries": [
     {
+      "id": "session-picker-recovery-error",
+      "surface": "/resume archive and restore recovery",
+      "source": "packages/coding-agent/src/modes/components/session-selector.ts",
+      "sinks": [
+        "truncateToWidth"
+      ],
+      "category": "prose",
+      "policy": "wrap",
+      "reproductionWidth": 36,
+      "fixture": "Open /resume in a 36-column pane and inject a long archive or restore error. The error replaces the search label and the clipped guidance has no detail view.",
+      "status": "finding-open",
+      "issue": "#6523",
+      "tests": [
+        "packages/coding-agent/test/modes/components/session-selector-readability.test.ts"
+      ],
+      "terminalUat": "Source review only. Follow-up covers complete error text and visible retry guidance.",
+      "mergedPr": "pending"
+    },
+    {
       "id": "context-picker-4754",
       "surface": "tenant selection and guided saved context drafts",
       "source": "packages/coding-agent/src/modes/components/context-picker.ts",
