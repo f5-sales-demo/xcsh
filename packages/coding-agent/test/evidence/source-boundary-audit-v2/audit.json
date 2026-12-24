@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "e0dcab3cbaf071823be31312e44bd3a469489768",
+  "revision": "845f651e8a363cc5a86cf545f9e8023226f97f95",
   "fingerprint": "7b8c8c6fa3378b23be28139ab912f864f84bfb0a906166cf88fcc62f396df069",
   "counts": {
     "total": 290,
@@ -17431,6 +17431,7 @@
         "packages/coding-agent/test/plugin-presentation.test.ts",
         "packages/coding-agent/test/presentation-helpers.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
+        "packages/coding-agent/test/prompt-format.test.ts",
         "packages/coding-agent/test/regression-guard.test.ts",
         "packages/coding-agent/test/remote-control/active-owner.test.ts",
         "packages/coding-agent/test/remote-control/command-exec.test.ts",

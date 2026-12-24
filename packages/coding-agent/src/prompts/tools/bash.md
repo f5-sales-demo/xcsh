@@ -63,7 +63,7 @@ This exception applies only to the requested operation.
 <!-- markdownlint-enable MD055 MD056 -->
 |`ls dir/`|`read(path="dir/")`|
 |`cat <<'EOF' > file`|`write(path="file", content="…")`|
-|`sed -i 's/old/new/' file`|`edit(path="file", edits=[…])`|
+|`sed -i 's/old/new/' file`|`edit(edits=[{path:"file", …}])`|
 
 <!-- markdownlint-disable MD055 MD056 -->
 {{#if hasAstEdit}}|`sed -i 's/oldFn(/newFn(/' src/*.ts`|`ast_edit({ops:[{pat:"oldFn($$$A)", out:"newFn($$$A)"}], path:"src/"})`|{{/if}}
