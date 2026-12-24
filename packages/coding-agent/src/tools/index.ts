@@ -141,6 +141,9 @@ export interface ToolSession {
 	cwd: string;
 	/** Resolve and admit the actual filesystem target of a tenant Read. */
 	resolveTenantReadPath?: (absolutePath: string) => string;
+	getTenantFilesystemFence?: (
+		extras?: import("../sandbox/session-fence").SessionFenceExtras,
+	) => import("../sandbox/containment").ContainmentFence | undefined;
 	/** Whether UI is available */
 	hasUI: boolean;
 	/** Skip Python kernel availability check and warmup */
