@@ -15,7 +15,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -33,7 +33,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -51,7 +51,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -69,7 +69,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -87,7 +87,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -105,7 +105,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -123,7 +123,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -141,7 +141,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -527,7 +527,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -545,7 +545,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -563,7 +563,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -581,7 +581,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -599,7 +599,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -617,7 +617,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -635,7 +635,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -653,7 +653,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -671,7 +671,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -689,7 +689,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -707,7 +707,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -725,7 +725,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -743,7 +743,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -761,7 +761,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -779,7 +779,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -797,7 +797,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -815,7 +815,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -833,7 +833,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -869,7 +869,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         }
       ]
@@ -931,7 +931,7 @@
         },
         {
           "prompt": "What's left?",
-          "expect": "remaining",
+          "expect": "status",
           "wire": "none"
         },
         {

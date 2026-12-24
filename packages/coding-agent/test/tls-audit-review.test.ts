@@ -8,11 +8,12 @@ import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-st
 import * as natives from "@f5-sales-demo/pi-natives";
 import { Settings } from "../src/config/settings";
 import { createAgentSessionFixture } from "../src/sdk";
-import { requestsTlsAuditReview } from "../src/services/tls-audit-review";
+import { prepareTlsAuditStatus, requestsTlsAuditReview } from "../src/services/tls-audit-review";
+import { preparedTlsAuditArguments } from "../src/services/tls-audit-target";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { auditSummaryText } from "../src/tools/tls-audit";
-import { report, targets } from "./fixtures/tls-readiness-report";
+import { namedReport, report, targets } from "./fixtures/tls-readiness-report";
 
 function assistant(
 	model: Model,
@@ -173,9 +174,34 @@ for (const capability of ["agent", "chat"] as const) {
 				"call_other",
 			);
 			manager.appendContextChange("example-corp", "example-corp", "demo-app");
+			appendAudit(namedReport, "call_named");
+			session.agent.replaceMessages(manager.buildSessionContext().messages);
+			await session.prompt("What remains?");
+			const namedStatus = session.messages.at(-1);
+			expect(requests).toHaveLength(0);
+			expect(namedStatus?.role === "assistant" && namedStatus.content[0]).toMatchObject({
+				type: "text",
+				text: expect.stringContaining("Live TLS"),
+			});
+			expect(JSON.stringify(namedStatus)).toContain("demo-app/edge");
+
 			appendAudit(report, "call_current");
 			manager.appendContextChange("example-corp", "example-corp", "demo-app");
 			session.agent.replaceMessages(manager.buildSessionContext().messages);
+			for (const prompt of ["What remains?", "What’s left?"]) {
+				await session.prompt(prompt);
+				expect(requests).toHaveLength(0);
+				const status = JSON.stringify(session.messages.at(-1));
+				for (const value of ["demo-app", "Pending: 1", "Unresolved: 1"]) expect(status).toContain(value);
+				expect(status).not.toContain("PQC readiness by load balancer");
+				session.agent.replaceMessages(manager.buildSessionContext().messages);
+			}
+			expect(session.messages.filter(message => message.role === "toolResult")).toHaveLength(4);
+			await manager.flush();
+			const restored = await SessionManager.open(manager.getSessionFile()!);
+			const savedBranch = restored.getBranch();
+			expect(prepareTlsAuditStatus("What remains?", savedBranch, report.configurationScope)).toContain("Pending: 1");
+			expect(preparedTlsAuditArguments("Continue.", savedBranch, "demo-app")).toEqual({ inventory: "continue" });
 			const question = "Review the conversation and explain the recorded findings.";
 			await session.prompt(question);
 			expect(requests).toHaveLength(1);
@@ -183,8 +209,12 @@ for (const capability of ["agent", "chat"] as const) {
 			expect(context.tools).toBeUndefined();
 			expect(context.systemPrompt).toContain("Describe HTTP status as application behavior");
 			expect(context.messages.at(-1)?.role).toBe("user");
-			const result = context.messages.find(message => message.role === "toolResult");
-			expect(result?.toolCallId).toBe(capability === "agent" ? "call_current" : undefined);
+			const result = context.messages.find(
+				message => message.role === "toolResult" && message.toolCallId === "call_current",
+			);
+			expect(result?.role === "toolResult" ? result.toolCallId : undefined).toBe(
+				capability === "agent" ? "call_current" : undefined,
+			);
 			const provided = JSON.stringify(capability === "agent" ? result?.content : context.messages);
 			for (const target of targets) expect(provided).toContain(new URL(target.endpoint).hostname);
 			for (const value of ["HTTP 400", "HTTP 404", "Unresolved", "Pending", "Namespace demo-app"])
@@ -217,6 +247,19 @@ for (const capability of ["agent", "chat"] as const) {
 			await session.prompt("Verify the conversation.");
 			expect(requests).toHaveLength(2);
 			expect(JSON.stringify(session.messages.at(-1))).toContain("no recorded TLS audit evidence");
+
+			manager.appendContextChange("example-corp", "example-corp", "demo-app");
+			appendAudit(namedReport, "call_before_switch");
+			manager.appendContextChange("example-corp", "example-corp", "demo-app-2");
+			session.agent.replaceMessages(manager.buildSessionContext().messages);
+			await session.prompt("What remains?");
+			expect(requests).toHaveLength(2);
+			expect(JSON.stringify(session.messages.at(-1))).toContain("no applicable saved TLS audit");
+			expect(JSON.stringify(session.messages.at(-1))).not.toContain("demo-app/edge");
+
+			manager.appendMessage({ role: "user", content: "Discuss the release schedule.", timestamp: Date.now() });
+			manager.appendMessage(assistant(model, [{ type: "text", text: "Release work is pending." }], "stop"));
+			expect(prepareTlsAuditStatus("What remains?", manager.getBranch(), report.configurationScope)).toBeUndefined();
 
 			expect(fetch).not.toHaveBeenCalled();
 			expect(resolve).not.toHaveBeenCalled();

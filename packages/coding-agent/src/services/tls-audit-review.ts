@@ -4,6 +4,8 @@ import type { AssistantMessage, ToolResultMessage } from "@f5-sales-demo/pi-ai";
 import type { SessionEntry } from "../session/session-manager";
 import { auditSummaryText, TLS_AUDIT_NAME, tlsAuditReport } from "../tools/tls-audit";
 import type { TlsAuditReport } from "./tls-audit";
+import { inventoryResourceVerdict } from "./tls-audit-inventory";
+import { precedingTlsTurnEntries } from "./tls-audit-target";
 import type { XcshRequestScope } from "./xcsh-request-scope";
 
 export function requestsTlsAuditReview(question: string): boolean {
@@ -45,10 +47,7 @@ function reviewReport(message: ToolResultMessage, scope: XcshRequestScope | unde
 	return report;
 }
 
-export function prepareTlsAuditReview(
-	branch: readonly SessionEntry[],
-	scope: XcshRequestScope | undefined,
-): PreparedAnalysis | undefined {
+function contextBoundary(branch: readonly SessionEntry[]): number {
 	let boundary = branch.findLastIndex(entry => entry.type === "context_change");
 	const current = branch[boundary];
 	if (current?.type === "context_change") {
@@ -67,6 +66,68 @@ export function prepareTlsAuditReview(
 			boundary = index;
 		}
 	}
+	return boundary;
+}
+
+export function prepareTlsAuditStatus(
+	question: string,
+	branch: readonly SessionEntry[],
+	scope: XcshRequestScope | undefined,
+): string | undefined {
+	if (!/^(?:please )?(?:what remains|what(?:['’]s| is) left)[.!? ]*$/i.test(question.trim())) return;
+	const boundary = contextBoundary(branch);
+	for (const [index, entry] of precedingTlsTurnEntries(branch)) {
+		if (entry.type !== "message" || entry.message.role !== "toolResult") continue;
+		if (entry.message.toolName !== TLS_AUDIT_NAME) return;
+		const report = index > boundary ? reviewReport(entry.message, scope) : undefined;
+		if (!report) return "There is no applicable saved TLS audit in the current XC context. No new checks ran.";
+		return tlsAuditStatus(report);
+	}
+}
+
+function tlsAuditStatus(report: TlsAuditReport): string {
+	const live = report.reusedListenerEvidence?.observations ?? report.live;
+	const pending = report.inventoryBatch?.remaining.length ?? report.listenerBatch?.remaining.length ?? 0;
+	let unchecked = 0;
+	let unresolved = live.filter(row => row.coverage !== "observed").length;
+	const notes: string[] = [];
+	const inventory = report.inventory;
+	if (inventory) {
+		const results = inventory.entries.map(entry => inventoryResourceVerdict(entry, live, report.inventoryBatch));
+		const authorities = results.flatMap(result => result.authorities);
+		unchecked = authorities.filter(row => row.state === "Not checked").length;
+		unresolved = authorities.filter(
+			row => row.state === "Unresolved" || (row.state === "Observed" && row.verdict === "unverified"),
+		).length;
+		if (!live.length && !report.inventoryBatch) notes.push("Live TLS and hybrid PQC remain unchecked.");
+		if (
+			inventory.coverage !== "observed" ||
+			inventory.gaps.length ||
+			inventory.entries.some(entry => entry.gap || entry.gaps?.length)
+		)
+			notes.push("Configuration coverage has gaps.");
+	} else if (report.configuration && !live.length && !report.listenerBatch) {
+		notes.push("Live TLS, hybrid PQC, and HTTPS behavior remain unchecked.");
+		if (report.configuration.coverage !== "observed") notes.push("Configuration coverage is incomplete.");
+	} else if (report.clientTelemetry) {
+		notes.push(report.clientTelemetry.reason);
+	}
+	const counts = [
+		pending && `Pending: ${pending}`,
+		unchecked && `Unchecked: ${unchecked}`,
+		unresolved && `Unresolved: ${unresolved}`,
+	].filter(Boolean);
+	if (counts.length) notes.unshift(`Listener authorities — ${counts.join(" · ")}.`);
+	if (!notes.length) notes.push("The saved audit has no pending or unresolved checks.");
+	const subject = inventory ? `Namespace ${inventory.namespace}` : report.configuration?.target;
+	return [subject ? `${subject} · ${notes.join(" ")}` : notes.join(" "), "No new checks ran."].join(" ");
+}
+
+export function prepareTlsAuditReview(
+	branch: readonly SessionEntry[],
+	scope: XcshRequestScope | undefined,
+): PreparedAnalysis | undefined {
+	const boundary = contextBoundary(branch);
 	const calls = new Map<string, AssistantMessage>();
 	const evidence: { result: ToolResultMessage; call: AssistantMessage; text: string }[] = [];
 	for (const entry of branch.slice(boundary + 1)) {

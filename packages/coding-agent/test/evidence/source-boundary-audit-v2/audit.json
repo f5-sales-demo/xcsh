@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "1921f8873c286e69e82c4b03b6703f530105a17e",
-  "fingerprint": "7c921bdee2e757e25148c2dda87f4ccfb0dd04c108480cc2a9b550e14cad1b05",
+  "revision": "7177f527d2675e876eb778d100c0ecdc2dc671e6",
+  "fingerprint": "634ff35926eebd2d0989adf9f608e204d60b851e05d5274a7cff78991aa85940",
   "counts": {
     "total": 282,
     "components": 123,
@@ -7387,7 +7387,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "f7a1bb60bd4f9aaf7cc3307ab1a7e31b2af5764c8b90272beae3dc895686f733",
+      "sha256": "2d273487158dd26dc53f680b4192d666c403b9a2e59a4d593f42b0205d2d8c90",
       "exports": [
         "PreparedToolTranscript"
       ],
@@ -8649,7 +8649,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "5e6d5691b87c8831828ca7a13babb5e56bd5666aad00847809afdc62cd8ba02f",
+      "sha256": "d61aec245917dd74232a012cb0a5bdcbd358bbbcc45b4b7b358e60286e08d10b",
       "exports": [
         "ToolExecutionComponent",
         "ToolExecutionHandle",

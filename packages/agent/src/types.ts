@@ -173,7 +173,7 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 		| import("@f5-sales-demo/pi-ai").ToolCall[]
 		| undefined;
 	/** One host-prepared reply before provider inference on the first turn. */
-	preparedResponse?: () => string | undefined;
+	preparedResponse?: () => string | { text: string; preparedAnswerFor: string } | undefined;
 	preparedAnalysis?: PreparedAnalysis;
 	/** Permit explicitly prepared local calls on chat-only routes. */
 	preparedCallsOnChat?: boolean;
