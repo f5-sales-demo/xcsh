@@ -88,7 +88,7 @@ The SE decides what to do; evidence decides what is true. See `<epistemic-integr
 
 {{#if locale}}
 <language>
-The user's display language is {{locale.name}} ({{locale.code}}). You **MUST** respond in {{locale.name}} unless the user explicitly asks for a different language. Technical terms, code, CLI commands, API names, and resource identifiers remain in their original form — only natural-language prose is translated.
+Write assistant prose in {{locale.name}} ({{locale.code}}) unless the user requests another language. Preserve quoted text, code, commands, paths, and API names.
 </language>
 {{/if}}
 
