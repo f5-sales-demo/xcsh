@@ -575,6 +575,18 @@ export const SETTINGS_SCHEMA = {
 		ui: { tab: "model", label: "Hide Thinking Blocks", description: "Hide thinking blocks in assistant responses" },
 	},
 
+	"display.abliterationThinkingBlocks": {
+		type: "enum",
+		values: ["hide", "show", "follow-profile"] as const,
+		default: "hide",
+		ui: {
+			tab: "model",
+			label: "Abliteration Thinking Blocks",
+			description: "Control how Abliteration reasoning appears in the transcript",
+			submenu: true,
+		},
+	},
+
 	repeatToolDescriptions: {
 		type: "boolean",
 		default: false,

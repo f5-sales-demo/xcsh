@@ -1,13 +1,22 @@
 import type { AssistantMessage, ImageContent, Usage } from "@f5-sales-demo/pi-ai";
+import { isAbliterationRoute } from "@f5-sales-demo/pi-ai/providers/abliteration";
 import { Container, Image, Markdown, type MarkdownMediaOptions, Spacer, Text } from "@f5-sales-demo/pi-tui";
 import type { MarkdownTranscriptBlock, MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
 import { formatNumber, getProjectDir, logger } from "@f5-sales-demo/pi-utils";
-import { settings } from "../../config/settings";
+import { type Settings, settings } from "../../config/settings";
 import { hasPendingMermaid, mermaidThemeSignature, prerenderMermaid } from "../../modes/theme/mermaid-cache";
 import { getMarkdownTheme, theme } from "../../modes/theme/theme";
 import { resolveImageOptions } from "../../tools/render-utils";
 import { PlanPreviewComponent, splitProposedPlan } from "./plan-preview";
 import { offsetTranscriptRow, safeTranscriptCopy } from "./transcript-selection";
+
+export function shouldHideThinkingBlock(displaySettings: Pick<Settings, "get">, provider?: string): boolean {
+	if (provider && isAbliterationRoute(provider)) {
+		const visibility = displaySettings.get("display.abliterationThinkingBlocks");
+		if (visibility !== "follow-profile") return visibility === "hide";
+	}
+	return displaySettings.get("hideThinkingBlock");
+}
 
 /**
  * Component that renders a complete assistant message
@@ -42,7 +51,7 @@ export class AssistantMessageComponent extends Container {
 
 	constructor(
 		message?: AssistantMessage,
-		private hideThinkingBlock = false,
+		private readonly displaySettings?: Pick<Settings, "get">,
 		private readonly markdownMediaOptions?: MarkdownMediaOptions,
 	) {
 		super();
@@ -61,10 +70,6 @@ export class AssistantMessageComponent extends Container {
 		if (this.#lastMessage) {
 			this.updateContent(this.#lastMessage, this.#streaming);
 		}
-	}
-
-	setHideThinkingBlock(hide: boolean): void {
-		this.hideThinkingBlock = hide;
 	}
 
 	setToolResultImages(toolCallId: string, images: ImageContent[]): void {
@@ -201,11 +206,14 @@ export class AssistantMessageComponent extends Container {
 		// Trigger background mermaid pre-rendering if needed
 		this.#triggerMermaidPrerender(message);
 
-		const hasVisibleContent = message.content.some(
-			c => (c.type === "text" && c.text.trim()) || (c.type === "thinking" && c.thinking.trim()),
-		);
+		const hideThinking = this.displaySettings && shouldHideThinkingBlock(this.displaySettings, message.provider);
+		const lastBlock = message.content.findLast(block => block.type !== "text" || block.text.trim());
+		const showThinkingIndicator = hideThinking && streaming && lastBlock?.type === "thinking";
+		const isVisible = (block: AssistantMessage["content"][number]) =>
+			(block.type === "text" && block.text.trim()) ||
+			(!hideThinking && block.type === "thinking" && block.thinking.trim());
 
-		if (hasVisibleContent) {
+		if (showThinkingIndicator || message.content.some(isVisible)) {
 			this.#contentContainer.addChild(new Spacer(1));
 		}
 
@@ -227,35 +235,23 @@ export class AssistantMessageComponent extends Container {
 						else this.#addProse(block.markdown);
 					}
 				}
-			} else if (content.type === "thinking" && content.thinking.trim()) {
+			} else if (!hideThinking && content.type === "thinking" && content.thinking.trim()) {
+				this.#contentContainer.addChild(
+					new Markdown(content.thinking.trim(), 0, 0, getMarkdownTheme(), {
+						color: (text: string) => theme.fg("thinkingText", text),
+						italic: true,
+					}),
+				);
 				// Add spacing only when another visible assistant content block follows.
 				// This avoids a superfluous blank line before separately-rendered tool execution blocks.
-				const hasVisibleContentAfter = message.content
-					.slice(i + 1)
-					.some(c => (c.type === "text" && c.text.trim()) || (c.type === "thinking" && c.thinking.trim()));
-
-				if (this.hideThinkingBlock) {
-					if (!message.stopReason) {
-						this.#contentContainer.addChild(
-							new Text(theme.italic(theme.fg("thinkingText", "Thinking...")), 0, 0),
-						);
-						if (hasVisibleContentAfter) {
-							this.#contentContainer.addChild(new Spacer(1));
-						}
-					}
-				} else {
-					// Thinking traces in thinkingText color, italic
-					this.#contentContainer.addChild(
-						new Markdown(content.thinking.trim(), 0, 0, getMarkdownTheme(), {
-							color: (text: string) => theme.fg("thinkingText", text),
-							italic: true,
-						}),
-					);
-					if (hasVisibleContentAfter) {
-						this.#contentContainer.addChild(new Spacer(1));
-					}
+				if (message.content.slice(i + 1).some(isVisible)) {
+					this.#contentContainer.addChild(new Spacer(1));
 				}
 			}
+		}
+
+		if (showThinkingIndicator) {
+			this.#contentContainer.addChild(new Text(theme.italic(theme.fg("thinkingText", "Thinking...")), 0, 0));
 		}
 
 		this.#renderToolImages();
@@ -268,11 +264,7 @@ export class AssistantMessageComponent extends Container {
 					message.errorMessage && message.errorMessage !== "Request was aborted"
 						? message.errorMessage
 						: "Operation aborted";
-				if (hasVisibleContent) {
-					this.#contentContainer.addChild(new Spacer(1));
-				} else {
-					this.#contentContainer.addChild(new Spacer(1));
-				}
+				this.#contentContainer.addChild(new Spacer(1));
 				this.#contentContainer.addChild(new Text(theme.fg("warning", abortMessage), 0, 0));
 			} else if (message.stopReason === "error") {
 				const fullError = message.errorMessage || "Unknown error";

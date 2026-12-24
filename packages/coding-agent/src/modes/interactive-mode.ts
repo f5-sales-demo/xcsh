@@ -152,7 +152,6 @@ export class InteractiveMode implements InteractiveModeContext {
 	planModeEnabled = false;
 	planModePaused = false;
 	todoPhases: TodoPhase[] = [];
-	hideThinkingBlock = false;
 	pendingImages: ImageContent[] = [];
 	imageDraft: ImageDraft;
 	compactionQueuedMessages: CompactionQueuedMessage[] = [];
@@ -308,8 +307,6 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.updateEditorTopBorder();
 		};
 		process.stdout.on("resize", this.#resizeHandler);
-
-		this.hideThinkingBlock = settings.get("hideThinkingBlock");
 
 		const builtinCommands = getBuiltinSlashCommandDiscoveryCandidates(
 			TenantSelectionController.for(this),

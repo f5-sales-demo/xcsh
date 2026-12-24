@@ -51,7 +51,6 @@ import { setPreferredImageProvider } from "../../tools";
 import { applyHyperlinkSetting, safeRecoveryUrl } from "../../tui/hyperlink";
 import { setSessionTerminalTitle } from "../../utils/title-generator";
 import { AgentDashboard } from "../components/agent-dashboard";
-import { AssistantMessageComponent } from "../components/assistant-message";
 import { presentAuthLink, presentDeviceCode } from "../components/auth-link-presenter";
 import { CopySelectorComponent } from "../components/copy-selector";
 import { ExtensionDashboard } from "../components/extensions";
@@ -393,6 +392,7 @@ export class SelectorController {
 						thinkingLevel: this.ctx.session.thinkingLevel,
 						availableThemes,
 						cwd: getProjectDir(),
+						settings: this.ctx.settings,
 					},
 					{
 						onChange: (id, value) => this.handleSettingChange(id, value),
@@ -699,16 +699,10 @@ export class SelectorController {
 					}
 				}
 				break;
-			case "hideThinking":
-				this.ctx.hideThinkingBlock = value as boolean;
-				for (const child of this.ctx.chatContainer.children) {
-					const unwrapped = child instanceof GutterBlock ? child.child : child;
-					if (unwrapped instanceof AssistantMessageComponent) {
-						unwrapped.setHideThinkingBlock(value as boolean);
-					}
-				}
-				this.ctx.chatContainer.clear();
-				this.ctx.rebuildChatFromMessages();
+			case "hideThinkingBlock":
+			case "display.abliterationThinkingBlocks":
+				this.ctx.chatContainer.invalidate();
+				this.ctx.ui.requestRender();
 				break;
 			case "theme": {
 				setTheme(value as string, true).then(result => {

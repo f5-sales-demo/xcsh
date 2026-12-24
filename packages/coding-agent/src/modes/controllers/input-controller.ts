@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { OpenAIResponseMedia } from "@f5-sales-demo/pi-ai";
+import { isAbliterationRoute } from "@f5-sales-demo/pi-ai/providers/abliteration";
 import {
 	supportsOpenAIResponseMedia,
 	validateOpenAIResponseMedia,
@@ -8,7 +9,6 @@ import {
 import { type AutocompleteProvider, ChordDispatcher, type SlashCommand } from "@f5-sales-demo/pi-tui";
 import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
 import { settings } from "../../config/settings";
-import { createStreamingAssistantGutter } from "../../modes/components/gutter-block";
 import { createPromptActionAutocompleteProvider } from "../../modes/prompt-action-autocomplete";
 import type { InteractiveModeContext, SubmittedUserInput } from "../../modes/types";
 import { reviewClipboardAction } from "../../modes/utils/clipboard-action";
@@ -28,6 +28,7 @@ import { getEditorCommand, openInEditor } from "../../utils/external-editor";
 import { ensureSupportedImageInput, loadImageInput } from "../../utils/image-loading";
 import { resizeImage } from "../../utils/image-resize";
 import { detachStandardStreamsForBackground } from "../background-terminal";
+import { shouldHideThinkingBlock } from "../components/assistant-message";
 import type { PreparedImageDraft } from "../components/image-draft";
 import { attachmentsOnlyDraft, type ImageDraftSnapshot, mergeImageDrafts } from "../components/image-draft";
 import { filePathsFromPaste, imagePathsFromPaste } from "../components/image-file-input";
@@ -1168,28 +1169,19 @@ export class InputController {
 	}
 
 	toggleThinkingBlockVisibility(): void {
-		this.ctx.hideThinkingBlock = !this.ctx.hideThinkingBlock;
-		settings.set("hideThinkingBlock", this.ctx.hideThinkingBlock);
-
-		// Rebuild chat from session messages
-		this.ctx.chatContainer.clear();
-		this.ctx.rebuildChatFromMessages();
-
-		// If streaming, recreate a fresh gutter (the old one was disposed by clear())
-		if (this.ctx.streamingComponent && this.ctx.streamingMessage) {
-			this.ctx.streamingComponent.setHideThinkingBlock(this.ctx.hideThinkingBlock);
-			this.ctx.streamingComponent.updateContent(this.ctx.streamingMessage);
-			const newGutter = createStreamingAssistantGutter(this.ctx.ui, this.ctx.streamingComponent);
-			// Restore thinking mode if the message has thinking content
-			const hasThinking = this.ctx.streamingMessage.content.some(c => c.type === "thinking" && c.thinking.trim());
-			if (hasThinking) {
-				newGutter.setThinkingMode();
-			}
-			this.ctx.streamingAssistantGutter = newGutter;
-			this.ctx.chatContainer.addChild(newGutter);
+		const { settings, session, chatContainer } = this.ctx;
+		const provider = session.model?.provider;
+		const hide = !shouldHideThinkingBlock(settings, provider);
+		const abliteration = provider !== undefined && isAbliterationRoute(provider);
+		if (abliteration) {
+			settings.set("display.abliterationThinkingBlocks", hide ? "hide" : "show");
+		} else {
+			settings.set("hideThinkingBlock", hide);
 		}
-
-		this.ctx.showStatus(`Thinking blocks: ${this.ctx.hideThinkingBlock ? "hidden" : "visible"}`);
+		chatContainer.invalidate();
+		this.ctx.showStatus(
+			`${abliteration ? "Abliteration thinking blocks" : "Thinking blocks"}: ${hide ? "hidden" : "visible"}`,
+		);
 	}
 
 	#getEditorTerminalPath(): string | null {

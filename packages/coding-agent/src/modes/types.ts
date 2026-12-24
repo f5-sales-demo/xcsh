@@ -99,7 +99,6 @@ export interface InteractiveModeContext {
 	syncPlanModeFromSession(): void;
 	offerPlanReview(planId: string): boolean;
 	setRemoteCollaborationMode(mode: "plan" | "default"): Promise<void>;
-	hideThinkingBlock: boolean;
 	pendingImages: ImageContent[];
 	imageDraft?: import("./components/image-draft").ImageDraft;
 	compactionQueuedMessages: CompactionQueuedMessage[];
