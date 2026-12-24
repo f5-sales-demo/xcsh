@@ -94,6 +94,50 @@ class BuilderCredentialTests(unittest.TestCase):
 
 
 class BuilderBunTests(unittest.TestCase):
+    def test_build_reuses_the_indexes_verified_by_bootstrap(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            def extract(_archive, tree, _identity):
+                (tree / "package.json").write_text('{"packageManager":"bun@1.5.0"}')
+                package = tree / "packages/natives/package.json"
+                package.parent.mkdir(parents=True)
+                package.write_text('{"version":"1.0.0"}')
+
+            with (
+                patch.object(worker, "extract_snapshot", side_effect=extract),
+                patch.object(worker.shutil, "which", return_value="/builder/bin/bun"),
+                patch.object(worker, "run", return_value=b"1.5.0") as run,
+                patch.object(worker, "prepare_runtime"),
+                patch.object(worker, "builder_github_environment", return_value={}),
+                patch("sys.stdout", new_callable=io.StringIO),
+            ):
+                context = worker.prepare_build(
+                    root,
+                    {
+                        "bun": "/builder/bin/bun",
+                        "vertex": {
+                            "clientId": "fixture-client",
+                            "clientSecret": "fixture-secret",
+                        },
+                    },
+                    {
+                        "identity": {
+                            "base_commit": "a" * 40,
+                            "build_id": "20261224T000000Z-123456abcdef",
+                        }
+                    },
+                )
+            bootstrap = next(
+                call
+                for call in run.call_args_list
+                if call.args[0] == ["bash", "scripts/ci-bun-install.sh"]
+            )
+            self.assertEqual(
+                bootstrap.kwargs["env"]["XCSH_DOCUMENTATION_INDEX_MODE"], "prebuilt"
+            )
+            self.assertEqual(context.env["XCSH_DOCUMENTATION_INDEX_MODE"], "prebuilt")
+
     def test_version_mismatch_stops_before_dependency_installation(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
