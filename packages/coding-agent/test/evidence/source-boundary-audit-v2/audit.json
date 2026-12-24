@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "f051055a1ef7f170f4e0381e97a3086f1c5e2169",
-  "fingerprint": "bb876edcaf2a4a353fa8b22d31667b24ed78543a8c2d436f3bef08546e262775",
+  "revision": "91dd8fada5ce18ce7e10f2fdda86ca3762cb95da",
+  "fingerprint": "e79c3c43fbc465db6b723735e5a1d2c018e8023dd1b13d6b699f89cf6cf93b74",
   "counts": {
     "total": 285,
     "components": 125,
@@ -20184,6 +20184,7 @@
         "packages/tui/test/chord-dispatcher.test.ts",
         "packages/tui/test/chord-parser.test.ts",
         "packages/tui/test/editor.test.ts",
+        "packages/tui/test/fullscreen-overlay.test.ts",
         "packages/tui/test/input.test.ts",
         "packages/tui/test/keys.test.ts",
         "packages/tui/test/stdin-buffer.test.ts",
@@ -20680,7 +20681,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "163b5770949971d4d1690068b380f9a4c3df9b89adbc05d2de4f9a9288919870",
+      "sha256": "43dcb3d6cced838b41e5aec2501cfdc2ac962f964f8d6c6f0cfee41e2fe50f76",
       "exports": [
         "CURSOR_MARKER",
         "Component",

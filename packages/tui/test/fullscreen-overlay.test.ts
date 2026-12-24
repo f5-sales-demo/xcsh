@@ -326,3 +326,35 @@ it("repaints when a row above the physical viewport changes after a shrink", asy
 		tui.stop();
 	}
 });
+
+it("keeps clicks and keyboard focus on an inline picker beside an artifact", async () => {
+	const terminal = new RecordingTerminal();
+	const tui = new TUI(terminal);
+	const editor = new Editor(defaultEditorTheme);
+	const picker = new (class extends MouseComponent {
+		readonly inlineMouseTracking = true;
+		keys: string[] = [];
+		handleInput(data: string): void {
+			this.keys.push(data);
+		}
+	})();
+	const sidebar = Object.assign(new MouseComponent(), {
+		width: () => 10,
+		hasMouseCapture: false,
+		leaveMouse() {},
+	});
+	tui.addChild(picker);
+	tui.setInlineSidePane(sidebar, editor);
+	tui.setFocus(picker);
+	tui.start();
+	try {
+		await Bun.sleep(0);
+		terminal.input?.("\x1b[<0;3;1M");
+		terminal.input?.("x");
+		expect(picker.events.map(({ row, col }) => [row, col])).toEqual([[0, 2]]);
+		expect(picker.keys).toEqual(["x"]);
+		expect(editor.getText()).toBe("");
+	} finally {
+		tui.stop();
+	}
+});
