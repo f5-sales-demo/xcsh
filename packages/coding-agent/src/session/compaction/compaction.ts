@@ -35,6 +35,7 @@ import compactionTurnPrefixPrompt from "../../prompts/compaction/compaction-turn
 import compactionUpdateSummaryPrompt from "../../prompts/compaction/compaction-update-summary.md" with { type: "text" };
 import { convertToLlm, createBranchSummaryMessage, createCustomMessage } from "../../session/messages";
 import type { CompactionEntry, SessionEntry } from "../../session/session-manager";
+import { hasLegacyIamResults, IAM_HISTORY_PROJECTION, IAM_MODEL_ACK, IAM_TOOL } from "../xcsh-iam-intent";
 import { requestAnthropicCompaction } from "./anthropic";
 
 import {
@@ -283,6 +284,7 @@ export function estimateTokens(message: AgentMessage): number {
 		}
 		case "assistant": {
 			const assistant = message as AssistantMessage;
+			if (assistant.preparedAnswerFor === IAM_TOOL) return 0;
 			for (const block of assistant.content) {
 				if (block.type === "text") {
 					chars += block.text.length;
@@ -296,6 +298,7 @@ export function estimateTokens(message: AgentMessage): number {
 		}
 		case "hookMessage":
 		case "toolResult": {
+			if (message.role === "toolResult" && message.toolName === IAM_TOOL) return Math.ceil(IAM_MODEL_ACK.length / 4);
 			if (typeof message.content === "string") {
 				chars = message.content.length;
 			} else {
@@ -1128,6 +1131,7 @@ export interface CompactionPreparation {
 	previousSummary?: string;
 	/** Preserved opaque compaction payload from the previous compaction, if any. */
 	previousPreserveData?: Record<string, unknown>;
+	legacyIamHistory?: boolean;
 	/** File operations extracted from messagesToSummarize */
 	fileOps: FileOperations;
 	/** Compaction settions from settings.jsonl	*/
@@ -1151,6 +1155,7 @@ export function prepareCompaction(
 	}
 	const boundaryStart = prevCompactionIndex + 1;
 	const boundaryEnd = pathEntries.length;
+	const legacyIamHistory = hasLegacyIamResults(pathEntries);
 
 	const lastUsage = getLastAssistantUsage(pathEntries);
 	const tokensBefore = lastUsage ? calculateContextTokens(lastUsage) : 0;
@@ -1207,8 +1212,13 @@ export function prepareCompaction(
 	let previousPreserveData: Record<string, unknown> | undefined;
 	if (prevCompactionIndex >= 0) {
 		const prevCompaction = pathEntries[prevCompactionIndex] as CompactionEntry;
-		previousSummary = prevCompaction.summary;
-		previousPreserveData = prevCompaction.preserveData;
+		if (
+			prevCompaction.preserveData?.[IAM_HISTORY_PROJECTION] ||
+			!hasLegacyIamResults(pathEntries.slice(0, prevCompactionIndex))
+		) {
+			previousSummary = prevCompaction.summary;
+			previousPreserveData = prevCompaction.preserveData;
+		}
 	}
 
 	// Extract file operations from messages and previous compaction
@@ -1230,6 +1240,7 @@ export function prepareCompaction(
 		tokensBefore,
 		previousSummary,
 		previousPreserveData,
+		legacyIamHistory,
 		fileOps,
 		settings,
 	};
@@ -1265,9 +1276,11 @@ export async function compact(
 		tokensBefore,
 		previousSummary,
 		previousPreserveData,
+		legacyIamHistory,
 		fileOps,
 		settings,
 	} = preparation;
+	const projectedHistory = legacyIamHistory ? { [IAM_HISTORY_PROJECTION]: 1 } : {};
 	if (settings.anthropicServerEnabled && model.api === "anthropic-messages") {
 		if ((model as Model<"anthropic-messages">).compat?.supportsServerCompaction === false)
 			throw new Error("Anthropic server compaction is unsupported by this route");
@@ -1305,7 +1318,7 @@ export async function compact(
 			firstKeptEntryId,
 			tokensBefore,
 			details: { readFiles, modifiedFiles },
-			preserveData: { ...(previousPreserveData ?? {}), anthropicRemoteCompaction: payload },
+			preserveData: { ...previousPreserveData, ...projectedHistory, anthropicRemoteCompaction: payload },
 		};
 	}
 
@@ -1420,7 +1433,7 @@ export async function compact(
 		firstKeptEntryId,
 		tokensBefore,
 		details: { readFiles, modifiedFiles } as CompactionDetails,
-		preserveData,
+		preserveData: legacyIamHistory ? { ...preserveData, ...projectedHistory } : preserveData,
 	};
 }
 

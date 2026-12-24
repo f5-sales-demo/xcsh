@@ -203,6 +203,8 @@ export interface AgentOptions {
 }
 
 export interface AgentPromptOptions {
+	signal?: AbortSignal;
+	preparedToolAnswer?: AgentLoopConfig["preparedToolAnswer"];
 	preparedAnalysis?: AgentLoopConfig["preparedAnalysis"];
 	preparedCallsOnChat?: AgentLoopConfig["preparedCallsOnChat"];
 	/** Publish a host-prepared reply for this turn when it is still applicable. */
@@ -908,6 +910,7 @@ export class Agent {
 				responseMedia: options?.responseMedia,
 				preparedResponse: options?.preparedResponse,
 				preparedAnalysis: options?.preparedAnalysis,
+				preparedToolAnswer: options?.preparedToolAnswer,
 				preparedCallsOnChat: options?.preparedCallsOnChat,
 				model,
 				reasoning,
@@ -995,9 +998,12 @@ export class Agent {
 		let partial: AgentMessage | null = null;
 
 		try {
+			const signal = options?.signal
+				? AbortSignal.any([options.signal, this.#abortController.signal])
+				: this.#abortController.signal;
 			const stream = messages
-				? agentLoop(messages, context, config, this.#abortController.signal, this.streamFn)
-				: agentLoopContinue(context, config, this.#abortController.signal, this.streamFn);
+				? agentLoop(messages, context, config, signal, this.streamFn)
+				: agentLoopContinue(context, config, signal, this.streamFn);
 
 			for await (const event of stream) {
 				// Update internal state based on events

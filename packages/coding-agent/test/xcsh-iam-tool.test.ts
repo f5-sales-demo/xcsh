@@ -6,7 +6,7 @@ import { initTheme } from "../src/modes/theme/theme";
 import { iamCollections } from "../src/services/xcsh-iam-paths";
 import { wrapToolWithMetaNotice } from "../src/tools/output-meta";
 import { type IamToolReport, XcshIamTool } from "../src/tools/xcsh-iam";
-import { iamReportView } from "../src/tools/xcsh-iam-renderer";
+import { formatIamReportText, iamReportView } from "../src/tools/xcsh-iam-renderer";
 
 const base = "https://fixture.console.ves.volterra.io";
 const token = "fixture-standard-api-token";
@@ -83,6 +83,7 @@ it("sends only authenticated GETs, renders safe metadata and reuses Console list
 			type: "list",
 			url: `${base}/web/workspaces/administration/iam/service_credentials`,
 		});
+		expect(formatIamReportText(result, 120)).toContain("/web/workspaces/administration/iam/service_credentials");
 		expect(JSON.parse(result.content[0]!.type === "text" ? result.content[0]!.text : "{}")).toEqual(report);
 		expect(JSON.stringify(result)).not.toMatch(/fixture-secret-material|fixture-standard-api-token|private_key/);
 		expect(iamReportView(report, 145, false).sections?.[0]?.kind).toBe("table");
@@ -137,11 +138,11 @@ it("discards results from a switched context and rejects invalid actions before 
 	}
 });
 
-it("keeps a large IAM page as one valid model-visible JSON report", async () => {
+it("keeps a large IAM inventory as complete local JSON", async () => {
 	const original = globalThis.fetch;
 	const user_groups = Array.from({ length: 18 }, (_, index) => ({
 		name: `group-${index}`,
-		description: "fixture description ".repeat(175),
+		description: `${"fixture description ".repeat(250)}fixture description end`,
 		sync_mode: "SELF",
 		usernames: [],
 		namespace_roles: [],
@@ -158,7 +159,7 @@ it("keeps a large IAM page as one valid model-visible JSON report", async () => 
 		const tool: AgentTool<XcshIamTool["parameters"], IamToolReport | undefined> = wrapToolWithMetaNotice(setup());
 		const result = await tool.execute(
 			"large-report",
-			{ action: "list", collection: "groups", pageSize: 100 },
+			{ action: "list", collection: "groups" },
 			undefined,
 			undefined,
 			context,
@@ -169,6 +170,7 @@ it("keeps a large IAM page as one valid model-visible JSON report", async () => 
 		expect(Buffer.byteLength(content.text)).toBeGreaterThan(50 * 1024);
 		expect(JSON.parse(content.text)).toEqual(result.details);
 		expect(result.details?.counts.returned).toBe(18);
+		expect(result.details?.rows.at(-1)?.description).toEndWith("fixture description end");
 	} finally {
 		globalThis.fetch = original;
 	}

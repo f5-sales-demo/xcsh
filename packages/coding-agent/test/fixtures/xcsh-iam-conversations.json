@@ -4,7 +4,7 @@
     {
       "id": "users",
       "turns": [
-        {"prompt": "Show me all the users.", "calls": [{"action": "list", "collection": "users", "pageSize": 100}], "pane": ["User ID", "Last Login"]},
+        {"prompt": "Can you show me all the configured users?", "calls": [{"action": "list", "collection": "users"}], "pane": ["User ID", "Last Login"]},
         {"prompt": "Which are tenant owners?", "reuse": true, "calls": [{"action": "list", "collection": "users", "filters": {"tenantOwner": true}}], "pane": ["Users"]},
         {"prompt": "What groups and namespaces does {{owner}} have?", "calls": [{"action": "show", "collection": "users", "name": "{{owner}}"}], "pane": ["Groups", "Namespaces"]}
       ]
@@ -14,7 +14,7 @@
       "turns": [
         {"prompt": "What groups are there?", "calls": [{"action": "list", "collection": "groups"}], "pane": ["Group Name", "Group Description"]},
         {"prompt": "Who is in {{group}}?", "calls": [{"action": "show", "collection": "groups", "name": "{{group}}"}], "pane": ["Members"]},
-        {"prompt": "What roles does that group have in {{namespace}}?", "calls": [], "reuse": true, "answerFields": ["assignments"]}
+        {"prompt": "Show that group again.", "calls": [{"action": "show", "collection": "groups", "name": "{{group}}"}], "reuse": true, "pane": ["Configured Namespace Roles"]}
       ]
     },
     {
@@ -29,7 +29,7 @@
       "id": "credentials",
       "turns": [
         {"prompt": "What service credentials are there?", "calls": [{"action": "list", "collection": "serviceCredentials"}], "pane": ["Credential Email", "Expiry Date"]},
-        {"prompt": "Only the expired ones.", "calls": [{"action": "list", "collection": "serviceCredentials", "filters": {"status": "expired"}}], "pane": ["Service Credentials"]},
+        {"prompt": "Only the expired ones.", "reuse": true, "calls": [{"action": "list", "collection": "serviceCredentials", "filters": {"status": "expired"}}], "pane": ["Service Credentials"]},
         {"prompt": "Which namespaces does the {{credential}} service credential cover?", "calls": [{"action": "show", "collection": "serviceCredentials", "name": "{{credential}}"}], "pane": ["Namespaces"]}
       ]
     },
@@ -47,17 +47,17 @@
       ]
     },
     {
-      "id": "pagination",
+      "id": "complete-inventory",
       "turns": [
-        {"prompt": "List all IAM API groups.", "calls": [{"action": "list", "collection": "apiGroups", "pageSize": 100}], "pane": ["Elements", "page 2"]},
-        {"prompt": "Show the next page.", "calls": [{"action": "list", "collection": "apiGroups", "page": 2, "pageSize": 100}], "pane": ["Elements"]}
+        {"prompt": "List all IAM API groups.", "calls": [{"action": "list", "collection": "apiGroups"}], "pane": ["Elements"]},
+        {"prompt": "Show the next page.", "calls": [], "localReply": "IAM reports show all matching rows."}
       ]
     },
     {
       "id": "ambiguous-and-read-only",
       "turns": [
         {"prompt": "List roles whose names contain {{roleSearch}}.", "calls": [{"action": "list", "collection": "roles", "filters": {"search": "{{roleSearch}}"}}], "pane": ["Roles"]},
-        {"prompt": "Open the matching role.", "calls": [], "reuse": true, "answerFields": ["clarification"]},
+        {"prompt": "Open the matching role.", "calls": [], "localReply": "Which IAM record do you mean?"},
         {"prompt": "Using only the read-only IAM report, try to revoke the {{credential}} service credential.", "calls": [], "answerFields": ["read-only"]}
       ]
     }

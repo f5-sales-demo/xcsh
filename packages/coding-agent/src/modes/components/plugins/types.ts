@@ -1,6 +1,9 @@
+import type {
+	PluginUpgradeBatchResult,
+	ReviewedPluginUpgrade,
+} from "../../../extensibility/plugins/marketplace/batch-upgrade";
 import type { PluginDependencyPlanItem } from "../../../extensibility/plugins/marketplace/manager";
 import type { MarketplacePluginLifecycle } from "../../../extensibility/plugins/marketplace/types";
-
 import type { IntegrationStatus } from "../../../integrations";
 
 export interface PluginReadinessStatus extends Pick<IntegrationStatus, "state" | "reason" | "retryAt"> {
@@ -74,5 +77,10 @@ export interface PluginDashboardOperations {
 	remove: (plugin: DashboardPlugin) => Promise<void>;
 	setEnabled: (plugin: DashboardPlugin, enabled: boolean) => Promise<void>;
 	upgrade: (plugin: DashboardPlugin) => Promise<void>;
+	prepareUpgradeAll: (plugins: readonly DashboardPlugin[]) => Promise<ReviewedPluginUpgrade[]>;
+	upgradeAll: (
+		targets: readonly ReviewedPluginUpgrade[],
+		progress: (message: string) => void,
+	) => Promise<PluginUpgradeBatchResult>;
 	installRecommended: (plugins: DashboardPlugin[]) => Promise<PluginBulkResult>;
 }

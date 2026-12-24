@@ -506,6 +506,171 @@ describe("interactive marketplace refresh surfaces", () => {
 		if (result.code !== 0) throw new Error(result.stderr || result.stdout);
 	}, 60_000);
 
+	it("reviews and upgrades both scopes through the production dashboard and installer", async () => {
+		const { home, source } = makeEnvironment();
+		const result = await runScript(
+			`
+			 import { mkdir } from "node:fs/promises";
+			 import { getProjectDir, registerLocales } from "@f5-sales-demo/pi-utils";
+			 import { locales } from "./src/locales/index";
+			 import { resolveOrDefaultProjectRegistryPath } from "./src/discovery/helpers";
+			 import { PluginDashboard } from "./src/modes/components/plugins/plugin-dashboard";
+			 registerLocales(locales);
+			 ${ADD_MARKETPLACE}
+			 const cwd = getProjectDir();
+			 await mkdir(cwd + "/.git");
+			 const scoped = new MarketplaceManager({
+			   marketplacesRegistryPath: getMarketplacesRegistryPath(),
+			   installedRegistryPath: getInstalledPluginsRegistryPath(),
+			   projectInstalledRegistryPath: await resolveOrDefaultProjectRegistryPath(cwd),
+			   marketplacesCacheDir: getMarketplacesCacheDir(),
+			   pluginsCacheDir: getPluginsCacheDir(),
+			 });
+			 const marketplace = "test-marketplace";
+			 const hello = "hello-plugin@" + marketplace;
+			 await scoped.installPlugin("hello-plugin", marketplace);
+			 await scoped.setPluginEnabled(hello, false, "user");
+			 await scoped.installPlugin("hello-plugin", marketplace, { scope: "project" });
+
+			 const sourcePath = process.env.TEST_MARKETPLACE_SOURCE + "/.xcsh-plugin/marketplace.json";
+			 const catalog = await Bun.file(sourcePath).json();
+			 const base = catalog.plugins[0];
+			 const first = { ...base, name: "first-plugin", version: "1.0.0" };
+			 catalog.plugins.push(first);
+			 await Bun.write(sourcePath, JSON.stringify(catalog));
+			 await scoped.refreshMarketplaces([marketplace]);
+			 await scoped.installPlugin("first-plugin", marketplace, { scope: "project" });
+			 first.version = "2.0.0";
+			 first.lifecycle = { ...base.lifecycle, pluginDependencies: ["hello-plugin"] };
+			 base.version = "2.0.0";
+			 base.lifecycle = { ...base.lifecycle, mode: "integrated", integrations: ["hello_ready"], setupRequired: true };
+			 await Bun.write(sourcePath, JSON.stringify(catalog));
+
+			 let reloads = 0;
+			 let checkedAfterReload = false;
+			 const dashboard = await PluginDashboard.create(cwd, 32, "updates", async plugin => {
+			   if (plugin.id === hello && plugin.scope === "project" && plugin.version === "2.0.0")
+			     checkedAfterReload = reloads === 1;
+			   return { state: reloads ? "setup_required" : "ready" };
+			 });
+			 dashboard.onReloadContributions = async () => { reloads++; };
+			 dashboard.onSetup = async () => { throw new Error("batch launched setup"); };
+			 const render = () => Bun.stripANSI(dashboard.render(100).join("\\n"));
+			 async function waitFor(label) {
+			   for (let i = 0; i < 250; i++) {
+			     const screen = render();
+			     if (screen.includes(label)) return screen;
+			     await Bun.sleep(10);
+			   }
+			   throw new Error("Missing " + label + " in " + render());
+			 }
+			 await waitFor("Upgrade all plugins");
+			 dashboard.handleInput("\\r");
+			 const review = await waitFor("Enter: Upgrade all");
+			 for (const label of ["first-plugin", "hello-plugin", "user scope", "project scope", "1.0.0 → 2.0.0", "Upgrade dependency"])
+			   if (!review.includes(label)) throw new Error("Incomplete review: " + review);
+			 dashboard.handleInput("\\x1b");
+			 if ((await scoped.checkForUpdates()).length !== 3) throw new Error("cancel changed installations");
+			 dashboard.handleInput("\\r");
+			 await waitFor("Enter: Upgrade all");
+			 dashboard.handleInput("\\r");
+			 dashboard.handleInput("\\r");
+			 const outcome = await waitFor("Already current");
+			 if (!outcome.includes("Upgraded") || reloads !== 1 || !checkedAfterReload)
+			   throw new Error("Batch outcome or reload ordering is incorrect: " + outcome);
+			 const installed = await scoped.listInstalledPlugins();
+			 if (installed.length !== 3 || installed.some(p => p.entries[0].version !== "2.0.0") ||
+			   installed.find(p => p.id === hello && p.scope === "user")?.effectiveEnabled !== false)
+			   throw new Error("Scoped state was lost: " + JSON.stringify(installed));
+			 dashboard.handleInput("\\x1b");
+			 await waitFor("Installed plugins are up to date.");
+			`,
+			home,
+			source,
+		);
+		if (result.code !== 0) throw new Error(result.stderr || result.stdout);
+	}, 60_000);
+
+	it("revalidates sources before writing and isolates marketplace and installer failures", async () => {
+		const { home, source } = makeEnvironment();
+		const result = await runScript(
+			String.raw`
+			 import { cp, rename } from "node:fs/promises";
+			 import { registerLocales } from "@f5-sales-demo/pi-utils";
+			 import { locales } from "./src/locales/index";
+			 import { PluginDashboard } from "./src/modes/components/plugins/plugin-dashboard";
+			 registerLocales(locales);
+			 ${ADD_MARKETPLACE}
+			 const marketplace = "test-marketplace";
+			 const source = process.env.TEST_MARKETPLACE_SOURCE;
+			 const catalogPath = source + "/.xcsh-plugin/marketplace.json";
+			 const offlineSource = source + "-offline";
+			 await cp(source, offlineSource, { recursive: true });
+			 const offlinePath = offlineSource + "/.xcsh-plugin/marketplace.json";
+			 const offline = await Bun.file(offlinePath).json();
+			 offline.name = "offline-fixture";
+			 await Bun.write(offlinePath, JSON.stringify(offline));
+			 await manager.addMarketplace(offlineSource);
+			 await manager.installPlugin("hello-plugin", "offline-fixture");
+
+			 const catalog = await Bun.file(catalogPath).json();
+			 const [base] = catalog.plugins;
+			 const broken = { ...base, name: "broken-plugin" };
+			 const later = { ...base, name: "later-plugin" };
+			 catalog.plugins.push(broken, later);
+			 await Bun.write(catalogPath, JSON.stringify(catalog));
+			 await manager.refreshMarketplaces([marketplace]);
+			 for (const item of catalog.plugins) await manager.installPlugin(item.name, marketplace);
+			 base.version = broken.version = offline.plugins[0].version = "2.0.0";
+			 broken.source = "./plugins/missing";
+			 await Bun.write(catalogPath, JSON.stringify(catalog));
+			 await Bun.write(offlinePath, JSON.stringify(offline));
+
+			 const dashboard = await PluginDashboard.create(process.cwd(), 32, "updates");
+			 let reloads = 0;
+			 dashboard.onReloadContributions = async () => { reloads++; };
+			 async function waitFor(label) {
+			   for (let i = 0; i < 250; i++) {
+			     const screen = Bun.stripANSI(dashboard.render(100).join("\n"));
+			     if (screen.includes(label)) return screen;
+			     await Bun.sleep(10);
+			   }
+			   throw new Error("Missing " + label + " in " + Bun.stripANSI(dashboard.render(100).join("\n")));
+			 }
+			 await waitFor("3 installations");
+			 dashboard.handleInput("\r");
+			 await waitFor("Enter: Upgrade all");
+			 base.source = "./plugins/hello-plugin/.";
+			 await Bun.write(catalogPath, JSON.stringify(catalog));
+			 dashboard.handleInput("\r");
+			 await waitFor("changed. Review");
+			 if (reloads || (await manager.checkForUpdates()).length !== 3)
+			   throw new Error("a changed source allowed writes before the whole batch was revalidated");
+
+			 dashboard.handleInput("\r");
+			 await waitFor("Enter: Upgrade all");
+			 later.version = "2.0.0";
+			 await Bun.write(catalogPath, JSON.stringify(catalog));
+			 await rename(offlineSource, offlineSource + "-unavailable");
+			 dashboard.handleInput("\r");
+			 const results = await waitFor("Plugin upgrade results");
+			 for (const label of ["Upgraded · hello-plugin@test-marketplace", "Failed · broken-plugin@test-marketplace",
+			   "Skipped · hello-plugin@offline-fixture", "Marketplace could not be refreshed"])
+			   if (!results.replace(/[│|]/g, "").replace(/\s+/g, " ").includes(label)) throw new Error("Missing " + label + ": " + results);
+			 if (reloads !== 1) throw new Error("expected one contribution reload");
+			 dashboard.handleInput("\x1b");
+			 await waitFor("3 installations");
+			 dashboard.handleInput("\r");
+			 const retry = await waitFor("Enter: Upgrade all");
+			 if (!retry.includes("later-plugin") || retry.includes("hello-plugin@test-marketplace"))
+			   throw new Error("Retry did not review the remaining updates: " + retry);
+			`,
+			home,
+			source,
+		);
+		if (result.code !== 0) throw new Error(result.stderr || result.stdout);
+	}, 60_000);
+
 	it("dashboard opening and Ctrl+R fetch remote data despite a fresh updatedAt", async () => {
 		const { home, source } = makeEnvironment();
 		expect((await runScript(ADD_MARKETPLACE, home, source)).code).toBe(0);
