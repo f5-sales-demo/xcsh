@@ -47,9 +47,7 @@ export async function resolveCorpusSources(
 	pause: (ms: number) => Promise<void> = ms => Bun.sleep(ms),
 	options: CorpusSelectionOptions = {},
 ): Promise<CorpusSources> {
-	const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
-	const headers: Record<string, string> = { Accept: "application/vnd.github+json" };
-	if (token) headers.Authorization = `Bearer ${token}`;
+	const headers = { Accept: "application/vnd.github+json" };
 	async function json(url: string): Promise<unknown> {
 		const response = await fetchTerraformSnapshot(url, { headers }, { fetch: request, sleep: pause });
 		if (!response.ok) throw new Error(`corpus discovery failed: ${url}: HTTP ${response.status}`);

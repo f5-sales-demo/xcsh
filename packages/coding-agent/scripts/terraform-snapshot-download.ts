@@ -1,8 +1,34 @@
+import { execFileSync } from "node:child_process";
+
 /** Build-time transport only. Provenance and byte validation stay in the caller. */
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 const MAX_ATTEMPTS = 4;
 const GITHUB_WAIT_BUDGET_MS = 180_000;
 const GITHUB_SECONDARY_WAIT_MS = 60_000;
+let cliToken: string | null | undefined;
+
+function readGitHubCliToken(): string | undefined {
+	if (cliToken === undefined) {
+		try {
+			cliToken =
+				execFileSync("gh", ["auth", "token", "--hostname", "github.com"], {
+					encoding: "utf8",
+					stdio: ["ignore", "pipe", "ignore"],
+					timeout: 5_000,
+				}).trim() || null;
+		} catch {
+			cliToken = null;
+		}
+	}
+	return cliToken ?? undefined;
+}
+
+export function resolveCorpusGitHubToken(
+	env: NodeJS.ProcessEnv = process.env,
+	readCliToken = readGitHubCliToken,
+): string | undefined {
+	return env.GH_TOKEN?.trim() || env.GITHUB_TOKEN?.trim() || readCliToken();
+}
 
 function isGitHubApi(url: string): boolean {
 	try {
@@ -53,11 +79,23 @@ export async function fetchTerraformSnapshot(
 		fetch: (url: string, init?: RequestInit) => Promise<Response>;
 		sleep: (ms: number) => Promise<void>;
 		now?: () => number;
+		githubToken?: () => string | undefined;
 	} = {
 		fetch: (url, init) => fetch(url, init),
 		sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
 	},
 ): Promise<Response> {
+	if (isGitHubApi(url)) {
+		const headers = new Headers(init?.headers);
+		if (!headers.has("Authorization")) {
+			const token = (transport.githubToken ?? resolveCorpusGitHubToken)();
+			if (token) {
+				headers.set("Authorization", `Bearer ${token}`);
+				init = { ...init, headers };
+			}
+		}
+	}
+
 	let waitedMs = 0;
 	for (let attempt = 0; ; attempt++) {
 		let delayMs: number;
