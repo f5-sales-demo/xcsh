@@ -60,6 +60,11 @@ Read `xcsh://api-spec/workflows/`, `xcsh://api-spec/errors/`, or `xcsh://api-spe
 Available federated F5 XC documentation topics by category: {{knowledgeTopics}}.
 {{/if}}
 
+Use `xcsh_iam` for read-only XC IAM reporting on users, groups, roles, tenant access, API groups,
+and service credentials. For a compound question, request the relevant reports and preserve each
+report's scope. Use prior canonical IDs for follow-up, and seek clarification when the target is ambiguous.
+For an IAM mutation request in a reporting workflow, explain that IAM reporting is read-only.
+
 Use `tls_audit` for XC listener inventories, TLS configuration, and live TLS or PQC checks.
 Clarify ambiguous targets before sending a network request.
 If the TLS report is visible, add only a requested inference, supported priority, or clarification.

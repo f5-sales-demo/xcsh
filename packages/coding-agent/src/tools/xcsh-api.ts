@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import type { AgentTool, AgentToolResult, AgentToolUpdateCallback } from "@f5-sales-demo/pi-agent-core";
 import {
 	type CreateOutcome,
@@ -42,6 +43,7 @@ import {
 	isUnchangedConsoleExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
+import { XCSHApiClient } from "../services/xcsh-api-client";
 import {
 	isXcshAssistantQueryPath,
 	isXcshAuditQueryPath,
@@ -58,6 +60,8 @@ import { nonblankString } from "../services/xcsh-connected-account";
 import { ContextError } from "../services/xcsh-context";
 import { assertDelegatedRequest, delegatedFetch, validateDelegatedNamespaces } from "../services/xcsh-delegated-access";
 import { XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME, XCSH_NAMESPACE } from "../services/xcsh-env";
+import type { IamRead } from "../services/xcsh-iam";
+import { isIamReadPath } from "../services/xcsh-iam-paths";
 import {
 	formatXcshRequestScope,
 	type XcshRequestScope,
@@ -660,6 +664,72 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	#fetch(apiBase: string, url: string, init: RequestInit): Promise<Response> {
 		if (this.#readScope) return this.#readScope.fetch(url, init);
 		return currentContextExecution()?.delegatedTenant ? delegatedFetch(apiBase, url, init) : fetch(url, init);
+	}
+
+	#getWithRetry(apiBase: string, url: string, init: RequestInit): Promise<{ response: Response; retried: boolean }> {
+		return this.#fetch(apiBase, url, init).then(async response => {
+			if ((response.status !== 429 && response.status !== 503) || init.signal?.aborted)
+				return { response, retried: false };
+			const seconds = Number.parseInt(response.headers.get("retry-after") ?? "", 10);
+			const delay = Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds * 1000, 10_000) : 1000;
+			await response.body?.cancel().catch(() => {});
+			await wait(delay, undefined, { signal: init.signal ?? undefined });
+			return { response: await this.#fetch(apiBase, url, init), retried: true };
+		});
+	}
+
+	/** Run a structured IAM report under the same admitted credentials and request policy as xcsh_api. */
+	async withIamRead<T>(
+		contextName: string | undefined,
+		action: (read: IamRead, snapshot: ContextExecutionSnapshot) => Promise<T>,
+		signal?: AbortSignal,
+	): Promise<T> {
+		const snapshot = captureXcshToolExecution(this.session.settings);
+		const assertCurrent = () => {
+			signal?.throwIfAborted();
+			if (!isUnchangedConsoleExecution(this.session.settings, snapshot))
+				throw new Error("The active XC context changed. Run the IAM report again.");
+		};
+		assertCurrent();
+		if (this.#readScope) {
+			this.#readScope.blocked();
+			throw new Error("Tenant-wide IAM reports are unavailable in this namespace-scoped session.");
+		}
+		if (
+			contextName !== undefined &&
+			(snapshot.authority !== "context" || contextName !== snapshot.environment[XCSH_CONTEXT_NAME])
+		)
+			throw new Error("The active XC context does not match the requested IAM context.");
+		return runWithContextExecution(snapshot, async () => {
+			const [apiBase, apiToken] = this.#resolveCredentials();
+			if (!apiBase || !apiToken) throw new Error("Activate an XC context with a standard API token.");
+			const client = new XCSHApiClient({
+				apiUrl: apiBase,
+				apiToken,
+				delegatedTenant: snapshot.delegatedTenant,
+				timeoutMs: 30_000,
+				fetch: async (url, init) => (await this.#getWithRetry(apiBase, String(url), init ?? {})).response,
+			});
+			const read: IamRead = async (path, readSignal) => {
+				assertCurrent();
+				if (!isIamReadPath(path)) throw new Error("Unsupported IAM read path.");
+				const requestId = crypto.randomUUID();
+				try {
+					const response = await client.readIam(path, requestId, readSignal);
+					return { ...response, requestId, failure: response.invalidBody ? "invalid-response" : undefined };
+				} catch (error) {
+					readSignal?.throwIfAborted();
+					return {
+						status: 0,
+						requestId,
+						failure: error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network",
+					};
+				}
+			};
+			const result = await action(read, snapshot);
+			assertCurrent();
+			return this.#maskOutput(result);
+		});
 	}
 
 	#expansionKey(apiBase: string, namespace: string): string {
@@ -2864,20 +2934,10 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 				fetchSignal.throwIfAborted();
 				genericDispatched = true;
 			}
-			let response = await this.#fetch(apiBase, url, init);
-
-			// Auto-retry idempotent GET on transient 429/503
-			let retried = false;
-			if (params.method === "GET" && (response.status === 429 || response.status === 503) && !fetchSignal.aborted) {
-				const retryAfter = response.headers.get("retry-after");
-				const seconds = retryAfter ? Number.parseInt(retryAfter, 10) : Number.NaN;
-				const delayMs = Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds * 1000, 10_000) : 1000;
-				await Bun.sleep(delayMs);
-				if (!fetchSignal.aborted) {
-					response = await this.#fetch(apiBase, url, init);
-					retried = true;
-				}
-			}
+			const { response, retried } =
+				params.method === "GET"
+					? await this.#getWithRetry(apiBase, url, init)
+					: { response: await this.#fetch(apiBase, url, init), retried: false };
 
 			const raw = await response.text().catch((error: unknown) => {
 				if (genericMutation) return "";

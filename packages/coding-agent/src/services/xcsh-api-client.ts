@@ -1,8 +1,8 @@
 import { logger } from "@f5-sales-demo/pi-utils";
 import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
-
 import { assertDelegatedRequest, type DelegatedTenant } from "./xcsh-delegated-access";
+import { isIamReadPath } from "./xcsh-iam-paths";
 
 import {
 	isNamespaceName,
@@ -126,6 +126,12 @@ export class XCSHApiClient {
 		return this.#jsonOnce(path, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs, requestId).then(
 			response => ({ ...response, requestId }),
 		);
+	}
+
+	/** Internal IAM inventory reads use exact Console API projections. */
+	readIam(path: string, requestId: string, signal?: AbortSignal) {
+		if (!isIamReadPath(path)) throw new Error("Unsupported IAM read path.");
+		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, requestId);
 	}
 
 	/** Audit POSTs are queries and scrolls on the verified namespace. */

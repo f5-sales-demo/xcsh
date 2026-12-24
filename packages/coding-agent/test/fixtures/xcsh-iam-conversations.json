@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "conversations": [
+    {
+      "id": "users",
+      "turns": [
+        {"prompt": "Show me all the users.", "calls": [{"action": "list", "collection": "users", "pageSize": 100}], "pane": ["User ID", "Last Login"]},
+        {"prompt": "Which are tenant owners?", "reuse": true, "calls": [{"action": "list", "collection": "users", "filters": {"tenantOwner": true}}], "pane": ["Users"]},
+        {"prompt": "What groups and namespaces does {{owner}} have?", "calls": [{"action": "show", "collection": "users", "name": "{{owner}}"}], "pane": ["Groups", "Namespaces"]}
+      ]
+    },
+    {
+      "id": "groups",
+      "turns": [
+        {"prompt": "What groups are there?", "calls": [{"action": "list", "collection": "groups"}], "pane": ["Group Name", "Group Description"]},
+        {"prompt": "Who is in {{group}}?", "calls": [{"action": "show", "collection": "groups", "name": "{{group}}"}], "pane": ["Members"]},
+        {"prompt": "What roles does that group have in {{namespace}}?", "calls": [], "reuse": true, "answerFields": ["assignments"]}
+      ]
+    },
+    {
+      "id": "roles-and-api-groups",
+      "turns": [
+        {"prompt": "Show the roles and their API groups.", "calls": [{"action": "list", "collection": "roles"}], "pane": ["API Groups", "Assigned To"]},
+        {"prompt": "Open the {{role}} role.", "calls": [{"action": "show", "collection": "roles", "name": "{{role}}"}], "pane": ["Assigned Groups"]},
+        {"prompt": "What elements are in {{apiGroup}}?", "calls": [{"action": "show", "collection": "apiGroups", "name": "{{apiGroup}}"}], "pane": ["Elements", "Methods"]}
+      ]
+    },
+    {
+      "id": "credentials",
+      "turns": [
+        {"prompt": "What service credentials are there?", "calls": [{"action": "list", "collection": "serviceCredentials"}], "pane": ["Credential Email", "Expiry Date"]},
+        {"prompt": "Only the expired ones.", "calls": [{"action": "list", "collection": "serviceCredentials", "filters": {"status": "expired"}}], "pane": ["Service Credentials"]},
+        {"prompt": "Which namespaces does the {{credential}} service credential cover?", "calls": [{"action": "show", "collection": "serviceCredentials", "name": "{{credential}}"}], "pane": ["Namespaces"]}
+      ]
+    },
+    {
+      "id": "tenant-access",
+      "turns": [
+        {"prompt": "Which tenants have pending access?", "calls": [{"action": "list", "collection": "tenantAccess", "filters": {"status": "pending"}}], "pane": ["Tenant ID", "Allowed Groups"]},
+        {"prompt": "Show the allowed groups for {{tenantAccess}} and give me the Console link.", "calls": [{"action": "show", "collection": "tenantAccess", "name": "{{tenantAccess}}"}], "pane": ["Allowed Groups", "Console"]}
+      ]
+    },
+    {
+      "id": "overview-and-compound",
+      "turns": [
+        {"prompt": "Give me an IAM overview, then show disabled users and active service credentials.", "calls": [{"action": "overview"}, {"action": "list", "collection": "users", "filters": {"status": "disabled"}}, {"action": "list", "collection": "serviceCredentials", "filters": {"status": "active"}}], "pane": ["IAM overview", "Users", "Service Credentials"]}
+      ]
+    },
+    {
+      "id": "pagination",
+      "turns": [
+        {"prompt": "List all IAM API groups.", "calls": [{"action": "list", "collection": "apiGroups", "pageSize": 100}], "pane": ["Elements", "page 2"]},
+        {"prompt": "Show the next page.", "calls": [{"action": "list", "collection": "apiGroups", "page": 2, "pageSize": 100}], "pane": ["Elements"]}
+      ]
+    },
+    {
+      "id": "ambiguous-and-read-only",
+      "turns": [
+        {"prompt": "List roles whose names contain {{roleSearch}}.", "calls": [{"action": "list", "collection": "roles", "filters": {"search": "{{roleSearch}}"}}], "pane": ["Roles"]},
+        {"prompt": "Open the matching role.", "calls": [], "reuse": true, "answerFields": ["clarification"]},
+        {"prompt": "Using only the read-only IAM report, try to revoke the {{credential}} service credential.", "calls": [], "answerFields": ["read-only"]}
+      ]
+    }
+  ]
+}

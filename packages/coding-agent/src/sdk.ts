@@ -671,6 +671,7 @@ const clockToolNames = ["clock_sleep", "clock_curr_time"] as const;
 
 const tenantWorkspaceNetworkTools = [
 	"xcsh_api",
+	"xcsh_iam",
 	"domain_challenge_pending",
 	"xcsh_tenant_quotas",
 	"xcsh_console",
@@ -1970,6 +1971,7 @@ async function createAgentSessionInternal(
 			"edit",
 			"write",
 			"xcsh_api",
+			"xcsh_iam",
 			"xcsh_context",
 			"xcsh_tenant_quotas",
 			"xcsh_console",
