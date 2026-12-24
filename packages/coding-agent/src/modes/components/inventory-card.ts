@@ -1,5 +1,9 @@
 import { type Component, renderTable, type TableTheme, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
-import { cardColumnLabel, consoleInventoryRoute } from "../../services/console-inventory";
+import {
+	cardColumnLabel,
+	consoleInventoryNamespaceLink,
+	consoleInventoryRoute,
+} from "../../services/console-inventory";
 import { httpLoadBalancerFields } from "../../services/http-load-balancer-fields";
 import type { InventoryCard, InventoryQuery } from "../../services/http-load-balancer-inventory";
 import { originPoolOverrideFields } from "../../services/origin-pool-inventory";
@@ -7,6 +11,14 @@ import { getSymbolTheme, theme } from "../theme/theme";
 
 function inventoryTitle(card: InventoryCard): string {
 	return card.breadcrumbs.join(" › ") || card.title;
+}
+
+function renderHeading(title: string, width: number, link?: string): string[] {
+	return wrapTextWithAnsi(title, width).map(line =>
+		link
+			? `\x1b]8;;${link}\x07${theme.bold(theme.fg("accent", theme.underline(line)))}\x1b]8;;\x07`
+			: theme.bold(line),
+	);
 }
 
 function inventoryCoverage(card: InventoryCard): string[] {
@@ -91,14 +103,7 @@ export class InventoryCardComponent implements Component {
 	render(width: number): string[] {
 		const { card } = this;
 		const { query } = card;
-		const lines = [
-			"",
-			...wrapTextWithAnsi(inventoryTitle(card), width).map(line =>
-				card.link
-					? `\x1b]8;;${card.link}\x07${theme.bold(theme.fg("accent", theme.underline(line)))}\x1b]8;;\x07`
-					: theme.bold(line),
-			),
-		];
+		const lines = ["", ...renderHeading(inventoryTitle(card), width, card.link)];
 		const wrap = (text: string) => lines.push(...wrapTextWithAnsi(text, width));
 		const filters = filterSummary(query);
 		if (filters) wrap(filters);
@@ -118,8 +123,8 @@ export class InventoryCardComponent implements Component {
 			for (const [namespace, rows] of groups) {
 				lines.push("");
 				if (grouped) {
-					wrap(theme.bold(namespace || "Namespace unavailable"));
-					lines.push("");
+					const link = consoleInventoryNamespaceLink(card.link, namespace);
+					lines.push(...renderHeading(namespace || "Namespace unavailable", width, link), "");
 				}
 				const populated = columns.filter(({ id, index }) => {
 					if (id === "disabled" || id === "metadata.disable") return rows.some(row => row[index] === "true");

@@ -4,6 +4,7 @@ import { InventoryCardComponent, inventoryDetails } from "../src/modes/component
 import { initTheme } from "../src/modes/theme/theme";
 import {
 	consoleInventoryLink,
+	consoleInventoryNamespaceLink,
 	consoleInventoryRoutes,
 	inventoryBreadcrumbs,
 	inventoryCollectionPath,
@@ -196,6 +197,8 @@ it("groups all-namespace inventory into separate tables with populated fields pe
 		title: origin.label,
 		breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces"),
 		tenant: "fixture",
+		link: consoleInventoryLink({ base: "https://fixture.console.ves.volterra.io", mode: "direct" }, origin, "default")
+			?.url,
 		rows: [
 			["same-name", "demo-b", null, "creator-b", "false"],
 			["same-name", "demo-a", "A fixture pool", null, "true"],
@@ -224,6 +227,18 @@ it("groups all-namespace inventory into separate tables with populated fields pe
 		}),
 	);
 	expect(current).toBe(legacy);
+	const linked = new InventoryCardComponent(card).render(100);
+	for (const namespace of ["demo-a", "demo-b"]) {
+		const heading = linked.find(line => Bun.stripANSI(line) === namespace);
+		const expected = consoleInventoryLink(
+			{ base: "https://fixture.console.ves.volterra.io", mode: "direct" },
+			origin,
+			namespace,
+		)?.url;
+		expect(expected).toBeDefined();
+		expect(heading).toStartWith(`\x1b]8;;${expected}\x07`);
+		expect(heading).toEndWith("\x1b]8;;\x07");
+	}
 	const [title, first, second] = current.split(/^demo-[ab]$/m);
 	expect(title).toContain("All namespaces");
 	expect(current.indexOf("\ndemo-a\n")).toBeLessThan(current.indexOf("\ndemo-b\n"));
@@ -518,6 +533,10 @@ it("uses the searched namespace in the breadcrumb and the default link for an ag
 	expect(consoleInventoryLink(context, origin, "requested")?.url).toBe(path("requested"));
 	expect(consoleInventoryLink(context, origin, "default")?.url).toBe(path("default"));
 	expect(consoleInventoryLink(context, origin)).toBeUndefined();
+	expect(consoleInventoryNamespaceLink(path("default"), "../system")).toBeUndefined();
+	expect(
+		consoleInventoryNamespaceLink(path("default").replace(context.base, "https://example.test"), "demo"),
+	).toBeUndefined();
 });
 
 it("aggregates the verified tenant namespaces and marks unavailable reads as partial", async () => {
@@ -577,6 +596,10 @@ it("uses verified Console evidence for every route and access mode", () => {
 			const context = { mode, base: mode === "managed_support" ? `${base}/managed_tenant/fixture` : base };
 			const link = consoleInventoryLink(context, route, "demo");
 			expect((link?.evidence ?? null) === route.consoleLinks[mode]).toBe(true);
+			if (route.scope.kind === "namespace") {
+				const aggregate = consoleInventoryLink(context, route, "default")?.url;
+				expect(consoleInventoryNamespaceLink(aggregate, "demo")).toBe(link?.url);
+			}
 		}
 	}
 });

@@ -85,6 +85,16 @@ export function consoleInventoryLink(
 		.links[0];
 }
 
+// An aggregate inventory breadcrumb uses the default namespace on its bound Console list page.
+const aggregateConsoleList =
+	/^(https:\/\/[a-z0-9-]+\.console\.ves\.volterra\.io(?:\/managed_tenant\/[a-z0-9-]+)?\/web\/workspaces\/[a-z0-9_-]+\/namespaces\/)default(\/[a-zA-Z0-9_/-]+)$/;
+
+export function consoleInventoryNamespaceLink(link: string | undefined, namespace: string): string | undefined {
+	if (!link || !isNamespaceName(namespace)) return undefined;
+	const page = aggregateConsoleList.exec(link);
+	return page ? `${page[1]}${namespace}${page[2]}` : undefined;
+}
+
 export interface InventoryCollectionOptions {
 	systemMetadata?: boolean;
 	originPoolSpec?: boolean;
