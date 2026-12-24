@@ -371,6 +371,7 @@ export interface ImageRenderOptions {
 	maxHeightCells?: number;
 	preserveAspectRatio?: boolean;
 	imageId?: number;
+	placementId?: number;
 }
 
 // Default cell dimensions - updated by TUI when terminal responds to query
@@ -405,6 +406,7 @@ export function encodeKitty(
 		columns?: number;
 		rows?: number;
 		imageId?: number;
+		placementId?: number;
 	} = {},
 ): string {
 	const CHUNK_SIZE = 4096;
@@ -414,6 +416,7 @@ export function encodeKitty(
 	if (options.columns) params.push(`c=${options.columns}`);
 	if (options.rows) params.push(`r=${options.rows}`);
 	if (options.imageId) params.push(`i=${options.imageId}`);
+	if (options.placementId) params.push(`p=${options.placementId}`);
 
 	if (base64Data.length <= CHUNK_SIZE) {
 		return `\x1b_G${params.join(",")};${base64Data}\x1b\\`;
@@ -666,6 +669,7 @@ export function renderImage(
 			columns: fit.columns,
 			rows: fit.rows,
 			imageId: options.imageId,
+			placementId: options.placementId,
 		});
 		return { sequence, rows: fit.rows };
 	}

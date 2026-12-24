@@ -7,6 +7,7 @@ import {
 	visibleWidth,
 } from "@f5-sales-demo/pi-tui";
 import type { MarkdownLinkSpan, MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
+import { projectImageFrames } from "@f5-sales-demo/pi-tui/image-frame";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
 import { theme } from "../theme/theme";
 import { isReaderLink, paintLinkDestination } from "./artifact-destination";
@@ -342,7 +343,7 @@ export class TranscriptViewport extends DisposableContainer {
 		top = Math.max(0, Math.min(top, Math.max(0, lines.length - 1)));
 		this.#sourceTop = top;
 		if (this.#position !== undefined || anchorHeader || jump !== undefined) this.#position = this.#positionAt(top);
-		const visible = top === 0 && !bar && lines.length <= height ? lines : lines.slice(top, top + this.#height);
+		const visible = projectImageFrames(lines, top, this.#height);
 		for (const [id, header] of source.headers) {
 			if (header.row >= top && header.row < top + visible.length) {
 				const row = header.row - top;

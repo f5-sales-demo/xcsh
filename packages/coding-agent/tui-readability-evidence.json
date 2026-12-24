@@ -552,14 +552,14 @@
       "67c9fc23"
     ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "c2803530",
-      "74d10b05",
-      "10968719",
-      "1c880f43",
-      "0e002ac9",
-      "d1c6b698",
-      "6f112b20",
-      "f232c926"
+      "b28d0156",
+      "ec2d5d80",
+      "2ad1fdcd",
+      "01d7e240",
+      "e086abb0",
+      "efc58c54",
+      "27d16016",
+      "318dcba1"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -832,14 +832,14 @@
       "2fc840f2"
     ],
     "packages/tui/src/components/image.ts": [
-      "199a0a7d",
-      "24e35fc6",
-      "61d8a5e2",
-      "93801f24",
-      "be59fe21",
-      "93271176",
-      "9240e0fd",
-      "2ab0e7a5"
+      "8498f9bc",
+      "4d28c031",
+      "2238cb54",
+      "db00306e",
+      "d43bd2c5",
+      "d3fad0cf",
+      "ca09284e",
+      "d18e313e"
     ],
     "packages/tui/src/components/markdown.ts": [
       "c4dc1ef8",
@@ -2371,7 +2371,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
-      "line": 395,
+      "line": 396,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -3133,13 +3133,13 @@
     },
     {
       "file": "packages/tui/src/components/image.ts",
-      "line": 211,
+      "line": 213,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/image.ts",
-      "line": 245,
+      "line": 249,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
