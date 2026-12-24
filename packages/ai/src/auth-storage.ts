@@ -8,6 +8,7 @@
  * - `AuthCredentialStore`: concrete SQLite-backed implementation
  */
 import { Database, type Statement } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { $envExact, getAgentDbPath, logger } from "@f5-sales-demo/pi-utils";
@@ -87,6 +88,8 @@ export type ApiKeyCredential = {
 
 export type OAuthCredential = {
 	type: "oauth";
+	/** Changes on an explicit Vertex sign-in, even when the account reuses its SQLite row. */
+	vertexLoginId?: string;
 } & OAuthCredentials;
 
 export type AuthCredential = ApiKeyCredential | OAuthCredential;
@@ -1025,6 +1028,28 @@ export class AuthStorage {
 		);
 	}
 
+	/** Identify the standalone Vertex OAuth record without refreshing or exposing its token. */
+	getVertexOAuthSelection(sessionId?: string): { id: number; loginId?: string } | undefined {
+		const provider = "google-vertex";
+		if (this.getCredentialSource(provider) !== "stored-oauth") return;
+		const previous = this.#getSessionCredential(provider, sessionId);
+		const index =
+			previous?.type === "oauth"
+				? previous.index
+				: this.#selectCredentialByType(provider, "oauth", sessionId ?? provider)?.index;
+		const entry = index === undefined ? undefined : this.#getStoredCredentials(provider)[index];
+		if (entry?.credential.type === "oauth") return { id: entry.id, loginId: entry.credential.vertexLoginId };
+	}
+
+	/** Resolve only the selected standalone OAuth row, using the existing refresh lease. */
+	async getVertexOAuthToken(id: number, signal?: AbortSignal): Promise<string | undefined> {
+		const provider = "google-vertex";
+		const entry = this.#getStoredCredentials(provider).find(row => row.id === id);
+		if (entry?.credential.type !== "oauth") return;
+		const refreshed = await this.#refreshOAuthCredential(provider, entry.credential, id, signal);
+		if (refreshed.expires > Date.now()) return refreshed.access;
+	}
+
 	/**
 	 * Get all credentials.
 	 */
@@ -1294,6 +1319,7 @@ export class AuthStorage {
 		const newCredential: OAuthCredential = {
 			type: "oauth",
 			...credentials,
+			...(provider === "google-vertex" && { vertexLoginId: randomUUID() }),
 			...(provider === "kiro"
 				? {
 						selectedAt: Math.max(

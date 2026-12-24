@@ -320,6 +320,7 @@ test("picker diagnosis distinguishes credentials, catalog states and a fresh unq
 	expect(listModelFamilyProviders(registry, ["abliteration"]).map(group => group.id)).toEqual([
 		"litellm",
 		"openai-codex",
+		"google-vertex",
 	]);
 	expect(inspect().recovery?.kind).toBe("login");
 	Object.assign(access, { configured: true, status: "connected", credentialSource: "stored-oauth" });

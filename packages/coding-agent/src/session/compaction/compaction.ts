@@ -968,6 +968,7 @@ async function requestRemoteCompaction(
  * If previousSummary is provided, uses the update prompt to merge.
  */
 export interface SummaryOptions {
+	project?: string;
 	promptOverride?: string;
 	extraContext?: string[];
 	remoteEndpoint?: string;
@@ -1030,7 +1031,14 @@ export async function generateSummary(
 	const response = await completeSimple(
 		model,
 		{ systemPrompt: SUMMARIZATION_SYSTEM_PROMPT, messages: summarizationMessages },
-		{ maxTokens, signal, apiKey, reasoning: Effort.High, initiatorOverride: options?.initiatorOverride },
+		{
+			maxTokens,
+			signal,
+			apiKey,
+			project: options?.project,
+			reasoning: Effort.High,
+			initiatorOverride: options?.initiatorOverride,
+		},
 	);
 
 	if (response.stopReason === "error") {
@@ -1080,7 +1088,14 @@ async function generateShortSummary(
 			systemPrompt: SUMMARIZATION_SYSTEM_PROMPT,
 			messages: [{ role: "user", content: [{ type: "text", text: promptText }], timestamp: Date.now() }],
 		},
-		{ maxTokens, signal, apiKey, reasoning: Effort.High, initiatorOverride: options?.initiatorOverride },
+		{
+			maxTokens,
+			signal,
+			apiKey,
+			project: options?.project,
+			reasoning: Effort.High,
+			initiatorOverride: options?.initiatorOverride,
+		},
 	);
 
 	if (response.stopReason === "error") {
@@ -1295,6 +1310,7 @@ export async function compact(
 	}
 
 	const summaryOptions: SummaryOptions = {
+		project: options?.project,
 		promptOverride: options?.promptOverride,
 		extraContext: options?.extraContext,
 		remoteEndpoint: settings.remoteEnabled === false ? undefined : settings.remoteEndpoint,
@@ -1351,15 +1367,7 @@ export async function compact(
 						summaryOptions,
 					)
 				: Promise.resolve("No prior history."),
-			generateTurnPrefixSummary(
-				turnPrefixMessages,
-				model,
-				settings.reserveTokens,
-				apiKey,
-				signal,
-				summaryOptions.initiatorOverride,
-				summaryOptions.protectProviderText,
-			),
+			generateTurnPrefixSummary(turnPrefixMessages, model, settings.reserveTokens, apiKey, signal, summaryOptions),
 		]);
 		// Merge into single summary
 		summary = `${historyResult}\n\n---\n\n**Turn Context (split turn):**\n\n${turnPrefixResult}`;
@@ -1392,6 +1400,7 @@ export async function compact(
 		signal,
 		{
 			extraContext: options?.extraContext,
+			project: summaryOptions.project,
 			remoteEndpoint: summaryOptions.remoteEndpoint,
 			initiatorOverride: summaryOptions.initiatorOverride,
 		},
@@ -1423,16 +1432,15 @@ async function generateTurnPrefixSummary(
 	model: Model,
 	reserveTokens: number,
 	apiKey: string,
-	signal?: AbortSignal,
-	initiatorOverride?: MessageAttribution,
-	protectProviderText?: (text: string) => string,
+	signal: AbortSignal | undefined,
+	options: SummaryOptions,
 ): Promise<string> {
 	const maxTokens = Math.floor(0.5 * reserveTokens); // Smaller budget for turn prefix
 
 	const llmMessages = convertToLlm(messages);
 	const conversationText = serializeConversationForSummary(llmMessages);
 	const rawPromptText = `<conversation>\n${conversationText}\n</conversation>\n\n${TURN_PREFIX_SUMMARIZATION_PROMPT}`;
-	const promptText = protectProviderText?.(rawPromptText) ?? rawPromptText;
+	const promptText = options.protectProviderText?.(rawPromptText) ?? rawPromptText;
 	const summarizationMessages = [
 		{
 			role: "user" as const,
@@ -1444,7 +1452,14 @@ async function generateTurnPrefixSummary(
 	const response = await completeSimple(
 		model,
 		{ systemPrompt: SUMMARIZATION_SYSTEM_PROMPT, messages: summarizationMessages },
-		{ maxTokens, signal, apiKey, reasoning: Effort.High, initiatorOverride },
+		{
+			maxTokens,
+			signal,
+			apiKey,
+			project: options.project,
+			reasoning: Effort.High,
+			initiatorOverride: options.initiatorOverride,
+		},
 	);
 
 	if (response.stopReason === "error") {

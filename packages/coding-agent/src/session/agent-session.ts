@@ -228,7 +228,9 @@ import {
 	reviewModelFamily,
 	validateModelFamily,
 } from "../routing/model-families";
+import { ModelFamilyReviewError } from "../routing/model-family-registry";
 import type { RoutingTier } from "../routing/types";
+import { VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "../routing/vertex-family-access";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
 import { prepareTlsAuditReview, prepareTlsAuditStatus, requestsTlsAuditReview } from "../services/tls-audit-review";
 import {
@@ -1004,7 +1006,7 @@ export class AgentSession {
 			generateText: async (recapPrompt, signal) => {
 				const model = this.model;
 				if (!model) throw new Error("No model selected for recap");
-				const apiKey = await this.#getRequestApiKey(model);
+				const { apiKey, project } = await this.#getRequestAuthorization(model);
 				if (!apiKey) throw new Error(`No API key for ${model.provider}`);
 				const response = await completeSimple(
 					model,
@@ -1012,7 +1014,7 @@ export class AgentSession {
 						systemPrompt: "Summarize the supplied conversation accurately. Return only the requested JSON.",
 						messages: [{ role: "user", content: [{ type: "text", text: recapPrompt }], timestamp: Date.now() }],
 					},
-					{ apiKey, signal, maxTokens: 420 },
+					{ apiKey, project, signal, maxTokens: 420 },
 				);
 				if (response.stopReason === "error" || response.stopReason === "aborted")
 					throw new Error(response.errorMessage || "Recap generation failed");
@@ -2592,10 +2594,16 @@ export class AgentSession {
 		);
 	}
 
+	async #getRequestAuthorization(model: Model) {
+		if (this.#requireModelFamily || this.modelFamily === VERTEX_FAMILY_ID) return this.authorizeFamilyRequest(model);
+		const apiKey = await this.#modelRegistry.getApiKey(model, this.sessionId);
+		const project =
+			model.provider === VERTEX_FAMILY_PROVIDER ? this.settings.get("providers.vertexProject") : undefined;
+		return { apiKey, project };
+	}
+
 	async #getRequestApiKey(model: Model): Promise<string | undefined> {
-		return this.#requireModelFamily
-			? (await this.authorizeFamilyRequest(model)).apiKey
-			: this.#modelRegistry.getApiKey(model, this.sessionId);
+		return (await this.#getRequestAuthorization(model)).apiKey;
 	}
 
 	#permittedFamilyProvider(id: ModelFamilyId): string | undefined {
@@ -2629,6 +2637,8 @@ export class AgentSession {
 		await this.#runModelSelection(async () => {
 			const review = await reviewModelFamily(this.#modelRegistry, this.sessionId, id);
 			if (!current()) throw new Error("The conversation changed. Select the family again.");
+			if (getModelFamilyDefinition(id).explicitSetup && review.fallback?.length)
+				throw new ModelFamilyReviewError("Review the Vertex alternative assignments in /model before applying.");
 			await this.applyModelFamily(id, review, false, validate);
 		});
 	}
@@ -2640,7 +2650,7 @@ export class AgentSession {
 		const current = this.#configurationGuard();
 		const authorized = await authorizeModelFamilyRequest(
 			this.#modelRegistry,
-			this.agent.sessionId ?? this.sessionId,
+			selection.id === VERTEX_FAMILY_ID ? this.sessionId : (this.agent.sessionId ?? this.sessionId),
 			selection,
 			requested,
 		);
@@ -2660,7 +2670,13 @@ export class AgentSession {
 		if (!this.#permittedFamilyProvider(family)) throw new Error("This model family is disabled or unavailable.");
 		const sourceSession = this.sessionId;
 		const ownsModel = () => this.sessionId === sourceSession && !this.isDisposing;
-		const isCurrent = this.#modelChangeGuard(true);
+		const current = this.#modelChangeGuard(true);
+		const definition = getModelFamilyDefinition(family);
+		const isCurrent = () =>
+			current() &&
+			(!definition.explicitSetup ||
+				this.#modelRegistry.vertexFamilyAccess.inspect(sourceSession).credentialBinding ===
+					review.credentialBinding);
 		const assertCurrent = () => {
 			if (!isCurrent()) throw new Error("The conversation changed. Reopen the model picker and try again.");
 		};
@@ -2670,7 +2686,7 @@ export class AgentSession {
 			this.sessionId,
 			family,
 			review,
-			saveDefault,
+			saveDefault && !definition.explicitSetup,
 		);
 		assertCurrent();
 		const previousModel = this.agent.state.model;
@@ -2681,7 +2697,7 @@ export class AgentSession {
 		validate?.(target);
 		const thinking = this.#resolveTargetThinkingLevel(
 			target,
-			getModelFamilyDefinition(family).balancedEffort === "high" ? ThinkingLevel.High : ThinkingLevel.Medium,
+			definition.balancedEffort === "high" ? ThinkingLevel.High : ThinkingLevel.Medium,
 		);
 		const state = { modelFamily: selection };
 		let modelChanged = false;
@@ -2744,7 +2760,12 @@ export class AgentSession {
 	initializeModelFamily(refresh = false): Promise<void> {
 		if (this.#explicitLaunchModel || this.#hasModelScope() || this.isDisposing) return Promise.resolve();
 		if (this.#familyReady) {
-			if (!refresh || (this.#committedFamily && resolveCommittedFamily(this.#modelRegistry, this.#committedFamily)))
+			if (
+				!refresh ||
+				(this.#committedFamily &&
+					this.#committedFamily.id !== VERTEX_FAMILY_ID &&
+					resolveCommittedFamily(this.#modelRegistry, this.#committedFamily))
+			)
 				return Promise.resolve();
 			this.#familyReady = false;
 		}
@@ -2786,7 +2807,7 @@ export class AgentSession {
 			const provider = providerFor(id);
 			if (!provider) return;
 			try {
-				await refreshProvider(provider);
+				if (!getModelFamilyDefinition(id).explicitSetup) await refreshProvider(provider);
 				const result = await reviewModelFamily(registry, this.sessionId, id, false);
 				if (result.error) failures.set(id, result.error);
 				if (completeFamilyReview(result)) reviews.set(id, result);
@@ -2814,7 +2835,7 @@ export class AgentSession {
 			const provider = providerFor(existing.id);
 			if (provider) {
 				try {
-					await refreshProvider(provider);
+					if (!getModelFamilyDefinition(existing.id).explicitSetup) await refreshProvider(provider);
 					const committed = await authorizeCommittedFamily(registry, this.sessionId, existing);
 					const target = committed.models.balanced;
 					if (current() && !this.#applyingModelSelection) {
@@ -2843,19 +2864,30 @@ export class AgentSession {
 				}
 			}
 			if (current() && !this.#applyingModelSelection) {
-				this.#familyProblem = failures.get(existing.id) ?? "The committed model family is unavailable.";
-				this.#familyAction = "/model";
+				const vertex =
+					existing.id === VERTEX_FAMILY_ID ? registry.vertexFamilyAccess.inspect(this.sessionId) : undefined;
+				this.#familyProblem =
+					vertex?.error ?? failures.get(existing.id) ?? "The committed model family is unavailable.";
+				this.#familyAction = vertex?.recovery === "login" ? "/login" : "/model";
 			}
 			return;
 		} else if (saved !== "none") {
 			await review(saved);
 			if (!current()) return;
 			const result = reviews.get(saved);
+			if (saved === VERTEX_FAMILY_ID && (!result || result.fallback?.length)) {
+				const state = registry.vertexFamilyAccess.inspect(this.sessionId);
+				this.#familyProblem = state.error ?? "Review the Vertex alternative assignments in /model before applying.";
+				this.#familyAction = state.recovery === "login" ? "/login" : "/model";
+				return;
+			}
 			if (result) return apply(saved, result, false);
 		}
 		if (!current()) return;
 		if (!this.#requireModelFamily) return;
-		await Promise.all(MODEL_FAMILY_IDS.filter(id => !reviews.has(id)).map(review));
+		await Promise.all(
+			MODEL_FAMILY_IDS.filter(id => !reviews.has(id) && !getModelFamilyDefinition(id).explicitSetup).map(review),
+		);
 		if (!current()) return;
 		if (reviews.size === 1) {
 			const [id, result] = reviews.entries().next().value!;
@@ -4654,9 +4686,10 @@ export class AgentSession {
 		if (this.#startupModel) await this.#startupModel;
 		const family = this.#activeModelFamily();
 		const model = family ? resolveCommittedFamily(this.#modelRegistry, family)?.models.utility : this.model;
-		const apiKey = model && (await this.#getRequestApiKey(model));
+		const auth = model && (await this.#getRequestAuthorization(model));
 		checkScope();
-		if (!model || !apiKey) throw new Error("Connect a chat model with /login to resolve this XC resource question.");
+		if (!model || !auth?.apiKey)
+			throw new Error("Connect a chat model with /login to resolve this XC resource question.");
 		trace.planner = `${model.provider}/${model.id}`;
 		const response = await completeSimple(
 			model,
@@ -4678,7 +4711,7 @@ export class AgentSession {
 					},
 				],
 			},
-			{ apiKey, signal, maxTokens: 768 },
+			{ ...auth, signal, maxTokens: 768 },
 		).catch(() => {
 			checkScope();
 			throw new Error(
@@ -5185,8 +5218,12 @@ export class AgentSession {
 				} catch (error) {
 					if (!this.#isPromptCurrent(generation)) return;
 					this.#familyReady = false;
-					this.#familyProblem = error instanceof Error ? error.message : String(error);
-					this.#familyAction = "/model";
+					const vertex =
+						family.id === VERTEX_FAMILY_ID
+							? this.#modelRegistry.vertexFamilyAccess.inspect(this.sessionId)
+							: undefined;
+					this.#familyProblem = vertex?.error ?? (error instanceof Error ? error.message : String(error));
+					this.#familyAction = vertex?.recovery === "login" ? "/login" : "/model";
 					this.#emit({ type: "model_family_changed" });
 					throw new ModelFamilyRequiredError(this.#familyProblem);
 				}
@@ -7399,7 +7436,7 @@ export class AgentSession {
 
 			const compactionSettings = this.settings.getGroup("compaction");
 			const compactionModel = this.model;
-			const apiKey = await this.#getRequestApiKey(compactionModel);
+			const { apiKey, project } = await this.#getRequestAuthorization(compactionModel);
 			if (!apiKey) {
 				throw new Error(`No API key for ${compactionModel.provider}`);
 			}
@@ -7477,6 +7514,7 @@ export class AgentSession {
 					customInstructions,
 					this.#compactionAbortController.signal,
 					{
+						project,
 						promptOverride: hookPrompt,
 						extraContext: hookContext,
 						remoteInstructions: this.#baseSystemPrompt,
@@ -8467,19 +8505,29 @@ export class AgentSession {
 				let lastError: unknown;
 
 				for (const candidate of candidates) {
-					const apiKey = await this.#getRequestApiKey(candidate).catch(() => undefined);
-					if (!apiKey) continue;
+					const auth = await this.#getRequestAuthorization(candidate).catch(() => undefined);
+					if (!auth?.apiKey) continue;
 
 					let attempt = 0;
 					while (true) {
 						try {
-							compactResult = await compact(preparation, candidate, apiKey, undefined, autoCompactionSignal, {
-								promptOverride: hookPrompt,
-								extraContext: hookContext,
-								remoteInstructions: this.#baseSystemPrompt,
-								initiatorOverride: "agent",
-								protectProviderText: this.#obfuscator ? text => this.#obfuscator!.obfuscate(text) : undefined,
-							});
+							compactResult = await compact(
+								preparation,
+								candidate,
+								auth.apiKey,
+								undefined,
+								autoCompactionSignal,
+								{
+									project: auth.project,
+									promptOverride: hookPrompt,
+									extraContext: hookContext,
+									remoteInstructions: this.#baseSystemPrompt,
+									initiatorOverride: "agent",
+									protectProviderText: this.#obfuscator
+										? text => this.#obfuscator!.obfuscate(text)
+										: undefined,
+								},
+							);
 							break;
 						} catch (error) {
 							if (autoCompactionSignal.aborted) {
@@ -9930,7 +9978,7 @@ export class AgentSession {
 			let summaryDetails: unknown;
 			if (options.summarize && entriesToSummarize.length > 0 && !hookSummary) {
 				const model = this.model!;
-				const apiKey = await this.#getRequestApiKey(model);
+				const { apiKey, project } = await this.#getRequestAuthorization(model);
 				if (!apiKey) {
 					throw new Error(`No API key for ${model.provider}`);
 				}
@@ -9938,6 +9986,7 @@ export class AgentSession {
 				const result = await generateBranchSummary(entriesToSummarize, {
 					model,
 					apiKey,
+					project,
 					signal: branchSummaryAbortController.signal,
 					customInstructions: options.customInstructions,
 					reserveTokens: branchSummarySettings.reserveTokens,

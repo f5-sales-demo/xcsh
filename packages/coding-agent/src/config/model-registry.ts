@@ -53,6 +53,7 @@ import { isGatewayChatModel } from "../config/model-catalog";
 import { parseModelString, resolveProviderModelReference } from "../config/model-resolver";
 import { parseVllmModelsPayload } from "../config/vllm-config";
 import { isValidThemeColor, type ThemeColor } from "../modes/theme/theme";
+import { VertexFamilyAccess } from "../routing/vertex-family-access";
 import type { AuthStorage, OAuthCredential } from "../session/auth-storage";
 import {
 	auditLiteLLM,
@@ -1062,15 +1063,23 @@ export class ModelRegistry {
 	/**
 	 * @param authStorage - Auth storage for API key resolution
 	 */
+	readonly vertexFamilyAccess: VertexFamilyAccess;
+
 	constructor(
 		readonly authStorage: AuthStorage,
 		modelsPath?: string,
 		private readonly options: {
 			getProviderOrder?: () => readonly string[];
+			getVertexProject?: () => string | undefined;
 			getOpenAIContextTier?: () => CodexContextTier;
 			getLiteLLMContextTier?: () => CodexContextTier;
 		} = {},
 	) {
+		this.vertexFamilyAccess = new VertexFamilyAccess({
+			getProject: () => options.getVertexProject?.(),
+			getSelection: sessionId => authStorage.getVertexOAuthSelection(sessionId),
+			getToken: (id, signal) => authStorage.getVertexOAuthToken(id, signal),
+		});
 		this.#modelsConfigFile = ModelsConfigFile.relocate(modelsPath);
 		this.#cacheDbPath = modelsPath ? path.join(path.dirname(modelsPath), "models.db") : undefined;
 		this.#operationCatalog = createOperationCatalog({

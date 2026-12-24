@@ -37,6 +37,7 @@ import {
 } from "../../modes/theme/theme";
 import type { InteractiveModeContext } from "../../modes/types";
 import {
+	getModelFamilyDefinition,
 	inspectModelFamilyPicker,
 	listModelFamilyProviders,
 	MODEL_FAMILIES,
@@ -891,15 +892,19 @@ export class SelectorController {
 				scope: resolvedScope.length ? resolvedScope : (launchScope ?? []),
 				scopeUnavailable: !resolvedScope.length && !!launchScope?.length,
 				getStatus: () => session.getModelPickerStatus(),
-				inspect: id => inspectModelFamilyPicker(session.modelRegistry, id),
+				inspect: id => inspectModelFamilyPicker(session.modelRegistry, id, sessionId),
 				prepare: id => {
 					if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
 					return reviewModelFamily(session.modelRegistry, sessionId, id);
 				},
 				refresh: async id => {
 					if (!current()) return;
-					const provider = modelFamilyProvider(session.modelRegistry, id) ?? MODEL_FAMILIES[id].group.id;
-					await session.modelRegistry.refreshProvider(provider, "online");
+					if (getModelFamilyDefinition(id).explicitSetup) {
+						await reviewModelFamily(session.modelRegistry, sessionId, id);
+					} else {
+						const provider = modelFamilyProvider(session.modelRegistry, id) ?? MODEL_FAMILIES[id].group.id;
+						await session.modelRegistry.refreshProvider(provider, "online");
+					}
 				},
 				apply: async (id, review) => {
 					if (!current()) throw new Error("The conversation changed. Reopen the model picker.");
