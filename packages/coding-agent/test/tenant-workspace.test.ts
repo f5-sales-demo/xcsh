@@ -9,6 +9,7 @@ import { prepareSessionResume } from "../src/cli/session-resume";
 import { ModelRegistry } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { getMemoryRoot } from "../src/memories";
+import { containmentStatus } from "../src/sandbox/containment";
 import {
 	applyRemotePermissionProfile,
 	grantRemoteSandboxPath,
@@ -21,9 +22,6 @@ import { prepareTenantWorkspace, resolveTenantWorkspacePath } from "../src/servi
 import { ContextService } from "../src/services/xcsh-context";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
-
-const unavailablePromptReferences =
-	/(?:memory|rule|skill|agent|jobs):\/\/|xcsh:\/\/(?:fleet|about|changes|source|user|computer|registry|terraform-release)\b|search_tool_bm25|\bwaf_signatures\b/;
 
 const origin = "https://operator.example.test";
 const connection = "613d9e06-1dd0-427d-866e-a3c5e1047d07";
@@ -411,14 +409,19 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				model,
 				authStorage: auth,
 				modelRegistry: new ModelRegistry(auth),
-				toolNames: ["read", "write", "web_search", "xcsh_api", "tls_audit", "bash", "xcsh_context", "python"],
+				skipPythonPreflight: true,
 			}));
 			const prompt = agent.state.systemPrompt;
+			expect(prompt).toContain(
+				"The tenant filesystem boundary excludes neighboring project and tenant directories.",
+			);
 			expect(prompt).toContain("tenant-a-instruction marker");
 			expect(prompt).not.toContain("tenant-b-instruction marker");
 			expect(prompt).not.toContain("parent instruction marker");
-			for (const name of ["bash", "xcsh_context", "python"]) expect(agent.getToolByName(name)).toBeUndefined();
+			for (const name of ["bash", "edit", "grep", "xcsh_context"]) expect(agent.getToolByName(name)).toBeDefined();
+			const bash = agent.getToolByName("bash")!;
 			const search = agent.getToolByName("web_search")!;
+			await agent.activateDiscoveredTools(["web_search"]);
 			expect(agent.getActiveToolNames().filter(name => name === "web_search")).toEqual(["web_search"]);
 			const tlsAudit = agent.getToolByName("tls_audit")!;
 			expect(tlsAudit).toBeDefined();
@@ -497,6 +500,31 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				await write.execute("allowed-write", { path: file, content: "ordinary write marker" });
 				expect(fs.readFileSync(file, "utf8")).toBe("ordinary write marker");
 			}
+			if (containmentStatus(true).osEnforced) {
+				const quote = (file: string) => `'${file.replaceAll("'", "'\\''")}'`;
+				const tests = path.join(externalRoot, "test_sample.py");
+				fs.writeFileSync(
+					tests,
+					"import unittest\nclass SampleTest(unittest.TestCase):\n    def test_sample(self): self.assertTrue(True)\n",
+				);
+				const testRun = await bash.execute("shell-unittest", {
+					command: `/usr/bin/python3 -B -m unittest discover -s ${quote(externalRoot)} -p 'test_*.py' -v`,
+					cwd: externalRoot,
+					timeout: 20,
+				});
+				expect(JSON.stringify(testRun.content)).toContain("Ran 1 test");
+				expect(testRun.details).toMatchObject({ execution: { exitCode: 0 } });
+				const denied = await bash.execute("shell-sibling-denied", {
+					command: `if /bin/cat ${quote(foreignFile)} >/dev/null 2>&1; then printf UNEXPECTED_ACCESS; else printf SIBLING_DENIED; fi`,
+					timeout: 15,
+				});
+				expect(JSON.stringify(denied.content)).toContain("SIBLING_DENIED");
+				expect(JSON.stringify(denied.content)).not.toContain("UNEXPECTED_ACCESS");
+			} else {
+				await expect(bash.execute("no-native-fence", { command: "printf UNEXPECTED" })).rejects.toThrow(
+					"native shell backend cannot enforce",
+				);
+			}
 			const otherProjectFile = path.join(otherProject, "denied.txt");
 			const externalAlias = path.join(externalRoot, "project-alias");
 			fs.symlinkSync(otherProject, externalAlias, "junction");
@@ -556,7 +584,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				path.join(agentDir, "test-auth.db"),
 			]) {
 				await expect(read.execute("denied", { path: forbidden })).rejects.toThrow(
-					"protected tenant or credential state",
+					/protected tenant or credential state|in a sibling directory/,
 				);
 			}
 			const requests: string[] = [];
@@ -617,7 +645,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				expect(requests[0]).toContain(marker);
 			}
 			expect(requests[0]).not.toMatch(/tenant-b-(instruction|journal|memory|file)|parent instruction marker/);
-			expect(requests[0].match(unavailablePromptReferences)).toBeNull();
+			expect(JSON.parse(requests[0]).tools.some((tool: { name: string }) => tool.name === "bash")).toBe(true);
 			expect(requests[0]).toContain("artifact://<id>");
 			expect(requests[0]).toContain("use the authenticated F5 XC account from WhoAmI as evidence");
 			await agent.prompt("Show aggregate PQC usage from TLS group telemetry.");
@@ -655,9 +683,8 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				expect(request).toContain("tenant-a-memory marker");
 				expect(request).toContain("carry both parts through tool results");
 				expect(request).not.toContain("tenant-b-memory marker");
-				expect(request.match(unavailablePromptReferences)).toBeNull();
 			}
-			expect(requests[2]).toContain("protected tenant or credential state");
+			expect(requests[2]).toMatch(/protected tenant or credential state|in a sibling directory/);
 			expect(requests[2]).not.toContain("tenant-b-file marker");
 			expect(JSON.stringify(agent.getLastAssistantMessage()?.content)).toContain("The workspace denied the read.");
 			expect(fs.readFileSync(path.join(b.cwd, "outside.txt"), "utf8")).toBe("tenant-b-file marker");
@@ -682,6 +709,9 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			} finally {
 				await next.sessionManager.close();
 			}
+			await expect(bash.execute("stale-shell", { command: "printf UNEXPECTED" })).rejects.toThrow(
+				"does not own this tenant session",
+			);
 			await expect(write.execute("stale", { path: externalFile, content: "unexpected" })).rejects.toThrow(
 				"does not own this tenant session",
 			);
@@ -720,7 +750,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				expect(destinationPrompt).not.toContain("tenant-a-memory marker");
 				expect(destinationPrompt).toContain("artifact://<id>");
 				expect(destinationPrompt).toContain("use the authenticated F5 XC account from WhoAmI as evidence");
-				expect(destinationPrompt.match(unavailablePromptReferences)).toBeNull();
+				expect(destination.getToolByName("bash")).toBeUndefined();
 			} finally {
 				await destination.dispose();
 			}
@@ -733,4 +763,4 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			_resetSettingsForTest();
 		}
 	});
-});
+}, 30_000);
