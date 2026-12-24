@@ -18,7 +18,7 @@ import { resolveLocalRoot } from "../internal-urls/local-protocol";
 import { truncateToVisualLines } from "../modes/components/visual-truncate";
 import type { Theme } from "../modes/theme/theme";
 import bashDescription from "../prompts/tools/bash.md" with { type: "text" };
-import { type ContainmentFence, fenceVerdict, seatbeltFenceVerdict } from "../sandbox/containment";
+import { type ContainmentFence, containmentStatus, fenceVerdict, seatbeltFenceVerdict } from "../sandbox/containment";
 import { isRemoteAsk } from "../sandbox/remote-permissions";
 import {
 	resolveSessionFence,
@@ -663,11 +663,11 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 	 */
 	#containmentFence(root = this.#containmentRoot()) {
 		const artifactsDir = this.session.getArtifactsDir?.();
+		const extras = { extraRoots: artifactsDir ? [artifactsDir] : [] };
+		if (this.session.getTenantFilesystemFence) return this.session.getTenantFilesystemFence(extras);
 		// One resolver, shared with `sandbox-guard` and the internal-URL check, so the pre-check and the
 		// kernel cannot be looking at different boundaries (#2624).
-		return resolveSessionFence(root, this.session.settings, {
-			extraRoots: artifactsDir ? [artifactsDir] : [],
-		});
+		return resolveSessionFence(root, this.session.settings, extras);
 	}
 
 	async execute(
@@ -756,6 +756,13 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		// same boundary rather than two that merely agree today.
 		const containmentRoot = this.#containmentRoot();
 		const fence = this.#containmentFence(containmentRoot);
+		if (
+			this.session.getTenantFilesystemFence &&
+			fence?.deny.length &&
+			!containmentStatus(true, process.platform, undefined, fence).osEnforced
+		) {
+			throw new ToolError("The native shell backend cannot enforce this tenant's sibling directory boundary.");
+		}
 		const sandboxCheckInvocation = fence !== undefined && invokesSandboxCheck(command);
 		// A nested `xcsh sandbox check` must exercise the grants of this exact live profile. Seatbelt and
 		// Landlock restrictions compose and cannot be relaxed by its subprocess, so the diagnostic needs
