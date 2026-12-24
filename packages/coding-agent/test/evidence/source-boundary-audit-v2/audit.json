@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "4fb7f0bde50a8954f15aadb34dc582d270352697",
-  "fingerprint": "3dd5d71fcea2006a3f57b12e333fd852390eb09350e0f43c6eb3146dfcef2d1d",
+  "revision": "17d06a23e0a0bddd24b8bda48404bc88770bdd89",
+  "fingerprint": "849923823812997afe79ee8cdf45bcfc7d6dd18de8450e6962496cbf186b1fa7",
   "counts": {
     "total": 290,
     "components": 129,
@@ -7017,7 +7017,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "settings",
-      "sha256": "8e4b1f9ab2c61134019027ef3f94d9faac97d4fc1462db630e540b7b09622b96",
+      "sha256": "92e4fb5234bc00cff2d9cdc52a91a24c8c224118c4fd553c7f116346df913948",
       "exports": [
         "PluginDashboard"
       ],
@@ -7064,7 +7064,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "440696a1448140aab2b401f55aa94bf28d0bebb921c5898e25da32df55e274e9",
+      "sha256": "c722c5f5615c21c358bef5eb8966602b0051701a923b626e3e2e7d3da3b803e1",
       "exports": [
         "DashboardPlugin",
         "PluginBulkResult",
