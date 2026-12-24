@@ -64,3 +64,33 @@ export const report: TlsAuditReport = {
 	findings: [],
 	references: [],
 };
+
+export const namedReport: TlsAuditReport = {
+	schemaVersion: 1,
+	evidenceMode: "configuration",
+	checks: { headers: true },
+	upstreamTelemetry: { scope: "XC to origin", coverage: "unverified", reason: "No correlated origin event." },
+	configurationScope: report.configurationScope,
+	configurationRequests: [{ path: "/api/config/namespaces/demo-app/http_loadbalancers/edge", status: 200 }],
+	configuration: {
+		scope: "XC configuration",
+		target: "demo-app/edge",
+		coverage: "observed",
+		schemaVersion: "fixture",
+		pools: [],
+		gaps: [],
+		policyEvidence: {
+			path: "spec.https_auto_cert.tls_config.default_security",
+			value: "High · TLS 1.2 and TLS 1.3",
+			selection: "configured",
+			reference: "https://docs.example.test/configuration/http-load-balancer/tls-security-policies/high",
+		},
+		listener: [
+			{ path: "spec.https_auto_cert.add_hsts", value: "Enabled" },
+			{ path: "spec.https_auto_cert.http_redirect", value: "Disabled" },
+		],
+	},
+	live: [],
+	findings: [],
+	references: [],
+};

@@ -9,6 +9,7 @@ const chooseTarget = "Which HTTPS URL, DNS name, or XC load balancer should I au
 const chooseLoadBalancer = "Which XC load balancer should I audit?";
 const confirmContext = "Which load balancer and namespace should I audit in the current XC context?";
 export const inventoryContextQuestion = "Should I start a new load balancer inventory in the current XC context?";
+export const TLS_AUDIT_STATUS = "tls-audit-status";
 
 function writesConfiguration(question: string): boolean {
 	return /(?:^|[.!?]\s+|\b(?:and|then)\s+)(?:please\s+)?(?:create|delete|remove|update|change|replace|disable|enable|configure|set|apply|deploy)\s/i.test(
@@ -100,13 +101,9 @@ export function isLoadBalancerInventoryResult(details: unknown): boolean {
 }
 
 export function previousTlsInventory(branch: readonly SessionEntry[], question?: string) {
-	const userIndex = branch.findLastIndex(entry => userText(entry) !== undefined);
-	const end = userIndex >= 0 && userText(branch[userIndex]!)?.trim() === question?.trim() ? userIndex : branch.length;
 	const transitions: ContextChangeEntry[] = [];
-	for (let index = end - 1; index >= 0; index--) {
-		const entry = branch[index]!;
+	for (const [index, entry] of precedingTlsTurnEntries(branch, question)) {
 		if (entry.type === "context_change") transitions.push(entry);
-		if (userText(entry) !== undefined) break;
 		if (entry.type !== "message" || entry.message.role !== "toolResult") continue;
 		const { toolName, details } = entry.message;
 		const context = branch.slice(0, index).findLast(entry => entry.type === "context_change");
@@ -371,12 +368,8 @@ function precedingTlsAudit(
 	currentQuestion?: string,
 	allowContextChange = false,
 ): TlsAuditReport | undefined {
-	const userIndex = branch.findLastIndex(entry => userText(entry) !== undefined);
-	const end =
-		userIndex >= 0 && userText(branch[userIndex]!)?.trim() === currentQuestion?.trim() ? userIndex : branch.length;
-	for (let index = end - 1; index >= 0; index--) {
-		const entry = branch[index]!;
-		if ((!allowContextChange && entry.type === "context_change") || userText(entry) !== undefined) return;
+	for (const [, entry] of precedingTlsTurnEntries(branch, currentQuestion)) {
+		if (!allowContextChange && entry.type === "context_change") return;
 		if (entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.isError) continue;
 		if (entry.message.toolName === "tls_audit") {
 			const report = entry.message.details as TlsAuditReport | undefined;
@@ -696,6 +689,33 @@ function userText(entry: SessionEntry): string | undefined {
 	return typeof content === "string"
 		? content
 		: content.flatMap(item => (item.type === "text" ? [item.text] : [])).join("\n");
+}
+
+/** A local status reply leaves the audit available for the next follow-up. */
+export function* precedingTlsTurnEntries(
+	branch: readonly SessionEntry[],
+	currentQuestion?: string,
+): Generator<[number, SessionEntry]> {
+	const userIndex = currentQuestion === undefined ? -1 : branch.findLastIndex(entry => userText(entry) !== undefined);
+	const end =
+		userIndex >= 0 && userText(branch[userIndex]!)?.trim() === currentQuestion?.trim() ? userIndex : branch.length;
+	let status = false;
+	for (let index = end - 1; index >= 0; index--) {
+		const entry = branch[index]!;
+		if (userText(entry) !== undefined) {
+			if (!status) return;
+			status = false;
+		} else if (
+			entry.type === "message" &&
+			entry.message.role === "assistant" &&
+			entry.message.preparedAnswerFor === TLS_AUDIT_STATUS &&
+			entry.message.stopReason === "stop"
+		) {
+			status = true;
+		} else {
+			yield [index, entry];
+		}
+	}
 }
 
 /** A reply to a configured hostname choice authorizes a probe of the selected listener. */

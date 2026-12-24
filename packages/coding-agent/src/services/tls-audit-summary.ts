@@ -446,6 +446,29 @@ export function listenerPolicyAnswer(report: TlsAuditReport): string | undefined
 	return answer("The TLS 1.3 policy is unresolved.");
 }
 
+export function hasNamedTlsConfigurationSummary(report: TlsAuditReport): boolean {
+	const upstream = report.upstreamTelemetry;
+	return Boolean(
+		report.configuration?.coverage === "observed" &&
+			!report.inventory &&
+			!report.configuration.route &&
+			!report.configuration.remediation &&
+			!report.configuration.pools.length &&
+			!report.listenerPolicyQuestion &&
+			!report.clarification &&
+			!report.live.length &&
+			!report.listenerBatch &&
+			!report.reusedListenerEvidence &&
+			(!upstream ||
+				(upstream.coverage === "unverified" && !upstream.origin && !upstream.httpStatus && !upstream.requestId)) &&
+			!report.clientTelemetry &&
+			!report.readiness &&
+			!report.remediationVerification &&
+			!report.compliance &&
+			!report.findings.length,
+	);
+}
+
 export function renderPreparedTlsAuditAnswer(report: TlsAuditReport): string | undefined {
 	if (report.clientTelemetry) return report.clientTelemetry.reason;
 	if (report.inventory) return;

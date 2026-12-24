@@ -11,6 +11,7 @@ import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import type { TlsAuditReport } from "../src/services/tls-audit";
 import * as approvals from "../src/services/tls-audit-approvals";
 import { inventoryResourceVerdict } from "../src/services/tls-audit-inventory";
+import { TLS_AUDIT_STATUS } from "../src/services/tls-audit-target";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 import { tlsAuditView } from "../src/tools/tls-audit";
@@ -338,6 +339,19 @@ for (const mode of ["progressive", "eager"] as const) {
 							message.role === "assistant" ? message.content.filter(part => part.type === "toolCall") : [],
 						);
 						const results = messages.filter(message => message.role === "toolResult");
+						if (turn.expect === "status") {
+							expect(calls).toEqual([]);
+							expect(results).toEqual([]);
+							expect(reads).toEqual([]);
+							expect(wire).toEqual([]);
+							expect(dnsHosts).toEqual([]);
+							expect(messages.at(-1)).toMatchObject({
+								role: "assistant",
+								preparedAnswerFor: TLS_AUDIT_STATUS,
+								content: [{ type: "text", text: expect.stringContaining("No new checks ran.") }],
+							});
+							continue;
+						}
 						expect(
 							calls.map(call => call.name),
 							turn.prompt,

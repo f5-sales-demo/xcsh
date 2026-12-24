@@ -28,6 +28,7 @@ import {
 } from "../services/tls-audit-inventory";
 import { qualifyTlsReadiness } from "../services/tls-audit-readiness";
 import {
+	hasNamedTlsConfigurationSummary,
 	listenerPolicyAnswer,
 	readinessStatement,
 	remediationVerificationStatement,
@@ -349,9 +350,27 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean, width = 
 		};
 	const summary = summarizeTlsAudit(report);
 	const policy = listenerPolicyAnswer(report);
+	const named = hasNamedTlsConfigurationSummary(report) ? summary.config : undefined;
 	const sections = policy
 		? [fields({ Resource: report.configuration!.target, Result: policy }, "Listener policy")]
-		: presentTlsSummary(report, summary, width, true);
+		: named
+			? [
+					fields(
+						{
+							"TLS policy":
+								named.values["Configured TLS policy"] ?? named.values["Listener mode"] ?? "Unavailable",
+							PQC: "Live negotiation unverified",
+							...(named.values["Configured HSTS"] ? { HSTS: named.values["Configured HSTS"] } : {}),
+							...(named.values["Configured HTTP redirect"]
+								? { "HTTP redirect": named.values["Configured HTTP redirect"] }
+								: {}),
+							...(named.values["Configured mTLS"] ? { mTLS: named.values["Configured mTLS"] } : {}),
+						},
+						`Configuration · ${named.values.Resource}`,
+						"divider",
+					),
+				]
+			: presentTlsSummary(report, summary, width, true);
 	if (expanded) {
 		const evidenceStart = sections.length;
 		if (report.configurationRequests?.length) {
@@ -431,7 +450,7 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean, width = 
 		}
 		const config = report.configuration;
 		if (config) {
-			if (policy && config.policyEvidence) {
+			if ((policy || named) && config.policyEvidence) {
 				const { path, selection, definition, reference } = config.policyEvidence;
 				sections.push(
 					fields(
@@ -484,7 +503,7 @@ export function tlsAuditView(report: TlsAuditReport, expanded: boolean, width = 
 			sections.splice(evidenceStart, 0, fields({}, "Technical evidence", "divider"));
 	}
 	return {
-		summary: policy || summary.listener || summary.origin ? undefined : summary.headline,
+		summary: policy || named || summary.listener || summary.origin ? undefined : summary.headline,
 		sections,
 		showExpandHint: false,
 		expandedEvidence: "provided",
