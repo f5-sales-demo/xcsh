@@ -292,24 +292,24 @@
       "7fa4e874"
     ],
     "packages/coding-agent/src/modes/components/managed-tenant-picker.ts": [
-      "db930d72",
-      "aca3a000",
-      "b4d69bbd",
-      "0fdd9d64",
-      "a5cdad0e",
-      "4706801f",
-      "bc518b2c",
-      "72c47a76"
+      "532ae06b",
+      "d25f251b",
+      "f87503d9",
+      "d48c51e6",
+      "1e6d460b",
+      "5f51fb66",
+      "417b78a3",
+      "82697f1e"
     ],
     "packages/coding-agent/src/modes/components/model-family-selector.ts": [
-      "62344811",
-      "6781be8b",
-      "0b5856c1",
-      "33889ac9",
-      "539d9b5e",
-      "4e320e27",
-      "fd1c02d0",
-      "feefb192"
+      "a1de9951",
+      "5136bac8",
+      "89bac72a",
+      "5f0e236a",
+      "5f3bf896",
+      "e82d6552",
+      "c5ba1f47",
+      "7cff5e7e"
     ],
     "packages/coding-agent/src/modes/components/model-selector.ts": [
       "0584e2c0",
@@ -322,24 +322,24 @@
       "c3d3f1eb"
     ],
     "packages/coding-agent/src/modes/components/namespace-picker.ts": [
-      "df143fdc",
-      "58e69f69",
-      "52bf8010",
-      "cd175f75",
-      "c2044c07",
-      "024eb891",
-      "9f2cfe37",
-      "0a3e2ece"
+      "bc6d55a8",
+      "8c59792a",
+      "240cb82d",
+      "aaf01461",
+      "561691b5",
+      "137ec7b3",
+      "266e9239",
+      "8aee219b"
     ],
     "packages/coding-agent/src/modes/components/oauth-selector.ts": [
-      "adf66694",
-      "7dd84b3f",
-      "96b33d52",
-      "0116803c",
-      "5a3ed398",
-      "85f395b4",
-      "9e294855",
-      "72393965"
+      "6842a2a8",
+      "3c24f983",
+      "3146fe42",
+      "8feb3410",
+      "3ba34373",
+      "b2f44f63",
+      "005cffd4",
+      "aacf5a83"
     ],
     "packages/coding-agent/src/modes/components/plan-preview.ts": [
       "113c2efe",
@@ -432,14 +432,14 @@
       "8af00280"
     ],
     "packages/coding-agent/src/modes/components/selector-frame.ts": [
-      "19af564f",
-      "a0028dfd",
-      "44a5e333",
-      "1f0b2aaa",
-      "cb59988a",
-      "c700809c",
-      "c4a987c4",
-      "a821f8a2"
+      "666e1908",
+      "08077e0f",
+      "eab3394e",
+      "19dadde8",
+      "d59235a9",
+      "94275c7f",
+      "5184759c",
+      "f327977c"
     ],
     "packages/coding-agent/src/modes/components/session-observer-overlay.ts": [
       "66275459",
@@ -1603,25 +1603,25 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts",
-      "line": 123,
+      "line": 122,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts",
-      "line": 125,
+      "line": 124,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts",
-      "line": 128,
+      "line": 127,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/managed-tenant-picker.ts",
-      "line": 146,
+      "line": 148,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
@@ -1669,7 +1669,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/model-family-selector.ts",
-      "line": 278,
+      "line": 282,
       "sink": "selectorRow",
       "entry": "model-family-provider-choices"
     },
@@ -1777,31 +1777,31 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/namespace-picker.ts",
-      "line": 114,
+      "line": 117,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
-      "line": 375,
+      "line": 374,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
-      "line": 381,
+      "line": 380,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
-      "line": 387,
+      "line": 386,
       "sink": "selectorProse",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/oauth-selector.ts",
-      "line": 403,
+      "line": 405,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
@@ -2017,97 +2017,103 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 139,
+      "line": 151,
       "sink": "truncateToWidth",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 184,
+      "line": 200,
       "sink": "selectorRow",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 184,
+      "line": 200,
       "sink": "selectorProse",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 194,
+      "line": 210,
       "sink": "selectorRow",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 194,
+      "line": 210,
       "sink": "selectorProse",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 297,
-      "sink": "selectorFrame",
-      "entry": "shared-selector-frame"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 350,
-      "sink": "selectorProse",
-      "entry": "shared-selector-frame"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 356,
-      "sink": "selectorFrame",
-      "entry": "shared-selector-frame"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 382,
+      "line": 271,
       "sink": "truncateToWidth",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 387,
-      "sink": "selectorCompactRow",
-      "entry": "shared-selector-frame"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 553,
+      "line": 409,
       "sink": "selectorFrame",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 559,
-      "sink": "selectorCompactRow",
+      "line": 458,
+      "sink": "selectorProse",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 679,
+      "line": 464,
       "sink": "selectorFrame",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 685,
+      "line": 490,
+      "sink": "truncateToWidth",
+      "entry": "shared-selector-frame"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
+      "line": 495,
+      "sink": "selectorCompactRow",
+      "entry": "shared-selector-frame"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
+      "line": 699,
+      "sink": "selectorFrame",
+      "entry": "shared-selector-frame"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
+      "line": 705,
+      "sink": "selectorCompactRow",
+      "entry": "shared-selector-frame"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
+      "line": 829,
+      "sink": "selectorFrame",
+      "entry": "shared-selector-frame"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
+      "line": 835,
       "sink": "selectorRow",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 715,
+      "line": 865,
       "sink": "selectorFrame",
       "entry": "shared-selector-frame"
     },
     {
       "file": "packages/coding-agent/src/modes/components/selector-frame.ts",
-      "line": 721,
+      "line": 871,
       "sink": "selectorProse",
       "entry": "shared-selector-frame"
     },

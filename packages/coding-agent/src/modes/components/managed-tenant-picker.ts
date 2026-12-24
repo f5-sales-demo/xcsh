@@ -7,7 +7,6 @@ import {
 	SelectorGroupSelection,
 	selectorFrame,
 	selectorFrameContentWidth,
-	selectorPickerHints,
 	selectorRow,
 } from "./selector-frame";
 
@@ -133,14 +132,17 @@ export class ManagedTenantPicker extends Container {
 			this.#query.render(inner, "Search managed tenants: "),
 			body,
 			details,
-			selectorPickerHints(
-				group === "results" ? "use tenant" : action && actionLabels[action].toLowerCase(),
-				actions.length > 0,
-				this.#query.getValue() ? "clear search" : "back",
-			),
+			[],
 			{
 				detailPager: this.#details,
 				stickyBodyRows: 1,
+				pickerLayout: {
+					actionRows: 4,
+					selectedActionIndex: action === undefined ? undefined : actions.indexOf(action),
+					confirm: group === "results" ? "use tenant" : action && "select",
+					confirmLabels: ["use tenant", "select"],
+					cancel: this.#query.getValue() ? "clear search" : "back",
+				},
 				selectedBodyIndex: ids.indexOf(result ?? operatingTenant),
 				actions: actions.map(id =>
 					selectorRow([actionLabels[id]], [inner - 2], group === "actions" && id === action),

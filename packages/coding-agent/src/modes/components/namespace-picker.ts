@@ -6,7 +6,6 @@ import {
 	SelectorGroupSelection,
 	selectorFrame,
 	selectorFrameContentWidth,
-	selectorPickerHints,
 	selectorProse,
 	selectorRow,
 } from "./selector-frame";
@@ -91,24 +90,28 @@ export class NamespacePicker extends Container {
 			result &&
 				`${result} · ${[result === this.current && "Current", BUILTIN_NAMESPACES.includes(result) && "Built-in"].filter(Boolean).join(" · ") || "Namespace"}`,
 			this.tenant,
+			this.current && this.current !== result ? `Current: ${this.current}` : "",
 		].filter((value): value is string => !!value);
 		return selectorFrame(
 			width,
 			this.rows(),
 			"Session namespace",
-			this.current && this.current !== result ? `Current: ${this.current}` : "",
+			"",
 			this.#search.render(inner, "Search namespaces: "),
 			guidance
 				? [selectorProse(guidance, "muted")]
 				: matches.map(name => selectorRow([name], [inner - 2], group === "results" && name === result)),
 			details,
-			selectorPickerHints(
-				group === "results" ? (result ? "use namespace" : undefined) : action && actionLabels[action].toLowerCase(),
-				actions.length > 0,
-				this.#search.getValue() ? "clear search" : "back",
-			),
+			[],
 			{
 				detailPager: this.#details,
+				pickerLayout: {
+					actionRows: Object.keys(actionLabels).length,
+					selectedActionIndex: action === undefined ? undefined : actions.indexOf(action),
+					confirm: group === "results" ? (result ? "use namespace" : undefined) : action && "select",
+					confirmLabels: ["use namespace", "select"],
+					cancel: this.#search.getValue() ? "clear search" : "back",
+				},
 				selectedBodyIndex: result === undefined ? undefined : matches.indexOf(result),
 				actions: actions.map(id =>
 					selectorRow([actionLabels[id]], [inner - 2], group === "actions" && id === action),
