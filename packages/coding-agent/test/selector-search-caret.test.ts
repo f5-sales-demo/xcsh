@@ -194,3 +194,42 @@ test("tenant keeps the operating option pinned and clears search before closing"
 	picker.handleInput("\x1b");
 	expect(closed).toBe(1);
 });
+
+test("namespace keeps result, detail, and Actions rows during refresh and search", () => {
+	let inventory: string[] | null | undefined = Array.from({ length: 30 }, (_, index) => `app-${index}`);
+	const picker = new NamespacePicker(
+		() => inventory,
+		"current",
+		() => {
+			inventory = undefined;
+		},
+		() => {},
+		() => 20,
+	);
+	const frame = () => picker.render(60).map(line => Bun.stripANSI(line));
+	const geometry = (lines: string[]) => [
+		lines.findIndex(line => line.includes("Details")),
+		lines.findIndex(line => line.includes("Actions")),
+		lines.length,
+	];
+	const initial = frame();
+	const expected = geometry(initial);
+	expect(initial[expected[1] - 1]).toMatch(/^[│|]\s+[│|]$/);
+	for (let index = 0; index < 30; index++) picker.handleInput("\x1b[B");
+	expect(frame().join("\n")).toContain(`${theme.nav.cursor} app-29`);
+	expect(geometry(frame())).toEqual(expected);
+	picker.handleInput("\t");
+	picker.handleInput("\r");
+	expect(frame().join("\n")).toContain("Loading namespaces");
+	expect(geometry(frame())).toEqual(expected);
+	inventory = null;
+	expect(frame().join("\n")).toContain("Namespace inventory is unavailable");
+	expect(geometry(frame())).toEqual(expected);
+	inventory = ["app-29"];
+	picker.handleInput("\x1b[Z");
+	expect(frame().join("\n")).toContain(`${theme.nav.cursor} app-29`);
+	expect(geometry(frame())).toEqual(expected);
+	picker.handleInput("no-match");
+	expect(frame().join("\n")).toContain("No matching namespaces");
+	expect(geometry(frame())).toEqual(expected);
+});

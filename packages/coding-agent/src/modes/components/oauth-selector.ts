@@ -11,7 +11,6 @@ import {
 	SelectorGroupSelection,
 	selectorFrame,
 	selectorFrameContentWidth,
-	selectorPickerHints,
 	selectorProse,
 	selectorRow,
 } from "./selector-frame";
@@ -386,19 +385,22 @@ export class OAuthSelectorComponent extends Container {
 			this.#searchInput.render(inner, "Search providers: "),
 			body.length ? body : [selectorProse("No matching providers.", "muted")],
 			details,
-			selectorPickerHints(
-				primary,
-				actions.length > 0,
-				this.#searchInput.getValue()
-					? "clear search"
-					: this.#catalogMode && !this.#directCatalog
-						? "back"
-						: "close",
-			),
+			[],
 			{
 				selectedBodyIndex: provider ? ids.indexOf(provider.id) : undefined,
 				detailPager: this.#details,
 				selectedDetail: "provided",
+				pickerLayout: {
+					actionRows: this.#mode === "logout" ? 0 : this.#catalogMode ? 1 : 2,
+					selectedActionIndex: action === undefined ? undefined : actions.indexOf(action),
+					confirm: primary,
+					confirmLabels: ["select", "disconnect", "reconnect", "choose family", "connect"],
+					cancel: this.#searchInput.getValue()
+						? "clear search"
+						: this.#catalogMode && !this.#directCatalog
+							? "back"
+							: "close",
+				},
 				actions: actions.map(value =>
 					selectorRow([actionLabels[value]], [inner - 2], !inResults && value === action),
 				),

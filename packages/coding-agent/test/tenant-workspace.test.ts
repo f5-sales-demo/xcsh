@@ -9,6 +9,11 @@ import { prepareSessionResume } from "../src/cli/session-resume";
 import { ModelRegistry } from "../src/config/model-registry";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
 import { getMemoryRoot } from "../src/memories";
+import {
+	applyRemotePermissionProfile,
+	grantRemoteSandboxPath,
+	remotePermissionProfile,
+} from "../src/sandbox/remote-permissions";
 import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { prepareTenantSession } from "../src/services/tenant-session";
 import { createTenantSessionBinding } from "../src/services/tenant-session-binding";
@@ -334,6 +339,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 		if (!model) throw new Error("Expected the bundled OpenAI test model");
 		auth.setRuntimeApiKey(model.provider, "synthetic-test-key");
 		let agent: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+		let externalRoot: string | undefined;
 		try {
 			await svc.activate(target, { scope: first }, project);
 			const a = prepareTenantWorkspace(svc.getStatus().activeContextBinding!, {
@@ -484,6 +490,56 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				await expect(read.execute("denied", { path: uri })).rejects.toThrow("active tenant workspace");
 			}
 			const write = agent.getToolByName("write")!;
+			externalRoot = fs.mkdtempSync(path.join(os.homedir(), ".xcsh-tenant-write-test-"));
+			const externalFile = path.join(externalRoot, ".codex", "skills", "fixture", "scripts", "input.py");
+			const parentFile = path.join(path.dirname(project), "tenant-output.txt");
+			for (const file of [externalFile, parentFile]) {
+				await write.execute("allowed-write", { path: file, content: "ordinary write marker" });
+				expect(fs.readFileSync(file, "utf8")).toBe("ordinary write marker");
+			}
+			const otherProjectFile = path.join(otherProject, "denied.txt");
+			const externalAlias = path.join(externalRoot, "project-alias");
+			fs.symlinkSync(otherProject, externalAlias, "junction");
+			for (const file of [
+				otherProjectFile,
+				path.join(externalAlias, "denied.txt"),
+				path.join(b.cwd, "outside.txt"),
+			]) {
+				await expect(write.execute("denied-write", { path: file, content: "unexpected" })).rejects.toThrow(
+					"active tenant workspace",
+				);
+			}
+			expect(fs.existsSync(otherProjectFile)).toBe(false);
+			await expect(
+				write.execute("denied-state-write", { path: path.join(agentDir, "unexpected.txt"), content: "unexpected" }),
+			).rejects.toThrow();
+			expect(fs.existsSync(path.join(agentDir, "unexpected.txt"))).toBe(false);
+
+			const sandboxEnabled = settings.get("sandbox.enabled");
+			applyRemotePermissionProfile(settings, {
+				approvalPolicy: "on-request",
+				approvalsReviewer: "user",
+				sandboxPolicy: {
+					type: "workspaceWrite",
+					writableRoots: [],
+					networkAccess: false,
+					excludeTmpdirEnvVar: false,
+					excludeSlashTmp: false,
+				},
+				activePermissionProfile: { id: ":workspace" },
+			});
+			try {
+				await expect(write.execute("remote-denied", { path: externalFile, content: "unexpected" })).rejects.toThrow(
+					"write boundary",
+				);
+				expect(fs.readFileSync(externalFile, "utf8")).toBe("ordinary write marker");
+				grantRemoteSandboxPath(settings, externalRoot, "write");
+				await write.execute("remote-granted", { path: externalFile, content: "approved write marker" });
+				expect(fs.readFileSync(externalFile, "utf8")).toBe("approved write marker");
+			} finally {
+				applyRemotePermissionProfile(settings, remotePermissionProfile());
+				settings.override("sandbox.enabled", sandboxEnabled);
+			}
 			await expect(write.execute("denied", { path: "xcsh://api-spec/", content: "synthetic" })).rejects.toThrow(
 				"active tenant workspace",
 			);
@@ -626,6 +682,10 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			} finally {
 				await next.sessionManager.close();
 			}
+			await expect(write.execute("stale", { path: externalFile, content: "unexpected" })).rejects.toThrow(
+				"does not own this tenant session",
+			);
+			expect(fs.readFileSync(externalFile, "utf8")).toBe("approved write marker");
 			await expect(read.execute("stale", { path: "inside.txt" })).rejects.toThrow(
 				"does not own this tenant session",
 			);
@@ -666,6 +726,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			}
 		} finally {
 			await agent?.dispose();
+			if (externalRoot) fs.rmSync(externalRoot, { recursive: true, force: true });
 			auth.close();
 			globalThis.fetch = originalFetch;
 			ContextService._resetForTest();

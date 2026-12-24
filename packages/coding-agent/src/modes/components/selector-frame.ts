@@ -32,6 +32,17 @@ interface RenderedBodyLine {
 	sourceIndex: number;
 }
 
+interface PickerLayout {
+	/** Maximum action count for this view, including pending and filtered states. */
+	actionRows: number;
+	selectedActionIndex?: number;
+	confirm?: string;
+	confirmLabels: readonly string[];
+	cancel: string;
+	/** Model status belongs above search in spacious panes and in details in shorter panes. */
+	summary?: string[];
+}
+
 export interface SelectorFrameOptions {
 	/** Labels and fixed controls that stay visible while the result rows scroll. */
 	bodyHeading?: string;
@@ -61,6 +72,7 @@ export interface SelectorFrameOptions {
 	selectedDetail?: "automatic" | "provided";
 	/** Page the details in the space left by the highlighted result, Actions and controls. */
 	detailPager?: SelectorDetailPager;
+	pickerLayout?: PickerLayout;
 }
 
 function selectorFrameColumns(width: number, fullWidth = false): number {
@@ -174,10 +186,14 @@ export function selectorFrame(
 			? [value.fullDetail]
 			: [],
 	);
-	const detailText = [...selectedDetail, ...actionDetail, ...details];
-	const detailLines = wrapSection(detailText, contentWidth);
-	while (detailLines.length < (options.minimumDetailRows ?? 0)) detailLines.push("");
-	const footerLines = wrapSection(footer, contentWidth).map(value => theme.fg("muted", value));
+	const picker = options.pickerLayout;
+	const showSummary = !!picker?.summary && height >= 22;
+	const detailText = [
+		...selectedDetail,
+		...actionDetail,
+		...details,
+		...(!showSummary ? (picker?.summary ?? []) : []),
+	];
 	const renderSection = (values: SelectorFrameLine[]) =>
 		values.flatMap<RenderedBodyLine>((value, sourceIndex) => {
 			if (!value || typeof value !== "object" || !("kind" in value)) {
@@ -197,23 +213,128 @@ export function selectorFrame(
 		});
 	const normalizedBody = renderSection(body);
 	const actions = renderSection(options.actions ?? []);
-	const actionIndex = actions.findIndex(value => value.selected);
-	const actionLines = options.detailPager
-		? windowBody(actions, Math.max(height >= 12 ? 3 : 1, Math.floor(height / 5)), actionIndex, actionIndex, 0)
-		: actions;
+	const actionIndex = actions.findIndex(value =>
+		picker?.selectedActionIndex === undefined ? value.selected : value.sourceIndex === picker.selectedActionIndex,
+	);
 	const sectionLabel = (value: string) => theme.bold(theme.fg("muted", value));
-	const bodyHeading = options.bodyHeading && normalizedBody.length > 0 ? [sectionLabel(options.bodyHeading)] : [];
 	const selectedStartIndex =
 		options.selectedBodyStartIndex === undefined
 			? undefined
 			: normalizedBody.findIndex(value => value.sourceIndex === options.selectedBodyStartIndex);
-	const detailHeading = options.detailHeading && detailLines.length > 0 ? [sectionLabel(options.detailHeading)] : [];
-	const actionHeading = actionLines.length ? [sectionLabel("Actions")] : [];
 	const selectedRenderedIndex = normalizedBody.findIndex(value => value.sourceIndex === selectedSourceIndex);
 	const selectedEndIndex =
 		options.selectedBodyEndIndex === undefined
 			? selectedRenderedIndex
 			: normalizedBody.findLastIndex(value => value.sourceIndex === options.selectedBodyEndIndex);
+	const stickyRows = Math.max(0, options.stickyBodyRows ?? 0);
+	const renderBody = (rows: number, offset: number, pad = false) => {
+		const visible = windowBody(
+			normalizedBody,
+			rows,
+			selectedRenderedIndex,
+			selectedEndIndex,
+			stickyRows,
+			selectedStartIndex,
+		);
+		options.onBodyViewport?.(Math.max(0, visible.length - stickyRows));
+		const rendered = visible.map((value, index) => {
+			options.onBodyLine?.(offset + index, value.sourceIndex);
+			return line(value.content, value.selected);
+		});
+		while (pad && rendered.length < rows) rendered.push(line(""));
+		return rendered;
+	};
+
+	if (picker && options.detailPager) {
+		const summary = showSummary ? [picker.summary?.[0] ?? "", picker.summary?.[1] ?? ""] : [];
+		const controls = pickerControls(picker, actions.length > 0);
+		// The minimum layout preserves a result, one page of details, and an action with its boundary.
+		const minimumContent = 2 + (picker.actionRows > 0 ? 2 : 0);
+		const controlRows = (group: PickerControl[]) =>
+			group.reduce((rows, control) => rows + controlCapacity(control, contentWidth), 0);
+		const spacious =
+			height >=
+			Math.max(
+				16,
+				5 +
+					navigationLines.length +
+					summary.length +
+					minimumContent +
+					Number(picker.actionRows > 0) +
+					controlRows(controls.spacious),
+			);
+		const controlGroups = spacious ? controls.spacious : controls.compact;
+		const reservedControls = controlRows(controlGroups);
+		// In very short panes, put the title in the top border to give search and the keys a row.
+		const titleRow = spacious || height >= 3 + navigationLines.length + minimumContent + reservedControls;
+		const labeledBorder = (left: string, label: string, right: string) => {
+			const fitted = truncateToWidth(` ${label} `, columns - 3);
+			return border(
+				`${left}${box.horizontal}${fitted}${box.horizontal.repeat(columns - 3 - visibleWidth(fitted))}${right}`,
+			);
+		};
+		const header = [
+			titleRow ? top : labeledBorder(box.topLeft, title, box.topRight),
+			...(titleRow ? [line(heading[0]!)] : []),
+			...summary.map(value => line(theme.fg("muted", value))),
+			...navigationLines.map(value => line(value)),
+			...(spacious ? [divider] : []),
+		];
+		const separator =
+			picker.actionRows === 0
+				? []
+				: spacious
+					? [line(""), line(sectionLabel("Actions"))]
+					: [labeledBorder(sharp.teeRight, "Actions", sharp.teeLeft)];
+		const contentBudget = height - header.length - separator.length - 1 - Number(spacious);
+		const footerBudget = Math.min(
+			reservedControls,
+			Math.max(0, contentBudget - minimumContent + Number(picker.actionRows > 0)),
+		);
+		const available = Math.max(0, contentBudget - footerBudget);
+		const minimumResults = spacious ? Math.max(2, stickyRows + 1) : 1;
+		const actionRows = Math.min(
+			picker.actionRows,
+			Math.max(0, available - 1),
+			spacious ? Math.max(1, available - minimumResults - 1) : 1,
+		);
+		const detailRows = Math.min(
+			spacious ? Math.floor(height / 5) : 1,
+			Math.max(0, available - actionRows - minimumResults),
+		);
+		const resultRows = available - detailRows - actionRows;
+		const page = options.detailPager.render(detailText, contentWidth, detailRows);
+		const paging = options.detailPager.hasMultiplePages;
+		const actionWindow = windowBody(actions, actionRows, actionIndex, actionIndex, 0);
+		const footer = controlGroups.flatMap(control => {
+			const text = control.text(paging);
+			const values = wrapSection([text], contentWidth);
+			while (values.length < controlCapacity(control, contentWidth)) values.push("");
+			return values.map(value => line(theme.fg("muted", value)));
+		});
+		const contents = [
+			...header,
+			...renderBody(resultRows, header.length, true),
+			...(spacious ? [line(sectionLabel("Details"))] : []),
+			...Array.from({ length: detailRows }, (_, index) => line(page[index] ?? "")),
+			...separator,
+			...Array.from({ length: actionRows }, (_, index) =>
+				line(actionWindow[index]?.content ?? "", actionWindow[index]?.selected),
+			),
+			...footer.slice(0, footerBudget),
+		];
+		return [...contents.slice(0, Math.max(0, height - 1)), bottom];
+	}
+
+	const detailLines = wrapSection(detailText, contentWidth);
+	while (detailLines.length < (options.minimumDetailRows ?? 0)) detailLines.push("");
+	const footerLines = wrapSection(footer, contentWidth).map(value => theme.fg("muted", value));
+	const actionLines = options.detailPager
+		? windowBody(actions, Math.max(height >= 12 ? 3 : 1, Math.floor(height / 5)), actionIndex, actionIndex, 0)
+		: actions;
+	const bodyHeading = options.bodyHeading && normalizedBody.length > 0 ? [sectionLabel(options.bodyHeading)] : [];
+	const detailHeading = options.detailHeading && detailLines.length > 0 ? [sectionLabel(options.detailHeading)] : [];
+	const actionHeading = actionLines.length ? [sectionLabel("Actions")] : [];
 
 	const detailCount = detailLines.length;
 	if (options.detailPager) {
@@ -241,7 +362,6 @@ export function selectorFrame(
 		footerLines.length +
 		gapCount();
 	const preferredBodyRows = Math.min(normalizedBody.length, options.maxBodyRows ?? normalizedBody.length);
-	const stickyRows = Math.max(0, options.stickyBodyRows ?? 0);
 	const hasSections = bodyHeading.length > 0 || detailHeading.length > 0 || actionHeading.length > 0;
 	const minimumBodyRows = hasSections
 		? Math.min(preferredBodyRows, Math.max(stickyRows + 1, options.selectedBodyStartIndex === undefined ? 1 : 2))
@@ -285,15 +405,7 @@ export function selectorFrame(
 		}
 	}
 	const bodyRows = Math.min(preferredBodyRows, Math.max(0, height - fixedRows()));
-	const visibleBody = windowBody(
-		normalizedBody,
-		bodyRows,
-		selectedRenderedIndex,
-		selectedEndIndex,
-		stickyRows,
-		selectedStartIndex,
-	);
-	if (options.overflowHint && visibleBody.length < normalizedBody.length) {
+	if (options.overflowHint && bodyRows < normalizedBody.length) {
 		return selectorFrame(
 			width,
 			height,
@@ -307,7 +419,6 @@ export function selectorFrame(
 		);
 	}
 
-	options.onBodyViewport?.(Math.max(0, visibleBody.length - (options.stickyBodyRows ?? 0)));
 	const header = [
 		top,
 		...heading.map(value => line(value)),
@@ -319,10 +430,7 @@ export function selectorFrame(
 	];
 	return [
 		...header,
-		...visibleBody.map((value, index) => {
-			options.onBodyLine?.(header.length + index, value.sourceIndex);
-			return line(value.content, value.selected);
-		}),
+		...renderBody(bodyRows, header.length),
 		...(gaps.bodyToDetails ? [line("")] : []),
 		...detailHeading.map(value => line(value)),
 		...detailLines.map(value => line(value)),
@@ -437,6 +545,44 @@ export function selectorPickerHints(confirm: string | undefined, hasActions: boo
 function selectorDetailKeys(): string {
 	const keys = `${selectorKeys("pageUp")}/${selectorKeys("pageDown")}`;
 	return `${keys === "Pageup/Pagedown" ? "PgUp/PgDn" : keys}: details`;
+}
+
+interface PickerControl {
+	text: (paging: boolean) => string;
+	examples: string[];
+}
+
+function controlCapacity(control: PickerControl, width: number): number {
+	return Math.max(...control.examples.map(text => wrapSection([text], width).length));
+}
+
+function pickerControls(picker: PickerLayout, hasActions: boolean) {
+	const movement = `${selectorKeys("up")}/${selectorKeys("down")}`;
+	const move = movement === "Up/Down" ? "↑↓" : movement;
+	const confirm = (label: string) => `${selectorKeys("confirm")}: ${label}`;
+	const primary = picker.confirm ? confirm(picker.confirm) : "";
+	const cancel = selectorCancelHint(picker.cancel);
+	const longestCancel = selectorCancelHint("clear search");
+	const tab = "Tab: group";
+	const group = hasActions ? tab : "";
+	const reservedGroup = picker.actionRows > 0 ? tab : "";
+	const detailKeys = selectorDetailKeys();
+	const join = (...values: string[]) => values.filter(Boolean).join(" · ");
+	const confirmations = ["", ...picker.confirmLabels.map(confirm)];
+	return {
+		spacious: [
+			{ text: () => join(primary, group), examples: confirmations.map(value => join(value, reservedGroup)) },
+			{ text: () => join(`${move}: move`, cancel), examples: [join(`${move}: move`, longestCancel)] },
+			{ text: (paging: boolean) => (paging ? detailKeys : ""), examples: [detailKeys] },
+		],
+		compact: [
+			{ text: () => join(primary, cancel), examples: confirmations.map(value => join(value, longestCancel)) },
+			{
+				text: (paging: boolean) => join(move, group, paging ? detailKeys : ""),
+				examples: [join(move, reservedGroup, detailKeys)],
+			},
+		],
+	};
 }
 
 /** Two ordered groups with one focus and a remembered identity in each group. */
@@ -637,12 +783,16 @@ export class SelectorDetailPager {
 		return this.#offset + this.#capacity < this.#length;
 	}
 
+	get hasMultiplePages(): boolean {
+		return this.#length > this.#capacity;
+	}
+
 	get hint(): string[] {
 		return this.pagingHint(`${selectorKeys("pageUp")}/${selectorKeys("pageDown")}`);
 	}
 
 	pagingHint(keys: string): string[] {
-		return this.#length > this.#capacity
+		return this.hasMultiplePages
 			? [
 					`${keys}: details ${this.#offset + 1}–${Math.min(this.#length, this.#offset + this.#capacity)} of ${this.#length}`,
 				]
