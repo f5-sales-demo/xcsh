@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "66528d2468f85b372f15513c3a4f37964975426f",
-  "fingerprint": "bd958dcddf3df96eab3abbef5c465f6ec88938c9ff307035636a1304d37e6678",
+  "revision": "16c91eb00d0ea0f4db79e11423d9d60ae7e56e2d",
+  "fingerprint": "a0d824e2371ffebeed570f088cf99e3251d6715c7f6278f1ec959cc9f3a98e53",
   "counts": {
-    "total": 290,
+    "total": 291,
     "components": 129,
-    "integrations": 161
+    "integrations": 162
   },
   "audits": [
     {
@@ -19908,6 +19908,22 @@
         "packages/tui/test/pi-tui-pr1-exports.test.ts"
       ],
       "classification": "packages/tui/src/horizontal-split.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
+      "source": "packages/tui/src/image-frame.ts",
+      "kind": "integration",
+      "ownership": "runtime-lifecycle",
+      "domain": "core",
+      "sha256": "2f28877af0de83e232873b4af40d1776a58879d55a3b7dbce6767d4a4a039bc2",
+      "exports": [
+        "imageFrameMarker",
+        "projectImageFrames",
+        "visibleImageIds"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [],
+      "classification": "packages/tui/src/image-frame.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
       "source": "packages/tui/src/image-preview.ts",
