@@ -521,6 +521,7 @@ describe("PluginDashboard interaction contract", () => {
 		expect(prepareUpgradeAll).toHaveBeenLastCalledWith(items);
 		dashboard.handleInput("\r");
 		expect(upgradeAll).not.toHaveBeenCalled();
+		expect(render()).toContain("7 installations");
 		expect(render()).toContain("Enter: Upgrade all");
 		expect(render()).toContain("plugin-0@catalog");
 		for (let index = 0; index < 6; index++) {
@@ -551,6 +552,7 @@ describe("PluginDashboard interaction contract", () => {
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
 		expect(prepareUpgradeAll).toHaveBeenLastCalledWith(items.slice(0, 1));
+		expect(render()).toMatch(/\b1 installation\b/);
 	});
 
 	it("omits Upgrade all plugins when Updates is empty", () => {

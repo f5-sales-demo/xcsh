@@ -176,6 +176,10 @@ function pluginScope(plugin: DashboardPlugin): string {
 	return plugin.scope ?? (plugin.installed ? "user" : "—");
 }
 
+function installationCountLabel(count: number): string {
+	return count === 1 ? "1 installation" : `${count} installations`;
+}
+
 function marketplacePluginName(plugin: DashboardPlugin): string {
 	const separator = plugin.id.lastIndexOf("@");
 	return separator > 0 ? plugin.id.slice(0, separator) : plugin.name;
@@ -1165,7 +1169,7 @@ export class PluginDashboard extends Container {
 		const upgradeAll = this.#hasUpgradeAll();
 		if (upgradeAll) {
 			const count = this.#state.tabFiltered.filter(canUpgrade).length;
-			const countLabel = count === 1 ? "1 installation" : `${count} installations`;
+			const countLabel = installationCountLabel(count);
 			const selected = this.#upgradeAllSelected();
 			if (selected) selectedBodyIndex = body.length;
 			body.push(
@@ -1345,7 +1349,7 @@ export class PluginDashboard extends Container {
 				width,
 				rows,
 				reviewing ? "Review plugin upgrades" : "Plugin upgrade results",
-				reviewing ? `${this.#upgradeReview.length} installations` : "",
+				reviewing ? installationCountLabel(this.#upgradeReview.length) : "",
 				[],
 				[],
 				page,
