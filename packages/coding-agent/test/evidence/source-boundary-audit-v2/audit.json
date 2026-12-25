@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "4c5a5bd282e03302008c567b7987a94afa51bad5",
-  "fingerprint": "677fb3271b4ecaff1b92cda17b8b3317773c8c7b28c4faf1f44e85d6200845bd",
+  "revision": "ee7f66c0d58cc0352fee7b7f01460e33493d4488",
+  "fingerprint": "bc924ad5f6336c8ea10f666e7fc696c066a96b2b5d1efdf2baf69a7e154b6551",
   "counts": {
     "total": 291,
     "components": 129,
@@ -7053,7 +7053,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "settings",
-      "sha256": "92e4fb5234bc00cff2d9cdc52a91a24c8c224118c4fd553c7f116346df913948",
+      "sha256": "91161706960a9a8c889f2de3189574627d3e8866684eaa60547a7ac4891e26a3",
       "exports": [
         "PluginDashboard"
       ],
