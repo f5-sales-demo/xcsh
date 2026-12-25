@@ -65,7 +65,7 @@ export function abliterationSessionHeaders(options?: Pick<StreamOptions, "header
 	return headers;
 }
 
-export const ABLITERATION_IMAGE_LIMIT = 12;
+const ABLITERATION_IMAGE_LIMIT = 12;
 const IMAGE_LIMIT_CODE = "image_count_limit_exceeded";
 const IMAGE_OMITTED = `[Image omitted due to Abliteration’s ${ABLITERATION_IMAGE_LIMIT}-image limit.]`;
 

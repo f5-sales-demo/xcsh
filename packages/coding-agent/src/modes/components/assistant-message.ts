@@ -1,5 +1,5 @@
 import type { AssistantMessage, ImageContent, Usage } from "@f5-sales-demo/pi-ai";
-import { ABLITERATION_IMAGE_LIMIT, isAbliterationRoute } from "@f5-sales-demo/pi-ai/providers/abliteration";
+import { isAbliterationRoute } from "@f5-sales-demo/pi-ai/providers/abliteration";
 import { Container, Image, Markdown, type MarkdownMediaOptions, Spacer, Text } from "@f5-sales-demo/pi-tui";
 import type { MarkdownTranscriptBlock, MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
 import { formatNumber, logger } from "@f5-sales-demo/pi-utils";
@@ -240,14 +240,6 @@ export class AssistantMessageComponent extends Container {
 		const isVisible = (block: AssistantMessage["content"][number]) =>
 			(block.type === "text" && block.text.trim()) || (block.type === "thinking" && block.thinking.trim());
 
-		const omissions = message.imageOmissions;
-		if (omissions?.total) {
-			const fromPrompt = omissions.currentPrompt ? ` (${omissions.currentPrompt} from the current prompt)` : "";
-			const count = `${omissions.total} image${omissions.total === 1 ? "" : "s"}`;
-			const notice = `Abliteration omitted ${count} from this request${fromPrompt}. The limit is ${ABLITERATION_IMAGE_LIMIT} images per request.`;
-			this.#contentContainer.addChild(new Spacer(1));
-			this.#contentContainer.addChild(new Text(theme.fg("warning", notice), 0, 0));
-		}
 		if (showThinkingIndicator || visibleContent.some(isVisible)) {
 			this.#contentContainer.addChild(new Spacer(1));
 		}
