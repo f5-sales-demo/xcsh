@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "13fe5d2c96ca58f0eaefd03956d6fdfd03792bd4",
-  "fingerprint": "9785f56f368f83540d81ebd9893ac1ec133a0971c5fcbfd94044e868e2e2e378",
+  "revision": "ca06fea77dbf135eddba25e1ca9c18147b2a66ae",
+  "fingerprint": "daf872a6d6c5f3c66561d64d9c6cddd1b93d528a0506d1748b626f5110856bed",
   "counts": {
     "total": 291,
     "components": 129,
@@ -8792,7 +8792,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "fc0fc50d560cb328c2f67fb1709b24c475c67b3f3f8fa9ef3fa3240d7fa5effa",
+      "sha256": "719f8c606f1d396134e067603697f666b27820b81addccd9ab6a81cbf135462b",
       "exports": [
         "SupportDetailComponent",
         "SupportListAction",
@@ -9435,7 +9435,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "234b978173e1b90db030ab1ba09512290ef99b8fb492c7f7de77c1cc05aebfb2",
+      "sha256": "65015ec9ca3b1ac851b20661a2737847d50d5081c9ac054e5aba8b40883d80ae",
       "exports": [
         "InputController"
       ],
@@ -10164,7 +10164,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "6ebd5e0ac1baeb02d86fbee4944f91e022da3052b2f160856d5e854ce746a401",
+      "sha256": "703cae8935b2c461a9e122fca179ee7da998baca9fdd31edc6e50885fbc2371c",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -12625,9 +12625,10 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "604709418e912d88b9dc02029bdfd7da35020af897697e96fd44549e3b6c7d0b",
+      "sha256": "e4a86caca38266addf62397b82b7bfa08ba2a1bbbe7522e09676e16d6cb43456",
       "exports": [
         "handleSupport",
+        "openSupportList",
         "parseSupportArgs"
       ],
       "interactionSignals": [],
@@ -12660,6 +12661,7 @@
         "packages/coding-agent/test/html-math-export.test.ts",
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
         "packages/coding-agent/test/image-input-normalization.test.ts",
+        "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/internal-urls/api-spec-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/console-links.test.ts",
         "packages/coding-agent/test/internal-urls/documentation-metadata.test.ts",
