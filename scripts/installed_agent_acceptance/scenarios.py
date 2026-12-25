@@ -754,8 +754,11 @@ class ScenarioRun:
             if not is_inventory_classifier(call)
         ]
         if self.options.backend == "deterministic":
+            requested = set(
+                self.state.args[self.state.args.index("--tools") + 1].split(",")
+            )
             if not provider_calls or any(
-                {tool["name"] for tool in call.get("tools", [])} != {"xcsh_api"}
+                {tool["name"] for tool in call.get("tools", [])} != requested
                 for call in provider_calls
             ):
                 fail("tenant workspace exposed an unexpected tool set")

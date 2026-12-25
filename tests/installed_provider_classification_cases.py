@@ -89,6 +89,7 @@ class InstalledProviderClassifierTest(unittest.TestCase):
         scenario.fixture = Mock()
         scenario.fixture.events.provider = calls
         scenario.options = Mock(backend="deterministic")
+        scenario.state = Mock(args=["xcsh", "--tools", "xcsh_api"])
         scenario.evidence = Mock(provider_start=0, observations={})
         return scenario
 
@@ -213,3 +214,15 @@ class InstalledProviderClassifierTest(unittest.TestCase):
                     assert handler.respond.call_args.args[0] == 400
                 else:
                     handler.send_response.assert_called_once_with(200)
+
+    def test_admission_surface_matches_the_explicitly_requested_probe_tools(self):
+        tools = ["xcsh_context", "xcsh_api", "bash", "grep"]
+        scenario = self.surface(
+            [
+                self.request(self.classifier, "List fixture resources", []),
+                self.request("General agent", "List fixture resources", tools),
+            ]
+        )
+        scenario.state.args = ["xcsh", "--tools", ",".join(tools)]
+        scenario.check_workspace_surface({"workspace": True})
+        assert scenario.evidence.observations["tenantWorkspaceToolSetVerified"] is True
