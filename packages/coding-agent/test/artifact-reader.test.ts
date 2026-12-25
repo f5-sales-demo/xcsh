@@ -286,7 +286,7 @@ test("renders a live resource report as one document and dismisses it on a conte
 		readResource: async () => {
 			reads++;
 			return {
-				markdown: `## Child objects\n\n### Endpoints\n\n#### [example-endpoint](<${endpointUrl}>)\n\n| Setting | Value |\n| --- | --- |\n| Port | 443 |\n\n### Clusters\n\n[unverified](https://example.org/unverified)\n\n| Setting | Value |\n| --- | --- |\n| Algorithm | Round robin |`,
+				markdown: `## Child objects\n\n### Endpoints\n\n| Field | Value |\n| --- | --- |\n| Endpoint | [example-endpoint](<${endpointUrl}>) |\n| Port | 443 |\n\n### Clusters\n\n| Field | Value |\n| --- | --- |\n| Cluster | [unverified](https://example.org/unverified) |\n| Algorithm | Round robin |`,
 				consoleLinks: new Set([endpointUrl]),
 			};
 		},

@@ -175,7 +175,7 @@ test("links only verified object pages in the selected Console context", async (
 			expect(href).toContain("namespace=example-app");
 			expect(markdown).toContain(`[${name}](<${href}>)`);
 		}
-		expect(markdown).toContain("#### example-cluster");
+		expect(markdown).toContain("| Cluster |\n| --- |\n| example-cluster |");
 	}
 	const denied = await fixture({ replaced: true, checkSettingsDenied: true }).document({
 		base: "https://example.console.ves.volterra.io",
@@ -187,18 +187,18 @@ test("links only verified object pages in the selected Console context", async (
 test("renders verified children, configuration and site status together", async () => {
 	const { gets, read } = fixture();
 	const report = await read();
-	expect(report).toContain("## Child objects");
+	expect(report).toContain("## Child objects · example-app");
 	expect(report).toContain("### Endpoints");
 	expect(report).toContain("### Clusters");
-	expect(report).toContain("### Reported status");
-	expect(report).toContain(endpoint.name);
-	expect(report).toContain("example-cluster");
+	expect(report).toContain(`| Endpoint | ${endpoint.name} |`);
+	expect(report).toContain("| Site reports | 3 |");
+	expect(report).toContain("| Cluster |\n| --- |\n| example-cluster |");
 	expect(report.match(/example-endpoint/g)).toHaveLength(1);
 	expect(report).toContain("| Address | 192.0.2.4 |");
 	expect(report).toContain("| Port | 443 |");
 	expect(report).not.toMatch(/Load-balancing algorithm|Endpoint selection|2000 ms/);
 	expect(report).not.toContain("No status reports returned");
-	expect(report).not.toMatch(/\n#### Cluster\n/);
+	expect(report).not.toContain("### Reported status");
 	expect(report).toContain("example-site");
 	expect(report.match(/Operational Installed/g)).toHaveLength(1);
 	expect(report.match(/192\.0\.2\.4/g)).toHaveLength(1);
@@ -296,8 +296,9 @@ test("hides verified empty collections and metadata-only status sections", async
 		clusterStatus: [{ metadata: { vtrp_stale: true } }],
 	});
 	const report = await read();
-	expect(report).toContain("example-cluster");
+	expect(report).toContain("| Cluster |\n| --- |\n| example-cluster |");
 	expect(report).not.toContain("Reported status");
+	expect(report).not.toContain("| Site reports |");
 	expect(report).not.toContain("Site unavailable");
 
 	const noClusters = await fixture({ emptyClusters: true }).read();
@@ -311,10 +312,10 @@ test("keeps a Cluster status section with a reported condition", async () => {
 		clusterStatus: [{ conditions: [{ type: "Operational", status: "Installed" }] }],
 	});
 	const report = await read();
-	expect(report).toContain("### Reported status");
-	expect(report).toContain("#### Cluster");
-	expect(report).toContain("Operational Installed");
-	expect(report).not.toMatch(/\n#### Endpoint\n/);
+	expect(report).toContain(
+		"### Clusters\n\n| Field | Value |\n| --- | --- |\n| Cluster | example-cluster |\n| Conditions | Operational Installed |",
+	);
+	expect(report).not.toContain("### Reported status");
 	expect(report).not.toContain("Site unavailable");
 });
 

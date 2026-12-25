@@ -52,15 +52,17 @@ function projectText(secrets: readonly string[]) {
 }
 
 type Value = string | undefined;
+type ValueRows = readonly (readonly [string, Value])[];
 type Detail = { spec: Fields; status: unknown; label: string };
-type CheckSettings = { label: string; fields: readonly (readonly [string, Value])[] };
+type CheckSettings = { label: string; fields: ValueRows };
+type ReportedStatus = { fields: ValueRows; diagnostics: string };
 
 function table(headers: readonly string[], rows: readonly (readonly Value[])[]): string {
 	const row = (cells: readonly Value[]) => `| ${cells.map(cell => cell || "—").join(" | ")} |`;
 	return [row(headers), row(headers.map(() => "---")), ...rows.map(row)].join("\n");
 }
 
-function valuesTable(fields: readonly (readonly [string, Value])[], first = "Setting", second = "Value") {
+function valuesTable(fields: ValueRows, first = "Field", second = "Value") {
 	const populated = fields.filter(([, value]) => value);
 	return populated.length ? table([first, second], populated) : "";
 }
@@ -177,27 +179,6 @@ export async function readOriginPoolChildren(
 		);
 	}
 	available();
-	const sections = childKinds.map((kind, index) => {
-		const list = lists[index]!;
-		const heading = `### ${kindLabel[kind]}s`;
-		if (list.status === "rejected") return join([heading, "XC could not read this collection."]);
-		const { children, partial } = list.value;
-		if (!children.length && !partial) return "";
-		return join([
-			heading,
-			...children.map(child =>
-				join([
-					`#### ${details.get(child)?.label ?? readText(child.name)}`,
-					!details.has(child)
-						? "XC could not verify the current child identity."
-						: child.kind === "endpoints"
-							? endpointSettings(details.get(child)!.spec, readText, inventoryPort)
-							: "",
-				]),
-			),
-			partial ? "Partial coverage. Some child objects could not be verified or exceeded the display limit." : "",
-		]);
-	});
 	const configuredChecks = new Map<Child, Set<string>>();
 	for (const [child, detail] of details) {
 		if (child.kind !== "clusters") continue;
@@ -241,31 +222,58 @@ export async function readOriginPoolChildren(
 		settings.set(key, next);
 		return next;
 	};
-	const statuses = (
-		await Promise.all(
-			siblings.map(child => {
-				const detail = details.get(child);
-				if (!detail) return undefined;
-				return reportedStatus(
-					child,
-					detail,
-					readText,
-					siblings.length,
-					scope,
-					configuredChecks.get(child),
-					loadSettings,
-				);
-			}),
-		)
-	).filter((status): status is string => Boolean(status));
+	const sections = await Promise.all(
+		lists.map(async (list, index) => {
+			const kind = childKinds[index]!;
+			const label = kindLabel[kind];
+			const heading = `### ${label}s`;
+			if (list.status === "rejected") return join([heading, "XC could not read this collection."]);
+			const { children, partial } = list.value;
+			if (!children.length && !partial) return "";
+			const documents = await Promise.all(
+				children.map(async child => {
+					const detail = details.get(child);
+					const name = detail?.label ?? readText(child.name);
+					if (!detail)
+						return {
+							name,
+							markdown: valuesTable([
+								[label, name],
+								["Details", "XC could not verify the current child identity."],
+							]),
+						};
+					const status = await reportedStatus(
+						kind,
+						detail,
+						readText,
+						scope,
+						configuredChecks.get(child),
+						loadSettings,
+					);
+					const configuration = kind === "endpoints" ? endpointSettings(detail.spec, readText, inventoryPort) : [];
+					const fields = [...configuration, ...(status?.fields ?? [])];
+					const diagnostics = status?.diagnostics ?? "";
+					return {
+						name,
+						markdown:
+							fields.some(([, value]) => value) || diagnostics
+								? join([valuesTable([[label, name], ...fields]), diagnostics])
+								: "",
+					};
+				}),
+			);
+			const names = documents.filter(document => !document.markdown).map(document => [document.name]);
+			return join([
+				heading,
+				...documents.map(document => document.markdown),
+				names.length ? table([label], names) : "",
+				partial ? "Partial coverage. Some child objects could not be verified or exceeded the display limit." : "",
+			]);
+		}),
+	);
 	available();
 	return {
-		markdown: join([
-			"## Child objects",
-			readText(namespace) ?? "",
-			...sections,
-			...(statuses.length ? ["### Reported status", ...statuses] : []),
-		]),
+		markdown: join([`## Child objects · ${readText(namespace)}`, ...sections]),
 		consoleLinks,
 	};
 }
@@ -302,9 +310,9 @@ function verifiedEndpoint(ref: Fields, scope: InventorySubject, siblings: readon
 	);
 }
 
-function endpointSettings(spec: Fields, text: ReturnType<typeof projectText>, inventoryPort?: string) {
+function endpointSettings(spec: Fields, text: ReturnType<typeof projectText>, inventoryPort?: string): ValueRows {
 	const port = spec.port ? text(spec.port) : undefined;
-	return valuesTable([
+	return [
 		["Address", endpointAddress(spec, text)],
 		["Port", port === inventoryPort ? undefined : port],
 		["Protocol", text(spec.protocol)],
@@ -312,7 +320,7 @@ function endpointSettings(spec: Fields, text: ReturnType<typeof projectText>, in
 			"Health check port",
 			spec.health_check_port && spec.health_check_port !== spec.port ? text(spec.health_check_port) : undefined,
 		],
-	]);
+	];
 }
 
 function probeSettings(spec: Fields, text: ReturnType<typeof projectText>): CheckSettings["fields"] {
@@ -362,17 +370,15 @@ function checkResult(value: string | undefined) {
 }
 
 async function reportedStatus(
-	child: Child,
+	kind: Kind,
 	{ spec, status }: Detail,
 	text: ReturnType<typeof projectText>,
-	childCount: number,
 	scope: InventorySubject,
 	configuredChecks: ReadonlySet<string> = new Set(),
 	loadSettings: (key: string) => Promise<CheckSettings | undefined> | undefined,
-) {
+): Promise<ReportedStatus | undefined> {
 	const reports = objectList(status);
 	if (!reports.length) return;
-	const heading = childCount > 2 ? `#### ${text(child.name)}` : `#### ${kindLabel[child.kind]}`;
 	const healthText = (value: unknown) => {
 		switch (value) {
 			case "HEALTHY":
@@ -388,7 +394,7 @@ async function reportedStatus(
 		}
 	};
 	let latestCheckUpdate = 0;
-	const configuredAddress = child.kind === "endpoints" ? endpointAddress(spec, text) : undefined;
+	const configuredAddress = kind === "endpoints" ? endpointAddress(spec, text) : undefined;
 	const rows: SiteStatus[] = [];
 	let hasReportedValue = false;
 	let limited = false;
@@ -460,7 +466,7 @@ async function reportedStatus(
 	}
 
 	const statusLimit = `Site status is limited to the first ${siteLimit} entries.`;
-	if (!hasReportedValue) return limited ? join([heading, statusLimit]) : undefined;
+	if (!hasReportedValue) return limited ? { fields: [], diagnostics: statusLimit } : undefined;
 
 	const failingChecks = new Set(
 		rows.flatMap(row =>
@@ -471,7 +477,7 @@ async function reportedStatus(
 		await Promise.all([...failingChecks].map(async name => [name, await loadSettings(name)] as const)),
 	);
 	const checkReport =
-		child.kind === "endpoints" ? healthChecksBySite(rows, configuredChecks, text, limited, settings) : undefined;
+		kind === "endpoints" ? healthChecksBySite(rows, configuredChecks, text, limited, settings) : undefined;
 	if (checkReport && rows.every(row => row.overviewCovered)) {
 		for (const row of rows) row.fields[0] = undefined;
 	}
@@ -504,19 +510,11 @@ async function reportedStatus(
 						[...groups.values()].map(group => group.fields),
 					)
 				: "";
-	const sharedTable = valuesTable(shared, "Status field", "Reported value");
-	if (!sharedTable && !checkReport && !siteTable && !limited) return;
-
-	return join([
-		heading,
-		hasNamedSites || rows.length > 1 || limited
-			? `${rows.length}${limited ? "+" : ""} ${hasNamedSites ? "site report" : "status report"}${rows.length === 1 ? "" : "s"}`
-			: "",
-		sharedTable,
-		checkReport?.markdown ?? "",
-		siteTable,
-		limited ? statusLimit : "",
-	]);
+	const diagnostics = join([checkReport?.markdown ?? "", siteTable, limited ? statusLimit : ""]);
+	if (!shared.length && !diagnostics) return;
+	if (hasNamedSites || rows.length > 1 || limited)
+		shared.unshift([hasNamedSites ? "Site reports" : "Status reports", `${rows.length}${limited ? "+" : ""}`]);
+	return { fields: shared, diagnostics };
 }
 
 type SiteCheck = { name: string; result?: string; reason?: string };
@@ -609,5 +607,5 @@ function healthChecksBySite(
 			),
 		]);
 	});
-	return { markdown: join(["##### Health checks by site", ...sections]), listsSites };
+	return { markdown: join(["#### Health checks by site", ...sections]), listsSites };
 }
