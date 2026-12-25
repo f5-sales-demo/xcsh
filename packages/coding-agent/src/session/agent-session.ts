@@ -250,6 +250,7 @@ import {
 	holmesHistoryContext,
 	holmesIntentContext,
 	holmesNamespaceQuestion,
+	holmesNeedsHealthcheck,
 	holmesPortRecap,
 	holmesReadContext,
 	isHolmesEvidenceOnly,
@@ -285,6 +286,12 @@ import {
 import { ModelFamilyReviewError } from "../routing/model-family-registry";
 import type { RoutingTier } from "../routing/types";
 import { VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "../routing/vertex-family-access";
+import {
+	classifyXcContext,
+	describeXcContext,
+	resolveXcContextIntent,
+	xcContextTenant,
+} from "../routing/xc-context-classification";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
 import { prepareTlsAuditReview, prepareTlsAuditStatus, requestsTlsAuditReview } from "../services/tls-audit-review";
 import {
@@ -4588,7 +4595,7 @@ export class AgentSession {
 		this.#sessionTransitions.assertAvailable();
 		const humanText = options?.userTaskText ?? text;
 		const generation = this.#promptGeneration;
-		const direct =
+		const localRequest =
 			!reviewed &&
 			!assistantEvidence &&
 			!options?.synthetic &&
@@ -4598,9 +4605,42 @@ export class AgentSession {
 			!options?.images?.length &&
 			!options?.responseMedia?.length &&
 			!options?.serverTools?.length &&
-			!this.#toolChoiceQueue.inspect().length
-				? consoleInventoryIntent(humanText, this.getInventoryCard(undefined, true))
-				: undefined;
+			!this.#toolChoiceQueue.inspect().length;
+		const execution = captureNextContextExecution(this.settings);
+		const xcContext = classifyXcContext(execution);
+		const contextIntent = localRequest
+			? resolveXcContextIntent(humanText, xcContext, xcContextTenant(execution))
+			: undefined;
+		if (contextIntent && contextIntent.kind !== "scoped" && (!this.isStreaming || !options?.streamingBehavior)) {
+			if (options?.signal?.aborted) return;
+			const status = this.contextService?.getStatus();
+			this.endAIAssistantCarryover();
+			await this.#showInventoryTurn(
+				humanText,
+				async () => {
+					if (!isUnchangedConsoleExecution(this.settings, execution)) return;
+					const list = contextIntent.kind === "managed-tenants";
+					const page =
+						list && (xcContext === "management" || xcContext === "managed")
+							? await this.contextService?.discoverActiveManagedTenants(options?.signal)
+							: undefined;
+					if (!isUnchangedConsoleExecution(this.settings, execution)) return;
+					const text =
+						contextIntent.kind === "conflict"
+							? contextIntent.message
+							: describeXcContext(xcContext, status, page, list);
+					return { message: inventoryMessage(text, {}) };
+				},
+				options?.signal,
+			);
+			return;
+		}
+		const direct = localRequest
+			? consoleInventoryIntent(
+					contextIntent?.kind === "scoped" ? contextIntent.question : humanText,
+					this.getInventoryCard(undefined, true),
+				)
+			: undefined;
 		if (
 			direct &&
 			(!this.isStreaming || !options?.streamingBehavior) &&
@@ -4611,6 +4651,7 @@ export class AgentSession {
 			await this.#showInventoryTurn(
 				humanText,
 				async () => {
+					if (contextIntent?.kind === "scoped" && !isUnchangedConsoleExecution(this.settings, execution)) return;
 					if (direct.kind === "clarify") return { message: inventoryMessage(direct.message, {}) };
 					if (direct.kind === "details") {
 						const card = this.getInventoryCard(direct.card.id);
@@ -5238,7 +5279,7 @@ export class AgentSession {
 		const scope = inventoryScope(status);
 		const client = context?.getActiveApiClient();
 		const execution = captureNextContextExecution(this.settings);
-		const tenant = status?.activeContextTenant ?? execution.delegatedTenant?.routeName;
+		const tenant = xcContextTenant(execution) ?? status?.activeContextTenant ?? undefined;
 		const mode = execution.delegatedTenant ? "managed_support" : "direct";
 		const input = action.query;
 		const route = input.routeId ? consoleInventoryRoute(input.routeId) : undefined;
@@ -5527,7 +5568,7 @@ export class AgentSession {
 						systemPrompt: IAM_ROUTING_PROMPT,
 						input: JSON.stringify({ question }),
 						timeoutMs: 6_000,
-						authorize: model => this.#getRequestApiKey(model),
+						authorize: model => this.#getRequestAuthorization(model),
 						kind: "xcsh_iam_classifier",
 					},
 				);
@@ -5794,7 +5835,7 @@ export class AgentSession {
 			this.#flushPendingBashMessages();
 			this.#flushPendingPythonMessages();
 
-			const humanQuestion =
+			const rawHumanQuestion =
 				message.role === "user" &&
 				!options?.toolChoice &&
 				!options?.responseMedia?.length &&
@@ -5806,8 +5847,14 @@ export class AgentSession {
 			if (!this.#isPromptCurrent(generation)) return;
 			const pendingHolmes = this.#pendingHolmesClarification;
 			this.#pendingHolmesClarification = undefined;
-			const branch = humanQuestion ? this.sessionManager.getBranch() : [];
 			const execution = currentContextExecution();
+			const xcContext = classifyXcContext(execution);
+			const scopeIntent = rawHumanQuestion
+				? resolveXcContextIntent(rawHumanQuestion, xcContext, xcContextTenant(execution))
+				: undefined;
+			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
+			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
+			const branch = humanQuestion ? this.sessionManager.getBranch() : [];
 			if (
 				message.role === "user" &&
 				humanQuestion &&
@@ -5913,6 +5960,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				!options?.beforeAdmission &&
+				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
 				!tlsReviewRequested &&
 				!evidenceOnly &&
@@ -5922,21 +5970,30 @@ export class AgentSession {
 				mayClassifyInventory(humanQuestion, priorInventory || undefined)
 			) {
 				const family = this.#activeModelFamily();
-				const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
-				if (
-					!family ||
-					!utility ||
-					!["litellm/anthropic", "litellm/openai"].includes(family.id) ||
-					!/(?:haiku|luna)/i.test(utility.id)
-				)
+				const routes = family && resolveCommittedFamily(this.#modelRegistry, family);
+				if (!family || !routes)
 					throw new ModelFamilyRequiredError(
-						"Select a qualified Haiku or Luna family with /model for inventory requests.",
+						"Choose a qualified model family with /model for inventory requests.",
 					);
-				const contextRevision = this.contextService?.getStatus().contextRevision;
+				const { utility, balanced } = routes.models;
+				const inventoryStatus = this.contextService?.getStatus();
+				const scope = inventoryScope(inventoryStatus);
+				const leaf = this.sessionManager.getLeafId();
 				const controller = new AbortController();
 				this.#holmesIntentControllers.add(controller);
 				const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+				const current = () => {
+					const status = this.contextService?.getStatus();
+					return (
+						this.#isPromptCurrent(generation) &&
+						!signal.aborted &&
+						this.#activeModelFamily() === family &&
+						status?.contextRevision === inventoryStatus?.contextRevision &&
+						inventoryScope(status) === scope
+					);
+				};
 				let classifier: string | undefined;
+				let responseModel: string | undefined;
 				let raw: string | undefined;
 				try {
 					raw = await this.#classifyHolmesQuestion(
@@ -5954,18 +6011,16 @@ export class AgentSession {
 								inventoryPriorForClassification(humanQuestion, priorInventory || undefined),
 							),
 							timeoutMs: 10_000,
-							authorize: async model => (await this.authorizeFamilyRequest(model)).apiKey,
+							authorize: model => this.authorizeFamilyRequest(model),
+							onResponse: response => {
+								responseModel = response.model;
+							},
 						},
 					);
 				} finally {
 					this.#holmesIntentControllers.delete(controller);
 				}
-				if (
-					!this.#isPromptCurrent(generation) ||
-					signal.aborted ||
-					this.contextService?.getStatus().contextRevision !== contextRevision
-				)
-					return;
+				if (!current() || this.sessionManager.getLeafId() !== leaf) return;
 				if (!classifier)
 					throw new ModelFamilyRequiredError("Inventory classifier authorization is unavailable. Review /model.");
 				const activeNamespace = this.contextService?.getStatus().activeContextNamespace ?? "";
@@ -5978,7 +6033,10 @@ export class AgentSession {
 				)
 					action.query.routeId = priorInventory.routeId;
 				this.sessionManager.appendCustomEntry("xcsh_inventory_route", {
+					family: family.id,
+					xcContext,
 					classifier,
+					responseModel,
 					action: action.kind,
 					classifierOutcome: raw === undefined ? "unavailable" : "completed",
 					namespaceScope: "query" in action ? action.query.namespaceScope : undefined,
@@ -5989,19 +6047,24 @@ export class AgentSession {
 						action.kind === "clarify"
 							? { message: inventoryMessage(action.message, {}) }
 							: await this.#readInventoryTurn(action, signal);
-					if (!result || !this.#isPromptCurrent(generation) || signal.aborted) return;
+					if (!result || !current()) return;
 					if (result.analysis) {
-						const balanced = resolveCommittedFamily(this.#modelRegistry, family)?.models.balanced;
-						const current = () =>
-							this.#isPromptCurrent(generation) &&
-							!signal.aborted &&
-							this.contextService?.getStatus().contextRevision === contextRevision;
-						if (
-							!balanced ||
-							!(await this.#selectHolmesAnswer(balanced, balanced, "balanced", current, () => true)) ||
-							!current()
-						)
-							return;
+						const tier = holmesAnswerTier(undefined, humanQuestion);
+						const selected = await this.#selectHolmesAnswer(
+							routes.models[tier],
+							balanced,
+							tier,
+							current,
+							() => true,
+						);
+						if (!selected || !current()) return;
+						this.sessionManager.appendCustomEntry("holmes_turn", {
+							family: family.id,
+							classifierModel: classifier,
+							answerModel: modelSelector(selected.model),
+							tier: selected.tier,
+							turnId: phaseTurnId,
+						});
 						agentLoopStarted = true;
 						await this.#promptAgentWithIdleRetry(
 							result.message.content || inventoryCard(result.message.details)
@@ -6290,15 +6353,15 @@ export class AgentSession {
 					contextOnly: true,
 					display: false,
 					attribution: "agent",
-					content: holmesIntentContext(holmes.plan, calls),
+					content: holmesIntentContext(holmes.plan, calls, xcContext),
 					timestamp: Date.now(),
 				});
 			}
 			messages.push(message);
 
 			const directive = `prepared-tool-${phaseTurnId}`;
-			let dependentRead: HolmesRead | undefined;
-			let dependentCallId: string | undefined;
+			const dependentReads = new Map<number, HolmesRead>();
+			const dependentCallIds: string[] = [];
 			if (calls.length) {
 				if (holmes) {
 					for (const [index, call] of calls.entries()) {
@@ -6307,9 +6370,10 @@ export class AgentSession {
 							call,
 							read,
 							holmes,
-							holmes.plan.recipe === "origin_pool_healthcheck"
+							holmesNeedsHealthcheck(holmes.plan, index)
 								? result => {
-										dependentRead = bindHolmesHealthcheck(read, result, holmes.execution);
+										const linked = bindHolmesHealthcheck(read, result, holmes.execution);
+										if (linked) dependentReads.set(index, linked);
 									}
 								: undefined,
 						);
@@ -6324,16 +6388,19 @@ export class AgentSession {
 						isUnchangedConsoleExecution(this.settings, execution));
 				const choices = (function* () {
 					if ((!holmes || holmes.isCurrent()) && portReviewCurrent()) yield choice;
-					if (holmes?.isCurrent() && dependentRead) {
-						const call: ToolCall = {
-							type: "toolCall",
-							id: `call_holmes_${crypto.randomUUID().replaceAll("-", "")}`,
-							name: dependentRead.name,
-							arguments: dependentRead.arguments,
-						};
-						dependentCallId = call.id;
-						register(call, dependentRead, holmes);
-						yield { choice, preparedCall: call };
+					if (holmes) {
+						for (const [, read] of [...dependentReads].sort(([left], [right]) => left - right)) {
+							if (!holmes.isCurrent()) break;
+							const call: ToolCall = {
+								type: "toolCall",
+								id: `call_holmes_${crypto.randomUUID().replaceAll("-", "")}`,
+								name: read.name,
+								arguments: read.arguments,
+							};
+							dependentCallIds.push(call.id);
+							register(call, read, holmes);
+							yield { choice, preparedCall: call };
+						}
 					}
 					yield "none" as const;
 				})();
@@ -6403,7 +6470,7 @@ export class AgentSession {
 				.finally(() => {
 					this.#toolChoiceQueue.removeByLabel(directive);
 					for (const call of calls) this.#holmesReads.delete(call.id);
-					if (dependentCallId) this.#holmesReads.delete(dependentCallId);
+					for (const id of dependentCallIds) this.#holmesReads.delete(id);
 				});
 			if (!options?.skipPostPromptRecoveryWait) {
 				await this.#waitForPostPromptRecovery();
@@ -6670,7 +6737,8 @@ export class AgentSession {
 			input: string;
 			timeoutMs: number;
 			kind?: "xcsh_iam_classifier";
-			authorize: (model: Model) => Promise<string | undefined>;
+			authorize: (model: Model) => Promise<{ apiKey?: string; project?: string }>;
+			onResponse?: (response: AssistantMessage) => void;
 		},
 	): Promise<string | undefined> {
 		const started = performance.now();
@@ -6679,25 +6747,29 @@ export class AgentSession {
 		try {
 			return await untilAborted(cancellation, async () => {
 				const authorize = (model: Model) =>
-					(request?.authorize(model) ?? this.#getRequestApiKey(model)).catch(() => undefined);
+					(request?.authorize(model) ?? this.#getRequestAuthorization(model)).catch(() => undefined);
 				let model = utility;
-				let apiKey = await authorize(model);
-				if (!apiKey && utility !== balanced) {
+				let auth = await authorize(model);
+				if (!auth?.apiKey && utility !== balanced) {
 					model = balanced;
-					apiKey = await authorize(model);
+					auth = await authorize(model);
 				}
-				if (!apiKey || cancellation.aborted) return;
+				if (!auth?.apiKey || cancellation.aborted) return;
 				onRequest(model);
+				const xcContext = classifyXcContext(currentContextExecution());
+				const input = request ? JSON.parse(request.input) : { question };
 				const stream = await this.agent.streamFn(
 					model,
 					{
-						systemPrompt: request?.systemPrompt ?? HOLMES_ROUTE_PROMPT,
-						messages: [
-							{ role: "user", content: request?.input ?? JSON.stringify({ question }), timestamp: Date.now() },
-						],
+						systemPrompt: [
+							request?.systemPrompt ?? HOLMES_ROUTE_PROMPT,
+							"xcContext is the admitted F5 XC scope. Management is an operating connection configured for Delegated Access. Managed means a specific delegated tenant is selected. Never infer a different tenant or request a context change.",
+						].join("\n"),
+						messages: [{ role: "user", content: JSON.stringify({ ...input, xcContext }), timestamp: Date.now() }],
 					},
 					{
-						apiKey,
+						apiKey: auth.apiKey,
+						project: auth.project,
 						// Vertex counts thinking tokens against the same budget as the JSON response.
 						maxTokens: model.provider === VERTEX_FAMILY_PROVIDER ? 768 : 350,
 						signal: cancellation,
@@ -6706,6 +6778,7 @@ export class AgentSession {
 					},
 				);
 				const response = await stream.result();
+				request?.onResponse?.(response);
 				recordRoutingBenchmark({
 					type: request?.kind ?? (request ? "xcsh_inventory_classifier" : "holmes_intent_classifier"),
 					model: modelSelector(model),

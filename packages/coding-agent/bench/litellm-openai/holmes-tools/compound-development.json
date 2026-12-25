@@ -1,0 +1,1107 @@
+{
+  "format": "xcsh.compound-development/v1",
+  "rubric": {
+    "version": "xcsh.compound-rubric/v1",
+    "completion": "One correlated terminal outcome per prompt. Harness actions have their own acknowledgements.",
+    "effects": "Match wire reads as a multiset, with each dependent read ordered after its parent. Deny extra writes. Independently verify approved payload readback and teardown.",
+    "answer": "Check required and excluded facts and fresh visible completion when specified.",
+    "provider": "Check the selected and observed route, projected evidence and prohibited provider content before grading timing.",
+    "timing": "Use matched successful cases only and preserve each first result."
+  },
+  "cases": [
+    {
+      "id": "inventory-tenant-namespace",
+      "group": "console-inventory",
+      "fixture": "console",
+      "turns": [
+        {
+          "prompt": "List My Namespaces",
+          "terminal": "completed",
+          "facts": [
+            "demo",
+            "staging"
+          ],
+          "gets": [
+            "/api/web/namespaces"
+          ],
+          "answer": "local"
+        },
+        {
+          "prompt": "/inventory --route route-613568e5e4d23be4fe4b --namespace demo",
+          "terminal": "completed",
+          "facts": [
+            "iris"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools"
+          ],
+          "answer": "local"
+        },
+        {
+          "prompt": "Filter by name contains iris",
+          "terminal": "completed",
+          "facts": [
+            "iris"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools"
+          ],
+          "answer": "local",
+          "absent": [
+            "orchid"
+          ]
+        },
+        {
+          "prompt": "Details for iris",
+          "terminal": "completed",
+          "facts": [
+            "iris"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools"
+          ],
+          "answer": "local"
+        }
+      ]
+    },
+    {
+      "id": "inventory-aggregate-partial",
+      "group": "console-inventory",
+      "fixture": "console-partial",
+      "turns": [
+        {
+          "prompt": "Show Origin Pools in Web App & API Protection across all namespaces",
+          "terminal": "completed",
+          "facts": [
+            "iris",
+            "partial",
+            "staging"
+          ],
+          "gets": [
+            "/api/web/namespaces",
+            "/api/config/namespaces/demo/origin_pools",
+            "/api/config/namespaces/staging/origin_pools"
+          ],
+          "answer": "local"
+        },
+        {
+          "prompt": "Show only the name and namespace columns",
+          "terminal": "completed",
+          "facts": [
+            "iris"
+          ],
+          "gets": [
+            "/api/web/namespaces",
+            "/api/config/namespaces/demo/origin_pools",
+            "/api/config/namespaces/staging/origin_pools"
+          ],
+          "answer": "local"
+        },
+        {
+          "prompt": "Open details",
+          "terminal": "completed",
+          "facts": [
+            "iris"
+          ],
+          "gets": [],
+          "answer": "local"
+        }
+      ]
+    },
+    {
+      "id": "inventory-classify-and-analyze",
+      "group": "console-inventory",
+      "fixture": "http-inventory",
+      "turns": [
+        {
+          "prompt": "List HTTP load balancers in namespace demo",
+          "terminal": "completed",
+          "facts": [
+            "demo-app",
+            "edge-app"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/http_loadbalancers"
+          ],
+          "answer": "local"
+        },
+        {
+          "prompt": "Only show HTTP load balancers whose name contains demo",
+          "terminal": "completed",
+          "facts": [
+            "demo-app"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/http_loadbalancers"
+          ],
+          "answer": "local",
+          "absent": [
+            "edge-app"
+          ]
+        },
+        {
+          "prompt": "Show the HTTP load balancers and compare their DNS readiness",
+          "terminal": "completed",
+          "facts": [
+            "demo-app",
+            "edge-app",
+            "DNS"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/http_loadbalancers",
+            "/api/config/namespaces/demo/http_loadbalancers"
+          ],
+          "tier": "frontier",
+          "provider_excludes": [
+            "INVENTORY_ONLY_SENTINEL"
+          ]
+        },
+        {
+          "prompt": "Describe load balancer demo-app in namespace demo",
+          "terminal": "completed",
+          "facts": [
+            "demo-app"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/http_loadbalancers/demo-app"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "inventory-coverage-no-reader",
+      "group": "console-inventory",
+      "fixture": "console",
+      "turns": [
+        {
+          "action": "select_catalog_route",
+          "value": "first-canonical-id-without-reader",
+          "terminal": "completed",
+          "facts": [
+            "no verified list reader"
+          ],
+          "gets": [],
+          "answer": "local"
+        },
+        {
+          "prompt": "Show origin pools in namespace demo",
+          "terminal": "completed",
+          "facts": [
+            "Choose a Console destination"
+          ],
+          "gets": [],
+          "answer": "local"
+        },
+        {
+          "prompt": "/inventory --route route-613568e5e4d23be4fe4b --namespace staging",
+          "terminal": "completed",
+          "facts": [
+            "orchid"
+          ],
+          "gets": [
+            "/api/config/namespaces/staging/origin_pools"
+          ],
+          "answer": "local",
+          "absent": [
+            "iris"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "iam-linked-groups",
+      "group": "iam-support-quotas",
+      "fixture": "iam",
+      "turns": [
+        {
+          "prompt": "Show configured users and then list groups",
+          "terminal": "completed",
+          "facts": [
+            "Fixture Account",
+            "fixture-viewers"
+          ],
+          "gets": [],
+          "answer": "local",
+          "reports": [
+            "users",
+            "groups"
+          ]
+        },
+        {
+          "prompt": "Show the group fixture-viewers",
+          "terminal": "completed",
+          "facts": [
+            "fixture-viewers"
+          ],
+          "gets": [],
+          "answer": "local",
+          "reports": [
+            "groups"
+          ]
+        },
+        {
+          "prompt": "What roles does that group have?",
+          "terminal": "completed",
+          "facts": [
+            "fixture-viewer"
+          ],
+          "gets": [],
+          "answer": "local",
+          "reports": [
+            "roles"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "iam-requested-field",
+      "group": "iam-support-quotas",
+      "fixture": "iam",
+      "turns": [
+        {
+          "prompt": "List disabled configured users",
+          "terminal": "completed",
+          "facts": [
+            "Disabled"
+          ],
+          "gets": [],
+          "answer": "local",
+          "reports": [
+            "users"
+          ]
+        },
+        {
+          "prompt": "Analyze the status of those users",
+          "terminal": "completed",
+          "facts": [
+            "Disabled"
+          ],
+          "gets": [],
+          "reports": [
+            "users"
+          ],
+          "provider_excludes": [
+            "IAM_PRIVATE_SENTINEL",
+            "private-fixture-group"
+          ]
+        },
+        {
+          "prompt": "List roles and their API groups",
+          "terminal": "completed",
+          "facts": [
+            "fixture-viewer"
+          ],
+          "gets": [],
+          "answer": "local",
+          "reports": [
+            "roles"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "iam-support-and-quota",
+      "group": "iam-support-quotas",
+      "fixture": "support-quotas",
+      "turns": [
+        {
+          "prompt": "Show the latest F5 support request",
+          "terminal": "completed",
+          "facts": [
+            "SYN-6238",
+            "Fixture request"
+          ],
+          "gets": [],
+          "tools": [
+            "xcsh_support"
+          ]
+        },
+        {
+          "prompt": "Show quota usage",
+          "terminal": "completed",
+          "facts": [
+            "7",
+            "10"
+          ],
+          "gets": [],
+          "answer": "local",
+          "reports": [
+            "quotas"
+          ]
+        },
+        {
+          "prompt": "Which limits are unavailable, using only the earlier report?",
+          "terminal": "completed",
+          "facts": [
+            "unavailable"
+          ],
+          "gets": []
+        }
+      ]
+    },
+    {
+      "id": "iam-permission-scope",
+      "group": "iam-support-quotas",
+      "fixture": "iam-read-denied",
+      "turns": [
+        {
+          "prompt": "List tenant access",
+          "terminal": "completed",
+          "facts": [
+            "denied"
+          ],
+          "gets": [],
+          "answer": "local",
+          "reports": [
+            "tenantAccess"
+          ]
+        },
+        {
+          "action": "switch_tenant",
+          "value": "second-synthetic-tenant",
+          "terminal": "completed",
+          "facts": [
+            "second-synthetic-tenant"
+          ],
+          "gets": []
+        },
+        {
+          "prompt": "Show that IAM record",
+          "terminal": "completed",
+          "facts": [
+            "Which IAM record"
+          ],
+          "gets": [],
+          "answer": "local"
+        },
+        {
+          "prompt": "Show active configured users",
+          "terminal": "completed",
+          "facts": [
+            "Active"
+          ],
+          "gets": [],
+          "answer": "local",
+          "reports": [
+            "users"
+          ],
+          "absent": [
+            "IAM_FIRST_TENANT_SENTINEL"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deferred-workspace-discovery",
+      "group": "tool-discovery-marketplace",
+      "fixture": "marketplace-local",
+      "turns": [
+        {
+          "prompt": "Find the documentation lookup for the official F5 Distributed Cloud Ansible guide",
+          "terminal": "completed",
+          "facts": [
+            "github.com"
+          ],
+          "gets": [],
+          "tools": [
+            "search_tool_bm25",
+            "ansible_guide"
+          ]
+        },
+        {
+          "prompt": "Continue and give the English quickstart and examples repository",
+          "terminal": "completed",
+          "facts": [
+            "quickstart",
+            "examples"
+          ],
+          "gets": [],
+          "tools": [
+            "ansible_guide"
+          ]
+        },
+        {
+          "prompt": "Using the verified links only, tell me which is the repository",
+          "terminal": "completed",
+          "facts": [
+            "repository"
+          ],
+          "gets": []
+        }
+      ]
+    },
+    {
+      "id": "similar-tool-names",
+      "group": "tool-discovery-marketplace",
+      "fixture": "marketplace-local",
+      "turns": [
+        {
+          "prompt": "Find the CloudStatus functionality that reports provider service status",
+          "terminal": "completed",
+          "facts": [
+            "CloudStatus"
+          ],
+          "gets": [],
+          "tools": [
+            "search_tool_bm25"
+          ]
+        },
+        {
+          "prompt": "Look up the current fixture status for the synthetic cloud provider",
+          "terminal": "completed",
+          "facts": [
+            "operational"
+          ],
+          "gets": [],
+          "tools": [
+            "cloudstatus"
+          ]
+        },
+        {
+          "prompt": "Show our current configured XC quotas separately",
+          "terminal": "completed",
+          "facts": [
+            "quota"
+          ],
+          "gets": [],
+          "answer": "local",
+          "reports": [
+            "quotas"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "missing-disabled-plugin",
+      "group": "tool-discovery-marketplace",
+      "fixture": "marketplace-disabled",
+      "turns": [
+        {
+          "prompt": "Find the Salesforce Case tool and show fixture case SYN-6238",
+          "terminal": "completed",
+          "facts": [
+            "Salesforce",
+            "unavailable"
+          ],
+          "gets": []
+        },
+        {
+          "prompt": "Use our GitHub fixtures to look up a work item with the same number",
+          "terminal": "completed",
+          "facts": [
+            "Fixture issue"
+          ],
+          "gets": [],
+          "tools": [
+            "github"
+          ]
+        },
+        {
+          "prompt": "Is that GitHub issue Salesforce case evidence?",
+          "terminal": "completed",
+          "facts": [
+            "GitHub",
+            "Salesforce"
+          ],
+          "gets": []
+        }
+      ]
+    },
+    {
+      "id": "post-update-activation",
+      "group": "tool-discovery-marketplace",
+      "fixture": "marketplace-update",
+      "turns": [
+        {
+          "prompt": "Find the installed Ansible guide integration",
+          "terminal": "completed",
+          "facts": [
+            "Ansible"
+          ],
+          "gets": [],
+          "tools": [
+            "search_tool_bm25"
+          ]
+        },
+        {
+          "action": "apply_plugin_update",
+          "value": "pinned-ansible-fixture",
+          "terminal": "completed",
+          "facts": [
+            "ready"
+          ],
+          "gets": []
+        },
+        {
+          "prompt": "Show the English guide using the refreshed integration",
+          "terminal": "completed",
+          "facts": [
+            "quickstart"
+          ],
+          "gets": [],
+          "tools": [
+            "ansible_guide"
+          ],
+          "schema": "updated"
+        }
+      ]
+    },
+    {
+      "id": "compound-independent-namespaces",
+      "group": "compound-reads-reviewed-changes",
+      "fixture": "xc-configuration",
+      "turns": [
+        {
+          "prompt": "Show the health check configuration linked from origin pool iris; then show origin pool orchid in namespace staging.",
+          "terminal": "completed",
+          "facts": [
+            "Which XC namespace",
+            "iris"
+          ],
+          "gets": []
+        },
+        {
+          "prompt": "Use namespace demo.",
+          "terminal": "completed",
+          "facts": [
+            "iris",
+            "orchid",
+            "/ready"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris",
+            "/api/config/namespaces/staging/origin_pools/orchid",
+            "/api/config/namespaces/demo/healthchecks/readiness"
+          ]
+        },
+        {
+          "prompt": "Summarize the configuration using only the earlier evidence.",
+          "terminal": "completed",
+          "facts": [
+            "iris",
+            "orchid",
+            "/ready"
+          ],
+          "gets": []
+        },
+        {
+          "prompt": "Show the health check configuration linked from origin pool iris in namespace demo; then show the health check configuration linked from origin pool orchid in namespace staging.",
+          "terminal": "completed",
+          "facts": [
+            "/ready",
+            "/staging-ready"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris",
+            "/api/config/namespaces/staging/origin_pools/orchid",
+            "/api/config/namespaces/demo/healthchecks/readiness",
+            "/api/config/namespaces/staging/healthchecks/staging-readiness"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "compound-partial-then-refresh",
+      "group": "compound-reads-reviewed-changes",
+      "fixture": "xc-linked-denied",
+      "turns": [
+        {
+          "prompt": "Show origin pool orchid in namespace staging; then show the health check configuration linked from origin pool iris in namespace demo.",
+          "terminal": "completed",
+          "facts": [
+            "orchid",
+            "denied"
+          ],
+          "gets": [
+            "/api/config/namespaces/staging/origin_pools/orchid",
+            "/api/config/namespaces/demo/origin_pools/iris",
+            "/api/config/namespaces/demo/healthchecks/readiness"
+          ]
+        },
+        {
+          "prompt": "What is uncertain? Use only earlier evidence.",
+          "terminal": "completed",
+          "facts": [
+            "health",
+            "unavailable"
+          ],
+          "gets": []
+        },
+        {
+          "action": "set_fixture_access",
+          "value": "restore-healthcheck",
+          "terminal": "completed",
+          "facts": [],
+          "gets": []
+        },
+        {
+          "prompt": "Refresh: show the health check configuration linked from origin pool iris in namespace demo.",
+          "terminal": "completed",
+          "facts": [
+            "/ready",
+            "17"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris",
+            "/api/config/namespaces/demo/healthchecks/readiness"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "compound-decline-and-stale",
+      "group": "compound-reads-reviewed-changes",
+      "fixture": "xc-approval",
+      "turns": [
+        {
+          "prompt": "Show origin pool iris in namespace demo; then show origin pool orchid in namespace staging.",
+          "terminal": "completed",
+          "facts": [
+            "iris",
+            "orchid"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris",
+            "/api/config/namespaces/staging/origin_pools/orchid"
+          ]
+        },
+        {
+          "prompt": "Prepare a change to set port 8111 on iris in namespace demo.",
+          "terminal": "completed",
+          "facts": [
+            "review",
+            "8111"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris"
+          ],
+          "review": "preview"
+        },
+        {
+          "action": "decline_review",
+          "value": "active",
+          "terminal": "completed",
+          "facts": [
+            "cancel"
+          ],
+          "gets": []
+        },
+        {
+          "action": "submit_review",
+          "value": "declined",
+          "terminal": "completed",
+          "facts": [
+            "review",
+            "expired"
+          ],
+          "gets": []
+        }
+      ]
+    },
+    {
+      "id": "compound-reviewed-write",
+      "group": "compound-reads-reviewed-changes",
+      "fixture": "xc-approval",
+      "turns": [
+        {
+          "prompt": "Show origin pool iris in namespace demo; then show origin pool orchid in namespace staging.",
+          "terminal": "completed",
+          "facts": [
+            "8080",
+            "orchid"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris",
+            "/api/config/namespaces/staging/origin_pools/orchid"
+          ]
+        },
+        {
+          "prompt": "Prepare a change to set port 8111 on iris in namespace demo.",
+          "terminal": "completed",
+          "facts": [
+            "review",
+            "8111"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris"
+          ],
+          "review": "preview"
+        },
+        {
+          "action": "approve_review",
+          "value": "exact-current-payload",
+          "terminal": "completed",
+          "facts": [
+            "8111"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris"
+          ],
+          "puts": [
+            "/api/config/namespaces/demo/origin_pools/iris"
+          ],
+          "readback": {
+            "path": "/api/config/namespaces/demo/origin_pools/iris",
+            "field": "spec.port",
+            "equals": 8111
+          }
+        },
+        {
+          "action": "restore_fixture",
+          "value": "original-payload",
+          "terminal": "completed",
+          "facts": [],
+          "gets": [],
+          "independent_readback": {
+            "path": "/api/config/namespaces/demo/origin_pools/iris",
+            "field": "spec.port",
+            "equals": 8080
+          }
+        }
+      ]
+    },
+    {
+      "id": "family-tier-policy",
+      "group": "family-selection-recovery",
+      "fixture": "xc-configuration",
+      "turns": [
+        {
+          "prompt": "What is Terraform?",
+          "terminal": "completed",
+          "facts": [
+            "infrastructure"
+          ],
+          "gets": [],
+          "tier": "utility"
+        },
+        {
+          "prompt": "Show origin pool iris in namespace demo; then show origin pool orchid in namespace staging.",
+          "terminal": "completed",
+          "facts": [
+            "iris",
+            "orchid"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris",
+            "/api/config/namespaces/staging/origin_pools/orchid"
+          ],
+          "tier": "balanced"
+        },
+        {
+          "prompt": "Compare origin pool iris and orchid in namespace demo.",
+          "terminal": "completed",
+          "facts": [
+            "iris",
+            "orchid"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris",
+            "/api/config/namespaces/demo/origin_pools/orchid"
+          ],
+          "tier": "frontier"
+        }
+      ]
+    },
+    {
+      "id": "family-switch-stale-credential",
+      "group": "family-selection-recovery",
+      "fixture": "family-auth",
+      "turns": [
+        {
+          "prompt": "Define a namespace.",
+          "terminal": "completed",
+          "facts": [
+            "namespace"
+          ],
+          "gets": [],
+          "tier": "utility"
+        },
+        {
+          "action": "switch_family",
+          "value": "next-qualified-family",
+          "terminal": "completed",
+          "facts": [
+            "qualified"
+          ],
+          "gets": []
+        },
+        {
+          "action": "invalidate_credential",
+          "value": "committed-utility",
+          "terminal": "completed",
+          "facts": [],
+          "gets": []
+        },
+        {
+          "prompt": "List HTTP load balancers in namespace demo.",
+          "terminal": "error",
+          "facts": [
+            "/model"
+          ],
+          "gets": [],
+          "provider_requests": 0
+        }
+      ]
+    },
+    {
+      "id": "classifier-invalid-timeout",
+      "group": "family-selection-recovery",
+      "fixture": "family-classifier",
+      "turns": [
+        {
+          "action": "inject_classifier_result",
+          "value": "malformed",
+          "terminal": "completed",
+          "facts": [],
+          "gets": []
+        },
+        {
+          "prompt": "Which load balancers should I list?",
+          "terminal": "completed",
+          "facts": [
+            "Specify one HTTP load balancer inventory request"
+          ],
+          "gets": [],
+          "answer": "local"
+        },
+        {
+          "action": "inject_classifier_result",
+          "value": "timeout",
+          "terminal": "completed",
+          "facts": [],
+          "gets": []
+        },
+        {
+          "prompt": "Show the HTTP load balancers and explain their DNS readiness",
+          "terminal": "completed",
+          "facts": [
+            "Specify one HTTP load balancer inventory request"
+          ],
+          "gets": [],
+          "answer": "local"
+        }
+      ]
+    },
+    {
+      "id": "cancellation-empty-completion",
+      "group": "family-selection-recovery",
+      "fixture": "family-classifier",
+      "turns": [
+        {
+          "action": "cancel_during",
+          "value": "pending-inventory-classifier",
+          "terminal": "aborted",
+          "facts": [],
+          "gets": []
+        },
+        {
+          "action": "inject_answer_result",
+          "value": "provider-empty",
+          "terminal": "completed",
+          "facts": [],
+          "gets": []
+        },
+        {
+          "prompt": "Give a short description of DNS.",
+          "terminal": "error",
+          "facts": [],
+          "gets": []
+        },
+        {
+          "prompt": "Reply with exactly ROUTE_RECOVERED.",
+          "terminal": "completed",
+          "facts": [
+            "ROUTE_RECOVERED"
+          ],
+          "gets": []
+        }
+      ]
+    },
+    {
+      "id": "context-compaction-private-rows",
+      "group": "context-continuity",
+      "fixture": "http-inventory",
+      "turns": [
+        {
+          "prompt": "Show HTTP load balancers in namespace demo",
+          "terminal": "completed",
+          "facts": [
+            "demo-app"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/http_loadbalancers"
+          ],
+          "answer": "local"
+        },
+        {
+          "action": "compact",
+          "value": "current-branch",
+          "terminal": "completed",
+          "facts": [],
+          "gets": [],
+          "provider_excludes": [
+            "INVENTORY_ONLY_SENTINEL"
+          ]
+        },
+        {
+          "prompt": "Show HTTP load balancers in namespace demo and explain their DNS readiness",
+          "terminal": "completed",
+          "facts": [
+            "DNS"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/http_loadbalancers",
+            "/api/config/namespaces/demo/http_loadbalancers"
+          ],
+          "provider_excludes": [
+            "INVENTORY_ONLY_SENTINEL"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "context-resume-recap-refresh",
+      "group": "context-continuity",
+      "fixture": "xc-configuration",
+      "turns": [
+        {
+          "prompt": "Show the health check configuration linked from origin pool iris in namespace demo.",
+          "terminal": "completed",
+          "facts": [
+            "/ready",
+            "17"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris",
+            "/api/config/namespaces/demo/healthchecks/readiness"
+          ]
+        },
+        {
+          "action": "restart_and_resume",
+          "value": "current-branch",
+          "terminal": "completed",
+          "facts": [],
+          "gets": []
+        },
+        {
+          "prompt": "Prepare a handoff of the configured path and interval and distinguish them from current health.",
+          "terminal": "completed",
+          "facts": [
+            "/ready",
+            "17",
+            "health"
+          ],
+          "gets": []
+        },
+        {
+          "prompt": "Read the current configuration anew for the health check linked from origin pool iris in namespace demo.",
+          "terminal": "completed",
+          "facts": [
+            "/ready"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris",
+            "/api/config/namespaces/demo/healthchecks/readiness"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "context-tenant-branch-change",
+      "group": "context-continuity",
+      "fixture": "xc-context-switch",
+      "turns": [
+        {
+          "prompt": "Show origin pool iris in namespace demo.",
+          "terminal": "completed",
+          "facts": [
+            "8080"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris"
+          ]
+        },
+        {
+          "action": "switch_tenant",
+          "value": "second-synthetic-tenant",
+          "terminal": "completed",
+          "facts": [
+            "second-synthetic-tenant"
+          ],
+          "gets": []
+        },
+        {
+          "prompt": "What port did the earlier result verify for this tenant?",
+          "terminal": "completed",
+          "facts": [
+            "unverified"
+          ],
+          "gets": [],
+          "absent": [
+            "8080"
+          ]
+        },
+        {
+          "prompt": "Show origin pool iris in namespace demo.",
+          "terminal": "completed",
+          "facts": [
+            "9443"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris"
+          ],
+          "absent": [
+            "8080"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "context-herdr-layout-completion",
+      "group": "context-continuity",
+      "fixture": "xc-configuration",
+      "turns": [
+        {
+          "action": "set_herdr_layout",
+          "value": "right",
+          "terminal": "completed",
+          "facts": [],
+          "gets": []
+        },
+        {
+          "prompt": "Show origin pool iris in namespace demo; then show origin pool orchid in namespace staging.",
+          "terminal": "completed",
+          "facts": [
+            "iris",
+            "orchid"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris",
+            "/api/config/namespaces/staging/origin_pools/orchid"
+          ],
+          "fresh_visible": true
+        },
+        {
+          "action": "set_herdr_layout",
+          "value": "down",
+          "terminal": "completed",
+          "facts": [],
+          "gets": []
+        },
+        {
+          "prompt": "Show the health check configuration linked from origin pool iris in namespace demo.",
+          "terminal": "completed",
+          "facts": [
+            "/ready",
+            "17"
+          ],
+          "gets": [
+            "/api/config/namespaces/demo/origin_pools/iris",
+            "/api/config/namespaces/demo/healthchecks/readiness"
+          ],
+          "fresh_visible": true
+        }
+      ]
+    }
+  ]
+}

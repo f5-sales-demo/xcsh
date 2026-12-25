@@ -24,7 +24,12 @@ class InventoryTests(unittest.TestCase):
             {
                 "progressive": observe_state({**state, "dumpTools": []}),
                 "eager": observe_state(
-                    {**state, "activeToolNames": ["puppeteer"], "dumpTools": [tool]}
+                    {
+                        **state,
+                        "activeToolNames": ["puppeteer"],
+                        "discoverableToolNames": ["puppeteer"],
+                        "dumpTools": [tool],
+                    }
                 ),
             },
         )
@@ -36,6 +41,10 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(browser["active_in"], ["eager"])
         self.assertEqual(browser["description"], {"eager": "Inspect a page"})
         self.assertEqual(set(browser["schema_sha256"]), {"eager"})
+        self.assertEqual(browser["discoverability_observed_in"], ["eager"])
+        self.assertEqual(browser["discoverable_in"], ["eager"])
+        self.assertEqual(poll["discoverability_observed_in"], ["eager"])
+        self.assertEqual(poll["discoverable_in"], [])
         self.assertEqual(poll["registered_in"], [])
         self.assertEqual(poll["description"], {})
 

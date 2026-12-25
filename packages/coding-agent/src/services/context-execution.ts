@@ -10,6 +10,7 @@ export interface ContextExecutionSnapshot {
 	readonly authority: "context" | "environment";
 	readonly scimBinding?: string;
 	readonly delegatedTenant?: DelegatedTenant;
+	readonly delegatedAccess?: true;
 }
 
 export function contextExecutionScope(snapshot: ContextExecutionSnapshot | undefined): string | undefined {
@@ -27,6 +28,7 @@ const snapshotRevisions = new WeakMap<ContextExecutionSnapshot, number>();
 const settingsAliases = new WeakMap<object, object>();
 const scimBindings = new WeakMap<object, string>();
 const delegatedTenants = new WeakMap<object, { tenant: DelegatedTenant; apiBase: string }>();
+const delegatedConnections = new WeakSet<object>();
 const activeAccounts = new WeakMap<object, ConnectedAccountLookup>();
 const admittedAccounts = new WeakMap<ContextExecutionSnapshot, ConnectedAccountLookup>();
 const conversationalSelections = new WeakMap<
@@ -81,7 +83,14 @@ export function connectedAccountForExecution(
 
 let settingsProvider: (() => Parameters<typeof captureContextExecution>[0] | undefined) | undefined;
 
-export function setContextExecutionDelegatedTenant(settings: object, apiBase: string, tenant?: DelegatedTenant): void {
+export function setContextExecutionDelegatedTenant(
+	settings: object,
+	apiBase: string,
+	tenant?: DelegatedTenant,
+	delegatedAccess?: true,
+): void {
+	if (delegatedAccess) delegatedConnections.add(settings);
+	else delegatedConnections.delete(settings);
 	contextRevisions.set(settings, (contextRevisions.get(settings) ?? 0) + 1);
 	if (tenant) delegatedTenants.set(settings, { tenant: Object.freeze({ ...tenant }), apiBase });
 	else delegatedTenants.delete(settings);
@@ -122,6 +131,7 @@ export function captureContextExecution(settings: {
 	const snapshot: ContextExecutionSnapshot = Object.freeze({
 		authority,
 		...(delegated ? { delegatedTenant: delegated.tenant } : {}),
+		...(authority === "context" && delegatedConnections.has(owner) ? { delegatedAccess: true as const } : {}),
 		environment: Object.freeze(environment),
 		sensitiveKeys: Object.freeze([...((settings.get("xcsh.sensitiveKeys") as string[]) ?? [])]),
 		...(authority === "context" && scimBindings.has(owner) ? { scimBinding: scimBindings.get(owner) } : {}),
