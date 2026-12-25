@@ -522,6 +522,7 @@ export function convertToLlm(input: AgentMessage[]): Message[] {
 					return {
 						role: "user",
 						content: [{ type: "text", text: bashExecutionToText(m) }],
+						synthetic: true,
 						attribution: "user",
 						timestamp: m.timestamp,
 					};
@@ -532,6 +533,7 @@ export function convertToLlm(input: AgentMessage[]): Message[] {
 					return {
 						role: "user",
 						content: [{ type: "text", text: pythonExecutionToText(m) }],
+						synthetic: true,
 						attribution: "user",
 						timestamp: m.timestamp,
 					};
@@ -567,6 +569,7 @@ export function convertToLlm(input: AgentMessage[]): Message[] {
 										...content,
 									]
 								: content,
+						...(role === "user" ? { synthetic: true } : {}),
 						attribution,
 						timestamp: m.timestamp,
 					};
@@ -615,6 +618,7 @@ export function convertToLlm(input: AgentMessage[]): Message[] {
 					return {
 						role: "user",
 						content,
+						synthetic: true,
 						attribution: "user",
 						timestamp: m.timestamp,
 					};

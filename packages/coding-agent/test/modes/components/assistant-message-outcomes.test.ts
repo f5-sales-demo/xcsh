@@ -12,6 +12,33 @@ beforeAll(async () => {
 afterAll(() => _resetSettingsForTest());
 
 describe("AssistantMessageComponent outcomes", () => {
+	it("shows one image omission notice across streaming updates and resume", () => {
+		const message = {
+			role: "assistant",
+			provider: "abliteration-messages",
+			content: [{ type: "text", text: "Finished reply" }],
+			stopReason: "stop",
+			imageOmissions: { total: 4, currentPrompt: 2 },
+		} as AssistantMessage;
+		const component = new AssistantMessageComponent();
+		const notice = "Abliteration omitted 4 images from this request (2 from the current prompt).";
+		for (const [reply, streaming] of [
+			[{ ...message, content: [] }, true],
+			[message, true],
+			[message, false],
+			[JSON.parse(JSON.stringify(message)) as AssistantMessage, false],
+		] satisfies [AssistantMessage, boolean][]) {
+			component.updateContent(reply, streaming);
+			const rendered = Bun.stripANSI(component.render(120).join("\n"));
+			expect(rendered.split(notice)).toHaveLength(2);
+		}
+		expect(component.transcriptCopyText).toBe("Finished reply");
+		component.updateContent({ ...message, imageOmissions: { total: 1, currentPrompt: 0 } });
+		expect(Bun.stripANSI(component.render(120).join("\n"))).toContain(
+			"Abliteration omitted 1 image from this request. The limit is 12 images per request.",
+		);
+	});
+
 	it.each([
 		["a word", "B", "_RESPONSE_BEGIN"],
 		["a sentence", "The quick brown fox", " jumps over the fence."],

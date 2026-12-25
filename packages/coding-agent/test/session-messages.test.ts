@@ -27,7 +27,7 @@ describe("convertToLlm custom message mapping", () => {
 			},
 			{ role: "user", content: "Check my Azure subscription", timestamp: 2 },
 		]);
-		expect(converted[0]?.role).toBe("user");
+		expect(converted[0]).toMatchObject({ role: "user", synthetic: true });
 		expectAttribution(converted[0], "user");
 		const context = converted[0]?.content;
 		expect(context).toEqual([
@@ -37,7 +37,8 @@ describe("convertToLlm custom message mapping", () => {
 			},
 			{ type: "text", text: "Pipeline: fixture data" },
 		]);
-		expect(converted[1]?.content).toBe("Check my Azure subscription");
+		expect(converted[1]).toMatchObject({ role: "user", content: "Check my Azure subscription" });
+		expect(converted[1]).not.toHaveProperty("synthetic");
 		expect(inferCopilotInitiator(converted)).toBe("user");
 	});
 

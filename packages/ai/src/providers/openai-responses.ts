@@ -53,12 +53,13 @@ import { attachRecoveryFailure } from "../utils/recovery";
 import { adaptSchemaForStrict, NO_STRICT } from "../utils/schema";
 import { mapToOpenAIResponsesToolChoice } from "../utils/tool-choice";
 import {
-	abliterationError,
+	AbliterationImageBudget,
 	abliterationFetch,
 	abliterationReasoning,
 	abliterationSessionHeaders,
 	assertAbliterationModel,
 	isAbliterationRoute,
+	recordAbliterationFailure,
 } from "./abliteration";
 import { cloudflareGatewayHeaders, resolveCloudflareEndpoint } from "./cloudflare-route";
 import {
@@ -236,7 +237,9 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 				abliteration || attachments.length
 					? undefined
 					: getOpenAIResponsesProviderSessionState(model, options?.providerSessionState);
-			let { params } = buildParams(model, context, options, providerSessionState, baseUrl);
+			const imageBudget = abliteration ? new AbliterationImageBudget(model.api, context.messages) : undefined;
+			let { params } = buildParams(model, context, options, providerSessionState, baseUrl, imageBudget);
+			if (imageBudget) output.imageOmissions = imageBudget.project(params);
 			const idleTimeoutMs = getOpenAIStreamIdleTimeoutMs();
 			const replacement = await options?.onPayload?.(params, model);
 			if (replacement !== undefined) params = replacement as typeof params;
@@ -246,6 +249,7 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 				delete params.conversation;
 			}
 			validateFinalResponsesRequest(model, params as unknown as Record<string, unknown>);
+			imageBudget?.validate(params);
 			if (attachments.length)
 				await attachOpenAIResponseMedia(
 					client,
@@ -384,13 +388,7 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 							: "OpenAI Responses could not process the media turn."
 						: await finalizeErrorMessage(error, rawRequestDump));
 			output.errorMessage = rewriteCopilotAuthError(output.errorMessage, error, model.provider);
-			if (abliteration) {
-				const failure = abliterationError(error);
-				output.providerFailureCode = failure.code;
-				output.errorMessage =
-					firstEventTimeoutError?.message ??
-					(output.stopReason === "aborted" ? "Request was aborted" : failure.message);
-			}
+			if (abliteration) recordAbliterationFailure(output, error, firstEventTimeoutError?.message);
 			output.duration = Date.now() - startTime;
 			if (firstTokenTime) output.ttft = firstTokenTime - startTime;
 		} finally {
@@ -480,6 +478,7 @@ export function buildParams(
 	options: OpenAIResponsesOptions | undefined,
 	providerSessionState: OpenAIResponsesProviderSessionState | undefined,
 	resolvedBaseUrl?: string,
+	imageBudget?: AbliterationImageBudget,
 ): { conversationMessages: ResponseInput; params: OpenAIResponsesSamplingParams } {
 	const strictResponsesPairing =
 		options?.strictResponsesPairing ??
@@ -489,6 +488,7 @@ export function buildParams(
 		context,
 		strictResponsesPairing,
 		providerSessionState,
+		imageBudget,
 	);
 	let messages: ResponseInput = [...conversationMessages];
 
@@ -709,6 +709,7 @@ export function convertConversationMessages(
 	context: Context,
 	strictResponsesPairing: boolean,
 	providerSessionState: OpenAIResponsesProviderSessionState | undefined,
+	imageBudget?: AbliterationImageBudget,
 ): ResponseInput {
 	const messages: ResponseInput = [];
 	let knownCallIds = new Set<string>();
@@ -737,6 +738,7 @@ export function convertConversationMessages(
 			}
 			const content = convertResponsesInputContent(msg.content, model.input.includes("image"));
 			if (!content) continue;
+			imageBudget?.markPromptContent(msg, content);
 			messages.push({ role: msg.role, content });
 			if (msg.role === "developer" && msg.toolsAdded?.length && supportsToolAnchors(model, context)) {
 				const compat = model.compat;

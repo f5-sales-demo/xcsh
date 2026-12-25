@@ -464,3 +464,226 @@ test("Messages token counting uses the fixed vendor host and omits generation co
 	).rejects.toThrow("endpoint");
 	await expect(abliterationFetch()("https://other.invalid/v1/models")).rejects.toThrow("api.abliteration.ai");
 });
+
+const numberedImages = (start: number, count: number) =>
+	Array.from({ length: count }, (_, i) => ({ ...image, data: btoa(`fixture-${start + i}`) }));
+
+function wireContent(payload: Record<string, any>): Array<Record<string, any>> {
+	const blocks: Array<Record<string, any>> = [];
+	const visit = (items: Array<Record<string, any>>) => {
+		for (const item of items) {
+			if (Array.isArray(item.content)) visit(item.content);
+			else blocks.push(item);
+		}
+	};
+	visit(payload.messages ?? payload.input);
+	return blocks;
+}
+
+function wireImages(payload: Record<string, any>): string[] {
+	return wireContent(payload).flatMap(block => {
+		if (block.type === "image") return [block.source.data];
+		if (block.type === "input_image") return [block.image_url.split(",")[1]];
+		if (block.type === "image_url") return [block.image_url.url.split(",")[1]];
+		return [];
+	});
+}
+
+const omittedText = "[Image omitted due to Abliteration’s 12-image limit.]";
+
+for (const route of ABLITERATION_ROUTE_IDS) {
+	test(`${route} enforces the boundary and keeps the newest prompt attachments in order`, async () => {
+		for (const count of [12, 13, 15]) {
+			const images = numberedImages(0, count);
+			const content = [...images.slice(0, 1), { type: "text" as const, text: "between images" }, ...images.slice(1)];
+			const messages: Context["messages"] = [{ role: "user", timestamp: 1, content }];
+			const original = structuredClone(messages);
+			let request: Record<string, any> = {};
+			const reply = await completeSimple(
+				modelFor(route),
+				{ messages },
+				{
+					apiKey: syntheticKey,
+					fetch: async (_target, init) => {
+						request = JSON.parse(String(init?.body));
+						return generation(route, false);
+					},
+				},
+			);
+			expect(reply.stopReason).toBe("stop");
+			expect(reply.imageOmissions).toEqual(
+				count === 12 ? undefined : { total: count - 12, currentPrompt: count - 12 },
+			);
+			expect(wireImages(request)).toEqual(images.slice(-12).map(block => block.data));
+			expect(wireContent(request).filter(block => block.text === omittedText)).toHaveLength(count - 12);
+			expect(wireContent(request)[1].text).toBe("between images");
+			expect(messages).toEqual(original);
+		}
+	});
+
+	test(`${route} reserves prompt images across tool continuations and serialized history replay`, async () => {
+		const model = modelFor(route);
+		const old = numberedImages(0, 4);
+		const prompt = numberedImages(4, 3);
+		const tool = numberedImages(7, 10);
+		const generated = numberedImages(17, 1);
+		const options = { apiKey: syntheticKey, fetch: async () => generation(route, true) };
+		const first = await completeSimple(model, context, options);
+		const call = first.content.find((block): block is ToolCall => block.type === "toolCall")!;
+		const messages: Context["messages"] = [
+			{ role: "user", timestamp: 1, content: old },
+			{ role: "user", timestamp: 2, content: prompt },
+			first,
+			{
+				role: "toolResult",
+				timestamp: 3,
+				toolCallId: call.id,
+				toolName: call.name,
+				isError: false,
+				content: [{ type: "text", text: "screenshot results" }, ...tool],
+			},
+			{ role: "user", timestamp: 4, synthetic: true, content: generated },
+		];
+		const original = structuredClone(messages);
+		const replay = JSON.parse(JSON.stringify(messages)) as Context["messages"];
+		const requests: Record<string, any>[] = [];
+		for (const history of [messages, replay]) {
+			const reply = await completeSimple(
+				model,
+				{ ...context, messages: history },
+				{
+					...options,
+					fetch: async (_target, init) => {
+						requests.push(JSON.parse(String(init?.body)));
+						return generation(route, false);
+					},
+				},
+			);
+			expect(reply).toMatchObject({ stopReason: "stop", imageOmissions: { total: 6, currentPrompt: 0 } });
+		}
+		const request = requests[0];
+		expect(requests[1]).toEqual(request);
+		expect(wireImages(request)).toEqual([...prompt, ...tool.slice(-8), ...generated].map(block => block.data));
+		expect(wireContent(request).filter(block => block.text === omittedText)).toHaveLength(6);
+		if (route === "abliteration") {
+			expect(request.messages.find((m: any) => m.role === "tool")).toMatchObject({
+				tool_call_id: call.id,
+				content: "screenshot results",
+			});
+		} else if (route === "abliteration-responses") {
+			expect(request.input.find((m: any) => m.type === "function_call_output")).toMatchObject({
+				call_id: call.id.split("|")[0],
+				output: "screenshot results",
+			});
+		} else {
+			const result = request.messages.flatMap((m: any) => m.content).find((m: any) => m.type === "tool_result");
+			expect(result.tool_use_id).toBe(call.id);
+			expect(result.content[0]).toEqual({ type: "text", text: "screenshot results" });
+			let counted: Record<string, any> = {};
+			const tokens = await countAbliterationMessageTokens(
+				model as Model<"anthropic-messages">,
+				{ ...context, messages },
+				{
+					apiKey: syntheticKey,
+					fetch: async (_target, init) => {
+						counted = JSON.parse(String(init?.body));
+						return Response.json({ input_tokens: 123 });
+					},
+				},
+			);
+			expect(tokens).toBe(123);
+			expect(counted.messages).toEqual(request.messages);
+		}
+		expect(messages).toEqual(original);
+		expect(replay).toEqual(original);
+	});
+
+	test(`${route} rejects a hook that adds an image above the budget before transport`, async () => {
+		let attempts = 0;
+		const messages: Context["messages"] = [{ role: "user", timestamp: 1, content: numberedImages(0, 13) }];
+		const reply = await completeSimple(
+			modelFor(route),
+			{ messages },
+			{
+				apiKey: syntheticKey,
+				onPayload: payload => {
+					const body = payload as Record<string, any>;
+					expect(wireImages(body)).toHaveLength(12);
+					const last = (body.messages ?? body.input).at(-1);
+					last.content.push(last.content.at(-1));
+				},
+				fetch: async () => {
+					attempts++;
+					return generation(route, false);
+				},
+			},
+		);
+		expect(attempts).toBe(0);
+		expect(reply).toMatchObject({
+			stopReason: "error",
+			providerFailureCode: "image_count_limit_exceeded",
+			recoveryFailure: { kind: "terminal" },
+		});
+		expect(reply.errorMessage).toMatch(/payload hook.*12-image limit/i);
+	});
+
+	test(`${route} keeps the image projection and notice metadata when a transient request retries`, async () => {
+		const messages: Context["messages"] = [{ role: "user", timestamp: 1, content: numberedImages(0, 13) }];
+		const requests: Record<string, any>[] = [];
+		let hookCalls = 0;
+		const reply = await completeSimple(
+			modelFor(route),
+			{ messages },
+			{
+				apiKey: syntheticKey,
+				maxRetries: 2,
+				onPayload: () => {
+					hookCalls++;
+				},
+				fetch: async (_target, init) => {
+					requests.push(JSON.parse(String(init?.body)));
+					return requests.length === 1
+						? Response.json(
+								{ error: { code: "server_error" } },
+								{ status: 503, headers: { "retry-after": "0.001" } },
+							)
+						: generation(route, false);
+				},
+			},
+		);
+		expect(reply).toMatchObject({ stopReason: "stop", imageOmissions: { total: 1, currentPrompt: 1 } });
+		expect(hookCalls).toBe(1);
+		expect(requests).toHaveLength(2);
+		expect(wireImages(requests[1])).toHaveLength(12);
+		expect(requests[0]).toEqual(requests[1]);
+	});
+
+	test(`${route} sanitizes an explicit image-count rejection and makes one attempt`, async () => {
+		const error = {
+			type: "invalid_request_error",
+			message: `Too many images in request history (maximum 12). ${syntheticKey}`,
+		};
+		for (const transport of ["http", "stream"]) {
+			let attempts = 0;
+			const reply = await completeSimple(modelFor(route), context, {
+				apiKey: syntheticKey,
+				maxRetries: 2,
+				fetch: async () => {
+					attempts++;
+					if (transport === "http") return Response.json({ error }, { status: 503 });
+					return route === "abliteration-responses"
+						? sse([{ type: "response.failed", response: { status: "failed", error } }], true)
+						: sse([{ type: "error", error }], route === "abliteration-messages");
+				},
+			});
+			expect(attempts).toBe(1);
+			expect(reply).toMatchObject({
+				stopReason: "error",
+				providerFailureCode: "image_count_limit_exceeded",
+				recoveryFailure: { kind: "terminal", providerCode: "image_count_limit_exceeded" },
+			});
+			expect(reply.errorMessage).toMatch(/too many images.*fewer image attachments/i);
+			expect(reply.errorMessage).not.toContain(syntheticKey);
+		}
+	});
+}

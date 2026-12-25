@@ -59,13 +59,14 @@ import { adaptSchemaForStrict, NO_STRICT } from "../utils/schema";
 import { mapToOpenAICompletionsToolChoice } from "../utils/tool-choice";
 import {
 	ABLITERATION_FLASH_V2_MODEL,
-	abliterationError,
+	AbliterationImageBudget,
 	abliterationFailure,
 	abliterationFetch,
 	abliterationReasoning,
 	abliterationSessionHeaders,
 	assertAbliterationModel,
 	isAbliterationRoute,
+	recordAbliterationFailure,
 } from "./abliteration";
 import { cloudflareGatewayHeaders, resolveCloudflareEndpoint } from "./cloudflare-route";
 import {
@@ -259,12 +260,15 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 			let appliedToolStrictMode: AppliedToolStrictMode = "mixed";
 			const createCompletionsStream = async (toolStrictModeOverride?: ToolStrictModeOverride) => {
 				clearCapturedErrorResponse();
-				const built = buildParams(model, context, options, baseUrl, toolStrictModeOverride);
+				const imageBudget = abliteration ? new AbliterationImageBudget(model.api, context.messages) : undefined;
+				const built = buildParams(model, context, options, baseUrl, toolStrictModeOverride, imageBudget);
 				let params = built.params;
+				if (imageBudget) output.imageOmissions = imageBudget.project(params);
 				const { toolStrictMode } = built;
 				appliedToolStrictMode = toolStrictMode;
 				const replacement = await options?.onPayload?.(params, model);
 				if (replacement !== undefined) params = replacement as OpenAICompletionsSamplingParams;
+				imageBudget?.validate(params);
 				rawRequestDump = {
 					provider: model.provider,
 					api: output.api,
@@ -694,13 +698,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 			const rawMetadata = (error as { error?: { metadata?: { raw?: string } } })?.error?.metadata?.raw;
 			if (rawMetadata && !abliteration) output.errorMessage += `\n${rawMetadata}`;
 			output.errorMessage = rewriteCopilotAuthError(output.errorMessage, error, model.provider);
-			if (abliteration) {
-				const failure = abliterationError(error);
-				output.providerFailureCode = failure.code;
-				output.errorMessage =
-					firstEventTimeoutError?.message ??
-					(output.stopReason === "aborted" ? "Request was aborted" : failure.message);
-			}
+			if (abliteration) recordAbliterationFailure(output, error, firstEventTimeoutError?.message);
 			output.duration = Date.now() - startTime;
 			if (firstTokenTime) output.ttft = firstTokenTime - startTime;
 			stream.push({ type: "error", reason: output.stopReason, error: output });
@@ -835,9 +833,10 @@ function buildParams(
 	options: OpenAICompletionsOptions | undefined,
 	resolvedBaseUrl?: string,
 	toolStrictModeOverride?: ToolStrictModeOverride,
+	imageBudget?: AbliterationImageBudget,
 ): { params: OpenAICompletionsSamplingParams; toolStrictMode: AppliedToolStrictMode } {
 	const compat = getCompat(model, resolvedBaseUrl);
-	const messages = convertMessages(model, context, compat);
+	const messages = convertMessages(model, context, compat, imageBudget);
 
 	// Kimi (including via OpenRouter) calculates TPM rate limits based on max_tokens, not actual output.
 	// Always send max_tokens to avoid their high default causing rate limit issues.
@@ -1139,6 +1138,7 @@ export function convertMessages(
 	model: Model<"openai-completions">,
 	context: Context,
 	compat: ResolvedOpenAICompat,
+	imageBudget?: AbliterationImageBudget,
 ): ChatCompletionMessageParam[] {
 	const params: ChatCompletionMessageParam[] = [];
 
@@ -1265,6 +1265,7 @@ export function convertMessages(
 					? content.filter(c => c.type !== "image_url")
 					: content;
 				if (filteredContent.length === 0) continue;
+				imageBudget?.markPromptContent(msg, filteredContent);
 				params.push({
 					role: "user",
 					content: filteredContent,

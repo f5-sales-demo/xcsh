@@ -1,5 +1,6 @@
-import type { Model, StreamOptions } from "../types";
+import type { AssistantMessage, Message, Model, StreamOptions } from "../types";
 import { isRecord } from "../utils";
+import { attachRecoveryFailure } from "../utils/recovery";
 
 export const ABLITERATION_ORIGIN = "https://api.abliteration.ai";
 export const ABLITERATION_CONSOLE = "https://abliteration.ai/console";
@@ -64,6 +65,87 @@ export function abliterationSessionHeaders(options?: Pick<StreamOptions, "header
 	return headers;
 }
 
+export const ABLITERATION_IMAGE_LIMIT = 12;
+const IMAGE_LIMIT_CODE = "image_count_limit_exceeded";
+const IMAGE_OMITTED = `[Image omitted due to Abliteration’s ${ABLITERATION_IMAGE_LIMIT}-image limit.]`;
+
+class AbliterationImageHookError extends Error {
+	readonly code = IMAGE_LIMIT_CODE;
+
+	constructor() {
+		super(
+			`A payload hook exceeded Abliteration’s ${ABLITERATION_IMAGE_LIMIT}-image limit. Remove images added by the hook and retry.`,
+		);
+	}
+}
+
+interface WireImage {
+	content: unknown[];
+	index: number;
+}
+
+function collectWireImages(payload: unknown, api: Model["api"]): WireImage[] {
+	const images: WireImage[] = [];
+	if (!isRecord(payload)) return images;
+	const imageType = api === "openai-responses" ? "input_image" : api === "openai-completions" ? "image_url" : "image";
+	const items = api === "openai-responses" ? payload.input : payload.messages;
+	if (!Array.isArray(items)) return images;
+
+	const visitContent = (content: unknown) => {
+		if (!Array.isArray(content)) return;
+		for (const [index, block] of content.entries()) {
+			if (!isRecord(block)) continue;
+			if (block.type === imageType) images.push({ content, index });
+			else if (api === "anthropic-messages" && block.type === "tool_result") visitContent(block.content);
+		}
+	};
+	for (const item of items) {
+		if (!isRecord(item)) continue;
+		visitContent(item.content);
+		if (api === "openai-responses") visitContent(item.output);
+	}
+	return images;
+}
+
+/** Project only the converted request. The source messages (including saved images) are untouched. */
+export class AbliterationImageBudget {
+	readonly #latestPrompt: Message | undefined;
+	#promptContent?: unknown[];
+
+	constructor(
+		private readonly api: Model["api"],
+		messages: readonly Message[],
+	) {
+		this.#latestPrompt = messages.findLast(
+			message => message.role === "user" && !message.synthetic && message.attribution !== "agent",
+		);
+	}
+
+	markPromptContent(message: Message, content: unknown[]): void {
+		if (message === this.#latestPrompt) this.#promptContent = content;
+	}
+
+	project(payload: unknown): AssistantMessage["imageOmissions"] {
+		const images = collectWireImages(payload, this.api);
+		if (images.length <= ABLITERATION_IMAGE_LIMIT) return undefined;
+
+		const promptImages = images.filter(image => image.content === this.#promptContent);
+		const historyImages = images.filter(image => image.content !== this.#promptContent);
+		const currentPrompt = Math.max(0, promptImages.length - ABLITERATION_IMAGE_LIMIT);
+		const history = Math.max(0, historyImages.length - Math.max(0, ABLITERATION_IMAGE_LIMIT - promptImages.length));
+		const placeholder = { type: this.api === "openai-responses" ? "input_text" : "text", text: IMAGE_OMITTED };
+		for (const { content, index } of [...promptImages.slice(0, currentPrompt), ...historyImages.slice(0, history)]) {
+			content[index] = { ...placeholder };
+		}
+		return { total: images.length - ABLITERATION_IMAGE_LIMIT, currentPrompt };
+	}
+
+	validate(payload: unknown): void {
+		if (collectWireImages(payload, this.api).length > ABLITERATION_IMAGE_LIMIT)
+			throw new AbliterationImageHookError();
+	}
+}
+
 export function abliterationFailure(status?: number, error?: unknown): { code: string; message: string } {
 	const outer = isRecord(error) ? error : {};
 	const details = isRecord(outer.error) ? outer.error : outer;
@@ -71,7 +153,26 @@ export function abliterationFailure(status?: number, error?: unknown): { code: s
 	const recovery = isRecord(outer.recoveryFailure) ? outer.recoveryFailure : {};
 	const code = envelope.code ?? details.providerFailureCode ?? recovery.providerCode;
 	const type = envelope.type;
-	const message = typeof details.message === "string" ? details.message : "";
+	const message = [envelope.message, details.message, outer.message]
+		.filter((value): value is string => typeof value === "string")
+		.join("\n");
+	if (
+		[code, type].some(
+			value =>
+				typeof value === "string" &&
+				/^(?:image_count_limit_exceeded|too_many_images|max_images_exceeded|maximum_images_exceeded|image_count_exceeded)$/i.test(
+					value,
+				),
+		) ||
+		/\b(?:too many images|(?:at most|up to|max(?:imum)?(?: of| is)?)\s+\d+\s+images|(?:image count|number of images).{0,45}(?:exceed|limit|maximum|allowed)|(?:limit|maximum) of \d+ images)\b/i.test(
+			message,
+		)
+	)
+		return {
+			code: IMAGE_LIMIT_CODE,
+			message:
+				"Abliteration rejected the request because it contains too many images. Retry with fewer image attachments or start a new session.",
+		};
 	if (
 		code === "web_search_organization_disabled" ||
 		(status === 403 && /Web search is disabled for this organization/i.test(message))
@@ -118,8 +219,25 @@ export function abliterationFailure(status?: number, error?: unknown): { code: s
 }
 
 export function abliterationError(error: unknown): ReturnType<typeof abliterationFailure> {
+	if (error instanceof AbliterationImageHookError) return { code: error.code, message: error.message };
 	const status = isRecord(error) && typeof error.status === "number" ? error.status : undefined;
 	return abliterationFailure(status, error);
+}
+
+export function isAbliterationImageLimitError(error: unknown): boolean {
+	return abliterationError(error).code === IMAGE_LIMIT_CODE;
+}
+
+export function recordAbliterationFailure(output: AssistantMessage, error: unknown, timeoutMessage?: string): void {
+	const failure = abliterationError(error);
+	output.providerFailureCode = failure.code;
+	output.errorMessage = timeoutMessage ?? (output.stopReason === "aborted" ? "Request was aborted" : failure.message);
+	if (!timeoutMessage && output.stopReason === "error" && failure.code === IMAGE_LIMIT_CODE)
+		attachRecoveryFailure(
+			output,
+			{ ...failure, status: output.recoveryFailure?.status },
+			output.recoveryFailure?.stage,
+		);
 }
 
 /** Keep credentials on the fixed origin, including for SDK requests and redirects. */
