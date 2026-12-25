@@ -4,13 +4,18 @@ import { parse } from "yaml";
 import { readMacosSigningWorkflow, readNativeBuildWorkflow } from "../helpers/ci-workflows";
 
 interface WorkflowStep {
+	id?: string;
 	name?: string;
+	with?: Record<string, unknown>;
 	env?: Record<string, string>;
 	run?: string;
+	"working-directory"?: string;
 }
 
 interface WorkflowJob {
+	if?: string;
 	environment?: string;
+	permissions?: Record<string, string>;
 	secrets?: Record<string, string>;
 	steps?: WorkflowStep[];
 }
@@ -33,7 +38,7 @@ describe("Corporate Vertex release build credentials", () => {
 			expect(workflow.jobs?.["build-sign-macos"]?.secrets?.[secret]).toBe(expression(secret));
 		}
 		for (const [document, protectedJobs] of [
-			[workflow, ["build-release"]],
+			[workflow, ["build-release", "historical-qualification"]],
 			[signing, ["sign-arm64", "sign-intel"]],
 		] as const) {
 			const protectedBuilds = new Set<WorkflowStep>();
@@ -53,6 +58,38 @@ describe("Corporate Vertex release build credentials", () => {
 			}
 		}
 	});
+});
+
+it("limits historical credentials to a main-only dispatch that verifies the immutable source", async () => {
+	const workflow = parse(await Bun.file(workflowPath).text()) as WorkflowDocument;
+	const job = workflow.jobs?.["historical-qualification"];
+	expect(job?.if).toBe(
+		"github.repository == 'f5-sales-demo/xcsh' && github.ref == 'refs/heads/main' && " +
+			"github.event_name == 'workflow_dispatch' && " +
+			"(inputs.historical_release_tag != '' || inputs.historical_source_run_id != '')",
+	);
+	expect(job?.permissions).toEqual({ actions: "read", contents: "read" });
+
+	const steps = job?.steps ?? [];
+	const bind = steps.find(step => step.id === "source");
+	const checkout = steps.find(step => step.name === "Check out immutable release source");
+	const verify = steps.find(step => step.name === "Verify checkout and version");
+	const build = steps.find(step => step.run?.includes("ci-release-build-binaries.ts"));
+	if (!bind || !checkout || !verify || !build) throw new Error("Historical source verification steps are missing");
+	expect(bind.run).toContain('ci-historical-release-qualification.sh source "$TAG" "$SOURCE_RUN_ID"');
+	const sourceSha = ["$", "{{ steps.source.outputs.sha }}"].join("");
+	expect(checkout.with).toMatchObject({
+		ref: sourceSha,
+		path: ".release-source",
+		"persist-credentials": false,
+	});
+	expect(verify.run).toContain('test "$(git rev-parse \'HEAD^{commit}\')" = "$SOURCE_SHA"');
+	expect(verify.env?.SOURCE_SHA).toBe(sourceSha);
+	expect(build["working-directory"]).toBe(".release-source");
+	expect(build.run).toContain("--platform linux,win32");
+	expect(steps.indexOf(bind)).toBeLessThan(steps.indexOf(checkout));
+	expect(steps.indexOf(checkout)).toBeLessThan(steps.indexOf(verify));
+	expect(steps.indexOf(verify)).toBeLessThan(steps.indexOf(build));
 });
 
 it("full native qualification builds licensed candidate binaries without publishing", async () => {
