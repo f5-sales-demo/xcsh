@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "7a87eddbe4618a1283510e80e55ee2d6763e5033",
-  "fingerprint": "e5cb2f6446e2c28a8ef8083ccc7a7b11f5f2ca3155ba7f5483c3868d8a39560f",
+  "revision": "46a73eca150dea3ca97cb1230270e5b33b53cdcf",
+  "fingerprint": "c61b7967b617b5aa9c65dda24767de32c1ff7854c5adcfa2c167a4faada05829",
   "counts": {
     "total": 291,
     "components": 129,
@@ -2010,7 +2010,7 @@
       "kind": "integration",
       "ownership": "public-extension-contract",
       "domain": "reports",
-      "sha256": "2d0a8a23cd6b71f11b2cc75ed8d5054df4aff97b259fa43ec1c6a8f11c09d1db",
+      "sha256": "f0e02f77d20317a54f7bdcd92382927be480d715817b7dbdeed80a9ea5886fa3",
       "exports": [
         "ExtensionRuntime",
         "ExtensionRuntimeNotInitializedError",
@@ -12225,7 +12225,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "fad9f772013e409461581e1a734b9d5afbc1a4f1b4293525ed99cce939c6e787",
+      "sha256": "07ee68e5b6d9bb597f43b51adaf833f2f1487808fb10cbf127d7b1c7d440ddca",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",

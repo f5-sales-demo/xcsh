@@ -216,11 +216,18 @@ describe("interactive marketplace refresh surfaces", () => {
 		const { home, source } = makeEnvironment();
 		const result = await runScript(
 			`${ADD_MARKETPLACE}
-			import { registerLocales } from "@f5-sales-demo/pi-utils";
+			import { getProjectDir, pathIsWithin, registerLocales } from "@f5-sales-demo/pi-utils";
+			import { discoverAndLoadExtensions } from "./src/extensibility/extensions/loader";
 			import { locales } from "./src/locales/index";
 			import { PluginDashboard } from "./src/modes/components/plugins/plugin-dashboard";
 			registerLocales(locales);
-			const dashboard = await PluginDashboard.create(process.cwd(), 40, "all");
+			const dashboard = await PluginDashboard.create(getProjectDir(), 40, "all");
+			dashboard.onReloadContributions = async upgraded => {
+				if (!upgraded?.installPath) return;
+				const { errors } = await discoverAndLoadExtensions([], getProjectDir());
+				const error = errors.find(item => pathIsWithin(upgraded.installPath, item.path));
+				if (error) throw new Error(error.error);
+			};
 			const render = () => Bun.stripANSI(dashboard.render(100).join("\\n"));
 			const waitFor = async text => {
 				for (let i = 0; i < 300; i++) {
@@ -245,7 +252,7 @@ describe("interactive marketplace refresh surfaces", () => {
 			await waitFor("Disable completed.");
 			installed = await manager.listInstalledPlugins();
 			if (installed[0]?.entries[0]?.enabled !== false) throw new Error("Disable did not persist");
-			key("\\r"); await waitFor("Enable plugin"); key("\\x1b");
+			key("\\r"); await waitFor("Enable plugin"); key("\\r"); await waitFor("Enable completed.");
 			const catalogPath = process.env.TEST_MARKETPLACE_SOURCE + "/.xcsh-plugin/marketplace.json";
 			const catalog = await Bun.file(catalogPath).json();
 			catalog.plugins[0].version = "2.0.0";
@@ -256,8 +263,9 @@ describe("interactive marketplace refresh surfaces", () => {
 			await waitFor("Upgrade completed.");
 			installed = await manager.listInstalledPlugins();
 			if (installed[0]?.entries[0]?.version !== "2.0.0") throw new Error("Upgrade did not persist");
-			if (installed[0]?.entries[0]?.enabled !== false) throw new Error("Upgrade changed the enabled state");
+			if (installed[0]?.effectiveEnabled !== true) throw new Error("Upgrade changed the enabled state");
 			if (render().includes("Enter: Upgrade plugin")) throw new Error("Upgrade action remained after upgrade");
+			if (render().includes("Contribution reload failed")) throw new Error("Content-only plugin failed to reload");
 			key("\\x1b[A");
 			await waitFor("Enter: Uninstall from user scope");
 			key("\\r");
@@ -491,8 +499,14 @@ describe("interactive marketplace refresh surfaces", () => {
 		const result = await runScript(
 			`import { registerLocales } from "@f5-sales-demo/pi-utils";
 			 import { locales } from "./src/locales/index";
-			 import { executeBuiltinSlashCommand } from "./src/slash-commands/builtin-registry";
+			 import { BUILTIN_SLASH_COMMAND_DEFS, completeSubcommands, executeBuiltinSlashCommand } from "./src/slash-commands/builtin-registry";
 			 registerLocales(locales);
+				 const { subcommands } = BUILTIN_SLASH_COMMAND_DEFS.find(command => command.name === "plugins");
+				 for (const name of ["install", "uninstall"]) {
+				   if (completeSubcommands(subcommands, name)[0].unselectedEnter !== "submit-typed" ||
+				       completeSubcommands(subcommands, name.slice(0, -1))[0].unselectedEnter)
+				     throw new Error("Only the exact subcommand should submit on Enter: " + name);
+				 }
 				 const opens = [];
 				 const reports = [];
 				 const ctx = { sessionManager: { getCwd: () => process.cwd() }, editor: { setText() {} },
