@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "ec9c1052535d07396eb6b9440513f325dd402677",
-  "fingerprint": "64ea2875c180728941276d3478d5923378152bece230ef0f9cf0a4202c4fc916",
+  "revision": "9cfb33adc100eb3a4c2eb55ec1357d41fcfaf89c",
+  "fingerprint": "daf872a6d6c5f3c66561d64d9c6cddd1b93d528a0506d1748b626f5110856bed",
   "counts": {
     "total": 291,
     "components": 129,
@@ -2010,7 +2010,7 @@
       "kind": "integration",
       "ownership": "public-extension-contract",
       "domain": "reports",
-      "sha256": "2d0a8a23cd6b71f11b2cc75ed8d5054df4aff97b259fa43ec1c6a8f11c09d1db",
+      "sha256": "f0e02f77d20317a54f7bdcd92382927be480d715817b7dbdeed80a9ea5886fa3",
       "exports": [
         "ExtensionRuntime",
         "ExtensionRuntimeNotInitializedError",
@@ -5447,6 +5447,7 @@
       ],
       "testCandidates": [
         "packages/coding-agent/test/marketplace/recommended.test.ts",
+        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-display-name.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/extensions/state-manager.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -7055,7 +7056,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "settings",
-      "sha256": "91161706960a9a8c889f2de3189574627d3e8866684eaa60547a7ac4891e26a3",
+      "sha256": "a03834a020c99567d268f84d509a3e05ba3f2dc913c1c218d76da2c9d839f1b6",
       "exports": [
         "PluginDashboard"
       ],
@@ -7078,7 +7079,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "6bbbb45029b4d08d35a4daeceb038d5b5539368a6a0cbe721b2cb3feb9b0f63a",
+      "sha256": "04df35c07dd68e104801784d9e7b15c8b97b36a4f4330493ef02bc7733b6b54c",
       "exports": [
         "applySearch",
         "buildTabs",
@@ -7093,6 +7094,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/marketplace/recommended.test.ts",
+        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/plugin-display-name.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/plugins/state-manager.ts is individually classified as read-only-renderer in the settings domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
@@ -7102,7 +7104,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "settings",
-      "sha256": "c722c5f5615c21c358bef5eb8966602b0051701a923b626e3e2e7d3da3b803e1",
+      "sha256": "6ac17b6b9dda64bc889517cfcf26ae6c4d9e0f5766f95133c31ee1dbf11bd5ca",
       "exports": [
         "DashboardPlugin",
         "PluginBulkResult",
@@ -7834,7 +7836,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "666e190808077e0feab3394e19dadde8d59235a994275c7f5184759cf327977c",
+      "sha256": "ba5717ef584da3ba343d755a5b468b8500a727d69bac87fb7820ca8be6d9c7ec",
       "exports": [
         "ConnectionChoiceComponent",
         "ConnectionInputComponent",
@@ -9316,7 +9318,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "settings",
-      "sha256": "3ef37c4715fb1be7e2592fef97bc1c156b185402e10e060c991c3db22d1e76df",
+      "sha256": "1fb13e2ed3208678bdc3269df8d21fa463306fd0024c5e7be92f8885cadd09e2",
       "exports": [
         "catalogCoversSetup",
         "dashboardPluginReadiness",
@@ -9648,7 +9650,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "50f15f57a6943895564f88a2180917558ae2bd621b65031d6b98542f9296e757",
+      "sha256": "19711dafd338b84e90bcb3d83538a5042b01d24cb6bcedce1a43c41240a4d36c",
       "exports": [
         "SelectorController"
       ],
@@ -10162,7 +10164,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "730110d89cfcf1445d58026d40b1fd26fa14704978efb71abeac7a5b35d79281",
+      "sha256": "703cae8935b2c461a9e122fca179ee7da998baca9fdd31edc6e50885fbc2371c",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -11224,7 +11226,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "8c1f4233a993ef390e309bce45c9fadc4308c049de7aa7b92af86c0391e5b9ba",
+      "sha256": "ad933ffa4fc54757165bac47824dac9b79ad6edfef08c3283e9185f66fc74ac4",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -12223,7 +12225,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "b24fdee399f202b392b067e64e1b3dc2937976e17ba6ff506c79b2a38a90f1f8",
+      "sha256": "07ee68e5b6d9bb597f43b51adaf833f2f1487808fb10cbf127d7b1c7d440ddca",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -14459,6 +14461,7 @@
         "packages/coding-agent/test/marketplace/plugin-dry-run.test.ts",
         "packages/coding-agent/test/marketplace/project-scope.test.ts",
         "packages/coding-agent/test/marketplace/qualified-install-refresh.test.ts",
+        "packages/coding-agent/test/marketplace/recommended.test.ts",
         "packages/coding-agent/test/marketplace/registry.test.ts",
         "packages/coding-agent/test/media-transport.test.ts",
         "packages/coding-agent/test/memories-runtime.test.ts",
@@ -20467,6 +20470,7 @@
         "packages/coding-agent/test/openai-image-provider.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/question-parity-4749.test.ts",
         "packages/coding-agent/test/regression-guard.test.ts",
         "packages/coding-agent/test/remote-control/discovery.test.ts",

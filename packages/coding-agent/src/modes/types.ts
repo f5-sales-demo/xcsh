@@ -226,7 +226,10 @@ export interface InteractiveModeContext {
 	executeCompaction(customInstructionsOrOptions?: string | CompactOptions, isAuto?: boolean): Promise<void>;
 	openInBrowser(urlOrPath: string): void;
 	openHttpUrl(url: string): Promise<OpenHttpUrlResult>;
-	refreshSlashCommandState(cwd?: string, options?: { reloadExtensions?: boolean }): Promise<void>;
+	refreshSlashCommandState(
+		cwd?: string,
+		options?: { reloadExtensions?: boolean; requiredPluginPath?: string },
+	): Promise<void>;
 
 	// Selector handling
 	showSettingsSelector(): void;
@@ -236,7 +239,7 @@ export interface InteractiveModeContext {
 	showExtensionsDashboard(): void;
 	showAgentsDashboard(): void;
 	showModelSelector(): void;
-	showPluginDashboard(initialTab?: "installed" | "discover"): void;
+	showPluginDashboard(initialTab?: "installed" | "all"): void;
 	showUserMessageSelector(): void;
 	showTreeSelector(): void;
 	showSessionSelector(): void;

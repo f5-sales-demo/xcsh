@@ -64,6 +64,15 @@ function inspectPlan(catalog: MarketplaceCatalog, name: string, scope: PluginUpd
 	}
 }
 
+export function snapshotPluginUpgrade(
+	entry: MarketplaceRegistryEntry,
+	catalog: MarketplaceCatalog,
+	name: string,
+	scope: PluginUpdate["scope"],
+): Pick<ReviewedPluginUpgrade, "source" | "plan"> {
+	return { source: sourceIdentity(entry), plan: inspectPlan(catalog, name, scope) };
+}
+
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
@@ -124,7 +133,7 @@ export async function preparePluginUpgradeBatch(
 		if (!source || root?.[0]?.version !== target.from)
 			throw new StalePluginUpgradeError(target.pluginId, target.scope);
 		const { entry, catalog } = source;
-		const plan = inspectPlan(catalog, target.name, target.scope);
+		const { source: sourceSnapshot, plan } = snapshotPluginUpgrade(entry, catalog, target.name, target.scope);
 		if (plan.version !== target.to) throw new StalePluginUpgradeError(target.pluginId, target.scope);
 		const installed = new Map<string, readonly InstalledPluginEntry[] | undefined>([[target.pluginId, root]]);
 		const dependencies = (plan.steps ?? []).flatMap((step, index) => {
@@ -133,7 +142,7 @@ export async function preparePluginUpgradeBatch(
 			installed.set(step.pluginId, entries);
 			return [dependencyEffect(step, entries, entry, plan.plugins?.[index]?.defaultEnabled)];
 		});
-		return { ...target, source: sourceIdentity(entry), plan, installed, dependencies };
+		return { ...target, source: sourceSnapshot, plan, installed, dependencies };
 	});
 }
 
