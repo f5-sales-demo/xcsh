@@ -106,7 +106,8 @@ Each pair uses an empty workspace and disposable profile, a qualified loopback m
 
 Each launch probes for the first editable frame with three characters, then types seven more and submits the complete draft.
 
-Results include the first rendered draft, post-paint latency, first local request, first response, observed executable names, proxy destination count, and the first request’s prompt, tool schema, and message sizes. The loopback fixture reports synthetic profile marker matches and identity-classifier requests as counts. Timing starts with process creation. Inspect the profiler marks separately for individual startup waits.
+Results include the first rendered draft, post-paint latency, first local request, first response, observed executable names, proxy destination count, and the first request’s prompt, tool schema, and message sizes.
+The loopback fixture reports synthetic profile marker matches and identity-classifier requests as counts. Timing starts with process creation. Inspect the profiler marks separately for individual startup waits.
 
 ```sh
 python3 scripts/bench_startup.py /absolute/path/to/xcsh
