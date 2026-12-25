@@ -1,4 +1,5 @@
 import {
+	extractSegments,
 	getSegmenter,
 	isKeyRelease,
 	matchesKey,
@@ -233,7 +234,12 @@ export function highlightTranscript(line: string, start: number, end: number, wi
 	if (end <= start || TERMINAL.isImageLine(line)) return line;
 	const before = start ? sliceByColumn(line, 0, start, true) : "";
 	const selected = sliceByColumn(line, start, end - start, true);
-	const after = sliceByColumn(line, end, width - end + 1, true);
+	// Restore the foreground at the boundary. OSC spans use the hyperlink-aware slicer.
+	const afterLength = Math.max(0, width - end + 1);
+	const after =
+		line.includes("\x1b]") || line.includes("\x9d")
+			? sliceByColumn(line, end, afterLength, true)
+			: extractSegments(line, 0, end, afterLength, true).after;
 	return `${before}\x1b[7m${selected.replace(/\x1b\[[0-9:;]*m/gu, "$&\x1b[7m")}\x1b[0m${after}`;
 }
 

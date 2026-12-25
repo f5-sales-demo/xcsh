@@ -1,6 +1,7 @@
 import coverage from "../internal-urls/console-inventory.generated.json";
 import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-types";
 import { type ConsoleAccess, normalizeConsoleTerm } from "../internal-urls/console-link-types";
+import { type ConsoleContext, lookupConsole } from "../internal-urls/console-links";
 import { apiFields, hasContinuation, safeApiText } from "../tools/xcsh-api-presentation";
 import { httpLoadBalancerFields, type InventoryField, inventoryFieldLabel } from "./http-load-balancer-fields";
 import { newInventoryQuery } from "./http-load-balancer-intent";
@@ -10,6 +11,12 @@ import {
 	InventoryReadError,
 	type InventoryResults,
 } from "./http-load-balancer-inventory";
+import {
+	ORIGIN_POOL_COLLECTION_PATH,
+	originPoolConfiguration,
+	originPoolOverrideFields,
+	originPoolOverrideValue,
+} from "./origin-pool-inventory";
 import { isNamespaceName } from "./xcsh-namespace";
 
 const byId = new Map((coverage as ConsoleInventoryRoute[]).map(route => [route.id, route]));
@@ -60,19 +67,66 @@ export function resolveInventoryScope(route: ConsoleInventoryRoute, requested?: 
 	return { namespace: namespace ?? "" };
 }
 
-export function inventoryCollectionPath(id: string, namespace: string, mode: ConsoleAccess): string {
+export function inventoryBreadcrumbs(breadcrumbs: string[], namespace: string): string[] {
+	if (!namespace || breadcrumbs.length === 0) return breadcrumbs;
+	if (breadcrumbs.some(label => label.includes("{namespace}")))
+		return breadcrumbs.map(label => label.replace("{namespace}", namespace));
+	return [breadcrumbs[0]!, namespace, ...breadcrumbs.slice(1)];
+}
+
+export function consoleInventoryLink(
+	context: ConsoleContext | undefined,
+	route: ConsoleInventoryRoute,
+	namespace?: string,
+) {
+	if (!context || !route.consoleLinks[context.mode]) return undefined;
+	const binding = resolveInventoryScope(route, undefined, namespace);
+	if (binding.error) return undefined;
+	return lookupConsole(context, { action: "link", query: route.id, namespace: binding.namespace || undefined })
+		.links[0];
+}
+
+// An aggregate inventory breadcrumb uses the default namespace on its bound Console list page.
+const aggregateConsoleList =
+	/^(https:\/\/[a-z0-9-]+\.console\.ves\.volterra\.io(?:\/managed_tenant\/[a-z0-9-]+)?\/web\/workspaces\/[a-z0-9_-]+\/namespaces\/)default(\/[a-zA-Z0-9_/-]+)$/;
+
+export function consoleInventoryNamespaceLink(link: string | undefined, namespace: string): string | undefined {
+	if (!link || !isNamespaceName(namespace)) return undefined;
+	const page = aggregateConsoleList.exec(link);
+	return page ? `${page[1]}${namespace}${page[2]}` : undefined;
+}
+
+export interface InventoryCollectionOptions {
+	systemMetadata?: boolean;
+	originPoolSpec?: boolean;
+}
+
+export function inventoryCollectionPath(
+	id: string,
+	namespace: string,
+	mode: ConsoleAccess,
+	options: InventoryCollectionOptions = {},
+): string {
 	const route = byId.get(id);
 	const reader = route?.reader;
 	if (!route || reader?.kind !== "collection" || !reader.modes.includes(mode))
 		throw new InventoryReadError("The active access mode has no verified collection reader for this destination.");
 	const scope = resolveInventoryScope(route, namespace);
 	if ("error" in scope) throw new InventoryReadError(scope.error!);
-	return reader.path.replace("{namespace}", scope.namespace);
+	const path = reader.path.replace("{namespace}", scope.namespace);
+	const params = new URLSearchParams();
+	if (options.systemMetadata && reader.reportsSystemMetadata) params.append("report_fields", "system_metadata");
+	if (options.originPoolSpec && reader.path === ORIGIN_POOL_COLLECTION_PATH)
+		params.append("report_fields", "get_spec");
+	return params.size ? `${path}?${params}` : path;
 }
 
 const labels: Record<string, string> = {
 	name: "Name",
 	namespace: "Namespace",
+	description: "Description",
+	disabled: "Disabled",
+	creatorId: "Creator ID",
 	category: "Category",
 	usage: "Usage",
 	maximum: "Maximum",
@@ -86,6 +140,7 @@ const labels: Record<string, string> = {
 	type: "Type",
 	workspace: "Workspace",
 	createdAt: "Created",
+	modifiedAt: "Modification Timestamp",
 	updatedAt: "Updated",
 };
 const fields = (keys: string[]) => keys.map(id => ({ id, label: labels[id]! })) satisfies InventoryField[];
@@ -94,8 +149,20 @@ export function consoleInventoryColumns(route: ConsoleInventoryRoute): Inventory
 	switch (route.reader?.kind) {
 		case "http-load-balancers":
 			return [...httpLoadBalancerFields().values()];
-		case "collection":
-			return fields(["name", "namespace"]);
+		case "collection": {
+			const columns = fields([
+				"name",
+				"namespace",
+				"description",
+				"creatorId",
+				"createdAt",
+				"modifiedAt",
+				"disabled",
+			]);
+			return route.reader.path === ORIGIN_POOL_COLLECTION_PATH
+				? [...columns, ...originPoolOverrideFields.values()]
+				: columns;
+		}
 		case "namespaces":
 			return fields(["name"]);
 		case "iam":
@@ -126,13 +193,20 @@ export function newConsoleInventoryQuery(route: ConsoleInventoryRoute, namespace
 	return {
 		...base,
 		routeId: route.id,
-		columns: route.reader?.kind === "http-load-balancers" ? base.columns : columns.slice(0, 5),
+		columns:
+			route.reader?.kind === "http-load-balancers"
+				? base.columns
+				: route.reader?.kind === "collection"
+					? columns
+					: columns.slice(0, 5),
 	};
 }
 
 export function cardColumnLabel(card: InventoryCard, id: string): string {
 	const route = card.query.routeId && byId.get(card.query.routeId);
-	return route && route.reader?.kind !== "http-load-balancers" ? (labels[id] ?? id) : inventoryFieldLabel(id);
+	return route && route.reader?.kind !== "http-load-balancers"
+		? (labels[id] ?? originPoolOverrideFields.get(id)?.label ?? id)
+		: inventoryFieldLabel(id);
 }
 
 export interface InventorySubject {
@@ -140,6 +214,7 @@ export interface InventorySubject {
 	tenantId?: string;
 	namespace?: string;
 	secrets?: readonly string[];
+	contextUsername?: string;
 }
 
 export interface InventoryResponse {
@@ -167,19 +242,25 @@ export function checkInventoryResponse(status?: number): void {
 		);
 }
 
-type Row = Record<string, unknown>;
+const configuration = Symbol("inventory configuration");
+type Row = Record<string, unknown> & { [configuration]?: Record<string, unknown> };
 
 export function projectConsoleRows(
 	input: readonly Row[],
 	query: InventoryQuery,
 	incomplete: boolean,
 	secrets: readonly string[] = [],
+	contextUsername?: string,
 ): InventoryResults {
-	const clean = (value: unknown) => {
-		if (typeof value === "number" && Number.isFinite(value)) return String(value);
+	const clean = (value: unknown, id: string) => {
+		if (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return String(value);
 		if (typeof value !== "string") return null;
 		let text = value;
-		for (const secret of secrets) if (secret) text = text.replaceAll(secret, "[Redacted]");
+		for (const secret of secrets) {
+			// Creator IDs contain account names, including the context username.
+			if (secret && !(id === "creatorId" && secret === contextUsername))
+				text = text.replaceAll(secret, "[Redacted]");
+		}
 		return safeApiText(text).slice(0, 4000);
 	};
 	const name = query.filters.name?.toLowerCase();
@@ -190,15 +271,15 @@ export function projectConsoleRows(
 			return (!name || key.includes(name)) && (!exact || key === exact);
 		})
 		.sort((a, b) => String(a.name).localeCompare(String(b.name), "en"));
-	const page = Math.min(query.page, Math.max(1, Math.ceil(matches.length / query.pageSize)));
-	const start = (page - 1) * query.pageSize;
 	return {
-		rows: matches.slice(start, start + query.pageSize).map(row => query.columns.map(id => clean(row[id]))),
+		rows: matches.map(row => query.columns.map(id => clean(row[id], id))),
+		...(matches.some(row => row[configuration]) && {
+			rowConfigurations: matches.map(row => row[configuration] ?? null),
+		}),
 		matched: matches.length,
 		examined: input.length,
 		unclassified: 0,
 		incomplete,
-		page,
 	};
 }
 
@@ -223,11 +304,17 @@ export function readConsoleCollection(
 		ids.every(id => id == null || (typeof id === "string" && tenants.includes(id)));
 	if (!matchesTenant(body.tenant)) throw new ConsoleInventoryError("failed", "XC returned a different tenant.");
 	const items = body.items ?? [];
+	const route = query.routeId ? byId.get(query.routeId) : undefined;
+	const originPool = route?.reader?.kind === "collection" && route.reader.path === ORIGIN_POOL_COLLECTION_PATH;
+	const originPoolColumns = originPool ? query.columns.filter(id => originPoolOverrideFields.has(id)) : [];
+	const includeConfiguration = originPool && query.columns.includes("name");
+	let specMissing = false;
 	const rows: Row[] = [];
 	const seen = new Set<string>();
 	for (const value of items) {
 		const item = apiFields(value);
 		const metadata = apiFields(item?.metadata);
+		const systemMetadata = apiFields(item?.system_metadata);
 		const name = item?.name ?? metadata?.name;
 		const namespace = item?.namespace ?? metadata?.namespace;
 		if (
@@ -237,20 +324,50 @@ export function readConsoleCollection(
 			(metadata?.name != null && metadata.name !== name) ||
 			(metadata?.namespace != null && metadata.namespace !== namespace) ||
 			(namespace != null && (typeof namespace !== "string" || (scope.namespace && namespace !== scope.namespace))) ||
-			!matchesTenant(item?.tenant, metadata?.tenant, apiFields(item?.system_metadata)?.tenant)
+			!matchesTenant(item?.tenant, metadata?.tenant, systemMetadata?.tenant)
 		)
 			continue;
 		const key = JSON.stringify([namespace, name]);
 		if (seen.has(key)) continue;
 		seen.add(key);
-		rows.push({ name, namespace: namespace ?? scope.namespace });
+		const row: Row = {
+			name,
+			namespace: namespace ?? scope.namespace,
+			description: metadata?.description ?? item?.description,
+			disabled: metadata?.disable ?? item?.disabled ?? false,
+			creatorId: systemMetadata?.creator_id,
+			createdAt: systemMetadata?.creation_timestamp,
+			modifiedAt: systemMetadata?.modification_timestamp,
+		};
+		if (originPoolColumns.length || includeConfiguration) {
+			const spec = apiFields(item?.get_spec);
+			if (spec) {
+				for (const column of originPoolColumns) row[column] = originPoolOverrideValue(spec, column);
+				if (includeConfiguration) {
+					row[configuration] = originPoolConfiguration(
+						spec,
+						{
+							description: row.description,
+							disable: row.disabled,
+							labels: metadata?.labels ?? item?.labels,
+							annotations: metadata?.annotations ?? item?.annotations,
+						},
+						scope.secrets ?? [],
+					);
+				}
+			} else {
+				specMissing = true;
+			}
+		}
+		rows.push(row);
 	}
 	const incomplete =
+		specMissing ||
 		rows.length !== items.length ||
 		hasContinuation(body) ||
 		body.has_more === true ||
 		body.partial === true ||
 		(typeof body.total_count === "number" && body.total_count !== rows.length) ||
 		(body.errors != null && (!Array.isArray(body.errors) || body.errors.length > 0));
-	return projectConsoleRows(rows, query, incomplete, scope.secrets);
+	return projectConsoleRows(rows, query, incomplete, scope.secrets, scope.contextUsername);
 }

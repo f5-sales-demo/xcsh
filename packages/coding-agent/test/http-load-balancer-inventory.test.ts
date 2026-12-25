@@ -2,10 +2,12 @@ import { expect, it } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { visibleWidth } from "@f5-sales-demo/pi-tui";
+import { parseSgrMouse, visibleWidth } from "@f5-sales-demo/pi-tui";
+import chalk from "chalk";
 import { lookupConsole } from "../src/internal-urls/console-links";
 import { InventoryCardComponent, inventoryDetails } from "../src/modes/components/inventory-card";
 import { InventoryColumnsComponent, inventoryFieldTree } from "../src/modes/components/inventory-columns";
+import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { initTheme } from "../src/modes/theme/theme";
 import {
 	DEFAULT_INVENTORY_COLUMNS,
@@ -107,6 +109,11 @@ it("derives scoped, searchable leaf columns and a verified WAAP Console link fro
 		"Validity",
 		"Certificate Expiration",
 		"Domains",
+		"Disabled",
+		"Description",
+		"Creator ID",
+		"Created",
+		"Modification Timestamp",
 	]);
 	expect(fields.size).toBeGreaterThan(100);
 	expect(fields.has("spec.routes[].simple_route.origin_pools[].pool.name")).toBe(true);
@@ -136,7 +143,7 @@ it("derives scoped, searchable leaf columns and a verified WAAP Console link fro
 	);
 });
 
-it("renders narrow and wide cards and keeps full values in the details view", async () => {
+it("renders narrow and wide cards without the footer and keeps links in coverage and details", async () => {
 	await initTheme();
 	const card: InventoryCard = {
 		...(await run(client({ items: [item("app")] }).transport)),
@@ -147,16 +154,82 @@ it("renders narrow and wide cards and keeps full values in the details view", as
 		title: "HTTP Load Balancers",
 		tenant: "fixture",
 		breadcrumbs: ["Web App & API Protection", "demo", "HTTP Load Balancers"],
+		link: "https://fixture.console.ves.volterra.io/web/workspaces/example/list",
 	};
-	const rendered = new InventoryCardComponent(card, { columns() {}, details() {}, page() {} });
+	const rendered = new InventoryCardComponent(card);
 	for (const width of [46, 150]) {
-		const lines = rendered.render(width);
+		const previousLevel = chalk.level;
+		chalk.level = 1;
+		let lines: string[];
+		try {
+			lines = rendered.render(width);
+		} finally {
+			chalk.level = previousLevel;
+		}
 		expect(lines.every(line => visibleWidth(line) <= width)).toBe(true);
-		expect(Bun.stripANSI(lines.join("\n"))).toContain("Certificate Expiration");
-		expect(rendered.controls.some(control => control.id.endsWith(":Columns"))).toBe(true);
+		expect(lines[0]).toBe("");
+		const text = Bun.stripANSI(lines.join("\n"));
+		const titleEnd = lines.indexOf("", 1);
+		const titleLines = lines.slice(1, titleEnd);
+		expect(titleLines.length).toBeGreaterThan(0);
+		for (const line of titleLines) {
+			expect(line).toStartWith("\x1b]8;;" + card.link + "\x07");
+			expect(line).toContain("\x1b[4m");
+			expect(line).toEndWith("\x1b]8;;\x07");
+		}
+		expect(titleLines.map(line => Bun.stripANSI(line).trim()).join(" ")).toBe(card.breadcrumbs.join(" › "));
+		expect(text).toContain("Certificate Expiration");
+		expect(text).toContain("2036-01-01-00:00");
+		expect(text).not.toContain("Disabled");
+		expect(text).not.toMatch(/Tenant fixture|examined|per page/);
+		expect(text).not.toMatch(/Open in Console|Columns|Full values|50 per page|100 per page/);
 	}
+	const destinations: string[] = [];
+	const transcript = new TranscriptViewport(
+		() => "fixture-session",
+		() => "ctrl+o",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: false, error: "fixture" }),
+			requestRender() {},
+			openLink: url => destinations.push(url),
+		},
+	);
+	transcript.addChild({ invalidate() {}, render: () => ["Show the HTTP load balancers"] });
+	transcript.addChild(rendered);
+	const screen = transcript.paint(transcript.project(transcript.render(150), 30), 0, 150, 30);
+	expect(screen.slice(0, 3).map(line => Bun.stripANSI(line).trim())).toEqual([
+		"Show the HTTP load balancers",
+		"",
+		card.breadcrumbs.join(" › "),
+	]);
+	expect(screen[2]).toContain(`\x1b]8;;${card.link}\x07`);
+	const click = (row: number) => {
+		transcript.routeMouse(parseSgrMouse(`\x1b[<0;1;${row + 1}M`)!, row, 0);
+		transcript.routeMouse(parseSgrMouse(`\x1b[<0;1;${row + 1}m`)!, row, 0);
+	};
+	click(2);
+	expect(destinations).toEqual([]);
+	expect(transcript.focusLink()).toBe(false);
+
+	transcript.addChild({
+		invalidate() {},
+		render: () => [`\x1b]8;;${card.link}\x07Transcript link\x1b]8;;\x07`],
+	});
+	const withTranscriptLink = transcript.paint(transcript.project(transcript.render(150), 30), 0, 150, 30);
+	const transcriptLink = withTranscriptLink.findIndex(line => Bun.stripANSI(line) === "Transcript link");
+	expect(transcriptLink).toBeGreaterThan(2);
+	click(transcriptLink);
+	expect(destinations).toEqual([card.link!]);
+	expect(inventoryDetails(card)).toContain(card.link!);
 	expect(inventoryDetails(card)).toContain("Domains: Example.test.");
 	expect(inventoryDetails(card)).not.toContain("fixture-secret");
+	rendered.card = { ...card, rows: [], state: "coverage", note: "Coverage only." };
+	const coverage = Bun.stripANSI(rendered.render(80).join("\n"));
+	expect(coverage).toContain("Coverage only.");
+	expect(coverage).not.toContain("Open in Console");
+	expect(rendered.render(80)[1]).toContain(card.link!);
+	expect(coverage).not.toMatch(/Columns|Full values|50 per page|100 per page/);
 });
 
 it("lets the picker search and toggle a leaf, restore defaults, apply, and cancel", async () => {
@@ -166,7 +239,7 @@ it("lets the picker search and toggle a leaf, restore defaults, apply, and cance
 	let closed = 0;
 	const picker = new InventoryColumnsComponent(
 		fields,
-		DEFAULT_INVENTORY_COLUMNS,
+		DEFAULT_INVENTORY_COLUMNS.filter(id => id !== "metadata.description"),
 		result => {
 			applied = result;
 			closed++;
@@ -188,18 +261,44 @@ it("lets the picker search and toggle a leaf, restore defaults, apply, and cance
 	expect(closed).toBe(3);
 });
 
-it("filters normalized DNS, explicit discovery and name with AND before stable paging", async () => {
+it("filters normalized DNS, explicit discovery and name with AND and returns every sorted match", async () => {
 	const items = Array.from({ length: 13 }, (_, index) => item(`app-${String(index).padStart(2, "0")}`)).reverse();
 	items.push(item("disabled", { ...spec, enable_api_discovery: undefined, disable_api_discovery: {} }));
 	items.push(item("app-other", { ...spec, domains: ["not-example.test"] }));
 	const fixture = client({ items });
-	const query = { ...base, filters: { dns: "EXAMPLE.TEST", discovery: true, name: "APP" }, page: 2 };
+	const query = { ...base, filters: { dns: "EXAMPLE.TEST", discovery: true, name: "APP" } };
 	const result = await run(fixture.transport, query);
-	expect(result).toMatchObject({ matched: 13, examined: 15, page: 2, incomplete: false });
-	expect(result.rows.map(row => row[0])).toEqual(["app-10", "app-11", "app-12"]);
+	expect(result).toMatchObject({ matched: 13, examined: 15, incomplete: false });
+	expect(result.rows.map(row => row[0])).toEqual(
+		Array.from({ length: 13 }, (_, index) => `app-${String(index).padStart(2, "0")}`),
+	);
 	expect(fixture.reads).toEqual(["collection"]);
 	const disabled = await run(fixture.transport, { ...base, filters: { discovery: false } });
 	expect(disabled.rows.map(row => row[0])).toEqual(["disabled"]);
+});
+
+it("projects optional list metadata without scheduling detail reads for absent values", async () => {
+	const fixture = client({
+		items: [
+			{
+				...item("app"),
+				disabled: true,
+				system_metadata: {
+					creator_id: "creator-a",
+					creation_timestamp: "2030-01-02T03:04:05Z",
+					modification_timestamp: "2030-01-03T09:15:06Z",
+				},
+			},
+			{ ...item("bare"), metadata: { name: "bare", namespace: "demo" } },
+		],
+	});
+	const result = await run(fixture.transport);
+	expect(result.rows[0]?.slice(-4)).toEqual([sentinel, "creator-a", "2030-01-02T03:04:05Z", "2030-01-03T09:15:06Z"]);
+	expect(result.rows[1]?.slice(-4)).toEqual([null, null, null, null]);
+	const disabledColumn = base.columns.indexOf("metadata.disable");
+	expect(result.rows.map(row => row[disabledColumn])).toEqual(["true", "false"]);
+	expect(fixture.reads).toEqual(["collection"]);
+	expect(result.incomplete).toBe(false);
 });
 
 it("bounds fallback, keeps missing fields unavailable and distinguishes partial from verified empty", async () => {
@@ -218,7 +317,6 @@ it("bounds fallback, keeps missing fields unavailable and distinguishes partial 
 	const result = await run(fixture.transport, {
 		...base,
 		filters: { discovery: true },
-		columns: [...base.columns, "metadata.description"],
 	});
 	expect(result).toMatchObject({ incomplete: true, unclassified: 1, matched: 1, examined: 2 });
 	expect(result.rows[0]).toContain(sentinel);
@@ -262,6 +360,8 @@ it("verifies delegated collection and detail wire paths and never emits a write"
 	expect(calls[1]?.url).toEndWith("/managed_tenant/demo-tenant/api/config/namespaces/demo/http_loadbalancers/app");
 	expect(calls.every(call => call.method === "GET")).toBe(true);
 	expect(calls.map(call => call.requestId)).toEqual(receipts.map(receipt => receipt.requestId));
+	await run(active, { ...base, columns: ["metadata.name", "system_metadata.creator_id"] });
+	expect(calls.at(-1)?.url).toEndWith("/api/config/namespaces/demo/http_loadbalancers?report_fields=system_metadata");
 	expect(() => active.readHttpLoadBalancerInventory("demo", { name: "../app" }, "fixture")).toThrow("exact");
 });
 
@@ -294,7 +394,7 @@ it("uses separate, focused analysis reads and never substitutes the projected ca
 			{ ...item("app"), get_spec: { ...spec, state: "VIRTUAL_HOST_PENDING", host_name: "fixture.example.test" } },
 		],
 	});
-	const query = { ...base, columns: [...base.columns, "metadata.description"] };
+	const query = base;
 	const receipts: InventoryReceipt[] = [];
 	const result = await run(first.transport, query, receipts);
 	const analysisQuery = inventoryAnalysisQuery({ kind: "compound", query, focus: "dns" });
@@ -337,9 +437,15 @@ it("restores projected cards locally and excludes their sentinel from all model-
 			examined: 1,
 			unclassified: 0,
 			incomplete: false,
-			page: 1,
 		};
-		session.appendCustomMessageEntry(INVENTORY_TRANSCRIPT, sentinel, true, card, "agent", 2);
+		session.appendCustomMessageEntry(
+			INVENTORY_TRANSCRIPT,
+			sentinel,
+			true,
+			{ ...card, page: 2, query: { ...card.query, page: 2, pageSize: 10 } },
+			"agent",
+			2,
+		);
 		await session.ensureOnDisk();
 		await session.flush();
 		const restored = await SessionManager.open(session.getSessionFile()!);
@@ -347,7 +453,7 @@ it("restores projected cards locally and excludes their sentinel from all model-
 		expect(findInventoryCard(branch, scope)?.rows).toEqual([[sentinel]]);
 		expect(findInventoryCard(restored.getBranch(userId), scope)).toBeUndefined();
 		expect(findInventoryCard(branch, "changed")).toBeUndefined();
-		const request = JSON.parse(inventoryClassifierInput("Next page", findInventoryCard(branch, scope)?.query));
+		const request = JSON.parse(inventoryClassifierInput("Add Description", findInventoryCard(branch, scope)?.query));
 		expect(JSON.stringify(request)).not.toContain(sentinel);
 		expect(JSON.stringify(convertToLlm(restored.buildSessionContext().messages))).not.toContain(sentinel);
 		const summary = prepareBranchEntries(branch);
@@ -369,7 +475,7 @@ it("restores projected cards locally and excludes their sentinel from all model-
 	}
 });
 
-it("validates classifier scope, filters, columns, pagination, and named drill-down before any read", () => {
+it("validates classifier scope, filters, columns, and named drill-down before any read", () => {
 	const route = (raw: unknown, question: string, prior?: InventoryQuery) =>
 		prepareInventoryAction(JSON.stringify(raw), question, "demo", prior);
 	expect(mayClassifyInventory("Show me the load balancers")).toBe(true);
@@ -389,9 +495,8 @@ it("validates classifier scope, filters, columns, pagination, and named drill-do
 		route({ action: "clarify" }, "List all HTTP load balancers", { ...base, filters: { name: "app" } }),
 	).toMatchObject({
 		kind: "list",
-		query: { filters: {}, columns: base.columns },
+		query: { namespace: "", namespaceScope: "all", filters: {}, columns: base.columns },
 	});
-	expect(route({ action: "clarify" }, "Next page", base)).toMatchObject({ kind: "list", query: { page: 2 } });
 	expect(
 		route(
 			{ action: "refine", namespace: "demo", discovery: false },
@@ -402,7 +507,27 @@ it("validates classifier scope, filters, columns, pagination, and named drill-do
 		kind: "list",
 		query: { namespace: "demo", filters: { discovery: false } },
 	});
-	expect(route({ action: "list" }, "Show load balancers in all namespaces")).toMatchObject({ kind: "clarify" });
+	expect(route({ action: "list" }, "Show load balancers in all namespaces")).toMatchObject({
+		kind: "list",
+		query: { namespace: "", namespaceScope: "all" },
+	});
+	expect(route({ action: "list" }, "Show all HTTP load balancers in the selected namespace")).toMatchObject({
+		kind: "list",
+		query: { namespace: "demo", namespaceScope: "selected" },
+	});
+	expect(route({ action: "list" }, "Show all HTTP load balancers in namespace other")).toMatchObject({
+		kind: "list",
+		query: { namespace: "other", namespaceScope: "explicit" },
+	});
+	expect(
+		route(
+			{
+				action: "list",
+				namespaceScope: "all",
+			},
+			"Which HTTP load balancers are listed here?",
+		),
+	).toMatchObject({ kind: "clarify" });
 	expect(route({ action: "list", namespace: "buy" }, "List load balancers so I can buy lunch")).toMatchObject({
 		kind: "clarify",
 	});
@@ -423,13 +548,13 @@ it("validates classifier scope, filters, columns, pagination, and named drill-do
 		route({ action: "refine", add: ["Description", "Origin Pools"] }, "Add Description and Origin Pools", base),
 	).toMatchObject({
 		kind: "list",
-		query: { columns: [...base.columns, "metadata.description", "spec.default_route_pools[].pool.name"] },
+		query: { columns: [...base.columns, "spec.default_route_pools[].pool.name"] },
 	});
 	expect(
 		route(
 			{ action: "refine", remove: ["DNS Info", "DNS Zones", "Validity", "Certificate Expiration", "Domains"] },
 			"Keep the Name and Namespace columns and remove DNS Info, DNS Zones, Validity, Certificate Expiration and Domains",
-			base,
+			{ ...base, columns: base.columns.slice(0, 7) },
 		),
 	).toMatchObject({ kind: "list", query: { columns: ["metadata.name", "metadata.namespace"] } });
 	expect(route({ action: "list", namespace: "demo" }, "List load balancers in demo-two")).toMatchObject({
@@ -439,10 +564,7 @@ it("validates classifier scope, filters, columns, pagination, and named drill-do
 		route({ action: "list", namespace: "other" }, "List load balancers in namespace other and namespace demo"),
 	).toMatchObject({ kind: "clarify" });
 
-	expect(route({ action: "refine", page: "next" }, "Next page", base)).toMatchObject({
-		kind: "list",
-		query: { page: 2 },
-	});
+	expect(route({ action: "refine", page: "next" }, "Next page", base)).toMatchObject({ kind: "clarify" });
 	expect(route({ action: "detail", object: "app-x" }, "Inspect HTTP load balancer app-x")).toMatchObject({
 		kind: "detail",
 		object: "app-x",

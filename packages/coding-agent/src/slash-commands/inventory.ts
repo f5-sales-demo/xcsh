@@ -12,15 +12,10 @@ import {
 } from "../services/console-inventory";
 import { httpLoadBalancerFields } from "../services/http-load-balancer-fields";
 import { newInventoryQuery } from "../services/http-load-balancer-intent";
-import {
-	INVENTORY_PAGE_SIZES,
-	type InventoryCard,
-	type InventoryPageSize,
-	type InventoryQuery,
-} from "../services/http-load-balancer-inventory";
+import type { InventoryCard, InventoryQuery } from "../services/http-load-balancer-inventory";
 import { isNamespaceName } from "../services/xcsh-namespace";
 
-export async function updateInventoryCard(ctx: InteractiveModeContext, card: InventoryCard, query: InventoryQuery) {
+async function updateInventoryCard(ctx: InteractiveModeContext, card: InventoryCard, query: InventoryQuery) {
 	if (ctx.session.isStreaming) return ctx.showWarning("Wait for the current turn to finish.");
 	try {
 		await ctx.session.showInventory(query, undefined, card.id);
@@ -29,8 +24,8 @@ export async function updateInventoryCard(ctx: InteractiveModeContext, card: Inv
 	}
 }
 
-export async function openInventoryColumns(ctx: InteractiveModeContext, card?: InventoryCard) {
-	const current = ctx.session.getInventoryCard(card?.id);
+async function openInventoryColumns(ctx: InteractiveModeContext) {
+	const current = ctx.session.getInventoryCard();
 	if (!current) return ctx.showWarning("Run /inventory in this XC context first.");
 	if (ctx.session.isStreaming) return ctx.showWarning("Wait for the current turn to finish.");
 	const route = current.query.routeId ? consoleInventoryRoute(current.query.routeId) : undefined;
@@ -51,7 +46,7 @@ export async function openInventoryColumns(ctx: InteractiveModeContext, card?: I
 		await updateInventoryCard(ctx, current, { ...current.query, columns });
 }
 
-export async function openInventoryDetails(ctx: InteractiveModeContext, card: InventoryCard) {
+async function openInventoryDetails(ctx: InteractiveModeContext, card: InventoryCard) {
 	await ctx.showHookCustom<void>(
 		(ui, _theme, _keys, done) =>
 			new ReportDetailsComponent(
@@ -100,14 +95,16 @@ export async function handleInventoryCommand(args: string, ctx: InteractiveModeC
 		);
 		return;
 	}
-	const match = /^(?:([a-z][a-z0-9-]*)\s*)?(?:--page-size\s+(10|50|100))?$/.exec(args);
+	const match = /^([a-z][a-z0-9-]*)?$/.exec(args);
 	const namespace = match?.[1] ?? ctx.session.contextService?.getStatus().activeContextNamespace;
-	const size = Number(match?.[2] ?? 10) as InventoryPageSize;
-	if (!match || !INVENTORY_PAGE_SIZES.includes(size))
+	if (!match)
 		return ctx.showWarning(
-			"Usage: /inventory [NAMESPACE] [--page-size 10|50|100] · /inventory routes [QUERY] · /inventory --route ROUTE_ID [--namespace NAMESPACE] · /inventory columns · /inventory details",
+			"Usage: /inventory [NAMESPACE] · /inventory routes [QUERY] · /inventory --route ROUTE_ID [--namespace NAMESPACE] · /inventory columns · /inventory details",
 		);
 	if (!namespace || !isNamespaceName(namespace)) return ctx.showWarning("Select an XC context and namespace first.");
 	if (ctx.session.isStreaming) return ctx.showWarning("Wait for the current turn to finish.");
-	await ctx.session.showInventory(newInventoryQuery(namespace, size), args ? `/inventory ${args}` : "/inventory");
+	await ctx.session.showInventory(
+		{ ...newInventoryQuery(namespace), namespaceScope: match[1] ? "explicit" : "selected" },
+		args ? `/inventory ${args}` : "/inventory",
+	);
 }

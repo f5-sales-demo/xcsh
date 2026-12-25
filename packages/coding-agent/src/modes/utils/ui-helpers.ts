@@ -33,7 +33,6 @@ import { readRecaps } from "../../session/recap";
 import type { SessionContext } from "../../session/session-manager";
 import { unseenAnswerRecap } from "../../shared-interactions/answer-recap";
 import type { AsyncQuestionItem } from "../../shared-interactions/contract";
-import { openInventoryColumns, openInventoryDetails, updateInventoryCard } from "../../slash-commands/inventory";
 import { type CertificateResult, certificateReport, certificateSummary } from "../../tools/certificate-workflow";
 import { DOMAIN_CHALLENGE_TOOL } from "../../tools/domain-challenge-pending";
 import { formatBytes, formatDuration } from "../../tools/render-utils";
@@ -158,23 +157,9 @@ export class UiHelpers {
 							existing.child.card = card;
 							this.ctx.chatContainer.removeChild(existing);
 							this.ctx.chatContainer.addChild(existing);
-						} else
-							this.ctx.chatContainer.addChild(
-								createTextGutter(
-									this.ctx.ui,
-									new InventoryCardComponent(card, {
-										columns: current => {
-											void openInventoryColumns(this.ctx, current);
-										},
-										details: current => {
-											void openInventoryDetails(this.ctx, current);
-										},
-										page: (current, query) => {
-											void updateInventoryCard(this.ctx, current, query);
-										},
-									}),
-								),
-							);
+						} else {
+							this.ctx.chatContainer.addChild(createTextGutter(this.ctx.ui, new InventoryCardComponent(card)));
+						}
 						break;
 					}
 

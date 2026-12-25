@@ -24,6 +24,7 @@ interface Schema {
 export interface InventoryField {
 	id: string;
 	label: string;
+	format?: "date-time";
 }
 
 export const inventoryRecord = (value: unknown): Record<string, unknown> | undefined =>
@@ -49,10 +50,32 @@ const names: Record<string, string> = {
 	"spec.auto_cert_info.auto_cert_expiry": "Certificate Expiration",
 	"spec.domains[]": "Domains",
 	"metadata.description": "Description",
+	"metadata.disable": "Disabled",
+	"system_metadata.creator_id": "Creator ID",
+	"system_metadata.creation_timestamp": "Created",
+	"system_metadata.modification_timestamp": "Modification Timestamp",
 	"spec.default_route_pools[].pool.name": "Origin Pools",
 };
 
-export const DEFAULT_INVENTORY_COLUMNS = Object.keys(names).slice(0, 7);
+// These list response fields are optional, even for a complete collection.
+export const OPTIONAL_LIST_METADATA_COLUMNS = [
+	"metadata.description",
+	"system_metadata.creator_id",
+	"system_metadata.creation_timestamp",
+	"system_metadata.modification_timestamp",
+];
+
+export const DEFAULT_INVENTORY_COLUMNS = [
+	"metadata.name",
+	"metadata.namespace",
+	"spec.state",
+	"spec.auto_cert_info.dns_zones[].name",
+	"spec.cert_state",
+	"spec.auto_cert_info.auto_cert_expiry",
+	"spec.domains[]",
+	"metadata.disable",
+	...OPTIONAL_LIST_METADATA_COLUMNS,
+];
 export const INVENTORY_PREFERRED_LABELS = new Map(Object.entries(names).map(([id, label]) => [label, id]));
 
 function protectedField(key: string, schema: Schema): boolean {
@@ -94,7 +117,12 @@ export function httpLoadBalancerFields(): ReadonlyMap<string, InventoryField> {
 				schema.properties &&
 				!Object.keys(schema.properties).length &&
 				!schema.additionalProperties);
-		if (path && (leaf || marker)) fields.set(path, { id: path, label: names[path] ?? label });
+		if (path && (leaf || marker))
+			fields.set(path, {
+				id: path,
+				label: names[path] ?? label,
+				...(schema.format === "date-time" && { format: "date-time" }),
+			});
 	}
 	if (root) walk(root, "", "", new Set());
 	cachedFields = fields;

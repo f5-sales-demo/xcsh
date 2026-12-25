@@ -9,7 +9,7 @@ import {
 import type { MarkdownLinkSpan, MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
 import { projectImageFrames } from "@f5-sales-demo/pi-tui/image-frame";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
-import { theme } from "../theme/theme";
+import { consoleLinkForeground, theme } from "../theme/theme";
 import { isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
@@ -27,7 +27,13 @@ import {
 } from "./transcript-selection";
 import { UserMessageComponent } from "./user-message";
 
-type Header = { row: number; headingRow: number; start: number; end: number };
+type Header = {
+	row: number;
+	headingRow: number;
+	start: number;
+	end: number;
+	detailEnd?: number;
+};
 type Span = { component: Component; start: number; end: number };
 type ReadingPosition = { component: Component; row: number; logical?: number } | number | undefined;
 type CopyTarget = { component: Component; part: number; start: number; end: number; label: string; text: string };
@@ -43,7 +49,6 @@ type Layout = {
 	lines: string[];
 	rows: Map<number, MarkdownTranscriptRow>;
 	headers: Map<string, Header>;
-	controls: Map<number, Control[]>;
 	spans: Span[];
 	targets: CopyTarget[];
 	prompts: Span[];
@@ -51,12 +56,14 @@ type Layout = {
 };
 
 function layout(lines: string[] = []): Layout {
-	return { lines, rows: new Map(), headers: new Map(), controls: new Map(), spans: [], targets: [], prompts: [] };
+	return { lines, rows: new Map(), headers: new Map(), spans: [], targets: [], prompts: [] };
 }
 
 const RETURN = "return";
 const PROMPT = "prompt";
 const LINK = "link:";
+const OSC8_WEB_LINK =
+	/(?<open>\x1b\]8;[^;]*;(?<href>https?:\/\/[^\p{Cc}]+)(?:\x07|\x1b\\))(?<label>.*?)(?<close>\x1b\]8;;(?:\x07|\x1b\\))/gu;
 
 export class TranscriptViewport extends DisposableContainer {
 	/** Startup output belongs to the viewport and survives clearing conversation rows. */
@@ -78,6 +85,7 @@ export class TranscriptViewport extends DisposableContainer {
 	#painted = new Map<number, Control[]>();
 	#pressed?: { control: Control; row: number; col: number };
 	#hover?: string;
+	#hoverPoint?: TranscriptPoint;
 	#keyboardLink?: string;
 	#selection: TranscriptSelection;
 	#tail?: { component?: Component; text?: string; length: number };
@@ -144,7 +152,9 @@ export class TranscriptViewport extends DisposableContainer {
 		for (const child of this.children) {
 			const component = child instanceof GutterBlock ? child.child : child;
 			const card = this.#card(component);
+			const inventory = component instanceof InventoryCardComponent ? component : undefined;
 			try {
+				inventory?.setExpandedRows(this.#expanded);
 				const id = card?.disclosureId;
 				if (card && id)
 					card.setDisclosure(this.#expanded.has(id) || id === this.#searchCard, this.#focused === id, shortcut);
@@ -155,12 +165,15 @@ export class TranscriptViewport extends DisposableContainer {
 				const span = { component, start, end: rendered.lines.length };
 				rendered.spans.push(span);
 				const offset = child instanceof GutterBlock ? child.childColumnOffset : 0;
-				if (component instanceof InventoryCardComponent) {
-					for (const { row, ...control } of component.controls) {
-						const entries = rendered.controls.get(start + row) ?? [];
-						entries.push({ ...control, component, start: offset + control.start, end: offset + control.end });
-						rendered.controls.set(start + row, entries);
-					}
+				for (const disclosure of inventory?.rowDisclosures ?? []) {
+					const row = start + disclosure.row;
+					rendered.headers.set(disclosure.id, {
+						row,
+						headingRow: row,
+						start: offset + disclosure.start,
+						end: offset + disclosure.end,
+						detailEnd: disclosure.detailEnd === undefined ? undefined : start + disclosure.detailEnd,
+					});
 				}
 				const control = card?.disclosureControl;
 				if (id && control && control.row < rows.length) {
@@ -316,18 +329,21 @@ export class TranscriptViewport extends DisposableContainer {
 		return Math.min(Math.max(top, row - Math.max(1, height) + 1), row);
 	}
 
+	#anchorTop(header: Header | undefined, height: number): number | undefined {
+		if (!header || !this.#anchor) return undefined;
+		// Make room for the details while keeping the row's disclosure visible.
+		const room = header.detailEnd === undefined ? 1 : header.detailEnd - header.row + 2;
+		const anchor = Math.min(Math.max(this.#anchor.row, header.row - header.headingRow), Math.max(0, height - room));
+		return header.row - anchor;
+	}
+
 	project(lines: string[], height: number, width = this.#width): string[] {
 		this.#painted.clear();
 		this.#available = height;
 		const source = this.#projected;
 		const bottom = Math.max(0, lines.length - height);
 		const anchorHeader = this.#anchor && source.headers.get(this.#anchor.id);
-		const anchored =
-			anchorHeader && this.#anchor
-				? anchorHeader.row -
-					Math.min(Math.max(this.#anchor.row, anchorHeader.row - anchorHeader.headingRow), Math.max(0, height - 1))
-				: undefined;
-		let top = anchored ?? this.#resolve(this.#position, bottom);
+		let top = this.#anchorTop(anchorHeader, height) ?? this.#resolve(this.#position, bottom);
 		const target =
 			this.#copy &&
 			source.targets.find(
@@ -357,11 +373,6 @@ export class TranscriptViewport extends DisposableContainer {
 			if (header.row >= top && header.row < top + visible.length) {
 				const row = header.row - top;
 				this.#addControl(row, { id, start: header.start, end: header.end, action: () => this.#toggle(id, row) });
-			}
-		}
-		if (!this.#copy && !this.#find?.editing) {
-			for (let row = 0; row < visible.length; row++) {
-				for (const control of source.controls.get(top + row) ?? []) this.#addControl(row, control);
 			}
 		}
 		let earlierPrompt: Component | undefined;
@@ -468,9 +479,47 @@ export class TranscriptViewport extends DisposableContainer {
 			painted[row] = highlightTranscript(painted[row]!, control.start, control.end, width);
 			if (control.destination) paintLinkDestination(painted, row, width, control.destination);
 		}
+		const point = this.#hoverPoint;
+		if (point && point.row < visible && !this.#selection.hasMouseCapture && !this.#copy && !this.#find?.editing) {
+			const line = lines[point.row];
+			// Selection and find highlights have precedence over link hover.
+			if (
+				line?.includes("\x1b]8;") &&
+				painted[point.row] === line &&
+				this.#isInventoryRow(this.#sourceTop + point.row)
+			) {
+				const hoveredLink = this.#paintConsoleLink(line, point.col);
+				if (hoveredLink !== line) {
+					if (painted === lines) painted = painted.slice();
+					painted[point.row] = hoveredLink;
+				}
+			}
+		}
 		if (this.#pressed && !this.#sameControl(this.#hit(this.#pressed.row, this.#pressed.col), this.#pressed.control))
 			this.#pressed = undefined;
 		return painted;
+	}
+
+	#isInventoryRow(row: number): boolean {
+		return this.#projected.spans.some(
+			({ component, start, end }) => component instanceof InventoryCardComponent && row >= start && row < end,
+		);
+	}
+
+	#paintConsoleLink(line: string, col: number): string {
+		for (const match of line.matchAll(OSC8_WEB_LINK)) {
+			const start = visibleWidth(line.slice(0, match.index));
+			const { open, label, close } = match.groups!;
+			if (col < start || col >= start + visibleWidth(label!)) continue;
+			return (
+				line.slice(0, match.index) +
+				open +
+				label!.replace(consoleLinkForeground(), consoleLinkForeground(true)) +
+				close +
+				line.slice(match.index + match[0].length)
+			);
+		}
+		return line;
 	}
 
 	#paintLinks(lines: string[], visible: number): void {
@@ -488,14 +537,14 @@ export class TranscriptViewport extends DisposableContainer {
 				});
 			};
 			for (const link of this.#projected.rows.get(sourceRow)?.links ?? []) add(link);
-			// Existing console cards render ordinary OSC 8 web links.
-			for (const match of line.matchAll(
-				/\x1b\]8;[^;]*;(https?:\/\/[^\p{Cc}]+)(?:\x07|\x1b\\)(.*?)\x1b\]8;;(?:\x07|\x1b\\)/gu,
-			)) {
-				const href = match[1]!;
-				if (safeToolText(href) !== href) continue;
+			if (!line.includes("\x1b]8;")) continue;
+			// Inventory titles belong to the terminal on the user's side of the SSH connection.
+			if (this.#isInventoryRow(sourceRow)) continue;
+			for (const match of line.matchAll(OSC8_WEB_LINK)) {
+				const { href, label } = match.groups!;
+				if (!href || safeToolText(href) !== href) continue;
 				const start = visibleWidth(line.slice(0, match.index));
-				add({ href, start, end: start + visibleWidth(match[2]!) });
+				add({ href, start, end: start + visibleWidth(label!) });
 			}
 		}
 	}
@@ -532,7 +581,7 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	leaveMouse(): void {
-		this.#hover = undefined;
+		this.#hover = this.#hoverPoint = undefined;
 	}
 
 	cancelInteraction(): void {
@@ -540,7 +589,8 @@ export class TranscriptViewport extends DisposableContainer {
 		else if (this.#copy) this.#position = this.#copy.before;
 		else if (this.#find?.editing) this.#position = this.#find.before;
 		this.#browser = this.#find = this.#copy = undefined;
-		this.#searchCard = this.#hover = this.#keyboardLink = undefined;
+		this.leaveMouse();
+		this.#searchCard = this.#keyboardLink = undefined;
 		this.#pressed = this.#pinned = this.#selectionSeed = this.#revealRow = undefined;
 		this.#revealFind = false;
 		this.#painted.clear();
@@ -653,7 +703,10 @@ export class TranscriptViewport extends DisposableContainer {
 			return;
 		}
 		const hit = this.#hit(row, col);
-		if (event.motion) this.#hover = (event.button & 3) === 3 ? hit?.id : undefined;
+		if (event.motion) {
+			this.#hoverPoint = (event.button & 3) === 3 ? { row, col } : undefined;
+			this.#hover = this.#hoverPoint ? hit?.id : undefined;
+		}
 		if (event.leftClick && event.button === 0) {
 			this.#keyboardLink = undefined;
 			this.#pressed = hit ? { control: hit, row, col } : undefined;

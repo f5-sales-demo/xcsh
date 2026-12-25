@@ -3,19 +3,18 @@ import {
 	httpLoadBalancerFields,
 	inventoryFieldValue,
 	inventoryRecord,
+	OPTIONAL_LIST_METADATA_COLUMNS,
 } from "./http-load-balancer-fields";
+import type { InventoryNamespaceScope } from "./inventory-namespace-intent";
 import { isNamespaceName } from "./xcsh-namespace";
 
 export const INVENTORY_TRANSCRIPT = "xcsh-inventory";
-export const INVENTORY_PAGE_SIZES = [10, 50, 100] as const;
-export type InventoryPageSize = (typeof INVENTORY_PAGE_SIZES)[number];
 export interface InventoryQuery {
 	namespace: string;
+	namespaceScope?: InventoryNamespaceScope;
 	routeId?: string;
 	columns: string[];
 	filters: { discovery?: boolean; dns?: string; name?: string; exactName?: string };
-	page: number;
-	pageSize: InventoryPageSize;
 }
 
 export interface InventoryReceipt {
@@ -28,11 +27,15 @@ export interface InventoryReceipt {
 
 export interface InventoryResults {
 	rows: (string | null)[][];
+	/** Namespace of each aggregate row, aligned with rows even when Namespace is not selected. */
+	rowNamespaces?: string[];
+	/** Sanitized configuration aligned with the projected rows. */
+	rowConfigurations?: (Record<string, unknown> | null)[];
 	matched: number;
 	examined: number;
 	unclassified: number;
 	incomplete: boolean;
-	page: number;
+	namespaceFailures?: number;
 }
 
 export interface InventoryCard extends InventoryResults {
@@ -50,10 +53,17 @@ export interface InventoryCard extends InventoryResults {
 	view?: "details";
 }
 
+export interface InventoryReadOptions {
+	name?: string;
+	spec?: boolean;
+	status?: boolean;
+	systemMetadata?: boolean;
+}
+
 export interface InventoryTransport {
 	readHttpLoadBalancerInventory(
 		namespace: string,
-		options: { name?: string; spec?: boolean; status?: boolean },
+		options: InventoryReadOptions,
 		requestId: string,
 		signal?: AbortSignal,
 	): Promise<{ status: number; body: unknown; invalidBody?: boolean }>;
@@ -62,7 +72,7 @@ export interface InventoryTransport {
 export const isInventoryObjectName = (name: unknown): name is string =>
 	typeof name === "string" && /^[a-z][a-z0-9-]{0,62}$/.test(name) && !name.endsWith("-");
 
-export function inventoryReadPath(namespace: string, options: { name?: string; spec?: boolean; status?: boolean }) {
+export function inventoryReadPath(namespace: string, options: InventoryReadOptions) {
 	if (!isNamespaceName(namespace) || (options.name !== undefined && !isInventoryObjectName(options.name))) {
 		throw new Error("An exact HTTP load balancer namespace and name are required.");
 	}
@@ -70,6 +80,7 @@ export function inventoryReadPath(namespace: string, options: { name?: string; s
 	if (options.name) return `${base}/${options.name}`;
 	const params = new URLSearchParams();
 	if (options.spec) params.append("report_fields", "get_spec");
+	else if (options.systemMetadata) params.append("report_fields", "system_metadata");
 	if (options.status) params.append("report_status_fields", "virtual_host_status");
 	return params.size ? `${base}?${params}` : base;
 }
@@ -109,7 +120,6 @@ function matches(spec: Record<string, unknown> | undefined, filters: InventoryQu
 
 const DETAIL_LIMIT = 100;
 const DETAIL_CONCURRENCY = 5;
-type ReadOptions = Parameters<InventoryTransport["readHttpLoadBalancerInventory"]>[1];
 
 export class InventoryReadError extends Error {
 	constructor(
@@ -128,12 +138,12 @@ export async function readHttpLoadBalancerInventory(
 	record: (receipt: InventoryReceipt) => void,
 	options: { kind?: InventoryReceipt["kind"]; name?: string; tenant?: string; tenantId?: string } = {},
 ): Promise<InventoryResults> {
-	const { namespace, columns, filters, pageSize } = query;
+	const { namespace, columns, filters } = query;
 	const kind = options.kind ?? "inventory";
 	const allowedTenants = [options.tenant, options.tenantId].filter(Boolean);
 	const scopeMatches = (tenant: unknown) =>
 		!tenant || !allowedTenants.length || allowedTenants.includes(tenant as string);
-	const read = async (request: ReadOptions) => {
+	const read = async (request: InventoryReadOptions) => {
 		checkCurrent();
 		signal.throwIfAborted();
 		const path = inventoryReadPath(namespace, request);
@@ -182,14 +192,14 @@ export async function readHttpLoadBalancerInventory(
 			examined: 1,
 			unclassified: 0,
 			incomplete: false,
-			page: 1,
 		};
 	}
 
 	const spec =
 		columns.some(id => id.startsWith("spec.")) || filters.dns !== undefined || filters.discovery !== undefined;
 	const status = columns.some(id => id.startsWith("status[]"));
-	const body = await read({ spec, status });
+	const systemMetadata = columns.some(id => id.startsWith("system_metadata."));
+	const body = await read({ spec, status, systemMetadata });
 	// Both null and [] are documented wire representations of empty repeated fields.
 	if (!Object.hasOwn(body, "items") || (body.items !== null && !Array.isArray(body.items)))
 		throw new InventoryReadError("XC returned an invalid HTTP load balancer collection.");
@@ -218,13 +228,14 @@ export async function readHttpLoadBalancerInventory(
 			incomplete = true;
 			continue;
 		}
+		const metadata = inventoryRecord(item.metadata);
 		resources.set(name, {
 			metadata: {
 				name,
 				namespace,
 				description: item.description,
-				disable: item.disabled,
-				...inventoryRecord(item.metadata),
+				...metadata,
+				disable: metadata?.disable ?? item.disabled ?? false,
 			},
 			spec: item.get_spec,
 			status: item.status_set,
@@ -260,6 +271,10 @@ export async function readHttpLoadBalancerInventory(
 							metadata: { ...inventoryRecord(current.metadata), ...inventoryRecord(detail.metadata) },
 							spec: { ...inventoryRecord(current.spec), ...inventoryRecord(detail.spec) },
 							status: detail.status ?? current.status,
+							system_metadata: {
+								...inventoryRecord(current.system_metadata),
+								...inventoryRecord(detail.system_metadata),
+							},
 						});
 					} catch (error) {
 						if (!(error instanceof InventoryReadError)) throw error;
@@ -275,24 +290,20 @@ export async function readHttpLoadBalancerInventory(
 		if (match === undefined) unclassified++;
 		return match === true;
 	});
-	const page = Math.max(1, Math.min(query.page, Math.ceil(matched.length / pageSize)));
-	const shown = matched.slice((page - 1) * pageSize, page * pageSize);
 	const fields = httpLoadBalancerFields();
+	const detailColumns = columns.filter(id => fields.has(id) && !OPTIONAL_LIST_METADATA_COLUMNS.includes(id));
 	await fill(
-		shown.filter(
-			name =>
-				!resolved.has(name) &&
-				columns.some(id => fields.has(id) && inventoryFieldValue(resources.get(name), id) === null),
+		matched.filter(
+			name => !resolved.has(name) && detailColumns.some(id => inventoryFieldValue(resources.get(name), id) === null),
 		),
 	);
 	checkCurrent();
 	signal.throwIfAborted();
 	return {
-		rows: shown.map(name => columns.map(id => inventoryFieldValue(resources.get(name), id))),
+		rows: matched.map(name => columns.map(id => inventoryFieldValue(resources.get(name), id))),
 		matched: matched.length,
 		examined: resources.size,
 		unclassified,
 		incomplete: incomplete || unclassified > 0,
-		page,
 	};
 }
