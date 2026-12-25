@@ -19,8 +19,10 @@ import { createAgentSessionFixture as createAgentSession } from "../src/sdk";
 import { prepareTenantSession } from "../src/services/tenant-session";
 import { createTenantSessionBinding } from "../src/services/tenant-session-binding";
 import { prepareTenantWorkspace, resolveTenantWorkspacePath } from "../src/services/tenant-workspace";
+import { WHOAMI_PATH } from "../src/services/xcsh-api-paths";
 import { ContextService } from "../src/services/xcsh-context";
 import { AuthStorage } from "../src/session/auth-storage";
+import { localIdentityAnswer } from "../src/session/local-identity";
 import { SessionManager } from "../src/session/session-manager";
 
 const origin = "https://operator.example.test";
@@ -314,12 +316,18 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 		});
 		const target = { name: saved.name } as const;
 		const configReads: string[] = [];
+		const accountRequests: string[] = [];
+		const accountName = "tenant-identity-fixture@example.test";
 		globalThis.fetch = (async input => {
 			const url = new URL(String(input));
 			if (url.hostname === "example.test") {
 				const response = new Response("Public web fixture", { headers: { "Content-Type": "text/plain" } });
 				Object.defineProperty(response, "url", { value: "https://example.test/final" });
 				return response;
+			}
+			if (url.pathname.endsWith(WHOAMI_PATH)) {
+				accountRequests.push(url.pathname);
+				return Response.json({ type: "USER", name: accountName });
 			}
 			if (url.pathname.endsWith("/namespaces/default/http_loadbalancers/default")) {
 				configReads.push(url.pathname);
@@ -647,7 +655,21 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			expect(requests[0]).not.toMatch(/tenant-b-(instruction|journal|memory|file)|parent instruction marker/);
 			expect(JSON.parse(requests[0]).tools.some((tool: { name: string }) => tool.name === "bash")).toBe(true);
 			expect(requests[0]).toContain("artifact://<id>");
-			expect(requests[0]).toContain("use the authenticated F5 XC account from WhoAmI as evidence");
+			expect(agent.state.systemPrompt).not.toMatch(/xcsh:\/\/(?:user|computer)\b/);
+			const identityAnswers: string[] = [];
+			const unsubscribeIdentity = agent.subscribe(event => {
+				const answer = localIdentityAnswer(event);
+				if (answer !== undefined) identityAnswers.push(answer);
+			});
+			try {
+				await agent.prompt("Who am I?");
+			} finally {
+				unsubscribeIdentity();
+			}
+			expect(identityAnswers).toEqual([`The connected F5 XC account is ${accountName}.`]);
+			expect(accountRequests).toEqual([`/managed_tenant/${first.routeName}${WHOAMI_PATH}`]);
+			expect(requests).toHaveLength(1);
+			expect(JSON.stringify(journal.getBranch())).not.toContain(accountName);
 			await agent.prompt("Show aggregate PQC usage from TLS group telemetry.");
 			expect(requests).toHaveLength(1);
 			expect(JSON.stringify(agent.getLastAssistantMessage()?.content)).toContain(
@@ -749,7 +771,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 				expect(destinationPrompt.includes("tenant-b-memory marker")).toBe(true);
 				expect(destinationPrompt).not.toContain("tenant-a-memory marker");
 				expect(destinationPrompt).toContain("artifact://<id>");
-				expect(destinationPrompt).toContain("use the authenticated F5 XC account from WhoAmI as evidence");
+				expect(destinationPrompt).not.toMatch(/xcsh:\/\/(?:user|computer)\b/);
 				expect(destination.getToolByName("bash")).toBeUndefined();
 			} finally {
 				await destination.dispose();
