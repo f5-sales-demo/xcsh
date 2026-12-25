@@ -333,7 +333,7 @@ import { ToolError } from "../tools/tool-errors";
 import { clampTimeout } from "../tools/tool-timeouts";
 import { guidanceExecutionScope, XC_GUIDANCE_NAME } from "../tools/xc-configuration-guidance";
 import { kPrepareOriginPoolPortReview, type XcshApiTool } from "../tools/xcsh-api";
-import { kPrepareLatestSupportReply, type XcshSupportTool } from "../tools/xcsh-support";
+import { kPrepareLatestSupportReply, kPrepareSupportList, type XcshSupportTool } from "../tools/xcsh-support";
 import { parseCommandArgs } from "../utils/command-args";
 import { type EditMode, resolveEditMode } from "../utils/edit-mode";
 import { resolveFileDisplayMode } from "../utils/file-display-mode";
@@ -5645,6 +5645,82 @@ export class AgentSession {
 		}
 	}
 
+	async #promptSupportList(
+		message: Extract<AgentMessage, { role: "user" }>,
+		question: string,
+		execution: ContextExecutionSnapshot,
+		generation: number,
+		signal: AbortSignal | undefined,
+		onAdmission: () => void,
+	): Promise<boolean> {
+		const name = "xcsh_support";
+		const tool = this.getPreparedTool(name) as
+			| (AgentTool & Partial<Pick<XcshSupportTool, typeof kPrepareSupportList>>)
+			| undefined;
+		const args = tool?.[kPrepareSupportList]?.(question);
+		if (!args) return false;
+		const sessionId = this.sessionId;
+		const context = this.contextService;
+		const controller = new AbortController();
+		const turnSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+		const current = () =>
+			!turnSignal.aborted &&
+			this.#isPromptCurrent(generation) &&
+			this.sessionId === sessionId &&
+			this.getPreparedTool(name) === tool &&
+			isUnchangedConsoleExecution(this.settings, execution);
+		const changed = () => {
+			if (!current()) controller.abort();
+		};
+		const directive = `prepared-support-${this.#turnPhase.current.turnId}`;
+		context?.onContextChange(changed);
+		try {
+			if (!current()) return true;
+			if (!this.getActiveToolNames().includes(name)) {
+				const activated = await this.activateDiscoveredTools([name]);
+				if (!current()) return true;
+				if (!activated.includes(name)) return false;
+			}
+			const leaf = this.sessionManager.getLeafId();
+			const dispatchable = () => current() && this.getActiveToolNames().includes(name);
+			const call: ToolCall = {
+				type: "toolCall",
+				id: `call_support_${crypto.randomUUID().replaceAll("-", "")}`,
+				name,
+				arguments: { ...args },
+			};
+			const choice = { type: "function", name } as const;
+			this.#toolChoiceQueue.push(
+				(function* () {
+					if (dispatchable()) yield choice;
+					else controller.abort();
+				})(),
+				{ label: directive, preparedCall: call },
+			);
+			await this.#promptAgentWithIdleRetry(
+				[message],
+				{
+					signal: turnSignal,
+					preparedCallsOnChat: true,
+					preparedToolAnswer: result =>
+						result.toolName === name && result.toolCallId === call.id ? "" : undefined,
+				},
+				() => {
+					if (!dispatchable() || this.sessionManager.getLeafId() !== leaf) controller.abort();
+					turnSignal.throwIfAborted();
+					onAdmission();
+				},
+			);
+			return true;
+		} catch (error) {
+			if (!current()) return true;
+			throw error;
+		} finally {
+			this.#toolChoiceQueue.removeByLabel(directive);
+			context?.offContextChange(changed);
+		}
+	}
+
 	async #assertModelFamilyReady(): Promise<void> {
 		const family = this.#activeModelFamily();
 		if (family && !this.isStreaming && !resolveCommittedFamily(this.#modelRegistry, family))
@@ -5785,13 +5861,25 @@ export class AgentSession {
 				execution &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
-				!this.#planModeState?.enabled &&
-				(await this.#promptIam(message, humanQuestion, execution, generation, options?.signal, () => {
-					agentLoopStarted = true;
-				}))
+				!this.#planModeState?.enabled
 			) {
-				if (!options?.skipPostPromptRecoveryWait) await this.#drainFamilyFollowUps(generation);
-				return;
+				const onAdmission = () => {
+					agentLoopStarted = true;
+				};
+				if (
+					(await this.#promptSupportList(
+						message,
+						humanQuestion,
+						execution,
+						generation,
+						options?.signal,
+						onAdmission,
+					)) ||
+					(await this.#promptIam(message, humanQuestion, execution, generation, options?.signal, onAdmission))
+				) {
+					if (!options?.skipPostPromptRecoveryWait) await this.#drainFamilyFollowUps(generation);
+					return;
+				}
 			}
 			const tlsReviewRequested =
 				humanQuestion &&

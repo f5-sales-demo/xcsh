@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from .common import Json, fail, require, text_content
 from .conversation_cases import QUOTA_USAGE, UNVERIFIED_WRITE
+from .conversation_fixture import matches
 from .quota import current_messages
 
 if TYPE_CHECKING:
@@ -29,6 +30,29 @@ def turn_complete(profile: pathlib.Path, prompt: str) -> bool:
         and messages[-1].get("role") == "assistant"
         and messages[-1].get("stopReason") in ("stop", "error", "aborted", "length")
     )
+
+
+def check_answer(
+    fixture: ConversationFixture, turn: Turn, message: Json, diagnostic: Json | None
+) -> None:
+    """Verify the prose reply or the completion marker for a prepared tool card."""
+    answer = text_content(message)
+    if turn.prepared_tool:
+        require(
+            message.get("preparedAnswerFor") == turn.prepared_tool and not answer,
+            "the tool card did not complete the prepared turn",
+        )
+        return
+    require(bool(answer.strip()) or turn.interrupt, "assistant reply is empty")
+    require(
+        matches(turn.outcome, answer),
+        "final answer did not establish the expected outcome",
+    )
+    facts = [matches(fixture.pattern(fact), answer) for fact in turn.facts]
+    if diagnostic is not None:
+        diagnostic["answerFactsMatched"] = facts
+    for position, fact in enumerate(turn.facts):
+        require(facts[position], f"final answer omitted evidence: {fact}")
 
 
 @dataclass(frozen=True)
