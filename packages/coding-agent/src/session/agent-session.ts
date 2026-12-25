@@ -324,6 +324,7 @@ import { ToolError } from "../tools/tool-errors";
 import { clampTimeout } from "../tools/tool-timeouts";
 import { guidanceExecutionScope, XC_GUIDANCE_NAME } from "../tools/xc-configuration-guidance";
 import { kPrepareOriginPoolPortReview, type XcshApiTool } from "../tools/xcsh-api";
+import { kPrepareLatestSupportReply, type XcshSupportTool } from "../tools/xcsh-support";
 import { parseCommandArgs } from "../utils/command-args";
 import { type EditMode, resolveEditMode } from "../utils/edit-mode";
 import { resolveFileDisplayMode } from "../utils/file-display-mode";
@@ -5720,14 +5721,30 @@ export class AgentSession {
 					: undefined;
 			const tlsStatus =
 				humanQuestion && !options?.beforeAdmission && prepareTlsAuditStatus(humanQuestion, branch, reviewScope);
-			if (tlsStatus) {
+			const supportReplyTool =
+				humanQuestion &&
+				!options?.beforeAdmission &&
+				!options?.prependMessages?.length &&
+				!this.#planModeState?.enabled &&
+				this.getActiveToolNames().includes("xcsh_support")
+					? (this.getPreparedTool("xcsh_support") as
+							| (AgentTool & Partial<Pick<XcshSupportTool, typeof kPrepareLatestSupportReply>>)
+							| undefined)
+					: undefined;
+			const supportReply = humanQuestion && supportReplyTool?.[kPrepareLatestSupportReply]?.(humanQuestion);
+			const directResponse = tlsStatus
+				? () => ({ text: tlsStatus, preparedAnswerFor: TLS_AUDIT_STATUS })
+				: supportReply
+					? () => ({ text: supportReply(), preparedAnswerFor: "xcsh_support" })
+					: undefined;
+			if (directResponse) {
 				if (options?.signal?.aborted) return;
-				this.#tlsReviewTurnId = phaseTurnId;
+				if (tlsStatus) this.#tlsReviewTurnId = phaseTurnId;
 				await this.#promptAgentWithIdleRetry(
 					[message],
 					{
 						signal: options?.signal,
-						preparedResponse: () => ({ text: tlsStatus, preparedAnswerFor: TLS_AUDIT_STATUS }),
+						preparedResponse: directResponse,
 					},
 					() => {
 						if (!this.#isPromptCurrent(generation)) throw new Error("TLS audit status was superseded.");

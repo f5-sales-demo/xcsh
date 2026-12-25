@@ -9,7 +9,7 @@ import { setContextExecutionDelegatedTenant } from "../src/services/context-exec
 import type { FetchFn } from "../src/services/xcsh-api-client";
 import { handleSupport, parseSupportArgs } from "../src/slash-commands/support";
 import type { ToolSession } from "../src/tools";
-import { XcshSupportTool } from "../src/tools/xcsh-support";
+import { kPrepareLatestSupportReply, XcshSupportTool } from "../src/tools/xcsh-support";
 
 const base = "https://example-tenant.console.ves.volterra.io";
 const token = "synthetic-sensitive-context-value";
@@ -270,6 +270,74 @@ describe("Support tool", () => {
 			cases: [expect.objectContaining({ caseId: "12345" })],
 		});
 		expect(calls[0]?.pathname).toBe(`/managed_tenant/${delegated.routeName}${collection}`);
+	});
+});
+
+describe("latest Support reply follow-up", () => {
+	const question =
+		"What did F5 Support say most recently on that same case, and what should I do next? Cite the timestamp.";
+
+	it("cites the latest comment without inventing a Support author", async () => {
+		const { tool, settings, calls } = fixture(url =>
+			url.pathname === commentsRoute
+				? Response.json({
+						all_comments_returned: true,
+						comments: [
+							{
+								comment_id: "latest-fixture-comment",
+								created_at: "2026-01-01T00:00:00Z",
+								author_name: "Example reporter",
+								plain_text: "The example observation is ready for review.",
+							},
+						],
+					})
+				: Response.json({ metadata: row, spec: caseSpec }),
+		);
+		await tool.execute("get", { action: "get", caseId: "12345" });
+		const answer = tool[kPrepareLatestSupportReply](question)?.();
+		expect(answer).toContain("No loaded comment is verified as an F5 Support reply.");
+		expect(answer).toContain("2026-01-01T00:00:00Z");
+		expect(answer).toContain("latest-fixture-comment");
+		expect(answer).toContain("The example observation is ready for review.");
+		expect(answer).toContain("Recommended next step");
+		expect(tool[kPrepareLatestSupportReply]("What did F5 Support say most recently on case 456?")).toBeUndefined();
+		expect(calls).toHaveLength(2);
+		setContextExecutionDelegatedTenant(settings, base);
+		expect(tool[kPrepareLatestSupportReply](question)?.()).toContain("Open a Support case in the active XC context");
+	});
+
+	it("shows a recent F5-domain comment separately and qualifies partial coverage", async () => {
+		const { tool, calls } = fixture(url =>
+			url.pathname === commentsRoute
+				? Response.json({
+						all_comments_returned: false,
+						comments: [
+							{
+								comment_id: "customer-newest",
+								created_at: "2026-01-01T00:00:01Z",
+								plain_text: "Customer update.",
+							},
+							{
+								comment_id: "f5-older",
+								created_at: "2025-12-31T23:00:00Z",
+								author_email: "synthetic@f5.com",
+								plain_text: "F5-domain update.",
+							},
+						],
+					})
+				: Response.json({ metadata: row, spec: caseSpec }),
+		);
+		await tool.execute("get", { action: "get", caseId: "12345" });
+		const count = calls.length;
+		const answer = tool[kPrepareLatestSupportReply](question)?.();
+		expect(answer).toContain("Newest loaded comment");
+		expect(answer).toContain("customer-newest");
+		expect(answer).toContain("Newest loaded F5-domain comment");
+		expect(answer).toContain("f5-older");
+		expect(answer).toContain("Support role unverified");
+		expect(answer).toContain("Conversation coverage: partial");
+		expect(answer).not.toContain("synthetic@");
+		expect(calls).toHaveLength(count);
 	});
 });
 
