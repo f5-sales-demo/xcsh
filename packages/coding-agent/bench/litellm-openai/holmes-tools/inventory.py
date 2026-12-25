@@ -318,11 +318,12 @@ def release_inventory(
     with launcher.open("rb") as executable:
         launcher_sha256 = file_digest(executable, "sha256").hexdigest()
     source_refs = dict.fromkeys((release_commit, source_commit))
-    for ref in compare:
-        commit = (
+    source_refs.update(
+        dict.fromkeys(
             git(xcsh, "rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
+            for ref in compare
         )
-        source_refs[commit] = None
+    )
     return {
         "format": 2,
         "release": {
