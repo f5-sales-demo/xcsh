@@ -271,3 +271,66 @@ test("pages hidden tabs and independently closes tabs and hides the reader from 
 	mouse(64, 0);
 	expect(header()).toContain("three");
 });
+
+test("navigates a live resource document inside its tab and dismisses it on a context change", async () => {
+	let binding = "fixture-context";
+	let reads = 0;
+	const actions: string[] = [];
+	const reader = new ArtifactReader({
+		scope: () => ({ owner: actions, id: "fixture", cwd: tmpdir() }),
+		resourceScope: () => binding,
+		supportsResource: () => true,
+		readResource: async () => {
+			reads++;
+			return {
+				markdown: "## Child objects\n\n[Endpoint](resource:0)\n\n[Untrusted](https://example.test)",
+				links: new Map([
+					[
+						"resource:0",
+						async () => {
+							actions.push("child");
+							return { markdown: "## Endpoint details\n\nTCP port 443", links: new Map() };
+						},
+					],
+				]),
+			};
+		},
+		readArtifact: async () => undefined,
+		openWeb: () => actions.push("external"),
+		openDesktop: () => actions.push("desktop"),
+		showImages: () => false,
+		focus: value => {
+			reader.focused = value;
+		},
+		copyOnRelease: false,
+		copy: async () => ({ ok: true, delivery: "copied" }),
+		requestRender: () => {},
+	});
+	const paint = () => Bun.stripANSI(reader.render(reader.width(150), 18).join("\n"));
+	expect(reader.width(150)).toBe(0);
+	reader.openResource({
+		kind: "resource",
+		context: binding,
+		tenant: "example-tenant",
+		namespace: "example-app",
+		name: "example-pool",
+		resourceType: "origin_pools",
+		resourceLabel: "Origin Pools",
+		report: "fixture",
+		row: 0,
+	});
+	await Bun.sleep(0);
+	expect(paint()).toContain("Child objects");
+	reader.handleInput("\t");
+	reader.handleInput("\r");
+	await Bun.sleep(0);
+	expect(paint()).toContain("TCP port 443");
+	reader.handleInput("\t");
+	reader.handleInput("\r");
+	expect(paint()).toContain("Child objects");
+	expect(reads).toBe(1);
+	expect(actions).toEqual(["child"]);
+	binding = "other-context";
+	expect(reader.width(150)).toBe(0);
+	expect(reader.available()).toBeFalse();
+});

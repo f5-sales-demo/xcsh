@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { HerdrClient } from "../herdr/client";
 import { HerdrInteractionBridge } from "../herdr/interactions";
 import { consoleContext, lookupConsole } from "../internal-urls/console-links";
+import type { InventoryResourceTarget } from "../modes/components/artifact-destination";
 import {
 	AI_ASSISTANT_TRANSCRIPT_TYPE,
 	type AIAssistantConversation,
@@ -64,11 +65,13 @@ import {
 	isInventoryObjectName,
 	readHttpLoadBalancerInventory,
 } from "../services/http-load-balancer-inventory";
+import { readOriginPoolChildren } from "../services/origin-pool-children";
 import {
 	mayClassifyOriginPools,
 	ORIGIN_POOL_CLASSIFIER_PROMPT,
 	prepareClassifiedOriginPool,
 } from "../services/origin-pool-intent";
+import { ORIGIN_POOL_COLLECTION_PATH } from "../services/origin-pool-inventory";
 import { readOriginPoolRelationships } from "../services/origin-pool-inventory-read";
 import { admitTenantQuotaIntent } from "../services/tenant-quotas";
 import { sameTenantSessionBinding } from "../services/tenant-session-binding";
@@ -5222,6 +5225,66 @@ export class AgentSession {
 	getInventoryCard(id?: string, adjacent = false): InventoryCard | undefined {
 		const scope = inventoryScope(this.contextService?.getStatus());
 		return scope ? findInventoryCard(this.sessionManager.getBranch(), scope, id, adjacent) : undefined;
+	}
+
+	getInventoryResourceScope(): string | undefined {
+		return inventoryScope(this.contextService?.getStatus());
+	}
+
+	async readInventoryResource(target: InventoryResourceTarget, signal: AbortSignal) {
+		if (target.resourceType !== ORIGIN_POOL_COLLECTION_PATH) return;
+		const card = this.getInventoryCard(target.report);
+		const context = this.contextService;
+		const client = context?.getActiveApiClient();
+		const status = context?.getStatus();
+		const boundScope = inventoryScope(status);
+		const columns = card?.query.columns ?? [];
+		const row = card?.rows[target.row];
+		const name = row?.[columns.indexOf("name")];
+		const namespace =
+			card?.rowNamespaces?.[target.row] || row?.[columns.indexOf("namespace")] || card?.query.namespace;
+		if (
+			!client ||
+			!context ||
+			!status ||
+			!boundScope ||
+			!card ||
+			!card.query.routeId ||
+			!isOriginPoolRoute(consoleInventoryRoute(card.query.routeId)) ||
+			target.context !== boundScope ||
+			target.tenant !== card.tenant ||
+			target.name !== name ||
+			target.namespace !== namespace ||
+			!namespace ||
+			!isInventoryObjectName(name)
+		)
+			throw new InventoryReadError("This origin pool belongs to an unavailable inventory or context.");
+		const execution = captureNextContextExecution(this.settings);
+		const secrets = Object.entries(execution.environment)
+			.filter(([key]) => key === "XCSH_API_TOKEN" || execution.sensitiveKeys.includes(key))
+			.map(([, value]) => value);
+		const checkCurrent = () => {
+			const current = context.getStatus();
+			if (
+				current.contextRevision !== status.contextRevision ||
+				inventoryScope(current) !== boundScope ||
+				!this.getInventoryCard(card.id)
+			)
+				throw new InventoryReadError("The origin pool context has changed.");
+		};
+		checkCurrent();
+		signal.throwIfAborted();
+		const verified = await client.readNamespace(namespace, signal);
+		checkCurrent();
+		if (!verified) throw new InventoryReadError("XC could not verify the origin pool namespace.");
+		return readOriginPoolChildren(
+			client,
+			name,
+			namespace,
+			{ tenant: card.tenant, tenantId: execution.delegatedTenant?.tenantId ?? verified.tenantId, secrets },
+			checkCurrent,
+			signal,
+		);
 	}
 
 	async showInventory(query: InventoryQuery, input?: string, cardId?: string): Promise<void> {

@@ -176,6 +176,22 @@ export class XCSHApiClient {
 		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
 	}
 
+	readOriginPoolChildCollection(
+		kind: "endpoints" | "clusters",
+		namespace: string,
+		name: string | undefined,
+		signal: AbortSignal,
+	) {
+		if (
+			(kind !== "endpoints" && kind !== "clusters") ||
+			!isNamespaceName(namespace) ||
+			(name !== undefined && !isInventoryObjectName(name))
+		)
+			throw new Error("An exact child object namespace and name are required.");
+		const path = `/api/config/namespaces/${namespace}/${kind}${name === undefined ? "" : `/${name}`}`;
+		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
+	}
+
 	/** Internal IAM inventory reads use exact Console API projections. */
 	readIam(path: string, requestId: string, signal?: AbortSignal) {
 		if (!isIamReadPath(path)) throw new Error("Unsupported IAM read path.");
