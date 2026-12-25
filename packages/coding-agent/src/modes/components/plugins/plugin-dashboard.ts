@@ -1389,13 +1389,16 @@ export class PluginDashboard extends Container {
 				: [];
 		const body = this.#browseBody(inner - (sideWidth ? sideWidth + 3 : 0));
 		const searchLabel = "Search plugins: ";
+		const search = this.#searchInput.focused
+			? this.#searchInput.render(inner, searchLabel)
+			: [truncateToWidth(searchLabel + this.#state.searchQuery, inner)];
 		const cancel = this.#state.searchQuery ? (inner >= 45 ? "clear search" : "clear") : "back";
 		return selectorFrame(
 			width,
 			rows,
 			"Plugin manager",
 			"",
-			[...this.#renderTabs(inner), ...this.#searchInput.render(inner, searchLabel)],
+			[...this.#renderTabs(inner), ...search],
 			body,
 			[enter, statusLines[0] ?? "", statusLines[1] ?? ""],
 			[

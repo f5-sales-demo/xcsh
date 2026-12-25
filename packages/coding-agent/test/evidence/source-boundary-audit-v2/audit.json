@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "32741cfc4d22ab700e232db63987075271fc1ea2",
-  "fingerprint": "e5e28333e104abd1d7769bc1dd43600eb4876108cecc769c34e51dfb577f32cf",
+  "revision": "832b23915e0f0b55f526171e8b2cb39211c864a7",
+  "fingerprint": "1ab52e98e8622c86bfc0834cf13cbbd0e9e31874b886e4521a79155c7984de4a",
   "counts": {
     "total": 291,
     "components": 129,
@@ -7056,7 +7056,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "settings",
-      "sha256": "f2097733abb095b5c29b6b2f1b6c9b6fd4366f6948e976f4d5a89dcb57ca0532",
+      "sha256": "75d229813fb9bbe3a7e4bc1d87964c8afdceebc0cab632102662176343c75f6e",
       "exports": [
         "PluginDashboard"
       ],
@@ -20468,6 +20468,7 @@
         "packages/coding-agent/test/openai-image-provider.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/placeholder-hygiene.test.ts",
+        "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
         "packages/coding-agent/test/question-parity-4749.test.ts",
         "packages/coding-agent/test/regression-guard.test.ts",
         "packages/coding-agent/test/remote-control/discovery.test.ts",

@@ -99,6 +99,17 @@ describe("PluginDashboard interaction contract", () => {
 		expect(text(dashboard)).toContain("cloud 具");
 	});
 
+	it("draws a search caret only while the search field receives arrow keys", () => {
+		const dashboard = create([{ ...plugin({ id: "alpha@catalog", name: "alpha" }), installed: true, scope: "user" }]);
+		const searchRow = () => dashboard.render(48).find(line => line.includes("Search plugins:"))!;
+		expect(searchRow()).not.toContain("\x1b[7m");
+		dashboard.handleInput("alpha");
+		expect(searchRow()).toContain("\x1b[7m");
+		dashboard.handleInput("\x1b[A");
+		expect(searchRow()).toContain("alpha");
+		expect(searchRow()).not.toContain("\x1b[7m");
+	});
+
 	it("opens details with F2 without immediately mutating the plugin", () => {
 		const install = vi.fn(async () => {});
 		const dashboard = create([plugin({ id: "alpha@catalog", name: "alpha" })], "all", { install });
