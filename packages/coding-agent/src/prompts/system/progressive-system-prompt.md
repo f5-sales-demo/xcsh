@@ -25,9 +25,6 @@ Use {{locale.name}} ({{locale.code}}) prose unless asked otherwise. Preserve lit
 <environment>
 Date: {{dateTime}}
 Working directory: {{cwd}}
-{{#each environment}}
-{{label}}: {{value}}
-{{/each}}
 </environment>
 
 %%WORKSPACE_BOUNDARY%%

@@ -7,6 +7,7 @@ import type {
 } from "@agentclientprotocol/sdk";
 import { extractMediaDescriptorFromToolResult, projectMediaDescriptorForTransport } from "../../media/transport";
 import type { AgentSessionEvent } from "../../session/agent-session";
+import { localIdentityAnswer } from "../../session/local-identity";
 import type { TodoStatus } from "../../tools/todo-write";
 
 interface AcpEventMapperOptions {
@@ -126,6 +127,18 @@ export function mapAgentSessionEventToAcpSessionUpdates(
 	options: AcpEventMapperOptions = {},
 ): SessionNotification[] {
 	switch (event.type) {
+		case "message_start": {
+			const text = localIdentityAnswer(event);
+			return text === undefined
+				? []
+				: [
+						toSessionNotification(sessionId, {
+							sessionUpdate: "agent_message_chunk",
+							content: { type: "text", text },
+						}),
+					];
+		}
+
 		case "message_update":
 			return mapAssistantMessageUpdate(event, sessionId, options);
 		case "tool_execution_start": {

@@ -56,10 +56,12 @@ export function namespaceFixture(cert: string, key: string) {
 		credential: string;
 	}[] = [];
 	const failures: string[] = [];
-	const modelRequests: { method: string; path: string; model?: string }[] = [];
+	const modelRequests: { method: string; path: string; model?: string; question?: string; context?: string }[] = [];
 	const options = {
 		startupTranscript: false,
 		consoleRouting: false,
+		consoleRowSuffix: "fixture-web",
+		deniedConsoleDetail: false,
 		invalidConsoleClassification: false,
 		familyCatalog: false,
 		discovery: "normal" as "normal" | "empty" | "denied" | "malformed" | "offline" | "paged",
@@ -91,13 +93,23 @@ export function namespaceFixture(cert: string, key: string) {
 						messages: { role: string; content?: unknown }[];
 						tools?: unknown[];
 					};
-					modelRequests.push({ method: request.method, path: url.pathname, model });
+					const modelRequest: (typeof modelRequests)[number] = {
+						method: request.method,
+						path: url.pathname,
+						model,
+					};
+					modelRequests.push(modelRequest);
 					if (!availableModels.includes(model)) return new Response(null, { status: 400 });
 					if (options.consoleRouting) {
 						const turn = messages.findLast(message => message.role === "user");
 						let candidates: unknown;
 						try {
-							if (typeof turn?.content === "string") candidates = JSON.parse(turn.content).candidates;
+							if (typeof turn?.content === "string") {
+								const payload = JSON.parse(turn.content);
+								candidates = payload.candidates;
+								modelRequest.question = typeof payload.question === "string" ? payload.question : undefined;
+								modelRequest.context = typeof payload.xcContext === "string" ? payload.xcContext : undefined;
+							}
 						} catch {
 							// The contract check below reports malformed classification input.
 						}
@@ -195,7 +207,8 @@ export function namespaceFixture(cert: string, key: string) {
 				}
 				if (options.consoleRouting) {
 					const detail = /^\/api\/config\/namespaces\/([^/]+)\/http_loadbalancers\/([^/]+)$/.exec(path);
-					if (detail?.[2] === route + "-fixture-web") {
+					if (detail?.[2] === route + "-" + options.consoleRowSuffix) {
+						if (options.deniedConsoleDetail) return new Response(null, { status: 403 });
 						return Response.json({
 							metadata: { name: detail[2], namespace: detail[1] },
 							system_metadata: { tenant: id },
@@ -208,7 +221,7 @@ export function namespaceFixture(cert: string, key: string) {
 						return Response.json({
 							items: [
 								{
-									name: route + "-fixture-web",
+									name: route + "-" + options.consoleRowSuffix,
 									namespace: collection[1],
 									tenant: id,
 									get_spec: {},

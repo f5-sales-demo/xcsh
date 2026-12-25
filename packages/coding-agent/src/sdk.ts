@@ -57,7 +57,7 @@ import { recordRoutingBenchmark } from "./routing/benchmark-trace";
 import { isPinnedAnsibleGuide, projectOrdinaryAnsibleGuide } from "./routing/holmes-reads";
 import { isModelFamilyId, type ModelFamilyId } from "./routing/model-families";
 import { VERTEX_FAMILY_ID } from "./routing/vertex-family-access";
-import { registerRemotePermissionSettingsAlias } from "./sandbox/remote-permissions";
+import { isRemoteAsk, registerRemotePermissionSettingsAlias } from "./sandbox/remote-permissions";
 import {
 	captureNextContextExecution,
 	connectedAccountForExecution,
@@ -735,7 +735,6 @@ async function createAgentSessionInternal(
 							loadTenantInstructions(workspace, ["AGENTS.md", "XCSH.md", ".xcsh/AGENTS.md"], signal),
 						buildAgentsMdSearch: async () => ({ scopePath: ".", limit: 0, pattern: "", files: [] }),
 						loadPluginSummaries: async () => ({ summaries: [], cacheStatus: "completed" }),
-						getEnvironmentInfo: async () => [],
 						resolveStartFolder: async () => ({ kind: "plain" }),
 					}
 				: dependencies,
@@ -1365,42 +1364,41 @@ async function createAgentSessionInternal(
 				getRules: () => [...getBundledRules(), ...rulebookRules, ...alwaysApplyRules],
 			}),
 		);
-		internalRouter.register(
-			new InternalDocsProtocolHandler({
-				personProfileService: profileService,
-				machineProfileService: deviceService,
-				getContextStatus: () => {
-					try {
-						return contextServiceRef.getStatus() ?? null;
-					} catch {
-						// ContextService.instance throws if not initialized; ignore.
-						return null;
-					}
-				},
-				// Read live rather than captured, for the same reason as the model: `--no-sandbox` and
-				// `sandbox.enabled` are per-session, so the answer must reflect this session (#2554).
-				getContainment: () => {
-					const fence = getTenantFilesystemFence?.() ?? resolveSessionFence(process.cwd(), settings);
-					return containmentStatus(fence !== undefined, process.platform, undefined, fence);
-				},
-				// Read live rather than captured: `session.model` is a read-through to agent state, so a
-				// mid-session Ctrl+P switch shows up on the next xcsh://about read (#2459).
-				getActiveModel: () =>
-					buildActiveModelSnapshot({
-						model: session?.model,
-						resolutionSource: session?.modelResolutionSource ?? "config",
-						roles: {
-							smol: settings.getModelRole("smol"),
-							slow: settings.getModelRole("slow"),
-							plan: settings.getModelRole("plan"),
-						},
-					}),
-				getPluginRoots: () => listXcshPluginRoots(os.homedir(), cwd).then(r => r.roots),
-				// Classification follows explicit session relocation events, not command-local `cd` and not the
-				// process cwd. Model bash calls reset to this session root on every invocation (#2724).
-				fleetDeps: { cwd: createLiveCwdGetter(cwd, eventBus) },
-			}),
-		);
+		const identityResources = new InternalDocsProtocolHandler({
+			personProfileService: profileService,
+			machineProfileService: deviceService,
+			getContextStatus: () => {
+				try {
+					return contextServiceRef.getStatus() ?? null;
+				} catch {
+					// ContextService.instance throws if not initialized; ignore.
+					return null;
+				}
+			},
+			// Read live rather than captured, for the same reason as the model: `--no-sandbox` and
+			// `sandbox.enabled` are per-session, so the answer must reflect this session (#2554).
+			getContainment: () => {
+				const fence = getTenantFilesystemFence?.() ?? resolveSessionFence(process.cwd(), settings);
+				return containmentStatus(fence !== undefined, process.platform, undefined, fence);
+			},
+			// Read live rather than captured: `session.model` is a read-through to agent state, so a
+			// mid-session Ctrl+P switch shows up on the next xcsh://about read (#2459).
+			getActiveModel: () =>
+				buildActiveModelSnapshot({
+					model: session?.model,
+					resolutionSource: session?.modelResolutionSource ?? "config",
+					roles: {
+						smol: settings.getModelRole("smol"),
+						slow: settings.getModelRole("slow"),
+						plan: settings.getModelRole("plan"),
+					},
+				}),
+			getPluginRoots: () => listXcshPluginRoots(os.homedir(), cwd).then(r => r.roots),
+			// Classification follows explicit session relocation events, not command-local `cd` and not the
+			// process cwd. Model bash calls reset to this session root on every invocation (#2724).
+			fleetDeps: { cwd: createLiveCwdGetter(cwd, eventBus) },
+		});
+		internalRouter.register(identityResources);
 		internalRouter.register(new JobsProtocolHandler({ getAsyncJobManager: () => asyncJobManager }));
 		toolSession.internalRouter = internalRouter;
 		toolSession.getArtifactsDir = getArtifactsDir;
@@ -2289,6 +2287,8 @@ async function createAgentSessionInternal(
 
 		session = new AgentSession({
 			contextService: contextServiceRef,
+			identityResources,
+			personProfileService: profileService,
 			cancelXcshRead: xcshApi?.cancelRead.bind(xcshApi),
 			cancelXcshMutationReview: xcshApi?.cancelMutationReview.bind(xcshApi),
 			taskDepth,
@@ -2612,23 +2612,36 @@ async function createAgentSessionInternal(
 			);
 
 			logger.time("createAgentSession:return");
-			if (options.profileDiscovery) {
-				let restoringPlan = sessionManager.buildSessionContext().mode === "plan";
-				const builder = new ProfileBuilder(
-					profileService,
-					deviceService,
-					() => {
-						const plan = session.getPlanModeState();
-						if (restoringPlan && (plan || sessionManager.buildSessionContext().mode !== "plan"))
-							restoringPlan = false;
-						return !restoringPlan && !session.isDisposing && !plan?.enabled;
-					},
-					() => logger.warn("Background profile discovery unavailable"),
-				);
-				builder.start();
-				session.addBeforeDisposeHook(() => builder.dispose());
-			}
 		};
+		const startProfileDiscovery = () => {
+			if (!options.profileDiscovery || session.isDisposing || workspace || taskDepth > 0) return;
+			let restoringPlan = sessionManager.buildSessionContext().mode === "plan";
+			const builder = new ProfileBuilder(
+				profileService,
+				deviceService,
+				() => {
+					const plan = session.getPlanModeState();
+					if (restoringPlan && (plan || sessionManager.buildSessionContext().mode !== "plan"))
+						restoringPlan = false;
+					return (
+						!restoringPlan &&
+						!session.isDisposing &&
+						!session.isSessionChanging &&
+						!plan?.enabled &&
+						!isRemoteAsk(settings)
+					);
+				},
+				() => logger.warn("Background profile discovery unavailable"),
+			);
+			builder.start();
+			session.addBeforeDisposeHook(() => builder.dispose());
+		};
+		if (options.inputReady) {
+			void options.inputReady.then(startProfileDiscovery, () => {});
+		} else {
+			queueMicrotask(startProfileDiscovery);
+		}
+
 		if (options.inputReady)
 			void options.inputReady
 				.then(startBackgroundWork)

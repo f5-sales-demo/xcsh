@@ -93,7 +93,7 @@ async function waitFor<T>(
 	throw new Error(`Timed out waiting for ${label}`);
 }
 
-function terminalSession(profile: Profile, flags: string[], resume?: string[], useSessionDir = true) {
+function applicationArgs(profile: Profile, flags: string[], resume?: string[], useSessionDir = true) {
 	const args = executable ? [executable] : profile.args.slice(0, 2);
 	const common = profile.args.slice(2);
 	if (flags.includes("--tools")) common.splice(common.indexOf("--no-tools"), 1);
@@ -102,7 +102,11 @@ function terminalSession(profile: Profile, flags: string[], resume?: string[], u
 		const sessionDir = common.indexOf("--session-dir");
 		common.splice(sessionDir, 2);
 	}
-	args.push(...common, ...flags);
+	return [...args, ...common, ...flags];
+}
+
+function terminalSession(profile: Profile, flags: string[], resume?: string[], useSessionDir = true) {
+	const args = applicationArgs(profile, flags, resume, useSessionDir);
 	const command = ["env", "-i", ...Object.entries(profile.env).map(([k, v]) => `${k}=${v}`), ...args]
 		.map(quote)
 		.join(" ");
@@ -257,7 +261,12 @@ function herdrSession(profile: Profile, command: string) {
 }
 
 async function journals(root: string) {
-	const result: { file: string; header: SessionHeader; state: ContextChangeEntry | undefined }[] = [];
+	const result: {
+		file: string;
+		header: SessionHeader;
+		state: ContextChangeEntry | undefined;
+		entries: FileEntry[];
+	}[] = [];
 	for (const file of (await readdir(root, { recursive: true })).sort()) {
 		if (!file.endsWith(".jsonl")) continue;
 		const source = await readFile(join(root, file), "utf8");
@@ -270,7 +279,7 @@ async function journals(root: string) {
 		const header = entries[0];
 		if (header?.type !== "session") continue;
 		const state = entries.findLast((entry): entry is ContextChangeEntry => entry.type === "context_change");
-		result.push({ file, header, state });
+		result.push({ file, header, state, entries });
 	}
 	return result;
 }
@@ -578,6 +587,33 @@ async function configureLiteLLM(fixture: Fixture, profile: Profile) {
 async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 	fixture.options.consoleRouting = true;
 	fixture.options.familyCatalog = true;
+	const printQuestion = "Read xcsh://console/http-load-balancer";
+	const firstRead = fixture.requests.length;
+	const firstModel = fixture.modelRequests.length;
+	const printed = Bun.spawn(
+		applicationArgs(profile, ["--print", printQuestion, "Show Console fields for spec.domains"]),
+		{
+			cwd: profile.cwd,
+			env: profile.env,
+			stdin: "ignore",
+			stdout: "pipe",
+			stderr: "pipe",
+			timeout: 25_000,
+		},
+	);
+	const [stdout, stderr, exit] = await Promise.all([
+		new Response(printed.stdout).text(),
+		new Response(printed.stderr).text(),
+		printed.exited,
+	]);
+	assert.equal(exit, 0, stderr);
+	assert.match(stdout, /^# HTTP Load Balancers\b/m, "Print mode must emit the local Markdown document");
+	assert.match(stdout, /array<string>/, "Print mode must emit the subsequent field lookup");
+	assert.deepEqual(fixture.requests.slice(firstRead), [], "Catalog print must work without any XC context or request");
+	assert.equal(fixture.modelRequests.slice(firstModel).filter(call => call.method === "POST").length, 0);
+	console.log("PASS Console URI in print mode without a model");
+	receipts.push({ name: "Console URI in print mode without a model", reads: 0, writes: 0, modelRequests: 0 });
+
 	profile.env[CONTEXT_HANDOFF_ENV] = serializeContextHandoff({
 		selection: {
 			profileId: profileIds.delegated,
@@ -587,8 +623,10 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 		},
 		suppressInherited: true,
 	});
+
 	await configureLiteLLM(fixture, profile);
 	const app = terminalSession(profile, []);
+	let managed = false;
 	async function turn(
 		name: string,
 		question: string,
@@ -596,31 +634,71 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 		expected: [string, string][],
 		modelRequests = 0,
 	) {
+		const previous = new Set(
+			(await journals(profile.root)).flatMap(({ entries }) =>
+				entries.flatMap(entry => ("id" in entry ? [entry.id] : [])),
+			),
+		);
 		const network = fixture.requests.length;
 		const inference = fixture.modelRequests.length;
 		await app.command(question);
-		await app.wait(
-			name,
-			view =>
-				fixture.requests.slice(network).filter(call => call.method === "GET").length >= expected.length &&
-				fixture.modelRequests.slice(inference).filter(call => call.method === "POST").length >= modelRequests &&
-				view.replace(/\s+/g, " ").includes(rendered),
-		);
+		await waitFor(async () => {
+			for (const journal of await journals(profile.root)) {
+				const user = journal.entries.find(
+					entry =>
+						entry.type === "message" &&
+						entry.message.role === "user" &&
+						entry.message.content === question &&
+						!previous.has(entry.id),
+				);
+				if (!user || !("id" in user)) continue;
+				const answer = journal.entries.find((entry, index) => {
+					if (
+						entry.type !== "custom_message" ||
+						!entry.display ||
+						(entry.customType !== "xcsh-console" && entry.customType !== "xcsh-inventory")
+					)
+						return false;
+					let parent = entry.parentId;
+					// Local turns may journal bookkeeping between the user message and display result.
+					for (let i = index - 1; i >= 0; i--) {
+						const previous = journal.entries[i]!;
+						if (!("id" in previous) || previous.id !== parent) continue;
+						if (previous.type !== "custom") return previous.id === user.id;
+						parent = previous.parentId;
+					}
+					return false;
+				});
+				if (answer?.type !== "custom_message") continue;
+				const output = answer.content || JSON.stringify(answer.details);
+				assert.equal(typeof output, "string", name);
+				assert(String(output).replace(/\s+/g, " ").includes(rendered), name + " journal result");
+				assert.equal(journal.header.contextBinding?.profileId, profileIds.delegated, name);
+				assert.deepEqual(
+					journal.header.contextBinding?.tenant,
+					managed ? { kind: "managed", tenantId: "alpha-id" } : { kind: "operating" },
+					name,
+				);
+				assert.equal(journal.state?.namespace, managed ? "app-common" : "default", name);
+				return true;
+			}
+		}, name + " committed result");
+		await app.wait(name, view => view.replace(/\s+/g, " ").includes(rendered));
 		const calls = fixture.requests.slice(network);
 		const reads = calls.filter(call => call.method === "GET");
 		const writes = calls.filter(call => call.method !== "GET" && call.method !== "HEAD");
 		const models = fixture.modelRequests.slice(inference).filter(call => call.method === "POST");
 		assert.deepEqual(writes, [], name);
 		assert.deepEqual(
-			reads.map(({ route, path }) => [route, path]),
-			expected,
+			reads.map(({ route, path, credential }) => [route, path, credential]),
+			expected.map(([route, path]) => [route, path, "delegated"]),
 			name,
 		);
 		assert.equal(models.length, modelRequests, name);
 		if (modelRequests)
 			assert.deepEqual(
-				models.map(({ model }) => model),
-				["gpt-6-luna"],
+				models.map(({ model, context, question }) => [model, context, question]),
+				[["gpt-6-luna", managed ? "managed" : "management", question]],
 				name,
 			);
 		receipts.push({ name, reads: reads.length, writes: writes.length, modelRequests });
@@ -650,21 +728,43 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 		await app.command("/namespace use app-common");
 		await app.wait("alpha:app-common");
 		fixture.options.invalidConsoleClassification = false;
+		managed = true;
 		await turn("Managed list", "List HTTP load balancers in namespace app-common", "alpha-fixture-web", [
 			["alpha", NAMESPACE_PATH + "/app-common"],
 			["alpha", "/api/config/namespaces/app-common/http_loadbalancers"],
 			["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-fixture-web"],
 		]);
+		fixture.options.consoleRowSuffix = "utility-web";
 		await turn(
 			"Managed utility fallback",
 			"Which HTTP load balancers are visible here?",
-			"alpha-fixture-web",
+			"alpha-utility-web",
 			[
 				["alpha", NAMESPACE_PATH + "/app-common"],
 				["alpha", "/api/config/namespaces/app-common/http_loadbalancers"],
-				["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-fixture-web"],
+				["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-utility-web"],
 			],
 			1,
+		);
+		fixture.options.consoleRowSuffix = "detail-web";
+		await turn(
+			"Managed named detail",
+			"Inspect HTTP load balancer alpha-detail-web in namespace app-common",
+			"alpha-detail-web",
+			[
+				["alpha", NAMESPACE_PATH + "/app-common"],
+				["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-detail-web"],
+			],
+		);
+		fixture.options.deniedConsoleDetail = true;
+		await turn(
+			"Managed denied detail",
+			"Inspect HTTP load balancer alpha-detail-web in namespace app-common",
+			"access was denied",
+			[
+				["alpha", NAMESPACE_PATH + "/app-common"],
+				["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-detail-web"],
+			],
 		);
 		await turn(
 			"Managed scope conflict",

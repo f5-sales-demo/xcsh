@@ -1,6 +1,8 @@
 import type { ConsoleCollection } from "./console-link-types";
 import type { ConsoleMatch, ConsoleQuery } from "./console-links";
 
+export const CONSOLE_TRANSCRIPT = "xcsh-console";
+
 type ConsoleQuestion = { uri: string } | { query: ConsoleQuery } | { inventory: ConsoleQuery } | { message: string };
 
 const collectionNames: Record<string, ConsoleCollection> = {

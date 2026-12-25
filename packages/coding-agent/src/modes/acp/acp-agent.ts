@@ -40,6 +40,7 @@ import { projectDocumentationTranscript } from "../../internal-urls/public-citat
 import { listMediaDescriptors, readMediaAssetChunk } from "../../media/transport";
 import { theme } from "../../modes/theme/theme";
 import type { AgentSession, AgentSessionEvent } from "../../session/agent-session";
+import { localIdentityAnswer } from "../../session/local-identity";
 import {
 	SessionManager,
 	type SessionInfo as StoredSessionInfo,
@@ -318,8 +319,16 @@ export class AcpAgent {
 			reject: pendingPrompt.reject,
 		};
 
+		let localNotification: Promise<void> | undefined;
 		record.promptTurn.unsubscribe = record.session.subscribe(event => {
-			void this.#handlePromptEvent(record, event);
+			if (localIdentityAnswer(event) !== undefined) {
+				localNotification = this.#handlePromptEvent(record, event);
+				void localNotification.catch(error => this.#finishPrompt(record, undefined, error));
+			} else if (event.type === "agent_end" && localNotification) {
+				void localNotification
+					.then(() => this.#handlePromptEvent(record, event))
+					.catch(error => this.#finishPrompt(record, undefined, error));
+			} else void this.#handlePromptEvent(record, event);
 		});
 
 		record.session.prompt(converted.text, { images: converted.images }).catch((error: unknown) => {
