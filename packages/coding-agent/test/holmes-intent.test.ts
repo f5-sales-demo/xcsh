@@ -1368,6 +1368,7 @@ const contextUsageFixture = async (
 	family: "litellm/openai" | "openai-codex/openai",
 	api: "openai-responses" | "openai-completions" | "openai-codex-responses",
 	maintenance = true,
+	toolNames: string[] = [],
 ) => {
 	const cwd = await mkdtemp(join(tmpdir(), "xcsh-family-context-"));
 	const auth = await AuthStorage.create(":memory:");
@@ -1399,7 +1400,7 @@ const contextUsageFixture = async (
 			skills: [],
 			promptTemplates: [],
 			slashCommands: [],
-			toolNames: [],
+			toolNames,
 			settings: Settings.isolated({
 				"compaction.enabled": maintenance,
 				"compaction.remoteEnabled": false,
@@ -1456,6 +1457,47 @@ function fixtureStream(message: AssistantMessage): AssistantMessageEventStream {
 	else stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
 	return stream;
 }
+
+test("shared session routes an ordinary installed capability on the committed utility tier", async () => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["bash"]);
+	try {
+		const { session, tiers, manager } = fixture;
+		const question = "Show the local Git commit history";
+		const packetModels: string[] = [];
+		session.agent.streamFn = (model, context) => {
+			if (context.systemPrompt?.includes("Select registered capabilities")) {
+				packetModels.push(model.id);
+				expect(JSON.stringify(context.messages)).toContain("native:bash");
+				return fixtureStream(
+					fixtureReply(model, [
+						{
+							type: "text",
+							text: JSON.stringify({
+								operations: [{ id: "native:bash", evidence: question }],
+							}),
+						},
+					]),
+				);
+			}
+			expect(JSON.stringify(context.messages)).toContain(
+				"The current request matched these registered capabilities",
+			);
+			expect(JSON.stringify(context.messages)).toContain('{"kind":"tool","name":"bash"}'.replaceAll('"', '\\"'));
+			return fixtureStream(fixtureReply(model, [{ type: "text", text: "Fixture answer." }]));
+		};
+		await session.prompt(question);
+		expect(packetModels).toEqual([tiers.utility.id]);
+		expect(manager.getBranch()).toContainEqual(
+			expect.objectContaining({
+				type: "custom",
+				customType: "capability_route",
+				data: { candidates: ["native:bash"] },
+			}),
+		);
+	} finally {
+		await fixture.close();
+	}
+});
 
 test("context usage deduplicates shared answer assignments and follows Plan Mode", async () => {
 	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false);

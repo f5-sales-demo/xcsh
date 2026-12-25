@@ -241,6 +241,7 @@ export async function preparePluginInstall(
 export async function executePluginInstall(
 	manager: MarketplaceManager,
 	target: PreparedPluginInstall["target"],
+	assertCurrent?: () => void,
 ): Promise<void> {
 	const refresh = await manager.refreshMarketplaces([target.marketplace]);
 	if (refresh.failed.includes(target.marketplace))
@@ -252,6 +253,7 @@ export async function executePluginInstall(
 		target.dependencyPlanRevision
 	)
 		throw new StaleActionReviewError();
+	assertCurrent?.();
 	await manager.installPlugin(target.name, target.marketplace, { force: target.force, scope: target.scope });
 }
 

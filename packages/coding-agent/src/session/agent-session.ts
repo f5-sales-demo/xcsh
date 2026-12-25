@@ -179,6 +179,7 @@ import {
 import { expandPromptTemplate, type PromptTemplate } from "../config/prompt-templates";
 import type { Settings, SkillsSettings } from "../config/settings";
 import { type ContextProfile, ContextProfileCollector } from "../context/profile";
+import { getXcshPluginCacheGeneration, type XcshPluginRoot } from "../discovery/helpers";
 import { normalizeDiff, normalizeToLF, ParseError, previewPatch, stripBom } from "../edit";
 import { type BashResult, executeBash as executeBashCommand } from "../exec/bash-executor";
 import { exportSessionToHtml } from "../export/html";
@@ -206,6 +207,7 @@ import type {
 import type { CompactOptions, ContextRouteUsage, ContextUsage } from "../extensibility/extensions/types";
 import { ExtensionToolWrapper, wrapRegisteredTools } from "../extensibility/extensions/wrapper";
 import type { HookCommandContext } from "../extensibility/hooks/types";
+import type { MarketplaceManager } from "../extensibility/plugins/marketplace";
 import type { Skill, SkillWarning } from "../extensibility/skills";
 import { expandSlashCommand, type FileSlashCommand } from "../extensibility/slash-commands";
 import {
@@ -234,12 +236,23 @@ import { executeOneShotPython } from "../ipy/one-shot";
 import { getCurrentThemeName, theme } from "../modes/theme/theme";
 import type { PlanModeState } from "../plan-mode/state";
 import autoHandoffThresholdFocusPrompt from "../prompts/system/auto-handoff-threshold-focus.md" with { type: "text" };
+import capabilityClassificationPrompt from "../prompts/system/capability-classification.md" with { type: "text" };
+import capabilityRoutePrompt from "../prompts/system/capability-route.md" with { type: "text" };
 import defaultModePrompt from "../prompts/system/default-mode-active.md" with { type: "text" };
 import handoffDocumentPrompt from "../prompts/system/handoff-document.md" with { type: "text" };
 import planModeActivePrompt from "../prompts/system/plan-mode-active.md" with { type: "text" };
 import terraformPreflightPrompt from "../prompts/system/terraform-preflight.md" with { type: "text" };
 import ttsrInterruptTemplate from "../prompts/system/ttsr-interrupt.md" with { type: "text" };
 import { recordRoutingBenchmark } from "../routing/benchmark-trace";
+import {
+	type CapabilityCandidate,
+	type CapabilityReference,
+	capabilityInstallScope,
+	capabilityPromptEligible,
+	isRestrictedCapabilityRequest,
+	retrieveCapabilities,
+	validateCapabilitySelection,
+} from "../routing/capability-classification";
 import {
 	evaluateHolmesIntent,
 	HOLMES_INTENT_CONTEXT,
@@ -284,6 +297,8 @@ import {
 	validateModelFamily,
 } from "../routing/model-families";
 import { ModelFamilyReviewError } from "../routing/model-family-registry";
+import { nativeClassifications } from "../routing/native-classifications";
+import { loadPluginClassifications, ownsPluginCapability } from "../routing/plugin-classifications";
 import {
 	resolveSupportList,
 	SUPPORT_LIST_CLASSIFIER_PROMPT,
@@ -318,6 +333,7 @@ import {
 	PLAN_ACTIONS,
 	type PlanAction,
 } from "../shared-interactions/conversation-plan";
+import type { InteractivePluginInstallRequest } from "../slash-commands/builtin-registry";
 import { resolveThinkingLevelForModel, toReasoningEffort } from "../thinking";
 import type { ActiveHumanInput, ToolSession } from "../tools";
 import { wrapAsyncTool } from "../tools/async-tool";
@@ -785,6 +801,13 @@ export function powerAssertionOptions(mode: "off" | "idle" | "display" | "system
 	};
 }
 
+interface PendingCapabilityChoice {
+	isCurrent: () => boolean;
+	userTimestamp: number;
+	question: string;
+	choices: ReadonlyMap<string, CapabilityCandidate>;
+}
+
 export class AgentSession {
 	#pendingReviewedBranchCompletion:
 		| {
@@ -947,6 +970,12 @@ export class AgentSession {
 	#terraformPreflightControllers = new Set<AbortController>();
 	#holmesIntentControllers = new Set<AbortController>();
 	#toolSelectionRevision = 0;
+	#pendingCapabilityChoice?: PendingCapabilityChoice;
+	#pluginInstallReviewer?: (
+		manager: MarketplaceManager,
+		request: InteractivePluginInstallRequest,
+	) => Promise<string | undefined>;
+
 	#baseSystemPrompt: string;
 	#discoverableTools = new Map<string, DiscoverableTool>();
 	#discoverableToolSearchIndex: DiscoverableToolSearchIndex | null = null;
@@ -4214,6 +4243,12 @@ export class AgentSession {
 		this.agent.setSystemPrompt(rebuiltPrompt);
 	}
 
+	setPluginInstallReviewer(
+		reviewer: (manager: MarketplaceManager, request: InteractivePluginInstallRequest) => Promise<string | undefined>,
+	): void {
+		this.#pluginInstallReviewer = reviewer;
+	}
+
 	/** Replace extension-owned tools after plugin installation, upgrade, disablement, or removal. */
 	async refreshExtensionTools(): Promise<void> {
 		if (!this.#extensionRunner) return;
@@ -5981,6 +6016,8 @@ export class AgentSession {
 			if (!this.#isPromptCurrent(generation)) return;
 			const pendingHolmes = this.#pendingHolmesClarification;
 			this.#pendingHolmesClarification = undefined;
+			const pendingCapability = this.#pendingCapabilityChoice;
+			this.#pendingCapabilityChoice = undefined;
 			const execution = currentContextExecution();
 			const xcContext = classifyXcContext(execution);
 			const scopeIntent = rawHumanQuestion
@@ -6255,6 +6292,33 @@ export class AgentSession {
 						)
 					: undefined;
 			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
+			const capabilityRoute =
+				message.role === "user" &&
+				humanQuestion &&
+				!holmes &&
+				!nativeCall &&
+				!evidenceOnly &&
+				!tlsReviewRequested &&
+				!options?.beforeAdmission &&
+				!options?.prependMessages?.length &&
+				!this.#planModeState?.enabled &&
+				committed
+					? await this.#prepareCapabilityRoute(
+							humanQuestion,
+							message.timestamp,
+							generation,
+							committed.models.utility,
+							pendingCapability,
+							options?.signal,
+						)
+					: undefined;
+			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
+			if (message.role === "user" && capabilityRoute?.message) {
+				await this.#publishLocalTurn(message, inventoryMessage(capabilityRoute.message, {}));
+				this.#turnPhase.settle("stop");
+				settled = true;
+				return;
+			}
 			if (family && committed) {
 				const hasImages =
 					!!options?.images?.length ||
@@ -6491,6 +6555,19 @@ export class AgentSession {
 					timestamp: Date.now(),
 				});
 			}
+			if (capabilityRoute?.hints) {
+				if (!capabilityRoute.isCurrent())
+					throw new Error("The active context or capability changed. Resubmit the request.");
+				messages.push({
+					role: "custom",
+					customType: "capability-route",
+					contextOnly: true,
+					display: false,
+					attribution: "agent",
+					content: prompt.render(capabilityRoutePrompt, { capabilities: JSON.stringify(capabilityRoute.hints) }),
+					timestamp: Date.now(),
+				});
+			}
 			messages.push(message);
 
 			const directive = `prepared-tool-${phaseTurnId}`;
@@ -6592,11 +6669,15 @@ export class AgentSession {
 					this.#promptAgentWithIdleRetry(
 						messages,
 						agentPromptOptions,
-						options?.beforeAdmission
+						options?.beforeAdmission || capabilityRoute?.hints
 							? () => {
-									if (!this.#isPromptCurrent(generation))
-										throw new Error("Plan implementation was superseded.");
-									options.beforeAdmission?.();
+									if (capabilityRoute?.hints && !capabilityRoute.isCurrent())
+										throw new Error("The active context or capability changed. Resubmit the request.");
+									if (options?.beforeAdmission) {
+										if (!this.#isPromptCurrent(generation))
+											throw new Error("Plan implementation was superseded.");
+										options.beforeAdmission();
+									}
 								}
 							: undefined,
 					),
@@ -6765,7 +6846,8 @@ export class AgentSession {
 		if (
 			!messages.some(
 				message =>
-					(message.role === "custom" && message.customType === HOLMES_INTENT_CONTEXT) ||
+					(message.role === "custom" &&
+						(message.customType === HOLMES_INTENT_CONTEXT || message.customType === "capability-route")) ||
 					(message.role === "toolResult" && message.toolCallId.startsWith("call_holmes_")),
 			)
 		)
@@ -6806,7 +6888,10 @@ export class AgentSession {
 		});
 		const projected: AgentMessage[] = [];
 		for (const [index, message] of messages.entries()) {
-			if (message.role === "custom" && message.customType === HOLMES_INTENT_CONTEXT) {
+			if (
+				message.role === "custom" &&
+				(message.customType === HOLMES_INTENT_CONTEXT || message.customType === "capability-route")
+			) {
 				if (index > previous && index < question) projected.push(message);
 				continue;
 			}
@@ -6870,7 +6955,7 @@ export class AgentSession {
 			systemPrompt: string;
 			input: string;
 			timeoutMs: number;
-			kind?: "xcsh_iam_classifier" | "xcsh_support_list_classifier";
+			kind?: "xcsh_iam_classifier" | "xcsh_support_list_classifier" | "capability_classifier";
 			authorize: (model: Model) => Promise<{ apiKey?: string; project?: string }>;
 			onResponse?: (response: AssistantMessage) => void;
 		},
@@ -6933,6 +7018,224 @@ export class AgentSession {
 		} catch {
 			return undefined;
 		}
+	}
+
+	#pluginCapabilityReferences(root: XcshPluginRoot, available: ReadonlySet<string>): CapabilityReference[] {
+		const runner = this.#extensionRunner;
+		return [
+			...(runner?.getAllRegisteredTools() ?? []).flatMap(tool =>
+				ownsPluginCapability(root, tool.extensionPath) && available.has(tool.definition.name)
+					? [{ kind: "tool" as const, name: tool.definition.name }]
+					: [],
+			),
+			...(runner?.getAllRegisteredIntegrations(root.path) ?? []).map(handle => ({
+				kind: "integration" as const,
+				name: handle.id,
+			})),
+			...(runner?.getRegisteredCommandEntries() ?? []).flatMap(entry =>
+				!entry.shadowed && ownsPluginCapability(root, entry.extensionPath)
+					? [{ kind: "command" as const, name: entry.command.name }]
+					: [],
+			),
+			...this.#slashCommands.flatMap(command =>
+				command._source?.path && ownsPluginCapability(root, command._source.path)
+					? [{ kind: "command" as const, name: command.name }]
+					: [],
+			),
+			...this.skills.flatMap(skill =>
+				ownsPluginCapability(root, skill.filePath) ? [{ kind: "skill" as const, name: skill.name }] : [],
+			),
+		];
+	}
+
+	async #prepareCapabilityRoute(
+		reply: string,
+		userTimestamp: number,
+		generation: number,
+		utility: Model,
+		pending: PendingCapabilityChoice | undefined,
+		signal?: AbortSignal,
+	): Promise<{ isCurrent: () => boolean; hints?: CapabilityReference[]; message?: string } | undefined> {
+		const sessionId = this.sessionId;
+		const cwd = this.sessionManager.getCwd();
+		const execution = captureXcshToolExecution(this.settings);
+		let toolsRevision = this.#toolSelectionRevision;
+		const modelRevision = this.#modelChangeRevision;
+		const pluginsRevision = getXcshPluginCacheGeneration();
+		const isScopeCurrent = () =>
+			this.#isPromptCurrent(generation) &&
+			!signal?.aborted &&
+			this.sessionId === sessionId &&
+			this.sessionManager.getCwd() === cwd &&
+			isDeepStrictEqual(captureNextContextExecution(this.settings), execution);
+		const isCurrent = () =>
+			isScopeCurrent() &&
+			this.#modelChangeRevision === modelRevision &&
+			this.#toolSelectionRevision === toolsRevision &&
+			getXcshPluginCacheGeneration() === pluginsRevision;
+		const choiceName = /^(?:use\s+)?([a-z0-9_.-]+@[a-z0-9_.-]+)[.!?]?$/i.exec(reply.trim())?.[1];
+		const choice = choiceName && pending?.choices.get(choiceName);
+		const previousUser = this.agent.state.messages.findLast(message => message.role === "user");
+		const continuation =
+			choice && pending?.isCurrent() && previousUser?.timestamp === pending.userTimestamp ? choice : undefined;
+		if (choice && !continuation)
+			return { isCurrent, message: "The plugin selection expired. Resubmit the original request." };
+		const question = continuation && pending ? pending.question : reply;
+		if (isRestrictedCapabilityRequest(question)) {
+			return { isCurrent, message: "I can help review existing defensive findings or configuration evidence." };
+		}
+		if (!capabilityPromptEligible(question) || this.#taskDepth > 0) return;
+		const available = new Set([...this.getActiveToolNames(), ...this.getDiscoverableTools().map(tool => tool.name)]);
+		if (!available.size) return;
+		const native: CapabilityCandidate[] = Object.entries(nativeClassifications).flatMap(([name, entry]) =>
+			entry && available.has(name) && !this.#extensionToolNames.has(name)
+				? [{ id: `native:${name}`, intent: entry[0], anchors: entry.slice(1), nativeTool: name }]
+				: [],
+		);
+		const catalog = await loadPluginClassifications(
+			cwd,
+			root => this.#pluginCapabilityReferences(root, available),
+			signal,
+		).catch(error => {
+			if (!signal?.aborted) logger.warn("Marketplace classification catalog unavailable", { error: String(error) });
+			return undefined;
+		});
+		const candidates = retrieveCapabilities(question, [...native, ...(catalog?.candidates ?? [])]);
+		if (!isCurrent() || !candidates.length) return;
+		const raw = continuation
+			? undefined
+			: await this.#classifyHolmesQuestion(question, utility, utility, signal, () => {}, {
+					systemPrompt: prompt.render(capabilityClassificationPrompt, {}),
+					input: JSON.stringify({
+						question,
+						candidates: candidates.map(candidate => ({
+							id: candidate.id,
+							intent: candidate.intent,
+							examples: candidate.examples?.slice(0, 2),
+							state: candidate.plugin?.state,
+							anchors: candidate.anchors.slice(0, 8),
+						})),
+					}),
+					timeoutMs: 6000,
+					kind: "capability_classifier",
+					authorize: model => this.#getRequestAuthorization(model),
+				});
+		const resumed =
+			continuation &&
+			candidates.find(
+				candidate => candidate.id === continuation.id && isDeepStrictEqual(candidate.plugin, continuation.plugin),
+			);
+		if (continuation && !resumed)
+			return { isCurrent, message: "The selected plugin changed. Resubmit the original request." };
+		const selected = resumed ? [resumed] : validateCapabilitySelection(question, candidates, raw);
+		if (!selected) return;
+		if (!isCurrent()) throw new Error("The active context or capability changed. Resubmit the request.");
+		this.sessionManager.appendCustomEntry("capability_route", {
+			candidates: selected.map(candidate => candidate.id),
+		});
+
+		const hints: CapabilityReference[] = [];
+		const unavailable = new Map<string, NonNullable<CapabilityCandidate["plugin"]>>();
+		for (const candidate of selected) {
+			if (candidate.nativeTool) {
+				hints.push({ kind: "tool", name: candidate.nativeTool });
+				continue;
+			}
+			const plugin = candidate.plugin;
+			if (!plugin || !catalog) continue;
+			const id = `${plugin.name}@${plugin.marketplace}`;
+			const root = catalog.roots.get(id);
+			if (!root || plugin.state !== "ready") {
+				unavailable.set(id, plugin);
+				continue;
+			}
+			const lifecycle = catalog.lifecycles.get(id);
+			if (lifecycle?.setupRequired) {
+				const handles = (this.#extensionRunner?.getAllRegisteredIntegrations(root.path) ?? []).filter(handle =>
+					lifecycle.integrations.includes(handle.id),
+				);
+				const deadline = AbortSignal.timeout(3000);
+				const cancellation = signal ? AbortSignal.any([signal, deadline]) : deadline;
+				const ready =
+					handles.length > 0 &&
+					(await untilAborted(cancellation, () =>
+						Promise.all(handles.map(handle => handle.get(cancellation))).then(results =>
+							results.every(result => result.state === "ready"),
+						),
+					).catch(() => false));
+				if (!ready) {
+					unavailable.set(id, { ...plugin, state: "setup" });
+					continue;
+				}
+			}
+			const reference =
+				candidate.capability ??
+				this.#pluginCapabilityReferences(root, available).find(
+					reference => reference.kind === "integration" && reference.name === plugin.name,
+				);
+			if (reference) hints.push(reference);
+		}
+		if (!isCurrent()) throw new Error("The active context or capability changed. Resubmit the request.");
+		if (unavailable.size > 0 && catalog) {
+			const scope = capabilityInstallScope(question);
+			if (unavailable.size > 1) {
+				const choices = new Map<string, CapabilityCandidate>();
+				for (const candidate of selected) {
+					const plugin = candidate.plugin;
+					if (!plugin) continue;
+					const id = `${plugin.name}@${plugin.marketplace}`;
+					if (unavailable.has(id)) choices.set(id, candidate);
+				}
+				this.#pendingCapabilityChoice = { isCurrent, userTimestamp, question, choices };
+				return {
+					isCurrent,
+					message: `Which plugin should xcsh use first? Reply with one of: ${[...choices.keys()].join(", ")}.`,
+				};
+			}
+			const [id, plugin] = unavailable.entries().next().value!;
+			const installedScope = plugin.scope === "project" ? "project" : "user";
+			if (plugin.state === "disabled")
+				return {
+					isCurrent,
+					message: `Enable the plugin with /plugins enable --scope ${installedScope} ${id} and retry.`,
+				};
+			if (plugin.state === "incompatible")
+				return { isCurrent, message: `Upgrade xcsh before using ${id}, then retry.` };
+			if (plugin.state === "setup")
+				return {
+					isCurrent,
+					message: `Check readiness with /plugins status ${plugin.name}, or run /plugins setup ${id} --scope ${installedScope} and retry.`,
+				};
+			const command = `xcsh plugin install --scope ${scope} ${id}`;
+			if (!this.#pluginInstallReviewer)
+				return { isCurrent, message: `This operation needs ${id}. Install it with \`${command}\` and retry.` };
+			try {
+				const message = await this.#pluginInstallReviewer(catalog.manager, {
+					name: plugin.name,
+					marketplace: plugin.marketplace,
+					scope,
+					catalogRevision: plugin.revision,
+					isCurrent,
+					isScopeCurrent,
+				});
+				return { isCurrent, message: message ?? `Installation of ${id} was cancelled.` };
+			} catch (error) {
+				return {
+					isCurrent,
+					message: `Installation review for ${id} needs a fresh request. ${error instanceof Error ? error.message : String(error)}`,
+				};
+			}
+		}
+		const discoverable = new Set(this.getDiscoverableTools().map(tool => tool.name));
+		const active = new Set(this.getActiveToolNames());
+		const dormant = hints.filter(
+			hint => hint.kind === "tool" && !active.has(hint.name) && discoverable.has(hint.name),
+		);
+		if (dormant.length) {
+			await this.activateDiscoveredTools(dormant.map(hint => hint.name));
+			toolsRevision = this.#toolSelectionRevision;
+		}
+		return hints.length ? { isCurrent, hints } : undefined;
 	}
 
 	async #prepareHolmesIntent(

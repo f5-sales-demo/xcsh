@@ -1,0 +1,2 @@
+The current request matched these registered capabilities: {{{capabilities}}}.
+Use the existing tool discovery, permissions and review flow for the requested operation. Use only the active workspace and connection. Tool names identify capabilities and do not supply arguments. For a skill, use its normal discovery and loading path. If an operation requires a command the current tools cannot invoke, give the user the registered slash command and wait for their input.
