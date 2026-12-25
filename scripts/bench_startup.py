@@ -277,6 +277,7 @@ def replay(binary: Path, delay: int, root: Path, server: FixtureServer) -> dict:
             b"#!/usr/bin/env python3\n# Owned by xcsh prototype workflow\n"
         ):
             command.insert(0, sys.executable)
+    slave: int | None
     master, slave = pty.openpty()
     proc = None
     try:
@@ -285,6 +286,8 @@ def replay(binary: Path, delay: int, root: Path, server: FixtureServer) -> dict:
         attrs[3] &= ~termios.ECHO
         termios.tcsetattr(slave, termios.TCSANOW, attrs)
         start = time.monotonic()
+        # Popen.__exit__ waits without a deadline. stop_replay closes the PTY and bounds that wait.
+        # pylint: disable-next=consider-using-with
         proc = subprocess.Popen(  # noqa: S603 - caller selects the exact executable under test
             command,
             cwd=root,
