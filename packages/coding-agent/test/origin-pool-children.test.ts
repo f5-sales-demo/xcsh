@@ -177,7 +177,7 @@ test("renders verified children, configuration and site status together", async 
 	expect(report.match(/192\.0\.2\.4/g)).toHaveLength(1);
 	expect(report).toContain("1 failing · 2 passing");
 	expect(report).toContain("| Passing | example-site, example-site-b |");
-	expect(report).toContain("| Failing | example-site-c |");
+	expect(report).toMatch(/\| Failing \| \*\*Health check timed out[^\n]+example-site-c/);
 	expect(report.match(/example-site-c/g)).toHaveLength(1);
 	expect(report).toContain("example-check");
 	expect(report.match(/Health check timed out/g)).toHaveLength(1);
@@ -246,7 +246,7 @@ test("keeps mixed, stale and missing health check results distinct by site", asy
 	const report = await read();
 	expect(report).toContain("Health checks by site");
 	expect(report).toContain("| Conflicting results · Failing / Passing | example-site |");
-	expect(report).toContain("| Failing | example-site-c |");
+	expect(report).toMatch(/\| Failing \| \*\*Health check timed out[^\n]+example-site-c/);
 	expect(report).toContain("| Passing | example-site-b |");
 	expect(report).toContain("| No result | example-missing |");
 	expect(report).toContain("| Stale | example-stale | Last reported Passing |");
@@ -303,6 +303,6 @@ test("reads probe settings only for a currently failing check", async () => {
 	const { gets, read } = fixture({ allPassing: true });
 	const report = await read();
 	expect(report).toContain("Passing (3)");
-	expect(report).not.toContain("Diagnostic");
+	expect(report).not.toContain("Probe setting");
 	expect(gets.some(path => path.startsWith("healthchecks/"))).toBeFalse();
 });

@@ -324,7 +324,7 @@ function failureDetails(check: Fields, text: ReturnType<typeof projectText>) {
 			? "Health check timed out"
 			: text(check.health_status_failure_details);
 	if (detail && reason?.toLowerCase() === detail.toLowerCase()) return detail;
-	return [reason, detail].filter(Boolean).join(" · ") || undefined;
+	return [detail, reason].filter(Boolean).join(" · ") || undefined;
 }
 
 function checkResult(value: string | undefined) {
@@ -549,10 +549,8 @@ function healthChecksBySite(
 				a.label.localeCompare(b.label) ||
 				a.reason.localeCompare(b.reason),
 		);
-		const failureReasons = new Set(ordered.flatMap(group => (group.label === "Failing" ? [group.reason] : [])));
-		const commonFailure = failureReasons.size === 1 ? [...failureReasons][0] : undefined;
-		const showReason = (group: (typeof ordered)[number]) =>
-			group.label !== "Failing" || !commonFailure ? group.reason : "";
+		const hasInlineFailure = ordered.some(group => group.label === "Failing" && group.reason);
+		const showReason = (group: (typeof ordered)[number]) => (group.label === "Failing" ? "" : group.reason);
 		const hasReason = ordered.some(showReason);
 		const uniform = ordered.length === 1 && !limited && rows.every(row => row.site);
 		listsSites ||= !uniform;
@@ -569,14 +567,17 @@ function healthChecksBySite(
 		return join([
 			`##### ${text(name)}`,
 			summary,
-			valuesTable([["Reported failure", commonFailure], ...(settings.get(name) ?? [])], "Diagnostic", "Value"),
+			valuesTable(settings.get(name) ?? [], "Probe setting", "Value"),
 			table(
-				["Result", "Sites", ...(hasReason ? ["Details"] : [])],
-				ordered.map(group => [
-					uniform ? `${group.label} (${group.sites.length})` : group.label,
-					uniform ? "All reporting sites" : group.sites.sort().join(", "),
-					...(hasReason ? [showReason(group)] : []),
-				]),
+				["Result", hasInlineFailure ? "Sites and failure" : "Sites", ...(hasReason ? ["Details"] : [])],
+				ordered.map(group => {
+					const sites = uniform ? "All reporting sites" : group.sites.sort().join(", ");
+					return [
+						uniform ? `${group.label} (${group.sites.length})` : group.label,
+						group.label === "Failing" && group.reason ? `**${group.reason}** · ${sites}` : sites,
+						...(hasReason ? [showReason(group)] : []),
+					];
+				}),
 			),
 		]);
 	});
