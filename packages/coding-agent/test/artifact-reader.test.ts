@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { parseSgrMouse, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { Settings } from "../src/config/settings";
 import { resolveReaderDestination } from "../src/modes/components/artifact-destination";
 import { ArtifactReader } from "../src/modes/components/artifact-reader";
@@ -212,4 +213,61 @@ test("reuses bound resource tabs and keeps incomplete report rows separate", () 
 	expect(reader.width(88)).toBe(88);
 	switchOwner();
 	expect(reader.available()).toBeFalse();
+});
+
+test("pages hidden tabs and independently closes tabs and hides the reader from its header", () => {
+	const { reader, frame } = setup("/unused");
+	const target = {
+		kind: "resource" as const,
+		context: "bound-context",
+		tenant: "example-corp",
+		resourceType: "/api/config/namespaces/{namespace}/origin_pools",
+		resourceLabel: "Origin Pools",
+		namespace: "demo-app",
+		report: "fixture",
+	};
+	for (const [row, name] of ["one", "two", "three", "four", "five", "six"].entries())
+		reader.openResource({ ...target, name, row });
+
+	const header = () => Bun.stripANSI(frame(114)).split("\n")[0]!;
+	const mouse = (button: number, col: number, release = false) => {
+		const event = parseSgrMouse(`\x1b[<${button};${col + 1};1${release ? "m" : "M"}`)!;
+		reader.routeMouse(event, 0, col);
+	};
+	const column = (line: string, glyph: string, from = 0) => {
+		const index = line.indexOf(glyph, from);
+		expect(index, line).toBeGreaterThanOrEqual(0);
+		return visibleWidth(line.slice(0, index));
+	};
+	const click = (col: number) => {
+		mouse(0, col);
+		mouse(0, col, true);
+	};
+	const lastPage = header();
+	expect(lastPage).toContain("six");
+	const previous = column(lastPage, "‹");
+	mouse(0, previous);
+	expect(header()).toBe(lastPage);
+	mouse(32, previous + 1);
+	mouse(32, previous);
+	mouse(0, previous, true);
+	expect(header()).toBe(lastPage);
+	click(previous);
+	const firstPage = header();
+	expect(firstPage).toContain("four");
+	expect(firstPage).not.toContain("six");
+	click(column(firstPage, "›"));
+	const page = header();
+	expect(page).toContain("five");
+	click(column(page, "×", page.indexOf("five")));
+	expect(header()).not.toContain("five");
+	expect(reader.available()).toBeTrue();
+	click(column(header(), "»"));
+	expect(reader.width(114)).toBe(0);
+	expect(reader.focused).toBeFalse();
+	reader.action("app.artifacts.focus");
+	expect(header()).not.toContain("five");
+	expect(header()).toContain("four");
+	mouse(64, 0);
+	expect(header()).toContain("three");
 });

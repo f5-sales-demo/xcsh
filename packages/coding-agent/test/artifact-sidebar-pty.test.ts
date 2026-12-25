@@ -216,7 +216,17 @@ test.skipIf(process.platform === "win32")(
 					line => line.includes(SHARED_POOL + " · demo-a") && line.includes(SHARED_POOL + " · demo-b"),
 				);
 				expect(tabs?.match(/qa-pool · /g)).toHaveLength(2);
-				send("\x18w");
+				const clickHeader = (line: string, glyph: string, from = 0) => {
+					const offset = line.indexOf(glyph, from);
+					expect(offset).toBeGreaterThanOrEqual(0);
+					const col = visibleWidth(line.slice(0, offset)) + 1;
+					send(`\x1b[<0;${col};1M\x1b[<0;${col};1m`);
+				};
+				clickHeader(rejoined[0]!, "»");
+				await until(frame => has(INVENTORY_HEADING)(frame) && !has(RESOURCE_PLACEHOLDER)(frame));
+				send("\x18s");
+				const restored = await until(has(RESOURCE_PLACEHOLDER));
+				clickHeader(restored[0]!, "×", restored[0]!.indexOf(SHARED_POOL + " · demo-a"));
 				const remaining = await until(
 					frame => has(RESOURCE_PLACEHOLDER)(frame) && !has(SHARED_POOL + " · demo-a")(frame),
 				);

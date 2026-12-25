@@ -101,6 +101,9 @@ interface Tab {
 	hit: number;
 }
 
+type HeaderTarget = { kind: "select" | "close"; tab: Tab } | { kind: "hide"; tab?: never };
+type HeaderControl = HeaderTarget & { start: number; end: number };
+
 function safeDocumentText(text: string): string {
 	return Bun.stripANSI(text)
 		.replace(/\r\n?/g, "\n")
@@ -177,7 +180,9 @@ export class ArtifactReader implements Focusable {
 	#drag?: { col: number; width: number };
 	#search?: Input;
 	#tabFocus = false;
-	#tabSpans: { tab: Tab; start: number; end: number; close: number }[] = [];
+	#headerControls: HeaderControl[] = [];
+	#headerPress?: { control: HeaderControl; col: number; moved: boolean };
+	#headerHover?: number;
 	#links: ReaderLink[] = [];
 	#link?: ReaderLink;
 	#pressed?: ReaderLink;
@@ -213,7 +218,8 @@ export class ArtifactReader implements Focusable {
 		this.#drag = undefined;
 		this.#link = this.#pressed = this.#hover = undefined;
 		this.#links = [];
-		this.#tabSpans = [];
+		this.#headerControls = [];
+		this.#headerPress = this.#headerHover = undefined;
 	}
 
 	open(href: string, from?: DocumentTarget): boolean {
@@ -510,25 +516,54 @@ export class ArtifactReader implements Focusable {
 	}
 
 	#tabsLine(width: number, active: Tab): string {
+		this.#headerControls = [];
+		if (width < 1) return "";
 		let line = "";
 		let cells = 0;
-		this.#tabSpans = [];
-		const index = this.#tabs.indexOf(active);
-		const itemWidth = Math.max(4, Math.min(24, Math.floor(width / Math.min(3, this.#tabs.length))));
-		const capacity = Math.max(1, Math.floor(width / itemWidth));
-		const first = Math.max(0, Math.min(index, this.#tabs.length - capacity));
-		for (const tab of this.#tabs.slice(first, first + capacity)) {
-			const label = this.#tabLabel(tab, itemWidth - 2);
-			const text = label + "× ";
+		const append = (text: string, target: HeaderTarget, accent = false) => {
 			const end = cells + visibleWidth(text);
-			this.#tabSpans.push({ tab, start: cells, end, close: end - 2 });
+			this.#headerControls.push({ ...target, start: cells, end });
+			line += theme.fg(accent ? "accent" : "dim", text);
 			cells = end;
-			line += theme.fg(
-				tab === active ? "accent" : "dim",
-				tab === active && this.#tabFocus ? theme.bold(text) : text,
-			);
+		};
+		const padTo = (column: number) => {
+			line += padding(column - cells);
+			cells = column;
+		};
+		const available = width - Math.min(3, width - 1);
+		const preferred = Math.max(4, Math.min(24, Math.floor(available / Math.min(3, this.#tabs.length))));
+		const gutter = this.#tabs.length * preferred > available && available >= 8 ? 2 : 0;
+		const space = available - 2 * gutter;
+		const itemWidth = Math.min(preferred, space);
+		const capacity = Math.max(1, Math.floor(space / itemWidth));
+		const index = this.#tabs.indexOf(active);
+		const first = Math.max(0, index - capacity + 1);
+		const end = Math.min(first + capacity, this.#tabs.length);
+		const previous = this.#tabs[first - 1];
+		if (gutter && previous) append("‹", { kind: "select", tab: previous });
+		padTo(gutter);
+		for (const tab of this.#tabs.slice(first, end)) {
+			const close = itemWidth > 2;
+			const label = this.#tabLabel(tab, itemWidth - (close ? 2 : 0));
+			append(tab === active && this.#tabFocus ? theme.bold(label) : label, { kind: "select", tab }, tab === active);
+			if (close) {
+				append("×", { kind: "close", tab }, tab === active);
+				padTo(cells + 1);
+			}
 		}
-		return truncateToWidth(line, width);
+		const next = this.#tabs[end];
+		if (gutter && next) {
+			padTo(available - 1);
+			append("›", { kind: "select", tab: next });
+		}
+		if (available < width) {
+			padTo(available);
+			append(width - available === 3 ? " » " : "»", { kind: "hide" });
+		}
+		const hovered = this.#headerControls.find(
+			({ start, end }) => this.#headerHover !== undefined && this.#headerHover >= start && this.#headerHover < end,
+		);
+		return hovered ? highlightTranscript(line, hovered.start, hovered.end, width) : line;
 	}
 
 	render(width: number, height = this.#height): string[] {
@@ -643,8 +678,9 @@ export class ArtifactReader implements Focusable {
 
 	#cycleTab(delta: number): void {
 		const index = this.#tabs.indexOf(this.#active!);
+		const tabFocus = this.#tabFocus;
 		this.#activate(this.#tabs[(index + this.#tabs.length + delta) % this.#tabs.length]!, true);
-		this.#tabFocus = true;
+		this.#tabFocus = tabFocus;
 	}
 
 	handleInput(data: string): void {
@@ -749,11 +785,42 @@ export class ArtifactReader implements Focusable {
 	}
 
 	get hasMouseCapture(): boolean {
-		return !!this.#pressed || !!this.#drag || this.#active?.selection.hasMouseCapture === true;
+		return !!this.#headerPress || !!this.#pressed || !!this.#drag || this.#active?.selection.hasMouseCapture === true;
 	}
 
 	leaveMouse(): void {
-		this.#hover = undefined;
+		this.#hover = this.#headerHover = undefined;
+	}
+
+	#routeHeaderMouse(event: SgrMouseEvent, row: number, col: number): boolean {
+		const hit = row === 0 && this.#headerControls.find(control => col >= control.start && col < control.end);
+		if (event.motion) this.#headerHover = hit && (event.button & 3) === 3 ? col : undefined;
+		const press = this.#headerPress;
+		if (press) {
+			if (event.motion && (row !== 0 || press.col !== col)) press.moved = true;
+			if (event.release) {
+				this.#headerPress = undefined;
+				if (
+					!press.moved &&
+					event.button === 0 &&
+					press.col === col &&
+					hit &&
+					hit.kind === press.control.kind &&
+					hit.tab === press.control.tab
+				) {
+					if (hit.kind === "hide") this.#hide();
+					else if (hit.kind === "close") this.#close(hit.tab);
+					else this.#activate(hit.tab, true);
+				}
+			}
+			return true;
+		}
+		if (row !== 0 || !event.leftClick) return false;
+		if (event.button === 0 && hit) {
+			this.#headerPress = { control: hit, col, moved: false };
+			this.#pressed = undefined;
+		}
+		return true;
 	}
 
 	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
@@ -769,18 +836,13 @@ export class ArtifactReader implements Focusable {
 			return;
 		}
 		if (event.wheel !== null) {
-			this.#move(tab, tab.top + event.wheel * 3);
+			if (row === 0) {
+				if (this.#tabs.length > 1) this.#cycleTab(event.wheel);
+			} else this.#move(tab, tab.top + event.wheel * 3);
 			return;
 		}
+		if (this.#routeHeaderMouse(event, row, col)) return;
 		if (event.leftClick) this.options.focus(true);
-		if (row === 0 && event.leftClick) {
-			const span = this.#tabSpans.find(span => col >= span.start && col < span.end);
-			if (span) {
-				if (col === span.close) this.#close(span.tab);
-				else this.#activate(span.tab, true);
-			}
-			return;
-		}
 		const link =
 			row > 0 && row < this.#height - 1
 				? this.#links.find(link => link.row === tab.top + row - 1 && col >= link.start && col < link.end)

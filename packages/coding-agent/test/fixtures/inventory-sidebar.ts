@@ -7,7 +7,7 @@ export const INVENTORY_HEADING = "Console inventory fixture";
 export const SHARED_POOL = "qa-pool";
 export const RESOURCE_PLACEHOLDER = "Resource details will appear here.";
 
-export async function writeInventorySidebarFixture(root: string) {
+export async function writeInventorySidebarFixture(root: string, includeOverflow = false) {
 	const agent = join(root, "agent");
 	const session = join(root, "session.jsonl");
 	const timestamp = new Date().toISOString();
@@ -36,6 +36,14 @@ export async function writeInventorySidebarFixture(root: string) {
 		unclassified: 0,
 		incomplete: false,
 	};
+	if (includeOverflow) {
+		for (const label of ["cedar", "maple", "birch"]) {
+			card.rows.push([label, "Extra fixture"]);
+			card.rowNamespaces!.push("demo-b");
+			card.rowConfigurations!.push(null);
+		}
+		card.matched = card.examined = card.rows.length;
+	}
 	await mkdir(agent);
 	await Promise.all([
 		Bun.write(
@@ -81,7 +89,7 @@ export async function writeInventorySidebarFixture(root: string) {
 
 if (import.meta.main) {
 	const root = process.argv[2]!;
-	const fixture = await writeInventorySidebarFixture(root);
+	const fixture = await writeInventorySidebarFixture(root, true);
 	const cli = join(import.meta.dir, "../../src/cli.ts");
 	process.exit(
 		await Bun.spawn([process.execPath, cli, ...fixture.args], {
