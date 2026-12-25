@@ -437,12 +437,13 @@ export class ContextService extends ProfileStore {
 		const applied = this.appliedDelegatedConnection;
 		if (!applied) return;
 		const revision = this.#contextRevision;
+		const timeout = AbortSignal.timeout(5000);
 		const page = await discoverManagedTenants(
 			applied.apiUrl,
 			applied.apiToken,
 			"",
 			undefined,
-			signal ?? AbortSignal.timeout(5000),
+			signal ? AbortSignal.any([signal, timeout]) : timeout,
 		);
 		if (revision === this.#contextRevision && !signal?.aborted) return page;
 	}

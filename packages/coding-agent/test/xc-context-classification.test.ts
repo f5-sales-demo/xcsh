@@ -2,8 +2,10 @@ import { describe, expect, it } from "bun:test";
 import { Settings } from "../src/config/settings";
 import {
 	classifyXcContext,
+	describeXcContext,
 	resolveXcContextIntent,
 	type XcContextMode,
+	xcContextTenant,
 } from "../src/routing/xc-context-classification";
 import {
 	type ContextExecutionSnapshot,
@@ -13,7 +15,11 @@ import {
 
 const base: ContextExecutionSnapshot = {
 	authority: "context",
-	environment: { XCSH_CONTEXT_NAME: "profile", XCSH_API_URL: "https://operator.example.test" },
+	environment: {
+		XCSH_CONTEXT_NAME: "profile",
+		XCSH_API_URL: "https://operator.example.test",
+		XCSH_TENANT: "operator",
+	},
 	sensitiveKeys: [],
 };
 const cases: [ContextExecutionSnapshot | undefined, XcContextMode][] = [
@@ -47,7 +53,9 @@ describe("XC context classification", () => {
 		const managed = captureNextContextExecution(settings);
 		setContextExecutionDelegatedTenant(settings, origin);
 		expect(classifyXcContext(management)).toBe("management");
+		expect(xcContextTenant(management)).toBe("operator");
 		expect(classifyXcContext(managed)).toBe("managed");
+		expect(xcContextTenant(managed)).toBe("demo");
 		expect(classifyXcContext(captureNextContextExecution(settings))).toBe("operating");
 	});
 
@@ -87,5 +95,36 @@ describe("XC context classification", () => {
 		});
 
 		expect(resolveXcContextIntent("List HTTP load balancers in namespace apps", "management")).toBeUndefined();
+	});
+
+	it.each([
+		"How many origin pools are in managed tenant demo?",
+		"Could you show the origin pools in managed tenant demo?",
+		"What are the origin pools in managed tenant demo?",
+	])("checks the explicit tenant scope in a natural-language question (%s)", question => {
+		expect(resolveXcContextIntent(question, "management", "operator")).toMatchObject({ kind: "conflict" });
+		expect(resolveXcContextIntent(question, "managed", "demo")).toMatchObject({ kind: "scoped" });
+	});
+
+	it("reports the selected managed tenant separately from the operating connection", () => {
+		expect(
+			describeXcContext(
+				"managed",
+				{
+					activeContextUrl: "https://operator.example.test",
+					activeContextTenant: "operator",
+					activeOperatingTenant: "operator",
+					activeManagedTenant: "demo",
+					activeContextNamespace: "apps",
+					activeContextName: "profile",
+					credentialSource: "context",
+					authStatus: "connected",
+					isConfigured: true,
+					tokenHealth: "ok",
+				},
+				undefined,
+				false,
+			),
+		).toBe("Managed tenant demo via operating tenant operator. Namespace apps.");
 	});
 });

@@ -12,6 +12,10 @@ export function classifyXcContext(execution?: ContextExecutionSnapshot): XcConte
 	return execution.delegatedAccess ? "management" : "operating";
 }
 
+export function xcContextTenant(execution?: ContextExecutionSnapshot): string | undefined {
+	return execution?.delegatedTenant?.routeName ?? execution?.environment.XCSH_TENANT;
+}
+
 type XcContextIntent =
 	| { kind: "status" | "managed-tenants" }
 	| { kind: "conflict"; message: string }
@@ -22,7 +26,7 @@ const statusRequest =
 const managementRequest =
 	/^(?:(?:list|show(?: me)?|which are) (?:the |my |all )?(?:managed tenants|tenants i manage)|(?:does|can) (?:this|the active|my) (?:context|tenant|profile) (?:have managed tenants|manage tenants))$/i;
 const scopedOperation =
-	/^(?:please\s+)?(?:list|show|read|get|compare|summarize|inspect|describe|find|analyze|check)\b/i;
+	/^(?:please\s+)?(?:(?:(?:can|could|would) you\s+)?(?:list|show|read|get|compare|summarize|inspect|describe|find|analyze|check|count|display)|how many|what are|which)\b/i;
 const namedTenant =
 	/\b(?:in|from|within|against|for)\s+(?:the\s+)?tenant\s+(?:(?:named|called)\s+)?(?!(?:scope|level|settings|configuration)\b)([a-z0-9][a-z0-9-]*)\b/gi;
 const tenantQualifier =
@@ -78,7 +82,7 @@ export function describeXcContext(
 ): string {
 	if (mode === "unbound" || mode === "environment")
 		return "Select a saved F5 XC context with /context to identify its tenant scope.";
-	const active = status?.activeContextTenant;
+	const active = mode === "managed" ? status?.activeManagedTenant : status?.activeContextTenant;
 	const parent = status?.activeOperatingTenant;
 	const namespace = status?.activeContextNamespace;
 	const scope =

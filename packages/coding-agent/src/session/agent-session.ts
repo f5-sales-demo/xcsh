@@ -286,7 +286,12 @@ import {
 import { ModelFamilyReviewError } from "../routing/model-family-registry";
 import type { RoutingTier } from "../routing/types";
 import { VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "../routing/vertex-family-access";
-import { classifyXcContext, describeXcContext, resolveXcContextIntent } from "../routing/xc-context-classification";
+import {
+	classifyXcContext,
+	describeXcContext,
+	resolveXcContextIntent,
+	xcContextTenant,
+} from "../routing/xc-context-classification";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
 import { prepareTlsAuditReview, prepareTlsAuditStatus, requestsTlsAuditReview } from "../services/tls-audit-review";
 import {
@@ -4603,16 +4608,17 @@ export class AgentSession {
 			!this.#toolChoiceQueue.inspect().length;
 		const execution = captureNextContextExecution(this.settings);
 		const xcContext = classifyXcContext(execution);
-		const status = this.contextService?.getStatus();
 		const contextIntent = localRequest
-			? resolveXcContextIntent(humanText, xcContext, status?.activeContextTenant)
+			? resolveXcContextIntent(humanText, xcContext, xcContextTenant(execution))
 			: undefined;
 		if (contextIntent && contextIntent.kind !== "scoped" && (!this.isStreaming || !options?.streamingBehavior)) {
 			if (options?.signal?.aborted) return;
+			const status = this.contextService?.getStatus();
 			this.endAIAssistantCarryover();
 			await this.#showInventoryTurn(
 				humanText,
 				async () => {
+					if (!isUnchangedConsoleExecution(this.settings, execution)) return;
 					const list = contextIntent.kind === "managed-tenants";
 					const page =
 						list && (xcContext === "management" || xcContext === "managed")
@@ -4645,6 +4651,7 @@ export class AgentSession {
 			await this.#showInventoryTurn(
 				humanText,
 				async () => {
+					if (contextIntent?.kind === "scoped" && !isUnchangedConsoleExecution(this.settings, execution)) return;
 					if (direct.kind === "clarify") return { message: inventoryMessage(direct.message, {}) };
 					if (direct.kind === "details") {
 						const card = this.getInventoryCard(direct.card.id);
@@ -5272,7 +5279,7 @@ export class AgentSession {
 		const scope = inventoryScope(status);
 		const client = context?.getActiveApiClient();
 		const execution = captureNextContextExecution(this.settings);
-		const tenant = status?.activeContextTenant ?? execution.delegatedTenant?.routeName;
+		const tenant = xcContextTenant(execution) ?? status?.activeContextTenant ?? undefined;
 		const mode = execution.delegatedTenant ? "managed_support" : "direct";
 		const input = action.query;
 		const route = input.routeId ? consoleInventoryRoute(input.routeId) : undefined;
@@ -5767,7 +5774,7 @@ export class AgentSession {
 			const execution = currentContextExecution();
 			const xcContext = classifyXcContext(execution);
 			const scopeIntent = rawHumanQuestion
-				? resolveXcContextIntent(rawHumanQuestion, xcContext, this.contextService?.getStatus().activeContextTenant)
+				? resolveXcContextIntent(rawHumanQuestion, xcContext, xcContextTenant(execution))
 				: undefined;
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
