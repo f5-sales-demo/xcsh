@@ -1,13 +1,17 @@
 import { expect, test } from "bun:test";
 import { forwardsTerminalCopyShortcut, Text, TUI } from "@f5-sales-demo/pi-tui";
+import { ImageProtocol, setTerminalImageProtocol, TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
 import { KeybindingsManager } from "../src/config/keybindings";
 import { Settings } from "../src/config/settings";
+import { paintLinkDestination } from "../src/modes/components/artifact-destination";
 import { AssistantMessageComponent } from "../src/modes/components/assistant-message";
 import { createToolGutter } from "../src/modes/components/gutter-block";
+import { TenantOverviewComponent } from "../src/modes/components/tenant-overview";
 import { ToolExecutionComponent } from "../src/modes/components/tool-execution";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { initTheme, setTheme, theme } from "../src/modes/theme/theme";
+import { TenantOverview } from "../src/services/tenant-overview";
 import { assistantMsg } from "./utilities";
 
 test.each([
@@ -675,4 +679,73 @@ test("double-clicks a word inside a table cell", async () => {
 	expect(selected).toContain("\x1b[7mcafé\x1b[0m");
 	await new Promise(resolve => setImmediate(resolve));
 	expect(copies).toEqual(["café"]);
+});
+
+test("tenant overview links hover and focus without changing other rows", async () => {
+	await initTheme(false, "unicode");
+	const terminal = new VirtualTerminal(100, 34);
+	const ui = new TUI(terminal);
+	const opened: string[] = [];
+	const viewport = new TranscriptViewport(
+		() => "tenant",
+		() => "",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: true, delivery: "copied" }),
+			requestRender: () => ui.requestRender(),
+			openLink: href => opened.push(href),
+		},
+	);
+	const overview = new TenantOverview(
+		{
+			authority: "context",
+			environment: {
+				XCSH_API_URL: "https://operator.console.ves.volterra.io/managed_tenant/fixture",
+				XCSH_API_TOKEN: "fixture-token",
+			},
+			sensitiveKeys: [],
+			delegatedTenant: { routeName: "fixture", tenantId: "fixture-id" },
+		},
+		new AbortController().signal,
+	);
+	const card = new TenantOverviewComponent(overview, () => false);
+	card.tenantId = "fixture-id";
+	card.update({ section: "logo", result: { status: "No data returned" } });
+	viewport.addChild(card);
+	const composer = { focused: false, render: () => ["Composer"], invalidate() {} };
+	ui.addChild(viewport);
+	ui.addChild(composer);
+	ui.setFocus(composer);
+	ui.setInlineViewport(viewport, () => composer.focused);
+	ui.start();
+	try {
+		const before = await terminal.flushAndGetViewport();
+		const row = before.findIndex(line => line.includes("Tenant Overview · fixture"));
+		expect(row).toBeGreaterThanOrEqual(0);
+		expect(overview.consoleLinks.overview).toBeDefined();
+		for (const x of [3, 91, 6, 92, 2]) {
+			terminal.sendInput(`\x1b[<35;${x};${row + 1}M`);
+			expect(await terminal.flushAndGetViewport()).toEqual(before);
+		}
+		expect(viewport.focusLink()).toBe(true);
+		ui.requestRender();
+		expect(await terminal.flushAndGetViewport()).toEqual(before);
+		expect(viewport.handleLinkKey("\r")).toBe(true);
+		expect(opened).toEqual([overview.consoleLinks.overview!]);
+	} finally {
+		ui.stop();
+	}
+});
+
+test("link destination painting preserves an adjacent image command", () => {
+	const protocol = TERMINAL.imageProtocol;
+	try {
+		setTerminalImageProtocol(ImageProtocol.Kitty);
+		const logo = "\x1b[1A\x1b_Ga=T,r=2;AAAA\x1b\\";
+		const lines = ["Tenant Console", logo, "Other settings"];
+		paintLinkDestination(lines, 0, 100, "https://fixture.example/console");
+		expect(lines).toEqual(["Tenant Console", logo, "Other settings"]);
+	} finally {
+		setTerminalImageProtocol(protocol);
+	}
 });

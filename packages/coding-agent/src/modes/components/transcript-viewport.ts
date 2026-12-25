@@ -14,6 +14,7 @@ import { isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
 import { InventoryCardComponent } from "./inventory-card";
+import { TenantOverviewComponent } from "./tenant-overview";
 import { safeToolText } from "./tool-evidence";
 import { ToolExecutionComponent } from "./tool-execution";
 import {
@@ -43,6 +44,7 @@ type Control = Pick<Header, "start" | "end"> & {
 	action: () => void;
 	separate?: boolean;
 	destination?: string;
+	hoverStyle?: "console" | "inline";
 	component?: Component;
 };
 type Layout = {
@@ -183,6 +185,7 @@ export class TranscriptViewport extends DisposableContainer {
 						start: offset + action.start,
 						end: offset + action.end,
 						destination: action.label,
+						hoverStyle: "inline",
 						action: action.open,
 					});
 				}
@@ -493,8 +496,11 @@ export class TranscriptViewport extends DisposableContainer {
 		if (hovered && hovered.control.id !== RETURN && !this.#selection.hasMouseCapture) {
 			const { row, control } = hovered;
 			painted = painted.slice();
-			painted[row] = highlightTranscript(painted[row]!, control.start, control.end, width);
-			if (control.destination) paintLinkDestination(painted, row, width, control.destination);
+			painted[row] =
+				control.hoverStyle === "console" && this.#keyboardLink !== control.id
+					? this.#paintConsoleLink(painted[row]!, control.start)
+					: highlightTranscript(painted[row]!, control.start, control.end, width);
+			if (control.destination && !control.hoverStyle) paintLinkDestination(painted, row, width, control.destination);
 		}
 		const point = this.#hoverPoint;
 		if (point && point.row < visible && !this.#selection.hasMouseCapture && !this.#copy && !this.#find?.editing) {
@@ -543,13 +549,14 @@ export class TranscriptViewport extends DisposableContainer {
 		for (let row = 0; row < visible; row++) {
 			const line = lines[row]!;
 			const sourceRow = this.#sourceTop + row;
-			const add = ({ href, start, end }: MarkdownLinkSpan) => {
+			const add = ({ href, start, end }: MarkdownLinkSpan, consoleLink = false) => {
 				if (!isReaderLink(href)) return;
 				this.#addControl(row, {
 					id: `${LINK}${sourceRow}:${start}:${href}`,
 					start,
 					end: Math.min(end, this.#width),
 					destination: href,
+					hoverStyle: consoleLink ? "console" : undefined,
 					action: () => this.options.openLink?.(href),
 				});
 			};
@@ -557,11 +564,15 @@ export class TranscriptViewport extends DisposableContainer {
 			if (!line.includes("\x1b]8;")) continue;
 			// Inventory titles belong to the terminal on the user's side of the SSH connection.
 			if (this.#isInventoryRow(sourceRow)) continue;
+			const consoleLink = this.#projected.spans.some(
+				({ component, start, end }) =>
+					component instanceof TenantOverviewComponent && sourceRow >= start && sourceRow < end,
+			);
 			for (const match of line.matchAll(OSC8_WEB_LINK)) {
 				const { href, label } = match.groups!;
 				if (!href || safeToolText(href) !== href) continue;
 				const start = visibleWidth(line.slice(0, match.index));
-				add({ href, start, end: start + visibleWidth(label!) });
+				add({ href, start, end: start + visibleWidth(label!) }, consoleLink);
 			}
 		}
 	}
