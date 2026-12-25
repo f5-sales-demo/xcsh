@@ -65,7 +65,7 @@ binding=$(select_artifact "historical-release-qualification-$attempt")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 binding_id=$(jq -r .id <<<"$binding")
-gh api "repos/$repository/actions/artifacts/$binding_id/zip" > "$tmp/binding.zip"
+gh api "repos/$repository/actions/artifacts/$binding_id/zip" >"$tmp/binding.zip"
 digest="sha256:$(sha256sum "$tmp/binding.zip" | cut -d ' ' -f 1)"
 test "$digest" = "$(jq -r .digest <<<"$binding")"
 test "$(unzip -Z1 "$tmp/binding.zip")" = qualification.json
