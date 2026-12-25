@@ -24,6 +24,7 @@ import {
 } from "../sandbox/session-fence";
 import type { ToolSession } from "../tools";
 import { BashTool } from "../tools/bash";
+import type { SandboxCheckPhase } from "./sandbox-check-progress";
 
 export type SandboxCheckResultStatus = "PASS" | "FAIL" | "SKIP" | "ERROR";
 
@@ -49,6 +50,7 @@ export interface SandboxCheckReport {
 export interface SandboxCheckOptions {
 	json?: boolean;
 	verbose?: boolean;
+	progress?: (phase: SandboxCheckPhase) => void;
 }
 
 interface ProbeOutcome {
@@ -195,6 +197,7 @@ function renderReport(report: SandboxCheckReport, json: boolean, verbose: boolea
 
 /** Run the conformance matrix and report only after every synthetic fixture has been removed. */
 export async function runSandboxCheck(options: SandboxCheckOptions = {}): Promise<SandboxCheckReport> {
+	options.progress?.("setup");
 	let backend = containmentStatus(true);
 	const checks: SandboxCheckResult[] = [];
 	const fixturePaths: string[] = [];
@@ -211,13 +214,14 @@ export async function runSandboxCheck(options: SandboxCheckOptions = {}): Promis
 		checks.push({ name, status, ...(detail ? { detail } : {}) });
 	};
 	const check = async (
-		name: string,
+		name: SandboxCheckPhase,
 		probe: () => boolean | ProbeOutcome | Promise<boolean | ProbeOutcome>,
 	): Promise<void> => {
 		if (abortController.signal.aborted) {
 			add(name, "ERROR", "probe aborted before execution; path=<probe>; errno=ABORTED");
 			return;
 		}
+		options.progress?.(name);
 		try {
 			const result = await probe();
 			const outcome = typeof result === "boolean" ? { passed: result } : result;
@@ -763,8 +767,7 @@ export async function runSandboxCheck(options: SandboxCheckOptions = {}): Promis
 		const outcome = exceptionOutcome("conformance matrix setup failed", "<probe>", error, redactions);
 		add("conformance matrix setup", "ERROR", outcome.detail);
 	} finally {
-		process.off("SIGINT", interrupt);
-		process.off("SIGTERM", interrupt);
+		options.progress?.("fixture cleanup");
 		const cleanupFailures: string[] = [];
 		for (const leafPath of [...knownCleanupLeaves].reverse()) {
 			try {
@@ -800,6 +803,9 @@ export async function runSandboxCheck(options: SandboxCheckOptions = {}): Promis
 		} else {
 			add("synthetic fixtures removed", "PASS");
 		}
+		options.progress?.("fixture cleanup complete");
+		process.off("SIGINT", interrupt);
+		process.off("SIGTERM", interrupt);
 	}
 
 	const report: SandboxCheckReport = {
