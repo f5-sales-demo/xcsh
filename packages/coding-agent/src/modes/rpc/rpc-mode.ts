@@ -636,6 +636,7 @@ export async function runRpcMode(session: AgentSession): Promise<never> {
 					todoPhases: session.getTodoPhases(),
 					systemPrompt: session.systemPrompt,
 					registeredToolNames: session.getRegisteredToolNames(),
+					discoverableToolNames: session.getDiscoverableTools().map(tool => tool.name),
 					activeToolNames: session.getActiveToolNames(),
 					toolChoiceState: session.toolChoiceQueue.snapshot(),
 					dumpTools: session.agent.state.tools.map(tool => ({

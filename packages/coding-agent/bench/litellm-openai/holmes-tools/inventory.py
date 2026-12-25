@@ -16,7 +16,7 @@ import tarfile
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from pathlib import Path
 from typing import IO, Any
 
@@ -26,6 +26,7 @@ RELEASE = "v26.23.3"
 SOURCE = "packages/coding-agent/src"
 CATALOG = f"{SOURCE}/extensibility/plugins/marketplace"
 FACTORIES = f"{SOURCE}/tools/index.ts"
+CONSOLE_CATALOG = f"{SOURCE}/internal-urls/console-inventory.generated.json"
 CONDITIONS = {
     "ast_edit": "astEdit.enabled; may follow edit",
     "ast_grep": "astGrep.enabled; may follow grep",
@@ -131,8 +132,6 @@ def session(
             (profile / "config.yml").write_text(json.dumps(config), encoding="utf-8")
         command = [
             str(launcher),
-            "--model",
-            "openai/gpt-5.2",
             "--mode",
             "rpc",
             "--no-session",
@@ -184,6 +183,11 @@ def observe_state(data: JSON) -> JSON:
         raise ValueError(msg)
     return {
         "registered": sorted(data["registeredToolNames"]),
+        "discoverable": (
+            sorted(data["discoverableToolNames"])
+            if "discoverableToolNames" in data
+            else None
+        ),
         "active": sorted(data["activeToolNames"]),
         "descriptions": {name: tool["description"] for name, tool in tools.items()},
         "schemas": {
@@ -253,8 +257,43 @@ def source_delta(xcsh: Path, commit: str, release_factories: set[str]) -> JSON:
     }
 
 
+def console_inventory(xcsh: Path, commit: str) -> JSON:
+    """Inventory each Console destination from its source-pinned dispatch catalog."""
+    if not git(xcsh, "ls-tree", commit, "--", CONSOLE_CATALOG):
+        return {"source": CONSOLE_CATALOG, "sha256": None, "destinations": []}
+    raw = git(xcsh, "show", f"{commit}:{CONSOLE_CATALOG}")
+    routes = json.loads(raw)
+    ids = {route["id"] for route in routes}
+    if len(ids) != len(routes):
+        msg = "Duplicate Console route ID in the inventory catalog"
+        raise ValueError(msg)
+    destinations = [
+        {
+            "id": route["id"],
+            "label": route["label"],
+            "workspace": route["workspace"],
+            "breadcrumbs": route["breadcrumbs"],
+            "aliases": route.get("aliases", []),
+            "scope": route["scope"],
+            "reader": route.get("reader"),
+            "unavailable": route.get("unavailable"),
+        }
+        for route in sorted(routes, key=lambda route: route["id"])
+    ]
+    return {
+        "source": CONSOLE_CATALOG,
+        "sha256": sha256(raw).hexdigest(),
+        "destinations": destinations,
+    }
+
+
 def release_inventory(
-    xcsh: Path, marketplace: Path, launcher: Path, release: str, source: str
+    xcsh: Path,
+    marketplace: Path,
+    launcher: Path,
+    release: str,
+    source: str,
+    compare: tuple[str, ...] = (),
 ) -> JSON:
     """Reconcile pinned source factories and plugins with observed registration."""
     release_commit = (
@@ -276,9 +315,24 @@ def release_inventory(
         msg = f"Expected the {release} release launcher, got {version}"
         raise ValueError(msg)
     observations = observe_release(launcher, builtin, hidden)
+    with launcher.open("rb") as executable:
+        launcher_sha256 = file_digest(executable, "sha256").hexdigest()
+    source_refs = dict.fromkeys((release_commit, source_commit))
+    for ref in compare:
+        commit = (
+            git(xcsh, "rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
+        )
+        source_refs[commit] = None
     return {
         "format": 2,
-        "release": {"version": version, "commit": release_commit},
+        "release": {
+            "version": version,
+            "commit": release_commit,
+            "launcher_sha256": launcher_sha256,
+        },
+        "console_catalogs": {
+            commit: console_inventory(xcsh, commit) for commit in source_refs
+        },
         "source": source_delta(xcsh, source_commit, set(builtin) | set(hidden)),
         "marketplace": {
             "commit": provenance["commit"],
@@ -362,6 +416,7 @@ def core_tools(
                 "active_in": [
                     p for p, obs in observations.items() if runtime in obs["active"]
                 ],
+                **discovery_profiles(observations, runtime),
                 "schema_sha256": {
                     p: obs["schemas"][runtime]
                     for p, obs in observations.items()
@@ -375,6 +430,21 @@ def core_tools(
             }
         )
     return tools
+
+
+def discovery_profiles(observations: dict[str, JSON], name: str) -> JSON:
+    """Keep older RPC profiles without discoverability evidence distinguishable."""
+    reported = {
+        profile: obs["discoverable"]
+        for profile, obs in observations.items()
+        if obs.get("discoverable") is not None
+    }
+    return {
+        "discoverability_observed_in": list(reported),
+        "discoverable_in": [
+            profile for profile, names in reported.items() if name in names
+        ],
+    }
 
 
 def observe_plugins(
@@ -477,6 +547,7 @@ def plugin_inventory(
                 for profile, tools in observed.items()
                 if tool in tools["registered"]
             ],
+            **discovery_profiles(observed, tool),
             "description": {
                 profile: tools["descriptions"][tool]
                 for profile, tools in observed.items()
@@ -542,10 +613,21 @@ def main() -> None:
         default="origin/main",
         help="Compare source factories against the release",
     )
+    parser.add_argument(
+        "--compare",
+        action="append",
+        default=[],
+        help="Include the Console catalog of an additional source revision",
+    )
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     inventory = release_inventory(
-        args.xcsh, args.marketplace, args.launcher.absolute(), args.release, args.source
+        args.xcsh,
+        args.marketplace,
+        args.launcher.absolute(),
+        args.release,
+        args.source,
+        tuple(args.compare),
     )
     args.output.write_text(
         json.dumps(inventory, indent=2, sort_keys=True) + "\n", encoding="utf-8"
