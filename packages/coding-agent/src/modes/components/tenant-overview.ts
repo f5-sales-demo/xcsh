@@ -105,8 +105,8 @@ export class TenantOverviewComponent implements Component {
 			mime,
 			{ fallbackColor: text => theme.fg("muted", text) },
 			{
-				maxWidthCells: 8,
-				maxHeightCells: 2,
+				maxWidthCells: 36,
+				maxHeightCells: 4,
 				filename: "Tenant logo",
 				disabled: () => !this.showImages(),
 			},
@@ -141,7 +141,7 @@ export class TenantOverviewComponent implements Component {
 		const { consoleLinks, consoleUrl, tenant } = this.overview;
 		const lines = ["", ...renderHeading(`Tenant Overview · ${tenant}`, width, consoleLinks.overview)];
 		if (this.#logo && this.showImages() && TERMINAL.imageProtocol) {
-			lines.push(...this.#logo.render(Math.min(width, 10)));
+			lines.push(...this.#logo.render(width));
 		} else if (this.#logoStatus !== "No data returned") {
 			lines.push(...wrapTextWithAnsi(theme.fg("muted", `Logo · ${this.#logoStatus}`), width));
 		}
