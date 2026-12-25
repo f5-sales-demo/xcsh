@@ -26,6 +26,9 @@ bun scripts/ensure-dev-native.ts
     test/console-inventory.test.ts \
     test/http-load-balancer-inventory.test.ts \
     test/xc-context-classification.test.ts \
+    test/input-controller-llm-gate.test.ts \
+    test/xcsh-support.test.ts \
+    test/xcsh-support-analysis.test.ts \
     test/holmes-intent.test.ts \
     test/agent-session-api-catalog-preflight.test.ts \
     test/agent-session-creator-inventory.test.ts \

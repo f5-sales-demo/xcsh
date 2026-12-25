@@ -304,6 +304,11 @@ import {
 	validateModelFamily,
 } from "../routing/model-families";
 import { ModelFamilyReviewError } from "../routing/model-family-registry";
+import {
+	resolveSupportList,
+	SUPPORT_LIST_CLASSIFIER_PROMPT,
+	type SupportListIntent,
+} from "../routing/support-list-intent";
 import type { RoutingTier } from "../routing/types";
 import { VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "../routing/vertex-family-access";
 import {
@@ -324,6 +329,7 @@ import {
 } from "../services/tls-audit-target";
 import { guidanceIntent } from "../services/xc-guidance-intent";
 import { xcshRequestScope } from "../services/xcsh-request-scope";
+import { type SupportListOutcome, supportMatchesFilter } from "../services/xcsh-support";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
 import { createAsyncQuestionItem } from "../shared-interactions/contract";
 import {
@@ -5557,7 +5563,7 @@ export class AgentSession {
 		try {
 			const result = await read();
 			const current = result && !signal?.aborted && this.#isPromptCurrent(generation);
-			if (current) await this.#publishLocalReadTurn(user, result.message);
+			if (current) await this.#publishLocalTurn(user, result.message);
 			if (this.#turnPhase.current.turnId === turnId)
 				this.#turnPhase.settle(current ? (inventoryReadFailed(result.message) ? "error" : "stop") : "aborted");
 		} catch (error) {
@@ -5566,7 +5572,7 @@ export class AgentSession {
 		}
 	}
 
-	async #publishLocalReadTurn(
+	async #publishLocalTurn(
 		user: Extract<AgentMessage, { role: "user" }> | undefined,
 		message: CustomMessage,
 	): Promise<void> {
@@ -5579,7 +5585,7 @@ export class AgentSession {
 		this.sessionManager.appendCustomMessageEntry(
 			message.customType,
 			message.content,
-			true,
+			message.display,
 			message.details,
 			"agent",
 			message.timestamp,
@@ -6002,6 +6008,134 @@ export class AgentSession {
 			this.#holmesIntentControllers.delete(controller);
 			context?.offContextChange(changed);
 		}
+	}
+
+	async tryInteractiveSupportList(
+		question: string,
+		text: string,
+		open: (
+			intent: SupportListIntent,
+			execution: ContextExecutionSnapshot,
+			onOutcome: (outcome: SupportListOutcome) => void,
+			isCurrent: () => boolean,
+		) => Promise<void>,
+	): Promise<boolean> {
+		const name = "xcsh_support";
+		const tool = this.getPreparedTool(name) as
+			| (AgentTool & Partial<Pick<XcshSupportTool, typeof kPrepareSupportList>>)
+			| undefined;
+		if (
+			!tool?.[kPrepareSupportList] ||
+			this.isStreaming ||
+			this.isCompacting ||
+			this.#planModeState?.enabled ||
+			this.#planDecisionInFlight ||
+			this.#toolChoiceQueue.inspect().length
+		)
+			return false;
+
+		this.#sessionTransitions.assertAvailable();
+		const generation = this.#promptGeneration;
+		const sessionId = this.sessionId;
+		const leaf = this.sessionManager.getLeafId();
+		const execution = captureNextContextExecution(this.settings);
+		const ownerCurrent = () => this.#isPromptCurrent(generation) && this.sessionId === sessionId;
+		const current = () =>
+			ownerCurrent() && this.getPreparedTool(name) === tool && isUnchangedConsoleExecution(this.settings, execution);
+		const admissionCurrent = () => current() && this.sessionManager.getLeafId() === leaf;
+		await this.#assertTenantWorkspaceContext();
+		if (!admissionCurrent()) return true;
+
+		const started = performance.now();
+		const controller = new AbortController();
+		const context = this.contextService;
+		const changed = () => {
+			if (!admissionCurrent()) controller.abort();
+		};
+		context?.onContextChange(changed);
+		this.#holmesIntentControllers.add(controller);
+		let route: Awaited<ReturnType<typeof resolveSupportList>>;
+		try {
+			route = await runWithContextExecution(execution, () =>
+				resolveSupportList(question, async input => {
+					const family = this.#activeModelFamily();
+					const model = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
+					if (!model) return;
+					return this.#classifyHolmesQuestion(input, model, model, controller.signal, () => {}, {
+						systemPrompt: SUPPORT_LIST_CLASSIFIER_PROMPT,
+						input: JSON.stringify({ question: input }),
+						timeoutMs: 2_000,
+						authorize: model => this.#getRequestAuthorization(model),
+						kind: "xcsh_support_list_classifier",
+					});
+				}),
+			);
+		} finally {
+			this.#holmesIntentControllers.delete(controller);
+			context?.offContextChange(changed);
+		}
+		const admitted = !controller.signal.aborted && admissionCurrent();
+		const diagnostic = {
+			type: "support_list_routing",
+			source: route.source,
+			decision: !admitted ? "cancelled" : route.intent ? "list" : "ordinary",
+			elapsedMs: performance.now() - started,
+		};
+		logger.debug("Support list routing", diagnostic);
+		recordRoutingBenchmark(diagnostic);
+		if (!admitted) return true;
+		const intent = route.intent;
+		if (!intent || this.isStreaming || this.isCompacting || this.#toolChoiceQueue.inspect().length) return false;
+
+		this.endAIAssistantCarryover();
+		this.#flushPendingBashMessages();
+		this.#flushPendingPythonMessages();
+		const admittedLeaf = this.sessionManager.getLeafId();
+		const user = { role: "user", content: text, attribution: "user", timestamp: Date.now() } as const;
+		this.#turnPhase.startTurn();
+		const turnId = this.#turnPhase.current.turnId;
+		let committed: Promise<void> | undefined;
+		const publish = (outcome: SupportListOutcome) => {
+			if (committed || !ownerCurrent() || this.sessionManager.getLeafId() !== admittedLeaf) return;
+			if (outcome.status !== "cancelled" && !current()) return;
+			const coverage = outcome.status === "loaded" ? (outcome.list.partial ? "partial" : "complete") : "unavailable";
+			const count =
+				outcome.status === "loaded"
+					? outcome.list.cases.filter(item => supportMatchesFilter(item, intent.filter)).length
+					: undefined;
+			const details = { scope: intent.scope, filter: intent.filter, coverage, outcome: outcome.status, count };
+			const content =
+				count === undefined
+					? `Support requests · ${intent.scope} · ${intent.filter} · ${outcome.status}`
+					: `Support requests · ${intent.scope} · ${intent.filter} · ${count} returned${coverage === "partial" ? " · Partial results" : ""}`;
+			committed = this.#publishLocalTurn(user, {
+				role: "custom",
+				customType: "support_list",
+				attribution: "agent",
+				content,
+				details,
+				display: true,
+				timestamp: Date.now(),
+			});
+			void committed.catch(() => {});
+			if (this.#turnPhase.current.turnId === turnId)
+				this.#turnPhase.settle(
+					outcome.status === "loaded" ? "stop" : outcome.status === "cancelled" ? "aborted" : "error",
+				);
+		};
+		try {
+			await open(
+				intent,
+				execution,
+				publish,
+				() => current() && (!!committed || this.sessionManager.getLeafId() === admittedLeaf),
+			);
+		} finally {
+			publish({ status: "cancelled" });
+			if (this.#turnPhase.current.turnId === turnId && !committed) this.#turnPhase.settle("aborted");
+			await committed;
+		}
+		return true;
 	}
 
 	async #promptSupportList(
@@ -6441,7 +6575,7 @@ export class AgentSession {
 						if (current() && !inventoryCard(result.message.details))
 							this.sessionManager.appendCustomEntry("xcsh_inventory_analysis_turn", {});
 					} else {
-						await this.#publishLocalReadTurn(message, result.message);
+						await this.#publishLocalTurn(message, result.message);
 						if (this.#turnPhase.current.turnId === phaseTurnId)
 							this.#turnPhase.settle(inventoryReadFailed(result.message) ? "error" : "stop");
 						settled = true;
@@ -7102,7 +7236,7 @@ export class AgentSession {
 			systemPrompt: string;
 			input: string;
 			timeoutMs: number;
-			kind?: "xcsh_iam_classifier" | "xcsh_console_classifier";
+			kind?: "xcsh_iam_classifier" | "xcsh_support_list_classifier" | "xcsh_console_classifier";
 			authorize: (model: Model) => Promise<{ apiKey?: string; project?: string }>;
 			onResponse?: (response: AssistantMessage) => void;
 		},

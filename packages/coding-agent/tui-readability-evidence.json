@@ -522,14 +522,14 @@
       "3b5e304f"
     ],
     "packages/coding-agent/src/modes/components/support-panel.ts": [
-      "fc0fc50d",
-      "560cb328",
-      "c2f67fb1",
-      "709b24c4",
-      "75c67b3f",
-      "3f8fa9ef",
-      "3fa3240d",
-      "7fa5effa"
+      "719f8c60",
+      "6f1d3961",
+      "34e06760",
+      "3697f666",
+      "b27820b8",
+      "1addccd9",
+      "ab6a81cb",
+      "f135462b"
     ],
     "packages/coding-agent/src/modes/components/tenant-quota-report.ts": [
       "8e243dcd",
@@ -2291,37 +2291,25 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 114,
+      "line": 113,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 138,
+      "line": 142,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 148,
+      "line": 152,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 155,
-      "sink": "selectorCompactRow",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 324,
-      "sink": "selectorCompactRow",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 326,
+      "line": 159,
       "sink": "selectorCompactRow",
       "entry": "selector-surfaces"
     },
@@ -2333,7 +2321,19 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/support-panel.ts",
-      "line": 333,
+      "line": 334,
+      "sink": "selectorCompactRow",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/support-panel.ts",
+      "line": 340,
+      "sink": "selectorCompactRow",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/support-panel.ts",
+      "line": 341,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },

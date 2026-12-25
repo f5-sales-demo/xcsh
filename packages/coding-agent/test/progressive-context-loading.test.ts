@@ -684,6 +684,67 @@ describe("progressive context loading", () => {
 			);
 		}
 
+		it("journals an interactive list without model readiness, tool activation or prompt rebuild", async () => {
+			const { session, provider } = await supportSession();
+			const readiness = spyOn(session, "initializeModelFamily").mockRejectedValue(new Error("Family unavailable"));
+			const rebuild = spyOn(session, "refreshBaseSystemPrompt").mockRejectedValue(new Error("No prompt rebuild"));
+			try {
+				const opened = await session.tryInteractiveSupportList(
+					recent,
+					recent,
+					async (intent, _execution, publish, current) => {
+						expect(current()).toBe(true);
+						expect(intent).toEqual({ action: "list", scope: "standard", filter: "all" });
+						publish({
+							status: "loaded",
+							list: {
+								...intent,
+								tenant: "private-tenant",
+								cases: [{ caseId: "123", subject: "private-case" }],
+								partial: true,
+							},
+						});
+						expect(current()).toBe(true);
+					},
+				);
+				expect(opened).toBe(true);
+				expect(readiness).not.toHaveBeenCalled();
+				expect(rebuild).not.toHaveBeenCalled();
+				expect(provider).not.toHaveBeenCalled();
+				expect(session.getActiveToolNames()).not.toContain(name);
+				const messages = session.sessionManager.buildSessionContext().messages;
+				expect(messages.slice(-2)).toMatchObject([
+					{ role: "user", content: recent },
+					{
+						role: "custom",
+						customType: "support_list",
+						details: { scope: "standard", filter: "all", coverage: "partial", outcome: "loaded", count: 1 },
+					},
+				]);
+				expect(JSON.stringify(messages)).not.toContain("private-case");
+				expect(JSON.stringify(messages)).not.toContain("private-tenant");
+			} finally {
+				readiness.mockRestore();
+				rebuild.mockRestore();
+				await session.dispose();
+			}
+		});
+
+		it("honors interactive tool exclusions and queued choices", async () => {
+			const excluded = (await supportSession(undefined, [name])).session;
+			const ordinary = (await supportSession()).session;
+			const open = mock(async () => {});
+			try {
+				ordinary.toolChoiceQueue.pushOnce("none");
+				expect(await excluded.tryInteractiveSupportList(recent, recent, open)).toBe(false);
+				expect(await ordinary.tryInteractiveSupportList(recent, recent, open)).toBe(false);
+				expect(open).not.toHaveBeenCalled();
+			} finally {
+				await excluded.dispose();
+				await ordinary.dispose();
+			}
+		});
+
 		it.each([
 			[recent, "standard", "all", collection, ["8042", "7910"]],
 			["PLEASE DISPLAY CLOSED SUPPORT CASES!", "standard", "closed", collection, ["7910"]],

@@ -46,6 +46,7 @@ from .conversation_fixture import (
 from .conversation_review import (
     check_answer,
     check_rejected_review,
+    check_support_panel,
     confirmed_absent_delete,
     mutation_receipt,
     prepare_approval,
@@ -278,7 +279,12 @@ class ConversationRun:
         try:
             profile, cwd, env, args = self.prepare_profile()
             self.check = "startup"
-            terminal = Terminal(args, env, cwd, self.private, rows=60)
+            rows, columns = (
+                (20, 144) if self.case.fault == "support-list" else (60, 120)
+            )
+            terminal = Terminal(
+                args, env, cwd, self.private, rows=rows, columns=columns
+            )
             wait_for_input(terminal)
             self.select_workspace(terminal)
             for index, turn in enumerate(self.case.turns, 1):
@@ -421,7 +427,7 @@ class ConversationRun:
                 self.model,
                 audit_source=self.audit_source,
             )
-        prepare_workspace(cwd, self.fixture, args, env)
+        prepare_workspace(cwd, self.fixture, args, env, scripted=self.scripted)
         return profile, cwd, env, args
 
     def select_workspace(self, terminal: Terminal) -> None:
@@ -513,6 +519,10 @@ class ConversationRun:
             ),
             "fixture fact leaked into prompt",
         )
+        if self.case.fault == "support-list":
+            self.check = "support-panel"
+            check_support_panel(terminal, profile, self.fixture, turn, index)
+            return False, False
         terminal.send(turn.prompt + "\r")
 
         if turn.interrupt:

@@ -4,7 +4,7 @@ import {
 	type SupportCase,
 	type SupportDetail,
 	type SupportFilter,
-	type SupportResult,
+	type SupportListOutcome,
 	type SupportScope,
 	type SupportService,
 	type SupportThread,
@@ -26,7 +26,6 @@ import {
 	selectorRow,
 } from "./selector-frame";
 
-type SupportList = Extract<SupportResult, { action: "list" }>;
 export type SupportListAction = { caseId: string } | "scope" | "draft" | undefined;
 const filters = ["all", "active", "closed"] as const;
 const tabs = ["Case", "Conversation", "Analysis"] as const;
@@ -73,20 +72,20 @@ export class SupportListComponent implements Component {
 	constructor(
 		private readonly state: SupportListState,
 		private readonly scope: SupportScope,
-		private readonly list: SupportList | undefined,
-		private readonly error: string | undefined,
+		private readonly outcome: () => SupportListOutcome | undefined,
 		private readonly rows: () => number,
 		private readonly done: (value: SupportListAction) => void,
+		private readonly firstRows?: () => void,
 	) {}
 
 	#filtered(): SupportCase[] {
 		const search = this.state.input.getValue().toLowerCase().trim().split(/\s+/).filter(Boolean);
-		return (
-			this.list?.cases.filter(item => {
-				const text = Object.values(item).join(" ").toLowerCase();
-				return supportMatchesFilter(item, this.state.filter) && search.every(term => text.includes(term));
-			}) ?? []
-		);
+		const outcome = this.outcome();
+		if (outcome?.status !== "loaded") return [];
+		return outcome.list.cases.filter(item => {
+			const text = Object.values(item).join(" ").toLowerCase();
+			return supportMatchesFilter(item, this.state.filter) && search.every(term => text.includes(term));
+		});
 	}
 
 	render(width: number): string[] {
@@ -102,10 +101,10 @@ export class SupportListComponent implements Component {
 							key === "updatedAt" ||
 							(inner >= 103 && (key === "workspace" || key === "namespace" || key === "createdAt")),
 					);
-		const fixed = columns.reduce((total, column) => total + (column[0] === "subject" ? 0 : column[2]), 0);
-		const widths = columns.map(([key, , length]) =>
-			key === "subject" ? Math.max(5, inner - fixed - columns.length * 2) : length,
+		const widths = columns.map(([key, label, length]) =>
+			key === "subject" ? 0 : inner < 48 ? Math.max(label.length, key === "caseId" ? 4 : 0) : length,
 		);
+		widths[1] = Math.max(5, inner - widths.reduce((total, length) => total + length, 0) - columns.length * 2);
 		const items = this.#filtered();
 		const { state } = this;
 		state.input.focused = this.focused;
@@ -121,16 +120,21 @@ export class SupportListComponent implements Component {
 				widths,
 				index === state.selected,
 			);
-		const status =
-			this.error ??
-			[
-				this.list?.tenant,
-				`${this.scope} scope`,
-				`${items.length} of ${this.list?.cases.length ?? 0} returned`,
-				this.list?.partial ? "Partial results" : undefined,
-			]
-				.filter(Boolean)
-				.join(" · ");
+		const outcome = this.outcome();
+		const list = outcome?.status === "loaded" ? outcome.list : undefined;
+		const status = [
+			list?.tenant,
+			`${this.scope} scope`,
+			list ? `${items.length} of ${list.cases.length} returned` : undefined,
+			list?.partial ? "Partial results" : undefined,
+		]
+			.filter(Boolean)
+			.join(" · ");
+		const empty = !outcome
+			? "Loading support requests…"
+			: outcome.status === "denied" || outcome.status === "failed"
+				? outcome.message
+				: "No cases to show.";
 		const capacity = Math.max(1, this.rows() - 11 - (width < 100 ? 1 : 0));
 		state.offset = clamp(state.offset, Math.max(0, items.length - capacity));
 		if (state.selected < state.offset) state.offset = state.selected;
@@ -152,21 +156,24 @@ export class SupportListComponent implements Component {
 					"muted",
 				),
 				...(!items.length
-					? [selectorCompactRow("No cases to show.")]
+					? [selectorCompactRow(empty)]
 					: items
 							.slice(state.offset, state.offset + capacity)
 							.map((item, index) => row(item, index + state.offset))),
 			],
 			[],
-			[
-				`Tab: filter · Enter: open · Ctrl+S: ${this.scope === "standard" ? "admin" : "standard"} scope · Ctrl+D: draft · ${selectorCancelHint("close")}`,
-			],
+			!outcome
+				? [selectorCancelHint("cancel")]
+				: [
+						`Tab: filter · Enter: open · Ctrl+S: ${this.scope === "standard" ? "admin" : "standard"} scope · Ctrl+D: draft · ${selectorCancelHint("close")}`,
+					],
 			{
 				fullWidth: true,
 				selectedBodyIndex: state.selected - state.offset + 1,
 				stickyBodyRows: 1,
 				onBodyViewport: rows => {
 					this.#capacity = Math.max(1, rows);
+					if (rows && items.length) this.firstRows?.();
 				},
 			},
 		);
@@ -175,6 +182,7 @@ export class SupportListComponent implements Component {
 	handleInput(data: string): void {
 		const { state } = this;
 		if (matchesSelectorKey(data, "cancel")) return this.done(undefined);
+		if (!this.outcome()) return;
 		if (matchesKey(data, "ctrl+s")) return this.done("scope");
 		if (matchesKey(data, "ctrl+d")) return this.done("draft");
 		const items = this.#filtered();

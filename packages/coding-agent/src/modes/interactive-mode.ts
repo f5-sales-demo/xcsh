@@ -42,6 +42,7 @@ import type { NewSessionOptions, SessionContext, SessionManager } from "../sessi
 import type { PlanAction } from "../shared-interactions/conversation-plan";
 import { profileMark } from "../startup-profile";
 import { STTController, type SttState } from "../stt";
+import { kPrepareSupportList } from "../tools/xcsh-support";
 import { applyHyperlinkSetting } from "../tui/hyperlink";
 import { copyToClipboardWithDelivery } from "../utils/clipboard";
 import type { EventBus } from "../utils/event-bus";
@@ -658,19 +659,35 @@ export class InteractiveMode implements InteractiveModeContext {
 		return familyDiscovering ? "discovering" : familyAction;
 	}
 
+	#canComposeSupportList(): boolean {
+		const support = this.session.getPreparedTool("xcsh_support");
+		return (
+			!!support && kPrepareSupportList in support && this.session.contextService?.getStatus().isConfigured === true
+		);
+	}
+
 	#renderComposerModelSetup(width: number): string[] {
 		const action = this.#modelSetupAction();
 		if (action === "discovering") return renderModelSetup(width, { state: "discovering" });
 		if (!action && !this.#modelSetupInProgress) return [];
 		const hint = this.#modelSetupInProgress
 			? "Checking model setup…"
-			: "Model setup required · Enter to reopen setup · Ctrl+D to quit";
+			: this.#canComposeSupportList()
+				? "Enter on an empty prompt to set up a model"
+				: "Model setup required · Enter to reopen setup · Ctrl+D to quit";
 		return wrapTextWithAnsi(theme.fg("muted", hint), width);
 	}
 
 	#handleModelSetupInput(data: string): boolean {
 		const enter = matchesKey(data, "enter");
 		if (this.#modelSetupAction() || this.#modelSetupInProgress) {
+			if (
+				!this.#modelSetupInProgress &&
+				!matchesKey(data, "ctrl+d") &&
+				this.#canComposeSupportList() &&
+				(!enter || this.editor.getText().trim())
+			)
+				return enter && isKeyRepeat(data);
 			this.#requireFreshEnter = true;
 			if (this.editor.isHandlingPaste(data) || isKeyRelease(data) || isKeyRepeat(data)) return true;
 			if (matchesKey(data, "ctrl+d")) this.handleCtrlD();
@@ -714,6 +731,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		const { session } = this;
 		if (!this.isInitialized || session.isDisposing) return;
 		const action = this.#modelSetupAction();
+		if (action && this.#canComposeSupportList()) return;
 		if (action === "discovering") await session.initializeModelFamily();
 		else if (!action) await (session.startupModelReady ?? session.modelRegistry.awaitBackgroundRefresh());
 		if (!this.isInitialized || session.isDisposing) return;
