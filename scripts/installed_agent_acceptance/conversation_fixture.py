@@ -453,6 +453,14 @@ class ConversationFixture(Fixture):
 
     def provider_response(self, body: Json) -> list[tuple[str, Json]]:
         """Drive production tools sequentially and use only observed output for facts."""
+        system = text_content({"content": body.get("system", [])})
+        if system.startswith(
+            "Classify an xcsh user's request about the read-only "
+            "HTTP load balancer inventory."
+        ):
+            # These scenarios verify the XC API tool turn. The classifier can
+            # decline it independently of the fixture's scripted tool plan.
+            return message_events(body["model"], text='{"action":"other"}')
         incoming = text_content(body["messages"][-1])
         if (
             self.case.fault == "auto-cert-job"

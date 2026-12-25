@@ -658,7 +658,8 @@ CASES.update(
             "context",
             (
                 inventory(
-                    "Please list the HTTP load balancers in this namespace.",
+                    "Use the XC API tool to list the HTTP load balancers "
+                    "in this namespace.",
                     "example-old",
                     fact="{inventory_other}",
                     control="example-old",
