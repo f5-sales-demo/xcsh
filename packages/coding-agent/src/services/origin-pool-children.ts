@@ -411,10 +411,10 @@ function reportedStatus(
 		heading,
 		`${rows.length}${limited ? "+" : ""} ${rows.some(row => row.site) ? "site report" : "status report"}${rows.length === 1 ? "" : "s"}`,
 		valuesTable(shared, "Status field", "Reported value"),
+		checkReport?.markdown ?? "",
 		varying.length || !checkReport?.listsSites || rows.some(row => !row.site)
 			? table(["Sites", ...varying.map(index => labels[index]!)], siteRows)
 			: "",
-		checkReport?.markdown ?? "",
 		...(limited ? [`Site status is limited to the first ${siteLimit} entries.`] : []),
 	]);
 }
@@ -479,12 +479,23 @@ function healthChecksBySite(
 		const hasReason = ordered.some(group => group.reason);
 		const uniform = ordered.length === 1 && !limited && rows.every(row => row.site);
 		listsSites ||= !uniform;
+		const counts = new Map<string, number>();
+		for (const group of ordered) {
+			const label = group.label.startsWith("Conflicting results")
+				? "conflicting"
+				: group.label === "No result"
+					? "without results"
+					: group.label.toLowerCase();
+			counts.set(label, (counts.get(label) ?? 0) + group.sites.length);
+		}
+		const summary = uniform ? "" : [...counts].map(([label, count]) => `${count} ${label}`).join(" · ");
 		return join([
 			`##### ${text(name)}`,
+			summary,
 			table(
 				["Result", "Sites", ...(hasReason ? ["Details"] : [])],
 				ordered.map(group => [
-					`${group.label} (${group.sites.length})`,
+					uniform ? `${group.label} (${group.sites.length})` : group.label,
 					uniform ? "All reporting sites" : group.sites.sort().join(", "),
 					...(hasReason ? [group.reason] : []),
 				]),
