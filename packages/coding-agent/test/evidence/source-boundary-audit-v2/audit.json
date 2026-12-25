@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "5e2fc37c3344f085fd5caaf543fa0eda0886ff38",
-  "fingerprint": "668dd68b2feeec5b78dc84cda01219676a3a564c2d21466f84d804f18fc08622",
+  "revision": "b051a704f91c130bb09161462f9ea6e4b8de6a46",
+  "fingerprint": "e56c219ba7c046ff72a28f39ca866bac248940e6e76633fb33778a181b9ff481",
   "counts": {
     "total": 292,
     "components": 129,
@@ -3910,6 +3910,7 @@
         "packages/coding-agent/test/modes/controllers/ssh-command-controller-review.test.ts",
         "packages/coding-agent/test/modes/utils/ui-helpers-rebuild-spacing.test.ts",
         "packages/coding-agent/test/oauth-selector-search.test.ts",
+        "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/origin-pool-inventory.test.ts",
         "packages/coding-agent/test/output-block-clip.test.ts",
         "packages/coding-agent/test/output-block.test.ts",
@@ -4558,7 +4559,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "727c961bb99cd3776c002b2c61dd6956159efb46b3bed8f8e087d38bf2ace912",
+      "sha256": "abac42f564d3fd3616bafc4cca63efbe0022c012233465c9cd51675dc98f1e5f",
       "exports": [
         "ArtifactReader",
         "resolveArtifactDesktop"
@@ -13026,6 +13027,7 @@
         "packages/coding-agent/test/modes/controllers/ssh-command-controller-review.test.ts",
         "packages/coding-agent/test/modes/utils/ui-helpers-rebuild-spacing.test.ts",
         "packages/coding-agent/test/oauth-selector-search.test.ts",
+        "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/origin-pool-inventory.test.ts",
         "packages/coding-agent/test/output-block-clip.test.ts",
         "packages/coding-agent/test/output-block.test.ts",
@@ -16941,6 +16943,7 @@
         "packages/coding-agent/test/modes/controllers/ssh-command-controller-review.test.ts",
         "packages/coding-agent/test/modes/utils/ui-helpers-rebuild-spacing.test.ts",
         "packages/coding-agent/test/oauth-selector-search.test.ts",
+        "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/origin-pool-inventory.test.ts",
         "packages/coding-agent/test/output-block-clip.test.ts",
         "packages/coding-agent/test/output-block.test.ts",
@@ -17270,6 +17273,7 @@
         "packages/coding-agent/test/modes/controllers/ssh-command-controller-review.test.ts",
         "packages/coding-agent/test/modes/utils/ui-helpers-rebuild-spacing.test.ts",
         "packages/coding-agent/test/oauth-selector-search.test.ts",
+        "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/origin-pool-inventory.test.ts",
         "packages/coding-agent/test/output-block-clip.test.ts",
         "packages/coding-agent/test/output-block.test.ts",
@@ -18541,7 +18545,6 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
-        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/browser/chat-handler.test.ts",
         "packages/coding-agent/test/browser/extract-references.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
@@ -18586,7 +18589,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/utils/copy-targets.test.ts",
-        "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/prompt-format.test.ts",
         "packages/coding-agent/test/public-citation-freshness.test.ts",
         "packages/coding-agent/test/public-citation-generator.test.ts",

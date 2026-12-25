@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type ResourceDocument, readOriginPoolChildren } from "../src/services/origin-pool-children";
+import { readOriginPoolChildren } from "../src/services/origin-pool-children";
 import { XCSHApiClient } from "../src/services/xcsh-api-client";
 
 const scope = { tenant: "example-tenant", namespace: "example-app", secrets: ["fixture-token"] };
@@ -26,7 +26,6 @@ const named = (name: string, uid: string, spec: object, status: unknown[] = [], 
 	spec,
 	status,
 });
-const open = (page: ResourceDocument, index: number) => [...page.links.values()][index]!(signal);
 
 function fixture({ denied = false, replaced = false, stale = true } = {}) {
 	const gets: string[] = [];
@@ -88,21 +87,19 @@ function fixture({ denied = false, replaced = false, stale = true } = {}) {
 								{
 									metadata: { vtrp_stale: false },
 									conditions: [{ type: "Operational", status: "Installed" }],
-									ver_status: [
-										{
-											site: "example-site",
-											health_status: { "example-check-uid": "HEALTH_UP" },
-											discovered_ip: { ipv4: { addr: "192.0.2.4" } },
-											discovered_port: 443,
-											health_check_details: [
-												{
-													health_check: { name: "example-check" },
-													health_status: "HEALTH_UP",
-													health_status_failure_reason: "fixture-token",
-												},
-											],
-										},
-									],
+									ver_status: ["example-site", "example-site-b", "example-site-c"].map((site, index) => ({
+										site,
+										health_status: { "example-check-uid": index < 2 ? "HEALTH_UP" : "HEALTH_DOWN" },
+										discovered_ip: { ipv4: { addr: "192.0.2.4" } },
+										discovered_port: 443,
+										health_check_details: [
+											{
+												health_check: { name: "example-check" },
+												health_status: index < 2 ? "HEALTH_UP" : "HEALTH_DOWN",
+												health_status_failure_reason: index < 2 ? "" : "fixture-token",
+											},
+										],
+									})),
 								},
 							],
 						),
@@ -118,57 +115,60 @@ function fixture({ denied = false, replaced = false, stale = true } = {}) {
 	};
 }
 
-test("opens verified children lazily and follows cluster endpoints and per-site status", async () => {
+test("renders verified children, configuration and site status together", async () => {
 	const { gets, read } = fixture();
-	const root = await read();
-	expect(root.markdown).toContain("Child objects");
-	expect(root.markdown).toContain(endpoint.name);
-	expect(root.markdown).toContain("example-cluster");
-	expect(root.markdown).not.toContain("example-other-endpoint");
-	expect(root.markdown).not.toContain("example-old-endpoint");
-	expect(root.markdown).toContain("Partial coverage");
-	expect(gets).toEqual(["origin_pools/example-pool", "endpoints", "clusters"]);
-	const cluster = await open(root, 1);
-	expect(cluster.markdown).toContain("Configured endpoints");
-	expect(cluster.markdown).toContain("2000 ms");
-	expect(cluster.markdown).toContain("XC returned no status reports");
-	const child = await open(cluster, 0);
-	expect(child.markdown).toContain("192.0.2.4");
-	expect(child.markdown).toContain("1 site report");
-	expect(gets.at(-1)).toBe("endpoints/example-endpoint");
-	const count = gets.length;
-	const status = await open(child, 0);
-	expect(status.markdown).toContain("example-site");
-	expect(status.markdown).toContain("Operational Installed");
-	expect(status.markdown).toContain("example-check");
-	expect(status.markdown).not.toContain("fixture-token");
-	expect(gets).toHaveLength(count);
+	const report = await read();
+	expect(report).toContain("## Child objects");
+	expect(report).toContain("### Endpoints");
+	expect(report).toContain("### Clusters");
+	expect(report).toContain("### Reported status");
+	expect(report).toContain(endpoint.name);
+	expect(report).toContain("example-cluster");
+	expect(report).toContain("| Endpoints | example-endpoint |");
+	expect(report).toContain("| Address | 192.0.2.4 |");
+	expect(report).toContain("| Port | 443 |");
+	expect(report).toContain("2000 ms");
+	expect(report).toContain("No status reports returned");
+	expect(report).toContain("example-site");
+	expect(report.match(/Operational Installed/g)).toHaveLength(1);
+	expect(report.match(/192\.0\.2\.4/g)).toHaveLength(1);
+	expect(report).toContain("| example-site, example-site-b | Up |");
+	expect(report).toContain("| example-site-c | Down |");
+	expect(report).toContain("example-check");
+	expect(report).not.toContain("fixture-token");
+	expect(report).not.toContain("example-other-endpoint");
+	expect(report).not.toContain("example-old-endpoint");
+	expect(report).toContain("Partial coverage");
+	expect(gets).toEqual([
+		"origin_pools/example-pool",
+		"endpoints",
+		"clusters",
+		"endpoints/example-endpoint",
+		"clusters/example-cluster",
+	]);
 });
 
-test("preserves accessible children when a collection is denied and rejects replaced child identities", async () => {
-	const root = await fixture({ denied: true, replaced: true }).read();
-	expect(root.links.size).toBe(1);
-	expect(root.markdown).toContain("XC could not read this collection");
-	expect(root.markdown).not.toContain("No child objects returned");
-	const child = await open(root, 0);
-	expect(child.markdown).toContain("could not be verified");
-	expect(child.markdown).not.toContain("192.0.2.4");
+test("preserves accessible collections and rejects details for replaced child identities", async () => {
+	const report = await fixture({ denied: true, replaced: true }).read();
+	expect(report).toContain("XC could not read this collection");
+	expect(report).toContain("could not verify the current child identity");
+	expect(report).not.toContain("192.0.2.4");
+	expect(report).not.toContain("No child objects returned");
 });
 
-test("checks the original context before a nested GET", async () => {
-	let current = true;
+test("checks the original context before reading named child details", async () => {
 	const { gets, read } = fixture();
-	const root = await read(() => {
-		if (!current) throw new Error("context changed");
-	});
-	current = false;
-	await expect(open(root, 0)).rejects.toThrow("context changed");
+	await expect(
+		read(() => {
+			if (gets.length >= 3) throw new Error("context changed");
+		}),
+	).rejects.toThrow("context changed");
 	expect(gets).toHaveLength(3);
 });
 
 test("ignores unrelated namespace rows while preserving the verified child", async () => {
-	const root = await fixture({ stale: false }).read();
-	expect(root.links.size).toBe(2);
-	expect(root.markdown).not.toContain("example-foreign-endpoint");
-	expect(root.markdown).not.toContain("Partial coverage");
+	const report = await fixture({ stale: false }).read();
+	expect(report).toContain("example-endpoint");
+	expect(report).not.toContain("example-foreign-endpoint");
+	expect(report).not.toContain("Partial coverage");
 });

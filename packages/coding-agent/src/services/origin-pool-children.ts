@@ -8,11 +8,6 @@ import {
 import { isInventoryObjectName } from "./http-load-balancer-inventory";
 import type { XCSHApiClient } from "./xcsh-api-client";
 
-export type ResourceDocument = {
-	markdown: string;
-	links: ReadonlyMap<string, (signal: AbortSignal) => Promise<ResourceDocument>>;
-};
-
 type Client = Pick<XCSHApiClient, "readOriginPoolInventoryObject" | "readOriginPoolChildCollection">;
 type Kind = "endpoints" | "clusters";
 type Child = { kind: Kind; name: string; uid: string };
@@ -20,7 +15,8 @@ type Pool = { name: string; uid: string; namespace: string };
 type Fields = Record<string, unknown>;
 
 const childKinds = ["endpoints", "clusters"] as const;
-const childLimit = 100;
+const childLimit = 32;
+const readConcurrency = 4;
 const siteLimit = 200;
 const kindLabel = { endpoints: "Endpoint", clusters: "Cluster" };
 
@@ -38,18 +34,6 @@ const owns = (value: unknown, pool: Pool) => {
 	);
 };
 
-function document(
-	render: (link: (label: string, load: (signal: AbortSignal) => Promise<ResourceDocument>) => string) => string,
-): ResourceDocument {
-	const links = new Map<string, (signal: AbortSignal) => Promise<ResourceDocument>>();
-	const markdown = render((label, load) => {
-		const href = `resource:${links.size}`;
-		links.set(href, load);
-		return `[${label}](${href})`;
-	});
-	return { markdown, links };
-}
-
 function projectText(secrets: readonly string[]) {
 	return (value: unknown): string | undefined => {
 		if (typeof value !== "string" && typeof value !== "number") return;
@@ -59,9 +43,20 @@ function projectText(secrets: readonly string[]) {
 	};
 }
 
-const property = (label: string, value: string | undefined): string[] => (value ? [`- **${label}** ${value}`] : []);
-const title = (text: string) => `## ${text}`;
-const join = (...parts: (string | readonly string[])[]) => parts.flat().join("\n");
+type Value = string | undefined;
+type Detail = { spec: Fields; status: unknown };
+
+function table(headers: readonly string[], rows: readonly (readonly Value[])[]): string {
+	const row = (cells: readonly Value[]) => `| ${cells.map(cell => cell || "—").join(" | ")} |`;
+	return [row(headers), row(headers.map(() => "---")), ...rows.map(row)].join("\n");
+}
+
+function valuesTable(fields: readonly (readonly [string, Value])[], first = "Setting", second = "Value") {
+	const populated = fields.filter(([, value]) => value);
+	return populated.length ? table([first, second], populated) : "";
+}
+
+const join = (parts: readonly string[]) => parts.filter(Boolean).join("\n\n");
 
 export async function readOriginPoolChildren(
 	client: Client,
@@ -70,7 +65,7 @@ export async function readOriginPoolChildren(
 	subject: InventorySubject,
 	checkCurrent: () => void,
 	signal: AbortSignal,
-): Promise<ResourceDocument> {
+): Promise<string> {
 	const available = () => {
 		checkCurrent();
 		signal.throwIfAborted();
@@ -89,7 +84,7 @@ export async function readOriginPoolChildren(
 		selected.metadata?.namespace !== namespace ||
 		!identifier(uid)
 	)
-		return document(() => title("Child objects") + "\n\nThe origin pool could not be verified in this namespace.");
+		return "## Child objects\n\nThe origin pool could not be verified in this namespace.";
 	const pool: Pool = { name, namespace, uid };
 	const lists = await Promise.allSettled(
 		childKinds.map(async kind => {
@@ -126,216 +121,252 @@ export async function readOriginPoolChildren(
 	);
 	available();
 	const siblings = lists.flatMap(list => (list.status === "fulfilled" ? list.value.children : []));
-	const readChild = async (child: Child, childSignal: AbortSignal): Promise<ResourceDocument> => {
-		checkCurrent();
-		const response = await client.readOriginPoolChildCollection(child.kind, namespace, child.name, childSignal);
-		checkCurrent();
-		childSignal.throwIfAborted();
-		const object = scopedInventoryItem(response.body, scope);
-		const spec = apiFields(object?.item.spec);
-		if (
-			response.status !== 200 ||
-			response.invalidBody ||
-			object?.name !== child.name ||
-			object.metadata?.namespace !== namespace ||
-			object.systemMetadata?.uid !== child.uid ||
-			!owns(object.systemMetadata?.owner_view, pool) ||
-			!spec
-		)
-			return document(
-				() =>
-					title(kindLabel[child.kind]) +
-					"\n\nThe child object could not be verified. Open the pool again to refresh its child objects.",
-			);
-		return childDocument(child, spec, object.item.status, pool, scope, siblings, readText, readChild);
-	};
-	return document(link => {
-		const sections = childKinds.flatMap((kind, index) => {
-			const list = lists[index]!;
-			const heading = `### ${kindLabel[kind]}s`;
-			if (list.status === "rejected") return [heading, "", "XC could not read this collection.", ""];
-			const { children, partial } = list.value;
-			return [
-				heading,
-				"",
-				...children.map(
-					child => `- ${link(readText(child.name) ?? kindLabel[kind], signal => readChild(child, signal))}`,
-				),
-				...(!children.length && !partial ? ["No child objects returned."] : []),
-				...(partial ? ["Partial coverage. Some child objects could not be verified."] : []),
-				"",
-			];
-		});
-		return join(title("Child objects"), "", readText(pool.name) ?? "", readText(pool.namespace) ?? "", "", sections);
+	const details = new Map<Child, Detail>();
+	const detailSignal = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
+	for (let offset = 0; offset < siblings.length && !detailSignal.aborted; offset += readConcurrency) {
+		available();
+		await Promise.allSettled(
+			siblings.slice(offset, offset + readConcurrency).map(async child => {
+				const response = await client.readOriginPoolChildCollection(
+					child.kind,
+					namespace,
+					child.name,
+					detailSignal,
+				);
+				available();
+				const object = scopedInventoryItem(response.body, scope);
+				const spec = apiFields(object?.item.spec);
+				if (
+					response.status === 200 &&
+					!response.invalidBody &&
+					object?.name === child.name &&
+					object.metadata?.namespace === namespace &&
+					object.systemMetadata?.uid === child.uid &&
+					owns(object.systemMetadata?.owner_view, pool) &&
+					spec
+				)
+					details.set(child, { spec, status: object.item.status });
+			}),
+		);
+	}
+	available();
+	const sections = childKinds.map((kind, index) => {
+		const list = lists[index]!;
+		const heading = `### ${kindLabel[kind]}s`;
+		if (list.status === "rejected") return join([heading, "XC could not read this collection."]);
+		const { children, partial } = list.value;
+		return join([
+			heading,
+			...children.map(child =>
+				join([
+					`#### ${readText(child.name)}`,
+					details.has(child)
+						? settingsTable(child, details.get(child)!.spec, scope, siblings, readText)
+						: "Configuration unavailable. XC could not verify the current child identity.",
+				]),
+			),
+			!children.length && !partial ? "No child objects returned." : "",
+			partial ? "Partial coverage. Some child objects could not be verified or exceeded the display limit." : "",
+		]);
 	});
+	const statuses = siblings.flatMap(child => {
+		const detail = details.get(child);
+		if (!detail) return [];
+		return [reportedStatus(child, detail, readText, siblings.length)];
+	});
+	return join([
+		"## Child objects",
+		readText(namespace) ?? "",
+		...sections,
+		...(statuses.length ? ["### Reported status", ...statuses] : []),
+	]);
 }
 
-function childDocument(
+function address(value: unknown, text: ReturnType<typeof projectText>) {
+	const addr = apiFields(value);
+	return text(apiFields(addr?.ipv4 ?? addr?.ipv6)?.addr ?? addr?.addr ?? value);
+}
+
+function endpointAddress(spec: Fields, text: ReturnType<typeof projectText>) {
+	return address(spec.ip ?? spec.hostname ?? spec.dns_name, text);
+}
+
+function settingsTable(
 	child: Child,
 	spec: Fields,
-	status: unknown,
-	pool: Pool,
 	subject: InventorySubject,
 	siblings: readonly Child[],
 	text: ReturnType<typeof projectText>,
-	readChild: (child: Child, signal: AbortSignal) => Promise<ResourceDocument>,
-): ResourceDocument {
-	const isEndpoint = child.kind === "endpoints";
-	const reports = objectList(status);
-	const address = (value: unknown) => {
-		const addr = apiFields(value);
-		return text(apiFields(addr?.ipv4 ?? addr?.ipv6)?.addr ?? addr?.addr ?? value);
-	};
-	const localStatus = siteReports(reports, text, address);
-	const reportCount = localStatus.rows.length;
-	const reportLabel = localStatus.rows.some(row => row.site !== "Site unavailable") ? "site report" : "status report";
-	return document(link => {
-		const detail = isEndpoint
-			? [
-					...property("Address", address(spec.ip ?? spec.hostname ?? spec.dns_name)),
-					...property("Protocol", text(spec.protocol)),
-					...property("Port", spec.port ? text(spec.port) : undefined),
-					...property("Health check port", spec.health_check_port ? text(spec.health_check_port) : undefined),
-				]
-			: [
-					...property("Load-balancing algorithm", text(spec.loadbalancer_algorithm)),
-					...property("Endpoint selection", text(spec.endpoint_selection)),
-					...property(
-						"TLS",
-						Object.hasOwn(spec, "tls_parameters")
-							? apiFields(spec.tls_parameters)
-								? "Configured"
-								: "Disabled"
-							: undefined,
-					),
-					...property(
-						"Connection timeout",
-						typeof spec.connection_timeout === "number" ? `${spec.connection_timeout} ms` : undefined,
-					),
-					...property(
-						"HTTP idle timeout",
-						typeof spec.http_idle_timeout === "number" ? `${spec.http_idle_timeout} ms` : undefined,
-					),
-				];
-		const endpointRefs = objectList(spec.endpoints).flatMap(ref => {
-			if (
-				!isInventoryObjectName(ref.name) ||
-				typeof ref.namespace !== "string" ||
-				!inventoryTenantMatches(subject, ref.tenant) ||
-				ref.kind !== "endpoint"
-			)
-				return [];
-			const endpoint = siblings.find(
-				candidate =>
-					candidate.kind === "endpoints" &&
-					ref.namespace === pool.namespace &&
-					candidate.name === ref.name &&
-					(ref.uid == null || ref.uid === "" || candidate.uid === ref.uid),
-			);
-			const name = text(ref.name)!;
-			return [
-				endpoint ? `- ${link(name, signal => readChild(endpoint, signal))}` : `- ${name} · ownership unavailable`,
-			];
-		});
-		const healthChecks = objectList(spec.health_checks).flatMap(ref => {
-			const name = text(ref.name);
-			return name && inventoryTenantMatches(subject, ref.tenant) ? [`- ${name}`] : [];
-		});
-		const summary = localStatus.groups.map(([label, count]) => `${count} ${label}`).join(" · ");
-		return join(
-			title(kindLabel[child.kind]),
-			"",
-			text(child.name) ?? "",
-			text(pool.namespace) ?? "",
-			"",
-			detail,
-			...(!isEndpoint && endpointRefs.length ? ["", "### Configured endpoints", "", endpointRefs] : []),
-			...(!isEndpoint && healthChecks.length ? ["", "### Health checks", "", healthChecks] : []),
-			"",
-			"### Reported status",
-			"",
-			reportCount
-				? join(
-						`${reportCount}${localStatus.limited ? "+" : ""} ${reportLabel}${reportCount === 1 ? "" : "s"}${summary ? ` · ${summary}` : ""}`,
-						"",
-						link(`View ${reportLabel}s`, async () =>
-							document(() => join(title("Reports"), "", text(child.name) ?? "", "", localStatus.lines)),
-						),
-					)
-				: Array.isArray(status)
-					? "XC returned no status reports for this child."
-					: "XC did not provide a status result.",
+) {
+	if (child.kind === "endpoints")
+		return (
+			valuesTable([
+				["Address", endpointAddress(spec, text)],
+				["Port", spec.port ? text(spec.port) : undefined],
+				["Protocol", text(spec.protocol)],
+				[
+					"Health check port",
+					spec.health_check_port && spec.health_check_port !== spec.port
+						? text(spec.health_check_port)
+						: undefined,
+				],
+			]) || "No configuration fields returned."
 		);
+
+	const endpoints = objectList(spec.endpoints).flatMap(ref => {
+		if (
+			!isInventoryObjectName(ref.name) ||
+			typeof ref.namespace !== "string" ||
+			!inventoryTenantMatches(subject, ref.tenant) ||
+			ref.kind !== "endpoint"
+		)
+			return [];
+		const verified = siblings.some(
+			candidate =>
+				candidate.kind === "endpoints" &&
+				ref.namespace === subject.namespace &&
+				candidate.name === ref.name &&
+				(ref.uid == null || ref.uid === "" || candidate.uid === ref.uid),
+		);
+		const name = text(ref.namespace === subject.namespace ? ref.name : `${ref.namespace}/${ref.name}`);
+		return name ? [verified ? name : `${name} (ownership unavailable)`] : [];
 	});
+	const healthChecks = objectList(spec.health_checks).flatMap(ref => {
+		const name = text(ref.name);
+		return name && inventoryTenantMatches(subject, ref.tenant) ? [name] : [];
+	});
+	const duration = (value: unknown) => (typeof value === "number" && value > 0 ? `${value} ms` : undefined);
+	return (
+		valuesTable([
+			["Endpoints", [...new Set(endpoints)].join(", ")],
+			["Health checks", [...new Set(healthChecks)].join(", ")],
+			["Load-balancing algorithm", text(spec.loadbalancer_algorithm)],
+			["Endpoint selection", text(spec.endpoint_selection)],
+			[
+				"TLS",
+				Object.hasOwn(spec, "tls_parameters")
+					? apiFields(spec.tls_parameters)
+						? "Configured"
+						: "Disabled"
+					: undefined,
+			],
+			["Connection timeout", duration(spec.connection_timeout)],
+			["HTTP idle timeout", duration(spec.http_idle_timeout)],
+		]) || "No configuration fields returned."
+	);
 }
 
-function siteReports(
-	reports: readonly Fields[],
+function reportedStatus(
+	child: Child,
+	{ spec, status }: Detail,
 	text: ReturnType<typeof projectText>,
-	address: (value: unknown) => string | undefined,
+	childCount: number,
 ) {
-	const groups = new Map<string, number>();
-	const rows: { site: string; lines: string[] }[] = [];
-	const conditions = (report: Fields) =>
-		objectList(report.conditions).flatMap(condition => {
-			const label = text(condition.type);
-			const state = text(condition.status);
-			const reason = text(condition.reason);
-			return label && state ? [`${label} ${state}${reason ? ` (${reason})` : ""}`] : [];
-		});
+	const reports = objectList(status);
+	const heading = childCount > 2 ? `#### ${text(child.name)}` : `#### ${kindLabel[child.kind]}`;
+	if (!reports.length)
+		return join([
+			heading,
+			Array.isArray(status) && !status.length
+				? "No status reports returned."
+				: "XC did not provide a usable status result.",
+		]);
+	const healthText = (value: unknown) => {
+		switch (value) {
+			case "HEALTHY":
+				return "Healthy";
+			case "UNHEALTHY":
+				return "Unhealthy";
+			case "HEALTH_UP":
+				return "Up";
+			case "HEALTH_DOWN":
+				return "Down";
+			default:
+				return text(value);
+		}
+	};
+	let latestCheckUpdate = 0;
+	const configuredAddress = child.kind === "endpoints" ? endpointAddress(spec, text) : undefined;
+	const rows: { site: string; fields: Value[] }[] = [];
 	let limited = false;
 	for (const report of reports) {
 		const versions = objectList(report.ver_status);
-		const states = conditions(report);
+		const conditions = objectList(report.conditions).flatMap(condition => {
+			const label = text(condition.type);
+			const value = text(condition.status);
+			const reason = text(condition.reason);
+			return label && value ? [`${label} ${value}${reason ? ` (${reason})` : ""}`] : [];
+		});
 		const stale = apiFields(report.metadata)?.vtrp_stale === true;
 		for (const version of versions.length ? versions : [{}]) {
 			if (rows.length >= siteLimit) {
 				limited = true;
 				break;
 			}
-			const site = text(version.site);
-			const health = [
+			const selected = [
 				...new Set(
 					Object.values(apiFields(version.health_status) ?? {})
-						.map(text)
+						.map(healthText)
 						.filter(Boolean),
 				),
-			].join(" / ");
+			];
+			const health = selected.join(" / ");
+			const target = address(version.discovered_ip, text);
+			const differentTarget =
+				(target && target !== configuredAddress) ||
+				(version.discovered_port && version.discovered_port !== spec.port);
+			const port = version.discovered_port ? text(version.discovered_port) : undefined;
+			const destination = differentTarget ? [target, port && `port ${port}`].filter(Boolean).join(" · ") : undefined;
 			const checks = objectList(version.health_check_details)
 				.slice(0, 25)
 				.flatMap(check => {
 					const name = text(apiFields(check.health_check)?.name);
-					const state = text(check.health_status);
+					const state = healthText(check.health_status);
+					const checkUpdate =
+						typeof check.health_status_update_time === "string"
+							? Date.parse(check.health_status_update_time)
+							: NaN;
+					if (checkUpdate > latestCheckUpdate) latestCheckUpdate = checkUpdate;
 					const reason = text(check.health_status_failure_reason);
-					if (!state) return [];
-					const update = text(check.health_status_update_time);
-					return [
-						`- ${name ?? "Health check"} · ${state}${reason ? ` · ${reason}` : ""}${update ? ` · ${update}` : ""}`,
-					];
+					return state && (state !== health || reason) ? [[name, state, reason].filter(Boolean).join(" · ")] : [];
 				});
-			const group = stale ? "stale" : health || "without a health result";
-			groups.set(group, (groups.get(group) ?? 0) + 1);
-			const destination = address(version.discovered_ip);
-			const discoveredPort = version.discovered_port ? text(version.discovered_port) : undefined;
 			rows.push({
-				site: site ?? "Site unavailable",
-				lines: [
-					...property("Health", health || undefined),
-					...property(
-						"Destination",
-						destination && discoveredPort ? `${destination} · port ${discoveredPort}` : destination,
-					),
-					...property("Conditions", states.join(" · ") || undefined),
-					...(stale ? ["- Stale report"] : []),
-					...checks,
+				site: text(version.site) ?? "Site unavailable",
+				fields: [
+					health,
+					destination,
+					[...new Set(conditions)].join(" · "),
+					[...new Set(checks)].join(" · "),
+					stale ? "Stale" : undefined,
 				],
 			});
 		}
 		if (limited) break;
 	}
-	const lines = rows
-		.sort((a, b) => a.site.localeCompare(b.site))
-		.flatMap(row => [`### ${row.site}`, "", ...row.lines, ""]);
-	if (limited) lines.push(`Showing the first ${siteLimit} reported entries.`);
-	return { rows, groups: [...groups.entries()].sort(), lines, limited };
+
+	const labels = ["Health", "Discovered destination", "Conditions", "Health check details", "Report freshness"];
+	const shared: [string, Value][] = [];
+	const varying: number[] = [];
+	for (const [index, label] of labels.entries()) {
+		const first = rows[0]?.fields[index];
+		if (first && rows.every(row => row.fields[index] === first)) shared.push([label, first]);
+		else if (rows.some(row => row.fields[index])) varying.push(index);
+	}
+	if (latestCheckUpdate) shared.push(["Latest check update", new Date(latestCheckUpdate).toISOString()]);
+	const groups = new Map<string, { sites: Set<string>; fields: Value[] }>();
+	for (const row of rows) {
+		const fields = varying.map(index => row.fields[index]);
+		const key = JSON.stringify(fields);
+		const group = groups.get(key) ?? { sites: new Set<string>(), fields };
+		group.sites.add(row.site);
+		groups.set(key, group);
+	}
+	const siteRows = [...groups.values()].map(group => [[...group.sites].sort().join(", "), ...group.fields]);
+	return join([
+		heading,
+		`${rows.length}${limited ? "+" : ""} ${rows.some(row => row.site !== "Site unavailable") ? "site report" : "status report"}${rows.length === 1 ? "" : "s"}`,
+		valuesTable(shared, "Status field", "Reported value"),
+		table(["Sites", ...varying.map(index => labels[index]!)], siteRows),
+		...(limited ? [`Site status is limited to the first ${siteLimit} entries.`] : []),
+	]);
 }

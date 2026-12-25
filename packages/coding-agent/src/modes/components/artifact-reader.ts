@@ -17,7 +17,6 @@ import {
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
 import { getImageDimensions } from "@f5-sales-demo/pi-tui/terminal-capabilities";
-import type { ResourceDocument } from "../../services/origin-pool-children";
 import { readBoundedFile } from "../../utils/bounded-file";
 import { getMarkdownTheme, theme } from "../theme/theme";
 import {
@@ -67,7 +66,7 @@ interface ReaderOptions extends TranscriptSelectionOptions {
 	readArtifact(id: string, session: string, limit: number): Promise<string | undefined>;
 	resourceScope?(): string | undefined;
 	supportsResource?(target: InventoryResourceTarget): boolean;
-	readResource?(target: InventoryResourceTarget, signal: AbortSignal): Promise<ResourceDocument | undefined>;
+	readResource?(target: InventoryResourceTarget, signal: AbortSignal): Promise<string | undefined>;
 	openWeb(url: string): void;
 	openDesktop(file: string, reveal: boolean, current: () => boolean): void;
 	showImages(): boolean;
@@ -91,8 +90,7 @@ interface Tab {
 	label: string;
 	generation: number;
 	loading?: boolean;
-	resource?: ResourceDocument;
-	resourceHistory?: ResourceDocument[];
+	liveResource?: boolean;
 	request?: AbortController;
 	content?: Content;
 	text?: Markdown;
@@ -203,7 +201,9 @@ export class ArtifactReader implements Focusable {
 			this.reset();
 			this.#scope = scope;
 		}
-		const liveResources = this.#tabs.filter(tab => tab.target.kind === "resource" && (tab.resource || tab.request));
+		const liveResources = this.#tabs.filter(
+			tab => tab.target.kind === "resource" && (tab.liveResource || tab.request),
+		);
 		if (liveResources.length && this.options.resourceScope) {
 			const binding = this.options.resourceScope();
 			const stale = liveResources.filter(tab => tab.target.kind === "resource" && tab.target.context !== binding);
@@ -381,67 +381,39 @@ export class ArtifactReader implements Focusable {
 		this.options.requestRender();
 	}
 
-	async #loadResource(tab: Tab, load: (signal: AbortSignal) => Promise<ResourceDocument | undefined> | undefined) {
+	async #loadResource(tab: Tab, load: (signal: AbortSignal) => Promise<string | undefined> | undefined) {
 		tab.request?.abort();
 		const controller = new AbortController();
 		const scope = this.#scope;
 		tab.request = controller;
 		tab.loading = true;
-		tab.resource = undefined;
+		tab.liveResource = false;
 		tab.content = undefined;
 		tab.text = undefined;
 		tab.layout = undefined;
 		this.#clearControls();
 		this.options.requestRender();
-		let page: ResourceDocument | undefined;
+		let markdown: string | undefined;
 		try {
-			page = await load(controller.signal);
+			markdown = await load(controller.signal);
 		} catch {
-			page = { markdown: "XC could not read the child objects in the active context.", links: new Map() };
+			markdown = "XC could not read the child objects in the active context.";
 		}
 		this.#sync();
 		if (controller.signal.aborted || tab.request !== controller || this.#scope !== scope || !this.#tabs.includes(tab))
 			return;
 		tab.loading = false;
 		tab.request = undefined;
-		this.#showResource(tab, page);
-	}
-
-	#showResource(tab: Tab, page: ResourceDocument | undefined) {
-		tab.resource = page;
+		tab.liveResource = markdown !== undefined;
 		tab.top = 0;
 		tab.layout = undefined;
-		tab.selection.reset();
-		const back = Boolean(tab.resourceHistory?.length);
-		const pageText = page?.markdown ?? "Resource details will appear here.";
-		const text = safeDocumentText(back ? `[Back](resource:back)\n\n${pageText}` : pageText);
+		const text = safeDocumentText(markdown ?? "Resource details will appear here.");
 		tab.content = { kind: "text", text };
-		tab.text =
-			page || back
-				? new Markdown(text, 0, 0, getMarkdownTheme(), undefined, {
-						interactiveLink: href => (back && href === "resource:back") || Boolean(page?.links.has(href)),
-					})
-				: undefined;
+		tab.text = markdown
+			? new Markdown(text, 0, 0, getMarkdownTheme(), undefined, { interactiveLink: () => false })
+			: undefined;
 		if (this.#active === tab) this.#clearControls();
 		this.options.requestRender();
-	}
-
-	#openDocumentLink(href: string, tab: Tab) {
-		if (tab.target.kind !== "resource") {
-			this.open(href, tab.target);
-			return;
-		}
-		if (href === "resource:back" && tab.resourceHistory?.length) {
-			this.#showResource(tab, tab.resourceHistory.pop());
-			return;
-		}
-		const page = tab.resource;
-		const next = page?.links.get(href);
-		if (page && next) {
-			tab.resourceHistory ??= [];
-			tab.resourceHistory.push(page);
-			void this.#loadResource(tab, next);
-		}
 	}
 
 	available(): boolean {
@@ -734,7 +706,7 @@ export class ArtifactReader implements Focusable {
 		const linkRow = link && link.row - tab.top;
 		if (link && linkRow !== undefined && lines[linkRow] !== undefined) {
 			lines[linkRow] = highlightTranscript(lines[linkRow]!, link.start, link.end, width);
-			if (tab.target.kind !== "resource") paintLinkDestination(lines, linkRow, width, link.href);
+			paintLinkDestination(lines, linkRow, width, link.href);
 		}
 		const footer = this.#search
 			? `Find ${this.#search.render(Math.max(1, width - 18))[0]} ${tab.hits.length ? `${tab.hit + 1}/${tab.hits.length}` : "No matches"}`
@@ -846,7 +818,7 @@ export class ArtifactReader implements Focusable {
 				this.#link = link;
 			}
 		} else if (is("enter") && this.#link) {
-			this.#openDocumentLink(this.#link.href, tab);
+			this.open(this.#link.href, tab.target);
 		} else if (
 			is("o") &&
 			tab.target.kind === "file" &&
@@ -948,7 +920,7 @@ export class ArtifactReader implements Focusable {
 				link.start === this.#pressed.start &&
 				link.href === this.#pressed.href
 			) {
-				this.#openDocumentLink(link.href, tab);
+				this.open(link.href, tab.target);
 			}
 			this.#pressed = undefined;
 		}

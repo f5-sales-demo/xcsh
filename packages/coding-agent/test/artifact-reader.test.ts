@@ -272,32 +272,21 @@ test("pages hidden tabs and independently closes tabs and hides the reader from 
 	expect(header()).toContain("three");
 });
 
-test("navigates a live resource document inside its tab and dismisses it on a context change", async () => {
+test("renders a live resource report as one document and dismisses it on a context change", async () => {
 	let binding = "fixture-context";
 	let reads = 0;
-	const actions: string[] = [];
+	const scopeOwner = {};
 	const reader = new ArtifactReader({
-		scope: () => ({ owner: actions, id: "fixture", cwd: tmpdir() }),
+		scope: () => ({ owner: scopeOwner, id: "fixture", cwd: tmpdir() }),
 		resourceScope: () => binding,
 		supportsResource: () => true,
 		readResource: async () => {
 			reads++;
-			return {
-				markdown: "## Child objects\n\n[Endpoint](resource:0)\n\n[Untrusted](https://example.test)",
-				links: new Map([
-					[
-						"resource:0",
-						async () => {
-							actions.push("child");
-							return { markdown: "## Endpoint details\n\nTCP port 443", links: new Map() };
-						},
-					],
-				]),
-			};
+			return "## Child objects\n\n### Endpoints\n\n| Setting | Value |\n| --- | --- |\n| Port | 443 |\n\n### Clusters\n\n| Setting | Value |\n| --- | --- |\n| Algorithm | Round robin |";
 		},
 		readArtifact: async () => undefined,
-		openWeb: () => actions.push("external"),
-		openDesktop: () => actions.push("desktop"),
+		openWeb: () => {},
+		openDesktop: () => {},
 		showImages: () => false,
 		focus: value => {
 			reader.focused = value;
@@ -306,10 +295,10 @@ test("navigates a live resource document inside its tab and dismisses it on a co
 		copy: async () => ({ ok: true, delivery: "copied" }),
 		requestRender: () => {},
 	});
-	const paint = () => Bun.stripANSI(reader.render(reader.width(150), 18).join("\n"));
+	const paint = (width: number) => Bun.stripANSI(reader.render(reader.width(width), 26).join("\n"));
 	expect(reader.width(150)).toBe(0);
-	reader.openResource({
-		kind: "resource",
+	const target = {
+		kind: "resource" as const,
 		context: binding,
 		tenant: "example-tenant",
 		namespace: "example-app",
@@ -318,18 +307,19 @@ test("navigates a live resource document inside its tab and dismisses it on a co
 		resourceLabel: "Origin Pools",
 		report: "fixture",
 		row: 0,
-	});
+	};
+	reader.openResource(target);
 	await Bun.sleep(0);
-	expect(paint()).toContain("Child objects");
-	reader.handleInput("\t");
-	reader.handleInput("\r");
-	await Bun.sleep(0);
-	expect(paint()).toContain("TCP port 443");
-	reader.handleInput("\t");
-	reader.handleInput("\r");
-	expect(paint()).toContain("Child objects");
+	for (const width of [150, 88]) {
+		const frame = paint(width);
+		expect(frame).toContain("Child objects");
+		expect(frame).toContain("Endpoints");
+		expect(frame).toContain("Clusters");
+		expect(frame).toContain("443");
+		expect(frame).toContain("Round robin");
+	}
+	reader.openResource(target);
 	expect(reads).toBe(1);
-	expect(actions).toEqual(["child"]);
 	binding = "other-context";
 	expect(reader.width(150)).toBe(0);
 	expect(reader.available()).toBeFalse();
