@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "5ab8a526744f6539d4531166d8e0fba19d3b3eb9",
-  "fingerprint": "335f97039d02dd106ffec3c83171cf467839ef0f490dfc184bebb7446c6d6dd2",
+  "revision": "308fa04c18151da8681b2aed2a9b04e448316ae1",
+  "fingerprint": "cb8e3d842089c2381a4ef61d344b845a7e3cd2b7ba650e80584dd7da1779a51a",
   "counts": {
     "total": 292,
     "components": 129,
@@ -4542,8 +4542,9 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "44fd7ee204f2a18163ffbe6e20e5dbbf63170a1b6b26eacc7e1b5a4c423dc668",
+      "sha256": "0a8054b394c8247e1e95dde15067afb334f7f853251bd2e1343ece2e8ef3a7fb",
       "exports": [
+        "InventoryResourceDocument",
         "InventoryResourceTarget",
         "ReaderDestination",
         "SourceRange",
@@ -4563,7 +4564,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "abac42f564d3fd3616bafc4cca63efbe0022c012233465c9cd51675dc98f1e5f",
+      "sha256": "014142978bd5dc94d0e98b8298ebf84b949b93332f511ecbbde1c6e5065ba40a",
       "exports": [
         "ArtifactReader",
         "resolveArtifactDesktop"
@@ -9299,7 +9300,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "aba94d6af04c164524c4a574df0dc3ed76ed7b0cd30f4dc2b9dd15032d752b80",
+      "sha256": "657271e47f9bd8144aa3f2ac465091678681b9cd19a7ca3f5267fc5248039d51",
       "exports": [
         "CommandController",
         "renderProviderSection",
@@ -10216,7 +10217,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "3d1e132bc0d1f09f272c09df562631b0ba9cef3ec67a8f6a2b205b5ea3a8f5d7",
+      "sha256": "23713a9199c3a68cd30daaecc004f8ddc0672866a64dd1ebeacef220deef8838",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -12343,6 +12344,7 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/backup.test.ts",
         "packages/coding-agent/test/blindfold-ensure.test.ts",
         "packages/coding-agent/test/blindfold-interchangeability.test.ts",
@@ -12784,6 +12786,7 @@
         "packages/coding-agent/test/native-host-install.test.ts",
         "packages/coding-agent/test/npm-binary-bootstrap.test.ts",
         "packages/coding-agent/test/openai-image-provider.test.ts",
+        "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/plugin-presentation.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
@@ -13831,6 +13834,7 @@
         "packages/coding-agent/test/agent-session-terraform-preflight.test.ts",
         "packages/coding-agent/test/agent-session-tree-navigation.test.ts",
         "packages/coding-agent/test/agent-session-turn-phase.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/auto-config-websearch.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
@@ -13954,6 +13958,7 @@
         "packages/coding-agent/test/native-api-masking.test.ts",
         "packages/coding-agent/test/office-cli.test.ts",
         "packages/coding-agent/test/openai-codex-context-tier.test.ts",
+        "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/origin-pool-inventory.test.ts",
         "packages/coding-agent/test/output-block.test.ts",
         "packages/coding-agent/test/package-build-cleanup.test.ts",
@@ -17772,6 +17777,7 @@
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-force-tool-choice.test.ts",
         "packages/coding-agent/test/agent-session-tree-navigation.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/autocomplete-max-visible.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/cli/session-resume.test.ts",
@@ -17819,6 +17825,7 @@
         "packages/coding-agent/test/modes/controllers/selector-controller-session-delete.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-tree.test.ts",
         "packages/coding-agent/test/modes/utils/ui-helpers-rebuild-spacing.test.ts",
+        "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/person-profile.test.ts",
         "packages/coding-agent/test/prompt-action-autocomplete.test.ts",
         "packages/coding-agent/test/question-parity-4749.test.ts",
@@ -18567,6 +18574,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/browser/chat-handler.test.ts",
         "packages/coding-agent/test/browser/extract-references.test.ts",
         "packages/coding-agent/test/cli/read-cli.test.ts",
@@ -18611,6 +18619,7 @@
         "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/utils/copy-targets.test.ts",
+        "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/prompt-format.test.ts",
         "packages/coding-agent/test/public-citation-freshness.test.ts",
         "packages/coding-agent/test/public-citation-generator.test.ts",

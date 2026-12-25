@@ -5356,6 +5356,7 @@ export class AgentSession {
 			checkCurrent,
 			signal,
 			row?.[columns.indexOf("port")] ?? undefined,
+			consoleContext(execution),
 		);
 	}
 

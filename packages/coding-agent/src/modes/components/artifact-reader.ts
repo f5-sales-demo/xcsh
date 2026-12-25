@@ -20,6 +20,7 @@ import { getImageDimensions } from "@f5-sales-demo/pi-tui/terminal-capabilities"
 import { readBoundedFile } from "../../utils/bounded-file";
 import { getMarkdownTheme, theme } from "../theme/theme";
 import {
+	type InventoryResourceDocument,
 	type InventoryResourceTarget,
 	isReaderLink,
 	paintLinkDestination,
@@ -66,8 +67,8 @@ interface ReaderOptions extends TranscriptSelectionOptions {
 	readArtifact(id: string, session: string, limit: number): Promise<string | undefined>;
 	resourceScope?(): string | undefined;
 	supportsResource?(target: InventoryResourceTarget): boolean;
-	readResource?(target: InventoryResourceTarget, signal: AbortSignal): Promise<string | undefined>;
-	openWeb(url: string): void;
+	readResource?(target: InventoryResourceTarget, signal: AbortSignal): Promise<InventoryResourceDocument | undefined>;
+	openWeb(url: string, current?: () => boolean): void;
 	openDesktop(file: string, reveal: boolean, current: () => boolean): void;
 	showImages(): boolean;
 	focus(reader: boolean): void;
@@ -244,8 +245,22 @@ export class ArtifactReader implements Focusable {
 		const scope = this.#sync();
 		const destination = resolveReaderDestination(href, from?.kind === "file" ? path.dirname(from.path) : scope.cwd);
 		if (!destination) return false;
+		const tab = from?.kind === "resource" ? this.#active : undefined;
+		if (
+			from?.kind === "resource" &&
+			(tab?.target !== from || destination.kind !== "web" || !this.#links.some(link => link.href === href))
+		)
+			return false;
 		if (destination.kind === "web") {
-			this.options.openWeb(destination.url);
+			const document = tab?.text;
+			this.options.openWeb(
+				destination.url,
+				tab &&
+					(() => {
+						this.#sync();
+						return this.#tabs.includes(tab) && tab.text === document;
+					}),
+			);
 			return true;
 		}
 		const key =
@@ -381,7 +396,10 @@ export class ArtifactReader implements Focusable {
 		this.options.requestRender();
 	}
 
-	async #loadResource(tab: Tab, load: (signal: AbortSignal) => Promise<string | undefined> | undefined) {
+	async #loadResource(
+		tab: Tab,
+		load: (signal: AbortSignal) => Promise<InventoryResourceDocument | undefined> | undefined,
+	) {
 		tab.request?.abort();
 		const controller = new AbortController();
 		const scope = this.#scope;
@@ -393,24 +411,27 @@ export class ArtifactReader implements Focusable {
 		tab.layout = undefined;
 		this.#clearControls();
 		this.options.requestRender();
-		let markdown: string | undefined;
+		let document: InventoryResourceDocument | undefined;
 		try {
-			markdown = await load(controller.signal);
+			document = await load(controller.signal);
 		} catch {
-			markdown = "XC could not read the child objects in the active context.";
+			document = { markdown: "XC could not read the child objects in the active context." };
 		}
 		this.#sync();
 		if (controller.signal.aborted || tab.request !== controller || this.#scope !== scope || !this.#tabs.includes(tab))
 			return;
 		tab.loading = false;
 		tab.request = undefined;
-		tab.liveResource = markdown !== undefined;
+		tab.liveResource = document !== undefined;
 		tab.top = 0;
 		tab.layout = undefined;
-		const text = safeDocumentText(markdown ?? "Resource details will appear here.");
+		const text = safeDocumentText(document?.markdown ?? "Resource details will appear here.");
 		tab.content = { kind: "text", text };
-		tab.text = markdown
-			? new Markdown(text, 0, 0, getMarkdownTheme(), undefined, { interactiveLink: () => false })
+		const consoleLinks = document?.consoleLinks;
+		tab.text = document
+			? new Markdown(text, 0, 0, getMarkdownTheme(), undefined, {
+					interactiveLink: href => consoleLinks?.has(href) === true,
+				})
 			: undefined;
 		if (this.#active === tab) this.#clearControls();
 		this.options.requestRender();

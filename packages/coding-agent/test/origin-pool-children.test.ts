@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { ConsoleContext } from "../src/internal-urls/console-links";
 import { readOriginPoolChildren } from "../src/services/origin-pool-children";
 import { XCSHApiClient } from "../src/services/xcsh-api-client";
 
@@ -152,10 +153,36 @@ function fixture({
 	});
 	return {
 		gets,
-		read: (check = () => {}, inventoryPort?: string) =>
-			readOriginPoolChildren(client, poolName, scope.namespace, scope, check, signal, inventoryPort),
+		document: (console: ConsoleContext) =>
+			readOriginPoolChildren(client, poolName, scope.namespace, scope, () => {}, signal, undefined, console),
+		read: async (check = () => {}, inventoryPort?: string) =>
+			(await readOriginPoolChildren(client, poolName, scope.namespace, scope, check, signal, inventoryPort))
+				.markdown,
 	};
 }
+
+test("links only verified object pages in the selected Console context", async () => {
+	for (const console of [
+		{ base: "https://example.console.ves.volterra.io", mode: "direct" },
+		{ base: "https://support.console.ves.volterra.io/managed_tenant/example-tenant", mode: "managed_support" },
+	] as const) {
+		const { markdown, consoleLinks } = await fixture().document({ ...console, namespace: "default" });
+		expect(consoleLinks?.size).toBe(2);
+		for (const name of [endpoint.name, "example-check"]) {
+			const href = [...consoleLinks!].find(url => url.includes(`name=${name};`));
+			expect(href).toStartWith(`${console.base}/web/`);
+			expect(href).toContain("object-editor");
+			expect(href).toContain("namespace=example-app");
+			expect(markdown).toContain(`[${name}](<${href}>)`);
+		}
+		expect(markdown).toContain("#### example-cluster");
+	}
+	const denied = await fixture({ replaced: true, checkSettingsDenied: true }).document({
+		base: "https://example.console.ves.volterra.io",
+		mode: "direct",
+	});
+	expect(denied.consoleLinks?.size).toBe(0);
+});
 
 test("renders verified children, configuration and site status together", async () => {
 	const { gets, read } = fixture();

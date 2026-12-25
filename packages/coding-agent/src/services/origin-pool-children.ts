@@ -1,3 +1,5 @@
+import { type ConsoleContext, resolveConsoleApiRead } from "../internal-urls/console-links";
+import type { InventoryResourceDocument } from "../modes/components/artifact-destination";
 import { apiFields, displayApiText, safeApiText } from "../tools/xcsh-api-presentation";
 import {
 	type InventorySubject,
@@ -23,6 +25,8 @@ const childLimit = 32;
 const readConcurrency = 4;
 const siteLimit = 200;
 const kindLabel = { endpoints: "Endpoint", clusters: "Cluster" };
+// The Health Check object view alongside Endpoints in Multi-Cloud App Connect.
+const healthCheckRoute = "route-1a415717abda26172d38";
 
 const objectList = (value: unknown): Fields[] =>
 	Array.isArray(value) ? value.map(apiFields).filter((item): item is Fields => Boolean(item)) : [];
@@ -48,8 +52,8 @@ function projectText(secrets: readonly string[]) {
 }
 
 type Value = string | undefined;
-type Detail = { spec: Fields; status: unknown };
-type CheckSettings = readonly (readonly [string, Value])[];
+type Detail = { spec: Fields; status: unknown; label: string };
+type CheckSettings = { label: string; fields: readonly (readonly [string, Value])[] };
 
 function table(headers: readonly string[], rows: readonly (readonly Value[])[]): string {
 	const row = (cells: readonly Value[]) => `| ${cells.map(cell => cell || "—").join(" | ")} |`;
@@ -71,12 +75,21 @@ export async function readOriginPoolChildren(
 	checkCurrent: () => void,
 	signal: AbortSignal,
 	inventoryPort?: string,
-): Promise<string> {
+	console?: ConsoleContext,
+): Promise<InventoryResourceDocument> {
 	const available = () => {
 		checkCurrent();
 		signal.throwIfAborted();
 	};
 	const readText = projectText(subject.secrets ?? []);
+	const consoleLinks = new Set<string>();
+	const resourceLabel = (name: string, path: string, body: unknown, objectRouteId?: string) => {
+		const label = readText(name) ?? "";
+		const link = resolveConsoleApiRead(console, path, body, objectRouteId);
+		if (link?.type !== "link" || subject.secrets?.some(secret => secret && link.url.includes(secret))) return label;
+		consoleLinks.add(link.url);
+		return `[${label}](<${link.url}>)`;
+	};
 	const scope = { ...subject, namespace };
 	available();
 	const response = await client.readOriginPoolInventoryObject("pool", namespace, name, signal);
@@ -90,7 +103,7 @@ export async function readOriginPoolChildren(
 		selected.metadata?.namespace !== namespace ||
 		!identifier(uid)
 	)
-		return "## Child objects\n\nThe origin pool could not be verified in this namespace.";
+		return { markdown: "## Child objects\n\nThe origin pool could not be verified in this namespace." };
 	const pool: Pool = { name, namespace, uid };
 	const lists = await Promise.allSettled(
 		childKinds.map(async kind => {
@@ -151,7 +164,15 @@ export async function readOriginPoolChildren(
 					owns(object.systemMetadata?.owner_view, pool) &&
 					spec
 				)
-					details.set(child, { spec, status: object.item.status });
+					details.set(child, {
+						spec,
+						status: object.item.status,
+						label: resourceLabel(
+							child.name,
+							`/api/config/namespaces/${namespace}/${child.kind}/${child.name}`,
+							response.body,
+						),
+					});
 			}),
 		);
 	}
@@ -166,7 +187,7 @@ export async function readOriginPoolChildren(
 			heading,
 			...children.map(child =>
 				join([
-					`#### ${readText(child.name)}`,
+					`#### ${details.get(child)?.label ?? readText(child.name)}`,
 					!details.has(child)
 						? "XC could not verify the current child identity."
 						: child.kind === "endpoints"
@@ -197,8 +218,9 @@ export async function readOriginPoolChildren(
 		if (settings.size >= readConcurrency || settingsSignal.aborted) return;
 		const [checkNamespace, check] = key.includes("/") ? key.split("/") : [namespace, key];
 		if (!checkNamespace || !isNamespaceName(checkNamespace) || !isInventoryObjectName(check)) return;
+		const path = `/api/config/namespaces/${checkNamespace}/healthchecks/${check}`;
 		const next = client
-			.readGuidanceObject(`/api/config/namespaces/${checkNamespace}/healthchecks/${check}`, settingsSignal)
+			.readGuidanceObject(path, settingsSignal)
 			.then(response => {
 				const object = scopedInventoryItem(response.body, { ...scope, namespace: checkNamespace });
 				const spec = apiFields(object?.item.spec);
@@ -210,7 +232,10 @@ export async function readOriginPoolChildren(
 					!spec
 				)
 					return;
-				return probeSettings(spec, readText);
+				return {
+					label: resourceLabel(key, path, response.body, healthCheckRoute),
+					fields: probeSettings(spec, readText),
+				};
 			})
 			.catch(() => undefined);
 		settings.set(key, next);
@@ -234,12 +259,15 @@ export async function readOriginPoolChildren(
 		)
 	).filter((status): status is string => Boolean(status));
 	available();
-	return join([
-		"## Child objects",
-		readText(namespace) ?? "",
-		...sections,
-		...(statuses.length ? ["### Reported status", ...statuses] : []),
-	]);
+	return {
+		markdown: join([
+			"## Child objects",
+			readText(namespace) ?? "",
+			...sections,
+			...(statuses.length ? ["### Reported status", ...statuses] : []),
+		]),
+		consoleLinks,
+	};
 }
 
 function address(value: unknown, text: ReturnType<typeof projectText>) {
@@ -287,7 +315,7 @@ function endpointSettings(spec: Fields, text: ReturnType<typeof projectText>, in
 	]);
 }
 
-function probeSettings(spec: Fields, text: ReturnType<typeof projectText>): CheckSettings {
+function probeSettings(spec: Fields, text: ReturnType<typeof projectText>): CheckSettings["fields"] {
 	const http = apiFields(spec.http_health_check);
 	const path = typeof http?.path === "string" ? http.path.split(/[?#]/, 1)[0] : undefined;
 	const request = path?.startsWith("/") && !path.startsWith("//") ? text(path) : undefined;
@@ -565,9 +593,9 @@ function healthChecksBySite(
 		}
 		const summary = uniform ? "" : [...counts].map(([label, count]) => `${count} ${label}`).join(" · ");
 		return join([
-			`##### ${text(name)}`,
+			`##### ${settings.get(name)?.label ?? text(name)}`,
 			summary,
-			valuesTable(settings.get(name) ?? [], "Probe setting", "Value"),
+			valuesTable(settings.get(name)?.fields ?? [], "Probe setting", "Value"),
 			table(
 				["Result", hasInlineFailure ? "Sites and failure" : "Sites", ...(hasReason ? ["Details"] : [])],
 				ordered.map(group => {

@@ -22,6 +22,11 @@ export interface InventoryResourceTarget {
 	row: number;
 }
 
+export interface InventoryResourceDocument {
+	markdown: string;
+	consoleLinks?: ReadonlySet<string>;
+}
+
 export type ReaderDestination =
 	| { kind: "file"; path: string; range?: SourceRange }
 	| { kind: "artifact"; id: string; session?: string }

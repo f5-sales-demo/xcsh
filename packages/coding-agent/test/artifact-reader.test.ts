@@ -275,6 +275,9 @@ test("pages hidden tabs and independently closes tabs and hides the reader from 
 test("renders a live resource report as one document and dismisses it on a context change", async () => {
 	let binding = "fixture-context";
 	let reads = 0;
+	const endpointUrl = "https://example.console.ves.volterra.io/web/endpoints(overlay:object-editor;name=endpoint)";
+	const opened: string[] = [];
+	let current: (() => boolean) | undefined;
 	const scopeOwner = {};
 	const reader = new ArtifactReader({
 		scope: () => ({ owner: scopeOwner, id: "fixture", cwd: tmpdir() }),
@@ -282,10 +285,16 @@ test("renders a live resource report as one document and dismisses it on a conte
 		supportsResource: () => true,
 		readResource: async () => {
 			reads++;
-			return "## Child objects\n\n### Endpoints\n\n| Setting | Value |\n| --- | --- |\n| Port | 443 |\n\n### Clusters\n\n| Setting | Value |\n| --- | --- |\n| Algorithm | Round robin |";
+			return {
+				markdown: `## Child objects\n\n### Endpoints\n\n#### [example-endpoint](<${endpointUrl}>)\n\n| Setting | Value |\n| --- | --- |\n| Port | 443 |\n\n### Clusters\n\n[unverified](https://example.org/unverified)\n\n| Setting | Value |\n| --- | --- |\n| Algorithm | Round robin |`,
+				consoleLinks: new Set([endpointUrl]),
+			};
 		},
 		readArtifact: async () => undefined,
-		openWeb: () => {},
+		openWeb: (url, valid) => {
+			opened.push(url);
+			current = valid;
+		},
 		openDesktop: () => {},
 		showImages: () => false,
 		focus: value => {
@@ -318,9 +327,28 @@ test("renders a live resource report as one document and dismisses it on a conte
 		expect(frame).toContain("443");
 		expect(frame).toContain("Round robin");
 	}
+	const click = (label: string) => {
+		const lines = paint(150).split("\n");
+		const row = lines.findIndex(line => line.includes(label));
+		expect(row).toBeGreaterThan(0);
+		const line = lines[row]!;
+		const col = visibleWidth(line.slice(0, line.indexOf(label)));
+		for (const suffix of ["M", "m"])
+			reader.routeMouse(parseSgrMouse(`\x1b[<0;${col + 1};${row + 1}${suffix}`)!, row, col);
+	};
+	click("example-endpoint");
+	click("unverified");
+	expect(opened).toEqual([endpointUrl]);
+	reader.handleInput("\t");
+	reader.handleInput("\r");
+	reader.handleInput("\t");
+	reader.handleInput("\r");
+	expect(opened).toEqual([endpointUrl, endpointUrl, endpointUrl]);
+	expect(current?.()).toBeTrue();
 	reader.openResource(target);
 	expect(reads).toBe(1);
 	binding = "other-context";
+	expect(current?.()).toBeFalse();
 	expect(reader.width(150)).toBe(0);
 	expect(reader.available()).toBeFalse();
 });
