@@ -40,7 +40,7 @@ jq -n --arg sha "$controller" '
   {id:20, event:"workflow_dispatch", head_branch:"main", head_sha:$sha, path:".github/workflows/ci.yml",
     status:"completed", conclusion:"success", run_attempt:2, head_repository:{full_name:"f5-sales-demo/xcsh"}}' >"$temp/run.json"
 jq -n '[{jobs:[{
-  name:"Historical release qualification / Qualify historical Linux and Windows binaries",
+  name:"Qualify historical Linux and Windows binaries",
   run_id:20, run_attempt:2, conclusion:"success",
   steps: (["Qualify compiled Linux conversations","Qualify compiled model setup and Enter",
     "Upload qualified binaries","Upload qualification binding"] | map({name:.,conclusion:"success"}))

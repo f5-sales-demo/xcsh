@@ -44,7 +44,7 @@ gh api "repos/$repository/compare/$controller...main" --jq .merge_base_commit.sh
 
 gh api "repos/$repository/actions/runs/$run_id/attempts/$attempt/jobs?per_page=100" --paginate --slurp |
   jq -e --arg run "$run_id" --arg attempt "$attempt" '
-    [.[].jobs[] | select(.name == "Historical release qualification / Qualify historical Linux and Windows binaries")] |
+    [.[].jobs[] | select(.name == "Qualify historical Linux and Windows binaries")] |
     length == 1 and
     (.[0] | (.run_id | tostring) == $run and (.run_attempt | tostring) == $attempt and
       .conclusion == "success" and ([.steps[] | select(.conclusion == "success") | .name] |
