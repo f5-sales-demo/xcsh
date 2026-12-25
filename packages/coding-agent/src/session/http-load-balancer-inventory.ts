@@ -1,4 +1,5 @@
 import type { PreparedAnalysis } from "@f5-sales-demo/pi-agent-core";
+import { consoleInventoryRoute, isOriginPoolRoute } from "../services/console-inventory";
 import { DEFAULT_INVENTORY_COLUMNS, inventoryFieldLabel, inventoryRecord } from "../services/http-load-balancer-fields";
 import type { InventoryAction } from "../services/http-load-balancer-intent";
 import {
@@ -44,6 +45,32 @@ export function findInventoryCard(branch: readonly SessionEntry[], scope: string
 		if (adjacent && entry.type === "message" && entry.message.role === "user") {
 			if (!relatedAnalysis) break;
 			relatedAnalysis = false;
+		}
+	}
+}
+
+export function findOriginPoolRoute(branch: readonly SessionEntry[], status: ContextStatus | undefined) {
+	const scope = inventoryScope(status);
+	if (!scope) return;
+	for (let index = branch.length - 1; index >= 0; index--) {
+		const entry = branch[index]!;
+		if (entry.type !== "custom_message" || entry.customType !== INVENTORY_TRANSCRIPT) continue;
+		const card = inventoryCard(entry.details);
+		const routeId = card?.query.routeId;
+		if (
+			!card ||
+			card.state ||
+			(card.incomplete && !card.rows.length) ||
+			card.view === "details" ||
+			!routeId ||
+			!isOriginPoolRoute(consoleInventoryRoute(routeId))
+		)
+			continue;
+		try {
+			const binding = JSON.parse(card.scope);
+			if (Array.isArray(binding) && binding[1] === status?.activeContextRestoreIdentity) return routeId;
+		} catch {
+			// Older cards may have no reusable scope binding.
 		}
 	}
 }

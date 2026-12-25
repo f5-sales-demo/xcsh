@@ -6,6 +6,7 @@ import {
 	OPTIONAL_LIST_METADATA_COLUMNS,
 } from "./http-load-balancer-fields";
 import type { InventoryNamespaceScope } from "./inventory-namespace-intent";
+import type { OriginPoolRelationship } from "./origin-pool-inventory";
 import { isNamespaceName } from "./xcsh-namespace";
 
 export const INVENTORY_TRANSCRIPT = "xcsh-inventory";
@@ -16,7 +17,16 @@ export interface InventoryQuery {
 	columns: string[];
 	/** Explicit column selections bypass the default table presentation rules. */
 	customColumns?: boolean;
-	filters: { discovery?: boolean; dns?: string; name?: string; exactName?: string };
+	filters: {
+		discovery?: boolean;
+		dns?: string;
+		name?: string;
+		exactName?: string;
+		port?: number;
+		tls?: boolean;
+		enabled?: boolean;
+	};
+	originPoolRelationship?: OriginPoolRelationship;
 }
 
 export interface InventoryReceipt {

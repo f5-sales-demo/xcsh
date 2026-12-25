@@ -5,6 +5,7 @@ import type { InteractiveModeContext } from "../modes/types";
 import {
 	consoleInventoryColumns,
 	consoleInventoryRoute,
+	inventoryQueryForOptions,
 	inventoryRouteLabel,
 	newConsoleInventoryQuery,
 	parseInventoryRouteSelection,
@@ -35,7 +36,9 @@ async function openInventoryColumns(ctx: InteractiveModeContext) {
 	if (!current) return ctx.showWarning("Run /inventory in this XC context first.");
 	if (ctx.session.isStreaming) return ctx.showWarning("Wait for the current turn to finish.");
 	const route = current.query.routeId ? consoleInventoryRoute(current.query.routeId) : undefined;
-	const fields = route ? consoleInventoryColumns(route) : [...httpLoadBalancerFields().values()];
+	const fields = route
+		? consoleInventoryColumns(route, current.query.originPoolRelationship)
+		: [...httpLoadBalancerFields().values()];
 	if (!fields.length || current.state) return ctx.showWarning("Columns are unavailable for this inventory.");
 	const columns = await ctx.showHookCustom<string[] | undefined>(
 		(ui, _theme, _keys, done) =>
@@ -136,25 +139,20 @@ export async function handleInventoryCommand(args: string, ctx: InteractiveModeC
 			return ctx.showWarning(
 				"Use /inventory --route ROUTE_ID [--namespace NAMESPACE] with a registered Console route ID.",
 			);
-		await ctx.session.showInventory(
-			newConsoleInventoryQuery(selected.route, selected.namespace),
-			`/inventory ${args}`,
-		);
+		await ctx.session.showInventory(inventoryQueryForOptions(selected.route, selected), `/inventory ${args}`);
 		return;
 	}
 	if (ctx.session.isStreaming) return ctx.showWarning("Wait for the current turn to finish.");
 	const selected = parseInventoryPath(args);
 	if (selected?.route) {
-		await ctx.session.showInventory(
-			{
-				...newConsoleInventoryQuery(selected.route, selected.namespace),
-				namespaceScope: selected.allNamespaces ? "all" : selected.namespace ? "explicit" : "selected",
-			},
-			`/inventory ${args}`,
-		);
+		await ctx.session.showInventory(inventoryQueryForOptions(selected.route, selected), `/inventory ${args}`);
 		return;
 	}
 	if (selected) return browseInventory(ctx, selected.path);
+	if (/^\S+(?:\s+\S+)*\s+origin-pools\b/.test(args))
+		return ctx.showWarning(
+			"Use --name NAME, --filter name|port|tls|enabled=VALUE, --for-load-balancer http:NAME|tcp:NAME, or --show-load-balancers http|tcp|all with --name.",
+		);
 	if (!isNamespaceName(args))
 		return ctx.showWarning(
 			"Usage: /inventory [WORKSPACE [MENU …]] · /inventory [NAMESPACE] · /inventory routes [QUERY] · /inventory --route ROUTE_ID · /inventory columns · /inventory details",

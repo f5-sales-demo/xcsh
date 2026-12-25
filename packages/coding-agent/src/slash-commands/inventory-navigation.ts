@@ -2,7 +2,7 @@ import type { AutocompleteItem } from "@f5-sales-demo/pi-tui";
 import navigation from "../internal-urls/console-inventory-navigation.generated.json";
 import type { InventoryNavigationNode } from "../internal-urls/console-inventory-types";
 import type { ConsoleAccess } from "../internal-urls/console-link-types";
-import { consoleInventoryRoute } from "../services/console-inventory";
+import { consoleInventoryRoute, isOriginPoolRoute, parseInventoryOptions } from "../services/console-inventory";
 import { isNamespaceName } from "../services/xcsh-namespace";
 
 export type { InventoryNavigationNode } from "../internal-urls/console-inventory-types";
@@ -28,20 +28,15 @@ const namespaceFlag = "--namespace";
 const allNamespacesFlag = "--all-namespaces";
 
 export function parseInventoryPath(args: string) {
-	const parts = args ? args.split(/\s+/) : [];
-	const flagIndex = parts.findIndex(part => part.startsWith("-"));
-	const tokens = flagIndex < 0 ? parts : parts.slice(0, flagIndex);
-	const flags = flagIndex < 0 ? [] : parts.slice(flagIndex);
+	const flagIndex = args.search(/(?:^|\s)--/);
+	const prefix = (flagIndex < 0 ? args : args.slice(0, flagIndex)).trim();
+	const tokens = prefix ? prefix.split(/\s+/) : [];
 	const path = findInventoryPath(tokens);
 	if (!path) return undefined;
 	const node = path.at(-1);
 	const route = node?.routeId ? consoleInventoryRoute(node.routeId) : undefined;
-	if (!flags.length) return { path, route };
-	if (route?.scope.kind !== "namespace") return undefined;
-	if (flags.length === 1 && flags[0] === allNamespacesFlag) return { path, route, allNamespaces: true };
-	if (flags.length === 2 && flags[0] === namespaceFlag && isNamespaceName(flags[1]!))
-		return { path, route, namespace: flags[1] };
-	return undefined;
+	const options = parseInventoryOptions(route, flagIndex < 0 ? "" : args.slice(flagIndex).trim());
+	if (options) return { path, route, ...options };
 }
 
 type InventoryCompletionContext = { mode?: ConsoleAccess; namespace?: string | null };
@@ -103,6 +98,10 @@ export function completeInventoryArguments(
 			items.push(completion(`${base}${namespaceFlag} `, namespaceFlag, "continue", "Read one namespace"));
 		if (allNamespacesFlag.startsWith(fragment))
 			items.push(completion(base + allNamespacesFlag, allNamespacesFlag, "submit", "Read all namespaces"));
+		if (isOriginPoolRoute(route)) {
+			for (const flag of ["--name", "--filter", "--for-load-balancer", "--show-load-balancers"])
+				if (flag.startsWith(fragment)) items.push(completion(`${base}${flag} `, flag, "continue"));
+		}
 	}
 	return items.length ? items : null;
 }

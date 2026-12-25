@@ -9,6 +9,7 @@ import {
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { consoleLinkForeground, getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
 import {
+	consoleInventoryColumns,
 	consoleInventoryLink,
 	consoleInventoryNamespaceLink,
 	consoleInventoryRoutes,
@@ -41,27 +42,46 @@ it("discovers every standalone Console list by its canonical route ID", () => {
 	}
 });
 
-it("resolves grounded requests and reports ambiguous workspaces", () => {
+it("resolves grounded Origin Pools requests and defaults to WAAP", () => {
 	const request = consoleInventoryIntent("Show origin pools in namespace demo");
-	expect(request?.kind).toBe("clarify");
+	expect(request).toMatchObject({
+		kind: "origin-pool",
+		query: { routeId: origin.id, namespace: "demo", namespaceScope: "explicit" },
+	});
 	const scoped = consoleInventoryIntent("Show origin pools in Web App & API Protection in namespace demo");
-	expect(scoped).toEqual({ kind: "list", routeId: origin.id, namespace: "demo", namespaceScope: "explicit" });
+	expect(scoped).toMatchObject({
+		kind: "origin-pool",
+		query: { routeId: origin.id, namespace: "demo", namespaceScope: "explicit" },
+	});
 	expect(consoleInventoryIntent("Delete origin pools in namespace demo")).toBeUndefined();
 	expect(consoleInventoryIntent("Explain how to list origin pools")).toBeUndefined();
+});
+
+it("routes the opening Origin Pools prompts to the selected namespace and tenant inventory", () => {
+	expect(consoleInventoryIntent("Show me the origin pools in this namespace")).toMatchObject({
+		kind: "origin-pool",
+		query: { routeId: origin.id, namespaceScope: "selected" },
+	});
+	expect(consoleInventoryIntent("Show me me all the origin pools")).toMatchObject({
+		kind: "origin-pool",
+		query: { routeId: origin.id, namespaceScope: "all" },
+	});
 });
 
 it("classifies selected, explicit, and all-namespace reads", () => {
 	const request = (suffix: string, quantifier = "") =>
 		consoleInventoryIntent(`Show ${quantifier}origin pools in Web App & API Protection${suffix}`);
-	expect(request("")).toMatchObject({ kind: "list", namespaceScope: "selected" });
-	expect(request(" in the selected namespace", "all ")).toMatchObject({ kind: "list", namespaceScope: "selected" });
-	expect(request(" in namespace demo", "all ")).toMatchObject({
-		kind: "list",
-		namespaceScope: "explicit",
-		namespace: "demo",
+	expect(request("")).toMatchObject({ kind: "origin-pool", query: { namespaceScope: "selected" } });
+	expect(request(" in the selected namespace", "all ")).toMatchObject({
+		kind: "origin-pool",
+		query: { namespaceScope: "selected" },
 	});
-	expect(request("", "all ")).toMatchObject({ kind: "list", namespaceScope: "all" });
-	expect(request(" across all namespaces")).toMatchObject({ kind: "list", namespaceScope: "all" });
+	expect(request(" in namespace demo", "all ")).toMatchObject({
+		kind: "origin-pool",
+		query: { namespaceScope: "explicit", namespace: "demo" },
+	});
+	expect(request("", "all ")).toMatchObject({ kind: "origin-pool", query: { namespaceScope: "all" } });
+	expect(request(" across all namespaces")).toMatchObject({ kind: "origin-pool", query: { namespaceScope: "all" } });
 	expect(request(" in namespace demo across all namespaces")).toMatchObject({ kind: "clarify" });
 });
 
@@ -135,12 +155,15 @@ it("distinguishes empty, denied and malformed collections and marks partial data
 		signal,
 	);
 	expect(rows).toMatchObject({ incomplete: true, matched: 1 });
-	expect(rows.rows[0]?.slice(0, 7)).toEqual(["same", "demo", null, null, null, null, "false"]);
+	expect(rows.rows[0]).toEqual(["same", null, null, null, null]);
 });
 
 it("shows populated fields and omits the namespace column for a single namespace", async () => {
 	await initTheme();
-	const query = newConsoleInventoryQuery(origin, "demo");
+	const query = {
+		...newConsoleInventoryQuery(origin, "demo"),
+		columns: ["name", "namespace", "description", "creatorId", "createdAt", "modifiedAt", "disabled"],
+	};
 	const items = [
 		{ name: "alpha", metadata: { description: "   " }, system_metadata: { creator_id: "creator-a" } },
 		{
@@ -350,7 +373,10 @@ it("requests system metadata only when projecting a system metadata column", asy
 
 it("shows origin pool overrides per namespace and skips materialized defaults", async () => {
 	await initTheme();
-	const query = newConsoleInventoryQuery(origin, "demo");
+	const query = {
+		...newConsoleInventoryQuery(origin, "demo"),
+		columns: consoleInventoryColumns(origin).map(field => field.id),
+	};
 	const defaults = {
 		loadbalancer_algorithm: "ROUND_ROBIN",
 		advanced_options: {
@@ -702,7 +728,10 @@ it("requests origin pool overrides in the same GET as system metadata", async ()
 			return Response.json({ items: [{ name: "example", get_spec: { loadbalancer_algorithm: "RANDOM" } }] });
 		},
 	});
-	const query = newConsoleInventoryQuery(origin, "demo");
+	const query = {
+		...newConsoleInventoryQuery(origin, "demo"),
+		columns: ["name", "creatorId", "spec.loadbalancer_algorithm"],
+	};
 	const result = await readConsoleInventoryRoute(
 		origin,
 		query,
@@ -913,9 +942,7 @@ it("returns all sorted rows, including matches beyond the former largest page", 
 		signal,
 	);
 	expect(result.matched).toBe(105);
-	expect(result.rows.map(row => row.slice(0, 7))).toEqual(
-		names.map(name => [name, "demo", null, null, null, null, "false"]),
-	);
+	expect(result.rows).toEqual(names.map(name => [name, null, null, null, null]));
 });
 
 it("opens painted resource names without activating the row disclosure or intercepting a drag", async () => {

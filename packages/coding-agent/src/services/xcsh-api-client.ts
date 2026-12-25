@@ -2,7 +2,8 @@ import { logger } from "@f5-sales-demo/pi-utils";
 import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 import { type InventoryCollectionOptions, inventoryCollectionPath } from "./console-inventory";
-import { type InventoryReadOptions, inventoryReadPath } from "./http-load-balancer-inventory";
+import { type InventoryReadOptions, inventoryReadPath, isInventoryObjectName } from "./http-load-balancer-inventory";
+import { ORIGIN_POOL_COLLECTION_PATH, TCP_LOAD_BALANCER_COLLECTION_PATH } from "./origin-pool-inventory";
 import { assertDelegatedRequest, type DelegatedTenant } from "./xcsh-delegated-access";
 import { isIamReadPath } from "./xcsh-iam-paths";
 
@@ -104,10 +105,12 @@ export class XCSHApiClient {
 		body: unknown,
 		signal?: AbortSignal,
 	): Promise<{ status: number; body: unknown; invalidBody?: boolean }> {
-		const namespace = "[a-z][a-z0-9-]*";
+		const namespacePattern = "[a-z][a-z0-9-]*";
 		const collection = "(?:http_loadbalancers|app_firewalls|sites)";
-		const config = new RegExp(`^/api/config/namespaces/${namespace}/${collection}(?:/[a-z0-9][a-z0-9_.-]{0,62})?$`);
-		const events = new RegExp(`^/api/data/namespaces/${namespace}/app_security/events$`);
+		const config = new RegExp(
+			`^/api/config/namespaces/${namespacePattern}/${collection}(?:/[a-z0-9][a-z0-9_.-]{0,62})?$`,
+		);
+		const events = new RegExp(`^/api/data/namespaces/${namespacePattern}/app_security/events$`);
 		if (body === undefined && config.test(path))
 			return this.#jsonOnce(path, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs);
 		if (body !== undefined && events.test(path))
@@ -162,6 +165,14 @@ export class XCSHApiClient {
 			this.#delegatedTenant ? "managed_support" : "direct",
 			options,
 		);
+		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
+	}
+
+	readOriginPoolInventoryObject(kind: "pool" | "tcp", namespace: string, name: string, signal: AbortSignal) {
+		if (!isNamespaceName(namespace) || !isInventoryObjectName(name))
+			throw new Error("An exact inventory namespace and name are required.");
+		const collection = kind === "pool" ? ORIGIN_POOL_COLLECTION_PATH : TCP_LOAD_BALANCER_COLLECTION_PATH;
+		const path = `${collection.replace("{namespace}", namespace)}/${name}`;
 		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
 	}
 

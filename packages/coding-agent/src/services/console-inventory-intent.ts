@@ -3,6 +3,7 @@ import {
 	consoleInventoryColumns,
 	consoleInventoryRoute,
 	consoleInventoryRoutes,
+	inventoryQueryForOptions,
 	inventoryRouteLabel,
 	parseInventoryRouteSelection,
 } from "./console-inventory";
@@ -15,9 +16,11 @@ import {
 	requestsAllInventoryNamespaces,
 	selectedInventoryNamespace,
 } from "./inventory-namespace-intent";
+import { originPoolIntent } from "./origin-pool-intent";
 
 type LocalIntent =
 	| { kind: "list"; routeId: string; namespace?: string; namespaceScope: InventoryNamespaceScope }
+	| { kind: "origin-pool"; query: InventoryQuery }
 	| { kind: "update"; query: InventoryQuery; cardId: string }
 	| { kind: "details"; card: InventoryCard }
 	| { kind: "clarify"; message: string };
@@ -32,7 +35,10 @@ function followUp(text: string, card: InventoryCard): LocalIntent | undefined {
 		cardId: card.id,
 	});
 	if (/^(?:(?:show|open)(?: me)? (?:the )?)?(?:details|full values)$/i.test(text)) return { kind: "details", card };
-	if (/^(?:clear|reset|remove)(?: all)? (?:the )?filters$/i.test(text)) return update({ filters: {} });
+	if (/^(?:clear|reset|remove)(?: all)? (?:the )?filters$/i.test(text))
+		return update({
+			filters: query.originPoolRelationship?.kind === "reverse" ? { exactName: query.filters.exactName } : {},
+		});
 	const named =
 		/^(?:(?:show (?:the )?)?details (?:for|of)|(?:filter(?: by)? name(?: contains)?|names containing))\s+["']?([\w.@ -]{1,253}?)["']?$/i.exec(
 			text,
@@ -40,14 +46,22 @@ function followUp(text: string, card: InventoryCard): LocalIntent | undefined {
 	if (named) {
 		const exact = /details/i.test(text.split(/\s+(?:of|for)\s+/i)[0]!);
 		return update({
-			filters: exact ? { exactName: named[1] } : { name: named[1] },
-			...(exact && { columns: consoleInventoryColumns(route).map(column => column.id), customColumns: false }),
+			filters: exact
+				? { exactName: named[1] }
+				: {
+						name: named[1],
+						...(query.originPoolRelationship?.kind === "reverse" && { exactName: query.filters.exactName }),
+					},
+			...(exact && {
+				columns: consoleInventoryColumns(route, query.originPoolRelationship).map(column => column.id),
+				customColumns: false,
+			}),
 		});
 	}
 	const columns = /^(?:show (?:only )?|(?:set|use|show)(?: the)? columns(?: to|:)? )(.+?)(?: columns)?$/i.exec(text);
 	if (columns) {
 		const requested = columns[1]!.split(/\s*,\s*|\s+and\s+/i);
-		const fields = consoleInventoryColumns(route);
+		const fields = consoleInventoryColumns(route, query.originPoolRelationship);
 		const ids = requested.map(
 			value =>
 				fields.find(field => [field.id, field.label].some(label => normalize(label) === normalize(value)))?.id,
@@ -62,7 +76,11 @@ function followUp(text: string, card: InventoryCard): LocalIntent | undefined {
 	}
 }
 
-export function consoleInventoryIntent(question: string, prior?: InventoryCard): LocalIntent | undefined {
+export function consoleInventoryIntent(
+	question: string,
+	prior?: InventoryCard,
+	originPoolRoute?: string,
+): LocalIntent | undefined {
 	const text = question
 		.trim()
 		.replace(/[?.!]$/, "")
@@ -72,10 +90,8 @@ export function consoleInventoryIntent(question: string, prior?: InventoryCard):
 		const selected = parseInventoryRouteSelection(text.replace(/^\/inventory\s+/, ""));
 		return selected
 			? {
-					kind: "list",
-					routeId: selected.route.id,
-					namespace: selected.namespace,
-					namespaceScope: selected.namespace ? "explicit" : "selected",
+					kind: "origin-pool",
+					query: inventoryQueryForOptions(selected.route, selected),
 				}
 			: {
 					kind: "clarify",
@@ -92,6 +108,8 @@ export function consoleInventoryIntent(question: string, prior?: InventoryCard):
 		const intent = followUp(text, prior);
 		if (intent) return intent;
 	}
+	const origin = originPoolIntent(text, originPoolRoute);
+	if (origin) return origin;
 	const request =
 		/^(?:show(?: me)?|list|display|give me (?:a list of)|what are)\s+(?:(?:all|every|the|my)\s+)*(.*)$/i.exec(text);
 	if (!request) return;

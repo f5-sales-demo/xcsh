@@ -31,6 +31,7 @@ import {
 	consoleInventoryLink,
 	consoleInventoryRoute,
 	inventoryBreadcrumbs,
+	isOriginPoolRoute,
 	newConsoleInventoryQuery,
 	resolveInventoryScope,
 } from "../services/console-inventory";
@@ -60,8 +61,15 @@ import {
 	type InventoryQuery,
 	InventoryReadError,
 	type InventoryReceipt,
+	isInventoryObjectName,
 	readHttpLoadBalancerInventory,
 } from "../services/http-load-balancer-inventory";
+import {
+	mayClassifyOriginPools,
+	ORIGIN_POOL_CLASSIFIER_PROMPT,
+	prepareClassifiedOriginPool,
+} from "../services/origin-pool-intent";
+import { readOriginPoolRelationships } from "../services/origin-pool-inventory-read";
 import { admitTenantQuotaIntent } from "../services/tenant-quotas";
 import { sameTenantSessionBinding } from "../services/tenant-session-binding";
 import { resolveTenantWorkspacePath } from "../services/tenant-workspace";
@@ -73,6 +81,7 @@ import { resolveAnthropicSessionControls } from "./anthropic-controls";
 import { answerOutputReserve, distinctModelRoutes, estimateContextInput, requestFits } from "./context-budget";
 import {
 	findInventoryCard,
+	findOriginPoolRoute,
 	inventoryAnalysis,
 	inventoryAnalysisQuery,
 	inventoryCard,
@@ -4639,6 +4648,7 @@ export class AgentSession {
 			? consoleInventoryIntent(
 					contextIntent?.kind === "scoped" ? contextIntent.question : humanText,
 					this.getInventoryCard(undefined, true),
+					findOriginPoolRoute(this.sessionManager.getBranch(), this.contextService?.getStatus()),
 				)
 			: undefined;
 		if (
@@ -4659,6 +4669,8 @@ export class AgentSession {
 					}
 					if (direct.kind === "update")
 						return this.#readInventoryTurn({ kind: "list", query: direct.query }, options?.signal, direct.cardId);
+					if (direct.kind === "origin-pool")
+						return this.#readInventoryTurn({ kind: "list", query: direct.query }, options?.signal);
 					const route = consoleInventoryRoute(direct.routeId);
 					return (
 						route &&
@@ -5296,6 +5308,7 @@ export class AgentSession {
 			columns: input.columns,
 			...(input.customColumns && { customColumns: true }),
 			filters: input.filters,
+			...(input.originPoolRelationship && { originPoolRelationship: input.originPoolRelationship }),
 		};
 		const namespaceLabel = allNamespaces ? "All namespaces" : query.namespace;
 		const linkNamespace = allNamespaces ? "default" : query.namespace || undefined;
@@ -5374,10 +5387,18 @@ export class AgentSession {
 					throw new InventoryReadError("This inventory belongs to a different XC scope or branch.");
 			}
 			if (route) {
-				const columns = new Set(consoleInventoryColumns(route).map(field => field.id));
+				const columns = new Set(
+					consoleInventoryColumns(route, query.originPoolRelationship).map(field => field.id),
+				);
 				if (
 					!query.columns.length ||
 					query.columns.some(id => !columns.has(id)) ||
+					(!isOriginPoolRoute(route) &&
+						(query.originPoolRelationship ||
+							query.filters.port !== undefined ||
+							query.filters.tls !== undefined ||
+							query.filters.enabled !== undefined)) ||
+					(query.originPoolRelationship?.kind === "reverse" && !isInventoryObjectName(query.filters.exactName)) ||
 					(route.reader?.kind !== "http-load-balancers" &&
 						(query.filters.dns !== undefined || query.filters.discovery !== undefined))
 				)
@@ -5405,17 +5426,28 @@ export class AgentSession {
 				const contextUsername = sensitive.some(([key, value]) => key !== "XCSH_USERNAME" && value === username)
 					? undefined
 					: username;
+				const subject = {
+					namespace: query.namespace,
+					tenant,
+					tenantId: tenantId ?? namespace?.tenantId,
+					secrets,
+					contextUsername,
+				};
+				if (query.originPoolRelationship) {
+					const result = await readOriginPoolRelationships(client, query, subject, checkCurrent, signal);
+					checkCurrent();
+					signal.throwIfAborted();
+					return { message: inventoryMessage("", { ...base, ...result }) };
+				}
 				const readRoute = (name: string, discoveredTenantId?: string) =>
 					readConsoleInventoryRoute(
 						route,
 						{ ...query, namespace: name },
 						client,
 						{
+							...subject,
 							namespace: name,
-							tenant,
 							tenantId: tenantId ?? discoveredTenantId ?? namespace?.tenantId,
-							secrets,
-							contextUsername,
 						},
 						this.settings,
 						execution,
@@ -5957,6 +5989,7 @@ export class AgentSession {
 				priorCard && (!priorRoute || priorRoute.reader?.kind === "http-load-balancers")
 					? priorCard.query
 					: undefined;
+			const classifyOriginPools = humanQuestion && mayClassifyOriginPools(humanQuestion);
 			if (
 				message.role === "user" &&
 				humanQuestion &&
@@ -5968,7 +6001,7 @@ export class AgentSession {
 				(nativeCall?.name !== "tls_audit" ||
 					("inventory" in nativeCall.arguments && nativeCall.arguments.inventory === "list")) &&
 				inventoryScope(this.contextService?.getStatus()) &&
-				mayClassifyInventory(humanQuestion, priorInventory || undefined)
+				(classifyOriginPools || mayClassifyInventory(humanQuestion, priorInventory || undefined))
 			) {
 				const family = this.#activeModelFamily();
 				const routes = family && resolveCommittedFamily(this.#modelRegistry, family);
@@ -6006,11 +6039,13 @@ export class AgentSession {
 							classifier = modelSelector(model);
 						},
 						{
-							systemPrompt: INVENTORY_CLASSIFIER_PROMPT,
-							input: inventoryClassifierInput(
-								humanQuestion,
-								inventoryPriorForClassification(humanQuestion, priorInventory || undefined),
-							),
+							systemPrompt: classifyOriginPools ? ORIGIN_POOL_CLASSIFIER_PROMPT : INVENTORY_CLASSIFIER_PROMPT,
+							input: classifyOriginPools
+								? JSON.stringify({ question: humanQuestion })
+								: inventoryClassifierInput(
+										humanQuestion,
+										inventoryPriorForClassification(humanQuestion, priorInventory || undefined),
+									),
 							timeoutMs: 10_000,
 							authorize: model => this.authorizeFamilyRequest(model),
 							onResponse: response => {
@@ -6025,8 +6060,15 @@ export class AgentSession {
 				if (!classifier)
 					throw new ModelFamilyRequiredError("Inventory classifier authorization is unavailable. Review /model.");
 				const activeNamespace = this.contextService?.getStatus().activeContextNamespace ?? "";
-				const action = prepareInventoryAction(raw, humanQuestion, activeNamespace, priorInventory);
+				const origin = classifyOriginPools
+					? prepareClassifiedOriginPool(raw, humanQuestion, findOriginPoolRoute(branch, inventoryStatus))
+					: undefined;
+				const action: InventoryAction =
+					origin?.kind === "origin-pool"
+						? { kind: "list", query: origin.query }
+						: (origin ?? prepareInventoryAction(raw, humanQuestion, activeNamespace, priorInventory));
 				if (
+					!origin &&
 					"query" in action &&
 					priorInventory?.routeId &&
 					inventoryPriorForClassification(humanQuestion, priorInventory) &&

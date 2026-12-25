@@ -62,6 +62,10 @@ test("completes one level, reports reader coverage, and suggests namespace argum
 	expect(completeInventoryArguments(`${origin} `)?.map(item => item.value)).toEqual([
 		`${origin} --namespace `,
 		`${origin} --all-namespaces`,
+		`${origin} --name `,
+		`${origin} --filter `,
+		`${origin} --for-load-balancer `,
+		`${origin} --show-load-balancers `,
 	]);
 	expect(completeInventoryArguments(`${origin} --namespace de`, { namespace: "demo" })).toContainEqual(
 		expect.objectContaining({ value: `${origin} --namespace demo` }),
@@ -114,9 +118,9 @@ test("dispatches typed paths with the requested scope and rejects invalid argume
 	const { ctx, queries, warnings } = commandContext();
 	const base = "waap load-balancers origin-pools";
 	await handleInventoryCommand(base, ctx);
-	await handleInventoryCommand(`${base} --namespace demo-other`, ctx);
+	await handleInventoryCommand(`${base} --namespace example-other`, ctx);
 	await handleInventoryCommand(`${base} --all-namespaces`, ctx);
-	await handleInventoryCommand("demo-other", ctx);
+	await handleInventoryCommand("example-other", ctx);
 	await handleInventoryCommand("waap load-balancers http-load-balancers-default", ctx);
 	for (const args of [
 		`${base} --namespace`,
@@ -130,9 +134,9 @@ test("dispatches typed paths with the requested scope and rejects invalid argume
 	expect(warnings).toHaveLength(6);
 	expect(queries).toEqual([
 		expect.objectContaining({ routeId: "route-613568e5e4d23be4fe4b", namespaceScope: "selected" }),
-		expect.objectContaining({ namespace: "demo-other", namespaceScope: "explicit" }),
+		expect.objectContaining({ namespace: "example-other", namespaceScope: "explicit" }),
 		expect.objectContaining({ namespaceScope: "all" }),
-		expect.objectContaining({ namespace: "demo-other", namespaceScope: "explicit" }),
+		expect.objectContaining({ namespace: "example-other", namespaceScope: "explicit" }),
 		expect.objectContaining({ routeId: "route-74c23adba7c106c45fe9" }),
 	]);
 });

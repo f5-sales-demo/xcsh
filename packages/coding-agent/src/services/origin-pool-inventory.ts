@@ -6,6 +6,40 @@ import { apiFields, safeApiText, sensitiveField } from "../tools/xcsh-api-presen
 import type { InventoryField } from "./http-load-balancer-fields";
 
 export const ORIGIN_POOL_COLLECTION_PATH = "/api/config/namespaces/{namespace}/origin_pools";
+export const TCP_LOAD_BALANCER_COLLECTION_PATH = "/api/config/namespaces/{namespace}/tcp_loadbalancers";
+
+export type LoadBalancerKind = "http" | "tcp";
+export type OriginPoolRelationship =
+	| { kind: "forward"; loadBalancer: LoadBalancerKind; name: string }
+	| { kind: "reverse"; loadBalancer: LoadBalancerKind | "all" };
+
+export const originPoolColumns = [
+	{ id: "name", label: "Name" },
+	{ id: "originServers", label: "Origin Servers" },
+	{ id: "port", label: "Port" },
+	{ id: "tls", label: "TLS" },
+	{ id: "description", label: "Description" },
+] satisfies InventoryField[];
+
+export const originPoolRelationshipColumns = {
+	http: { id: "httpLoadBalancers", label: "HTTP Load Balancers" },
+	tcp: { id: "tcpLoadBalancers", label: "TCP Load Balancers" },
+};
+
+export function originPoolSettings(spec: Record<string, unknown> | undefined) {
+	const port = spec?.port;
+	const configuredPort =
+		typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535 ? port : undefined;
+	const endpointPort = apiFields(spec?.same_as_endpoint_port) !== undefined;
+	const tls = apiFields(spec?.use_tls) !== undefined;
+	const noTls = apiFields(spec?.no_tls) !== undefined;
+	const servers = spec?.origin_servers;
+	return {
+		originServers: Array.isArray(servers) && servers.every(server => apiFields(server)) ? servers.length : undefined,
+		port: configuredPort ?? (endpointPort ? "Endpoint port" : undefined),
+		tls: tls === noTls ? undefined : tls,
+	};
+}
 
 const advanced = "spec.advanced_options.";
 const circuitBreaker = advanced + "circuit_breaker.";

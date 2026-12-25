@@ -10,12 +10,17 @@ import {
 	type InventoryQuery,
 	InventoryReadError,
 	type InventoryResults,
+	isInventoryObjectName,
 } from "./http-load-balancer-inventory";
 import {
 	ORIGIN_POOL_COLLECTION_PATH,
+	originPoolColumns,
 	originPoolConfiguration,
 	originPoolOverrideFields,
 	originPoolOverrideValue,
+	originPoolRelationshipColumns,
+	originPoolSettings,
+	TCP_LOAD_BALANCER_COLLECTION_PATH,
 } from "./origin-pool-inventory";
 import { isNamespaceName } from "./xcsh-namespace";
 
@@ -26,6 +31,13 @@ const routes = [...byId.values()].sort(
 
 export const consoleInventoryRoutes = (): readonly ConsoleInventoryRoute[] => routes;
 export const consoleInventoryRoute = (id: string): ConsoleInventoryRoute | undefined => byId.get(id);
+export const isOriginPoolRoute = (route: ConsoleInventoryRoute | undefined): boolean =>
+	route?.reader?.kind === "collection" && route.reader.path === ORIGIN_POOL_COLLECTION_PATH;
+
+export const originPoolRoutes = routes.filter(isOriginPoolRoute);
+export const tcpInventoryRoute = routes.find(
+	route => route.reader?.kind === "collection" && route.reader.path === TCP_LOAD_BALANCER_COLLECTION_PATH,
+)!;
 
 export function searchInventoryRoutes(search: string): ConsoleInventoryRoute[] {
 	const exact = byId.get(search.trim());
@@ -45,10 +57,103 @@ export function searchInventoryRoutes(search: string): ConsoleInventoryRoute[] {
 }
 
 export function parseInventoryRouteSelection(args: string) {
-	const match = /^--route\s+(route-[0-9a-f]{20})(?:\s+--namespace\s+([a-z][a-z0-9-]*))?$/.exec(args);
+	const match = /^--route\s+(route-[0-9a-f]{20})(?:\s+(.*))?$/.exec(args);
 	const route = match?.[1] ? byId.get(match[1]) : undefined;
-	if (!route || (match?.[2] && !isNamespaceName(match[2]))) return undefined;
-	return { route, namespace: match?.[2] };
+	if (!route) return;
+	const options = parseInventoryOptions(route, match?.[2] ?? "");
+	if (options) return { route, ...options };
+}
+
+export function inventoryPort(value: string): number | undefined {
+	const port = Number(value);
+	return /^\d{1,5}$/.test(value) && port >= 1 && port <= 65535 ? port : undefined;
+}
+
+export function inventoryEnabled(value: string): boolean | undefined {
+	if (/^(?:true|enabled|on)$/i.test(value)) return true;
+	if (/^(?:false|disabled|off)$/i.test(value)) return false;
+}
+
+type InventoryOptions = {
+	namespace?: string;
+	allNamespaces?: boolean;
+	filters?: InventoryQuery["filters"];
+	originPoolRelationship?: InventoryQuery["originPoolRelationship"];
+};
+
+export function parseInventoryOptions(
+	route: ConsoleInventoryRoute | undefined,
+	input: string,
+): InventoryOptions | undefined {
+	const options: InventoryOptions = {};
+	const tokens = input.match(/(?:[^\s"'\x60]+|"[^"]*"|'[^']*'|`[^`]*`)+/g) ?? [];
+	if (tokens.join(" ").replace(/\s+/g, " ") !== input.trim().replace(/\s+/g, " ")) return;
+	if (tokens.length && route?.scope.kind !== "namespace") return;
+	const isOrigin = isOriginPoolRoute(route);
+	for (let index = 0; index < tokens.length; index++) {
+		const flag = tokens[index];
+		if (flag === "--all-namespaces" && !options.namespace && !options.allNamespaces) {
+			options.allNamespaces = true;
+			continue;
+		}
+		const value = tokens[++index]?.replace(/(["'`])([^"'\x60]*)\1/g, "$2");
+		if (!value || value.startsWith("--")) return;
+		if (flag === "--namespace" && !options.namespace && !options.allNamespaces && isNamespaceName(value)) {
+			options.namespace = value;
+			continue;
+		}
+		if (!isOrigin) return;
+		options.filters ??= {};
+		const filters = options.filters;
+		if (flag === "--name" && !filters.exactName && isInventoryObjectName(value)) {
+			filters.exactName = value;
+		} else if (flag === "--filter") {
+			const match = /^(name|port|tls|enabled)=(.+)$/i.exec(value);
+			if (!match) return;
+			const field = match[1]!.toLowerCase();
+			const term = match[2]!;
+			if (field === "name" && filters.name === undefined && /^[\w.@ -]{1,253}$/.test(term) && term.trim()) {
+				filters.name = term;
+			} else if (field === "port" && filters.port === undefined && inventoryPort(term) !== undefined) {
+				filters.port = inventoryPort(term);
+			} else if (
+				(field === "tls" || field === "enabled") &&
+				filters[field] === undefined &&
+				inventoryEnabled(term) !== undefined
+			) {
+				filters[field] = inventoryEnabled(term);
+			} else {
+				return;
+			}
+		} else if (flag === "--for-load-balancer" && !options.originPoolRelationship) {
+			const [loadBalancer, name, extra] = value.split(":");
+			if ((loadBalancer !== "http" && loadBalancer !== "tcp") || !isInventoryObjectName(name) || extra !== undefined)
+				return;
+			options.originPoolRelationship = { kind: "forward", loadBalancer, name };
+		} else if (flag === "--show-load-balancers" && !options.originPoolRelationship) {
+			if (value !== "http" && value !== "tcp" && value !== "all") return;
+			options.originPoolRelationship = { kind: "reverse", loadBalancer: value };
+		} else {
+			return;
+		}
+	}
+	if (options.originPoolRelationship?.kind === "reverse" && !options.filters?.exactName) return;
+	return options;
+}
+
+export function inventoryQueryForOptions(route: ConsoleInventoryRoute, options: InventoryOptions): InventoryQuery {
+	const query = newConsoleInventoryQuery(route, options.namespace);
+	const relationship = options.originPoolRelationship;
+	if (relationship?.kind === "reverse") {
+		const kinds = relationship.loadBalancer === "all" ? (["http", "tcp"] as const) : [relationship.loadBalancer];
+		query.columns.push(...kinds.map(kind => originPoolRelationshipColumns[kind].id));
+	}
+	return {
+		...query,
+		namespaceScope: options.allNamespaces ? "all" : options.namespace ? "explicit" : "selected",
+		filters: options.filters ?? {},
+		...(relationship && { originPoolRelationship: relationship }),
+	};
 }
 
 export function inventoryRouteLabel(route: ConsoleInventoryRoute): string {
@@ -86,19 +191,18 @@ export function consoleInventoryLink(
 		.links[0];
 }
 
-// An aggregate inventory breadcrumb uses the default namespace on its bound Console list page.
-const aggregateConsoleList =
-	/^(https:\/\/[a-z0-9-]+\.console\.ves\.volterra\.io(?:\/managed_tenant\/[a-z0-9-]+)?\/web\/workspaces\/[a-z0-9_-]+\/namespaces\/)default(\/[a-zA-Z0-9_/-]+)$/;
+const namespaceConsoleList =
+	/^(https:\/\/[a-z0-9-]+\.console\.ves\.volterra\.io(?:\/managed_tenant\/[a-z0-9-]+)?\/web\/workspaces\/[a-z0-9_-]+\/namespaces\/)[a-z0-9-]+(\/[a-zA-Z0-9_/-]+)$/;
 
 export function consoleInventoryNamespaceLink(link: string | undefined, namespace: string): string | undefined {
 	if (!link || !isNamespaceName(namespace)) return undefined;
-	const page = aggregateConsoleList.exec(link);
+	const page = namespaceConsoleList.exec(link);
 	return page ? `${page[1]}${namespace}${page[2]}` : undefined;
 }
 
 export interface InventoryCollectionOptions {
 	systemMetadata?: boolean;
-	originPoolSpec?: boolean;
+	spec?: boolean;
 }
 
 export function inventoryCollectionPath(
@@ -116,7 +220,7 @@ export function inventoryCollectionPath(
 	const path = reader.path.replace("{namespace}", scope.namespace);
 	const params = new URLSearchParams();
 	if (options.systemMetadata && reader.reportsSystemMetadata) params.append("report_fields", "system_metadata");
-	if (options.originPoolSpec && reader.path === ORIGIN_POOL_COLLECTION_PATH)
+	if (options.spec && (isOriginPoolRoute(route) || reader.path === TCP_LOAD_BALANCER_COLLECTION_PATH))
 		params.append("report_fields", "get_spec");
 	return params.size ? `${path}?${params}` : path;
 }
@@ -144,8 +248,16 @@ const labels: Record<string, string> = {
 	updatedAt: "Updated",
 };
 const fields = (keys: string[]) => keys.map(id => ({ id, label: labels[id]! })) satisfies InventoryField[];
+const originFields = new Map(
+	[...originPoolColumns, ...Object.values(originPoolRelationshipColumns), ...originPoolOverrideFields.values()].map(
+		field => [field.id, field],
+	),
+);
 
-export function consoleInventoryColumns(route: ConsoleInventoryRoute): InventoryField[] {
+export function consoleInventoryColumns(
+	route: ConsoleInventoryRoute,
+	relationship?: InventoryQuery["originPoolRelationship"],
+): InventoryField[] {
 	switch (route.reader?.kind) {
 		case "http-load-balancers":
 			return [...httpLoadBalancerFields().values()];
@@ -159,8 +271,17 @@ export function consoleInventoryColumns(route: ConsoleInventoryRoute): Inventory
 				"modifiedAt",
 				"disabled",
 			]);
-			return route.reader.path === ORIGIN_POOL_COLLECTION_PATH
-				? [...columns, ...originPoolOverrideFields.values()]
+			return isOriginPoolRoute(route)
+				? [
+						...columns,
+						...originPoolColumns.filter(field => field.id !== "name" && field.id !== "description"),
+						...originPoolOverrideFields.values(),
+						...(relationship?.kind === "reverse"
+							? relationship.loadBalancer === "all"
+								? Object.values(originPoolRelationshipColumns)
+								: [originPoolRelationshipColumns[relationship.loadBalancer]]
+							: []),
+					]
 				: columns;
 		}
 		case "namespaces":
@@ -193,8 +314,9 @@ export function newConsoleInventoryQuery(route: ConsoleInventoryRoute, namespace
 	return {
 		...base,
 		routeId: route.id,
-		columns:
-			route.reader?.kind === "http-load-balancers"
+		columns: isOriginPoolRoute(route)
+			? originPoolColumns.map(field => field.id)
+			: route.reader?.kind === "http-load-balancers"
 				? base.columns
 				: route.reader?.kind === "collection"
 					? columns
@@ -205,7 +327,7 @@ export function newConsoleInventoryQuery(route: ConsoleInventoryRoute, namespace
 export function cardColumnLabel(card: InventoryCard, id: string): string {
 	const route = card.query.routeId && byId.get(card.query.routeId);
 	return route && route.reader?.kind !== "http-load-balancers"
-		? (labels[id] ?? originPoolOverrideFields.get(id)?.label ?? id)
+		? (labels[id] ?? (isOriginPoolRoute(route) ? originFields.get(id)?.label : undefined) ?? id)
 		: inventoryFieldLabel(id);
 }
 
@@ -243,14 +365,15 @@ export function checkInventoryResponse(status?: number): void {
 }
 
 const configuration = Symbol("inventory configuration");
-type Row = Record<string, unknown> & { [configuration]?: Record<string, unknown> };
+export type ConsoleRow = Record<string, unknown> & { [configuration]?: Record<string, unknown> };
 
 export function projectConsoleRows(
-	input: readonly Row[],
+	input: readonly ConsoleRow[],
 	query: InventoryQuery,
 	incomplete: boolean,
 	secrets: readonly string[] = [],
 	contextUsername?: string,
+	withNamespaces = false,
 ): InventoryResults {
 	const clean = (value: unknown, id: string) => {
 		if (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return String(value);
@@ -265,30 +388,65 @@ export function projectConsoleRows(
 	};
 	const name = query.filters.name?.toLowerCase();
 	const exact = query.filters.exactName?.toLowerCase();
+	let unclassified = 0;
 	const matches = input
 		.filter(row => {
 			const key = String(row.name).toLowerCase();
-			return (!name || key.includes(name)) && (!exact || key === exact);
+			if ((name && !key.includes(name)) || (exact && key !== exact)) return false;
+			const tests = [
+				[row.port, query.filters.port],
+				[row.tls, query.filters.tls],
+				[typeof row.disabled === "boolean" ? !row.disabled : undefined, query.filters.enabled],
+			].filter(([, expected]) => expected !== undefined);
+			if (tests.some(([actual, expected]) => actual !== undefined && actual !== expected)) return false;
+			if (tests.some(([actual]) => actual === undefined)) {
+				unclassified++;
+				return false;
+			}
+			return true;
 		})
 		.sort((a, b) => String(a.name).localeCompare(String(b.name), "en"));
 	return {
-		rows: matches.map(row => query.columns.map(id => clean(row[id], id))),
+		rows: matches.map(row =>
+			query.columns.map(id =>
+				clean(id === "tls" && typeof row.tls === "boolean" ? (row.tls ? "Enabled" : "Disabled") : row[id], id),
+			),
+		),
+		...(withNamespaces && { rowNamespaces: matches.map(row => clean(row.namespace, "namespace") ?? "") }),
 		...(matches.some(row => row[configuration]) && {
 			rowConfigurations: matches.map(row => row[configuration] ?? null),
 		}),
 		matched: matches.length,
 		examined: input.length,
-		unclassified: 0,
-		incomplete,
+		unclassified,
+		incomplete: incomplete || unclassified > 0,
 	};
 }
 
-export function readConsoleCollection(
-	response: InventoryResponse,
-	query: InventoryQuery,
-	scope: InventorySubject,
-	signal: AbortSignal,
-) {
+export const inventoryTenantMatches = (scope: InventorySubject, ...ids: unknown[]): boolean =>
+	ids.every(id => id == null || id === scope.tenant || id === scope.tenantId);
+
+export function scopedInventoryItem(value: unknown, scope: InventorySubject) {
+	const item = apiFields(value);
+	const metadata = apiFields(item?.metadata);
+	const systemMetadata = apiFields(item?.system_metadata);
+	const name = item?.name ?? metadata?.name;
+	const namespace = item?.namespace ?? metadata?.namespace;
+	if (
+		!item ||
+		typeof name !== "string" ||
+		!name.trim() ||
+		name.length > 253 ||
+		(metadata?.name != null && metadata.name !== name) ||
+		(metadata?.namespace != null && metadata.namespace !== namespace) ||
+		(namespace != null && (typeof namespace !== "string" || (scope.namespace && namespace !== scope.namespace))) ||
+		!inventoryTenantMatches(scope, item.tenant, metadata?.tenant, systemMetadata?.tenant)
+	)
+		return;
+	return { item, metadata, systemMetadata, name, namespace: namespace ?? scope.namespace };
+}
+
+export function scopedInventoryCollection(response: InventoryResponse, scope: InventorySubject, signal: AbortSignal) {
 	signal.throwIfAborted();
 	checkInventoryResponse(response.status);
 	const body = apiFields(response.body);
@@ -299,51 +457,68 @@ export function readConsoleCollection(
 		(body.items !== null && !Array.isArray(body.items))
 	)
 		throw new ConsoleInventoryError("failed", "XC returned an invalid collection response.");
-	const tenants = [scope.tenant, scope.tenantId].filter(Boolean);
-	const matchesTenant = (...ids: unknown[]) =>
-		ids.every(id => id == null || (typeof id === "string" && tenants.includes(id)));
-	if (!matchesTenant(body.tenant)) throw new ConsoleInventoryError("failed", "XC returned a different tenant.");
+	if (!inventoryTenantMatches(scope, body.tenant))
+		throw new ConsoleInventoryError("failed", "XC returned a different tenant.");
 	const items = body.items ?? [];
-	const route = query.routeId ? byId.get(query.routeId) : undefined;
-	const originPool = route?.reader?.kind === "collection" && route.reader.path === ORIGIN_POOL_COLLECTION_PATH;
-	const originPoolColumns = originPool ? query.columns.filter(id => originPoolOverrideFields.has(id)) : [];
-	const includeConfiguration = originPool && query.columns.includes("name");
-	let specMissing = false;
-	const rows: Row[] = [];
+	const verified: NonNullable<ReturnType<typeof scopedInventoryItem>>[] = [];
 	const seen = new Set<string>();
 	for (const value of items) {
-		const item = apiFields(value);
-		const metadata = apiFields(item?.metadata);
-		const systemMetadata = apiFields(item?.system_metadata);
-		const name = item?.name ?? metadata?.name;
-		const namespace = item?.namespace ?? metadata?.namespace;
-		if (
-			typeof name !== "string" ||
-			!name.trim() ||
-			name.length > 253 ||
-			(metadata?.name != null && metadata.name !== name) ||
-			(metadata?.namespace != null && metadata.namespace !== namespace) ||
-			(namespace != null && (typeof namespace !== "string" || (scope.namespace && namespace !== scope.namespace))) ||
-			!matchesTenant(item?.tenant, metadata?.tenant, systemMetadata?.tenant)
-		)
-			continue;
-		const key = JSON.stringify([namespace, name]);
-		if (seen.has(key)) continue;
-		seen.add(key);
-		const row: Row = {
+		const row = scopedInventoryItem(value, scope);
+		if (!row) continue;
+		const key = JSON.stringify([row.namespace, row.name]);
+		if (!seen.has(key)) {
+			seen.add(key);
+			verified.push(row);
+		}
+	}
+	const incomplete =
+		verified.length !== items.length ||
+		hasContinuation(body) ||
+		body.has_more === true ||
+		body.partial === true ||
+		(typeof body.total_count === "number" && body.total_count !== verified.length) ||
+		(body.errors != null && (!Array.isArray(body.errors) || body.errors.length > 0));
+	return { verified, incomplete };
+}
+
+export const originPoolSpecRequired = (query: InventoryQuery) =>
+	query.filters.port !== undefined ||
+	query.filters.tls !== undefined ||
+	query.columns.some(
+		id =>
+			id === "name" || id === "originServers" || id === "port" || id === "tls" || originPoolOverrideFields.has(id),
+	);
+
+export function inventoryCollectionRows(
+	items: ReturnType<typeof scopedInventoryCollection>["verified"],
+	query: InventoryQuery,
+	scope: InventorySubject,
+	named = false,
+) {
+	const originPool = isOriginPoolRoute(query.routeId ? byId.get(query.routeId) : undefined);
+	const includeSpec = originPool && originPoolSpecRequired(query);
+	let incomplete = false;
+	const rows = items.map(({ item, metadata, systemMetadata, name, namespace }) => {
+		const row: ConsoleRow = {
 			name,
-			namespace: namespace ?? scope.namespace,
+			namespace,
 			description: metadata?.description ?? item?.description,
-			disabled: metadata?.disable ?? item?.disabled ?? false,
+			disabled: metadata?.disable ?? item.disabled ?? false,
 			creatorId: systemMetadata?.creator_id,
 			createdAt: systemMetadata?.creation_timestamp,
 			modifiedAt: systemMetadata?.modification_timestamp,
 		};
-		if (originPoolColumns.length || includeConfiguration) {
-			const spec = apiFields(item?.get_spec);
+		if (includeSpec) {
+			const spec = apiFields(named ? item.spec : item.get_spec);
 			if (spec) {
-				for (const column of originPoolColumns) row[column] = originPoolOverrideValue(spec, column);
-				if (includeConfiguration) {
+				const settings = originPoolSettings(spec);
+				Object.assign(row, settings);
+				incomplete ||= Object.entries(settings).some(
+					([id, value]) => query.columns.includes(id) && value === undefined,
+				);
+				for (const id of query.columns)
+					if (originPoolOverrideFields.has(id)) row[id] = originPoolOverrideValue(spec, id);
+				if (query.columns.includes("name")) {
 					row[configuration] = originPoolConfiguration(
 						spec,
 						{
@@ -356,18 +531,21 @@ export function readConsoleCollection(
 					);
 				}
 			} else {
-				specMissing = true;
+				incomplete = true;
 			}
 		}
-		rows.push(row);
-	}
-	const incomplete =
-		specMissing ||
-		rows.length !== items.length ||
-		hasContinuation(body) ||
-		body.has_more === true ||
-		body.partial === true ||
-		(typeof body.total_count === "number" && body.total_count !== rows.length) ||
-		(body.errors != null && (!Array.isArray(body.errors) || body.errors.length > 0));
-	return projectConsoleRows(rows, query, incomplete, scope.secrets, scope.contextUsername);
+		return row;
+	});
+	return { rows, incomplete };
+}
+
+export function readConsoleCollection(
+	response: InventoryResponse,
+	query: InventoryQuery,
+	scope: InventorySubject,
+	signal: AbortSignal,
+) {
+	const collection = scopedInventoryCollection(response, scope, signal);
+	const { rows, incomplete } = inventoryCollectionRows(collection.verified, query, scope);
+	return projectConsoleRows(rows, query, incomplete || collection.incomplete, scope.secrets, scope.contextUsername);
 }

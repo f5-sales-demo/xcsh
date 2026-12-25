@@ -11,10 +11,15 @@ import {
 	cardColumnLabel,
 	consoleInventoryNamespaceLink,
 	consoleInventoryRoute,
+	isOriginPoolRoute,
 } from "../../services/console-inventory";
 import { httpLoadBalancerFields } from "../../services/http-load-balancer-fields";
 import type { InventoryCard, InventoryQuery } from "../../services/http-load-balancer-inventory";
-import { originPoolOverrideFields } from "../../services/origin-pool-inventory";
+import {
+	originPoolColumns,
+	originPoolOverrideFields,
+	originPoolRelationshipColumns,
+} from "../../services/origin-pool-inventory";
 import { consoleLinkForeground, getSymbolTheme, theme } from "../theme/theme";
 import type { InventoryResourceTarget } from "./artifact-destination";
 
@@ -67,12 +72,17 @@ function formatTableTimestamp(timestamp: string): string {
 	return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 16).replace("T", "-") : timestamp;
 }
 
-const filterSummary = ({ filters }: InventoryQuery) =>
+const filterSummary = ({ filters, originPoolRelationship }: InventoryQuery) =>
 	[
 		filters.discovery === undefined ? undefined : `API Discovery ${filters.discovery ? "enabled" : "disabled"}`,
 		filters.dns && `DNS ${filters.dns}`,
 		filters.name && `Name contains ${filters.name}`,
 		filters.exactName && `Name is ${filters.exactName}`,
+		filters.port !== undefined && `Port ${filters.port}`,
+		filters.tls !== undefined && `TLS ${filters.tls ? "enabled" : "disabled"}`,
+		filters.enabled !== undefined && `Origin pool ${filters.enabled ? "enabled" : "disabled"}`,
+		originPoolRelationship?.kind === "forward" &&
+			`For ${originPoolRelationship.loadBalancer.toUpperCase()} load balancer ${originPoolRelationship.name}`,
 	]
 		.filter(Boolean)
 		.join(" · ");
@@ -190,9 +200,13 @@ export class InventoryCardComponent implements Component {
 			for (const line of fullRows(card)) wrap(line);
 		} else if (card.rows.length) {
 			const tableTheme: TableTheme = { symbols: getSymbolTheme().table, bold: text => theme.bold(text) };
+			const route = query.routeId ? consoleInventoryRoute(query.routeId) : undefined;
+			const originPoolDefault =
+				isOriginPoolRoute(route) && originPoolColumns.every((column, index) => column.id === query.columns[index]);
 			const grouped =
-				query.namespaceScope === "all" &&
-				(!query.routeId || consoleInventoryRoute(query.routeId)?.scope.kind === "namespace");
+				(query.namespaceScope === "all" && (!query.routeId || route?.scope.kind === "namespace")) ||
+				(query.originPoolRelationship?.kind === "forward" &&
+					card.rowNamespaces?.some(namespace => namespace !== query.namespace));
 			const columns = tableColumns(query.columns, query.customColumns).filter(
 				({ id }) => query.customColumns || (!grouped && !query.namespace) || !isNamespaceColumn(id),
 			);
@@ -206,6 +220,12 @@ export class InventoryCardComponent implements Component {
 				const populated = query.customColumns
 					? columns
 					: columns.filter(column => {
+							if (
+								originPoolDefault &&
+								(originPoolColumns.some(field => field.id === column.id) ||
+									Object.values(originPoolRelationshipColumns).some(field => field.id === column.id))
+							)
+								return true;
 							if (column.id === "disabled" || column.id === "metadata.disable")
 								return rows.some(row => tableCell(card.rows[row], column) === "true");
 							return rows.some(row => tableCell(card.rows[row], column)?.trim());
@@ -230,6 +250,7 @@ export class InventoryCardComponent implements Component {
 		const { card } = this;
 		const nameColumn = columns.findIndex(({ id }) => id === "name" || id === "metadata.name");
 		const route = card.query.routeId ? consoleInventoryRoute(card.query.routeId) : undefined;
+		const originPool = isOriginPoolRoute(route);
 		const reader = route?.reader;
 		const resourceType =
 			reader?.kind === "collection"
@@ -278,7 +299,12 @@ export class InventoryCardComponent implements Component {
 			columns.map(column => (column.latestOf ? "Timestamp" : cardColumnLabel(card, column.id))),
 			rows.map((rowIndex, tableRow) =>
 				columns.map((column, index) => {
-					const text = value(tableCell(card.rows[rowIndex], column) ?? "");
+					const cell = tableCell(card.rows[rowIndex], column);
+					const showUnavailable =
+						originPool &&
+						(["originServers", "port", "tls"].includes(column.id) ||
+							Object.values(originPoolRelationshipColumns).some(field => field.id === column.id));
+					const text = value(showUnavailable ? cell : (cell ?? ""));
 					const disclosure = disclosures[tableRow];
 					if (index === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
 					return column.timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;
@@ -287,7 +313,11 @@ export class InventoryCardComponent implements Component {
 			width,
 			tableTheme,
 			undefined,
-			undefined,
+			originPool && !card.query.customColumns
+				? columns.map(column =>
+						column.id === "description" ? { maxWidth: Math.max(7, Math.floor(width / 4)) } : {},
+					)
+				: undefined,
 			painted,
 			details.size ? { rows: details, endRows: detailEndRows } : undefined,
 		);
