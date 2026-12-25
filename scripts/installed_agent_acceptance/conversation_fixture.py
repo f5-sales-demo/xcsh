@@ -16,6 +16,8 @@ from .conversation_cases import (
     POOL_NAME,
     QUOTA_USAGE,
     SOURCE,
+    SUPPORT_LIST,
+    SUPPORT_SUBJECT,
     TELEMETRY,
 )
 from .fixtures import Fixture
@@ -342,6 +344,20 @@ class ConversationFixture(Fixture):
 
     def observe_service(self, path: str, endpoint: str) -> tuple[int, Json] | None:
         """Answer quota, plugin and inventory reads from independent fixture facts."""
+        if self.case.fault == "support-list" and path == SUPPORT_LIST:
+            return 200, {
+                "items": [
+                    {
+                        "name": "fixture-case",
+                        "namespace": "system",
+                        "get_spec": {
+                            "tp_id": "8042",
+                            "subject": SUPPORT_SUBJECT,
+                            "status": "open",
+                        },
+                    }
+                ]
+            }
         if path == QUOTA_USAGE:
             return 200, {
                 "objects": {

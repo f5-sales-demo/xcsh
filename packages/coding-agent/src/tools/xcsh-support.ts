@@ -210,6 +210,21 @@ interface OpenCase {
 
 const activeCases = new WeakMap<object, OpenCase>();
 export const kPrepareLatestSupportReply = Symbol("xcsh_support.prepareLatestSupportReply");
+export const kPrepareSupportList = Symbol("xcsh_support.prepareList");
+
+const supportListQuestion =
+	/^(?:(?:can|could|would) you )?(?:please )?(?:show(?: me)?|list|display) (?:the )?(?:(all|active|open|closed|recent|latest|newest|most recent) )?(?:(admin) )?(?:(?:f5 distributed cloud|f5 xc|xc|f5) )?support (?:cases|tickets|requests)(?: in (admin|standard) scope)?[.!?]*$/i;
+
+function prepareSupportList(question: string): Extract<SupportQuery, { action: "list" }> | undefined {
+	const match = supportListQuestion.exec(question.trim().replace(/[ 	]+/g, " "));
+	if (!match || (match[2] && match[3])) return;
+	const status = match[1]?.toLowerCase();
+	return {
+		action: "list",
+		filter: status === "closed" ? "closed" : status === "active" || status === "open" ? "active" : "all",
+		scope: match[2] || match[3]?.toLowerCase() === "admin" ? "admin" : "standard",
+	};
+}
 
 const supportReplyQuestion =
 	/^(?:please\s+)?(?:(?:show(?: me)?|read|cite|summarize)\s+)?(?:the\s+)?(?:latest|most recent)\s+(?:F5\s+)?Support\s+(?:reply|response|comment)|^what\s+(?:did\s+(?:F5\s+)?Support\s+(?:say most recently|most recently say)|(?:is|was)\s+the\s+(?:latest|most recent)\s+(?:F5\s+)?Support\s+(?:reply|response|comment))/i;
@@ -251,6 +266,8 @@ export class XcshSupportTool implements AgentTool<typeof schema, Result> {
 		private readonly session: ToolSession,
 		private readonly fetch?: ConstructorParameters<typeof SupportService>[2],
 	) {}
+
+	readonly [kPrepareSupportList] = prepareSupportList;
 
 	readonly [kPrepareLatestSupportReply] = (question: string): (() => string) | undefined => {
 		const input = question.trim();

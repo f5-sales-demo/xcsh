@@ -87,7 +87,14 @@ const keys = new Set([
 	"object",
 	"focus",
 ]);
-const focusNames = new Set(["attention", "dns", "certificates", "discovery", "routing"]);
+const analysisRequest =
+	/\b(?:analy[sz]e|assess|compare|describe|diagnose|explain|review|summari[sz]e|troubleshoot|needs? attention)\b/i;
+const analysisTopics = {
+	dns: /\b(?:dns|cname)\b/i,
+	certificates: /\b(?:certificates?|certs?|tls)\b/i,
+	discovery: /\bapi discovery\b/i,
+	routing: /\b(?:routing|origin pools?|routes?)\b/i,
+};
 const clarify = (message: string): InventoryAction => ({ kind: "clarify", message });
 const generic = () =>
 	clarify(
@@ -310,12 +317,20 @@ export function prepareInventoryAction(
 			return clarify("Give the exact HTTP load balancer name for a direct read.");
 		}
 	} else if (result.object !== undefined) return generic();
-	if (result.focus !== undefined && (typeof result.focus !== "string" || !focusNames.has(result.focus)))
-		return generic();
+	const analyzesInventory = action === "analysis" || action === "compound";
+	let focus: string | undefined;
+	if (analyzesInventory || action === "detail") {
+		if (analyzesInventory && !analysisRequest.test(question)) return generic();
+		const requestedTopics = Object.entries(analysisTopics).filter(([, term]) => term.test(question));
+		if (requestedTopics.length > 1)
+			return clarify("Choose the inventory assessment to run first: DNS, certificates, API Discovery, or routing.");
+		focus = requestedTopics[0]?.[0] ?? (analyzesInventory ? "attention" : undefined);
+		if (result.focus !== undefined && result.focus !== (focus ?? "attention")) return generic();
+	}
 	return {
 		kind: action === "refine" ? "list" : (action as "list" | "compound" | "analysis" | "detail"),
 		query,
 		object: typeof result.object === "string" ? result.object : undefined,
-		focus: typeof result.focus === "string" ? result.focus : undefined,
+		focus,
 	};
 }

@@ -475,6 +475,17 @@ it("restores projected cards locally and excludes their sentinel from all model-
 	}
 });
 
+it("only prepares inventory analysis when the request grounds its purpose and fields", () => {
+	const classify = (question: string, focus?: string) =>
+		prepareInventoryAction(JSON.stringify({ action: "analysis", namespace: "demo", focus }), question, "demo");
+	expect(
+		classify("Could you show which HTTP load balancers we have in namespace demo?", "certificates"),
+	).toMatchObject({ kind: "clarify" });
+	const assessment = "Please assess routing for the HTTP load balancers in namespace demo.";
+	expect(classify(assessment, "certificates")).toMatchObject({ kind: "clarify" });
+	expect(classify(assessment)).toMatchObject({ kind: "analysis", focus: "routing" });
+});
+
 it("validates classifier scope, filters, columns, and named drill-down before any read", () => {
 	const route = (raw: unknown, question: string, prior?: InventoryQuery) =>
 		prepareInventoryAction(JSON.stringify(raw), question, "demo", prior);
