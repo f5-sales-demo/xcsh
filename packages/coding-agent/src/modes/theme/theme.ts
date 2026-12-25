@@ -1892,6 +1892,17 @@ export function resolveThemeSlot(
 	return detected === "light" ? lightTheme : darkTheme;
 }
 
+/**
+ * The dark Console link matches the sampled Codex TUI. The light colors come
+ * from Codex's Catppuccin Latte link scope and light-background hover accent.
+ * Codex uses the terminal foreground when the link is already near its accent.
+ */
+export function consoleLinkForeground(hovered = false): string {
+	const light = resolveThemeSlot(currentForceSlot, detectTerminalBackground(), "dark", "light") === "light";
+	const color = light ? (hovered ? "#1c64c8" : "#1e66f5") : hovered ? "" : "#92b3f4";
+	return fgAnsi(color, theme.getColorMode());
+}
+
 function getDefaultTheme(): string {
 	return resolveThemeSlot(currentForceSlot, detectTerminalBackground(), autoDarkTheme, autoLightTheme);
 }

@@ -9,7 +9,7 @@ import {
 import type { MarkdownLinkSpan, MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
 import { projectImageFrames } from "@f5-sales-demo/pi-tui/image-frame";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
-import { theme } from "../theme/theme";
+import { consoleLinkForeground, theme } from "../theme/theme";
 import { isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
@@ -62,6 +62,8 @@ function layout(lines: string[] = []): Layout {
 const RETURN = "return";
 const PROMPT = "prompt";
 const LINK = "link:";
+const OSC8_WEB_LINK =
+	/(?<open>\x1b\]8;[^;]*;(?<href>https?:\/\/[^\p{Cc}]+)(?:\x07|\x1b\\))(?<label>.*?)(?<close>\x1b\]8;;(?:\x07|\x1b\\))/gu;
 
 export class TranscriptViewport extends DisposableContainer {
 	/** Startup output belongs to the viewport and survives clearing conversation rows. */
@@ -83,6 +85,7 @@ export class TranscriptViewport extends DisposableContainer {
 	#painted = new Map<number, Control[]>();
 	#pressed?: { control: Control; row: number; col: number };
 	#hover?: string;
+	#hoverPoint?: TranscriptPoint;
 	#keyboardLink?: string;
 	#selection: TranscriptSelection;
 	#tail?: { component?: Component; text?: string; length: number };
@@ -476,9 +479,47 @@ export class TranscriptViewport extends DisposableContainer {
 			painted[row] = highlightTranscript(painted[row]!, control.start, control.end, width);
 			if (control.destination) paintLinkDestination(painted, row, width, control.destination);
 		}
+		const point = this.#hoverPoint;
+		if (point && point.row < visible && !this.#selection.hasMouseCapture && !this.#copy && !this.#find?.editing) {
+			const line = lines[point.row];
+			// Selection and find highlights have precedence over link hover.
+			if (
+				line?.includes("\x1b]8;") &&
+				painted[point.row] === line &&
+				this.#isInventoryRow(this.#sourceTop + point.row)
+			) {
+				const hoveredLink = this.#paintConsoleLink(line, point.col);
+				if (hoveredLink !== line) {
+					if (painted === lines) painted = painted.slice();
+					painted[point.row] = hoveredLink;
+				}
+			}
+		}
 		if (this.#pressed && !this.#sameControl(this.#hit(this.#pressed.row, this.#pressed.col), this.#pressed.control))
 			this.#pressed = undefined;
 		return painted;
+	}
+
+	#isInventoryRow(row: number): boolean {
+		return this.#projected.spans.some(
+			({ component, start, end }) => component instanceof InventoryCardComponent && row >= start && row < end,
+		);
+	}
+
+	#paintConsoleLink(line: string, col: number): string {
+		for (const match of line.matchAll(OSC8_WEB_LINK)) {
+			const start = visibleWidth(line.slice(0, match.index));
+			const { open, label, close } = match.groups!;
+			if (col < start || col >= start + visibleWidth(label!)) continue;
+			return (
+				line.slice(0, match.index) +
+				open +
+				label!.replace(consoleLinkForeground(), consoleLinkForeground(true)) +
+				close +
+				line.slice(match.index + match[0].length)
+			);
+		}
+		return line;
 	}
 
 	#paintLinks(lines: string[], visible: number): void {
@@ -498,20 +539,12 @@ export class TranscriptViewport extends DisposableContainer {
 			for (const link of this.#projected.rows.get(sourceRow)?.links ?? []) add(link);
 			if (!line.includes("\x1b]8;")) continue;
 			// Inventory titles belong to the terminal on the user's side of the SSH connection.
-			if (
-				this.#projected.spans.some(
-					({ component, start, end }) =>
-						component instanceof InventoryCardComponent && sourceRow >= start && sourceRow < end,
-				)
-			)
-				continue;
-			for (const match of line.matchAll(
-				/\x1b\]8;[^;]*;(https?:\/\/[^\p{Cc}]+)(?:\x07|\x1b\\)(.*?)\x1b\]8;;(?:\x07|\x1b\\)/gu,
-			)) {
-				const href = match[1]!;
-				if (safeToolText(href) !== href) continue;
+			if (this.#isInventoryRow(sourceRow)) continue;
+			for (const match of line.matchAll(OSC8_WEB_LINK)) {
+				const { href, label } = match.groups!;
+				if (!href || safeToolText(href) !== href) continue;
 				const start = visibleWidth(line.slice(0, match.index));
-				add({ href, start, end: start + visibleWidth(match[2]!) });
+				add({ href, start, end: start + visibleWidth(label!) });
 			}
 		}
 	}
@@ -548,7 +581,7 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	leaveMouse(): void {
-		this.#hover = undefined;
+		this.#hover = this.#hoverPoint = undefined;
 	}
 
 	cancelInteraction(): void {
@@ -556,7 +589,8 @@ export class TranscriptViewport extends DisposableContainer {
 		else if (this.#copy) this.#position = this.#copy.before;
 		else if (this.#find?.editing) this.#position = this.#find.before;
 		this.#browser = this.#find = this.#copy = undefined;
-		this.#searchCard = this.#hover = this.#keyboardLink = undefined;
+		this.leaveMouse();
+		this.#searchCard = this.#keyboardLink = undefined;
 		this.#pressed = this.#pinned = this.#selectionSeed = this.#revealRow = undefined;
 		this.#revealFind = false;
 		this.#painted.clear();
@@ -669,7 +703,10 @@ export class TranscriptViewport extends DisposableContainer {
 			return;
 		}
 		const hit = this.#hit(row, col);
-		if (event.motion) this.#hover = (event.button & 3) === 3 ? hit?.id : undefined;
+		if (event.motion) {
+			this.#hoverPoint = (event.button & 3) === 3 ? { row, col } : undefined;
+			this.#hover = this.#hoverPoint ? hit?.id : undefined;
+		}
 		if (event.leftClick && event.button === 0) {
 			this.#keyboardLink = undefined;
 			this.#pressed = hit ? { control: hit, row, col } : undefined;

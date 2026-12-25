@@ -14,18 +14,20 @@ import {
 import { httpLoadBalancerFields } from "../../services/http-load-balancer-fields";
 import type { InventoryCard, InventoryQuery } from "../../services/http-load-balancer-inventory";
 import { originPoolOverrideFields } from "../../services/origin-pool-inventory";
-import { getSymbolTheme, theme } from "../theme/theme";
+import { consoleLinkForeground, getSymbolTheme, theme } from "../theme/theme";
 
 function inventoryTitle(card: InventoryCard): string {
 	return card.breadcrumbs.join(" › ") || card.title;
 }
 
 function renderHeading(title: string, width: number, link?: string): string[] {
-	return wrapTextWithAnsi(title, width).map(line =>
-		link
-			? `\x1b]8;;${link}\x07${theme.bold(theme.fg("accent", theme.underline(line)))}\x1b]8;;\x07`
-			: theme.bold(line),
-	);
+	const lines = wrapTextWithAnsi(title, width);
+	if (!link) return lines.map(line => theme.bold(line));
+	const foreground = consoleLinkForeground();
+	return lines.map(line => {
+		const label = theme.bold(`${foreground}\x1b[4m${line}\x1b[24m\x1b[39m`);
+		return `\x1b]8;;${link}\x07${label}\x1b]8;;\x07`;
+	});
 }
 
 function inventoryCoverage(card: InventoryCard): string[] {

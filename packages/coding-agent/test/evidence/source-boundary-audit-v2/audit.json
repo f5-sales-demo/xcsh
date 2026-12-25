@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "87eab4a546b13c6e20c4de604a6677777939c164",
-  "fingerprint": "7fe04e3cbe032d9c52f60b17b11cf9767c44e5b449b603b4d020e1edd04a56fc",
+  "revision": "238afadb64a54abefa0960569967bf638d09d1c0",
+  "fingerprint": "385b4fa0cca37203cd1bde4acba30f588db3c8589d8dd85d6fca138c9da874b3",
   "counts": {
     "total": 291,
     "components": 129,
@@ -6329,7 +6329,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "6846aa0208c19f9853279b9088665b1841b5380b4ad94c3c7da50fb636336cae",
+      "sha256": "121d0a2a15af903bc787ef24c69b31a2778f05e0a0c1993a2ea2a350e8590329",
       "exports": [
         "InventoryCardComponent",
         "inventoryDetails"
@@ -8960,7 +8960,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "71e4c3bf2fc939a78e8a19d062a16a9b2c662fd3b201d64b898c8a6fd8ca58ae",
+      "sha256": "3ba08e11be6b8de16346d49ab293ca242e6b6850f1a126f6f32cb0e8ddec5f7c",
       "exports": [
         "TranscriptFrame",
         "TranscriptPoint",
@@ -8985,7 +8985,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "ac3667c8a7c57492c13dd1b6586423de9813793a59b421ef154b5b6768a718fe",
+      "sha256": "7cf29d0c149281971802bce8b61d0da87c785e64bbce7584e31b815a665930ed",
       "exports": [
         "TranscriptViewport"
       ],
@@ -10929,7 +10929,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "settings",
-      "sha256": "6c041925574b8bb214353bbef8cad532a51b62196e8a2d16a9f4854aa22807d8",
+      "sha256": "5f0f57a597f88ad0f2d7deb3c965d7c5af0a27f688b961366b78bbe1d045c5ac",
       "exports": [
         "SpinnerType",
         "SymbolKey",
@@ -10939,6 +10939,7 @@
         "ThemeColor",
         "ThemeForceSlot",
         "ThemeInfo",
+        "consoleLinkForeground",
         "enableAutoTheme",
         "getAvailableSymbolPresets",
         "getAvailableThemes",
@@ -20798,6 +20799,7 @@
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
         "packages/coding-agent/test/connected-provider-reload.test.ts",
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/debug/debug-selector-review.test.ts",
         "packages/coding-agent/test/debug/log-viewer.test.ts",

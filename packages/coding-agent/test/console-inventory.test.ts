@@ -453,6 +453,94 @@ it("shows origin pool overrides per namespace and skips materialized defaults", 
 	expect(JSON.stringify(inline.rows)).not.toContain("fixture-private-key");
 });
 
+it.each([
+	["dark", "#92b3f4", undefined],
+	["light", "#1e66f5", "#1c64c8"],
+] as const)(
+	"hovers only the painted %s Console link fragment and leaves activation to the terminal",
+	async (appearance, linkColor, hoverColor) => {
+		await initTheme(false, undefined, undefined, undefined, undefined, appearance);
+		const width = 45;
+		const height = 40;
+		const query = { ...newConsoleInventoryQuery(origin), namespaceScope: "all" as const, columns: ["name"] };
+		const link = consoleInventoryLink(
+			{ mode: "direct", base: "https://synthetic.console.ves.volterra.io" },
+			origin,
+			"default",
+		)!.url;
+		const opened: string[] = [];
+		const viewport = new TranscriptViewport(
+			() => "fixture",
+			() => "ctrl+o",
+			{
+				copyOnRelease: false,
+				copy: async () => ({ ok: false, error: "fixture" }),
+				requestRender() {},
+				openLink: url => opened.push(url),
+			},
+		);
+		viewport.addChild(
+			new InventoryCardComponent({
+				version: 1,
+				id: "origin-links",
+				scope: "fixture",
+				title: origin.label,
+				breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces"),
+				tenant: "fixture",
+				query,
+				link,
+				rows: [["fixture-pool"]],
+				rowNamespaces: ["qa-ns"],
+				matched: 1,
+				examined: 1,
+				incomplete: false,
+				unclassified: 0,
+			}),
+		);
+		const frame = () => viewport.paint(viewport.project(viewport.render(width), height), 0, width, height);
+		const mouse = (row: number, col: number, button: number, suffix = "M") =>
+			viewport.routeMouse(parseSgrMouse(`\x1b[<${button};${col + 1};${row + 1}${suffix}`)!, row, col);
+		const lines = frame();
+		const heading = lines.findIndex(line => line.includes("Web App & API Protection"));
+		const namespace = lines.findIndex(line => Bun.stripANSI(line) === "qa-ns");
+		expect(heading).toBeGreaterThanOrEqual(0);
+		expect(namespace).toBeGreaterThan(heading + 1);
+		const format = theme.getColorMode() === "truecolor" ? "ansi-16m" : "ansi-256";
+		const rest = Bun.color(linkColor, format)!;
+		const hover = hoverColor ? Bun.color(hoverColor, format)! : "\x1b[39m";
+		const destination = `\x1b]8;;${consoleInventoryNamespaceLink(link, "qa-ns")}\x07`;
+		expect(lines[heading]).toContain(rest);
+		expect(lines[heading + 1]).toContain(rest);
+		expect(lines[namespace]).toContain(destination);
+		expect(lines[namespace]).toContain(rest);
+		expect(lines[namespace]).toContain("\x1b[4m");
+
+		mouse(heading + 1, 0, 35);
+		const wrapped = frame();
+		expect(wrapped[heading + 1]).toBe(lines[heading + 1]!.replace(rest, hover));
+		expect(wrapped[heading]).toBe(lines[heading]);
+
+		mouse(namespace, 0, 35);
+		const hovered = frame();
+		expect(hovered[namespace]).toBe(lines[namespace]!.replace(rest, hover));
+		expect(hovered.filter((_, row) => row !== namespace)).toEqual(lines.filter((_, row) => row !== namespace));
+		expect(hovered[namespace]).not.toContain("\x1b[7m");
+		mouse(namespace, 0, 0);
+		mouse(namespace, 0, 0, "m");
+		mouse(namespace, 0, 16);
+		mouse(namespace, 0, 16, "m");
+		expect(opened).toEqual([]);
+		expect(viewport.focusLink()).toBe(false);
+
+		mouse(namespace, "qa-ns".length, 35);
+		expect(frame()).toEqual(lines);
+		mouse(namespace, 0, 35);
+		expect(frame()[namespace]).toBe(hovered[namespace]);
+		viewport.leaveMouse();
+		expect(frame()).toEqual(lines);
+	},
+);
+
 it("expands Origin Pool JSON across the table directly beneath its row", async () => {
 	await initTheme();
 	const query = { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name", "description"] };
