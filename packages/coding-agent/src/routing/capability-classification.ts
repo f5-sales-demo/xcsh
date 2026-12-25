@@ -25,7 +25,7 @@ export interface CapabilityCandidate {
 const identity = /^[a-z0-9][a-z0-9_:-]{0,95}$/;
 const referenceKinds = new Set(["tool", "command", "skill", "integration"]);
 const operation =
-	/\b(?:activate|add|audit|build|calculate|cancel|check|compare|compute|configure|convert|count|create|describe|display|edit|extract|fetch|find|get|give|inspect|list|look up|map|open|pause|poll|prepare|preview|qualify|read|render|restore|review|run|save|scrape|search|show|start|stop|syntax-check|summarize|test|update|validate|verify|wait|write)\b|\b(?:what(?:'s| is) (?:my|our|the current)|which (?:of|are (?:my|our))|how many)\b/i;
+	/\b(?:activate|add|apply|audit|build|calculate|cancel|check|classify|compare|compute|configure|convert|count|create|delegate|describe|display|edit|extract|fetch|find|get|give|inspect|list|look up|map|open|pause|poll|prepare|preview|qualify|read|render|restore|review|run|save|scrape|seal|search|send|show|start|stop|syntax-check|summarize|test|update|validate|verify|wait|write)\b|\b(?:what(?:'s| is) (?:my|our|the current)|which (?:of|are (?:my|our))|how many)\b/i;
 const explanatory = /^(?:please\s+)?(?:explain|define|what (?:is|are)|how (?:do|does|can|should)|why)\b/i;
 const instructional =
 	/\b(?:how to|instructions (?:for|to)|example of how|command (?:that|to)|show me a command|sample command)\b/i;

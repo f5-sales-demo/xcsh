@@ -7060,17 +7060,18 @@ export class AgentSession {
 		const cwd = this.sessionManager.getCwd();
 		const execution = captureXcshToolExecution(this.settings);
 		let toolsRevision = this.#toolSelectionRevision;
-		const modelRevision = this.#modelChangeRevision;
+		const family = this.#activeModelFamily();
 		const pluginsRevision = getXcshPluginCacheGeneration();
 		const isScopeCurrent = () =>
 			this.#isPromptCurrent(generation) &&
 			!signal?.aborted &&
 			this.sessionId === sessionId &&
 			this.sessionManager.getCwd() === cwd &&
+			isUnchangedConsoleExecution(this.settings, execution) &&
 			isDeepStrictEqual(captureNextContextExecution(this.settings), execution);
 		const isCurrent = () =>
 			isScopeCurrent() &&
-			this.#modelChangeRevision === modelRevision &&
+			this.#activeModelFamily() === family &&
 			this.#toolSelectionRevision === toolsRevision &&
 			getXcshPluginCacheGeneration() === pluginsRevision;
 		const choiceName = /^(?:use\s+)?([a-z0-9_.-]+@[a-z0-9_.-]+)[.!?]?$/i.exec(reply.trim())?.[1];

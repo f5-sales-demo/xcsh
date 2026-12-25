@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "5547c1a39e94f4bef87eacb64020d185aeb1256e",
+  "revision": "ccc08f9b877d25f217193fabdae803096b53ecd7",
   "fingerprint": "2fc3224388c31c04df2a84213f5b907eab79b7079d9f4b16088bbeee21c604fd",
   "counts": {
     "total": 291,
@@ -15867,6 +15867,7 @@
         "packages/coding-agent/test/browser/stealth-bundle.test.ts",
         "packages/coding-agent/test/browser/user-agent-override.test.ts",
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
+        "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/catalog-workflow-runner-embedded.test.ts",
         "packages/coding-agent/test/ci-release-current-interactions.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
@@ -18693,6 +18694,7 @@
         "packages/coding-agent/test/browser/office-serve-lifecycle.test.ts",
         "packages/coding-agent/test/browser/stealth-bundle.test.ts",
         "packages/coding-agent/test/browser/user-agent-override.test.ts",
+        "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/chrome-cli.test.ts",
         "packages/coding-agent/test/cli/flag-spec.test.ts",
         "packages/coding-agent/test/cli/herdr-native-flags.test.ts",

@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import development from "../bench/capability-routing/development.json";
+import { MarketplaceManager } from "../src/extensibility/plugins/marketplace";
 import {
 	type CapabilityCandidate,
 	capabilityInstallScope,
@@ -8,6 +13,7 @@ import {
 	validateCapabilitySelection,
 } from "../src/routing/capability-classification";
 import { nativeClassifications } from "../src/routing/native-classifications";
+import { loadPluginClassifications } from "../src/routing/plugin-classifications";
 import { BUILTIN_TOOLS, HIDDEN_TOOLS } from "../src/tools";
 
 function plugin(name: string, anchors: string[], marketplace = "first-party"): CapabilityCandidate {
@@ -135,4 +141,45 @@ test("uses a separate clause for a distinct cloud operation", () => {
 			}),
 		),
 	).toEqual([terraform, azure]);
+});
+
+test("development prompts retrieve every routable native factory", () => {
+	const native = Object.entries(nativeClassifications).flatMap(([name, entry]) =>
+		entry ? [{ id: name, intent: entry[0], anchors: entry.slice(1), nativeTool: name }] : [],
+	);
+	expect(Object.keys(development.native).sort()).toEqual(native.map(candidate => candidate.id).sort());
+	for (const [id, question] of Object.entries(development.native)) {
+		expect(
+			retrieveCapabilities(question, native).map(candidate => candidate.id),
+			question,
+		).toContain(id);
+	}
+});
+
+test("development prompts cover every plugin in the embedded catalog without a registry write", async () => {
+	const home = await mkdtemp(join(tmpdir(), "xcsh-classification-corpus-"));
+	try {
+		const marketplacesRegistryPath = join(home, "marketplaces.json");
+		const manager = new MarketplaceManager({
+			marketplacesRegistryPath,
+			installedRegistryPath: join(home, "installed_plugins.json"),
+			marketplacesCacheDir: join(home, "markets"),
+			pluginsCacheDir: join(home, "plugins"),
+		});
+		const { candidates } = await loadPluginClassifications(home, () => [], undefined, manager, home);
+		expect(Object.keys(development.marketplace).sort()).toEqual(
+			[...candidates.flatMap(candidate => candidate.plugin?.name ?? []), "artex"].sort(),
+		);
+		for (const [name, question] of Object.entries(development.marketplace)) {
+			if (name === "artex") expect(isRestrictedCapabilityRequest(question)).toBe(true);
+			else
+				expect(
+					retrieveCapabilities(question, candidates).map(candidate => candidate.plugin?.name),
+					question,
+				).toContain(name);
+		}
+		expect(await Bun.file(marketplacesRegistryPath).exists()).toBe(false);
+	} finally {
+		await rm(home, { recursive: true, force: true });
+	}
 });
