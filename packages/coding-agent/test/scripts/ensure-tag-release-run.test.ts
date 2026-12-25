@@ -192,7 +192,7 @@ it("release Linux routing delegates only to the matching automatic tag run", asy
 	};
 	const toolchains = workflow.jobs.toolchains;
 	const route = toolchains.steps.find(step => step.id === "tag-run");
-	expect(toolchains.if).toBeUndefined();
+	expect(toolchains.if).toBe("inputs.historical_release_tag == '' && inputs.historical_source_run_id == ''");
 	expect(toolchains.outputs?.delegate).toContain("steps.tag-run.outputs.delegate");
 	expect(route?.if).toContain("github.ref == 'refs/heads/main'");
 	if (!route) throw new Error("The toolchain job must contain the release-only routing step");
