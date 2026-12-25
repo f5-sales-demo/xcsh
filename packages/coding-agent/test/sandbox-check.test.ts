@@ -5,6 +5,7 @@ import * as path from "node:path";
 import type { AgentToolResult } from "@f5-sales-demo/pi-agent-core";
 import { $ } from "bun";
 import type { SandboxCheckReport } from "../src/cli/sandbox-check";
+import { SANDBOX_CHECK_PROGRESS_ENV } from "../src/cli/sandbox-check-progress";
 import { Settings } from "../src/config/settings";
 import { _resetShellSessionsForTest } from "../src/exec/bash-executor";
 import {
@@ -15,12 +16,17 @@ import {
 } from "../src/sandbox/session-fence";
 import type { ToolSession } from "../src/tools";
 import { BashTool, type BashToolDetails } from "../src/tools/bash";
+import {
+	type SandboxCheckProcessResult,
+	sandboxCheckTimeouts,
+	waitForSandboxCheckProcess,
+} from "./helpers/sandbox-check-process";
 
 const cli = path.resolve(import.meta.dir, "../src/cli.ts");
 const sandboxCheckExecutable = process.env.XCSH_TEST_SANDBOX_CHECK_BINARY;
 
-const sandboxProcessTimeoutMs = 30_000;
-const sandboxProcessTestTimeoutMs = sandboxProcessTimeoutMs + 10_000;
+const ordinaryTimeouts = sandboxCheckTimeouts(false, sandboxCheckExecutable);
+const firstJsonTimeouts = sandboxCheckTimeouts(true, sandboxCheckExecutable);
 
 function sandboxArgv(args: string[], prefixFlags: string[] = []): string[] {
 	const executable = sandboxCheckExecutable === undefined ? [process.execPath, cli] : [sandboxCheckExecutable];
@@ -37,35 +43,20 @@ function sandboxCheckCommand(flags: string[] = [], prefixFlags: string[] = []): 
 	return sandboxCommand(["check", ...flags], prefixFlags);
 }
 
-interface SandboxCheckProcessResult {
-	exitCode: number;
-	stdout: string;
-}
-
-async function runSandboxCheckProcess(
+function runSandboxCheckProcess(
 	flags: string[],
 	env: Record<string, string | undefined> = process.env,
 	cwd = process.cwd(),
+	timeoutMs = ordinaryTimeouts.processMs,
 ): Promise<SandboxCheckProcessResult> {
-	const started = performance.now();
 	const subprocess = Bun.spawn(sandboxArgv(["check", ...flags]), {
 		cwd,
-		env,
+		env: { ...env, [SANDBOX_CHECK_PROGRESS_ENV]: "1" },
+		stdin: "ignore",
 		stdout: "pipe",
-		stderr: "ignore",
-		timeout: sandboxProcessTimeoutMs,
-		killSignal: "SIGKILL",
+		stderr: "pipe",
 	});
-	const [exitCode, stdout] = await Promise.all([subprocess.exited, new Response(subprocess.stdout).text()]);
-	const label = flags.join(" ") || "text";
-	const elapsed = Math.round(performance.now() - started);
-	if (subprocess.signalCode !== null) {
-		throw new Error(
-			`sandbox check (${label}) ended with ${subprocess.signalCode} after ${elapsed} ms (limit ${sandboxProcessTimeoutMs} ms)`,
-		);
-	}
-	console.info(`sandbox check (${label}) exited ${exitCode} after ${elapsed} ms`);
-	return { exitCode, stdout };
+	return waitForSandboxCheckProcess(subprocess, flags.join(" ") || "text", timeoutMs);
 }
 
 function resultText(result: AgentToolResult<BashToolDetails>): string {
@@ -152,20 +143,29 @@ function assertHealthyProcessResult(result: SandboxCheckProcessResult, report: S
 	assertHealthyReport(report);
 }
 
-it("runs the flag-free sandbox check named by launch-flag diagnostics and verifies fixture cleanup", async () => {
-	const result = await runSandboxCheckProcess(["--json"]);
-	const report = JSON.parse(result.stdout.toString()) as SandboxCheckReport;
+it(
+	"runs the flag-free sandbox check named by launch-flag diagnostics and verifies fixture cleanup",
+	async () => {
+		const result = await runSandboxCheckProcess(["--json"], process.env, process.cwd(), firstJsonTimeouts.processMs);
+		const report = JSON.parse(result.stdout.toString()) as SandboxCheckReport;
 
-	assertHealthyProcessResult(result, report);
-}, 40_000);
+		assertHealthyProcessResult(result, report);
+		expect(result.lastPhase).toMatch(/^fixture cleanup complete \(\d+ ms\)$/);
+	},
+	firstJsonTimeouts.testMs,
+);
 
-it("reports a healthy matrix when invoked from operator home", async () => {
-	const home = fs.realpathSync(os.homedir());
-	const result = await runSandboxCheckProcess(["--json"], process.env, home);
-	const report = JSON.parse(result.stdout.toString()) as SandboxCheckReport;
+it(
+	"reports a healthy matrix when invoked from operator home",
+	async () => {
+		const home = fs.realpathSync(os.homedir());
+		const result = await runSandboxCheckProcess(["--json"], process.env, home);
+		const report = JSON.parse(result.stdout.toString()) as SandboxCheckReport;
 
-	assertHealthyProcessResult(result, report);
-}, 40_000);
+		assertHealthyProcessResult(result, report);
+	},
+	ordinaryTimeouts.testMs,
+);
 
 it("uses the host expectation for a named sibling in an inherited profile", async () => {
 	const container = fs.realpathSync(fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "sandbox-check-expect-")));
@@ -380,7 +380,7 @@ it(
 			});
 		});
 	},
-	sandboxProcessTestTimeoutMs,
+	ordinaryTimeouts.testMs,
 );
 
 it(
@@ -394,7 +394,7 @@ it(
 			expect(result.stdout).toContain("Conformance matrix did not run.");
 		});
 	},
-	sandboxProcessTestTimeoutMs,
+	ordinaryTimeouts.testMs,
 );
 
 it("reports generalized assertion, path, and errno details for a failed probe", async () => {
