@@ -1089,3 +1089,36 @@ it("keeps a wrapped Name link's foreground out of adjacent cells before and duri
 	expect(foregroundBeforeNeighbor(hovered[row]!)).toBe("\x1b[39m");
 	expect(hovered[row]).toBe(frame[row]!.replace(inventoryNameLinkStyle(), inventoryNameLinkStyle(true)));
 });
+
+it("omits an exact-name summary when the matching pool name is visible", async () => {
+	await initTheme();
+	const query = {
+		...newConsoleInventoryQuery(origin, "demo"),
+		columns: ["name", "description"],
+		filters: { exactName: "example-pool" },
+	};
+	const result = readConsoleCollection(
+		{ status: 200, body: { items: [{ name: "example-pool", description: "Fixture", get_spec: {} }] } },
+		query,
+		{ namespace: "demo" },
+		signal,
+	);
+	const card = {
+		...result,
+		version: 1 as const,
+		id: "fixture-exact-name",
+		scope: "fixture",
+		tenant: "example-tenant",
+		title: "Origin Pools",
+		breadcrumbs: [],
+		query,
+	};
+	const render = (result: typeof card) => Bun.stripANSI(new InventoryCardComponent(result).render(80).join("\n"));
+	expect(render(card)).toContain("example-pool");
+	expect(render(card)).not.toContain("Name is");
+	expect(inventoryDetails(card)).not.toContain("Name is");
+	expect(render({ ...card, rows: [], matched: 0 })).toContain("Name is example-pool");
+	expect(render({ ...card, query: { ...query, columns: ["description"] }, rows: [["Fixture"]] })).toContain(
+		"Name is example-pool",
+	);
+});

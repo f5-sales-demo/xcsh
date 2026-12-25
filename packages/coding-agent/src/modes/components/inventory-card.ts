@@ -14,7 +14,7 @@ import {
 	isOriginPoolRoute,
 } from "../../services/console-inventory";
 import { httpLoadBalancerFields } from "../../services/http-load-balancer-fields";
-import type { InventoryCard, InventoryQuery } from "../../services/http-load-balancer-inventory";
+import type { InventoryCard } from "../../services/http-load-balancer-inventory";
 import { originPoolOverrideFields, originPoolRelationshipColumns } from "../../services/origin-pool-inventory";
 import { consoleLinkForeground, getSymbolTheme, theme } from "../theme/theme";
 import type { InventoryResourceTarget } from "./artifact-destination";
@@ -68,12 +68,16 @@ function formatTableTimestamp(timestamp: string): string {
 	return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 16).replace("T", "-") : timestamp;
 }
 
-const filterSummary = ({ filters, originPoolRelationship }: InventoryQuery) =>
-	[
+function filterSummary({ query, rows }: InventoryCard): string {
+	const { filters, originPoolRelationship } = query;
+	const name = query.columns.findIndex(id => id === "name" || id === "metadata.name");
+	const exactName = filters.exactName?.toLowerCase();
+	const nameShown = exactName && name >= 0 && rows.some(row => row[name]?.trim().toLowerCase() === exactName);
+	return [
 		filters.discovery === undefined ? undefined : `API Discovery ${filters.discovery ? "enabled" : "disabled"}`,
 		filters.dns && `DNS ${filters.dns}`,
 		filters.name && `Name contains ${filters.name}`,
-		filters.exactName && `Name is ${filters.exactName}`,
+		filters.exactName && !nameShown && `Name is ${filters.exactName}`,
 		filters.port !== undefined && `Port ${filters.port}`,
 		filters.tls !== undefined && `TLS ${filters.tls ? "enabled" : "disabled"}`,
 		filters.enabled !== undefined && `Origin pool ${filters.enabled ? "enabled" : "disabled"}`,
@@ -82,6 +86,7 @@ const filterSummary = ({ filters, originPoolRelationship }: InventoryQuery) =>
 	]
 		.filter(Boolean)
 		.join(" · ");
+}
 
 const fullRows = (card: InventoryCard) =>
 	card.rows.flatMap((row, index) => [
@@ -111,7 +116,7 @@ function rowsByNamespace(card: InventoryCard): [string, number[]][] {
 export function inventoryDetails(card: InventoryCard): string {
 	return [
 		inventoryTitle(card),
-		filterSummary(card.query),
+		filterSummary(card),
 		...inventoryCoverage(card),
 		...(card.link ? [card.link] : []),
 		...fullRows(card),
@@ -189,7 +194,7 @@ export class InventoryCardComponent implements Component {
 		const { query } = card;
 		const lines = ["", ...renderHeading(inventoryTitle(card), width, card.link)];
 		const wrap = (text: string) => lines.push(...wrapTextWithAnsi(text, width));
-		const filters = filterSummary(query);
+		const filters = filterSummary(card);
 		if (filters) wrap(filters);
 		for (const note of inventoryCoverage(card)) wrap(note);
 		if (card.view === "details") {
