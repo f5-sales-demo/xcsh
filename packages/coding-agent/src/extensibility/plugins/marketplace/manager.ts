@@ -72,7 +72,7 @@ interface InstallReview {
 		catalog: MarketplaceCatalog,
 		installed: InstalledPluginsRegistry["plugins"],
 	) => void;
-	record: (installed: ReadonlyMap<string, InstalledPluginEntry>) => void;
+	record?: (installed: ReadonlyMap<string, InstalledPluginEntry>) => void;
 }
 
 export interface PluginUpdate {
@@ -544,7 +544,7 @@ export class MarketplaceManager {
 			throw error;
 		}
 		if (!result) throw new Error(`Plugin "${name}" not found in marketplace "${marketplace}"`);
-		options?.review?.record(staged);
+		options?.review?.record?.(staged);
 		const referenced = collectReferencedPaths(...(await this.#readInstalledRegistries()));
 		for (const pluginName of plan) {
 			const pluginId = buildPluginId(pluginName, marketplace);

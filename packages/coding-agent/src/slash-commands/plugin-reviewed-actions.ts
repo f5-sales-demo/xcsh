@@ -8,7 +8,7 @@ import type {
 	MarketplaceRegistryEntry,
 	PluginUpdate,
 } from "../extensibility/plugins/marketplace";
-import { fetchMarketplace, resolvePluginDependencyPlan } from "../extensibility/plugins/marketplace";
+import { buildPluginId, fetchMarketplace, resolvePluginDependencyPlan } from "../extensibility/plugins/marketplace";
 import type { ActionReview } from "../modes/components/reviewed-action";
 import { StaleActionReviewError } from "../modes/components/reviewed-action";
 
@@ -28,6 +28,7 @@ export interface PreparedPluginInstall {
 		force: boolean;
 		catalogRevision: string;
 		dependencyPlanRevision: string;
+		installedRegistryRevision: string;
 		setupRequired: boolean;
 		setupAuthorization: "separate" | "install";
 	};
@@ -231,6 +232,7 @@ export async function preparePluginInstall(
 			force,
 			catalogRevision,
 			dependencyPlanRevision,
+			installedRegistryRevision: JSON.stringify(existing?.entries ?? []),
 			setupRequired: catalog.lifecycle.setupRequired,
 			setupAuthorization: catalog.lifecycle.setupAuthorization ?? "separate",
 		},
@@ -246,15 +248,27 @@ export async function executePluginInstall(
 	const refresh = await manager.refreshMarketplaces([target.marketplace]);
 	if (refresh.failed.includes(target.marketplace))
 		throw new Error(`Marketplace "${target.marketplace}" could not be refreshed; installation was not started.`);
-	const catalog = await manager.getPluginInfo(target.name, target.marketplace);
-	if (!catalog || pluginCatalogRevision(catalog) !== target.catalogRevision) throw new StaleActionReviewError();
-	if (
-		JSON.stringify(await manager.getPluginDependencyPlan(target.name, target.marketplace, target.scope)) !==
-		target.dependencyPlanRevision
-	)
-		throw new StaleActionReviewError();
-	assertCurrent?.();
-	await manager.installPlugin(target.name, target.marketplace, { force: target.force, scope: target.scope });
+	await manager.installPlugin(target.name, target.marketplace, {
+		force: target.force,
+		scope: target.scope,
+		review: {
+			validate: (marketplace, catalog, installed) => {
+				assertCurrent?.();
+				const entry = catalog.plugins.find(plugin => plugin.name === target.name);
+				const id = buildPluginId(target.name, marketplace.name);
+				if (
+					!marketplace.enabled ||
+					!entry ||
+					pluginCatalogRevision(entry) !== target.catalogRevision ||
+					JSON.stringify(resolvePluginDependencyPlan(catalog, target.name, target.scope)) !==
+						target.dependencyPlanRevision ||
+					JSON.stringify(installed[id] ?? []) !== target.installedRegistryRevision
+				) {
+					throw new StaleActionReviewError();
+				}
+			},
+		},
+	});
 }
 
 export async function preparePluginEnabled(

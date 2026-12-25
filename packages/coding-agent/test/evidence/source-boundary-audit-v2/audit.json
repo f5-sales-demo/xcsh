@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "ccc08f9b877d25f217193fabdae803096b53ecd7",
-  "fingerprint": "2fc3224388c31c04df2a84213f5b907eab79b7079d9f4b16088bbeee21c604fd",
+  "revision": "7b2827e6357fca140fc805d3b7f69b045f9bf4b1",
+  "fingerprint": "b15b306d20fc3b395fc4a5918d0fe5c5e125057671cec50d88070835ac1fd66f",
   "counts": {
     "total": 291,
     "components": 129,
@@ -12529,7 +12529,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "settings",
-      "sha256": "142c83e85e5f624cb36495ca386f1679b8b5a7759420dc760d130dcb14f7d0c2",
+      "sha256": "2aec29d93c06ea3f10961cdfb92226a1c712063a1be360ffc677b8b18d4ebd22",
       "exports": [
         "PluginScope",
         "PluginSetupResult",
