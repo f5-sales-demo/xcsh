@@ -459,6 +459,7 @@ class ConversationRun:
             )
         elif command == "switch":
             start = len(self.fixture.events.requests)
+            input_start = len(terminal.raw)
             terminal.send(f"/context activate {CONTEXT_B}\r")
             terminal.wait(
                 lambda: any(
@@ -470,6 +471,7 @@ class ConversationRun:
                 ),
                 "target-context-validation",
             )
+            wait_for_input(terminal, start=input_start)
             terminal.capture_selection("switched", "default")
             require(
                 namespace_command(
@@ -915,9 +917,9 @@ def check_payload(expected: object, actual: object) -> None:
         require(expected == actual, "request field differs")
 
 
-def wait_for_input(terminal: Terminal) -> None:
+def wait_for_input(terminal: Terminal, start: int = 0) -> None:
     """Wait for the PTY input handler before entering a request."""
-    terminal.wait(lambda: "\x1b[?2004h" in terminal.raw, "conversation-input")
+    terminal.wait(lambda: "\x1b[?2004h" in terminal.raw[start:], "conversation-input")
 
 
 def run_conversations(
