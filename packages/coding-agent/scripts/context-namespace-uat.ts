@@ -28,14 +28,23 @@ const narrow = args.includes("--narrow");
 const searchOnly = args.includes("--search-only");
 const consoleSearch = args.includes("--console-search");
 const startupTranscript = args.includes("--startup-transcript");
+const consoleRouting = args.includes("--console-routing");
 const [output, ...positional] = args.filter(
-	arg => !["--herdr", "--narrow", "--search-only", "--console-search", "--startup-transcript"].includes(arg),
+	arg =>
+		![
+			"--herdr",
+			"--narrow",
+			"--search-only",
+			"--console-search",
+			"--console-routing",
+			"--startup-transcript",
+		].includes(arg),
 );
 const executable = positional[0]?.startsWith("--") ? undefined : positional.shift();
 const variantArgs = positional;
 if (!output || (herdrMode && (!executable || process.env.HERDR_ENV !== "1")) || (narrow && !herdrMode))
 	throw new Error(
-		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --startup-transcript] [--size SIZE --theme THEME --symbols SYMBOLS]",
+		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --console-routing | --startup-transcript] [--size SIZE --theme THEME --symbols SYMBOLS]",
 	);
 const variant = {
 	...parseTerminalUatVariant(variantArgs),
@@ -293,7 +302,7 @@ async function appendTranscriptMarker(
 	);
 }
 
-const receipts: { name: string; reads: number; writes: number }[] = [];
+const receipts: { name: string; reads: number; writes: number; modelRequests?: number }[] = [];
 /** Return the inverse-video cell within the search field, including an end-of-line space. */
 function caretOffset(line: string, prefix: string): number {
 	let inverse = false;
@@ -564,6 +573,109 @@ async function configureLiteLLM(fixture: Fixture, profile: Profile) {
 			},
 		}),
 	);
+}
+
+async function runConsoleRouting(fixture: Fixture, profile: Profile) {
+	fixture.options.consoleRouting = true;
+	fixture.options.familyCatalog = true;
+	profile.env[CONTEXT_HANDOFF_ENV] = serializeContextHandoff({
+		selection: {
+			profileId: profileIds.delegated,
+			origin: fixture.server.url.origin,
+			tenant: { kind: "operating" },
+			namespace: "default",
+		},
+		suppressInherited: true,
+	});
+	await configureLiteLLM(fixture, profile);
+	const app = terminalSession(profile, []);
+	async function turn(
+		name: string,
+		question: string,
+		rendered: string,
+		expected: [string, string][],
+		modelRequests = 0,
+	) {
+		const network = fixture.requests.length;
+		const inference = fixture.modelRequests.length;
+		await app.command(question);
+		await app.wait(
+			name,
+			view =>
+				fixture.requests.slice(network).filter(call => call.method === "GET").length >= expected.length &&
+				fixture.modelRequests.slice(inference).filter(call => call.method === "POST").length >= modelRequests &&
+				view.replace(/\s+/g, " ").includes(rendered),
+		);
+		const calls = fixture.requests.slice(network);
+		const reads = calls.filter(call => call.method === "GET");
+		const writes = calls.filter(call => call.method !== "GET" && call.method !== "HEAD");
+		const models = fixture.modelRequests.slice(inference).filter(call => call.method === "POST");
+		assert.deepEqual(writes, [], name);
+		assert.deepEqual(
+			reads.map(({ route, path }) => [route, path]),
+			expected,
+			name,
+		);
+		assert.equal(models.length, modelRequests, name);
+		if (modelRequests)
+			assert.deepEqual(
+				models.map(({ model }) => model),
+				["gpt-6-luna"],
+				name,
+			);
+		receipts.push({ name, reads: reads.length, writes: writes.length, modelRequests });
+		console.log("PASS " + name);
+	}
+	try {
+		await app.ready();
+		await app.wait("OpenAI · LiteLLM");
+		await turn("Console URI", "Read xcsh://console/http-load-balancer", "HTTP Load Balancers", []);
+		await turn("Console field", "Show Console fields for spec.domains", "array<string>", []);
+		await turn("Console ambiguity", "List origin pools", "Choose a Console destination", []);
+		await turn("Operating list", "List HTTP load balancers in namespace default", "operating-fixture-web", [
+			["operating", NAMESPACE_PATH + "/default"],
+			["operating", "/api/config/namespaces/default/http_loadbalancers"],
+			["operating", "/api/config/namespaces/default/http_loadbalancers/operating-fixture-web"],
+		]);
+		fixture.options.invalidConsoleClassification = true;
+		await turn(
+			"Rejected classifier scope",
+			"Which HTTP load balancers are currently listed?",
+			"Give the exact namespace name",
+			[],
+			1,
+		);
+		await app.command("/tenant alpha@alpha-id");
+		await app.wait("alpha:default");
+		await app.command("/namespace use app-common");
+		await app.wait("alpha:app-common");
+		fixture.options.invalidConsoleClassification = false;
+		await turn("Managed list", "List HTTP load balancers in namespace app-common", "alpha-fixture-web", [
+			["alpha", NAMESPACE_PATH + "/app-common"],
+			["alpha", "/api/config/namespaces/app-common/http_loadbalancers"],
+			["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-fixture-web"],
+		]);
+		await turn(
+			"Managed utility fallback",
+			"Which HTTP load balancers are visible here?",
+			"alpha-fixture-web",
+			[
+				["alpha", NAMESPACE_PATH + "/app-common"],
+				["alpha", "/api/config/namespaces/app-common/http_loadbalancers"],
+				["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-fixture-web"],
+			],
+			1,
+		);
+		await turn(
+			"Managed scope conflict",
+			"List HTTP load balancers in managed tenant bravo",
+			"The request targets a different tenant scope.",
+			[],
+		);
+		assert.deepEqual(fixture.failures, []);
+	} finally {
+		await app.close();
+	}
 }
 
 async function runStartupTranscript(fixture: Fixture, profile: Profile) {
@@ -1688,6 +1800,7 @@ try {
 				const failures = await searchInteractions(fixture, profile);
 				assert.deepEqual(failures, [], "Every picker must render the caret after each edit");
 			} else if (consoleSearch) await runConsoleSearch(fixture, profile);
+			else if (consoleRouting) await runConsoleRouting(fixture, profile);
 			else if (startupTranscript) await runStartupTranscript(fixture, profile);
 			else await runScenarios(fixture, profile, contexts);
 			assert.equal(await readFile(file, "utf8"), saved, "Session actions left the saved base profile intact");

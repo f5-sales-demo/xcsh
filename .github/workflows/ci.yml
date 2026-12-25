@@ -600,6 +600,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Reset optional Terraform loader for source CLI shard
         run: bun --cwd=packages/coding-agent run generate-terraform-documentation-index --reset
+      - name: Review and replay local Console routing
+        run: bash scripts/review-console-routing.sh "$GITHUB_SHA"
       - name: Test native-dependent TypeScript workspaces
         run: bun run test:ts -- --shard=native-dependent
       - name: CLI smoke test

@@ -4698,9 +4698,16 @@ export class AgentSession {
 		}
 		const priorCard = eligibleForLocalRead ? this.getInventoryCard(undefined, true) : undefined;
 		const priorHttp = priorCard && !priorCard.state && this.#isHttpInventory(priorCard.query) ? priorCard : undefined;
-		const direct = eligibleForLocalRead ? consoleInventoryIntent(scopedReadText, priorCard) : undefined;
+		const scopedInventory = eligibleForLocalRead && inventoryScope(this.contextService?.getStatus());
+		const preserveNativeRead =
+			eligibleForLocalRead &&
+			mayClassifyInventory(scopedReadText, priorHttp?.query) &&
+			this.#prepareNativeRead(scopedReadText);
+		const routeLocally =
+			eligibleForLocalRead && !(preserveNativeRead && (preserveNativeRead.name === "tls_audit" || !scopedInventory));
+		const direct = routeLocally ? consoleInventoryIntent(scopedReadText, priorCard) : undefined;
 		const localHttp =
-			eligibleForLocalRead && !direct
+			routeLocally && !direct
 				? localHttpInventoryAction(
 						scopedReadText,
 						this.contextService?.getStatus().activeContextNamespace ?? "",
@@ -4772,9 +4779,11 @@ export class AgentSession {
 			return;
 		}
 		if (
-			eligibleForLocalRead &&
+			routeLocally &&
+			scopedInventory &&
 			!direct &&
 			!localHttp &&
+			!requestsTlsAuditReview(scopedReadText) &&
 			routineHttpInventoryParaphrase(scopedReadText, priorHttp?.query)
 		) {
 			if (options?.signal?.aborted) return;
