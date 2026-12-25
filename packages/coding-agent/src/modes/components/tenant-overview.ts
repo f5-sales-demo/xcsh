@@ -107,6 +107,7 @@ export class TenantOverviewComponent implements Component {
 			{
 				maxWidthCells: 36,
 				maxHeightCells: 4,
+				trimTransparentColumns: true,
 				filename: "Tenant logo",
 				disabled: () => !this.showImages(),
 			},

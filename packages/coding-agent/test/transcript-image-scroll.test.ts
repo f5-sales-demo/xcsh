@@ -8,7 +8,7 @@ import {
 	setCellDimensions,
 	TERMINAL,
 } from "@f5-sales-demo/pi-tui/terminal-capabilities";
-import { fineLinePng } from "../../tui/test/image-quality-fixture";
+import { fineLinePng, kittyPng } from "../../tui/test/image-quality-fixture";
 import { useStandaloneTerminalEnvironment, VirtualTerminal } from "../../tui/test/virtual-terminal";
 import { TenantOverviewComponent } from "../src/modes/components/tenant-overview";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
@@ -210,9 +210,9 @@ test("retires hidden transcript graphics in a fullscreen overlay and restores th
 });
 
 test.each([
-	[100, 36, 3],
-	[16, 14, 1],
-])("fits the tenant logo above the overview fields at %i columns", async (width, columns, rows) => {
+	[100, 8, 3],
+	[16, 3, 1],
+])("left-aligns the tenant logo above the overview fields at %i columns", async (width, columns, rows) => {
 	setCellDimensions({ widthPx: 9, heightPx: 18 });
 	const tenantId = "example-corp";
 	const overview = new TenantOverview(
@@ -231,7 +231,7 @@ test.each([
 	card.tenantId = tenantId;
 	card.update({
 		section: "logo",
-		result: { value: { mime: "image/png", data: fineLinePng(552, 96).toString("base64") } },
+		result: { value: { mime: "image/png", data: fineLinePng(552, 96, 220).toString("base64") } },
 	});
 
 	const ready = Promise.withResolvers<void>();
@@ -244,6 +244,9 @@ test.each([
 		const identityRow = rendered.findIndex(line => line.includes("Tenant ID"));
 		expect(imageRow).toBeGreaterThan(0);
 		expect(identityRow).toBe(imageRow + 1);
+		expect(rendered[imageRow]).toMatch(/^\x1b(?:\[\d+A\x1b)?_Ga=T/);
+		const rasterWidth = kittyPng(rendered).readUInt32BE(16);
+		expect(Math.round(rasterWidth / 9)).toBe(columns);
 		expect(rendered[imageRow]).toContain(`,c=${columns},r=${rows},`);
 	} finally {
 		card.dispose();

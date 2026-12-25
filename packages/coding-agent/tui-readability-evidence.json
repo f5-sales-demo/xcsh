@@ -842,14 +842,14 @@
       "2fc840f2"
     ],
     "packages/tui/src/components/image.ts": [
-      "8498f9bc",
-      "4d28c031",
-      "2238cb54",
-      "db00306e",
-      "d43bd2c5",
-      "d3fad0cf",
-      "ca09284e",
-      "d18e313e"
+      "7664430a",
+      "c0e51abb",
+      "3ff930e1",
+      "1080603a",
+      "18cd9f6c",
+      "18aac622",
+      "48495385",
+      "7628bd75"
     ],
     "packages/tui/src/components/markdown.ts": [
       "c4dc1ef8",
@@ -3197,13 +3197,13 @@
     },
     {
       "file": "packages/tui/src/components/image.ts",
-      "line": 213,
+      "line": 215,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/image.ts",
-      "line": 249,
+      "line": 252,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
