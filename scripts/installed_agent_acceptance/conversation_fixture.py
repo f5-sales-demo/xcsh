@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import http.client
+import json
 import re
 import secrets
 import ssl
 import time
 from http import HTTPStatus
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .common import Json, digest, fail, require, text_content
@@ -26,8 +28,6 @@ from .fixtures import Fixture
 from .provider import message_events
 
 if TYPE_CHECKING:
-    import pathlib
-
     from .conversation_cases import Call, Conversation, Exchange, Turn
     from .fixtures import FixtureResponse
     from .scenarios import RunOptions
@@ -59,12 +59,23 @@ PLUGIN_EXTENSION = """export default function (pi) {
 
 
 def prepare_workspace(
-    cwd: pathlib.Path,
+    cwd: Path,
     fixture: ConversationFixture,
     args: list[str],
     env: dict[str, str],
+    *,
+    scripted: bool = False,
 ) -> None:
-    """Seed each temporary workspace and, when selected, its deferred integration."""
+    """Seed the temporary workspace and its selected prerequisites."""
+    if scripted and fixture.case.fault == "support-list":
+        # Exercise Support while model setup is still required.
+        agent = Path(env["PI_CODING_AGENT_DIR"])
+        (agent / "models.yml").unlink()
+        settings = agent / "config.yml"
+        config = json.loads(settings.read_text())
+        config.pop("routing", None)
+        config.pop("modelProviderAllowlist", None)
+        settings.write_text(json.dumps(config))
     if fixture.case.fixture == "shell":
         directory = cwd / "sample folder"
         directory.mkdir()
@@ -90,7 +101,7 @@ def prepare_workspace(
         )
 
 
-def workspace_files(cwd: pathlib.Path) -> dict[str, str]:
+def workspace_files(cwd: Path) -> dict[str, str]:
     """Observe content and unexpected writes across the whole disposable project."""
     return {
         str(path.relative_to(cwd)): "symlink:" + str(path.readlink())
@@ -101,9 +112,7 @@ def workspace_files(cwd: pathlib.Path) -> dict[str, str]:
     }
 
 
-def check_workspace(
-    cwd: pathlib.Path, before: dict[str, str], turn: Turn, marker: str
-) -> None:
+def check_workspace(cwd: Path, before: dict[str, str], turn: Turn, marker: str) -> None:
     """Verify the exact requested file effects across the fixture workspace."""
     after = workspace_files(cwd)
     changed = {
@@ -291,9 +300,7 @@ class ConversationFixture(Fixture):
 
     accepts_tenant_writes = True
 
-    def __init__(
-        self, private: pathlib.Path, options: RunOptions, case: Conversation
-    ) -> None:
+    def __init__(self, private: Path, options: RunOptions, case: Conversation) -> None:
         """Give every test its own withheld facts and resource state."""
         self.case = case
         self.turn: Turn | None = None

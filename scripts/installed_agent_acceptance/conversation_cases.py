@@ -86,7 +86,6 @@ class Turn:
     control: str = ""
     files: dict[str, str | None] = field(default_factory=dict)
     interrupt: bool = False
-    support_panel: bool = False
 
     @property
     def prepared_tool(self) -> str:
@@ -195,7 +194,6 @@ CASES = {
             Turn(
                 "Show me the most recent support cases.",
                 exchanges=(Exchange("GET", SUPPORT_LIST, 200),),
-                support_panel=True,
             ),
         ),
         fault="support-list",

@@ -29,7 +29,6 @@ from .conversation_cases import (
     CATALOG,
     RECONCILED_WRITE,
     SCHEMA,
-    SUPPORT_SUBJECT,
     CardEvidence,
     Exchange,
     Turn,
@@ -47,6 +46,7 @@ from .conversation_fixture import (
 from .conversation_review import (
     check_answer,
     check_rejected_review,
+    check_support_panel,
     confirmed_absent_delete,
     mutation_receipt,
     prepare_approval,
@@ -57,7 +57,6 @@ from .credentials import credential_is_absent
 from .profiles import (
     make_profile,
     namespace_command,
-    persisted_entries,
     session_files,
 )
 from .quota import configure_litellm, current_messages
@@ -280,13 +279,11 @@ class ConversationRun:
         try:
             profile, cwd, env, args = self.prepare_profile()
             self.check = "startup"
+            rows, columns = (
+                (20, 144) if self.case.fault == "support-list" else (60, 120)
+            )
             terminal = Terminal(
-                args,
-                env,
-                cwd,
-                self.private,
-                rows=20 if self.case.fault == "support-list" else 60,
-                columns=144 if self.case.fault == "support-list" else 120,
+                args, env, cwd, self.private, rows=rows, columns=columns
             )
             wait_for_input(terminal)
             self.select_workspace(terminal)
@@ -430,7 +427,7 @@ class ConversationRun:
                 self.model,
                 audit_source=self.audit_source,
             )
-        prepare_workspace(cwd, self.fixture, args, env)
+        prepare_workspace(cwd, self.fixture, args, env, scripted=self.scripted)
         return profile, cwd, env, args
 
     def select_workspace(self, terminal: Terminal) -> None:
@@ -522,18 +519,11 @@ class ConversationRun:
             ),
             "fixture fact leaked into prompt",
         )
-        provider_start = len(self.fixture.events.provider)
-        terminal.send(turn.prompt + "\r")
-        if turn.support_panel:
+        if self.case.fault == "support-list":
             self.check = "support-panel"
-            self.check_support_panel(terminal, profile, turn, index)
-            require(
-                not self.fixture.events.provider[provider_start:],
-                "local Support list reached the provider",
-            )
-            check_exchanges(turn, [], self.fixture.events.requests[network_start:])
-            check_workspace(cwd, before, turn, self.fixture.facts["file"])
+            check_support_panel(terminal, profile, self.fixture, turn, index)
             return False, False
+        terminal.send(turn.prompt + "\r")
 
         if turn.interrupt:
             if self.case.fault == "cancel":
@@ -632,94 +622,6 @@ class ConversationRun:
         self.check = "workspace-effects"
         check_workspace(cwd, before, turn, self.fixture.facts["file"])
         return extra_read is not None, approval is not None
-
-    @staticmethod
-    def check_support_panel(
-        terminal: Terminal, profile: pathlib.Path, turn: Turn, index: int
-    ) -> None:
-        """Check the fullscreen view, local search and scoped journal."""
-        text = terminal.screen.text
-        terminal.wait(lambda: "Loading support requests" in text(), "support-loading")
-        terminal.wait(lambda: SUPPORT_SUBJECT in text(), "support-rows")
-        viewport = text()
-        for label in (
-            "ID",
-            "Subject",
-            "Workspace",
-            "Namespace",
-            "Type",
-            "Created",
-            "Author",
-            "Status",
-            "Updated",
-        ):
-            require(label in viewport, f"missing Support column {label}")
-        require(
-            "8042" in viewport and "[All]" in viewport,
-            "missing newest case or initial All filter",
-        )
-        require(
-            "ArchivedFixture13" in viewport
-            and viewport.index(SUPPORT_SUBJECT) < viewport.index("ArchivedFixture13"),
-            "Support rows were not newest-first",
-        )
-        terminal.capture(
-            f"turn-{index}", required=(SUPPORT_SUBJECT, "14 of 14 returned")
-        )
-        terminal.send("\x1b[6~\x1b[6~")
-        terminal.wait(lambda: "ArchivedFixture01" in text(), "support-page-down")
-        terminal.send("\t")
-        terminal.wait(
-            lambda: "[Active]" in text() and "1 of 14 returned" in text(),
-            "support-active",
-        )
-        terminal.send("\t")
-        terminal.wait(
-            lambda: "[Closed]" in text() and "13 of 14 returned" in text(),
-            "support-closed",
-        )
-        terminal.send("ArchivedFixture01")
-        terminal.wait(
-            lambda: "1 of 14 returned" in text() and "7901" in text(), "support-search"
-        )
-        terminal.send("\x1b")
-        terminal.wait(
-            lambda: "F5 Distributed Cloud Support" not in text(), "support-closed-panel"
-        )
-        entries = persisted_entries(profile)
-        result = next(
-            (
-                offset
-                for offset, entry in enumerate(entries)
-                if entry.get("customType") == "support_list"
-            ),
-            -1,
-        )
-        require(result > 0, "missing local Support result in the journal")
-        prior_message = next(
-            (
-                entry["message"]
-                for entry in reversed(entries[:result])
-                if entry.get("type") == "message"
-            ),
-            {},
-        )
-        require(
-            prior_message.get("role") == "user"
-            and text_content(prior_message) == turn.prompt,
-            "Support result has no matching user turn",
-        )
-        require(
-            entries[result].get("details")
-            == {
-                "scope": "standard",
-                "filter": "all",
-                "coverage": "complete",
-                "outcome": "loaded",
-                "count": 14,
-            },
-            "incorrect local Support result",
-        )
 
 
 def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None:
