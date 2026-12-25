@@ -64,6 +64,7 @@ import {
 	getPluginsCacheDir,
 	MarketplaceManager,
 } from "./extensibility/plugins/marketplace";
+import { consoleQuestion } from "./internal-urls/console-question";
 import { InteractiveMode, runAcpMode, runPrintMode, runRpcMode } from "./modes";
 import { StartupContextGuidance } from "./modes/components/startup-context";
 import { initTheme, stopThemeWatcher } from "./modes/theme/theme";
@@ -1112,7 +1113,14 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	}
 	profileMark("createAgentSession done");
 
-	if (modelFallbackMessage && !isInteractive) {
+	const printInputs = initialMessage === undefined ? parsedArgs.messages : [initialMessage, ...parsedArgs.messages];
+	const localPromptsOnly =
+		!parsedArgs.requireToolCall &&
+		!initialImages?.length &&
+		printInputs.length > 0 &&
+		printInputs.every(message => consoleQuestion(message) || session.canAnswerIdentityLocally(message));
+
+	if (modelFallbackMessage && !isInteractive && !localPromptsOnly) {
 		notifs.push({ kind: "warn", message: modelFallbackMessage });
 	}
 
@@ -1121,13 +1129,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		notifs.push({ kind: "error", message: modelRegistryError.message });
 	}
 
-	const printInputs = initialMessage === undefined ? parsedArgs.messages : [initialMessage, ...parsedArgs.messages];
-	const localIdentityOnly =
-		!parsedArgs.requireToolCall &&
-		!initialImages?.length &&
-		printInputs.length > 0 &&
-		printInputs.every(message => session.canAnswerIdentityLocally(message));
-	if (!isInteractive && mode !== "rpc" && mode !== "acp" && !session.modelFamily && !localIdentityOnly) {
+	if (!isInteractive && mode !== "rpc" && mode !== "acp" && !session.modelFamily && !localPromptsOnly) {
 		throw new CliUsageError(modelFallbackMessage ?? "Choose a qualified model family with --model-family.");
 	}
 

@@ -3,14 +3,21 @@ import { join } from "node:path";
 import Ajv from "ajv/dist/2020";
 import { API_CATALOG_DATA, API_CATALOG_INDEX } from "../src/internal-urls/api-catalog-index.generated";
 import type {
+	ConsoleReleaseDocuments,
+	ConsoleResourceDocument,
+	ConsoleWorkflowDocument,
+} from "../src/internal-urls/console-catalog-types";
+import type {
 	ApiConsoleMapping,
 	ConsoleAccess,
+	ConsoleCatalogFacts,
 	ConsoleRoute,
 	ConsoleSearchEntry,
 } from "../src/internal-urls/console-link-types";
 import { type ConsoleSearchIndex, normalizeConsoleTerm as normalize } from "../src/internal-urls/console-link-types";
 
 import { projectConsoleInventory } from "./project-console-inventory";
+import { sanitizePublicIpv4Examples, sanitizeTenantHosts } from "./sanitize-generated-content";
 
 const revision = "2e1e17907df2644d21cc9543cf1f8b8698a0c689";
 const release = "catalog-v1.1.0";
@@ -51,6 +58,8 @@ type Route = {
 	};
 	evidence: Record<ConsoleAccess, Evidence>;
 };
+type FormField = { name: string; required?: boolean; widget?: string };
+
 type Catalog = {
 	schema_version: string;
 	routes: Route[];
@@ -66,15 +75,29 @@ type Catalog = {
 		parent: { route_id?: string; label?: string };
 	}[];
 	workspaces: { id: string; label: string; tile_control_id: string }[];
-	resources: { id: string; kind: string; label: string; primary_route_id: string }[];
-	workflows: { id: string; label: string; resource_ids: string[]; operation: string; confidence: string }[];
+	resources: {
+		id: string;
+		kind: string;
+		label: string;
+		primary_route_id: string;
+		definition: ConsoleResourceDocument;
+	}[];
+	workflows: {
+		id: string;
+		key: string;
+		label: string;
+		resource_ids: string[];
+		operation: string;
+		confidence: string;
+		definition: ConsoleWorkflowDocument;
+	}[];
 	forms: {
 		kind: string;
 		definition: {
 			workspace?: string;
 			drawer?: string;
-			fields?: { name: string }[];
-			sections?: { label: string; fields?: { name: string }[] }[];
+			fields?: FormField[];
+			sections?: { label: string; fields?: FormField[] }[];
 			workspaces?: { label: string; namespace: { rule: string; built_ins: string[] } }[];
 			types?: Record<string, string[]>;
 			priorities?: { value: string; label: string }[];
@@ -214,6 +237,7 @@ mappings.set("/api/web/namespaces", ["/api/web/namespaces", "namespace", namespa
 
 const navigation: ConsoleSearchEntry[] = [];
 const extra: ConsoleSearchEntry[] = [];
+const facts: Record<string, ConsoleCatalogFacts> = {};
 const controls = new Map(catalog.controls.map(control => [control.id, control]));
 const resources = new Map(catalog.resources.map(resource => [resource.id, resource]));
 const destinations = (control: Catalog["controls"][number]): ConsoleSearchEntry[5] => [
@@ -269,39 +293,49 @@ for (const resource of catalog.resources) {
 	]);
 }
 for (const form of catalog.forms) {
+	const field = ({ name, widget, required }: FormField, section?: string) => ({ name, widget, required, section });
 	const fields = [
-		...(form.definition.fields ?? []).map(field => field.name),
-		...(form.definition.sections ?? []).flatMap(section => [
-			section.label,
-			...(section.fields ?? []).map(field => field.name),
-		]),
-	].filter(value => typeof value === "string");
+		...(form.definition.fields ?? []).map(value => field(value)),
+		...(form.definition.sections ?? []).flatMap(section =>
+			(section.fields ?? []).map(value => field(value, section.label)),
+		),
+	].filter(row => typeof row.name === "string");
+	facts["forms:" + form.kind] = { collection: "forms", fields };
 	extra.push([
 		"forms",
 		form.kind,
 		form.definition.drawer ?? `${form.kind} form`,
 		form.definition.workspace ?? null,
-		fields,
+		fields.flatMap(({ name, section }) => (section ? [section, name] : [name])),
 		[null, null],
 		null,
 	]);
 }
 for (const binding of catalog.bindings) {
 	for (const [section, fields] of Object.entries(binding.definition.sections)) {
-		for (const [field, type] of Object.entries(fields))
+		for (const [field, type] of Object.entries(fields)) {
+			const id = binding.resource_id + ":" + field;
+			facts["api-fields:" + id] = { collection: "api-fields", resource: binding.resource_id, section, type };
 			extra.push([
 				"api-fields",
-				`${binding.resource_id}:${field}`,
+				id,
 				field,
 				byId.get(resources.get(binding.resource_id)?.primary_route_id ?? "")?.workspace ?? null,
 				[binding.resource_id, section, type],
 				[null, null],
 				null,
 			]);
+		}
 	}
 }
 for (const entry of catalog.workflows) {
 	const resource = resources.get(entry.resource_ids[0] ?? "");
+	facts["workflows:" + entry.id] = {
+		collection: "workflows",
+		operation: entry.operation,
+		confidence: entry.confidence,
+		resources: entry.resource_ids,
+	};
 	extra.push([
 		"workflows",
 		entry.id,
@@ -325,7 +359,7 @@ function buildSearchIndex(rows: ConsoleSearchEntry[]): ConsoleSearchIndex {
 	}
 	const entries = rows.map(([category, id, label, workspace, terms, target, parent, availability], i) => {
 		const aliases = category === "route" || category === "resource" ? terms : [];
-		add(exact, [id, ...aliases].map(normalize), i);
+		add(exact, [id, label, ...aliases].map(normalize), i);
 		add(tokens, [id, label, workspace ?? "", ...terms].map(normalize).join(" ").split(" "), i);
 		const entry: ConsoleSearchIndex["entries"][number] = [category, id, label, workspace, target, parent];
 		if (availability !== undefined && availability !== 3) entry.push(availability);
@@ -347,6 +381,39 @@ async function emit(name: string, value: unknown) {
 	} else await Bun.write(file, bytes);
 }
 
+const documents: ConsoleReleaseDocuments = {
+	revision,
+	resources: Object.fromEntries(
+		catalog.resources.map(({ id, label, kind, definition }) => [
+			id,
+			{
+				label,
+				api: { kind },
+				console: {
+					route_pattern: byId.get(resources.get(id)!.primary_route_id)?.template,
+					menu_path: definition.console?.menu_path,
+				},
+			},
+		]),
+	),
+	workflows: Object.fromEntries(
+		catalog.workflows.map(({ key, label, definition }) => [
+			key,
+			{
+				label,
+				steps: definition.steps?.map(({ id, action, selector, value, description }) => ({
+					id,
+					action,
+					selector,
+					value,
+					description,
+				})),
+			},
+		]),
+	),
+};
+await emit("release-documents", JSON.parse(sanitizePublicIpv4Examples(sanitizeTenantHosts(JSON.stringify(documents)))));
+
 await emit("links", projection);
 await emit(
 	"inventory",
@@ -358,7 +425,10 @@ await emit(
 	),
 );
 await emit("navigation", buildSearchIndex(navigation));
-await emit("search-metadata", buildSearchIndex(extra));
+await emit("search-metadata", {
+	...buildSearchIndex(extra),
+	facts: JSON.parse(sanitizePublicIpv4Examples(sanitizeTenantHosts(JSON.stringify(facts)))),
+});
 await emit(
 	"api-crosswalk",
 	[...mappings.values()].filter(entry => entry[4].length || entry[5].length),
