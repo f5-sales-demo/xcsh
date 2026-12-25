@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "7dfc9f92e302196459af25e9135b5d9ec55853e2",
+  "revision": "38b15e603ee89d53abceeb874c0124292ef896da",
   "fingerprint": "badb446795929df6bbcb47bf8b64db1a828ba6d1a33fec433713e741632839f1",
   "counts": {
     "total": 291,
@@ -18263,6 +18263,7 @@
         "packages/coding-agent/test/scripts/api-spec-update-workflow.test.ts",
         "packages/coding-agent/test/scripts/arc-runner-workflow-contract.test.ts",
         "packages/coding-agent/test/scripts/ci-workflow-contract.test.ts",
+        "packages/coding-agent/test/scripts/ensure-tag-release-run.test.ts",
         "packages/coding-agent/test/scripts/extension-capabilities-regression.test.ts",
         "packages/coding-agent/test/scripts/local-vertex-credentials.test.ts",
         "packages/coding-agent/test/scripts/markit-native-bundle.test.ts",
