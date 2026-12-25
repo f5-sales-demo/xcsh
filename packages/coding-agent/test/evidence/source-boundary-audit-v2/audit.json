@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "cd97527cb288deb4de6619965f68953206ef3050",
-  "fingerprint": "bc924ad5f6336c8ea10f666e7fc696c066a96b2b5d1efdf2baf69a7e154b6551",
+  "revision": "1d6c0ce7f57a272572c1b5620e8f72dc2fe46fde",
+  "fingerprint": "020165167b67f9467d0411260c74ad179fb5a9daf0bfffebd2d25f74e400a0d3",
   "counts": {
     "total": 291,
     "components": 129,
@@ -10275,7 +10275,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "58caa3cbbc9b7acf94c63c112685d2653682307582d993259fe9527a88e7eddd",
+      "sha256": "c6b941ab7245918533fdb111a06ca5caeacdc534e4ccaa7f84af0c32e1fb562d",
       "exports": [
         "PrintModeOptions",
         "buildJsonAgentEventLine",
@@ -12329,6 +12329,7 @@
         "packages/coding-agent/test/plugin-command.test.ts",
         "packages/coding-agent/test/plugin-integration-loading.test.ts",
         "packages/coding-agent/test/plugin-link-cli.test.ts",
+        "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/qmd-dependency-contract.test.ts",
         "packages/coding-agent/test/qmd-optional-vector-current.test.ts",
         "packages/coding-agent/test/references-event.test.ts",
@@ -13603,6 +13604,7 @@
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/native-api-masking.test.ts",
         "packages/coding-agent/test/npm-binary-bootstrap.test.ts",
+        "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/qmd-smoke.test.ts",
         "packages/coding-agent/test/remote-control/voice-call.test.ts",
         "packages/coding-agent/test/remote-control/voice-socket.test.ts",

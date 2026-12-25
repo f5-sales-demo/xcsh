@@ -738,8 +738,8 @@ describe("Holmes initial intent", () => {
 			expect(mismatch.isError).toBe(true);
 			const expectHistoricalReceipts = (packet: (typeof packets)[number]) => {
 				expect(packet.messages).not.toContain("configuration_comparison");
-				expect(packet.messages).not.toContain("8443");
-				expect(packet.messages).not.toContain("31719");
+				expect(packet.messages).not.toMatch(/\b8443\b/);
+				expect(packet.messages).not.toMatch(/\b31719\b/);
 				expect(
 					packet.toolResults.some(
 						result => result.toolCallId === verified.toolCallId || result.toolCallId === mismatch.toolCallId,
@@ -762,9 +762,9 @@ describe("Holmes initial intent", () => {
 				);
 			};
 			expect(packets[0].messages).toContain("configuration_comparison");
-			expect(packets[0].messages).toContain("8443");
+			expect(packets[0].messages).toMatch(/\b8443\b/);
 			expect(packets[0].messages).toContain("did not yield verified evidence");
-			expect(packets[0].messages).not.toContain("31719");
+			expect(packets[0].messages).not.toMatch(/\b31719\b/);
 			expect(packets[0].messages).not.toContain("wrong-object");
 			expect(requests.sort()).toEqual([
 				"GET /api/config/namespaces/demo/origin_pools/iris",
