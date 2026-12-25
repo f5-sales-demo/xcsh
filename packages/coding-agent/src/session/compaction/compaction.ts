@@ -833,6 +833,42 @@ function buildOpenAiNativeHistory(
 	return stripOpenAIResponsesOutputOnlyStatusesForReplay(input);
 }
 
+/** Protect native request text without changing protocol IDs or encrypted provider data. */
+function protectOpenAiNativeHistory(
+	items: Array<Record<string, unknown>>,
+	protect: (text: string) => string,
+): Array<Record<string, unknown>> {
+	const protectValue = (value: unknown): unknown => {
+		if (typeof value === "string") return protect(value);
+		if (Array.isArray(value)) return value.map(protectValue);
+		if (!value || typeof value !== "object") return value;
+		return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, protectValue(field)]));
+	};
+	return items.map(item => {
+		if (item.type === "message" && Array.isArray(item.content)) {
+			return {
+				...item,
+				content: item.content.map(block => {
+					if (!block || typeof block !== "object") return block;
+					if (typeof block.text === "string") return { ...block, text: protect(block.text) };
+					if (typeof block.refusal === "string") return { ...block, refusal: protect(block.refusal) };
+					return block;
+				}),
+			};
+		}
+		if (item.type === "function_call" && typeof item.arguments === "string") {
+			return {
+				...item,
+				arguments: JSON.stringify(protectValue(JSON.parse(item.arguments))),
+			};
+		}
+		if (item.type === "function_call_output") {
+			return { ...item, output: protectValue(item.output) };
+		}
+		return item;
+	});
+}
+
 async function requestOpenAiRemoteCompaction(
 	model: Model,
 	apiKey: string,
@@ -1443,7 +1479,7 @@ export async function compact(
 
 	signal?.throwIfAborted();
 	if (!summary.trim()) throw new Error("Compaction returned no portable summary");
-	if (settings.remoteEnabled !== false && shouldUseOpenAiRemoteCompaction(model) && !options?.protectProviderText) {
+	if (settings.remoteEnabled !== false && shouldUseOpenAiRemoteCompaction(model)) {
 		const previousRemote = getPreservedOpenAiRemoteCompactionData(previousPreserveData);
 		const previousReplacement =
 			previousRemote?.binding === bindOpenAICompaction(model, apiKey)
@@ -1456,10 +1492,13 @@ export async function compact(
 		const remoteHistory = buildOpenAiNativeHistory(prefix, model, previousReplacement);
 		if (remoteHistory.length) {
 			try {
+				const protectedHistory = options?.protectProviderText
+					? protectOpenAiNativeHistory(remoteHistory, options.protectProviderText)
+					: remoteHistory;
 				const remote = await requestOpenAiRemoteCompaction(
 					model,
 					apiKey,
-					remoteHistory,
+					protectedHistory,
 					summaryOptions.remoteInstructions ?? SUMMARIZATION_SYSTEM_PROMPT,
 					signal,
 				);

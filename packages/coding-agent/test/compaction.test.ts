@@ -697,7 +697,7 @@ describe("remote compaction setting", () => {
 		if (!model) throw new Error("Expected openai/gpt-5.1 model to exist");
 
 		const entries: SessionEntry[] = [
-			createMessageEntry(createUserMessage("Turn 1")),
+			createMessageEntry(createUserMessage("Turn 1 PRIVATE-COMPACTION-MARKER")),
 			createMessageEntry(createOpenAiAssistantMessage("Answer 1", model, createMockUsage(0, 100, 9000, 0))),
 		];
 		const preparation = prepareCompaction(entries, {
@@ -732,12 +732,15 @@ describe("remote compaction setting", () => {
 
 		const result = await compact(preparation, model, "test-api-key", undefined, undefined, {
 			remoteInstructions: "BASE INSTRUCTIONS",
+			protectProviderText: text => text.replaceAll("PRIVATE-COMPACTION-MARKER", "[hidden]"),
 		});
 		const requestBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body)) as {
 			instructions: string;
 		};
 
 		expect(requestBody.instructions).toBe("BASE INSTRUCTIONS");
+		expect(JSON.stringify(requestBody)).toContain("[hidden]");
+		expect(JSON.stringify(requestBody)).not.toContain("PRIVATE-COMPACTION-MARKER");
 		expect(result.preserveData).toEqual({
 			openaiRemoteCompaction: {
 				provider: "openai",
