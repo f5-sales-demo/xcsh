@@ -35,7 +35,7 @@ export function cloudstatusPathRequested(question: string): boolean {
 function regionQuery(question: string): string {
 	const codes = [...question.matchAll(siteCode)].map(match => match[0]).filter(code => !/^as\d+$/i.test(code));
 	if (codes.length) return codes.join(" ");
-	const trimmed = question
+	const trimmed = (question.split(/[?.!]\s+/, 1)[0] ?? question)
 		.replace(/[?.!]+$/, "")
 		.replace(/\b(?:without|no)\s+(?:a\s+)?(?:map|image)\b/i, "")
 		.trim();

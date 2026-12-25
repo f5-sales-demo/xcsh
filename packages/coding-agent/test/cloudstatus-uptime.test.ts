@@ -5,7 +5,12 @@ import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-ca
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { initTheme } from "../src/modes/theme/theme";
 import type { CloudstatusReport } from "../src/services/cloudstatus/briefing";
-import { F5_STATUSPAGE, type StatusGroup, StatuspageClient } from "../src/services/cloudstatus/statuspage";
+import {
+	F5_STATUSPAGE,
+	type StatusGroup,
+	type StatusNotice,
+	StatuspageClient,
+} from "../src/services/cloudstatus/statuspage";
 
 const days = Array.from({ length: 90 }, (_, i) => ({
 	date: new Date(Date.UTC(2026, 8, 27 + i)).toISOString().slice(0, 10),
@@ -133,7 +138,8 @@ test("shareable transcript disclosure focuses and expands the status section wit
 		.join("\n");
 	expect(expanded).toContain("Europe PoPs");
 	expect(expanded).not.toContain("DNS service");
-	expect(expanded).not.toContain("None reported");
+	expect(expanded).toContain("Current Incidents · None reported");
+	expect(card.rowDisclosures.some(control => control.id === "cloud:incidents")).toBe(false);
 	card.unmount();
 });
 
@@ -179,9 +185,125 @@ test("mouse expands only the selected Cloudstatus group", async () => {
 		const details = (await snapshot()).join("\n");
 		expect(details).toContain("Public F5 services");
 		expect(details).toContain("DNS");
-		expect(details).not.toContain("None reported");
+		expect(details).toContain("Scheduled Maintenance · None reported");
 	} finally {
 		ui.stop();
 		card.unmount();
 	}
+});
+
+test("keeps simple PoPs on one line and expands only distinct evidence", async () => {
+	await initTheme(false, "unicode");
+	const northAmerica: StatusGroup = {
+		id: "northamerica",
+		name: "North America PoPs",
+		description: "",
+		status: "operational",
+		regional: true,
+		members: [
+			{
+				id: "ashburn",
+				name: "Ashburn (dc12), VA, United States",
+				description: "dc12 Ashburn Edge PoP",
+				status: "operational",
+			},
+			{ id: "toronto", name: "Toronto, Canada", description: "Toronto, Canada Edge PoP", status: "operational" },
+		],
+	};
+	const view: CloudstatusReport = {
+		...report,
+		briefing: { ...report.briefing!, groups: [northAmerica] },
+		enrichment: {
+			unmatched: [],
+			matched: { ashburn: { name: "dc12-ash", state: "ONLINE", latitude: 39, longitude: -77 } },
+		},
+	};
+	const card = new CloudstatusCardComponent(
+		"cloud",
+		view,
+		() => {},
+		async () => ({}),
+	);
+	const expanded = new Set(["cloud:services", "cloud:group:northamerica"]);
+	card.setExpandedRows(expanded);
+	const lines = () =>
+		card
+			.render(112)
+			.map(line => Bun.stripANSI(line))
+			.join("\n");
+	const initial = lines();
+	expect(initial).toContain("Toronto, Canada");
+	expect(initial).not.toContain("Status · Operational");
+	expect(initial).not.toContain("Toronto, Canada Edge PoP");
+	expect(initial).not.toContain("dc12-ash");
+	expect(card.rowDisclosures.some(control => control.id === "cloud:component:toronto")).toBe(false);
+	expect(card.rowDisclosures.some(control => control.id === "cloud:component:ashburn")).toBe(true);
+	expanded.add("cloud:component:ashburn");
+	expect(lines()).toContain("dc12-ash · 39, -77 · Site state ONLINE");
+	expect(lines()).not.toContain("dc12 Ashburn Edge PoP");
+	card.unmount();
+});
+
+test("shows simple notice timing without a second disclosure and keeps unique evidence expandable", async () => {
+	await initTheme(false, "unicode");
+	const simple: StatusNotice = {
+		id: "simple",
+		kind: "maintenance",
+		name: "Maintenance pause",
+		status: "scheduled",
+		impact: "maintenance",
+		publishedAt: "2026-12-10T12:00:00Z",
+		start: "2026-12-22T08:00:00Z",
+		end: "2026-12-27T03:00:00Z",
+		link: `${F5_STATUSPAGE}/incidents/simple`,
+		affected: [],
+		updates: [{ at: "2026-12-10T12:00:00Z", status: "scheduled", body: "Maintenance pause", affected: [] }],
+	};
+	const detailed: StatusNotice = {
+		...simple,
+		id: "detailed",
+		name: "Planned Maintenance Notification for F5 Distributed Cloud DNS service maintenance",
+		affected: ["DNS"],
+		updates: [
+			{
+				at: simple.publishedAt,
+				status: "scheduled",
+				body: "DNS configuration propagation may slow.",
+				affected: ["DNS"],
+			},
+		],
+	};
+	const card = new CloudstatusCardComponent(
+		"cloud",
+		{
+			...report,
+			operation: "maintenance",
+			briefing: { ...report.briefing!, maintenance: [simple, detailed] },
+		},
+		() => {},
+	);
+	const expanded = new Set(["cloud:maintenance"]);
+	card.setExpandedRows(expanded);
+	const rendered = () => card.render(112).join("\n");
+	const collapsed = rendered();
+	expect(Bun.stripANSI(collapsed)).toContain(
+		"Maintenance pause · In window · 2026-12-22 08:00:00 → 2026-12-27 03:00:00 UTC",
+	);
+	expect(collapsed).toContain(simple.link);
+	expect(card.rowDisclosures.map(control => control.id)).toEqual([
+		"cloud:maintenance",
+		"cloud:notice:maintenance:detailed",
+	]);
+	expanded.add("cloud:notice:maintenance:detailed");
+	const detail = Bun.stripANSI(rendered());
+	expect(detail.match(/DNS service maintenance/g)).toHaveLength(1);
+	expect(detail).not.toContain("Planned Maintenance Notification");
+	expect(detail.match(/Affected · DNS/g)).toHaveLength(1);
+	expect(detail).toContain("DNS configuration propagation may slow.");
+	card.report = {
+		...card.report,
+		briefing: { ...card.report.briefing!, maintenance: [detailed] },
+	};
+	expect(Bun.stripANSI(rendered())).toContain("DNS configuration propagation may slow.");
+	expect(card.rowDisclosures.map(control => control.id)).toEqual(["cloud:maintenance"]);
 });

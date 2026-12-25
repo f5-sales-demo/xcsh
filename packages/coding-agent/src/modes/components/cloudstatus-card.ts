@@ -48,6 +48,37 @@ function statusGlyph(status: string): string {
 	return theme.status.warning;
 }
 
+const descriptiveTerms = new Set([
+	"edge",
+	"f5",
+	"of",
+	"point",
+	"pop",
+	"pops",
+	"presence",
+	"regional",
+	"service",
+	"site",
+	"the",
+]);
+
+function words(value: string): string[] {
+	return (
+		value
+			.normalize("NFKD")
+			.replace(/\p{M}/gu, "")
+			.toLowerCase()
+			.match(/[\p{L}\p{N}]+/gu) ?? []
+	);
+}
+
+function distinctDescription(component: StatusComponent): string {
+	const name = new Set(words(component.name));
+	return words(component.description).some(term => !name.has(term) && !descriptiveTerms.has(term))
+		? safeToolText(component.description).replace(/\s+/g, " ").trim()
+		: "";
+}
+
 function regionalEdgeLabel(edge: RegionalEdge): string {
 	return [
 		edge.name,
@@ -65,6 +96,15 @@ function link(url: string, label: string): string {
 	const safe = safeToolText(url);
 	if (!/^https?:\/\/[^\p{Cc}]+$/u.test(safe)) return "";
 	return `\x1b]8;;${safe}\x1b\\${theme.underline(theme.fg("muted", label))}\x1b]8;;\x1b\\`;
+}
+
+function noticeTitle(notice: StatusNotice): string {
+	const name = safeToolText(notice.name);
+	if (notice.kind !== "maintenance") return name;
+	return name.replace(
+		/^(?:(urgent)\s+|planned\s+)?(?:scheduled\s+)?maintenance notification for\s+(?:F5 Distributed Cloud\s+)?/i,
+		(_prefix, urgent) => (urgent ? "Urgent · " : ""),
+	);
 }
 
 function outageDuration(seconds: number): string {
@@ -147,22 +187,16 @@ export class CloudstatusCardComponent implements Component {
 			const destination = link(url, title);
 			if (destination) lines.push(pad + destination);
 		};
-		const fold = (
-			key: string,
-			title: string,
-			depth: number,
-			contents: () => void,
-			options: { initiallyOpen?: boolean; status?: string; muted?: boolean } = {},
-		) => {
+		type RowOptions = { status?: string; muted?: boolean; href?: string };
+		const row = (title: string, depth: number, { status = "", muted, href }: RowOptions, marker = "") => {
 			const pad = indent(depth);
-			const open = this.#open(key, options.initiallyOpen);
-			const arrow = open ? theme.nav.collapse : theme.nav.expand;
 			const available = width - pad.length;
-			const status = options.status ?? "";
 			const glyph = status ? statusGlyph(status) : "";
 			const statusWidth = visibleWidth(glyph);
 			const showStatus = statusWidth > 0 && available >= statusWidth + 6;
-			const heading = truncateToWidth(`${arrow} ${title}`, available - (showStatus ? statusWidth + 2 : 0));
+			const note = status && status !== "operational" && status !== "unknown" ? ` · ${statusLabel(status)}` : "";
+			const label = safeToolText(marker + title + note);
+			const heading = truncateToWidth(label, available - (showStatus ? statusWidth + 2 : 0));
 			const gap = showStatus ? " ".repeat(available - visibleWidth(heading) - statusWidth) : "";
 			const glyphColor = statusColor(status);
 			const outlined = glyph === "[✓]" || glyph === "[+]";
@@ -172,16 +206,24 @@ export class CloudstatusCardComponent implements Component {
 						? theme.fg("muted", "[") + theme.fg(glyphColor, glyph[1]!) + theme.fg("muted", "]")
 						: theme.fg(glyphColor, glyph))
 				: "";
-			const control: TranscriptRowDisclosure = {
-				id: this.#key(key),
-				row: lines.length,
-				start: pad.length,
-				end: pad.length + visibleWidth(heading + badge),
-			};
+			const control = { row: lines.length, start: pad.length, end: pad.length + visibleWidth(heading + badge) };
+			const painted = (href && link(href, heading)) || theme.fg(muted ? "muted" : "text", heading);
+			lines.push(pad + painted + badge);
+			return control;
+		};
+		const fold = (
+			key: string,
+			title: string,
+			depth: number,
+			contents: () => void,
+			options: RowOptions & { initiallyOpen?: boolean; preview?: () => void } = {},
+		) => {
+			const open = this.#open(key, options.initiallyOpen);
+			const arrow = open ? theme.nav.collapse : theme.nav.expand;
+			const control: TranscriptRowDisclosure = { id: this.#key(key), ...row(title, depth, options, `${arrow} `) };
 			this.rowDisclosures.push(control);
-			lines.push(pad + theme.fg(options.muted ? "muted" : "text", heading) + badge);
+			options.preview?.();
 			if (open) {
-				if (status) write(`Status · ${statusLabel(status)}`, depth + 1, "muted");
 				contents();
 				control.detailEnd = lines.length - 1;
 			}
@@ -244,49 +286,128 @@ export class CloudstatusCardComponent implements Component {
 			for (const event of day.events) writeLink(`${F5_STATUSPAGE}/incidents/${event.code}`, event.name, depth);
 		};
 		const drawComponent = (component: StatusComponent, depth: number) => {
-			fold(
-				`component:${component.id}`,
-				safeToolText(component.name),
-				depth,
-				() => {
-					if (component.description) write(component.description, depth + 1);
-				},
-				{ status: component.status },
-			);
-			drawUptime(component, depth);
+			const name = safeToolText(component.name);
+			const description = distinctDescription(component);
 			const edge = this.report.enrichment?.matched[component.id];
-			if (edge) write(regionalEdgeLabel(edge), depth + 1, "muted");
+			const options = { status: component.status };
+			const inline =
+				description &&
+				component.status === "operational" &&
+				visibleWidth(`${name} · ${description}`) +
+					indent(depth).length +
+					visibleWidth(statusGlyph(component.status)) +
+					4 <=
+					width;
+			const title = inline ? `${name} · ${description}` : name;
+			if (edge || (description && !inline))
+				fold(
+					`component:${component.id}`,
+					title,
+					depth,
+					() => {
+						if (description && !inline) write(description, depth + 1);
+						if (edge) write(regionalEdgeLabel(edge), depth + 1, "muted");
+					},
+					options,
+				);
+			else row(title, depth, options, "  ");
+			drawUptime(component, depth);
 		};
-		const drawNotice = (notice: StatusNotice, depth: number) => {
-			fold(`notice:${notice.kind}:${notice.id}`, `${notice.name} · ${statusLabel(notice.status)}`, depth, () => {
-				write(notice.name, depth + 1);
-				const times = [
-					notice.publishedAt && `Published ${utc(notice.publishedAt)}`,
-					notice.start && `Starts ${utc(notice.start)}`,
-					notice.end && `${notice.kind === "incident" ? "Resolved" : "Ends"} ${utc(notice.end)}`,
-				].filter(Boolean);
-				for (const time of times) write(time, depth + 1, "muted");
-				if (notice.impact) write(`Impact · ${statusLabel(notice.impact)}`, depth + 1);
-				if (notice.affected.length) write(`Affected · ${notice.affected.join(", ")}`, depth + 1);
-				for (const update of notice.updates) {
-					write([statusLabel(update.status), utc(update.at)].filter(Boolean).join(" · "), depth + 1, "muted");
-					write(update.body, depth + 1);
-					if (update.affected.length) write(`Affected · ${update.affected.join(", ")}`, depth + 1);
+		const drawNotice = (notice: StatusNotice, depth: number, onlyNotice: boolean) => {
+			const name = noticeTitle(notice);
+			const dates = [notice.start || notice.publishedAt, notice.end].filter(Boolean).map(utc);
+			const window = dates.length === 2 ? `${dates[0]!.replace(/ UTC$/, "")} → ${dates[1]}` : (dates[0] ?? "");
+			const inWindow =
+				notice.kind === "maintenance" &&
+				notice.status === "scheduled" &&
+				Date.parse(notice.start) <= Date.parse(this.report.briefing?.observedAt ?? "") &&
+				Date.parse(notice.end) > Date.parse(this.report.briefing?.observedAt ?? "");
+			const status = inWindow ? "In window" : statusLabel(notice.status);
+			const affectedCount = new Set(notice.affected).size;
+			const suffix = affectedCount > 0 ? ` · ${affectedCount} affected` : "";
+			const title = `${name} · ${status}${suffix}`;
+			const available = width - indent(depth).length;
+			const inlineTime = Boolean(window) && visibleWidth(`${title} · ${window}`) + 2 <= available;
+			const heading = inlineTime ? `${title} · ${window}` : title;
+			const preview = () => {
+				if (window && !inlineTime) write(window, depth + 1, "muted");
+			};
+			const known = new Set([
+				name.trim().toLowerCase(),
+				status.toLowerCase(),
+				statusLabel(notice.status).toLowerCase(),
+			]);
+			const updates = notice.updates.map(update => {
+				const key = safeToolText(update.body).replace(/\s+/g, " ").trim().toLowerCase();
+				const body = !key || known.has(key) ? "" : update.body;
+				known.add(key);
+				return { ...update, body };
+			});
+			const impact =
+				/(?:minor|major|critical)/i.test(notice.impact) && !/impact\s*:/i.test(name)
+					? statusLabel(notice.impact)
+					: "";
+			const shortUpdate = safeToolText(updates[0]?.body ?? "")
+				.replace(/\s+/g, " ")
+				.trim();
+			const inlineUpdate = shortUpdate && visibleWidth(`${heading} · ${shortUpdate}`) <= available;
+			const expand = Boolean(
+				impact ||
+					notice.affected.length ||
+					updates.length > 1 ||
+					updates.some(update => update.affected.length) ||
+					(shortUpdate && !inlineUpdate),
+			);
+			if (!expand) {
+				const line = shortUpdate ? `${heading} · ${shortUpdate}` : heading;
+				if (visibleWidth(line) <= available) row(line, depth, { href: notice.link });
+				else {
+					write(line, depth);
+					writeLink(notice.link, "View notice on Statuspage", depth + 1);
+				}
+				preview();
+				return;
+			}
+			const details = () => {
+				if (!onlyNotice && visibleWidth(name) + 2 > available) write(name, depth + 1);
+				if (impact) write(`Impact · ${impact}`, depth + 1);
+				const listed = new Set(notice.affected);
+				if (listed.size) write(`Affected · ${[...listed].join(", ")}`, depth + 1);
+				for (const update of updates) {
+					if (updates.length > 1 || (update.at && update.at !== notice.publishedAt))
+						write([statusLabel(update.status), utc(update.at)].filter(Boolean).join(" · "), depth + 1, "muted");
+					if (update.body) write(update.body, depth + 1);
+					const affected = update.affected.filter(value => !listed.has(value));
+					if (affected.length) {
+						write(`Affected · ${affected.join(", ")}`, depth + 1);
+						for (const value of affected) listed.add(value);
+					}
 				}
 				writeLink(notice.link, "View notice on Statuspage", depth + 1);
+			};
+			if (onlyNotice) {
+				write(heading, depth);
+				preview();
+				details();
+			} else fold(`notice:${notice.kind}:${notice.id}`, heading, depth, details, { preview });
+		};
+		const notices = (key: string, label: string, items: StatusNotice[]) => {
+			if (!items.length) {
+				row(`${label} · None reported`, 0, {});
+				return;
+			}
+			fold(key, `${label} · ${items.length}`, 0, () => {
+				for (const item of items) drawNotice(item, 1, items.length === 1);
 			});
 		};
-		const notices = (key: string, label: string, items: StatusNotice[]) =>
-			fold(key, `${label} · ${items.length}`, 0, () => {
-				if (!items.length) write("None reported", 1, "muted");
-				for (const item of items) drawNotice(item, 1);
-			});
 
 		const { briefing, history, operation, enrichment, enrichmentPending, warnings } = this.report;
 		if (briefing) {
 			write(`${briefing.page} · ${briefing.status}`, 0, statusColor(briefing.indicator));
 			write(`Observed ${utc(briefing.observedAt)}`, 0, "muted");
-			if (!["incidents", "maintenance"].includes(operation)) {
+			if (!["incidents", "maintenance"].includes(operation) && !briefing.groups.length) {
+				row("Service Status · No matching components", 0, {});
+			} else if (!["incidents", "maintenance"].includes(operation)) {
 				const f5 = briefing.source.startsWith(`${F5_STATUSPAGE}/api/v2/`);
 				fold(
 					"services",

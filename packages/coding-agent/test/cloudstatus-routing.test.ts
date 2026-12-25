@@ -25,3 +25,9 @@ test("requires a configured override for another provider and preserves explicit
 		query: "b-fr4-fra",
 	});
 });
+
+test("ignores a follow-up sentence when resolving the location query", () => {
+	expect(
+		cloudstatusIntent("Where are the F5 Regional Edges around Frankfurt? Give the public evidence without a map."),
+	).toEqual({ operation: "locations", query: "Frankfurt" });
+});
