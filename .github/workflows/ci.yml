@@ -73,8 +73,8 @@ jobs:
       github.ref == 'refs/heads/main' && (inputs.historical_release_tag != '' || inputs.historical_source_run_id != '')
     uses: ./.github/workflows/release-qualification.yml
     permissions:
-      actions: read
-      contents: read
+      actions: read # Inspect the original tag run and download its qualified artifacts.
+      contents: read # Read and check out the immutable release source.
     with:
       tag: ${{ inputs.historical_release_tag }}
       source_run_id: ${{ inputs.historical_source_run_id }}
