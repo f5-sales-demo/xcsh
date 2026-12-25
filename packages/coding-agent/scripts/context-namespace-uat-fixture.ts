@@ -220,12 +220,16 @@ export function namespaceFixture(cert: string, key: string) {
 						max_credentials_expiry: {
 							max_api_certificate_expiry_days: 90,
 							max_api_token_expiry_days: 90,
-							max_kube_config_expiry_days: 30,
+							max_kube_config_expiry_days: 0,
 						},
 					});
 				}
 				if (path === `/api/config/tenants/${id}/summary`)
-					return Response.json({ vip: "192.0.2.1", vip_v6: "2001:db8::1", preferred_lma_region: "US" });
+					return Response.json({
+						vip: "192.0.2.1",
+						vip_v6: route === "bravo" ? "" : "2001:db8::1",
+						preferred_lma_region: "US",
+					});
 				if (path === TENANT_IDM_PATH) {
 					if (route !== "operating") return new Response(null, { status: 403 });
 					return Response.json({
@@ -261,7 +265,7 @@ export function namespaceFixture(cert: string, key: string) {
 								tenant: overviewTenant,
 								get_spec: {
 									ip: "192.0.2.18",
-									ipv6: "2001:db8::18",
+									ipv6: route === "bravo" ? undefined : "2001:db8::18",
 									virtual_sites: [
 										{ name: "fixture-site", namespace: "shared", tenant: id, uid: "fixture-site-uid" },
 									],

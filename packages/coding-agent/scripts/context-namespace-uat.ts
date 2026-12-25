@@ -1152,6 +1152,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 								"Minimum length",
 							].every(label => frame.includes(label)) && !frame.includes("Loading"),
 					);
+					assert(/Kubeconfig \(days\) +0/.test(app.screen()));
 					if (columns >= 96)
 						assert(
 							app
@@ -2021,6 +2022,12 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 						.some(line => /Tenant identity +Network & storage/.test(line)),
 				);
 				assert.equal(view().match(/Access denied/g)?.length, 1);
+				assert(!view().includes("Display name"));
+				assert(!view().includes("Default IPv6 VIP"));
+				assert(!view().includes("IPv6 address"));
+				assert(!view().includes("No custom logo"));
+				assert(/Kubeconfig \(days\) +0/.test(view()));
+				assert(/SCIM +Disabled/.test(view()));
 				await captureView("tenant-overview-narrow", 44, 52);
 				app.send(expandTool);
 				await app.wait("Fixture IP JSON");

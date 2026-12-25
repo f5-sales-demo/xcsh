@@ -162,7 +162,7 @@ export class InventoryCardComponent implements Component {
 
 	constructor(
 		public card: InventoryCard,
-		private readonly options?: { keepColumns: boolean; rowAction(row: number): InventoryRowAction | undefined },
+		private readonly options?: { rowAction(row: number): InventoryRowAction | undefined },
 	) {}
 
 	setExpandedRows(expanded: ReadonlySet<string>): void {
@@ -187,7 +187,7 @@ export class InventoryCardComponent implements Component {
 			const tableTheme: TableTheme = {
 				symbols: getSymbolTheme().table,
 				bold: text => theme.bold(text),
-				border: this.options?.keepColumns ? text => theme.fg("muted", text) : undefined,
+				border: this.options ? text => theme.fg("muted", text) : undefined,
 			};
 			const grouped =
 				query.namespaceScope === "all" &&
@@ -196,18 +196,16 @@ export class InventoryCardComponent implements Component {
 			const columns = tableColumns(query.columns).filter(({ id }) => showNamespaceColumn || !isNamespaceColumn(id));
 			const groups = grouped ? rowsByNamespace(card) : [["", card.rows.map((_, index) => index)] as const];
 			for (const [namespace, rows] of groups) {
-				if (!this.options?.keepColumns || grouped) lines.push("");
+				if (!this.options || grouped) lines.push("");
 				if (grouped) {
 					const link = consoleInventoryNamespaceLink(card.link, namespace);
 					lines.push(...renderHeading(namespace || "Namespace unavailable", width, link), "");
 				}
-				const populated = this.options?.keepColumns
-					? columns
-					: columns.filter(column => {
-							if (column.id === "disabled" || column.id === "metadata.disable")
-								return rows.some(row => tableCell(card.rows[row], column) === "true");
-							return rows.some(row => tableCell(card.rows[row], column)?.trim());
-						});
+				const populated = columns.filter(column => {
+					if (column.id === "disabled" || column.id === "metadata.disable")
+						return rows.some(row => tableCell(card.rows[row], column) === "true");
+					return rows.some(row => tableCell(card.rows[row], column)?.trim());
+				});
 				if (!populated.length) {
 					wrap("No table columns to display for this result.");
 					continue;
@@ -245,25 +243,37 @@ export class InventoryCardComponent implements Component {
 			if (!disclosure?.expanded) continue;
 			const configuration = card.rowConfigurations?.[rows[row]!];
 			const json = JSON.stringify(configuration, null, 2);
-			details.set(row, this.options?.keepColumns ? highlightCode(json, "json") : json.split("\n"));
+			details.set(row, this.options ? highlightCode(json, "json") : json.split("\n"));
 		}
 		const detailEndRows = new Map<number, number>();
+		const headers = columns.map(column => (column.latestOf ? "Timestamp" : cardColumnLabel(card, column.id)));
+		const values = rows.map((rowIndex, tableRow) =>
+			columns.map((column, index) => {
+				const text = value(tableCell(card.rows[rowIndex], column) ?? "");
+				const disclosure = disclosures[tableRow];
+				if (index === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
+				if (actions[tableRow]?.column === column.id)
+					return `${consoleLinkForeground()}${actionMarker} ${text}\x1b[39m`;
+				return column.timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;
+			}),
+		);
+		// Keep the tenant inventory legible after empty columns disappear. The table
+		// renderer stacks each record when its unwrapped cells cannot fit.
+		const sizing = this.options
+			? headers.map((label, index) => ({
+					minWidth: values.reduce(
+						(max, row) => Math.max(max, visibleWidth(row[index] ?? "")),
+						visibleWidth(label),
+					),
+				}))
+			: undefined;
 		const table = renderTable(
-			columns.map(column => (column.latestOf ? "Timestamp" : cardColumnLabel(card, column.id))),
-			rows.map((rowIndex, tableRow) =>
-				columns.map((column, index) => {
-					const text = value(tableCell(card.rows[rowIndex], column) ?? "");
-					const disclosure = disclosures[tableRow];
-					if (index === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
-					if (actions[tableRow]?.column === column.id)
-						return `${consoleLinkForeground()}${actionMarker} ${text}\x1b[39m`;
-					return column.timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;
-				}),
-			),
+			headers,
+			values,
 			width,
 			tableTheme,
 			undefined,
-			undefined,
+			sizing,
 			painted,
 			details.size ? { rows: details, endRows: detailEndRows } : undefined,
 		);

@@ -1367,7 +1367,6 @@ export class InteractiveMode implements InteractiveModeContext {
 				note: "Loading",
 			},
 			{
-				keepColumns: true,
 				rowAction: index => {
 					const site = sites[index];
 					if (!site) return;

@@ -6,19 +6,21 @@ import { consoleLinkForeground, theme } from "../theme/theme";
 type Section = Exclude<OverviewUpdate["section"], "logo" | "publicIps">;
 type Block = { title: string; rows: OverviewField[]; status?: OverviewStatus; link?: string };
 
-const valueColor = (value: string | undefined) => (value ? theme.fg("text", value) : theme.fg("muted", "—"));
+const hasValue = (value: string | undefined): value is string => Boolean(value?.trim());
 const statusColor = (status: OverviewStatus) => theme.fg(status === "Access denied" ? "warning" : "muted", status);
 
 function renderBlock(block: Block, width: number): string[] {
+	const rows = block.rows.filter((row): row is readonly [string, string] => hasValue(row[1]));
+	if (!rows.length && !block.status && !block.link) return [];
 	const wrap = (line: string) => wrapTextWithAnsi(line, width);
 	const lines = wrap(theme.bold(block.title));
 	if (block.status) lines.push(...wrap(statusColor(block.status)));
-	const labels = block.rows.map(([label]) => visibleWidth(label));
+	const labels = rows.map(([label]) => visibleWidth(label));
 	const labelWidth = Math.max(0, ...labels);
 	const gap = 2;
 	const aligned = width >= labelWidth + gap + 12;
-	for (const [label, value] of block.rows) {
-		const display = valueColor(value);
+	for (const [label, value] of rows) {
+		const display = theme.fg("text", value);
 		if (!aligned) {
 			lines.push(...wrap(theme.fg("muted", label)), ...wrap(display));
 			continue;
@@ -36,7 +38,10 @@ function renderBlock(block: Block, width: number): string[] {
 }
 
 function renderStack(blocks: readonly Block[], width: number): string[] {
-	return blocks.flatMap((block, i) => [...(i ? [""] : []), ...renderBlock(block, width)]);
+	return blocks
+		.map(block => renderBlock(block, width))
+		.filter(lines => lines.length > 0)
+		.flatMap((lines, i) => [...(i ? [""] : []), ...lines]);
 }
 
 function renderColumns(left: readonly Block[], right: readonly Block[], width: number): string[] {
@@ -118,15 +123,14 @@ export class TenantOverviewComponent implements Component {
 		const lines = ["", ...wrapTextWithAnsi(theme.bold(`Tenant Overview · ${this.overview.tenant}`), width)];
 		if (this.#logo && this.showImages() && TERMINAL.imageProtocol) {
 			lines.push(...this.#logo.render(Math.min(width, 10)));
-		} else {
-			const label = this.#logoStatus === "No data returned" ? "No custom logo" : `Logo · ${this.#logoStatus}`;
-			lines.push(...wrapTextWithAnsi(theme.fg("muted", label), width));
+		} else if (this.#logoStatus !== "No data returned") {
+			lines.push(...wrapTextWithAnsi(theme.fg("muted", `Logo · ${this.#logoStatus}`), width));
 		}
 		const name = this.#field("settings", "Display name") ?? this.#field("idm", "Display name");
 		const identity: Block = {
 			title: "Tenant identity",
 			rows: [
-				["Tenant ID", this.tenantId ?? (this.identityLoading ? "Loading" : "Unavailable")],
+				["Tenant ID", this.tenantId ?? (this.identityLoading ? "Loading" : undefined)],
 				["Display name", name],
 				["Company", this.#field("settings", "Company")],
 			],
@@ -156,16 +160,27 @@ export class TenantOverviewComponent implements Component {
 			["Password history size", "History size"],
 		]);
 		if (!password.status) {
-			const minimums = (first: string, second: string) => {
-				const a = this.#field("idm", first);
-				const b = this.#field("idm", second);
-				return a !== undefined || b !== undefined ? `${a ?? "—"} / ${b ?? "—"}` : undefined;
+			const minimums = (first: OverviewField, second: OverviewField): OverviewField[] => {
+				const [a, av] = first;
+				const [b, bv] = second;
+				return hasValue(av) && hasValue(bv)
+					? [[`Min. ${a} / ${b}`, `${av} / ${bv}`]]
+					: [
+							[`Min. ${a}`, av],
+							[`Min. ${b}`, bv],
+						];
 			};
 			password.rows.splice(
 				2,
 				0,
-				["Min. lower / uppercase", minimums("Minimum lowercase", "Minimum uppercase")],
-				["Min. digits / symbols", minimums("Minimum digits", "Minimum special characters")],
+				...minimums(
+					["lowercase", this.#field("idm", "Minimum lowercase")],
+					["uppercase", this.#field("idm", "Minimum uppercase")],
+				),
+				...minimums(
+					["digits", this.#field("idm", "Minimum digits")],
+					["symbols", this.#field("idm", "Minimum special characters")],
+				),
 			);
 			const username = this.#field("idm", "Disallow username as password");
 			password.rows.push([
