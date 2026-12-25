@@ -924,7 +924,8 @@ export class AgentSession {
 	#steeringMessages: string[] = [];
 	/** Tracks pending follow-up messages for UI display. Removed when delivered. */
 	#followUpMessages: string[] = [];
-	#familyFollowUps: {
+	/** Follow-ups that the session delivers after a turn settles. */
+	#sessionFollowUps: {
 		text: string;
 		humanText: string;
 		displayText: string;
@@ -932,7 +933,7 @@ export class AgentSession {
 		learn: boolean;
 		signal?: AbortSignal;
 	}[] = [];
-	#drainingFamilyFollowUps = false;
+	#drainingSessionFollowUps = false;
 	/** Messages queued to be included with the next user prompt as context ("asides"). */
 	#pendingNextTurnMessages: CustomMessage[] = [];
 	#scheduledHiddenNextTurnGeneration: number | undefined = undefined;
@@ -1048,6 +1049,7 @@ export class AgentSession {
 	#activeTlsEvidenceMode: TlsEvidenceMode | undefined;
 	#assistantRequest?: AbortController;
 	#inventoryRequest?: AbortController;
+	#localReadTurn?: symbol;
 	#assistantAdmission?: AIAssistantQuestion;
 	#modelChangeRevision = 0;
 	#toolChangeRevision = 0;
@@ -4002,6 +4004,7 @@ export class AgentSession {
 			this.#promptInFlightCount > 0 ||
 			this.#assistantRequest !== undefined ||
 			this.#inventoryRequest !== undefined ||
+			this.#localReadTurn !== undefined ||
 			this.#identityRequest !== undefined
 		);
 	}
@@ -4670,6 +4673,7 @@ export class AgentSession {
 		this.#sessionTransitions.assertAvailable();
 		const humanText = options?.userTaskText ?? text;
 		const generation = this.#promptGeneration;
+		const queueAfterLocalRead = this.#localReadTurn !== undefined && !!options?.streamingBehavior;
 		const identityRequest =
 			!reviewed &&
 			!assistantEvidence &&
@@ -4882,9 +4886,15 @@ export class AgentSession {
 		)
 			return;
 		if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
-		if (!text.startsWith("/")) await this.#assertModelFamilyReady();
+		if (!queueAfterLocalRead && !text.startsWith("/")) await this.#assertModelFamilyReady();
 		if (!this.#isPromptCurrent(generation)) return;
-		if (!reviewed && !assistantEvidence && !options?.synthetic && (options?.attribution ?? "user") === "user") {
+		if (
+			!queueAfterLocalRead &&
+			!reviewed &&
+			!assistantEvidence &&
+			!options?.synthetic &&
+			(options?.attribution ?? "user") === "user"
+		) {
 			const attachments = !!(options?.images?.length || options?.responseMedia?.length);
 			const conversation = getAIAssistantConversation(this.sessionManager);
 			let admitted = admitAIAssistantQuestion(humanText, { attachments });
@@ -5771,12 +5781,23 @@ export class AgentSession {
 		const user = input
 			? ({ role: "user", content: input, attribution: "user", timestamp: Date.now() } as const)
 			: undefined;
-		await this.#runLocalTurn(async () => {
-			const result = await read();
-			if (!result || signal?.aborted || !this.#isPromptCurrent(generation)) return "aborted";
-			await this.#publishLocalTurn(user, result.message);
-			return inventoryReadFailed(result.message) ? "error" : "stop";
-		});
+		const turn = Symbol();
+		this.#localReadTurn = turn;
+		try {
+			await this.#runLocalTurn(async () => {
+				const result = await read();
+				if (!result || signal?.aborted || !this.#isPromptCurrent(generation)) return "aborted";
+				await this.#publishLocalTurn(user, result.message);
+				return inventoryReadFailed(result.message) ? "error" : "stop";
+			}, signal);
+		} finally {
+			if (this.#localReadTurn === turn) {
+				this.#localReadTurn = undefined;
+				const selection = this.#settleModelSelectionWhenIdle();
+				if (selection) await selection;
+			}
+		}
+		await this.#drainSessionFollowUps(generation);
 	}
 
 	async #runLocalTurn(run: () => Promise<"stop" | "error" | "aborted">, signal?: AbortSignal): Promise<void> {
@@ -6586,7 +6607,7 @@ export class AgentSession {
 					)) ||
 					(await this.#promptIam(message, humanQuestion, execution, generation, options?.signal, onAdmission))
 				) {
-					if (!options?.skipPostPromptRecoveryWait) await this.#drainFamilyFollowUps(generation);
+					if (!options?.skipPostPromptRecoveryWait) await this.#drainSessionFollowUps(generation);
 					return;
 				}
 			}
@@ -6637,7 +6658,7 @@ export class AgentSession {
 					},
 				);
 				agentLoopStarted = true;
-				if (!options?.skipPostPromptRecoveryWait) await this.#drainFamilyFollowUps(generation);
+				if (!options?.skipPostPromptRecoveryWait) await this.#drainSessionFollowUps(generation);
 				return;
 			}
 			const tlsReview = tlsReviewRequested ? prepareTlsAuditReview(branch, reviewScope) : undefined;
@@ -7247,15 +7268,15 @@ export class AgentSession {
 			}
 			this.#recaps.refresh();
 		}
-		if (!options?.skipPostPromptRecoveryWait) await this.#drainFamilyFollowUps(generation);
+		if (!options?.skipPostPromptRecoveryWait) await this.#drainSessionFollowUps(generation);
 	}
 
-	async #drainFamilyFollowUps(generation: number): Promise<void> {
-		if (this.#drainingFamilyFollowUps || !this.#familyFollowUps.length) return;
-		this.#drainingFamilyFollowUps = true;
+	async #drainSessionFollowUps(generation: number): Promise<void> {
+		if (this.#drainingSessionFollowUps || !this.#sessionFollowUps.length) return;
+		this.#drainingSessionFollowUps = true;
 		try {
 			while (this.#isPromptCurrent(generation) && !this.isStreaming) {
-				const input = this.#familyFollowUps.shift();
+				const input = this.#sessionFollowUps.shift();
 				if (!input) return;
 				const index = this.#followUpMessages.indexOf(input.displayText);
 				if (index >= 0) this.#followUpMessages.splice(index, 1);
@@ -7269,14 +7290,14 @@ export class AgentSession {
 					});
 				} catch (error) {
 					if (this.#isPromptCurrent(generation)) {
-						this.#familyFollowUps.unshift(input);
+						this.#sessionFollowUps.unshift(input);
 						this.#followUpMessages.splice(Math.max(0, index), 0, input.displayText);
 					}
 					throw error;
 				}
 			}
 		} finally {
-			this.#drainingFamilyFollowUps = false;
+			this.#drainingSessionFollowUps = false;
 		}
 	}
 
@@ -7838,15 +7859,17 @@ export class AgentSession {
 		signal?: AbortSignal,
 	): Promise<void> {
 		const generation = this.#promptGeneration;
-		await this.#assertModelFamilyReady();
+		const localRead = this.#localReadTurn !== undefined;
+		if (!localRead) await this.#assertModelFamilyReady();
 		if (!this.#isPromptCurrent(generation)) return;
+		if (signal?.aborted) return;
 		if (this.#planDecisionInFlight) throw new AgentBusyError();
 		this.#invalidatePlanReview();
 		this.#pendingPlanInputs++;
 		try {
 			const displayText = text || (images && images.length > 0 ? "[Image]" : "");
-			if (delivery === "followUp" && this.#activeModelFamily()) {
-				this.#familyFollowUps.push({ text, humanText, displayText, images, learn, signal });
+			if (localRead || (delivery === "followUp" && this.#activeModelFamily())) {
+				this.#sessionFollowUps.push({ text, humanText, displayText, images, learn, signal });
 				this.#followUpMessages.push(displayText);
 				return;
 			}
@@ -8106,7 +8129,7 @@ export class AgentSession {
 		const followUp = this.#followUpMessages.filter(text => !keepReply(text));
 		this.#steeringMessages = this.#steeringMessages.filter(keepReply);
 		this.#followUpMessages = this.#followUpMessages.filter(keepReply);
-		this.#familyFollowUps = this.#familyFollowUps.filter(input => keepReply(input.displayText));
+		this.#sessionFollowUps = this.#sessionFollowUps.filter(input => keepReply(input.displayText));
 		this.agent.clearAllQueues(
 			options?.keepQuestionReplies
 				? message => message.role === "user" && keepReply(this.#getUserMessageText(message))
@@ -8139,7 +8162,7 @@ export class AgentSession {
 		// Then from follow-up
 		if (this.#followUpMessages.length > 0) {
 			const message = this.#followUpMessages.pop();
-			if (this.#familyFollowUps.at(-1)?.displayText === message) this.#familyFollowUps.pop();
+			if (this.#sessionFollowUps.at(-1)?.displayText === message) this.#sessionFollowUps.pop();
 			else this.agent.popLastFollowUp();
 			return message;
 		}
@@ -8275,6 +8298,7 @@ export class AgentSession {
 		this.#cancelXcshMutationReview?.();
 		this.#assistantRequest?.abort();
 		this.#inventoryRequest?.abort();
+		this.#localReadTurn = undefined;
 		this.#activeHumanInput = undefined;
 		this.#invalidatePlanReview();
 		this.userInteractions.cancelAll("interrupted");
@@ -8378,7 +8402,7 @@ export class AgentSession {
 			this.agent.sessionId = this.sessionManager.getSessionId();
 			this.#steeringMessages = [];
 			this.#followUpMessages = [];
-			this.#familyFollowUps = [];
+			this.#sessionFollowUps = [];
 			this.#pendingNextTurnMessages = [];
 			this.#scheduledHiddenNextTurnGeneration = undefined;
 			this.#apiCatalogPreflightContext = undefined;
@@ -9470,7 +9494,7 @@ export class AgentSession {
 			if (this.model) this.sessionManager.appendModelChange(`${this.model.provider}/${this.model.id}`);
 			this.#steeringMessages = [];
 			this.#followUpMessages = [];
-			this.#familyFollowUps = [];
+			this.#sessionFollowUps = [];
 			this.#pendingNextTurnMessages = [];
 			this.#scheduledHiddenNextTurnGeneration = undefined;
 		} else if (
@@ -11417,7 +11441,7 @@ export class AgentSession {
 			const previousAgentMessages = [...this.agent.state.messages];
 			const previousSteeringMessages = [...this.#steeringMessages];
 			const previousFollowUpMessages = [...this.#followUpMessages];
-			const previousFamilyFollowUps = this.#familyFollowUps;
+			const previousSessionFollowUps = this.#sessionFollowUps;
 			const previousPendingNextTurnMessages = [...this.#pendingNextTurnMessages];
 			const previousScheduledHiddenNextTurnGeneration = this.#scheduledHiddenNextTurnGeneration;
 			const previousModel = this.model;
@@ -11429,7 +11453,7 @@ export class AgentSession {
 			const previousSystemPrompt = this.agent.state.systemPrompt;
 			this.#steeringMessages = [];
 			this.#followUpMessages = [];
-			this.#familyFollowUps = [];
+			this.#sessionFollowUps = [];
 			this.#pendingNextTurnMessages = [];
 			this.#scheduledHiddenNextTurnGeneration = undefined;
 
@@ -11544,7 +11568,7 @@ export class AgentSession {
 				this.agent.replaceMessages(previousAgentMessages);
 				this.#steeringMessages = previousSteeringMessages;
 				this.#followUpMessages = previousFollowUpMessages;
-				this.#familyFollowUps = previousFamilyFollowUps;
+				this.#sessionFollowUps = previousSessionFollowUps;
 				this.#pendingNextTurnMessages = previousPendingNextTurnMessages;
 				this.#scheduledHiddenNextTurnGeneration = previousScheduledHiddenNextTurnGeneration;
 				if (previousModel) {

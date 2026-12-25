@@ -60,6 +60,7 @@ export function namespaceFixture(cert: string, key: string) {
 	const options = {
 		startupTranscript: false,
 		consoleRouting: false,
+		consoleClassifierGate: undefined as Promise<void> | undefined,
 		consoleRowSuffix: "fixture-web",
 		deniedConsoleDetail: false,
 		invalidConsoleClassification: false,
@@ -122,6 +123,7 @@ export function namespaceFixture(cert: string, key: string) {
 							failures.push("Unexpected Console classifier payload");
 							return new Response(null, { status: 400 });
 						}
+						if (options.consoleClassifierGate) await options.consoleClassifierGate;
 					}
 					if (options.startupTranscript && !messages.some(message => message.role === "tool")) {
 						const toolCall = {

@@ -42,7 +42,7 @@ const [output, ...positional] = args.filter(
 );
 const executable = positional[0]?.startsWith("--") ? undefined : positional.shift();
 const variantArgs = positional;
-if (!output || (herdrMode && (!executable || process.env.HERDR_ENV !== "1")) || (narrow && !herdrMode))
+if (!output || (herdrMode && process.env.HERDR_ENV !== "1") || (narrow && !herdrMode))
 	throw new Error(
 		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --console-routing | --startup-transcript] [--size SIZE --theme THEME --symbols SYMBOLS]",
 	);
@@ -633,6 +633,7 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 		rendered: string,
 		expected: [string, string][],
 		modelRequests = 0,
+		preceding?: { question: string; rendered: string },
 	) {
 		const previous = new Set(
 			(await journals(profile.root)).flatMap(({ entries }) =>
@@ -641,7 +642,27 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 		);
 		const network = fixture.requests.length;
 		const inference = fixture.modelRequests.length;
-		await app.command(question);
+		const queued = (view: string) =>
+			view.split("\n").some(line => line.includes(question) && /^\s*(?:Steer|Follow-up):/.test(line));
+		if (preceding) {
+			const classifier = Promise.withResolvers<void>();
+			fixture.options.consoleClassifierGate = classifier.promise;
+			try {
+				await app.command(preceding.question);
+				await waitFor(
+					() => fixture.modelRequests.slice(inference).some(call => call.question === preceding.question),
+					`${name} classifier request`,
+				);
+				await app.command(question);
+				await app.wait(`${name} queued prompt`, queued);
+			} finally {
+				fixture.options.consoleClassifierGate = undefined;
+				classifier.resolve();
+			}
+			await app.wait(preceding.rendered);
+		} else {
+			await app.command(question);
+		}
 		await waitFor(async () => {
 			for (const journal of await journals(profile.root)) {
 				const user = journal.entries.find(
@@ -683,7 +704,7 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 				return true;
 			}
 		}, name + " committed result");
-		await app.wait(name, view => view.replace(/\s+/g, " ").includes(rendered));
+		await app.wait(name, view => view.replace(/\s+/g, " ").includes(rendered) && (!preceding || !queued(view)));
 		const calls = fixture.requests.slice(network);
 		const reads = calls.filter(call => call.method === "GET");
 		const writes = calls.filter(call => call.method !== "GET" && call.method !== "HEAD");
@@ -698,7 +719,7 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 		if (modelRequests)
 			assert.deepEqual(
 				models.map(({ model, context, question }) => [model, context, question]),
-				[["gpt-6-luna", managed ? "managed" : "management", question]],
+				[["gpt-6-luna", managed ? "managed" : "management", preceding?.question ?? question]],
 				name,
 			);
 		receipts.push({ name, reads: reads.length, writes: writes.length, modelRequests });
@@ -745,6 +766,19 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 				["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-utility-web"],
 			],
 			1,
+		);
+		fixture.options.consoleRowSuffix = "queued-web";
+		await turn(
+			"Managed scope conflict queued during local classification",
+			"List HTTP load balancers in managed tenant bravo",
+			"The request targets a different tenant scope.",
+			[
+				["alpha", `${NAMESPACE_PATH}/app-common`],
+				["alpha", "/api/config/namespaces/app-common/http_loadbalancers"],
+				["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-queued-web"],
+			],
+			1,
+			{ question: "Which HTTP load balancers are visible here?", rendered: "alpha-queued-web" },
 		);
 		fixture.options.consoleRowSuffix = "detail-web";
 		await turn(

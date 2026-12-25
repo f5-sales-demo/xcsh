@@ -5,8 +5,17 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
 revision=$(git rev-parse HEAD)
 expected=$revision
+terminal_args=(--console-routing)
+if [[ ${1-} == --herdr ]]; then
+  if [[ ${HERDR_ENV-} != 1 ]]; then
+    echo 'Run the Herdr review inside a Herdr pane.' >&2
+    exit 2
+  fi
+  terminal_args+=(--herdr)
+  shift
+fi
 if (($# > 1)); then
-  echo 'Usage: bash scripts/review-console-routing.sh [COMMIT | --worktree]' >&2
+  echo 'Usage: bash scripts/review-console-routing.sh [--herdr] [COMMIT | --worktree]' >&2
   exit 2
 fi
 if (($#)); then expected=$1; fi
@@ -65,7 +74,7 @@ scratch=$(mktemp -d)
 trap 'find "$scratch" -mindepth 1 -depth -delete; rmdir "$scratch"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-bun packages/coding-agent/scripts/context-namespace-uat.ts "$scratch" --console-routing
+bun packages/coding-agent/scripts/context-namespace-uat.ts "$scratch" "${terminal_args[@]}"
 test "$(git rev-parse HEAD)" = "$revision"
 if [[ $expected == --worktree ]]; then
   test "$(snapshot)" = "$before"
