@@ -4,6 +4,7 @@ import { resolveSchemaRef } from "../internal-urls/api-spec-resolve";
 import type { OpenAPISpec } from "../internal-urls/api-spec-types";
 import { apiFields, safeApiText, sensitiveField } from "../tools/xcsh-api-presentation";
 import type { InventoryField } from "./http-load-balancer-fields";
+import { nonDefaultInventoryValue } from "./inventory-resource-document";
 
 export const ORIGIN_POOL_COLLECTION_PATH = "/api/config/namespaces/{namespace}/origin_pools";
 export const TCP_LOAD_BALANCER_COLLECTION_PATH = "/api/config/namespaces/{namespace}/tcp_loadbalancers";
@@ -124,7 +125,7 @@ export function originPoolOverrideValue(spec: Record<string, unknown>, id: strin
 	if (id === mtls) return clientCertificate(spec.use_tls);
 	if (Array.isArray(value)) return strings(value).join(", ");
 	if (typeof value !== "string" && typeof value !== "boolean" && typeof value !== "number") return "";
-	return originPoolOverrideFields.get(id)?.defaults?.includes(value) ? "" : value;
+	return nonDefaultInventoryValue(value, originPoolOverrideFields.get(id)?.defaults);
 }
 
 const apiSpec = API_SPEC_DATA.virtual as OpenAPISpec;

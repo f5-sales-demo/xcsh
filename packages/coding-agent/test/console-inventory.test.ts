@@ -11,6 +11,7 @@ import { consoleLinkForeground, getSymbolTheme, initTheme, theme } from "../src/
 import {
 	consoleInventoryLink,
 	consoleInventoryNamespaceLink,
+	consoleInventoryRoute,
 	consoleInventoryRoutes,
 	inventoryBreadcrumbs,
 	inventoryCollectionPath,
@@ -22,6 +23,8 @@ import {
 import { consoleInventoryIntent } from "../src/services/console-inventory-intent";
 import { readConsoleInventoryRoute, readInventoryAcrossNamespaces } from "../src/services/console-inventory-read";
 import { captureNextContextExecution } from "../src/services/context-execution";
+import { HEALTH_CHECK_DEFAULT_ROUTE } from "../src/services/health-check-inventory";
+import { readInventoryResourceDocument } from "../src/services/inventory-resource-read";
 import { XCSHApiClient } from "../src/services/xcsh-api-client";
 import { iamCollections, iamListPath } from "../src/services/xcsh-iam-paths";
 
@@ -65,6 +68,109 @@ it("routes the opening Origin Pools prompts to the selected namespace and tenant
 		kind: "origin-pool",
 		query: { routeId: origin.id, namespaceScope: "all" },
 	});
+});
+
+it("routes Health Checks lists, named reads and filters through the same inventory entry points", () => {
+	expect(consoleInventoryIntent("Show health checks")).toMatchObject({
+		kind: "list",
+		routeId: HEALTH_CHECK_DEFAULT_ROUTE,
+		namespaceScope: "selected",
+	});
+	expect(consoleInventoryIntent("Show all health checks across all namespaces")).toMatchObject({
+		kind: "list",
+		routeId: HEALTH_CHECK_DEFAULT_ROUTE,
+		namespaceScope: "all",
+	});
+	expect(consoleInventoryIntent("Show health check ready in namespace demo")).toMatchObject({
+		kind: "query",
+		query: { routeId: HEALTH_CHECK_DEFAULT_ROUTE, namespace: "demo", filters: { exactName: "ready" } },
+	});
+	expect(
+		consoleInventoryIntent(`/inventory --route ${HEALTH_CHECK_DEFAULT_ROUTE} --namespace demo --filter name=ready`),
+	).toMatchObject({ kind: "query", query: { filters: { name: "ready" } } });
+	expect(consoleInventoryIntent("Delete health check ready")).toBeUndefined();
+});
+
+it("projects Health Checks and shows only additional, verified settings in the sidebar", async () => {
+	const route = consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
+	const scope = { namespace: "demo", tenant: "example-corp", secrets: ["private-value"] };
+	const response = {
+		metadata: { name: "ready", namespace: "demo" },
+		system_metadata: { tenant: scope.tenant },
+		spec: {
+			http_health_check: { path: "/ready?key=private-value", expected_status_codes: ["200"] },
+			timeout: 3,
+			interval: 15,
+			healthy_threshold: 2,
+			jitter_percent: 0,
+		},
+	};
+	const seen: string[] = [];
+	let selected = response;
+	const client = new XCSHApiClient({
+		apiUrl: "https://example-corp.console.ves.volterra.io",
+		apiToken: "fixture-token",
+		fetch: async (input, options) => {
+			expect(options?.method).toBe("GET");
+			const url = new URL(String(input));
+			seen.push(url.pathname + url.search);
+			if (url.pathname.endsWith("/ready")) return Response.json(selected);
+			return Response.json({
+				items: [
+					{ name: "ready", namespace: "demo", description: "Ready", get_spec: response.spec },
+					{
+						name: "socket",
+						namespace: "demo",
+						get_spec: { tcp_health_check: {}, timeout: 5, interval: 20, jitter_percent: 10 },
+					},
+				],
+			});
+		},
+	});
+	const settings = await Settings.init({ inMemory: true });
+	await initTheme(false, "unicode");
+	const execution = captureNextContextExecution(settings);
+	const query = newConsoleInventoryQuery(route, scope.namespace);
+	const result = await readConsoleInventoryRoute(route, query, client, scope, settings, execution, signal);
+	expect(result.rows).toEqual([
+		["ready", "HTTP", "15 s", "3 s", null, "Ready"],
+		["socket", "TCP", "20 s", "5 s", "10%", null],
+	]);
+	const card = new InventoryCardComponent({
+		version: 1,
+		id: "checks",
+		scope: "fixture-scope",
+		tenant: scope.tenant,
+		query,
+		title: route.label,
+		breadcrumbs: route.breadcrumbs,
+		...result,
+	});
+	expect(Bun.stripANSI(card.render(110).join("\n"))).not.toContain("Description");
+	expect(card.resourceLinks[0]?.target.resourceType).toContain("/healthchecks");
+	expect(seen).toEqual(["/api/config/namespaces/demo/healthchecks?report_fields=get_spec"]);
+	const named = await readConsoleInventoryRoute(
+		route,
+		{ ...query, filters: { exactName: "ready" } },
+		client,
+		scope,
+		settings,
+		execution,
+		signal,
+	);
+	expect(named.rows).toHaveLength(1);
+	expect(seen.at(-1)).toBe("/api/config/namespaces/demo/healthchecks/ready");
+	const row = new Map(query.columns.map((id, index) => [id, result.rows[0]![index] ?? null]));
+	const console = { base: "https://example-corp.console.ves.volterra.io", mode: "direct" } as const;
+	const doc = await readInventoryResourceDocument(client, route, "ready", scope, row, () => {}, signal, console);
+	expect(doc?.markdown).toContain("| Probe | HTTP GET /ready |");
+	expect(doc?.markdown).toContain("| Healthy threshold | 2 |");
+	expect(doc?.markdown).not.toMatch(/private-value|15 s|3 s|Jitter/);
+	expect([...doc!.consoleLinks!][0]).toContain("mode=view;name=ready;namespace=demo;objectType=healthcheck");
+	selected = { ...response, metadata: { name: "other", namespace: "demo" } };
+	await expect(
+		readInventoryResourceDocument(client, route, "ready", scope, row, () => {}, signal, console),
+	).rejects.toThrow("mismatched named inventory object");
 });
 
 it("classifies selected, explicit, and all-namespace reads", () => {

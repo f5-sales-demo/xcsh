@@ -2,13 +2,17 @@ import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-t
 import {
 	ConsoleInventoryError,
 	checkInventoryResponse,
+	healthCheckSpecRequired,
 	type InventorySubject,
+	inventoryCollectionRows,
+	isHealthCheckRoute,
 	isOriginPoolRoute,
+	namedInventoryItem,
 	projectConsoleRows,
 	readConsoleCollection,
 } from "./console-inventory";
 import type { ContextExecutionSnapshot, isUnchangedConsoleExecution } from "./context-execution";
-import type { InventoryQuery, InventoryResults } from "./http-load-balancer-inventory";
+import { type InventoryQuery, type InventoryResults, isInventoryObjectName } from "./http-load-balancer-inventory";
 import { readOriginPoolInventory } from "./origin-pool-inventory-read";
 import { queryTenantQuotas } from "./tenant-quotas";
 import type { XCSHApiClient } from "./xcsh-api-client";
@@ -37,8 +41,17 @@ export async function readConsoleInventoryRoute(
 		}
 		case "collection": {
 			if (isOriginPoolRoute(route)) return readOriginPoolInventory(client, route, query, subject, signal);
+			const healthCheck = isHealthCheckRoute(route);
+			const name = query.filters.exactName;
+			if (healthCheck && isInventoryObjectName(name)) {
+				const path = `${route.reader.path.replace("{namespace}", query.namespace)}/${name}`;
+				const object = namedInventoryItem(await client.readGuidanceObject(path, signal), subject, name);
+				const { rows, incomplete } = inventoryCollectionRows(object ? [object] : [], query, subject, true);
+				return projectConsoleRows(rows, query, incomplete, subject.secrets, subject.contextUsername);
+			}
 			const response = await client.readConsoleInventory(route.id, query.namespace, signal, {
 				systemMetadata: query.columns.some(id => id === "creatorId" || id === "createdAt" || id === "modifiedAt"),
+				spec: healthCheck && healthCheckSpecRequired(query),
 			});
 			return readConsoleCollection(response, query, subject, signal);
 		}

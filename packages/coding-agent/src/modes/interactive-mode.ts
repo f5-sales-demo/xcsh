@@ -34,7 +34,6 @@ import {
 import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
-import { ORIGIN_POOL_COLLECTION_PATH } from "../services/origin-pool-inventory";
 import type { TenantContextSelection } from "../services/tenant-session";
 import { ContextService, type TokenValidationResult } from "../services/xcsh-context";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
@@ -287,10 +286,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			}),
 			readArtifact: (id, session, limit) => this.sessionManager.readToolOutputArtifact(id, session, limit),
 			resourceScope: () => this.session.getInventoryResourceScope(),
-			supportsResource: target =>
-				target.resourceType === ORIGIN_POOL_COLLECTION_PATH &&
-				!!target.context &&
-				target.context === this.session.getInventoryResourceScope(),
+			supportsResource: target => this.session.supportsInventoryResource(target),
 			readResource: (target, signal) => this.session.readInventoryResource(target, signal),
 			openWeb: url => void this.#commandController.handlePaintedLink(url),
 			openConsole: isSshSession

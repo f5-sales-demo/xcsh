@@ -1,18 +1,15 @@
 import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-types";
 import { apiFields } from "../tools/xcsh-api-presentation";
 import {
-	ConsoleInventoryError,
 	type ConsoleRow,
-	checkInventoryResponse,
-	type InventoryResponse,
 	type InventorySubject,
 	inventoryCollectionRows,
 	inventoryTenantMatches,
 	originPoolSpecRequired,
 	projectConsoleRows,
 	readConsoleCollection,
+	namedInventoryItem as readNamed,
 	scopedInventoryCollection,
-	scopedInventoryItem,
 	tcpInventoryRoute,
 } from "./console-inventory";
 import { type InventoryQuery, isInventoryObjectName } from "./http-load-balancer-inventory";
@@ -31,20 +28,6 @@ type Client = Pick<
 type Reference = { namespace: string; name: string };
 const referenceKey = (ref: Reference) => JSON.stringify([ref.namespace, ref.name]);
 const loadBalancerKinds: readonly LoadBalancerKind[] = ["http", "tcp"];
-
-function readNamed(response: InventoryResponse, scope: InventorySubject, name: string) {
-	if (response.status === 404) return;
-	checkInventoryResponse(response.status);
-	const result = scopedInventoryItem(response.body, scope);
-	if (
-		response.invalidBody ||
-		result?.name !== name ||
-		result.metadata?.namespace !== scope.namespace ||
-		!apiFields(result.item.spec)
-	)
-		throw new ConsoleInventoryError("failed", "XC returned an invalid or mismatched named inventory object.");
-	return result;
-}
 
 async function readNamedPool(
 	client: Client,

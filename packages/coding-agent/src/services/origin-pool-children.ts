@@ -1,13 +1,27 @@
-import { type ConsoleContext, resolveConsoleApiRead } from "../internal-urls/console-links";
+import type { ConsoleContext } from "../internal-urls/console-links";
 import type { InventoryResourceDocument } from "../modes/components/artifact-destination";
-import { apiFields, displayApiText, safeApiText } from "../tools/xcsh-api-presentation";
+import { apiFields } from "../tools/xcsh-api-presentation";
 import {
 	type InventorySubject,
 	inventoryTenantMatches,
+	namedInventoryItem,
 	scopedInventoryCollection,
 	scopedInventoryItem,
 } from "./console-inventory";
+import {
+	ENDPOINT_HEALTH_CHECK_ROUTE,
+	HEALTH_CHECK_COLLECTION_PATH,
+	healthCheckProbeFields,
+} from "./health-check-inventory";
 import { isInventoryObjectName } from "./http-load-balancer-inventory";
+import {
+	type InventoryDocumentText,
+	inventoryResourceDocument,
+	joinInventorySections as join,
+	inventoryDocumentTable as table,
+	type InventoryValueRows as ValueRows,
+	inventoryValuesTable as valuesTable,
+} from "./inventory-resource-document";
 import type { XCSHApiClient } from "./xcsh-api-client";
 import { isNamespaceName } from "./xcsh-namespace";
 
@@ -25,8 +39,6 @@ const childLimit = 32;
 const readConcurrency = 4;
 const siteLimit = 200;
 const kindLabel = { endpoints: "Endpoint", clusters: "Cluster" };
-// The Health Check object view alongside Endpoints in Multi-Cloud App Connect.
-const healthCheckRoute = "route-1a415717abda26172d38";
 
 const objectList = (value: unknown): Fields[] =>
 	Array.isArray(value) ? value.map(apiFields).filter((item): item is Fields => Boolean(item)) : [];
@@ -42,36 +54,10 @@ const owns = (value: unknown, pool: Pool) => {
 	);
 };
 
-function projectText(secrets: readonly string[]) {
-	return (value: unknown): string | undefined => {
-		if (typeof value !== "string" && typeof value !== "number") return;
-		let text = String(value);
-		for (const secret of secrets) if (secret) text = text.replaceAll(secret, "[Redacted]");
-		return displayApiText(safeApiText(text), 180).replace(/[\\`*_{}[\]()<>#!|~]/gu, "\\$&") || undefined;
-	};
-}
-
 type Value = string | undefined;
-type ValueRows = readonly (readonly [string, Value])[];
 type Detail = { spec: Fields; status: unknown; label: string };
 type CheckSettings = { label: string; fields: ValueRows };
 type ReportedStatus = { fields: ValueRows; diagnostics: string };
-
-function table(headers: readonly string[] | undefined, rows: readonly (readonly Value[])[]): string {
-	const labels = headers ?? rows[0]?.map(() => "");
-	if (!labels?.length) return "";
-	const row = (cells: readonly Value[]) => `| ${cells.map(cell => cell || "—").join(" | ")} |`;
-	return [`| ${labels.join(" | ")} |`, row(labels.map(() => "---")), ...rows.map(row)].join("\n");
-}
-
-function valuesTable(fields: ValueRows) {
-	return table(
-		undefined,
-		fields.filter(([, value]) => value),
-	);
-}
-
-const join = (parts: readonly string[]) => parts.filter(Boolean).join("\n\n");
 
 export async function readOriginPoolChildren(
 	client: Client,
@@ -87,15 +73,11 @@ export async function readOriginPoolChildren(
 		checkCurrent();
 		signal.throwIfAborted();
 	};
-	const readText = projectText(subject.secrets ?? []);
-	const consoleLinks = new Set<string>();
-	const resourceLabel = (name: string, path: string, body: unknown, objectRouteId?: string) => {
-		const label = readText(name) ?? "";
-		const link = resolveConsoleApiRead(console, path, body, objectRouteId);
-		if (link?.type !== "link" || subject.secrets?.some(secret => secret && link.url.includes(secret))) return label;
-		consoleLinks.add(link.url);
-		return `[${label}](<${link.url}>)`;
-	};
+	const {
+		text: readText,
+		link: resourceLabel,
+		consoleLinks,
+	} = inventoryResourceDocument(subject.secrets ?? [], console);
 	const scope = { ...subject, namespace };
 	available();
 	const response = await client.readOriginPoolInventoryObject("pool", namespace, name, signal);
@@ -203,23 +185,15 @@ export async function readOriginPoolChildren(
 		if (settings.size >= readConcurrency || settingsSignal.aborted) return;
 		const [checkNamespace, check] = key.includes("/") ? key.split("/") : [namespace, key];
 		if (!checkNamespace || !isNamespaceName(checkNamespace) || !isInventoryObjectName(check)) return;
-		const path = `/api/config/namespaces/${checkNamespace}/healthchecks/${check}`;
+		const path = `${HEALTH_CHECK_COLLECTION_PATH.replace("{namespace}", checkNamespace)}/${check}`;
 		const next = client
 			.readGuidanceObject(path, settingsSignal)
 			.then(response => {
-				const object = scopedInventoryItem(response.body, { ...scope, namespace: checkNamespace });
-				const spec = apiFields(object?.item.spec);
-				if (
-					response.status !== 200 ||
-					response.invalidBody ||
-					object?.name !== check ||
-					object.metadata?.namespace !== checkNamespace ||
-					!spec
-				)
-					return;
+				const object = namedInventoryItem(response, { ...scope, namespace: checkNamespace }, check);
+				if (!object) return;
 				return {
-					label: resourceLabel(key, path, response.body, healthCheckRoute),
-					fields: probeSettings(spec, readText),
+					label: resourceLabel(key, path, response.body, ENDPOINT_HEALTH_CHECK_ROUTE),
+					fields: healthCheckProbeFields(object.spec, readText),
 				};
 			})
 			.catch(() => undefined);
@@ -284,12 +258,12 @@ export async function readOriginPoolChildren(
 	};
 }
 
-function address(value: unknown, text: ReturnType<typeof projectText>) {
+function address(value: unknown, text: InventoryDocumentText) {
 	const addr = apiFields(value);
 	return text(apiFields(addr?.ipv4 ?? addr?.ipv6)?.addr ?? addr?.addr ?? value);
 }
 
-function endpointAddress(spec: Fields, text: ReturnType<typeof projectText>) {
+function endpointAddress(spec: Fields, text: InventoryDocumentText) {
 	return address(spec.ip ?? spec.hostname ?? spec.dns_name, text);
 }
 
@@ -316,7 +290,7 @@ function verifiedEndpoint(ref: Fields, scope: InventorySubject, siblings: readon
 	);
 }
 
-function endpointSettings(spec: Fields, text: ReturnType<typeof projectText>, inventoryPort?: string): ValueRows {
+function endpointSettings(spec: Fields, text: InventoryDocumentText, inventoryPort?: string): ValueRows {
 	const port = spec.port ? text(spec.port) : undefined;
 	const healthCheckPort = spec.health_check_port ? text(spec.health_check_port) : undefined;
 	return [
@@ -327,37 +301,7 @@ function endpointSettings(spec: Fields, text: ReturnType<typeof projectText>, in
 	];
 }
 
-function probeSettings(spec: Fields, text: ReturnType<typeof projectText>): CheckSettings["fields"] {
-	const http = apiFields(spec.http_health_check);
-	const path = typeof http?.path === "string" ? http.path.split(/[?#]/, 1)[0] : undefined;
-	const request = path?.startsWith("/") && !path.startsWith("//") ? text(path) : undefined;
-	const statuses = Array.isArray(http?.expected_status_codes)
-		? http.expected_status_codes.filter(
-				(value): value is string => typeof value === "string" && /^[1-5]\d{2}(?:-[1-5]\d{2})?$/.test(value),
-			)
-		: [];
-	const seconds = (value: unknown) =>
-		typeof value === "number" && value > 0 && Number.isFinite(value) ? `${value} s` : undefined;
-	return [
-		[
-			"Probe",
-			http
-				? request
-					? `HTTP GET ${request}`
-					: "HTTP GET"
-				: apiFields(spec.tcp_health_check)
-					? "TCP"
-					: apiFields(spec.udp_icmp_health_check)
-						? "UDP/ICMP"
-						: undefined,
-		],
-		["Response timeout", seconds(spec.timeout)],
-		["Interval", seconds(spec.interval)],
-		["Expected HTTP status", [...new Set(statuses)].join(", ")],
-	];
-}
-
-function failureDetails(check: Fields, text: ReturnType<typeof projectText>) {
+function failureDetails(check: Fields, text: InventoryDocumentText) {
 	const describe = (value: unknown) =>
 		typeof value === "string" && /^health_check_time(?:d)?_out$/i.test(value.trim())
 			? "Health check timed out"
@@ -377,7 +321,7 @@ function checkResult(value: string | undefined) {
 async function reportedStatus(
 	kind: Kind,
 	{ spec, status }: Detail,
-	text: ReturnType<typeof projectText>,
+	text: InventoryDocumentText,
 	scope: InventorySubject,
 	configuredChecks: ReadonlySet<string> = new Set(),
 	loadSettings: (key: string) => Promise<CheckSettings | undefined> | undefined,
@@ -538,7 +482,7 @@ type SiteStatus = {
 function healthChecksBySite(
 	rows: readonly SiteStatus[],
 	configured: ReadonlySet<string>,
-	text: ReturnType<typeof projectText>,
+	text: InventoryDocumentText,
 	limited: boolean,
 	settings: ReadonlyMap<string, CheckSettings | undefined>,
 ) {

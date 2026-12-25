@@ -5,9 +5,13 @@ import {
 	consoleInventoryRoutes,
 	inventoryQueryForOptions,
 	inventoryRouteLabel,
+	isHealthCheckRoute,
+	isOriginPoolRoute,
+	newConsoleInventoryQuery,
 	parseInventoryRouteSelection,
 } from "./console-inventory";
-import type { InventoryCard, InventoryQuery } from "./http-load-balancer-inventory";
+import { HEALTH_CHECK_DEFAULT_ROUTE } from "./health-check-inventory";
+import { type InventoryCard, type InventoryQuery, isInventoryObjectName } from "./http-load-balancer-inventory";
 
 import {
 	allInventoryNamespaces,
@@ -21,6 +25,7 @@ import { originPoolIntent } from "./origin-pool-intent";
 type LocalIntent =
 	| { kind: "list"; routeId: string; namespace?: string; namespaceScope: InventoryNamespaceScope }
 	| { kind: "origin-pool"; query: InventoryQuery }
+	| { kind: "query"; query: InventoryQuery }
 	| { kind: "update"; query: InventoryQuery; cardId: string }
 	| { kind: "details"; card: InventoryCard }
 	| { kind: "clarify"; message: string };
@@ -90,7 +95,7 @@ export function consoleInventoryIntent(
 		const selected = parseInventoryRouteSelection(text.replace(/^\/inventory\s+/, ""));
 		return selected
 			? {
-					kind: "origin-pool",
+					kind: isOriginPoolRoute(selected.route) ? "origin-pool" : "query",
 					query: inventoryQueryForOptions(selected.route, selected),
 				}
 			: {
@@ -119,7 +124,25 @@ export function consoleInventoryIntent(
 	const selected = selectedInventoryNamespace.test(subject);
 	if (namespace) subject = subject.slice(0, namespace.index) + subject.slice(namespace.index + namespace[0].length);
 	subject = subject.replace(allInventoryNamespaces, "").replace(selectedInventoryNamespace, "");
-	const terms = normalize(subject.replace(/\s+please$/i, ""));
+	const healthCheckName = /^health[ -]?check\s+["'`]?([a-z0-9.-]+)["'`]?$/i.exec(subject.trim())?.[1];
+	if (isInventoryObjectName(healthCheckName)) {
+		if ((all && (namespace || selected)) || (namespace && selected))
+			return { kind: "clarify", message: "Choose one namespace or request all namespaces." };
+		const priorRoute = prior?.query.routeId ? consoleInventoryRoute(prior.query.routeId) : undefined;
+		const route =
+			isHealthCheckRoute(priorRoute) && priorRoute?.scope.kind === "namespace"
+				? priorRoute
+				: consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
+		return {
+			kind: "query",
+			query: {
+				...newConsoleInventoryQuery(route, namespace?.[1]?.toLowerCase()),
+				namespaceScope: all ? "all" : namespace ? "explicit" : "selected",
+				filters: { exactName: healthCheckName },
+			},
+		};
+	}
+	const terms = normalize(subject.replace(/\s+please$/i, "")).replace(/^health\s?checks?$/, "health checks");
 	if (!terms) return;
 	const candidates = consoleInventoryRoutes().filter(route => {
 		// Unqualified HTTP load balancers and their analysis continue through the established classifier.
@@ -157,7 +180,12 @@ export function consoleInventoryIntent(
 			: candidates;
 	if (matches.length && ((all && (namespace || selected)) || (namespace && selected)))
 		return { kind: "clarify", message: "Choose one namespace or request all namespaces." };
-	const match = matches.length === 1 ? matches[0] : matches.find(route => route.id === prior?.query.routeId);
+	const unqualifiedHealthChecks = /^(?:health checks?|healthchecks?)$/.test(terms);
+	const match =
+		matches.length === 1
+			? matches[0]
+			: (matches.find(route => route.id === prior?.query.routeId) ??
+				(unqualifiedHealthChecks ? matches.find(route => route.id === HEALTH_CHECK_DEFAULT_ROUTE) : undefined));
 	if (match)
 		return {
 			kind: "list",

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "a47ba1d2df83f9170cc97a6a06308a44d4f65cd4",
-  "fingerprint": "f738d764821f6cf0dc886cbe541814ac0917f945527cc692ecad51a15f2caaf3",
+  "revision": "29366dd740bc770b973ede620bddbb2c7d35489a",
+  "fingerprint": "1eb0388e001570b2779c05f7dffce2c0dfa2adc199d034e01aa9394619a0c2c4",
   "counts": {
     "total": 292,
     "components": 129,
@@ -4556,7 +4556,8 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/artifact-reader.test.ts"
+        "packages/coding-agent/test/artifact-reader.test.ts",
+        "packages/coding-agent/test/console-inventory.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/artifact-destination.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -4565,7 +4566,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "8108ab792bb700d246be2c0e166dd7e2ce1d7c73503755c02ec0668ae0680018",
+      "sha256": "8cc6071f297608ecbe1efc6cc13747237ee67e202804d68862fe988538fc35ef",
       "exports": [
         "ArtifactReader",
         "resolveArtifactDesktop"
@@ -6375,7 +6376,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "6411987345420c106c78f003de91630d896fee8655969fe1f187edb848203ed9",
+      "sha256": "0fe725e66de7097a5ae6126dc5f65c95806db08fa7cafc26e7d4edae33a3df0e",
       "exports": [
         "InventoryCardComponent",
         "InventoryResourceLink",
@@ -10218,7 +10219,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "524ae83807f17e457385e1ca8d6d79364ed8ef058f943728cb8946690098ed12",
+      "sha256": "ee58dc2460248d21756b77e656b1fe80dade0ce68d071582da8c1ca3e83d0f24",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -18583,6 +18584,7 @@
         "packages/coding-agent/test/code-presentation-browser.test.ts",
         "packages/coding-agent/test/code-presentation-terminal.test.ts",
         "packages/coding-agent/test/component-boundary-contract.test.ts",
+        "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/core/chunk-tree.test.ts",
         "packages/coding-agent/test/core/hashline.test.ts",
         "packages/coding-agent/test/core/python-kernel-display.test.ts",

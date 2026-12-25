@@ -11,7 +11,9 @@ import {
 	cardColumnLabel,
 	consoleInventoryNamespaceLink,
 	consoleInventoryRoute,
+	inventoryCardRowNamespace,
 	isOriginPoolRoute,
+	requiresCompleteDescription,
 } from "../../services/console-inventory";
 import { httpLoadBalancerFields } from "../../services/http-load-balancer-fields";
 import type { InventoryCard } from "../../services/http-load-balancer-inventory";
@@ -202,7 +204,6 @@ export class InventoryCardComponent implements Component {
 		} else if (card.rows.length) {
 			const tableTheme: TableTheme = { symbols: getSymbolTheme().table, bold: text => theme.bold(text) };
 			const route = query.routeId ? consoleInventoryRoute(query.routeId) : undefined;
-			const originPool = isOriginPoolRoute(route);
 			const grouped =
 				(query.namespaceScope === "all" && (!query.routeId || route?.scope.kind === "namespace")) ||
 				(query.originPoolRelationship?.kind === "forward" &&
@@ -220,7 +221,7 @@ export class InventoryCardComponent implements Component {
 				const populated = query.customColumns
 					? columns
 					: columns.filter(column => {
-							if (originPool && column.id === "description")
+							if (requiresCompleteDescription(route) && column.id === "description")
 								return rows.every(row => tableCell(card.rows[row], column)?.trim());
 							if (
 								query.originPoolRelationship?.kind === "reverse" &&
@@ -259,17 +260,10 @@ export class InventoryCardComponent implements Component {
 				: reader?.kind === "iam"
 					? `iam:${reader.collection}`
 					: (reader?.kind ?? (card.query.routeId ? undefined : "http-load-balancers"));
-		const namespaceColumn = card.query.columns.findIndex(isNamespaceColumn);
 		const targets = rows.map((row): InventoryResourceTarget | undefined => {
 			const name = columns[nameColumn] && card.rows[row]?.[columns[nameColumn].index]?.trim();
 			if (!name) return undefined;
-			const namespace =
-				route?.scope.kind === "tenant"
-					? null
-					: card.rowNamespaces?.[row] ||
-						card.rows[row]?.[namespaceColumn] ||
-						card.query.namespace ||
-						(route?.scope.kind === "fixed" ? route.scope.namespace : undefined);
+			const namespace = inventoryCardRowNamespace(card, row, route);
 			return {
 				kind: "resource",
 				context: card.scope,

@@ -32,6 +32,7 @@ import {
 	consoleInventoryLink,
 	consoleInventoryRoute,
 	inventoryBreadcrumbs,
+	inventoryCardRowNamespace,
 	isOriginPoolRoute,
 	newConsoleInventoryQuery,
 	resolveInventoryScope,
@@ -65,13 +66,12 @@ import {
 	isInventoryObjectName,
 	readHttpLoadBalancerInventory,
 } from "../services/http-load-balancer-inventory";
-import { readOriginPoolChildren } from "../services/origin-pool-children";
+import { hasInventoryResourceReader, readInventoryResourceDocument } from "../services/inventory-resource-read";
 import {
 	mayClassifyOriginPools,
 	ORIGIN_POOL_CLASSIFIER_PROMPT,
 	prepareClassifiedOriginPool,
 } from "../services/origin-pool-intent";
-import { ORIGIN_POOL_COLLECTION_PATH } from "../services/origin-pool-inventory";
 import { readOriginPoolRelationships } from "../services/origin-pool-inventory-read";
 import { admitTenantQuotaIntent } from "../services/tenant-quotas";
 import { sameTenantSessionBinding } from "../services/tenant-session-binding";
@@ -4734,7 +4734,7 @@ export class AgentSession {
 					}
 					if (direct.kind === "update")
 						return this.#readInventoryTurn({ kind: "list", query: direct.query }, options?.signal, direct.cardId);
-					if (direct.kind === "origin-pool")
+					if (direct.kind === "origin-pool" || direct.kind === "query")
 						return this.#readInventoryTurn({ kind: "list", query: direct.query }, options?.signal);
 					const route = consoleInventoryRoute(direct.routeId);
 					return (
@@ -5302,9 +5302,18 @@ export class AgentSession {
 		return inventoryScope(this.contextService?.getStatus());
 	}
 
+	supportsInventoryResource(target: InventoryResourceTarget): boolean {
+		return (
+			hasInventoryResourceReader(target.resourceType) &&
+			!!target.context &&
+			target.context === this.getInventoryResourceScope()
+		);
+	}
+
 	async readInventoryResource(target: InventoryResourceTarget, signal: AbortSignal) {
-		if (target.resourceType !== ORIGIN_POOL_COLLECTION_PATH) return;
+		if (!hasInventoryResourceReader(target.resourceType)) return;
 		const card = this.getInventoryCard(target.report);
+		const route = card?.query.routeId ? consoleInventoryRoute(card.query.routeId) : undefined;
 		const context = this.contextService;
 		const client = context?.getActiveApiClient();
 		const status = context?.getStatus();
@@ -5312,16 +5321,15 @@ export class AgentSession {
 		const columns = card?.query.columns ?? [];
 		const row = card?.rows[target.row];
 		const name = row?.[columns.indexOf("name")];
-		const namespace =
-			card?.rowNamespaces?.[target.row] || row?.[columns.indexOf("namespace")] || card?.query.namespace;
+		const namespace = card && inventoryCardRowNamespace(card, target.row, route);
 		if (
 			!client ||
 			!context ||
 			!status ||
 			!boundScope ||
 			!card ||
-			!card.query.routeId ||
-			!isOriginPoolRoute(consoleInventoryRoute(card.query.routeId)) ||
+			route?.reader?.kind !== "collection" ||
+			route.reader.path !== target.resourceType ||
 			target.context !== boundScope ||
 			target.tenant !== card.tenant ||
 			target.name !== name ||
@@ -5329,8 +5337,10 @@ export class AgentSession {
 			!namespace ||
 			!isInventoryObjectName(name)
 		)
-			throw new InventoryReadError("This origin pool belongs to an unavailable inventory or context.");
+			throw new InventoryReadError("This resource belongs to an unavailable inventory or context.");
 		const execution = captureNextContextExecution(this.settings);
+		if (!route.reader.modes.includes(execution.delegatedTenant ? "managed_support" : "direct"))
+			throw new InventoryReadError("This resource is unavailable in the active access mode.");
 		const secrets = Object.entries(execution.environment)
 			.filter(([key]) => key === "XCSH_API_TOKEN" || execution.sensitiveKeys.includes(key))
 			.map(([, value]) => value);
@@ -5341,21 +5351,27 @@ export class AgentSession {
 				inventoryScope(current) !== boundScope ||
 				!this.getInventoryCard(card.id)
 			)
-				throw new InventoryReadError("The origin pool context has changed.");
+				throw new InventoryReadError("The resource context has changed.");
 		};
 		checkCurrent();
 		signal.throwIfAborted();
 		const verified = await client.readNamespace(namespace, signal);
 		checkCurrent();
-		if (!verified) throw new InventoryReadError("XC could not verify the origin pool namespace.");
-		return readOriginPoolChildren(
+		if (!verified) throw new InventoryReadError("XC could not verify the resource namespace.");
+		signal.throwIfAborted();
+		return readInventoryResourceDocument(
 			client,
+			route,
 			name,
-			namespace,
-			{ tenant: card.tenant, tenantId: execution.delegatedTenant?.tenantId ?? verified.tenantId, secrets },
+			{
+				namespace,
+				tenant: card.tenant,
+				tenantId: execution.delegatedTenant?.tenantId ?? verified.tenantId,
+				secrets,
+			},
+			new Map(columns.map((column, index) => [column, row?.[index] ?? null])),
 			checkCurrent,
 			signal,
-			row?.[columns.indexOf("port")] ?? undefined,
 			consoleContext(execution),
 		);
 	}

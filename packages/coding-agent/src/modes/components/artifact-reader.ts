@@ -414,7 +414,7 @@ export class ArtifactReader implements Focusable {
 		try {
 			document = await load(controller.signal);
 		} catch {
-			document = { markdown: "XC could not read the child objects in the active context." };
+			document = { markdown: "XC could not read the resource details in the active context." };
 		}
 		this.#sync();
 		if (controller.signal.aborted || tab.request !== controller || this.#scope !== scope || !this.#tabs.includes(tab))
