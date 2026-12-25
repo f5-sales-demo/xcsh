@@ -9,7 +9,10 @@ import { isInventoryObjectName } from "./http-load-balancer-inventory";
 import type { XCSHApiClient } from "./xcsh-api-client";
 import { isNamespaceName } from "./xcsh-namespace";
 
-type Client = Pick<XCSHApiClient, "readOriginPoolInventoryObject" | "readOriginPoolChildCollection">;
+type Client = Pick<
+	XCSHApiClient,
+	"readOriginPoolInventoryObject" | "readOriginPoolChildCollection" | "readGuidanceObject"
+>;
 type Kind = "endpoints" | "clusters";
 type Child = { kind: Kind; name: string; uid: string };
 type Pool = { name: string; uid: string; namespace: string };
@@ -46,6 +49,7 @@ function projectText(secrets: readonly string[]) {
 
 type Value = string | undefined;
 type Detail = { spec: Fields; status: unknown };
+type CheckSettings = readonly (readonly [string, Value])[];
 
 function table(headers: readonly string[], rows: readonly (readonly Value[])[]): string {
 	const row = (cells: readonly Value[]) => `| ${cells.map(cell => cell || "—").join(" | ")} |`;
@@ -185,11 +189,51 @@ export async function readOriginPoolChildren(
 			configuredChecks.set(endpoint, checks);
 		}
 	}
-	const statuses = siblings.flatMap(child => {
-		const detail = details.get(child);
-		if (!detail) return [];
-		return reportedStatus(child, detail, readText, siblings.length, scope, configuredChecks.get(child)) ?? [];
-	});
+	const settings = new Map<string, Promise<CheckSettings | undefined>>();
+	const settingsSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+	const loadSettings = (key: string) => {
+		const prior = settings.get(key);
+		if (prior) return prior;
+		if (settings.size >= readConcurrency || settingsSignal.aborted) return;
+		const [checkNamespace, check] = key.includes("/") ? key.split("/") : [namespace, key];
+		if (!checkNamespace || !isNamespaceName(checkNamespace) || !isInventoryObjectName(check)) return;
+		const next = client
+			.readGuidanceObject(`/api/config/namespaces/${checkNamespace}/healthchecks/${check}`, settingsSignal)
+			.then(response => {
+				const object = scopedInventoryItem(response.body, { ...scope, namespace: checkNamespace });
+				const spec = apiFields(object?.item.spec);
+				if (
+					response.status !== 200 ||
+					response.invalidBody ||
+					object?.name !== check ||
+					object.metadata?.namespace !== checkNamespace ||
+					!spec
+				)
+					return;
+				return probeSettings(spec, readText);
+			})
+			.catch(() => undefined);
+		settings.set(key, next);
+		return next;
+	};
+	const statuses = (
+		await Promise.all(
+			siblings.map(child => {
+				const detail = details.get(child);
+				if (!detail) return undefined;
+				return reportedStatus(
+					child,
+					detail,
+					readText,
+					siblings.length,
+					scope,
+					configuredChecks.get(child),
+					loadSettings,
+				);
+			}),
+		)
+	).filter((status): status is string => Boolean(status));
+	available();
 	return join([
 		"## Child objects",
 		readText(namespace) ?? "",
@@ -243,19 +287,60 @@ function endpointSettings(spec: Fields, text: ReturnType<typeof projectText>, in
 	]);
 }
 
+function probeSettings(spec: Fields, text: ReturnType<typeof projectText>): CheckSettings {
+	const http = apiFields(spec.http_health_check);
+	const path = typeof http?.path === "string" ? http.path.split(/[?#]/, 1)[0] : undefined;
+	const request = path?.startsWith("/") && !path.startsWith("//") ? text(path) : undefined;
+	const statuses = Array.isArray(http?.expected_status_codes)
+		? http.expected_status_codes.filter(
+				(value): value is string => typeof value === "string" && /^[1-5]\d{2}(?:-[1-5]\d{2})?$/.test(value),
+			)
+		: [];
+	const seconds = (value: unknown) =>
+		typeof value === "number" && value > 0 && Number.isFinite(value) ? `${value} s` : undefined;
+	return [
+		[
+			"Probe",
+			http
+				? request
+					? `HTTP GET ${request}`
+					: "HTTP GET"
+				: apiFields(spec.tcp_health_check)
+					? "TCP"
+					: apiFields(spec.udp_icmp_health_check)
+						? "UDP/ICMP"
+						: undefined,
+		],
+		["Response timeout", seconds(spec.timeout)],
+		["Interval", seconds(spec.interval)],
+		["Expected HTTP status", [...new Set(statuses)].join(", ")],
+	];
+}
+
+function failureDetails(check: Fields, text: ReturnType<typeof projectText>) {
+	const reason = text(check.health_status_failure_reason);
+	const detail =
+		check.health_status_failure_details === "health_check_timed_out"
+			? "Health check timed out"
+			: text(check.health_status_failure_details);
+	if (detail && reason?.toLowerCase() === detail.toLowerCase()) return detail;
+	return [reason, detail].filter(Boolean).join(" · ") || undefined;
+}
+
 function checkResult(value: string | undefined) {
 	if (value === "Healthy" || value === "Up") return "Passing";
 	if (value === "Unhealthy" || value === "Down") return "Failing";
 	return value;
 }
 
-function reportedStatus(
+async function reportedStatus(
 	child: Child,
 	{ spec, status }: Detail,
 	text: ReturnType<typeof projectText>,
 	childCount: number,
 	scope: InventorySubject,
 	configuredChecks: ReadonlySet<string> = new Set(),
+	loadSettings: (key: string) => Promise<CheckSettings | undefined> | undefined,
 ) {
 	const reports = objectList(status);
 	if (!reports.length) return;
@@ -315,7 +400,7 @@ function reportedStatus(
 				checks.push({
 					name,
 					result,
-					reason: result === "Passing" ? undefined : text(check.health_status_failure_reason),
+					reason: result === "Passing" ? undefined : failureDetails(check, text),
 				});
 			}
 			const site = text(version.site);
@@ -349,8 +434,16 @@ function reportedStatus(
 	const statusLimit = `Site status is limited to the first ${siteLimit} entries.`;
 	if (!hasReportedValue) return limited ? join([heading, statusLimit]) : undefined;
 
+	const failingChecks = new Set(
+		rows.flatMap(row =>
+			row.site && !row.stale ? row.checks.flatMap(check => (check.result === "Failing" ? [check.name] : [])) : [],
+		),
+	);
+	const settings = new Map(
+		await Promise.all([...failingChecks].map(async name => [name, await loadSettings(name)] as const)),
+	);
 	const checkReport =
-		child.kind === "endpoints" ? healthChecksBySite(rows, configuredChecks, text, limited) : undefined;
+		child.kind === "endpoints" ? healthChecksBySite(rows, configuredChecks, text, limited, settings) : undefined;
 	if (checkReport && rows.every(row => row.overviewCovered)) {
 		for (const row of rows) row.fields[0] = undefined;
 	}
@@ -413,6 +506,7 @@ function healthChecksBySite(
 	configured: ReadonlySet<string>,
 	text: ReturnType<typeof projectText>,
 	limited: boolean,
+	settings: ReadonlyMap<string, CheckSettings | undefined>,
 ) {
 	const sites = new Map<string, SiteStatus[]>();
 	const checks = new Set(configured);
@@ -455,7 +549,11 @@ function healthChecksBySite(
 				a.label.localeCompare(b.label) ||
 				a.reason.localeCompare(b.reason),
 		);
-		const hasReason = ordered.some(group => group.reason);
+		const failureReasons = new Set(ordered.flatMap(group => (group.label === "Failing" ? [group.reason] : [])));
+		const commonFailure = failureReasons.size === 1 ? [...failureReasons][0] : undefined;
+		const showReason = (group: (typeof ordered)[number]) =>
+			group.label !== "Failing" || !commonFailure ? group.reason : "";
+		const hasReason = ordered.some(showReason);
 		const uniform = ordered.length === 1 && !limited && rows.every(row => row.site);
 		listsSites ||= !uniform;
 		const counts = new Map<string, number>();
@@ -471,12 +569,13 @@ function healthChecksBySite(
 		return join([
 			`##### ${text(name)}`,
 			summary,
+			valuesTable([["Reported failure", commonFailure], ...(settings.get(name) ?? [])], "Diagnostic", "Value"),
 			table(
 				["Result", "Sites", ...(hasReason ? ["Details"] : [])],
 				ordered.map(group => [
 					uniform ? `${group.label} (${group.sites.length})` : group.label,
 					uniform ? "All reporting sites" : group.sites.sort().join(", "),
-					...(hasReason ? [group.reason] : []),
+					...(hasReason ? [showReason(group)] : []),
 				]),
 			),
 		]);

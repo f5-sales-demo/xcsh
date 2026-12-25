@@ -36,6 +36,8 @@ function fixture({
 	clusterStatus = [] as unknown[],
 	emptyEndpointStatus = false,
 	emptyClusters = false,
+	allPassing = false,
+	checkSettingsDenied = false,
 } = {}) {
 	const gets: string[] = [];
 	const client = new XCSHApiClient({
@@ -94,6 +96,18 @@ function fixture({
 							clusterStatus,
 						),
 					);
+				case "healthchecks/example-check":
+					if (checkSettingsDenied) return new Response(null, { status: 403 });
+					return Response.json(
+						named("example-check", "example-check-uid", {
+							http_health_check: {
+								path: "/ready?sample=fixture-query-value",
+								expected_status_codes: ["200", "300-399"],
+							},
+							timeout: 3,
+							interval: 15,
+						}),
+					);
 				case "endpoints/example-endpoint":
 					return Response.json(
 						named(
@@ -109,14 +123,19 @@ function fixture({
 											ver_status: ["example-site", "example-site-b", "example-site-c"].map(
 												(site, index) => ({
 													site,
-													health_status: { "example-check-uid": index < 2 ? "HEALTH_UP" : "HEALTH_DOWN" },
+													health_status: {
+														"example-check-uid": allPassing || index < 2 ? "HEALTH_UP" : "HEALTH_DOWN",
+													},
 													discovered_ip: { ipv4: { addr: "192.0.2.4" } },
 													discovered_port: 443,
 													health_check_details: [
 														{
 															health_check: { name: "example-check" },
-															health_status: index < 2 ? "HEALTH_UP" : "HEALTH_DOWN",
-															health_status_failure_reason: index < 2 ? "" : "fixture-token",
+															health_status: allPassing || index < 2 ? "HEALTH_UP" : "HEALTH_DOWN",
+															health_status_failure_reason:
+																allPassing || index < 2 ? "" : "fixture-token",
+															health_status_failure_details:
+																allPassing || index < 2 ? "" : "health_check_timed_out",
 														},
 													],
 												}),
@@ -161,6 +180,12 @@ test("renders verified children, configuration and site status together", async 
 	expect(report).toContain("| Failing | example-site-c |");
 	expect(report.match(/example-site-c/g)).toHaveLength(1);
 	expect(report).toContain("example-check");
+	expect(report.match(/Health check timed out/g)).toHaveLength(1);
+	expect(report).toContain("| Probe | HTTP GET /ready |");
+	expect(report).toContain("| Response timeout | 3 s |");
+	expect(report).toContain("| Interval | 15 s |");
+	expect(report).toContain("| Expected HTTP status | 200, 300-399 |");
+	expect(report).not.toContain("fixture-query-value");
 	expect(report).not.toContain("fixture-token");
 	expect(report).not.toContain("example-other-endpoint");
 	expect(report).not.toContain("example-old-endpoint");
@@ -171,6 +196,7 @@ test("renders verified children, configuration and site status together", async 
 		"clusters",
 		"endpoints/example-endpoint",
 		"clusters/example-cluster",
+		"healthchecks/example-check",
 	]);
 });
 
@@ -263,4 +289,20 @@ test("keeps a Cluster status section with a reported condition", async () => {
 	expect(report).toContain("Operational Installed");
 	expect(report).not.toMatch(/\n#### Endpoint\n/);
 	expect(report).not.toContain("Site unavailable");
+});
+
+test("shows reported failure evidence when check settings are unavailable", async () => {
+	const { read } = fixture({ checkSettingsDenied: true });
+	const report = await read();
+	expect(report).toContain("Health check timed out");
+	expect(report).toContain("1 failing · 2 passing");
+	expect(report).not.toContain("Response timeout");
+});
+
+test("reads probe settings only for a currently failing check", async () => {
+	const { gets, read } = fixture({ allPassing: true });
+	const report = await read();
+	expect(report).toContain("Passing (3)");
+	expect(report).not.toContain("Diagnostic");
+	expect(gets.some(path => path.startsWith("healthchecks/"))).toBeFalse();
 });
