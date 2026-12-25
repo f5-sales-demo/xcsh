@@ -144,8 +144,10 @@ export async function runDashboardPluginSetup(
 	progress: (message: string) => void,
 	runner?: SetupStepRunner,
 	probeOnly = false,
+	contributionsReloaded = false,
 ): Promise<PluginReadinessStatus> {
-	await ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
+	if (!contributionsReloaded)
+		await ctx.refreshSlashCommandState(undefined, { reloadExtensions: true, requiredPluginPath: plugin.installPath });
 	signal.throwIfAborted();
 	if (!supportsHost(plugin)) return { state: "unavailable", reason: "unsupported_host" };
 	const handle = setupHandle(ctx, plugin);

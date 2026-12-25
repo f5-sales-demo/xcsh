@@ -216,11 +216,18 @@ describe("interactive marketplace refresh surfaces", () => {
 		const { home, source } = makeEnvironment();
 		const result = await runScript(
 			`${ADD_MARKETPLACE}
-			import { registerLocales } from "@f5-sales-demo/pi-utils";
+			import { getProjectDir, pathIsWithin, registerLocales } from "@f5-sales-demo/pi-utils";
+			import { discoverAndLoadExtensions } from "./src/extensibility/extensions/loader";
 			import { locales } from "./src/locales/index";
 			import { PluginDashboard } from "./src/modes/components/plugins/plugin-dashboard";
 			registerLocales(locales);
-			const dashboard = await PluginDashboard.create(process.cwd(), 40, "discover");
+			const dashboard = await PluginDashboard.create(getProjectDir(), 40, "all");
+			dashboard.onReloadContributions = async upgraded => {
+				if (!upgraded?.installPath) return;
+				const { errors } = await discoverAndLoadExtensions([], getProjectDir());
+				const error = errors.find(item => pathIsWithin(upgraded.installPath, item.path));
+				if (error) throw new Error(error.error);
+			};
 			const render = () => Bun.stripANSI(dashboard.render(100).join("\\n"));
 			const waitFor = async text => {
 				for (let i = 0; i < 300; i++) {
@@ -245,23 +252,27 @@ describe("interactive marketplace refresh surfaces", () => {
 			await waitFor("Disable completed.");
 			installed = await manager.listInstalledPlugins();
 			if (installed[0]?.entries[0]?.enabled !== false) throw new Error("Disable did not persist");
-			key("\\r"); await waitFor("Enable plugin"); key("\\x1b");
+			key("\\r"); await waitFor("Enable plugin"); key("\\r"); await waitFor("Enable completed.");
 			const catalogPath = process.env.TEST_MARKETPLACE_SOURCE + "/.xcsh-plugin/marketplace.json";
 			const catalog = await Bun.file(catalogPath).json();
 			catalog.plugins[0].version = "2.0.0";
 			await Bun.write(catalogPath, JSON.stringify(catalog));
 			key("\\x12"); await waitFor("Plugin information is up to date.");
-			key("\\r"); await waitFor("Upgrade plugin");
-			key("\\x1b[B"); key("\\x1b[B"); key("\\r");
+			await waitFor("Enter: Upgrade plugin");
+			key("\\r");
 			await waitFor("Upgrade completed.");
 			installed = await manager.listInstalledPlugins();
 			if (installed[0]?.entries[0]?.version !== "2.0.0") throw new Error("Upgrade did not persist");
-			if (installed[0]?.entries[0]?.enabled !== false) throw new Error("Upgrade changed the enabled state");
+			if (installed[0]?.effectiveEnabled !== true) throw new Error("Upgrade changed the enabled state");
+			if (render().includes("Enter: Upgrade plugin")) throw new Error("Upgrade action remained after upgrade");
+			if (render().includes("Contribution reload failed")) throw new Error("Content-only plugin failed to reload");
+			key("\\x1b[A");
+			await waitFor("Enter: Uninstall from user scope");
 			key("\\r");
-			if (render().includes("Upgrade plugin")) throw new Error("Upgrade action remained after upgrade");
-			key("\\x1b[B"); key("\\x1b[B"); key("\\r");
 			await waitFor("Removal completed.");
 			if ((await manager.listInstalledPlugins()).length !== 0) throw new Error("Removal did not persist");
+			key("\\x1b");
+			key("hello-plugin");
 			await waitFor("Enter: Install");
 		`,
 			home,
@@ -313,7 +324,7 @@ describe("interactive marketplace refresh surfaces", () => {
 			 import { locales } from "./src/locales/index";
 			 import { PluginDashboard } from "./src/modes/components/plugins/plugin-dashboard";
 			 registerLocales(locales);
-			 const dashboard = await PluginDashboard.create(process.cwd(), 30, "discover");
+			 const dashboard = await PluginDashboard.create(process.cwd(), 30, "all");
 			 const render = () => Bun.stripANSI(dashboard.render(100).join("\\n"));
 			 const waitFor = async text => {
 			   for (let i = 0; i < 300; i++) {
@@ -430,7 +441,7 @@ describe("interactive marketplace refresh surfaces", () => {
 				   await executeBuiltinSlashCommand("/plugins discover test-marketplace", { ctx, handleBackgroundCommand() {} });
 				   if (!statuses.some(value => value.includes("hello-plugin@2.0.0"))) throw new Error(JSON.stringify(statuses));`
 					: `import { PluginDashboard } from "./src/modes/components/plugins/plugin-dashboard";
-				   const dashboard = await PluginDashboard.create(process.cwd(), 24, "discover");
+				   const dashboard = await PluginDashboard.create(process.cwd(), 24, "all");
 				   const render = () => Bun.stripANSI(dashboard.render(80).join("\\n"));
 				   for (let i = 0; i < 300 && !render().includes("Plugin information is up to date."); i++) await Bun.sleep(10);
 				   if (!render().includes("Plugin information is up to date.")) throw new Error(render());
@@ -488,17 +499,23 @@ describe("interactive marketplace refresh surfaces", () => {
 		const result = await runScript(
 			`import { registerLocales } from "@f5-sales-demo/pi-utils";
 			 import { locales } from "./src/locales/index";
-			 import { executeBuiltinSlashCommand } from "./src/slash-commands/builtin-registry";
+			 import { BUILTIN_SLASH_COMMAND_DEFS, completeSubcommands, executeBuiltinSlashCommand } from "./src/slash-commands/builtin-registry";
 			 registerLocales(locales);
+				 const { subcommands } = BUILTIN_SLASH_COMMAND_DEFS.find(command => command.name === "plugins");
+				 for (const name of ["install", "uninstall"]) {
+				   if (completeSubcommands(subcommands, name)[0].unselectedEnter !== "submit-typed" ||
+				       completeSubcommands(subcommands, name.slice(0, -1))[0].unselectedEnter)
+				     throw new Error("Only the exact subcommand should submit on Enter: " + name);
+				 }
 				 const opens = [];
 				 const reports = [];
 				 const ctx = { sessionManager: { getCwd: () => process.cwd() }, editor: { setText() {} },
-				   showPluginDashboard(tab) { opens.push(tab ?? "all"); }, showStatus(message) { reports.push(message); } };
+				   showPluginDashboard(tab) { opens.push(tab ?? "installed"); }, showStatus(message) { reports.push(message); } };
 				 await executeBuiltinSlashCommand("/plugins", { ctx, handleBackgroundCommand() {} });
 				 await executeBuiltinSlashCommand("/plugins list", { ctx, handleBackgroundCommand() {} });
 				 await executeBuiltinSlashCommand("/plugins install", { ctx, handleBackgroundCommand() {} });
 				 await executeBuiltinSlashCommand("/plugins uninstall", { ctx, handleBackgroundCommand() {} });
-				 if (JSON.stringify(opens) !== JSON.stringify(["all", "all", "all"]) || reports.length !== 1)
+				 if (JSON.stringify(opens) !== JSON.stringify(["installed", "all", "installed"]) || reports.length !== 1)
 				   throw new Error("dashboard routes were not used: " + JSON.stringify(opens));`,
 			home,
 			source,
@@ -506,7 +523,7 @@ describe("interactive marketplace refresh surfaces", () => {
 		if (result.code !== 0) throw new Error(result.stderr || result.stdout);
 	}, 60_000);
 
-	it("reviews and upgrades both scopes through the production dashboard and installer", async () => {
+	it("upgrades both scopes through the production dashboard and installer", async () => {
 		const { home, source } = makeEnvironment();
 		const result = await runScript(
 			`
@@ -548,7 +565,7 @@ describe("interactive marketplace refresh surfaces", () => {
 
 			 let reloads = 0;
 			 let checkedAfterReload = false;
-			 const dashboard = await PluginDashboard.create(cwd, 32, "updates", async plugin => {
+			 const dashboard = await PluginDashboard.create(cwd, 32, "installed", async plugin => {
 			   if (plugin.id === hello && plugin.scope === "project" && plugin.version === "2.0.0")
 			     checkedAfterReload = reloads === 1;
 			   return { state: reloads ? "setup_required" : "ready" };
@@ -564,14 +581,9 @@ describe("interactive marketplace refresh surfaces", () => {
 			   }
 			   throw new Error("Missing " + label + " in " + render());
 			 }
-			 await waitFor("Upgrade all plugins");
-			 dashboard.handleInput("\\r");
-			 const review = await waitFor("Enter: Upgrade all");
-			 for (const label of ["first-plugin", "hello-plugin", "user scope", "project scope", "1.0.0 → 2.0.0", "Upgrade dependency"])
-			   if (!review.includes(label)) throw new Error("Incomplete review: " + review);
-			 dashboard.handleInput("\\x1b");
-			 if ((await scoped.checkForUpdates()).length !== 3) throw new Error("cancel changed installations");
-			 dashboard.handleInput("\\r");
+			 await waitFor("3 installations · user, project");
+			 dashboard.handleInput("\\x1b[A");
+			 dashboard.handleInput("\\x1b[A");
 			 await waitFor("Enter: Upgrade all");
 			 dashboard.handleInput("\\r");
 			 dashboard.handleInput("\\r");
@@ -583,7 +595,7 @@ describe("interactive marketplace refresh surfaces", () => {
 			   installed.find(p => p.id === hello && p.scope === "user")?.effectiveEnabled !== false)
 			   throw new Error("Scoped state was lost: " + JSON.stringify(installed));
 			 dashboard.handleInput("\\x1b");
-			 await waitFor("Installed plugins are up to date.");
+			 await waitFor("0 installations");
 			`,
 			home,
 			source,
@@ -626,7 +638,7 @@ describe("interactive marketplace refresh surfaces", () => {
 			 await Bun.write(catalogPath, JSON.stringify(catalog));
 			 await Bun.write(offlinePath, JSON.stringify(offline));
 
-			 const dashboard = await PluginDashboard.create(process.cwd(), 32, "updates");
+			 const dashboard = await PluginDashboard.create(process.cwd(), 32, "installed");
 			 let reloads = 0;
 			 dashboard.onReloadContributions = async () => { reloads++; };
 			 async function waitFor(label) {
@@ -638,7 +650,8 @@ describe("interactive marketplace refresh surfaces", () => {
 			   throw new Error("Missing " + label + " in " + Bun.stripANSI(dashboard.render(100).join("\n")));
 			 }
 			 await waitFor("3 installations");
-			 dashboard.handleInput("\r");
+			 dashboard.handleInput("\x1b[A");
+			 dashboard.handleInput("\x1b[A");
 			 await waitFor("Enter: Upgrade all");
 			 base.source = "./plugins/hello-plugin/.";
 			 await Bun.write(catalogPath, JSON.stringify(catalog));
@@ -647,10 +660,6 @@ describe("interactive marketplace refresh surfaces", () => {
 			 if (reloads || (await manager.checkForUpdates()).length !== 3)
 			   throw new Error("a changed source allowed writes before the whole batch was revalidated");
 
-			 dashboard.handleInput("\r");
-			 await waitFor("Enter: Upgrade all");
-			 later.version = "2.0.0";
-			 await Bun.write(catalogPath, JSON.stringify(catalog));
 			 await rename(offlineSource, offlineSource + "-unavailable");
 			 dashboard.handleInput("\r");
 			 const results = await waitFor("Plugin upgrade results");
@@ -659,11 +668,12 @@ describe("interactive marketplace refresh surfaces", () => {
 			   if (!results.replace(/[│|]/g, "").replace(/\s+/g, " ").includes(label)) throw new Error("Missing " + label + ": " + results);
 			 if (reloads !== 1) throw new Error("expected one contribution reload");
 			 dashboard.handleInput("\x1b");
-			 await waitFor("3 installations");
+			 await waitFor("2 installations");
+			 await waitFor("Enter: Upgrade all");
 			 dashboard.handleInput("\r");
-			 const retry = await waitFor("Enter: Upgrade all");
-			 if (!retry.includes("later-plugin") || retry.includes("hello-plugin@test-marketplace"))
-			   throw new Error("Retry did not review the remaining updates: " + retry);
+			 const retry = await waitFor("Plugin upgrade results");
+			 if (!retry.includes("broken-plugin") || retry.includes("hello-plugin@test-marketplace"))
+			   throw new Error("Retry did not use the remaining updates: " + retry);
 			`,
 			home,
 			source,

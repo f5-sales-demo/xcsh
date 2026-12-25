@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { padding, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
+import type { DashboardPlugin, PluginDashboardState, PluginTabId } from "../src/modes/components/plugins/types";
 
 const sourceRoot = resolve(process.argv[2] ?? new URL("../../..", import.meta.url).pathname);
 const outputRoot = resolve(process.argv[3] ?? "/tmp/xcsh-plugin-manager-evidence");
@@ -18,7 +19,7 @@ const themeModule = await load("modes/theme/theme.ts");
 const { getThemeByName, setThemeInstance, setSymbolPreset } = themeModule;
 registerLocales(locales);
 
-const fixturePlugins = [
+const fixturePlugins: (DashboardPlugin & { prerequisites?: unknown })[] = [
 	{
 		id: "source-control@test-marketplace",
 		name: "source-control",
@@ -92,19 +93,17 @@ const fixturePlugins = [
 	},
 ];
 
-function state(activeTab: "installed" | "recommended" | "discover" | "updates") {
-	const tabs = [
-		{ id: "installed", label: "Installed", count: 2 },
+function state(activeTab: PluginTabId): PluginDashboardState {
+	const tabs: PluginDashboardState["tabs"] = [
+		{ id: "installed", label: "Installed Plugins", count: 2 },
 		{ id: "recommended", label: "Recommended", count: 2 },
-		{ id: "discover", label: "Discover", count: 2 },
-		{ id: "updates", label: "Updates", count: 1 },
+		{ id: "all", label: "All", count: 4 },
 	];
 	const activeTabIndex = tabs.findIndex(tab => tab.id === activeTab);
 	const visible = fixturePlugins.filter(plugin => {
 		if (activeTab === "installed") return plugin.installed;
 		if (activeTab === "recommended") return plugin.recommended && !plugin.installed;
-		if (activeTab === "updates") return plugin.hasUpdate;
-		return !plugin.installed;
+		return true;
 	});
 	return {
 		tabs,
@@ -114,7 +113,6 @@ function state(activeTab: "installed" | "recommended" | "discover" | "updates") 
 		searchFiltered: visible,
 		searchQuery: "",
 		selectedIndex: 0,
-		scrollOffset: 0,
 		notice: null,
 		loading: false,
 		loadError: null,
@@ -125,13 +123,11 @@ async function renderBefore(columns: number, rows: number): Promise<Record<strin
 	const theme = themeModule.theme;
 	const { PluginListPane } = await load("modes/components/plugins/plugin-list-pane.ts");
 	const { PluginInspectorPane } = await load("modes/components/plugins/plugin-inspector-pane.ts");
-	const current = state("discover");
+	const available = fixturePlugins.filter(plugin => !plugin.installed);
 	const leftWidth = Math.floor(columns * 0.5);
 	const rightWidth = columns - leftWidth - 3;
-	const left = new PluginListPane(current.searchFiltered, 0, 0, "", Math.max(5, rows - 14), "discover").render(
-		leftWidth,
-	);
-	const right = new PluginInspectorPane(current.searchFiltered[0]).render(rightWidth);
+	const left = new PluginListPane(available, 0, 0, "", Math.max(5, rows - 14), "discover").render(leftWidth);
+	const right = new PluginInspectorPane(available[0]).render(rightWidth);
 	const separator = theme.fg("dim", ` ${theme.boxSharp.vertical} `);
 	const body = Array.from({ length: Math.min(rows - 8, Math.max(left.length, right.length)) }, (_, index) => {
 		const leftLine = truncateToWidth(left[index] ?? "", leftWidth);
@@ -155,64 +151,46 @@ async function renderBefore(columns: number, rows: number): Promise<Record<strin
 
 async function renderAfter(columns: number, rows: number): Promise<Record<string, string[]>> {
 	const { PluginDashboard } = await load("modes/components/plugins/plugin-dashboard.ts");
-	const make = (tab: "installed" | "recommended" | "discover" | "updates", operations = {}) =>
+	const make = (tab: PluginTabId, operations = {}) =>
 		PluginDashboard.createForTest(structuredClone(state(tab)), { rows: () => rows, operations });
-	const browse = make("discover");
+	const browse = make("installed");
 	const screens: Record<string, string[]> = { browse: browse.render(columns) };
-	browse.handleInput("\r");
+	browse.handleInput("\x1bOQ");
 	screens.details = browse.render(columns);
-	browse.handleInput("\r");
-	screens.installation = browse.render(columns);
 
 	const installed = make("installed");
-	installed.handleInput("\r");
-	installed.handleInput("\x1b[B");
-	installed.handleInput("\x1b[B");
-	installed.handleInput("\r");
+	installed.handleInput("\x1b[A");
 	screens.removal = installed.render(columns);
-	const current = make("installed");
-	current.handleInput("\r");
-	screens.installed = current.render(columns);
-	const update = make("updates");
-	update.handleInput("\r");
-	screens["update-details"] = update.render(columns);
+	const update = make("installed");
 	update.handleInput("\x1b[B");
-	update.handleInput("\x1b[B");
-	update.handleInput("\r");
 	screens.update = update.render(columns);
+	update.handleInput("\x1bOQ");
+	screens["update-details"] = update.render(columns);
 
 	for (const operation of ["install", "upgrade", "remove"] as const) {
 		for (const outcome of ["progress", "success", "failure"] as const) {
-			const data = structuredClone(
-				state(operation === "install" ? "discover" : operation === "upgrade" ? "updates" : "installed"),
-			);
-			const target = data.searchFiltered[0];
+			const data = structuredClone(state(operation === "install" ? "all" : "installed"));
+			const index = operation === "install" ? 2 : operation === "upgrade" ? 1 : 0;
+			data.selectedIndex = index;
+			let plugins = data.allPlugins;
 			const dashboard = PluginDashboard.createForTest(data, {
 				rows: () => rows,
 				operations: {
-					load: async () => data.allPlugins,
+					load: async () => plugins,
 					[operation]: async () => {
 						if (outcome === "progress") await new Promise(() => {});
 						if (outcome === "failure") throw new Error("Fixture storage is unavailable");
-						if (operation === "install") Object.assign(target, { installed: true, enabled: true, scope: "user" });
-						if (operation === "upgrade")
-							Object.assign(target, {
-								version: target.updateVersion,
-								hasUpdate: false,
-								updateVersion: undefined,
-							});
-						if (operation === "remove")
-							Object.assign(target, { installed: false, enabled: false, scope: undefined });
+						plugins = plugins.flatMap((target, itemIndex) => {
+							if (itemIndex !== index) return [target];
+							if (operation === "remove") return [];
+							if (operation === "install")
+								return [{ ...target, installed: true, enabled: true, scope: "user", version: "1.8.0" }];
+							return [{ ...target, version: target.updateVersion, hasUpdate: false, updateVersion: undefined }];
+						});
 					},
 				},
 			});
-			dashboard.handleInput("\r");
-			if (operation !== "install") {
-				dashboard.handleInput("\x1b[B");
-				dashboard.handleInput("\x1b[B");
-			}
-			dashboard.handleInput("\r");
-			dashboard.handleInput("\x1b[B");
+			if (operation === "remove") dashboard.handleInput("\x1b[A");
 			dashboard.handleInput("\r");
 			await Bun.sleep(0);
 			screens[`${operation}-${outcome}`] = dashboard.render(columns);
@@ -222,10 +200,11 @@ async function renderAfter(columns: number, rows: number): Promise<Record<string
 	const bulk = make("recommended");
 	bulk.handleInput("\x1b[B");
 	bulk.handleInput("\x1b[B");
+	bulk.handleInput("\x1b[B");
 	bulk.handleInput("\r");
 	screens.bulk = bulk.render(columns);
 
-	const failure = make("discover", {
+	const failure = make("installed", {
 		refresh: async () => {
 			throw new Error("test marketplace is offline");
 		},
@@ -327,7 +306,10 @@ for (const themeName of ["xcsh-dark", "xcsh-light"])
 			for (const [screen, lines] of Object.entries(screens)) {
 				const name = `${screen}-${columns}x${rows}-${themeName}-${symbols}`;
 				if (stage === "after") {
-					if (lines.length > rows || lines.some(line => visibleWidth(line) !== Math.min(columns, 100)))
+					if (
+						lines.length > rows ||
+						lines.some(line => visibleWidth(line) !== visibleWidth(lines[0]!) || visibleWidth(line) > columns)
+					)
 						throw new Error(`Invalid frame dimensions: ${name}`);
 					const text = Bun.stripANSI(lines.join("\n"));
 					if (!screen.endsWith("progress") && !text.includes("Esc: "))

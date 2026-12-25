@@ -1,5 +1,7 @@
 import type { PluginManager } from "../../../extensibility/plugins/manager";
 import { type MarketplaceManager, resolvePluginDependencyPlan } from "../../../extensibility/plugins/marketplace";
+import { snapshotPluginUpgrade } from "../../../extensibility/plugins/marketplace/batch-upgrade";
+import { isPluginVersionNewer } from "../../../extensibility/plugins/marketplace/manager";
 import { readInstalledLifecycle } from "../../../extensibility/plugins/marketplace/runtime";
 import type { InstalledPluginSummary, MarketplacePluginEntry } from "../../../extensibility/plugins/marketplace/types";
 import type { DashboardPlugin, PluginDashboardState, PluginTab, PluginTabId } from "./types";
@@ -9,24 +11,24 @@ export { normalizePluginDisplayName } from "./utils";
 import { t } from "@f5-sales-demo/pi-utils";
 import { normalizePluginDisplayName } from "./utils";
 
-function npmToDashboard(npm: { name: string; version: string; enabled: boolean }): DashboardPlugin {
+function npmToDashboard(npm: { name: string; version: string; enabled: boolean; path: string }): DashboardPlugin {
 	return {
 		id: `npm:${npm.name}`,
 		name: normalizePluginDisplayName(npm.name),
 		source: "npm",
 		version: npm.version,
+		installPath: npm.path,
 		installed: true,
 		enabled: npm.enabled !== false,
 		hasUpdate: false,
 	};
 }
 
-function installedToDashboard(summary: InstalledPluginSummary, updateMap: Map<string, string>): DashboardPlugin {
+function installedToDashboard(summary: InstalledPluginSummary): DashboardPlugin {
 	const entry = summary.entries[0];
 	const atIdx = summary.id.lastIndexOf("@");
 	const name = atIdx > 0 ? summary.id.slice(0, atIdx) : summary.id;
 	const marketplace = atIdx > 0 ? summary.id.slice(atIdx + 1) : undefined;
-	const updateVersion = updateMap.get(`${summary.id}:${summary.scope}`);
 
 	return {
 		id: summary.id,
@@ -36,11 +38,11 @@ function installedToDashboard(summary: InstalledPluginSummary, updateMap: Map<st
 		scope: summary.scope,
 		version: entry?.version,
 		installPath: entry?.installPath,
+		installedEntries: summary.entries,
 		installed: true,
 		enabled: summary.effectiveEnabled ?? entry?.enabled !== false,
 		shadowedBy: summary.shadowedBy,
-		hasUpdate: !!updateVersion,
-		updateVersion,
+		hasUpdate: false,
 	};
 }
 
@@ -85,16 +87,10 @@ function catalogToDashboard(
 }
 
 export async function loadAllPlugins(mgr: MarketplaceManager, npmMgr: PluginManager): Promise<DashboardPlugin[]> {
-	const [npmPlugins, installedSummaries, updates] = await Promise.all([
+	const [npmPlugins, installedSummaries] = await Promise.all([
 		npmMgr.list().catch(() => []),
 		mgr.listInstalledPlugins().catch(() => []),
-		mgr.checkForUpdates().catch(() => []),
 	]);
-
-	const updateMap = new Map<string, string>();
-	for (const u of updates) {
-		updateMap.set(`${u.pluginId}:${u.scope}`, u.to);
-	}
 
 	const plugins: DashboardPlugin[] = [];
 
@@ -105,7 +101,7 @@ export async function loadAllPlugins(mgr: MarketplaceManager, npmMgr: PluginMana
 	const installedIds = new Set<string>();
 	for (const plugin of await Promise.all(
 		installedSummaries.map(async summary => {
-			const installed = installedToDashboard(summary, updateMap);
+			const installed = installedToDashboard(summary);
 			installed.lifecycle = await readInstalledLifecycle(summary);
 			return installed;
 		}),
@@ -116,9 +112,11 @@ export async function loadAllPlugins(mgr: MarketplaceManager, npmMgr: PluginMana
 
 	const marketplaces = await mgr.listMarketplaces().catch(() => []);
 	for (const mkt of marketplaces) {
-		const available = await mgr.listAvailablePlugins(mkt.name).catch(() => []);
-		for (const entry of available) {
-			const catalog = catalogToDashboard(entry, mkt.name, available);
+		if (!mkt.enabled) continue;
+		const snapshot = await mgr.readMarketplaceCatalog(mkt).catch(() => undefined);
+		if (!snapshot) continue;
+		for (const entry of snapshot.plugins) {
+			const catalog = catalogToDashboard(entry, mkt.name, snapshot.plugins);
 			const pluginId = `${entry.name}@${mkt.name}`;
 			if (installedIds.has(pluginId)) {
 				for (const existing of plugins.filter(p => p.source === "marketplace" && p.id === pluginId)) {
@@ -133,6 +131,12 @@ export async function loadAllPlugins(mgr: MarketplaceManager, npmMgr: PluginMana
 					existing.homepage = existing.homepage || entry.homepage;
 					existing.license = existing.license || entry.license;
 					existing.catalogVersion = entry.version;
+					if (existing.scope)
+						existing.catalogSnapshot = snapshotPluginUpgrade(mkt, snapshot, entry.name, existing.scope);
+					if (entry.version && existing.version && isPluginVersionNewer(entry.version, existing.version)) {
+						existing.hasUpdate = true;
+						existing.updateVersion = entry.version;
+					}
 					existing.dependencyPlan = catalog.dependencyPlan;
 					existing.dependencyPlanError = catalog.dependencyPlanError;
 				}
@@ -155,12 +159,10 @@ export async function loadAllPlugins(mgr: MarketplaceManager, npmMgr: PluginMana
 
 export function buildTabs(plugins: DashboardPlugin[]): PluginTab[] {
 	const recommendedCount = plugins.filter(p => !p.installed && p.recommended).length;
-	const updatesCount = plugins.filter(p => p.hasUpdate).length;
-
 	return [
-		{ id: "all", label: t("plugins.tabs.all"), count: plugins.length },
+		{ id: "installed", label: t("plugins.tabs.installed"), count: plugins.filter(p => p.installed).length },
 		{ id: "recommended", label: t("plugins.tabs.recommended"), count: recommendedCount },
-		{ id: "updates", label: t("plugins.tabs.updates"), count: updatesCount },
+		{ id: "all", label: t("plugins.tabs.all"), count: plugins.length },
 	];
 }
 
@@ -174,10 +176,6 @@ export function filterByTab(plugins: DashboardPlugin[], tabId: PluginTabId): Das
 			return plugins.filter(p => p.installed);
 		case "recommended":
 			return plugins.filter(p => !p.installed && p.recommended);
-		case "discover":
-			return plugins.filter(p => !p.installed);
-		case "updates":
-			return plugins.filter(p => p.hasUpdate);
 		default:
 			return plugins;
 	}
@@ -210,8 +208,8 @@ export async function createInitialState(
 ): Promise<PluginDashboardState> {
 	const allPlugins = await loadAllPlugins(mgr, npmMgr);
 	const tabs = buildTabs(allPlugins);
-	const activeTab = tabs[0] ?? { id: "all" as const, label: "All", count: 0 };
-	const tabFiltered = filterByTab(allPlugins, activeTab.id);
+	const activeTab = tabs[0];
+	const tabFiltered = filterByTab(allPlugins, activeTab?.id ?? "installed");
 
 	return {
 		tabs,
@@ -221,7 +219,6 @@ export async function createInitialState(
 		searchFiltered: tabFiltered,
 		searchQuery: "",
 		selectedIndex: 0,
-		scrollOffset: 0,
 		notice: null,
 		loading: false,
 		loadError: null,
@@ -238,13 +235,13 @@ export async function refreshState(
 		: undefined;
 	const allPlugins = await loadAllPlugins(mgr, npmMgr);
 	const tabs = buildTabs(allPlugins);
-	const prevTabId = state.tabs[state.activeTabIndex]?.id ?? "all";
+	const prevTabId = state.tabs[state.activeTabIndex]?.id ?? "installed";
 	const nextTabIndex = Math.max(
 		0,
 		tabs.findIndex(t => t.id === prevTabId),
 	);
 	const activeTab = tabs[nextTabIndex] ?? tabs[0];
-	const tabFiltered = filterByTab(allPlugins, activeTab?.id ?? "all");
+	const tabFiltered = filterByTab(allPlugins, activeTab?.id ?? "installed");
 	const searchFiltered = applySearch(tabFiltered, state.searchQuery);
 
 	const nextState = {
@@ -264,7 +261,6 @@ export async function refreshState(
 	}
 	if (searchFiltered.length === 0) {
 		nextState.selectedIndex = 0;
-		nextState.scrollOffset = 0;
 	} else {
 		nextState.selectedIndex = Math.max(0, Math.min(nextState.selectedIndex, searchFiltered.length - 1));
 	}

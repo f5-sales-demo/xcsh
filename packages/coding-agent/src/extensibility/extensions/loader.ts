@@ -722,7 +722,12 @@ export async function discoverAndLoadExtensions(
 				let declarationPath = canonicalPath;
 				if (extensions === undefined) {
 					const packagePath = path.join(rootPath, "package.json");
-					const pkg = await Bun.file(packagePath).json();
+					const pkg = await Bun.file(packagePath)
+						.json()
+						.catch(error => {
+							// Content-only marketplace plugins may ship only a canonical manifest.
+							if (!isEnoent(error)) throw error;
+						});
 					extensions = pkg?.xcsh?.extensions ?? pkg?.pi?.extensions;
 					declarationPath = packagePath;
 				}
