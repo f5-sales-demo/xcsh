@@ -51,13 +51,15 @@ import { attachRecoveryFailure } from "../utils/recovery";
 import { adaptSchemaForStrict } from "../utils/schema";
 import { ToolCallArgumentsStream } from "../utils/streaming-json";
 import {
-	abliterationError,
+	AbliterationImageBudget,
 	abliterationFailure,
 	abliterationFetch,
 	abliterationReasoning,
 	abliterationSessionHeaders,
 	assertAbliterationModel,
+	isAbliterationImageLimitError,
 	isAbliterationRoute,
+	recordAbliterationFailure,
 } from "./abliteration";
 import { type AnthropicAuthentication, resolveAnthropicAuthentication } from "./anthropic-authentication";
 import {
@@ -660,12 +662,15 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 			const baseUrl =
 				resolveAnthropicBaseUrl(model, options?.apiKey ?? getEnvApiKey(model.provider) ?? "") ??
 				"https://api.anthropic.com";
-			let params = buildParams(model, baseUrl, context, options);
+			const imageBudget = abliteration ? new AbliterationImageBudget(model.api, context.messages) : undefined;
+			let params = buildParams(model, baseUrl, context, options, imageBudget);
+			if (imageBudget) output.imageOmissions = imageBudget.project(params);
 			const replacementPayload = await options?.onPayload?.(params, model);
 			if (replacementPayload !== undefined) {
 				params = replacementPayload as typeof params;
 			}
 			normalizeAnthropicCompactionParams(params);
+			imageBudget?.validate(params);
 			const threadState = abliteration ? undefined : getAnthropicThreadState(model, baseUrl, options ?? {});
 			let requestParams = threadState?.prepare(params) ?? params;
 			rawRequestDump = {
@@ -1168,6 +1173,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 					break;
 				} catch (streamError) {
 					const streamFailure = activeAbortTracker.getLocalAbortReason() ?? streamError;
+					if (abliteration && isAbliterationImageLimitError(streamFailure)) throw streamFailure;
 					if (
 						streamFailure instanceof Anthropic.APIConnectionTimeoutError &&
 						streamFailure.message.endsWith("(streamIdleTimeout)")
@@ -1232,13 +1238,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 			output.errorMessage =
 				firstEventTimeoutError?.message ?? (abliteration ? "" : await finalizeErrorMessage(error, rawRequestDump));
 			output.errorMessage = rewriteCopilotAuthError(output.errorMessage, error, model.provider);
-			if (abliteration) {
-				const failure = abliterationError(error);
-				output.providerFailureCode = failure.code;
-				output.errorMessage =
-					firstEventTimeoutError?.message ??
-					(output.stopReason === "aborted" ? "Request was aborted" : failure.message);
-			}
+			if (abliteration) recordAbliterationFailure(output, error, firstEventTimeoutError?.message);
 			if (model.provider === "anthropic") {
 				output.errorMessage = rewriteAnthropicPermanentError(output.errorMessage);
 			}
@@ -1688,6 +1688,7 @@ function buildParams(
 	baseUrl: string,
 	context: Context,
 	options?: AnthropicOptions,
+	imageBudget?: AbliterationImageBudget,
 ): MessageCreateParamsStreaming {
 	const abliteration = isAbliterationRoute(model.provider);
 	const initialTools = [...(context.tools ?? [])];
@@ -1742,6 +1743,7 @@ function buildParams(
 				? { ...model, baseUrl }
 				: { ...model, baseUrl, compat: { ...model.compat, supportsMidConvoToolChanges: false } },
 			initialTools,
+			imageBudget,
 		),
 		max_tokens: options?.maxTokens ?? (options?.anthropicCompaction ? model.maxTokens : (model.maxTokens / 3) | 0),
 		stream: true,
@@ -1844,15 +1846,10 @@ export async function countAbliterationMessageTokens(
 	assertAbliterationModel(model);
 	const apiKey = options?.apiKey ?? getEnvApiKey(model.provider);
 	if (!apiKey) throw new Error("Abliteration requires reauthentication. Run /login abliteration.");
-	const {
-		model: id,
-		messages,
-		system,
-		tools,
-		tool_choice,
-		thinking,
-		output_config,
-	} = buildParams(model, model.baseUrl, context, options);
+	const imageBudget = new AbliterationImageBudget(model.api, context.messages);
+	const params = buildParams(model, model.baseUrl, context, options, imageBudget);
+	imageBudget.project(params);
+	const { model: id, messages, system, tools, tool_choice, thinking, output_config } = params;
 	const timeout = AbortSignal.timeout(options?.timeoutMs ?? 30_000);
 	const response = await abliterationFetch(options?.fetch)(
 		`${model.baseUrl.replace(/\/$/, "")}/v1/messages/count_tokens`,
@@ -1889,6 +1886,7 @@ export function convertAnthropicMessages(
 	messages: Message[],
 	model: Model<"anthropic-messages">,
 	initialTools: Tool[] = [],
+	imageBudget?: AbliterationImageBudget,
 ): MessageParam[] {
 	const params: MessageParam[] = [];
 	const definedTools = new Set(initialTools.map(tool => tool.name));
@@ -2003,6 +2001,7 @@ export function convertAnthropicMessages(
 					return true;
 				});
 				if (filteredBlocks.length === 0) continue;
+				imageBudget?.markPromptContent(msg, filteredBlocks);
 				params.push({
 					role: "user",
 					content: filteredBlocks,

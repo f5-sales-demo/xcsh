@@ -541,6 +541,8 @@ export interface AssistantMessage {
 		systemPromptChanged: boolean;
 	};
 	providerThinkingLevel?: string;
+	/** Image blocks omitted from this request by the provider’s count limit. */
+	imageOmissions?: { total: number; currentPrompt: number };
 	role: "assistant";
 	content: (TextContent | ThinkingContent | RedactedThinkingContent | ToolCall)[];
 	api: Api;

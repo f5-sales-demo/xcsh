@@ -12,6 +12,22 @@ beforeAll(async () => {
 afterAll(() => _resetSettingsForTest());
 
 describe("AssistantMessageComponent outcomes", () => {
+	it("renders the same reply when image omission metadata is present", () => {
+		const message = {
+			role: "assistant",
+			provider: "abliteration-messages",
+			content: [{ type: "text", text: "Finished reply" }],
+			stopReason: "stop",
+		} as AssistantMessage;
+		const expected = new AssistantMessageComponent(message).render(80);
+		const component = new AssistantMessageComponent();
+		for (const currentPrompt of [0, 2]) {
+			component.updateContent({ ...message, imageOmissions: { total: 2, currentPrompt } });
+			expect(component.render(80)).toEqual(expected);
+		}
+		expect(component.transcriptCopyText).toBe("Finished reply");
+	});
+
 	it.each([
 		["a word", "B", "_RESPONSE_BEGIN"],
 		["a sentence", "The quick brown fox", " jumps over the fence."],
