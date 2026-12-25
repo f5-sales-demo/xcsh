@@ -68,10 +68,10 @@ class ConversationInputReadyTest(unittest.TestCase):
         start = len(terminal.raw)
 
         def wait(predicate, label):
-            self.assertEqual(label, "conversation-input")
-            self.assertFalse(predicate())
+            assert label == "conversation-input"
+            assert not predicate()
             terminal.raw += "new viewport\x1b[?2004h"
-            self.assertTrue(predicate())
+            assert predicate()
 
         terminal.wait.side_effect = wait
         wait_for_input(terminal, start=start)
@@ -109,9 +109,9 @@ class ScriptedInventoryClassifierTest(unittest.TestCase):
         delta = next(
             value["delta"] for name, value in events if name == "content_block_delta"
         )
-        self.assertEqual(block["type"], "tool_use")
-        self.assertEqual(block["name"], call.name)
-        self.assertEqual(json.loads(delta["partial_json"]), call.arguments)
+        assert block["type"] == "tool_use"
+        assert block["name"] == call.name
+        assert json.loads(delta["partial_json"]) == call.arguments
 
     def test_helper_response_is_json_and_preserves_the_scripted_agent_turn(self):
         for system in (self.classifier, [{"type": "text", "text": self.classifier}]):
@@ -126,9 +126,9 @@ class ScriptedInventoryClassifierTest(unittest.TestCase):
                     for name, value in events
                     if name == "content_block_delta"
                 )
-                self.assertEqual(delta["type"], "text_delta")
-                self.assertEqual(json.loads(delta["text"]), {"action": "other"})
-                self.assertIs(fixture.turn, turn)
+                assert delta["type"] == "text_delta"
+                assert json.loads(delta["text"]) == {"action": "other"}
+                assert fixture.turn is turn
                 self.assert_scripted_tool(
                     fixture.provider_response(
                         self.request("General agent", turn.prompt, [turn.calls[0].name])
