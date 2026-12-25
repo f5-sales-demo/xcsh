@@ -57,14 +57,18 @@ type Detail = { spec: Fields; status: unknown; label: string };
 type CheckSettings = { label: string; fields: ValueRows };
 type ReportedStatus = { fields: ValueRows; diagnostics: string };
 
-function table(headers: readonly string[], rows: readonly (readonly Value[])[]): string {
+function table(headers: readonly string[] | undefined, rows: readonly (readonly Value[])[]): string {
+	const labels = headers ?? rows[0]?.map(() => "");
+	if (!labels?.length) return "";
 	const row = (cells: readonly Value[]) => `| ${cells.map(cell => cell || "—").join(" | ")} |`;
-	return [row(headers), row(headers.map(() => "---")), ...rows.map(row)].join("\n");
+	return [`| ${labels.join(" | ")} |`, row(labels.map(() => "---")), ...rows.map(row)].join("\n");
 }
 
-function valuesTable(fields: ValueRows, first = "Field") {
-	const populated = fields.filter(([, value]) => value);
-	return populated.length ? table([first, "Value"], populated) : "";
+function valuesTable(fields: ValueRows) {
+	return table(
+		undefined,
+		fields.filter(([, value]) => value),
+	);
 }
 
 const join = (parts: readonly string[]) => parts.filter(Boolean).join("\n\n");
@@ -579,7 +583,6 @@ function healthChecksBySite(
 				a.label.localeCompare(b.label) ||
 				a.reason.localeCompare(b.reason),
 		);
-		const hasInlineFailure = ordered.some(group => group.label === "Failing" && group.reason);
 		const showReason = (group: (typeof ordered)[number]) => (group.label === "Failing" ? "" : group.reason);
 		const hasReason = ordered.some(showReason);
 		const uniform = ordered.length === 1 && !limited && rows.every(row => row.site);
@@ -598,9 +601,9 @@ function healthChecksBySite(
 		return join([
 			`##### ${settings.get(name)?.label ?? text(name)}`,
 			summary,
-			valuesTable(settings.get(name)?.fields ?? [], "Setting"),
+			valuesTable(settings.get(name)?.fields ?? []),
 			table(
-				["Result", hasInlineFailure ? "Sites and failure" : "Sites", ...(hasReason ? ["Details"] : [])],
+				undefined,
 				ordered.map(group => {
 					const sites = useSharedSites ? "All reporting sites" : group.sites.sort().join(", ");
 					return [

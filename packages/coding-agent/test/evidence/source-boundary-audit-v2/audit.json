@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "94a40f49d686f8c53f185c5f304f4cc77fb77eb8",
-  "fingerprint": "103e311717d969d8ff9f6b775135b43ac51ffbd346ba8e5d9d74de0965e600cd",
+  "revision": "5bb2dc219a04193662aac07a5fff3b6d5719152f",
+  "fingerprint": "26bc813c96d7b41caf71aaad91fc4818ba1ac02bef366f1ee0c88d61eafca1db",
   "counts": {
     "total": 292,
     "components": 129,
@@ -852,6 +852,7 @@
         "packages/tui/test/fullscreen-overlay.test.ts",
         "packages/tui/test/issue-2045-repro.test.ts",
         "packages/tui/test/markdown-media.test.ts",
+        "packages/tui/test/markdown.test.ts",
         "packages/tui/test/notifications.test.ts",
         "packages/tui/test/overlay-scroll.test.ts",
         "packages/tui/test/render-regressions.test.ts",
@@ -4564,7 +4565,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "16d27d03332ea53b6bc89cf23bdc171578a61179390fb6b1a50898d5d688d031",
+      "sha256": "4ad0fb86c7714483cad1925dcdacfd74efab53ca5b646fcbbc81fe69d8a6def5",
       "exports": [
         "ArtifactReader",
         "resolveArtifactDesktop"
@@ -18553,7 +18554,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "c4dc1ef83bde8cb482dc8ae11e6bd2babfe330af0e171828af53f3f9fab0779d",
+      "sha256": "c706d5df1930a8d57eb0ef71db40d66108c5ff29f9ffef9162e08115bf03a88e",
       "exports": [
         "DefaultTextStyle",
         "Markdown",
@@ -18779,7 +18780,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "b0d3298ec117fde908bd8f85e8cfe905d0b97452fc67df31a1fd69b9341c7e98",
+      "sha256": "88d5965b5fd54244e36eaeca93134ae2835f18cbc71fb028092ba59090559e30",
       "exports": [
         "PaintedTableCell",
         "PaintedTableRows",

@@ -286,7 +286,7 @@ test("renders a live resource report as one document and dismisses it on a conte
 		readResource: async () => {
 			reads++;
 			return {
-				markdown: `## Child objects\n\n### Endpoints\n\n| Field | Value |\n| --- | --- |\n| Endpoint | [example-endpoint](<${endpointUrl}>) |\n| Port | 443 |\n\n### Clusters\n\n| Field | Value |\n| --- | --- |\n| Cluster | [unverified](https://example.org/unverified) |\n| Algorithm | Round robin |`,
+				markdown: `## Child objects\n\n### Endpoints\n\n|  |  |\n| --- | --- |\n| Endpoint | [example-endpoint](<${endpointUrl}>) |\n| Port | 443 |\n| Algorithm | Round robin |\n\n| Clusters |\n| --- |\n| [unverified](https://example.org/unverified) |`,
 				consoleLinks: new Set([endpointUrl]),
 			};
 		},
@@ -324,6 +324,8 @@ test("renders a live resource report as one document and dismisses it on a conte
 		expect(frame).toContain("Clusters");
 		expect(frame).toContain("443");
 		expect(frame).toContain("Round robin");
+		expect(frame).toMatch(/┌[─┬]+┐ *\n│ Endpoint /u);
+		expect(frame).toMatch(/┌─+┐ *\n│ Clusters /u);
 	}
 	const click = (label: string) => {
 		const lines = paint(150).split("\n");

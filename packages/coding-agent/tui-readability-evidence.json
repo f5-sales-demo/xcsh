@@ -132,14 +132,14 @@
       "8ef3a7fb"
     ],
     "packages/coding-agent/src/modes/components/artifact-reader.ts": [
-      "16d27d03",
-      "332ea53b",
-      "6bc89cf2",
-      "3bdc1715",
-      "78a61179",
-      "390fb6b1",
-      "a50898d5",
-      "d688d031"
+      "4ad0fb86",
+      "c7714483",
+      "cad1925d",
+      "cdacfd74",
+      "efab53ca",
+      "5b646fcb",
+      "bc81fe69",
+      "d8a6def5"
     ],
     "packages/coding-agent/src/modes/components/async-question.ts": [
       "4647e72d",
@@ -852,14 +852,14 @@
       "d18e313e"
     ],
     "packages/tui/src/components/markdown.ts": [
-      "c4dc1ef8",
-      "3bde8cb4",
-      "82dc8ae1",
-      "1e6bd2ba",
-      "bfe330af",
-      "0e171828",
-      "af53f3f9",
-      "fab0779d"
+      "c706d5df",
+      "1930a8d5",
+      "7eb0ef71",
+      "db40d661",
+      "08c5ff29",
+      "f9ffef91",
+      "62e08115",
+      "bf03a88e"
     ],
     "packages/tui/src/components/select-list.ts": [
       "83673445",
@@ -1271,19 +1271,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 579,
+      "line": 580,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 581,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 592,
+      "line": 582,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -1295,7 +1289,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 740,
+      "line": 594,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
+      "line": 741,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -3221,7 +3221,7 @@
     },
     {
       "file": "packages/tui/src/components/markdown.ts",
-      "line": 847,
+      "line": 851,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },

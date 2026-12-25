@@ -429,6 +429,7 @@ export class ArtifactReader implements Focusable {
 		tab.text = document
 			? new Markdown(text, 0, 0, getMarkdownTheme(), undefined, {
 					interactiveLink: href => consoleLinks?.has(href) === true,
+					omitEmptyTableHeaders: true,
 				})
 			: undefined;
 		if (this.#active === tab) this.#clearControls();

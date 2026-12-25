@@ -40,6 +40,19 @@ describe("Markdown heading presentation", () => {
 	});
 });
 
+test("omits empty table headers when requested and preserves labeled headers", () => {
+	const source = "|  |  |\n| --- | --- |\n| Port | 443 |\n\n| Clusters |\n| --- |\n| example |";
+	const output = new Markdown(source, 0, 0, defaultMarkdownTheme, undefined, { omitEmptyTableHeaders: true });
+	const wide = output.render(48).map(Bun.stripANSI).join("\n");
+	expect(wide).toMatch(/\+[+-]+\+ *\n\| Port /);
+	expect(wide).toMatch(/\+-+\+ *\n\| Clusters /);
+	const narrow = output.render(10).map(Bun.stripANSI);
+	expect(narrow[0]?.trim()).toBe("Port");
+	expect(narrow[1]?.trim()).toBe("443");
+	const standard = new Markdown(source, 0, 0, defaultMarkdownTheme).render(48).map(Bun.stripANSI).join("\n");
+	expect(standard).toMatch(/\+[+-]+\+ *\n\| +\| +\|/);
+});
+
 describe("Code block presentation", () => {
 	it("renders styled code without visible language context without decorative Markdown fences", () => {
 		const source = "```sh\nsf data query --query 'SELECT Id FROM Account'\n```";

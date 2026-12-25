@@ -211,7 +211,9 @@ test("renders verified children, configuration and site status together", async 
 	expect(report.match(/example-site-c/g)).toHaveLength(1);
 	expect(report).toContain("example-check");
 	expect(report.match(/Health check timed out/g)).toHaveLength(1);
-	expect(report).toContain("| Setting | Value |\n| --- | --- |\n| Probe | HTTP GET /ready |");
+	expect(report).toContain("|  |  |\n| --- | --- |\n| Probe | HTTP GET /ready |");
+	expect(report).toContain("|  |  |\n| --- | --- |\n| Failing |");
+	expect(report).not.toMatch(/\| (?:Field \| Value|Setting \| Value|Result \| Sites)/);
 	expect(report).toContain("| Response timeout | 3 s |");
 	expect(report).toContain("| Interval | 15 s |");
 	expect(report).toContain("| Expected HTTP status | 200, 300-399 |");
@@ -329,7 +331,7 @@ test("keeps a Cluster status section with a reported condition", async () => {
 	});
 	const report = await read();
 	expect(report).toContain(
-		"### Clusters\n\n| Field | Value |\n| --- | --- |\n| Name | example-cluster |\n| Conditions | Operational Installed |",
+		"### Clusters\n\n|  |  |\n| --- | --- |\n| Name | example-cluster |\n| Conditions | Operational Installed |",
 	);
 	expect(report).not.toContain("### Reported status");
 	expect(report).not.toContain("Site unavailable");
