@@ -51,9 +51,12 @@ const timestampColumn = (id: string) =>
 
 const isoTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
+function timestampTime(timestamp: string): number {
+	return isoTimestamp.test(timestamp) ? Date.parse(timestamp) : NaN;
+}
+
 function formatTableTimestamp(timestamp: string): string {
-	if (!isoTimestamp.test(timestamp)) return timestamp;
-	const time = Date.parse(timestamp);
+	const time = timestampTime(timestamp);
 	return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 16).replace("T", "-") : timestamp;
 }
 
@@ -116,6 +119,34 @@ interface TableColumn {
 	id: string;
 	index: number;
 	timestamp: boolean;
+	latestOf?: readonly [number, number];
+}
+
+function tableColumns(ids: readonly string[]): TableColumn[] {
+	const columns = ids.map((id, index): TableColumn => ({ id, index, timestamp: timestampColumn(id) }));
+	const created = ids.findIndex(id => id === "createdAt" || id === "system_metadata.creation_timestamp");
+	const modified = ids.findIndex(id => id === "modifiedAt" || id === "system_metadata.modification_timestamp");
+	if (created < 0 || modified < 0) return columns;
+	const first = Math.min(created, modified);
+	columns[first] = { ...columns[first]!, timestamp: true, latestOf: [created, modified] };
+	columns.splice(Math.max(created, modified), 1);
+	return columns;
+}
+
+function tableCell(row: InventoryCard["rows"][number] | undefined, column: TableColumn): string | null | undefined {
+	if (!column.latestOf) return row?.[column.index];
+	let latest: string | undefined;
+	let latestTime = -Infinity;
+	for (const index of column.latestOf) {
+		const candidate = row?.[index]?.trim();
+		if (!candidate) continue;
+		const time = timestampTime(candidate);
+		if (time > latestTime) {
+			latest = candidate;
+			latestTime = time;
+		}
+	}
+	return latest;
 }
 
 export class InventoryCardComponent implements Component {
@@ -147,9 +178,7 @@ export class InventoryCardComponent implements Component {
 				query.namespaceScope === "all" &&
 				(!query.routeId || consoleInventoryRoute(query.routeId)?.scope.kind === "namespace");
 			const showNamespaceColumn = !grouped && !query.namespace;
-			const columns = query.columns
-				.map((id, index) => ({ id, index, timestamp: timestampColumn(id) }))
-				.filter(({ id }) => showNamespaceColumn || !isNamespaceColumn(id));
+			const columns = tableColumns(query.columns).filter(({ id }) => showNamespaceColumn || !isNamespaceColumn(id));
 			const groups = grouped ? rowsByNamespace(card) : [["", card.rows.map((_, index) => index)] as const];
 			for (const [namespace, rows] of groups) {
 				lines.push("");
@@ -157,10 +186,10 @@ export class InventoryCardComponent implements Component {
 					const link = consoleInventoryNamespaceLink(card.link, namespace);
 					lines.push(...renderHeading(namespace || "Namespace unavailable", width, link), "");
 				}
-				const populated = columns.filter(({ id, index }) => {
-					if (id === "disabled" || id === "metadata.disable")
-						return rows.some(row => card.rows[row]?.[index] === "true");
-					return rows.some(row => card.rows[row]?.[index]?.trim());
+				const populated = columns.filter(column => {
+					if (column.id === "disabled" || column.id === "metadata.disable")
+						return rows.some(row => tableCell(card.rows[row], column) === "true");
+					return rows.some(row => tableCell(card.rows[row], column)?.trim());
 				});
 				if (!populated.length) {
 					wrap("No table columns to display for this result.");
@@ -199,13 +228,13 @@ export class InventoryCardComponent implements Component {
 		}
 		const detailEndRows = new Map<number, number>();
 		const table = renderTable(
-			columns.map(({ id }) => cardColumnLabel(card, id)),
+			columns.map(column => (column.latestOf ? "Timestamp" : cardColumnLabel(card, column.id))),
 			rows.map((rowIndex, tableRow) =>
-				columns.map(({ index, timestamp }, column) => {
-					const text = value(card.rows[rowIndex]?.[index] ?? "");
+				columns.map((column, index) => {
+					const text = value(tableCell(card.rows[rowIndex], column) ?? "");
 					const disclosure = disclosures[tableRow];
-					if (column === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
-					return timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;
+					if (index === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
+					return column.timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;
 				}),
 			),
 			width,

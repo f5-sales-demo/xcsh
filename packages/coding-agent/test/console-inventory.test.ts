@@ -148,6 +148,15 @@ it("shows populated fields and omits the namespace column for a single namespace
 				modification_timestamp: "2030-01-02T11:34:59.123+08:00",
 			},
 		},
+		{
+			name: "gamma",
+			system_metadata: {
+				creation_timestamp: "2030-01-02T04:05:00Z",
+				modification_timestamp: "2030-01-02T11:59:00+08:00",
+			},
+		},
+		{ name: "delta", system_metadata: { creation_timestamp: "2030-01-02T02:02:00Z" } },
+		{ name: "epsilon", system_metadata: { modification_timestamp: "2030-01-02T05:55:00Z" } },
 	];
 	const results = (filters: typeof query.filters) =>
 		readConsoleCollection({ status: 200, body: { items } }, { ...query, filters }, { namespace: "demo" }, signal);
@@ -165,20 +174,26 @@ it("shows populated fields and omits the namespace column for a single namespace
 	const table = render(new InventoryCardComponent(card));
 	expect(table).not.toContain("Namespace");
 	expect(table).toContain("Disabled");
-	expect(table).toContain("Modification Timestamp");
+	expect(table).not.toContain("Created");
+	expect(table).not.toContain("Modification Timestamp");
 	const cells = (label: string) =>
 		table
 			.split("\n")
 			.find(line => line.split("│")[1]?.trim() === label)!
 			.split("│")
 			.map(cell => cell.trim());
-	const modifiedColumn = cells("Name").indexOf("Modification Timestamp");
-	expect(cells("alpha")[modifiedColumn]).toBe("—");
-	expect(cells("beta")[modifiedColumn]).toBe("2030-01-02-03:34");
+	const timestamp = cells("Name").indexOf("Timestamp");
+	expect(timestamp).toBeGreaterThan(0);
+	expect(cells("Name").filter(cell => cell === "Timestamp")).toHaveLength(1);
+	expect(cells("alpha")[timestamp]).toBe("—");
+	expect(cells("beta")[timestamp]).toBe("2030-01-02-03:34");
+	expect(cells("gamma")[timestamp]).toBe("2030-01-02-04:05");
+	expect(cells("delta")[timestamp]).toBe("2030-01-02-02:02");
+	expect(cells("epsilon")[timestamp]).toBe("2030-01-02-05:55");
 	expect(table).not.toContain("Unavailable");
 	expect(table).toMatch(/│ alpha\s*│[^\n]+│ false\s*│/);
 	expect(table).toMatch(/│ beta\s*│[^\n]+│ true\s*│/);
-	for (const value of ["Description", "A fixture pool", "Creator ID", "creator-a", "Created", "2030-01-02-03:04"])
+	for (const value of ["Description", "A fixture pool", "Creator ID", "creator-a", "Timestamp"])
 		expect(table).toContain(value);
 	expect(inventoryDetails(card)).toContain("Namespace: demo");
 	expect(inventoryDetails(card)).toContain("2030-01-02T11:04:05.123+08:00");
@@ -187,7 +202,7 @@ it("shows populated fields and omits the namespace column for a single namespace
 	expect(filtered).toContain("creator-a");
 	expect(filtered).not.toContain("Description");
 	expect(filtered).not.toContain("Created");
-	expect(filtered).not.toContain("Modification Timestamp");
+	expect(filtered).not.toContain("Timestamp");
 	expect(filtered).not.toContain("Disabled");
 
 	const selected = { ...card, query: { ...query, namespaceScope: "selected" as const } };

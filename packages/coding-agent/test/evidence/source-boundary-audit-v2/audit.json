@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "272bff09524333d4c812f10c742205e91988f252",
-  "fingerprint": "22346f63f6bdb331afe8b367901808174d71d66baf679d77e4e3bea98603ef47",
+  "revision": "5384e64a338c1df1cde63be4b3535fc06b4f281f",
+  "fingerprint": "f063e4cc167ae2d6651df048cc42cce5b968c329d4193d444ceec8e482c62292",
   "counts": {
     "total": 291,
     "components": 129,
@@ -6329,7 +6329,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "a244b546dc3f9c21fde42f0601923808b919392eda15b24e0b6625ebb1ef2936",
+      "sha256": "3f724a8e01d8bb217d51b3fe9b17eb196c783990e1e71a1977a27f18b2ab0e14",
       "exports": [
         "InventoryCardComponent",
         "inventoryDetails"
