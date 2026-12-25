@@ -202,7 +202,7 @@ export class InventoryCardComponent implements Component {
 			columns.map(({ id }) => cardColumnLabel(card, id)),
 			rows.map((rowIndex, tableRow) =>
 				columns.map(({ index, timestamp }, column) => {
-					const text = value(card.rows[rowIndex]?.[index]);
+					const text = value(card.rows[rowIndex]?.[index] ?? "");
 					const disclosure = disclosures[tableRow];
 					if (column === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
 					return timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;

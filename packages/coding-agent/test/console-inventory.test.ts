@@ -166,7 +166,16 @@ it("shows populated fields and omits the namespace column for a single namespace
 	expect(table).not.toContain("Namespace");
 	expect(table).toContain("Disabled");
 	expect(table).toContain("Modification Timestamp");
-	expect(table).toContain("2030-01-02-03:34");
+	const cells = (label: string) =>
+		table
+			.split("\n")
+			.find(line => line.split("│")[1]?.trim() === label)!
+			.split("│")
+			.map(cell => cell.trim());
+	const modifiedColumn = cells("Name").indexOf("Modification Timestamp");
+	expect(cells("alpha")[modifiedColumn]).toBe("—");
+	expect(cells("beta")[modifiedColumn]).toBe("2030-01-02-03:34");
+	expect(table).not.toContain("Unavailable");
 	expect(table).toMatch(/│ alpha\s*│[^\n]+│ false\s*│/);
 	expect(table).toMatch(/│ beta\s*│[^\n]+│ true\s*│/);
 	for (const value of ["Description", "A fixture pool", "Creator ID", "creator-a", "Created", "2030-01-02-03:04"])
