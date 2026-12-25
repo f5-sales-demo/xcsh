@@ -82,6 +82,7 @@ export const MachineProfileSchema = Type.Object(
 	},
 	{ additionalProperties: false },
 );
+export const MACHINE_PROFILE_FRESH_MS = 24 * 60 * 60 * 1000;
 export type MachineProfile = Static<typeof MachineProfileSchema>;
 function validate(value: unknown): void {
 	if (!Value.Check(MachineProfileSchema, value)) throw new Error("Invalid machine profile storage");
@@ -130,7 +131,7 @@ export class MachineProfileService {
 				profile.facts = { ...facts, "@context": "https://schema.org", "@type": "IndividualProduct" };
 				profile.collectedAt = new Date().toISOString();
 			},
-			undefined,
+			current.revision,
 			signal,
 			canCommit,
 		);

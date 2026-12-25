@@ -42,7 +42,6 @@ function dependencies(
 			summaries: [{ id: PLUGIN_SENTINEL, name: PLUGIN_SENTINEL, description: "test plugin" }],
 			cacheStatus: "completed",
 		}),
-		getEnvironmentInfo: async () => [{ label: "OS", value: "test" }],
 		resolveStartFolder: async () => ({ kind: "plain" }),
 		...overrides,
 	};
@@ -124,7 +123,6 @@ describe("system prompt preparation", () => {
 				}),
 				loadSkills: count({ skills: [], warnings: [] }),
 				loadPluginSummaries: count({ summaries: [], cacheStatus: "completed" as const }),
-				getEnvironmentInfo: count([]),
 				resolveStartFolder: count({ kind: "plain" } satisfies StartFolder),
 			}),
 		);
@@ -133,7 +131,7 @@ describe("system prompt preparation", () => {
 		const second = renderSystemPrompt(snapshot, { toolNames: ["read", "snapshot_tool"] });
 		expect(first).not.toContain("`snapshot_tool`");
 		expect(second).toContain("`snapshot_tool`");
-		expect(loads).toBe(7);
+		expect(loads).toBe(6);
 	});
 
 	test("rejects a shared snapshot when the effective cwd differs", async () => {
@@ -218,7 +216,6 @@ describe("session prompt snapshot lifecycle", () => {
 					cacheStatus: "completed" as const,
 					generation: getXcshPluginCacheGeneration(),
 				}),
-				getEnvironmentInfo: count([]),
 				resolveStartFolder: count({ kind: "plain" } satisfies StartFolder),
 			}),
 		);
@@ -250,7 +247,7 @@ describe("session prompt snapshot lifecycle", () => {
 			),
 		);
 		try {
-			expect(loads).toBe(7);
+			expect(loads).toBe(6);
 			for (const [index, { session }] of results.entries()) {
 				expect(session.systemPrompt).toContain(CONTEXT_SENTINEL);
 				expect(session.systemPrompt).toContain(AGENTS_SENTINEL);

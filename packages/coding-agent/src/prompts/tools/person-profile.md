@@ -5,3 +5,5 @@ Get before mutations and supply the returned revision. Update establishes only f
 Use standard Person fields where applicable. Other personal attributes use additionalProperty entries containing propertyID, optional name and value. Entries merge by propertyID with individual provenance and ownership. Forget individual entries with propertyIds; forgetting the whole additionalProperty field removes all entries.
 
 When forgetting a specific additionalProperty attribute, use propertyIds exclusively. Do not forget the whole additionalProperty field unless the user explicitly asks to forget all such attributes. Preserve other entries and future discovery of unrelated attributes.
+
+For a person-only question, use the canonical profile at `xcsh://user` or get. Answer with the requested stored facts and label observations and inferences. An empty profile has no saved personal facts. Project history and an authenticated account belong to separate questions. Use `xcsh://computer` for interaction-device facts and `xcsh://about` for xcsh build and model identity.

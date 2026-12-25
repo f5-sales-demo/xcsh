@@ -13,6 +13,7 @@ import { INVENTORY_TRANSCRIPT } from "../services/http-load-balancer-inventory";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import { finalAnswerText } from "../session/final-answer";
 import { inventoryCard } from "../session/http-load-balancer-inventory";
+import { localIdentityAnswer } from "../session/local-identity";
 import type { SessionHeader } from "../session/session-manager";
 import { IAM_TOOL } from "../session/xcsh-iam-intent";
 import { formatIamReportText } from "../tools/xcsh-iam-renderer";
@@ -206,6 +207,7 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 		});
 	}
 
+	let localIdentityAnswered = false;
 	// Always subscribe to enable session persistence via _handleAgentEvent
 	session.subscribe(event => {
 		if (event.type === "tool_execution_start") toolCalls++;
@@ -225,12 +227,19 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 				writeOutput(`${output}
 `);
 		}
+		const localAnswer = localIdentityAnswer(event);
+		if (localAnswer !== undefined) {
+			localIdentityAnswered = true;
+			if (mode === "text") writeOutput(`${localAnswer}\n`);
+		}
+
 		if (mode === "json") {
 			const line = buildJsonAgentEventLine(event);
 			if (line) writeOutput(line);
 		}
 	});
 	const sendPrompt = async (message: string, images?: ImageContent[]) => {
+		localIdentityAnswered = false;
 		const before = toolCalls;
 		const requireNextCall = () => {
 			if (session.model?.compat?.supportsToolChoice !== false) {
@@ -244,6 +253,7 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 			requireNextCall();
 		}
 		await session.prompt(message, { images });
+		if (localIdentityAnswered) return;
 		const submitted = session.state.messages.at(-1);
 		if (
 			submitted?.role === "custom" &&
@@ -274,6 +284,11 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 	// Send remaining messages
 	for (const message of messages) {
 		await sendPrompt(message);
+	}
+
+	if (localIdentityAnswered) {
+		await Promise.all(outputWrites);
+		return missingRequiredToolCall ? 1 : 0;
 	}
 
 	const state = session.state;

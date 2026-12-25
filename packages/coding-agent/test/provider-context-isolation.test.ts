@@ -53,7 +53,6 @@ async function capture(agentDir: string, cwd: string, manager = SessionManager.i
 		{
 			loadSystemPromptFiles: async () => null,
 			loadPluginSummaries: async () => ({ summaries: [], cacheStatus: "completed" }),
-			getEnvironmentInfo: async () => [],
 			resolveStartFolder: async () => ({ kind: "plain" }),
 		},
 	);

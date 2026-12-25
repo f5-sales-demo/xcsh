@@ -539,7 +539,9 @@ export class InputController {
 					))
 				)
 					return;
-				const block = extensionCommand ? undefined : this.ctx.getModelPromptBlock();
+				const localIdentity =
+					!inputImages?.length && !media.length && this.ctx.session.canAnswerIdentityLocally?.(text);
+				const block = extensionCommand || localIdentity ? undefined : this.ctx.getModelPromptBlock();
 				if (block) {
 					this.ctx.session.endAIAssistantCarryover();
 					this.ctx.ui.requestRender();

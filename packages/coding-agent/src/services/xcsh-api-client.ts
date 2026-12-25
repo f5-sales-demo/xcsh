@@ -3,6 +3,7 @@ import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 import { type InventoryCollectionOptions, inventoryCollectionPath } from "./console-inventory";
 import { type InventoryReadOptions, inventoryReadPath } from "./http-load-balancer-inventory";
+import { WHOAMI_PATH } from "./xcsh-api-paths";
 import { assertDelegatedRequest, type DelegatedTenant } from "./xcsh-delegated-access";
 import { isIamReadPath } from "./xcsh-iam-paths";
 
@@ -163,6 +164,11 @@ export class XCSHApiClient {
 			options,
 		);
 		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
+	}
+
+	/** WhoAmI identifies the authenticated principal on the bound API origin. */
+	readConnectedAccount(signal?: AbortSignal) {
+		return this.#jsonOnce(WHOAMI_PATH, "GET", undefined, signal, 64 * 1024, Math.min(5000, this.#timeoutMs));
 	}
 
 	/** Internal IAM inventory reads use exact Console API projections. */
