@@ -77,6 +77,10 @@ export async function collectCloudstatus(
 				allGroups = report.briefing.groups;
 				if (query && ["components", "search", "uptime"].includes(operation)) {
 					report.briefing.groups = findComponents(report.briefing.groups, query);
+					if (operation === "search") {
+						report.briefing.incidents = findNotices(report.briefing.incidents, query);
+						report.briefing.maintenance = findNotices(report.briefing.maintenance, query);
+					}
 				}
 			} catch {
 				report.warnings.push("Public Statuspage summary unavailable.");

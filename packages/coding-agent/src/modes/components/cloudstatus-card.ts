@@ -139,20 +139,33 @@ export class CloudstatusCardComponent implements Component {
 			const destination = link(url, title);
 			if (destination) lines.push(pad + destination);
 		};
-		const fold = (key: string, title: string, depth: number, contents: () => void, initiallyOpen = false) => {
+		const fold = (
+			key: string,
+			title: string,
+			depth: number,
+			contents: () => void,
+			options: { initiallyOpen?: boolean; status?: string } = {},
+		) => {
 			const pad = indent(depth);
-			const open = this.#open(key, initiallyOpen);
+			const open = this.#open(key, options.initiallyOpen);
 			const arrow = open ? theme.nav.collapse : theme.nav.expand;
-			const heading = truncateToWidth(`${arrow} ${title}`, width - pad.length);
+			const available = width - pad.length;
+			const status = options.status ? statusLabel(options.status) : "";
+			const statusWidth = visibleWidth(status);
+			const showStatus = statusWidth > 0 && available >= statusWidth + 12;
+			const heading = truncateToWidth(`${arrow} ${title}`, available - (showStatus ? statusWidth + 2 : 0));
+			const gap = showStatus ? " ".repeat(available - visibleWidth(heading) - statusWidth) : "";
+			const badge = showStatus ? gap + theme.fg(statusColor(options.status ?? ""), status) : "";
 			const control: TranscriptRowDisclosure = {
 				id: this.#key(key),
 				row: lines.length,
 				start: pad.length,
-				end: pad.length + visibleWidth(heading),
+				end: pad.length + visibleWidth(heading + badge),
 			};
 			this.rowDisclosures.push(control);
-			lines.push(pad + theme.fg("accent", heading));
+			lines.push(pad + theme.fg("accent", heading) + badge);
 			if (open) {
+				if (!showStatus && status) write(status, depth + 1, statusColor(options.status ?? ""));
 				contents();
 				control.detailEnd = lines.length - 1;
 			}
@@ -261,13 +274,19 @@ export class CloudstatusCardComponent implements Component {
 						}
 						for (const group of briefing.groups) {
 							const affected = group.members.filter(member => member.status !== "operational").length;
-							const status = [statusLabel(group.status), affected ? `${affected} affected` : ""]
-								.filter(Boolean)
-								.join(" · ");
-							fold(`group:${group.id}`, `${group.name} · ${status} · ${group.members.length}`, 1, () => {
-								if (group.description) write(group.description, 2, "muted");
-								for (const member of group.members) drawComponent(member, 2);
-							});
+							const count = affected
+								? `${affected} of ${group.members.length} affected`
+								: String(group.members.length);
+							fold(
+								`group:${group.id}`,
+								`${group.name} · ${count}`,
+								1,
+								() => {
+									if (group.description) write(group.description, 2, "muted");
+									for (const member of group.members) drawComponent(member, 2);
+								},
+								{ status: group.status },
+							);
 							if (!this.#open(`group:${group.id}`)) drawUptime(group, 1);
 						}
 						if (enrichment?.unmatched.length)
@@ -280,7 +299,7 @@ export class CloudstatusCardComponent implements Component {
 								},
 							);
 					},
-					operation === "uptime",
+					{ initiallyOpen: operation === "uptime" },
 				);
 			}
 			if (["briefing", "status", "incidents", "search"].includes(operation))
