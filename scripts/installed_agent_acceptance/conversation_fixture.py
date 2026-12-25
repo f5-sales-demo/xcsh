@@ -344,7 +344,7 @@ class ConversationFixture(Fixture):
 
     def observe_service(self, path: str, endpoint: str) -> tuple[int, Json] | None:
         """Answer quota, plugin and inventory reads from independent fixture facts."""
-        if self.case.family == "support" and path == SUPPORT_LIST:
+        if self.case.fault == "support-list" and path == SUPPORT_LIST:
             return 200, {
                 "items": [
                     {

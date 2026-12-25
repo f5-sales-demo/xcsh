@@ -68,6 +68,7 @@ class CardEvidence:
     outcome: str
     expanded: tuple[str, ...]
     hidden: tuple[str, ...] = ()
+    prepared_tool: str = ""
 
 
 @dataclass(frozen=True)
@@ -84,7 +85,11 @@ class Turn:
     control: str = ""
     files: dict[str, str | None] = field(default_factory=dict)
     interrupt: bool = False
-    prepared_tool: str = ""
+
+    @property
+    def prepared_tool(self) -> str:
+        """Name the tool whose card completes the turn."""
+        return self.card.prepared_tool if isinstance(self.card, CardEvidence) else ""
 
     @property
     def strict_mutation(self) -> bool:
@@ -183,7 +188,7 @@ def healthcheck_turns(namespace: str = "default") -> tuple[Turn, ...]:
 
 CASES = {
     "support-recent": Conversation(
-        "support",
+        "inspection",
         (
             Turn(
                 "Show me the most recent support tickets.",
@@ -195,10 +200,10 @@ CASES = {
                     ),
                 ),
                 (Exchange("GET", SUPPORT_LIST, 200),),
-                card=SUPPORT_SUBJECT,
-                prepared_tool="xcsh_support",
+                card=CardEvidence(SUPPORT_SUBJECT, (), prepared_tool="xcsh_support"),
             ),
         ),
+        fault="support-list",
     ),
     "healthcheck-lifecycle": Conversation(
         "configuration",

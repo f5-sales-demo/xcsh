@@ -326,7 +326,7 @@ import { ToolError } from "../tools/tool-errors";
 import { clampTimeout } from "../tools/tool-timeouts";
 import { guidanceExecutionScope, XC_GUIDANCE_NAME } from "../tools/xc-configuration-guidance";
 import { kPrepareOriginPoolPortReview, type XcshApiTool } from "../tools/xcsh-api";
-import { kPrepareLatestSupportReply, prepareSupportList, type XcshSupportTool } from "../tools/xcsh-support";
+import { kPrepareLatestSupportReply, kPrepareSupportList, type XcshSupportTool } from "../tools/xcsh-support";
 import { parseCommandArgs } from "../utils/command-args";
 import { type EditMode, resolveEditMode } from "../utils/edit-mode";
 import { resolveFileDisplayMode } from "../utils/file-display-mode";
@@ -5612,10 +5612,12 @@ export class AgentSession {
 		signal: AbortSignal | undefined,
 		onAdmission: () => void,
 	): Promise<boolean> {
-		const args = prepareSupportList(question);
 		const name = "xcsh_support";
-		const tool = args && this.getPreparedTool(name);
-		if (!tool) return false;
+		const tool = this.getPreparedTool(name) as
+			| (AgentTool & Partial<Pick<XcshSupportTool, typeof kPrepareSupportList>>)
+			| undefined;
+		const args = tool?.[kPrepareSupportList]?.(question);
+		if (!args) return false;
 		const sessionId = this.sessionId;
 		const context = this.contextService;
 		const controller = new AbortController();

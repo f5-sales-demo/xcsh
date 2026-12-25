@@ -44,6 +44,7 @@ from .conversation_fixture import (
     workspace_files,
 )
 from .conversation_review import (
+    check_answer,
     check_rejected_review,
     confirmed_absent_delete,
     mutation_receipt,
@@ -591,24 +592,7 @@ class ConversationRun:
             except AcceptanceError as error:
                 raise ToolOutcomeMismatchError from error
         self.check = "answer-content"
-        if turn.prepared_tool:
-            require(
-                messages[-1].get("preparedAnswerFor") == turn.prepared_tool
-                and not text_content(messages[-1]),
-                "the tool card did not complete the prepared turn",
-            )
-        else:
-            answer = text_content(messages[-1])
-            require(bool(answer.strip()) or turn.interrupt, "assistant reply is empty")
-            require(
-                matches(turn.outcome, answer),
-                "final answer did not establish the expected outcome",
-            )
-            facts = [matches(self.fixture.pattern(fact), answer) for fact in turn.facts]
-            if self.provider_diagnostic is not None:
-                self.provider_diagnostic["answerFactsMatched"] = facts
-            for position, fact in enumerate(turn.facts):
-                require(facts[position], f"final answer omitted evidence: {fact}")
+        check_answer(self.fixture, turn, messages[-1], self.provider_diagnostic)
         self.check = "service-requests"
         check_exchanges(
             turn,

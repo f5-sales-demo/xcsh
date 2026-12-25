@@ -44,6 +44,7 @@ describe("progressive context loading", () => {
 		manager = SessionManager.inMemory(),
 		toolNames?: string[],
 		excludedToolNames?: string[],
+		extensions: ExtensionFactory[] = [extension],
 	) {
 		const tempDir = path.join(os.tmpdir(), `xcsh-progressive-${Snowflake.next()}`);
 		tempDirs.push(tempDir);
@@ -58,7 +59,7 @@ describe("progressive context loading", () => {
 				experimentalSupportedTools: ["request_user_input_async"],
 			},
 			disableExtensionDiscovery: true,
-			extensions: [extension],
+			extensions,
 			skills: [],
 			contextFiles: [],
 			promptTemplates: [],
@@ -652,12 +653,17 @@ describe("progressive context loading", () => {
 			XCSH_NAMESPACE: "default",
 		};
 
-		async function supportSession(toolNames?: readonly string[], excludedToolNames?: readonly string[]) {
+		async function supportSession(
+			toolNames?: readonly string[],
+			excludedToolNames?: readonly string[],
+			extensions?: ExtensionFactory[],
+		) {
 			const { session } = await create(
 				"progressive",
 				SessionManager.inMemory(),
 				toolNames?.slice(),
 				excludedToolNames?.slice(),
+				extensions,
 			);
 			session.settings.set("bash.environment", environment);
 			session.settings.set("xcsh.contextAuthority", "context");
@@ -737,6 +743,31 @@ describe("progressive context loading", () => {
 				expect(session.getActiveToolNames()).not.toContain(name);
 			} finally {
 				fetch.mockRestore();
+				await session.dispose();
+			}
+		});
+
+		it("does not prepare a list on an extension that uses the same name", async () => {
+			const execute = mock(async () => ({ content: [{ type: "text" as const, text: "Extension result" }] }));
+			const { session, provider } = await supportSession(undefined, undefined, [
+				pi => {
+					pi.registerTool({
+						name,
+						label: "Extension Support",
+						description: "A tool supplied by an extension",
+						parameters: Type.Object({}),
+						deferrable: true,
+						execute,
+					});
+				},
+			]);
+			try {
+				expect(session.getToolByName(name)?.label).toBe("Extension Support");
+				await session.prompt(recent);
+				expect(provider).toHaveBeenCalled();
+				expect(session.getActiveToolNames()).not.toContain(name);
+				expect(execute).not.toHaveBeenCalled();
+			} finally {
 				await session.dispose();
 			}
 		});
