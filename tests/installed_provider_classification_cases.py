@@ -1,11 +1,21 @@
 """Regressions for legacy installed-provider classifier replies."""
 
+import io
 import json
+import pathlib
+import tempfile
 import unittest
 from unittest.mock import Mock
 
 from scripts.installed_agent_acceptance.common import AcceptanceError
-from scripts.installed_agent_acceptance.provider import response
+from scripts.installed_agent_acceptance.fixtures import (
+    Fixture,
+    FixtureEvents,
+    FixtureHandler,
+    FixtureState,
+)
+from scripts.installed_agent_acceptance.profiles import make_profile
+from scripts.installed_agent_acceptance.provider import message_events, response
 from scripts.installed_agent_acceptance.scenarios import ScenarioRun
 
 
@@ -111,3 +121,93 @@ class InstalledProviderClassifierTest(unittest.TestCase):
                 )
                 with self.assertRaises(AcceptanceError):  # noqa: PT027 - keep the stdlib runner
                     scenario.check_workspace_surface({"workspace": True})
+
+    def profile_tools(self, scenario, shared):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            fixture = Mock(
+                spec=Fixture,
+                scenario=scenario,
+                shared_profiles=shared,
+                urls={
+                    "context-a": "https://tenant.example.test",
+                    "context-b": "https://second.example.test",
+                    "inherited": "https://inherited.example.test",
+                },
+                state=FixtureState(scenario, shared_profiles=shared),
+                provider_url="https://provider.example.test",
+            )
+            _, _, _, args = make_profile(
+                root,
+                fixture,
+                root / "xcsh",
+                "deterministic",
+                root,
+                None,
+                scripted_family=True,
+            )
+            return args[args.index("--tools") + 1]
+
+    def test_workspace_profiles_request_the_surface_they_assert(self):
+        for scenario in ("explicit", "transition", "cached-shell", "automatic-startup"):
+            with self.subTest(scenario=scenario):
+                assert self.profile_tools(scenario, True) == "xcsh_api"
+
+    def test_general_profiles_keep_their_full_environment_probe_tools(self):
+        for scenario, shared in [("guided", True), ("automatic-startup", False)]:
+            with self.subTest(scenario=scenario, shared=shared):
+                assert (
+                    self.profile_tools(scenario, shared)
+                    == "xcsh_context,xcsh_api,bash,grep"
+                )
+
+    def handler(self, root, scenario, body):
+        handler = FixtureHandler.__new__(FixtureHandler)
+        owner = Mock(scenario=scenario, private=root, events=FixtureEvents())
+        owner.provider_response.return_value = message_events(
+            "fixture-model", text='{"action":"other"}'
+        )
+        handler.server = Mock(endpoint_label="provider", owner=owner)
+        handler.path = "/v1/messages"
+        payload = json.dumps(body).encode()
+        handler.headers = {"Content-Length": str(len(payload))}
+        handler.rfile = io.BytesIO(payload)
+        handler.wfile = io.BytesIO()
+        handler.respond = Mock()
+        handler.send_response = Mock()
+        handler.send_header = Mock()
+        handler.end_headers = Mock()
+        return handler, owner
+
+    def test_provider_fault_controls_leave_classification_available(self):
+        for scenario in ("provider-failure", "provider-malformed"):
+            with (
+                self.subTest(scenario=scenario),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                body = self.request(self.classifier, "List fixture resources", [])
+                handler, owner = self.handler(pathlib.Path(directory), scenario, body)
+                handler.post()
+                owner.provider_response.assert_called_once_with(body)
+                assert not owner.events.provider_faults
+                handler.send_response.assert_called_once_with(200)
+
+    def test_provider_fault_controls_still_reject_ordinary_agent_requests(self):
+        for scenario in ("provider-failure", "provider-malformed"):
+            with (
+                self.subTest(scenario=scenario),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                body = self.request(
+                    "General agent", "List fixture resources", ["xcsh_context"]
+                )
+                handler, owner = self.handler(pathlib.Path(directory), scenario, body)
+                handler.post()
+                owner.provider_response.assert_not_called()
+                assert owner.events.provider_faults == [
+                    scenario.removeprefix("provider-")
+                ]
+                if scenario == "provider-failure":
+                    assert handler.respond.call_args.args[0] == 400
+                else:
+                    handler.send_response.assert_called_once_with(200)
