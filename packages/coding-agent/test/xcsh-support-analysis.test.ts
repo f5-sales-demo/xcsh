@@ -75,7 +75,7 @@ beforeAll(async () => {
 });
 
 describe("Support case workflow", () => {
-	it("normalizes and filters the list without detail requests, and preserves list navigation at three widths", async () => {
+	it("normalizes and filters the list without detail requests, and preserves list navigation at four widths", async () => {
 		const { service, requests } = fixture(() =>
 			Response.json({
 				items: [
@@ -121,12 +121,12 @@ describe("Support case workflow", () => {
 			[144, 42],
 			[120, 36],
 			[80, 24],
+			[36, 24],
 		] as const) {
 			const view = new SupportListComponent(
 				state,
 				"standard",
-				all,
-				undefined,
+				() => ({ status: "loaded", list: all }),
 				() => rows,
 				() => {},
 			);
@@ -140,8 +140,7 @@ describe("Support case workflow", () => {
 		const first = new SupportListComponent(
 			state,
 			"standard",
-			all,
-			undefined,
+			() => ({ status: "loaded", list: all }),
 			() => 24,
 			action => {
 				selected = action;
@@ -155,8 +154,7 @@ describe("Support case workflow", () => {
 		const reopened = new SupportListComponent(
 			state,
 			"standard",
-			all,
-			undefined,
+			() => ({ status: "loaded", list: all }),
 			() => 24,
 			() => {},
 		);

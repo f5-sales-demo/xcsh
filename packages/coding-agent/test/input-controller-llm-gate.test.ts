@@ -102,6 +102,22 @@ describe("InputController LLM readiness gate", () => {
 		expect(spies.onInputCallback).not.toHaveBeenCalled();
 	});
 
+	it("admits a Support list before checking model readiness", async () => {
+		const { ctx, editor, spies } = createContext({ hasProvider: false });
+		const modelGate = vi.fn(() => "Choose a model");
+		const tryInteractiveSupportList = vi.fn(async () => true);
+		Object.assign(ctx.session, { tryInteractiveSupportList });
+		ctx.getModelPromptBlock = modelGate;
+		new InputController(ctx).setupEditorSubmitHandler();
+
+		const prompt = "Show me the most recent support cases.";
+		await editor.onSubmit?.(prompt);
+
+		expect(tryInteractiveSupportList).toHaveBeenCalledWith(prompt, prompt, expect.any(Function));
+		expect(modelGate).not.toHaveBeenCalled();
+		expect(spies.onInputCallback).not.toHaveBeenCalled();
+	});
+
 	it("applies family admission to Assistant questions", async () => {
 		const { ctx, editor, spies } = createContext({ hasProvider: false });
 		const emitInput = vi.fn();
