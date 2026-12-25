@@ -7,7 +7,8 @@ revision=$(git rev-parse HEAD)
 expected=$revision
 if (($#)); then expected=$1; fi
 if [[ $revision != "$expected" || -n $(git status --porcelain --untracked-files=no) ]]; then
-  echo "Console review requires unmodified tracked files at $expected." >&2
+  echo "Console review requires unmodified tracked files at $expected (actual HEAD $revision)." >&2
+  git status --short --untracked-files=no >&2
   exit 1
 fi
 
