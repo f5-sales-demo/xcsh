@@ -33,6 +33,9 @@ function fixture({
 	stale = true,
 	extraReports = [] as unknown[],
 	configured = [] as string[],
+	clusterStatus = [] as unknown[],
+	emptyEndpointStatus = false,
+	emptyClusters = false,
 } = {}) {
 	const gets: string[] = [];
 	const client = new XCSHApiClient({
@@ -74,15 +77,22 @@ function fixture({
 					});
 				case "clusters":
 					if (denied) return new Response(null, { status: 403 });
-					return Response.json({ items: [childList("example-cluster", "example-cluster-uid")] });
+					return Response.json({
+						items: emptyClusters ? [] : [childList("example-cluster", "example-cluster-uid")],
+					});
 				case "clusters/example-cluster":
 					return Response.json(
-						named("example-cluster", "example-cluster-uid", {
-							endpoints: [{ ...endpoint, uid: "" }],
-							health_checks: configured.map(name => ({ name })),
-							loadbalancer_algorithm: "ROUND_ROBIN",
-							connection_timeout: 2000,
-						}),
+						named(
+							"example-cluster",
+							"example-cluster-uid",
+							{
+								endpoints: [{ ...endpoint, uid: "" }],
+								health_checks: configured.map(name => ({ name })),
+								loadbalancer_algorithm: "ROUND_ROBIN",
+								connection_timeout: 2000,
+							},
+							clusterStatus,
+						),
 					);
 				case "endpoints/example-endpoint":
 					return Response.json(
@@ -90,26 +100,30 @@ function fixture({
 							endpoint.name,
 							replaced ? "example-replaced-uid" : endpoint.uid,
 							{ protocol: "TCP", port: 443, ip: "192.0.2.4" },
-							[
-								{
-									metadata: { vtrp_stale: false },
-									conditions: [{ type: "Operational", status: "Installed" }],
-									ver_status: ["example-site", "example-site-b", "example-site-c"].map((site, index) => ({
-										site,
-										health_status: { "example-check-uid": index < 2 ? "HEALTH_UP" : "HEALTH_DOWN" },
-										discovered_ip: { ipv4: { addr: "192.0.2.4" } },
-										discovered_port: 443,
-										health_check_details: [
-											{
-												health_check: { name: "example-check" },
-												health_status: index < 2 ? "HEALTH_UP" : "HEALTH_DOWN",
-												health_status_failure_reason: index < 2 ? "" : "fixture-token",
-											},
-										],
-									})),
-								},
-								...extraReports,
-							],
+							emptyEndpointStatus
+								? []
+								: [
+										{
+											metadata: { vtrp_stale: false },
+											conditions: [{ type: "Operational", status: "Installed" }],
+											ver_status: ["example-site", "example-site-b", "example-site-c"].map(
+												(site, index) => ({
+													site,
+													health_status: { "example-check-uid": index < 2 ? "HEALTH_UP" : "HEALTH_DOWN" },
+													discovered_ip: { ipv4: { addr: "192.0.2.4" } },
+													discovered_port: 443,
+													health_check_details: [
+														{
+															health_check: { name: "example-check" },
+															health_status: index < 2 ? "HEALTH_UP" : "HEALTH_DOWN",
+															health_status_failure_reason: index < 2 ? "" : "fixture-token",
+														},
+													],
+												}),
+											),
+										},
+										...extraReports,
+									],
 						),
 					);
 				default:
@@ -137,7 +151,8 @@ test("renders verified children, configuration and site status together", async 
 	expect(report).toContain("| Address | 192.0.2.4 |");
 	expect(report).toContain("| Port | 443 |");
 	expect(report).not.toMatch(/Load-balancing algorithm|Endpoint selection|2000 ms/);
-	expect(report).toContain("No status reports returned");
+	expect(report).not.toContain("No status reports returned");
+	expect(report).not.toMatch(/\n#### Cluster\n/);
 	expect(report).toContain("example-site");
 	expect(report.match(/Operational Installed/g)).toHaveLength(1);
 	expect(report.match(/192\.0\.2\.4/g)).toHaveLength(1);
@@ -220,4 +235,32 @@ test("omits a matching inventory port and keeps a different endpoint port", asyn
 	expect(matching).not.toContain("| Port |");
 	const different = await read(() => {}, "8443");
 	expect(different).toContain("| Port | 443 |");
+});
+
+test("hides verified empty collections and metadata-only status sections", async () => {
+	const { read } = fixture({
+		emptyEndpointStatus: true,
+		clusterStatus: [{ metadata: { vtrp_stale: true } }],
+	});
+	const report = await read();
+	expect(report).toContain("example-cluster");
+	expect(report).not.toContain("Reported status");
+	expect(report).not.toContain("Site unavailable");
+
+	const noClusters = await fixture({ emptyClusters: true }).read();
+	expect(noClusters).not.toContain("### Clusters");
+	expect(noClusters).toContain("Health checks by site");
+});
+
+test("keeps a Cluster status section with a reported condition", async () => {
+	const { read } = fixture({
+		emptyEndpointStatus: true,
+		clusterStatus: [{ conditions: [{ type: "Operational", status: "Installed" }] }],
+	});
+	const report = await read();
+	expect(report).toContain("### Reported status");
+	expect(report).toContain("#### Cluster");
+	expect(report).toContain("Operational Installed");
+	expect(report).not.toMatch(/\n#### Endpoint\n/);
+	expect(report).not.toContain("Site unavailable");
 });

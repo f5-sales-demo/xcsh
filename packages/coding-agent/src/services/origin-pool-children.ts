@@ -157,6 +157,7 @@ export async function readOriginPoolChildren(
 		const heading = `### ${kindLabel[kind]}s`;
 		if (list.status === "rejected") return join([heading, "XC could not read this collection."]);
 		const { children, partial } = list.value;
+		if (!children.length && !partial) return "";
 		return join([
 			heading,
 			...children.map(child =>
@@ -169,7 +170,6 @@ export async function readOriginPoolChildren(
 							: "",
 				]),
 			),
-			!children.length && !partial ? "No child objects returned." : "",
 			partial ? "Partial coverage. Some child objects could not be verified or exceeded the display limit." : "",
 		]);
 	});
@@ -188,7 +188,7 @@ export async function readOriginPoolChildren(
 	const statuses = siblings.flatMap(child => {
 		const detail = details.get(child);
 		if (!detail) return [];
-		return [reportedStatus(child, detail, readText, siblings.length, scope, configuredChecks.get(child))];
+		return reportedStatus(child, detail, readText, siblings.length, scope, configuredChecks.get(child)) ?? [];
 	});
 	return join([
 		"## Child objects",
@@ -258,14 +258,8 @@ function reportedStatus(
 	configuredChecks: ReadonlySet<string> = new Set(),
 ) {
 	const reports = objectList(status);
+	if (!reports.length) return;
 	const heading = childCount > 2 ? `#### ${text(child.name)}` : `#### ${kindLabel[child.kind]}`;
-	if (!reports.length)
-		return join([
-			heading,
-			Array.isArray(status) && !status.length
-				? "No status reports returned."
-				: "XC did not provide a usable status result.",
-		]);
 	const healthText = (value: unknown) => {
 		switch (value) {
 			case "HEALTHY":
@@ -283,6 +277,7 @@ function reportedStatus(
 	let latestCheckUpdate = 0;
 	const configuredAddress = child.kind === "endpoints" ? endpointAddress(spec, text) : undefined;
 	const rows: SiteStatus[] = [];
+	let hasReportedValue = false;
 	let limited = false;
 	for (const report of reports) {
 		const versions = objectList(report.ver_status);
@@ -323,8 +318,15 @@ function reportedStatus(
 					reason: result === "Passing" ? undefined : text(check.health_status_failure_reason),
 				});
 			}
+			const site = text(version.site);
+			const conditionText = [...new Set(conditions)].join(" · ");
+			const reportedValue = Boolean(
+				health || destination || conditionText || checks.some(check => check.result || check.reason),
+			);
+			if (!site && !reportedValue) continue;
+			hasReportedValue ||= reportedValue;
 			rows.push({
-				site: text(version.site),
+				site,
 				stale,
 				checks,
 				checksPartial: returnedChecks.length > 25,
@@ -338,11 +340,14 @@ function reportedStatus(
 									.filter(Boolean)
 									.sort(),
 							)),
-				fields: [health, destination, [...new Set(conditions)].join(" · "), stale ? "Stale" : undefined],
+				fields: [health, destination, conditionText, stale ? "Stale" : undefined],
 			});
 		}
 		if (limited) break;
 	}
+
+	const statusLimit = `Site status is limited to the first ${siteLimit} entries.`;
+	if (!hasReportedValue) return limited ? join([heading, statusLimit]) : undefined;
 
 	const checkReport =
 		child.kind === "endpoints" ? healthChecksBySite(rows, configuredChecks, text, limited) : undefined;
@@ -366,16 +371,27 @@ function reportedStatus(
 		group.sites.add(row.site ?? "Site unavailable");
 		groups.set(key, group);
 	}
+	const hasNamedSites = rows.some(row => row.site);
 	const siteRows = [...groups.values()].map(group => [[...group.sites].sort().join(", "), ...group.fields]);
+	const varyingLabels = varying.map(index => labels[index]!);
+	const siteTable =
+		hasNamedSites && (varying.length || !checkReport?.listsSites || rows.some(row => !row.site))
+			? table(["Sites", ...varyingLabels], siteRows)
+			: varying.length && !hasNamedSites
+				? table(
+						varyingLabels,
+						[...groups.values()].map(group => group.fields),
+					)
+				: "";
 	return join([
 		heading,
-		`${rows.length}${limited ? "+" : ""} ${rows.some(row => row.site) ? "site report" : "status report"}${rows.length === 1 ? "" : "s"}`,
+		hasNamedSites || rows.length > 1 || limited
+			? `${rows.length}${limited ? "+" : ""} ${hasNamedSites ? "site report" : "status report"}${rows.length === 1 ? "" : "s"}`
+			: "",
 		valuesTable(shared, "Status field", "Reported value"),
 		checkReport?.markdown ?? "",
-		varying.length || !checkReport?.listsSites || rows.some(row => !row.site)
-			? table(["Sites", ...varying.map(index => labels[index]!)], siteRows)
-			: "",
-		...(limited ? [`Site status is limited to the first ${siteLimit} entries.`] : []),
+		siteTable,
+		limited ? statusLimit : "",
 	]);
 }
 
