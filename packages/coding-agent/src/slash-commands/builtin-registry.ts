@@ -94,6 +94,8 @@ export interface SubcommandDef {
 	description: string;
 	/** Usage hint shown as dim ghost text, e.g. "<name> [--scope project|user]". */
 	usage?: string;
+	/** Submit a fully typed action on Enter while Tab still applies its suggestion. */
+	submitExact?: boolean;
 	subcommands?: SubcommandDef[];
 	/**
 	 * Optional sync provider for dynamic completions of this subcommand's arguments.
@@ -1139,12 +1141,14 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			{
 				name: "install",
 				description: t("commands.plugin.sub.install.description"),
-				usage: "[--force] [--scope user|project] <name[@marketplace]>",
+				usage: "[--force] [--scope user|project] [name[@marketplace]]",
+				submitExact: true,
 			},
 			{
 				name: "uninstall",
 				description: t("commands.plugin.sub.uninstall.description"),
-				usage: "[--scope user|project] <name@marketplace>",
+				usage: "[--scope user|project] [name@marketplace]",
+				submitExact: true,
 			},
 			{
 				name: "enable",
@@ -1201,7 +1205,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			// /plugins install (no args) → interactive browser
 			if (sub === "install" && !rest) {
 				try {
-					runtime.ctx.showPluginDashboard();
+					runtime.ctx.showPluginDashboard("all");
 				} catch (err) {
 					pluginStatus(t("commands.plugin.error", { message: String(err) }));
 				}
@@ -1211,7 +1215,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			// /plugins uninstall (no args) → interactive uninstall selector
 			if (sub === "uninstall" && !rest) {
 				try {
-					runtime.ctx.showPluginDashboard();
+					runtime.ctx.showPluginDashboard("installed");
 				} catch (err) {
 					pluginStatus(t("commands.plugin.error", { message: String(err) }));
 				}
@@ -2229,6 +2233,7 @@ export function completeSubcommands(subcommands: readonly SubcommandDef[], prefi
 				label: sub.name,
 				description: sub.description,
 				hint: sub.usage,
+				...(sub.submitExact && sub.name === lower ? { unselectedEnter: "submit-typed" as const } : {}),
 			}));
 		return matches.length ? matches : null;
 	}
