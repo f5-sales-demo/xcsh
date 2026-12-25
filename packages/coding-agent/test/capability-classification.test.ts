@@ -261,6 +261,21 @@ test("grounds follow-up questions about the collection and indirect brand review
 	).toBe("accepted");
 });
 
+test("validates the exact clause ordinal when a provider serializes it as text", () => {
+	const evidence = "Which pull requests are still open on the remote GitHub repo?";
+	const github = plugin("github", ["GitHub", "pull requests"]);
+	const retrieval = retrieve(analyzeCapabilityRequest(evidence), [github]);
+	const proposal = (clause: string | number, quote = evidence) =>
+		validateCapabilitySelection(
+			retrieval,
+			JSON.stringify({ operations: [{ clause, id: github.id, evidence: quote }] }),
+		);
+	expect(proposal("1").reason).toBe("accepted");
+	expect(proposal(1).reason).toBe("accepted");
+	for (const clause of ["01", " 1", "2", "1.0", 1.1]) expect(proposal(clause).reason).toBe("unknown-selection");
+	expect(proposal("1", "Show GitHub issues.").reason).toBe("ungrounded");
+});
+
 test("retains exact spans, scopes and evidence when constraints follow a request", () => {
 	const question =
 		"  Plan Terraform for Azure in this workspace only, but don't apply any changes. List Azure resource groups.";

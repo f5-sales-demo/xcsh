@@ -333,11 +333,12 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 		if (
 			!item ||
 			Object.keys(item).length !== 3 ||
-			typeof item.clause !== "number" ||
+			(typeof item.clause !== "number" && typeof item.clause !== "string") ||
 			!validText(item.evidence, questionLimit)
 		)
 			return { reason: "invalid-schema" };
-		const row = retrieval.clauses.find(row => row.clause.id === item.clause);
+		// Providers can serialize ordinal IDs as strings. Match the supplied ordinal exactly.
+		const row = retrieval.clauses.find(row => row.clause.id === item.clause || String(row.clause.id) === item.clause);
 		const candidate = row?.candidates.find(candidate => candidate.id === item.id);
 		if (!row || !candidate || operations.has(row.clause.id)) return { reason: "unknown-selection" };
 		const { clause } = row;
