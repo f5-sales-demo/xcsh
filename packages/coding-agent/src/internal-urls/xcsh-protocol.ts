@@ -520,15 +520,29 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 		return this.#sourceResolver;
 	}
 
+	getBuildIdentity(): Promise<RuntimeBuildInfo> {
+		return this.#resolveBuildInfo();
+	}
+
+	getActiveModelIdentity(): ActiveModelSnapshot | null {
+		return this.#getActiveModel?.() ?? null;
+	}
+
+	getPersonProfile() {
+		return this.#personProfileService.get();
+	}
+
+	getMachineProfile() {
+		return this.#machineProfileService.get();
+	}
+
 	async resolve(url: InternalUrl): Promise<InternalResource> {
 		const host = url.rawHost || url.hostname;
 		if (host === "computer") {
 			const pathname = url.rawPathname ?? url.pathname;
 			if (new URL(url.href).search || !["", "/", "/schema"].includes(pathname))
 				throw new Error("Unsupported machine profile route; use machine_profile refresh");
-			const content = JSON.stringify(
-				pathname === "/schema" ? MachineProfileSchema : await this.#machineProfileService.get(),
-			);
+			const content = JSON.stringify(pathname === "/schema" ? MachineProfileSchema : await this.getMachineProfile());
 			return {
 				url: url.href,
 				content,
@@ -541,9 +555,7 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 			const pathname = url.rawPathname ?? url.pathname;
 			if (new URL(url.href).search || !["", "/", "/schema"].includes(pathname))
 				throw new Error("Unsupported person profile route; use person_profile refresh explicitly");
-			const content = JSON.stringify(
-				pathname === "/schema" ? PersonProfileSchema : await this.#personProfileService.get(),
-			);
+			const content = JSON.stringify(pathname === "/schema" ? PersonProfileSchema : await this.getPersonProfile());
 			return {
 				url: url.href,
 				content,
@@ -913,9 +925,9 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 		}
 
 		if (normalized === ABOUT_ROUTE || normalized === `${ABOUT_ROUTE}.md`) {
-			const info = await this.#resolveBuildInfo();
+			const info = await this.getBuildIdentity();
 			const context = this.#getContextStatus?.() ?? null;
-			const activeModel = this.#getActiveModel?.() ?? null;
+			const activeModel = this.getActiveModelIdentity();
 			const containment = this.#getContainment?.() ?? null;
 			const content = renderAboutDoc(info, context, activeModel, containment);
 			return {

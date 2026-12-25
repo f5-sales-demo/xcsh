@@ -3,6 +3,7 @@
 import argparse
 import collections
 import fcntl
+import hashlib
 import http.server
 import json
 import os
@@ -26,6 +27,8 @@ KEY_INTERVAL = 0.1
 SUBMIT_AFTER = 3.5
 
 KEYS = "zqjkvwbfhy"
+MODELS = ("gpt-6.2-luna", "gpt-6.2-terra", "gpt-6.2-sol")
+SYNTHETIC_PROFILE_VALUE = "STARTUP_PRIVATE_PROFILE_FIXTURE"
 ESCAPES = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\\\)")
 COLLECTOR = """
 export default function (api) {
@@ -42,10 +45,11 @@ export default function (api) {
 
 
 class FixtureServer(http.server.ThreadingHTTPServer):
-    """Record only request times and destination hostnames."""
+    """Record request timing, payload sizes, and counts."""
 
     requests: list[float]
     connections: list[str]
+    payloads: list[dict[str, int]]
 
     def handle_error(self, request: object, client_address: object) -> None:
         """Ignore connections closed by the child during shutdown."""
@@ -65,16 +69,52 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         self.send_error(503)
 
     def do_GET(self) -> None:  # pylint: disable=invalid-name
-        """Reject unconfigured catalog routes."""
-        self.send_error(404)
+        """Advertise only the scripted model family."""
+        if self.path != "/v1/models":
+            self.send_error(404)
+            return
+        body = json.dumps(
+            {
+                "object": "list",
+                "data": [{"id": model, "object": "model"} for model in MODELS],
+            }
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self) -> None:  # pylint: disable=invalid-name
         """Stream a synthetic assistant response."""
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        body = json.loads(raw)
         if self.path != "/v1/chat/completions":
             self.send_error(404)
             return
         self.server.requests.append(time.monotonic())
+        messages = body.get("messages", [])
+        prompt = [
+            msg["content"] for msg in messages if msg["role"] in {"system", "developer"}
+        ]
+        conversation = [
+            msg for msg in messages if msg["role"] not in {"system", "developer"}
+        ]
+
+        def size(value: object) -> int:
+            return len(json.dumps(value, separators=(",", ":")).encode())
+
+        self.server.payloads.append(
+            {
+                "prompt_bytes": size(prompt),
+                "tool_bytes": size(body.get("tools", [])),
+                "message_bytes": size(conversation),
+                "private_profile_matches": raw.count(SYNTHETIC_PROFILE_VALUE.encode()),
+                "identity_classifier": int(
+                    b"Classify one question about the current xcsh" in raw
+                ),
+            }
+        )
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -86,7 +126,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 "id": "replay",
                 "object": "chat.completion.chunk",
                 "created": 1,
-                "model": "tiny",
+                "model": body["model"],
                 "choices": [{"index": 0, "delta": delta, "finish_reason": reason}],
             }
             self.wfile.write(b"data: " + json.dumps(data).encode() + b"\n\n")
@@ -120,16 +160,41 @@ def fixture_environment(root: Path, delay: int, port: int) -> dict[str, str]:
         )
         probe.chmod(0o700)
     endpoint = f"http://127.0.0.1:{port}"
+    base = endpoint + "/v1"
+    key = "synthetic-provider-key"
+
+    def binding(*parts: str) -> str:
+        return hashlib.sha256(
+            json.dumps(parts, separators=(",", ":")).encode()
+        ).hexdigest()
+
+    receipts = (
+        agent / "litellm-audit" / binding(base, base, endpoint + "/anthropic", key)
+    )
+    receipts.mkdir(parents=True, mode=0o700)
+    for model in MODELS:
+        (receipts / f"{binding(model)}.json").write_text(
+            json.dumps(
+                {
+                    "id": model,
+                    "version": 1,
+                    "checkedAt": int(time.time() * 1000),
+                    "base": binding(base),
+                    "status": "agent",
+                    "transport": "openai-completions",
+                }
+            )
+        )
     (agent / "models.yml").write_text(
         json.dumps(
             {
                 "configVersion": 2,
                 "providers": {
-                    "fixture": {
+                    "litellm": {
                         "api": "openai-completions",
-                        "apiKey": "local-fixture",
-                        "baseUrl": endpoint + "/v1",
-                        "models": [{"id": "tiny", "name": "Tiny"}],
+                        "apiKey": key,
+                        "baseUrl": base,
+                        "discovery": {"type": "openai-compat", "baseUrl": base},
                     }
                 },
             }
@@ -138,13 +203,40 @@ def fixture_environment(root: Path, delay: int, port: int) -> dict[str, str]:
     (agent / "config.yml").write_text(
         json.dumps(
             {
-                "modelRoles": {"default": "fixture/tiny"},
+                "routing": {"defaultModelFamily": "litellm/openai"},
+                "modelProviderAllowlist": ["litellm"],
                 "marketplace": {"autoUpdate": "off"},
                 "startup": {"checkUpdate": False},
                 "lsp": {"enabled": True},
             }
         )
     )
+    profile_dir = root / ".xcsh"
+    profile_dir.mkdir(mode=0o700)
+    person = profile_dir / "user-profile.json"
+    timestamp = "2025-01-01T00:00:00.000Z"
+    person.write_text(
+        json.dumps(
+            {
+                "schemaVersion": 2,
+                "revision": 1,
+                "state": "ready",
+                "facts": {"givenName": SYNTHETIC_PROFILE_VALUE},
+                "provenance": {
+                    "givenName": {
+                        "owner": "user",
+                        "source": "conversation",
+                        "observedAt": timestamp,
+                    }
+                },
+                "observations": [],
+                "suppressed": {},
+                "configuredSources": ["startup-replay"],
+                "discoveryMode": "configured",
+            }
+        )
+    )
+    person.chmod(0o600)
     (root / "tsconfig.json").write_text("{}")
     profile = root / "profile"
     env = {
@@ -157,7 +249,6 @@ def fixture_environment(root: Path, delay: int, port: int) -> dict[str, str]:
         "PI_STARTUP_PROFILE_FILE": str(profile),
         "REPLAY_PROBES": str(probes),
         "REPLAY_DELAY": str(delay),
-        "GEMINI_API_KEY": "synthetic",
         "HTTP_PROXY": endpoint,
         "HTTPS_PROXY": endpoint,
         "NO_PROXY": "127.0.0.1,localhost",
@@ -177,6 +268,7 @@ def replay(binary: Path, delay: int, root: Path, server: FixtureServer) -> dict:
     env = fixture_environment(root, delay, server.server_port)
     server.requests.clear()
     server.connections.clear()
+    server.payloads.clear()
     master, slave = pty.openpty()
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
@@ -234,11 +326,16 @@ def measure(
     sent: list[float] = []
     rendered: list[float] = []
     submitted = None
+    next_probe = start + FIRST_KEY_SECONDS
     while time.monotonic() - start < REPLAY_TIMEOUT:
         now = time.monotonic()
-        if not sent and now - start > FIRST_KEY_SECONDS:
-            os.write(master, KEYS[:3].encode())
-            sent.extend([now] * 3)
+        if len(rendered) < LAUNCH_KEYS and now >= next_probe:
+            # Ctrl+U clears a partly received launch draft before the next probe.
+            os.write(master, b"\x15" + KEYS[:LAUNCH_KEYS].encode())
+            sent = [now] * LAUNCH_KEYS
+            rendered.clear()
+            raw = b""
+            next_probe = now + 0.5
         if (
             len(rendered) >= LAUNCH_KEYS
             and len(sent) < len(KEYS)
@@ -284,7 +381,16 @@ def measure(
         "first_request_ms": ms(server.requests[0] - submitted),
         "first_turn_ms": ms(time.monotonic() - submitted),
         "keys": len(rendered),
-        "proxy_hosts": sorted(set(server.connections)),
+        "proxy_hosts": len(set(server.connections)),
+        "provider_requests": len(server.requests),
+        "identity_classifier_requests": sum(
+            p["identity_classifier"] for p in server.payloads
+        ),
+        **{
+            key: value
+            for key, value in server.payloads[0].items()
+            if key != "identity_classifier"
+        },
     }
 
 
@@ -295,7 +401,7 @@ def main() -> None:
     parser.add_argument("--pairs", type=int, default=5)
     args = parser.parse_args()
     with FixtureServer(("127.0.0.1", 0), Fixture) as server:
-        server.requests, server.connections = [], []
+        server.requests, server.connections, server.payloads = [], [], []
         threading.Thread(target=server.serve_forever, daemon=True).start()
         timings: dict[int, list[float]] = {0: [], 3: []}
         for pair in range(args.pairs):

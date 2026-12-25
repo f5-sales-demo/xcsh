@@ -70,7 +70,13 @@ import type { ContextService } from "../services/xcsh-context";
 import { isIamToolReport } from "../services/xcsh-iam";
 import { coordinateSessionTitle } from "../utils/title-generator";
 import { resolveAnthropicSessionControls } from "./anthropic-controls";
-import { answerOutputReserve, distinctModelRoutes, estimateContextInput, requestFits } from "./context-budget";
+import {
+	answerOutputReserve,
+	distinctModelRoutes,
+	estimateContextComponents,
+	estimateContextInput,
+	requestFits,
+} from "./context-budget";
 import {
 	findInventoryCard,
 	inventoryAnalysis,
@@ -156,6 +162,7 @@ import { getRetryAfterMsFromErrorText } from "@f5-sales-demo/pi-ai/utils/retry-a
 import { killTree, PowerAssertion, type PowerAssertionOptions } from "@f5-sales-demo/pi-natives";
 import {
 	abortableSleep,
+	asRecord,
 	getAgentDbPath,
 	isBunTestRuntime,
 	isEnoent,
@@ -232,10 +239,13 @@ import {
 } from "../ipy/executor";
 import { executeOneShotPython } from "../ipy/one-shot";
 import { getCurrentThemeName, theme } from "../modes/theme/theme";
+import type { PersonProfileService } from "../person-profile/service";
 import type { PlanModeState } from "../plan-mode/state";
 import autoHandoffThresholdFocusPrompt from "../prompts/system/auto-handoff-threshold-focus.md" with { type: "text" };
 import defaultModePrompt from "../prompts/system/default-mode-active.md" with { type: "text" };
 import handoffDocumentPrompt from "../prompts/system/handoff-document.md" with { type: "text" };
+import identityReasonPrompt from "../prompts/system/identity-reason.md" with { type: "text" };
+import identityRoutePrompt from "../prompts/system/identity-route.md" with { type: "text" };
 import planModeActivePrompt from "../prompts/system/plan-mode-active.md" with { type: "text" };
 import terraformPreflightPrompt from "../prompts/system/terraform-preflight.md" with { type: "text" };
 import ttsrInterruptTemplate from "../prompts/system/ttsr-interrupt.md" with { type: "text" };
@@ -297,6 +307,7 @@ import {
 	resolveXcContextIntent,
 	xcContextTenant,
 } from "../routing/xc-context-classification";
+import { isRemoteAsk } from "../sandbox/remote-permissions";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
 import { prepareTlsAuditReview, prepareTlsAuditStatus, requestsTlsAuditReview } from "../services/tls-audit-review";
 import {
@@ -308,6 +319,7 @@ import {
 	tlsEvidenceMode,
 } from "../services/tls-audit-target";
 import { guidanceIntent } from "../services/xc-guidance-intent";
+import { nonblankString } from "../services/xcsh-connected-account";
 import { xcshRequestScope } from "../services/xcsh-request-scope";
 import { type SupportListOutcome, supportMatchesFilter } from "../services/xcsh-support";
 import { createQuestionReply, parseQuestionReplies } from "../shared-interactions/async-answer";
@@ -361,6 +373,20 @@ import {
 import { DEFAULT_PRUNE_CONFIG, pruneToolOutputs } from "./compaction/pruning";
 import { requestsContextActivation } from "./context-selection-intent";
 import { finalAnswerText } from "./final-answer";
+import {
+	exactIdentityIntent,
+	IDENTITY_VALUE_PLACEHOLDER,
+	type IdentityResources,
+	type IdentitySubject,
+	identityShortlist,
+	identitySubject,
+	LOCAL_IDENTITY_TRANSCRIPT,
+	parseIdentityIntent,
+	profileLearning,
+	readIdentity,
+	renderIdentityReasoning,
+	unavailableIdentity,
+} from "./local-identity";
 import {
 	BACKGROUND_OUTCOME_PREFIX,
 	type BashExecutionMessage,
@@ -583,6 +609,8 @@ export interface AgentSessionConfig {
 	/** Current session message-to-LLM conversion pipeline */
 	convertToLlm?: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
 	/** System prompt builder that can consider tool availability */
+	identityResources?: IdentityResources;
+	personProfileService?: PersonProfileService;
 	rebuildSystemPrompt?: (toolNames: string[], tools: Map<string, AgentTool>) => Promise<string>;
 	/** Injectable deterministic API discovery boundary used by tests and embedded sessions. */
 	apiCatalogPreflight?: (
@@ -875,7 +903,14 @@ export class AgentSession {
 	#steeringMessages: string[] = [];
 	/** Tracks pending follow-up messages for UI display. Removed when delivered. */
 	#followUpMessages: string[] = [];
-	#familyFollowUps: { text: string; humanText: string; displayText: string; images?: ImageContent[] }[] = [];
+	#familyFollowUps: {
+		text: string;
+		humanText: string;
+		displayText: string;
+		images?: ImageContent[];
+		learn: boolean;
+		signal?: AbortSignal;
+	}[] = [];
 	#drainingFamilyFollowUps = false;
 	/** Messages queued to be included with the next user prompt as context ("asides"). */
 	#pendingNextTurnMessages: CustomMessage[] = [];
@@ -945,6 +980,11 @@ export class AgentSession {
 	#terraformPreflightContext = false;
 	#terraformPreflightSessionId: string | undefined;
 	#terraformPreflightControllers = new Set<AbortController>();
+	readonly #identityResources: IdentityResources | undefined;
+	readonly #personProfileService: PersonProfileService | undefined;
+	readonly #profileLearningInputs = new WeakMap<AgentMessage, AbortSignal | undefined>();
+	#profileLearningTail = Promise.resolve();
+	#identityRequest?: AbortController;
 	#holmesIntentControllers = new Set<AbortController>();
 	#toolSelectionRevision = 0;
 	#baseSystemPrompt: string;
@@ -1126,6 +1166,8 @@ export class AgentSession {
 		this.#onPayload = config.onPayload;
 		this.#convertToLlm = config.convertToLlm ?? convertToLlm;
 		this.#rebuildSystemPrompt = config.rebuildSystemPrompt;
+		this.#identityResources = config.identityResources;
+		this.#personProfileService = config.personProfileService;
 		this.#apiCatalogPreflight = config.apiCatalogPreflight ?? runApiCatalogPreflight;
 		this.#terraformPreflight = config.terraformPreflight ?? runTerraformPreflight;
 		this.#baseSystemPrompt = this.agent.state.systemPrompt;
@@ -1968,6 +2010,11 @@ export class AgentSession {
 
 	/** Internal handler for agent events - shared by subscribe and reconnect */
 	#handleAgentEvent = async (event: AgentEvent): Promise<void> => {
+		if (event.type === "message_start" && this.#profileLearningInputs.has(event.message)) {
+			const signal = this.#profileLearningInputs.get(event.message);
+			this.#profileLearningInputs.delete(event.message);
+			this.#learnFromAdmittedInput(event.message, signal);
+		}
 		const quarantinedToolCallId =
 			event.type === "tool_execution_start" || event.type === "tool_execution_end"
 				? event.toolCallId
@@ -3933,7 +3980,8 @@ export class AgentSession {
 			this.agent.state.isStreaming ||
 			this.#promptInFlightCount > 0 ||
 			this.#assistantRequest !== undefined ||
-			this.#inventoryRequest !== undefined
+			this.#inventoryRequest !== undefined ||
+			this.#identityRequest !== undefined
 		);
 	}
 
@@ -4601,18 +4649,26 @@ export class AgentSession {
 		this.#sessionTransitions.assertAvailable();
 		const humanText = options?.userTaskText ?? text;
 		const generation = this.#promptGeneration;
-		const localRequest =
+		const identityRequest =
 			!reviewed &&
 			!assistantEvidence &&
 			!options?.synthetic &&
 			(options?.attribution ?? "user") === "user" &&
-			!this.#planModeState?.enabled &&
 			!options?.toolChoice &&
 			!options?.images?.length &&
 			!options?.responseMedia?.length &&
 			!options?.serverTools?.length &&
 			!this.#toolChoiceQueue.inspect().length;
 		const execution = captureNextContextExecution(this.settings);
+
+		if (
+			identityRequest &&
+			!this.isStreaming &&
+			(await this.#promptIdentity(humanText, execution, generation, options?.signal))
+		)
+			return;
+		if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
+		const localRequest = identityRequest && !this.#planModeState?.enabled;
 		const xcContext = classifyXcContext(execution);
 		const contextIntent = localRequest
 			? resolveXcContextIntent(humanText, xcContext, xcContextTenant(execution))
@@ -4754,7 +4810,14 @@ export class AgentSession {
 			if (!options?.streamingBehavior) {
 				throw new AgentBusyError();
 			}
-			await this.#queueUserMessage(options.streamingBehavior, expandedText, humanText, options?.images);
+			await this.#queueUserMessage(
+				options.streamingBehavior,
+				expandedText,
+				humanText,
+				options?.images,
+				!options.synthetic && (options.attribution ?? "user") === "user" && !reviewed && !assistantEvidence,
+				options.signal,
+			);
 			return;
 		}
 
@@ -4799,6 +4862,8 @@ export class AgentSession {
 				await this.#assertModelFamilyReady();
 				if (!this.#isPromptCurrent(generation)) return;
 				await this.#prepareUserInput(message, humanText);
+				if (!reviewed && !assistantEvidence && message.attribution === "user" && !options?.responseMedia?.length)
+					this.#profileLearningInputs.set(message, options?.signal);
 			}
 
 			if (!reviewed) await this.#maybeRestoreRetryFallbackPrimary();
@@ -5222,6 +5287,155 @@ export class AgentSession {
 		await this.#showInventoryTurn(input, () => this.#readInventoryTurn({ kind: "list", query }, undefined, cardId));
 	}
 
+	/** Editable UI can admit routine questions even while the model picker needs attention. */
+	canAnswerIdentityLocally(question: string): boolean {
+		return !!this.#identityResources && !this.#toolChoiceQueue.inspect().length && !!exactIdentityIntent(question);
+	}
+
+	#identityAllowed(subject: IdentitySubject): boolean {
+		if (subject === "clarify") return true;
+		if (subject === "account") return !!this.getPreparedTool("xcsh_api");
+		if (this.sessionManager.tenantWorkspace) return false;
+		if (this.getPreparedTool("read")) return true;
+		if (subject === "user") return !!this.getPreparedTool("person_profile");
+		if (subject === "computer") return !!this.getPreparedTool("machine_profile");
+		return false;
+	}
+
+	async #promptIdentity(
+		question: string,
+		execution: ContextExecutionSnapshot,
+		generation: number,
+		externalSignal?: AbortSignal,
+	): Promise<boolean> {
+		const resources = this.#identityResources;
+		if (!resources) return false;
+		let intent = exactIdentityIntent(question);
+		if (
+			intent?.field === "person" &&
+			this.sessionManager.tenantWorkspace &&
+			/^who am i[?.!]*$/i.test(question.trim())
+		)
+			intent = { field: "account" };
+		const shortlist = intent
+			? []
+			: identityShortlist(question).filter(field => this.#identityAllowed(identitySubject({ field })));
+		if (!intent && !shortlist.length) return false;
+		if (this.isCompacting || this.#planDecisionInFlight) throw new AgentBusyError();
+
+		const family = this.#activeModelFamily();
+		const models = family && resolveCommittedFamily(this.#modelRegistry, family)?.models;
+		const utility = models?.utility ?? this.model;
+		const model = this.model;
+		const inPlan = this.#planModeState?.enabled === true;
+		if (!intent && !utility) return false;
+
+		const controller = new AbortController();
+		const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal;
+		const sessionId = this.sessionId;
+		const leaf = this.sessionManager.getLeafId();
+		const current = () =>
+			!signal.aborted &&
+			this.#isPromptCurrent(generation) &&
+			this.sessionId === sessionId &&
+			this.sessionManager.getLeafId() === leaf &&
+			this.model === model &&
+			(this.#planModeState?.enabled === true) === inPlan &&
+			!this.#toolChoiceQueue.inspect().length &&
+			isUnchangedConsoleExecution(this.settings, execution);
+		const context = this.contextService;
+		const contextChanged = () => {
+			if (!current()) controller.abort();
+		};
+		context?.onContextChange(contextChanged);
+		this.#identityRequest = controller;
+		this.#holmesIntentControllers.add(controller);
+		try {
+			if (!current()) return true;
+			if (!intent && utility) {
+				const route = await this.#requestRoutingText(question, utility, utility, signal, () => {}, {
+					systemPrompt: identityRoutePrompt,
+					input: JSON.stringify({ question, fields: shortlist }),
+					timeoutMs: 6000,
+					kind: "xcsh_identity_classifier",
+					authorize: selected => this.#getRequestAuthorization(selected),
+				});
+				if (!current()) return true;
+				intent = parseIdentityIntent(route, shortlist);
+			}
+			if (!intent) return false;
+			const admitted = intent;
+			const subject = identitySubject(admitted);
+			const allowed = this.#identityAllowed(subject);
+			this.endAIAssistantCarryover();
+			await this.#runLocalTurn(async () => {
+				const answer = allowed
+					? await untilAborted(signal, () =>
+							readIdentity(admitted, resources, async () => {
+								const client = runWithContextExecution(execution, () => context?.getApiClient());
+								const response = await client?.readConnectedAccount(signal);
+								const body = asRecord(response?.body);
+								if (response?.status !== 200 || body?.type !== "USER") return undefined;
+								return nonblankString(body.name) ?? nonblankString(body.user_uuid);
+							}),
+						)
+					: unavailableIdentity(subject);
+				if (!answer || !current() || allowed !== this.#identityAllowed(subject)) return "aborted";
+				let text = answer.text;
+				if (admitted.reason && utility && (answer.platform || answer.value)) {
+					const evidence = answer.platform ?? IDENTITY_VALUE_PLACEHOLDER;
+					const reasoning = await this.#requestRoutingText(question, utility, utility, signal, () => {}, {
+						systemPrompt: identityReasonPrompt,
+						input: JSON.stringify({ question, field: admitted.field, evidence }),
+						timeoutMs: 6000,
+						kind: "xcsh_identity_reasoning",
+						authorize: selected => this.#getRequestAuthorization(selected),
+					});
+					text = renderIdentityReasoning(answer, reasoning);
+				}
+				if (!current() || allowed !== this.#identityAllowed(subject)) return "aborted";
+				// The response lives in the display event. Persist only the read receipt.
+				const timestamp = Date.now();
+				this.sessionManager.appendCustomEntry(LOCAL_IDENTITY_TRANSCRIPT, {
+					subject,
+					field: admitted.field,
+					outcome: answer.outcome,
+					reasoning: admitted.reason === true,
+				});
+				this.#emit({
+					type: "message_start",
+					message: { role: "user", content: question, attribution: "user", timestamp },
+				});
+				this.#emit({
+					type: "message_start",
+					message: {
+						role: "custom",
+						customType: LOCAL_IDENTITY_TRANSCRIPT,
+						content: text,
+						display: true,
+						attribution: "agent",
+						timestamp,
+					},
+				});
+				await this.sessionManager.ensureOnDisk();
+				await this.sessionManager.flush();
+				if (this.#isPromptCurrent(generation) && this.sessionId === sessionId)
+					this.#emit({ type: "agent_end", messages: [] });
+				return "stop";
+			});
+			return true;
+		} catch (error) {
+			if (!current()) return true;
+			throw error;
+		} finally {
+			this.#identityRequest = undefined;
+			this.#holmesIntentControllers.delete(controller);
+			context?.offContextChange(contextChanged);
+			const selection = this.#settleModelSelectionWhenIdle();
+			if (selection) await selection;
+		}
+	}
+
 	async #showInventoryTurn(
 		input: string | undefined,
 		read: () => Promise<{ message: CustomMessage } | undefined>,
@@ -5231,22 +5445,27 @@ export class AgentSession {
 		await this.#assertTenantWorkspaceContext();
 		if (this.isStreaming || this.isCompacting || this.#planDecisionInFlight) throw new AgentBusyError();
 		const generation = this.#promptGeneration;
+		const user = input
+			? ({ role: "user", content: input, attribution: "user", timestamp: Date.now() } as const)
+			: undefined;
+		await this.#runLocalTurn(async () => {
+			const result = await read();
+			if (!result || signal?.aborted || !this.#isPromptCurrent(generation)) return "aborted";
+			await this.#publishLocalTurn(user, result.message);
+			return inventoryReadFailed(result.message) ? "error" : "stop";
+		});
+	}
+
+	async #runLocalTurn(run: () => Promise<"stop" | "error" | "aborted">): Promise<void> {
 		this.#flushPendingBashMessages();
 		this.#flushPendingPythonMessages();
 		this.#turnPhase.startTurn();
 		const turnId = this.#turnPhase.current.turnId;
-		const user = input
-			? ({ role: "user", content: input, attribution: "user", timestamp: Date.now() } as const)
-			: undefined;
+		let outcome: "stop" | "error" | "aborted" = "error";
 		try {
-			const result = await read();
-			const current = result && !signal?.aborted && this.#isPromptCurrent(generation);
-			if (current) await this.#publishLocalTurn(user, result.message);
-			if (this.#turnPhase.current.turnId === turnId)
-				this.#turnPhase.settle(current ? (inventoryReadFailed(result.message) ? "error" : "stop") : "aborted");
-		} catch (error) {
-			if (this.#turnPhase.current.turnId === turnId) this.#turnPhase.settle("error");
-			throw error;
+			outcome = await run();
+		} finally {
+			if (this.#turnPhase.current.turnId === turnId) this.#turnPhase.settle(outcome);
 		}
 	}
 
@@ -5564,20 +5783,13 @@ export class AgentSession {
 				const models = family && resolveCommittedFamily(this.#modelRegistry, family)?.models;
 				const model = models?.utility ?? this.model;
 				if (!model) return false;
-				const route = await this.#classifyHolmesQuestion(
-					question,
-					model,
-					models?.balanced ?? model,
-					signal,
-					() => {},
-					{
-						systemPrompt: IAM_ROUTING_PROMPT,
-						input: JSON.stringify({ question }),
-						timeoutMs: 6_000,
-						authorize: model => this.#getRequestAuthorization(model),
-						kind: "xcsh_iam_classifier",
-					},
-				);
+				const route = await this.#requestRoutingText(question, model, models?.balanced ?? model, signal, () => {}, {
+					systemPrompt: IAM_ROUTING_PROMPT,
+					input: JSON.stringify({ question }),
+					timeoutMs: 6_000,
+					authorize: model => this.#getRequestAuthorization(model),
+					kind: "xcsh_iam_classifier",
+				});
 				if (!current() || this.sessionManager.getLeafId() !== leaf) return true;
 				const query = parseIamRoute(route, question);
 				if (!query) return false;
@@ -5702,7 +5914,7 @@ export class AgentSession {
 					const family = this.#activeModelFamily();
 					const model = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
 					if (!model) return;
-					return this.#classifyHolmesQuestion(input, model, model, controller.signal, () => {}, {
+					return this.#requestRoutingText(input, model, model, controller.signal, () => {}, {
 						systemPrompt: SUPPORT_LIST_CLASSIFIER_PROMPT,
 						input: JSON.stringify({ question: input }),
 						timeoutMs: 2_000,
@@ -6130,7 +6342,7 @@ export class AgentSession {
 				let responseModel: string | undefined;
 				let raw: string | undefined;
 				try {
-					raw = await this.#classifyHolmesQuestion(
+					raw = await this.#requestRoutingText(
 						humanQuestion,
 						utility,
 						utility,
@@ -6247,7 +6459,7 @@ export class AgentSession {
 							async (question, signal) => {
 								const model = committed.models.utility;
 								const balanced = committed.models.balanced;
-								return this.#classifyHolmesQuestion(question, model, balanced, signal, selected => {
+								return this.#requestRoutingText(question, model, balanced, signal, selected => {
 									classifierModel = modelSelector(selected);
 								});
 							},
@@ -6682,6 +6894,8 @@ export class AgentSession {
 						expandPromptTemplates: false,
 						userTaskText: input.humanText,
 						images: input.images,
+						attribution: input.learn ? "user" : "agent",
+						signal: input.signal,
 					});
 				} catch (error) {
 					if (this.#isPromptCurrent(generation)) {
@@ -6860,7 +7074,7 @@ export class AgentSession {
 		return projected;
 	}
 
-	async #classifyHolmesQuestion(
+	async #requestRoutingText(
 		question: string,
 		utility: Model,
 		balanced: Model,
@@ -6870,7 +7084,11 @@ export class AgentSession {
 			systemPrompt: string;
 			input: string;
 			timeoutMs: number;
-			kind?: "xcsh_iam_classifier" | "xcsh_support_list_classifier";
+			kind?:
+				| "xcsh_iam_classifier"
+				| "xcsh_support_list_classifier"
+				| "xcsh_identity_classifier"
+				| "xcsh_identity_reasoning";
 			authorize: (model: Model) => Promise<{ apiKey?: string; project?: string }>;
 			onResponse?: (response: AssistantMessage) => void;
 		},
@@ -6890,15 +7108,19 @@ export class AgentSession {
 				}
 				if (!auth?.apiKey || cancellation.aborted) return;
 				onRequest(model);
-				const xcContext = classifyXcContext(currentContextExecution());
+				const scoped = !request?.kind?.startsWith("xcsh_identity_");
+				const xcContext = scoped ? classifyXcContext(currentContextExecution()) : undefined;
 				const input = request ? JSON.parse(request.input) : { question };
 				const stream = await this.agent.streamFn(
 					model,
 					{
 						systemPrompt: [
 							request?.systemPrompt ?? HOLMES_ROUTE_PROMPT,
-							"xcContext is the admitted F5 XC scope. Management is an operating connection configured for Delegated Access. Managed means a specific delegated tenant is selected. Never infer a different tenant or request a context change.",
-						].join("\n"),
+							scoped &&
+								"xcContext is the admitted F5 XC scope. Management is an operating connection configured for Delegated Access. Managed means a specific delegated tenant is selected. Never infer a different tenant or request a context change.",
+						]
+							.filter(Boolean)
+							.join("\n"),
 						messages: [{ role: "user", content: JSON.stringify({ ...input, xcContext }), timestamp: Date.now() }],
 					},
 					{
@@ -7239,6 +7461,8 @@ export class AgentSession {
 		text: string,
 		humanText: string,
 		images?: ImageContent[],
+		learn = true,
+		signal?: AbortSignal,
 	): Promise<void> {
 		const generation = this.#promptGeneration;
 		await this.#assertModelFamilyReady();
@@ -7249,7 +7473,7 @@ export class AgentSession {
 		try {
 			const displayText = text || (images && images.length > 0 ? "[Image]" : "");
 			if (delivery === "followUp" && this.#activeModelFamily()) {
-				this.#familyFollowUps.push({ text, humanText, displayText, images });
+				this.#familyFollowUps.push({ text, humanText, displayText, images, learn, signal });
 				this.#followUpMessages.push(displayText);
 				return;
 			}
@@ -7261,6 +7485,7 @@ export class AgentSession {
 				timestamp: Date.now(),
 			};
 			await this.#prepareUserInput(message, humanText);
+			if (learn) this.#profileLearningInputs.set(message, signal);
 			(delivery === "steer" ? this.#steeringMessages : this.#followUpMessages).push(displayText);
 			this.agent[delivery](message);
 		} finally {
@@ -10366,6 +10591,57 @@ export class AgentSession {
 		this.#resolveRetry();
 	}
 
+	#learnFromAdmittedInput(message: AgentMessage, signal?: AbortSignal): void {
+		const service = this.#personProfileService;
+		if (
+			!service ||
+			message.role !== "user" ||
+			message.attribution !== "user" ||
+			message.synthetic ||
+			this.sessionManager.tenantWorkspace
+		)
+			return;
+		const text = this.#humanTaskText.get(message);
+		if (!text || (Array.isArray(message.content) && message.content.some(part => part.type !== "text"))) return;
+		const learning = profileLearning(text);
+		if (!learning) return;
+		const generation = this.#promptGeneration;
+		const sessionId = this.sessionId;
+		const execution = captureNextContextExecution(this.settings);
+		const current = () =>
+			!signal?.aborted &&
+			this.#isPromptCurrent(generation) &&
+			this.sessionId === sessionId &&
+			!this.#planModeState?.enabled &&
+			!isRemoteAsk(this.settings) &&
+			!!this.getPreparedTool("person_profile") &&
+			isUnchangedConsoleExecution(this.settings, execution);
+		if (!current()) return;
+		this.#profileLearningTail = this.#profileLearningTail
+			.then(async () => {
+				if (!current()) return;
+				const { revision } = await service.get();
+				if (!current()) return;
+				if ("facts" in learning) await service.update(learning.facts, revision, signal, current);
+				else
+					await service.observe(
+						[
+							{
+								...learning.observation,
+								source: "conversation",
+								observedAt: new Date().toISOString(),
+							},
+						],
+						revision,
+						signal,
+						current,
+					);
+			})
+			.catch(() => {
+				// A concurrent edit, cancellation, or unavailable store leaves the current profile intact.
+			});
+	}
+
 	async #promptAgentWithIdleRetry(
 		messages: AgentMessage[],
 		options?: AgentPromptOptions,
@@ -11415,10 +11691,12 @@ export class AgentSession {
 			);
 		const routes: ContextRouteUsage[] = [];
 		let limitingRoute: ContextRouteUsage | undefined;
+		let components: ContextUsage["components"];
 		for (const model of this.#answerRoutes(hasImages)) {
 			const contextWindow = getModelEffectiveContextWindow(model);
 			if (contextWindow <= 0) continue;
-			const tokens = estimateContextInput(context, model);
+			const breakdown = estimateContextComponents(context, model);
+			const tokens = breakdown.systemPrompt + breakdown.tools + breakdown.messages;
 			const route = {
 				provider: model.provider,
 				model: model.id,
@@ -11428,11 +11706,14 @@ export class AgentSession {
 				percent: (tokens / contextWindow) * 100,
 			};
 			routes.push(route);
-			if (!limitingRoute || route.percent > limitingRoute.percent) limitingRoute = route;
+			if (!limitingRoute || route.percent > limitingRoute.percent) {
+				limitingRoute = route;
+				components = breakdown;
+			}
 		}
 		if (!limitingRoute) return undefined;
 		const { tokens, contextWindow, percent } = limitingRoute;
-		return { tokens, contextWindow, percent, limitingRoute, routes };
+		return { tokens, contextWindow, percent, limitingRoute, components, routes };
 	}
 
 	async fetchUsageReports(): Promise<UsageReport[] | null> {

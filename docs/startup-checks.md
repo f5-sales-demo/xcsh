@@ -33,7 +33,8 @@ flowchart TD
     D --> F[Selected context, configured profile sources and maintenance]
     D --> G[Accept submission]
     E -->|only for this selection| G
-    G --> H[Resolve request credentials and send turn]
+    G --> L[Answer recognized identity and environment questions locally]
+    G --> H[Resolve request credentials and send other turns]
     H -->|tool request| I[Start Python, matching LSP, docs or explicit inventory]
 ```
 
@@ -42,11 +43,11 @@ flowchart TD
 | Operation | Trigger and purpose | I/O and completion | What waits |
 | --- | --- | --- | --- |
 | CLI routing, settings, extensions | Determine command, project, extension flags, tools and registered providers | Local files, SQLite, plugin factories and hooks. Third-party code can introduce its own I/O. | Routing, model selection and editor setup |
-| Session and prompt | Restore the selected session, directory, context, rules, skills, todos, images and draft | Local disk, cached GPU and F5 topics, bounded Git probes for the start folder. Completes when the prompt and editor are prepared. | Initial editor |
+| Session and prompt | Restore the selected session, directory, context, rules, skills, todos, images and draft | Local disk, cached F5 topics, bounded Git probes for the start folder. Completes when the prompt and editor are prepared. | Initial editor |
 | Model catalogs | Resolve CLI, resume, scope or default locally. Refresh the selected automatic or cold catalog. | Provider authentication and catalog endpoint, using existing caches and timeouts. Switching models invalidates the pending choice. | First request for the affected selection. Print, RPC and ACP resolve their selected catalog during session construction. |
 | Model connection | First request, or connection prewarm for a selected Codex WebSocket session | Only the requesting provider resolves a live key. Prewarm ends after connection setup or failure. | Model request |
 | Profile and integration collectors | After readiness, reconcile configured sources and dependencies. Explicit setup, status and refresh can collect live data. | Collector subprocesses or network. Concurrent independent sources, five-minute freshness, per-collector deadlines and cancellation. Coordinator stops when its last session detaches. | Explicit refresh |
-| Machine and GPU | Explicit machine-profile refresh | OS tools and platform inventory, with cached GPU metadata available on later prompt builds. | Machine refresh |
+| Machine and GPU | Explicit refresh, or background discovery when the system collector is configured | OS tools and platform inventory refresh the private computer profile. Foreground questions read the available snapshot and current runtime facts. | Explicit refresh |
 | Python | First Python call in its working directory | Check interpreter or external gateway; start kernel and load prelude as required. A missing runtime exposes Bash for a separate call. Explicit SDK warmup remains available. | Python operation |
 | Language servers | First LSP request or enabled edit/write diagnostics | Start applicable servers for the file or requested operation. Explicit workspace diagnostics can use multiple servers. | LSP request or configured diagnostics |
 | F5 context and documentation | Restore context locally. Validate the selected interactive target after readiness. Read the documentation index on a federated docs lookup. | Selected tenant only. Validation/UI updates respect activation generation. A root-index read supplies the cache from the same response. | Explicit status or documentation lookup |
@@ -101,11 +102,11 @@ An already-applied context validates in the background. Its result refreshes the
 
 Run the following in a native development environment with the exact executable under test.
 
-Each pair uses an empty workspace and disposable profile, a local streaming model, an unselected Google Cloud collector and an HTTP proxy that records destination hostnames. The delay applies only if the collector executes.
+Each pair uses an empty workspace and disposable profile, a qualified loopback model family, a configured synthetic collector and a proxy that counts external destinations. The collector runs a fixture command with the selected delay.
 
-Each launch types three characters before the first frame, then seven more and submits the complete draft.
+Each launch probes for the first editable frame with three characters, then types seven more and submits the complete draft.
 
-Results include the first rendered draft, post-paint latency, first local request, first response, observed executable names and proxy destinations. Timing starts with process creation. Inspect the profiler marks separately for individual startup waits.
+Results include the first rendered draft, post-paint latency, first local request, first response, observed executable names, proxy destination count, and the first request’s prompt, tool schema, and message sizes. The loopback fixture reports synthetic profile marker matches and identity-classifier requests as counts. Timing starts with process creation. Inspect the profiler marks separately for individual startup waits.
 
 ```sh
 python3 scripts/bench_startup.py /absolute/path/to/xcsh
