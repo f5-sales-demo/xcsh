@@ -27,7 +27,13 @@ const named = (name: string, uid: string, spec: object, status: unknown[] = [], 
 	status,
 });
 
-function fixture({ denied = false, replaced = false, stale = true } = {}) {
+function fixture({
+	denied = false,
+	replaced = false,
+	stale = true,
+	extraReports = [] as unknown[],
+	configured = [] as string[],
+} = {}) {
 	const gets: string[] = [];
 	const client = new XCSHApiClient({
 		apiUrl: "https://example.console.ves.volterra.io",
@@ -73,6 +79,7 @@ function fixture({ denied = false, replaced = false, stale = true } = {}) {
 					return Response.json(
 						named("example-cluster", "example-cluster-uid", {
 							endpoints: [{ ...endpoint, uid: "" }],
+							health_checks: configured.map(name => ({ name })),
 							loadbalancer_algorithm: "ROUND_ROBIN",
 							connection_timeout: 2000,
 						}),
@@ -101,6 +108,7 @@ function fixture({ denied = false, replaced = false, stale = true } = {}) {
 										],
 									})),
 								},
+								...extraReports,
 							],
 						),
 					);
@@ -132,8 +140,9 @@ test("renders verified children, configuration and site status together", async 
 	expect(report).toContain("example-site");
 	expect(report.match(/Operational Installed/g)).toHaveLength(1);
 	expect(report.match(/192\.0\.2\.4/g)).toHaveLength(1);
-	expect(report).toContain("| example-site, example-site-b | Up |");
-	expect(report).toContain("| example-site-c | Down |");
+	expect(report).toContain("| Passing (2) | example-site, example-site-b |");
+	expect(report).toContain("| Failing (1) | example-site-c |");
+	expect(report.match(/example-site-c/g)).toHaveLength(1);
 	expect(report).toContain("example-check");
 	expect(report).not.toContain("fixture-token");
 	expect(report).not.toContain("example-other-endpoint");
@@ -171,4 +180,33 @@ test("ignores unrelated namespace rows while preserving the verified child", asy
 	expect(report).toContain("example-endpoint");
 	expect(report).not.toContain("example-foreign-endpoint");
 	expect(report).not.toContain("Partial coverage");
+});
+
+test("keeps mixed, stale and missing health check results distinct by site", async () => {
+	const reportFor = (site: string, state?: string, stale = false) => ({
+		metadata: { vtrp_stale: stale },
+		ver_status: [
+			{
+				site,
+				health_check_details: state ? [{ health_check: { name: "example-check" }, health_status: state }] : [],
+			},
+		],
+	});
+	const { read } = fixture({
+		extraReports: [
+			reportFor("example-site", "UNHEALTHY"),
+			reportFor("example-missing"),
+			reportFor("example-stale", "HEALTHY", true),
+		],
+		configured: ["example-alternate"],
+	});
+	const report = await read();
+	expect(report).toContain("Health checks by site");
+	expect(report).toContain("| Conflicting results · Failing / Passing (1) | example-site |");
+	expect(report).toContain("| Failing (1) | example-site-c |");
+	expect(report).toContain("| Passing (1) | example-site-b |");
+	expect(report).toContain("| No result (1) | example-missing |");
+	expect(report).toContain("| Stale (1) | example-stale | Last reported Passing |");
+	expect(report).toContain("| No result (4) |");
+	expect(report).not.toContain("fixture-token");
 });

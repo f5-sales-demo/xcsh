@@ -7,6 +7,7 @@ import {
 } from "./console-inventory";
 import { isInventoryObjectName } from "./http-load-balancer-inventory";
 import type { XCSHApiClient } from "./xcsh-api-client";
+import { isNamespaceName } from "./xcsh-namespace";
 
 type Client = Pick<XCSHApiClient, "readOriginPoolInventoryObject" | "readOriginPoolChildCollection">;
 type Kind = "endpoints" | "clusters";
@@ -169,10 +170,22 @@ export async function readOriginPoolChildren(
 			partial ? "Partial coverage. Some child objects could not be verified or exceeded the display limit." : "",
 		]);
 	});
+	const configuredChecks = new Map<Child, Set<string>>();
+	for (const [child, detail] of details) {
+		if (child.kind !== "clusters") continue;
+		const names = objectList(detail.spec.health_checks).flatMap(ref => checkName(ref, scope) ?? []);
+		for (const ref of objectList(detail.spec.endpoints)) {
+			const endpoint = verifiedEndpoint(ref, scope, siblings);
+			if (!endpoint) continue;
+			const checks = configuredChecks.get(endpoint) ?? new Set<string>();
+			for (const name of names) checks.add(name);
+			configuredChecks.set(endpoint, checks);
+		}
+	}
 	const statuses = siblings.flatMap(child => {
 		const detail = details.get(child);
 		if (!detail) return [];
-		return [reportedStatus(child, detail, readText, siblings.length)];
+		return [reportedStatus(child, detail, readText, siblings.length, scope, configuredChecks.get(child))];
 	});
 	return join([
 		"## Child objects",
@@ -189,6 +202,29 @@ function address(value: unknown, text: ReturnType<typeof projectText>) {
 
 function endpointAddress(spec: Fields, text: ReturnType<typeof projectText>) {
 	return address(spec.ip ?? spec.hostname ?? spec.dns_name, text);
+}
+
+function checkName(ref: Fields | undefined, scope: InventorySubject): string | undefined {
+	const namespace = ref?.namespace || scope.namespace;
+	if (
+		!isInventoryObjectName(ref?.name) ||
+		typeof namespace !== "string" ||
+		!isNamespaceName(namespace) ||
+		!inventoryTenantMatches(scope, ref?.tenant || undefined)
+	)
+		return;
+	return namespace === scope.namespace ? ref.name : `${namespace}/${ref.name}`;
+}
+
+function verifiedEndpoint(ref: Fields, scope: InventorySubject, siblings: readonly Child[]) {
+	if (ref.kind !== "endpoint" || ref.namespace !== scope.namespace || !inventoryTenantMatches(scope, ref.tenant))
+		return;
+	return siblings.find(
+		candidate =>
+			candidate.kind === "endpoints" &&
+			candidate.name === ref.name &&
+			(ref.uid == null || ref.uid === "" || candidate.uid === ref.uid),
+	);
 }
 
 function settingsTable(
@@ -221,20 +257,11 @@ function settingsTable(
 			ref.kind !== "endpoint"
 		)
 			return [];
-		const verified = siblings.some(
-			candidate =>
-				candidate.kind === "endpoints" &&
-				ref.namespace === subject.namespace &&
-				candidate.name === ref.name &&
-				(ref.uid == null || ref.uid === "" || candidate.uid === ref.uid),
-		);
+		const verified = verifiedEndpoint(ref, subject, siblings);
 		const name = text(ref.namespace === subject.namespace ? ref.name : `${ref.namespace}/${ref.name}`);
 		return name ? [verified ? name : `${name} (ownership unavailable)`] : [];
 	});
-	const healthChecks = objectList(spec.health_checks).flatMap(ref => {
-		const name = text(ref.name);
-		return name && inventoryTenantMatches(subject, ref.tenant) ? [name] : [];
-	});
+	const healthChecks = objectList(spec.health_checks).flatMap(ref => text(checkName(ref, subject)) ?? []);
 	const duration = (value: unknown) => (typeof value === "number" && value > 0 ? `${value} ms` : undefined);
 	return (
 		valuesTable([
@@ -256,11 +283,19 @@ function settingsTable(
 	);
 }
 
+function checkResult(value: string | undefined) {
+	if (value === "Healthy" || value === "Up") return "Passing";
+	if (value === "Unhealthy" || value === "Down") return "Failing";
+	return value;
+}
+
 function reportedStatus(
 	child: Child,
 	{ spec, status }: Detail,
 	text: ReturnType<typeof projectText>,
 	childCount: number,
+	scope: InventorySubject,
+	configuredChecks: ReadonlySet<string> = new Set(),
 ) {
 	const reports = objectList(status);
 	const heading = childCount > 2 ? `#### ${text(child.name)}` : `#### ${kindLabel[child.kind]}`;
@@ -287,7 +322,7 @@ function reportedStatus(
 	};
 	let latestCheckUpdate = 0;
 	const configuredAddress = child.kind === "endpoints" ? endpointAddress(spec, text) : undefined;
-	const rows: { site: string; fields: Value[] }[] = [];
+	const rows: SiteStatus[] = [];
 	let limited = false;
 	for (const report of reports) {
 		const versions = objectList(report.ver_status);
@@ -303,48 +338,58 @@ function reportedStatus(
 				limited = true;
 				break;
 			}
-			const selected = [
-				...new Set(
-					Object.values(apiFields(version.health_status) ?? {})
-						.map(healthText)
-						.filter(Boolean),
-				),
-			];
-			const health = selected.join(" / ");
+			const rawHealth = Object.values(apiFields(version.health_status) ?? {})
+				.map(healthText)
+				.filter(Boolean);
+			const health = [...new Set(rawHealth)].join(" / ");
 			const target = address(version.discovered_ip, text);
 			const differentTarget =
 				(target && target !== configuredAddress) ||
 				(version.discovered_port && version.discovered_port !== spec.port);
 			const port = version.discovered_port ? text(version.discovered_port) : undefined;
 			const destination = differentTarget ? [target, port && `port ${port}`].filter(Boolean).join(" · ") : undefined;
-			const checks = objectList(version.health_check_details)
-				.slice(0, 25)
-				.flatMap(check => {
-					const name = text(apiFields(check.health_check)?.name);
-					const state = healthText(check.health_status);
-					const checkUpdate =
-						typeof check.health_status_update_time === "string"
-							? Date.parse(check.health_status_update_time)
-							: NaN;
-					if (checkUpdate > latestCheckUpdate) latestCheckUpdate = checkUpdate;
-					const reason = text(check.health_status_failure_reason);
-					return state && (state !== health || reason) ? [[name, state, reason].filter(Boolean).join(" · ")] : [];
+			const checks: SiteCheck[] = [];
+			const returnedChecks = objectList(version.health_check_details);
+			for (const check of returnedChecks.slice(0, 25)) {
+				const name = checkName(apiFields(check.health_check), scope);
+				if (!name) continue;
+				const result = checkResult(healthText(check.health_status));
+				const checkUpdate =
+					typeof check.health_status_update_time === "string" ? Date.parse(check.health_status_update_time) : NaN;
+				if (!stale && checkUpdate > latestCheckUpdate) latestCheckUpdate = checkUpdate;
+				checks.push({
+					name,
+					result,
+					reason: result === "Passing" ? undefined : text(check.health_status_failure_reason),
 				});
+			}
 			rows.push({
-				site: text(version.site) ?? "Site unavailable",
-				fields: [
-					health,
-					destination,
-					[...new Set(conditions)].join(" · "),
-					[...new Set(checks)].join(" · "),
-					stale ? "Stale" : undefined,
-				],
+				site: text(version.site),
+				stale,
+				checks,
+				checksPartial: returnedChecks.length > 25,
+				overviewCovered:
+					!health ||
+					(Boolean(version.site) &&
+						JSON.stringify(rawHealth.map(checkResult).sort()) ===
+							JSON.stringify(
+								checks
+									.map(check => check.result)
+									.filter(Boolean)
+									.sort(),
+							)),
+				fields: [health, destination, [...new Set(conditions)].join(" · "), stale ? "Stale" : undefined],
 			});
 		}
 		if (limited) break;
 	}
 
-	const labels = ["Health", "Discovered destination", "Conditions", "Health check details", "Report freshness"];
+	const checkReport =
+		child.kind === "endpoints" ? healthChecksBySite(rows, configuredChecks, text, limited) : undefined;
+	if (checkReport && rows.every(row => row.overviewCovered)) {
+		for (const row of rows) row.fields[0] = undefined;
+	}
+	const labels = ["Health", "Discovered destination", "Conditions", "Report freshness"];
 	const shared: [string, Value][] = [];
 	const varying: number[] = [];
 	for (const [index, label] of labels.entries()) {
@@ -358,15 +403,93 @@ function reportedStatus(
 		const fields = varying.map(index => row.fields[index]);
 		const key = JSON.stringify(fields);
 		const group = groups.get(key) ?? { sites: new Set<string>(), fields };
-		group.sites.add(row.site);
+		group.sites.add(row.site ?? "Site unavailable");
 		groups.set(key, group);
 	}
 	const siteRows = [...groups.values()].map(group => [[...group.sites].sort().join(", "), ...group.fields]);
 	return join([
 		heading,
-		`${rows.length}${limited ? "+" : ""} ${rows.some(row => row.site !== "Site unavailable") ? "site report" : "status report"}${rows.length === 1 ? "" : "s"}`,
+		`${rows.length}${limited ? "+" : ""} ${rows.some(row => row.site) ? "site report" : "status report"}${rows.length === 1 ? "" : "s"}`,
 		valuesTable(shared, "Status field", "Reported value"),
-		table(["Sites", ...varying.map(index => labels[index]!)], siteRows),
+		varying.length || !checkReport?.listsSites || rows.some(row => !row.site)
+			? table(["Sites", ...varying.map(index => labels[index]!)], siteRows)
+			: "",
+		checkReport?.markdown ?? "",
 		...(limited ? [`Site status is limited to the first ${siteLimit} entries.`] : []),
 	]);
+}
+
+type SiteCheck = { name: string; result?: string; reason?: string };
+type SiteStatus = {
+	site?: string;
+	stale: boolean;
+	checks: SiteCheck[];
+	checksPartial: boolean;
+	overviewCovered: boolean;
+	fields: Value[];
+};
+
+function healthChecksBySite(
+	rows: readonly SiteStatus[],
+	configured: ReadonlySet<string>,
+	text: ReturnType<typeof projectText>,
+	limited: boolean,
+) {
+	const sites = new Map<string, SiteStatus[]>();
+	const checks = new Set(configured);
+	for (const row of rows) {
+		if (!row.site) continue;
+		for (const check of row.checks) checks.add(check.name);
+		const site = row.site;
+		const existing = sites.get(site);
+		if (existing) existing.push(row);
+		else sites.set(site, [row]);
+	}
+	if (!checks.size || !sites.size) return;
+
+	let listsSites = false;
+	const sections = [...checks].sort().map(name => {
+		const groups = new Map<string, { label: string; reason: string; sites: string[] }>();
+		for (const [site, reports] of sites) {
+			const fresh = reports.filter(report => !report.stale);
+			const relevant = (fresh.length ? fresh : reports).flatMap(report =>
+				report.checks.filter(check => check.name === name),
+			);
+			const results = [...new Set(relevant.flatMap(check => check.result ?? []))].sort();
+			const reasons = [...new Set(relevant.flatMap(check => check.reason ?? []))].sort();
+			let label = results[0] ?? (fresh.some(report => report.checksPartial) ? "Result unavailable" : "No result");
+			if (results.length > 1) label = `Conflicting results · ${results.join(" / ")}`;
+			if (!fresh.length) {
+				if (results.length) reasons.unshift(`Last reported ${results.join(" / ")}`);
+				label = "Stale";
+			}
+			const reason = reasons.join(" · ");
+			const key = JSON.stringify([label, reason]);
+			const group = groups.get(key) ?? { label, reason, sites: [] };
+			group.sites.push(site);
+			groups.set(key, group);
+		}
+
+		const ordered = [...groups.values()].sort(
+			(a, b) =>
+				Number(a.label === "Passing") - Number(b.label === "Passing") ||
+				a.label.localeCompare(b.label) ||
+				a.reason.localeCompare(b.reason),
+		);
+		const hasReason = ordered.some(group => group.reason);
+		const uniform = ordered.length === 1 && !limited && rows.every(row => row.site);
+		listsSites ||= !uniform;
+		return join([
+			`##### ${text(name)}`,
+			table(
+				["Result", "Sites", ...(hasReason ? ["Details"] : [])],
+				ordered.map(group => [
+					`${group.label} (${group.sites.length})`,
+					uniform ? "All reporting sites" : group.sites.sort().join(", "),
+					...(hasReason ? [group.reason] : []),
+				]),
+			),
+		]);
+	});
+	return { markdown: join(["##### Health checks by site", ...sections]), listsSites };
 }
