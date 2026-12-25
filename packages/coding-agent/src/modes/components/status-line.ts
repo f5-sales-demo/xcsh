@@ -427,7 +427,6 @@ export class StatusLineComponent implements Component {
 			usageStats,
 			contextPercent: context?.percent ?? 0,
 			contextWindow: context?.contextWindow ?? 0,
-			contextModel: context?.limitingRoute?.model,
 			autoCompactEnabled: this.#autoCompactEnabled,
 			subagentCount: this.#subagentCount,
 			sessionStartTime: this.#sessionStartTime,

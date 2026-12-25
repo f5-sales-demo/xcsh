@@ -292,15 +292,15 @@ const costSegment: StatusLineSegment = {
 	},
 };
 
-function renderContextPercentage(ctx: SegmentContext, compact: boolean, model?: string): RenderedSegment {
+function renderContextPercentage(ctx: SegmentContext, compact: boolean): RenderedSegment {
 	const pct = ctx.contextPercent;
 	const { bg, fg } = getContextGradientColors(pct);
 	const autoIcon = ctx.autoCompactEnabled && theme.icon.auto ? ` ${theme.icon.auto}` : "";
-	const text = compact
+	const content = compact
 		? `${Math.round(pct)}%`
 		: withIcon(theme.icon.context, `${pct.toFixed(1)}%/${formatNumber(ctx.contextWindow)}${autoIcon}`);
 	return {
-		content: model ? `${text} ${model}` : text,
+		content,
 		visible: true,
 		bg: hexToBgAnsi(bg),
 		fg: hexToFgAnsi(fg),
@@ -310,7 +310,7 @@ function renderContextPercentage(ctx: SegmentContext, compact: boolean, model?: 
 const contextPctSegment: StatusLineSegment = {
 	id: "context_pct",
 	render(ctx) {
-		return renderContextPercentage(ctx, !!ctx.options?.context_pct?.compact, ctx.contextModel);
+		return renderContextPercentage(ctx, !!ctx.options?.context_pct?.compact);
 	},
 	truncate(_maxWidth, ctx) {
 		return renderContextPercentage(ctx, true);

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "4fce020a723b0cb5f739868614ca895e8ece52b0",
-  "fingerprint": "fe241f234735f50b490bd2b6705de158cd48f9bb8f1c817557c59794eeb5fb36",
+  "revision": "1a42030812c165f1c1ac0f8b5ab6762d0ba7e01c",
+  "fingerprint": "fdf4a7f0abe8bea30893a61a703b29d694bb3197bfa3760200114d1ac5426a13",
   "counts": {
     "total": 291,
     "components": 129,
@@ -8107,7 +8107,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "reports",
-      "sha256": "2cf57952523e8c06c4c9f09dcde57eabed5966f540c0d770055e57c613072e37",
+      "sha256": "cb5248d3dad04f2b80518705beb2d9beed1a9f3dcb2f506236fca68087595167",
       "exports": [
         "StatusLineComponent",
         "StatusLineSegmentOptions",
@@ -8149,7 +8149,8 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/modes/components/status-line/context-gradient.test.ts"
+        "packages/coding-agent/test/modes/components/status-line/context-gradient.test.ts",
+        "packages/coding-agent/test/status-line-chord-indicator.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/status-line/context-gradient.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -8191,7 +8192,8 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/modes/components/status-line/hex-ansi.test.ts"
+        "packages/coding-agent/test/modes/components/status-line/hex-ansi.test.ts",
+        "packages/coding-agent/test/status-line-chord-indicator.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/status-line/hex-ansi.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -8512,7 +8514,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "reports",
-      "sha256": "bb3fbd0c4611a14c0dcbd5a1d95323b475014a08c34ba4f339b14ac6f424fadd",
+      "sha256": "046de6973ead9cd4c6d142c5e62008df7dc03fc79d5f7c3267fbd6bb80b37ed5",
       "exports": [
         "ALL_SEGMENT_IDS",
         "SEGMENTS",
@@ -8586,7 +8588,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "reports",
-      "sha256": "2992e6e32c0de064552eb9754013a7c5f2cb8453cf09524b772fabf27d957a38",
+      "sha256": "48de009da092797e620444462de3af10234e2f4d8014af8927b2e2c4035ebb84",
       "exports": [
         "PresetDef",
         "RGB",
