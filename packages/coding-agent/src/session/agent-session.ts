@@ -286,6 +286,7 @@ import {
 import { ModelFamilyReviewError } from "../routing/model-family-registry";
 import type { RoutingTier } from "../routing/types";
 import { VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "../routing/vertex-family-access";
+import { classifyXcContext, describeXcContext, resolveXcContextIntent } from "../routing/xc-context-classification";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
 import { prepareTlsAuditReview, prepareTlsAuditStatus, requestsTlsAuditReview } from "../services/tls-audit-review";
 import {
@@ -4589,7 +4590,7 @@ export class AgentSession {
 		this.#sessionTransitions.assertAvailable();
 		const humanText = options?.userTaskText ?? text;
 		const generation = this.#promptGeneration;
-		const direct =
+		const localRequest =
 			!reviewed &&
 			!assistantEvidence &&
 			!options?.synthetic &&
@@ -4599,9 +4600,41 @@ export class AgentSession {
 			!options?.images?.length &&
 			!options?.responseMedia?.length &&
 			!options?.serverTools?.length &&
-			!this.#toolChoiceQueue.inspect().length
-				? consoleInventoryIntent(humanText, this.getInventoryCard(undefined, true))
-				: undefined;
+			!this.#toolChoiceQueue.inspect().length;
+		const execution = captureNextContextExecution(this.settings);
+		const xcContext = classifyXcContext(execution);
+		const status = this.contextService?.getStatus();
+		const contextIntent = localRequest
+			? resolveXcContextIntent(humanText, xcContext, status?.activeContextTenant)
+			: undefined;
+		if (contextIntent && contextIntent.kind !== "scoped" && (!this.isStreaming || !options?.streamingBehavior)) {
+			if (options?.signal?.aborted) return;
+			this.endAIAssistantCarryover();
+			await this.#showInventoryTurn(
+				humanText,
+				async () => {
+					const list = contextIntent.kind === "managed-tenants";
+					const page =
+						list && (xcContext === "management" || xcContext === "managed")
+							? await this.contextService?.discoverActiveManagedTenants(options?.signal)
+							: undefined;
+					if (!isUnchangedConsoleExecution(this.settings, execution)) return;
+					const text =
+						contextIntent.kind === "conflict"
+							? contextIntent.message
+							: describeXcContext(xcContext, status, page, list);
+					return { message: inventoryMessage(text, {}) };
+				},
+				options?.signal,
+			);
+			return;
+		}
+		const direct = localRequest
+			? consoleInventoryIntent(
+					contextIntent?.kind === "scoped" ? contextIntent.question : humanText,
+					this.getInventoryCard(undefined, true),
+				)
+			: undefined;
 		if (
 			direct &&
 			(!this.isStreaming || !options?.streamingBehavior) &&
@@ -5719,7 +5752,7 @@ export class AgentSession {
 			this.#flushPendingBashMessages();
 			this.#flushPendingPythonMessages();
 
-			const humanQuestion =
+			const rawHumanQuestion =
 				message.role === "user" &&
 				!options?.toolChoice &&
 				!options?.responseMedia?.length &&
@@ -5731,8 +5764,14 @@ export class AgentSession {
 			if (!this.#isPromptCurrent(generation)) return;
 			const pendingHolmes = this.#pendingHolmesClarification;
 			this.#pendingHolmesClarification = undefined;
-			const branch = humanQuestion ? this.sessionManager.getBranch() : [];
 			const execution = currentContextExecution();
+			const xcContext = classifyXcContext(execution);
+			const scopeIntent = rawHumanQuestion
+				? resolveXcContextIntent(rawHumanQuestion, xcContext, this.contextService?.getStatus().activeContextTenant)
+				: undefined;
+			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
+			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
+			const branch = humanQuestion ? this.sessionManager.getBranch() : [];
 			if (
 				message.role === "user" &&
 				humanQuestion &&
@@ -5900,6 +5939,7 @@ export class AgentSession {
 					action.query.routeId = priorInventory.routeId;
 				this.sessionManager.appendCustomEntry("xcsh_inventory_route", {
 					family: family.id,
+					xcContext,
 					classifier,
 					responseModel,
 					action: action.kind,
@@ -6218,7 +6258,7 @@ export class AgentSession {
 					contextOnly: true,
 					display: false,
 					attribution: "agent",
-					content: holmesIntentContext(holmes.plan, calls),
+					content: holmesIntentContext(holmes.plan, calls, xcContext),
 					timestamp: Date.now(),
 				});
 			}
@@ -6621,13 +6661,16 @@ export class AgentSession {
 				}
 				if (!auth?.apiKey || cancellation.aborted) return;
 				onRequest(model);
+				const xcContext = classifyXcContext(currentContextExecution());
+				const input = request ? JSON.parse(request.input) : { question };
 				const stream = await this.agent.streamFn(
 					model,
 					{
-						systemPrompt: request?.systemPrompt ?? HOLMES_ROUTE_PROMPT,
-						messages: [
-							{ role: "user", content: request?.input ?? JSON.stringify({ question }), timestamp: Date.now() },
-						],
+						systemPrompt: [
+							request?.systemPrompt ?? HOLMES_ROUTE_PROMPT,
+							"xcContext is the admitted F5 XC scope. Management is an operating connection configured for Delegated Access. Managed means a specific delegated tenant is selected. Never infer a different tenant or request a context change.",
+						].join("\n"),
+						messages: [{ role: "user", content: JSON.stringify({ ...input, xcContext }), timestamp: Date.now() }],
 					},
 					{
 						apiKey: auth.apiKey,

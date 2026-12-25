@@ -24,7 +24,7 @@ import {
 import { ABLITERATION_FAMILY_ID } from "../src/routing/model-families";
 import { VERTEX_FAMILY_ID } from "../src/routing/vertex-family-access";
 import { createAgentSession } from "../src/sdk";
-import { captureNextContextExecution } from "../src/services/context-execution";
+import { captureNextContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 
@@ -1253,6 +1253,15 @@ for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_F
 				offContextChange() {},
 			};
 			Object.defineProperty(session, "contextService", { value: context });
+			const origin = "https://fixture.console.ves.volterra.io";
+			session.settings.override("xcsh.contextAuthority", "context");
+			session.settings.override("bash.environment", {
+				XCSH_API_URL: origin,
+				XCSH_API_TOKEN: "fixture-context-token",
+				XCSH_CONTEXT_NAME: "fixture",
+				XCSH_NAMESPACE: namespace,
+			});
+			setContextExecutionDelegatedTenant(session.settings, origin, undefined, true);
 			session.subscribe(event => {
 				if (
 					event.type === "message_start" &&
@@ -1267,6 +1276,8 @@ for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_F
 				const isInventory = context.systemPrompt?.startsWith("Classify an xcsh user's request");
 				const isHolmes = context.systemPrompt?.startsWith("Classify the question.");
 				if (isInventory) {
+					expect(input).toContain("management");
+					expect(input).not.toContain("fixture-context-token");
 					classifiers.push(model.id);
 					if (family === VERTEX_FAMILY_ID) {
 						expect(options?.project).toBe(project);
@@ -1308,6 +1319,20 @@ for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_F
 				});
 				return result;
 			};
+			await session.prompt("List HTTP load balancers in managed tenant other");
+			expect(reads).toBe(0);
+			expect(classifiers).toEqual([]);
+			expect(provider).toEqual([]);
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "custom",
+				content: expect.stringContaining("Select it with /context or /tenant"),
+			});
+			await session.prompt("Which tenant am I operating in?");
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "custom",
+				content: expect.stringContaining("This connection is configured for Delegated Access"),
+			});
+			cards.length = 0;
 			await session.prompt("List the HTTP load balancers");
 			expect(reads).toBe(1);
 			expect(provider).toEqual([]);

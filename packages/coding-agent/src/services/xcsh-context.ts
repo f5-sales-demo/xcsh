@@ -32,6 +32,7 @@ import {
 	type DelegatedTenant,
 	delegatedApiBase,
 	delegatedRestoreIdentity,
+	discoverManagedTenants,
 	isDelegatedTenant,
 	validateDelegatedNamespaces,
 } from "./xcsh-delegated-access";
@@ -143,6 +144,7 @@ export interface ContextStatus {
 	contextRevision?: number;
 	activeContextUrl: string | null;
 	activeContextTenant: string | null;
+	activeOperatingTenant?: string;
 	activeManagedTenant?: string;
 	activeContextRestoreIdentity?: string;
 	activeContextNamespace: string | null;
@@ -429,6 +431,20 @@ export class ContextService extends ProfileStore {
 		if (!this.#activeTarget || !this.#activeContext?.delegatedAccess) return undefined;
 		const { name, apiUrl, apiToken } = this.#activeContext;
 		return { name, apiUrl, apiToken };
+	}
+
+	async discoverActiveManagedTenants(signal?: AbortSignal) {
+		const applied = this.appliedDelegatedConnection;
+		if (!applied) return;
+		const revision = this.#contextRevision;
+		const page = await discoverManagedTenants(
+			applied.apiUrl,
+			applied.apiToken,
+			"",
+			undefined,
+			signal ?? AbortSignal.timeout(5000),
+		);
+		if (revision === this.#contextRevision && !signal?.aborted) return page;
 	}
 
 	restoreSavedTarget(binding: {
@@ -1004,6 +1020,9 @@ export class ContextService extends ProfileStore {
 			contextRevision: this.#contextRevision,
 			activeContextUrl: this.#activeContext?.apiUrl ?? url,
 			activeContextTenant: tenant,
+			activeOperatingTenant: this.#activeContext
+				? (deriveTenantFromUrl(this.#activeContext.apiUrl) ?? undefined)
+				: undefined,
 			activeContextSelector: this.#activeContextSelector,
 			activeContextScope: this.#activeContext
 				? contextScope({
@@ -1108,7 +1127,12 @@ export class ContextService extends ProfileStore {
 			this.#activeScimBinding = undefined;
 		}
 		setContextExecutionScimBinding(settings, this.#activeScimBinding);
-		setContextExecutionDelegatedTenant(settings, merged[XCSH_API_URL], context?.delegatedTenant);
+		setContextExecutionDelegatedTenant(
+			settings,
+			merged[XCSH_API_URL],
+			context?.delegatedTenant,
+			context?.delegatedAccess,
+		);
 		refreshConnectedAccount(settings, merged, reapplied);
 
 		// Notify listeners (e.g. obfuscator refresh) about the context change.

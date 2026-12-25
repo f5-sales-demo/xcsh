@@ -1,6 +1,7 @@
 import type { ContextExecutionSnapshot } from "../services/context-execution";
 import { bindHolmesPool, type HolmesRead, type HolmesXcReadEvidence, planHolmesRead } from "./holmes-reads";
 import type { RoutingTier } from "./types";
+import type { XcContextMode } from "./xc-context-classification";
 
 export const HOLMES_INTENT_CONTEXT = "holmes-intent-context";
 const MAX_QUESTION = 1600;
@@ -366,7 +367,11 @@ export async function evaluateHolmesIntent(
 	return reads.length === proposal.targets.length ? { ...route, reads } : { ...route, missing: "evidence" };
 }
 
-export function holmesIntentContext(plan: HolmesIntent, calls: { id: string; name: string }[]): string {
+export function holmesIntentContext(
+	plan: HolmesIntent,
+	calls: { id: string; name: string }[],
+	xcContext?: XcContextMode,
+): string {
 	const { intent, scope, shape, guide } = recipes[plan.recipe];
 	const knowledge = plan.recipe === "xc_orientation" ? plan.knowledge : [];
 	const dependentEvidence = calls.flatMap((call, index) =>
@@ -375,6 +380,7 @@ export function holmesIntentContext(plan: HolmesIntent, calls: { id: string; nam
 			: [],
 	);
 	return JSON.stringify({
+		xcContext,
 		intent,
 		scope,
 		shape,
