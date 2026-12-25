@@ -2,26 +2,10 @@
 // scripts/generate-console-catalog.ts
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { sanitizePublicIpv4Examples } from "./sanitize-generated-content";
+import { sanitizePublicIpv4Examples, sanitizeTenantHosts } from "./sanitize-generated-content";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 const outputPath = path.join(repoRoot, "src/internal-urls/console-catalog.generated.ts");
-
-/**
- * The catalog is captured from a live console, so it carries whatever tenant the operator who
- * captured it was signed in to — typically a personal staging tenant named after them. That is a
- * real identifier and must not be committed to a public repository (#2659). Rewrite it at the write
- * site so a re-capture cannot reintroduce it.
- */
-function sanitizeTenantHosts(text: string): string {
-	return (
-		text
-			.replace(/\b[a-z0-9][a-z0-9-]*\.staging\.volterra\.us\b/gi, "example.staging.volterra.us")
-			// Catalog prose names the tenant too ("on the live <name> staging tenant"). Matched by shape
-			// rather than by the person's name, so this file never has to carry the identifier it removes.
-			.replace(/\b(?!example\b)[A-Za-z][\w.-]*(?=\s+staging\s+tenant\b)/g, "example")
-	);
-}
 
 function resolveCatalogRoot(): { root: string; version: string } | null {
 	const fromEnv = process.env.CONSOLE_CATALOG_DIR;

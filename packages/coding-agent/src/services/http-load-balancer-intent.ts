@@ -17,6 +17,8 @@ export type InventoryAction =
 	| { kind: "clarify"; message: string }
 	| { kind: "list" | "compound" | "analysis" | "detail"; query: InventoryQuery; object?: string; focus?: string };
 
+const documentation =
+	/\b(?:curl|api documentation|api (?:path|endpoint|schema|example)|how (?:to|do i|can i)|without (?:running|executing)|do not (?:run|execute))\b/i;
 const ordinary =
 	/^\s*(?:how (?:do|can|should)|what (?:is|are) (?:an?|the purpose of)|(?:please\s+)?(?:create|update|delete|enable|disable|configure|deploy|change|clone))\b/i;
 const loadBalancer = /\b(?:http(?:s)?[ -]+)?load[ -]+balancers?\b/i;
@@ -28,13 +30,36 @@ const inventoryCue =
 	/\b(?:rows?|columns?|names?|those|ones?|them|these|api discovery|dns|description|origin pools?|validity|expiration)\b/i;
 
 export function mayClassifyInventory(question: string, prior?: InventoryQuery): boolean {
-	if (question.length > 4000 || ordinary.test(question) || /^\s*\//.test(question)) return false;
+	if (question.length > 4000 || ordinary.test(question) || documentation.test(question) || /^\s*\//.test(question))
+		return false;
 	return (
 		(loadBalancer.test(question) &&
 			(readRequest.test(question) || /^\s*(?:http[ -]+)?load[ -]+balancers?\s*[?!.]*\s*$/i.test(question))) ||
 		(!!prior &&
 			followup.test(question.trim()) &&
 			(inventoryCue.test(question) || /^(?:please\s+)?(?:add|remove|include|hide|keep)\b/i.test(question.trim())))
+	);
+}
+
+/** Admit a standalone HTTP inventory paraphrase to the utility route before model readiness. */
+export function routineHttpInventoryParaphrase(question: string, prior?: InventoryQuery): boolean {
+	if (
+		!mayClassifyInventory(question, prior) ||
+		/\b(?:explain|analy[sz]e|review|assess|compare|attention|why|risk|recommend|create|delete|update|change|deploy|configure|link|url|where)\b/i.test(
+			question,
+		)
+	)
+		return false;
+	return (
+		(/^(?:please )?(?:list|show|display|inventory|give me|can you (?:list|show)|what (?:http|load)|which|inspect|get)\b/i.test(
+			question.trim(),
+		) &&
+			loadBalancer.test(question)) ||
+		(!!prior &&
+			/^(?:please )?(?:only|filter|clear|reset|add|include|hide|remove|keep|show (?:only|the) columns)\b/i.test(
+				question.trim(),
+			) &&
+			(inventoryCue.test(question) || /^(?:please )?(?:only|filter|clear|reset)\b/i.test(question.trim())))
 	);
 }
 
@@ -55,6 +80,7 @@ export function inventoryClassifierInput(question: string, prior?: InventoryQuer
 	// The descriptor comes from the accepted request. It has no values from XC responses.
 	return JSON.stringify({
 		question,
+		candidates: [{ id: "http_loadbalancer", label: "HTTP load balancers" }],
 		...(prior && {
 			prior: {
 				resource: "HTTP load balancers",
@@ -162,11 +188,33 @@ function groundedInventoryRequest(question: string, prior?: InventoryQuery): Rec
 			...(detail[2] && { namespace: detail[2].toLowerCase() }),
 		};
 	if (!prior) return;
+	if (/^(?:please\s+)?(?:clear|reset|remove)(?: all)? (?:the )?filters[.!?]*$/i.test(text))
+		return { action: "refine", discovery: null, dns: null, name: null };
+	const discovery =
+		/^(?:please\s+)?(?:show(?: me)? )?(?:only|filter(?: by)?)\s+(?:those with\s+)?(?:api discovery (enabled|disabled)|(enabled|disabled) api discovery)[.!?]*$/i.exec(
+			text,
+		);
+	if (discovery) return { action: "refine", discovery: /^enabled$/i.test(discovery[1] ?? discovery[2]!) };
+	const filter =
+		/^(?:please\s+)?(?:filter(?: by)?|only(?: those with)?)\s+(?:(name)(?: contains)?|(dns)(?: name)?)\s+["']?([a-z0-9*.-]+)["']?[!?]*$/i.exec(
+			text,
+		);
+	if (filter) return { action: "refine", [filter[1] ? "name" : "dns"]: filter[3] };
 	const columns = /^(?:please\s+)?(add|include|remove|hide)\s+(.+?)[.!?]*$/i.exec(text);
 	if (!columns?.[1] || !columns[2]) return;
 	const labels = columns[2].split(/,\s*(?:and\s+)?|\s+and\s+/i).map(label => label.trim());
 	if (!requestedColumns(labels)) return;
 	return { action: "refine", [/^(?:add|include)$/i.test(columns[1]) ? "add" : "remove"]: labels };
+}
+
+export function localHttpInventoryAction(
+	question: string,
+	namespace: string,
+	prior?: InventoryQuery,
+): InventoryAction | undefined {
+	if (ordinary.test(question) || documentation.test(question) || question.length > 4000) return;
+	const grounded = groundedInventoryRequest(question, prior);
+	return grounded && validateInventoryAction(grounded, question, namespace, prior);
 }
 
 export function inventoryPriorForClassification(question: string, prior?: InventoryQuery): InventoryQuery | undefined {
@@ -191,7 +239,15 @@ export function prepareInventoryAction(
 	}
 	if (classified && Object.keys(classified).some(key => !keys.has(key))) return generic();
 	const result = groundedInventoryRequest(question, prior) ?? classified;
-	if (!result) return generic();
+	return result ? validateInventoryAction(result, question, namespace, prior) : generic();
+}
+
+function validateInventoryAction(
+	result: Record<string, unknown>,
+	question: string,
+	namespace: string,
+	prior?: InventoryQuery,
+): InventoryAction {
 	const action = result.action;
 	if (action === "other") return { kind: "other" };
 	if (action === "clarify") return generic();
@@ -215,6 +271,25 @@ export function prepareInventoryAction(
 		(action === "refine" ||
 			(["analysis", "compound", "detail"].includes(String(action)) && !loadBalancer.test(question)));
 	const namedNamespace = inheritedScope && result.namespace === prior.namespace ? undefined : result.namespace;
+	const shortScope = /\b(?:in|under|within|from)\s+["']?([a-z][a-z0-9-]{0,62})["']?[.!?]*$/i
+		.exec(question.trim())?.[1]
+		?.toLowerCase();
+	if (
+		shortScope &&
+		!["namespace", "console", "all", "here", "xc"].includes(shortScope) &&
+		!selectedInventoryNamespace.test(question) &&
+		shortScope !== namedNamespace &&
+		shortScope !== namespace
+	)
+		return clarify("Give the exact namespace name for this inventory.");
+	if (/\b(?:only|filter|with|without)\b/i.test(question)) {
+		const expected = [
+			["discovery", /\bapi discovery\b/i],
+			["dns", /\bdns(?: name)?\b/i],
+			["name", /\b(?:names? containing|name contains|filter (?:by )?name)\b/i],
+		] as const;
+		if (expected.some(([key, cue]) => cue.test(question) && result[key] === undefined)) return generic();
+	}
 	const explicit = [
 		...question.matchAll(
 			/\b(?:(?:in|under|within|from|for)(?:\s+the)?\s+namespace\s*(?:[:=]\s*|\s+(?:named\s+)?)|namespace\s*[:=]\s*)[\x60"']?([a-z][a-z0-9-]{0,62})(?![a-z0-9-])/gi,
@@ -289,7 +364,9 @@ export function prepareInventoryAction(
 		const value = result[key];
 		if (value === undefined || value === query.filters[key]) continue;
 		if (key === "discovery") {
-			if (!/\bapi\s+discovery\b/i.test(question) || (value !== null && typeof value !== "boolean")) return generic();
+			const reset = /^(?:please\s+)?(?:clear|reset|remove)(?: all)? (?:the )?filters[.!?]*$/i.test(question.trim());
+			if ((!reset && !/\bapi\s+discovery\b/i.test(question)) || (value !== null && typeof value !== "boolean"))
+				return generic();
 			if (value === null) {
 				if (!/\b(?:clear|remove|reset|any|either|regardless)\b/i.test(question)) return generic();
 				delete query.filters.discovery;

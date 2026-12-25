@@ -19,3 +19,21 @@ export const EMPTY_CONSOLE_CATALOG: ConsoleCatalogData = {
 	routes: {},
 	navigation: null,
 };
+
+/** The document fields used by the Markdown resolver, projected from the pinned release. */
+export interface ConsoleResourceDocument {
+	label?: string;
+	api?: { kind?: string };
+	console?: { route_prefix?: string; route_pattern?: string; menu_path?: string[] };
+}
+
+export interface ConsoleWorkflowDocument {
+	label?: string;
+	steps?: { action?: string; selector?: string; value?: unknown; description?: string; id?: string }[];
+}
+
+export interface ConsoleReleaseDocuments {
+	revision: string;
+	resources: Record<string, ConsoleResourceDocument>;
+	workflows: Record<string, ConsoleWorkflowDocument>;
+}

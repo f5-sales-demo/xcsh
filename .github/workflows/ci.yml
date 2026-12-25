@@ -598,6 +598,8 @@ jobs:
       - run: bash scripts/ci-bun-install.sh
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      - name: Review and replay local Console routing
+        run: bash scripts/review-console-routing.sh "$GITHUB_SHA"
       - name: Reset optional Terraform loader for source CLI shard
         run: bun --cwd=packages/coding-agent run generate-terraform-documentation-index --reset
       - name: Test native-dependent TypeScript workspaces

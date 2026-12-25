@@ -1,7 +1,7 @@
 import coverage from "../internal-urls/console-inventory.generated.json";
 import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-types";
 import { type ConsoleAccess, normalizeConsoleTerm } from "../internal-urls/console-link-types";
-import { type ConsoleContext, lookupConsole } from "../internal-urls/console-links";
+import { type ConsoleContext, consoleNamedInventoryPath, lookupConsole } from "../internal-urls/console-links";
 import { apiFields, hasContinuation, safeApiText } from "../tools/xcsh-api-presentation";
 import { httpLoadBalancerFields, type InventoryField, inventoryFieldLabel } from "./http-load-balancer-fields";
 import { newInventoryQuery } from "./http-load-balancer-intent";
@@ -119,6 +119,18 @@ export function inventoryCollectionPath(
 	if (options.originPoolSpec && reader.path === ORIGIN_POOL_COLLECTION_PATH)
 		params.append("report_fields", "get_spec");
 	return params.size ? `${path}?${params}` : path;
+}
+
+export function inventoryObjectPath(id: string, namespace: string, mode: ConsoleAccess, name: string) {
+	const route = byId.get(id);
+	if (
+		route?.reader?.kind !== "collection" ||
+		!route.reader.modes.includes(mode) ||
+		!/^[a-z0-9][a-z0-9_.-]{0,62}$/.test(name)
+	)
+		return;
+	const collection = inventoryCollectionPath(id, namespace, mode);
+	return consoleNamedInventoryPath(id, collection, name);
 }
 
 const labels: Record<string, string> = {

@@ -17,7 +17,13 @@ import {
 } from "./inventory-namespace-intent";
 
 type LocalIntent =
-	| { kind: "list"; routeId: string; namespace?: string; namespaceScope: InventoryNamespaceScope }
+	| {
+			kind: "list" | "detail";
+			routeId: string;
+			namespace?: string;
+			namespaceScope: InventoryNamespaceScope;
+			object?: string;
+	  }
 	| { kind: "update"; query: InventoryQuery; cardId: string }
 	| { kind: "details"; card: InventoryCard }
 	| { kind: "clarify"; message: string };
@@ -93,9 +99,25 @@ export function consoleInventoryIntent(question: string, prior?: InventoryCard):
 	}
 	const request =
 		/^(?:show(?: me)?|list|display|give me (?:a list of)|what are)\s+(?:(?:all|every|the|my)\s+)*(.*)$/i.exec(text);
-	if (!request) return;
-	let subject = request[1]!;
+	const detail =
+		/^(?:(?:show|display)(?: me)? (?:the )?details (?:for|of)|get|inspect|describe)\s+(?:the )?(.+?)\s+named\s+["']?([a-z0-9][a-z0-9_.-]{0,62})["']?(\s+.*)?$/i.exec(
+			text,
+		);
+	if (!request && !detail) return;
+	let subject = detail ? detail[1]! + (detail[3] ?? "") : request![1]!;
 	const namespace = namedInventoryNamespace.exec(subject);
+	const otherNamespace =
+		namespace &&
+		/\b(?:and|or)\s+(?:the\s+)?namespace\s+[a-z]/i.test(subject.slice(namespace.index + namespace[0].length));
+	if (otherNamespace) {
+		const kind = normalize(subject.slice(0, namespace.index));
+		if (
+			consoleInventoryRoutes().some(route =>
+				[route.id, route.label, ...route.aliases].some(alias => normalize(alias) === kind),
+			)
+		)
+			return { kind: "clarify", message: "Give one exact namespace name for this inventory." };
+	}
 	const all = requestsAllInventoryNamespaces(text);
 	const selected = selectedInventoryNamespace.test(subject);
 	if (namespace) subject = subject.slice(0, namespace.index) + subject.slice(namespace.index + namespace[0].length);
@@ -103,17 +125,10 @@ export function consoleInventoryIntent(question: string, prior?: InventoryCard):
 	const terms = normalize(subject.replace(/\s+please$/i, ""));
 	if (!terms) return;
 	const candidates = consoleInventoryRoutes().filter(route => {
-		// Unqualified HTTP load balancers and their analysis continue through the established classifier.
-		if (
-			route.reader?.kind === "http-load-balancers" &&
-			terms !== normalize(route.id) &&
-			[route.label, ...route.aliases].some(alias => terms === normalize(alias))
-		)
-			return false;
 		const workspace = [route.workspace, route.breadcrumbs[0]].filter(Boolean).map(value => normalize(value!));
 		return (
 			terms === normalize(route.id) ||
-			[route.label, ...route.aliases].some(alias => {
+			[route.id, route.label, ...route.aliases].some(alias => {
 				const key = normalize(alias);
 				if (!key || key.length < 4) return false;
 				return (
@@ -138,10 +153,20 @@ export function consoleInventoryIntent(question: string, prior?: InventoryCard):
 			: candidates;
 	if (matches.length && ((all && (namespace || selected)) || (namespace && selected)))
 		return { kind: "clarify", message: "Choose one namespace or request all namespaces." };
-	const match = matches.length === 1 ? matches[0] : matches.find(route => route.id === prior?.query.routeId);
+	const defaultHttp = /^(?:https? )?load balancers?$/.test(terms)
+		? matches.find(
+				route =>
+					route.reader?.kind === "http-load-balancers" &&
+					route.workspace === "web-app-and-api-protection" &&
+					route.scope.kind === "namespace",
+			)
+		: undefined;
+	const match = matches.length === 1 ? matches[0] : defaultHttp;
+	if (match && detail && all) return { kind: "clarify", message: "Give one namespace for this Console object." };
 	if (match)
 		return {
-			kind: "list",
+			kind: detail ? "detail" : "list",
+			...(detail && { object: detail[2] }),
 			routeId: match.id,
 			namespace: namespace?.[1]?.toLowerCase(),
 			namespaceScope: all ? "all" : namespace ? "explicit" : "selected",

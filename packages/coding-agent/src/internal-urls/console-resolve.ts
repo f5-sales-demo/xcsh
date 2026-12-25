@@ -1,7 +1,15 @@
 import { parse as parseYaml } from "yaml";
-import type { ConsoleCatalogData } from "./console-catalog-types";
+import {
+	type ConsoleCatalogData,
+	type ConsoleReleaseDocuments,
+	type ConsoleResourceDocument,
+	type ConsoleWorkflowDocument,
+	EMPTY_CONSOLE_CATALOG,
+} from "./console-catalog-types";
 import type { ConsoleFieldMeta, ConsoleFieldMetadataData } from "./console-field-metadata-types";
 import { EMPTY_CONSOLE_FIELD_METADATA } from "./console-field-metadata-types";
+import { lookupConsole } from "./console-links";
+import { parseInternalUrl } from "./parse";
 import type { InternalResource, InternalUrl } from "./types";
 
 export interface ConsoleResolver {
@@ -76,7 +84,13 @@ function makeResource(url: InternalUrl, content: string): InternalResource {
 	};
 }
 
-function operationsFor(resource: string, catalog: ConsoleCatalogData): string[] {
+type Documents = {
+	version: string;
+	resources: Record<string, string | ConsoleResourceDocument>;
+	workflows: Record<string, string | ConsoleWorkflowDocument>;
+};
+
+function operationsFor(resource: string, catalog: Documents): string[] {
 	const prefix = `${resource}/`;
 	return Object.keys(catalog.workflows)
 		.filter(k => k.startsWith(prefix))
@@ -85,7 +99,8 @@ function operationsFor(resource: string, catalog: ConsoleCatalogData): string[] 
 
 const normKey = (s: string): string => s.toLowerCase().replace(/[-_\s]+/g, "");
 
-export function canonicalizeResource(name: string, catalog: ConsoleCatalogData): string | null {
+export function canonicalizeResource(name: string, catalog: Pick<Documents, "resources">): string | null {
+	if (Object.hasOwn(catalog.resources, name)) return name;
 	const target = normKey(name);
 	const keys = Object.keys(catalog.resources);
 	// exact-normalized match first
@@ -97,7 +112,7 @@ export function canonicalizeResource(name: string, catalog: ConsoleCatalogData):
 	return hit ?? null;
 }
 
-function renderIndex(catalog: ConsoleCatalogData): string {
+function renderIndex(catalog: Documents): string {
 	const lines = [`# F5 XC Console Catalogue (v${catalog.version})`, "", "## Resources", ""];
 	for (const id of Object.keys(catalog.resources).sort()) {
 		const ops = operationsFor(id, catalog);
@@ -106,9 +121,13 @@ function renderIndex(catalog: ConsoleCatalogData): string {
 	return `${lines.join("\n")}\n`;
 }
 
-function renderResource(resource: string, catalog: ConsoleCatalogData, fieldMeta: ConsoleFieldMetadataData): string {
-	const key = canonicalizeResource(resource, catalog) ?? resource;
-	const raw = catalog.resources[key];
+function renderResource(
+	resource: string,
+	key: string,
+	catalog: Documents,
+	fieldMeta: ConsoleFieldMetadataData,
+): string {
+	const raw = Object.hasOwn(catalog.resources, key) ? catalog.resources[key] : undefined;
 	if (!raw) {
 		const available = Object.keys(catalog.resources)
 			.sort()
@@ -118,8 +137,8 @@ function renderResource(resource: string, catalog: ConsoleCatalogData, fieldMeta
 			});
 		return `# Unknown console resource: ${resource}\n\n## Available resources\n\n${available.join("\n")}\n`;
 	}
-	const doc = (parseYaml(raw) ?? {}) as Record<string, unknown>;
-	const console_ = (doc.console ?? {}) as Record<string, unknown>;
+	const doc = (typeof raw === "string" ? (parseYaml(raw) ?? {}) : raw) as ConsoleResourceDocument;
+	const console_ = doc.console ?? {};
 	const lines = [`# ${(doc.label as string | undefined) ?? key}`, ""];
 	const routePattern = typeof console_.route_pattern === "string" ? console_.route_pattern : undefined;
 	if (routePattern) {
@@ -134,13 +153,12 @@ function renderResource(resource: string, catalog: ConsoleCatalogData, fieldMeta
 		for (const op of ops) lines.push(`- \`xcsh://console/${key}/${op}\` (${op})`);
 	}
 	// Required fields & constraints, keyed by the resource's API kind.
-	const apiKind = ((doc.api as Record<string, unknown> | undefined)?.kind as string | undefined) ?? undefined;
+	const apiKind = doc.api?.kind;
 	lines.push(renderRequiredFields(apiKind, fieldMeta));
 	return `${lines.join("\n")}\n`;
 }
 
-function renderWorkflow(resource: string, operation: string, catalog: ConsoleCatalogData): string {
-	const key = canonicalizeResource(resource, catalog) ?? resource;
+function renderWorkflow(key: string, operation: string, catalog: Documents): string {
 	const raw = catalog.workflows[`${key}/${operation}`];
 	if (!raw) {
 		const ops = operationsFor(key, catalog);
@@ -149,8 +167,8 @@ function renderWorkflow(resource: string, operation: string, catalog: ConsoleCat
 			: "";
 		return `# No console workflow for ${key}/${operation}${opsList}\n`;
 	}
-	const doc = (parseYaml(raw) ?? {}) as Record<string, unknown>;
-	const steps = Array.isArray(doc.steps) ? (doc.steps as Record<string, unknown>[]) : [];
+	const doc = (typeof raw === "string" ? (parseYaml(raw) ?? {}) : raw) as ConsoleWorkflowDocument;
+	const steps = Array.isArray(doc.steps) ? doc.steps : [];
 	const lines = [`# ${(doc.label as string | undefined) ?? `${key} ${operation}`}`, "", "## Steps", ""];
 	for (const s of steps) {
 		const sel = s.selector ? ` \`${s.selector}\`` : "";
@@ -166,14 +184,64 @@ function renderWorkflow(resource: string, operation: string, catalog: ConsoleCat
 export function createConsoleResolver(
 	catalog: ConsoleCatalogData,
 	fieldMeta: ConsoleFieldMetadataData = EMPTY_CONSOLE_FIELD_METADATA,
+	current?: ConsoleReleaseDocuments,
 ): ConsoleResolver {
+	const documents: Documents = {
+		version: current?.revision ?? catalog.version,
+		resources: { ...catalog.resources, ...current?.resources },
+		workflows: { ...catalog.workflows, ...current?.workflows },
+	};
 	return {
 		async resolve(url: InternalUrl): Promise<InternalResource> {
 			const pathname = (url.rawPathname ?? url.pathname).replace(/^\//, "").replace(/\/$/, "");
-			if (!pathname) return makeResource(url, renderIndex(catalog));
+			if (!pathname) return makeResource(url, renderIndex(documents));
 			const [resource, operation] = pathname.split("/");
-			if (operation) return makeResource(url, renderWorkflow(resource, operation, catalog));
-			return makeResource(url, renderResource(resource, catalog, fieldMeta));
+			let key = canonicalizeResource(resource!, documents);
+			if (!key && current) {
+				const aliases = lookupConsole(undefined, { action: "search", query: resource! }).matches.filter(
+					match => match.category === "resource" && Object.hasOwn(current.resources, match.id),
+				);
+				if (aliases.length === 1) key = aliases[0]!.id;
+			}
+			key ??= resource!;
+			const record = operation ? documents.workflows[key + "/" + operation] : documents.resources[key];
+			const body = operation
+				? renderWorkflow(key, operation, documents)
+				: renderResource(resource!, key, documents, fieldMeta);
+			const source =
+				current && typeof record === "string" ? "\nCatalog source revision: `" + catalog.version + "`.\n" : "";
+			return makeResource(url, body + source);
 		},
 	};
+}
+
+let embedded: ConsoleResolver | undefined;
+
+export function resolveEmbeddedConsole(url: InternalUrl | string): Promise<InternalResource> {
+	if (!embedded) {
+		let legacy = EMPTY_CONSOLE_CATALOG;
+		let fields = EMPTY_CONSOLE_FIELD_METADATA;
+		let current: ConsoleReleaseDocuments | undefined;
+		try {
+			const snapshot = require("./console-catalog.generated") as { CONSOLE_CATALOG_DATA: ConsoleCatalogData };
+			legacy = snapshot.CONSOLE_CATALOG_DATA ?? legacy;
+		} catch {
+			// Packaged current documents can still resolve when the compatibility snapshot is unavailable.
+		}
+		try {
+			const registry = require("./console-field-metadata.generated") as {
+				CONSOLE_FIELD_METADATA: ConsoleFieldMetadataData;
+			};
+			fields = registry.CONSOLE_FIELD_METADATA ?? fields;
+		} catch {
+			// Required-field metadata is supplemental to the catalog document.
+		}
+		try {
+			current = require("./console-release-documents.generated.json") as ConsoleReleaseDocuments;
+		} catch {
+			// A build with only the compatibility snapshot still serves its existing URI addresses.
+		}
+		embedded = createConsoleResolver(legacy, fields, current);
+	}
+	return embedded.resolve(typeof url === "string" ? parseInternalUrl(url) : url);
 }

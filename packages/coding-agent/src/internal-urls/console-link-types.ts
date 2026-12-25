@@ -29,6 +29,11 @@ export type ConsoleSearchEntry = [
 	availability?: number,
 ];
 
+export type ConsoleCatalogFacts =
+	| { collection: "forms"; fields: { name: string; section?: string; required?: boolean; widget?: string }[] }
+	| { collection: "api-fields"; resource: string; section: string; type: string }
+	| { collection: "workflows"; operation: string; confidence: string; resources: string[] };
+
 export interface ConsoleSearchIndex {
 	entries: [
 		category: ConsoleSearchEntry[0],
@@ -41,6 +46,7 @@ export interface ConsoleSearchIndex {
 	][];
 	exact: Record<string, number[]>;
 	tokens: Record<string, number[]>;
+	facts?: Record<string, ConsoleCatalogFacts>;
 }
 
 export function normalizeConsoleTerm(text: string): string {
