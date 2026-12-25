@@ -6,7 +6,13 @@ export type InventoryRouteScope = { kind: "namespace" } | { kind: "fixed"; names
 export type ConsoleInventoryReader = {
 	modes: readonly ConsoleAccess[];
 } & (
-	| { kind: "collection"; path: string; operation: string; evidence: "crosswalk" | "fixed-variant" | "operation" }
+	| {
+			kind: "collection";
+			path: string;
+			operation: string;
+			evidence: "crosswalk" | "fixed-variant" | "operation";
+			reportsSystemMetadata?: true;
+	  }
 	| { kind: "http-load-balancers" | "namespaces"; operation: string }
 	| { kind: "iam"; collection: IamCollection }
 	| { kind: "quotas" }

@@ -1,8 +1,14 @@
 import { expect, it } from "bun:test";
+import { parseSgrMouse } from "@f5-sales-demo/pi-tui";
 import { Settings } from "../src/config/settings";
-import { lookupConsole } from "../src/internal-urls/console-links";
+import { InventoryCardComponent, inventoryDetails } from "../src/modes/components/inventory-card";
+import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
+import { getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
 import {
+	consoleInventoryLink,
+	consoleInventoryNamespaceLink,
 	consoleInventoryRoutes,
+	inventoryBreadcrumbs,
 	inventoryCollectionPath,
 	newConsoleInventoryQuery,
 	readConsoleCollection,
@@ -10,7 +16,7 @@ import {
 	searchInventoryRoutes,
 } from "../src/services/console-inventory";
 import { consoleInventoryIntent } from "../src/services/console-inventory-intent";
-import { readConsoleInventoryRoute } from "../src/services/console-inventory-read";
+import { readConsoleInventoryRoute, readInventoryAcrossNamespaces } from "../src/services/console-inventory-read";
 import { captureNextContextExecution } from "../src/services/context-execution";
 import { XCSHApiClient } from "../src/services/xcsh-api-client";
 import { iamCollections, iamListPath } from "../src/services/xcsh-iam-paths";
@@ -35,9 +41,24 @@ it("resolves grounded requests and reports ambiguous workspaces", () => {
 	const request = consoleInventoryIntent("Show origin pools in namespace demo");
 	expect(request?.kind).toBe("clarify");
 	const scoped = consoleInventoryIntent("Show origin pools in Web App & API Protection in namespace demo");
-	expect(scoped).toEqual({ kind: "list", routeId: origin.id, namespace: "demo" });
+	expect(scoped).toEqual({ kind: "list", routeId: origin.id, namespace: "demo", namespaceScope: "explicit" });
 	expect(consoleInventoryIntent("Delete origin pools in namespace demo")).toBeUndefined();
 	expect(consoleInventoryIntent("Explain how to list origin pools")).toBeUndefined();
+});
+
+it("classifies selected, explicit, and all-namespace reads", () => {
+	const request = (suffix: string, quantifier = "") =>
+		consoleInventoryIntent(`Show ${quantifier}origin pools in Web App & API Protection${suffix}`);
+	expect(request("")).toMatchObject({ kind: "list", namespaceScope: "selected" });
+	expect(request(" in the selected namespace", "all ")).toMatchObject({ kind: "list", namespaceScope: "selected" });
+	expect(request(" in namespace demo", "all ")).toMatchObject({
+		kind: "list",
+		namespaceScope: "explicit",
+		namespace: "demo",
+	});
+	expect(request("", "all ")).toMatchObject({ kind: "list", namespaceScope: "all" });
+	expect(request(" across all namespaces")).toMatchObject({ kind: "list", namespaceScope: "all" });
+	expect(request(" in namespace demo across all namespaces")).toMatchObject({ kind: "clarify" });
 });
 
 it("exercises the projected collection contract for each registered route and access mode", async () => {
@@ -109,7 +130,587 @@ it("distinguishes empty, denied and malformed collections and marks partial data
 		scope,
 		signal,
 	);
-	expect(rows).toMatchObject({ rows: [["same", "demo"]], incomplete: true, matched: 1 });
+	expect(rows).toMatchObject({ incomplete: true, matched: 1 });
+	expect(rows.rows[0]?.slice(0, 7)).toEqual(["same", "demo", null, null, null, null, "false"]);
+});
+
+it("shows populated fields and omits the namespace column for a single namespace", async () => {
+	await initTheme();
+	const query = newConsoleInventoryQuery(origin, "demo");
+	const items = [
+		{ name: "alpha", metadata: { description: "   " }, system_metadata: { creator_id: "creator-a" } },
+		{
+			name: "beta",
+			disabled: true,
+			description: "A fixture pool",
+			system_metadata: {
+				creation_timestamp: "2030-01-02T11:04:05.123+08:00",
+				modification_timestamp: "2030-01-02T11:34:59.123+08:00",
+			},
+		},
+		{
+			name: "gamma",
+			system_metadata: {
+				creation_timestamp: "2030-01-02T04:05:00Z",
+				modification_timestamp: "2030-01-02T11:59:00+08:00",
+			},
+		},
+		{ name: "delta", system_metadata: { creation_timestamp: "2030-01-02T02:02:00Z" } },
+		{ name: "epsilon", system_metadata: { modification_timestamp: "2030-01-02T05:55:00Z" } },
+	];
+	const results = (filters: typeof query.filters) =>
+		readConsoleCollection({ status: 200, body: { items } }, { ...query, filters }, { namespace: "demo" }, signal);
+	const card = {
+		...results({}),
+		version: 1 as const,
+		id: "card",
+		scope: "active",
+		query: { ...query, namespaceScope: "explicit" as const },
+		title: origin.label,
+		breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "demo"),
+		tenant: "fixture",
+	};
+	const render = (component: InventoryCardComponent) => Bun.stripANSI(component.render(120).join("\n"));
+	const table = render(new InventoryCardComponent(card));
+	expect(table).not.toContain("Namespace");
+	expect(table).toContain("Disabled");
+	expect(table).not.toContain("Created");
+	expect(table).not.toContain("Modification Timestamp");
+	const cells = (label: string) =>
+		table
+			.split("\n")
+			.find(line => line.split("│")[1]?.trim() === label)!
+			.split("│")
+			.map(cell => cell.trim());
+	const timestamp = cells("Name").indexOf("Timestamp");
+	expect(timestamp).toBeGreaterThan(0);
+	expect(cells("Name").filter(cell => cell === "Timestamp")).toHaveLength(1);
+	expect(cells("alpha")[timestamp]).toBe("—");
+	expect(cells("beta")[timestamp]).toBe("2030-01-02-03:34");
+	expect(cells("gamma")[timestamp]).toBe("2030-01-02-04:05");
+	expect(cells("delta")[timestamp]).toBe("2030-01-02-02:02");
+	expect(cells("epsilon")[timestamp]).toBe("2030-01-02-05:55");
+	expect(table).not.toContain("Unavailable");
+	expect(table).toMatch(/│ alpha\s*│[^\n]+│ false\s*│/);
+	expect(table).toMatch(/│ beta\s*│[^\n]+│ true\s*│/);
+	for (const value of ["Description", "A fixture pool", "Creator ID", "creator-a", "Timestamp"])
+		expect(table).toContain(value);
+	expect(inventoryDetails(card)).toContain("Namespace: demo");
+	expect(inventoryDetails(card)).toContain("2030-01-02T11:04:05.123+08:00");
+
+	const filtered = render(new InventoryCardComponent({ ...card, ...results({ exactName: "alpha" }) }));
+	expect(filtered).toContain("creator-a");
+	expect(filtered).not.toContain("Description");
+	expect(filtered).not.toContain("Created");
+	expect(filtered).not.toContain("Timestamp");
+	expect(filtered).not.toContain("Disabled");
+
+	const selected = { ...card, query: { ...query, namespaceScope: "selected" as const } };
+	expect(render(new InventoryCardComponent(selected))).not.toContain("Namespace");
+});
+
+it("groups all-namespace inventory into separate tables with populated fields per namespace", async () => {
+	await initTheme();
+	const card = {
+		version: 1 as const,
+		id: "aggregate",
+		scope: "active",
+		query: {
+			...newConsoleInventoryQuery(origin),
+			namespaceScope: "all" as const,
+			columns: ["name", "namespace", "description", "creatorId", "disabled"],
+		},
+		title: origin.label,
+		breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces"),
+		tenant: "fixture",
+		link: consoleInventoryLink({ base: "https://fixture.console.ves.volterra.io", mode: "direct" }, origin, "default")
+			?.url,
+		rows: [
+			["same-name", "demo-b", null, "creator-b", "false"],
+			["same-name", "demo-a", "A fixture pool", null, "true"],
+		],
+		matched: 2,
+		examined: 2,
+		unclassified: 0,
+		incomplete: false,
+	};
+
+	const render = (component: InventoryCardComponent) => Bun.stripANSI(component.render(100).join("\n"));
+	// Saved cards can derive their groups from the old Namespace column.
+	const legacy = render(new InventoryCardComponent(card));
+	// New cards can group even if an explicit column selection excluded Namespace.
+	const current = render(
+		new InventoryCardComponent({
+			...card,
+			query: { ...card.query, columns: ["name", "description", "creatorId", "disabled"] },
+			rows: card.rows.map(([name, , description, creator, disabled]) => [
+				name!,
+				description ?? null,
+				creator ?? null,
+				disabled ?? null,
+			]),
+			rowNamespaces: ["demo-b", "demo-a"],
+		}),
+	);
+	expect(current).toBe(legacy);
+	const linked = new InventoryCardComponent(card).render(100);
+	for (const namespace of ["demo-a", "demo-b"]) {
+		const heading = linked.find(line => Bun.stripANSI(line) === namespace);
+		const expected = consoleInventoryLink(
+			{ base: "https://fixture.console.ves.volterra.io", mode: "direct" },
+			origin,
+			namespace,
+		)?.url;
+		expect(expected).toBeDefined();
+		expect(heading).toStartWith(`\x1b]8;;${expected}\x07`);
+		expect(heading).toEndWith("\x1b]8;;\x07");
+	}
+	const [title, first, second] = current.split(/^demo-[ab]$/m);
+	expect(title).toContain("All namespaces");
+	expect(current.indexOf("\ndemo-a\n")).toBeLessThan(current.indexOf("\ndemo-b\n"));
+	expect(first).toContain("Description");
+	expect(first).toContain("A fixture pool");
+	expect(first).not.toContain("Creator ID");
+	expect(first).toContain("Disabled");
+	expect(second).toContain("Creator ID");
+	expect(second).toContain("creator-b");
+	expect(second).not.toContain("Description");
+	expect(second).not.toContain("Disabled");
+	expect(current).not.toContain("│ Namespace");
+});
+
+it("preserves the authenticated username as a Creator ID and masks credential values", () => {
+	const username = "operator@example.test";
+	const token = "fixture-auth-secret";
+	const response = {
+		status: 200,
+		body: {
+			items: [
+				{ name: "alpha", description: username, system_metadata: { creator_id: username } },
+				{ name: "beta", description: token, system_metadata: { creator_id: token } },
+				{ name: "gamma", system_metadata: { creator_id: "other-operator@example.test" } },
+			],
+		},
+	};
+	const query = { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name", "description", "creatorId"] };
+	const result = readConsoleCollection(
+		response,
+		query,
+		{ namespace: "demo", secrets: [username, token], contextUsername: username },
+		signal,
+	);
+	expect(result.rows).toEqual([
+		["alpha", "[Redacted]", username],
+		["beta", "[Redacted]", "[Redacted]"],
+		["gamma", null, "other-operator@example.test"],
+	]);
+});
+
+it("requests system metadata only when projecting a system metadata column", async () => {
+	const requests: URL[] = [];
+	const settings = Settings.isolated({});
+	const execution = captureNextContextExecution(settings);
+	const client = new XCSHApiClient({
+		apiUrl: "https://fixture.console.ves.volterra.io",
+		apiToken: "fixture-token",
+		async fetch(input) {
+			const url = new URL(String(input));
+			requests.push(url);
+			const system_metadata =
+				url.searchParams.get("report_fields") === "system_metadata"
+					? { creator_id: "fixture-creator", modification_timestamp: "2030-01-02T03:04:05Z" }
+					: undefined;
+			return Response.json({ items: [{ name: "example", system_metadata }] });
+		},
+	});
+	const query = newConsoleInventoryQuery(origin, "demo");
+	const read = (columns: string[]) =>
+		readConsoleInventoryRoute(
+			origin,
+			{ ...query, columns },
+			client,
+			{ namespace: "demo" },
+			settings,
+			execution,
+			signal,
+		);
+	expect((await read(["name", "creatorId"])).rows).toEqual([["example", "fixture-creator"]]);
+	expect((await read(["name", "modifiedAt"])).rows).toEqual([["example", "2030-01-02T03:04:05Z"]]);
+	expect((await read(["name"])).rows).toEqual([["example"]]);
+	expect(requests.map(url => url.search)).toEqual([
+		"?report_fields=system_metadata&report_fields=get_spec",
+		"?report_fields=system_metadata&report_fields=get_spec",
+		"?report_fields=get_spec",
+	]);
+});
+
+it("shows origin pool overrides per namespace and skips materialized defaults", async () => {
+	await initTheme();
+	const query = newConsoleInventoryQuery(origin, "demo");
+	const defaults = {
+		loadbalancer_algorithm: "ROUND_ROBIN",
+		advanced_options: {
+			connection_timeout: 2000,
+			http_idle_timeout: 0,
+			default_circuit_breaker: {},
+			disable_subsets: {},
+			disable_outlier_detection: {},
+			no_panic_threshold: {},
+			no_request_limit_per_connection: {},
+			http2_options: { enabled: false },
+		},
+		same_as_endpoint_port: {},
+		use_tls: {
+			default_session_key_caching: {},
+			use_host_header_as_sni: {},
+			no_mtls: {},
+			tls_config: { custom_security: { cipher_suites: [], min_version: "TLS_AUTO", max_version: "TLS_AUTO" } },
+		},
+	};
+	const overrides = {
+		loadbalancer_algorithm: "LEAST_REQUEST",
+		health_check_port: 8443,
+		advanced_options: {
+			circuit_breaker: {
+				connection_limit: 50,
+				max_requests: 60,
+				pending_requests: 70,
+				retries: 0,
+				priority: "HIGH",
+			},
+			connection_timeout: 1500,
+			enable_subsets: { endpoint_subsets: [{ keys: ["region", "version"] }] },
+			http_idle_timeout: 120000,
+			http2_options: { enabled: true },
+			max_requests_per_connection: 10,
+			outlier_detection: {
+				base_ejection_time: 45000,
+				consecutive_5xx: 5,
+				consecutive_gateway_failure: 8,
+				interval: 10000,
+				max_ejection_percent: 20,
+			},
+			panic_threshold: 30,
+		},
+		use_tls: {
+			max_session_keys: 8,
+			sni: "fixture.example.test",
+			tls_config: {
+				custom_security: {
+					cipher_suites: ["ECDHE-RSA-AES128-GCM-SHA256"],
+					min_version: "TLSv1_2",
+					max_version: "TLSv1_3",
+				},
+			},
+			use_mtls_obj: { name: "fixture-cert", namespace: "fixtures" },
+		},
+	};
+	const read = (namespace: string, spec?: Record<string, unknown>) =>
+		readConsoleCollection(
+			{ status: 200, body: { items: [{ name: "fixture", get_spec: spec }] } },
+			{ ...query, namespace },
+			{ namespace },
+			signal,
+		);
+	const [baseline, changed] = [read("default-ns", defaults), read("override-ns", overrides)];
+	const cells = Object.fromEntries(query.columns.map((id, index) => [id, changed.rows[0]?.[index]]));
+	expect(cells).toMatchObject({
+		"spec.advanced_options.circuit_breaker.connection_limit": "50",
+		"spec.advanced_options.circuit_breaker.max_requests": "60",
+		"spec.advanced_options.circuit_breaker.pending_requests": "70",
+		"spec.advanced_options.circuit_breaker.priority": "HIGH",
+		"spec.advanced_options.circuit_breaker.retries": "0",
+		"spec.advanced_options.connection_timeout": "1500",
+		"spec.advanced_options.enable_subsets": "region, version",
+		"spec.advanced_options.http2_options.enabled": "true",
+		"spec.advanced_options.http_idle_timeout": "120000",
+		"spec.advanced_options.max_requests_per_connection": "10",
+		"spec.advanced_options.outlier_detection.base_ejection_time": "45000",
+		"spec.advanced_options.outlier_detection.consecutive_5xx": "",
+		"spec.advanced_options.outlier_detection.consecutive_gateway_failure": "8",
+		"spec.advanced_options.outlier_detection.interval": "",
+		"spec.advanced_options.outlier_detection.max_ejection_percent": "20",
+		"spec.advanced_options.panic_threshold": "30",
+		"spec.health_check_port": "8443",
+		"spec.use_tls.max_session_keys": "8",
+		"spec.use_tls.sni": "fixture.example.test",
+		"spec.use_tls.tls_config.custom_security.cipher_suites": "ECDHE-RSA-AES128-GCM-SHA256",
+		"spec.use_tls.tls_config.custom_security.max_version": "TLSv1_3",
+		"spec.use_tls.tls_config.custom_security.min_version": "TLSv1_2",
+		"spec.use_tls.use_mtls": "fixtures/fixture-cert",
+		"spec.loadbalancer_algorithm": "LEAST_REQUEST",
+	});
+	const card = {
+		...baseline,
+		matched: 2,
+		examined: 2,
+		rows: [...baseline.rows, ...changed.rows],
+		rowNamespaces: ["default-ns", "override-ns"],
+		version: 1 as const,
+		id: "origin-override-fixture",
+		scope: "active",
+		query: { ...query, namespace: "", namespaceScope: "all" as const },
+		title: origin.label,
+		breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces"),
+		tenant: "fixture",
+	};
+	const render = Bun.stripANSI(new InventoryCardComponent(card).render(600).join("\n"));
+	const [before, after] = render.split("\noverride-ns\n");
+	expect(before).toContain("default-ns");
+	expect(before).not.toMatch(/ROUND_ROBIN|TLS_AUTO|HTTP2 Enabled|Connection Timeout|Load Balancer Algorithm/);
+	expect(after).toContain("Load Balancer Algorithm");
+	expect(after).toContain("LEAST_REQUEST");
+	expect(after).not.toContain("Consecutive 5xx Count");
+	expect(after).not.toContain("│ Interval");
+	expect(read("demo")).toMatchObject({ incomplete: true, matched: 1 });
+	const inline = read("demo", {
+		...overrides,
+		use_tls: {
+			...overrides.use_tls,
+			use_mtls_obj: undefined,
+			use_mtls: {
+				tls_certificates: [{ certificate_url: "fixture-certificate", private_key: "fixture-private-key" }],
+			},
+		},
+	});
+	expect(inline.rows[0]?.[query.columns.indexOf("spec.use_tls.use_mtls")]).toBe("1 inline certificate");
+	expect(JSON.stringify(inline.rows)).not.toContain("fixture-private-key");
+});
+
+it.each([
+	["dark", "#92b3f4", undefined],
+	["light", "#1e66f5", "#1c64c8"],
+] as const)(
+	"hovers only the painted %s Console link fragment and leaves activation to the terminal",
+	async (appearance, linkColor, hoverColor) => {
+		await initTheme(false, undefined, undefined, undefined, undefined, appearance);
+		const width = 45;
+		const height = 40;
+		const query = { ...newConsoleInventoryQuery(origin), namespaceScope: "all" as const, columns: ["name"] };
+		const link = consoleInventoryLink(
+			{ mode: "direct", base: "https://synthetic.console.ves.volterra.io" },
+			origin,
+			"default",
+		)!.url;
+		const opened: string[] = [];
+		const viewport = new TranscriptViewport(
+			() => "fixture",
+			() => "ctrl+o",
+			{
+				copyOnRelease: false,
+				copy: async () => ({ ok: false, error: "fixture" }),
+				requestRender() {},
+				openLink: url => opened.push(url),
+			},
+		);
+		viewport.addChild(
+			new InventoryCardComponent({
+				version: 1,
+				id: "origin-links",
+				scope: "fixture",
+				title: origin.label,
+				breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces"),
+				tenant: "fixture",
+				query,
+				link,
+				rows: [["fixture-pool"]],
+				rowNamespaces: ["qa-ns"],
+				matched: 1,
+				examined: 1,
+				incomplete: false,
+				unclassified: 0,
+			}),
+		);
+		const frame = () => viewport.paint(viewport.project(viewport.render(width), height), 0, width, height);
+		const mouse = (row: number, col: number, button: number, suffix = "M") =>
+			viewport.routeMouse(parseSgrMouse(`\x1b[<${button};${col + 1};${row + 1}${suffix}`)!, row, col);
+		const lines = frame();
+		const heading = lines.findIndex(line => line.includes("Web App & API Protection"));
+		const namespace = lines.findIndex(line => Bun.stripANSI(line) === "qa-ns");
+		expect(heading).toBeGreaterThanOrEqual(0);
+		expect(namespace).toBeGreaterThan(heading + 1);
+		const format = theme.getColorMode() === "truecolor" ? "ansi-16m" : "ansi-256";
+		const rest = Bun.color(linkColor, format)!;
+		const hover = hoverColor ? Bun.color(hoverColor, format)! : "\x1b[39m";
+		const destination = `\x1b]8;;${consoleInventoryNamespaceLink(link, "qa-ns")}\x07`;
+		expect(lines[heading]).toContain(rest);
+		expect(lines[heading + 1]).toContain(rest);
+		expect(lines[namespace]).toContain(destination);
+		expect(lines[namespace]).toContain(rest);
+		expect(lines[namespace]).toContain("\x1b[4m");
+
+		mouse(heading + 1, 0, 35);
+		const wrapped = frame();
+		expect(wrapped[heading + 1]).toBe(lines[heading + 1]!.replace(rest, hover));
+		expect(wrapped[heading]).toBe(lines[heading]);
+
+		mouse(namespace, 0, 35);
+		const hovered = frame();
+		expect(hovered[namespace]).toBe(lines[namespace]!.replace(rest, hover));
+		expect(hovered.filter((_, row) => row !== namespace)).toEqual(lines.filter((_, row) => row !== namespace));
+		expect(hovered[namespace]).not.toContain("\x1b[7m");
+		mouse(namespace, 0, 0);
+		mouse(namespace, 0, 0, "m");
+		mouse(namespace, 0, 16);
+		mouse(namespace, 0, 16, "m");
+		expect(opened).toEqual([]);
+		expect(viewport.focusLink()).toBe(false);
+
+		mouse(namespace, "qa-ns".length, 35);
+		expect(frame()).toEqual(lines);
+		mouse(namespace, 0, 35);
+		expect(frame()[namespace]).toBe(hovered[namespace]);
+		viewport.leaveMouse();
+		expect(frame()).toEqual(lines);
+	},
+);
+
+it("expands Origin Pool JSON across the table directly beneath its row", async () => {
+	await initTheme();
+	const query = { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name", "description"] };
+	const result = readConsoleCollection(
+		{
+			status: 200,
+			body: {
+				items: [
+					{ name: "z-default", get_spec: { no_tls: {}, loadbalancer_algorithm: "ROUND_ROBIN" } },
+					{
+						name: "a-overridden",
+						disabled: false,
+						metadata: { description: "A fixture pool", annotations: { api_token: "private-fixture-token" } },
+						system_metadata: { uid: "private-fixture-uid", creation_timestamp: "2030-01-02T03:04:00Z" },
+						get_spec: {
+							origin_servers: [
+								{ public_name: { dns_name: "origin.example.test", refresh_interval: 0 }, labels: {} },
+							],
+							port: 8443,
+							no_tls: {},
+							loadbalancer_algorithm: "ROUND_ROBIN",
+							endpoint_selection: "DISTRIBUTED",
+							advanced_options: {
+								no_request_limit_per_connection: {},
+								connection_timeout: 2000,
+								http_idle_timeout: 45000,
+								disable_proxy_protocol: {},
+							},
+						},
+					},
+				],
+			},
+		},
+		query,
+		{ namespace: "demo" },
+		signal,
+	);
+	expect(result.rowConfigurations).toEqual([
+		{
+			metadata: { description: "A fixture pool" },
+			spec: {
+				origin_servers: [{ public_name: { dns_name: "origin.example.test" } }],
+				port: 8443,
+				advanced_options: { http_idle_timeout: 45000 },
+			},
+		},
+		{},
+	]);
+	const viewport = new TranscriptViewport(
+		() => "fixture",
+		() => "ctrl+o",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: false, error: "fixture" }),
+			requestRender() {},
+		},
+	);
+	viewport.addChild(
+		new InventoryCardComponent({
+			...result,
+			query,
+			version: 1,
+			id: "pool-card",
+			scope: "fixture",
+			title: origin.label,
+			breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "demo"),
+			tenant: "fixture",
+		}),
+	);
+	const renderFrame = (height = 40) => viewport.paint(viewport.project(viewport.render(100), height), 0, 100, height);
+	const render = (height = 40) => renderFrame(height).map(Bun.stripANSI);
+	const click = (lines: string[], marker: string) => {
+		const row = lines.findIndex(line => line.includes(marker + " a-overridden"));
+		expect(row).toBeGreaterThan(-1);
+		const col = lines[row]!.indexOf(marker);
+		for (const suffix of ["M", "m"]) {
+			const event = parseSgrMouse("\x1b[<0;" + (col + 1) + ";" + (row + 1) + suffix)!;
+			viewport.routeMouse(event, row, col);
+		}
+	};
+	const collapsed = render();
+	const row = collapsed.findIndex(line => line.includes(theme.nav.expand + " a-overridden"));
+	const col = collapsed[row]!.indexOf(theme.nav.expand);
+	const move = parseSgrMouse("\x1b[<35;" + (col + 1) + ";" + (row + 1) + "M")!;
+	viewport.routeMouse(move, row, col);
+	const hovered = renderFrame()[row]!;
+	const arrow = hovered.indexOf(theme.nav.expand);
+	expect(hovered.slice(0, arrow)).toContain("\x1b[7m");
+	const reset = hovered.indexOf("\x1b[0m", arrow);
+	expect(reset).toBeGreaterThan(arrow);
+	expect(hovered.slice(reset + 4)).toBe(collapsed[row]!.slice(col + theme.nav.expand.length));
+	expect(collapsed.join("\n")).not.toContain("origin.example.test");
+	click(collapsed, theme.nav.expand);
+	const expanded = render();
+	const json = expanded.findIndex(line => line.includes('"dns_name":'));
+	expect(json).toBeGreaterThan(expanded.findIndex(line => line.includes("a-overridden")));
+	expect(json).toBeLessThan(expanded.findIndex(line => line.includes("z-default")));
+	const symbols = getSymbolTheme().table;
+	const bottom = expanded.findIndex(line => line.trimStart().startsWith(symbols.bottomLeft));
+	expect(bottom).toBeGreaterThan(json);
+	expect(expanded[json]).toStartWith(symbols.vertical);
+	expect(expanded[json]).toEndWith(symbols.vertical);
+	expect(expanded[json]!.split(symbols.vertical)).toHaveLength(3);
+	expect(expanded[json]!.length).toBe(expanded[bottom]!.length);
+	expect(expanded.slice(0, json).some(line => line.includes(symbols.teeUp))).toBe(true);
+	expect(expanded.slice(json + 1, bottom).some(line => line.includes(symbols.teeDown))).toBe(true);
+	expect(expanded.join("\n")).toContain("origin.example.test");
+	expect(expanded.filter(line => line.includes("a-overridden"))).toHaveLength(1);
+	expect(expanded.join("\n")).not.toMatch(/ROUND_ROBIN|private-fixture|connection_timeout/);
+	click(expanded, theme.nav.collapse);
+	expect(render().join("\n")).not.toContain("origin.example.test");
+	const short = render(8);
+	click(short, theme.nav.expand);
+	const shortDetails = render(8);
+	expect(shortDetails.join("\n")).toContain('"metadata": {');
+	click(shortDetails, theme.nav.collapse);
+	expect(render(8).join("\n")).not.toContain('"metadata": {');
+});
+
+it("requests origin pool overrides in the same GET as system metadata", async () => {
+	const requests: URL[] = [];
+	const settings = Settings.isolated({});
+	const execution = captureNextContextExecution(settings);
+	const client = new XCSHApiClient({
+		apiUrl: "https://fixture.console.ves.volterra.io",
+		apiToken: "fixture-token",
+		async fetch(input, init) {
+			const url = new URL(String(input));
+			requests.push(url);
+			expect(init?.method).toBe("GET");
+			return Response.json({ items: [{ name: "example", get_spec: { loadbalancer_algorithm: "RANDOM" } }] });
+		},
+	});
+	const query = newConsoleInventoryQuery(origin, "demo");
+	const result = await readConsoleInventoryRoute(
+		origin,
+		query,
+		client,
+		{ namespace: "demo" },
+		settings,
+		execution,
+		signal,
+	);
+	expect(result.rows[0]?.[query.columns.indexOf("spec.loadbalancer_algorithm")]).toBe("RANDOM");
+	expect(requests).toHaveLength(1);
+	expect(requests[0]?.searchParams.getAll("report_fields")).toEqual(["system_metadata", "get_spec"]);
 });
 
 it("uses the route and scope from the referenced card for follow-ups", () => {
@@ -124,14 +725,14 @@ it("uses the route and scope from the referenced card for follow-ups", () => {
 		breadcrumbs: origin.breadcrumbs,
 		tenant: "fixture",
 	};
-	expect(consoleInventoryIntent("next page", card)).toMatchObject({
-		kind: "update",
-		cardId: "card",
-		query: { routeId: origin.id, namespace: "demo", page: 2 },
-	});
+	for (const prompt of ["next page", "show 50 rows per page", "Use a page size of 50"])
+		expect(consoleInventoryIntent(prompt, card)).toEqual({
+			kind: "clarify",
+			message: "Use scrollback to browse the inventory.",
+		});
 	expect(consoleInventoryIntent("filter name contains origin", card)).toMatchObject({
 		kind: "update",
-		query: { filters: { name: "origin" }, page: 1 },
+		query: { filters: { name: "origin" } },
 	});
 	expect(consoleInventoryIntent("Show only Name", card)).toMatchObject({
 		kind: "update",
@@ -146,18 +747,100 @@ it("uses the route and scope from the referenced card for follow-ups", () => {
 	expect(consoleInventoryIntent("show HTTP load balancers in namespace demo", card)).toBeUndefined();
 });
 
+it("uses the searched namespace in the breadcrumb and the default link for an aggregate", () => {
+	const context = {
+		mode: "direct" as const,
+		base: "https://synthetic.console.ves.volterra.io",
+		namespace: "selected",
+	};
+	const path = (name: string) =>
+		`${context.base}/web/workspaces/web-app-and-api-protection/namespaces/${name}/manage/load_balancers/origin_pools`;
+	expect(inventoryBreadcrumbs(origin.breadcrumbs, "requested")).toEqual([
+		"Web App & API Protection",
+		"requested",
+		"Manage",
+		"Load Balancers",
+		"Origin Pools",
+	]);
+	expect(inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces")[1]).toBe("All namespaces");
+	expect(consoleInventoryLink(context, origin, "requested")?.url).toBe(path("requested"));
+	expect(consoleInventoryLink(context, origin, "default")?.url).toBe(path("default"));
+	expect(consoleInventoryLink(context, origin)).toBeUndefined();
+	expect(consoleInventoryNamespaceLink(path("default"), "../system")).toBeUndefined();
+	expect(
+		consoleInventoryNamespaceLink(path("default").replace(context.base, "https://example.test"), "demo"),
+	).toBeUndefined();
+});
+
+it("aggregates the verified tenant namespaces and marks unavailable reads as partial", async () => {
+	const calls: [string, string | undefined][] = [];
+	const client = { readNamespaceInventory: async () => ({ names: ["a", "b", "c"], tenantId: "tenant" }) };
+	const result = await readInventoryAcrossNamespaces(
+		client,
+		async (namespace, tenant) => {
+			calls.push([namespace, tenant]);
+			if (namespace === "b") throw new Error("fixture denial");
+			return {
+				rows: [["same-name", namespace]],
+				...(namespace === "a" && { rowConfigurations: [{ spec: { port: 8443 } }] }),
+				matched: 1,
+				examined: 1,
+				unclassified: 0,
+				incomplete: false,
+			};
+		},
+		() => {},
+		signal,
+	);
+	expect(calls).toEqual([
+		["a", "tenant"],
+		["b", "tenant"],
+		["c", "tenant"],
+	]);
+	expect(result).toEqual({
+		rows: [
+			["same-name", "a"],
+			["same-name", "c"],
+		],
+		rowNamespaces: ["a", "c"],
+		rowConfigurations: [{ spec: { port: 8443 } }, null],
+		examined: 2,
+		matched: 2,
+		unclassified: 0,
+		incomplete: true,
+		namespaceFailures: 1,
+	});
+});
+
+it("stops namespace fan-out on cancellation", async () => {
+	const controller = new AbortController();
+	const calls: string[] = [];
+	await expect(
+		readInventoryAcrossNamespaces(
+			{ readNamespaceInventory: async () => ({ names: ["a", "b", "c", "d", "e"] }) },
+			async name => {
+				calls.push(name);
+				controller.abort();
+				return { rows: [], matched: 0, examined: 0, unclassified: 0, incomplete: false };
+			},
+			() => {},
+			controller.signal,
+		),
+	).rejects.toThrow();
+	expect(calls).not.toContain("e");
+});
+
 it("uses verified Console evidence for every route and access mode", () => {
 	for (const route of routes) {
 		for (const mode of ["direct", "managed_support"] as const) {
 			const base = "https://synthetic.console.ves.volterra.io";
 			const context = { mode, base: mode === "managed_support" ? `${base}/managed_tenant/fixture` : base };
-			const scope = resolveInventoryScope(route, undefined, "demo");
-			const links = lookupConsole(context, {
-				action: "link",
-				query: route.id,
-				namespace: scope.namespace || undefined,
-			}).links;
-			expect((links[0]?.evidence ?? null) === route.consoleLinks[mode]).toBe(true);
+			const link = consoleInventoryLink(context, route, "demo");
+			expect((link?.evidence ?? null) === route.consoleLinks[mode]).toBe(true);
+			if (route.scope.kind === "namespace") {
+				const aggregate = consoleInventoryLink(context, route, "default")?.url;
+				expect(consoleInventoryNamespaceLink(aggregate, "demo")).toBe(link?.url);
+			}
 		}
 	}
 });
@@ -214,21 +897,17 @@ it("uses the dedicated namespace and IAM list shapes on the bound client", async
 	).toBe(6);
 });
 
-it("pages sorted rows after projecting only supported inventory fields", () => {
-	const query = { ...newConsoleInventoryQuery(origin, "demo"), page: 2 };
-	const items = Array.from({ length: 13 }, (_, i) => ({
-		name: `item-${String(13 - i).padStart(2, "0")}`,
-		namespace: "demo",
-		spec: "hidden value",
-	}));
-	const result = readConsoleCollection({ status: 200, body: { items } }, query, { namespace: "demo" }, signal);
-	expect(result).toMatchObject({
-		rows: [
-			["item-11", "demo"],
-			["item-12", "demo"],
-			["item-13", "demo"],
-		],
-		page: 2,
-		matched: 13,
-	});
+it("returns all sorted rows, including matches beyond the former largest page", () => {
+	const query = newConsoleInventoryQuery(origin, "demo");
+	const names = Array.from({ length: 105 }, (_, index) => `app-${String(index).padStart(3, "0")}`);
+	const result = readConsoleCollection(
+		{ status: 200, body: { items: [...names].reverse().map(name => ({ name, namespace: "demo" })) } },
+		query,
+		{ namespace: "demo", tenant: "fixture" },
+		signal,
+	);
+	expect(result.matched).toBe(105);
+	expect(result.rows.map(row => row.slice(0, 7))).toEqual(
+		names.map(name => [name, "demo", null, null, null, null, "false"]),
+	);
 });

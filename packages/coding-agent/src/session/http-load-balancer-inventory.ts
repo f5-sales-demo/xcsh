@@ -84,8 +84,6 @@ export function inventoryAnalysisQuery(action: ReadAction): InventoryQuery {
 	return {
 		...action.query,
 		columns: [name!, namespace!, ...columns],
-		page: 1,
-		pageSize: 100,
 	};
 }
 
@@ -94,10 +92,14 @@ export function inventoryAnalysis(
 	results: InventoryResults,
 	current = () => true,
 ): PreparedAnalysis {
+	// Keep the separately requested model analysis bounded even when the transcript lists all rows.
+	const { rows, rowNamespaces: _rowNamespaces, rowConfigurations: _rowConfigurations, ...coverage } = results;
 	const evidence = JSON.stringify({
-		namespace: query.namespace,
+		namespace: query.namespaceScope === "all" ? "All namespaces" : query.namespace,
 		fields: query.columns.map(inventoryFieldLabel),
-		...results,
+		...coverage,
+		rows: rows.slice(0, 100),
+		incomplete: coverage.incomplete || rows.length > 100,
 	});
 	return {
 		instructions:
