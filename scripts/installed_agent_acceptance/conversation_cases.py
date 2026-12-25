@@ -658,7 +658,7 @@ CASES.update(
             "context",
             (
                 inventory(
-                    "Please list the HTTP load balancers in this namespace.",
+                    "Please use xcsh_api to list the HTTP load balancers in this namespace.",
                     "example-old",
                     fact="{inventory_other}",
                     control="example-old",
