@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -39,7 +39,12 @@ describe("progressive context loading", () => {
 		for (const tempDir of tempDirs.splice(0)) fs.rmSync(tempDir, { recursive: true, force: true });
 	});
 
-	async function create(mode: "eager" | "progressive", manager = SessionManager.inMemory(), toolNames?: string[]) {
+	async function create(
+		mode: "eager" | "progressive",
+		manager = SessionManager.inMemory(),
+		toolNames?: string[],
+		excludedToolNames?: string[],
+	) {
 		const tempDir = path.join(os.tmpdir(), `xcsh-progressive-${Snowflake.next()}`);
 		tempDirs.push(tempDir);
 		fs.mkdirSync(tempDir, { recursive: true });
@@ -60,6 +65,7 @@ describe("progressive context loading", () => {
 			slashCommands: [],
 			enableLsp: false,
 			toolNames,
+			excludedToolNames,
 		});
 	}
 
@@ -633,6 +639,149 @@ describe("progressive context loading", () => {
 		} finally {
 			await session.dispose();
 		}
+	});
+
+	describe("prepared Support lists", () => {
+		const name = "xcsh_support";
+		const recent = "Show me the most recent support tickets.";
+		const collection = "/api/web/namespaces/system/customer_supports?report_fields=spec";
+		const adminCollection = collection.replace("/system/", "/system/admin/");
+		const environment = {
+			XCSH_API_URL: "https://support-fixture.console.ves.volterra.io",
+			XCSH_API_TOKEN: "synthetic-support-token",
+			XCSH_NAMESPACE: "default",
+		};
+
+		async function supportSession(toolNames?: readonly string[], excludedToolNames?: readonly string[]) {
+			const { session } = await create(
+				"progressive",
+				SessionManager.inMemory(),
+				toolNames?.slice(),
+				excludedToolNames?.slice(),
+			);
+			session.settings.set("bash.environment", environment);
+			session.settings.set("xcsh.contextAuthority", "context");
+			session.settings.set("retry.enabled", false);
+			session.modelRegistry.authStorage.setRuntimeApiKey("openai", "synthetic-key");
+			const provider = mock(() => {
+				throw new Error("No provider response in the Support fixture");
+			});
+			session.agent.streamFn = provider;
+			return { session, provider };
+		}
+
+		function supportFetch(response: () => Response) {
+			return spyOn(globalThis, "fetch").mockImplementation(
+				Object.assign(async (_input: string | URL | Request, _init?: RequestInit) => response(), {
+					preconnect() {},
+				}),
+			);
+		}
+
+		it.each([
+			[recent, "standard", "all", collection, ["8042", "7910"]],
+			["PLEASE DISPLAY CLOSED SUPPORT CASES!", "standard", "closed", collection, ["7910"]],
+			["List active admin Support cases.", "admin", "active", adminCollection, ["8042"]],
+			["List support cases in admin scope.", "admin", "all", adminCollection, ["8042", "7910"]],
+		] as const)("activates and executes once for %s", async (prompt, scope, filter, route, ids) => {
+			const { session, provider } = await supportSession();
+			const fetch = supportFetch(() =>
+				Response.json({
+					items: [
+						{ name: "old", get_spec: { tp_id: "7910", status: "closed", created_at: "2026-01-01T00:00:00Z" } },
+						{ name: "new", get_spec: { tp_id: "8042", status: "open", created_at: "2026-02-01T00:00:00Z" } },
+					],
+				}),
+			);
+			try {
+				expect(session.getDiscoverableTools().map(tool => tool.name)).toContain(name);
+				expect(session.getActiveToolNames()).not.toContain(name);
+				await session.prompt(prompt);
+				expect(session.getActiveToolNames()).toContain(name);
+				expect(provider).not.toHaveBeenCalled();
+				expect(fetch).toHaveBeenCalledTimes(1);
+				expect(fetch.mock.calls[0]).toEqual([
+					environment.XCSH_API_URL + route,
+					expect.objectContaining({ method: "GET" }),
+				]);
+				const calls = session.messages.flatMap(message =>
+					message.role === "assistant" ? message.content.filter(part => part.type === "toolCall") : [],
+				);
+				expect(calls).toEqual([expect.objectContaining({ name, arguments: { action: "list", filter, scope } })]);
+				expect(session.messages.findLast(message => message.role === "toolResult")).toMatchObject({
+					toolName: name,
+					isError: false,
+					details: { action: "list", scope, filter, cases: ids.map(caseId => ({ caseId })) },
+				});
+			} finally {
+				fetch.mockRestore();
+				await session.dispose();
+			}
+		});
+
+		it.each([
+			{ prompt: recent, toolNames: ["read"] },
+			{ prompt: recent, excludedToolNames: [name] },
+			{ prompt: recent, toolChoice: "none" as const },
+			{ prompt: "How does Support triage cases?" },
+			{ prompt: '"Show me the most recent support tickets."' },
+			{ prompt: "Show me support cases and close the oldest one." },
+			{ prompt: "Close the oldest support case." },
+		])("leaves $prompt on the existing path", async ({ prompt, toolNames, excludedToolNames, toolChoice }) => {
+			const { session, provider } = await supportSession(toolNames, excludedToolNames);
+			const fetch = supportFetch(() => Response.json({ items: [] }));
+			try {
+				await session.prompt(prompt, { toolChoice });
+				expect(provider).toHaveBeenCalled();
+				expect(fetch).not.toHaveBeenCalled();
+				expect(session.getActiveToolNames()).not.toContain(name);
+			} finally {
+				fetch.mockRestore();
+				await session.dispose();
+			}
+		});
+
+		it("does not dispatch a list if the context changes during admission", async () => {
+			const { session, provider } = await supportSession();
+			const fetch = supportFetch(() => Response.json({ items: [] }));
+			const changeContext = mock(() => {
+				session.settings.set("bash.environment", { ...environment, XCSH_NAMESPACE: "new-context" });
+			});
+			const remove = session.addBeforeUserInputHook(() => {
+				if (session.toolChoiceQueue.inspect().length) changeContext();
+			});
+			try {
+				await session.prompt(recent);
+				expect(changeContext).toHaveBeenCalledTimes(1);
+				expect(provider).not.toHaveBeenCalled();
+				expect(fetch).not.toHaveBeenCalled();
+				expect(session.toolChoiceQueue.inspect()).toHaveLength(0);
+			} finally {
+				remove();
+				fetch.mockRestore();
+				await session.dispose();
+			}
+		});
+
+		it("preserves the denied tool result without retrying or falling back", async () => {
+			const { session, provider } = await supportSession();
+			const fetch = supportFetch(() => new Response("private fixture body", { status: 403 }));
+			try {
+				await session.prompt(recent);
+				expect(provider).not.toHaveBeenCalled();
+				expect(fetch).toHaveBeenCalledTimes(1);
+				const result = session.messages.findLast(message => message.role === "toolResult");
+				expect(result).toMatchObject({
+					toolName: name,
+					isError: true,
+					content: [{ type: "text", text: expect.stringContaining("standard support requests was denied") }],
+				});
+				expect(JSON.stringify(result)).not.toContain("private fixture body");
+			} finally {
+				fetch.mockRestore();
+				await session.dispose();
+			}
+		});
 	});
 
 	it("renders a progressive neutral prompt within the static budget", async () => {

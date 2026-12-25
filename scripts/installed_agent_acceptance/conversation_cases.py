@@ -17,6 +17,8 @@ HEALTHCHECK = "acceptance-http"
 HEALTHCHECK_ROUTE = "/api/config/namespaces/{namespace}/healthchecks"
 INVENTORY_ROUTE = "/api/config/namespaces/{namespace}/http_loadbalancers"
 QUOTA_USAGE = "/api/web/namespaces/system/quota/usage"
+SUPPORT_LIST = "/api/web/namespaces/system/customer_supports?report_fields=spec"
+SUPPORT_SUBJECT = "Synthetic Support ticket"
 SETTINGS = {
     "http_health_check": {"path": "/ready", "use_origin_server_name": {}},
     "interval": 17,
@@ -82,6 +84,7 @@ class Turn:
     control: str = ""
     files: dict[str, str | None] = field(default_factory=dict)
     interrupt: bool = False
+    prepared_tool: str = ""
 
     @property
     def strict_mutation(self) -> bool:
@@ -179,6 +182,24 @@ def healthcheck_turns(namespace: str = "default") -> tuple[Turn, ...]:
 
 
 CASES = {
+    "support-recent": Conversation(
+        "support",
+        (
+            Turn(
+                "Show me the most recent support tickets.",
+                (
+                    Call(
+                        "xcsh_support",
+                        {"action": "list", "scope": "standard", "filter": "all"},
+                        rf"Case 8042 · {SUPPORT_SUBJECT}",
+                    ),
+                ),
+                (Exchange("GET", SUPPORT_LIST, 200),),
+                card=SUPPORT_SUBJECT,
+                prepared_tool="xcsh_support",
+            ),
+        ),
+    ),
     "healthcheck-lifecycle": Conversation(
         "configuration",
         healthcheck_turns(),

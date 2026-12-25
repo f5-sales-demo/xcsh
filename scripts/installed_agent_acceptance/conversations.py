@@ -306,6 +306,11 @@ class ConversationRun:
                 named_probe, approved = self.run_turn(
                     terminal, profile, cwd, turn, index
                 )
+                if turn.prepared_tool and self.scripted:
+                    require(
+                        not self.fixture.events.provider[provider_start:],
+                        "prepared tool turn reached the provider",
+                    )
                 record_observations(receipt, index, named_probe, approved)
                 check_certificate_completion(
                     terminal,
@@ -586,17 +591,24 @@ class ConversationRun:
             except AcceptanceError as error:
                 raise ToolOutcomeMismatchError from error
         self.check = "answer-content"
-        answer = text_content(messages[-1])
-        require(bool(answer.strip()) or turn.interrupt, "assistant reply is empty")
-        require(
-            matches(turn.outcome, answer),
-            "final answer did not establish the expected outcome",
-        )
-        facts = [matches(self.fixture.pattern(fact), answer) for fact in turn.facts]
-        if self.provider_diagnostic is not None:
-            self.provider_diagnostic["answerFactsMatched"] = facts
-        for position, fact in enumerate(turn.facts):
-            require(facts[position], f"final answer omitted evidence: {fact}")
+        if turn.prepared_tool:
+            require(
+                messages[-1].get("preparedAnswerFor") == turn.prepared_tool
+                and not text_content(messages[-1]),
+                "the tool card did not complete the prepared turn",
+            )
+        else:
+            answer = text_content(messages[-1])
+            require(bool(answer.strip()) or turn.interrupt, "assistant reply is empty")
+            require(
+                matches(turn.outcome, answer),
+                "final answer did not establish the expected outcome",
+            )
+            facts = [matches(self.fixture.pattern(fact), answer) for fact in turn.facts]
+            if self.provider_diagnostic is not None:
+                self.provider_diagnostic["answerFactsMatched"] = facts
+            for position, fact in enumerate(turn.facts):
+                require(facts[position], f"final answer omitted evidence: {fact}")
         self.check = "service-requests"
         check_exchanges(
             turn,
