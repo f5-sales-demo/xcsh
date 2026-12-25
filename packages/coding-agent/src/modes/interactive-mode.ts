@@ -1354,6 +1354,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				id: crypto.randomUUID(),
 				version: 1,
 				title: "Public IP Addresses",
+				link: overview.consoleLinks.publicIps,
 				breadcrumbs: [],
 				scope: overview.tenant,
 				tenant: overview.tenant,

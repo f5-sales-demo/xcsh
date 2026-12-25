@@ -1144,7 +1144,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 						frame =>
 							[
 								"Tenant Overview",
-								"Tenant identity",
+								"Tenant ID",
 								"Network & storage",
 								"Password policy",
 								"Public IP Addresses",
@@ -1158,7 +1158,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 							app
 								.screen()
 								.split("\n")
-								.some(line => /Tenant identity +Network & storage/.test(line)),
+								.some(line => /Network & storage +Session security/.test(line)),
 						);
 					await captureView("tenant-overview-wide", columns, rows);
 				}
@@ -2015,11 +2015,11 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("bravo demo company");
 				await app.wait("↗ shared/fixture-site");
 				assert.equal(view().split("Tenant Overview · bravo").length - 1, 1);
-				assert(view().indexOf("Tenant identity") < view().indexOf("Network & storage"));
+				assert(view().indexOf("Tenant ID") < view().indexOf("Network & storage"));
 				assert(
 					!view()
 						.split("\n")
-						.some(line => /Tenant identity +Network & storage/.test(line)),
+						.some(line => /Network & storage +Session security/.test(line)),
 				);
 				assert.equal(view().match(/Access denied/g)?.length, 1);
 				assert(!view().includes("Display name"));

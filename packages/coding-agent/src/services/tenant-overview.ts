@@ -9,7 +9,7 @@ import {
 } from "../tools/xcsh-api-presentation";
 import type { ContextExecutionSnapshot } from "./context-execution";
 import { type InventoryCard, isInventoryObjectName } from "./http-load-balancer-inventory";
-import { ADMIN_PUBLIC_IP_ROUTE, LOGIN_OPTIONS_ROUTE } from "./tenant-overview-paths";
+import { ADMIN_PUBLIC_IP_ROUTE, ADMIN_TENANT_OVERVIEW_ROUTE, LOGIN_OPTIONS_ROUTE } from "./tenant-overview-paths";
 import { XCSHApiClient } from "./xcsh-api-client";
 import { isManagedTenantId } from "./xcsh-delegated-access";
 import { deriveTenantFromUrl, XCSH_API_TOKEN, XCSH_API_URL } from "./xcsh-env";
@@ -202,6 +202,7 @@ function publicIpInventory(
 	tenant: string,
 	tenantId: string | undefined,
 	secrets: readonly string[],
+	link?: string,
 ): PublicIpInventory | undefined {
 	if (!Array.isArray(object.items)) return;
 	const rows: InventoryCard["rows"] = [];
@@ -250,6 +251,7 @@ function publicIpInventory(
 			version: 1,
 			id: crypto.randomUUID(),
 			title: "Public IP Addresses",
+			link,
 			breadcrumbs: [],
 			scope: tenant,
 			tenant,
@@ -276,7 +278,7 @@ function publicIpInventory(
 export class TenantOverview {
 	readonly tenant: string;
 	readonly consoleUrl: string;
-	readonly loginOptionsUrl?: string;
+	readonly consoleLinks: { overview?: string; loginOptions?: string; publicIps?: string };
 	readonly #client: XCSHApiClient;
 	readonly #secrets: string[];
 	readonly #identity: Promise<string | undefined>;
@@ -291,7 +293,12 @@ export class TenantOverview {
 		const console = consoleContext(snapshot);
 		this.tenant = delegatedTenant?.routeName ?? deriveTenantFromUrl(apiUrl) ?? new URL(apiUrl).hostname;
 		this.consoleUrl = console?.base ?? new URL(apiUrl).href;
-		this.loginOptionsUrl = lookupConsole(console, { action: "link", query: LOGIN_OPTIONS_ROUTE }).links[0]?.url;
+		const link = (query: string) => lookupConsole(console, { action: "link", query }).links[0]?.url;
+		this.consoleLinks = {
+			overview: link(ADMIN_TENANT_OVERVIEW_ROUTE),
+			loginOptions: link(LOGIN_OPTIONS_ROUTE),
+			publicIps: link(ADMIN_PUBLIC_IP_ROUTE),
+		};
 		this.#client = new XCSHApiClient({ apiUrl, apiToken, delegatedTenant, timeoutMs: 5000 });
 		this.#secrets = [...new Set([apiToken, ...snapshot.sensitiveKeys.map(key => environment[key])])].filter(Boolean);
 		this.#identity = delegatedTenant
@@ -356,7 +363,9 @@ export class TenantOverview {
 				return;
 			return { mime, data };
 		});
-		run("publicIps", (object, tenantId) => publicIpInventory(object, this.tenant, tenantId, this.#secrets));
+		run("publicIps", (object, tenantId) =>
+			publicIpInventory(object, this.tenant, tenantId, this.#secrets, this.consoleLinks.publicIps),
+		);
 	}
 
 	async readSite(site: VirtualSiteReference, signal: AbortSignal): Promise<string> {

@@ -1,38 +1,43 @@
 import { type Component, Image, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import { getImageDimensions, TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import type { OverviewField, OverviewStatus, OverviewUpdate, TenantOverview } from "../../services/tenant-overview";
+import { verifiedWebHyperlink } from "../../tui/hyperlink";
 import { consoleLinkForeground, theme } from "../theme/theme";
 
 type Section = Exclude<OverviewUpdate["section"], "logo" | "publicIps">;
-type Block = { title: string; rows: OverviewField[]; status?: OverviewStatus; link?: string };
+type Field = readonly [label: string, value: string | undefined, link?: string];
+type Block = { title?: string; rows: Field[]; status?: OverviewStatus; link?: string };
 
 const hasValue = (value: string | undefined): value is string => Boolean(value?.trim());
 const statusColor = (status: OverviewStatus) => theme.fg(status === "Access denied" ? "warning" : "muted", status);
 
+function renderLink(text: string, link?: string): string {
+	return link ? verifiedWebHyperlink(link, `${consoleLinkForeground()}\x1b[4m${text}\x1b[24m\x1b[39m`) : text;
+}
+
+function renderHeading(title: string, width: number, link?: string): string[] {
+	return wrapTextWithAnsi(title, width).map(line => theme.bold(renderLink(line, link)));
+}
+
 function renderBlock(block: Block, width: number): string[] {
-	const rows = block.rows.filter((row): row is readonly [string, string] => hasValue(row[1]));
-	if (!rows.length && !block.status && !block.link) return [];
+	const rows = block.rows.filter((row): row is readonly [string, string, string?] => hasValue(row[1]));
+	if (!rows.length && !block.status) return [];
 	const wrap = (line: string) => wrapTextWithAnsi(line, width);
-	const lines = wrap(theme.bold(block.title));
+	const lines = block.title ? renderHeading(block.title, width, block.link) : [];
 	if (block.status) lines.push(...wrap(statusColor(block.status)));
 	const labels = rows.map(([label]) => visibleWidth(label));
 	const labelWidth = Math.max(0, ...labels);
 	const gap = 2;
 	const aligned = width >= labelWidth + gap + 12;
-	for (const [label, value] of rows) {
-		const display = theme.fg("text", value);
+	for (const [label, value, link] of rows) {
+		const display = (line: string) => (link ? renderLink(line, link) : theme.fg("text", line));
 		if (!aligned) {
-			lines.push(...wrap(theme.fg("muted", label)), ...wrap(display));
+			lines.push(...wrap(theme.fg("muted", label)), ...wrap(value).map(display));
 			continue;
 		}
 		const prefix = theme.fg("muted", label) + " ".repeat(labelWidth + gap - visibleWidth(label));
-		const values = wrapTextWithAnsi(display, width - labelWidth - gap);
-		lines.push(...values.map((line, i) => (i ? " ".repeat(labelWidth + gap) : prefix) + line));
-	}
-	if (block.link) {
-		lines.push(
-			...wrap(`\x1b]8;;${block.link}\x07${consoleLinkForeground()}Login Options in Console\x1b[39m\x1b]8;;\x07`),
-		);
+		const values = wrapTextWithAnsi(value, width - labelWidth - gap);
+		lines.push(...values.map((line, i) => (i ? " ".repeat(labelWidth + gap) : prefix) + display(line)));
 	}
 	return lines;
 }
@@ -109,9 +114,11 @@ export class TenantOverviewComponent implements Component {
 		labels: ReadonlyArray<string | readonly [source: string, label: string]>,
 	): Block {
 		const fields = this.#sections.get(section);
-		if (!Array.isArray(fields)) return { title, rows: [], status: fields ?? "Loading" };
+		const link = this.overview.consoleLinks.overview;
+		if (!Array.isArray(fields)) return { title, link, rows: [], status: fields ?? "Loading" };
 		return {
 			title,
+			link,
 			rows: labels.map(entry => {
 				const [source, label] = typeof entry === "string" ? [entry, entry] : entry;
 				return [label, this.#field(section, source)];
@@ -120,7 +127,8 @@ export class TenantOverviewComponent implements Component {
 	}
 
 	render(width: number): string[] {
-		const lines = ["", ...wrapTextWithAnsi(theme.bold(`Tenant Overview · ${this.overview.tenant}`), width)];
+		const { consoleLinks, consoleUrl, tenant } = this.overview;
+		const lines = ["", ...renderHeading(`Tenant Overview · ${tenant}`, width, consoleLinks.overview)];
 		if (this.#logo && this.showImages() && TERMINAL.imageProtocol) {
 			lines.push(...this.#logo.render(Math.min(width, 10)));
 		} else if (this.#logoStatus !== "No data returned") {
@@ -128,11 +136,11 @@ export class TenantOverviewComponent implements Component {
 		}
 		const name = this.#field("settings", "Display name") ?? this.#field("idm", "Display name");
 		const identity: Block = {
-			title: "Tenant identity",
 			rows: [
 				["Tenant ID", this.tenantId ?? (this.identityLoading ? "Loading" : undefined)],
-				["Display name", name],
+				["Display name", name === tenant ? undefined : name],
 				["Company", this.#field("settings", "Company")],
+				["Console", consoleUrl, consoleLinks.overview ? consoleUrl : undefined],
 			],
 		};
 		const network = this.#block("Network & storage", "summary", [
@@ -142,7 +150,7 @@ export class TenantOverviewComponent implements Component {
 		]);
 		const login = {
 			...this.#block("Login options", "settings", ["SSO", "SCIM", "OTP"]),
-			link: this.overview.loginOptionsUrl,
+			link: consoleLinks.loginOptions,
 		};
 		const credentials = this.#block("Maximum credential lifetime", "settings", [
 			["Max API certificate expiry (days)", "API certificate (days)"],
@@ -195,13 +203,13 @@ export class TenantOverviewComponent implements Component {
 			["Flow anomaly detection", "Anomaly detection"],
 		]);
 		const support = this.#block("Support access", "support", [["Support access", "Permission"]]);
-		lines.push(...wrapTextWithAnsi(`${theme.fg("muted", "Console")}  ${this.overview.consoleUrl}`, width));
+		lines.push(...renderBlock(identity, width));
 		lines.push("");
 		if (width >= 96) {
 			lines.push(
 				...renderColumns(
-					[identity, login, ...(!credentials.status ? [credentials] : []), support],
-					[network, session, ...(!password.status ? [password] : []), flow],
+					[network, login, ...(!credentials.status ? [credentials] : []), support],
+					[session, ...(!password.status ? [password] : []), flow],
 					Math.min(width, 106),
 				),
 			);
@@ -209,7 +217,6 @@ export class TenantOverviewComponent implements Component {
 			lines.push(
 				...renderStack(
 					[
-						identity,
 						network,
 						login,
 						...(!credentials.status ? [credentials] : []),
