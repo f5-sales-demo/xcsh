@@ -28,7 +28,7 @@ const named = (name: string, uid: string, spec: object, status: unknown[] = [], 
 });
 const open = (page: ResourceDocument, index: number) => [...page.links.values()][index]!(signal);
 
-function fixture({ denied = false, replaced = false } = {}) {
+function fixture({ denied = false, replaced = false, stale = true } = {}) {
 	const gets: string[] = [];
 	const client = new XCSHApiClient({
 		apiUrl: "https://example.console.ves.volterra.io",
@@ -44,8 +44,27 @@ function fixture({ denied = false, replaced = false } = {}) {
 					return Response.json({
 						items: [
 							childList(endpoint.name, endpoint.uid),
-							childList("example-old-endpoint", "example-old-uid", { ...owner, uid: "example-replaced-uid" }),
-							childList("example-other-endpoint", "example-other-uid", { ...owner, name: "example-other" }),
+							...(stale
+								? [
+										childList("example-old-endpoint", "example-old-uid", {
+											...owner,
+											uid: "example-replaced-uid",
+										}),
+									]
+								: []),
+							childList("example-other-endpoint", "example-other-uid", {
+								...owner,
+								name: "example-other",
+								uid: "example-other-pool-uid",
+							}),
+							{
+								...childList("example-foreign-endpoint", "example-foreign-uid", {
+									...owner,
+									uid: "example-foreign-pool-uid",
+									namespace: "example-other",
+								}),
+								namespace: "example-other",
+							},
 						],
 					});
 				case "clusters":
@@ -54,7 +73,7 @@ function fixture({ denied = false, replaced = false } = {}) {
 				case "clusters/example-cluster":
 					return Response.json(
 						named("example-cluster", "example-cluster-uid", {
-							endpoints: [endpoint],
+							endpoints: [{ ...endpoint, uid: "" }],
 							loadbalancer_algorithm: "ROUND_ROBIN",
 							connection_timeout: 2000,
 						}),
@@ -145,4 +164,11 @@ test("checks the original context before a nested GET", async () => {
 	current = false;
 	await expect(open(root, 0)).rejects.toThrow("context changed");
 	expect(gets).toHaveLength(3);
+});
+
+test("ignores unrelated namespace rows while preserving the verified child", async () => {
+	const root = await fixture({ stale: false }).read();
+	expect(root.links.size).toBe(2);
+	expect(root.markdown).not.toContain("example-foreign-endpoint");
+	expect(root.markdown).not.toContain("Partial coverage");
 });

@@ -446,7 +446,12 @@ export function scopedInventoryItem(value: unknown, scope: InventorySubject) {
 	return { item, metadata, systemMetadata, name, namespace: namespace ?? scope.namespace };
 }
 
-export function scopedInventoryCollection(response: InventoryResponse, scope: InventorySubject, signal: AbortSignal) {
+export function scopedInventoryCollection(
+	response: InventoryResponse,
+	scope: InventorySubject,
+	signal: AbortSignal,
+	include?: (value: unknown) => boolean,
+) {
 	signal.throwIfAborted();
 	checkInventoryResponse(response.status);
 	const body = apiFields(response.body);
@@ -462,7 +467,10 @@ export function scopedInventoryCollection(response: InventoryResponse, scope: In
 	const items = body.items ?? [];
 	const verified: NonNullable<ReturnType<typeof scopedInventoryItem>>[] = [];
 	const seen = new Set<string>();
+	let examined = 0;
 	for (const value of items) {
+		if (include && !include(value)) continue;
+		examined++;
 		const row = scopedInventoryItem(value, scope);
 		if (!row) continue;
 		const key = JSON.stringify([row.namespace, row.name]);
@@ -472,11 +480,11 @@ export function scopedInventoryCollection(response: InventoryResponse, scope: In
 		}
 	}
 	const incomplete =
-		verified.length !== items.length ||
+		verified.length !== examined ||
 		hasContinuation(body) ||
 		body.has_more === true ||
 		body.partial === true ||
-		(typeof body.total_count === "number" && body.total_count !== verified.length) ||
+		(typeof body.total_count === "number" && body.total_count !== items.length) ||
 		(body.errors != null && (!Array.isArray(body.errors) || body.errors.length > 0));
 	return { verified, incomplete };
 }

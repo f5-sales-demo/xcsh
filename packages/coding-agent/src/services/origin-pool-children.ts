@@ -94,15 +94,24 @@ export async function readOriginPoolChildren(
 	const lists = await Promise.allSettled(
 		childKinds.map(async kind => {
 			const read = await client.readOriginPoolChildCollection(kind, namespace, undefined, signal);
-			const { verified, incomplete } = scopedInventoryCollection(read, scope, signal);
+			const { verified, incomplete } = scopedInventoryCollection(read, scope, signal, value => {
+				const item = apiFields(value);
+				if (!item) return true;
+				const metadata = apiFields(item.system_metadata);
+				const rawOwner = item.owner_view ?? metadata?.owner_view;
+				const owner = apiFields(rawOwner);
+				if (!owner) return rawOwner != null;
+				return (
+					owner.kind === "origin_pool" &&
+					(owner.uid === pool.uid || (owner.name === pool.name && owner.namespace === pool.namespace))
+				);
+			});
 			const children: Child[] = [];
 			let partial = incomplete;
 			for (const { item, name: childName, systemMetadata } of verified) {
 				const owner = item.owner_view ?? systemMetadata?.owner_view;
 				if (!owns(owner, pool)) {
-					const ref = apiFields(owner);
-					if (ref?.kind === "origin_pool" && ref.name === pool.name && ref.namespace === pool.namespace)
-						partial = true;
+					partial = true;
 					continue;
 				}
 				const childUid = item.uid ?? systemMetadata?.uid;
@@ -221,7 +230,7 @@ function childDocument(
 					candidate.kind === "endpoints" &&
 					ref.namespace === pool.namespace &&
 					candidate.name === ref.name &&
-					candidate.uid === ref.uid,
+					(ref.uid == null || ref.uid === "" || candidate.uid === ref.uid),
 			);
 			const name = text(ref.name)!;
 			return [
