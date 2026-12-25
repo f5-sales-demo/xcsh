@@ -47,7 +47,9 @@ const desktopTypes =
 	/^(?:html?|svg|gif|hei[cf]|tiff?|bmp|avif|pdf|docx?|odt|rtf|xlsx?|ods|pptx?|odp|mp4|mov|webm|mkv|m4v|avi|mp3|wav|m4a|ogg|flac|aac)$/i;
 const revealTypes = /(?:\.(?:zip|tar|gz|tgz|7z|rar|exe|app|dmg|pkg|msi|msix|command)|\.tar\.xz)$/i;
 
-type DocumentTarget = Exclude<ReaderDestination, { kind: "web" }>;
+type DocumentTarget =
+	| Exclude<ReaderDestination, { kind: "web" }>
+	| { kind: "preview"; load(signal: AbortSignal): Promise<string>; controller: AbortController };
 type Content =
 	| { kind: "text"; text: string }
 	| { kind: "image"; data: string; mime: string }
@@ -196,7 +198,10 @@ export class ArtifactReader implements Focusable {
 	reset(): void {
 		this.#watch?.();
 		this.#watch = undefined;
-		for (const tab of this.#tabs) tab.image?.dispose();
+		for (const tab of this.#tabs) {
+			tab.image?.dispose();
+			if (tab.target.kind === "preview") tab.target.controller.abort();
+		}
 		this.#tabs = [];
 		this.#history = [];
 		this.#active = undefined;
@@ -228,22 +233,15 @@ export class ArtifactReader implements Focusable {
 				? destination.path
 				: `artifact:${destination.session ?? scope.id}:${destination.id}`;
 		const existing = this.#tabs.find(tab => tab.key === key);
-		const tab = existing ?? {
-			key,
-			target: destination,
-			label:
+		const tab =
+			existing ??
+			this.#newTab(
+				key,
+				destination,
 				destination.kind === "file"
 					? safeDocumentText(path.basename(destination.path))
 					: `Output ${destination.id}`,
-			generation: 0,
-			selection: new TranscriptSelection(this.options),
-			top: 0,
-			jump: false,
-			highlight: false,
-			query: "",
-			hits: [],
-			hit: 0,
-		};
+			);
 		const oldRange = tab.target.kind === "file" ? tab.target.range : undefined;
 		const range = destination.kind === "file" ? destination.range : undefined;
 		if (range) {
@@ -259,6 +257,37 @@ export class ArtifactReader implements Focusable {
 		if (!existing) this.#tabs.push(tab);
 		this.#activate(tab, true);
 		return true;
+	}
+
+	openPreview(id: string, label: string, load: (signal: AbortSignal) => Promise<string>): void {
+		this.#sync();
+		const key = `preview:${id}`;
+		const existing = this.#tabs.find(tab => tab.key === key);
+		const tab =
+			existing ??
+			this.#newTab(key, { kind: "preview", load, controller: new AbortController() }, safeDocumentText(label));
+		if (!existing) this.#tabs.push(tab);
+		this.#activate(tab, true);
+	}
+
+	closePreviews(): void {
+		for (const tab of this.#tabs.slice()) if (tab.target.kind === "preview") this.#close(tab);
+	}
+
+	#newTab(key: string, target: DocumentTarget, label: string): Tab {
+		return {
+			key,
+			target,
+			label,
+			generation: 0,
+			selection: new TranscriptSelection(this.options),
+			top: 0,
+			jump: false,
+			highlight: false,
+			query: "",
+			hits: [],
+			hit: 0,
+		};
 	}
 
 	#activate(tab: Tab, focus: boolean): void {
@@ -290,6 +319,10 @@ export class ArtifactReader implements Focusable {
 			const target = tab.target;
 			if (target.kind === "file") {
 				content = await readLocalDocument(target.path, target.range !== undefined);
+			} else if (target.kind === "preview") {
+				const text = await target.load(target.controller.signal);
+				if (target.controller.signal.aborted) return;
+				content = { kind: "text", text: safeDocumentText(text) };
 			} else {
 				if (target.session !== undefined && target.session !== scope.id)
 					throw new Error("Output is unavailable in this session.");
@@ -387,6 +420,7 @@ export class ArtifactReader implements Focusable {
 	}
 
 	#close(tab: Tab): void {
+		if (tab.target.kind === "preview") tab.target.controller.abort();
 		tab.image?.dispose();
 		this.#tabs = this.#tabs.filter(entry => entry !== tab);
 		this.#history = this.#history.filter(entry => entry !== tab);

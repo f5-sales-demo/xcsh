@@ -1,0 +1,385 @@
+import { isIP } from "node:net";
+import { consoleContext, lookupConsole } from "../internal-urls/console-links";
+import {
+	apiFields,
+	displayApiText,
+	hasContinuation,
+	safeApiText,
+	sensitiveField,
+} from "../tools/xcsh-api-presentation";
+import type { ContextExecutionSnapshot } from "./context-execution";
+import { type InventoryCard, isInventoryObjectName } from "./http-load-balancer-inventory";
+import { ADMIN_PUBLIC_IP_ROUTE, LOGIN_OPTIONS_ROUTE } from "./tenant-overview-paths";
+import { XCSHApiClient } from "./xcsh-api-client";
+import { isManagedTenantId } from "./xcsh-delegated-access";
+import { deriveTenantFromUrl, XCSH_API_TOKEN, XCSH_API_URL } from "./xcsh-env";
+import { isNamespaceName } from "./xcsh-namespace";
+
+type Fields = Record<string, unknown>;
+type Section = Parameters<XCSHApiClient["readTenantOverview"]>[0];
+export type OverviewStatus = "Loading" | "Access denied" | "Unavailable" | "No data returned";
+type ReadResult<T> = { value: T } | { status: OverviewStatus };
+export type OverviewField = readonly [label: string, value: string | undefined];
+
+export interface VirtualSiteReference {
+	namespace: string;
+	name: string;
+	uid?: string;
+}
+
+export interface PublicIpInventory {
+	card: InventoryCard;
+	sites: (VirtualSiteReference | undefined)[];
+}
+
+type SectionValues = {
+	settings: OverviewField[];
+	idm: OverviewField[];
+	support: OverviewField[];
+	flow: OverviewField[];
+	summary: OverviewField[];
+	logo: { data: string; mime: string };
+	publicIps: PublicIpInventory;
+};
+
+export type OverviewUpdate = {
+	[K in Section]: { section: K; result: ReadResult<SectionValues[K]> };
+}[Section];
+
+const unavailable = { status: "Unavailable" } as const;
+const empty = { status: "No data returned" } as const;
+
+function readStatus(status: number): OverviewStatus {
+	return status === 401 || status === 403
+		? "Access denied"
+		: status === 204 || status === 404
+			? "No data returned"
+			: "Unavailable";
+}
+
+function tenantIdentities(record: Fields): unknown[] {
+	return [
+		record.tenant,
+		record.tenant_id,
+		apiFields(record.system_metadata)?.tenant,
+		apiFields(record.metadata)?.tenant,
+	].filter(value => value != null && value !== "");
+}
+
+function matchesTenant(record: Fields, tenantId: string | undefined): boolean {
+	return tenantIdentities(record).every(value => value === tenantId);
+}
+
+function cleanText(text: string, secrets: readonly string[]): string {
+	for (const secret of secrets) text = text.replaceAll(secret, "[Redacted]");
+	return safeApiText(text);
+}
+
+function safeJson(value: unknown, secrets: readonly string[], depth = 0): unknown {
+	if (depth > 40) return "[Maximum depth]";
+	if (typeof value === "string") return cleanText(value, secrets);
+	if (Array.isArray(value)) return value.map(item => safeJson(item, secrets, depth + 1));
+	const fields = apiFields(value);
+	if (!fields) return value;
+	return Object.fromEntries(
+		Object.entries(fields).map(([key, item]) => [
+			cleanText(key, secrets),
+			sensitiveField(key) ? "[Redacted]" : safeJson(item, secrets, depth + 1),
+		]),
+	);
+}
+
+function fieldText(value: unknown, secrets: readonly string[]): string | undefined {
+	if (typeof value === "string") return displayApiText(cleanText(value, secrets)) || undefined;
+	if (typeof value === "number") return String(value);
+	if (typeof value === "boolean") return value ? "Enabled" : "Disabled";
+}
+
+function namedFields(
+	object: Fields | undefined,
+	labels: Record<string, string>,
+	secrets: readonly string[],
+): OverviewField[] {
+	return Object.entries(labels).map(([key, label]) => [label, fieldText(object?.[key], secrets)]);
+}
+
+function settingsFields(object: Fields, secrets: readonly string[]): OverviewField[] {
+	return [
+		...namedFields(
+			object,
+			{
+				display_name: "Display name",
+				company_name: "Company",
+				sso_enabled: "SSO",
+				scim_enabled: "SCIM",
+				otp_enabled: "OTP",
+			},
+			secrets,
+		),
+		...namedFields(
+			apiFields(object.max_credentials_expiry),
+			{
+				max_api_certificate_expiry_days: "Max API certificate expiry (days)",
+				max_api_token_expiry_days: "Max API token expiry (days)",
+				max_kube_config_expiry_days: "Max kubeconfig expiry (days)",
+			},
+			secrets,
+		),
+	];
+}
+
+function duration(value: unknown): string | undefined {
+	const object = apiFields(value);
+	if (!object) return;
+	for (const unit of ["seconds", "minutes", "hours", "days"]) {
+		const amount = apiFields(object[unit])?.duration;
+		if (typeof amount === "number" || (typeof amount === "string" && /^\d+$/.test(amount)))
+			return `${amount} ${unit}`;
+	}
+}
+
+function idmFields(object: Fields, secrets: readonly string[]): OverviewField[] {
+	const expiry = apiFields(object.user_session_expiration);
+	const bruteForce = apiFields(object.brute_force_detection_settings) ?? apiFields(object.brute_force_detection);
+	const password = apiFields(object.password_policy);
+	return [
+		[
+			"Display name",
+			fieldText((apiFields(object.tenant_details) ?? apiFields(object.basic_configuration))?.display_name, secrets),
+		],
+		["Absolute session timeout", duration(expiry?.absolute_timeout)],
+		["Idle session timeout", duration(expiry?.idle_timeout)],
+		...namedFields(bruteForce, { max_login_failures: "Brute-force detection · max login failures" }, secrets),
+		...namedFields(
+			password,
+			{
+				minimum_length: "Password minimum length",
+				expire_password: "Password expiry (days)",
+				digits: "Minimum digits",
+				lowercase_characters: "Minimum lowercase",
+				uppercase_characters: "Minimum uppercase",
+				special_characters: "Minimum special characters",
+				not_recently_used: "Password history size",
+				not_username: "Disallow username as password",
+			},
+			secrets,
+		),
+	];
+}
+
+function supportFields(object: Fields): OverviewField[] {
+	const access = apiFields(object.access_config);
+	const status =
+		access?.disable === true
+			? "Disabled"
+			: apiFields(access?.read_write_all)
+				? "Read/write"
+				: apiFields(access?.read_write_ns)
+					? "Read/write in selected namespaces"
+					: apiFields(access?.read_only)
+						? "Read only"
+						: undefined;
+	return [["Support access", status]];
+}
+
+function flowFields(object: Fields, secrets: readonly string[]): OverviewField[] {
+	const status = (value: unknown) =>
+		value === "AS_NONE"
+			? "Disabled"
+			: fieldText(value, secrets)?.replace(/^AS_/, "").toLowerCase().replaceAll("_", " ");
+	return [
+		["Flow collection", status(object.result)],
+		["Flow anomaly detection", status(object.flow_anomaly_detection_result)],
+	];
+}
+
+const ip = (value: unknown, version: number): string | null =>
+	typeof value === "string" && isIP(value) === version ? value : null;
+
+function publicIpInventory(
+	object: Fields,
+	tenant: string,
+	tenantId: string | undefined,
+	secrets: readonly string[],
+): PublicIpInventory | undefined {
+	if (!Array.isArray(object.items)) return;
+	const rows: InventoryCard["rows"] = [];
+	const rowNamespaces: string[] = [];
+	const rowConfigurations: NonNullable<InventoryCard["rowConfigurations"]> = [];
+	const sites: PublicIpInventory["sites"] = [];
+	const seen = new Set<string>();
+	for (const item of object.items) {
+		const record = apiFields(item);
+		const metadata = apiFields(record?.metadata);
+		const spec = apiFields(record?.get_spec) ?? apiFields(record?.spec);
+		const name = record?.name ?? metadata?.name;
+		const namespace = record?.namespace ?? metadata?.namespace;
+		if (!record || !matchesTenant(record, tenantId) || !isInventoryObjectName(name) || !isNamespaceName(namespace))
+			continue;
+		const identity = `${namespace}/${name}`;
+		if (seen.has(identity)) continue;
+		seen.add(identity);
+		// Public IP configuration admits one virtual-site association.
+		const ref =
+			Array.isArray(spec?.virtual_sites) && spec.virtual_sites.length === 1
+				? apiFields(spec.virtual_sites[0])
+				: undefined;
+		const refName = ref?.name;
+		const refNamespace = ref?.namespace;
+		const validRef = isInventoryObjectName(refName) && isNamespaceName(refNamespace);
+		rows.push([name, namespace, ip(spec?.ip, 4), ip(spec?.ipv6, 6), validRef ? `${refNamespace}/${refName}` : null]);
+		rowNamespaces.push(namespace);
+		rowConfigurations.push(safeJson(record, secrets) as Fields);
+		sites.push(
+			validRef &&
+				ref &&
+				matchesTenant(ref, tenantId) &&
+				(ref.kind == null || /^(?:ves\.io\.schema\.)?virtual_site(?:\.Object)?$/.test(String(ref.kind)))
+				? {
+						name: refName,
+						namespace: refNamespace,
+						uid: typeof ref.uid === "string" && ref.uid ? ref.uid : undefined,
+					}
+				: undefined,
+		);
+	}
+	return {
+		sites,
+		card: {
+			version: 1,
+			id: crypto.randomUUID(),
+			title: "Public IP Addresses",
+			breadcrumbs: [],
+			scope: tenant,
+			tenant,
+			query: {
+				namespace: "",
+				routeId: ADMIN_PUBLIC_IP_ROUTE,
+				columns: ["name", "namespace", "ipv4", "ipv6", "virtualSite"],
+				filters: {},
+			},
+			rows,
+			rowNamespaces,
+			rowConfigurations,
+			matched: rows.length,
+			examined: object.items.length,
+			unclassified: 0,
+			incomplete:
+				rows.length < object.items.length ||
+				hasContinuation(object) ||
+				(Array.isArray(object.errors) && object.errors.length > 0),
+		},
+	};
+}
+
+export class TenantOverview {
+	readonly tenant: string;
+	readonly consoleUrl: string;
+	readonly loginOptionsUrl?: string;
+	readonly #client: XCSHApiClient;
+	readonly #secrets: string[];
+	readonly #identity: Promise<string | undefined>;
+
+	constructor(
+		snapshot: ContextExecutionSnapshot,
+		private readonly signal: AbortSignal,
+	) {
+		const { environment, delegatedTenant } = snapshot;
+		const apiUrl = environment[XCSH_API_URL]!;
+		const apiToken = environment[XCSH_API_TOKEN]!;
+		const console = consoleContext(snapshot);
+		this.tenant = delegatedTenant?.routeName ?? deriveTenantFromUrl(apiUrl) ?? new URL(apiUrl).hostname;
+		this.consoleUrl = console?.base ?? new URL(apiUrl).href;
+		this.loginOptionsUrl = lookupConsole(console, { action: "link", query: LOGIN_OPTIONS_ROUTE }).links[0]?.url;
+		this.#client = new XCSHApiClient({ apiUrl, apiToken, delegatedTenant, timeoutMs: 5000 });
+		this.#secrets = [...new Set([apiToken, ...snapshot.sensitiveKeys.map(key => environment[key])])].filter(Boolean);
+		this.#identity = delegatedTenant
+			? Promise.resolve(delegatedTenant.tenantId)
+			: this.#client.readNamespaceInventory(signal).then(
+					({ tenantId }) => (isManagedTenantId(tenantId) ? tenantId : undefined),
+					() => undefined,
+				);
+	}
+
+	tenantId(): Promise<string | undefined> {
+		return this.#identity;
+	}
+
+	load(update: (update: OverviewUpdate) => void): void {
+		const run = <K extends Section>(
+			section: K,
+			project: (object: Fields, tenantId: string | undefined) => SectionValues[K] | undefined,
+		) => {
+			void (async () => {
+				const response =
+					section === "summary"
+						? await this.#client.readTenantOverview(section, this.signal, await this.#identity)
+						: await this.#client.readTenantOverview(section, this.signal);
+				if (response.status !== 200) return { status: readStatus(response.status) };
+				const object = apiFields(response.body);
+				if (!object || response.invalidBody) return unavailable;
+				if (!Object.keys(object).length) return empty;
+				const tenantId =
+					section === "settings" || section === "publicIps" || tenantIdentities(object).length
+						? await this.#identity
+						: undefined;
+				if (!matchesTenant(object, tenantId)) return unavailable;
+				const value = project(object, tenantId);
+				return value === undefined ? empty : { value };
+			})()
+				.catch(() => unavailable)
+				.then(result => {
+					if (!this.signal.aborted) update({ section, result } as OverviewUpdate);
+				});
+		};
+		run("settings", (object, tenantId) => {
+			if (object.name !== tenantId) throw new Error("Tenant settings identity mismatch.");
+			return settingsFields(object, this.#secrets);
+		});
+		run("summary", object => [
+			["Default public IPv4 VIP", ip(object.vip, 4) ?? undefined],
+			["Default public IPv6 VIP", ip(object.vip_v6, 6) ?? undefined],
+			["Persistent log storage region", fieldText(object.preferred_lma_region, this.#secrets)],
+		]);
+		run("idm", object => idmFields(object, this.#secrets));
+		run("support", supportFields);
+		run("flow", object => flowFields(object, this.#secrets));
+		run("logo", ({ content_type: mime, data }) => {
+			if (
+				typeof mime !== "string" ||
+				!/^image\/(?:png|jpeg|gif|webp)$/.test(mime) ||
+				typeof data !== "string" ||
+				data.length > 1_400_000 ||
+				!/^[\w+/]+={0,2}$/.test(data)
+			)
+				return;
+			return { mime, data };
+		});
+		run("publicIps", (object, tenantId) => publicIpInventory(object, this.tenant, tenantId, this.#secrets));
+	}
+
+	async readSite(site: VirtualSiteReference, signal: AbortSignal): Promise<string> {
+		const bound = AbortSignal.any([this.signal, signal]);
+		try {
+			bound.throwIfAborted();
+			const response = await this.#client.readTenantVirtualSite(site.namespace, site.name, bound);
+			if (response.status !== 200) return readStatus(response.status);
+			const object = apiFields(response.body);
+			const metadata = apiFields(object?.metadata);
+			if (
+				!object ||
+				!matchesTenant(object, await this.#identity) ||
+				metadata?.namespace !== site.namespace ||
+				metadata?.name !== site.name ||
+				(site.uid && apiFields(object.system_metadata)?.uid !== site.uid)
+			)
+				return "Unavailable · the virtual site response did not match the requested configuration.";
+			const spec = apiFields(object.spec);
+			return spec
+				? JSON.stringify(safeJson({ metadata, spec }, this.#secrets), null, 2)
+				: "No configuration returned.";
+		} catch {
+			return "Unavailable";
+		}
+	}
+}

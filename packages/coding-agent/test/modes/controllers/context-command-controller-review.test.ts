@@ -989,7 +989,12 @@ test.each(["operating", "managed"] as const)(
 			h.input("\r");
 			expect(await selecting).toBe(true);
 			const scope = kind === "managed" ? { kind, routeName: "alpha", tenantId: "alpha-id" } : { kind };
-			expect(switchTenantContext).toHaveBeenLastCalledWith({ target, scope, expectedOrigin: profile.apiUrl });
+			expect(switchTenantContext).toHaveBeenLastCalledWith({
+				target,
+				scope,
+				expectedOrigin: profile.apiUrl,
+				showOverview: true,
+			});
 			if (kind === "operating") expect(service.reviewTarget(target).raw).toBe(original);
 			else expect(service.resolveTarget(target).delegatedAccess).toBe(true);
 		} finally {
@@ -1031,6 +1036,7 @@ test("discovery failure offers retry and explicit operating selection while empt
 		expect(switchTenantContext).toHaveBeenCalledWith({
 			target,
 			expectedOrigin: profile.apiUrl,
+			showOverview: true,
 			scope: { kind: "managed", routeName: "alpha", tenantId: "alpha-id" },
 		});
 
@@ -1039,6 +1045,7 @@ test("discovery failure offers retry and explicit operating selection while empt
 		expect(switchTenantContext).toHaveBeenLastCalledWith({
 			target,
 			expectedOrigin: profile.apiUrl,
+			showOverview: true,
 			scope: { kind: "operating" },
 		});
 	} finally {

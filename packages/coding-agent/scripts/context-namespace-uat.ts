@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { CONTEXT_HANDOFF_ENV, serializeContextHandoff } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { liteLLMGateway } from "../src/config/litellm-audit";
+import { TENANT_SETTINGS_PATH } from "../src/services/tenant-overview-paths";
 import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
 import type { ContextChangeEntry, FileEntry, SessionHeader } from "../src/session/session-manager";
@@ -15,10 +16,12 @@ import {
 	modelKey,
 	namespaceFixture,
 	profileIds,
+	publicIpPath,
 	type Route,
 	savedProfile,
 	startupModelIds,
 	startupTranscriptToolPath,
+	virtualSitePath,
 } from "./context-namespace-uat-fixture";
 import { createTerminalUatProfile, parseTerminalUatVariant } from "./terminal-uat-profile";
 
@@ -28,14 +31,23 @@ const narrow = args.includes("--narrow");
 const searchOnly = args.includes("--search-only");
 const consoleSearch = args.includes("--console-search");
 const startupTranscript = args.includes("--startup-transcript");
+const tenantOverviewOnly = args.includes("--tenant-overview");
 const [output, ...positional] = args.filter(
-	arg => !["--herdr", "--narrow", "--search-only", "--console-search", "--startup-transcript"].includes(arg),
+	arg =>
+		![
+			"--herdr",
+			"--narrow",
+			"--search-only",
+			"--console-search",
+			"--startup-transcript",
+			"--tenant-overview",
+		].includes(arg),
 );
 const executable = positional[0]?.startsWith("--") ? undefined : positional.shift();
 const variantArgs = positional;
 if (!output || (herdrMode && (!executable || process.env.HERDR_ENV !== "1")) || (narrow && !herdrMode))
 	throw new Error(
-		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --startup-transcript] [--size SIZE --theme THEME --symbols SYMBOLS]",
+		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --startup-transcript | --tenant-overview] [--size SIZE --theme THEME --symbols SYMBOLS]",
 	);
 const variant = {
 	...parseTerminalUatVariant(variantArgs),
@@ -703,6 +715,9 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 async function runScenarios(fixture: Fixture, profile: Profile, contexts: string) {
 	let app = terminalSession(profile, []);
 	const { options, requests, objects, server } = fixture;
+	const modelFlags = ["--model-family", "litellm/openai"];
+	const openSession = (flags: string[], resume?: string[], useSessionDir = true) =>
+		terminalSession(profile, [...modelFlags, ...flags], resume, useSessionDir);
 	const writeRequests = (after: number) => requests.slice(after).filter(request => request.method !== "GET");
 	const routeRequests = (after: number, route: Route, path = NAMESPACE_PATH) =>
 		requests
@@ -751,10 +766,20 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				),
 			`${route} journal at ${name}`,
 		);
+	const overviewRequests = (after: number, route: Route) => routeRequests(after, route, TENANT_SETTINGS_PATH);
+	const overview = async (after: number, route: Route, credential = "delegated") => {
+		await waitFor(() => overviewRequests(after, route).length === 1, `${route} overview GET`);
+		assert.equal(overviewRequests(after, route)[0]?.credential, credential);
+		await waitFor(
+			() => routeRequests(after, route, publicIpPath).some(request => request.reportFields === "get_spec"),
+			`${route} Administration Public IP Addresses projection`,
+		);
+	};
 	const applyProfile = (id = profileIds.delegated) => app.command(`/context activate ${id}`);
 	const switchTenant = async (selector: string, route: Route, name: string) => {
 		const after = requests.length;
 		await app.command(`/tenant ${selector}`);
+		await overview(after, route);
 		await waitFor(() => routeRequests(after, route).length, `${route} verification`);
 		await app.wait(`:${name}`);
 	};
@@ -808,7 +833,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 	};
 	const replay = async (...flags: string[]) => {
 		await app.close();
-		app = terminalSession(profile, flags);
+		app = openSession(flags);
 		await app.ready();
 	};
 	const editProfile = async (id: string, token: string, origin?: string) => {
@@ -828,14 +853,14 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"cold start without model or applied profile",
 			async () => {
 				await app.ready();
-				await app.wait("Connect a model provider");
-				await app.command("Explain why this draft stays in the editor");
-				await app.wait("Connect a model provider with /login, then submit again.");
-				await app.wait("Explain why this draft stays in the editor");
-				app.send("\x15");
-				await app.command("/namespace list");
-				await app.wait("Choose an F5 XC profile with /context first.");
+				await app.wait("Connect a provider");
+				app.send(esc);
+				await app.wait("Model setup required");
+				assert(!app.screen().includes("Tenant Overview"));
 				assert.equal(requests.length, 0);
+				options.familyCatalog = true;
+				await configureLiteLLM(fixture, profile);
+				await replay();
 			},
 		],
 		[
@@ -850,8 +875,10 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					false,
 					"Picker waits before verification",
 				);
+				const after = requests.length;
 				app.send(enter);
 				await app.wait("127:default");
+				await overview(after, "operating");
 				await list("operating", "operating-only");
 				await selectNamespace("operating-only");
 				await journal("operating", "operating-only");
@@ -864,8 +891,10 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await picker("alpha", "bravo");
 				app.send(down);
 				await app.wait("Full name: alpha-id");
+				const after = requests.length;
 				app.send(enter);
 				await app.wait("alpha:default");
+				await overview(after, "alpha");
 				await list("alpha", "alpha-only");
 				await app.command("/namespace");
 				await app.wait("Search namespaces:");
@@ -965,10 +994,10 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				const selectedWest = (view: string) => /[❯>] west-internal\s*[│|]/.test(view);
 				app.send(down);
 				await app.wait("highlight west-internal", selectedWest);
-				app.send(down);
-				await app.wait("arrow crosses into actions", view => /[❯>] Refresh namespaces/.test(view));
-				app.send(up);
-				await app.wait("arrow returns to west-internal", selectedWest);
+				app.send(tab);
+				await app.wait("Tab enters actions", view => /[❯>] Refresh namespaces/.test(view));
+				app.send(shiftTab);
+				await app.wait("Shift+Tab returns to west-internal", selectedWest);
 				app.send(tab, down, enter);
 				await app.wait("Enter exact namespace name");
 				app.send(esc);
@@ -998,9 +1027,11 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				try {
 					await app.command("/namespace");
 					await app.wait("Namespace inventory is unavailable");
+					app.send(tab);
+					await app.wait("focused namespace actions", view => /[❯>] Refresh namespaces/.test(view));
+					app.send(down);
+					await app.wait("focused manual namespace action", view => /[❯>] Enter exact name/.test(view));
 					app.send(enter);
-					await app.wait("Enter exact name");
-					app.send(down, down, enter);
 					await app.wait("Enter exact namespace name");
 					app.send("app-common", enter);
 					await journal("alpha", "app-common");
@@ -1024,6 +1055,8 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				try {
 					app.send(enter);
 					await app.wait("Namespace east was not found");
+					app.send(esc, esc);
+					await closePicker("Search namespaces:");
 					await checkNamespace("app-common");
 				} finally {
 					alpha.set("east", deleted);
@@ -1314,7 +1347,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await appendTranscriptMarker(profile.root, old, alphaMarker);
 				await appendTranscriptMarker(profile.root, bravo, bravoMarker);
 				const after = requests.length;
-				app = terminalSession(profile, [], undefined, false);
+				app = openSession([], undefined, false);
 				await app.ready();
 				await app.wait("alpha:default");
 				assert(!app.screen().includes(alphaMarker));
@@ -1328,14 +1361,14 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 
 				await app.close();
 				await appendFile(join(profile.agentDir, "config.yml"), "\nautoResume: true\n");
-				app = terminalSession(profile, [], undefined, false);
+				app = openSession([], undefined, false);
 				await app.wait("alpha:east");
 				await selectNamespace("shared");
 				assert.equal((await journal("alpha", "shared")).header.id, fresh.header.id);
 				await selectNamespace("east");
 
 				await app.close();
-				app = terminalSession(profile, [], []);
+				app = openSession([], []);
 				await app.wait("Resume a previous session");
 				app.send(old.header.id);
 				await app.wait(`Search: ${old.header.id}`);
@@ -1356,7 +1389,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.close();
 				const freshMarker = "FIXTURE_ALPHA_FRESH_TRANSCRIPT";
 				await appendTranscriptMarker(profile.root, fresh, freshMarker);
-				app = terminalSession(profile, [], [join(profile.root, fresh.file)]);
+				app = openSession([], [join(profile.root, fresh.file)]);
 				await app.wait("alpha:east");
 				await app.wait(freshMarker);
 				assert(!app.screen().includes(alphaMarker));
@@ -1367,7 +1400,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await selectNamespace("default");
 
 				await app.close();
-				app = terminalSession(profile, [], ["--all"]);
+				app = openSession([], ["--all"]);
 				await app.wait("Resume a previous session");
 				app.send(old.header.id);
 				await app.wait(`Search: ${old.header.id}`);
@@ -1433,14 +1466,17 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("alpha:default");
 				await waitFor(() => routeRequests(after, "alpha").length, "restored alpha request");
 				assert.equal((await journal("alpha", "default")).header.id, alpha.header.id);
+				assert.equal(overviewRequests(after, "alpha").length, 0);
 			},
 		],
 		[
 			"verified empty delegated discovery applies operating; plain denial also applies",
 			async () => {
 				options.discovery = "empty";
+				const after = requests.length;
 				await applyProfile();
 				await app.wait(":operating-only");
+				await overview(after, "operating");
 				await list("operating", "operating-only");
 				options.discovery = "normal";
 				await Bun.write(
@@ -1562,16 +1598,10 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		[
 			"explicit startup selects operating and namespace hints follow verified inventory",
 			async () => {
-				profile.env.ANTHROPIC_API_KEY = "fixture-model-key";
-				await Bun.write(
-					join(profile.agentDir, "models.yml"),
-					JSON.stringify({
-						providers: { anthropic: { baseUrl: server.url.origin, apiKey: "fixture-model-key" } },
-					}),
-				);
 				const after = requests.length;
-				await replay("--context", profileIds.delegated, "--provider", "anthropic", "--model", "claude-sonnet-4-5");
+				await replay("--context", profileIds.delegated);
 				await app.wait("127:default");
+				assert.equal(overviewRequests(after, "operating").length, 0);
 				assert.equal(
 					requests.slice(after).some(request => request.route !== "operating"),
 					false,
@@ -1608,6 +1638,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await replay("--no-session");
 				await applyProfile();
 				await app.wait("127:default");
+				await overview(after, "operating");
 				await list("operating", "operating-only");
 				const verification = requests.length;
 				await selectNamespace("west-internal");
@@ -1621,9 +1652,115 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				assert.deepEqual(await journals(profile.root), before);
 			},
 		],
+		[
+			"tenant overview handles failures and repeats with mouse and keyboard at a narrow width",
+			async () => {
+				if (!app.resize) return;
+				await replay("--context", profileIds.delegated);
+				app.resize(44, 52);
+				const view = () => app.screen();
+				const click = (marker: string) => {
+					const lines = view().split("\n");
+					const row = lines.findIndex(line => line.includes(marker));
+					assert(row >= 0, marker);
+					const col = lines[row]!.indexOf(marker) + 1;
+					app.send(`\x1b[<0;${col};${row + 1}M\x1b[<0;${col};${row + 1}m`);
+				};
+				const ready = (route: Route) => app.wait(`Tenant ID: ${route}-id`);
+				let after = requests.length;
+				await app.command("/tenant --operating");
+				await app.wait("Already using this tenant.");
+				assert.equal(overviewRequests(after, "operating").length, 0);
+				await app.command("/tenant");
+				await picker("alpha", "bravo");
+				app.send(esc);
+				await closePicker("Search managed tenants:");
+				assert.equal(overviewRequests(after, "operating").length, 0);
+
+				const failed = requests.length;
+				options.mismatchedRoute = "bravo";
+				try {
+					await app.command("/tenant bravo");
+					await app.wait("Unable to verify the saved managed");
+					assert.equal(overviewRequests(failed, "bravo").length, 0);
+				} finally {
+					options.mismatchedRoute = undefined;
+				}
+
+				const gate = Promise.withResolvers<void>();
+				options.overviewGate = { route: "alpha", wait: gate.promise };
+				try {
+					await switchTenant("alpha", "alpha", "default");
+					await ready("alpha");
+					await app.wait("Identity management settings: Access denied");
+					await app.wait("Public IP Addresses");
+					await app.wait("192.0.2.18");
+					assert(view().includes("Tenant settings: Loading"));
+					after = requests.length;
+					options.overviewMismatch = "bravo";
+					await switchTenant("bravo", "bravo", "default");
+					await ready("bravo");
+					await app.wait("Tenant settings: Unavailable");
+					await app.wait("Partial coverage.");
+					gate.resolve();
+					assert(!view().includes("alpha demo company"));
+					assert(!view().includes("different-tenant-id"));
+					assert(!view().includes("fixture-ip"));
+					await overview(after, "bravo");
+				} finally {
+					gate.resolve();
+					options.overviewGate = undefined;
+					options.overviewMismatch = undefined;
+				}
+
+				after = requests.length;
+				await app.command("/tenant-overview");
+				await overview(after, "bravo");
+				await app.wait("bravo demo company");
+				await app.wait("↗ shared/fixture-site");
+				assert.equal(view().split("Tenant Overview · bravo").length - 1, 1);
+				app.send(expandTool);
+				await app.wait("Fixture IP JSON");
+				assert(!view().includes("fixture-private-value"));
+				app.send(expandTool);
+				await app.wait("collapsed row", frame => !frame.includes("Fixture IP JSON"));
+				click(variant.symbols === "ascii" ? "+ fixture-ip" : "▸ fixture-ip");
+				await app.wait("Fixture IP JSON");
+				click(variant.symbols === "ascii" ? "- fixture-ip" : "▾ fixture-ip");
+				await app.wait("collapsed clicked row", frame => !frame.includes("Fixture IP JSON"));
+
+				after = requests.length;
+				app.send("\x1b[108;4u", enter);
+				await app.wait("Fixture virtual site");
+				assert.equal(routeRequests(after, "bravo", virtualSitePath).length, 1);
+				app.send("\x18w");
+				await app.wait("↗ shared/fixture-site");
+				options.denyVirtualSite = true;
+				try {
+					after = requests.length;
+					click("↗ shared/fixture-site");
+					await app.wait(
+						"Access denied",
+						frame => frame.includes("Access denied") && frame.includes("Virtual site shared/"),
+					);
+					assert.equal(routeRequests(after, "bravo", virtualSitePath).length, 1);
+				} finally {
+					options.denyVirtualSite = false;
+					app.send("\x18w");
+				}
+				after = requests.length;
+				const modelPosts = fixture.modelRequests.filter(request => request.method === "POST").length;
+				await app.command("show me information about the tenant");
+				await overview(after, "bravo");
+				await app.wait("bravo demo company");
+				assert.equal(routeRequests(after, "bravo", virtualSitePath).length, 0);
+				assert.equal(fixture.modelRequests.filter(request => request.method === "POST").length, modelPosts);
+			},
+		],
 	];
 	try {
 		for (const [name, run] of scenarios) {
+			if (tenantOverviewOnly && !/^(?:cold start|tenant overview)/.test(name)) continue;
 			const start = requests.length;
 			try {
 				await run();

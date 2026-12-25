@@ -88,6 +88,7 @@ export interface InteractiveModeContext {
 	historyStorage?: HistoryStorage;
 	lspServers?: LspStartupServerInfo[];
 	switchTenantContext?: (selection: TenantContextSelection) => Promise<void>;
+	showTenantOverview?(): void;
 
 	// State
 	isInitialized: boolean;

@@ -99,6 +99,7 @@ export function consoleInventoryNamespaceLink(link: string | undefined, namespac
 export interface InventoryCollectionOptions {
 	systemMetadata?: boolean;
 	originPoolSpec?: boolean;
+	publicIpSpec?: boolean;
 }
 
 export function inventoryCollectionPath(
@@ -116,7 +117,10 @@ export function inventoryCollectionPath(
 	const path = reader.path.replace("{namespace}", scope.namespace);
 	const params = new URLSearchParams();
 	if (options.systemMetadata && reader.reportsSystemMetadata) params.append("report_fields", "system_metadata");
-	if (options.originPoolSpec && reader.path === ORIGIN_POOL_COLLECTION_PATH)
+	if (
+		(options.originPoolSpec && reader.path === ORIGIN_POOL_COLLECTION_PATH) ||
+		(options.publicIpSpec && reader.path === "/api/config/namespaces/{namespace}/public_ips")
+	)
 		params.append("report_fields", "get_spec");
 	return params.size ? `${path}?${params}` : path;
 }
@@ -124,6 +128,9 @@ export function inventoryCollectionPath(
 const labels: Record<string, string> = {
 	name: "Name",
 	namespace: "Namespace",
+	ipv4: "IPv4 address",
+	ipv6: "IPv6 address",
+	virtualSite: "Virtual site",
 	description: "Description",
 	disabled: "Disabled",
 	creatorId: "Creator ID",

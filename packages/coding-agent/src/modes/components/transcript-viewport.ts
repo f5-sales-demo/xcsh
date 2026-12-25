@@ -49,6 +49,7 @@ type Layout = {
 	lines: string[];
 	rows: Map<number, MarkdownTranscriptRow>;
 	headers: Map<string, Header>;
+	actions: Map<string, Control & { row: number }>;
 	spans: Span[];
 	targets: CopyTarget[];
 	prompts: Span[];
@@ -56,7 +57,7 @@ type Layout = {
 };
 
 function layout(lines: string[] = []): Layout {
-	return { lines, rows: new Map(), headers: new Map(), spans: [], targets: [], prompts: [] };
+	return { lines, rows: new Map(), headers: new Map(), actions: new Map(), spans: [], targets: [], prompts: [] };
 }
 
 const RETURN = "return";
@@ -173,6 +174,16 @@ export class TranscriptViewport extends DisposableContainer {
 						start: offset + disclosure.start,
 						end: offset + disclosure.end,
 						detailEnd: disclosure.detailEnd === undefined ? undefined : start + disclosure.detailEnd,
+					});
+				}
+				for (const action of inventory?.rowActions ?? []) {
+					rendered.actions.set(action.id, {
+						id: action.id,
+						row: start + action.row,
+						start: offset + action.start,
+						end: offset + action.end,
+						destination: action.label,
+						action: action.open,
 					});
 				}
 				const control = card?.disclosureControl;
@@ -452,7 +463,13 @@ export class TranscriptViewport extends DisposableContainer {
 		const source = this.#projected;
 		let visible = Math.min(this.#height, Math.max(0, source.lines.length - this.#sourceTop));
 		if (visible === 0) visible = Math.min(lines.length, this.#height);
-		if (this.options.openLink && !this.#copy && !this.#find?.editing) this.#paintLinks(lines, visible);
+		if (!this.#copy && !this.#find?.editing) {
+			if (this.options.openLink) this.#paintLinks(lines, visible);
+			for (const action of source.actions.values()) {
+				const row = action.row - this.#sourceTop;
+				if (row >= 0 && row < visible) this.#addControl(row, action);
+			}
+		}
 		const target =
 			this.#copy &&
 			source.targets.find(

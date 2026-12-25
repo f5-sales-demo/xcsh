@@ -212,6 +212,8 @@ async function runMarketplaceMaintenance(): Promise<void> {
 	}
 }
 
+type InteractiveSessionResult = CreateAgentSessionResult & { showTenantOverview?: boolean };
+
 async function runInteractiveMode(
 	session: AgentSession,
 	version: string,
@@ -224,12 +226,12 @@ async function runInteractiveMode(
 	startup: Pick<
 		CreateAgentSessionResult,
 		"startupContextUnavailable" | "startupUnavailableProfile" | "startupContextValidation"
-	>,
-	prepareSwitch: (session: AgentSession, selection: TenantContextSelection) => Promise<CreateAgentSessionResult>,
-): Promise<CreateAgentSessionResult> {
+	> & { showTenantOverview?: boolean },
+	prepareSwitch: (session: AgentSession, selection: TenantContextSelection) => Promise<InteractiveSessionResult>,
+): Promise<InteractiveSessionResult> {
 	profileMark("interactive: enter runInteractiveMode");
 
-	const replacement = Promise.withResolvers<CreateAgentSessionResult>();
+	const replacement = Promise.withResolvers<InteractiveSessionResult>();
 	let switching = false;
 	const mode = new InteractiveMode(
 		session,
@@ -267,6 +269,7 @@ async function runInteractiveMode(
 	profileMark("interactive: mode.init() done");
 
 	mode.renderInitialMessages();
+	if (startup.showTenantOverview) mode.showTenantOverview();
 	profileMark("interactive: initial render requested");
 
 	for (const notify of notifs) {
@@ -1244,14 +1247,18 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 				} catch (error) {
 					logger.warn("Could not remember the applied tenant selection", { error: String(error) });
 				}
-				return { ...next, startupContextValidation: service.validateToken() };
+				return {
+					...next,
+					showTenantOverview: selection.showOverview,
+					startupContextValidation: service.validateToken(),
+				};
 			} catch (error) {
 				await staged.sessionManager.close();
 				throw error;
 			}
 		};
 		let view: Pick<
-			CreateAgentSessionResult,
+			InteractiveSessionResult,
 			| "session"
 			| "setToolUIContext"
 			| "lspServers"
@@ -1259,6 +1266,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			| "startupContextUnavailable"
 			| "startupUnavailableProfile"
 			| "startupContextValidation"
+			| "showTenantOverview"
 		> = {
 			session,
 			setToolUIContext,

@@ -149,11 +149,21 @@ function tableCell(row: InventoryCard["rows"][number] | undefined, column: Table
 	return latest;
 }
 
+interface InventoryRowAction {
+	column: string;
+	label: string;
+	open(): void;
+}
+
 export class InventoryCardComponent implements Component {
 	#expanded?: ReadonlySet<string>;
 	readonly rowDisclosures: InventoryRowDisclosure[] = [];
+	readonly rowActions: (InventoryRowDisclosure & { label: string; open(): void })[] = [];
 
-	constructor(public card: InventoryCard) {}
+	constructor(
+		public card: InventoryCard,
+		private readonly options?: { keepColumns: boolean; rowAction(row: number): InventoryRowAction | undefined },
+	) {}
 
 	setExpandedRows(expanded: ReadonlySet<string>): void {
 		this.#expanded = expanded;
@@ -163,6 +173,7 @@ export class InventoryCardComponent implements Component {
 
 	render(width: number): string[] {
 		this.rowDisclosures.length = 0;
+		this.rowActions.length = 0;
 		const { card } = this;
 		const { query } = card;
 		const lines = ["", ...renderHeading(inventoryTitle(card), width, card.link)];
@@ -186,11 +197,13 @@ export class InventoryCardComponent implements Component {
 					const link = consoleInventoryNamespaceLink(card.link, namespace);
 					lines.push(...renderHeading(namespace || "Namespace unavailable", width, link), "");
 				}
-				const populated = columns.filter(column => {
-					if (column.id === "disabled" || column.id === "metadata.disable")
-						return rows.some(row => tableCell(card.rows[row], column) === "true");
-					return rows.some(row => tableCell(card.rows[row], column)?.trim());
-				});
+				const populated = this.options?.keepColumns
+					? columns
+					: columns.filter(column => {
+							if (column.id === "disabled" || column.id === "metadata.disable")
+								return rows.some(row => tableCell(card.rows[row], column) === "true");
+							return rows.some(row => tableCell(card.rows[row], column)?.trim());
+						});
 				if (!populated.length) {
 					wrap("No table columns to display for this result.");
 					continue;
@@ -219,7 +232,10 @@ export class InventoryCardComponent implements Component {
 			const expanded = this.#expanded?.has(id) === true;
 			return { id, expanded, marker: expanded ? theme.nav.collapse : theme.nav.expand };
 		});
-		const painted: PaintedTableRows | undefined = disclosures.some(Boolean) ? new Map() : undefined;
+		const actions = rows.map(index => this.options?.rowAction(index));
+		const actionMarker = "↗";
+		const painted: PaintedTableRows | undefined =
+			disclosures.some(Boolean) || actions.some(Boolean) ? new Map() : undefined;
 		const details = new Map<number, string[]>();
 		for (const [row, disclosure] of disclosures.entries()) {
 			if (!disclosure?.expanded) continue;
@@ -234,6 +250,7 @@ export class InventoryCardComponent implements Component {
 					const text = value(tableCell(card.rows[rowIndex], column) ?? "");
 					const disclosure = disclosures[tableRow];
 					if (index === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
+					if (actions[tableRow]?.column === column.id) return theme.fg("accent", `${actionMarker} ${text}`);
 					return column.timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;
 				}),
 			),
@@ -249,7 +266,28 @@ export class InventoryCardComponent implements Component {
 		if (!painted) return;
 
 		const registered = new Set<number>();
+		const registeredActions = new Set<number>();
 		for (const [line, cells] of painted) {
+			for (const cell of cells) {
+				const row = cell.row - 1;
+				const action = actions[row];
+				if (
+					!action ||
+					action.column !== columns[cell.column]?.id ||
+					!cell.text.startsWith(actionMarker) ||
+					registeredActions.has(row)
+				)
+					continue;
+				this.rowActions.push({
+					id: `inventory-action:${card.id}:${rows[row]}`,
+					row: tableStart + line,
+					start: cell.start,
+					end: cell.start + visibleWidth(cell.text),
+					label: action.label,
+					open: action.open,
+				});
+				registeredActions.add(row);
+			}
 			const name = cells.find(cell => cell.column === nameColumn);
 			const row = (name?.row ?? 0) - 1;
 			const disclosure = disclosures[row];

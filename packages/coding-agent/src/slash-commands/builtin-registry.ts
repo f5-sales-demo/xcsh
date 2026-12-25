@@ -2092,6 +2092,15 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
+		name: "tenant-overview",
+		description: "Show the overview and public IP addresses for the active tenant",
+		handle: (command, runtime) => {
+			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
+			runtime.ctx.editor.setText("");
+			runtime.ctx.showTenantOverview?.();
+		},
+	},
+	{
 		name: "namespace",
 		description: "Select or manage namespaces in the active tenant",
 		subcommands: [...NAMESPACE_SUBCOMMANDS],

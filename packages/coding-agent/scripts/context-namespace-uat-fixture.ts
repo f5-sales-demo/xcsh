@@ -1,3 +1,10 @@
+import {
+	TENANT_FLOW_PATH,
+	TENANT_IDM_PATH,
+	TENANT_LOGO_PATH,
+	TENANT_SETTINGS_PATH,
+	TENANT_SUPPORT_ACCESS_PATH,
+} from "../src/services/tenant-overview-paths";
 import { WHOAMI_PATH } from "../src/services/xcsh-api-paths";
 import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
@@ -18,6 +25,8 @@ export const credentials = {
 export const modelIds = ["west-text", "east-text"];
 export const startupModelIds = ["gpt-6-luna", "gpt-5.6-terra", "gpt-6.2-sol"];
 export const modelKey = "fixture-model-key";
+export const publicIpPath = "/api/config/namespaces/system/public_ips";
+export const virtualSitePath = "/api/config/namespaces/shared/virtual_sites/fixture-site";
 export const startupTranscriptToolPath = "/api/config/namespaces/default/http_loadbalancers/fixture-web";
 
 export const profileIds = {
@@ -52,6 +61,7 @@ export function namespaceFixture(cert: string, key: string) {
 		route: string;
 		path: string;
 		search: string;
+		reportFields?: string;
 		cursor: string;
 		credential: string;
 	}[] = [];
@@ -63,6 +73,9 @@ export function namespaceFixture(cert: string, key: string) {
 		discovery: "normal" as "normal" | "empty" | "denied" | "malformed" | "offline" | "paged",
 		inventory: "normal" as "normal" | "empty" | "builtins" | "partial" | "denied" | "malformed",
 		inventoryGate: undefined as Promise<void> | undefined,
+		overviewGate: undefined as { route: Route; wait: Promise<void> } | undefined,
+		overviewMismatch: undefined as Route | undefined,
+		denyVirtualSite: false,
 		detailGate: undefined as { name: string; wait: Promise<void> } | undefined,
 		deniedNamespace: undefined as string | undefined,
 		mismatchedRoute: undefined as Route | undefined,
@@ -119,6 +132,7 @@ export function namespaceFixture(cert: string, key: string) {
 				destination: url.origin,
 				route: routeName,
 				path,
+				reportFields: url.searchParams.get("report_fields") ?? undefined,
 				search,
 				cursor,
 				credential,
@@ -152,6 +166,61 @@ export function namespaceFixture(cert: string, key: string) {
 				return new Response(null, { status: 204 });
 			}
 			if (request.method === "GET") {
+				const overviewTenant = options.overviewMismatch === route ? "different-tenant-id" : id;
+				if (path === TENANT_SETTINGS_PATH) {
+					if (options.overviewGate?.route === route) await options.overviewGate.wait;
+					return Response.json({
+						name: overviewTenant,
+						company_name: `${route} demo company`,
+						scim_enabled: false,
+						sso_enabled: true,
+						otp_enabled: false,
+						max_credentials_expiry: { max_api_token_expiry_days: 90 },
+					});
+				}
+				if (path === `/api/config/tenants/${id}/summary`)
+					return Response.json({ vip: "192.0.2.1", vip_v6: "2001:db8::1", preferred_lma_region: "US" });
+				if (path === TENANT_IDM_PATH) {
+					if (route !== "operating") return new Response(null, { status: 403 });
+					return Response.json({
+						tenant_details: { display_name: "Operating demo" },
+						brute_force_detection_settings: { max_login_failures: 5 },
+						user_session_expiration: { idle_timeout: { hours: { duration: 2 } } },
+						password_policy: { minimum_length: 10 },
+					});
+				}
+				if (path === TENANT_SUPPORT_ACCESS_PATH) return Response.json({ access_config: { disable: true } });
+				if (path === TENANT_FLOW_PATH)
+					return Response.json({ result: "AS_SUBSCRIBED", flow_anomaly_detection_result: "AS_NONE" });
+				if (path === TENANT_LOGO_PATH) return new Response(null, { status: 404 });
+				if (path === publicIpPath) {
+					if (url.searchParams.get("report_fields") !== "get_spec") return unexpected();
+					return Response.json({
+						items: [
+							{
+								name: "fixture-ip",
+								namespace: "shared",
+								tenant: overviewTenant,
+								get_spec: {
+									ip: "192.0.2.18",
+									ipv6: "2001:db8::18",
+									virtual_sites: [
+										{ name: "fixture-site", namespace: "shared", tenant: id, uid: "fixture-site-uid" },
+									],
+								},
+								annotations: { password: "fixture-private-value", description: "Fixture IP JSON" },
+							},
+						],
+					});
+				}
+				if (path === virtualSitePath) {
+					if (options.denyVirtualSite) return new Response(null, { status: 403 });
+					return Response.json({
+						metadata: { name: "fixture-site", namespace: "shared" },
+						system_metadata: { tenant: id, uid: "fixture-site-uid" },
+						spec: { site_type: "CUSTOMER_EDGE", description: "Fixture virtual site configuration" },
+					});
+				}
 				if (path === WHOAMI_PATH) return Response.json({});
 				if (options.startupTranscript) {
 					if (path === startupTranscriptToolPath) {
