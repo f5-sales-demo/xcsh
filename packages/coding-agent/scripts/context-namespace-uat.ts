@@ -776,12 +776,12 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		);
 	};
 	const applyProfile = (id = profileIds.delegated) => app.command(`/context activate ${id}`);
-	const switchTenant = async (selector: string, route: Route, name: string) => {
+	const switchTenant = async (selector: string, route: Route, name?: string) => {
 		const after = requests.length;
 		await app.command(`/tenant ${selector}`);
 		await overview(after, route);
 		await waitFor(() => routeRequests(after, route).length, `${route} verification`);
-		await app.wait(`:${name}`);
+		if (name) await app.wait(`:${name}`);
 	};
 	const review = async (verb: string, command: string, confirm = true, beforeConfirm?: () => void) => {
 		const after = requests.length;
@@ -1071,8 +1071,13 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.command("/context activate");
 				await app.wait("Choose a profile");
 				const after = requests.length;
-				app.send(pageUp);
-				await app.wait("base saved-profile row", view => /❯ 127\s/.test(view));
+				const baseSelected = (view: string) => view.includes("Enter: choose tenant");
+				for (let move = 0; move < 3 && !baseSelected(app.screen()); move++) {
+					const frame = app.screen();
+					app.send(up);
+					await app.wait("profile selection moved", view => view !== frame);
+				}
+				await app.wait("base saved-profile row", baseSelected);
 				app.send(enter);
 				await picker("alpha", "bravo");
 				assert.equal(routeRequests(after, "operating").length, 0);
@@ -1108,8 +1113,10 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"same scope verifies without switching and failed handoff leaves alpha active",
 			async () => {
 				const before = await journal("alpha", "alpha-only");
-				await switchTenant("alpha@alpha-id", "alpha", "alpha-only");
+				const sameTenant = requests.length;
+				await app.command("/tenant alpha@alpha-id");
 				await app.wait("Already using this tenant.");
+				assert.equal(overviewRequests(sameTenant, "alpha").length, 0);
 				await switchTenant("--operating", "operating", "operating-only");
 				await switchTenant("alpha", "alpha", "alpha-only");
 				options.mismatchedRoute = "bravo";
@@ -1132,7 +1139,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("invalid response");
 				await picker("Retry discovery");
 				options.discovery = "paged";
-				app.send(down, enter);
+				app.send(tab, enter);
 				await picker("alpha", "Next page");
 				app.send(enter);
 				await picker("bravo", "Previous page");
@@ -1690,7 +1697,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				const gate = Promise.withResolvers<void>();
 				options.overviewGate = { route: "alpha", wait: gate.promise };
 				try {
-					await switchTenant("alpha", "alpha", "default");
+					await switchTenant("alpha", "alpha");
 					await ready("alpha");
 					await app.wait("Identity management settings: Access denied");
 					await app.wait("Public IP Addresses");
@@ -1698,7 +1705,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					assert(view().includes("Tenant settings: Loading"));
 					after = requests.length;
 					options.overviewMismatch = "bravo";
-					await switchTenant("bravo", "bravo", "default");
+					await switchTenant("bravo", "bravo");
 					await ready("bravo");
 					await app.wait("Tenant settings: Unavailable");
 					await app.wait("Partial coverage.");
@@ -1760,7 +1767,13 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 	];
 	try {
 		for (const [name, run] of scenarios) {
-			if (tenantOverviewOnly && !/^(?:cold start|tenant overview)/.test(name)) continue;
+			if (
+				tenantOverviewOnly &&
+				!/^(?:cold start|bare context opens|tenant picker selects|console names|base row reapply|typed fresh apply|same scope|verified empty|explicit startup|environment credentials|tenant overview)/.test(
+					name,
+				)
+			)
+				continue;
 			const start = requests.length;
 			try {
 				await run();
