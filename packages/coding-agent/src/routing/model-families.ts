@@ -235,7 +235,6 @@ export const MODEL_FAMILIES = {
 		tierEfforts: VERTEX_FAMILY_EFFORTS,
 		alternativeLabel: "Alternative",
 		retainImageHistory: true,
-		checkContextCapacity: true,
 	},
 	[ABLITERATION_FAMILY_ID]: {
 		name: "Abliteration",
@@ -253,7 +252,6 @@ export const MODEL_FAMILIES = {
 			registry.getAbliterationCatalogBinding(models.balanced, sessionId),
 		balancedEffort: "high",
 		retainImageHistory: true,
-		checkContextCapacity: true,
 	},
 } satisfies Record<string, ModelFamilyDefinition>;
 

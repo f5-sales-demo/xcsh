@@ -1,5 +1,3 @@
-import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
-import { getModelEffectiveContextWindow, type Model } from "@f5-sales-demo/pi-ai";
 import {
 	Container,
 	isKeyRepeat,
@@ -9,7 +7,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
-import { calculateContextTokens } from "../../session/compaction/compaction";
+import type { ContextUsage } from "../../extensibility/extensions/types";
 import { PLAN_ACTIONS, type PlanAction } from "../../shared-interactions/conversation-plan";
 import { theme } from "../theme/theme";
 import { matchesAppInterrupt } from "../utils/keybinding-matchers";
@@ -23,52 +21,11 @@ import {
 } from "./selector-frame";
 
 const SHORTCUTS = ["1", "2", "3"] as const;
-const CONTEXT_BASELINE = 12_000;
 const LABELS = {
 	implement: "Implement here",
 	fresh: "Implement in a fresh thread",
 	stay: "Stay in Plan mode",
 } satisfies Record<PlanAction, string>;
-
-/** Use the latest provider count for a known window and accumulated usage otherwise. */
-export function getPlanReviewContext(
-	messages: readonly AgentMessage[],
-	model: Model | undefined,
-): { tokens: number; contextWindow: number } {
-	const contextWindow = model ? getModelEffectiveContextWindow(model) : 0;
-	let tokens = 0;
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const message = messages[index];
-		if (message.role !== "assistant" || message.stopReason === "aborted" || message.stopReason === "error") continue;
-		const usage = message.usage ? calculateContextTokens(message.usage) : 0;
-		if (contextWindow) return { tokens: usage, contextWindow };
-		tokens += usage;
-	}
-	return { tokens, contextWindow };
-}
-
-function compactTokens(tokens: number): string {
-	for (const [scale, suffix] of [
-		[1e12, "T"],
-		[1e9, "B"],
-		[1e6, "M"],
-		[1e3, "K"],
-	] as const) {
-		if (tokens < (scale === 1e3 ? scale : scale * 0.9995)) continue;
-		const scaled = tokens / scale;
-		return Number(scaled.toFixed(scaled < 10 ? 2 : scaled < 100 ? 1 : 0)) + suffix;
-	}
-	return String(tokens);
-}
-
-function contextUsageLabel({ tokens, contextWindow }: { tokens: number; contextWindow: number }): string | undefined {
-	if (!Number.isFinite(tokens) || tokens <= 0) return;
-	if (!contextWindow) return `${compactTokens(tokens)} used`;
-	const capacity = contextWindow - CONTEXT_BASELINE;
-	const remaining = capacity - Math.max(0, tokens - CONTEXT_BASELINE);
-	const used = capacity <= 0 ? 100 : 100 - Math.round((100 * Math.max(0, remaining)) / capacity);
-	if (used > 0) return `${used}% used`;
-}
 
 export class PlanReviewComponent extends Container {
 	readonly inlineMouseTracking = true;
@@ -79,12 +36,15 @@ export class PlanReviewComponent extends Container {
 
 	constructor(
 		private readonly tui: TUI,
-		context: { tokens: number; contextWindow: number },
+		context: ContextUsage | undefined,
 		private readonly onResult: (action: PlanAction | undefined) => void,
 		private readonly onDispose: () => void,
 	) {
 		super();
-		this.#usage = contextUsageLabel(context);
+		if (context?.percent != null && context.percent > 0) {
+			const route = context.limitingRoute?.model;
+			this.#usage = `${Math.round(context.percent)}% used${route ? ` on ${route}` : ""}`;
+		}
 	}
 
 	override render(width: number): string[] {

@@ -40,6 +40,10 @@ from scripts.installed_agent_acceptance.xc_api_cases import (
     catalog_case,
 )
 from scripts.installed_agent_acceptance.xc_api_prompts import PROMPTS
+from tests.installed_conversation_readiness_cases import (
+    ConversationInputReadyTest,
+    ScriptedInventoryClassifierTest,
+)
 from tests.installed_conversation_review_cases import ConversationReviewTest
 from tests.installed_startup_cases import load_tests
 
@@ -47,7 +51,12 @@ if TYPE_CHECKING:
     from scripts.installed_agent_acceptance.common import Json
 
 
-__all__ = ["ConversationReviewTest", "load_tests"]
+__all__ = [
+    "ConversationInputReadyTest",
+    "ConversationReviewTest",
+    "ScriptedInventoryClassifierTest",
+    "load_tests",
+]
 
 
 @contextmanager

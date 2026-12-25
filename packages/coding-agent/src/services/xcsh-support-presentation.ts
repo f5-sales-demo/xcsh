@@ -1,4 +1,10 @@
-import type { SupportComment, SupportDetail, SupportResult, SupportThread } from "./xcsh-support";
+import {
+	type SupportComment,
+	type SupportDetail,
+	type SupportResult,
+	type SupportThread,
+	supportUtcTimestamp,
+} from "./xcsh-support";
 import type { SupportAnalysis } from "./xcsh-support-analysis";
 
 function fields(entries: Record<string, string | undefined>, showMissing = false): string[] {
@@ -33,10 +39,52 @@ function commentLines(comment: SupportComment): string[] {
 		[
 			comment.createdAt ?? "Time unavailable",
 			comment.author ?? "Author unavailable",
+			comment.f5Author ? "F5 email domain, Support role unverified" : "Support role unverified",
+			...(comment.id ? [`Comment ID: ${comment.id}`] : []),
 			`${comment.attachments} attachment(s)`,
 		].join(" · "),
 		...(comment.text ?? "Comment text unavailable.").split("\n"),
 		"",
+	];
+}
+
+export function supportReplyLines(thread: SupportThread, includeText = false): string[] {
+	const latest = thread.comments[0];
+	const f5 = thread.comments.find(comment => comment.f5Author);
+	const summary = [
+		"No loaded comment is verified as an F5 Support reply.",
+		`Conversation coverage: ${thread.coverage}.`,
+	];
+	if (!latest) return [...summary, "No comments are available in the loaded conversation."];
+	const reference = (label: string, comment: SupportComment) => {
+		const time = supportUtcTimestamp(comment.createdAt) ? comment.createdAt : "Time unavailable";
+		const excerpt = comment.text?.trim().slice(0, 1600);
+		return [
+			`**${label}** · ${time}${comment.id ? ` · Comment ID: ${comment.id}` : ""}`,
+			...(includeText && excerpt
+				? ["", ...excerpt.split("\n").map(line => `> ${line.replace(/[\\`*_[\]<>!]/g, "\\$&")}`), ""]
+				: []),
+		];
+	};
+	const dated = thread.comments.every(comment => supportUtcTimestamp(comment.createdAt));
+	const newest = dated ? "Newest loaded" : "Loaded";
+	return [
+		...summary,
+		...(!dated ? ["Some comments lack a verified timestamp, so their order is uncertain."] : []),
+		"",
+		...reference(
+			f5 === latest
+				? `${newest} F5-domain comment (Support role unverified)`
+				: `${newest} comment (Support role unverified)`,
+			latest,
+		),
+		...(f5 && f5 !== latest ? reference(`${newest} F5-domain comment (Support role unverified)`, f5) : []),
+		...(includeText
+			? [
+					"",
+					"**Recommended next step:** Verify the cited comment's author in the case conversation before treating it as Support guidance.",
+				]
+			: []),
 	];
 }
 

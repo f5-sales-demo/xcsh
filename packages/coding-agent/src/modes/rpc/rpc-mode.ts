@@ -620,6 +620,7 @@ export async function runRpcMode(session: AgentSession): Promise<never> {
 				const state: RpcSessionState = {
 					model: session.model,
 					modelFamily: session.modelFamily,
+					contextUsage: session.getContextUsage(),
 					thinkingLevel: session.thinkingLevel,
 					isStreaming: session.isStreaming,
 					isCompacting: session.isCompacting,

@@ -124,6 +124,7 @@ export type RpcCommand =
 // ============================================================================
 
 export interface RpcSessionState {
+	contextUsage?: import("../../extensibility/extensions/types").ContextUsage;
 	modelFamily?: ModelFamilyId;
 	model?: Model;
 	thinkingLevel: ThinkingLevel | undefined;

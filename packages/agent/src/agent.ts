@@ -31,6 +31,7 @@ import type {
 	AgentState,
 	AgentTool,
 	AgentToolContext,
+	ContextCapacityPolicy,
 	StreamFn,
 	ToolCallContext,
 } from "./types";
@@ -272,6 +273,7 @@ export class Agent {
 
 	#listeners = new Set<(e: AgentEvent) => void>();
 	#abortController?: AbortController;
+	#getContextCapacityPolicy?: () => ContextCapacityPolicy | undefined;
 	#convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
 	#contextMessages?: AgentLoopConfig["getContextMessages"];
 	#applyFollowUpModelSelection?: () => Promise<boolean>;
@@ -698,6 +700,14 @@ export class Agent {
 		this.#followUpQueue = keep ? this.#followUpQueue.filter(keep) : [];
 	}
 
+	setContextCapacityPolicy(provider: () => ContextCapacityPolicy | undefined): void {
+		this.#getContextCapacityPolicy = provider;
+	}
+
+	get queuedContextMessages(): readonly AgentMessage[] {
+		return [...this.#steeringQueue, ...this.#followUpQueue];
+	}
+
 	hasQueuedMessages(): boolean {
 		return this.#steeringQueue.length > 0 || this.#followUpQueue.length > 0;
 	}
@@ -913,6 +923,7 @@ export class Agent {
 				preparedToolAnswer: options?.preparedToolAnswer,
 				preparedCallsOnChat: options?.preparedCallsOnChat,
 				model,
+				getContextCapacityPolicy: this.#getContextCapacityPolicy,
 				reasoning,
 				temperature: this.#temperature,
 				topP: this.#topP,

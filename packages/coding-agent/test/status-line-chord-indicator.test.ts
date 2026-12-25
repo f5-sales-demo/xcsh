@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import * as os from "node:os";
 import { _resetSettingsForTest, Settings } from "../src/config/settings";
+import type { ContextUsage } from "../src/extensibility/extensions/types";
 import { StatusLineComponent } from "../src/modes/components/status-line";
 import { getThemeByName, initTheme, setThemeInstance, theme } from "../src/modes/theme/theme";
 import type { AgentSession } from "../src/session/agent-session";
@@ -13,7 +14,7 @@ beforeAll(async () => {
 
 // Minimal AgentSession fake — StatusLineComponent only consumes the properties
 // accessed from #buildStatusLine (state, isStreaming, getAsyncJobSnapshot, ...).
-function makeSession(): AgentSession {
+function makeSession(contextUsage?: ContextUsage): AgentSession {
 	return {
 		state: { messages: [], model: undefined },
 		isFastModeEnabled: () => false,
@@ -22,6 +23,7 @@ function makeSession(): AgentSession {
 		modelRegistry: { isUsingOAuth: () => false },
 		settings: undefined,
 		getAsyncJobSnapshot: () => ({ running: [], queued: [] }),
+		getContextUsage: () => contextUsage,
 		extensionRunner: undefined,
 	} as unknown as AgentSession;
 }
@@ -91,4 +93,21 @@ describe("StatusLineComponent — chord-pending indicator", () => {
 		component.clearChordPending();
 		expect(changes).toBe(3);
 	});
+});
+
+it("the default statusline shows the limiting model when it fits and keeps the percentage at narrow widths", () => {
+	const route = {
+		provider: "fixture",
+		model: "limiting-small-window-model",
+		api: "openai-responses",
+		tokens: 9100,
+		contextWindow: 10000,
+		percent: 91,
+	};
+	const component = new StatusLineComponent(makeSession({ ...route, limitingRoute: route, routes: [route] }));
+	const narrow = Bun.stripANSI(component.getTopBorder(26).content);
+	const wide = Bun.stripANSI(component.getTopBorder(100).content);
+	expect(narrow).toContain("91%");
+	expect(narrow).not.toContain(route.model);
+	expect(wide).toContain(`91% ${route.model}`);
 });

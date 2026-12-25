@@ -45,6 +45,7 @@ import {
 	getOpenAIResponsesHistoryItems,
 	getOpenAIResponsesHistoryPayload,
 	normalizeResponsesToolCallId,
+	scopeOpenAICompactionHistory,
 } from "../utils";
 import { AssistantMessageEventStream } from "../utils/event-stream";
 import { finalizeErrorMessage, type RawHttpRequestDump } from "../utils/http-inspector";
@@ -504,7 +505,11 @@ async function buildCodexRequestContext(
 	const accountId = getAccountId(apiKey);
 	const baseUrl = model.baseUrl || CODEX_BASE_URL;
 	const url = resolveCodexResponsesUrl(baseUrl);
-	let transformedBody = await buildTransformedCodexRequestBody(model, context, options);
+	const replayContext = scopeOpenAICompactionHistory(context, model, apiKey, {
+		...model.headers,
+		...options?.headers,
+	});
+	let transformedBody = await buildTransformedCodexRequestBody(model, replayContext, options);
 	const replacement = await options?.onPayload?.(transformedBody, model);
 	if (replacement !== undefined) transformedBody = replacement as typeof transformedBody;
 	validateFinalResponsesRequest(model, transformedBody);
