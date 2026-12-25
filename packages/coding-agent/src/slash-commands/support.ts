@@ -7,9 +7,14 @@ import {
 	SupportListState,
 } from "../modes/components/support-panel";
 import type { InteractiveModeContext } from "../modes/types";
-import { captureContextExecution } from "../services/context-execution";
+import { recordRoutingBenchmark } from "../routing/benchmark-trace";
+import type { SupportListIntent } from "../routing/support-list-intent";
+import { type ContextExecutionSnapshot, captureContextExecution } from "../services/context-execution";
 import {
+	SupportAccessDeniedError,
 	type SupportDraft,
+	type SupportFilter,
+	type SupportListOutcome,
 	type SupportQuery,
 	type SupportResult,
 	type SupportScope,
@@ -18,6 +23,7 @@ import {
 	supportTimezones,
 	supportTypes,
 	supportWorkspaces,
+	watchSupportScope,
 } from "../services/xcsh-support";
 import { supportModel } from "../services/xcsh-support-analysis";
 import { formatSupportResult } from "../services/xcsh-support-presentation";
@@ -46,8 +52,9 @@ class SupportPanel {
 	constructor(
 		private readonly ctx: InteractiveModeContext,
 		fetch?: ConstructorParameters<typeof SupportService>[2],
+		execution = captureContextExecution(ctx.settings),
 	) {
-		this.#service = new SupportService(ctx.settings, captureContextExecution(ctx.settings), fetch);
+		this.#service = new SupportService(ctx.settings, execution, fetch);
 		this.#owner = ctx.sessionManager;
 		this.#session = ctx.session;
 		this.#sessionId = this.#owner.getSessionId();
@@ -224,38 +231,98 @@ class SupportPanel {
 		if (result) await this.#report(result);
 	}
 
-	async #list(scope: SupportScope) {
-		const states = { standard: new SupportListState(), admin: new SupportListState() };
-		let list: Extract<SupportResult, { action: "list" }> | undefined;
-		let error: string | undefined;
-		let reload = true;
-		for (;;) {
-			if (reload) {
-				error = undefined;
-				list = undefined;
-				try {
-					list = await this.#collect("Listing support requests", signal =>
-						this.#service.execute({ action: "list", scope }, signal),
-					);
-					if (!list) return;
-				} catch (failure) {
-					this.#assertCurrent();
-					error = (failure as Error).message;
-				}
-				reload = false;
-			}
+	async #showList(
+		state: SupportListState,
+		scope: SupportScope,
+		cached?: SupportListOutcome,
+		onOutcome?: (outcome: SupportListOutcome) => void,
+		isCurrent = () => true,
+	) {
+		let outcome = cached;
+		let responseAt: number | undefined;
+		const watch = watchSupportScope(this.#service, () => this.#isCurrent() && isCurrent());
+		try {
 			const action = await this.ctx.showHookCustom<SupportListAction>(
-				(ui, _theme, _keys, done) =>
-					new SupportListComponent(states[scope], scope, list, error, () => ui.terminal.rows, done),
+				(ui, _theme, _keys, done) => {
+					const close = () => done(undefined);
+					if (watch.signal.aborted) queueMicrotask(close);
+					else watch.signal.addEventListener("abort", close, { once: true });
+					if (!outcome && !watch.signal.aborted) {
+						const publish = (result: SupportListOutcome) => {
+							try {
+								watch.check();
+							} catch {
+								return;
+							}
+							outcome = result;
+							onOutcome?.(result);
+							ui.requestRender();
+						};
+						const dispatchedAt = performance.now();
+						recordRoutingBenchmark({ type: "support_list_dispatch", scope });
+						void this.#service.execute({ action: "list", scope }, watch.signal).then(
+							list => {
+								responseAt = performance.now();
+								recordRoutingBenchmark({ type: "support_list_response", elapsedMs: responseAt - dispatchedAt });
+								publish({ status: "loaded", list });
+							},
+							error =>
+								publish({
+									status: error instanceof SupportAccessDeniedError ? "denied" : "failed",
+									message: error instanceof Error ? error.message : "Could not read support requests.",
+								}),
+						);
+					}
+					return new SupportListComponent(
+						state,
+						scope,
+						() => outcome,
+						() => ui.terminal.rows,
+						action => {
+							watch.signal.removeEventListener("abort", close);
+							if (!action) watch.dispose();
+							done(action);
+						},
+						() => {
+							if (responseAt === undefined) return;
+							recordRoutingBenchmark({
+								type: "support_list_first_render",
+								elapsedMs: performance.now() - responseAt,
+							});
+							responseAt = undefined;
+						},
+					);
+				},
 				{ overlay: true, fullscreen: true },
 			);
-			this.#assertCurrent();
+			watch.check();
+			return { action, outcome };
+		} catch (error) {
+			if (!watch.signal.aborted) throw error;
+			return {};
+		} finally {
+			watch.dispose();
+			if (!outcome) onOutcome?.({ status: "cancelled" });
+		}
+	}
+
+	async showList(
+		scope: SupportScope,
+		filter: SupportFilter = "all",
+		onOutcome?: (outcome: SupportListOutcome) => void,
+		isCurrent?: () => boolean,
+	) {
+		const states = { standard: new SupportListState(), admin: new SupportListState() };
+		states[scope].filter = filter;
+		const cache = new Map<SupportScope, SupportListOutcome>();
+		for (;;) {
+			const { action, outcome } = await this.#showList(states[scope], scope, cache.get(scope), onOutcome, isCurrent);
+			onOutcome = undefined;
 			if (!action) return;
+			if (outcome?.status === "loaded") cache.set(scope, outcome);
 			try {
-				if (action === "scope") {
-					scope = scope === "standard" ? "admin" : "standard";
-					reload = true;
-				} else if (action === "draft") await this.#draft();
+				if (action === "scope") scope = scope === "standard" ? "admin" : "standard";
+				else if (action === "draft") await this.#draft();
 				else await this.#case(action.caseId);
 			} catch (failure) {
 				this.#assertCurrent();
@@ -267,7 +334,7 @@ class SupportPanel {
 	handle(command: Command) {
 		switch (command.action) {
 			case "list":
-				return this.#list(command.scope ?? "standard");
+				return this.showList(command.scope ?? "standard", command.filter);
 			case "get":
 				return this.#case(command.caseId);
 			case "comments":
@@ -276,6 +343,17 @@ class SupportPanel {
 				return this.#draft();
 		}
 	}
+}
+
+export function openSupportList(
+	ctx: InteractiveModeContext,
+	intent: SupportListIntent,
+	execution: ContextExecutionSnapshot,
+	onOutcome: (outcome: SupportListOutcome) => void,
+	isCurrent: () => boolean,
+	fetch?: ConstructorParameters<typeof SupportService>[2],
+): Promise<void> {
+	return new SupportPanel(ctx, fetch, execution).showList(intent.scope, intent.filter, onOutcome, isCurrent);
 }
 
 export async function handleSupport(

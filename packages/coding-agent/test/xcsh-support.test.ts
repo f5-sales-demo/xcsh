@@ -5,9 +5,10 @@ import { ReportDetailsComponent } from "../src/modes/components/selector-frame";
 import { SupportDetailComponent, SupportListComponent } from "../src/modes/components/support-panel";
 import { initTheme, theme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
-import { setContextExecutionDelegatedTenant } from "../src/services/context-execution";
+import { resolveSupportList } from "../src/routing/support-list-intent";
+import { captureContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
 import type { FetchFn } from "../src/services/xcsh-api-client";
-import { handleSupport, parseSupportArgs } from "../src/slash-commands/support";
+import { handleSupport, openSupportList, parseSupportArgs } from "../src/slash-commands/support";
 import type { ToolSession } from "../src/tools";
 import { kPrepareLatestSupportReply, XcshSupportTool } from "../src/tools/xcsh-support";
 
@@ -77,7 +78,16 @@ function slashContext(settings: Settings, answers: (string | undefined)[]) {
 					screens.push(component.render(110).join("\n"));
 					component.handleInput("\x1b");
 				} else if (component instanceof SupportListComponent) {
-					screens.push(component.render(110).join("\n"));
+					const loading = component.render(110).join("\n");
+					screens.push(loading);
+					for (let attempt = 0; attempt < 100; attempt++) {
+						const screen = component.render(110).join("\n");
+						if (!screen.includes("Loading support requests")) {
+							screens.push(screen);
+							break;
+						}
+						await Bun.sleep(2);
+					}
 					const key = await next("Support list");
 					component.handleInput(key ?? "\x1b");
 				} else if (component instanceof SupportDetailComponent) {
@@ -101,6 +111,46 @@ function slashContext(settings: Settings, answers: (string | undefined)[]) {
 	};
 	return { context: context as unknown as InteractiveModeContext, screens, errors };
 }
+
+describe("Support list routing", () => {
+	it("grounds classifier decisions and derives filter and scope locally", async () => {
+		const question = "Pull up my closed support tickets in standard scope.";
+		const classify = async () => '{"decision":"list","evidence":"support tickets"}';
+		expect(await resolveSupportList(question, classify)).toEqual({
+			source: "classifier",
+			intent: { action: "list", scope: "standard", filter: "closed" },
+		});
+		for (const output of [
+			'{"decision":"list","evidence":"support cases"}',
+			'{"decision":"list","evidence":"support tickets","scope":"admin"}',
+			'{"decision":"detail"}',
+			undefined,
+		])
+			expect((await resolveSupportList(question, async () => output)).intent).toBeUndefined();
+	});
+
+	it.each([
+		"Show me the most recent support cases.",
+		"Show me the most recent closed support cases.",
+		"Display open support requests in admin scope.",
+		"Show me support cases and close the first one.",
+		"List support cases for tenant example.",
+		'"Show me support cases."',
+		"Show the latest reply on the support case.",
+		"Draft a support request.",
+	])("never invokes the classifier for %s", async question => {
+		const expected = question.startsWith("Display")
+			? { scope: "admin", filter: "active" }
+			: question.includes("most recent")
+				? { scope: "standard", filter: question.includes("closed") ? "closed" : "all" }
+				: undefined;
+		const result = await resolveSupportList(question, async () => {
+			throw new Error("Unexpected classifier request");
+		});
+		if (expected) expect(result).toMatchObject({ source: "local", intent: expected });
+		else expect(result).toEqual({ source: "none" });
+	});
+});
 
 describe("Support tool", () => {
 	it("lists the selected scope and preserves partial rows and both identifiers", async () => {
@@ -357,6 +407,7 @@ describe("/support", () => {
 		const { context, screens, errors } = slashContext(settings, ["\r", "\x13", undefined]);
 		await handleSupport("", context, fetch);
 		expect(errors).toEqual([]);
+		expect(screens.join("\n")).toContain("Loading support requests");
 		expect(screens.join("\n")).toContain("Partial results");
 		expect(screens.join("\n")).toContain("Fixture comment");
 		expect(screens.join("\n")).toContain("Provider case ID: 12345");
@@ -367,6 +418,36 @@ describe("/support", () => {
 			commentsRoute,
 			adminCollection,
 		]);
+	});
+
+	it.each(["escape", "new-context"])("discards a delayed list after %s", async action => {
+		const pending = Promise.withResolvers<Response>();
+		const { settings, fetch, calls } = fixture(() => pending.promise);
+		const { context } = slashContext(settings, []);
+		const outcomes: unknown[] = [];
+		context.showHookCustom = async <T>(factory: Parameters<InteractiveModeContext["showHookCustom"]>[0]) => {
+			const completion = Promise.withResolvers<T>();
+			const ui = { terminal: { rows: 24 }, requestRender() {} } as TUI;
+			const component = await factory(ui, theme, {} as never, value => completion.resolve(value as T));
+			expect(component.render(78).join("\n")).toContain("Loading support requests");
+			if (action === "escape") component.handleInput?.("\x1b");
+			else setContextExecutionDelegatedTenant(settings, base, { routeName: "other", tenantId: "other" });
+			const result = await completion.promise;
+			pending.resolve(Response.json({ items: [row] }));
+			await Bun.sleep(0);
+			expect(component.render(78).join("\n")).not.toContain("Synthetic case");
+			return result;
+		};
+		await openSupportList(
+			context,
+			{ action: "list", scope: "standard", filter: "closed" },
+			captureContextExecution(settings),
+			outcome => outcomes.push(outcome),
+			() => true,
+			fetch,
+		);
+		expect(calls).toHaveLength(1);
+		expect(outcomes).toEqual([{ status: "cancelled" }]);
 	});
 
 	it("previews a namespace-free draft with the same validation and zero HTTP requests", async () => {

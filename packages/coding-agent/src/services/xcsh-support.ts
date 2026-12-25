@@ -100,6 +100,15 @@ export type SupportResult =
 export type SupportDetail = Extract<SupportResult, { action: "get" }>;
 export type SupportCommentPage = Extract<SupportResult, { action: "comments" }>;
 
+export type SupportList = Extract<SupportResult, { action: "list" }>;
+
+export type SupportListOutcome =
+	| { status: "loaded"; list: SupportList }
+	| { status: "denied" | "failed"; message: string }
+	| { status: "cancelled" };
+
+export class SupportAccessDeniedError extends Error {}
+
 const basePath = "/api/web/namespaces/system";
 const segment = /^[\w.-]{1,256}$/;
 const reserved = new Set(["system", "shared", "default"]);
@@ -198,9 +207,6 @@ export class SupportService {
 	) {
 		const env = snapshot.environment;
 		const base = env[XCSH_API_URL]?.replace(/\/+$/, "") ?? "";
-		const url = URL.canParse(base) ? new URL(base) : undefined;
-		if (url?.protocol !== "https:" || url.username || url.password || url.search || url.hash)
-			throw new Error("Select a configured F5 Distributed Cloud context to use Support.");
 		this.#apiUrl = base;
 		this.#token = env[XCSH_API_TOKEN];
 		this.#tenantId = snapshot.delegatedTenant?.tenantId;
@@ -230,7 +236,14 @@ export class SupportService {
 		return !!result && (item.namespaceUid === undefined || result.uid === item.namespaceUid);
 	}
 
+	#assertApiUrl() {
+		const url = URL.canParse(this.#apiUrl) ? new URL(this.#apiUrl) : undefined;
+		if (url?.protocol !== "https:" || url.username || url.password || url.search || url.hash)
+			throw new Error("Select a configured F5 Distributed Cloud context to use Support.");
+	}
+
 	client() {
+		this.#assertApiUrl();
 		if (!this.#token) throw new Error("The active XC context has no API credential for Support reads.");
 		return new XCSHApiClient({
 			apiUrl: this.#apiUrl,
@@ -318,7 +331,7 @@ export class SupportService {
 		this.assertCurrent(signal);
 		const { status } = response;
 		if (status === 401 || status === 403)
-			throw new Error(`Access to ${scope} was denied in the active XC context (HTTP ${status}).`);
+			throw new SupportAccessDeniedError(`Access to ${scope} was denied in the active XC context (HTTP ${status}).`);
 		if (status < 200 || status >= 300)
 			throw new Error(`Could not read ${scope} in the active XC context (HTTP ${status}).`);
 		const body = apiFields(response.body);
@@ -328,6 +341,7 @@ export class SupportService {
 
 	async namespaceChoices(workspace: SupportWorkspace, signal?: AbortSignal): Promise<NamespaceChoices> {
 		this.assertCurrent(signal);
+		this.#assertApiUrl();
 		const { rule, built_ins } = workspace.namespace;
 		if (rule === "omitted") return { names: [], eligibility: "omitted" };
 		try {
@@ -399,14 +413,14 @@ export class SupportService {
 
 	execute(query: Extract<SupportQuery, { action: "get" }>, signal?: AbortSignal): Promise<SupportDetail>;
 	execute(query: Extract<SupportQuery, { action: "comments" }>, signal?: AbortSignal): Promise<SupportCommentPage>;
-	execute(
-		query: Extract<SupportQuery, { action: "list" }>,
-		signal?: AbortSignal,
-	): Promise<Extract<SupportResult, { action: "list" }>>;
+	execute(query: Extract<SupportQuery, { action: "list" }>, signal?: AbortSignal): Promise<SupportList>;
 	execute(query: SupportQuery, signal?: AbortSignal): Promise<SupportResult>;
 	async execute(query: SupportQuery, signal?: AbortSignal): Promise<SupportResult> {
 		this.assertCurrent(signal);
-		if (query.action === "draft") return this.#draft(query, signal);
+		if (query.action === "draft") {
+			this.#assertApiUrl();
+			return this.#draft(query, signal);
+		}
 		if (query.action === "list") {
 			const scope = query.scope ?? "standard";
 			const filter = query.filter ?? "all";
