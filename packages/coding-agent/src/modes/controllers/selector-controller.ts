@@ -607,7 +607,7 @@ export class SelectorController {
 		});
 	}
 
-	async showPluginDashboard(initialTab: "installed" | "discover" | "all" = "all"): Promise<void> {
+	async showPluginDashboard(initialTab: "installed" | "all" = "installed"): Promise<void> {
 		const dashboard = await PluginDashboard.create(
 			getProjectDir(),
 			() => this.ctx.ui.terminal?.rows ?? 24,
@@ -616,12 +616,23 @@ export class SelectorController {
 		);
 		this.showSelector(done => {
 			dashboard.onClose = done;
-			dashboard.onReloadContributions = async () => {
-				await this.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
+			dashboard.onReloadContributions = async upgraded => {
+				await this.ctx.refreshSlashCommandState(undefined, {
+					reloadExtensions: true,
+					requiredPluginPath: upgraded?.enabled && !upgraded.shadowedBy ? upgraded.installPath : undefined,
+				});
 			};
-			dashboard.onSetup = async (plugin, signal, progress, probeOnly) => {
+			dashboard.onSetup = async (plugin, signal, progress, probeOnly, contributionsReloaded) => {
 				try {
-					return await runDashboardPluginSetup(this.ctx, plugin, signal, progress, undefined, probeOnly);
+					return await runDashboardPluginSetup(
+						this.ctx,
+						plugin,
+						signal,
+						progress,
+						undefined,
+						probeOnly,
+						contributionsReloaded,
+					);
 				} finally {
 					this.ctx.editorContainer.clear();
 					this.ctx.editorContainer.addChild(dashboard);

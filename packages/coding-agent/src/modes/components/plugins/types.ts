@@ -3,7 +3,10 @@ import type {
 	ReviewedPluginUpgrade,
 } from "../../../extensibility/plugins/marketplace/batch-upgrade";
 import type { PluginDependencyPlanItem } from "../../../extensibility/plugins/marketplace/manager";
-import type { MarketplacePluginLifecycle } from "../../../extensibility/plugins/marketplace/types";
+import type {
+	InstalledPluginEntry,
+	MarketplacePluginLifecycle,
+} from "../../../extensibility/plugins/marketplace/types";
 import type { IntegrationStatus } from "../../../integrations";
 
 export interface PluginReadinessStatus extends Pick<IntegrationStatus, "state" | "reason" | "retryAt"> {
@@ -12,6 +15,8 @@ export interface PluginReadinessStatus extends Pick<IntegrationStatus, "state" |
 
 export interface DashboardPlugin {
 	installPath?: string;
+	installedEntries?: readonly InstalledPluginEntry[];
+	catalogSnapshot?: Pick<ReviewedPluginUpgrade, "source" | "plan">;
 	readiness?: PluginReadinessStatus;
 	id: string;
 	name: string;
@@ -39,7 +44,7 @@ export interface DashboardPlugin {
 	dependencyPlanError?: string;
 }
 
-export type PluginTabId = "all" | "installed" | "recommended" | "discover" | "updates";
+export type PluginTabId = "installed" | "recommended" | "all";
 
 export interface PluginTab {
 	id: PluginTabId;
@@ -55,7 +60,6 @@ export interface PluginDashboardState {
 	searchFiltered: DashboardPlugin[];
 	searchQuery: string;
 	selectedIndex: number;
-	scrollOffset: number;
 	notice: string | null;
 	warning?: string | null;
 	loading: boolean;

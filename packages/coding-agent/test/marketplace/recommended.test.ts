@@ -57,19 +57,19 @@ describe("buildTabs", () => {
 		];
 		const tabs = buildTabs(plugins);
 		expect(tabs.map(tab => [tab.id, tab.count])).toEqual([
-			["all", 2],
+			["installed", 0],
 			["recommended", 0],
-			["updates", 0],
+			["all", 2],
 		]);
 	});
 
-	it("positions Recommended after All", () => {
+	it("positions Recommended between Installed Plugins and All", () => {
 		const plugins: DashboardPlugin[] = [
 			makePlugin({ id: "a@mkt", name: "a", installed: true, enabled: true }),
 			makePlugin({ id: "b@mkt", name: "b", recommended: true }),
 		];
 		const tabs = buildTabs(plugins);
-		expect(tabs[0].id).toBe("all");
+		expect(tabs[0].id).toBe("installed");
 		expect(tabs[1].id).toBe("recommended");
 	});
 
@@ -100,22 +100,10 @@ describe("filterByTab", () => {
 		expect(result.every(p => p.recommended && !p.installed)).toBe(true);
 	});
 
-	it("discover includes all uninstalled (including recommended)", () => {
-		const result = filterByTab(plugins, "discover");
-		expect(result).toHaveLength(3);
-		expect(result.every(p => !p.installed)).toBe(true);
-	});
-
 	it("installed filter works", () => {
 		const result = filterByTab(plugins, "installed");
 		expect(result).toHaveLength(2);
 		expect(result.every(p => p.installed)).toBe(true);
-	});
-
-	it("updates filter works", () => {
-		const result = filterByTab(plugins, "updates");
-		expect(result).toHaveLength(1);
-		expect(result[0].name).toBe("update");
 	});
 });
 
@@ -175,7 +163,6 @@ describe("refreshState", () => {
 			searchFiltered: [alpha, beta],
 			searchQuery: "a",
 			selectedIndex: 1,
-			scrollOffset: 0,
 			notice: null,
 			loading: true,
 			loadError: null,
@@ -183,11 +170,13 @@ describe("refreshState", () => {
 		const mgr = {
 			listInstalledPlugins: async () => [],
 			checkForUpdates: async () => [],
-			listMarketplaces: async () => [{ name: "mkt" }],
-			listAvailablePlugins: async () => [
-				{ name: "alpha", version: "2.0.0" },
-				{ name: "beta", version: "2.0.0" },
-			],
+			listMarketplaces: async () => [{ name: "mkt", enabled: true }],
+			readMarketplaceCatalog: async () => ({
+				plugins: [
+					{ name: "alpha", version: "2.0.0" },
+					{ name: "beta", version: "2.0.0" },
+				],
+			}),
 		} as unknown as MarketplaceManager;
 		const npmMgr = { list: async () => [] } as unknown as PluginManager;
 

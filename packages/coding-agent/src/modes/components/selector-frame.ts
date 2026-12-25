@@ -73,6 +73,8 @@ export interface SelectorFrameOptions {
 	/** Page the details in the space left by the highlighted result, Actions and controls. */
 	detailPager?: SelectorDetailPager;
 	pickerLayout?: PickerLayout;
+	/** Keep the browse list, optional side pane, Actions and controls in terminal-sized regions. */
+	fixedBrowse?: { sidePane?: { width: number; lines: string[]; overflowHint?: string } };
 }
 
 function selectorFrameColumns(width: number, fullWidth = false): number {
@@ -157,6 +159,13 @@ export function selectorFrame(
 			: `${edge}${content}${edge}`;
 	};
 
+	const labeledBorder = (left: string, label: string, right: string) => {
+		const fitted = truncateToWidth(` ${label} `, columns - 3);
+		return border(
+			`${left}${box.horizontal}${fitted}${box.horizontal.repeat(columns - 3 - visibleWidth(fitted))}${right}`,
+		);
+	};
+
 	const heading = [theme.bold(normalizeLine(title))];
 	const purposeLines = wrapSection(purpose ? [purpose] : [], contentWidth)
 		.slice(0, 2)
@@ -174,6 +183,7 @@ export function selectorFrame(
 		throw new TypeError("A truncating compact row requires complete selected detail text.");
 	}
 	const selectedDetail =
+		!options.fixedBrowse &&
 		options.selectedDetail !== "provided" &&
 		selectedRow?.kind === "compact-row" &&
 		(selectedRow.truncated || visibleWidth(normalizeLine(selectedRow.content)) > contentWidth)
@@ -245,6 +255,45 @@ export function selectorFrame(
 		return rendered;
 	};
 
+	if (options.fixedBrowse) {
+		const side = options.fixedBrowse.sidePane;
+		const sideWidth = side?.width ?? 0;
+		const listWidth = contentWidth - (side ? sideWidth + 3 : 0);
+		const header = [
+			...(height < 18 ? [labeledBorder(box.topLeft, title, box.topRight)] : [top, line(heading[0]!)]),
+			...navigationLines.map(value => line(value)),
+			divider,
+		];
+		const actionHeading = labeledBorder(sharp.teeRight, "Actions", sharp.teeLeft);
+		const controls = [...details, ...footer];
+		const keepControls = Math.min(controls.length, Math.max(0, height - header.length - actions.length - 4));
+		const resultRows = Math.max(0, height - header.length - actions.length - keepControls - 2);
+		const results = windowBody(normalizedBody, resultRows, selectedRenderedIndex, selectedEndIndex, stickyRows);
+		const resultLines = Array.from({ length: resultRows }, (_, index) => {
+			const result = results[index];
+			if (!side) return line(result?.content ?? "", result?.selected);
+			const left = truncateToWidth(result?.content ?? "", listWidth);
+			const padded = left + " ".repeat(Math.max(0, listWidth - visibleWidth(left)));
+			const sideText =
+				index === resultRows - 1 && resultRows > 1 && side.lines.length > resultRows
+					? (side.overflowHint ?? side.lines[index])
+					: side.lines[index];
+			return line(
+				(result?.selected ? theme.bg("selectedBg", padded) : padded) +
+					border(` ${box.vertical} `) +
+					truncateToWidth(sideText ?? "", sideWidth),
+			);
+		});
+		const contents = [
+			...header,
+			...resultLines,
+			actionHeading,
+			...actions.map(value => line(value.content, value.selected)),
+			...controls.slice(0, keepControls).map(value => line(value)),
+		];
+		return [...contents.slice(0, Math.max(0, height - 1)), bottom];
+	}
+
 	if (picker && options.detailPager) {
 		const summary = showSummary ? [picker.summary?.[0] ?? "", picker.summary?.[1] ?? ""] : [];
 		const controls = pickerControls(picker, actions.length > 0);
@@ -267,12 +316,6 @@ export function selectorFrame(
 		const reservedControls = controlRows(controlGroups);
 		// In very short panes, put the title in the top border to give search and the keys a row.
 		const titleRow = spacious || height >= 3 + navigationLines.length + minimumContent + reservedControls;
-		const labeledBorder = (left: string, label: string, right: string) => {
-			const fitted = truncateToWidth(` ${label} `, columns - 3);
-			return border(
-				`${left}${box.horizontal}${fitted}${box.horizontal.repeat(columns - 3 - visibleWidth(fitted))}${right}`,
-			);
-		};
 		const header = [
 			titleRow ? top : labeledBorder(box.topLeft, title, box.topRight),
 			...(titleRow ? [line(heading[0]!)] : []),

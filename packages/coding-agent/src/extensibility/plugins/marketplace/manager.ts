@@ -144,6 +144,16 @@ export function resolvePluginDependencyPlan(
 
 // ── Manager ──────────────────────────────────────────────────────────────────
 
+// Non-semver catalog tags are updates when they differ from the installed tag.
+export function isPluginVersionNewer(catalogVersion: string, installedVersion: string): boolean {
+	if (catalogVersion === installedVersion) return false;
+	try {
+		return Bun.semver.order(catalogVersion, installedVersion) > 0;
+	} catch {
+		return true;
+	}
+}
+
 export class MarketplaceManager {
 	#opts: MarketplaceManagerOptions;
 
@@ -787,7 +797,11 @@ export class MarketplaceManager {
 		};
 	}
 
-	async uninstallPlugin(pluginId: string, scope?: "user" | "project"): Promise<void> {
+	async uninstallPlugin(
+		pluginId: string,
+		scope?: "user" | "project",
+		validate?: (entries: readonly InstalledPluginEntry[]) => void,
+	): Promise<void> {
 		const {
 			pluginId: resolvedPluginId,
 			targetEntries,
@@ -796,6 +810,7 @@ export class MarketplaceManager {
 			registryPath,
 		} = await this.#resolvePluginUninstall(pluginId, scope);
 
+		validate?.(targetEntries);
 		const updatedReg = removeInstalledPlugin(targetReg, resolvedPluginId);
 		await writeInstalledPluginsRegistry(registryPath, updatedReg);
 
@@ -1031,17 +1046,7 @@ export class MarketplaceManager {
 					}
 				}
 
-				if (!catalogVersion || catalogVersion === installed.version) continue;
-
-				// Treat newer semver as an update; fall back to inequality for non-semver tags.
-				let isNewer: boolean;
-				try {
-					isNewer = Bun.semver.order(catalogVersion, installed.version) > 0;
-				} catch {
-					isNewer = catalogVersion !== installed.version;
-				}
-
-				if (isNewer) {
+				if (catalogVersion && isPluginVersionNewer(catalogVersion, installed.version)) {
 					updates.push({
 						pluginId,
 						scope,
