@@ -709,7 +709,7 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 				assert.equal(journal.header.contextBinding?.profileId, profileIds.delegated, name);
 				assert.deepEqual(
 					journal.header.contextBinding?.tenant,
-					managed ? { kind: "managed", tenantId: "alpha-id" } : { kind: "operating" },
+					managed ? { kind: "managed", tenantId: fixture.routes.alpha.id } : { kind: "operating" },
 					name,
 				);
 				assert.equal(journal.state?.namespace, managed ? "app-common" : "default", name);
@@ -1146,19 +1146,31 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 								"Tenant Overview",
 								"Tenant ID",
 								"Network & storage",
-								"Password policy",
+								"Tenant Policies",
+								"User Session Expiration",
+								"Brute Force Detection",
+								"Password Policy",
 								"Public IP Addresses",
 								"fixture-ip",
 								"Minimum length",
 							].every(label => frame.includes(label)) && !frame.includes("Loading"),
 					);
-					assert(/Kubeconfig \(days\) +0/.test(app.screen()));
+					const frame = app.screen();
+					assert(/Display name +Operating demo/.test(frame));
+					assert(!frame.includes("Older operating name"));
+					assert(/Absolute timeout +24 hours/.test(frame));
+					assert(/Idle timeout +2 hours/.test(frame));
+					assert(/Max login failures +0/.test(frame));
+					assert(/Min\. lowercase \/ uppercase +1 \/ 1/.test(frame));
+					assert(/Min\. digits \/ symbols +1 \/ 1/.test(frame));
+					assert(/Username as password +Disallowed/.test(frame));
+					assert(/Kubeconfig \(days\) +0/.test(frame));
 					if (columns >= 96)
 						assert(
 							app
 								.screen()
 								.split("\n")
-								.some(line => /Network & storage +Session security/.test(line)),
+								.some(line => /Network & storage +Tenant Policies/.test(line)),
 						);
 					await captureView("tenant-overview-wide", columns, rows);
 				}
@@ -1962,6 +1974,27 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.command("/tenant --operating");
 				await app.wait("Already using this tenant.");
 				assert.equal(overviewRequests(after, "operating").length, 0);
+
+				options.sparseIdmPolicy = true;
+				try {
+					after = requests.length;
+					await app.command("/tenant-overview");
+					await overview(after, "operating");
+					await app.wait("Legacy fixture name");
+					const frame = view();
+					assert(/Tenant Policies\s*\n\s*Password Policy/.test(frame));
+					assert(/Min\. digits +0/.test(frame));
+					assert(/Username as password +Allowed/.test(frame));
+					assert(!frame.includes("User Session Expiration"));
+					assert(!frame.includes("Brute Force Detection"));
+					assert(!frame.includes("Min. symbols"));
+					assert(!frame.includes("Minimum length"));
+					await captureView("tenant-overview-sparse", 44, 52);
+				} finally {
+					options.sparseIdmPolicy = false;
+				}
+
+				after = requests.length;
 				await app.command("/tenant");
 				await picker("alpha", "bravo");
 				app.send(esc);
@@ -1983,9 +2016,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				try {
 					await switchTenant("alpha", "alpha");
 					await ready("alpha");
-					await app.wait("denied session security", frame =>
-						/Session & password security\s*\n\s*Access denied/.test(frame),
-					);
+					await app.wait("denied tenant policies", frame => /Tenant Policies\s*\n\s*Access denied/.test(frame));
 					await app.wait("Public IP Addresses");
 					await app.wait("192.0.2.18");
 					assert(/Login & credential limits\s*\n\s*Loading/.test(view()));
@@ -2019,7 +2050,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				assert(
 					!view()
 						.split("\n")
-						.some(line => /Network & storage +Session security/.test(line)),
+						.some(line => /Network & storage +Tenant Policies/.test(line)),
 				);
 				assert.equal(view().match(/Access denied/g)?.length, 1);
 				assert(!view().includes("Display name"));

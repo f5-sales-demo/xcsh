@@ -140,16 +140,20 @@ function duration(value: unknown): string | undefined {
 
 function idmFields(object: Fields, secrets: readonly string[]): OverviewField[] {
 	const expiry = apiFields(object.user_session_expiration);
-	const bruteForce = apiFields(object.brute_force_detection_settings) ?? apiFields(object.brute_force_detection);
 	const password = apiFields(object.password_policy);
 	return [
 		[
 			"Display name",
-			fieldText((apiFields(object.tenant_details) ?? apiFields(object.basic_configuration))?.display_name, secrets),
+			fieldText(apiFields(object.tenant_details)?.display_name, secrets) ??
+				fieldText(apiFields(object.basic_configuration)?.display_name, secrets),
 		],
 		["Absolute session timeout", duration(expiry?.absolute_timeout)],
 		["Idle session timeout", duration(expiry?.idle_timeout)],
-		...namedFields(bruteForce, { max_login_failures: "Brute-force detection · max login failures" }, secrets),
+		[
+			"Brute-force detection · max login failures",
+			fieldText(apiFields(object.brute_force_detection_settings)?.max_login_failures, secrets) ??
+				fieldText(apiFields(object.brute_force_detection)?.max_login_failures, secrets),
+		],
 		...namedFields(
 			password,
 			{

@@ -80,6 +80,7 @@ export function namespaceFixture(cert: string, key: string) {
 		inventoryGate: undefined as Promise<void> | undefined,
 		overviewGate: undefined as { route: Route; wait: Promise<void> } | undefined,
 		overviewMismatch: undefined as Route | undefined,
+		sparseIdmPolicy: false,
 		denyVirtualSite: false,
 		detailGate: undefined as { name: string; wait: Promise<void> } | undefined,
 		deniedNamespace: undefined as string | undefined,
@@ -154,7 +155,7 @@ export function namespaceFixture(cert: string, key: string) {
 						? Array.from({ length: 80 }, (_, i) => `Reply row ${String(i + 1).padStart(3, "0")}`).join("\n\n")
 						: options.consoleRouting
 							? options.invalidConsoleClassification
-								? '{"action":"list","namespace":"unmentioned"}'
+								? '{"action":"list","namespace":"demo-app"}'
 								: '{"action":"list"}'
 							: "AUDIT_ROUTE_OK";
 					return modelResponse(model, { role: "assistant", content }, "stop");
@@ -213,6 +214,7 @@ export function namespaceFixture(cert: string, key: string) {
 					if (options.overviewGate?.route === route) await options.overviewGate.wait;
 					return Response.json({
 						name: overviewTenant,
+						display_name: route === "operating" ? "Older operating name" : undefined,
 						company_name: `${route} demo company`,
 						scim_enabled: false,
 						sso_enabled: true,
@@ -232,9 +234,16 @@ export function namespaceFixture(cert: string, key: string) {
 					});
 				if (path === TENANT_IDM_PATH) {
 					if (route !== "operating") return new Response(null, { status: 403 });
+					if (options.sparseIdmPolicy)
+						return Response.json({
+							tenant_details: { display_name: " " },
+							basic_configuration: { display_name: "Legacy fixture name" },
+							password_policy: { digits: 0, not_username: false },
+						});
 					return Response.json({
 						tenant_details: { display_name: "Operating demo" },
-						brute_force_detection_settings: { max_login_failures: 5 },
+						brute_force_detection_settings: {},
+						brute_force_detection: { max_login_failures: 0 },
 						user_session_expiration: {
 							absolute_timeout: { hours: { duration: 24 } },
 							idle_timeout: { hours: { duration: 2 } },
@@ -401,6 +410,7 @@ export function namespaceFixture(cert: string, key: string) {
 		modelRequests,
 		failures,
 		objects,
+		routes,
 	};
 }
 

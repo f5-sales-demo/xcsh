@@ -7,6 +7,7 @@ import { consoleLinkForeground, theme } from "../theme/theme";
 type Section = Exclude<OverviewUpdate["section"], "logo" | "publicIps">;
 type Field = readonly [label: string, value: string | undefined, link?: string];
 type Block = { title?: string; rows: Field[]; status?: OverviewStatus; link?: string };
+type BlockGroup = { title: string; link?: string; blocks: Block[] };
 
 const hasValue = (value: string | undefined): value is string => Boolean(value?.trim());
 const statusColor = (status: OverviewStatus) => theme.fg(status === "Access denied" ? "warning" : "muted", status);
@@ -19,7 +20,13 @@ function renderHeading(title: string, width: number, link?: string): string[] {
 	return wrapTextWithAnsi(title, width).map(line => theme.bold(renderLink(line, link)));
 }
 
-function renderBlock(block: Block, width: number): string[] {
+function renderBlock(block: Block | BlockGroup, width: number): string[] {
+	if ("blocks" in block) {
+		const indent = width > 2 ? "  " : "";
+		const children = renderStack(block.blocks, width - indent.length);
+		if (!children.length) return [];
+		return [...renderHeading(block.title, width, block.link), ...children.map(line => (line ? indent + line : ""))];
+	}
 	const rows = block.rows.filter((row): row is readonly [string, string, string?] => hasValue(row[1]));
 	if (!rows.length && !block.status) return [];
 	const wrap = (line: string) => wrapTextWithAnsi(line, width);
@@ -42,14 +49,18 @@ function renderBlock(block: Block, width: number): string[] {
 	return lines;
 }
 
-function renderStack(blocks: readonly Block[], width: number): string[] {
+function renderStack(blocks: readonly (Block | BlockGroup)[], width: number): string[] {
 	return blocks
 		.map(block => renderBlock(block, width))
 		.filter(lines => lines.length > 0)
 		.flatMap((lines, i) => [...(i ? [""] : []), ...lines]);
 }
 
-function renderColumns(left: readonly Block[], right: readonly Block[], width: number): string[] {
+function renderColumns(
+	left: readonly (Block | BlockGroup)[],
+	right: readonly (Block | BlockGroup)[],
+	width: number,
+): string[] {
 	const gutter = 5;
 	const leftWidth = Math.floor((width - gutter) / 2);
 	const a = renderStack(left, leftWidth);
@@ -114,7 +125,7 @@ export class TenantOverviewComponent implements Component {
 		labels: ReadonlyArray<string | readonly [source: string, label: string]>,
 	): Block {
 		const fields = this.#sections.get(section);
-		const link = this.overview.consoleLinks.overview;
+		const link = section === "idm" ? undefined : this.overview.consoleLinks.overview;
 		if (!Array.isArray(fields)) return { title, link, rows: [], status: fields ?? "Loading" };
 		return {
 			title,
@@ -134,7 +145,7 @@ export class TenantOverviewComponent implements Component {
 		} else if (this.#logoStatus !== "No data returned") {
 			lines.push(...wrapTextWithAnsi(theme.fg("muted", `Logo · ${this.#logoStatus}`), width));
 		}
-		const name = this.#field("settings", "Display name") ?? this.#field("idm", "Display name");
+		const name = this.#field("idm", "Display name") ?? this.#field("settings", "Display name");
 		const identity: Block = {
 			rows: [
 				["Tenant ID", this.tenantId ?? (this.identityLoading ? "Loading" : undefined)],
@@ -157,12 +168,14 @@ export class TenantOverviewComponent implements Component {
 			["Max API token expiry (days)", "API token (days)"],
 			["Max kubeconfig expiry (days)", "Kubeconfig (days)"],
 		]);
-		const session = this.#block("Session security", "idm", [
+		const session = this.#block("User Session Expiration", "idm", [
 			["Absolute session timeout", "Absolute timeout"],
 			["Idle session timeout", "Idle timeout"],
+		]);
+		const bruteForce = this.#block("Brute Force Detection", "idm", [
 			["Brute-force detection · max login failures", "Max login failures"],
 		]);
-		const password = this.#block("Password policy", "idm", [
+		const password = this.#block("Password Policy", "idm", [
 			["Password minimum length", "Minimum length"],
 			["Password expiry (days)", "Expiry (days)"],
 			["Password history size", "History size"],
@@ -196,7 +209,9 @@ export class TenantOverviewComponent implements Component {
 				username === "Enabled" ? "Disallowed" : username === "Disabled" ? "Allowed" : undefined,
 			]);
 		}
-		if (session.status) session.title = "Session & password security";
+		const policies = session.status
+			? { title: "Tenant Policies", link: consoleLinks.overview, rows: [], status: session.status }
+			: { title: "Tenant Policies", link: consoleLinks.overview, blocks: [session, bruteForce, password] };
 		if (credentials.status) login.title = "Login & credential limits";
 		const flow = this.#block("Flow analysis", "flow", [
 			["Flow collection", "Collection"],
@@ -209,22 +224,14 @@ export class TenantOverviewComponent implements Component {
 			lines.push(
 				...renderColumns(
 					[network, login, ...(!credentials.status ? [credentials] : []), support],
-					[session, ...(!password.status ? [password] : []), flow],
+					[policies, flow],
 					Math.min(width, 106),
 				),
 			);
 		} else {
 			lines.push(
 				...renderStack(
-					[
-						network,
-						login,
-						...(!credentials.status ? [credentials] : []),
-						session,
-						...(!password.status ? [password] : []),
-						support,
-						flow,
-					],
+					[policies, network, login, ...(!credentials.status ? [credentials] : []), support, flow],
 					width,
 				),
 			);
