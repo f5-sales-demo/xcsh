@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { $env } from "@f5-sales-demo/pi-utils";
 import type { ResponseInput } from "openai/resources/responses/responses";
-import type { CacheRetention, OpenAIResponsesHistoryPayload, ProviderPayload } from "./types";
+import type { CacheRetention, Context, Model, OpenAIResponsesHistoryPayload, ProviderPayload } from "./types";
 
 type OpenAIResponsesReplayItem = ResponseInput[number];
 
@@ -137,6 +138,43 @@ export function createOpenAIResponsesHistoryPayload(
 		...(incremental ? { dt: true } : {}),
 		items,
 	};
+}
+
+export function bindOpenAICompaction(model: Model, apiKey: string, headers = model.headers): string {
+	return createHash("sha256")
+		.update(
+			JSON.stringify([
+				"xcsh OpenAI compaction",
+				model.provider,
+				model.id,
+				model.api,
+				model.baseUrl,
+				Object.entries(headers ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+				apiKey,
+			]),
+		)
+		.digest("hex");
+}
+
+/** Keep the portable summary when the native prefix belongs to another request scope. */
+export function scopeOpenAICompactionHistory(
+	context: Context,
+	model: Model,
+	apiKey: string,
+	headers?: Record<string, string>,
+): Context {
+	let binding: string | undefined;
+	let changed = false;
+	const messages = context.messages.map(message => {
+		if (message.role === "toolResult") return message;
+		const payload = message.providerPayload;
+		if (payload?.type !== "openaiResponsesHistory" || !payload.compactionBinding) return message;
+		binding ??= bindOpenAICompaction(model, apiKey, headers);
+		if (apiKey && payload.compactionBinding === binding) return message;
+		changed = true;
+		return { ...message, providerPayload: undefined };
+	});
+	return changed ? { ...context, messages } : context;
 }
 
 export function getOpenAIResponsesHistoryPayload(

@@ -3,6 +3,7 @@ import type {
 	AssistantMessage,
 	AssistantMessageEvent,
 	AssistantMessageEventStream,
+	Context,
 	Effort,
 	ImageContent,
 	Message,
@@ -40,7 +41,19 @@ export interface ProseToolRecovery {
 /**
  * Configuration for the agent loop.
  */
+export interface ContextCapacityPolicy {
+	fits(model: Model, context: Context, options: SimpleStreamOptions): boolean;
+	recover(request: {
+		model: Model;
+		context: Context;
+		options: SimpleStreamOptions;
+		allowCompaction: boolean;
+		rejected: readonly Model[];
+	}): Promise<{ model: Model; reasoning?: Effort; messages?: AgentMessage[] } | undefined>;
+}
+
 export interface AgentLoopConfig extends SimpleStreamOptions {
+	getContextCapacityPolicy?: () => ContextCapacityPolicy | undefined;
 	getRecoveryOptions?: () => import("@f5-sales-demo/pi-ai/utils/recovery").RecoveryOptions;
 	beforeRecoveryRetry?: (message: AssistantMessage) => Promise<void>;
 	getRecoveryModel?: () => { model: Model; reasoning?: SimpleStreamOptions["reasoning"] };

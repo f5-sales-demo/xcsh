@@ -305,7 +305,8 @@ const contextPctSegment: StatusLineSegment = {
 			text = `${Math.round(pct)}%`;
 		} else {
 			const autoIcon = ctx.autoCompactEnabled && theme.icon.auto ? ` ${theme.icon.auto}` : "";
-			text = `${pct.toFixed(1)}%/${formatNumber(window)}${autoIcon}`;
+			const route = ctx.contextModel && ctx.width >= 100 ? ` ${ctx.contextModel}` : "";
+			text = `${pct.toFixed(1)}%/${formatNumber(window)}${route}${autoIcon}`;
 		}
 
 		const content = compact ? text : withIcon(theme.icon.context, text);

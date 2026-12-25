@@ -206,12 +206,23 @@ export interface ExtensionUIContext {
 // Extension Context
 // ============================================================================
 
+export interface ContextRouteUsage {
+	provider: string;
+	model: string;
+	api: string;
+	tokens: number;
+	contextWindow: number;
+	percent: number;
+}
+
 export interface ContextUsage {
-	/** Estimated context tokens, or null if unknown (e.g. right after compaction, before next LLM response). */
+	/** Estimated input tokens on the limiting answer route, or null if unknown. */
 	tokens: number | null;
 	contextWindow: number;
 	/** Context usage as percentage of context window, or null if tokens is unknown. */
 	percent: number | null;
+	limitingRoute?: ContextRouteUsage;
+	routes?: readonly ContextRouteUsage[];
 }
 
 export interface CompactOptions {

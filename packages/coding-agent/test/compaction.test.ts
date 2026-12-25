@@ -5,6 +5,7 @@ import * as ai from "@f5-sales-demo/pi-ai";
 import { getBundledModel } from "@f5-sales-demo/pi-ai/models";
 import { encodeTextSignatureV1 } from "@f5-sales-demo/pi-ai/providers/openai-responses-shared";
 import type { AssistantMessage, Model, ProviderPayload, Usage } from "@f5-sales-demo/pi-ai/types";
+import { bindOpenAICompaction } from "@f5-sales-demo/pi-ai/utils";
 import { hookFetch } from "@f5-sales-demo/pi-utils";
 
 import {
@@ -457,6 +458,7 @@ describe("remote compaction setting", () => {
 		previousCompaction.preserveData = {
 			openaiRemoteCompaction: {
 				provider: "openai",
+				binding: bindOpenAICompaction(model, "test-api-key"),
 				replacementHistory: persistedReplacementHistory,
 				compactionItem: { type: "compaction", encrypted_content: "prior_encrypted", status: "completed" },
 			},
@@ -537,6 +539,7 @@ describe("remote compaction setting", () => {
 		expect(result.preserveData).toEqual({
 			openaiRemoteCompaction: {
 				provider: "openai",
+				binding: bindOpenAICompaction(model, "test-api-key"),
 				replacementHistory: remoteOutput,
 				compactionItem: { type: "compaction", encrypted_content: "new_encrypted" },
 			},
@@ -585,10 +588,7 @@ describe("remote compaction setting", () => {
 			input: Array<Record<string, unknown>>;
 		};
 
-		expect(requestBody.input).toEqual([
-			...assistantHistory,
-			{ type: "message", role: "user", content: [{ type: "input_text", text: "follow-up user" }] },
-		]);
+		expect(requestBody.input).toEqual(assistantHistory);
 	});
 
 	it("uses the ChatGPT Codex compact endpoint for openai-codex models", async () => {
@@ -656,7 +656,11 @@ describe("remote compaction setting", () => {
 			model: model.id,
 		};
 
-		const entries: SessionEntry[] = [createMessageEntry(createUserMessage("Turn 1")), createMessageEntry(assistant)];
+		const entries: SessionEntry[] = [
+			createMessageEntry(createUserMessage("Turn 1")),
+			createMessageEntry(assistant),
+			createMessageEntry(createUserMessage("Retained follow-up")),
+		];
 		const preparation = prepareCompaction(entries, {
 			...DEFAULT_COMPACTION_SETTINGS,
 			keepRecentTokens: 1,
@@ -737,6 +741,7 @@ describe("remote compaction setting", () => {
 		expect(result.preserveData).toEqual({
 			openaiRemoteCompaction: {
 				provider: "openai",
+				binding: bindOpenAICompaction(model, "test-api-key"),
 				replacementHistory: [
 					{ type: "message", role: "user", content: [{ type: "input_text", text: "Real preserved user" }] },
 					{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Kept assistant" }] },
