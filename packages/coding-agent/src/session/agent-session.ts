@@ -6955,6 +6955,8 @@ export class AgentSession {
 			systemPrompt: string;
 			input: string;
 			timeoutMs: number;
+			outputTokens?: number;
+			thinking?: ThinkingLevel;
 			kind?: "xcsh_iam_classifier" | "xcsh_support_list_classifier" | "capability_classifier";
 			authorize: (model: Model) => Promise<{ apiKey?: string; project?: string }>;
 			onResponse?: (response: AssistantMessage) => void;
@@ -6990,10 +6992,14 @@ export class AgentSession {
 						apiKey: auth.apiKey,
 						project: auth.project,
 						// Vertex counts thinking tokens against the same budget as the JSON response.
-						maxTokens: model.provider === VERTEX_FAMILY_PROVIDER ? 768 : 350,
+						maxTokens: request?.outputTokens ?? (model.provider === VERTEX_FAMILY_PROVIDER ? 768 : 350),
 						signal: cancellation,
 						maxRetries: 0,
-						reasoning: toReasoningEffort(resolveThinkingLevelForModel(model, ThinkingLevel.Low)),
+						reasoning: toReasoningEffort(
+							resolveThinkingLevelForModel(model, request?.thinking ?? ThinkingLevel.Low, {
+								strictUnsupported: request?.thinking === undefined,
+							}),
+						),
 					},
 				);
 				const response = await stream.result();
@@ -7119,6 +7125,8 @@ export class AgentSession {
 					}),
 					timeoutMs: 6000,
 					kind: "capability_classifier",
+					outputTokens: 1536,
+					thinking: ThinkingLevel.Off,
 					authorize: model => this.#getRequestAuthorization(model),
 				});
 		const resumed =
@@ -7200,6 +7208,10 @@ export class AgentSession {
 					isCurrent,
 					message: `Enable the plugin with /plugins enable --scope ${installedScope} ${id} and retry.`,
 				};
+			if (plugin.state === "unsupported-platform") {
+				const platforms = catalog.lifecycles.get(id)?.platforms ?? [];
+				return { isCurrent, message: `Use ${id} on a supported host (${platforms.join(", ")}), then retry.` };
+			}
 			if (plugin.state === "incompatible")
 				return { isCurrent, message: `Upgrade xcsh before using ${id}, then retry.` };
 			if (plugin.state === "setup")

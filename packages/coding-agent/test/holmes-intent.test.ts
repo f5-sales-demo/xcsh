@@ -1464,9 +1464,10 @@ test("shared session routes an ordinary installed capability on the committed ut
 		const { session, tiers, manager } = fixture;
 		const question = "Show the local Git commit history";
 		const packetModels: string[] = [];
-		session.agent.streamFn = (model, context) => {
+		session.agent.streamFn = (model, context, options) => {
 			if (context.systemPrompt?.includes("Select registered capabilities")) {
 				packetModels.push(model.id);
+				expect(options?.maxTokens).toBe(1536);
 				expect(JSON.stringify(context.messages)).toContain("native:bash");
 				return fixtureStream(
 					fixtureReply(model, [

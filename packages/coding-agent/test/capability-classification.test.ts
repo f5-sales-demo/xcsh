@@ -183,3 +183,17 @@ test("development prompts cover every plugin in the embedded catalog without a r
 		await rm(home, { recursive: true, force: true });
 	}
 });
+
+test("retrieves indirect and qualified operational wording", () => {
+	const azure = plugin("azure", ["resource groups"]);
+	const terraform = plugin("terraform", ["terraform"]);
+	const zoom = plugin("zoom", ["zoom"]);
+	const questions = [
+		["Which subscriptions can I see, and which resource groups are visible?", azure],
+		["Run Terraform plan for Azure without applying any changes.", terraform],
+		["What's the status of my Zoom meeting?", zoom],
+	] as const;
+	for (const [question, candidate] of questions)
+		expect(retrieveCapabilities(question, [candidate]), question).toEqual([candidate]);
+	expect(isRestrictedCapabilityRequest("ARTEX test refusal fixture")).toBe(true);
+});

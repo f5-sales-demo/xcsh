@@ -142,7 +142,7 @@ export async function loadPluginClassifications(
 				try {
 					assertRuntimeRequirement(entry);
 					if (entry.lifecycle.platforms && !entry.lifecycle.platforms.includes(process.platform))
-						state = "incompatible";
+						state = "unsupported-platform";
 				} catch {
 					state = "incompatible";
 				}
@@ -203,7 +203,7 @@ export async function loadPluginClassifications(
 					Array.isArray(manifest.lifecycle?.platforms) &&
 					!manifest.lifecycle.platforms.includes(process.platform)
 				)
-					current.plugin = { ...current.plugin!, state: "incompatible" };
+					current.plugin = { ...current.plugin!, state: "unsupported-platform" };
 			} catch {
 				current.plugin = { ...current.plugin!, state: "incompatible" };
 			}

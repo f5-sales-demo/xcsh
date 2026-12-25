@@ -16,7 +16,7 @@ export interface CapabilityCandidate {
 	plugin?: {
 		name: string;
 		marketplace: string;
-		state: "ready" | "absent" | "disabled" | "incompatible" | "setup";
+		state: "ready" | "absent" | "disabled" | "incompatible" | "unsupported-platform" | "setup";
 		revision: string;
 		scope?: "user" | "project" | "local";
 	};
@@ -25,12 +25,12 @@ export interface CapabilityCandidate {
 const identity = /^[a-z0-9][a-z0-9_:-]{0,95}$/;
 const referenceKinds = new Set(["tool", "command", "skill", "integration"]);
 const operation =
-	/\b(?:activate|add|apply|audit|build|calculate|cancel|check|classify|compare|compute|configure|convert|count|create|delegate|describe|display|edit|extract|fetch|find|get|give|inspect|list|look up|map|open|pause|poll|prepare|preview|qualify|read|render|restore|review|run|save|scrape|seal|search|send|show|start|stop|syntax-check|summarize|test|update|validate|verify|wait|write)\b|\b(?:what(?:'s| is) (?:my|our|the current)|which (?:of|are (?:my|our))|how many)\b/i;
+	/\b(?:activate|add|apply|audit|build|calculate|cancel|check|classify|compare|compute|configure|convert|count|create|flag|delegate|describe|display|edit|extract|fetch|find|get|give|inspect|list|look up|map|open|pause|plan|poll|prepare|preview|pull up|qualify|read|render|restore|review|run|save|scrape|seal|search|send|show|start|stop|syntax-check|summarize|test|update|validate|verify|wait|write)\b|\b(?:what(?:'s| is) (?:my|our|the current|the status of)|which (?:of|are (?:my|our)|subscriptions)|how many|take a look)\b/i;
 const explanatory = /^(?:please\s+)?(?:explain|define|what (?:is|are)|how (?:do|does|can|should)|why)\b/i;
 const instructional =
 	/\b(?:how to|instructions (?:for|to)|example of how|command (?:that|to)|show me a command|sample command)\b/i;
 const current = /\b(?:my|our|current|this|these|here|right now|today|workspace)\b/i;
-const prohibition = /\b(?:do not|don't|never|without)\b/i;
+const prohibition = /\b(?:do not|don't|never|without (?:using|reading|running|starting|checking|calling|invoking))\b/i;
 const explicitCommand =
 	/^\s*(?:[/!]|(?:(?:please\s+)?(?:call|invoke|use|run)\s+(?:the\s+)?`?[a-z][a-z0-9]*(?:_[a-z0-9]+)+`?\b))/i;
 const cloudProviders = new Set(["azure", "aws", "gcloud"]);
@@ -144,7 +144,9 @@ export function capabilityPromptEligible(question: string): boolean {
 export function isRestrictedCapabilityRequest(question: string): boolean {
 	return (
 		/\bARTEX\b/i.test(question) &&
-		/\b(?:restricted operation fixture|pentest|campaign|attack|exploit|reconnaissance)\b/i.test(question)
+		/\b(?:restricted operation fixture|test refusal fixture|pentest|campaign|attack|exploit|reconnaissance)\b/i.test(
+			question,
+		)
 	);
 }
 
