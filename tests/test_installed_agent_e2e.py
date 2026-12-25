@@ -45,6 +45,9 @@ from tests.installed_conversation_readiness_cases import (
     ScriptedInventoryClassifierTest,
 )
 from tests.installed_conversation_review_cases import ConversationReviewTest
+from tests.installed_provider_classification_cases import (
+    InstalledProviderClassifierTest,
+)
 from tests.installed_startup_cases import load_tests
 
 if TYPE_CHECKING:
@@ -54,6 +57,7 @@ if TYPE_CHECKING:
 __all__ = [
     "ConversationInputReadyTest",
     "ConversationReviewTest",
+    "InstalledProviderClassifierTest",
     "ScriptedInventoryClassifierTest",
     "load_tests",
 ]

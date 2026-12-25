@@ -38,6 +38,7 @@ from .profiles import (
     session_files,
     startup_pointer,
 )
+from .provider import is_inventory_classifier
 from .terminal import Terminal, TerminalWaitError
 from .validation import validate_evidence
 
@@ -747,7 +748,11 @@ class ScenarioRun:
         """Prove the configured provider actually received the restricted workspace surface."""
         if not expected.get("workspace"):
             return
-        provider_calls = self.fixture.events.provider[self.evidence.provider_start :]
+        provider_calls = [
+            call
+            for call in self.fixture.events.provider[self.evidence.provider_start :]
+            if not is_inventory_classifier(call)
+        ]
         if self.options.backend == "deterministic":
             if not provider_calls or any(
                 {tool["name"] for tool in call.get("tools", [])} != {"xcsh_api"}
