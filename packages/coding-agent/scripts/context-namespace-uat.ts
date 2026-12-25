@@ -32,6 +32,7 @@ const searchOnly = args.includes("--search-only");
 const consoleSearch = args.includes("--console-search");
 const startupTranscript = args.includes("--startup-transcript");
 const tenantOverviewOnly = args.includes("--tenant-overview");
+const captureOverview = args.includes("--capture-overview");
 const [output, ...positional] = args.filter(
 	arg =>
 		![
@@ -41,13 +42,19 @@ const [output, ...positional] = args.filter(
 			"--console-search",
 			"--startup-transcript",
 			"--tenant-overview",
+			"--capture-overview",
 		].includes(arg),
 );
 const executable = positional[0]?.startsWith("--") ? undefined : positional.shift();
 const variantArgs = positional;
-if (!output || (herdrMode && (!executable || process.env.HERDR_ENV !== "1")) || (narrow && !herdrMode))
+if (
+	!output ||
+	(herdrMode && (!executable || process.env.HERDR_ENV !== "1")) ||
+	(narrow && !herdrMode) ||
+	(captureOverview && (herdrMode || !tenantOverviewOnly))
+)
 	throw new Error(
-		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --startup-transcript | --tenant-overview] [--size SIZE --theme THEME --symbols SYMBOLS]",
+		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --startup-transcript | --tenant-overview] [--capture-overview] [--size SIZE --theme THEME --symbols SYMBOLS]",
 	);
 const variant = {
 	...parseTerminalUatVariant(variantArgs),
@@ -715,6 +722,19 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 async function runScenarios(fixture: Fixture, profile: Profile, contexts: string) {
 	let app = terminalSession(profile, []);
 	const { options, requests, objects, server } = fixture;
+	const captureView = async (name: string, columns: number, rows: number) => {
+		if (!captureOverview || !capture) return;
+		const colours =
+			variant.theme === "light"
+				? { foreground: "#242830", background: "#f6f7f9" }
+				: { foreground: "#e1e5ea", background: "#171b20" };
+		await capture.writeTerminalCapture(output, name, app.ansi().split("\n"), { columns, rows }, colours, {
+			kind: "actual-terminal-viewport",
+			synthetic: true,
+			theme: variant.theme,
+			checkoutRevision,
+		});
+	};
 	const modelFlags = ["--model-family", "litellm/openai"];
 	const openSession = (flags: string[], resume?: string[], useSessionDir = true) =>
 		terminalSession(profile, [...modelFlags, ...flags], resume, useSessionDir);
@@ -879,6 +899,29 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				app.send(enter);
 				await app.wait("127:default");
 				await overview(after, "operating");
+				if (captureOverview) {
+					await app.wait(
+						"settled direct overview",
+						frame =>
+							[
+								"Tenant Overview",
+								"Tenant identity",
+								"Network & storage",
+								"Password policy",
+								"Public IP Addresses",
+								"fixture-ip",
+								"Minimum length",
+							].every(label => frame.includes(label)) && !frame.includes("Loading"),
+					);
+					if (columns >= 96)
+						assert(
+							app
+								.screen()
+								.split("\n")
+								.some(line => /Tenant identity +Network & storage/.test(line)),
+						);
+					await captureView("tenant-overview-wide", columns, rows);
+				}
 				await list("operating", "operating-only");
 				await selectNamespace("operating-only");
 				await journal("operating", "operating-only");
@@ -1673,7 +1716,8 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					const col = lines[row]!.indexOf(marker) + 1;
 					app.send(`\x1b[<0;${col};${row + 1}M\x1b[<0;${col};${row + 1}m`);
 				};
-				const ready = (route: Route) => app.wait(`Tenant ID: ${route}-id`);
+				const ready = (route: Route) =>
+					app.wait(`Tenant ID for ${route}`, frame => new RegExp(`Tenant ID +${route}-id`).test(frame));
 				let after = requests.length;
 				await app.command("/tenant --operating");
 				await app.wait("Already using this tenant.");
@@ -1699,16 +1743,21 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				try {
 					await switchTenant("alpha", "alpha");
 					await ready("alpha");
-					await app.wait("Identity management settings: Access denied");
+					await app.wait("denied session security", frame =>
+						/Session & password security\s*\n\s*Access denied/.test(frame),
+					);
 					await app.wait("Public IP Addresses");
 					await app.wait("192.0.2.18");
-					assert(view().includes("Tenant settings: Loading"));
+					assert(/Login & credential limits\s*\n\s*Loading/.test(view()));
 					after = requests.length;
 					options.overviewMismatch = "bravo";
 					await switchTenant("bravo", "bravo");
 					await ready("bravo");
-					await app.wait("Tenant settings: Unavailable");
+					await app.wait("unavailable login options", frame =>
+						/Login & credential limits\s*\n\s*Unavailable/.test(frame),
+					);
 					await app.wait("Partial coverage.");
+					await captureView("tenant-overview-partial", 44, 52);
 					gate.resolve();
 					assert(!view().includes("alpha demo company"));
 					assert(!view().includes("different-tenant-id"));
@@ -1726,9 +1775,18 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("bravo demo company");
 				await app.wait("↗ shared/fixture-site");
 				assert.equal(view().split("Tenant Overview · bravo").length - 1, 1);
+				assert(view().indexOf("Tenant identity") < view().indexOf("Network & storage"));
+				assert(
+					!view()
+						.split("\n")
+						.some(line => /Tenant identity +Network & storage/.test(line)),
+				);
+				assert.equal(view().match(/Access denied/g)?.length, 1);
+				await captureView("tenant-overview-narrow", 44, 52);
 				app.send(expandTool);
 				await app.wait("Fixture IP JSON");
 				assert(!view().includes("fixture-private-value"));
+				await captureView("tenant-overview-row-json", 44, 52);
 				app.send(expandTool);
 				await app.wait("collapsed row", frame => !frame.includes("Fixture IP JSON"));
 				click(variant.symbols === "ascii" ? "+ fixture-ip" : "▸ fixture-ip");
@@ -1739,6 +1797,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				after = requests.length;
 				app.send("\x1b[108;4u", enter);
 				await app.wait("Fixture virtual site");
+				await captureView("tenant-overview-site-sidebar", 44, 52);
 				assert.equal(routeRequests(after, "bravo", virtualSitePath).length, 1);
 				app.send("\x18w");
 				await app.wait("↗ shared/fixture-site");

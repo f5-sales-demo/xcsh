@@ -175,7 +175,11 @@ export function namespaceFixture(cert: string, key: string) {
 						scim_enabled: false,
 						sso_enabled: true,
 						otp_enabled: false,
-						max_credentials_expiry: { max_api_token_expiry_days: 90 },
+						max_credentials_expiry: {
+							max_api_certificate_expiry_days: 90,
+							max_api_token_expiry_days: 90,
+							max_kube_config_expiry_days: 30,
+						},
 					});
 				}
 				if (path === `/api/config/tenants/${id}/summary`)
@@ -185,8 +189,20 @@ export function namespaceFixture(cert: string, key: string) {
 					return Response.json({
 						tenant_details: { display_name: "Operating demo" },
 						brute_force_detection_settings: { max_login_failures: 5 },
-						user_session_expiration: { idle_timeout: { hours: { duration: 2 } } },
-						password_policy: { minimum_length: 10 },
+						user_session_expiration: {
+							absolute_timeout: { hours: { duration: 24 } },
+							idle_timeout: { hours: { duration: 2 } },
+						},
+						password_policy: {
+							minimum_length: 10,
+							expire_password: 90,
+							digits: 1,
+							lowercase_characters: 1,
+							uppercase_characters: 1,
+							special_characters: 1,
+							not_recently_used: 4,
+							not_username: true,
+						},
 					});
 				}
 				if (path === TENANT_SUPPORT_ACCESS_PATH) return Response.json({ access_config: { disable: true } });

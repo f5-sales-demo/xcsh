@@ -18,7 +18,7 @@ import {
 } from "@f5-sales-demo/pi-tui";
 import { getImageDimensions } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { readBoundedFile } from "../../utils/bounded-file";
-import { getMarkdownTheme, theme } from "../theme/theme";
+import { getMarkdownTheme, highlightCode, theme } from "../theme/theme";
 import {
 	isReaderLink,
 	paintLinkDestination,
@@ -459,7 +459,10 @@ export class ArtifactReader implements Focusable {
 					}
 				});
 			} else {
-				const source = content.text.split("\n");
+				const preview = tab.target.kind === "preview";
+				const source =
+					preview && content.text.startsWith("{") ? highlightCode(content.text, "json") : content.text.split("\n");
+				if (preview) layout.lines.push(...wrapTextWithAnsi(theme.bold(tab.label), width), "");
 				const numbers = tab.target.kind === "file" && tab.target.range !== undefined;
 				const numberWidth = numbers && width > 12 ? String(source.length).length + 1 : 0;
 				for (const [index, line] of source.entries()) {
@@ -471,7 +474,7 @@ export class ArtifactReader implements Focusable {
 								: padding(numberWidth);
 						layout.rows.set(layout.lines.length, {
 							start: numberWidth,
-							text: part,
+							text: preview ? Bun.stripANSI(part) : part,
 							after: partIndex === parts.length - 1 ? "\n" : "",
 						});
 						layout.lines.push(prefix + part);

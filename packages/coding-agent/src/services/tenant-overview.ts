@@ -183,10 +183,11 @@ function supportFields(object: Fields): OverviewField[] {
 }
 
 function flowFields(object: Fields, secrets: readonly string[]): OverviewField[] {
-	const status = (value: unknown) =>
-		value === "AS_NONE"
-			? "Disabled"
-			: fieldText(value, secrets)?.replace(/^AS_/, "").toLowerCase().replaceAll("_", " ");
+	const status = (value: unknown) => {
+		if (value === "AS_NONE") return "Disabled";
+		const label = fieldText(value, secrets)?.replace(/^AS_/, "").toLowerCase().replaceAll("_", " ");
+		return label ? label[0]!.toUpperCase() + label.slice(1) : undefined;
+	};
 	return [
 		["Flow collection", status(object.result)],
 		["Flow anomaly detection", status(object.flow_anomaly_detection_result)],

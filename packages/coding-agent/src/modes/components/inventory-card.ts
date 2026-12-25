@@ -14,7 +14,7 @@ import {
 import { httpLoadBalancerFields } from "../../services/http-load-balancer-fields";
 import type { InventoryCard, InventoryQuery } from "../../services/http-load-balancer-inventory";
 import { originPoolOverrideFields } from "../../services/origin-pool-inventory";
-import { consoleLinkForeground, getSymbolTheme, theme } from "../theme/theme";
+import { consoleLinkForeground, getSymbolTheme, highlightCode, theme } from "../theme/theme";
 
 function inventoryTitle(card: InventoryCard): string {
 	return card.breadcrumbs.join(" › ") || card.title;
@@ -184,7 +184,11 @@ export class InventoryCardComponent implements Component {
 		if (card.view === "details") {
 			for (const line of fullRows(card)) wrap(line);
 		} else if (card.rows.length) {
-			const tableTheme: TableTheme = { symbols: getSymbolTheme().table, bold: text => theme.bold(text) };
+			const tableTheme: TableTheme = {
+				symbols: getSymbolTheme().table,
+				bold: text => theme.bold(text),
+				border: this.options?.keepColumns ? text => theme.fg("muted", text) : undefined,
+			};
 			const grouped =
 				query.namespaceScope === "all" &&
 				(!query.routeId || consoleInventoryRoute(query.routeId)?.scope.kind === "namespace");
@@ -192,7 +196,7 @@ export class InventoryCardComponent implements Component {
 			const columns = tableColumns(query.columns).filter(({ id }) => showNamespaceColumn || !isNamespaceColumn(id));
 			const groups = grouped ? rowsByNamespace(card) : [["", card.rows.map((_, index) => index)] as const];
 			for (const [namespace, rows] of groups) {
-				lines.push("");
+				if (!this.options?.keepColumns || grouped) lines.push("");
 				if (grouped) {
 					const link = consoleInventoryNamespaceLink(card.link, namespace);
 					lines.push(...renderHeading(namespace || "Namespace unavailable", width, link), "");
@@ -240,7 +244,8 @@ export class InventoryCardComponent implements Component {
 		for (const [row, disclosure] of disclosures.entries()) {
 			if (!disclosure?.expanded) continue;
 			const configuration = card.rowConfigurations?.[rows[row]!];
-			details.set(row, JSON.stringify(configuration, null, 2).split("\n"));
+			const json = JSON.stringify(configuration, null, 2);
+			details.set(row, this.options?.keepColumns ? highlightCode(json, "json") : json.split("\n"));
 		}
 		const detailEndRows = new Map<number, number>();
 		const table = renderTable(
@@ -250,7 +255,8 @@ export class InventoryCardComponent implements Component {
 					const text = value(tableCell(card.rows[rowIndex], column) ?? "");
 					const disclosure = disclosures[tableRow];
 					if (index === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
-					if (actions[tableRow]?.column === column.id) return theme.fg("accent", `${actionMarker} ${text}`);
+					if (actions[tableRow]?.column === column.id)
+						return `${consoleLinkForeground()}${actionMarker} ${text}\x1b[39m`;
 					return column.timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;
 				}),
 			),
