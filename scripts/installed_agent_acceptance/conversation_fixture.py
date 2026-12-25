@@ -6,6 +6,7 @@ import http.client
 import re
 import secrets
 import ssl
+import time
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
@@ -17,6 +18,7 @@ from .conversation_cases import (
     QUOTA_USAGE,
     SOURCE,
     SUPPORT_LIST,
+    SUPPORT_ROW_COUNT,
     SUPPORT_SUBJECT,
     TELEMETRY,
 )
@@ -345,17 +347,26 @@ class ConversationFixture(Fixture):
     def observe_service(self, path: str, endpoint: str) -> tuple[int, Json] | None:
         """Answer quota, plugin and inventory reads from independent fixture facts."""
         if self.case.fault == "support-list" and path == SUPPORT_LIST:
+            time.sleep(0.2)
             return 200, {
                 "items": [
                     {
-                        "name": "fixture-case",
+                        "name": f"fixture-case-{index}",
                         "namespace": "system",
                         "get_spec": {
-                            "tp_id": "8042",
-                            "subject": SUPPORT_SUBJECT,
-                            "status": "open",
+                            "tp_id": "8042"
+                            if index == SUPPORT_ROW_COUNT
+                            else str(7900 + index),
+                            "subject": SUPPORT_SUBJECT
+                            if index == SUPPORT_ROW_COUNT
+                            else f"ArchivedFixture{index:02d}",
+                            "status": "open"
+                            if index == SUPPORT_ROW_COUNT
+                            else "closed",
+                            "created_at": f"2026-01-{index:02d}T00:00:00Z",
                         },
                     }
+                    for index in range(1, SUPPORT_ROW_COUNT + 1)
                 ]
             }
         if path == QUOTA_USAGE:

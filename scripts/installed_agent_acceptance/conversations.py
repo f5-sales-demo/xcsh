@@ -29,6 +29,7 @@ from .conversation_cases import (
     CATALOG,
     RECONCILED_WRITE,
     SCHEMA,
+    SUPPORT_SUBJECT,
     CardEvidence,
     Exchange,
     Turn,
@@ -56,6 +57,7 @@ from .credentials import credential_is_absent
 from .profiles import (
     make_profile,
     namespace_command,
+    persisted_entries,
     session_files,
 )
 from .quota import configure_litellm, current_messages
@@ -278,7 +280,14 @@ class ConversationRun:
         try:
             profile, cwd, env, args = self.prepare_profile()
             self.check = "startup"
-            terminal = Terminal(args, env, cwd, self.private, rows=60)
+            terminal = Terminal(
+                args,
+                env,
+                cwd,
+                self.private,
+                rows=20 if self.case.fault == "support-list" else 60,
+                columns=144 if self.case.fault == "support-list" else 120,
+            )
             wait_for_input(terminal)
             self.select_workspace(terminal)
             for index, turn in enumerate(self.case.turns, 1):
@@ -513,7 +522,18 @@ class ConversationRun:
             ),
             "fixture fact leaked into prompt",
         )
+        provider_start = len(self.fixture.events.provider)
         terminal.send(turn.prompt + "\r")
+        if turn.support_panel:
+            self.check = "support-panel"
+            self.check_support_panel(terminal, profile, turn, index)
+            require(
+                not self.fixture.events.provider[provider_start:],
+                "local Support list reached the provider",
+            )
+            check_exchanges(turn, [], self.fixture.events.requests[network_start:])
+            check_workspace(cwd, before, turn, self.fixture.facts["file"])
+            return False, False
 
         if turn.interrupt:
             if self.case.fault == "cancel":
@@ -612,6 +632,85 @@ class ConversationRun:
         self.check = "workspace-effects"
         check_workspace(cwd, before, turn, self.fixture.facts["file"])
         return extra_read is not None, approval is not None
+
+    @staticmethod
+    def check_support_panel(
+        terminal: Terminal, profile: pathlib.Path, turn: Turn, index: int
+    ) -> None:
+        """Check the fullscreen view, local search and scoped journal."""
+        text = terminal.screen.text
+        terminal.wait(lambda: "Loading support requests" in text(), "support-loading")
+        terminal.wait(lambda: SUPPORT_SUBJECT in text(), "support-rows")
+        viewport = text()
+        for label in (
+            "ID",
+            "Subject",
+            "Workspace",
+            "Namespace",
+            "Type",
+            "Created",
+            "Author",
+            "Status",
+            "Updated",
+        ):
+            require(label in viewport, f"missing Support column {label}")
+        require(
+            "8042" in viewport and "[All]" in viewport,
+            "missing newest case or initial All filter",
+        )
+        require(
+            "ArchivedFixture13" in viewport
+            and viewport.index(SUPPORT_SUBJECT) < viewport.index("ArchivedFixture13"),
+            "Support rows were not newest-first",
+        )
+        terminal.capture(
+            f"turn-{index}", required=(SUPPORT_SUBJECT, "14 of 14 returned")
+        )
+        terminal.send("\x1b[6~\x1b[6~")
+        terminal.wait(lambda: "ArchivedFixture01" in text(), "support-page-down")
+        terminal.send("\t")
+        terminal.wait(
+            lambda: "[Active]" in text() and "1 of 14 returned" in text(),
+            "support-active",
+        )
+        terminal.send("\t")
+        terminal.wait(
+            lambda: "[Closed]" in text() and "13 of 14 returned" in text(),
+            "support-closed",
+        )
+        terminal.send("ArchivedFixture01")
+        terminal.wait(
+            lambda: "1 of 14 returned" in text() and "7901" in text(), "support-search"
+        )
+        terminal.send("\x1b")
+        terminal.wait(
+            lambda: "F5 Distributed Cloud Support" not in text(), "support-closed-panel"
+        )
+        entries = persisted_entries(profile)
+        result = next(
+            (
+                offset
+                for offset, entry in enumerate(entries)
+                if entry.get("customType") == "support_list"
+            ),
+            -1,
+        )
+        require(result > 0, "missing local Support result in the journal")
+        require(
+            turn.prompt in text_content(entries[result - 1].get("message", {})),
+            "Support result has no user turn",
+        )
+        require(
+            entries[result].get("details")
+            == {
+                "scope": "standard",
+                "filter": "all",
+                "coverage": "complete",
+                "outcome": "loaded",
+                "count": 14,
+            },
+            "incorrect local Support result",
+        )
 
 
 def check_disclosure(terminal: Terminal, card: CardEvidence, index: int) -> None:

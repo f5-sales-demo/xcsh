@@ -19,6 +19,7 @@ INVENTORY_ROUTE = "/api/config/namespaces/{namespace}/http_loadbalancers"
 QUOTA_USAGE = "/api/web/namespaces/system/quota/usage"
 SUPPORT_LIST = "/api/web/namespaces/system/customer_supports?report_fields=spec"
 SUPPORT_SUBJECT = "FixtureCase"
+SUPPORT_ROW_COUNT = 14
 SETTINGS = {
     "http_health_check": {"path": "/ready", "use_origin_server_name": {}},
     "interval": 17,
@@ -85,6 +86,7 @@ class Turn:
     control: str = ""
     files: dict[str, str | None] = field(default_factory=dict)
     interrupt: bool = False
+    support_panel: bool = False
 
     @property
     def prepared_tool(self) -> str:
@@ -191,20 +193,9 @@ CASES = {
         "inspection",
         (
             Turn(
-                "Show me the most recent support tickets.",
-                (
-                    Call(
-                        "xcsh_support",
-                        {"action": "list", "scope": "standard", "filter": "all"},
-                        rf"Case 8042 · {SUPPORT_SUBJECT}",
-                    ),
-                ),
-                (Exchange("GET", SUPPORT_LIST, 200),),
-                card=CardEvidence(
-                    "standard · all · 1 returned",
-                    ("8042", SUPPORT_SUBJECT),
-                    prepared_tool="xcsh_support",
-                ),
+                "Show me the most recent support cases.",
+                exchanges=(Exchange("GET", SUPPORT_LIST, 200),),
+                support_panel=True,
             ),
         ),
         fault="support-list",
