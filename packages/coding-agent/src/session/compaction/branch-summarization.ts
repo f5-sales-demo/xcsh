@@ -17,7 +17,7 @@ import {
 	createCustomMessage,
 } from "../../session/messages";
 import type { ReadonlySessionManager, SessionEntry } from "../../session/session-manager";
-import { estimateTokens } from "./compaction";
+import { estimateTokens, summaryOutputBudget } from "./compaction";
 import {
 	computeFileLists,
 	createFileOps,
@@ -265,7 +265,7 @@ export async function generateBranchSummary(
 
 	// Token budget = context window minus reserved space for prompt + response
 	const contextWindow = getModelEffectiveContextWindow(model) || 128000;
-	const tokenBudget = contextWindow - reserveTokens;
+	const tokenBudget = contextWindow - Math.min(reserveTokens, Math.floor(contextWindow / 2));
 
 	const { messages, fileOps } = prepareBranchEntries(entries, tokenBudget);
 
@@ -295,7 +295,7 @@ export async function generateBranchSummary(
 	const response = await completeSimple(
 		model,
 		{ systemPrompt: SUMMARIZATION_SYSTEM_PROMPT, messages: summarizationMessages },
-		{ apiKey, project, signal, maxTokens: 2048 },
+		{ apiKey, project, signal, maxTokens: summaryOutputBudget(model, promptText, 2048) },
 	);
 
 	// Check if aborted or errored

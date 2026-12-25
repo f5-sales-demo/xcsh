@@ -68,6 +68,7 @@ import type { ContextService } from "../services/xcsh-context";
 import { isIamToolReport } from "../services/xcsh-iam";
 import { coordinateSessionTitle } from "../utils/title-generator";
 import { resolveAnthropicSessionControls } from "./anthropic-controls";
+import { answerOutputReserve, distinctModelRoutes, estimateContextInput, requestFits } from "./context-budget";
 import {
 	findInventoryCard,
 	inventoryAnalysis,
@@ -116,10 +117,12 @@ import {
 	type AgentPromptOptions,
 	type AgentState,
 	type AgentTool,
+	type ContextCapacityPolicy,
 	ThinkingLevel,
 } from "@f5-sales-demo/pi-agent-core";
 import type {
 	AssistantMessage,
+	Context,
 	Effort,
 	ImageContent,
 	Message,
@@ -198,7 +201,7 @@ import type {
 	TurnStartEvent,
 	UserPromptKind,
 } from "../extensibility/extensions";
-import type { CompactOptions, ContextUsage } from "../extensibility/extensions/types";
+import type { CompactOptions, ContextRouteUsage, ContextUsage } from "../extensibility/extensions/types";
 import { ExtensionToolWrapper, wrapRegisteredTools } from "../extensibility/extensions/wrapper";
 import type { HookCommandContext } from "../extensibility/hooks/types";
 import type { Skill, SkillWarning } from "../extensibility/skills";
@@ -321,6 +324,7 @@ import { ToolError } from "../tools/tool-errors";
 import { clampTimeout } from "../tools/tool-timeouts";
 import { guidanceExecutionScope, XC_GUIDANCE_NAME } from "../tools/xc-configuration-guidance";
 import { kPrepareOriginPoolPortReview, type XcshApiTool } from "../tools/xcsh-api";
+import { kPrepareLatestSupportReply, type XcshSupportTool } from "../tools/xcsh-support";
 import { parseCommandArgs } from "../utils/command-args";
 import { type EditMode, resolveEditMode } from "../utils/edit-mode";
 import { resolveFileDisplayMode } from "../utils/file-display-mode";
@@ -328,14 +332,15 @@ import { extractFileMentions, generateFileMentionMessages } from "../utils/file-
 import { buildNamedToolChoice } from "../utils/tool-choice";
 import type { ModelResolutionSource } from "./active-model";
 import {
+	type CompactionPreparation,
 	type CompactionResult,
+	type CompactionSettings,
 	calculateContextTokens,
-	calculatePromptTokens,
 	collectEntriesForBranchSummary,
 	compact,
-	estimateTokens,
 	generateBranchSummary,
 	prepareCompaction,
+	type SummaryOptions,
 	shouldCompact,
 } from "./compaction";
 import { DEFAULT_PRUNE_CONFIG, pruneToolOutputs } from "./compaction/pruning";
@@ -360,12 +365,13 @@ import type {
 	NewSessionOptions,
 	SessionBranchPreview,
 	SessionContext,
+	SessionEntry,
 	SessionForkPreview,
 	SessionInfo,
 	SessionManager,
 	SessionNewPreview,
 } from "./session-manager";
-import { getLatestCompactionEntry, type SessionToolExecution } from "./session-manager";
+import { buildSessionContext, getLatestCompactionEntry, type SessionToolExecution } from "./session-manager";
 import { type SessionTransitionListener, type SessionTransitionScope, SessionTransitions } from "./session-transitions";
 import { ToolChoiceQueue } from "./tool-choice-queue";
 import { TurnPhaseController, type TurnPhaseEvent } from "./turn-phase";
@@ -1086,6 +1092,7 @@ export class AgentSession {
 		this.#resolveToolPolicyForModel = config.resolveToolPolicyForModel;
 		this.#contextProfileCollector =
 			config.contextProfileCollector ?? new ContextProfileCollector(this.settings.get("context.loadingMode"));
+		this.agent.setContextCapacityPolicy?.(() => (this.#activeModelFamily() ? this.#contextCapacity : undefined));
 		this.agent.setRecoveryOptionsProvider?.(() => ({
 			...this.settings.getGroup("retry"),
 			scope: this.#taskDepth > 0 ? "internal" : "sampling",
@@ -5714,12 +5721,31 @@ export class AgentSession {
 					: undefined;
 			const tlsStatus =
 				humanQuestion && !options?.beforeAdmission && prepareTlsAuditStatus(humanQuestion, branch, reviewScope);
-			if (tlsStatus) {
+			const supportReplyTool =
+				humanQuestion &&
+				!options?.beforeAdmission &&
+				!options?.prependMessages?.length &&
+				!this.#planModeState?.enabled &&
+				this.getActiveToolNames().includes("xcsh_support")
+					? (this.getPreparedTool("xcsh_support") as
+							| (AgentTool & Partial<Pick<XcshSupportTool, typeof kPrepareLatestSupportReply>>)
+							| undefined)
+					: undefined;
+			const supportReply = humanQuestion && supportReplyTool?.[kPrepareLatestSupportReply]?.(humanQuestion);
+			const directResponse = tlsStatus
+				? () => ({ text: tlsStatus, preparedAnswerFor: TLS_AUDIT_STATUS })
+				: supportReply
+					? () => ({ text: supportReply(), preparedAnswerFor: "xcsh_support" })
+					: undefined;
+			if (directResponse) {
 				if (options?.signal?.aborted) return;
-				this.#tlsReviewTurnId = phaseTurnId;
+				if (tlsStatus) this.#tlsReviewTurnId = phaseTurnId;
 				await this.#promptAgentWithIdleRetry(
 					[message],
-					{ preparedResponse: () => ({ text: tlsStatus, preparedAnswerFor: TLS_AUDIT_STATUS }) },
+					{
+						signal: options?.signal,
+						preparedResponse: directResponse,
+					},
 					() => {
 						if (!this.#isPromptCurrent(generation)) throw new Error("TLS audit status was superseded.");
 						options?.signal?.throwIfAborted();
@@ -5851,7 +5877,7 @@ export class AgentSession {
 							result.message.content || inventoryCard(result.message.details)
 								? [message, result.message]
 								: [message],
-							{ preparedAnalysis: result.analysis },
+							{ signal, preparedAnalysis: result.analysis },
 						);
 						if (current() && !inventoryCard(result.message.details))
 							this.sessionManager.appendCustomEntry("xcsh_inventory_analysis_turn", {});
@@ -5921,10 +5947,7 @@ export class AgentSession {
 							: holmesAnswerTier(holmes?.plan.recipe, expandedText, hasImages);
 				const preferred = planMode && tier === "frontier" ? committed.plan : committed.models[tier];
 				const current = () => this.#isPromptCurrent(generation) && !options?.signal?.aborted;
-				const estimate = definition?.checkContextCapacity ? this.#estimateContextTokens().tokens : 0;
-				const eligible = (model: Model) =>
-					(!hasImages || model.input.includes("image")) &&
-					(!estimate || estimate + Math.min(model.maxTokens, 8192) <= getModelEffectiveContextWindow(model));
+				const eligible = (model: Model) => !hasImages || model.input.includes("image");
 				const selected = await this.#selectHolmesAnswer(
 					preferred,
 					committed.models.balanced,
@@ -6217,6 +6240,7 @@ export class AgentSession {
 				preparedResponse ||
 				tlsReview ||
 				preparedCallsOnChat ||
+				options?.signal ||
 				options?.toolChoice ||
 				options?.serverTools ||
 				options?.responseMedia?.length
@@ -6224,6 +6248,7 @@ export class AgentSession {
 							preparedResponse,
 							preparedAnalysis: tlsReview,
 							preparedCallsOnChat,
+							signal: options?.signal,
 							toolChoice: options?.toolChoice,
 							serverTools: options?.serverTools,
 							responseMedia: options?.responseMedia,
@@ -7768,6 +7793,79 @@ export class AgentSession {
 		}
 	}
 
+	#inlineCompactionTurnId?: number;
+	#preparedContextUsage?: { messages: AgentMessage[]; context: Context };
+
+	readonly #contextCapacity: ContextCapacityPolicy = {
+		fits: (model, context, options) => {
+			this.#preparedContextUsage = { messages: this.messages, context };
+			return requestFits(context, model, options);
+		},
+		recover: async ({ model, context, options, allowCompaction, rejected }) => {
+			const signal = options.signal;
+			const family = this.#activeModelFamily();
+			const generation = this.#promptGeneration;
+			const current = () =>
+				!signal?.aborted && this.#isPromptCurrent(generation) && this.#activeModelFamily() === family;
+			if (!family || !current()) return;
+			const leaf = this.sessionManager.getLeafId();
+			let messages: AgentMessage[] | undefined;
+			if (allowCompaction && !this.#autoCompactionAbortController) {
+				this.#inlineCompactionTurnId = this.#turnPhase.current.turnId;
+				await this.#runAutoCompaction("overflow", true, false, { model, context, options });
+				if (!current()) return;
+				if (leaf !== this.sessionManager.getLeafId()) {
+					messages = this.messages;
+					context = { ...context, messages: await this.convertMessagesToLlm(messages, signal) };
+					if (requestFits(context, model, options)) {
+						return { model, reasoning: this.agent.state.thinkingLevel, messages };
+					}
+				}
+			}
+			const hasImages = context.messages.some(
+				message => Array.isArray(message.content) && message.content.some(part => part.type === "image"),
+			);
+			const committed = resolveCommittedFamily(this.#modelRegistry, family);
+			if (!committed) return;
+			const alternatives = this.#answerRoutes(hasImages);
+			for (const candidate of alternatives) {
+				if (
+					rejected.some(route => this.#sameAnswerRoute(route, candidate)) ||
+					!this.#canCarryAnswerRequest(candidate, model, context, options) ||
+					!requestFits(context, candidate, options)
+				)
+					continue;
+				const authorized = await this.#getRequestApiKey(candidate).catch(() => undefined);
+				if (!current()) return;
+				if (!authorized) continue;
+				const tier = this.#sameAnswerRoute(candidate, committed.models.balanced)
+					? "balanced"
+					: this.#sameAnswerRoute(candidate, committed.models.utility)
+						? "utility"
+						: "frontier";
+				await this.#useHolmesModel(candidate, tier, current);
+				if (!current()) return;
+				this.sessionManager.appendCustomEntry("holmes_context_fallback", {
+					from: modelSelector(model),
+					to: modelSelector(candidate),
+					tier,
+				});
+				return { model: candidate, reasoning: this.agent.state.thinkingLevel, messages };
+			}
+		},
+	};
+
+	#canCarryAnswerRequest(candidate: Model, original: Model, context: Context, options: SimpleStreamOptions): boolean {
+		return (
+			!(context.tools?.length && candidate.litellmAudit?.capability === "chat") &&
+			(!options.responseMedia?.length || candidate.api === original.api)
+		);
+	}
+
+	#sameAnswerRoute(a: Model, b: Model): boolean {
+		return modelsAreEqual(a, b) && a.api === b.api && a.baseUrl === b.baseUrl;
+	}
+
 	async #selectHolmesAnswer(
 		preferred: Model,
 		balanced: Model,
@@ -8112,15 +8210,12 @@ export class AgentSession {
 			}
 
 			const compactionSettings = this.settings.getGroup("compaction");
-			const compactionModel = this.model;
-			const { apiKey, project } = await this.#getRequestAuthorization(compactionModel);
-			if (!apiKey) {
-				throw new Error(`No API key for ${compactionModel.provider}`);
-			}
-
 			const pathEntries = this.sessionManager.getBranch();
-
-			const preparation = prepareCompaction(pathEntries, compactionSettings);
+			const leaf = this.sessionManager.getLeafId();
+			const preparation = prepareCompaction(
+				pathEntries,
+				this.#compactionSettingsForAnswer(compactionSettings, this.#compactionAnswerModel()),
+			);
 			if (!preparation) {
 				// Check why we can't compact
 				const lastEntry = pathEntries[pathEntries.length - 1];
@@ -8183,20 +8278,12 @@ export class AgentSession {
 				details = hookCompaction.details;
 				preserveData ??= hookCompaction.preserveData;
 			} else {
-				// Generate compaction result
-				const result = await compact(
+				const result = await this.#summarizeCompaction(
 					preparation,
-					compactionModel,
-					apiKey,
 					customInstructions,
 					this.#compactionAbortController.signal,
-					{
-						project,
-						promptOverride: hookPrompt,
-						extraContext: hookContext,
-						remoteInstructions: this.#baseSystemPrompt,
-						protectProviderText: this.#obfuscator ? text => this.#obfuscator!.obfuscate(text) : undefined,
-					},
+					{ promptOverride: hookPrompt, extraContext: hookContext },
+					false,
 				);
 				summary = result.summary;
 				shortSummary = result.shortSummary;
@@ -8209,6 +8296,8 @@ export class AgentSession {
 			if (this.#compactionAbortController.signal.aborted) {
 				throw new Error("Compaction cancelled");
 			}
+
+			this.#assertCompactionResult(summary, firstKeptEntryId, leaf, pathEntries);
 
 			this.sessionManager.appendCompaction(
 				summary,
@@ -8369,20 +8458,9 @@ export class AgentSession {
 			if (event.type === "agent_end") {
 				unsubscribe?.();
 				handoffSignal.removeEventListener("abort", onCompletionAbort);
-				// Extract text from the last assistant message
-				const messages = this.agent.state.messages;
-				for (let i = messages.length - 1; i >= 0; i--) {
-					const msg = messages[i];
-					if (msg.role === "assistant") {
-						const content = (msg as AssistantMessage).content;
-						const textParts = content
-							.filter((c): c is { type: "text"; text: string } => c.type === "text")
-							.map(c => c.text);
-						if (textParts.length > 0) {
-							handoffText = textParts.join("\n");
-							break;
-						}
-					}
+				const message = event.messages.findLast(message => message.role === "assistant");
+				if (message && message.stopReason !== "error" && message.stopReason !== "aborted") {
+					handoffText = message.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
 				}
 				resolveCompletion();
 			}
@@ -8396,14 +8474,17 @@ export class AgentSession {
 			this.#promptInFlightCount++;
 			try {
 				this.agent.setSystemPrompt(this.#baseSystemPrompt);
-				await this.#promptAgentWithIdleRetry([
-					{
-						role: "developer",
-						content: [{ type: "text", text: handoffPrompt }],
-						attribution: "agent",
-						timestamp: Date.now(),
-					},
-				]);
+				await this.#promptAgentWithIdleRetry(
+					[
+						{
+							role: "developer",
+							content: [{ type: "text", text: handoffPrompt }],
+							attribution: "agent",
+							timestamp: Date.now(),
+						},
+					],
+					{ signal: handoffSignal },
+				);
 			} finally {
 				this.#promptInFlightCount = Math.max(0, this.#promptInFlightCount - 1);
 				const selection = this.#settleModelSelectionWhenIdle();
@@ -8540,7 +8621,12 @@ export class AgentSession {
 		const compactionEntry = getLatestCompactionEntry(this.sessionManager.getBranch());
 		const errorIsFromBeforeCompaction =
 			compactionEntry !== null && assistantMessage.timestamp < new Date(compactionEntry.timestamp).getTime();
-		if (sameModel && !errorIsFromBeforeCompaction && isContextOverflow(assistantMessage, contextWindow)) {
+		if (
+			!this.#activeModelFamily() &&
+			sameModel &&
+			!errorIsFromBeforeCompaction &&
+			isContextOverflow(assistantMessage, contextWindow)
+		) {
 			// Remove the error message from agent state (it IS saved to session for history,
 			// but we don't want it in context for the retry)
 			const messages = this.agent.state.messages;
@@ -8570,6 +8656,26 @@ export class AgentSession {
 		// Skip if this was an error (non-overflow errors don't have usage data)
 		if (assistantMessage.stopReason === "error") return;
 		const pruneResult = await this.#pruneToolOutputs();
+		if (this.#activeModelFamily()) {
+			if (this.#inlineCompactionTurnId === this.#turnPhase.current.turnId) return;
+			const usage = this.getContextUsage();
+			const models = this.#answerRoutes(false);
+			if (
+				usage?.routes?.some(route =>
+					shouldCompact(
+						route.tokens,
+						route.contextWindow,
+						compactionSettings,
+						models.find(
+							model => model.provider === route.provider && model.id === route.model && model.api === route.api,
+						)?.autoCompactTokenLimit,
+					),
+				)
+			) {
+				await this.#runAutoCompaction("threshold", false);
+			}
+			return;
+		}
 		let contextTokens = calculateContextTokens(assistantMessage.usage);
 		if (pruneResult) {
 			contextTokens = Math.max(0, contextTokens - pruneResult.tokensSaved);
@@ -8963,7 +9069,17 @@ export class AgentSession {
 		});
 	}
 
-	#getCompactionModelCandidates(availableModels: Model[]): Model[] {
+	#getCompactionModelCandidates(auto: boolean): Model[] {
+		const family = this.#activeModelFamily();
+		if (family) {
+			const routes = resolveCommittedFamily(this.#modelRegistry, family);
+			return routes
+				? distinctModelRoutes([routes.models.balanced, routes.models.frontier, routes.models.utility, routes.plan])
+				: [];
+		}
+		if (this.#requireModelFamily) return [];
+		if (!auto) return this.model ? [this.model] : [];
+		const availableModels = this.#modelRegistry.getAvailable();
 		const candidates: Model[] = [];
 		const seen = new Set<string>();
 
@@ -8980,14 +9096,7 @@ export class AgentSession {
 			addCandidate(this.#resolveRoleModelFull(role, availableModels, currentModel).model);
 		}
 
-		const family = this.#activeModelFamily();
-		const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
-		const candidatesByCapacity = this.#requireModelFamily
-			? committed
-				? [...Object.values(committed.models), committed.plan]
-				: []
-			: availableModels;
-		const sortedByContext = candidatesByCapacity.sort(
+		const sortedByContext = [...availableModels].sort(
 			(a, b) => getModelEffectiveContextWindow(b) - getModelEffectiveContextWindow(a),
 		);
 		for (const model of sortedByContext) {
@@ -9000,6 +9109,96 @@ export class AgentSession {
 		return candidates;
 	}
 
+	#compactionAnswerModel(): Model | undefined {
+		const limiting = this.getContextUsage()?.limitingRoute;
+		return (
+			this.#answerRoutes(false).find(
+				model => model.id === limiting?.model && model.provider === limiting.provider && model.api === limiting.api,
+			) ?? this.model
+		);
+	}
+
+	#compactionSettingsForAnswer(settings: CompactionSettings, model?: Model, context?: Context): CompactionSettings {
+		if (!model || !this.#activeModelFamily()) return settings;
+		const window = getModelEffectiveContextWindow(model);
+		if (window <= 0) return settings;
+		const overhead = estimateContextInput(
+			context
+				? { ...context, messages: [] }
+				: { systemPrompt: this.agent.state.systemPrompt, tools: this.agent.state.tools, messages: [] },
+			model,
+		);
+		const available = Math.max(0, window - overhead - answerOutputReserve(model));
+		return {
+			...settings,
+			keepRecentTokens: Math.min(settings.keepRecentTokens, Math.max(1, Math.floor(available * 0.6))),
+		};
+	}
+
+	#assertCompactionResult(
+		summary: string,
+		firstKeptEntryId: string,
+		leaf: string | null,
+		pathEntries: SessionEntry[],
+	): void {
+		if (this.sessionManager.getLeafId() !== leaf) throw new Error("The session changed during compaction.");
+		if (!summary.trim() || !pathEntries.some(entry => entry.id === firstKeptEntryId)) {
+			throw new Error("Compaction returned an invalid summary or retained history boundary.");
+		}
+	}
+
+	async #summarizeCompaction(
+		preparation: CompactionPreparation,
+		instructions: string | undefined,
+		signal: AbortSignal,
+		options: SummaryOptions,
+		auto: boolean,
+	): Promise<CompactionResult> {
+		return this.#withSummaryModel(signal, auto, (model, auth) =>
+			compact(preparation, model, auth.apiKey, instructions, signal, {
+				...options,
+				project: auth.project,
+				remoteInstructions: this.#baseSystemPrompt,
+				initiatorOverride: auto ? "agent" : undefined,
+				protectProviderText: this.#obfuscator?.hasSecrets() ? text => this.#obfuscator!.obfuscate(text) : undefined,
+			}),
+		);
+	}
+
+	async #withSummaryModel<T>(
+		signal: AbortSignal,
+		auto: boolean,
+		summarize: (model: Model, auth: { apiKey: string; project?: string }) => Promise<T>,
+	): Promise<T> {
+		const candidates = this.#getCompactionModelCandidates(auto);
+		const retry = this.settings.getGroup("retry");
+		let lastError: unknown;
+		for (const [index, model] of candidates.entries()) {
+			signal.throwIfAborted();
+			const auth = await this.#getRequestAuthorization(model).catch(() => undefined);
+			if (!auth?.apiKey) continue;
+
+			for (let attempt = 0; ; attempt++) {
+				signal.throwIfAborted();
+				try {
+					return await summarize(model, { apiKey: auth.apiKey, project: auth.project });
+				} catch (error) {
+					signal.throwIfAborted();
+					lastError = error;
+					const message = error instanceof Error ? error.message : String(error);
+					if (!auto || !retry.enabled || attempt >= retry.maxRetries) break;
+					const retryAfter = this.#parseRetryAfterMsFromError(message);
+					if (retryAfter === undefined && !this.#isTransientErrorMessage(message) && !isUsageLimitError(message))
+						break;
+					const delay = Math.max(retry.baseDelayMs * 2 ** attempt, retryAfter ?? 0);
+					if (delay > 30_000 && index + 1 < candidates.length) break;
+					await abortableSleep(delay, signal);
+				}
+			}
+		}
+		throw lastError ?? new Error("No authorized summarization route is available. Review /model.");
+	}
+
 	/**
 	 * Internal: Run auto-compaction with events.
 	 */
@@ -9007,6 +9206,7 @@ export class AgentSession {
 		reason: "overflow" | "threshold" | "idle",
 		willRetry: boolean,
 		deferred = false,
+		inline?: { model: Model; context: Context; options: SimpleStreamOptions },
 	): Promise<void> {
 		const compactionSettings = this.settings.getGroup("compaction");
 		if (compactionSettings.strategy === "off") return;
@@ -9026,14 +9226,18 @@ export class AgentSession {
 
 		let action: "context-full" | "handoff" =
 			compactionSettings.strategy === "handoff" && reason !== "overflow" ? "handoff" : "context-full";
-		await this.#emitSessionEvent({ type: "auto_compaction_start", reason, action });
-		// Abort any older auto-compaction before installing this run's controller.
+		// Install the cancellation handle before announcing the run.
 		this.#autoCompactionAbortController?.abort();
 		const autoCompactionAbortController = new AbortController();
 		this.#autoCompactionAbortController = autoCompactionAbortController;
-		const autoCompactionSignal = autoCompactionAbortController.signal;
+		const sourceSignal = inline?.options.signal;
+		const autoCompactionSignal = sourceSignal
+			? AbortSignal.any([sourceSignal, autoCompactionAbortController.signal])
+			: autoCompactionAbortController.signal;
 
 		try {
+			await this.#emitSessionEvent({ type: "auto_compaction_start", reason, action });
+			autoCompactionSignal.throwIfAborted();
 			if (compactionSettings.strategy === "handoff" && reason !== "overflow") {
 				const handoffFocus = AUTO_HANDOFF_THRESHOLD_FOCUS;
 				const handoffResult = await this.handoff(handoffFocus, {
@@ -9081,22 +9285,14 @@ export class AgentSession {
 				return;
 			}
 
-			const availableModels = this.#modelRegistry.getAvailable();
-			if (availableModels.length === 0) {
-				await this.#emitSessionEvent({
-					type: "auto_compaction_end",
-					action,
-					result: undefined,
-					aborted: false,
-					willRetry: false,
-					skipped: true,
-				});
-				return;
-			}
-
 			const pathEntries = this.sessionManager.getBranch();
+			const leaf = this.sessionManager.getLeafId();
 
-			const preparation = prepareCompaction(pathEntries, compactionSettings);
+			const answer = inline?.model ?? this.#compactionAnswerModel();
+			const settings = this.#compactionSettingsForAnswer(compactionSettings, answer, inline?.context);
+			const preparation = prepareCompaction(pathEntries, settings, {
+				keepActiveTurn: !!inline,
+			});
 			if (!preparation) {
 				await this.#emitSessionEvent({
 					type: "auto_compaction_end",
@@ -9106,7 +9302,7 @@ export class AgentSession {
 					willRetry: false,
 					skipped: true,
 				});
-				if (!willRetry && this.agent.hasQueuedMessages()) {
+				if (!inline && !willRetry && this.agent.hasQueuedMessages()) {
 					this.#scheduleAgentContinue({
 						delayMs: 100,
 						generation,
@@ -9176,99 +9372,13 @@ export class AgentSession {
 				details = hookCompaction.details;
 				preserveData ??= hookCompaction.preserveData;
 			} else {
-				const candidates = this.#getCompactionModelCandidates(availableModels);
-				const retrySettings = this.settings.getGroup("retry");
-				let compactResult: CompactionResult | undefined;
-				let lastError: unknown;
-
-				for (const candidate of candidates) {
-					const auth = await this.#getRequestAuthorization(candidate).catch(() => undefined);
-					if (!auth?.apiKey) continue;
-
-					let attempt = 0;
-					while (true) {
-						try {
-							compactResult = await compact(
-								preparation,
-								candidate,
-								auth.apiKey,
-								undefined,
-								autoCompactionSignal,
-								{
-									project: auth.project,
-									promptOverride: hookPrompt,
-									extraContext: hookContext,
-									remoteInstructions: this.#baseSystemPrompt,
-									initiatorOverride: "agent",
-									protectProviderText: this.#obfuscator
-										? text => this.#obfuscator!.obfuscate(text)
-										: undefined,
-								},
-							);
-							break;
-						} catch (error) {
-							if (autoCompactionSignal.aborted) {
-								throw error;
-							}
-
-							const message = error instanceof Error ? error.message : String(error);
-							const retryAfterMs = this.#parseRetryAfterMsFromError(message);
-							const shouldRetry =
-								retrySettings.enabled &&
-								attempt < retrySettings.maxRetries &&
-								(retryAfterMs !== undefined ||
-									this.#isTransientErrorMessage(message) ||
-									isUsageLimitError(message));
-							if (!shouldRetry) {
-								lastError = error;
-								break;
-							}
-
-							const baseDelayMs = retrySettings.baseDelayMs * 2 ** attempt;
-							const delayMs = retryAfterMs !== undefined ? Math.max(baseDelayMs, retryAfterMs) : baseDelayMs;
-
-							// If retry delay is too long (>30s), try next candidate instead of waiting
-							const maxAcceptableDelayMs = 30_000;
-							if (delayMs > maxAcceptableDelayMs) {
-								const hasMoreCandidates = candidates.indexOf(candidate) < candidates.length - 1;
-								if (hasMoreCandidates) {
-									logger.warn("Auto-compaction retry delay too long, trying next model", {
-										delayMs,
-										retryAfterMs,
-										error: message,
-										model: `${candidate.provider}/${candidate.id}`,
-									});
-									lastError = error;
-									break; // Exit retry loop, continue to next candidate
-								}
-								// No more candidates - we have to wait
-							}
-
-							attempt++;
-							logger.warn("Auto-compaction failed, retrying", {
-								attempt,
-								maxRetries: retrySettings.maxRetries,
-								delayMs,
-								retryAfterMs,
-								error: message,
-								model: `${candidate.provider}/${candidate.id}`,
-							});
-							await abortableSleep(delayMs, autoCompactionSignal);
-						}
-					}
-
-					if (compactResult) {
-						break;
-					}
-				}
-
-				if (!compactResult) {
-					if (lastError) {
-						throw lastError;
-					}
-					throw new Error("Compaction failed: no available model");
-				}
-
+				const compactResult = await this.#summarizeCompaction(
+					preparation,
+					undefined,
+					autoCompactionSignal,
+					{ promptOverride: hookPrompt, extraContext: hookContext },
+					true,
+				);
 				summary = compactResult.summary;
 				shortSummary = compactResult.shortSummary;
 				firstKeptEntryId = compactResult.firstKeptEntryId;
@@ -9287,6 +9397,54 @@ export class AgentSession {
 				});
 				return;
 			}
+
+			if (inline) {
+				const previewEntry: CompactionEntry = {
+					type: "compaction",
+					id: crypto.randomUUID(),
+					parentId: leaf,
+					timestamp: new Date().toISOString(),
+					summary,
+					shortSummary,
+					firstKeptEntryId,
+					tokensBefore,
+					details,
+					preserveData,
+					fromExtension,
+				};
+				const preview = deobfuscateSessionContext(
+					buildSessionContext([...pathEntries, previewEntry], previewEntry.id),
+					this.#obfuscator,
+				);
+				const context = {
+					...inline.context,
+					messages: await this.convertMessagesToLlm(preview.messages, autoCompactionSignal),
+				};
+				autoCompactionSignal.throwIfAborted();
+				if (estimateContextInput(context, inline.model) >= estimateContextInput(inline.context, inline.model)) {
+					throw new Error("Compaction did not reduce the answer request.");
+				}
+				if (!requestFits(context, inline.model, inline.options)) {
+					const hasImages = context.messages.some(
+						message => Array.isArray(message.content) && message.content.some(block => block.type === "image"),
+					);
+					let fits = false;
+					for (const model of this.#answerRoutes(hasImages)) {
+						if (
+							this.#canCarryAnswerRequest(model, inline.model, context, inline.options) &&
+							requestFits(context, model, inline.options) &&
+							(await this.#getRequestApiKey(model).catch(() => undefined))
+						) {
+							fits = true;
+							break;
+						}
+						autoCompactionSignal.throwIfAborted();
+					}
+					if (!fits) throw new Error("The compacted request still exceeds the family's available context.");
+				}
+				autoCompactionSignal.throwIfAborted();
+			}
+			this.#assertCompactionResult(summary, firstKeptEntryId, leaf, pathEntries);
 
 			this.sessionManager.appendCompaction(
 				summary,
@@ -9326,7 +9484,7 @@ export class AgentSession {
 			};
 			await this.#emitSessionEvent({ type: "auto_compaction_end", action, result, aborted: false, willRetry });
 
-			if (!willRetry && reason !== "idle" && compactionSettings.autoContinue !== false) {
+			if (!inline && !willRetry && reason !== "idle" && compactionSettings.autoContinue !== false) {
 				const continuePrompt = async () => {
 					await this.#promptWithMessage(
 						{
@@ -9349,7 +9507,7 @@ export class AgentSession {
 				);
 			}
 
-			if (willRetry) {
+			if (willRetry && !inline) {
 				const messages = this.agent.state.messages;
 				const lastMsg = messages[messages.length - 1];
 				if (lastMsg?.role === "assistant" && (lastMsg as AssistantMessage).stopReason === "error") {
@@ -9357,7 +9515,7 @@ export class AgentSession {
 				}
 
 				this.#scheduleAgentContinue({ delayMs: 100, generation });
-			} else if (this.agent.hasQueuedMessages()) {
+			} else if (!inline && this.agent.hasQueuedMessages()) {
 				// Auto-compaction can complete while follow-up/steering/custom messages are waiting.
 				// Kick the loop so queued messages are actually delivered.
 				this.#scheduleAgentContinue({
@@ -10654,29 +10812,21 @@ export class AgentSession {
 			let summaryText: string | undefined;
 			let summaryDetails: unknown;
 			if (options.summarize && entriesToSummarize.length > 0 && !hookSummary) {
-				const model = this.model!;
-				const { apiKey, project } = await this.#getRequestAuthorization(model);
-				if (!apiKey) {
-					throw new Error(`No API key for ${model.provider}`);
-				}
+				const signal = branchSummaryAbortController.signal;
 				const branchSummarySettings = this.settings.getGroup("branchSummary");
-				const result = await generateBranchSummary(entriesToSummarize, {
-					model,
-					apiKey,
-					project,
-					signal: branchSummaryAbortController.signal,
-					customInstructions: options.customInstructions,
-					reserveTokens: branchSummarySettings.reserveTokens,
-					protectProviderText: this.#obfuscator ? text => this.#obfuscator!.obfuscate(text) : undefined,
+				const result = await this.#withSummaryModel(signal, false, async (model, auth) => {
+					const summary = await generateBranchSummary(entriesToSummarize, {
+						model,
+						...auth,
+						signal,
+						customInstructions: options.customInstructions,
+						reserveTokens: branchSummarySettings.reserveTokens,
+						protectProviderText: this.#obfuscator ? text => this.#obfuscator!.obfuscate(text) : undefined,
+					});
+					if (summary.error) throw new Error(summary.error);
+					return summary;
 				});
-				if (result.aborted) {
-					options.signal?.removeEventListener("abort", onSourceAbort);
-					this.#branchSummaryAbortController = undefined;
-					return { cancelled: true, aborted: true };
-				}
-				if (result.error) {
-					throw new Error(result.error);
-				}
+				if (result.aborted) return { cancelled: true, aborted: true };
 				summaryText = result.summary;
 				summaryDetails = {
 					readFiles: result.readFiles || [],
@@ -10743,6 +10893,9 @@ export class AgentSession {
 			options.signal?.removeEventListener("abort", onSourceAbort);
 			this.#branchSummaryAbortController = undefined;
 			return this.retryReviewedTreeNavigation(targetId);
+		} catch (error) {
+			if (branchSummaryAbortController.signal.aborted) return { cancelled: true, aborted: true };
+			throw error;
 		} finally {
 			options.signal?.removeEventListener("abort", onSourceAbort);
 			if (this.#branchSummaryAbortController === branchSummaryAbortController)
@@ -10886,55 +11039,63 @@ export class AgentSession {
 		};
 	}
 
-	/**
-	 * Get current context usage statistics.
-	 * Uses the last assistant message's usage data when available,
-	 * otherwise estimates tokens for all messages.
-	 */
+	#answerRoutes(hasImages: boolean, planMode = !!this.#planModeState?.enabled): Model[] {
+		const family = this.#activeModelFamily();
+		const committed = family && resolveCommittedFamily(this.#modelRegistry, family);
+		const models =
+			family && committed
+				? hasImages && getModelFamilyDefinition(family.id).retainImageHistory
+					? [committed.models.balanced]
+					: planMode
+						? [committed.plan, committed.models.balanced]
+						: [committed.models.balanced, committed.models.frontier, committed.models.utility]
+				: this.model
+					? [this.model]
+					: [];
+		return distinctModelRoutes(models).filter(model => !hasImages || model.input.includes("image"));
+	}
+
+	/** Estimate the retained input on each route Holmes can use for an answer. */
 	getContextUsage(): ContextUsage | undefined {
-		const model = this.model;
-		if (!model) return undefined;
-
-		const contextWindow = getModelEffectiveContextWindow(model);
-		if (contextWindow <= 0) return undefined;
-
-		// After compaction, the last assistant usage reflects pre-compaction context size.
-		// We can only trust usage from an assistant that responded after the latest compaction.
-		// If no such assistant exists, context token count is unknown until the next LLM response.
-		const branchEntries = this.sessionManager.getBranch();
-		const latestCompaction = getLatestCompactionEntry(branchEntries);
-
-		if (latestCompaction) {
-			// Check if there's a valid assistant usage after the compaction boundary
-			const compactionIndex = branchEntries.lastIndexOf(latestCompaction);
-			let hasPostCompactionUsage = false;
-			for (let i = branchEntries.length - 1; i > compactionIndex; i--) {
-				const entry = branchEntries[i];
-				if (entry.type === "message" && entry.message.role === "assistant") {
-					const assistant = entry.message;
-					if (assistant.stopReason !== "aborted" && assistant.stopReason !== "error") {
-						const contextTokens = calculateContextTokens(assistant.usage);
-						if (contextTokens > 0) {
-							hasPostCompactionUsage = true;
-						}
-						break;
-					}
-				}
-			}
-
-			if (!hasPostCompactionUsage) {
-				return { tokens: null, contextWindow, percent: null };
-			}
+		const state = this.agent.state;
+		if (!state.model) return undefined;
+		const messages = [...state.messages, ...this.agent.queuedContextMessages];
+		const converted = this.#convertToLlm(messages);
+		const prepared = this.#preparedContextUsage;
+		const context: Context =
+			this.isStreaming && prepared?.messages === state.messages && !this.agent.hasQueuedMessages()
+				? prepared.context
+				: {
+						systemPrompt: state.systemPrompt,
+						messages: Array.isArray(converted) ? converted : convertToLlm(messages),
+						tools: state.tools,
+					};
+		const hasImages =
+			!!this.modelFamily &&
+			getModelFamilyDefinition(this.modelFamily).retainImageHistory === true &&
+			context.messages.some(
+				message => Array.isArray(message.content) && message.content.some(part => part.type === "image"),
+			);
+		const routes: ContextRouteUsage[] = [];
+		let limitingRoute: ContextRouteUsage | undefined;
+		for (const model of this.#answerRoutes(hasImages)) {
+			const contextWindow = getModelEffectiveContextWindow(model);
+			if (contextWindow <= 0) continue;
+			const tokens = estimateContextInput(context, model);
+			const route = {
+				provider: model.provider,
+				model: model.id,
+				api: model.api,
+				tokens,
+				contextWindow,
+				percent: (tokens / contextWindow) * 100,
+			};
+			routes.push(route);
+			if (!limitingRoute || route.percent > limitingRoute.percent) limitingRoute = route;
 		}
-
-		const estimate = this.#estimateContextTokens();
-		const percent = (estimate.tokens / contextWindow) * 100;
-
-		return {
-			tokens: estimate.tokens,
-			contextWindow,
-			percent,
-		};
+		if (!limitingRoute) return undefined;
+		const { tokens, contextWindow, percent } = limitingRoute;
+		return { tokens, contextWindow, percent, limitingRoute, routes };
 	}
 
 	async fetchUsageReports(): Promise<UsageReport[] | null> {
@@ -10943,51 +11104,6 @@ export class AgentSession {
 		return authStorage.fetchUsageReports({
 			baseUrlResolver: provider => this.#modelRegistry.getProviderBaseUrl?.(provider),
 		});
-	}
-
-	/**
-	 * Estimate context tokens from messages, using the last assistant usage when available.
-	 */
-	#estimateContextTokens(): {
-		tokens: number;
-	} {
-		const messages = this.messages;
-
-		// Find last assistant message with usage
-		let lastUsageIndex: number | null = null;
-		let lastUsage: Usage | undefined;
-		for (let i = messages.length - 1; i >= 0; i--) {
-			const msg = messages[i];
-			if (msg.role === "assistant") {
-				const assistantMsg = msg as AssistantMessage;
-				if (assistantMsg.usage) {
-					lastUsage = assistantMsg.usage;
-					lastUsageIndex = i;
-					break;
-				}
-			}
-		}
-
-		if (!lastUsage || lastUsageIndex === null) {
-			// No usage data - estimate all messages
-			let estimated = 0;
-			for (const message of messages) {
-				estimated += estimateTokens(message);
-			}
-			return {
-				tokens: estimated,
-			};
-		}
-
-		const usageTokens = calculatePromptTokens(lastUsage);
-		let trailingTokens = 0;
-		for (let i = lastUsageIndex + 1; i < messages.length; i++) {
-			trailingTokens += estimateTokens(messages[i]);
-		}
-
-		return {
-			tokens: usageTokens + trailingTokens,
-		};
 	}
 
 	/**

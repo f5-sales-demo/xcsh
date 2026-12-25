@@ -1,6 +1,5 @@
 import * as fs from "node:fs";
 import { ThinkingLevel } from "@f5-sales-demo/pi-agent-core";
-import { getModelEffectiveContextWindow } from "@f5-sales-demo/pi-ai";
 import { type Component, padding, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { formatNumber, getProjectDir } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
@@ -128,11 +127,8 @@ export class FooterComponent implements Component {
 			}
 		}
 
-		// Calculate context usage from session (handles compaction correctly).
-		// After compaction, tokens are unknown until the next LLM response.
 		const contextUsage = this.session.getContextUsage();
-		const contextWindow =
-			contextUsage?.contextWindow ?? (state.model ? getModelEffectiveContextWindow(state.model) : 0);
+		const contextWindow = contextUsage?.contextWindow ?? 0;
 		const contextPercentValue = contextUsage?.percent ?? 0;
 		const contextPercent = contextUsage?.percent !== null ? contextPercentValue.toFixed(1) : "?";
 
@@ -206,6 +202,16 @@ export class FooterComponent implements Component {
 
 		let statsLeftWidth = visibleWidth(statsLeft);
 		const rightSideWidth = visibleWidth(rightSide);
+		const minPadding = 2;
+		const contextModel = contextUsage?.limitingRoute?.model;
+		if (contextModel && contextModel !== modelName) {
+			const expanded = `${statsLeft} ${contextModel}`;
+			const expandedWidth = visibleWidth(expanded);
+			if (expandedWidth + minPadding + rightSideWidth <= width) {
+				statsLeft = expanded;
+				statsLeftWidth = expandedWidth;
+			}
+		}
 
 		// If statsLeft is too wide, truncate it
 		if (statsLeftWidth > width) {
@@ -216,7 +222,6 @@ export class FooterComponent implements Component {
 		}
 
 		// Calculate available space for padding (minimum 2 spaces between stats and model)
-		const minPadding = 2;
 		const totalNeeded = statsLeftWidth + minPadding + rightSideWidth;
 
 		let statsLine: string;

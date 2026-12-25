@@ -1,5 +1,4 @@
 import * as fs from "node:fs";
-import { type AssistantMessage, getModelEffectiveContextWindow } from "@f5-sales-demo/pi-ai";
 import { type Component, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
 import { getShellPwd } from "@f5-sales-demo/pi-utils";
 import { $ } from "bun";
@@ -8,7 +7,6 @@ import { settings } from "../../config/settings";
 import type { StatusLinePreset, StatusLineSegmentId, StatusLineSeparatorStyle } from "../../config/settings-schema";
 import { theme } from "../../modes/theme/theme";
 import type { AgentSession } from "../../session/agent-session";
-import { calculatePromptTokens } from "../../session/compaction/compaction";
 import type { NormalizedTurnPhase } from "../../session/turn-phase";
 import type { EventBus } from "../../utils/event-bus";
 import * as git from "../../utils/git";
@@ -404,8 +402,6 @@ export class StatusLineComponent implements Component {
 	}
 
 	#buildSegmentContext(width: number): SegmentContext {
-		const state = this.session.state;
-
 		// Get usage statistics
 		const aggregateUsageStats = this.session.sessionManager?.getUsageStatistics() ?? {
 			input: 0,
@@ -420,15 +416,7 @@ export class StatusLineComponent implements Component {
 			tokensPerSecond: this.#getTokensPerSecond(),
 		};
 
-		// Get context percentage
-		const lastAssistantMessage = state.messages
-			.slice()
-			.reverse()
-			.find(m => m.role === "assistant" && m.stopReason !== "aborted") as AssistantMessage | undefined;
-
-		const contextTokens = lastAssistantMessage ? calculatePromptTokens(lastAssistantMessage.usage) : 0;
-		const contextWindow = state.model ? getModelEffectiveContextWindow(state.model) : 0;
-		const contextPercent = contextWindow > 0 ? (contextTokens / contextWindow) * 100 : 0;
+		const context = this.session.getContextUsage?.();
 
 		return {
 			session: this.session,
@@ -437,8 +425,9 @@ export class StatusLineComponent implements Component {
 			options: this.#resolveSettings().segmentOptions ?? {},
 			planMode: this.#planModeStatus,
 			usageStats,
-			contextPercent,
-			contextWindow,
+			contextPercent: context?.percent ?? 0,
+			contextWindow: context?.contextWindow ?? 0,
+			contextModel: context?.limitingRoute?.model,
 			autoCompactEnabled: this.#autoCompactEnabled,
 			subagentCount: this.#subagentCount,
 			sessionStartTime: this.#sessionStartTime,

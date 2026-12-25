@@ -27,7 +27,6 @@ describe("InteractiveMode plan review rendering", () => {
 	let session: AgentSession;
 	let mode: InteractiveMode;
 	let toolRegistry: Map<string, AgentTool<any>>;
-	let proposalTokens: number;
 
 	beforeAll(() => {
 		initTheme();
@@ -46,7 +45,6 @@ describe("InteractiveMode plan review rendering", () => {
 		}
 
 		toolRegistry = new Map();
-		proposalTokens = 0;
 		session = new AgentSession({
 			agent: new Agent({
 				getApiKey: () => "test-key",
@@ -100,9 +98,7 @@ describe("InteractiveMode plan review rendering", () => {
 	}
 
 	function answer(markdown: string): AssistantMessage {
-		const message = assistant([{ type: "text", text: `<proposed_plan>\n${markdown}\n</proposed_plan>` }]);
-		message.usage.totalTokens = proposalTokens;
-		return message;
+		return assistant([{ type: "text", text: `<proposed_plan>\n${markdown}\n</proposed_plan>` }]);
 	}
 
 	function complete(message: AssistantMessage): AssistantMessageEventStream {
@@ -158,11 +154,10 @@ describe("InteractiveMode plan review rendering", () => {
 
 	it("frames and aligns the implementation actions, then stacks details at 44 columns", async () => {
 		await mode.handlePlanModeCommand();
-		proposalTokens = 90_000;
-		session.agent.setModel({
-			...session.model!,
+		vi.spyOn(session, "getContextUsage").mockReturnValue({
+			tokens: 90_000,
 			contextWindow: 100_000,
-			effectiveContextWindow: undefined,
+			percent: 90,
 		});
 		const { selector } = await showReview("Write report.json");
 		const wide = selector.render(80);
@@ -173,12 +168,12 @@ describe("InteractiveMode plan review rendering", () => {
 		const first = wideText.find(line => line.includes("1. Implement here"))!;
 		const second = wideText.find(line => line.includes("2. Implement in a fresh thread"))!;
 		expect(first.indexOf("Switch to Default mode")).toBeGreaterThan(0);
-		expect(second.indexOf("Current context: 89% used")).toBe(first.indexOf("Switch to Default mode"));
+		expect(second.indexOf("Current context: 90% used")).toBe(first.indexOf("Switch to Default mode"));
 		const narrow = plain(selector.render(44));
 		expect(narrow.findIndex(line => line.includes("Switch to Default mode"))).toBe(
 			narrow.findIndex(line => line.includes("1. Implement here")) + 1,
 		);
-		expect(narrow.findIndex(line => line.includes("Current context: 89% used"))).toBe(
+		expect(narrow.findIndex(line => line.includes("Current context: 90% used"))).toBe(
 			narrow.findIndex(line => line.includes("2. Implement in a fresh thread")) + 1,
 		);
 		expect(narrow.join("\n")).toContain("3. Stay in Plan mode");
@@ -194,19 +189,26 @@ describe("InteractiveMode plan review rendering", () => {
 	});
 
 	it.each([
-		[0, 0, undefined],
-		[12_100, 1_000_000, undefined],
-		[123_000, 0, "Current context: 123K used"],
-		[200_000, 100_000, "Current context: 100% used"],
+		[0, 100_000, undefined],
+		[12_100, 1_000_000, "Current context: 1% used on fixture-answer"],
+		[200_000, 100_000, "Current context: 200% used on fixture-answer"],
 	] as const)(
 		"formats proposal context used with %s tokens and a %s token window",
 		async (tokens, contextWindow, copy) => {
 			await mode.handlePlanModeCommand();
-			proposalTokens = tokens;
-			session.agent.setModel({
-				...session.model!,
+			const percent = (tokens / contextWindow) * 100;
+			vi.spyOn(session, "getContextUsage").mockReturnValue({
+				tokens,
 				contextWindow,
-				effectiveContextWindow: undefined,
+				percent,
+				limitingRoute: {
+					provider: "fixture",
+					model: "fixture-answer",
+					api: "openai-responses",
+					tokens,
+					contextWindow,
+					percent,
+				},
 			});
 			const { selector } = await showReview("Write report.json");
 			const line = plain(selector.render(146)).find(line => line.includes("2. Implement in a fresh thread"))!;

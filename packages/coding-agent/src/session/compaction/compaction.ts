@@ -23,6 +23,7 @@ import {
 import { parseTextSignature } from "@f5-sales-demo/pi-ai/providers/openai-responses-shared";
 import { transformMessages } from "@f5-sales-demo/pi-ai/providers/transform-messages";
 import {
+	bindOpenAICompaction,
 	getOpenAIResponsesHistoryItems,
 	getOpenAIResponsesHistoryPayload,
 	normalizeResponsesToolCallId,
@@ -455,13 +456,8 @@ export function findCutPoint(
 
 		// Check if we've exceeded the budget
 		if (accumulatedTokens >= keepRecentTokens) {
-			// Find the closest valid cut point at or after this entry
-			for (let c = 0; c < cutPoints.length; c++) {
-				if (cutPoints[c] >= i) {
-					cutIndex = cutPoints[c];
-					break;
-				}
-			}
+			const firstWithinBudget = accumulatedTokens > keepRecentTokens ? i + 1 : i;
+			cutIndex = cutPoints.find(index => index >= firstWithinBudget) ?? cutPoints.at(-1)!;
 			break;
 		}
 	}
@@ -519,6 +515,7 @@ type OpenAiRemoteCompactionItem = {
 
 interface OpenAiRemoteCompactionPreserveData {
 	provider?: string;
+	binding: string;
 	replacementHistory: Array<Record<string, unknown>>;
 	compactionItem: OpenAiRemoteCompactionItem;
 }
@@ -537,7 +534,10 @@ interface RemoteCompactionResponse {
 }
 
 function shouldUseOpenAiRemoteCompaction(model: Model): boolean {
-	return model.provider === "openai" || model.provider === "openai-codex";
+	return (
+		(model.provider === "openai" && model.api === "openai-responses") ||
+		(model.provider === "openai-codex" && model.api === "openai-codex-responses")
+	);
 }
 
 function resolveOpenAiCompactEndpoint(model: Model): string {
@@ -569,7 +569,13 @@ function getPreservedOpenAiRemoteCompactionData(
 ): OpenAiRemoteCompactionPreserveData | undefined {
 	const candidate = preserveData?.[OPENAI_REMOTE_COMPACTION_PRESERVE_KEY];
 	if (!candidate || typeof candidate !== "object") return undefined;
-	const maybeData = candidate as { provider?: unknown; replacementHistory?: unknown; compactionItem?: unknown };
+	const maybeData = candidate as {
+		provider?: unknown;
+		binding?: unknown;
+		replacementHistory?: unknown;
+		compactionItem?: unknown;
+	};
+	if (typeof maybeData.binding !== "string") return undefined;
 	if (!Array.isArray(maybeData.replacementHistory)) return undefined;
 	const maybeItem = maybeData.compactionItem;
 	if (!maybeItem || typeof maybeItem !== "object") return undefined;
@@ -582,6 +588,7 @@ function getPreservedOpenAiRemoteCompactionData(
 	}
 	return {
 		provider: typeof maybeData.provider === "string" ? maybeData.provider : undefined,
+		binding: maybeData.binding,
 		replacementHistory: maybeData.replacementHistory as Array<Record<string, unknown>>,
 		compactionItem: compactionItem as unknown as OpenAiRemoteCompactionItem,
 	};
@@ -599,7 +606,7 @@ function withOpenAiRemoteCompactionPreserveData(
 	}
 
 	if (!preserveData || !(OPENAI_REMOTE_COMPACTION_PRESERVE_KEY in preserveData)) {
-		return preserveData;
+		return preserveData && Object.keys(preserveData).length > 0 ? preserveData : undefined;
 	}
 
 	const { [OPENAI_REMOTE_COMPACTION_PRESERVE_KEY]: _removed, ...rest } = preserveData;
@@ -612,10 +619,6 @@ function estimateOpenAiCompactInputTokens(input: Array<Record<string, unknown>>,
 		chars += JSON.stringify(item).length;
 	}
 	return Math.ceil(chars / 4);
-}
-
-function shouldTrimOpenAiCompactInputItem(item: Record<string, unknown>): boolean {
-	return item.type === "function_call_output" || (item.type === "message" && item.role === "developer");
 }
 
 function shouldKeepOpenAiCompactOutputUserMessage(item: Record<string, unknown>): boolean {
@@ -650,35 +653,6 @@ function shouldKeepOpenAiCompactOutputItem(item: Record<string, unknown>): boole
 	if (item.role === "developer") return false;
 	if (item.role === "assistant") return true;
 	return shouldKeepOpenAiCompactOutputUserMessage(item);
-}
-
-function trimOpenAiCompactInput(
-	input: Array<Record<string, unknown>>,
-	contextWindow: number,
-	instructions: string,
-): Array<Record<string, unknown>> {
-	const trimmed = [...input];
-	while (trimmed.length > 0 && estimateOpenAiCompactInputTokens(trimmed, instructions) > contextWindow) {
-		const last = trimmed[trimmed.length - 1];
-		if (last?.type === "function_call_output") {
-			const callId = typeof last.call_id === "string" ? last.call_id : undefined;
-			trimmed.pop();
-			if (callId) {
-				const matchingCallIndex = trimmed.findLastIndex(
-					item => item.type === "function_call" && item.call_id === callId,
-				);
-				if (matchingCallIndex >= 0) {
-					trimmed.splice(matchingCallIndex, 1);
-				}
-			}
-			continue;
-		}
-		if (!last || !shouldTrimOpenAiCompactInputItem(last)) {
-			break;
-		}
-		trimmed.pop();
-	}
-	return trimmed;
 }
 
 function collectKnownOpenAiCallIds(items: Array<Record<string, unknown>>): Set<string> {
@@ -859,16 +833,57 @@ function buildOpenAiNativeHistory(
 	return stripOpenAIResponsesOutputOnlyStatusesForReplay(input);
 }
 
+/** Protect native request text without changing protocol IDs or encrypted provider data. */
+function protectOpenAiNativeHistory(
+	items: Array<Record<string, unknown>>,
+	protect: (text: string) => string,
+): Array<Record<string, unknown>> {
+	const protectValue = (value: unknown): unknown => {
+		if (typeof value === "string") return protect(value);
+		if (Array.isArray(value)) return value.map(protectValue);
+		if (!value || typeof value !== "object") return value;
+		return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, protectValue(field)]));
+	};
+	return items.map(item => {
+		if (item.type === "message" && Array.isArray(item.content)) {
+			return {
+				...item,
+				content: item.content.map(block => {
+					if (!block || typeof block !== "object") return block;
+					if (typeof block.text === "string") return { ...block, text: protect(block.text) };
+					if (typeof block.refusal === "string") return { ...block, refusal: protect(block.refusal) };
+					return block;
+				}),
+			};
+		}
+		if (item.type === "function_call" && typeof item.arguments === "string") {
+			return {
+				...item,
+				arguments: JSON.stringify(protectValue(JSON.parse(item.arguments))),
+			};
+		}
+		if (item.type === "function_call_output") {
+			return { ...item, output: protectValue(item.output) };
+		}
+		return item;
+	});
+}
+
 async function requestOpenAiRemoteCompaction(
 	model: Model,
 	apiKey: string,
 	compactInput: Array<Record<string, unknown>>,
 	instructions: string,
+	signal?: AbortSignal,
 ): Promise<OpenAiRemoteCompactionResponse> {
+	const window = getModelEffectiveContextWindow(model);
+	if (window > 0 && estimateOpenAiCompactInputTokens(compactInput, instructions) >= window) {
+		throw new Error("The native compaction input exceeds the summarizer window");
+	}
 	const endpoint = resolveOpenAiCompactEndpoint(model);
 	const request: OpenAiRemoteCompactionRequest = {
 		model: model.id,
-		input: trimOpenAiCompactInput(compactInput, getModelEffectiveContextWindow(model), instructions),
+		input: compactInput,
 		instructions,
 	};
 	const headers: Record<string, string> = {
@@ -891,6 +906,7 @@ async function requestOpenAiRemoteCompaction(
 		method: "POST",
 		headers,
 		body: JSON.stringify(request),
+		signal,
 	});
 
 	if (!response.ok) {
@@ -929,7 +945,12 @@ async function requestOpenAiRemoteCompaction(
 		});
 		throw new Error("Remote compaction response missing compaction item");
 	}
-	return { provider: model.provider, replacementHistory, compactionItem };
+	return {
+		provider: model.provider,
+		binding: bindOpenAICompaction(model, apiKey),
+		replacementHistory,
+		compactionItem,
+	};
 }
 
 interface RemoteCompactionRequest {
@@ -940,11 +961,13 @@ interface RemoteCompactionRequest {
 async function requestRemoteCompaction(
 	endpoint: string,
 	request: RemoteCompactionRequest,
+	signal?: AbortSignal,
 ): Promise<RemoteCompactionResponse> {
 	const response = await fetch(endpoint, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(request),
+		signal,
 	});
 
 	if (!response.ok) {
@@ -959,7 +982,7 @@ async function requestRemoteCompaction(
 	}
 
 	const data = (await response.json()) as RemoteCompactionResponse | undefined;
-	if (!data || typeof data.summary !== "string") {
+	if (!data || typeof data.summary !== "string" || !data.summary.trim()) {
 		throw new Error("Remote compaction response missing summary");
 	}
 
@@ -980,6 +1003,20 @@ export interface SummaryOptions {
 	protectProviderText?: (text: string) => string;
 }
 
+export function summaryOutputBudget(model: Model, text: string, requested: number): number {
+	const window = getModelEffectiveContextWindow(model);
+	const input = Math.ceil((text.length + SUMMARIZATION_SYSTEM_PROMPT.length) / 4) + 8;
+	const maxTokens = Math.min(
+		Math.max(1, requested),
+		model.maxTokens || requested,
+		window > 0 ? window - input : Infinity,
+	);
+	if (maxTokens < Math.min(128, Math.max(1, requested))) {
+		throw new Error(`The summarization request exceeds the context budget for ${model.provider}/${model.id}`);
+	}
+	return maxTokens;
+}
+
 export async function generateSummary(
 	currentMessages: AgentMessage[],
 	model: Model,
@@ -990,7 +1027,7 @@ export async function generateSummary(
 	previousSummary?: string,
 	options?: SummaryOptions,
 ): Promise<string> {
-	const maxTokens = Math.floor(0.8 * reserveTokens);
+	const requestedOutput = Math.max(1, Math.floor(0.8 * reserveTokens));
 
 	// Use update prompt if we have a previous summary, otherwise initial prompt
 	let basePrompt = previousSummary ? UPDATE_SUMMARIZATION_PROMPT : SUMMARIZATION_PROMPT;
@@ -1024,10 +1061,14 @@ export async function generateSummary(
 	];
 
 	if (options?.remoteEndpoint) {
-		const remote = await requestRemoteCompaction(options.remoteEndpoint, {
-			systemPrompt: SUMMARIZATION_SYSTEM_PROMPT,
-			prompt: promptText,
-		});
+		const remote = await requestRemoteCompaction(
+			options.remoteEndpoint,
+			{
+				systemPrompt: SUMMARIZATION_SYSTEM_PROMPT,
+				prompt: promptText,
+			},
+			signal,
+		);
 		return remote.summary;
 	}
 
@@ -1035,7 +1076,7 @@ export async function generateSummary(
 		model,
 		{ systemPrompt: SUMMARIZATION_SYSTEM_PROMPT, messages: summarizationMessages },
 		{
-			maxTokens,
+			maxTokens: summaryOutputBudget(model, promptText, requestedOutput),
 			signal,
 			apiKey,
 			project: options?.project,
@@ -1044,7 +1085,8 @@ export async function generateSummary(
 		},
 	);
 
-	if (response.stopReason === "error") {
+	signal?.throwIfAborted();
+	if (response.stopReason === "error" || response.stopReason === "aborted") {
 		throw new Error(`Summarization failed: ${response.errorMessage || "Unknown error"}`);
 	}
 
@@ -1053,6 +1095,7 @@ export async function generateSummary(
 		.map(c => c.text)
 		.join("\n");
 
+	if (!textContent.trim()) throw new Error("Summarization returned no text");
 	return textContent;
 }
 
@@ -1065,7 +1108,7 @@ async function generateShortSummary(
 	signal?: AbortSignal,
 	options?: SummaryOptions,
 ): Promise<string> {
-	const maxTokens = Math.min(512, Math.floor(0.2 * reserveTokens));
+	const requestedOutput = Math.max(1, Math.min(512, Math.floor(0.2 * reserveTokens)));
 	const llmMessages = convertToLlm(recentMessages);
 	const conversationText = serializeConversationForSummary(llmMessages);
 
@@ -1078,10 +1121,14 @@ async function generateShortSummary(
 	promptText = options?.protectProviderText?.(promptText) ?? promptText;
 
 	if (options?.remoteEndpoint) {
-		const remote = await requestRemoteCompaction(options.remoteEndpoint, {
-			systemPrompt: SUMMARIZATION_SYSTEM_PROMPT,
-			prompt: promptText,
-		});
+		const remote = await requestRemoteCompaction(
+			options.remoteEndpoint,
+			{
+				systemPrompt: SUMMARIZATION_SYSTEM_PROMPT,
+				prompt: promptText,
+			},
+			signal,
+		);
 		return remote.summary;
 	}
 
@@ -1092,7 +1139,7 @@ async function generateShortSummary(
 			messages: [{ role: "user", content: [{ type: "text", text: promptText }], timestamp: Date.now() }],
 		},
 		{
-			maxTokens,
+			maxTokens: summaryOutputBudget(model, promptText, requestedOutput),
 			signal,
 			apiKey,
 			project: options?.project,
@@ -1101,7 +1148,8 @@ async function generateShortSummary(
 		},
 	);
 
-	if (response.stopReason === "error") {
+	signal?.throwIfAborted();
+	if (response.stopReason === "error" || response.stopReason === "aborted") {
 		throw new Error(`Short summary failed: ${response.errorMessage || "Unknown error"}`);
 	}
 
@@ -1141,6 +1189,7 @@ export interface CompactionPreparation {
 export function prepareCompaction(
 	pathEntries: SessionEntry[],
 	settings: CompactionSettings,
+	options?: { keepActiveTurn?: boolean },
 ): CompactionPreparation | undefined {
 	if (pathEntries.length > 0 && pathEntries[pathEntries.length - 1].type === "compaction") {
 		return undefined;
@@ -1153,14 +1202,26 @@ export function prepareCompaction(
 			break;
 		}
 	}
-	const boundaryStart = prevCompactionIndex + 1;
-	const boundaryEnd = pathEntries.length;
+	const originalEntries = pathEntries;
+	const prevCompaction = prevCompactionIndex >= 0 ? (pathEntries[prevCompactionIndex] as CompactionEntry) : undefined;
 	const legacyIamHistory = hasLegacyIamResults(pathEntries);
-
 	const lastUsage = getLastAssistantUsage(pathEntries);
+	if (prevCompaction) {
+		const retainedStart = pathEntries.findIndex(entry => entry.id === prevCompaction.firstKeptEntryId);
+		pathEntries = [
+			...(retainedStart >= 0 && retainedStart < prevCompactionIndex
+				? pathEntries.slice(retainedStart, prevCompactionIndex)
+				: []),
+			...pathEntries.slice(prevCompactionIndex + 1),
+		];
+	}
+	const boundaryStart = 0;
+	const boundaryEnd = pathEntries.length;
+	if (!boundaryEnd) return undefined;
+
 	const tokensBefore = lastUsage ? calculateContextTokens(lastUsage) : 0;
 	let keepRecentTokens = settings.keepRecentTokens;
-	if (lastUsage) {
+	if (lastUsage && !options?.keepActiveTurn) {
 		const estimatedTokens = estimateEntriesTokens(pathEntries, boundaryStart, boundaryEnd);
 		const promptTokens = calculatePromptTokens(lastUsage);
 		const ratio = estimatedTokens > 0 ? promptTokens / estimatedTokens : 0;
@@ -1169,7 +1230,18 @@ export function prepareCompaction(
 		}
 	}
 
-	const cutPoint = findCutPoint(pathEntries, boundaryStart, boundaryEnd, keepRecentTokens);
+	let cutPoint = findCutPoint(pathEntries, boundaryStart, boundaryEnd, keepRecentTokens);
+	if (options?.keepActiveTurn) {
+		const activeTurn = pathEntries.findLastIndex(
+			entry =>
+				entry.type === "message" &&
+				(entry.message.role === "user" ||
+					(entry.message.role === "developer" && entry.message.attribution === "agent")),
+		);
+		if (activeTurn >= 0 && cutPoint.firstKeptEntryIndex > activeTurn) {
+			cutPoint = { firstKeptEntryIndex: activeTurn, turnStartIndex: -1, isSplitTurn: false };
+		}
+	}
 
 	// Get ID of first kept entry
 	const firstKeptEntry = pathEntries[cutPoint.firstKeptEntryIndex];
@@ -1210,11 +1282,10 @@ export function prepareCompaction(
 	// Get previous summary and preserved data for iterative updates
 	let previousSummary: string | undefined;
 	let previousPreserveData: Record<string, unknown> | undefined;
-	if (prevCompactionIndex >= 0) {
-		const prevCompaction = pathEntries[prevCompactionIndex] as CompactionEntry;
+	if (prevCompaction) {
 		if (
 			prevCompaction.preserveData?.[IAM_HISTORY_PROJECTION] ||
-			!hasLegacyIamResults(pathEntries.slice(0, prevCompactionIndex))
+			!hasLegacyIamResults(originalEntries.slice(0, prevCompactionIndex))
 		) {
 			previousSummary = prevCompaction.summary;
 			previousPreserveData = prevCompaction.preserveData;
@@ -1222,7 +1293,7 @@ export function prepareCompaction(
 	}
 
 	// Extract file operations from messages and previous compaction
-	const fileOps = extractFileOperations(messagesToSummarize, pathEntries, prevCompactionIndex);
+	const fileOps = extractFileOperations(messagesToSummarize, originalEntries, prevCompactionIndex);
 
 	// Also extract file ops from turn prefix if splitting
 	if (cutPoint.isSplitTurn) {
@@ -1318,7 +1389,11 @@ export async function compact(
 			firstKeptEntryId,
 			tokensBefore,
 			details: { readFiles, modifiedFiles },
-			preserveData: { ...previousPreserveData, ...projectedHistory, anthropicRemoteCompaction: payload },
+			preserveData: {
+				...withOpenAiRemoteCompactionPreserveData(previousPreserveData, undefined),
+				...projectedHistory,
+				anthropicRemoteCompaction: payload,
+			},
 		};
 	}
 
@@ -1334,33 +1409,8 @@ export async function compact(
 		protectProviderText: options?.protectProviderText,
 	};
 
-	let preserveData = withOpenAiRemoteCompactionPreserveData(previousPreserveData, undefined);
-	if (settings.remoteEnabled !== false && shouldUseOpenAiRemoteCompaction(model)) {
-		const previousRemoteCompaction = getPreservedOpenAiRemoteCompactionData(previousPreserveData);
-		const remoteMessages = [...messagesToSummarize, ...turnPrefixMessages, ...recentMessages];
-		const previousReplacementHistory =
-			previousRemoteCompaction?.provider === model.provider
-				? previousRemoteCompaction.replacementHistory
-				: undefined;
-		const remoteHistory = buildOpenAiNativeHistory(remoteMessages, model, previousReplacementHistory);
-		if (remoteHistory.length > 0) {
-			try {
-				const remote = await requestOpenAiRemoteCompaction(
-					model,
-					apiKey,
-					remoteHistory,
-					summaryOptions.remoteInstructions ?? SUMMARIZATION_SYSTEM_PROMPT,
-				);
-				preserveData = withOpenAiRemoteCompactionPreserveData(previousPreserveData, remote);
-			} catch (err) {
-				logger.warn("OpenAI remote compaction failed, falling back to local summarization", {
-					error: err instanceof Error ? err.message : String(err),
-					model: model.id,
-					provider: model.provider,
-				});
-			}
-		}
-	}
+	const { anthropicRemoteCompaction: _previousAnthropic, ...portablePreserveData } = previousPreserveData ?? {};
+	let preserveData = withOpenAiRemoteCompactionPreserveData(portablePreserveData, undefined);
 
 	// Generate summaries (can be parallel if both needed) and merge into one
 	let summary: string;
@@ -1416,8 +1466,49 @@ export async function compact(
 			project: summaryOptions.project,
 			remoteEndpoint: summaryOptions.remoteEndpoint,
 			initiatorOverride: summaryOptions.initiatorOverride,
+			protectProviderText: summaryOptions.protectProviderText,
 		},
-	);
+	).catch(error => {
+		signal?.throwIfAborted();
+		logger.warn("Compaction short summary unavailable", { error, model: model.id });
+		return summary
+			.split("\n")
+			.find(line => line.trim())
+			?.slice(0, 200);
+	});
+
+	signal?.throwIfAborted();
+	if (!summary.trim()) throw new Error("Compaction returned no portable summary");
+	if (settings.remoteEnabled !== false && shouldUseOpenAiRemoteCompaction(model)) {
+		const previousRemote = getPreservedOpenAiRemoteCompactionData(previousPreserveData);
+		const previousReplacement =
+			previousRemote?.binding === bindOpenAICompaction(model, apiKey)
+				? previousRemote.replacementHistory
+				: undefined;
+		const prefix = [...messagesToSummarize, ...turnPrefixMessages];
+		if (!previousReplacement && previousSummary) {
+			prefix.unshift({ role: "user", content: previousSummary, timestamp: 0, attribution: "agent" });
+		}
+		const remoteHistory = buildOpenAiNativeHistory(prefix, model, previousReplacement);
+		if (remoteHistory.length) {
+			try {
+				const protectedHistory = options?.protectProviderText
+					? protectOpenAiNativeHistory(remoteHistory, options.protectProviderText)
+					: remoteHistory;
+				const remote = await requestOpenAiRemoteCompaction(
+					model,
+					apiKey,
+					protectedHistory,
+					summaryOptions.remoteInstructions ?? SUMMARIZATION_SYSTEM_PROMPT,
+					signal,
+				);
+				preserveData = withOpenAiRemoteCompactionPreserveData(portablePreserveData, remote);
+			} catch (error) {
+				signal?.throwIfAborted();
+				logger.warn("OpenAI remote compaction unavailable, using the portable summary", { error, model: model.id });
+			}
+		}
+	}
 
 	// Compute file lists and append to summary
 	const { readFiles, modifiedFiles } = computeFileLists(fileOps);
@@ -1448,7 +1539,7 @@ async function generateTurnPrefixSummary(
 	signal: AbortSignal | undefined,
 	options: SummaryOptions,
 ): Promise<string> {
-	const maxTokens = Math.floor(0.5 * reserveTokens); // Smaller budget for turn prefix
+	const requestedOutput = Math.max(1, Math.floor(0.5 * reserveTokens));
 
 	const llmMessages = convertToLlm(messages);
 	const conversationText = serializeConversationForSummary(llmMessages);
@@ -1466,7 +1557,7 @@ async function generateTurnPrefixSummary(
 		model,
 		{ systemPrompt: SUMMARIZATION_SYSTEM_PROMPT, messages: summarizationMessages },
 		{
-			maxTokens,
+			maxTokens: summaryOutputBudget(model, promptText, requestedOutput),
 			signal,
 			apiKey,
 			project: options.project,
@@ -1475,7 +1566,8 @@ async function generateTurnPrefixSummary(
 		},
 	);
 
-	if (response.stopReason === "error") {
+	signal?.throwIfAborted();
+	if (response.stopReason === "error" || response.stopReason === "aborted") {
 		throw new Error(`Turn prefix summarization failed: ${response.errorMessage || "Unknown error"}`);
 	}
 

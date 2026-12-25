@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StreamFn } from "@f5-sales-demo/pi-agent-core";
+import * as ai from "@f5-sales-demo/pi-ai";
 import {
 	ABLITERATION_ROUTES,
 	type AssistantMessage,
@@ -50,7 +51,11 @@ const familyIds = {
 };
 type FixtureFamilyId = keyof typeof familyIds;
 
-function enableFamily(registry: ModelRegistry, family: FixtureFamilyId) {
+function enableFamily(
+	registry: ModelRegistry,
+	family: FixtureFamilyId,
+	configure?: (model: Model, tier: string) => void,
+) {
 	const ids = familyIds[family];
 	const provider =
 		family === ABLITERATION_FAMILY_ID
@@ -84,6 +89,7 @@ function enableFamily(registry: ModelRegistry, family: FixtureFamilyId) {
 			} satisfies Model,
 		]),
 	) as Record<keyof typeof ids, Model>;
+	for (const [tier, model] of Object.entries(tiers)) configure?.(model, tier);
 	const regular = registry.getAvailable().filter(model => model.provider !== provider);
 	vi.spyOn(registry, "getLiteLLMAnthropicMessagesRoute").mockReturnValue(
 		provider === "anthropic" ? { provider, baseUrl } : undefined,
@@ -1244,3 +1250,261 @@ for (const family of ["litellm/anthropic", "litellm/openai"] as const) {
 		}
 	});
 }
+
+const contextUsageFixture = async (
+	family: "litellm/openai" | "openai-codex/openai",
+	api: "openai-responses" | "openai-completions" | "openai-codex-responses",
+	maintenance = true,
+) => {
+	const cwd = await mkdtemp(join(tmpdir(), "xcsh-family-context-"));
+	const auth = await AuthStorage.create(":memory:");
+	auth.setRuntimeApiKey("litellm", "synthetic-key");
+	try {
+		const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
+		const tiers = enableFamily(registry, family, (model, tier) => {
+			model.contextWindow = tier === "utility" ? 8_000 : 48_000;
+			model.maxTokens = 512;
+			model.api = api;
+		});
+		const manager = SessionManager.inMemory(cwd);
+		manager.appendMessage({
+			role: "user",
+			content: `CANARY_OLD-PORTABLE-FACT ${"synthetic prior input ".repeat(1750)}`,
+			timestamp: 1,
+		});
+		const { session } = await createAgentSession({
+			cwd,
+			agentDir: cwd,
+			sessionManager: manager,
+			modelRegistry: registry,
+			authStorage: auth,
+			modelFamily: family,
+			disableExtensionDiscovery: true,
+			useDefaultContext: false,
+			contextFiles: [],
+			rules: [],
+			skills: [],
+			promptTemplates: [],
+			slashCommands: [],
+			toolNames: [],
+			settings: Settings.isolated({
+				"compaction.enabled": maintenance,
+				"compaction.remoteEnabled": false,
+				"compaction.keepRecentTokens": 100,
+				"compaction.autoContinue": false,
+				"compaction.thresholdPercent": 99,
+				"retry.enabled": false,
+			}),
+		});
+		return {
+			session,
+			manager,
+			tiers,
+			async close() {
+				await session.dispose();
+				auth.close();
+				await rm(cwd, { recursive: true, force: true });
+			},
+		};
+	} catch (error) {
+		auth.close();
+		await rm(cwd, { recursive: true, force: true });
+		throw error;
+	}
+};
+
+function fixtureReply(
+	model: Model,
+	content: AssistantMessage["content"],
+	stopReason: AssistantMessage["stopReason"] = "stop",
+): AssistantMessage {
+	return {
+		role: "assistant",
+		api: model.api,
+		provider: model.provider,
+		model: model.id,
+		timestamp: Date.now(),
+		content,
+		stopReason,
+		usage: {
+			input: 0,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 0,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+	};
+}
+
+function fixtureStream(message: AssistantMessage): AssistantMessageEventStream {
+	const stream = new AssistantMessageEventStream();
+	if (message.stopReason === "error") stream.push({ type: "error", reason: "error", error: message });
+	else stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
+	return stream;
+}
+
+test("context usage deduplicates shared answer assignments and follows Plan Mode", async () => {
+	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false);
+	try {
+		const { session, tiers } = fixture;
+		const usage = session.getContextUsage();
+		expect(session.model?.id).toBe(tiers.balanced.id);
+		expect(usage?.routes?.map(route => route.model)).toEqual([tiers.balanced.id, tiers.utility.id]);
+		expect(usage?.limitingRoute).toMatchObject({ model: tiers.utility.id, contextWindow: 8_000 });
+		expect(usage?.percent).toBeGreaterThan(100);
+
+		await session.setPlanModeState({ enabled: true });
+		const plan = session.getContextUsage();
+		expect(plan?.routes?.map(route => route.model)).toEqual([tiers.balanced.id]);
+		expect(plan?.limitingRoute?.contextWindow).toBe(48_000);
+		expect(plan?.percent).toBeLessThan(100);
+	} finally {
+		await fixture.close();
+	}
+});
+
+for (const api of ["openai-responses", "openai-completions"] as const) {
+	test(`compacts for a small Holmes route before sending its ${api} answer request`, async () => {
+		const fixture = await contextUsageFixture("litellm/openai", api);
+		const sent: Array<{ model: string; input: string }> = [];
+		const summaries: string[] = [];
+		const completion = vi.spyOn(ai, "completeSimple").mockImplementation(async (model, context) => {
+			if (!JSON.stringify(context.messages).includes("<conversation>")) {
+				return fixtureReply(model, [{ type: "text", text: "Fixture session title" }]);
+			}
+			summaries.push(model.id);
+			expect(JSON.stringify(context.messages)).toContain("CANARY_OLD-PORTABLE-FACT");
+			return fixtureReply(model, [{ type: "text", text: "Portable summary CANARY_OLD-PORTABLE-FACT." }]);
+		});
+		try {
+			const { session, tiers, manager } = fixture;
+
+			session.agent.streamFn = (model, context) => {
+				if (context.systemPrompt?.startsWith("Classify the question.")) {
+					return fixtureStream(fixtureReply(model, [{ type: "text", text: '{"recipe":"ordinary"}' }]));
+				}
+				sent.push({ model: model.id, input: JSON.stringify(context.messages) });
+				return fixtureStream(fixtureReply(model, [{ type: "text", text: "Fixture answer." }]));
+			};
+			await session.prompt("Define blue triangles.");
+			expect(session.state.error).toBeUndefined();
+			expect(summaries).toEqual([tiers.balanced.id, tiers.balanced.id]);
+			expect(sent.map(request => request.model)).toEqual([tiers.utility.id]);
+			expect(sent[0]?.input).toContain("Portable summary CANARY_OLD-PORTABLE-FACT");
+			expect(sent[0]?.input).toContain("Define blue triangles.");
+			expect(manager.getEntries().filter(entry => entry.type === "compaction")).toHaveLength(1);
+			expect(session.getContextUsage()?.percent).toBeLessThan(100);
+		} finally {
+			completion.mockRestore();
+			await fixture.close();
+		}
+	});
+}
+
+test("falls back after provider overflow on a continuation without repeating the completed tool", async () => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false);
+	try {
+		const { session, tiers, manager } = fixture;
+		manager.resetLeaf();
+		session.agent.replaceMessages([]);
+		let executions = 0;
+		session.agent.setTools([
+			{
+				name: "fixture",
+				label: "Fixture",
+				description: "Return a synthetic fact",
+				parameters: { type: "object" } as never,
+				execute: async () => {
+					executions++;
+					return { content: [{ type: "text", text: "CANARY_TOOL_RESULT" }], details: {} };
+				},
+			},
+		]);
+		const attempts: string[] = [];
+		session.agent.streamFn = (model, context) => {
+			attempts.push(model.id);
+			if (attempts.length === 1) {
+				return fixtureStream(
+					fixtureReply(
+						model,
+						[
+							{
+								type: "toolCall",
+								id: "fixture-call",
+								name: "fixture",
+								arguments: {},
+							},
+						],
+						"toolUse",
+					),
+				);
+			}
+			expect(context.messages.find(message => message.role === "toolResult")).toMatchObject({
+				toolCallId: "fixture-call",
+				content: [{ type: "text", text: "CANARY_TOOL_RESULT" }],
+			});
+			if (attempts.length === 2)
+				return fixtureStream({
+					...fixtureReply(model, [], "error"),
+					errorMessage: "maximum context length exceeded",
+				});
+			return fixtureStream(fixtureReply(model, [{ type: "text", text: "Tool fact retained." }]));
+		};
+		// Exercise the normal agent continuation with the smallest admitted answer route.
+		session.agent.setModel(tiers.utility);
+		await session.agent.prompt("Run the fixture tool.");
+		expect(session.state.error).toBeUndefined();
+		expect(attempts).toEqual([tiers.utility.id, tiers.utility.id, tiers.balanced.id]);
+		expect(executions).toBe(1);
+		expect(
+			manager.getBranch().filter(entry => entry.type === "message" && entry.message.role === "toolResult"),
+		).toHaveLength(1);
+	} finally {
+		await fixture.close();
+	}
+});
+
+test("cancelled overflow compaction preserves the existing branch and prevents answer dispatch", async () => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses");
+	const controller = new AbortController();
+	const started = Promise.withResolvers<void>();
+	const completion = vi.spyOn(ai, "completeSimple").mockImplementation(async (model, context, options) => {
+		if (!JSON.stringify(context.messages).includes("<conversation>")) {
+			return fixtureReply(model, [{ type: "text", text: "Fixture session title" }]);
+		}
+		started.resolve();
+		await new Promise<void>(resolve => {
+			if (options?.signal?.aborted) resolve();
+			else options?.signal?.addEventListener("abort", () => resolve(), { once: true });
+		});
+		options?.signal?.throwIfAborted();
+		throw new Error("Expected the compaction request to be cancelled");
+	});
+	try {
+		const { session, manager } = fixture;
+		let answers = 0;
+		session.agent.streamFn = (model, context) => {
+			if (!context.systemPrompt?.startsWith("Classify the question.")) answers++;
+			return fixtureStream(fixtureReply(model, [{ type: "text", text: '{"recipe":"ordinary"}' }]));
+		};
+		const prompt = session.prompt("Define blue triangles.", { signal: controller.signal });
+		try {
+			await Promise.race([
+				started.promise,
+				prompt.then(() => {
+					throw new Error("Compaction did not start");
+				}),
+			]);
+		} finally {
+			controller.abort();
+			await prompt;
+		}
+		expect(answers).toBe(0);
+		expect(manager.getBranch().some(entry => entry.type === "compaction")).toBe(false);
+		expect(JSON.stringify(manager.buildSessionContext().messages)).toContain("CANARY_OLD-PORTABLE-FACT");
+	} finally {
+		completion.mockRestore();
+		await fixture.close();
+	}
+});

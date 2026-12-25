@@ -807,17 +807,17 @@ export function buildSessionContext(
 			}
 			const candidate = compaction.preserveData?.openaiRemoteCompaction;
 			if (!candidate || typeof candidate !== "object") return undefined;
-			const remote = candidate as { provider?: unknown; replacementHistory?: unknown };
+			const remote = candidate as { provider?: unknown; replacementHistory?: unknown; binding?: unknown };
 			if (typeof remote.provider !== "string" || remote.provider.length === 0) return undefined;
+			if (typeof remote.binding !== "string" || !/^[a-f0-9]{64}$/.test(remote.binding)) return undefined;
 			if (!Array.isArray(remote.replacementHistory)) return undefined;
 			return {
 				type: "openaiResponsesHistory",
 				provider: remote.provider,
+				compactionBinding: remote.binding,
 				items: remote.replacementHistory as Array<Record<string, unknown>>,
 			};
 		})();
-		const remoteReplacementHistory =
-			providerPayload?.type === "openaiResponsesHistory" ? providerPayload.items : undefined;
 
 		const summary = createCompactionSummaryMessage(
 			compaction.summary,
@@ -828,17 +828,15 @@ export function buildSessionContext(
 		);
 		messages.push(localOnly ? { ...summary, localOnly } : summary);
 
-		if (!remoteReplacementHistory) {
-			// Emit kept messages (before compaction, starting from firstKeptEntryId)
-			let foundFirstKept = false;
-			for (let i = 0; i < compactionIdx; i++) {
-				const entry = path[i];
-				if (entry.id === compaction.firstKeptEntryId) {
-					foundFirstKept = true;
-				}
-				if (foundFirstKept) {
-					appendMessage(entry);
-				}
+		// Emit kept messages (before compaction, starting from firstKeptEntryId)
+		let foundFirstKept = false;
+		for (let i = 0; i < compactionIdx; i++) {
+			const entry = path[i];
+			if (entry.id === compaction.firstKeptEntryId) {
+				foundFirstKept = true;
+			}
+			if (foundFirstKept) {
+				appendMessage(entry);
 			}
 		}
 

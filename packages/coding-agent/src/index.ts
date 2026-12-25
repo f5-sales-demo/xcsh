@@ -34,6 +34,7 @@ export * from "./extensibility/custom-tools";
 export type * from "./extensibility/extensions";
 // Extension types and utilities
 export * from "./extensibility/extensions";
+export type { ContextRouteUsage, ContextUsage } from "./extensibility/extensions/types";
 export {
 	type PresentationAPI,
 	type PresentationColumn,
