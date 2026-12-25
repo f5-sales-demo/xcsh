@@ -172,14 +172,14 @@
       "85a6a935"
     ],
     "packages/coding-agent/src/modes/components/cloudstatus-card.ts": [
-      "e68f153d",
-      "d971f1b9",
-      "f163668d",
-      "60af9a97",
-      "4a34c472",
-      "2ff471a2",
-      "556225d4",
-      "d443df23"
+      "89913d4f",
+      "abe9e27d",
+      "45ff0885",
+      "d505eb3d",
+      "0e8653fb",
+      "17bf54c3",
+      "88331832",
+      "5c2b91ed"
     ],
     "packages/coding-agent/src/modes/components/context-add-wizard.ts": [
       "4fc1bc64",
@@ -1341,13 +1341,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 186,
+      "line": 189,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 199,
+      "line": 202,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

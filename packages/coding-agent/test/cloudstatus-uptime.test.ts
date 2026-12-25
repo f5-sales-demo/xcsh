@@ -287,7 +287,7 @@ test("shows simple notice timing without a second disclosure and keeps unique ev
 	const rendered = () => card.render(112).join("\n");
 	const collapsed = rendered();
 	expect(Bun.stripANSI(collapsed)).toContain(
-		"Maintenance pause · In window · 2026-12-22 08:00:00 → 2026-12-27 03:00:00 UTC",
+		"Maintenance pause · In window · 2026-12-22 08:00 → 2026-12-27 03:00 UTC",
 	);
 	expect(collapsed).toContain(simple.link);
 	expect(card.rowDisclosures.map(control => control.id)).toEqual([

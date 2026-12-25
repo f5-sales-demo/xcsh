@@ -101,10 +101,13 @@ function link(url: string, label: string): string {
 function noticeTitle(notice: StatusNotice): string {
 	const name = safeToolText(notice.name);
 	if (notice.kind !== "maintenance") return name;
-	return name.replace(
-		/^(?:(urgent)\s+|planned\s+)?(?:scheduled\s+)?maintenance notification for\s+(?:F5 Distributed Cloud\s+)?/i,
-		(_prefix, urgent) => (urgent ? "Urgent · " : ""),
-	);
+	return name
+		.replace(/^F5 Distributed Cloud:\s+/i, "")
+		.replace(
+			/^(?:(urgent)\s+|planned\s+)?(?:scheduled\s+)?maintenance notification for\s+(?:F5 Distributed Cloud\s+)?/i,
+			(_prefix, urgent) => (urgent ? "Urgent · " : ""),
+		)
+		.replace(/\s+[—–-]\s+Impact:\s*/i, " · ");
 }
 
 function outageDuration(seconds: number): string {
@@ -313,24 +316,32 @@ export class CloudstatusCardComponent implements Component {
 			else row(title, depth, options, "  ");
 			drawUptime(component, depth);
 		};
-		const drawNotice = (notice: StatusNotice, depth: number, onlyNotice: boolean) => {
+		const drawNotice = (notice: StatusNotice, depth: number, onlyNotice: boolean, scheduledSection: boolean) => {
 			const name = noticeTitle(notice);
-			const dates = [notice.start || notice.publishedAt, notice.end].filter(Boolean).map(utc);
+			const dates = [notice.start || notice.publishedAt, notice.end]
+				.filter(Boolean)
+				.map(value => utc(value).replace(/(\d\d:\d\d):00 UTC$/, "$1 UTC"));
 			const window = dates.length === 2 ? `${dates[0]!.replace(/ UTC$/, "")} → ${dates[1]}` : (dates[0] ?? "");
+			const observed = Date.parse(this.report.briefing?.observedAt ?? "");
 			const inWindow =
 				notice.kind === "maintenance" &&
 				notice.status === "scheduled" &&
-				Date.parse(notice.start) <= Date.parse(this.report.briefing?.observedAt ?? "") &&
-				Date.parse(notice.end) > Date.parse(this.report.briefing?.observedAt ?? "");
+				Date.parse(notice.start) <= observed &&
+				Date.parse(notice.end) > observed;
 			const status = inWindow ? "In window" : statusLabel(notice.status);
 			const affectedCount = new Set(notice.affected).size;
-			const suffix = affectedCount > 0 ? ` · ${affectedCount} affected` : "";
-			const title = `${name} · ${status}${suffix}`;
+			const meta = [
+				scheduledSection && status === "Scheduled" ? "" : status,
+				window,
+				affectedCount > 0 ? `${affectedCount} affected` : "",
+			]
+				.filter(Boolean)
+				.join(" · ");
 			const available = width - indent(depth).length;
-			const inlineTime = Boolean(window) && visibleWidth(`${title} · ${window}`) + 2 <= available;
-			const heading = inlineTime ? `${title} · ${window}` : title;
+			const inlineMeta = !!meta && visibleWidth(`${name} · ${meta}`) + 2 <= available;
+			const heading = inlineMeta ? `${name} · ${meta}` : name;
 			const preview = () => {
-				if (window && !inlineTime) write(window, depth + 1, "muted");
+				if (meta && !inlineMeta) write(meta, depth + 1, "muted");
 			};
 			const known = new Set([
 				name.trim().toLowerCase(),
@@ -397,7 +408,7 @@ export class CloudstatusCardComponent implements Component {
 				return;
 			}
 			fold(key, `${label} · ${items.length}`, 0, () => {
-				for (const item of items) drawNotice(item, 1, items.length === 1);
+				for (const item of items) drawNotice(item, 1, items.length === 1, key === "maintenance");
 			});
 		};
 
