@@ -3,6 +3,7 @@ import {
 	Container,
 	Input,
 	type SgrMouseEvent,
+	sliceByColumn,
 	truncateToWidth,
 	visibleWidth,
 } from "@f5-sales-demo/pi-tui";
@@ -10,10 +11,10 @@ import type { MarkdownLinkSpan, MarkdownTranscriptRow } from "@f5-sales-demo/pi-
 import { projectImageFrames } from "@f5-sales-demo/pi-tui/image-frame";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
 import { consoleLinkForeground, theme } from "../theme/theme";
-import { isReaderLink, paintLinkDestination } from "./artifact-destination";
+import { type InventoryResourceTarget, isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
-import { InventoryCardComponent } from "./inventory-card";
+import { InventoryCardComponent, type InventoryResourceLink } from "./inventory-card";
 import { safeToolText } from "./tool-evidence";
 import { ToolExecutionComponent } from "./tool-execution";
 import {
@@ -43,12 +44,14 @@ type Control = Pick<Header, "start" | "end"> & {
 	action: () => void;
 	separate?: boolean;
 	destination?: string;
+	resource?: InventoryResourceTarget;
 	component?: Component;
 };
 type Layout = {
 	lines: string[];
 	rows: Map<number, MarkdownTranscriptRow>;
 	headers: Map<string, Header>;
+	resources: Map<number, InventoryResourceLink & { owner: Span }>;
 	spans: Span[];
 	targets: CopyTarget[];
 	prompts: Span[];
@@ -56,7 +59,7 @@ type Layout = {
 };
 
 function layout(lines: string[] = []): Layout {
-	return { lines, rows: new Map(), headers: new Map(), spans: [], targets: [], prompts: [] };
+	return { lines, rows: new Map(), headers: new Map(), resources: new Map(), spans: [], targets: [], prompts: [] };
 }
 
 const RETURN = "return";
@@ -86,6 +89,7 @@ export class TranscriptViewport extends DisposableContainer {
 	#pressed?: { control: Control; row: number; col: number };
 	#hover?: string;
 	#hoverPoint?: TranscriptPoint;
+	#linkPointer = false;
 	#keyboardLink?: string;
 	#selection: TranscriptSelection;
 	#tail?: { component?: Component; text?: string; length: number };
@@ -104,7 +108,10 @@ export class TranscriptViewport extends DisposableContainer {
 	constructor(
 		private readonly sessionId: () => string,
 		private readonly shortcut: () => string,
-		private readonly options: TranscriptSelectionOptions & { openLink?(url: string): void },
+		private readonly options: TranscriptSelectionOptions & {
+			openLink?(url: string): void;
+			openResource?(target: InventoryResourceTarget): void;
+		},
 	) {
 		super();
 		this.#selection = new TranscriptSelection(options);
@@ -142,6 +149,7 @@ export class TranscriptViewport extends DisposableContainer {
 		this.#syncSession();
 		const reflow = this.#width !== width;
 		if (reflow) {
+			this.leaveMouse();
 			this.#pressed = undefined;
 			this.#selection.reset();
 			this.#pinned = undefined;
@@ -173,6 +181,14 @@ export class TranscriptViewport extends DisposableContainer {
 						start: offset + disclosure.start,
 						end: offset + disclosure.end,
 						detailEnd: disclosure.detailEnd === undefined ? undefined : start + disclosure.detailEnd,
+					});
+				}
+				for (const link of inventory?.resourceLinks ?? []) {
+					rendered.resources.set(start + link.row, {
+						...link,
+						start: offset + link.start,
+						end: offset + link.end,
+						owner: span,
 					});
 				}
 				const control = card?.disclosureControl;
@@ -452,7 +468,8 @@ export class TranscriptViewport extends DisposableContainer {
 		const source = this.#projected;
 		let visible = Math.min(this.#height, Math.max(0, source.lines.length - this.#sourceTop));
 		if (visible === 0) visible = Math.min(lines.length, this.#height);
-		if (this.options.openLink && !this.#copy && !this.#find?.editing) this.#paintLinks(lines, visible);
+		if ((this.options.openLink || this.options.openResource) && !this.#copy && !this.#find?.editing)
+			this.#paintLinks(lines, visible);
 		const target =
 			this.#copy &&
 			source.targets.find(
@@ -472,7 +489,10 @@ export class TranscriptViewport extends DisposableContainer {
 		}
 		const hovered = [...this.#painted]
 			.flatMap(([row, controls]) => controls.map(control => ({ row, control })))
-			.find(({ control }) => control.id === (this.#keyboardLink ?? this.#hover));
+			.find(
+				({ control }) =>
+					control.id === (this.#keyboardLink ?? this.#hover) && (!control.resource || this.#keyboardLink),
+			);
 		if (hovered && hovered.control.id !== RETURN && !this.#selection.hasMouseCapture) {
 			const { row, control } = hovered;
 			painted = painted.slice();
@@ -480,15 +500,18 @@ export class TranscriptViewport extends DisposableContainer {
 			if (control.destination) paintLinkDestination(painted, row, width, control.destination);
 		}
 		const point = this.#hoverPoint;
+		this.#linkPointer = false;
 		if (point && point.row < visible && !this.#selection.hasMouseCapture && !this.#copy && !this.#find?.editing) {
 			const line = lines[point.row];
+			const resource = this.#hit(point.row, point.col);
+			this.#linkPointer = !!resource?.resource;
 			// Selection and find highlights have precedence over link hover.
-			if (
-				line?.includes("\x1b]8;") &&
-				painted[point.row] === line &&
-				this.#isInventoryRow(this.#sourceTop + point.row)
-			) {
-				const hoveredLink = this.#paintConsoleLink(line, point.col);
+			if (line && painted[point.row] === line) {
+				const hoveredLink = resource?.resource
+					? this.#paintResourceLink(line, resource.start, resource.end, width)
+					: line.includes("\x1b]8;") && this.#isInventoryRow(this.#sourceTop + point.row)
+						? this.#paintConsoleLink(line, point.col)
+						: line;
 				if (hoveredLink !== line) {
 					if (painted === lines) painted = painted.slice();
 					painted[point.row] = hoveredLink;
@@ -504,6 +527,13 @@ export class TranscriptViewport extends DisposableContainer {
 		return this.#projected.spans.some(
 			({ component, start, end }) => component instanceof InventoryCardComponent && row >= start && row < end,
 		);
+	}
+
+	#paintResourceLink(line: string, start: number, end: number, width: number): string {
+		const before = sliceByColumn(line, 0, start, true);
+		const label = Bun.stripANSI(sliceByColumn(line, start, end - start, true));
+		const after = sliceByColumn(line, end, width - end, true);
+		return `${before}${consoleLinkForeground(true)}\x1b[4m${label}\x1b[24m\x1b[39m${after}`;
 	}
 
 	#paintConsoleLink(line: string, col: number): string {
@@ -526,8 +556,20 @@ export class TranscriptViewport extends DisposableContainer {
 		for (let row = 0; row < visible; row++) {
 			const line = lines[row]!;
 			const sourceRow = this.#sourceTop + row;
+			const resource = this.#projected.resources.get(sourceRow);
+			if (resource && this.options.openResource) {
+				const { owner, target, start, end } = resource;
+				this.#addControl(row, {
+					id: `${LINK}resource:${owner.start}:${target.row}`,
+					start,
+					end: Math.min(end, this.#width),
+					component: owner.component,
+					resource: target,
+					action: () => this.options.openResource?.(target),
+				});
+			}
 			const add = ({ href, start, end }: MarkdownLinkSpan) => {
-				if (!isReaderLink(href)) return;
+				if (!this.options.openLink || !isReaderLink(href)) return;
 				this.#addControl(row, {
 					id: `${LINK}${sourceRow}:${start}:${href}`,
 					start,
@@ -550,18 +592,18 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	focusLink(backward = false): boolean {
-		const links = [...this.#painted.entries()]
-			.sort(([a], [b]) => a - b)
-			.flatMap(([, controls]) => controls.filter(control => control.destination));
-		if (!links.length) return false;
-		const current = links.findIndex(link => link.id === this.#keyboardLink);
+		const links = new Set<string>();
+		for (const [, controls] of [...this.#painted.entries()].sort(([a], [b]) => a - b)) {
+			for (const control of controls) {
+				if (control.destination || control.resource) links.add(control.id);
+			}
+		}
+		const ids = [...links];
+		if (!ids.length) return false;
+		const current = this.#keyboardLink ? ids.indexOf(this.#keyboardLink) : -1;
 		const next =
-			current < 0
-				? backward
-					? links.length - 1
-					: 0
-				: (current + links.length + (backward ? -1 : 1)) % links.length;
-		this.#keyboardLink = links[next]!.id;
+			current < 0 ? (backward ? ids.length - 1 : 0) : (current + ids.length + (backward ? -1 : 1)) % ids.length;
+		this.#keyboardLink = ids[next];
 		return true;
 	}
 
@@ -580,8 +622,13 @@ export class TranscriptViewport extends DisposableContainer {
 		return this.#pressed?.control.separate === true || this.#selection.hasMouseCapture;
 	}
 
+	get linkPointer(): boolean {
+		return this.#linkPointer;
+	}
+
 	leaveMouse(): void {
 		this.#hover = this.#hoverPoint = undefined;
+		this.#linkPointer = false;
 	}
 
 	cancelInteraction(): void {
@@ -699,6 +746,7 @@ export class TranscriptViewport extends DisposableContainer {
 	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
 		this.#syncSession();
 		if (event.wheel !== null) {
+			this.leaveMouse();
 			this.#scroll(event.wheel * 3);
 			return;
 		}
@@ -706,6 +754,12 @@ export class TranscriptViewport extends DisposableContainer {
 		if (event.motion) {
 			this.#hoverPoint = (event.button & 3) === 3 ? { row, col } : undefined;
 			this.#hover = this.#hoverPoint ? hit?.id : undefined;
+		}
+		if (event.leftClick && event.button === 16 && hit?.resource) {
+			this.#stopSelection();
+			this.#keyboardLink = undefined;
+			hit.action();
+			return;
 		}
 		if (event.leftClick && event.button === 0) {
 			this.#keyboardLink = undefined;

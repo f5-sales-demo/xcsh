@@ -3,7 +3,7 @@ import { parseSgrMouse } from "@f5-sales-demo/pi-tui";
 import { Settings } from "../src/config/settings";
 import { InventoryCardComponent, inventoryDetails } from "../src/modes/components/inventory-card";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
-import { getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
+import { consoleLinkForeground, getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
 import {
 	consoleInventoryLink,
 	consoleInventoryNamespaceLink,
@@ -74,7 +74,7 @@ it("exercises the projected collection contract for each registered route and ac
 			const rows = await readConsoleCollection(
 				{ status: 200, body: { items: [{ name: "second" }, { name: "first" }] } },
 				query,
-				{ tenant: "fixture", namespace: scope.namespace },
+				{ tenant: "example-corp", namespace: scope.namespace },
 				signal,
 			);
 			expect(rows.rows.map(row => row[0])).toEqual(["first", "second"]);
@@ -103,7 +103,7 @@ it("keeps shared collections distinct and applies fixed and tenant scope binding
 
 it("distinguishes empty, denied and malformed collections and marks partial data", () => {
 	const query = newConsoleInventoryQuery(origin, "demo");
-	const scope = { namespace: "demo", tenantId: "expected" };
+	const scope = { namespace: "demo", tenantId: "example-expected" };
 	expect(readConsoleCollection({ status: 200, body: { items: null } }, query, scope, signal)).toMatchObject({
 		rows: [],
 		incomplete: false,
@@ -111,17 +111,17 @@ it("distinguishes empty, denied and malformed collections and marks partial data
 	expect(() => readConsoleCollection({ status: 403, body: {} }, query, scope, signal)).toThrow(/denied/);
 	expect(() => readConsoleCollection({ status: 200, body: {} }, query, scope, signal)).toThrow(/invalid collection/);
 	expect(() =>
-		readConsoleCollection({ status: 200, body: { items: [], tenant: "wrong" } }, query, scope, signal),
+		readConsoleCollection({ status: 200, body: { items: [], tenant: "example-wrong" } }, query, scope, signal),
 	).toThrow(/different tenant/);
 	const rows = readConsoleCollection(
 		{
 			status: 200,
 			body: {
 				items: [
-					{ name: "same", namespace: "demo", tenant: "expected", get_spec: { secret: "never project" } },
-					{ name: "same", namespace: "demo", tenant: "expected" },
-					{ name: "wrong", namespace: "different", tenant: "expected" },
-					{ name: "wrong-tenant", namespace: "demo", tenant: "different" },
+					{ name: "same", namespace: "demo", tenant: "example-expected", get_spec: { secret: "never project" } },
+					{ name: "same", namespace: "demo", tenant: "example-expected" },
+					{ name: "wrong", namespace: "example-different", tenant: "example-expected" },
+					{ name: "wrong-tenant", namespace: "demo", tenant: "example-different" },
 				],
 				next_page_token: "private token",
 			},
@@ -168,7 +168,7 @@ it("shows populated fields and omits the namespace column for a single namespace
 		query: { ...query, namespaceScope: "explicit" as const },
 		title: origin.label,
 		breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "demo"),
-		tenant: "fixture",
+		tenant: "example-corp",
 	};
 	const render = (component: InventoryCardComponent) => Bun.stripANSI(component.render(120).join("\n"));
 	const table = render(new InventoryCardComponent(card));
@@ -222,7 +222,7 @@ it("groups all-namespace inventory into separate tables with populated fields pe
 		},
 		title: origin.label,
 		breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces"),
-		tenant: "fixture",
+		tenant: "example-corp",
 		link: consoleInventoryLink({ base: "https://fixture.console.ves.volterra.io", mode: "direct" }, origin, "default")
 			?.url,
 		rows: [
@@ -280,7 +280,7 @@ it("groups all-namespace inventory into separate tables with populated fields pe
 });
 
 it("preserves the authenticated username as a Creator ID and masks credential values", () => {
-	const username = "operator@example.test";
+	const username = "operator@example.com";
 	const token = "fixture-auth-secret";
 	const response = {
 		status: 200,
@@ -288,7 +288,7 @@ it("preserves the authenticated username as a Creator ID and masks credential va
 			items: [
 				{ name: "alpha", description: username, system_metadata: { creator_id: username } },
 				{ name: "beta", description: token, system_metadata: { creator_id: token } },
-				{ name: "gamma", system_metadata: { creator_id: "other-operator@example.test" } },
+				{ name: "gamma", system_metadata: { creator_id: "other-operator@example.com" } },
 			],
 		},
 	};
@@ -302,7 +302,7 @@ it("preserves the authenticated username as a Creator ID and masks credential va
 	expect(result.rows).toEqual([
 		["alpha", "[Redacted]", username],
 		["beta", "[Redacted]", "[Redacted]"],
-		["gamma", null, "other-operator@example.test"],
+		["gamma", null, "other-operator@example.com"],
 	]);
 });
 
@@ -402,7 +402,7 @@ it("shows origin pool overrides per namespace and skips materialized defaults", 
 					max_version: "TLSv1_3",
 				},
 			},
-			use_mtls_obj: { name: "fixture-cert", namespace: "fixtures" },
+			use_mtls_obj: { name: "fixture-cert", namespace: "demo-app" },
 		},
 	};
 	const read = (namespace: string, spec?: Record<string, unknown>) =>
@@ -437,7 +437,7 @@ it("shows origin pool overrides per namespace and skips materialized defaults", 
 		"spec.use_tls.tls_config.custom_security.cipher_suites": "ECDHE-RSA-AES128-GCM-SHA256",
 		"spec.use_tls.tls_config.custom_security.max_version": "TLSv1_3",
 		"spec.use_tls.tls_config.custom_security.min_version": "TLSv1_2",
-		"spec.use_tls.use_mtls": "fixtures/fixture-cert",
+		"spec.use_tls.use_mtls": "demo-app/fixture-cert",
 		"spec.loadbalancer_algorithm": "LEAST_REQUEST",
 	});
 	const card = {
@@ -452,7 +452,7 @@ it("shows origin pool overrides per namespace and skips materialized defaults", 
 		query: { ...query, namespace: "", namespaceScope: "all" as const },
 		title: origin.label,
 		breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces"),
-		tenant: "fixture",
+		tenant: "example-corp",
 	};
 	const render = Bun.stripANSI(new InventoryCardComponent(card).render(600).join("\n"));
 	const [before, after] = render.split("\noverride-ns\n");
@@ -510,7 +510,7 @@ it.each([
 				scope: "fixture",
 				title: origin.label,
 				breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces"),
-				tenant: "fixture",
+				tenant: "example-corp",
 				query,
 				link,
 				rows: [["fixture-pool"]],
@@ -631,7 +631,7 @@ it("expands Origin Pool JSON across the table directly beneath its row", async (
 			scope: "fixture",
 			title: origin.label,
 			breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "demo"),
-			tenant: "fixture",
+			tenant: "example-corp",
 		}),
 	);
 	const renderFrame = (height = 40) => viewport.paint(viewport.project(viewport.render(100), height), 0, 100, height);
@@ -655,7 +655,7 @@ it("expands Origin Pool JSON across the table directly beneath its row", async (
 	expect(hovered.slice(0, arrow)).toContain("\x1b[7m");
 	const reset = hovered.indexOf("\x1b[0m", arrow);
 	expect(reset).toBeGreaterThan(arrow);
-	expect(hovered.slice(reset + 4)).toBe(collapsed[row]!.slice(col + theme.nav.expand.length));
+	expect(Bun.stripANSI(hovered.slice(reset + 4))).toBe(collapsed[row]!.slice(col + theme.nav.expand.length));
 	expect(collapsed.join("\n")).not.toContain("origin.example.test");
 	click(collapsed, theme.nav.expand);
 	const expanded = render();
@@ -723,7 +723,7 @@ it("uses the route and scope from the referenced card for follow-ups", () => {
 		query,
 		title: origin.label,
 		breadcrumbs: origin.breadcrumbs,
-		tenant: "fixture",
+		tenant: "example-corp",
 	};
 	for (const prompt of ["next page", "show 50 rows per page", "Use a page size of 50"])
 		expect(consoleInventoryIntent(prompt, card)).toEqual({
@@ -751,7 +751,7 @@ it("uses the searched namespace in the breadcrumb and the default link for an ag
 	const context = {
 		mode: "direct" as const,
 		base: "https://synthetic.console.ves.volterra.io",
-		namespace: "selected",
+		namespace: "demo-app",
 	};
 	const path = (name: string) =>
 		`${context.base}/web/workspaces/web-app-and-api-protection/namespaces/${name}/manage/load_balancers/origin_pools`;
@@ -774,7 +774,7 @@ it("uses the searched namespace in the breadcrumb and the default link for an ag
 
 it("aggregates the verified tenant namespaces and marks unavailable reads as partial", async () => {
 	const calls: [string, string | undefined][] = [];
-	const client = { readNamespaceInventory: async () => ({ names: ["a", "b", "c"], tenantId: "tenant" }) };
+	const client = { readNamespaceInventory: async () => ({ names: ["a", "b", "c"], tenantId: "example-corp" }) };
 	const result = await readInventoryAcrossNamespaces(
 		client,
 		async (namespace, tenant) => {
@@ -793,9 +793,9 @@ it("aggregates the verified tenant namespaces and marks unavailable reads as par
 		signal,
 	);
 	expect(calls).toEqual([
-		["a", "tenant"],
-		["b", "tenant"],
-		["c", "tenant"],
+		["a", "example-corp"],
+		["b", "example-corp"],
+		["c", "example-corp"],
 	]);
 	expect(result).toEqual({
 		rows: [
@@ -865,14 +865,16 @@ it("uses the dedicated namespace and IAM list shapes on the bound client", async
 			const client = new XCSHApiClient({
 				apiUrl: base,
 				apiToken: "fixture-token",
-				...(delegated && { delegatedTenant: { tenantId: "tenant-id", routeName: "fixture" } }),
+				...(delegated && { delegatedTenant: { tenantId: "example-tenant-id", routeName: "fixture" } }),
 				fetch: async (url, init) => {
 					expect(String(url)).toBe(base + path);
 					expect(init?.method).toBe("GET");
 					expect(init?.redirect).toBe("error");
 					expect(new Headers(init?.headers).get("Authorization")).toBe("APIToken fixture-token");
 					return Response.json({
-						[collection === "groups" ? "user_groups" : "items"]: [{ name: "example", tenant: "tenant-id" }],
+						[collection === "groups" ? "user_groups" : "items"]: [
+							{ name: "example", tenant: "example-tenant-id" },
+						],
 					});
 				},
 			});
@@ -881,7 +883,7 @@ it("uses the dedicated namespace and IAM list shapes on the bound client", async
 				route,
 				query,
 				client,
-				{ tenantId: "tenant-id" },
+				{ tenantId: "example-tenant-id" },
 				settings,
 				execution,
 				signal,
@@ -903,11 +905,111 @@ it("returns all sorted rows, including matches beyond the former largest page", 
 	const result = readConsoleCollection(
 		{ status: 200, body: { items: [...names].reverse().map(name => ({ name, namespace: "demo" })) } },
 		query,
-		{ namespace: "demo", tenant: "fixture" },
+		{ namespace: "demo", tenant: "example-corp" },
 		signal,
 	);
 	expect(result.matched).toBe(105);
 	expect(result.rows.map(row => row.slice(0, 7))).toEqual(
 		names.map(name => [name, "demo", null, null, null, null, "false"]),
 	);
+});
+
+it("opens painted resource names without activating the row disclosure or intercepting a drag", async () => {
+	await initTheme();
+	const name = "fixture-origin-pool-with-a-long-wrapped-name";
+	const card = {
+		version: 1 as const,
+		id: "resource-card",
+		scope: "bound-context",
+		query: {
+			...newConsoleInventoryQuery(origin, "demo"),
+			columns: ["name", "description"],
+			customColumns: true as const,
+		},
+		title: origin.label,
+		breadcrumbs: [],
+		tenant: "example-corp",
+		rows: [
+			[name, "A fixture pool"],
+			["next-pool", null],
+		],
+		rowConfigurations: [{ spec: { port: 8443 } }, null],
+		matched: 2,
+		examined: 2,
+		unclassified: 0,
+		incomplete: false,
+	};
+	const opened: string[] = [];
+	const copied: string[] = [];
+	const viewport = new TranscriptViewport(
+		() => "fixture",
+		() => "ctrl+o",
+		{
+			copyOnRelease: true,
+			copy: async text => {
+				copied.push(text);
+				return { ok: true, delivery: "copied" };
+			},
+			openResource: target => opened.push(target.name),
+			requestRender() {},
+		},
+	);
+	const component = new InventoryCardComponent(card);
+	viewport.addChild(component);
+	const width = 26;
+	const render = () => viewport.paint(viewport.project(viewport.render(width), 40), 0, width, 40);
+	const mouse = (button: number, row: number, col: number, release = false) =>
+		viewport.routeMouse(
+			parseSgrMouse("\x1b[<" + button + ";" + (col + 1) + ";" + (row + 1) + (release ? "m" : "M"))!,
+			row,
+			col,
+		);
+	const frame = render();
+	const first = component.resourceLinks[0]!;
+	const fragment = component.resourceLinks[1]!;
+	expect(first.row).toBeLessThan(fragment.row);
+	expect(fragment.target.name).toBe(name);
+	expect(frame[fragment.row]).toContain(consoleLinkForeground().slice(2));
+	mouse(35, fragment.row, fragment.start);
+	const hovered = render();
+	expect(hovered[fragment.row]).toContain(consoleLinkForeground(true) + "\x1b[4m");
+	expect(viewport.linkPointer).toBeTrue();
+	expect(Bun.stripANSI(hovered[fragment.row]!)).toBe(Bun.stripANSI(frame[fragment.row]!));
+	expect(hovered[first.row]).toBe(frame[first.row]);
+	mouse(0, fragment.row, fragment.start);
+	expect(opened).toEqual([]);
+	mouse(0, fragment.row, fragment.start, true);
+	expect(opened).toEqual([name]);
+
+	mouse(0, first.row, first.start);
+	mouse(32, first.row, first.end - 1);
+	mouse(0, first.row, first.end - 1, true);
+	await Bun.sleep(0);
+	expect(copied.join("")).toContain("fixture");
+	expect(opened).toEqual([name]);
+
+	mouse(16, first.row, first.start);
+	expect(opened).toEqual([name, name]);
+	const arrow = component.rowDisclosures[0]!;
+	mouse(0, arrow.row, arrow.start);
+	mouse(0, arrow.row, arrow.start, true);
+	expect(Bun.stripANSI(render().join("\n"))).toContain('"port": 8443');
+	expect(opened).toEqual([name, name]);
+	expect(viewport.focusLink()).toBeTrue();
+	expect(viewport.handleLinkKey("\t")).toBeTrue();
+	expect(viewport.handleLinkKey("\r")).toBeTrue();
+	expect(opened).toEqual([name, name, "next-pool"]);
+
+	component.card = {
+		...card,
+		query: { ...card.query, columns: ["description", "disabled"] },
+		rows: [
+			["A fixture pool", "false"],
+			[null, "false"],
+		],
+	};
+	expect(Bun.stripANSI(render().join("\n"))).toContain("Disabled");
+	expect(component.resourceLinks).toEqual([]);
+	expect(component.rowDisclosures).toEqual([]);
+	expect(viewport.focusLink()).toBeFalse();
 });

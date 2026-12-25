@@ -5253,6 +5253,7 @@ export class AgentSession {
 			namespaceScope: input.namespaceScope ?? (input.namespace ? "explicit" : "selected"),
 			routeId: input.routeId,
 			columns: input.columns,
+			...(input.customColumns && { customColumns: true }),
 			filters: input.filters,
 		};
 		const namespaceLabel = allNamespaces ? "All namespaces" : query.namespace;

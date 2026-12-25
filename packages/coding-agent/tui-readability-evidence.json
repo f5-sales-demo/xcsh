@@ -122,24 +122,24 @@
       "00f94da2"
     ],
     "packages/coding-agent/src/modes/components/artifact-destination.ts": [
-      "f07765a2",
-      "ae7e8301",
-      "babedd94",
-      "39bf9dd6",
-      "5c95dfb4",
-      "5e943ef6",
-      "d96afa4a",
-      "177d7598"
+      "44fd7ee2",
+      "04f2a181",
+      "63ffbe6e",
+      "20e5dbbf",
+      "63170a1b",
+      "6b26eacc",
+      "7e1b5a4c",
+      "423dc668"
     ],
     "packages/coding-agent/src/modes/components/artifact-reader.ts": [
-      "d169c70d",
-      "b3ebbe2c",
-      "6b58d713",
-      "88520937",
-      "3e3c86c6",
-      "df1be614",
-      "09943cfe",
-      "87e01b51"
+      "bbec3185",
+      "00333ef8",
+      "4d32a985",
+      "a188b5d0",
+      "9a6c7f85",
+      "ac558c4f",
+      "fbcb28ca",
+      "516445b0"
     ],
     "packages/coding-agent/src/modes/components/async-question.ts": [
       "4647e72d",
@@ -562,14 +562,14 @@
       "67c9fc23"
     ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "7cf29d0c",
-      "14928197",
-      "1802bce8",
-      "b61d0da8",
-      "7c785e64",
-      "bbce7584",
-      "e31b815a",
-      "665930ed"
+      "85116ec4",
+      "46280f92",
+      "6dd10998",
+      "1c890f92",
+      "95a4eb39",
+      "0da0dd21",
+      "a9f5f98c",
+      "8fda7146"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -1265,25 +1265,43 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-destination.ts",
-      "line": 77,
+      "line": 90,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 486,
+      "line": 495,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 496,
+      "line": 497,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 592,
+      "line": 508,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
+      "line": 509,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
+      "line": 531,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
+      "line": 627,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -2423,7 +2441,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
-      "line": 421,
+      "line": 437,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

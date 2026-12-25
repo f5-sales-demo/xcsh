@@ -14,6 +14,8 @@ export interface InventoryQuery {
 	namespaceScope?: InventoryNamespaceScope;
 	routeId?: string;
 	columns: string[];
+	/** Explicit column selections bypass the default table presentation rules. */
+	customColumns?: boolean;
 	filters: { discovery?: boolean; dns?: string; name?: string; exactName?: string };
 }
 

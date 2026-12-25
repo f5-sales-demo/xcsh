@@ -15,6 +15,7 @@ import { httpLoadBalancerFields } from "../../services/http-load-balancer-fields
 import type { InventoryCard, InventoryQuery } from "../../services/http-load-balancer-inventory";
 import { originPoolOverrideFields } from "../../services/origin-pool-inventory";
 import { consoleLinkForeground, getSymbolTheme, theme } from "../theme/theme";
+import type { InventoryResourceTarget } from "./artifact-destination";
 
 function inventoryTitle(card: InventoryCard): string {
 	return card.breadcrumbs.join(" › ") || card.title;
@@ -107,6 +108,13 @@ export function inventoryDetails(card: InventoryCard): string {
 		.join("\n");
 }
 
+export interface InventoryResourceLink {
+	target: InventoryResourceTarget;
+	row: number;
+	start: number;
+	end: number;
+}
+
 interface InventoryRowDisclosure {
 	id: string;
 	row: number;
@@ -122,8 +130,9 @@ interface TableColumn {
 	latestOf?: readonly [number, number];
 }
 
-function tableColumns(ids: readonly string[]): TableColumn[] {
+function tableColumns(ids: readonly string[], custom?: boolean): TableColumn[] {
 	const columns = ids.map((id, index): TableColumn => ({ id, index, timestamp: timestampColumn(id) }));
+	if (custom) return columns;
 	const created = ids.findIndex(id => id === "createdAt" || id === "system_metadata.creation_timestamp");
 	const modified = ids.findIndex(id => id === "modifiedAt" || id === "system_metadata.modification_timestamp");
 	if (created < 0 || modified < 0) return columns;
@@ -152,6 +161,7 @@ function tableCell(row: InventoryCard["rows"][number] | undefined, column: Table
 export class InventoryCardComponent implements Component {
 	#expanded?: ReadonlySet<string>;
 	readonly rowDisclosures: InventoryRowDisclosure[] = [];
+	readonly resourceLinks: InventoryResourceLink[] = [];
 
 	constructor(public card: InventoryCard) {}
 
@@ -162,7 +172,7 @@ export class InventoryCardComponent implements Component {
 	invalidate(): void {}
 
 	render(width: number): string[] {
-		this.rowDisclosures.length = 0;
+		this.rowDisclosures.length = this.resourceLinks.length = 0;
 		const { card } = this;
 		const { query } = card;
 		const lines = ["", ...renderHeading(inventoryTitle(card), width, card.link)];
@@ -177,8 +187,9 @@ export class InventoryCardComponent implements Component {
 			const grouped =
 				query.namespaceScope === "all" &&
 				(!query.routeId || consoleInventoryRoute(query.routeId)?.scope.kind === "namespace");
-			const showNamespaceColumn = !grouped && !query.namespace;
-			const columns = tableColumns(query.columns).filter(({ id }) => showNamespaceColumn || !isNamespaceColumn(id));
+			const columns = tableColumns(query.columns, query.customColumns).filter(
+				({ id }) => query.customColumns || (!grouped && !query.namespace) || !isNamespaceColumn(id),
+			);
 			const groups = grouped ? rowsByNamespace(card) : [["", card.rows.map((_, index) => index)] as const];
 			for (const [namespace, rows] of groups) {
 				lines.push("");
@@ -186,11 +197,13 @@ export class InventoryCardComponent implements Component {
 					const link = consoleInventoryNamespaceLink(card.link, namespace);
 					lines.push(...renderHeading(namespace || "Namespace unavailable", width, link), "");
 				}
-				const populated = columns.filter(column => {
-					if (column.id === "disabled" || column.id === "metadata.disable")
-						return rows.some(row => tableCell(card.rows[row], column) === "true");
-					return rows.some(row => tableCell(card.rows[row], column)?.trim());
-				});
+				const populated = query.customColumns
+					? columns
+					: columns.filter(column => {
+							if (column.id === "disabled" || column.id === "metadata.disable")
+								return rows.some(row => tableCell(card.rows[row], column) === "true");
+							return rows.some(row => tableCell(card.rows[row], column)?.trim());
+						});
 				if (!populated.length) {
 					wrap("No table columns to display for this result.");
 					continue;
@@ -210,16 +223,44 @@ export class InventoryCardComponent implements Component {
 	): void {
 		const { card } = this;
 		const nameColumn = columns.findIndex(({ id }) => id === "name" || id === "metadata.name");
-		const disclosures = rows.map(rowIndex => {
-			if (nameColumn < 0 || !card.rowConfigurations?.[rowIndex]) return undefined;
-			const name = card.rows[rowIndex]?.[columns[nameColumn]!.index];
+		const route = card.query.routeId ? consoleInventoryRoute(card.query.routeId) : undefined;
+		const reader = route?.reader;
+		const resourceType =
+			reader?.kind === "collection"
+				? reader.path
+				: reader?.kind === "iam"
+					? `iam:${reader.collection}`
+					: (reader?.kind ?? (card.query.routeId ? undefined : "http-load-balancers"));
+		const namespaceColumn = card.query.columns.findIndex(isNamespaceColumn);
+		const targets = rows.map((row): InventoryResourceTarget | undefined => {
+			const name = columns[nameColumn] && card.rows[row]?.[columns[nameColumn].index]?.trim();
 			if (!name) return undefined;
-			const namespace = card.rowNamespaces?.[rowIndex] ?? card.query.namespace;
-			const id = "inventory:" + JSON.stringify([card.id, namespace, name]);
+			const namespace =
+				route?.scope.kind === "tenant"
+					? null
+					: card.rowNamespaces?.[row] ||
+						card.rows[row]?.[namespaceColumn] ||
+						card.query.namespace ||
+						(route?.scope.kind === "fixed" ? route.scope.namespace : undefined);
+			return {
+				kind: "resource",
+				context: card.scope,
+				tenant: card.tenant === "Unavailable" ? undefined : card.tenant,
+				resourceType,
+				resourceLabel: card.title,
+				namespace,
+				name,
+				report: card.id,
+				row,
+			};
+		});
+		const disclosures = targets.map((target, index) => {
+			if (!target || !card.rowConfigurations?.[rows[index]!]) return undefined;
+			const id = "inventory:" + JSON.stringify([card.id, target.namespace, target.name]);
 			const expanded = this.#expanded?.has(id) === true;
 			return { id, expanded, marker: expanded ? theme.nav.collapse : theme.nav.expand };
 		});
-		const painted: PaintedTableRows | undefined = disclosures.some(Boolean) ? new Map() : undefined;
+		const painted: PaintedTableRows | undefined = targets.some(Boolean) ? new Map() : undefined;
 		const details = new Map<number, string[]>();
 		for (const [row, disclosure] of disclosures.entries()) {
 			if (!disclosure?.expanded) continue;
@@ -232,8 +273,11 @@ export class InventoryCardComponent implements Component {
 			rows.map((rowIndex, tableRow) =>
 				columns.map((column, index) => {
 					const text = value(tableCell(card.rows[rowIndex], column) ?? "");
-					const disclosure = disclosures[tableRow];
-					if (index === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
+					if (index === nameColumn && targets[tableRow]) {
+						const disclosure = disclosures[tableRow];
+						const link = `${consoleLinkForeground()}\x1b[4m${text}\x1b[24m\x1b[39m`;
+						return disclosure ? theme.fg("accent", disclosure.marker) + " " + link : link;
+					}
 					return column.timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;
 				}),
 			),
@@ -252,18 +296,25 @@ export class InventoryCardComponent implements Component {
 		for (const [line, cells] of painted) {
 			const name = cells.find(cell => cell.column === nameColumn);
 			const row = (name?.row ?? 0) - 1;
+			const target = targets[row];
+			if (!name?.text || !target) continue;
 			const disclosure = disclosures[row];
-			if (!name || !disclosure || !name.text.startsWith(disclosure.marker) || registered.has(row)) continue;
-			const detailEnd = detailEndRows.get(row);
-			const buttonWidth = visibleWidth(disclosure.marker);
-			this.rowDisclosures.push({
-				id: disclosure.id,
-				row: tableStart + line,
-				start: name.start,
-				end: name.start + buttonWidth,
-				detailEnd: detailEnd === undefined ? undefined : tableStart + detailEnd,
-			});
-			registered.add(row);
+			let prefix = "";
+			if (disclosure && !registered.has(row) && name.text.startsWith(disclosure.marker)) {
+				const detailEnd = detailEndRows.get(row);
+				this.rowDisclosures.push({
+					id: disclosure.id,
+					row: tableStart + line,
+					start: name.start,
+					end: name.start + visibleWidth(disclosure.marker),
+					detailEnd: detailEnd === undefined ? undefined : tableStart + detailEnd,
+				});
+				registered.add(row);
+				prefix = name.text.startsWith(disclosure.marker + " ") ? disclosure.marker + " " : disclosure.marker;
+			}
+			const start = name.start + visibleWidth(prefix);
+			const end = name.start + visibleWidth(name.text.trimEnd());
+			if (end > start) this.resourceLinks.push({ target, row: tableStart + line, start, end });
 		}
 	}
 }

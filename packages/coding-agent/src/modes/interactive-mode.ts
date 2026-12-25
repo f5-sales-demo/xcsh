@@ -267,6 +267,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				openLink: url => {
 					this.#artifactReader.open(url);
 				},
+				openResource: target => this.#artifactReader.openResource(target),
 				requestRender: () => this.ui.requestRender(),
 			},
 		);

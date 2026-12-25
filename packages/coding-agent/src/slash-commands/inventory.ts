@@ -42,8 +42,8 @@ async function openInventoryColumns(ctx: InteractiveModeContext) {
 				route ? `${route.label} Columns` : undefined,
 			),
 	);
-	if (columns && columns.join("\0") !== current.query.columns.join("\0"))
-		await updateInventoryCard(ctx, current, { ...current.query, columns });
+	if (columns && (!current.query.customColumns || columns.join("\0") !== current.query.columns.join("\0")))
+		await updateInventoryCard(ctx, current, { ...current.query, columns, customColumns: true });
 }
 
 async function openInventoryDetails(ctx: InteractiveModeContext, card: InventoryCard) {

@@ -169,3 +169,47 @@ test("renders bounded file errors and discards closed or cross-tenant loads", as
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("reuses bound resource tabs and keeps incomplete report rows separate", () => {
+	const { reader, frame, switchOwner } = setup("/unused", () => {
+		throw new Error("A resource placeholder must not read artifacts");
+	});
+	const target = {
+		kind: "resource" as const,
+		context: "bound-context",
+		tenant: "example-corp",
+		resourceType: "/api/config/namespaces/{namespace}/origin_pools",
+		resourceLabel: "Origin Pools",
+		namespace: "example-a",
+		name: "shared",
+		report: "first",
+		row: 0,
+	};
+	const tabs = () => Bun.stripANSI(frame(140)).split("\n")[0]!;
+	const placeholder = "Resource details will appear here.";
+	reader.openResource(target);
+	expect(reader.focused).toBeTrue();
+	expect(frame()).toContain(placeholder);
+	reader.openResource({ ...target, report: "second", row: 4 });
+	expect(tabs().match(/shared/g)).toHaveLength(1);
+	reader.openResource({ ...target, namespace: "example-b" });
+	expect(tabs()).toContain("shared · example-a");
+	expect(tabs()).toContain("shared · example-b");
+	reader.openResource(target);
+	reader.action("app.artifacts.close");
+	expect(tabs()).toContain("shared");
+	expect(tabs()).not.toContain("example-a");
+	reader.openResource({ ...target, namespace: undefined });
+	reader.openResource({ ...target, namespace: undefined, report: "second" });
+	expect(frame(88)).toContain(placeholder);
+	reader.action("app.artifacts.close");
+	reader.action("app.artifacts.close");
+	expect(reader.available()).toBeTrue();
+	expect(frame()).toContain(placeholder);
+	reader.action("app.artifacts.hide");
+	expect(reader.width(88)).toBe(0);
+	reader.action("app.artifacts.focus");
+	expect(reader.width(88)).toBe(88);
+	switchOwner();
+	expect(reader.available()).toBeFalse();
+});

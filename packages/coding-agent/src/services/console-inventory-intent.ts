@@ -41,7 +41,7 @@ function followUp(text: string, card: InventoryCard): LocalIntent | undefined {
 		const exact = /details/i.test(text.split(/\s+(?:of|for)\s+/i)[0]!);
 		return update({
 			filters: exact ? { exactName: named[1] } : { name: named[1] },
-			...(exact && { columns: consoleInventoryColumns(route).map(column => column.id) }),
+			...(exact && { columns: consoleInventoryColumns(route).map(column => column.id), customColumns: false }),
 		});
 	}
 	const columns = /^(?:show (?:only )?|(?:set|use|show)(?: the)? columns(?: to|:)? )(.+?)(?: columns)?$/i.exec(text);
@@ -52,7 +52,8 @@ function followUp(text: string, card: InventoryCard): LocalIntent | undefined {
 			value =>
 				fields.find(field => [field.id, field.label].some(label => normalize(label) === normalize(value)))?.id,
 		);
-		if (ids.every((id): id is string => id !== undefined)) return update({ columns: [...new Set(ids)] });
+		if (ids.every((id): id is string => id !== undefined))
+			return update({ columns: [...new Set(ids)], customColumns: true });
 		if (/\bcolumns?\b/i.test(text))
 			return {
 				kind: "clarify",

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "cd97527cb288deb4de6619965f68953206ef3050",
-  "fingerprint": "bc924ad5f6336c8ea10f666e7fc696c066a96b2b5d1efdf2baf69a7e154b6551",
+  "revision": "f2f863e7ee6c61a77890b03a676f863634018bd8",
+  "fingerprint": "e2cd6101e655bd6e376fb70132d287e8d82038a51fb30b6d749f2db6d6477d8a",
   "counts": {
     "total": 291,
     "components": 129,
@@ -3732,6 +3732,7 @@
         "packages/tui/test/select-list.test.ts",
         "packages/tui/test/settings-list.test.ts",
         "packages/tui/test/tab-bar.test.ts",
+        "packages/tui/test/terminal-appearance.test.ts",
         "packages/tui/test/terminal-hyperlinks.test.ts",
         "packages/tui/test/terminal-response-filter.test.ts",
         "packages/tui/test/truncated-text.test.ts",
@@ -4516,8 +4517,9 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "f07765a2ae7e8301babedd9439bf9dd65c95dfb45e943ef6d96afa4a177d7598",
+      "sha256": "44fd7ee204f2a18163ffbe6e20e5dbbf63170a1b6b26eacc7e1b5a4c423dc668",
       "exports": [
+        "InventoryResourceTarget",
         "ReaderDestination",
         "SourceRange",
         "isReaderLink",
@@ -4536,7 +4538,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "d169c70db3ebbe2c6b58d713885209373e3c86c6df1be61409943cfe87e01b51",
+      "sha256": "bbec318500333ef84d32a985a188b5d09a6c7f85ac558c4ffbcb28ca516445b0",
       "exports": [
         "ArtifactReader",
         "resolveArtifactDesktop"
@@ -6336,9 +6338,10 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "3f724a8e01d8bb217d51b3fe9b17eb196c783990e1e71a1977a27f18b2ab0e14",
+      "sha256": "c737063275472b074dbeea6475ecf967c21eef84990473ed29c5e180a68bf561",
       "exports": [
         "InventoryCardComponent",
+        "InventoryResourceLink",
         "inventoryDetails"
       ],
       "interactionSignals": [
@@ -8994,7 +8997,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "7cf29d0c149281971802bce8b61d0da87c785e64bbce7584e31b815a665930ed",
+      "sha256": "85116ec446280f926dd109981c890f9295a4eb390da0dd21a9f5f98c8fda7146",
       "exports": [
         "TranscriptViewport"
       ],
@@ -10159,7 +10162,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "76ebcc56f2b4d119bc6b5452fb2f68232bf4c43526a224c7e25b16223d3c9265",
+      "sha256": "577a54b70b6cd6e2f0f3ddc77c40d60144a2107c5996494e0749563e77b9f92a",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -12427,7 +12430,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "d050e3d140fda8abba64059459083fcad344a6fdd30c66d0238f15d0da5a2a32",
+      "sha256": "5bb18d99f15c38bbce135e649eb1f7ccc40565e581619cacebb261f8f4384f8a",
       "exports": [
         "handleInventoryCommand"
       ],
@@ -12436,6 +12439,7 @@
       "testCandidates": [
         "packages/coding-agent/test/agent-session-api-catalog-preflight.test.ts",
         "packages/coding-agent/test/agent-session-creator-inventory.test.ts",
+        "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/backup.test.ts",
         "packages/coding-agent/test/candidate-install-overrides.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
@@ -19716,6 +19720,7 @@
         "packages/tui/test/settings-list.test.ts",
         "packages/tui/test/stdin-buffer.test.ts",
         "packages/tui/test/tab-bar.test.ts",
+        "packages/tui/test/terminal-appearance.test.ts",
         "packages/tui/test/terminal-response-filter.test.ts",
         "packages/tui/test/text-utils.test.ts",
         "packages/tui/test/truncate-to-width.test.ts",
@@ -20786,7 +20791,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "909534242fb97358f8e985995d9d69d42d2f7fcce70ce81a31ecb0c97e8480f5",
+      "sha256": "579805ff2a495337d829219caf9dc033ce893418192754e30a740b1302d297a7",
       "exports": [
         "ProcessTerminal",
         "Terminal",
@@ -21019,7 +21024,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "eb12e0a7a2b4e3164753d31be9a73f3afa6c8c76e3e0ac3e2a63c0d2bef8d9aa",
+      "sha256": "33c277f83da76a19926a51f1b09b8924f47666a025283eecfd21dfd98822c956",
       "exports": [
         "CURSOR_MARKER",
         "Component",

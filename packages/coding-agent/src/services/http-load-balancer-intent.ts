@@ -277,6 +277,7 @@ export function prepareInventoryAction(
 	)
 		return generic();
 	query.columns = [...new Set([...query.columns, ...add])].filter(id => !remove.includes(id));
+	if (add.length || remove.length) query.customColumns = true;
 	if (!query.columns.length) return clarify("Select at least one inventory column.");
 	for (const key of ["discovery", "dns", "name"] as const) {
 		const value = result[key];

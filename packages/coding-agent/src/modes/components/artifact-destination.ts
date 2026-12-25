@@ -9,6 +9,19 @@ export interface SourceRange {
 	column?: number;
 }
 
+/** Bound to the inventory report that displayed the name. Never resolved from a URL. */
+export interface InventoryResourceTarget {
+	kind: "resource";
+	context?: string;
+	tenant?: string;
+	resourceType?: string;
+	resourceLabel: string;
+	namespace?: string | null;
+	name: string;
+	report: string;
+	row: number;
+}
+
 export type ReaderDestination =
 	| { kind: "file"; path: string; range?: SourceRange }
 	| { kind: "artifact"; id: string; session?: string }

@@ -20,6 +20,7 @@ import { getImageDimensions } from "@f5-sales-demo/pi-tui/terminal-capabilities"
 import { readBoundedFile } from "../../utils/bounded-file";
 import { getMarkdownTheme, theme } from "../theme/theme";
 import {
+	type InventoryResourceTarget,
 	isReaderLink,
 	paintLinkDestination,
 	type ReaderDestination,
@@ -47,7 +48,7 @@ const desktopTypes =
 	/^(?:html?|svg|gif|hei[cf]|tiff?|bmp|avif|pdf|docx?|odt|rtf|xlsx?|ods|pptx?|odp|mp4|mov|webm|mkv|m4v|avi|mp3|wav|m4a|ogg|flac|aac)$/i;
 const revealTypes = /(?:\.(?:zip|tar|gz|tgz|7z|rar|exe|app|dmg|pkg|msi|msix|command)|\.tar\.xz)$/i;
 
-type DocumentTarget = Exclude<ReaderDestination, { kind: "web" }>;
+type DocumentTarget = Exclude<ReaderDestination, { kind: "web" }> | InventoryResourceTarget;
 type Content =
 	| { kind: "text"; text: string }
 	| { kind: "image"; data: string; mime: string }
@@ -227,15 +228,29 @@ export class ArtifactReader implements Focusable {
 			destination.kind === "file"
 				? destination.path
 				: `artifact:${destination.session ?? scope.id}:${destination.id}`;
+		const label =
+			destination.kind === "file" ? safeDocumentText(path.basename(destination.path)) : `Output ${destination.id}`;
+		this.#open(destination, key, label);
+		return true;
+	}
+
+	openResource(target: InventoryResourceTarget): void {
+		this.#sync();
+		const { context, tenant, resourceType, namespace, name, report, row } = target;
+		const identity = [context, tenant, resourceType, namespace, name];
+		if (!context || !tenant || !resourceType || namespace === undefined) identity.push(report, String(row));
+		this.#open(target, `resource:${JSON.stringify(identity)}`, safeDocumentText(name));
+	}
+
+	#open(destination: DocumentTarget, key: string, label: string): void {
 		const existing = this.#tabs.find(tab => tab.key === key);
-		const tab = existing ?? {
+		const tab: Tab = existing ?? {
 			key,
 			target: destination,
-			label:
-				destination.kind === "file"
-					? safeDocumentText(path.basename(destination.path))
-					: `Output ${destination.id}`,
+			label,
 			generation: 0,
+			content:
+				destination.kind === "resource" ? { kind: "text", text: "Resource details will appear here." } : undefined,
 			selection: new TranscriptSelection(this.options),
 			top: 0,
 			jump: false,
@@ -258,7 +273,6 @@ export class ArtifactReader implements Focusable {
 		tab.target = destination;
 		if (!existing) this.#tabs.push(tab);
 		this.#activate(tab, true);
-		return true;
 	}
 
 	#activate(tab: Tab, focus: boolean): void {
@@ -282,12 +296,13 @@ export class ArtifactReader implements Focusable {
 	}
 
 	async #load(tab: Tab): Promise<void> {
+		const target = tab.target;
+		if (target.kind === "resource") return;
 		const scope = this.#scope!;
 		const generation = ++tab.generation;
 		tab.loading = true;
 		let content: Content;
 		try {
-			const target = tab.target;
 			if (target.kind === "file") {
 				content = await readLocalDocument(target.path, target.range !== undefined);
 			} else {
@@ -474,6 +489,26 @@ export class ArtifactReader implements Focusable {
 		if (reveal && hit) tab.top = hit.anchor.row;
 	}
 
+	#tabLabel(tab: Tab, width: number): string {
+		const label = ` ${tab.label} `;
+		const target = tab.target;
+		if (target.kind !== "resource") return truncateToWidth(label, width);
+		const peers = this.#tabs.filter(entry => entry.label === tab.label);
+		if (peers.length < 2) return truncateToWidth(label, width);
+		const values = [target.namespace, target.tenant, target.resourceLabel];
+		const scope = values.find(
+			(value, index) =>
+				value &&
+				peers.every(peer => {
+					if (peer === tab || peer.target.kind !== "resource") return true;
+					return value !== [peer.target.namespace, peer.target.tenant, peer.target.resourceLabel][index];
+				}),
+		);
+		const qualifier = scope ? safeDocumentText(scope) : "Tab " + (peers.indexOf(tab) + 1);
+		const suffix = truncateToWidth(` · ${qualifier} `, Math.max(0, width - 3));
+		return truncateToWidth(` ${tab.label}`, width - visibleWidth(suffix)) + suffix;
+	}
+
 	#tabsLine(width: number, active: Tab): string {
 		let line = "";
 		let cells = 0;
@@ -483,7 +518,7 @@ export class ArtifactReader implements Focusable {
 		const capacity = Math.max(1, Math.floor(width / itemWidth));
 		const first = Math.max(0, Math.min(index, this.#tabs.length - capacity));
 		for (const tab of this.#tabs.slice(first, first + capacity)) {
-			const label = truncateToWidth(` ${tab.label} `, itemWidth - 2);
+			const label = this.#tabLabel(tab, itemWidth - 2);
 			const text = label + "× ";
 			const end = cells + visibleWidth(text);
 			this.#tabSpans.push({ tab, start: cells, end, close: end - 2 });
