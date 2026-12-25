@@ -18,7 +18,7 @@ HEALTHCHECK_ROUTE = "/api/config/namespaces/{namespace}/healthchecks"
 INVENTORY_ROUTE = "/api/config/namespaces/{namespace}/http_loadbalancers"
 QUOTA_USAGE = "/api/web/namespaces/system/quota/usage"
 SUPPORT_LIST = "/api/web/namespaces/system/customer_supports?report_fields=spec"
-SUPPORT_SUBJECT = "Synthetic Support ticket"
+SUPPORT_SUBJECT = "FixtureCase"
 SETTINGS = {
     "http_health_check": {"path": "/ready", "use_origin_server_name": {}},
     "interval": 17,
@@ -200,7 +200,11 @@ CASES = {
                     ),
                 ),
                 (Exchange("GET", SUPPORT_LIST, 200),),
-                card=CardEvidence(SUPPORT_SUBJECT, (), prepared_tool="xcsh_support"),
+                card=CardEvidence(
+                    "standard · all · 1 returned",
+                    ("8042", SUPPORT_SUBJECT),
+                    prepared_tool="xcsh_support",
+                ),
             ),
         ),
         fault="support-list",
