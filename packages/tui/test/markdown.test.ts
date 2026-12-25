@@ -84,6 +84,25 @@ describe("Code block presentation", () => {
 });
 
 describe("Markdown links", () => {
+	it("emits terminal links only for approved destinations when capability detection is unavailable", () => {
+		const previous = TERMINAL.hyperlinks;
+		setTerminalHyperlinks(false);
+		try {
+			const accepted = "https://example.test/allowed";
+			const source = `[approved](${accepted}) [unapproved](https://example.test/other)`;
+			const frame = new Markdown(source, 0, 0, defaultMarkdownTheme, undefined, {
+				terminalLink: href => href === accepted,
+			})
+				.render(90)
+				.join("\n");
+			expect(frame).toContain(`\x1b]8;;${accepted}\x07`);
+			expect(frame).not.toContain("\x1b]8;;https://example.test/other");
+			expect(Bun.stripANSI(frame)).not.toContain(accepted);
+		} finally {
+			setTerminalHyperlinks(previous);
+		}
+	});
+
 	it("uses the configured lexer and keeps link order and duplicates", () => {
 		const links = extractMarkdownLinks(
 			"[first **label**](https://example.test/a) and <https://example.test/b> and [again][ref] and [`code` label](https://example.test/c)\n\n" +

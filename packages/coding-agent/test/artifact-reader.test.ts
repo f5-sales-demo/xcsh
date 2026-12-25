@@ -275,6 +275,7 @@ test("pages hidden tabs and independently closes tabs and hides the reader from 
 test("renders a live resource report as one document and dismisses it on a context change", async () => {
 	let binding = "fixture-context";
 	let reads = 0;
+	let terminalConsoleLinks = false;
 	const endpointUrl = "https://example.console.ves.volterra.io/web/endpoints(overlay:object-editor;name=endpoint)";
 	const opened: string[] = [];
 	const reviewed: string[] = [];
@@ -293,6 +294,7 @@ test("renders a live resource report as one document and dismisses it on a conte
 		readArtifact: async () => undefined,
 		openWeb: url => reviewed.push(url),
 		openConsole: url => opened.push(url),
+		terminalConsoleLinks: () => terminalConsoleLinks,
 		openDesktop: () => {},
 		showImages: () => false,
 		focus: value => {
@@ -327,12 +329,24 @@ test("renders a live resource report as one document and dismisses it on a conte
 		expect(frame).toMatch(/┌[─┬]+┐ *\n│ Endpoint /u);
 		expect(frame).toMatch(/┌─+┐ *\n│ Clusters /u);
 	}
-	const click = (label: string) => {
+	const position = (label: string) => {
 		const lines = paint(150).split("\n");
 		const row = lines.findIndex(line => line.includes(label));
 		expect(row).toBeGreaterThan(0);
 		const line = lines[row]!;
 		const col = visibleWidth(line.slice(0, line.indexOf(label)));
+		return { row, col };
+	};
+	const { row, col } = position("example-endpoint");
+	const render = () => reader.render(reader.width(150), 26).join("\n");
+	const beforeHover = render();
+	reader.routeMouse(parseSgrMouse(`\x1b[<35;${col + 1};${row + 1}M`)!, row, col);
+	const hovered = render();
+	expect(hovered).not.toBe(beforeHover);
+	expect(Bun.stripANSI(hovered)).toBe(Bun.stripANSI(beforeHover));
+
+	const click = (label: string) => {
+		const { row, col } = position(label);
 		for (const suffix of ["M", "m"])
 			reader.routeMouse(parseSgrMouse(`\x1b[<0;${col + 1};${row + 1}${suffix}`)!, row, col);
 	};
@@ -340,6 +354,7 @@ test("renders a live resource report as one document and dismisses it on a conte
 	click("unverified");
 	expect(opened).toEqual([endpointUrl]);
 	reader.handleInput("\t");
+	expect(paint(150)).not.toContain("https://example.console.ves.volterra.io");
 	reader.handleInput("\r");
 	reader.handleInput("\t");
 	reader.handleInput("\r");
@@ -352,4 +367,16 @@ test("renders a live resource report as one document and dismisses it on a conte
 	expect(opened).toHaveLength(3);
 	expect(reader.width(150)).toBe(0);
 	expect(reader.available()).toBeFalse();
+
+	terminalConsoleLinks = true;
+	reader.openResource({ ...target, context: binding });
+	await Bun.sleep(0);
+	const terminalFrame = render();
+	expect(terminalFrame).toContain(`\x1b]8;;${endpointUrl}\x07`);
+	expect(terminalFrame).not.toContain("\x1b]8;;https://example.org/unverified");
+	expect(Bun.stripANSI(terminalFrame)).not.toContain(endpointUrl);
+	click("example-endpoint");
+	reader.handleInput("\t");
+	reader.handleInput("\r");
+	expect(opened).toHaveLength(3);
 });

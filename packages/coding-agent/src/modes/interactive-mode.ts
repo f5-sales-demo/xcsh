@@ -278,6 +278,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.todoContainer = new Container();
 		this.btwContainer = new Container();
 		this.editor = new CustomEditor(getEditorTheme());
+		const isSshSession = Boolean(Bun.env.SSH_CONNECTION || Bun.env.SSH_CLIENT || Bun.env.SSH_TTY);
 		this.#artifactReader = new ArtifactReader({
 			scope: () => ({
 				owner: this.sessionManager,
@@ -292,10 +293,13 @@ export class InteractiveMode implements InteractiveModeContext {
 				target.context === this.session.getInventoryResourceScope(),
 			readResource: (target, signal) => this.session.readInventoryResource(target, signal),
 			openWeb: url => void this.#commandController.handlePaintedLink(url),
-			openConsole: async url => {
-				const result = await this.#commandController.openHttpUrl(url);
-				if (!result.ok) this.showError(`Could not open Console link: ${result.error}`);
-			},
+			openConsole: isSshSession
+				? undefined
+				: async url => {
+						const result = await this.#commandController.openHttpUrl(url);
+						if (!result.ok) this.showError(`Could not open Console link: ${result.error}`);
+					},
+			terminalConsoleLinks: () => isSshSession && this.settings.get("tui.hyperlinks") !== "off",
 			openDesktop: (file, reveal, current) =>
 				void this.#commandController.handleArtifactDesktop(file, reveal, current),
 			showImages: () => this.settings.get("terminal.showImages"),

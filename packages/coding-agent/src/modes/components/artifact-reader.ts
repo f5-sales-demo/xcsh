@@ -70,6 +70,7 @@ interface ReaderOptions extends TranscriptSelectionOptions {
 	readResource?(target: InventoryResourceTarget, signal: AbortSignal): Promise<InventoryResourceDocument | undefined>;
 	openWeb(url: string): void;
 	openConsole?(url: string): void;
+	terminalConsoleLinks?(): boolean;
 	openDesktop(file: string, reveal: boolean, current: () => boolean): void;
 	showImages(): boolean;
 	focus(reader: boolean): void;
@@ -428,7 +429,8 @@ export class ArtifactReader implements Focusable {
 		const consoleLinks = document?.consoleLinks;
 		tab.text = document
 			? new Markdown(text, 0, 0, getMarkdownTheme(), undefined, {
-					interactiveLink: href => consoleLinks?.has(href) === true,
+					interactiveLink: href => this.options.openConsole !== undefined && consoleLinks?.has(href) === true,
+					terminalLink: href => this.options.terminalConsoleLinks?.() === true && consoleLinks?.has(href) === true,
 					omitEmptyTableHeaders: true,
 				})
 			: undefined;
@@ -726,7 +728,7 @@ export class ArtifactReader implements Focusable {
 		const linkRow = link && link.row - tab.top;
 		if (link && linkRow !== undefined && lines[linkRow] !== undefined) {
 			lines[linkRow] = highlightTranscript(lines[linkRow]!, link.start, link.end, width);
-			paintLinkDestination(lines, linkRow, width, link.href);
+			if (tab.target.kind !== "resource") paintLinkDestination(lines, linkRow, width, link.href);
 		}
 		const footer = this.#search
 			? `Find ${this.#search.render(Math.max(1, width - 18))[0]} ${tab.hits.length ? `${tab.hit + 1}/${tab.hits.length}` : "No matches"}`
@@ -734,7 +736,7 @@ export class ArtifactReader implements Focusable {
 				? "Resize · ←/→ · Enter/Esc"
 				: tab.content?.kind === "desktop" || tab.content?.kind === "image"
 					? "o open · Esc close"
-					: "↑/↓ read · F3 find · Tab link · Esc close";
+					: `↑/↓ read · F3 find · ${layout.links.length ? "Tab link · " : ""}Esc close`;
 		return [
 			header,
 			...Array.from({ length: bodyHeight }, (_, row) => lines[row] ?? ""),

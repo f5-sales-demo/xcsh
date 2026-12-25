@@ -132,14 +132,14 @@
       "8ef3a7fb"
     ],
     "packages/coding-agent/src/modes/components/artifact-reader.ts": [
-      "4ad0fb86",
-      "c7714483",
-      "cad1925d",
-      "cdacfd74",
-      "efab53ca",
-      "5b646fcb",
-      "bc81fe69",
-      "d8a6def5"
+      "8108ab79",
+      "2bb700d2",
+      "46be2c0e",
+      "166dd7e2",
+      "ce1d7c73",
+      "503755c0",
+      "2ec0668a",
+      "e0680018"
     ],
     "packages/coding-agent/src/modes/components/async-question.ts": [
       "4647e72d",
@@ -852,14 +852,14 @@
       "d18e313e"
     ],
     "packages/tui/src/components/markdown.ts": [
-      "c706d5df",
-      "1930a8d5",
-      "7eb0ef71",
-      "db40d661",
-      "08c5ff29",
-      "f9ffef91",
-      "62e08115",
-      "bf03a88e"
+      "93392c99",
+      "91aca44f",
+      "9e08ce9a",
+      "8a48745a",
+      "fb751a6d",
+      "bb97951a",
+      "c5468bf2",
+      "7c4f2375"
     ],
     "packages/tui/src/components/select-list.ts": [
       "83673445",
@@ -1271,31 +1271,31 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 580,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
       "line": 582,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 593,
+      "line": 584,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 594,
+      "line": 595,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 741,
+      "line": 596,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
+      "line": 743,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -3221,7 +3221,7 @@
     },
     {
       "file": "packages/tui/src/components/markdown.ts",
-      "line": 851,
+      "line": 855,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },

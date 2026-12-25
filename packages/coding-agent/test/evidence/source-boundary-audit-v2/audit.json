@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "5bb2dc219a04193662aac07a5fff3b6d5719152f",
-  "fingerprint": "26bc813c96d7b41caf71aaad91fc4818ba1ac02bef366f1ee0c88d61eafca1db",
+  "revision": "a47ba1d2df83f9170cc97a6a06308a44d4f65cd4",
+  "fingerprint": "f738d764821f6cf0dc886cbe541814ac0917f945527cc692ecad51a15f2caaf3",
   "counts": {
     "total": 292,
     "components": 129,
@@ -4565,7 +4565,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "4ad0fb86c7714483cad1925dcdacfd74efab53ca5b646fcbbc81fe69d8a6def5",
+      "sha256": "8108ab792bb700d246be2c0e166dd7e2ce1d7c73503755c02ec0668ae0680018",
       "exports": [
         "ArtifactReader",
         "resolveArtifactDesktop"
@@ -10218,7 +10218,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "a7eea5e0e88f6e418f248873a86e1c1a11212d735c81ffd90630369ef4f263a6",
+      "sha256": "524ae83807f17e457385e1ca8d6d79364ed8ef058f943728cb8946690098ed12",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -18554,7 +18554,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "c706d5df1930a8d57eb0ef71db40d66108c5ff29f9ffef9162e08115bf03a88e",
+      "sha256": "93392c9991aca44f9e08ce9a8a48745afb751a6dbb97951ac5468bf27c4f2375",
       "exports": [
         "DefaultTextStyle",
         "Markdown",
@@ -20960,6 +20960,7 @@
       "testCandidates": [
         "packages/coding-agent/test/agent-session-retry-fallback.test.ts",
         "packages/coding-agent/test/agent-session-turn-phase.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
