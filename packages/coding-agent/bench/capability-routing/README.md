@@ -1,7 +1,7 @@
 # Capability routing development prompts
 
 `development.json` supplies direct and paraphrased requests for each routable
-native tool and the 24 embedded marketplace plugins. The routing tests cover
+native tool and the routable embedded marketplace plugins. The routing tests cover
 both groups and verify that negative marketplace requests retrieve no
 candidates. ARTEX contributes only inert refusal prompts. The session and
 marketplace tests cover registered capabilities, lifecycle state, and review

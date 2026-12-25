@@ -1779,6 +1779,23 @@
     },
     {
       "audience": "xcsh users",
+      "classification": "reference",
+      "evidence": [
+        "source-authority"
+      ],
+      "headings": [],
+      "path": "docs/en/f5-distributed-cloud/cloud-status.mdx",
+      "purpose": "Explain the terminal cloud-status briefing, uptime views, history, alerts, and context enrichment.",
+      "readerNeed": "How do I check F5 public service health and uptime from xcsh?",
+      "sourceAuthority": [
+        "packages/coding-agent/src/slash-commands/cloud-status.ts",
+        "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
+        "packages/coding-agent/test/cloudstatus-uptime.test.ts",
+        "packages/coding-agent/test/cloudstatus-watch.test.ts"
+      ]
+    },
+    {
+      "audience": "xcsh users",
       "classification": "concept",
       "evidence": [
         "source-authority",

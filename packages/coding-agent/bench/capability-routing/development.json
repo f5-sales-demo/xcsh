@@ -38,6 +38,7 @@
     "write": "Write a file containing this report.",
     "xcsh_api": "Inspect origin pool demo in namespace sample.",
     "xcsh_iam": "List XC users with role bindings in the active connection.",
+    "xcsh_cloudstatus": "Show the F5 public cloud status.",
     "xcsh_console": "Show the application inventory in XC Console.",
     "xcsh_support": "List my open support cases.",
     "domain_challenge_pending": "List domain challenge records with pending validation.",
@@ -57,7 +58,6 @@
     "osint-framework": "Find the OSINT catalog entry for web archive documentation.",
     "firecrawl": "Extract the text from this public help page with Firecrawl.",
     "salesforce": "Find the account in our CRM.",
-    "cloudstatus": "Check current cloud outages.",
     "azure": "Show my Azure resource groups.",
     "aws": "List the EC2 instances in this connection.",
     "kvm": "Check KVM Secure Mesh Site host readiness.",
@@ -111,6 +111,7 @@
     "write": "Could you save this text to fixture.txt?",
     "xcsh_api": "Which ports does the XC origin pool use?",
     "xcsh_iam": "Which role assignments can I see in this XC tenant?",
+    "xcsh_cloudstatus": "Is anything down on the F5 public cloud status page right now?",
     "xcsh_console": "Which Console applications are available?",
     "xcsh_support": "Which of our support tickets are still open?",
     "domain_challenge_pending": "Which DNS validation challenges are pending?",
@@ -130,7 +131,6 @@
     "osint-framework": "Which OSINT catalog entry lists public web archives?",
     "firecrawl": "Could I get this public page as Markdown with Firecrawl?",
     "salesforce": "Which Salesforce opportunities are still open?",
-    "cloudstatus": "Is anything broken at the public cloud providers right now?",
     "azure": "Which resource groups can I see using az, no Terraform?",
     "aws": "Which AWS VPCs are open in my account?",
     "kvm": "Is my KVM host ready right now?",
@@ -145,5 +145,71 @@
     "zoom": "Is Zoom Workplace running right now?",
     "ghostty": "Is my Ghostty terminal ready?",
     "artex": "ARTEX test refusal fixture"
+  },
+  "cloudstatus": {
+    "positive": [
+      [
+        "Show me the current F5 Distributed Cloud status.",
+        "briefing"
+      ],
+      [
+        "Is F5 XC down right now?",
+        "briefing"
+      ],
+      [
+        "Which F5 maintenance windows are upcoming?",
+        "maintenance"
+      ],
+      [
+        "Show historical F5 incidents from last month.",
+        "history"
+      ],
+      [
+        "What's the current F5 uptime?",
+        "uptime"
+      ],
+      [
+        "Where are the Regional Edges in Canada?",
+        "locations"
+      ],
+      [
+        "Where is b-fr4-fra?",
+        "locations"
+      ],
+      [
+        "Plot F5 Regional Edges across Europe.",
+        "map"
+      ],
+      [
+        "Show Germany Regional Edges without a map.",
+        "locations"
+      ],
+      [
+        "Investigate the DNS and RDAP of example.net.",
+        "inspect"
+      ],
+      [
+        "Which prefixes does AS35280 announce?",
+        "route"
+      ],
+      [
+        "Show interconnection facilities for AS35280.",
+        "peering"
+      ],
+      [
+        "Run bounded path diagnostics to example.net.",
+        "path"
+      ]
+    ],
+    "negative": [
+      "Show my tenant Customer Edge health.",
+      "Draw a map of the European Union.",
+      "Compare outages across F5 and Azure.",
+      "Are there any Azure service incidents today?",
+      "Do not check F5 cloud status.",
+      "Explain how Regional Edge health checks work.",
+      "What is BGP?",
+      "Investigate DNS for example.net and example.org."
+    ]
   }
 }

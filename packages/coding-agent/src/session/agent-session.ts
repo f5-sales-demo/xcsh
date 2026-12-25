@@ -286,6 +286,7 @@ import {
 	retrieveCapabilities,
 	validateCapabilitySelection,
 } from "../routing/capability-classification";
+import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent } from "../routing/cloudstatus-intent";
 import {
 	evaluateHolmesIntent,
 	HOLMES_INTENT_CONTEXT,
@@ -8094,6 +8095,10 @@ export class AgentSession {
 			return;
 		const tools = this.getActiveToolNames();
 		const execution = captureContextExecution(this.settings);
+		if (tools.includes(CLOUDSTATUS_TOOL_NAME)) {
+			const cloudstatus = cloudstatusIntent(question);
+			if (cloudstatus) return { name: CLOUDSTATUS_TOOL_NAME, arguments: { ...cloudstatus } };
+		}
 		if (tools.includes("xcsh_tenant_quotas")) {
 			const quota = admitTenantQuotaIntent(execution, this.sessionManager, question);
 			if (quota) return { name: "xcsh_tenant_quotas", arguments: "query" in quota ? { ...quota.query } : {} };

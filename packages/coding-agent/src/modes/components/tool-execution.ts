@@ -22,6 +22,7 @@ import { computeEditDiff, computeHashlineDiff, computePatchDiff, type DiffError,
 import { usablePluginView } from "../../extensibility/presentation-validity";
 import type { ConsoleLink } from "../../internal-urls/console-links";
 import { theme } from "../../modes/theme/theme";
+import { isCloudstatusReport } from "../../services/cloudstatus/briefing";
 import { quotaDecision, quotaPressureSummary, quotaReportFromToolResult } from "../../services/tenant-quota-report";
 import { hasNamedTlsConfigurationSummary } from "../../services/tls-audit-summary";
 import { questionToolRecap } from "../../shared-interactions/answer-recap";
@@ -48,6 +49,7 @@ import { urlHyperlink } from "../../tui/hyperlink";
 import { sanitizeWithImagePassthrough } from "../../utils/image-passthrough";
 import type { InteractiveModeContext } from "../types";
 import { AnswerRecapComponent } from "./answer-recap";
+import { CloudstatusCardComponent } from "./cloudstatus-card";
 import { renderDiff } from "./diff";
 import { createToolGutter } from "./gutter-block";
 import { editorKey } from "./keybinding-hints";
@@ -136,6 +138,7 @@ export class ToolExecutionComponent extends Container {
 	#imageSpacers: Spacer[] = [];
 	#toolName: string;
 	readonly disclosureId?: string;
+	cloudstatusCard?: CloudstatusCardComponent;
 	disclosureControl?: DisclosureControl;
 	disclosureDetailsStart?: number;
 	artifactLink?: MarkdownLinkSpan & { row: number };
@@ -323,6 +326,15 @@ export class ToolExecutionComponent extends Container {
 		consoleLinks?: ConsoleCardLinks,
 	): void {
 		this.#result = result;
+		if (this.#toolName === "xcsh_cloudstatus" && isCloudstatusReport(result.details)) {
+			if (this.cloudstatusCard) this.cloudstatusCard.report = result.details;
+			else
+				this.cloudstatusCard = new CloudstatusCardComponent(
+					this.disclosureId ?? `cloudstatus:${crypto.randomUUID()}`,
+					result.details,
+					() => this.#ui.requestRender(),
+				);
+		}
 		this.#consoleLinks = isPartial || result.isError ? undefined : consoleLinks;
 		this.#apiCard = undefined;
 		this.#incomplete = false;
@@ -411,6 +423,11 @@ export class ToolExecutionComponent extends Container {
 		this.#updateDisplay();
 	}
 
+	override unmount(): void {
+		this.cloudstatusCard?.unmount();
+		super.unmount();
+	}
+
 	markIncomplete(): void {
 		this.#incomplete = true;
 		this.#apiCard = undefined;
@@ -427,6 +444,7 @@ export class ToolExecutionComponent extends Container {
 	}
 
 	override render(width: number): string[] {
+		if (this.cloudstatusCard) return this.cloudstatusCard.render(width);
 		if (this.disclosureId) return this.#renderDisclosure(width);
 		const question = questionToolRecap(
 			this.#toolName,

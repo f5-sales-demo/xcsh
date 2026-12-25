@@ -399,6 +399,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#observerRegistry = new SessionObserverRegistry();
 	}
 
+	#stopCloudstatus?: () => void;
+
 	async init(startupContext?: StartupContextGuidance, inputReady?: Promise<void>): Promise<void> {
 		if (this.isInitialized) return;
 
@@ -496,10 +498,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				(keys.matches(data, "app.tools.expand") && viewport.toggleFocused()) ||
 				viewport.navigate(
 					data,
-					!this.editor.getText() &&
-						!this.pendingImages.length &&
-						!this.#modelSetupInProgress &&
-						!this.#modelSetupAction(),
+					!this.editor.getText() && !this.pendingImages.length && !this.#modelSetupInProgress,
 				);
 			if (!handled) return;
 			this.ui.requestRender();
@@ -598,6 +597,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		setSessionTerminalTitle(this.sessionManager.getSessionName(), this.sessionManager.getCwd());
 		this.#syncEditorMaxHeight();
 		this.isInitialized = true;
+		const { startCloudstatusWatcher } = await import("../slash-commands/cloud-status");
+		this.#stopCloudstatus = startCloudstatusWatcher(this);
 
 		// Initialize hooks with TUI-based UI context
 		await this.initHooksAndCustomTools();
@@ -674,21 +675,14 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (!action && !this.#modelSetupInProgress) return [];
 		const hint = this.#modelSetupInProgress
 			? "Checking model setup…"
-			: this.#canComposeSupportList()
-				? "Enter on an empty prompt to set up a model"
-				: "Model setup required · Enter to reopen setup · Ctrl+D to quit";
+			: "Enter on an empty prompt to set up a model · /cloud-status is available";
 		return wrapTextWithAnsi(theme.fg("muted", hint), width);
 	}
 
 	#handleModelSetupInput(data: string): boolean {
 		const enter = matchesKey(data, "enter");
 		if (this.#modelSetupAction() || this.#modelSetupInProgress) {
-			if (
-				!this.#modelSetupInProgress &&
-				!matchesKey(data, "ctrl+d") &&
-				this.#canComposeSupportList() &&
-				(!enter || this.editor.getText().trim())
-			)
+			if (!this.#modelSetupInProgress && !matchesKey(data, "ctrl+d") && (!enter || this.editor.getText().trim()))
 				return enter && isKeyRepeat(data);
 			this.#requireFreshEnter = true;
 			if (this.editor.isHandlingPaste(data) || isKeyRelease(data) || isKeyRepeat(data)) return true;
@@ -1324,6 +1318,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	stop(): void {
+		this.#stopCloudstatus?.();
+		this.#stopCloudstatus = undefined;
 		this.#artifactReader.reset();
 		this.#inputController.dispose();
 		TenantSelectionController.for(this).dispose();

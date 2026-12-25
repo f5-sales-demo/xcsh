@@ -1,0 +1,305 @@
+import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
+import type { CloudstatusReport } from "../../services/cloudstatus/briefing";
+import type { RegionalEdge } from "../../services/cloudstatus/regional-edges";
+import {
+	F5_STATUSPAGE,
+	type StatusComponent,
+	type StatusNotice,
+	StatuspageClient,
+} from "../../services/cloudstatus/statuspage";
+import type { UptimeDay, UptimeTimeline, UptimeTimelines } from "../../services/cloudstatus/uptime";
+import { theme } from "../theme/theme";
+import { safeToolText } from "./tool-evidence";
+
+export interface TranscriptRowDisclosure {
+	id: string;
+	row: number;
+	start: number;
+	end: number;
+	detailEnd?: number;
+	selectionGroup?: string;
+}
+
+function utc(value: string): string {
+	const at = Date.parse(value);
+	return Number.isFinite(at)
+		? new Date(at)
+				.toISOString()
+				.replace(/T/, " ")
+				.replace(/\.\d{3}Z$/, " UTC")
+		: value;
+}
+
+function statusLabel(value: string): string {
+	return value.replaceAll("_", " ").replace(/^./, first => first.toUpperCase());
+}
+
+function statusColor(status: string): "success" | "warning" | "error" | "muted" {
+	if (status === "operational" || status === "none") return "success";
+	if (/major|critical/.test(status)) return "error";
+	return status === "unknown" || !status ? "muted" : "warning";
+}
+
+function regionalEdgeLabel(edge: RegionalEdge): string {
+	return [
+		edge.name,
+		edge.region?.replace(/^ves-io-/, ""),
+		edge.country?.replace(/^ves-io-/, "").toUpperCase(),
+		edge.latitude !== undefined ? `${edge.latitude}, ${edge.longitude}` : "",
+		edge.resiliencyZone && `Zone ${edge.resiliencyZone}`,
+		edge.state && `Site state ${edge.state}`,
+	]
+		.filter(Boolean)
+		.join(" · ");
+}
+
+function link(url: string, label: string): string {
+	const safe = safeToolText(url);
+	if (!/^https?:\/\/[^\p{Cc}]+$/u.test(safe)) return "";
+	return `\x1b]8;;${safe}\x1b\\${theme.fg("accent", label)}\x1b]8;;\x1b\\`;
+}
+
+function outageDuration(seconds: number): string {
+	return seconds < 60 ? "less than a minute" : `${Math.floor(seconds / 60)} min`;
+}
+
+export class CloudstatusCardComponent implements Component {
+	readonly rowDisclosures: TranscriptRowDisclosure[] = [];
+	#expanded: ReadonlySet<string> = new Set();
+	#uptime?: UptimeTimelines;
+	#fetching?: AbortController;
+	#uptimeError = false;
+
+	constructor(
+		readonly id: string,
+		public report: CloudstatusReport,
+		private readonly refresh: () => void,
+		private readonly loadUptime: StatuspageClient["uptime"] = (groups, signal) =>
+			new StatuspageClient().uptime(groups, signal),
+	) {}
+
+	setExpandedRows(expanded: ReadonlySet<string>): void {
+		this.#expanded = expanded;
+		const briefing = this.report.briefing;
+		if (
+			!briefing?.source.startsWith(`${F5_STATUSPAGE}/api/v2/`) ||
+			!this.#open("services", this.report.operation === "uptime") ||
+			this.#fetching ||
+			this.#uptime ||
+			this.#uptimeError
+		)
+			return;
+		const controller = new AbortController();
+		this.#fetching = controller;
+		void this.loadUptime(briefing.groups, controller.signal)
+			.then(
+				data => {
+					if (!controller.signal.aborted) this.#uptime = data;
+				},
+				() => {
+					if (!controller.signal.aborted) this.#uptimeError = true;
+				},
+			)
+			.finally(() => {
+				if (this.#fetching !== controller) return;
+				this.#fetching = undefined;
+				this.refresh();
+			});
+	}
+
+	unmount(): void {
+		this.#fetching?.abort();
+		this.#fetching = undefined;
+	}
+
+	invalidate(): void {}
+
+	#key(key: string): string {
+		return `${this.id}:${key}`;
+	}
+
+	#open(key: string, initiallyOpen = false): boolean {
+		return this.#expanded.has(this.#key(key)) !== initiallyOpen;
+	}
+
+	render(width: number): string[] {
+		this.rowDisclosures.length = 0;
+		if (width < 1) return [];
+		const lines: string[] = [];
+		const indent = (depth: number) => " ".repeat(Math.min(depth * 2, Math.max(0, width - 4)));
+		const write = (value: string, depth = 0, color?: "muted" | "warning" | "success" | "error") => {
+			const pad = indent(depth);
+			const clean = safeToolText(value);
+			for (const line of wrapTextWithAnsi(clean, Math.max(1, width - pad.length)))
+				lines.push(pad + (color ? theme.fg(color, line) : line));
+		};
+		const writeLink = (url: string, label: string, depth = 0) => {
+			const pad = indent(depth);
+			const title = truncateToWidth(label, width - pad.length);
+			const destination = link(url, title);
+			if (destination) lines.push(pad + destination);
+		};
+		const fold = (key: string, title: string, depth: number, contents: () => void, initiallyOpen = false) => {
+			const pad = indent(depth);
+			const open = this.#open(key, initiallyOpen);
+			const arrow = open ? theme.nav.collapse : theme.nav.expand;
+			const heading = truncateToWidth(`${arrow} ${title}`, width - pad.length);
+			const control: TranscriptRowDisclosure = {
+				id: this.#key(key),
+				row: lines.length,
+				start: pad.length,
+				end: pad.length + visibleWidth(heading),
+			};
+			this.rowDisclosures.push(control);
+			lines.push(pad + theme.fg("accent", heading));
+			if (open) {
+				contents();
+				control.detailEnd = lines.length - 1;
+			}
+		};
+		const drawUptime = (component: StatusComponent, depth: number) => {
+			const timeline = this.#uptime?.[component.id];
+			if (!timeline) return;
+			const pad = indent(depth);
+			const available = width - pad.length;
+			if (available < 4) return;
+			const window = available >= 90 ? 90 : available >= 60 ? 60 : 30;
+			const days = timeline.days.slice(-Math.min(window, available));
+			const key = `uptime:${component.id}`;
+			const isOpen = this.#open(key);
+			const row = lines.length;
+			let bars = "";
+			let selected: UptimeDay | undefined;
+			for (const [index, day] of days.entries()) {
+				const id = this.#key(`${key}:${day.date}`);
+				const unknown = timeline.startDate && day.date < timeline.startDate;
+				const tone = unknown ? "muted" : day.major ? "error" : day.partial ? "warning" : "success";
+				const active = isOpen && this.#expanded.has(id);
+				if (active) selected = day;
+				bars += theme.fg(tone, active ? "█" : unknown ? "┊" : "▮");
+				if (isOpen)
+					this.rowDisclosures.push({
+						id,
+						row,
+						start: pad.length + index,
+						end: pad.length + index + 1,
+						selectionGroup: this.#key(key),
+					});
+			}
+			lines.push(pad + bars);
+			const percent = timeline.percentages[window];
+			const label = percent === undefined ? `${window}-day uptime` : `${percent}% uptime · ${window} days`;
+			const legend = `${window} days ago  ──  ${percent === undefined ? "Uptime" : `${percent}% uptime`}  ──  Today`;
+			fold(key, visibleWidth(legend) + 2 <= available ? legend : label, depth, () => {
+				const day = selected ?? days.at(-1);
+				if (day) drawDay(day, timeline, depth + 1);
+			});
+		};
+		const drawDay = (day: UptimeDay, timeline: UptimeTimeline, depth: number) => {
+			write(`${day.date} UTC`, depth);
+			if (timeline.startDate && day.date < timeline.startDate) write("No data for this day", depth, "muted");
+			else if (!day.major && !day.partial) write("No downtime recorded", depth, "success");
+			if (day.major) write(`Major outage · ${outageDuration(day.major)}`, depth, "error");
+			if (day.partial) write(`Partial outage · ${outageDuration(day.partial)}`, depth, "warning");
+			for (const event of day.events) writeLink(`${F5_STATUSPAGE}/incidents/${event.code}`, event.name, depth);
+		};
+		const drawComponent = (component: StatusComponent, depth: number) => {
+			const pad = indent(depth);
+			const label = statusLabel(component.status);
+			const title = safeToolText(component.name);
+			const gap = width - pad.length - visibleWidth(title) - visibleWidth(label);
+			if (gap >= 2) lines.push(pad + title + " ".repeat(gap) + theme.fg(statusColor(component.status), label));
+			else write(`${title} · ${label}`, depth, statusColor(component.status));
+			drawUptime(component, depth);
+			if (component.description)
+				fold(`description:${component.id}`, "About this service", depth, () =>
+					write(component.description, depth + 1),
+				);
+			const edge = this.report.enrichment?.matched[component.id];
+			if (edge) write(regionalEdgeLabel(edge), depth, "muted");
+		};
+		const drawNotice = (notice: StatusNotice, depth: number) => {
+			fold(`notice:${notice.kind}:${notice.id}`, `${notice.name} · ${statusLabel(notice.status)}`, depth, () => {
+				write(notice.name, depth + 1);
+				const times = [
+					notice.publishedAt && `Published ${utc(notice.publishedAt)}`,
+					notice.start && `Starts ${utc(notice.start)}`,
+					notice.end && `${notice.kind === "incident" ? "Resolved" : "Ends"} ${utc(notice.end)}`,
+				].filter(Boolean);
+				for (const time of times) write(time, depth + 1, "muted");
+				if (notice.impact) write(`Impact · ${statusLabel(notice.impact)}`, depth + 1);
+				if (notice.affected.length) write(`Affected · ${notice.affected.join(", ")}`, depth + 1);
+				for (const update of notice.updates) {
+					write([statusLabel(update.status), utc(update.at)].filter(Boolean).join(" · "), depth + 1, "muted");
+					write(update.body, depth + 1);
+					if (update.affected.length) write(`Affected · ${update.affected.join(", ")}`, depth + 1);
+				}
+				writeLink(notice.link, "View notice on Statuspage", depth + 1);
+			});
+		};
+		const notices = (key: string, label: string, items: StatusNotice[]) =>
+			fold(key, `${label} · ${items.length}`, 0, () => {
+				if (!items.length) write("None reported", 1, "muted");
+				for (const item of items) drawNotice(item, 1);
+			});
+
+		const { briefing, history, operation, enrichment, enrichmentPending, warnings } = this.report;
+		if (briefing) {
+			write(`${briefing.page} · ${briefing.status}`, 0, statusColor(briefing.indicator));
+			write(`Observed ${utc(briefing.observedAt)}`, 0, "muted");
+			if (!["incidents", "maintenance"].includes(operation)) {
+				const f5 = briefing.source.startsWith(`${F5_STATUSPAGE}/api/v2/`);
+				fold(
+					"services",
+					`Service Status · ${briefing.groups.length} ${briefing.groups.length === 1 ? "group" : "groups"}`,
+					0,
+					() => {
+						if (f5) {
+							writeLink(`${F5_STATUSPAGE}/uptime`, "View historical uptime", 1);
+							if (this.#fetching) write("Loading uptime…", 1, "muted");
+							if (this.#uptimeError) write("Uptime history unavailable", 1, "warning");
+						}
+						for (const group of briefing.groups) {
+							const affected = group.members.filter(member => member.status !== "operational").length;
+							const status = [statusLabel(group.status), affected ? `${affected} affected` : ""]
+								.filter(Boolean)
+								.join(" · ");
+							fold(`group:${group.id}`, `${group.name} · ${status} · ${group.members.length}`, 1, () => {
+								if (group.description) write(group.description, 2, "muted");
+								for (const member of group.members) drawComponent(member, 2);
+							});
+							if (!this.#open(`group:${group.id}`)) drawUptime(group, 1);
+						}
+						if (enrichment?.unmatched.length)
+							fold(
+								"unmatched",
+								`Tenant Regional Edge inventory · ${enrichment.unmatched.length} unmatched`,
+								1,
+								() => {
+									for (const edge of enrichment.unmatched) write(regionalEdgeLabel(edge), 2);
+								},
+							);
+					},
+					operation === "uptime",
+				);
+			}
+			if (["briefing", "status", "incidents", "search"].includes(operation))
+				notices("incidents", "Current Incidents", briefing.incidents);
+			if (["briefing", "status", "maintenance", "search"].includes(operation))
+				notices("maintenance", "Scheduled Maintenance", briefing.maintenance);
+			writeLink(briefing.source.replace(/\/api\/v2\/summary\.json$/, ""), "Open public Statuspage");
+			writeLink(briefing.source, "Source data");
+		}
+		if (history) {
+			notices("history", "Recent History", history);
+			for (const source of this.report.historySources ?? [])
+				writeLink(
+					source,
+					source.includes("maintenances") ? "Public maintenance history" : "Public incident history",
+				);
+		}
+		if (enrichmentPending) write("Reading Regional Edge metadata…", 0, "muted");
+		for (const warning of warnings) write(warning, 0, "warning");
+		return lines;
+	}
+}

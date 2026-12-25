@@ -1,0 +1,54 @@
+---
+title: "Cloud status"
+description: "Read public F5 service health, uptime, incidents, maintenance, and Regional Edge evidence."
+sidebar:
+  order: 65
+---
+
+Run `/cloud-status` for the public F5 Distributed Cloud briefing. It works
+without a model connection or an F5 context. The briefing shows when xcsh
+observed the public status. Open **Service Status** for groups and component
+health, **Current Incidents** for unresolved notices, or **Scheduled
+Maintenance** for active and upcoming windows. Expand a notice to read its
+updates, affected services, timestamps in UTC, and source.
+
+Service groups start collapsed. Expand a group for its components and descriptions.
+Eligible services show the published uptime as colored daily bars. The terminal
+width determines whether the chart displays 30, 60, or 90 days. Open the uptime
+legend, then select a day to inspect downtime and related notices. Use F4,
+the arrow keys, and Enter to navigate disclosures from the keyboard. **View
+historical uptime** leads to the provider's monthly archive. Regional PoP
+groups show current public health when the source publishes no daily chart.
+
+| Command | Result |
+| --- | --- |
+| `/cloud-status status` or `/cloud-status briefing` | Public service briefing |
+| `/cloud-status components [query]` | Component groups and current health |
+| `/cloud-status incidents` | Current incidents |
+| `/cloud-status maintenance` | Current and upcoming maintenance |
+| `/cloud-status search <query>` | Matching components and recent notices |
+| `/cloud-status history [query]` | Recent published incident and maintenance history |
+| `/cloud-status uptime [query]` | Open the service section directly for uptime |
+| `/cloud-status watch [on\|off\|status]` | Control local notice alerts |
+
+An active authenticated `/context` adds the site's name, published coordinates,
+region, country, available resiliency-zone label, and site state to a matched
+Regional Edge. xcsh lists unmatched tenant sites as inventory. Public PoP health
+and the active context's site state have separate sources.
+
+Ask xcsh in chat to locate Regional Edges, show a map, or investigate DNS,
+RDAP, BGP, RPKI, or peering. Regional Edge maps carry a source for each plotted
+point. Facility candidates and metro coordinates describe the available evidence
+for location. Explicit path requests also support bounded local diagnostics.
+
+Interactive xcsh checks the public F5 feeds at start and every five minutes.
+The first successful check establishes a silent baseline. Later checks alert
+once for each newly published notice, including notices that ended while xcsh
+was closed. xcsh reports a gap when the public history can no longer cover the
+time between checks. Turn off alerts with `/cloud-status watch off`.
+
+Set `STATUSPAGE_URL` to an alternative public Statuspage root to use it with
+the slash command. The status watcher continues to use the F5 public feeds.
+
+[F5 Distributed Cloud status](https://www.f5cloudstatus.com)
+[F5 historical uptime](https://www.f5cloudstatus.com/uptime)

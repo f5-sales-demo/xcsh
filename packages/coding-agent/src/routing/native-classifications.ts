@@ -118,6 +118,17 @@ export const nativeClassifications: Readonly<Record<string, readonly [string, ..
 		"pending validation",
 		"DNS validation challenges",
 	],
+	xcsh_cloudstatus: [
+		"read public F5 cloud status and uptime, Regional Edge locations and maps, and Internet routing evidence",
+		"public cloud outages",
+		"cloud status",
+		"regional edge",
+		"public service incidents",
+		"F5 scheduled maintenance",
+		"RDAP",
+		"RPKI",
+		"BGP",
+	],
 	xcsh_tenant_quotas: [
 		"read XC tenant quota limits and usage",
 		"tenant quotas",

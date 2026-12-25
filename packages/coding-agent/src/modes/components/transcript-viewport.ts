@@ -12,6 +12,7 @@ import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
 import { consoleLinkForeground, theme } from "../theme/theme";
 import { isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
+import { CloudstatusCardComponent } from "./cloudstatus-card";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
 import { InventoryCardComponent } from "./inventory-card";
 import { safeToolText } from "./tool-evidence";
@@ -33,6 +34,7 @@ type Header = {
 	start: number;
 	end: number;
 	detailEnd?: number;
+	selectionGroup?: string;
 };
 type Span = { component: Component; start: number; end: number };
 type ReadingPosition = { component: Component; row: number; logical?: number } | number | undefined;
@@ -152,9 +154,12 @@ export class TranscriptViewport extends DisposableContainer {
 		for (const child of this.children) {
 			const component = child instanceof GutterBlock ? child.child : child;
 			const card = this.#card(component);
-			const inventory = component instanceof InventoryCardComponent ? component : undefined;
+			const rowCard =
+				component instanceof InventoryCardComponent || component instanceof CloudstatusCardComponent
+					? component
+					: card?.cloudstatusCard;
 			try {
-				inventory?.setExpandedRows(this.#expanded);
+				rowCard?.setExpandedRows(this.#expanded);
 				const id = card?.disclosureId;
 				if (card && id)
 					card.setDisclosure(this.#expanded.has(id) || id === this.#searchCard, this.#focused === id, shortcut);
@@ -165,7 +170,7 @@ export class TranscriptViewport extends DisposableContainer {
 				const span = { component, start, end: rendered.lines.length };
 				rendered.spans.push(span);
 				const offset = child instanceof GutterBlock ? child.childColumnOffset : 0;
-				for (const disclosure of inventory?.rowDisclosures ?? []) {
+				for (const disclosure of rowCard?.rowDisclosures ?? []) {
 					const row = start + disclosure.row;
 					rendered.headers.set(disclosure.id, {
 						row,
@@ -173,6 +178,10 @@ export class TranscriptViewport extends DisposableContainer {
 						start: offset + disclosure.start,
 						end: offset + disclosure.end,
 						detailEnd: disclosure.detailEnd === undefined ? undefined : start + disclosure.detailEnd,
+						selectionGroup:
+							"selectionGroup" in disclosure && typeof disclosure.selectionGroup === "string"
+								? disclosure.selectionGroup
+								: undefined,
 					});
 				}
 				const control = card?.disclosureControl;
@@ -652,7 +661,14 @@ export class TranscriptViewport extends DisposableContainer {
 		this.#anchor = { id, row };
 		if (id === this.#searchCard) this.#searchCard = undefined;
 		if (this.#expanded.has(id)) this.#expanded.delete(id);
-		else this.#expanded.add(id);
+		else {
+			const group = this.#layout.headers.get(id)?.selectionGroup;
+			if (group)
+				for (const selected of this.#expanded) {
+					if (selected.startsWith(`${group}:`)) this.#expanded.delete(selected);
+				}
+			this.#expanded.add(id);
+		}
 		if (this.#session !== undefined) {
 			if (this.#expanded.size) this.#sessionExpansions.set(this.#session, this.#expanded);
 			else this.#sessionExpansions.delete(this.#session);
