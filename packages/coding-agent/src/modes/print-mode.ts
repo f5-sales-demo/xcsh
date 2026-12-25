@@ -290,8 +290,16 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 		state.messages
 			.slice(state.messages.findLastIndex(message => message.role === "user"))
 			.some(message => message.role === "toolResult" && message.toolName === IAM_TOOL && message.isError);
+	const supportResult =
+		assistantMsg?.preparedAnswerFor === "xcsh_support"
+			? state.messages
+					.slice(state.messages.findLastIndex(message => message.role === "user"))
+					.findLast(message => message.role === "toolResult" && message.toolName === "xcsh_support")
+			: undefined;
+	const supportError = supportResult?.role === "toolResult" && supportResult.isError;
 	const failed =
 		iamFailure ||
+		supportError ||
 		missingRequiredToolCall ||
 		assistantMsg?.stopReason === "error" ||
 		assistantMsg?.stopReason === "aborted" ||
@@ -301,6 +309,10 @@ export async function runPrintMode(session: AgentSession, options: PrintModeOpti
 	// In text mode, output final response or the terminal model error.
 	if (mode === "text" && direct?.customType === AI_ASSISTANT_TRANSCRIPT_TYPE && typeof direct.content === "string") {
 		writeOutput(`${direct.content}\n`);
+	} else if (mode === "text" && supportResult?.role === "toolResult") {
+		const text = supportResult.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+		if (supportError) process.stderr.write(`${text}\n`);
+		else if (text) writeOutput(`${text}\n`);
 	} else if (mode === "text" && assistantMsg) {
 		if (failed) {
 			if (!missingRequiredToolCall && !iamFailure)
