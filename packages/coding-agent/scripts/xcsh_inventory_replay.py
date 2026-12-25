@@ -188,13 +188,11 @@ def _score_card(card: dict, source: dict, expected_query: dict) -> list[str]:
     ]
     try:
         names = _matching(card, source)
-        start = (query["page"] - 1) * query["pageSize"]
-        page = names[start : start + query["pageSize"]]
         name_index = query["columns"].index("metadata.name")
         if (
             card["incomplete"]
             or card["matched"] != len(names)
-            or [row[name_index] for row in card["rows"]] != page
+            or [row[name_index] for row in card["rows"]] != names
         ):
             failures.append("reference")
     except (KeyError, ValueError, IndexError, TypeError):

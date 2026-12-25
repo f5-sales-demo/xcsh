@@ -163,6 +163,9 @@ export function projectConsoleInventory(
 						kind: "collection",
 						path: operation.path,
 						operation: operation.operationId,
+						...(operation.parameters.some(param => param.in === "query" && param.name === "report_fields") && {
+							reportsSystemMetadata: true,
+						}),
 						evidence: original ? "crosswalk" : variant && mapping ? "fixed-variant" : "operation",
 						modes,
 					};

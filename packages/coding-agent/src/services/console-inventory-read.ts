@@ -8,6 +8,7 @@ import {
 } from "./console-inventory";
 import type { ContextExecutionSnapshot, isUnchangedConsoleExecution } from "./context-execution";
 import type { InventoryQuery, InventoryResults } from "./http-load-balancer-inventory";
+import { ORIGIN_POOL_COLLECTION_PATH, originPoolOverrideFields } from "./origin-pool-inventory";
 import { queryTenantQuotas } from "./tenant-quotas";
 import type { XCSHApiClient } from "./xcsh-api-client";
 import { parseIamInventory } from "./xcsh-iam";
@@ -34,7 +35,12 @@ export async function readConsoleInventoryRoute(
 			);
 		}
 		case "collection": {
-			const response = await client.readConsoleInventory(route.id, query.namespace, signal);
+			const response = await client.readConsoleInventory(route.id, query.namespace, signal, {
+				systemMetadata: query.columns.some(id => id === "creatorId" || id === "createdAt" || id === "modifiedAt"),
+				originPoolSpec:
+					route.reader.path === ORIGIN_POOL_COLLECTION_PATH &&
+					query.columns.some(id => id === "name" || originPoolOverrideFields.has(id)),
+			});
 			return readConsoleCollection(response, query, subject, signal);
 		}
 		case "iam": {
@@ -73,4 +79,63 @@ export async function readConsoleInventoryRoute(
 		default:
 			throw new ConsoleInventoryError("failed", "This Console destination has no collection reader.");
 	}
+}
+
+// Enumerate the active tenant once, then run bounded batches of the existing namespace readers.
+export async function readInventoryAcrossNamespaces(
+	client: Pick<XCSHApiClient, "readNamespaceInventory">,
+	read: (namespace: string, tenantId?: string) => Promise<InventoryResults>,
+	checkCurrent: () => void,
+	signal: AbortSignal,
+): Promise<InventoryResults> {
+	checkCurrent();
+	signal.throwIfAborted();
+	const { names, tenantId } = await client.readNamespaceInventory(signal);
+	checkCurrent();
+	signal.throwIfAborted();
+	const rowNamespaces: string[] = [];
+	const result: InventoryResults = {
+		rows: [],
+		rowNamespaces,
+		matched: 0,
+		examined: 0,
+		unclassified: 0,
+		incomplete: false,
+	};
+	let failures = 0;
+	let firstFailure: unknown;
+	const concurrency = 4;
+	for (let offset = 0; offset < names.length; offset += concurrency) {
+		checkCurrent();
+		signal.throwIfAborted();
+		const batch = await Promise.allSettled(
+			names.slice(offset, offset + concurrency).map(name => read(name, tenantId)),
+		);
+		checkCurrent();
+		signal.throwIfAborted();
+		for (const [index, outcome] of batch.entries()) {
+			if (outcome.status === "rejected") {
+				failures++;
+				firstFailure ??= outcome.reason;
+				continue;
+			}
+			const inventory = outcome.value;
+			if (inventory.rowConfigurations) result.rowConfigurations ??= result.rows.map(() => null);
+			for (const [rowIndex, row] of inventory.rows.entries()) {
+				result.rows.push(row);
+				rowNamespaces.push(names[offset + index]!);
+				result.rowConfigurations?.push(inventory.rowConfigurations?.[rowIndex] ?? null);
+			}
+			result.matched += inventory.matched;
+			result.examined += inventory.examined;
+			result.unclassified += inventory.unclassified;
+			result.incomplete ||= inventory.incomplete;
+		}
+	}
+	if (failures && failures === names.length) throw firstFailure;
+	if (failures) {
+		result.incomplete = true;
+		result.namespaceFailures = failures;
+	}
+	return result;
 }

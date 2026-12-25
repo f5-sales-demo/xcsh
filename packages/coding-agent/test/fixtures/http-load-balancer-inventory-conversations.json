@@ -21,11 +21,10 @@
         }
       },
       {
-        "prompt": "Next page",
+        "prompt": "Show me the load balancers again",
         "expect": "list",
         "query": {
           "namespace": "webapp-api-protection",
-          "page": 2,
           "requireColumns": [
             "metadata.description",
             "spec.default_route_pools[].pool.name"
@@ -55,14 +54,16 @@
         }
       },
       {
-        "prompt": "Use a page size of 50",
+        "prompt": "Add Description",
         "expect": "list",
         "query": {
           "namespace": "webapp-api-protection",
           "filters": {
             "discovery": false
           },
-          "pageSize": 50
+          "requireColumns": [
+            "metadata.description"
+          ]
         }
       }
     ]
@@ -92,7 +93,6 @@
         "expect": "list",
         "query": {
           "namespace": "shared",
-          "page": 1,
           "requireColumns": [
             "metadata.description"
           ]
@@ -147,14 +147,16 @@
         }
       },
       {
-        "prompt": "Use 100 rows per page",
+        "prompt": "Add Description",
         "expect": "list",
         "query": {
           "namespace": "webapp-api-protection",
           "filters": {
             "dns": "{{dns}}"
           },
-          "pageSize": 100
+          "requireColumns": [
+            "metadata.description"
+          ]
         }
       },
       {
@@ -165,7 +167,6 @@
           "filters": {
             "dns": "{{dns}}"
           },
-          "pageSize": 100,
           "requireColumns": [
             "spec.default_route_pools[].pool.name"
           ]
@@ -243,7 +244,7 @@
         }
       },
       {
-        "prompt": "List all HTTP load balancers",
+        "prompt": "List all HTTP load balancers in namespace webapp-api-protection",
         "expect": "list",
         "query": {
           "namespace": "webapp-api-protection",
@@ -275,8 +276,7 @@
           "namespace": "webapp-api-protection",
           "filters": {
             "dns": "nonmatching-inventory.example.invalid"
-          },
-          "page": 1
+          }
         }
       },
       {
@@ -329,7 +329,7 @@
     ]
   },
   {
-    "id": "page-controls",
+    "id": "all-rows",
     "turns": [
       {
         "prompt": "Show me the HTTP load balancers",
@@ -339,20 +339,23 @@
         }
       },
       {
-        "prompt": "Show 50 rows per page",
+        "prompt": "Add Description",
         "expect": "list",
         "query": {
           "namespace": "webapp-api-protection",
-          "pageSize": 50
+          "requireColumns": [
+            "metadata.description"
+          ]
         }
       },
       {
-        "prompt": "Go to the previous page",
+        "prompt": "Remove Description",
         "expect": "list",
         "query": {
           "namespace": "webapp-api-protection",
-          "pageSize": 50,
-          "page": 1
+          "excludeColumns": [
+            "metadata.description"
+          ]
         }
       }
     ]
@@ -433,7 +436,7 @@
     "id": "clarify-scope",
     "turns": [
       {
-        "prompt": "Show HTTP load balancers across all namespaces",
+        "prompt": "Show HTTP load balancers across multiple namespaces",
         "expect": "clarify"
       },
       {
