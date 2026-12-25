@@ -119,7 +119,8 @@ function fixture({
 	});
 	return {
 		gets,
-		read: (check = () => {}) => readOriginPoolChildren(client, poolName, scope.namespace, scope, check, signal),
+		read: (check = () => {}, inventoryPort?: string) =>
+			readOriginPoolChildren(client, poolName, scope.namespace, scope, check, signal, inventoryPort),
 	};
 }
 
@@ -132,10 +133,10 @@ test("renders verified children, configuration and site status together", async 
 	expect(report).toContain("### Reported status");
 	expect(report).toContain(endpoint.name);
 	expect(report).toContain("example-cluster");
-	expect(report).toContain("| Endpoints | example-endpoint |");
+	expect(report.match(/example-endpoint/g)).toHaveLength(1);
 	expect(report).toContain("| Address | 192.0.2.4 |");
 	expect(report).toContain("| Port | 443 |");
-	expect(report).toContain("2000 ms");
+	expect(report).not.toMatch(/Load-balancing algorithm|Endpoint selection|2000 ms/);
 	expect(report).toContain("No status reports returned");
 	expect(report).toContain("example-site");
 	expect(report.match(/Operational Installed/g)).toHaveLength(1);
@@ -210,4 +211,13 @@ test("keeps mixed, stale and missing health check results distinct by site", asy
 	expect(report).toContain("| Stale | example-stale | Last reported Passing |");
 	expect(report).toContain("4 without results · 1 stale");
 	expect(report).not.toContain("fixture-token");
+});
+
+test("omits a matching inventory port and keeps a different endpoint port", async () => {
+	const { read } = fixture();
+	const matching = await read(() => {}, "443");
+	expect(matching).toContain("| Address | 192.0.2.4 |");
+	expect(matching).not.toContain("| Port |");
+	const different = await read(() => {}, "8443");
+	expect(different).toContain("| Port | 443 |");
 });

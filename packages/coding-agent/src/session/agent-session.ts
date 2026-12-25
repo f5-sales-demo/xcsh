@@ -5290,6 +5290,7 @@ export class AgentSession {
 			{ tenant: card.tenant, tenantId: execution.delegatedTenant?.tenantId ?? verified.tenantId, secrets },
 			checkCurrent,
 			signal,
+			row?.[columns.indexOf("port")] ?? undefined,
 		);
 	}
 

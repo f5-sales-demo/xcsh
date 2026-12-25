@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "55a19f9223e4e5397da25dd866f6dac0a9293cce",
+  "revision": "7c4bb0b9a739265807d18f7c2ee5ad2d80fa14e9",
   "fingerprint": "d7e04c9f2821bacb68fc120ed29e0dc97a603c8add2dc452bd8e2235ce87fb43",
   "counts": {
     "total": 292,
@@ -5013,6 +5013,7 @@
         "packages/coding-agent/test/modes/controllers/command-controller-dump.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
+        "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/plan-mode-thinking-level.test.ts",
         "packages/coding-agent/test/plugin-integration-loading.test.ts",
         "packages/coding-agent/test/progressive-context-loading.test.ts",
@@ -12535,6 +12536,7 @@
         "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
         "packages/coding-agent/test/model-selector-registry-integration.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
+        "packages/coding-agent/test/origin-pool-children.test.ts",
         "packages/coding-agent/test/origin-pool-inventory.test.ts",
         "packages/coding-agent/test/presentation-helpers.test.ts",
         "packages/coding-agent/test/remote-control/trace-report.test.ts",

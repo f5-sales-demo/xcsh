@@ -66,6 +66,7 @@ export async function readOriginPoolChildren(
 	subject: InventorySubject,
 	checkCurrent: () => void,
 	signal: AbortSignal,
+	inventoryPort?: string,
 ): Promise<string> {
 	const available = () => {
 		checkCurrent();
@@ -161,9 +162,11 @@ export async function readOriginPoolChildren(
 			...children.map(child =>
 				join([
 					`#### ${readText(child.name)}`,
-					details.has(child)
-						? settingsTable(child, details.get(child)!.spec, scope, siblings, readText)
-						: "Configuration unavailable. XC could not verify the current child identity.",
+					!details.has(child)
+						? "XC could not verify the current child identity."
+						: child.kind === "endpoints"
+							? endpointSettings(details.get(child)!.spec, readText, inventoryPort)
+							: "",
 				]),
 			),
 			!children.length && !partial ? "No child objects returned." : "",
@@ -227,60 +230,17 @@ function verifiedEndpoint(ref: Fields, scope: InventorySubject, siblings: readon
 	);
 }
 
-function settingsTable(
-	child: Child,
-	spec: Fields,
-	subject: InventorySubject,
-	siblings: readonly Child[],
-	text: ReturnType<typeof projectText>,
-) {
-	if (child.kind === "endpoints")
-		return (
-			valuesTable([
-				["Address", endpointAddress(spec, text)],
-				["Port", spec.port ? text(spec.port) : undefined],
-				["Protocol", text(spec.protocol)],
-				[
-					"Health check port",
-					spec.health_check_port && spec.health_check_port !== spec.port
-						? text(spec.health_check_port)
-						: undefined,
-				],
-			]) || "No configuration fields returned."
-		);
-
-	const endpoints = objectList(spec.endpoints).flatMap(ref => {
-		if (
-			!isInventoryObjectName(ref.name) ||
-			typeof ref.namespace !== "string" ||
-			!inventoryTenantMatches(subject, ref.tenant) ||
-			ref.kind !== "endpoint"
-		)
-			return [];
-		const verified = verifiedEndpoint(ref, subject, siblings);
-		const name = text(ref.namespace === subject.namespace ? ref.name : `${ref.namespace}/${ref.name}`);
-		return name ? [verified ? name : `${name} (ownership unavailable)`] : [];
-	});
-	const healthChecks = objectList(spec.health_checks).flatMap(ref => text(checkName(ref, subject)) ?? []);
-	const duration = (value: unknown) => (typeof value === "number" && value > 0 ? `${value} ms` : undefined);
-	return (
-		valuesTable([
-			["Endpoints", [...new Set(endpoints)].join(", ")],
-			["Health checks", [...new Set(healthChecks)].join(", ")],
-			["Load-balancing algorithm", text(spec.loadbalancer_algorithm)],
-			["Endpoint selection", text(spec.endpoint_selection)],
-			[
-				"TLS",
-				Object.hasOwn(spec, "tls_parameters")
-					? apiFields(spec.tls_parameters)
-						? "Configured"
-						: "Disabled"
-					: undefined,
-			],
-			["Connection timeout", duration(spec.connection_timeout)],
-			["HTTP idle timeout", duration(spec.http_idle_timeout)],
-		]) || "No configuration fields returned."
-	);
+function endpointSettings(spec: Fields, text: ReturnType<typeof projectText>, inventoryPort?: string) {
+	const port = spec.port ? text(spec.port) : undefined;
+	return valuesTable([
+		["Address", endpointAddress(spec, text)],
+		["Port", port === inventoryPort ? undefined : port],
+		["Protocol", text(spec.protocol)],
+		[
+			"Health check port",
+			spec.health_check_port && spec.health_check_port !== spec.port ? text(spec.health_check_port) : undefined,
+		],
+	]);
 }
 
 function checkResult(value: string | undefined) {
