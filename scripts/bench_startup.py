@@ -2,6 +2,7 @@
 
 import argparse
 import collections
+import contextlib
 import fcntl
 import hashlib
 import http.server
@@ -14,6 +15,7 @@ import signal
 import statistics
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import threading
@@ -269,35 +271,36 @@ def replay(binary: Path, delay: int, root: Path, server: FixtureServer) -> dict:
     server.requests.clear()
     server.connections.clear()
     server.payloads.clear()
+    command = [str(binary), "--no-session", "--extension", str(root / "collector.ts")]
+    with binary.open("rb") as executable:
+        if executable.read(96).startswith(
+            b"#!/usr/bin/env python3\n# Owned by xcsh prototype workflow\n"
+        ):
+            command.insert(0, sys.executable)
     master, slave = pty.openpty()
+    proc = None
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
         attrs = termios.tcgetattr(slave)
         attrs[3] &= ~termios.ECHO
         termios.tcsetattr(slave, termios.TCSANOW, attrs)
         start = time.monotonic()
-        with subprocess.Popen(  # noqa: S603 - caller selects the exact executable under test
-            [str(binary), "--no-session", "--extension", str(root / "collector.ts")],
+        proc = subprocess.Popen(  # noqa: S603 - caller selects the exact executable under test
+            command,
             cwd=root,
             env=env,
             stdin=slave,
             stdout=slave,
             stderr=slave,
             start_new_session=True,
-        ) as proc:
-            try:
-                result = measure(proc, master, start, server)
-            finally:
-                if proc.poll() is None:
-                    os.killpg(proc.pid, signal.SIGTERM)
-                    try:
-                        proc.wait(timeout=3)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                        proc.wait()
-    finally:
+        )
         os.close(slave)
-        os.close(master)
+        slave = None
+        result = measure(proc, master, start, server)
+    finally:
+        if slave is not None:
+            os.close(slave)
+        stop_replay(proc, master)
     result["profile_marks_ms"] = {
         label: float(at)
         for at, label in re.findall(
@@ -313,6 +316,30 @@ def replay(binary: Path, delay: int, root: Path, server: FixtureServer) -> dict:
         else {}
     )
     return result
+
+
+def stop_replay(proc: subprocess.Popen | None, master: int) -> None:
+    """Drain the final frame and close the PTY before waiting for process exit."""
+    try:
+        if proc is not None and proc.poll() is None:
+            with contextlib.suppress(OSError):
+                os.write(master, b"\x04")
+                deadline = time.monotonic() + 4
+                while proc.poll() is None and time.monotonic() < deadline:
+                    if select.select([master], [], [], 0.05)[0] and not os.read(
+                        master, 65536
+                    ):
+                        break
+    finally:
+        os.close(master)
+        if proc is not None and proc.poll() is None:
+            for stop_signal in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(proc.pid, stop_signal)
+            proc.wait(timeout=3)
 
 
 def measure(

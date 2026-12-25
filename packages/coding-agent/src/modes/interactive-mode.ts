@@ -14,7 +14,7 @@ import {
 	wrapTextWithAnsi,
 } from "@f5-sales-demo/pi-tui";
 import { isKeyRelease, isKeyRepeat, matchesKey } from "@f5-sales-demo/pi-tui/keys";
-import { hsvToRgb, logger, normalizePathForComparison, postmortem } from "@f5-sales-demo/pi-utils";
+import { hsvToRgb, logger, normalizePathForComparison, pathIsWithin, postmortem } from "@f5-sales-demo/pi-utils";
 import chalk from "chalk";
 import { KeybindingsManager } from "../config/keybindings";
 import { type Settings, settings } from "../config/settings";
@@ -784,9 +784,13 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	/** Reload slash commands and autocomplete for the provided working directory. */
-	async refreshSlashCommandState(cwd?: string, options?: { reloadExtensions?: boolean }): Promise<void> {
+	async refreshSlashCommandState(
+		cwd?: string,
+		options?: { reloadExtensions?: boolean; requiredPluginPath?: string },
+	): Promise<void> {
 		const basePath = cwd ?? this.sessionManager.getCwd();
 		const runner = this.session.extensionRunner;
+		let pluginReloadError: string | undefined;
 		if (options?.reloadExtensions && runner) {
 			const result = await discoverAndLoadExtensions(
 				[],
@@ -800,11 +804,14 @@ export class InteractiveMode implements InteractiveModeContext {
 			await this.session.refreshExtensionTools();
 			for (const error of result.errors) {
 				logger.warn("Plugin extension reload skipped an extension", error);
+				if (options.requiredPluginPath && pathIsWithin(options.requiredPluginPath, error.path))
+					pluginReloadError ??= error.error;
 			}
 		}
 		const fileCommands = await loadSlashCommands({ cwd: basePath });
 		this.session.setSlashCommands(fileCommands);
 		this.#setSlashCommandState(fileCommands, basePath);
+		if (pluginReloadError) throw new Error(pluginReloadError);
 	}
 
 	#setSlashCommandState(fileCommands: readonly FileSlashCommand[], basePath: string): void {
@@ -1814,7 +1821,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#selectorController.showModelSelector();
 	}
 
-	showPluginDashboard(initialTab?: "installed" | "discover"): void {
+	showPluginDashboard(initialTab?: "installed" | "all"): void {
 		void this.#selectorController.showPluginDashboard(initialTab);
 	}
 

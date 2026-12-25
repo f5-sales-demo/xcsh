@@ -270,7 +270,7 @@
 	"gate.noProvider": "No LLM provider configured — run /login to connect one before sending a message.",
 	"gate.noProviderBlock": "No LLM provider configured. Run /login to connect one, then retry. (/help and /model still work.)",
 	"plugins.tabs.all": "All",
-	"plugins.tabs.installed": "Installed",
+	"plugins.tabs.installed": "Installed Plugins",
 	"plugins.tabs.recommended": "Recommended",
 	"plugins.tabs.discover": "Discover",
 	"plugins.tabs.updates": "Updates",
