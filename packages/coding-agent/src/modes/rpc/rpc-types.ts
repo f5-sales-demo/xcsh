@@ -144,6 +144,7 @@ export interface RpcSessionState {
 	systemPrompt?: string;
 	/** Read-only execution diagnostics; no credentials, inputs, or callback state. */
 	registeredToolNames?: string[];
+	discoverableToolNames?: string[];
 	activeToolNames?: string[];
 	toolChoiceState?: ReturnType<import("../../session/tool-choice-queue").ToolChoiceQueue["snapshot"]>;
 	dumpTools?: Array<{ name: string; description: string; parameters: unknown }>;

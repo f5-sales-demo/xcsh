@@ -22,8 +22,9 @@ import {
 	resumeHolmesIntent,
 } from "../src/routing/holmes-intent";
 import { ABLITERATION_FAMILY_ID } from "../src/routing/model-families";
+import { VERTEX_FAMILY_ID } from "../src/routing/vertex-family-access";
 import { createAgentSession } from "../src/sdk";
-import { captureNextContextExecution } from "../src/services/context-execution";
+import { captureNextContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
 import { ContextService } from "../src/services/xcsh-context";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
@@ -535,6 +536,27 @@ describe("Holmes initial intent", () => {
 		expect((await ask(stated.replace("demo.", "demo.example."), valid))?.reads ?? []).toEqual([]);
 	});
 
+	test("binds each compound origin-pool read to its own namespace or clarifies before any reads", async () => {
+		const linked = "Show the health check configuration linked from origin pool iris";
+		const second = "then show origin pool orchid in namespace staging.";
+		const classify = vi.fn(async () => undefined);
+		const plan = async (text: string) => evaluateHolmesIntent(text, "/tmp", execution, () => true, classify);
+		const expected = {
+			recipe: "compound_origin_pools",
+			reads: [
+				{ objectName: "iris", namespace: "demo" },
+				{ objectName: "orchid", namespace: "staging" },
+			],
+			linkedReadIndexes: [0],
+		};
+		expect(await plan(`${linked} in namespace demo; ${second}`)).toMatchObject(expected);
+		const pending = await plan(`${linked}; ${second}`);
+		expect(pending).toMatchObject({ missing: "namespace", targets: ["iris"], reads: [] });
+		if (pending?.missing !== "namespace") throw new Error("Expected a clarification before either read");
+		expect(resumeHolmesIntent(pending, "Use namespace demo.", execution)).toMatchObject(expected);
+		expect(classify).not.toHaveBeenCalled();
+	});
+
 	test("retains explicit linked health-check evidence even when classification is unusable", async () => {
 		const prompt =
 			"For origin pool iris in namespace demo, give the configured port, its linked health check HTTP path and interval, and what remains unknown about current health. Keep it short.";
@@ -740,8 +762,8 @@ describe("Holmes initial intent", () => {
 			expect(mismatch.isError).toBe(true);
 			const expectHistoricalReceipts = (packet: (typeof packets)[number]) => {
 				expect(packet.messages).not.toContain("configuration_comparison");
-				expect(packet.messages).not.toContain("8443");
-				expect(packet.messages).not.toContain("31719");
+				// Receipt IDs and timestamps can contain the same digits as fixture ports.
+				expect(packet.messages).not.toMatch(/\b(?:8443|31719)\b/);
 				expect(
 					packet.toolResults.some(
 						result => result.toolCallId === verified.toolCallId || result.toolCallId === mismatch.toolCallId,
@@ -764,9 +786,9 @@ describe("Holmes initial intent", () => {
 				);
 			};
 			expect(packets[0].messages).toContain("configuration_comparison");
-			expect(packets[0].messages).toContain("8443");
+			expect(packets[0].messages).toMatch(/\b8443\b/);
 			expect(packets[0].messages).toContain("did not yield verified evidence");
-			expect(packets[0].messages).not.toContain("31719");
+			expect(packets[0].messages).not.toMatch(/\b31719\b/);
 			expect(packets[0].messages).not.toContain("wrong-object");
 			expect(requests.sort()).toEqual([
 				"GET /api/config/namespaces/demo/origin_pools/iris",
@@ -951,6 +973,8 @@ describe("Holmes initial intent", () => {
 		auth.setRuntimeApiKey("anthropic", "synthetic-key");
 		const poolPath = "/api/config/namespaces/demo/origin_pools/iris";
 		const checkPath = "/api/config/namespaces/demo/healthchecks/readiness";
+		const stagingPool = "/api/config/namespaces/staging/origin_pools/orchid";
+		const stagingCheck = "/api/config/namespaces/staging/healthchecks/staging-readiness";
 		const reference = { name: "readiness", namespace: "demo" };
 		let references: unknown = [reference];
 		let poolName = "iris";
@@ -961,7 +985,8 @@ describe("Holmes initial intent", () => {
 			port: 0,
 			fetch(request) {
 				const path = new URL(request.url).pathname;
-				if (path === "/api/web/namespaces") return Response.json({ items: [{ name: "demo" }] });
+				if (path === "/api/web/namespaces")
+					return Response.json({ items: [{ name: "demo" }, { name: "staging" }] });
 				requests.push(`${request.method} ${path}`);
 				if (path === poolPath)
 					return Response.json({
@@ -975,6 +1000,16 @@ describe("Holmes initial intent", () => {
 							interval: 17,
 							http_health_check: { path: "/ready", headers: { Authorization: "fixture-secret" } },
 						},
+					});
+				if (path === stagingPool)
+					return Response.json({
+						metadata: { name: "orchid", namespace: "staging" },
+						spec: { healthcheck: [{ name: "staging-readiness" }] },
+					});
+				if (path === stagingCheck)
+					return Response.json({
+						metadata: { name: "staging-readiness", namespace: "staging" },
+						spec: { interval: 24, http_health_check: { path: "/staging-ready" } },
 					});
 				return new Response("No fixture", { status: 404 });
 			},
@@ -1042,6 +1077,23 @@ describe("Holmes initial intent", () => {
 				expect(packets[0].tools).toBeUndefined();
 				return packets[0].messages;
 			};
+			await agentSession.prompt(
+				"Show the health check configuration linked from origin pool iris; then show the health check configuration linked from origin pool orchid in namespace staging.",
+			);
+			expect(requests).toEqual([]);
+			expect(packets).toEqual([]);
+			expect(agentSession.messages.at(-1)).toMatchObject({
+				role: "assistant",
+				content: [{ type: "text", text: "Which XC namespace contains origin pool iris?" }],
+			});
+			await agentSession.prompt("Use namespace demo.");
+			expect(requests.slice(0, 2).sort()).toEqual([`GET ${poolPath}`, `GET ${stagingPool}`].sort());
+			expect(requests.slice(2)).toEqual([`GET ${checkPath}`, `GET ${stagingCheck}`]);
+			expect(packets).toHaveLength(1);
+			expect(packets[0].tools).toBeUndefined();
+			expect(JSON.stringify(packets[0].messages)).toContain("/staging-ready");
+			expect(JSON.stringify(packets[0].messages)).not.toContain("fixture-secret");
+
 			const answerContext = await replay(poolPath, checkPath);
 			expect(JSON.stringify(answerContext)).toContain("Configuration cannot establish current health.");
 			const results = answerContext.filter(message => message.role === "toolResult");
@@ -1103,7 +1155,7 @@ describe("Holmes initial intent", () => {
 	}, 30_000);
 });
 
-for (const family of ["litellm/anthropic", "litellm/openai"] as const) {
+for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_FAMILY_ID] as const) {
 	test(`routes inline inventory and isolated analysis through the qualified ${family} assignments`, async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "xcsh-inventory-session-"));
 		const auth = await AuthStorage.create(join(cwd, "auth.db"));
@@ -1114,10 +1166,36 @@ for (const family of ["litellm/anthropic", "litellm/openai"] as const) {
 		const cards: unknown[] = [];
 		const provider: string[] = [];
 		const classifiers: string[] = [];
+		const answers: string[] = [];
+		const project = "fixture-vertex-project";
+		let fetchSpy: ReturnType<typeof vi.spyOn<typeof globalThis, "fetch">> | undefined;
 		let reads = 0;
 		try {
-			const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
-			enableFamily(registry, family);
+			const registry = new ModelRegistry(auth, join(cwd, "models.yml"), { getVertexProject: () => project });
+			if (family === VERTEX_FAMILY_ID) {
+				await auth.set("google-vertex", {
+					type: "oauth",
+					vertexLoginId: "fixture-login",
+					access: "fixture-vertex-token",
+					refresh: "fixture-vertex-refresh",
+					expires: Date.now() + 3_600_000,
+				});
+				fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+					Object.assign(
+						async (url: Parameters<typeof fetch>[0]) => {
+							expect(String(url)).toContain(`/projects/${project}/`);
+							return new Response("data: {}", { headers: { "Content-Type": "text/event-stream" } });
+						},
+						{ preconnect: fetch.preconnect },
+					),
+				);
+			}
+			const tiers =
+				family === VERTEX_FAMILY_ID
+					? { utility: { id: "gemini-helium" }, frontier: { id: "gemini-4-argon" } }
+					: enableFamily(registry, family);
+			if (family === "openai-codex/openai" || family === ABLITERATION_FAMILY_ID)
+				vi.spyOn(registry, "getApiKeyForProvider").mockResolvedValue("synthetic-key");
 			const namespace = "demo";
 			const manager = SessionManager.inMemory(cwd);
 			({ session } = await createAgentSession({
@@ -1128,14 +1206,7 @@ for (const family of ["litellm/anthropic", "litellm/openai"] as const) {
 				authStorage: auth,
 				modelRegistry: registry,
 				modelFamily: family,
-				settings: Settings.isolated({
-					"compaction.enabled": false,
-					"xcsh.contextAuthority": "context",
-					"bash.environment": {
-						XCSH_API_URL: "https://fixture.console.ves.volterra.io",
-						XCSH_NAMESPACE: namespace,
-					},
-				}),
+				settings: Settings.isolated({ "compaction.enabled": false }),
 				disableExtensionDiscovery: true,
 				contextFiles: [],
 				skills: [],
@@ -1184,6 +1255,15 @@ for (const family of ["litellm/anthropic", "litellm/openai"] as const) {
 				offContextChange() {},
 			};
 			Object.defineProperty(session, "contextService", { value: context });
+			const origin = "https://fixture.console.ves.volterra.io";
+			session.settings.override("xcsh.contextAuthority", "context");
+			session.settings.override("bash.environment", {
+				XCSH_API_URL: origin,
+				XCSH_API_TOKEN: "fixture-context-token",
+				XCSH_CONTEXT_NAME: "fixture",
+				XCSH_NAMESPACE: namespace,
+			});
+			setContextExecutionDelegatedTenant(session.settings, origin, undefined, true);
 			session.subscribe(event => {
 				if (
 					event.type === "message_start" &&
@@ -1192,15 +1272,25 @@ for (const family of ["litellm/anthropic", "litellm/openai"] as const) {
 				)
 					cards.push(event.message.details);
 			});
-			session.agent.streamFn = (model, context) => {
+			session.agent.streamFn = (model, context, options) => {
 				const input = JSON.stringify(context.messages);
 				expect(input).not.toContain(sentinel);
 				const isInventory = context.systemPrompt?.startsWith("Classify an xcsh user's request");
 				const isHolmes = context.systemPrompt?.startsWith("Classify the question.");
-				if (isInventory) classifiers.push(model.id);
-				else if (!isHolmes) provider.push(input);
+				if (isInventory) {
+					expect(input).toContain("management");
+					expect(input).not.toContain("fixture-context-token");
+					classifiers.push(model.id);
+					if (family === VERTEX_FAMILY_ID) {
+						expect(options?.project).toBe(project);
+						expect(options?.apiKey).toBe("fixture-vertex-token");
+					}
+				} else if (!isHolmes) {
+					provider.push(input);
+					answers.push(model.id);
+				}
 				const text = isInventory
-					? input.includes("explain")
+					? input.includes("compare")
 						? '{"action":"compound","focus":"dns"}'
 						: '{"action":"list"}'
 					: isHolmes
@@ -1231,18 +1321,33 @@ for (const family of ["litellm/anthropic", "litellm/openai"] as const) {
 				});
 				return result;
 			};
+			await session.prompt("List HTTP load balancers in managed tenant other");
+			expect(reads).toBe(0);
+			expect(classifiers).toEqual([]);
+			expect(provider).toEqual([]);
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "custom",
+				content: expect.stringContaining("Select it with /context or /tenant"),
+			});
+			await session.prompt("Which tenant am I operating in?");
+			expect(session.messages.at(-1)).toMatchObject({
+				role: "custom",
+				content: expect.stringContaining("This connection is configured for Delegated Access"),
+			});
+			cards.length = 0;
 			await session.prompt("List the HTTP load balancers");
 			expect(reads).toBe(1);
 			expect(provider).toEqual([]);
 			expect(JSON.stringify(cards[0])).toContain(sentinel);
-			await session.prompt("Show the HTTP load balancers and explain their DNS readiness");
+			await session.prompt("Show the HTTP load balancers and compare their DNS configuration readiness");
 			expect(reads).toBe(3);
 			expect(JSON.stringify(cards[1])).toContain(sentinel);
 			expect(session.messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "stop" });
 			expect(provider[0]).toContain("analysis-domain.example.test");
+			expect(answers).toEqual([tiers.frontier.id]);
 			await session.prompt("Reply with exactly fixture");
 			expect(provider[1]).toBeDefined();
-			expect(classifiers).toEqual([]);
+			expect(classifiers).toEqual([tiers.utility.id]);
 			expect(
 				manager
 					.getBranch()
@@ -1254,6 +1359,7 @@ for (const family of ["litellm/anthropic", "litellm/openai"] as const) {
 			).toEqual(["inventory", "inventory", "analysis"]);
 		} finally {
 			await session?.dispose();
+			fetchSpy?.mockRestore();
 			auth.close();
 			await rm(cwd, { recursive: true, force: true });
 		}

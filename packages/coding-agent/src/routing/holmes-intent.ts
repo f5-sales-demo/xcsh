@@ -1,6 +1,7 @@
 import type { ContextExecutionSnapshot } from "../services/context-execution";
 import { bindHolmesPool, type HolmesRead, type HolmesXcReadEvidence, planHolmesRead } from "./holmes-reads";
 import type { RoutingTier } from "./types";
+import type { XcContextMode } from "./xc-context-classification";
 
 export const HOLMES_INTENT_CONTEXT = "holmes-intent-context";
 const MAX_QUESTION = 1600;
@@ -30,6 +31,12 @@ const recipes = {
 		scope: "object",
 		shape: "configuration_comparison",
 		guide: "Compare verified pool settings side by side and identify any unavailable evidence. Configuration alone cannot establish current health or TLS.",
+	},
+	compound_origin_pools: {
+		intent: "look_up",
+		scope: "objects",
+		shape: "scoped_configuration_summary",
+		guide: "Address each requested origin pool and linked health check in its own namespace. Report any unavailable result separately. Configuration cannot establish current health.",
 	},
 	ansible_guide: {
 		intent: "look_up",
@@ -62,19 +69,34 @@ export function holmesAnswerTier(recipe: Recipe | undefined, text: string, hasIm
 	return "balanced";
 }
 
+interface OriginPoolRequest {
+	name: string;
+	namespace?: string;
+	linked: boolean;
+}
+
 export type HolmesNamespaceClarification = {
-	recipe: "origin_pool" | "origin_pool_healthcheck" | "compare_origin_pools";
 	source: "model" | "rules";
 	reads: [];
 	missing: "namespace";
 	targets: string[];
-};
+} & (
+	| { recipe: "origin_pool" | "origin_pool_healthcheck" | "compare_origin_pools" }
+	| { recipe: "compound_origin_pools"; requests: OriginPoolRequest[] }
+);
 
 export type HolmesIntent =
 	| {
-			recipe: Exclude<Recipe, "xc_orientation">;
+			recipe: Exclude<Recipe, "xc_orientation" | "compound_origin_pools">;
 			source: "rules" | "model" | "clarification";
 			reads: HolmesRead[];
+			missing?: "evidence";
+	  }
+	| {
+			recipe: "compound_origin_pools";
+			source: "rules" | "clarification";
+			reads: HolmesRead[];
+			linkedReadIndexes: number[];
 			missing?: "evidence";
 	  }
 	| { recipe: "xc_orientation"; source: "rules"; reads: []; knowledge: HolmesKnowledge[]; missing?: never }
@@ -112,6 +134,7 @@ const orientationKnowledge = [
 ];
 
 export function holmesNamespaceQuestion(plan: HolmesNamespaceClarification): string {
+	if (plan.recipe === "compound_origin_pools") return `Which XC namespace contains origin pool ${plan.targets[0]}?`;
 	return plan.targets.length === 1
 		? "Which XC namespace contains the origin pool?"
 		: "Which XC namespace contains both origin pools?";
@@ -127,6 +150,14 @@ export function resumeHolmesIntent(
 			reply.trim(),
 		)?.[1];
 	if (!namespace) return;
+	if (plan.recipe === "compound_origin_pools") {
+		const targetIndex = plan.requests.findIndex(request => !request.namespace);
+		return bindCompoundOriginPools(
+			plan.requests.map((request, index) => (index === targetIndex ? { ...request, namespace } : request)),
+			execution,
+			"clarification",
+		);
+	}
 	const reads = plan.targets.flatMap(target => bindHolmesPool(target, namespace, execution) ?? []);
 	if (reads.length === plan.targets.length) return { recipe: plan.recipe, source: "clarification", reads };
 }
@@ -154,6 +185,35 @@ const objectKeywords = /^(?:an?|and|both|for|in|is|its|of|on|that|the|this|to|us
 const mutation =
 	/\b(?:create|delete|remove|update|replace|change|deploy|enable|disable|edit|write|apply|rotate|rename|patch)\b/i;
 
+const compoundSeparator = /(?:[;,]\s*|\.\s+|\s+)(?:and\s+)?then\s+|[.;]\s+|\s+and\s+(?=(?:please\s+)?(?:show|read)\b)/i;
+const compoundOriginPool =
+	/^(?:please )?(?:show(?: me)?|read) (?:the )?(?:(?<linked>(?:linked )?health[- ]check configuration (?:for|linked (?:to|from))) (?:the )?)?origin pool (?<name>[a-z0-9][a-z0-9-]{0,62})(?: in namespace (?<namespace>[a-z0-9][a-z0-9-]{0,62}))?[?.!]?$/i;
+
+function bindCompoundOriginPools(
+	requests: OriginPoolRequest[],
+	execution: ContextExecutionSnapshot | undefined,
+	source: "rules" | "clarification",
+): HolmesIntent {
+	const recipe = "compound_origin_pools";
+	const target = requests.find(request => !request.namespace);
+	if (target) return { recipe, source: "rules", missing: "namespace", reads: [], targets: [target.name], requests };
+	const reads = requests.flatMap(request => bindHolmesPool(request.name, request.namespace!, execution) ?? []);
+	if (reads.length !== requests.length)
+		return { recipe, source, reads: [], linkedReadIndexes: [], missing: "evidence" };
+	return {
+		recipe,
+		source,
+		reads,
+		linkedReadIndexes: requests.flatMap((request, index) => (request.linked ? [index] : [])),
+	};
+}
+
+export function holmesNeedsHealthcheck(plan: HolmesIntent, index: number): boolean {
+	if (plan.missing === "namespace") return false;
+	if (plan.recipe === "origin_pool_healthcheck") return index === 0;
+	return plan.recipe === "compound_origin_pools" && plan.linkedReadIndexes.includes(index);
+}
+
 function asRecipe(read: HolmesRead): "workspace_file" | "origin_pool" | "ansible_guide" {
 	return read.name === "read" ? "workspace_file" : read.name === "xcsh_api" ? "origin_pool" : "ansible_guide";
 }
@@ -177,6 +237,15 @@ export async function evaluateHolmesIntent(
 ): Promise<HolmesIntent | undefined> {
 	const text = question.trim();
 	if (!text || text.length > MAX_QUESTION || text.startsWith("/")) return;
+	const clauses = text.split(compoundSeparator).map(clause => compoundOriginPool.exec(clause.trim())?.groups);
+	if (clauses.length >= 2 && clauses.length <= 6 && clauses.every(clause => clause?.name) && canRead("xcsh_api")) {
+		const requests = clauses.map(clause => ({
+			name: clause!.name!,
+			namespace: clause!.namespace,
+			linked: !!clause!.linked,
+		}));
+		return bindCompoundOriginPools(requests, execution, "rules");
+	}
 	const direct = await planHolmesRead(text, cwd, execution);
 	if (direct && canRead(direct.name)) return { recipe: asRecipe(direct), source: "rules", reads: [direct] };
 	const healthcheck = explicitHealthcheck.exec(text);
@@ -261,6 +330,7 @@ export async function evaluateHolmesIntent(
 		typeof proposal.recipe !== "string" ||
 		proposal.recipe === "xc_orientation" ||
 		proposal.recipe === "workspace_file" ||
+		proposal.recipe === "compound_origin_pools" ||
 		!Object.hasOwn(recipes, proposal.recipe) ||
 		typeof proposal.evidence !== "string" ||
 		proposal.evidence.trim().length < 8 ||
@@ -271,7 +341,7 @@ export async function evaluateHolmesIntent(
 	const recipe =
 		proposal.recipe === "origin_pool" && linkedHealthcheck
 			? "origin_pool_healthcheck"
-			: (proposal.recipe as Exclude<Recipe, "xc_orientation" | "workspace_file">);
+			: (proposal.recipe as Exclude<Recipe, "xc_orientation" | "workspace_file" | "compound_origin_pools">);
 	const route: HolmesIntent = { recipe, source: "model", reads: [] };
 	if (recipe === "ansible_guide" && guide && /\bF5 (?:XC|Distributed Cloud)\b/i.test(text)) {
 		return { ...route, reads: [{ name: "ansible_guide", arguments: {} }] };
@@ -297,10 +367,20 @@ export async function evaluateHolmesIntent(
 	return reads.length === proposal.targets.length ? { ...route, reads } : { ...route, missing: "evidence" };
 }
 
-export function holmesIntentContext(plan: HolmesIntent, calls: { id: string; name: string }[]): string {
+export function holmesIntentContext(
+	plan: HolmesIntent,
+	calls: { id: string; name: string }[],
+	xcContext?: XcContextMode,
+): string {
 	const { intent, scope, shape, guide } = recipes[plan.recipe];
 	const knowledge = plan.recipe === "xc_orientation" ? plan.knowledge : [];
+	const dependentEvidence = calls.flatMap((call, index) =>
+		holmesNeedsHealthcheck(plan, index)
+			? [{ resource: "healthcheck", dependsOn: call.id, reference: "spec.healthcheck" }]
+			: [],
+	);
 	return JSON.stringify({
+		xcContext,
 		intent,
 		scope,
 		shape,
@@ -319,9 +399,9 @@ export function holmesIntentContext(plan: HolmesIntent, calls: { id: string; nam
 						: { product: "Ansible for F5 Distributed Cloud" };
 			return { tool: call.name, callId: call.id, target, status: "planned" };
 		}),
-		...(plan.recipe === "origin_pool_healthcheck" && calls.length
-			? { dependentEvidence: { resource: "healthcheck", dependsOn: calls[0].id, reference: "spec.healthcheck" } }
-			: {}),
+		...(dependentEvidence.length && {
+			dependentEvidence: plan.recipe === "compound_origin_pools" ? dependentEvidence : dependentEvidence[0],
+		}),
 		...(knowledge.length
 			? {
 					knowledge: {
