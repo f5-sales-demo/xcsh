@@ -7,15 +7,22 @@ beforeAll(() => {
 });
 
 describe("system prompt xcsh identity", () => {
-	it("includes xcsh repo slug in workstation section", async () => {
-		const rendered = await buildSystemPrompt({ tools: new Map() });
-		expect(rendered).toContain("f5-sales-demo/xcsh");
-	});
-
-	it("includes xcsh version in workstation section", async () => {
-		const rendered = await buildSystemPrompt({ tools: new Map() });
-		expect(rendered).toMatch(/xcsh: v\d+\.\d+\.\d+/);
-	});
+	it.each(["progressive", "eager"] as const)(
+		"keeps hardware and profile guidance out of %s startup",
+		async loadingMode => {
+			const rendered = await buildSystemPrompt({
+				cwd: "/tmp/xcsh-startup-test",
+				tools: new Map(),
+				loadingMode,
+				contextFiles: [],
+				skills: [],
+			});
+			expect(rendered).toContain("/tmp/xcsh-startup-test");
+			expect(rendered).not.toContain("<workstation>");
+			expect(rendered).not.toContain("## Person awareness");
+			expect(rendered).not.toMatch(/xcsh: v\d+\.\d+\.\d+/);
+		},
+	);
 });
 
 describe("system prompt API spec integration", () => {

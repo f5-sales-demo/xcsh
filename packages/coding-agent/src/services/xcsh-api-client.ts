@@ -4,6 +4,7 @@ import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 import { type InventoryCollectionOptions, inventoryCollectionPath } from "./console-inventory";
 import { type InventoryReadOptions, inventoryReadPath, isInventoryObjectName } from "./http-load-balancer-inventory";
 import { ORIGIN_POOL_COLLECTION_PATH, TCP_LOAD_BALANCER_COLLECTION_PATH } from "./origin-pool-inventory";
+import { WHOAMI_PATH } from "./xcsh-api-paths";
 import { assertDelegatedRequest, type DelegatedTenant } from "./xcsh-delegated-access";
 import { isIamReadPath } from "./xcsh-iam-paths";
 
@@ -190,6 +191,11 @@ export class XCSHApiClient {
 			throw new Error("An exact child object namespace and name are required.");
 		const path = `/api/config/namespaces/${namespace}/${kind}${name === undefined ? "" : `/${name}`}`;
 		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
+	}
+
+	/** WhoAmI identifies the authenticated principal on the bound API origin. */
+	readConnectedAccount(signal?: AbortSignal) {
+		return this.#jsonOnce(WHOAMI_PATH, "GET", undefined, signal, 64 * 1024, Math.min(5000, this.#timeoutMs));
 	}
 
 	/** Internal IAM inventory reads use exact Console API projections. */

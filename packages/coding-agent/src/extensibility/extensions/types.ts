@@ -222,6 +222,8 @@ export interface ContextUsage {
 	/** Context usage as percentage of context window, or null if tokens is unknown. */
 	percent: number | null;
 	limitingRoute?: ContextRouteUsage;
+	/** Estimated input tokens by component on the limiting answer route. */
+	components?: { systemPrompt: number; tools: number; messages: number };
 	routes?: readonly ContextRouteUsage[];
 }
 

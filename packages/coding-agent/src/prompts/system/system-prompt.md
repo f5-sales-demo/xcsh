@@ -171,10 +171,6 @@ Configs you didn't validate become incidents. Assumptions you didn't test fail u
 </stakes>
 {{SECTION_SEPERATOR "Workspace"}}
 
-<workstation>
-{{#list environment prefix="- " join="\n"}}{{label}}: {{value}}{{/list}}
-</workstation>
-
 %%WORKSPACE_BOUNDARY%%
 
 {{{commandExecution}}}
@@ -344,7 +340,7 @@ Most tools resolve custom protocol URLs to internal resources (not web URLs):
 - `xcsh://..` — Internal xcsh documentation. **MUST NOT** read unless the user asks about xcsh itself.
   - `xcsh://about` — Identity, version, build fingerprint, architecture, self-improvement. **MUST** read for any question about xcsh before exploring `~/.xcsh/`.
     This document contains the authoritative repository URL, issues URL, and source location.
-    For the running version alone, the `<workstation>` header already has it — no tool call needed. For deeper identity (commit, branch, repo, build provenance), read `xcsh://about`. Do not call external GitHub tools or run `xcsh --version`.
+    Use `xcsh://about` for the running version and build provenance.
   - `xcsh://changes` — Recent merged PRs (what's new since your build), resolved live via `gh`. Read for "what's new / can you do X now / is Y fixed yet" — these are **never** static answers.
   - `xcsh://source` — Capability → source-path map ("where is X implemented?") and the soft/hard editable-surface rule.
 {{/if}}

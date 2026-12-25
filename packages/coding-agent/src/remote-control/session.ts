@@ -12,6 +12,7 @@ import {
 	remotePermissionProfile,
 } from "../sandbox/remote-permissions";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
+import { localIdentityAnswer } from "../session/local-identity";
 import { readRecaps } from "../session/recap";
 import { parseQuestionReplies } from "../shared-interactions/async-answer";
 import { isInteractionCommand } from "../shared-interactions/transport";
@@ -1572,7 +1573,16 @@ export class RemoteSession {
 					reject(new Error("Backing session changed"));
 				};
 				this.#cancelDelegations.add(cancel);
+				let localAnswer: string | undefined;
 				unsubscribe = this.subscribe(event => {
+					if (
+						event.method === "item/completed" &&
+						event.params.turnId === turnId &&
+						event.params.ephemeral === true
+					) {
+						const item = event.params.item as { text?: unknown } | undefined;
+						if (typeof item?.text === "string") localAnswer = item.text;
+					}
 					const result = event.params.turn as Turn | undefined;
 					if (event.method !== "turn/completed" || result?.id !== turnId) return;
 					unsubscribe();
@@ -1590,11 +1600,12 @@ export class RemoteSession {
 						return;
 					}
 					resolve(
-						result.items
-							.filter(item => item.type === "agentMessage")
-							.slice(-1)
-							.map(item => String(item.text))
-							.join("\n"),
+						localAnswer ??
+							result.items
+								.filter(item => item.type === "agentMessage")
+								.slice(-1)
+								.map(item => String(item.text))
+								.join("\n"),
 					);
 				});
 				try {
@@ -1685,6 +1696,21 @@ export class RemoteSession {
 			this.#voice?.mirrorText(event.item.text, "final_answer");
 			return;
 		}
+		const localAnswer = localIdentityAnswer(event);
+		if (localAnswer !== undefined) {
+			const active = this.#active;
+			if (active) {
+				const id = `${active.id}:local-identity`;
+				this.#voiceOutput({ id, text: localAnswer, phase: "final_answer", done: true });
+				this.#emit("item/completed", {
+					turnId: active.id,
+					item: this.#assistantItem(id, localAnswer),
+					ephemeral: true,
+				});
+			}
+			return;
+		}
+
 		if (this.#durable) {
 			this.#durableEvent(event);
 			return;

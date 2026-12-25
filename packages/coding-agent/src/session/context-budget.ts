@@ -6,11 +6,13 @@ import {
 } from "@f5-sales-demo/pi-ai";
 
 /** Estimate the portable provider-visible input, including framing and tool schemas. */
-export function estimateContextInput(context: Context, model: Model): number {
+export function estimateContextComponents(context: Context, model: Model) {
+	const systemPrompt = context.systemPrompt ? Math.ceil(context.systemPrompt.length / 4) + 4 : 0;
+	let tools = 0;
+	let messages = 0;
 	const chatOnly = model.litellmAudit?.capability === "chat";
-	let tokens = context.systemPrompt ? Math.ceil(context.systemPrompt.length / 4) + 4 : 0;
 	if (!chatOnly && context.tools?.length) {
-		tokens += Math.ceil(
+		tools = Math.ceil(
 			JSON.stringify(
 				context.tools.map(({ name, description, parameters }) => ({
 					name,
@@ -50,9 +52,14 @@ export function estimateContextInput(context: Context, model: Model): number {
 				}
 			}
 		}
-		if (!chatOnly || chars) tokens += 4 + Math.ceil(chars / 4) + images * 1200;
+		if (!chatOnly || chars) messages += 4 + Math.ceil(chars / 4) + images * 1200;
 	}
-	return tokens;
+	return { systemPrompt, tools, messages };
+}
+
+export function estimateContextInput(context: Context, model: Model): number {
+	const { systemPrompt, tools, messages } = estimateContextComponents(context, model);
+	return systemPrompt + tools + messages;
 }
 
 export function answerOutputReserve(model: Model, options?: SimpleStreamOptions): number {

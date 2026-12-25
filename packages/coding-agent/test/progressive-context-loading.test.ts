@@ -879,7 +879,8 @@ describe("progressive context loading", () => {
 	it("renders a progressive neutral prompt within the static budget", async () => {
 		const { session } = await create("progressive");
 		try {
-			expect(session.systemPrompt).toContain("xcsh://user");
+			expect(session.systemPrompt.includes("xcsh://user")).toBe(false);
+			expect(session.systemPrompt.includes("xcsh://computer")).toBe(false);
 			// Preserve the original neutral-context budget; differential UAT also rejects growth.
 			expect(session.systemPrompt.length).toBeLessThanOrEqual(26_000);
 			const toolPayloads = session.agent.state.tools.map(tool => ({
