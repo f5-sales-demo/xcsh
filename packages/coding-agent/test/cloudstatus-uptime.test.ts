@@ -52,7 +52,7 @@ const response = {
 };
 
 test("loads published 90-day and shorter uptime bands only when the service section opens", async () => {
-	await initTheme(false);
+	await initTheme(false, "unicode");
 	const calls: string[] = [];
 	const client = new StatuspageClient(undefined, {
 		fetch: async input => {
@@ -82,10 +82,18 @@ test("loads published 90-day and shorter uptime bands only when the service sect
 		expect(rendered.every(line => visibleWidth(line) <= width)).toBe(true);
 		return rendered.map(line => Bun.stripANSI(line)).join("\n");
 	};
-	expect(view(126)).toContain("90 days ago  ──  99.99% uptime  ──  Today");
-	expect(view(78)).toContain("60 days ago  ──  100% uptime  ──  Today");
-	expect(view(44)).toContain("30 days ago  ──  100% uptime  ──  Today");
+	expect(view(126)).toMatch(/90 days ago {2}─+ {2}99\.99% uptime {2}─+ {2}Today/);
+	expect(view(78)).toMatch(/60 days ago {2}─+ {2}100% uptime {2}─+ {2}Today/);
+	expect(view(44)).toContain("100% uptime · 30 days");
 	expect(view(126)).not.toContain("ignored HTML");
+	expect(
+		view(126)
+			.split("\n")
+			.find(line => line.includes("Services ·"))
+			?.trimEnd()
+			.endsWith("[✓]"),
+	).toBe(true);
+	expect(view(126)).not.toContain("Services · Operational");
 	expanded.add("cloud:group:servicegroup");
 	expanded.add("cloud:uptime:dns");
 	expanded.add("cloud:uptime:dns:2026-10-01");

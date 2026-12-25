@@ -40,6 +40,14 @@ function statusColor(status: string): "success" | "warning" | "error" | "muted" 
 	return status === "unknown" || !status ? "muted" : "warning";
 }
 
+function statusGlyph(status: string): string {
+	if (status === "operational" || status === "none") return theme.getSymbolPreset() === "ascii" ? "[+]" : "[✓]";
+	if (/major|critical/.test(status)) return theme.status.error;
+	if (/maintenance/.test(status)) return theme.status.pending;
+	if (status === "unknown" || !status) return "?";
+	return theme.status.warning;
+}
+
 function regionalEdgeLabel(edge: RegionalEdge): string {
 	return [
 		edge.name,
@@ -56,7 +64,7 @@ function regionalEdgeLabel(edge: RegionalEdge): string {
 function link(url: string, label: string): string {
 	const safe = safeToolText(url);
 	if (!/^https?:\/\/[^\p{Cc}]+$/u.test(safe)) return "";
-	return `\x1b]8;;${safe}\x1b\\${theme.fg("accent", label)}\x1b]8;;\x1b\\`;
+	return `\x1b]8;;${safe}\x1b\\${theme.underline(theme.fg("muted", label))}\x1b]8;;\x1b\\`;
 }
 
 function outageDuration(seconds: number): string {
@@ -144,18 +152,26 @@ export class CloudstatusCardComponent implements Component {
 			title: string,
 			depth: number,
 			contents: () => void,
-			options: { initiallyOpen?: boolean; status?: string } = {},
+			options: { initiallyOpen?: boolean; status?: string; muted?: boolean } = {},
 		) => {
 			const pad = indent(depth);
 			const open = this.#open(key, options.initiallyOpen);
 			const arrow = open ? theme.nav.collapse : theme.nav.expand;
 			const available = width - pad.length;
-			const status = options.status ? statusLabel(options.status) : "";
-			const statusWidth = visibleWidth(status);
-			const showStatus = statusWidth > 0 && available >= statusWidth + 12;
+			const status = options.status ?? "";
+			const glyph = status ? statusGlyph(status) : "";
+			const statusWidth = visibleWidth(glyph);
+			const showStatus = statusWidth > 0 && available >= statusWidth + 6;
 			const heading = truncateToWidth(`${arrow} ${title}`, available - (showStatus ? statusWidth + 2 : 0));
 			const gap = showStatus ? " ".repeat(available - visibleWidth(heading) - statusWidth) : "";
-			const badge = showStatus ? gap + theme.fg(statusColor(options.status ?? ""), status) : "";
+			const glyphColor = statusColor(status);
+			const outlined = glyph === "[✓]" || glyph === "[+]";
+			const badge = showStatus
+				? gap +
+					(outlined
+						? theme.fg("muted", "[") + theme.fg(glyphColor, glyph[1]!) + theme.fg("muted", "]")
+						: theme.fg(glyphColor, glyph))
+				: "";
 			const control: TranscriptRowDisclosure = {
 				id: this.#key(key),
 				row: lines.length,
@@ -163,9 +179,9 @@ export class CloudstatusCardComponent implements Component {
 				end: pad.length + visibleWidth(heading + badge),
 			};
 			this.rowDisclosures.push(control);
-			lines.push(pad + theme.fg("accent", heading) + badge);
+			lines.push(pad + theme.fg(options.muted ? "muted" : "text", heading) + badge);
 			if (open) {
-				if (!showStatus && status) write(status, depth + 1, statusColor(options.status ?? ""));
+				if (status) write(`Status · ${statusLabel(status)}`, depth + 1, "muted");
 				contents();
 				control.detailEnd = lines.length - 1;
 			}
@@ -202,11 +218,22 @@ export class CloudstatusCardComponent implements Component {
 			lines.push(pad + bars);
 			const percent = timeline.percentages[window];
 			const label = percent === undefined ? `${window}-day uptime` : `${percent}% uptime · ${window} days`;
-			const legend = `${window} days ago  ──  ${percent === undefined ? "Uptime" : `${percent}% uptime`}  ──  Today`;
-			fold(key, visibleWidth(legend) + 2 <= available ? legend : label, depth, () => {
-				const day = selected ?? days.at(-1);
-				if (day) drawDay(day, timeline, depth + 1);
-			});
+			const left = `${window} days ago`;
+			const center = percent === undefined ? "Uptime" : `${percent}% uptime`;
+			const right = "Today";
+			const room = days.length - visibleWidth(left + center + right) - 10;
+			const line = "─".repeat(Math.max(0, Math.floor(room / 2)));
+			const legend = room >= 2 ? `${left}  ${line}  ${center}  ${line}  ${right}` : label;
+			fold(
+				key,
+				legend,
+				depth,
+				() => {
+					const day = selected ?? days.at(-1);
+					if (day) drawDay(day, timeline, depth + 1);
+				},
+				{ muted: true },
+			);
 		};
 		const drawDay = (day: UptimeDay, timeline: UptimeTimeline, depth: number) => {
 			write(`${day.date} UTC`, depth);
@@ -217,19 +244,18 @@ export class CloudstatusCardComponent implements Component {
 			for (const event of day.events) writeLink(`${F5_STATUSPAGE}/incidents/${event.code}`, event.name, depth);
 		};
 		const drawComponent = (component: StatusComponent, depth: number) => {
-			const pad = indent(depth);
-			const label = statusLabel(component.status);
-			const title = safeToolText(component.name);
-			const gap = width - pad.length - visibleWidth(title) - visibleWidth(label);
-			if (gap >= 2) lines.push(pad + title + " ".repeat(gap) + theme.fg(statusColor(component.status), label));
-			else write(`${title} · ${label}`, depth, statusColor(component.status));
+			fold(
+				`component:${component.id}`,
+				safeToolText(component.name),
+				depth,
+				() => {
+					if (component.description) write(component.description, depth + 1);
+				},
+				{ status: component.status },
+			);
 			drawUptime(component, depth);
-			if (component.description)
-				fold(`description:${component.id}`, "About this service", depth, () =>
-					write(component.description, depth + 1),
-				);
 			const edge = this.report.enrichment?.matched[component.id];
-			if (edge) write(regionalEdgeLabel(edge), depth, "muted");
+			if (edge) write(regionalEdgeLabel(edge), depth + 1, "muted");
 		};
 		const drawNotice = (notice: StatusNotice, depth: number) => {
 			fold(`notice:${notice.kind}:${notice.id}`, `${notice.name} · ${statusLabel(notice.status)}`, depth, () => {
