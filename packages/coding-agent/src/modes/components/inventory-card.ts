@@ -15,11 +15,7 @@ import {
 } from "../../services/console-inventory";
 import { httpLoadBalancerFields } from "../../services/http-load-balancer-fields";
 import type { InventoryCard, InventoryQuery } from "../../services/http-load-balancer-inventory";
-import {
-	originPoolColumns,
-	originPoolOverrideFields,
-	originPoolRelationshipColumns,
-} from "../../services/origin-pool-inventory";
+import { originPoolOverrideFields, originPoolRelationshipColumns } from "../../services/origin-pool-inventory";
 import { consoleLinkForeground, getSymbolTheme, theme } from "../theme/theme";
 import type { InventoryResourceTarget } from "./artifact-destination";
 
@@ -201,8 +197,7 @@ export class InventoryCardComponent implements Component {
 		} else if (card.rows.length) {
 			const tableTheme: TableTheme = { symbols: getSymbolTheme().table, bold: text => theme.bold(text) };
 			const route = query.routeId ? consoleInventoryRoute(query.routeId) : undefined;
-			const originPoolDefault =
-				isOriginPoolRoute(route) && originPoolColumns.every((column, index) => column.id === query.columns[index]);
+			const originPool = isOriginPoolRoute(route);
 			const grouped =
 				(query.namespaceScope === "all" && (!query.routeId || route?.scope.kind === "namespace")) ||
 				(query.originPoolRelationship?.kind === "forward" &&
@@ -220,10 +215,11 @@ export class InventoryCardComponent implements Component {
 				const populated = query.customColumns
 					? columns
 					: columns.filter(column => {
+							if (originPool && column.id === "description")
+								return rows.every(row => tableCell(card.rows[row], column)?.trim());
 							if (
-								originPoolDefault &&
-								(originPoolColumns.some(field => field.id === column.id) ||
-									Object.values(originPoolRelationshipColumns).some(field => field.id === column.id))
+								query.originPoolRelationship?.kind === "reverse" &&
+								Object.values(originPoolRelationshipColumns).some(field => field.id === column.id)
 							)
 								return true;
 							if (column.id === "disabled" || column.id === "metadata.disable")

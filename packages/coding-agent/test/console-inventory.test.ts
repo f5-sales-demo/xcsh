@@ -9,7 +9,6 @@ import {
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { consoleLinkForeground, getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
 import {
-	consoleInventoryColumns,
 	consoleInventoryLink,
 	consoleInventoryNamespaceLink,
 	consoleInventoryRoutes,
@@ -155,7 +154,7 @@ it("distinguishes empty, denied and malformed collections and marks partial data
 		signal,
 	);
 	expect(rows).toMatchObject({ incomplete: true, matched: 1 });
-	expect(rows.rows[0]).toEqual(["same", null, null, null, null]);
+	expect(rows.rows[0]?.slice(0, 5)).toEqual(["same", null, null, null, null]);
 });
 
 it("shows populated fields and omits the namespace column for a single namespace", async () => {
@@ -220,8 +219,9 @@ it("shows populated fields and omits the namespace column for a single namespace
 	expect(table).not.toContain("Unavailable");
 	expect(table).toMatch(/│ alpha\s*│[^\n]+│ false\s*│/);
 	expect(table).toMatch(/│ beta\s*│[^\n]+│ true\s*│/);
-	for (const value of ["Description", "A fixture pool", "Creator ID", "creator-a", "Timestamp"])
-		expect(table).toContain(value);
+	for (const value of ["Creator ID", "creator-a", "Timestamp"]) expect(table).toContain(value);
+	expect(table).not.toContain("Description");
+	expect(inventoryDetails(card)).toContain("Description: A fixture pool");
 	expect(inventoryDetails(card)).toContain("Namespace: demo");
 	expect(inventoryDetails(card)).toContain("2030-01-02T11:04:05.123+08:00");
 
@@ -373,10 +373,7 @@ it("requests system metadata only when projecting a system metadata column", asy
 
 it("shows origin pool overrides per namespace and skips materialized defaults", async () => {
 	await initTheme();
-	const query = {
-		...newConsoleInventoryQuery(origin, "demo"),
-		columns: consoleInventoryColumns(origin).map(field => field.id),
-	};
+	const query = newConsoleInventoryQuery(origin, "demo");
 	const defaults = {
 		loadbalancer_algorithm: "ROUND_ROBIN",
 		advanced_options: {
@@ -597,7 +594,7 @@ it.each([
 
 it("expands Origin Pool JSON across the table directly beneath its row", async () => {
 	await initTheme();
-	const query = { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name", "description"] };
+	const query = { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name", "description"], customColumns: true };
 	const result = readConsoleCollection(
 		{
 			status: 200,
@@ -942,7 +939,7 @@ it("returns all sorted rows, including matches beyond the former largest page", 
 		signal,
 	);
 	expect(result.matched).toBe(105);
-	expect(result.rows).toEqual(names.map(name => [name, null, null, null, null]));
+	expect(result.rows.map(row => row.slice(0, 5))).toEqual(names.map(name => [name, null, null, null, null]));
 });
 
 it("opens painted resource names without activating the row disclosure or intercepting a drag", async () => {

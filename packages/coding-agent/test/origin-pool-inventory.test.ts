@@ -116,8 +116,8 @@ test("projects the five columns and evaluates all filters without guessing incom
 		scope,
 		signal,
 	);
-	expect(query.columns).toEqual(["name", "originServers", "port", "tls", "description"]);
-	expect(result.rows).toEqual([["sample", "1", "443", "Enabled", null]]);
+	expect(query.columns.slice(0, 5)).toEqual(["name", "originServers", "port", "tls", "description"]);
+	expect(result.rows.map(row => row.slice(0, 5))).toEqual([["sample", "1", "443", "Enabled", null]]);
 	expect(result).toMatchObject({ incomplete: true, unclassified: 1, matched: 1, examined: 4 });
 	await initTheme();
 	const card = new InventoryCardComponent({
@@ -132,9 +132,51 @@ test("projects the five columns and evaluates all filters without guessing incom
 	});
 	for (const width of [120, 60]) {
 		const table = Bun.stripANSI(card.render(width).join("\n"));
-		for (const column of ["Name", "Origin Servers", "Port", "TLS", "Description"]) expect(table).toContain(column);
+		for (const column of ["Name", "Origin Servers", "Port", "TLS"]) expect(table).toContain(column);
+		expect(table).not.toContain("Description");
 		expect(card.resourceLinks[0]?.target).toMatchObject({ namespace: "demo", name: "sample" });
 		expect(card.rowDisclosures).toHaveLength(1);
+	}
+});
+
+test("shows Description only when every visible row in a default Origin Pools group has one", async () => {
+	await initTheme();
+	const base = readConsoleCollection(
+		{
+			status: 200,
+			body: {
+				items: [
+					{ ...pool("demo", "sample-a"), get_spec: spec },
+					{ ...pool("demo", "sample-b"), get_spec: spec },
+				],
+			},
+		},
+		query,
+		scope,
+		signal,
+	);
+	const card = {
+		...base,
+		query,
+		version: 1 as const,
+		id: "descriptions",
+		scope: "fixture",
+		title: "Origin Pools",
+		breadcrumbs: [],
+		tenant: scope.tenant,
+	};
+	const withDescriptions = base.rows;
+	const withBlankDescription = withDescriptions.map((row, index) =>
+		index ? [...row.slice(0, 4), "   ", ...row.slice(5)] : row,
+	);
+	const withEmptyOptionalColumns = withBlankDescription.map(row => [row[0]!, null, ...row.slice(2)]);
+	for (const width of [120, 60]) {
+		const render = (value: typeof card) => Bun.stripANSI(new InventoryCardComponent(value).render(width).join("\n"));
+		expect(render(card)).toContain("Description");
+		const mixed = { ...card, rows: withBlankDescription };
+		expect(render(mixed)).not.toContain("Description");
+		expect(render({ ...card, rows: withEmptyOptionalColumns })).not.toMatch(/Origin\s+Servers/);
+		expect(render({ ...mixed, query: { ...query, customColumns: true } })).toContain("Description");
 	}
 });
 
@@ -176,7 +218,9 @@ test("reads an exact pool and resolves verified HTTP and TCP references across n
 		},
 	});
 	expect(
-		(await readOriginPoolInventory(client, waap, { ...query, filters: { exactName: "sample" } }, scope, signal)).rows,
+		(
+			await readOriginPoolInventory(client, waap, { ...query, filters: { exactName: "sample" } }, scope, signal)
+		).rows.map(row => row.slice(0, 5)),
 	).toEqual([["sample", "1", "443", "Enabled", "Fixture pool"]]);
 	expect(paths).toEqual(["/api/config/namespaces/demo/origin_pools/sample"]);
 	const forward = (loadBalancer: "http" | "tcp") =>
@@ -232,7 +276,7 @@ test("finds reverse relationships by namespace, uses named TCP fallback, and mar
 	const result = await readOriginPoolRelationships(client, reverse, scope, noCheck, signal);
 	expect(result).toMatchObject({ matched: 2, incomplete: false });
 	const table = Object.fromEntries(
-		result.rowNamespaces!.map((namespace, index) => [namespace, result.rows[index]!.slice(-2)]),
+		result.rowNamespaces!.map((namespace, index) => [namespace, result.rows[index]!.slice(5, 7)]),
 	);
 	expect(table).toEqual({ demo: ["None", "example-other/tcp-lb"], "example-other": ["demo/http-lb", "None"] });
 	expect(paths).toContain("/api/config/namespaces/example-other/tcp_loadbalancers?report_fields=get_spec");
@@ -240,5 +284,5 @@ test("finds reverse relationships by namespace, uses named TCP fallback, and mar
 	deny = true;
 	const partial = await readOriginPoolRelationships(client, reverse, scope, noCheck, signal);
 	expect(partial).toMatchObject({ matched: 2, incomplete: true, namespaceFailures: 1 });
-	expect(partial.rows[partial.rowNamespaces!.indexOf("demo")]!.slice(-2)).toEqual([null, "example-other/tcp-lb"]);
+	expect(partial.rows[partial.rowNamespaces!.indexOf("demo")]!.slice(5, 7)).toEqual([null, "example-other/tcp-lb"]);
 });

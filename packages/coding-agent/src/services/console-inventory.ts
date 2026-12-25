@@ -146,7 +146,7 @@ export function inventoryQueryForOptions(route: ConsoleInventoryRoute, options: 
 	const relationship = options.originPoolRelationship;
 	if (relationship?.kind === "reverse") {
 		const kinds = relationship.loadBalancer === "all" ? (["http", "tcp"] as const) : [relationship.loadBalancer];
-		query.columns.push(...kinds.map(kind => originPoolRelationshipColumns[kind].id));
+		query.columns.splice(originPoolColumns.length, 0, ...kinds.map(kind => originPoolRelationshipColumns[kind].id));
 	}
 	return {
 		...query,
@@ -315,7 +315,7 @@ export function newConsoleInventoryQuery(route: ConsoleInventoryRoute, namespace
 		...base,
 		routeId: route.id,
 		columns: isOriginPoolRoute(route)
-			? originPoolColumns.map(field => field.id)
+			? [...originPoolColumns.map(field => field.id), ...originPoolOverrideFields.keys()]
 			: route.reader?.kind === "http-load-balancers"
 				? base.columns
 				: route.reader?.kind === "collection"

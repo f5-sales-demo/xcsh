@@ -194,6 +194,7 @@ test.skipIf(process.platform === "win32")(
 				await until(() => keyboardReady);
 				send("\x1b");
 				const report = await until(frame => has("Primary fixture")(frame) && !has("Connect a provider")(frame));
+				expect(has(RESOURCE_PLACEHOLDER)(report)).toBeFalse();
 				clickRow(report, "Primary fixture");
 				const split = await until(has(RESOURCE_PLACEHOLDER));
 				expect(split.some(line => line.includes("│") && line.includes(RESOURCE_PLACEHOLDER))).toBeTrue();

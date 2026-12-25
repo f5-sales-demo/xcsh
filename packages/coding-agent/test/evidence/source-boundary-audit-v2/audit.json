@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "7385d4ad2b15c29c980dc1ebc3e70db683a98b56",
-  "fingerprint": "0c2b694c54b8d01d1c29cf7d1a217637c6bb1246c6cec75c61d6a4638132bd16",
+  "revision": "895ce257eb28897a29802450c0f330a736052d5f",
+  "fingerprint": "8df9ce455ef6bb8055308f42d15559107380c5d642600581814b48852fe440ed",
   "counts": {
     "total": 292,
     "components": 129,
@@ -6359,7 +6359,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "e98bb6ebf7d88e90da8b4b817e2f5dbb90248da0a3127fbaab67cf889f72c914",
+      "sha256": "7782785349fa68cf66986ca3cc55e6e1ba0d0bcf88398e9e81437a5714115b6e",
       "exports": [
         "InventoryCardComponent",
         "InventoryResourceLink",

@@ -335,6 +335,9 @@ On the Origin Pools path, append `--name NAME` for an exact pool or repeat
 Use `--for-load-balancer http:NAME` or `tcp:NAME` to see a load balancer's pools.
 Pair `--name NAME` with `--show-load-balancers http|tcp|all` to see references
 to that pool from the active tenant's namespaces.
+The default Origin Pools table shows Description when every row in its
+namespace group has a description. A configuration override column appears
+when at least one row in that group uses a non-default setting.
 
 Aliases share their canonical command's review: `models` → `model`, `status` → `extensions`,
 `bg` → `background`, and `marketplace`/`plugin` → `plugins`. Keep explicit-argument paths efficient:
