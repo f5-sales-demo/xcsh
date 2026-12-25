@@ -696,9 +696,18 @@ class ConversationRun:
             -1,
         )
         require(result > 0, "missing local Support result in the journal")
+        prior_message = next(
+            (
+                entry["message"]
+                for entry in reversed(entries[:result])
+                if entry.get("type") == "message"
+            ),
+            {},
+        )
         require(
-            turn.prompt in text_content(entries[result - 1].get("message", {})),
-            "Support result has no user turn",
+            prior_message.get("role") == "user"
+            and text_content(prior_message) == turn.prompt,
+            "Support result has no matching user turn",
         )
         require(
             entries[result].get("details")
