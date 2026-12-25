@@ -41,6 +41,8 @@ function fixture({
 	checkSettingsDenied = false,
 	failureReason = "fixture-token",
 	failureDetail = "health_check_timed_out",
+	discoveredAddress = "192.0.2.4",
+	discoveredPort = 443,
 } = {}) {
 	const gets: string[] = [];
 	const client = new XCSHApiClient({
@@ -129,8 +131,8 @@ function fixture({
 													health_status: {
 														"example-check-uid": allPassing || index < 2 ? "HEALTH_UP" : "HEALTH_DOWN",
 													},
-													discovered_ip: { ipv4: { addr: "192.0.2.4" } },
-													discovered_port: 443,
+													discovered_ip: { ipv4: { addr: discoveredAddress } },
+													discovered_port: discoveredPort,
 													health_check_details: [
 														{
 															health_check: { name: "example-check" },
@@ -176,7 +178,7 @@ test("links only verified object pages in the selected Console context", async (
 			expect(href).toContain("namespace=example-app");
 			expect(markdown).toContain(`[${name}](<${href}>)`);
 		}
-		expect(markdown).toContain("| Cluster |\n| --- |\n| example-cluster |");
+		expect(markdown).toContain("| Clusters |\n| --- |\n| example-cluster |");
 	}
 	const denied = await fixture({ replaced: true, checkSettingsDenied: true }).document({
 		base: "https://example.console.ves.volterra.io",
@@ -190,10 +192,10 @@ test("renders verified children, configuration and site status together", async 
 	const report = await read();
 	expect(report).toContain("## Child objects · example-app");
 	expect(report).toContain("### Endpoints");
-	expect(report).toContain("### Clusters");
-	expect(report).toContain(`| Endpoint | ${endpoint.name} |`);
+	expect(report).not.toContain("### Clusters");
+	expect(report).toContain(`| Name | ${endpoint.name} |`);
 	expect(report).toContain("| Site reports | 3 |");
-	expect(report).toContain("| Cluster |\n| --- |\n| example-cluster |");
+	expect(report).toContain("| Clusters |\n| --- |\n| example-cluster |");
 	expect(report.match(/example-endpoint/g)).toHaveLength(1);
 	expect(report).toContain("| Address | 192.0.2.4 |");
 	expect(report).toContain("| Port | 443 |");
@@ -209,7 +211,7 @@ test("renders verified children, configuration and site status together", async 
 	expect(report.match(/example-site-c/g)).toHaveLength(1);
 	expect(report).toContain("example-check");
 	expect(report.match(/Health check timed out/g)).toHaveLength(1);
-	expect(report).toContain("| Probe | HTTP GET /ready |");
+	expect(report).toContain("| Setting | Value |\n| --- | --- |\n| Probe | HTTP GET /ready |");
 	expect(report).toContain("| Response timeout | 3 s |");
 	expect(report).toContain("| Interval | 15 s |");
 	expect(report).toContain("| Expected HTTP status | 200, 300-399 |");
@@ -291,19 +293,32 @@ test("omits a matching inventory port and keeps a different endpoint port", asyn
 	expect(different).toContain("| Port | 443 |");
 });
 
+test.each([
+	["192.0.2.5", 443, "192.0.2.5"],
+	["192.0.2.4", 8443, "port 8443"],
+	["192.0.2.5", 8443, "192.0.2.5 · port 8443"],
+] as const)(
+	"shows only changed destination fields for %s and port %s",
+	async (discoveredAddress, discoveredPort, expected) => {
+		const report = await fixture({ discoveredAddress, discoveredPort }).read();
+		expect(report).toContain(`| Discovered destination | ${expected} |`);
+	},
+);
+
 test("hides verified empty collections and metadata-only status sections", async () => {
 	const { read } = fixture({
 		emptyEndpointStatus: true,
 		clusterStatus: [{ metadata: { vtrp_stale: true } }],
 	});
 	const report = await read();
-	expect(report).toContain("| Cluster |\n| --- |\n| example-cluster |");
+	expect(report).toContain("| Clusters |\n| --- |\n| example-cluster |");
 	expect(report).not.toContain("Reported status");
 	expect(report).not.toContain("| Site reports |");
 	expect(report).not.toContain("Site unavailable");
 
 	const noClusters = await fixture({ emptyClusters: true }).read();
 	expect(noClusters).not.toContain("### Clusters");
+	expect(noClusters).not.toContain("| Clusters |");
 	expect(noClusters).toContain("Health checks by site");
 });
 
@@ -314,7 +329,7 @@ test("keeps a Cluster status section with a reported condition", async () => {
 	});
 	const report = await read();
 	expect(report).toContain(
-		"### Clusters\n\n| Field | Value |\n| --- | --- |\n| Cluster | example-cluster |\n| Conditions | Operational Installed |",
+		"### Clusters\n\n| Field | Value |\n| --- | --- |\n| Name | example-cluster |\n| Conditions | Operational Installed |",
 	);
 	expect(report).not.toContain("### Reported status");
 	expect(report).not.toContain("Site unavailable");
@@ -340,7 +355,8 @@ test.each([
 test("reads probe settings only for a currently failing check", async () => {
 	const { gets, read } = fixture({ allPassing: true });
 	const report = await read();
-	expect(report).toContain("Passing (3)");
-	expect(report).not.toContain("Probe setting");
+	expect(report).toContain("| Passing (3) | example-site, example-site-b, example-site-c |");
+	expect(report).not.toContain("\n| Sites |");
+	expect(report).not.toContain("| Response timeout |");
 	expect(gets.some(path => path.startsWith("healthchecks/"))).toBeFalse();
 });

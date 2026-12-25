@@ -62,9 +62,9 @@ function table(headers: readonly string[], rows: readonly (readonly Value[])[]):
 	return [row(headers), row(headers.map(() => "---")), ...rows.map(row)].join("\n");
 }
 
-function valuesTable(fields: ValueRows, first = "Field", second = "Value") {
+function valuesTable(fields: ValueRows, first = "Field") {
 	const populated = fields.filter(([, value]) => value);
-	return populated.length ? table([first, second], populated) : "";
+	return populated.length ? table([first, "Value"], populated) : "";
 }
 
 const join = (parts: readonly string[]) => parts.filter(Boolean).join("\n\n");
@@ -225,8 +225,8 @@ export async function readOriginPoolChildren(
 	const sections = await Promise.all(
 		lists.map(async (list, index) => {
 			const kind = childKinds[index]!;
-			const label = kindLabel[kind];
-			const heading = `### ${label}s`;
+			const title = `${kindLabel[kind]}s`;
+			const heading = `### ${title}`;
 			if (list.status === "rejected") return join([heading, "XC could not read this collection."]);
 			const { children, partial } = list.value;
 			if (!children.length && !partial) return "";
@@ -238,7 +238,7 @@ export async function readOriginPoolChildren(
 						return {
 							name,
 							markdown: valuesTable([
-								[label, name],
+								["Name", name],
 								["Details", "XC could not verify the current child identity."],
 							]),
 						};
@@ -257,16 +257,18 @@ export async function readOriginPoolChildren(
 						name,
 						markdown:
 							fields.some(([, value]) => value) || diagnostics
-								? join([valuesTable([[label, name], ...fields]), diagnostics])
+								? join([valuesTable([["Name", name], ...fields]), diagnostics])
 								: "",
 					};
 				}),
 			);
+			const reports = documents.map(document => document.markdown).filter(Boolean);
 			const names = documents.filter(document => !document.markdown).map(document => [document.name]);
+			const namesTable = names.length ? table([reports.length ? "Name" : title], names) : "";
 			return join([
-				heading,
-				...documents.map(document => document.markdown),
-				names.length ? table([label], names) : "",
+				reports.length || !namesTable ? heading : "",
+				...reports,
+				namesTable,
 				partial ? "Partial coverage. Some child objects could not be verified or exceeded the display limit." : "",
 			]);
 		}),
@@ -312,14 +314,12 @@ function verifiedEndpoint(ref: Fields, scope: InventorySubject, siblings: readon
 
 function endpointSettings(spec: Fields, text: ReturnType<typeof projectText>, inventoryPort?: string): ValueRows {
 	const port = spec.port ? text(spec.port) : undefined;
+	const healthCheckPort = spec.health_check_port ? text(spec.health_check_port) : undefined;
 	return [
 		["Address", endpointAddress(spec, text)],
 		["Port", port === inventoryPort ? undefined : port],
 		["Protocol", text(spec.protocol)],
-		[
-			"Health check port",
-			spec.health_check_port && spec.health_check_port !== spec.port ? text(spec.health_check_port) : undefined,
-		],
+		["Health check port", healthCheckPort === port ? undefined : healthCheckPort],
 	];
 }
 
@@ -396,6 +396,7 @@ async function reportedStatus(
 	};
 	let latestCheckUpdate = 0;
 	const configuredAddress = kind === "endpoints" ? endpointAddress(spec, text) : undefined;
+	const configuredPort = kind === "endpoints" && spec.port ? text(spec.port) : undefined;
 	const rows: SiteStatus[] = [];
 	let hasReportedValue = false;
 	let limited = false;
@@ -418,11 +419,13 @@ async function reportedStatus(
 				.filter(Boolean);
 			const health = [...new Set(rawHealth)].join(" / ");
 			const target = address(version.discovered_ip, text);
-			const differentTarget =
-				(target && target !== configuredAddress) ||
-				(version.discovered_port && version.discovered_port !== spec.port);
 			const port = version.discovered_port ? text(version.discovered_port) : undefined;
-			const destination = differentTarget ? [target, port && `port ${port}`].filter(Boolean).join(" · ") : undefined;
+			const destination = [
+				target !== configuredAddress ? target : undefined,
+				port && port !== configuredPort ? `port ${port}` : undefined,
+			]
+				.filter(Boolean)
+				.join(" · ");
 			const checks: SiteCheck[] = [];
 			const returnedChecks = objectList(version.health_check_details);
 			for (const check of returnedChecks.slice(0, 25)) {
@@ -580,7 +583,8 @@ function healthChecksBySite(
 		const showReason = (group: (typeof ordered)[number]) => (group.label === "Failing" ? "" : group.reason);
 		const hasReason = ordered.some(showReason);
 		const uniform = ordered.length === 1 && !limited && rows.every(row => row.site);
-		listsSites ||= !uniform;
+		const useSharedSites = uniform && checks.size > 1;
+		listsSites ||= !useSharedSites;
 		const counts = new Map<string, number>();
 		for (const group of ordered) {
 			const label = group.label.startsWith("Conflicting results")
@@ -594,11 +598,11 @@ function healthChecksBySite(
 		return join([
 			`##### ${settings.get(name)?.label ?? text(name)}`,
 			summary,
-			valuesTable(settings.get(name)?.fields ?? [], "Probe setting", "Value"),
+			valuesTable(settings.get(name)?.fields ?? [], "Setting"),
 			table(
 				["Result", hasInlineFailure ? "Sites and failure" : "Sites", ...(hasReason ? ["Details"] : [])],
 				ordered.map(group => {
-					const sites = uniform ? "All reporting sites" : group.sites.sort().join(", ");
+					const sites = useSharedSites ? "All reporting sites" : group.sites.sort().join(", ");
 					return [
 						uniform ? `${group.label} (${group.sites.length})` : group.label,
 						group.label === "Failing" && group.reason ? `**${group.reason}** · ${sites}` : sites,
