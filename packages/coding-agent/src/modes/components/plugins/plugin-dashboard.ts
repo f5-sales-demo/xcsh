@@ -1,7 +1,17 @@
 import * as os from "node:os";
 import * as path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { Container, Input, isKeyRepeat, matchesKey, replaceTabs, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
+import {
+	Container,
+	Input,
+	isKeyRepeat,
+	matchesKey,
+	replaceTabs,
+	sliceByColumn,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "@f5-sales-demo/pi-tui";
 import { APP_NAME, getConfigDirName } from "@f5-sales-demo/pi-utils";
 import { invalidate as invalidateFsCache } from "../../../capability/fs";
 import { clearXcshPluginRootsCache, resolveActiveProjectRegistryPath } from "../../../discovery/helpers";
@@ -165,6 +175,24 @@ function pluginStatus(plugin: DashboardPlugin): string {
 	}
 }
 
+const compactStatuses: Readonly<Record<string, string>> = {
+	"Setup required": "Setup",
+	"Missing prerequisites": "Missing",
+	"Configuration blocked": "Blocked",
+	"Unsupported host": "Host",
+	Unavailable: "Offline",
+	"Rate limited": "Limited",
+	Available: "Avail.",
+};
+
+function fitPluginName(name: string, width: number): string {
+	const columns = visibleWidth(name);
+	if (columns <= width || width < 5) return truncateToWidth(name, width);
+	const prefix = Math.ceil((width - 1) / 2);
+	const suffix = width - prefix - 1;
+	return `${sliceByColumn(name, 0, prefix, true)}…${sliceByColumn(name, columns - suffix, suffix, true)}`;
+}
+
 function hostEffects(plugin: DashboardPlugin) {
 	return (
 		plugin.lifecycle?.setupEffects?.filter(effect => !effect.platform || effect.platform === process.platform) ?? []
@@ -256,7 +284,7 @@ export class PluginDashboard extends Container {
 	#live = false;
 	#view: View = "browse";
 	#actionIndex = 0;
-	#detailOffset = 0;
+	#detailsPager = new SelectorDetailPager();
 	#operationInFlight = false;
 	#upgradeOutcomes: PluginUpgradeOutcome[] = [];
 	#upgradePager = new SelectorDetailPager();
@@ -648,7 +676,7 @@ export class PluginDashboard extends Container {
 		if (!this.#selectedPlugin()) return;
 		this.#view = "details";
 		this.#actionIndex = 0;
-		this.#detailOffset = 0;
+		this.#detailsPager.reset();
 		this.#feedback = undefined;
 	}
 
@@ -1147,19 +1175,21 @@ export class PluginDashboard extends Container {
 		};
 	}
 
-	#metadata(plugin: DashboardPlugin, showStatus: boolean): string[] {
+	#metadata(plugin: DashboardPlugin, review: string[]): string[] {
 		const lifecycle = plugin.lifecycle;
+		const status = pluginStatus(plugin);
 		return [
+			`Scope: ${pluginScope(plugin)}`,
+			...(plugin.installed && plugin.version ? [`Installed version: ${plugin.version}`] : []),
+			...(plugin.updateVersion ? [`Available version: ${plugin.updateVersion}`] : []),
+			...(status ? [`Status: ${status}`] : []),
+			...review,
+			...(plugin.description ? [`Description: ${replaceTabs(plugin.description)}`] : []),
 			`Identifier: ${plugin.id}`,
 			`Source: ${plugin.source}${plugin.marketplace ? ` · ${plugin.marketplace}` : ""}`,
-			...(showStatus && pluginStatus(plugin) ? [`Status: ${pluginStatus(plugin)}`] : []),
+			...(plugin.catalogVersion ? [`Catalog version: ${plugin.catalogVersion}`] : []),
 			...(plugin.readiness?.reason ? [`Reason: ${plugin.readiness.reason}`] : []),
 			...(readinessGuidance(plugin) ? [readinessGuidance(plugin)!] : []),
-			`Scope: ${pluginScope(plugin)}`,
-			...(plugin.description ? [`Description: ${replaceTabs(plugin.description)}`] : []),
-			...(plugin.installed && plugin.version ? [`Installed version: ${plugin.version}`] : []),
-			...(plugin.catalogVersion ? [`Catalog version: ${plugin.catalogVersion}`] : []),
-			...(plugin.updateVersion ? [`Available version: ${plugin.updateVersion}`] : []),
 			...(plugin.shadowedBy ? [`Availability: shadowed by ${plugin.shadowedBy} scope`] : []),
 			...(plugin.source === "marketplace" ? [`Dependency install order: ${dependencyPlanText(plugin)}`] : []),
 			...(plugin.dependencyPlanError ? [`Dependency plan error: ${plugin.dependencyPlanError}`] : []),
@@ -1224,11 +1254,11 @@ export class PluginDashboard extends Container {
 
 	#browseBody(width: number): SelectorFrameLine[] {
 		const installed = this.#activeTabId() !== "recommended";
-		const widths = width >= 46 ? [width - 38, 7, 6, 17] : [Math.max(2, width - 29), 7, 6, 8];
-		if (width >= 52) {
-			widths[0] = width - 43;
-			widths[3] = 22;
-		}
+		const compact = width < 56;
+		const updateWidth = compact ? 3 : 6;
+		const statusWidth = compact ? 8 : 22;
+		const nameWidth = Math.max(2, width - 15 - updateWidth - statusWidth);
+		const widths = [nameWidth, 7, updateWidth, statusWidth];
 		const row = (cells: string[], selected = false, muted = false) =>
 			selectorRow(
 				installed ? cells : [cells[0]!],
@@ -1237,20 +1267,21 @@ export class PluginDashboard extends Container {
 				muted ? "muted" : "text",
 			);
 		const plugins = this.#state.searchFiltered;
-		const body: SelectorFrameLine[] = [row(["Plugin", "Scope", "Update", "Status"], false, true)];
+		const body: SelectorFrameLine[] = [row(["Plugin", "Scope", compact ? "Upd" : "Update", "Status"], false, true)];
 		for (const [index, plugin] of plugins.entries()) {
 			const baseName = plugin.displayName || plugin.name;
 			const duplicateName = plugins.some(
 				candidate => candidate.id !== plugin.id && (candidate.displayName || candidate.name) === baseName,
 			);
 			const name = duplicateName && plugin.marketplace ? `${baseName} · ${plugin.marketplace}` : baseName;
+			const status = pluginStatus(plugin);
 			body.push(
 				row(
 					[
-						name,
+						fitPluginName(name, installed ? nameWidth : width - 2),
 						plugin.installed ? pluginScope(plugin) : "",
 						canUpgrade(plugin) ? "Yes" : "",
-						pluginStatus(plugin),
+						compact ? (compactStatuses[status] ?? status) : status,
 					],
 					this.#browseFocus === "plugin" && index === this.#state.selectedIndex,
 					plugin.installed && !plugin.enabled,
@@ -1296,8 +1327,15 @@ export class PluginDashboard extends Container {
 		const scopes = [...new Set(targets.map(pluginScope))].sort().reverse();
 		const scopeLabel = scopes.length ? ` · ${scopes.join(", ")}` : "";
 		const count = inner >= 54 ? installationCountLabel(targets.length) : String(targets.length);
-		const batchLabel = `Upgrade all plugins… · ${count}${scopeLabel}`;
-		const removalLabel = selected?.installed ? `Uninstall ${name} · ${pluginScope(selected)} scope` : "";
+		const fullBatchLabel = `Upgrade all plugins… · ${count}${scopeLabel}`;
+		const batchLabel =
+			visibleWidth(fullBatchLabel) <= inner - 2 ? fullBatchLabel : `Upgrade all (${targets.length})${scopeLabel}`;
+		const scope = selected?.installed ? pluginScope(selected) : "";
+		const fullRemovalLabel = scope ? `Uninstall ${name} · ${scope} scope` : "";
+		const removalLabel =
+			scope && name && visibleWidth(fullRemovalLabel) > inner - 2
+				? `Uninstall ${fitPluginName(name, Math.max(1, inner - 15 - scope.length))} · ${scope}`
+				: fullRemovalLabel;
 		const recommended = this.#browseActions().includes("recommended");
 		const actionRow = (label: string, focus: BrowseFocus, enabled: boolean) =>
 			selectorRow([label], [inner - 2], this.#browseFocus === focus, enabled ? "text" : "muted");
@@ -1308,19 +1346,29 @@ export class PluginDashboard extends Container {
 				: actionRow(removalLabel, "uninstall", !!removalLabel),
 		];
 		let enter = "";
+		let overflowTarget: string | undefined;
 		if (!this.#state.loading && !this.#operationInFlight && this.#canConfirmBrowse()) {
 			switch (this.#browseFocus) {
 				case "upgrade-all":
-					enter = "Enter: Upgrade all listed installations";
+					enter = inner >= 45 ? "Enter: Upgrade all listed installations" : "Enter: Upgrade all";
 					break;
 				case "uninstall":
-					enter = `Enter: Uninstall from ${selected ? pluginScope(selected) : ""} scope`;
+					enter = `Enter: Uninstall from ${scope}${inner >= 36 ? " scope" : ""}`;
+					if (removalLabel !== fullRemovalLabel) overflowTarget = name;
 					break;
 				case "recommended":
 					enter = "Enter: Review recommended setup";
 					break;
 				case "plugin":
-					if (selected) enter = `Enter: ${primaryAction(selected)} · ${name}`;
+					if (selected) {
+						const action = `Enter: ${primaryAction(selected)}`;
+						const label = `${action} · ${name}`;
+						if (visibleWidth(label) <= inner) enter = label;
+						else {
+							enter = action;
+							overflowTarget = name;
+						}
+					}
 			}
 		}
 		this.#shownBrowseAction = this.#operationInFlight || this.#state.loading ? undefined : this.#browseActionKey();
@@ -1328,17 +1376,20 @@ export class PluginDashboard extends Container {
 			feedback ??
 			(this.#state.loadError ? theme.fg("error", `Unavailable: ${this.#state.loadError}`) : undefined) ??
 			(this.#state.warning ? theme.fg("warning", this.#state.warning) : "");
-		const statusLines = status ? wrapTextWithAnsi(status.replace(/[\r\n]+/g, " "), inner) : [];
+		const statusText = status || overflowTarget;
+		const statusLines = statusText ? wrapTextWithAnsi(statusText.replace(/[\r\n]+/g, " "), inner) : [];
 		const sideWidth = inner >= 85 ? Math.floor(inner * 0.3) : 0;
-		const sideLines = sideWidth
-			? [
-					theme.bold(theme.fg("muted", "Description")),
-					...(name ? wrapTextWithAnsi(name, sideWidth) : []),
-					...(selected?.description ? wrapTextWithAnsi(replaceTabs(selected.description), sideWidth) : []),
-				]
-			: [];
+		const sideLines =
+			sideWidth && name
+				? [
+						theme.bold(theme.fg("muted", "Description")),
+						...wrapTextWithAnsi(name, sideWidth),
+						...(selected?.description ? wrapTextWithAnsi(replaceTabs(selected.description), sideWidth) : []),
+					]
+				: [];
 		const body = this.#browseBody(inner - (sideWidth ? sideWidth + 3 : 0));
 		const searchLabel = "Search plugins: ";
+		const cancel = this.#state.searchQuery ? (inner >= 45 ? "clear search" : "clear") : "back";
 		return selectorFrame(
 			width,
 			rows,
@@ -1352,15 +1403,19 @@ export class PluginDashboard extends Container {
 					? "Esc: interrupt setup"
 					: inner >= 53
 						? "←/→ or Tab: switch tabs · ↑/↓: select · F2: Details"
-						: "Tabs ←/→ · Select ↑/↓ · F2: Details",
-				`Ctrl+R: ${this.#state.loadError || this.#state.warning ? "retry" : "refresh"} · Esc: ${this.#state.searchQuery ? "clear search" : "back"}`,
+						: "Tabs ←/→ · ↑/↓ · F2: Details",
+				`Ctrl+R: ${this.#state.loadError || this.#state.warning ? "retry" : "refresh"} · Esc: ${cancel}`,
 			],
 			{
 				actions,
 				fullWidth: true,
 				selectedBodyIndex: selected ? this.#state.selectedIndex + 1 : undefined,
 				stickyBodyRows: 1,
-				fixedBrowse: { sidePane: sideWidth ? { width: sideWidth, lines: sideLines } : undefined },
+				fixedBrowse: {
+					sidePane: sideWidth
+						? { width: sideWidth, lines: sideLines, overflowHint: "F2: full description" }
+						: undefined,
+				},
 			},
 		);
 	}
@@ -1431,23 +1486,16 @@ export class PluginDashboard extends Container {
 			const effect = this.#installedAction(selectedAction)?.describe(plugin);
 			const review = effect
 				? [
-						`Scope: ${effect.scope}`,
-						isUpgrade ? (pluginStatus(plugin) ? `Status: ${pluginStatus(plugin)}` : "") : effect.consequence,
+						`Target: ${effect.scope}`,
 						...effect.changes.map(change => `${change.field}: ${change.before} → ${change.after}`),
-						...(isUpgrade ? [effect.consequence] : []),
+						effect.consequence,
 					]
 				: [];
-			const metadata = [...review, ...this.#metadata(plugin, !isUpgrade)].flatMap(value =>
-				wrapTextWithAnsi(value, inner),
-			);
 			const feedbackRows = feedback ? wrapTextWithAnsi(feedback, inner).length : 0;
-			const availableRows = Math.max(1, rows - actions.length - 9 - feedbackRows);
-			const scrolling = metadata.length > availableRows;
-			const capacity = Math.max(1, availableRows - (scrolling ? 2 : 0));
-			const start = Math.min(this.#detailOffset, Math.max(0, metadata.length - capacity));
-			const visible = metadata.slice(start, start + capacity);
-			if (metadata.length > capacity)
-				visible.push(`Details ${start + 1}–${start + visible.length} of ${metadata.length}`);
+			const titleRows = Math.min(2, wrapTextWithAnsi(plugin.displayName || plugin.name, inner).length);
+			const capacity = Math.max(1, rows - actions.length - titleRows - 8 - feedbackRows);
+			const visible = this.#detailsPager.render(this.#metadata(plugin, review), inner, capacity);
+			const paging = this.#detailsPager.pagingHint("PgUp/PgDn");
 			return selectorFrame(
 				width,
 				rows,
@@ -1456,11 +1504,7 @@ export class PluginDashboard extends Container {
 				[],
 				actions.map((action, index) => selectorRow([action], [inner - 2], index === this.#actionIndex)),
 				[...visible, ...(feedback ? [feedback] : [])],
-				[
-					...(isUpgrade ? [`Enter: ${selectedAction}`] : []),
-					...(scrolling ? ["PgUp/PgDn: more details"] : []),
-					"Esc: back",
-				],
+				[...(isUpgrade ? [`Enter: ${selectedAction}`] : []), ...paging, "Esc: back"],
 				{ selectedBodyIndex: this.#actionIndex, minimumDetailRows: 3 },
 			);
 		}
@@ -1566,13 +1610,9 @@ export class PluginDashboard extends Container {
 			if (actionCount)
 				this.#actionIndex =
 					(this.#actionIndex + (matchesSelectorKey(data, "up") ? -1 : 1) + actionCount) % actionCount;
-			this.#detailOffset = 0;
+			this.#detailsPager.reset();
 			this.#requestRender();
-		} else if (this.#view === "details" && matchesSelectorKey(data, "pageUp")) {
-			this.#detailOffset = Math.max(0, this.#detailOffset - 3);
-			this.#requestRender();
-		} else if (this.#view === "details" && matchesSelectorKey(data, "pageDown")) {
-			this.#detailOffset += 3;
+		} else if (this.#view === "details" && this.#detailsPager.handleInput(data)) {
 			this.#requestRender();
 		} else if (matchesSelectorKey(data, "confirm")) {
 			if (this.#operationInFlight) return;

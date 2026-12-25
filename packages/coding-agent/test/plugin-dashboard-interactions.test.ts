@@ -78,7 +78,7 @@ describe("PluginDashboard interaction contract", () => {
 		expect(text(dashboard)).toContain("Plugin details");
 		expect(close).not.toHaveBeenCalled();
 		rows = 20;
-		expect(text(dashboard, 60)).toContain("PgUp/PgDn: more details");
+		expect(text(dashboard, 60)).toContain("PgUp/PgDn: details");
 		dashboard.handleInput("\x1b");
 		expect(text(dashboard)).toContain("Plugin manager");
 		dashboard.handleInput("\x03");
@@ -510,6 +510,47 @@ describe("PluginDashboard interaction contract", () => {
 			expect(layout().plain.join("\n")).toContain("No recommended");
 			dashboard.handleInput("\x1b[C");
 			expect(layout().positions).toEqual(initial.positions);
+		}
+	});
+
+	it("keeps the uninstall scope, both batch scopes, and navigation visible in a short split", () => {
+		const project = {
+			...outdated,
+			name: "analytics-exporter-experimental-enterprise-edition",
+			readiness: { state: "error", reason: "invalid_configuration" } as const,
+		};
+		const user = { ...outdated, name: "alpha", scope: "user" as const };
+		const dashboard = create([project, user], "installed", {}, 18);
+		expect(text(dashboard, 38).replace(/[│\s]/g, "")).toContain(project.name);
+		dashboard.handleInput("\x1b[A");
+		const screen = text(dashboard, 38);
+		expect(screen).toContain("Upgrade all (2) · user, project");
+		expect(screen).toMatch(/Uninstall .*….* · project\s*│/);
+		expect(screen).toContain("Enter: Uninstall from project");
+		expect(screen.replace(/[│\s]/g, "")).toContain(project.name);
+		expect(screen).toContain("Blocked");
+		expect(screen).toContain("F2: Details");
+	});
+
+	it("signals description overflow in the side pane and pages short Details without gaps", () => {
+		const item = { ...outdated, description: "Review output availability. ".repeat(70) };
+		const dashboard = create([item], "installed", {}, 18);
+		expect(text(dashboard, 106)).toContain("F2: full description");
+		dashboard.handleInput("\x1bOQ");
+		const first = text(dashboard, 38);
+		expect(first).toContain("Scope: project");
+		expect(first).toContain("Installed version: 1.0.0");
+		const range = /details (\d+)–(\d+) of (\d+)/;
+		const started = first.match(range)!;
+		expect(started[1]).toBe("1");
+		let last = Number(started[2]);
+		const total = Number(started[3]);
+		while (last < total) {
+			dashboard.handleInput("\x1b[6~");
+			const page = text(dashboard, 38).match(range)!;
+			expect(Number(page[1])).toBeLessThanOrEqual(last + 1);
+			expect(Number(page[2])).toBeGreaterThan(last);
+			last = Number(page[2]);
 		}
 	});
 

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "46a73eca150dea3ca97cb1230270e5b33b53cdcf",
-  "fingerprint": "c61b7967b617b5aa9c65dda24767de32c1ff7854c5adcfa2c167a4faada05829",
+  "revision": "32741cfc4d22ab700e232db63987075271fc1ea2",
+  "fingerprint": "e5e28333e104abd1d7769bc1dd43600eb4876108cecc769c34e51dfb577f32cf",
   "counts": {
     "total": 291,
     "components": 129,
@@ -7056,7 +7056,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "settings",
-      "sha256": "c18df64fb1eba484ff3fadcd9986a9a31e145b20a81d907c8b7a70cb2d7e3fde",
+      "sha256": "f2097733abb095b5c29b6b2f1b6c9b6fd4366f6948e976f4d5a89dcb57ca0532",
       "exports": [
         "PluginDashboard"
       ],
@@ -7836,7 +7836,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "117130e6267ce0aa77c6d6b44772666d899a32740f6bd03450de046c8f9846b9",
+      "sha256": "ba5717ef584da3ba343d755a5b468b8500a727d69bac87fb7820ca8be6d9c7ec",
       "exports": [
         "ConnectionChoiceComponent",
         "ConnectionInputComponent",

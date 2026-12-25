@@ -74,7 +74,7 @@ export interface SelectorFrameOptions {
 	detailPager?: SelectorDetailPager;
 	pickerLayout?: PickerLayout;
 	/** Keep the browse list, optional side pane, Actions and controls in terminal-sized regions. */
-	fixedBrowse?: { sidePane?: { width: number; lines: string[] } };
+	fixedBrowse?: { sidePane?: { width: number; lines: string[]; overflowHint?: string } };
 }
 
 function selectorFrameColumns(width: number, fullWidth = false): number {
@@ -274,10 +274,14 @@ export function selectorFrame(
 			if (!side) return line(result?.content ?? "", result?.selected);
 			const left = truncateToWidth(result?.content ?? "", listWidth);
 			const padded = left + " ".repeat(Math.max(0, listWidth - visibleWidth(left)));
+			const sideText =
+				index === resultRows - 1 && resultRows > 1 && side.lines.length > resultRows
+					? (side.overflowHint ?? side.lines[index])
+					: side.lines[index];
 			return line(
 				(result?.selected ? theme.bg("selectedBg", padded) : padded) +
 					border(` ${box.vertical} `) +
-					truncateToWidth(side.lines[index] ?? "", sideWidth),
+					truncateToWidth(sideText ?? "", sideWidth),
 			);
 		});
 		const contents = [
