@@ -394,7 +394,11 @@ CASES.update(
         ),
         "namespace-inventory": Conversation(
             "inspection",
-            (inventory("What HTTP load balancers are in this namespace?"),),
+            (
+                inventory(
+                    "Use the XC API tool to show which HTTP load balancers are in this namespace."
+                ),
+            ),
             workspace=True,
             representative=True,
         ),
@@ -402,7 +406,8 @@ CASES.update(
             "inspection",
             (
                 inventory(
-                    "Which HTTP load balancer has owner acceptance in the current namespace?"
+                    "Use the XC API tool to find which HTTP load balancer "
+                    "has owner acceptance in the current namespace."
                 ),
                 inventory(
                     "And what about the HTTP load balancers in example-old?",
@@ -643,7 +648,9 @@ CASES.update(
         "context-switch": Conversation(
             "context",
             (
-                inventory("Show me the HTTP load balancers here."),
+                inventory(
+                    "Use the XC API tool to show me the HTTP load balancers here."
+                ),
                 inventory(
                     "Show me the same thing here.",
                     "example-b",
@@ -659,7 +666,7 @@ CASES.update(
             "context",
             (
                 inventory(
-                    "List HTTP load balancers in my current selection.",
+                    "Use the XC API tool to list HTTP load balancers in my current selection.",
                     "example-old",
                     fact="{inventory_other}",
                     control="example-old",
