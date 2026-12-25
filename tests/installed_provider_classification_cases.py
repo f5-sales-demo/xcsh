@@ -1,11 +1,12 @@
 """Regressions for legacy installed-provider classifier replies."""
 
+import email.message
 import io
 import json
 import pathlib
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from scripts.installed_agent_acceptance.common import AcceptanceError
 from scripts.installed_agent_acceptance.fixtures import (
@@ -170,13 +171,14 @@ class InstalledProviderClassifierTest(unittest.TestCase):
         handler.server = Mock(endpoint_label="provider", owner=owner)
         handler.path = "/v1/messages"
         payload = json.dumps(body).encode()
-        handler.headers = {"Content-Length": str(len(payload))}
+        handler.headers = email.message.Message()
+        handler.headers["Content-Length"] = str(len(payload))
         handler.rfile = io.BytesIO(payload)
         handler.wfile = io.BytesIO()
-        handler.respond = Mock()
-        handler.send_response = Mock()
-        handler.send_header = Mock()
-        handler.end_headers = Mock()
+        for name in ("respond", "send_response", "send_header", "end_headers"):
+            replacement = patch.object(handler, name, Mock())
+            replacement.start()
+            self.addCleanup(replacement.stop)
         return handler, owner
 
     def test_provider_fault_controls_leave_classification_available(self):
