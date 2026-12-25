@@ -66,7 +66,10 @@ test("accepts an unfamiliar read phrasing only when its complete subject grounds
 	const question = "Could you fetch all the origin pools with port 443?";
 	const scoped = JSON.stringify({ action: "list", subject: "the origin pools in namespace example-demo" });
 	expect(
-		prepareClassifiedOriginPool(scoped, "Could you fetch the origin pools in namespace example-demo?"),
+		prepareClassifiedOriginPool(
+			`\`\`\`json\n${scoped}\n\`\`\``,
+			"Could you fetch the origin pools in namespace example-demo?",
+		),
 	).toMatchObject({
 		kind: "origin-pool",
 		query: { namespace: "example-demo", namespaceScope: "explicit" },
