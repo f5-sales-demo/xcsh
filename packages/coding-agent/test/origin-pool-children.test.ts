@@ -205,7 +205,7 @@ test("renders verified children, configuration and site status together", async 
 	expect(report).toContain("example-site");
 	expect(report.match(/Operational Installed/g)).toHaveLength(1);
 	expect(report.match(/192\.0\.2\.4/g)).toHaveLength(1);
-	expect(report).toContain("1 failing · 2 passing");
+	expect(report).toContain("| Expected HTTP status | 200, 300-399 |\n\n1 failing · 2 passing\n\n|  |  |");
 	expect(report).toContain("| Passing | example-site, example-site-b |");
 	expect(report).toMatch(/\| Failing \| \*\*Health check timed out[^\n]+example-site-c/);
 	expect(report.match(/example-site-c/g)).toHaveLength(1);
@@ -216,7 +216,6 @@ test("renders verified children, configuration and site status together", async 
 	expect(report).not.toMatch(/\| (?:Field \| Value|Setting \| Value|Result \| Sites)/);
 	expect(report).toContain("| Response timeout | 3 s |");
 	expect(report).toContain("| Interval | 15 s |");
-	expect(report).toContain("| Expected HTTP status | 200, 300-399 |");
 	expect(report).not.toContain("fixture-query-value");
 	expect(report).not.toContain("fixture-token");
 	expect(report).not.toContain("example-other-endpoint");

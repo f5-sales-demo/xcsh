@@ -600,8 +600,8 @@ function healthChecksBySite(
 		const summary = uniform ? "" : [...counts].map(([label, count]) => `${count} ${label}`).join(" · ");
 		return join([
 			`##### ${settings.get(name)?.label ?? text(name)}`,
-			summary,
 			valuesTable(settings.get(name)?.fields ?? []),
+			summary,
 			table(
 				undefined,
 				ordered.map(group => {
