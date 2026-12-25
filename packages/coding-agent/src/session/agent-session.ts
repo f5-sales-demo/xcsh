@@ -261,6 +261,7 @@ import {
 	type CapabilityRequest,
 	type CapabilitySelection,
 	isRestrictedCapabilityRequest,
+	prepareCapabilityNativeCall,
 	retrieveCapabilities,
 	validateCapabilitySelection,
 } from "../routing/capability-classification";
@@ -6573,7 +6574,11 @@ export class AgentSession {
 				});
 			}
 			const planned = holmes?.plan.reads ?? [];
-			const prepared = nativeCall ? [nativeCall] : planned;
+			const routedCall =
+				!options?.toolChoice && !options?.serverTools?.length && !this.#toolChoiceQueue.inspect().length
+					? capabilityRoute?.prepared
+					: undefined;
+			const prepared = nativeCall ? [nativeCall] : routedCall ? [routedCall] : planned;
 
 			// Classified F5 XC API/schema intent is discovered locally before any
 			// compaction or provider inference. A QMD/index error is deliberately
@@ -6837,16 +6842,6 @@ export class AgentSession {
 				});
 			} else if (evidenceOnly || holmes?.isCurrent()) {
 				this.#toolChoiceQueue.pushOnce("none", { label: directive });
-			} else if (
-				capabilityRoute?.directTool &&
-				!options?.toolChoice &&
-				!options?.serverTools?.length &&
-				this.model?.compat?.supportsToolChoice !== false &&
-				!this.#toolChoiceQueue.inspect().length
-			) {
-				const choice = buildNamedToolChoice(capabilityRoute.directTool, this.model);
-				if (choice && typeof choice !== "string")
-					this.#toolChoiceQueue.pushSequence([choice, "none"], { label: directive });
 			}
 
 			const clarification = holmes?.plan.missing === "namespace" ? holmes.plan : undefined;
@@ -6869,7 +6864,8 @@ export class AgentSession {
 									return clarificationText;
 								}
 							: undefined;
-			const preparedCallsOnChat = nativeCall?.name === "tls_audit" || nativeCall?.name === "xcsh_api";
+			const preparedCallsOnChat =
+				!!routedCall || nativeCall?.name === "tls_audit" || nativeCall?.name === "xcsh_api";
 			const agentPromptOptions =
 				preparedResponse ||
 				tlsReview ||
@@ -7299,7 +7295,13 @@ export class AgentSession {
 		pending: PendingCapabilityChoice | undefined,
 		signal?: AbortSignal,
 	): Promise<
-		{ isCurrent: () => boolean; hints?: CapabilityReference[]; message?: string; directTool?: string } | undefined
+		| {
+				isCurrent: () => boolean;
+				hints?: CapabilityReference[];
+				message?: string;
+				prepared?: ReturnType<typeof prepareCapabilityNativeCall>;
+		  }
+		| undefined
 	> {
 		const sessionId = this.sessionId;
 		const cwd = this.sessionManager.getCwd();
@@ -7613,13 +7615,14 @@ export class AgentSession {
 				})
 			);
 		};
-		const onlyNative = selected.length === 1 && request.clauses.length === 1 ? selected[0]?.nativeTool : undefined;
-		const namedFile = /(?:^|[\s`"'])(?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)+(?=$|[\s`"'?.,])/u.test(
-			request.clauses[0]?.positive ?? "",
-		);
-		const directTool = onlyNative === "calc" || (onlyNative === "read" && namedFile) ? onlyNative : undefined;
-		trace("effect", "route-prepared", { ids: selected.map(candidate => candidate.id), directTool });
-		return { isCurrent: isDispatchCurrent, hints, directTool };
+		const prepared =
+			request.clauses.length === 1 &&
+			operations.length === 1 &&
+			!/\b(?:no tools?|(?:do not|don['’]t|never) (?:use|call|invoke) (?:any |the )?tools?)\b/i.test(reply)
+				? prepareCapabilityNativeCall(operations[0]!)
+				: undefined;
+		trace("effect", "route-prepared", { ids: selected.map(candidate => candidate.id), directTool: prepared?.name });
+		return { isCurrent: isDispatchCurrent, hints, prepared };
 	}
 
 	async #prepareHolmesIntent(

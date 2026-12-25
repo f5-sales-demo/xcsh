@@ -1367,8 +1367,8 @@ for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_F
 }
 
 const contextUsageFixture = async (
-	family: "litellm/openai" | "openai-codex/openai",
-	api: "openai-responses" | "openai-completions" | "openai-codex-responses",
+	family: "litellm/openai" | "litellm/anthropic" | "openai-codex/openai",
+	api: "openai-responses" | "openai-completions" | "anthropic-messages" | "openai-codex-responses",
 	maintenance = true,
 	toolNames: string[] = [],
 ) => {
@@ -1505,20 +1505,22 @@ test("shared session routes an ordinary installed capability on the committed ut
 test.each([
 	{
 		tool: "read",
+		family: "litellm/anthropic",
+		api: "anthropic-messages",
 		question: "What are the contents of the file routing-fixture.txt?",
-		args: { path: "routing-fixture.txt" },
 		result: "route-fixture-content",
 	},
 	{
 		tool: "calc",
+		family: "litellm/openai",
+		api: "openai-responses",
 		question: "Calculate the difference between 1603 and 341.",
-		args: { calculations: [{ expression: "1603 - 341", prefix: "", suffix: "" }] },
 		result: "1262",
 	},
-])(
+] as const)(
 	"a grounded $tool route dispatches only its matched tool before answering",
-	async ({ tool, question, args, result }) => {
-		const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, [tool, "find"]);
+	async ({ tool, question, result, family, api }) => {
+		const fixture = await contextUsageFixture(family, api, false, [tool, "find"]);
 		try {
 			const { session, manager } = fixture;
 			if (tool === "read") await Bun.write(join(manager.getCwd(), "routing-fixture.txt"), result);
@@ -1539,23 +1541,7 @@ test.each([
 						]),
 					);
 				}
-				if (!context.messages.some(message => message.role === "toolResult")) {
-					expect(options?.toolChoice).toEqual({ type: "function", name: tool });
-					return fixtureStream(
-						fixtureReply(
-							model,
-							[
-								{
-									type: "toolCall",
-									id: "call_routing_read",
-									name: tool,
-									arguments: args,
-								},
-							],
-							"toolUse",
-						),
-					);
-				}
+				expect(context.messages.some(message => message.role === "toolResult")).toBe(true);
 				expect(options?.toolChoice).toBe("none");
 				expect(JSON.stringify(context.messages)).toContain(result);
 				return fixtureStream(fixtureReply(model, [{ type: "text", text: "Operation complete." }]));

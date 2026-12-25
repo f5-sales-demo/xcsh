@@ -385,6 +385,48 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 	return { reason: "accepted", operations: [...operations.values()].sort((a, b) => a.clause.start - b.clause.start) };
 }
 
+const fileOperand = /(?:^|[\s`"'])((?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)+)(?=$|[\s`"'?.,])/gu;
+const numberOperand = String.raw`(-?\d+(?:\.\d+)?)`;
+const difference = new RegExp(String.raw`\bdifference between ${numberOperand} and ${numberOperand}\b`, "i");
+const arithmetic = new RegExp(
+	String.raw`(?<![\w.-])${numberOperand} (plus|minus|times|multiplied by|divided by) ${numberOperand}\b`,
+	"i",
+);
+const arithmeticOperators: Record<string, string> = {
+	plus: "+",
+	minus: "-",
+	times: "*",
+	"multiplied by": "*",
+	"divided by": "/",
+};
+
+export function prepareCapabilityNativeCall(
+	selection: CapabilitySelection,
+): { name: "read" | "calc"; arguments: Record<string, unknown> } | undefined {
+	const { candidate, clause } = selection;
+	const text = clause.positive;
+	if (clause.constraints.some(constraint => /\b(?:tools?|tool calls?)\b/i.test(constraint.text))) return;
+	if (candidate.nativeTool === "read") {
+		if (text.includes("://") || /\b(?:or|either)\b/i.test(text)) return;
+		const operands = [...text.matchAll(fileOperand)].map(match => match[1]!);
+		if (operands.length !== 1) return;
+		const path = operands[0]!;
+		if (path.split("/").includes("..")) return;
+		return { name: "read", arguments: { path, ...(/\bfirst line\b/i.test(text) && { limit: 1 }) } };
+	}
+	if (candidate.nativeTool !== "calc" || /\b(?:or|either)\b/i.test(text)) return;
+	const subtraction = difference.exec(text);
+	const binary = arithmetic.exec(text);
+	const numericTerms = text.match(/-?\d+(?:\.\d+)?/g);
+	if (numericTerms?.length !== 2) return;
+	const expression = subtraction
+		? `${subtraction[1]} - ${subtraction[2]}`
+		: binary && `${binary[1]} ${arithmeticOperators[binary[2]!.toLowerCase()]} ${binary[3]}`;
+	return expression
+		? { name: "calc", arguments: { calculations: [{ expression, prefix: "", suffix: "" }] } }
+		: undefined;
+}
+
 function capabilityInstallScope(question: string): "user" | "project" {
 	return /\b(?:project[- ]scoped?|in project scope|(?:in|for|to) (?:this|the) (?:project|workspace) only|--scope[ =]+project)\b/i.test(
 		question,
