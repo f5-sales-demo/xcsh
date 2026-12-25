@@ -383,12 +383,15 @@ function reportedStatus(
 						[...groups.values()].map(group => group.fields),
 					)
 				: "";
+	const sharedTable = valuesTable(shared, "Status field", "Reported value");
+	if (!sharedTable && !checkReport && !siteTable && !limited) return;
+
 	return join([
 		heading,
 		hasNamedSites || rows.length > 1 || limited
 			? `${rows.length}${limited ? "+" : ""} ${hasNamedSites ? "site report" : "status report"}${rows.length === 1 ? "" : "s"}`
 			: "",
-		valuesTable(shared, "Status field", "Reported value"),
+		sharedTable,
 		checkReport?.markdown ?? "",
 		siteTable,
 		limited ? statusLimit : "",
