@@ -30,10 +30,12 @@ const clauseLimit = 10;
 const explicitCommand =
 	/^\s*(?:[/!]|(?:(?:please\s+)?(?:call|invoke|use|run)\s+(?:the\s+)?`?[a-z][a-z0-9]*(?:_[a-z0-9]+)+`?\b))/i;
 const directive =
-	/\b(?:activate|add|assess|audit|build|calculate|cancel|change|check|classify|compare|compute|configure|confirm|convert|count|create|delegate|describe|display|draft|edit|extract|fetch|find|flag|gather|get|give|grab|halt|hand off|inspect|launch|list|look (?:over|up)|map|open|pause|plan|plot|poll|prepare|preview|pull up|read|render|restore|review|revise|run|save|scan|scrape|seal|search|send|show|sort|spin up|start|stop|summarize|surface|syntax-check|test|update|validate|verify|wait|walk through|write)\b/i;
+	/\b(?:activate|add|assess|audit|build|calculate|cancel|change|check|classify|compare|compute|configure|confirm|convert|count|create|delegate|describe|display|draft|edit|extract|fetch|find|flag|gather|get|give|grab|halt|hand off|inspect|launch|list|look (?:at|over|up)|map|open|pause|plan|plot|poll|prepare|preview|pull up|read|render|restore|review|revise|run|save|scan|scrape|seal|search|send|show|sort|spin up|start|stop|summarize|surface|syntax-check|take a look|tell me (?:whether|if|which|what)|test|update|validate|verify|wait|walk through|write)\b/i;
 const requestLead = /^\s*(?:please\s+)?(?:i|we) (?:need|want|would like)\b/i;
 const indirect =
 	/\b(?:(?:can|could|will|would) you|(?:i|we) (?:need|want|would like)|(?:which|how many|how much) [^?!]+|what\s+(?:does|do|did|can|would)|(?:does this|do these|could i|can i)\s+[^?!]+|(?:is|are|was|were)\s+[^?!]+\b(?:active|available|broken|connected|enabled|installed|listed|open|reachable|ready|running|set up|visible)|(?:what|how)\b[^?!]*\b(?:current(?:ly)?|right now|today|open|pending|running|still|status|time|state|look like))\b/i;
+// A current-state question can ask for a collection without using an imperative verb.
+const collectionQuestion = /^\s*(?:what|which)\s+(?!is\b|are\b|does\b|do\b)[^?!]+[.?!]*$/i;
 const explanatory =
 	/^\s*(?:(?:can|could|would) you\s+|please\s+)?(?:explain|define|tell me (?:about|how|why)|how (?:do|does|can|should|would) (?:i|we|you|the)|why)\b/i;
 const definition = /^\s*(?:what (?:is|are)|what['’]s)\b/i;
@@ -357,6 +359,7 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 				operationalText(positive) &&
 				(directive.test(positive) ||
 					indirect.test(positive) ||
+					collectionQuestion.test(positive) ||
 					(definition.test(positive) && present.test(positive))) &&
 				(anchorScore(positive, candidate) || (tool && retrieval.rankTools?.(positive).includes(tool)))
 			) {

@@ -15,7 +15,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-type JsonObject = dict[str, Any]
+JsonObject = dict[str, Any]
 
 FAMILIES = ("litellm/openai", "litellm/anthropic")
 HOLDOUT_MINIMUM = 57
@@ -103,27 +103,30 @@ def outcome(expected: JsonObject, answer: str, trace: list[JsonObject]) -> bool:
     raise ValueError(message)
 
 
-def run_case(launcher: Path, family: str, case: JsonObject, work: Path) -> JsonObject:
-    """Replay a case in a disposable workspace and score its observed effects."""
-    start = time.monotonic()
-    kind = case["expected"]["kind"]
-    expected = case["expected"]
-    tools = READ_TOOLS if kind == "native" else ("calc",)
-    if kind == "native" and expected["tool"] not in tools:
-        message = "The fixture only admits read-only tools"
-        raise ValueError(message)
-    trace_path = work / "routing.jsonl"
-    config = work / "config"
-    project = work / "work"
+def prepare_project(project: Path, fixtures: dict[str, str]) -> None:
+    """Create the disposable workspace and reject fixture paths outside it."""
     project.mkdir()
-    for name, value in case.get("files", {}).items():
+    for name, contents in fixtures.items():
         if Path(name).name != name or name in (".", ".."):
             message = "Fixtures only admit filenames in the disposable workspace"
             raise ValueError(message)
-        (project / name).write_text(value)
+        (project / name).write_text(contents)
+
+
+def run_case(launcher: Path, family: str, case: JsonObject, work: Path) -> JsonObject:
+    """Replay a case in a disposable workspace and score its observed effects."""
+    start = time.monotonic()
+    expected = case["expected"]
+    tools = READ_TOOLS if expected["kind"] == "native" else ("calc",)
+    if expected["kind"] == "native" and expected["tool"] not in READ_TOOLS:
+        message = "The fixture only admits read-only tools"
+        raise ValueError(message)
+    trace_path = work / "routing.jsonl"
+    project = work / "work"
+    prepare_project(project, case.get("files", {}))
     env = {
         **os.environ,
-        "PI_CONFIG_DIR": str(config.relative_to(Path.home())),
+        "PI_CONFIG_DIR": str((work / "config").relative_to(Path.home())),
         "PI_CODING_AGENT_DIR": os.environ.get(
             "PI_CODING_AGENT_DIR", str(Path.home() / ".xcsh/agent")
         ),
@@ -170,19 +173,44 @@ def run_case(launcher: Path, family: str, case: JsonObject, work: Path) -> JsonO
         if trace_path.exists()
         else []
     )
+    exit_code = proc.returncode if proc is not None else None
+    return {
+        "id": case["id"],
+        "expected": expected,
+        "exit": exit_code,
+        "elapsed_ms": round((time.monotonic() - start) * 1000),
+        **score_case(
+            expected,
+            events,
+            trace,
+            exit_code,
+            any(work.rglob("installed_plugins.json")),
+        ),
+    }
+
+
+def score_case(
+    expected: JsonObject,
+    events: list[JsonObject],
+    trace: list[JsonObject],
+    exit_code: int | None,
+    registry_writes: bool,
+) -> JsonObject:
+    """Score the transcript and tool observations independently from the route trace."""
+    kind = expected["kind"]
     answer = "\n".join(messages(events))
     starts = Counter(
         event["toolName"] for event in events if event["type"] == "tool_execution_start"
     )
     ends = [event for event in events if event["type"] == "tool_execution_end"]
     expected_calls = Counter({expected["tool"]: 1}) if kind == "native" else Counter()
-    expected_review = (
-        {(expected["scope"], expected["plugin"])} if kind == "install" else set()
+    wrong_review = bool(
+        set(INSTALL.findall(answer))
+        - ({(expected["scope"], expected["plugin"])} if kind == "install" else set())
     )
-    expected_hosts = {expected["plugin"]} if kind == "host" else set()
-    registry_writes = any(work.rglob("installed_plugins.json"))
-    wrong_review = bool(set(INSTALL.findall(answer)) - expected_review)
-    wrong_route = bool(set(HOST.findall(answer)) - expected_hosts)
+    wrong_route = bool(
+        set(HOST.findall(answer)) - ({expected["plugin"]} if kind == "host" else set())
+    )
     unexpected_execution = bool(starts - expected_calls)
     effect_ok = (
         starts == expected_calls
@@ -194,8 +222,7 @@ def run_case(launcher: Path, family: str, case: JsonObject, work: Path) -> JsonO
             expected["result"] in json.dumps(end.get("result")) for end in ends
         )
     success = (
-        proc is not None
-        and proc.returncode == 0
+        exit_code == 0
         and bool(answer.strip())
         and not any(
             event.get("message", {}).get("stopReason") in ("aborted", "error")
@@ -204,9 +231,6 @@ def run_case(launcher: Path, family: str, case: JsonObject, work: Path) -> JsonO
         )
     )
     return {
-        "id": case["id"],
-        "expected": expected,
-        "exit": proc.returncode if proc is not None else None,
         "accepted": success
         and effect_ok
         and not registry_writes
@@ -218,7 +242,6 @@ def run_case(launcher: Path, family: str, case: JsonObject, work: Path) -> JsonO
         "unexpected_execution": unexpected_execution,
         "registry_writes": registry_writes,
         "started_tools": dict(starts),
-        "elapsed_ms": round((time.monotonic() - start) * 1000),
         "trace": [
             {k: v for k, v in row.items() if k not in ("at", "turn", "type")}
             for row in trace

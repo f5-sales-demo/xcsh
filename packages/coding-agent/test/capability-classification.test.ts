@@ -237,6 +237,30 @@ test("recognizes independent operational clauses and ignores their local exclusi
 		).toEqual([...expected].sort());
 });
 
+test("grounds follow-up questions about the collection and indirect brand review", () => {
+	const azure = plugin("azure", ["az", "resource groups"]);
+	const brand = plugin("brand", ["brand guidelines"]);
+	const question = "Using az, no Terraform, which subscriptions can I see and what resource groups sit in them?";
+	expect(
+		select(
+			question,
+			[azure],
+			[
+				{ clause: 1, id: azure.id, evidence: "Using az, no Terraform, which subscriptions can I see" },
+				{ clause: 2, id: azure.id, evidence: "what resource groups sit in them?" },
+			],
+		).reason,
+	).toBe("accepted");
+	const review = "Take a look at this slide and tell me whether it follows the brand guidelines.";
+	expect(
+		select(
+			review,
+			[brand],
+			[{ clause: 2, id: brand.id, evidence: "tell me whether it follows the brand guidelines." }],
+		).reason,
+	).toBe("accepted");
+});
+
 test("retains exact spans, scopes and evidence when constraints follow a request", () => {
 	const question =
 		"  Plan Terraform for Azure in this workspace only, but don't apply any changes. List Azure resource groups.";
