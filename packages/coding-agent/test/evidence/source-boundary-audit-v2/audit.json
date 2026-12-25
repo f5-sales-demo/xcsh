@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "ee7f66c0d58cc0352fee7b7f01460e33493d4488",
-  "fingerprint": "bc924ad5f6336c8ea10f666e7fc696c066a96b2b5d1efdf2baf69a7e154b6551",
+  "revision": "554917d7280c431c55041c6599691f2c080fbbc6",
+  "fingerprint": "071a65bf5093a32c1d4416e7856f9f6ddfb249713e9ea8c5420fe79c82c84283",
   "counts": {
     "total": 291,
     "components": 129,
@@ -9735,6 +9735,7 @@
         "network"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/login-model.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/vertex-family-selection.test.ts",
@@ -10349,7 +10350,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "676f2d640cd2fd492cf96ac4222bc25fc3e0ffc7d9214c8ee7eb2abf6fd09662",
+      "sha256": "756fbbb409c8b67006fe7e985325957e546f1a2188996d06dc3645c3be270639",
       "exports": [
         "PendingExtensionRequest",
         "requestRpcEditor",
@@ -10373,7 +10374,7 @@
       "kind": "integration",
       "ownership": "machine-protocol-contract",
       "domain": "protocols",
-      "sha256": "7926a5bb8e625598a9baf2b1fffb44ea5897e45535911de9ec31a235a3f53152",
+      "sha256": "cfdbdb1bab7da77fd54f68c2cde3a358f2f8e93f2ac6a5c0f996faf2c9b8f8bb",
       "exports": [
         "RpcCommand",
         "RpcCommandType",
