@@ -452,27 +452,26 @@ class ConversationFixture(Fixture):
         return 200, self.resources[key]
 
     def provider_response(self, body: Json) -> list[tuple[str, Json]]:
-        """Separate helper classification from the prescribed agent conversation."""
-        system = text_content({"content": body.get("system") or []})
-        if system.startswith(
-            "Classify an xcsh user's request about the read-only HTTP load balancer inventory."
-        ):
-            # These conversations prescribe API tool calls. Keep helper classification
-            # separate so it cannot consume a scripted call or fabricate XC evidence.
-            return message_events(body["model"], text='{"action":"other"}')
-        return self.scripted_agent_response(body)
-
-    def scripted_agent_response(self, body: Json) -> list[tuple[str, Json]]:
         """Drive production tools sequentially and use only observed output for facts."""
+        system = text_content({"content": body.get("system", [])})
         incoming = text_content(body["messages"][-1])
-        if (
+        if system.startswith(
+            "Classify an xcsh user's request about the read-only "
+            "HTTP load balancer inventory."
+        ):
+            # These scenarios verify the XC API tool turn. The classifier can
+            # decline it independently of the fixture's scripted tool plan.
+            reply = '{"action":"other"}'
+        elif (
             self.case.fault == "auto-cert-job"
             and "Background job " in incoming
             and "XC certificate valid" in incoming
         ):
-            return message_events(
-                body["model"], text="XC issued the certificate. Live TLS was skipped."
-            )
+            reply = "XC issued the certificate. Live TLS was skipped."
+        else:
+            reply = None
+        if reply is not None:
+            return message_events(body["model"], text=reply)
 
         turn = self.turn
         if turn is None:
