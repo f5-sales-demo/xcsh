@@ -224,11 +224,11 @@ test("finds reverse relationships by namespace, uses named TCP fallback, and mar
 	const table = Object.fromEntries(
 		result.rowNamespaces!.map((namespace, index) => [namespace, result.rows[index]!.slice(-2)]),
 	);
-	expect(table).toEqual({ demo: ["None", "another/tcp-lb"], "example-other": ["demo/http-lb", "None"] });
+	expect(table).toEqual({ demo: ["None", "example-other/tcp-lb"], "example-other": ["demo/http-lb", "None"] });
 	expect(paths).toContain("/api/config/namespaces/example-other/tcp_loadbalancers?report_fields=get_spec");
 	expect(paths).toContain("/api/config/namespaces/example-other/tcp_loadbalancers/tcp-lb");
 	deny = true;
 	const partial = await readOriginPoolRelationships(client, reverse, scope, noCheck, signal);
 	expect(partial).toMatchObject({ matched: 2, incomplete: true, namespaceFailures: 1 });
-	expect(partial.rows[partial.rowNamespaces!.indexOf("demo")]!.slice(-2)).toEqual([null, "another/tcp-lb"]);
+	expect(partial.rows[partial.rowNamespaces!.indexOf("demo")]!.slice(-2)).toEqual([null, "example-other/tcp-lb"]);
 });
