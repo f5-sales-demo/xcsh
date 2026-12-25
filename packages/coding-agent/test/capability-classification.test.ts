@@ -139,7 +139,21 @@ test("uses a separate clause for a distinct cloud operation", () => {
 	).toBe("unknown-selection");
 });
 
-test("development prompts retrieve every routable native factory", () => {
+function acceptsGroundedCandidate(question: string, candidates: readonly CapabilityCandidate[], id: string): boolean {
+	const retrieval = retrieve(analyzeCapabilityRequest(question), candidates);
+	return retrieval.clauses.some(
+		({ clause, candidates: options }) =>
+			options.some(candidate => candidate.id === id) &&
+			validateCapabilitySelection(
+				retrieval,
+				JSON.stringify({
+					operations: [{ clause: clause.id, id, evidence: clause.text }],
+				}),
+			).reason === "accepted",
+	);
+}
+
+test("development prompts retrieve and ground every routable native factory", () => {
 	const native = Object.entries(nativeClassifications).flatMap(([name, entry]) =>
 		entry ? [{ id: name, intent: entry[0], anchors: entry.slice(1), nativeTool: name }] : [],
 	);
@@ -149,10 +163,7 @@ test("development prompts retrieve every routable native factory", () => {
 		...Object.entries(development.native),
 		...Object.entries(development.nativeParaphrases),
 	]) {
-		expect(
-			retrieveCapabilities(question, native).map(candidate => candidate.id),
-			question,
-		).toContain(id);
+		expect(acceptsGroundedCandidate(question, native, id), question).toBe(true);
 	}
 });
 
@@ -178,9 +189,9 @@ test("development prompts cover every plugin in the embedded catalog without a r
 			if (name === "artex") expect(isRestrictedCapabilityRequest(question)).toBe(true);
 			else
 				expect(
-					retrieveCapabilities(question, candidates).map(candidate => candidate.plugin?.name),
+					acceptsGroundedCandidate(question, candidates, `plugin:${name}@f5-sales-demo-marketplace`),
 					question,
-				).toContain(name);
+				).toBe(true);
 		}
 		for (const name of Object.keys(development.marketplace)) {
 			const question = `Do not use ${name}. Explain how this integration works.`;
