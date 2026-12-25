@@ -842,6 +842,10 @@ export class MarketplaceManager {
 
 	// ── Plugin state ──────────────────────────────────────────────────────────
 
+	get projectRegistryPath(): string | undefined {
+		return this.#opts.projectInstalledRegistryPath;
+	}
+
 	async listInstalledPlugins(options?: { readOnly?: boolean }): Promise<InstalledPluginSummary[]> {
 		const marketplaceReg = await this.#readMarketplacesRegistry(!options?.readOnly);
 		const marketplaces = new Map(marketplaceReg.marketplaces.map(entry => [entry.name, entry]));

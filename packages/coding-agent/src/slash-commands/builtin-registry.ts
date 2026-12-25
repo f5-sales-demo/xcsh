@@ -148,6 +148,8 @@ export interface InteractivePluginInstallRequest {
 	catalogRevision?: string;
 	isCurrent?: () => boolean;
 	isScopeCurrent?: () => boolean;
+	revalidate?: () => Promise<boolean>;
+	onReview?: (review: ActionReview) => void;
 }
 
 export async function reviewInteractivePluginInstall(
@@ -162,6 +164,7 @@ export async function reviewInteractivePluginInstall(
 	}
 	const resolve = async () => {
 		assertCurrent();
+		if (request.revalidate && !(await request.revalidate())) throw new StaleActionReviewError();
 		const current = await preparePluginInstall(manager, name, marketplace, scope, force);
 		assertCurrent();
 		if (catalogRevision !== undefined && current.target.catalogRevision !== catalogRevision)
@@ -171,13 +174,21 @@ export async function reviewInteractivePluginInstall(
 	const prepared = await resolve();
 	const outcome = await runReviewedAction(ctx, "plugin installation", {
 		review: prepared.review,
+		onOpen: () => request.onReview?.(prepared.review),
 		resolve,
 		execute: target => executePluginInstall(manager, target, assertCurrent),
 	});
 	if (outcome === "busy") return "Another reviewed action is already open.";
 	if (outcome === "unresolved") return "Plugin installation remains unresolved; retry from a fresh review.";
 	if (outcome !== "succeeded") return;
-	await ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
+	const installedId = `${name}@${marketplace}`;
+	const installedCopy = (await manager.listInstalledPlugins({ readOnly: true })).find(
+		entry => entry.id === installedId && entry.scope === scope && entry.effectiveEnabled && !entry.shadowedBy,
+	);
+	await ctx.refreshSlashCommandState(undefined, {
+		reloadExtensions: true,
+		requiredPluginPath: installedCopy?.entries[0]?.installPath,
+	});
 	const handles = ctx.session?.extensionRunner?.getAllRegisteredIntegrations() ?? [];
 	const contextEnv = createContextEnv(ctx.settings);
 	const installed = t("commands.plugin.installed", { name, marketplace });

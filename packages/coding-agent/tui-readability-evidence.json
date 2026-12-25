@@ -422,14 +422,14 @@
       "63daa583"
     ],
     "packages/coding-agent/src/modes/components/reviewed-action-dialog.ts": [
-      "08071c70",
-      "6a2759d3",
-      "d4ce6b2d",
-      "dc4b4148",
-      "bb1937d4",
-      "d62432a0",
-      "05f8fdb0",
-      "c5b948e8"
+      "091661bf",
+      "10195395",
+      "28f5706f",
+      "60f2e782",
+      "1af9e80d",
+      "07eb87ab",
+      "8f459c98",
+      "96cd6699"
     ],
     "packages/coding-agent/src/modes/components/searchable-select-list.ts": [
       "75332bd8",
@@ -2027,19 +2027,19 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/reviewed-action-dialog.ts",
-      "line": 75,
+      "line": 76,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/reviewed-action-dialog.ts",
-      "line": 83,
+      "line": 84,
       "sink": "selectorProse",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/reviewed-action-dialog.ts",
-      "line": 89,
+      "line": 90,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },

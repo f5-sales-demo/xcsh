@@ -21,26 +21,62 @@ const maxLibraryBytes = 32 * 1024;
 
 // Aliases here describe catalog subjects that commonly appear without the plugin name.
 const aliases: Readonly<Record<string, readonly string[]>> = {
-	azure: ["resource groups", "Azure subscriptions"],
-	ansible: ["playbook syntax", "Ansible module"],
-	brand: ["F5 branding", "F5 brand", "visual identity"],
-	"docs-pipeline": ["docs site", "documentation preview", "Starlight preview"],
-	"docs-tools": ["review MDX", "MDX page", "MDX links"],
-	"sales-engineer": ["F5 demo", "demo presentation"],
-	aws: ["EC2 instances", "AWS VPCs"],
-	cloudstatus: ["public service incidents", "cloud outages", "RPKI", "RDAP"],
-	gcloud: ["Google Cloud", "GCP"],
-	github: ["pull requests", "GitHub PRs"],
-	gitlab: ["GitLab issues"],
-	salesforce: ["Salesforce opportunities", "CRM", "SOQL"],
+	ansible: ["playbook syntax", "Ansible module", "sample playbook"],
 	"asm-migration": ["BIG-IP ASM", "ASM policy"],
-	terraform: ["Terraform plan", "HCL"],
+	aws: ["EC2 instances", "AWS VPCs", "Amazon Web Services"],
+	azure: ["resource groups", "Azure subscriptions"],
+	brand: ["F5 branding", "F5 brand", "visual identity", "brand guidelines", "brand standards"],
+	cloudstatus: [
+		"public service incidents",
+		"cloud outages",
+		"public cloud providers",
+		"public cloud outages",
+		"RPKI",
+		"RDAP",
+	],
+	"docs-pipeline": [
+		"docs site",
+		"documentation preview",
+		"local preview",
+		"Starlight preview",
+		"preview of our Starlight docs",
+	],
+	"docs-tools": ["review MDX", "MDX page", "MDX links", "MDX file", "broken internal links"],
+	firecrawl: ["public page as Markdown", "clean Markdown", "web scraping"],
+	gcloud: ["Google Cloud", "Google Cloud projects", "GCP"],
+	ghostty: ["Ghostty terminal"],
+	github: ["pull requests", "GitHub PRs", "GitHub issues", "GitHub checks"],
+	gitlab: ["GitLab issues", "merge requests"],
+	herdr: ["terminal multiplexer", "workspaces and panes"],
+	kvm: ["host on KVM", "libvirt", "QEMU"],
+	meddpicc: ["economic buyer", "mutual action plan", "deal qualification", "sales qualification"],
+	"osint-framework": ["OSINT catalog", "OSINT Framework", "public web-archive documentation"],
+	platform: ["provider-neutral platform integration", "platform integration", "provider-neutral Secure Mesh Site"],
+	"sales-engineer": ["F5 demo", "demo presentation", "customer demo", "demo speaker notes"],
+	salesforce: ["Salesforce opportunities", "CRM", "SOQL", "customer relationship management"],
+	terraform: ["Terraform plan", "HCL", "infrastructure plan"],
+	xorg: ["Xorg display", "X11 displays"],
+	zoom: ["Zoom Workplace", "Zoom meeting"],
 };
+
 const genericKeywords = new Set([
 	"api",
 	"automation",
 	"browser",
 	"cloud",
+	"content",
+	"git",
+	"issues",
+	"presentation",
+	"meeting",
+	"markdown",
+	"workflow",
+	"secure-mesh-site",
+	"customer-edge",
+	"reconnaissance",
+	"terraform",
+	"xorg",
+	"herdr",
 	"cli",
 	"configuration",
 	"demo",
@@ -118,7 +154,21 @@ export async function loadPluginClassifications(
 	]);
 	const usableRoots = new Map<string, XcshPluginRoot>();
 	for (const root of roots) {
-		if (!usableRoots.has(root.id)) usableRoots.set(root.id, root);
+		if (usableRoots.has(root.id)) continue;
+		// The discovery cache can lag registry changes made by another process.
+		if (
+			root.scope !== "local" &&
+			!installed.some(
+				summary =>
+					summary.id === root.id &&
+					summary.scope === root.scope &&
+					!summary.shadowedBy &&
+					summary.effectiveEnabled &&
+					summary.entries.some(entry => entry.installPath === root.path && entry.version === root.version),
+			)
+		)
+			continue;
+		usableRoots.set(root.id, root);
 	}
 	const candidates = new Map<string, CapabilityCandidate>();
 	const lifecycles = new Map<string, MarketplacePluginLifecycle>();
@@ -190,6 +240,10 @@ export async function loadPluginClassifications(
 				revision: root.version,
 			},
 		};
+		current.plugin = {
+			...current.plugin!,
+			revision: JSON.stringify([current.plugin?.revision, root.path, root.version]),
+		};
 		candidates.set(root.id, current);
 		// Read readiness from the selected install. The catalog may already advertise a newer release.
 		const manifest = await Bun.file(path.join(root.path, ".xcsh-plugin", "plugin.json"))
@@ -228,7 +282,7 @@ export async function loadPluginClassifications(
 				id: `${current.id}:${entry.id}`,
 				intent: entry.intent,
 				examples: entry.examples,
-				anchors: [...current.anchors, reference.name],
+				anchors: [...current.anchors, entry.capability.name, reference.name],
 				capability: resolved,
 			});
 		}

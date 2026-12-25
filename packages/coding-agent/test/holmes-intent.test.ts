@@ -192,6 +192,8 @@ test("requires review before a model can change an XC resource", async () => {
 			const content: AssistantMessage["content"] = [];
 			if (context.systemPrompt?.startsWith("Classify the question.")) {
 				content.push({ type: "text", text: '{"recipe":"ordinary"}' });
+			} else if (context.systemPrompt?.startsWith("Select registered capabilities")) {
+				content.push({ type: "text", text: '{"operations":[]}' });
 			} else if (next) {
 				content.push({ type: "toolCall", id: crypto.randomUUID(), name: "xcsh_api", arguments: next });
 				next = undefined;
@@ -1474,7 +1476,7 @@ test("shared session routes an ordinary installed capability on the committed ut
 						{
 							type: "text",
 							text: JSON.stringify({
-								operations: [{ id: "native:bash", evidence: question }],
+								operations: [{ clause: 1, id: "native:bash", evidence: question }],
 							}),
 						},
 					]),
