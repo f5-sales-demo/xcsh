@@ -6837,6 +6837,16 @@ export class AgentSession {
 				});
 			} else if (evidenceOnly || holmes?.isCurrent()) {
 				this.#toolChoiceQueue.pushOnce("none", { label: directive });
+			} else if (
+				capabilityRoute?.directTool &&
+				!options?.toolChoice &&
+				!options?.serverTools?.length &&
+				this.model?.compat?.supportsToolChoice !== false &&
+				!this.#toolChoiceQueue.inspect().length
+			) {
+				const choice = buildNamedToolChoice(capabilityRoute.directTool, this.model);
+				if (choice && typeof choice !== "string")
+					this.#toolChoiceQueue.pushSequence([choice, "none"], { label: directive });
 			}
 
 			const clarification = holmes?.plan.missing === "namespace" ? holmes.plan : undefined;
@@ -7288,7 +7298,9 @@ export class AgentSession {
 		utility: Model,
 		pending: PendingCapabilityChoice | undefined,
 		signal?: AbortSignal,
-	): Promise<{ isCurrent: () => boolean; hints?: CapabilityReference[]; message?: string } | undefined> {
+	): Promise<
+		{ isCurrent: () => boolean; hints?: CapabilityReference[]; message?: string; directTool?: string } | undefined
+	> {
 		const sessionId = this.sessionId;
 		const cwd = this.sessionManager.getCwd();
 		const execution = captureXcshToolExecution(this.settings);
@@ -7302,11 +7314,9 @@ export class AgentSession {
 			this.sessionManager.getCwd() === cwd &&
 			isUnchangedConsoleExecution(this.settings, execution) &&
 			isDeepStrictEqual(captureNextContextExecution(this.settings), execution);
-		const isCurrent = () =>
-			isScopeCurrent() &&
-			this.#activeModelFamily() === family &&
-			this.#toolSelectionRevision === toolsRevision &&
-			getXcshPluginCacheGeneration() === pluginsRevision;
+		const isRoutingContextCurrent = () =>
+			isScopeCurrent() && this.#activeModelFamily() === family && getXcshPluginCacheGeneration() === pluginsRevision;
+		const isCurrent = () => isRoutingContextCurrent() && this.#toolSelectionRevision === toolsRevision;
 		const trace = (stage: string, reason: string, details?: Record<string, unknown>) =>
 			recordRoutingBenchmark(
 				{ type: "capability_routing", turn: userTimestamp, stage, reason, ...details },
@@ -7582,11 +7592,15 @@ export class AgentSession {
 			return;
 		}
 		trace("lifecycle", "ready", { ids: selected.map(candidate => candidate.id) });
+		const routedTools = new Map(
+			hints.filter(hint => hint.kind === "tool").map(hint => [hint.name, this.#toolRegistry.get(hint.name)]),
+		);
 		const isDispatchCurrent = () => {
-			if (!isCurrent()) return false;
+			// Selecting the committed answer tier can rebuild the tool set.
+			if (!isRoutingContextCurrent()) return false;
 			const activeTools = new Set(this.getActiveToolNames());
 			return (
-				hints.every(hint => hint.kind !== "tool" || activeTools.has(hint.name)) &&
+				[...routedTools].every(([name, tool]) => activeTools.has(name) && this.#toolRegistry.get(name) === tool) &&
 				selected.every(candidate => {
 					if (!candidate.plugin || !candidate.capability) return true;
 					const root = catalog?.roots.get(`${candidate.plugin.name}@${candidate.plugin.marketplace}`);
@@ -7599,8 +7613,13 @@ export class AgentSession {
 				})
 			);
 		};
-		trace("effect", "route-prepared", { ids: selected.map(candidate => candidate.id) });
-		return { isCurrent: isDispatchCurrent, hints };
+		const onlyNative = selected.length === 1 && request.clauses.length === 1 ? selected[0]?.nativeTool : undefined;
+		const namedFile = /(?:^|[\s`"'])(?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)+(?=$|[\s`"'?.,])/u.test(
+			request.clauses[0]?.positive ?? "",
+		);
+		const directTool = onlyNative === "calc" || (onlyNative === "read" && namedFile) ? onlyNative : undefined;
+		trace("effect", "route-prepared", { ids: selected.map(candidate => candidate.id), directTool });
+		return { isCurrent: isDispatchCurrent, hints, directTool };
 	}
 
 	async #prepareHolmesIntent(

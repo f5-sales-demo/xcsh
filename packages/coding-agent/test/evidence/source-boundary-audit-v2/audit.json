@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "dd1a5b97d208173320f9b53564b48c5ab0f5fad8",
+  "revision": "678aa7aabbed6122ff1903c64a7c916a3c64e6bf",
   "fingerprint": "4c554be1aa24bab7900497aa47327ec0deac4f8ea7b63e726660545f142cd4e2",
   "counts": {
     "total": 291,
@@ -15551,6 +15551,7 @@
         "packages/coding-agent/test/bash-result-preview.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
         "packages/coding-agent/test/browser/chat-handler.configure.test.ts",
+        "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/certificate-repair.test.ts",
         "packages/coding-agent/test/chat-handler-slash-commands.test.ts",
         "packages/coding-agent/test/chat-handler-web-search.test.ts",
@@ -19074,6 +19075,7 @@
         "packages/coding-agent/test/browser/resolver.test.ts",
         "packages/coding-agent/test/browser/selector.test.ts",
         "packages/coding-agent/test/browser/stealth-bundle.test.ts",
+        "packages/coding-agent/test/capability-classification.test.ts",
         "packages/coding-agent/test/catalog-workflow-runner-embedded.test.ts",
         "packages/coding-agent/test/certificate-repair.test.ts",
         "packages/coding-agent/test/chat-handler-context-paths.test.ts",

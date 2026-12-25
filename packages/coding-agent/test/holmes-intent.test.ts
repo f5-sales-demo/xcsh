@@ -1502,6 +1502,76 @@ test("shared session routes an ordinary installed capability on the committed ut
 	}
 });
 
+test.each([
+	{
+		tool: "read",
+		question: "What are the contents of the file routing-fixture.txt?",
+		args: { path: "routing-fixture.txt" },
+		result: "route-fixture-content",
+	},
+	{
+		tool: "calc",
+		question: "Calculate the difference between 1603 and 341.",
+		args: { calculations: [{ expression: "1603 - 341", prefix: "", suffix: "" }] },
+		result: "1262",
+	},
+])(
+	"a grounded $tool route dispatches only its matched tool before answering",
+	async ({ tool, question, args, result }) => {
+		const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, [tool, "find"]);
+		try {
+			const { session, manager } = fixture;
+			if (tool === "read") await Bun.write(join(manager.getCwd(), "routing-fixture.txt"), result);
+			const calls: string[] = [];
+			const unsubscribe = session.subscribe(event => {
+				if (event.type === "tool_execution_start") calls.push(event.toolName);
+			});
+			session.agent.streamFn = (model, context, options) => {
+				if (context.systemPrompt?.includes("Select registered capabilities")) {
+					return fixtureStream(
+						fixtureReply(model, [
+							{
+								type: "text",
+								text: JSON.stringify({
+									operations: [{ clause: "1", id: `native:${tool}`, evidence: question }],
+								}),
+							},
+						]),
+					);
+				}
+				if (!context.messages.some(message => message.role === "toolResult")) {
+					expect(options?.toolChoice).toEqual({ type: "function", name: tool });
+					return fixtureStream(
+						fixtureReply(
+							model,
+							[
+								{
+									type: "toolCall",
+									id: "call_routing_read",
+									name: tool,
+									arguments: args,
+								},
+							],
+							"toolUse",
+						),
+					);
+				}
+				expect(options?.toolChoice).toBe("none");
+				expect(JSON.stringify(context.messages)).toContain(result);
+				return fixtureStream(fixtureReply(model, [{ type: "text", text: "Operation complete." }]));
+			};
+			try {
+				await session.prompt(question);
+				expect(calls).toEqual([tool]);
+			} finally {
+				unsubscribe();
+			}
+		} finally {
+			await fixture.close();
+		}
+	},
+);
+
 test("context usage deduplicates shared answer assignments and follows Plan Mode", async () => {
 	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false);
 	try {
