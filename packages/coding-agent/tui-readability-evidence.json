@@ -382,14 +382,14 @@
       "b4071fa8"
     ],
     "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts": [
-      "75d22981",
-      "3fb9bbe3",
-      "a7e4bc1d",
-      "87964c8a",
-      "fdceebc0",
-      "cab63210",
-      "26621763",
-      "43c75f6e"
+      "a03834a0",
+      "20c99567",
+      "d268f84d",
+      "509a3e05",
+      "ba3f2dc9",
+      "13c1c218",
+      "d76da2c9",
+      "d839f1b6"
     ],
     "packages/coding-agent/src/modes/components/question-transcript.ts": [
       "60c5331e",
@@ -1919,31 +1919,31 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1448,
+      "line": 1458,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1454,
+      "line": 1464,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1477,
+      "line": 1482,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1502,
+      "line": 1507,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/plugins/plugin-dashboard.ts",
-      "line": 1508,
+      "line": 1513,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },

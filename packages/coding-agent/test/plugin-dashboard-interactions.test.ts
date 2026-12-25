@@ -276,6 +276,26 @@ describe("PluginDashboard interaction contract", () => {
 		expect(text(dashboard)).toContain("xorg@catalog@1.0.1 → zoom@catalog@1.0.1");
 	});
 
+	it("keeps recommended install and cancel visible while paging a large review", () => {
+		const items = Array.from({ length: 12 }, (_, index) =>
+			plugin({ id: `fixture-${index}@catalog`, name: `fixture-${index}`, recommended: true }),
+		);
+		const dashboard = create(items, "recommended", {}, 18);
+		dashboard.handleInput("\x1b[A");
+		dashboard.handleInput("\r");
+		const first = text(dashboard, 48);
+		expect(first).toContain("Install 12 plugins in user scope");
+		expect(first).toContain("Enter: Install");
+		expect(first).toContain("Esc: back");
+		expect(first).not.toContain("plugins:recommended:plugin:");
+		const initialPage = first.match(/PgUp\/PgDn: details (\d+)–/)!;
+		expect(initialPage[1]).toBe("1");
+		dashboard.handleInput("\x1b[6~");
+		const second = text(dashboard, 48);
+		expect(second).toContain("Install 12 plugins in user scope");
+		expect(Number(second.match(/PgUp\/PgDn: details (\d+)–/)![1])).toBeGreaterThan(1);
+	});
+
 	it("retries a Firecrawl outage without entering setup", async () => {
 		const firecrawl = plugin({
 			id: "firecrawl@catalog",

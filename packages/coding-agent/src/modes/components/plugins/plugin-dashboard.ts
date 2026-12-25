@@ -668,6 +668,7 @@ export class PluginDashboard extends Container {
 	}
 
 	#openDetails(): void {
+		this.#detailsPager.reset();
 		if (this.#browseFocus === "recommended") {
 			this.#view = "bulk-review";
 			this.#actionIndex = 0;
@@ -676,7 +677,6 @@ export class PluginDashboard extends Container {
 		if (!this.#selectedPlugin()) return;
 		this.#view = "details";
 		this.#actionIndex = 0;
-		this.#detailsPager.reset();
 		this.#feedback = undefined;
 	}
 
@@ -1445,6 +1445,16 @@ export class PluginDashboard extends Container {
 			const recommended = this.#state.allPlugins.filter(item => item.recommended && !item.installed);
 			const review = this.#reviewBulk(recommended);
 			const action = `Install ${recommended.length} plugins in user scope`;
+			const changes = review.changes.map(change => {
+				const field = change.field.replace(/^plugin:marketplace:(.*):catalog$/, "$1");
+				return `${field}: ${change.before} → ${change.after}`;
+			});
+			const feedbackRows = feedback ? wrapTextWithAnsi(feedback, inner).length : 0;
+			const page = this.#detailsPager.render(
+				[...changes, review.consequence],
+				inner,
+				Math.max(1, rows - 10 - feedbackRows),
+			);
 			return selectorFrame(
 				width,
 				rows,
@@ -1452,13 +1462,8 @@ export class PluginDashboard extends Container {
 				"",
 				[],
 				[selectorRow([action], [inner - 2], true)],
-				[
-					`Target: ${review.identity}`,
-					...review.changes.map(change => `${change.field}: ${change.before} → ${change.after}`),
-					review.consequence,
-					...(feedback ? [feedback] : []),
-				],
-				["Esc: back"],
+				[...(feedback ? [feedback] : []), ...page],
+				["Enter: Install", ...this.#detailsPager.pagingHint("PgUp/PgDn"), "Esc: back"],
 				{ selectedBodyIndex: 0 },
 			);
 		}
@@ -1615,7 +1620,7 @@ export class PluginDashboard extends Container {
 					(this.#actionIndex + (matchesSelectorKey(data, "up") ? -1 : 1) + actionCount) % actionCount;
 			this.#detailsPager.reset();
 			this.#requestRender();
-		} else if (this.#view === "details" && this.#detailsPager.handleInput(data)) {
+		} else if (this.#detailsPager.handleInput(data)) {
 			this.#requestRender();
 		} else if (matchesSelectorKey(data, "confirm")) {
 			if (this.#operationInFlight) return;
