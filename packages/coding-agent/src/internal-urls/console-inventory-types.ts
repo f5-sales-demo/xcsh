@@ -30,3 +30,10 @@ export interface ConsoleInventoryRoute {
 	reader?: ConsoleInventoryReader;
 	unavailable?: string;
 }
+
+export interface InventoryNavigationNode {
+	segment: string;
+	label: string;
+	routeId?: string;
+	children?: InventoryNavigationNode[];
+}

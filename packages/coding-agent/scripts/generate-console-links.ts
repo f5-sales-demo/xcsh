@@ -11,6 +11,7 @@ import type {
 import { type ConsoleSearchIndex, normalizeConsoleTerm as normalize } from "../src/internal-urls/console-link-types";
 
 import { projectConsoleInventory } from "./project-console-inventory";
+import { projectConsoleInventoryNavigation } from "./project-console-inventory-navigation";
 
 const revision = "2e1e17907df2644d21cc9543cf1f8b8698a0c689";
 const release = "catalog-v1.1.0";
@@ -42,6 +43,7 @@ type Route = {
 	workspace: string | null;
 	kinds: string[];
 	labels: string[];
+	assertions: { file: string; field: string }[];
 	page_types: string[];
 	object_view: boolean;
 	bindings: {
@@ -60,6 +62,8 @@ type Catalog = {
 	controls: {
 		id: string;
 		label: string;
+		type: string;
+		menu_path?: string[];
 		workspace: string | null;
 		modes: ConsoleAccess[];
 		destinations: Partial<Record<ConsoleAccess, string | null>>;
@@ -348,15 +352,14 @@ async function emit(name: string, value: unknown) {
 }
 
 await emit("links", projection);
-await emit(
-	"inventory",
-	projectConsoleInventory(
-		catalog,
-		projection,
-		[...mappings.values()],
-		Object.values(API_CATALOG_DATA).flatMap(category => category.operations),
-	),
+const inventory = projectConsoleInventory(
+	catalog,
+	projection,
+	[...mappings.values()],
+	Object.values(API_CATALOG_DATA).flatMap(category => category.operations),
 );
+await emit("inventory", inventory);
+await emit("inventory-navigation", projectConsoleInventoryNavigation(catalog, inventory));
 await emit("navigation", buildSearchIndex(navigation));
 await emit("search-metadata", buildSearchIndex(extra));
 await emit(

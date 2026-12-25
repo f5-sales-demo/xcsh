@@ -3428,17 +3428,25 @@
         "kind": "command"
       },
       "status": "in-progress",
-      "adapter": "Direct namespace-scoped HTTP load balancer inventory.",
-      "reviewPolicy": "Read-only XC GETs require one authorized namespace. Column choices change local display.",
+      "adapter": "Browse Console list destinations through a searchable wizard or complete a typed command path.",
+      "reviewPolicy": "Browsing uses the local catalog. Selecting a destination runs the existing scoped, read-only inventory.",
       "states": [
-        "collection",
-        "partial coverage",
+        "workspace",
+        "menu",
+        "destination",
+        "rows unavailable",
         "verified empty",
-        "cancelled"
+        "namespace override",
+        "back",
+        "cancelled",
+        "columns",
+        "details"
       ],
       "tests": [
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
-        "packages/coding-agent/test/holmes-intent.test.ts"
+        "packages/coding-agent/test/holmes-intent.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
+        "packages/coding-agent/scripts/context-namespace-uat.ts"
       ],
       "persistence": [
         "Projected rows and column selections stay in their branch-scoped transcript card."
@@ -3458,17 +3466,25 @@
         "parent": "/inventory"
       },
       "status": "in-progress",
-      "adapter": "Accept a namespace and page size or open columns and full values.",
-      "reviewPolicy": "Read-only XC GETs require one authorized namespace. Column choices change local display.",
+      "adapter": "Browse Console list destinations through a searchable wizard or complete a typed command path.",
+      "reviewPolicy": "Browsing uses the local catalog. Selecting a destination runs the existing scoped, read-only inventory.",
       "states": [
-        "namespace",
-        "page size",
+        "workspace",
+        "menu",
+        "destination",
+        "rows unavailable",
+        "verified empty",
+        "namespace override",
+        "back",
+        "cancelled",
         "columns",
         "details"
       ],
       "tests": [
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
-        "packages/coding-agent/test/holmes-intent.test.ts"
+        "packages/coding-agent/test/holmes-intent.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
+        "packages/coding-agent/scripts/context-namespace-uat.ts"
       ],
       "persistence": [
         "Projected rows and column selections stay in their branch-scoped transcript card."
@@ -16714,23 +16730,58 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/slash-commands/inventory-navigation.ts",
+        "source": "packages/coding-agent/src/slash-commands/inventory-navigation.ts",
+        "kind": "integration"
+      },
+      "status": "in-progress",
+      "adapter": "Pinned Console list tree, path parsing, and argument completions.",
+      "reviewPolicy": "Browsing reads embedded catalog data.",
+      "states": [
+        "workspace",
+        "menu",
+        "destination",
+        "namespace flags",
+        "rows unavailable"
+      ],
+      "tests": [
+        "packages/coding-agent/test/inventory-navigation.test.ts",
+        "packages/coding-agent/scripts/context-namespace-uat.ts"
+      ],
+      "persistence": [
+        "Completion uses the active context without storing changes."
+      ],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": []
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/slash-commands/inventory.ts",
         "source": "packages/coding-agent/src/slash-commands/inventory.ts",
         "kind": "integration"
       },
       "status": "in-progress",
-      "adapter": "Connect the command and card controls to the scoped session inventory.",
-      "reviewPolicy": "Read-only XC GETs require one authorized namespace. Column choices change local display.",
+      "adapter": "Browse Console list destinations through a searchable wizard or complete a typed command path.",
+      "reviewPolicy": "Browsing uses the local catalog. Selecting a destination runs the existing scoped, read-only inventory.",
       "states": [
-        "list",
-        "picker",
-        "full values",
-        "paging",
-        "context changed"
+        "workspace",
+        "menu",
+        "destination",
+        "rows unavailable",
+        "verified empty",
+        "namespace override",
+        "back",
+        "cancelled",
+        "columns",
+        "details"
       ],
       "tests": [
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
-        "packages/coding-agent/test/holmes-intent.test.ts"
+        "packages/coding-agent/test/holmes-intent.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
+        "packages/coding-agent/scripts/context-namespace-uat.ts"
       ],
       "persistence": [
         "Projected rows and column selections stay in their branch-scoped transcript card."

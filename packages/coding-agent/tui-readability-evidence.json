@@ -832,14 +832,14 @@
       "4569a1cd"
     ],
     "packages/tui/src/components/editor.ts": [
-      "0793e3d7",
-      "151a9d90",
-      "76244bb3",
-      "794a0d69",
-      "342f6c8c",
-      "91fa59ff",
-      "d703e7c4",
-      "9acff3e1"
+      "ebdea539",
+      "281fbc29",
+      "a308fbe6",
+      "9529a39c",
+      "cd950642",
+      "02df6a04",
+      "cb3ca7db",
+      "a2b886de"
     ],
     "packages/tui/src/components/image.ts": [
       "8498f9bc",
@@ -862,14 +862,14 @@
       "fab0779d"
     ],
     "packages/tui/src/components/select-list.ts": [
-      "7bed3672",
-      "2490ce9e",
-      "ec5e6f8c",
-      "4ceaf62f",
-      "1ea9648d",
-      "580cf015",
-      "d3eec0c8",
-      "2b1ac944"
+      "83673445",
+      "c8de2726",
+      "b760e488",
+      "6a8f5fec",
+      "a9a9bdce",
+      "84fa92d4",
+      "15ae9fb8",
+      "dca3a07f"
     ],
     "packages/tui/src/components/settings-list.ts": [
       "b4d22b65",
@@ -3161,37 +3161,37 @@
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 844,
+      "line": 845,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 933,
+      "line": 934,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 976,
+      "line": 977,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 994,
+      "line": 995,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 1060,
+      "line": 1071,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/editor.ts",
-      "line": 3118,
+      "line": 3130,
       "sink": "SelectList",
       "entry": "tui-core-compact"
     },
@@ -3215,43 +3215,43 @@
     },
     {
       "file": "packages/tui/src/components/select-list.ts",
-      "line": 221,
+      "line": 223,
       "sink": "truncateToWidth",
       "entry": "shared-select-list"
     },
     {
       "file": "packages/tui/src/components/select-list.ts",
-      "line": 284,
+      "line": 286,
       "sink": "truncateToWidth",
       "entry": "shared-select-list"
     },
     {
       "file": "packages/tui/src/components/select-list.ts",
-      "line": 289,
+      "line": 291,
       "sink": "truncateToWidth",
       "entry": "shared-select-list"
     },
     {
       "file": "packages/tui/src/components/select-list.ts",
-      "line": 400,
+      "line": 402,
       "sink": "truncateToWidth",
       "entry": "shared-select-list"
     },
     {
       "file": "packages/tui/src/components/select-list.ts",
-      "line": 432,
-      "sink": "truncateToWidth",
-      "entry": "shared-select-list"
-    },
-    {
-      "file": "packages/tui/src/components/select-list.ts",
-      "line": 502,
+      "line": 434,
       "sink": "truncateToWidth",
       "entry": "shared-select-list"
     },
     {
       "file": "packages/tui/src/components/select-list.ts",
       "line": 504,
+      "sink": "truncateToWidth",
+      "entry": "shared-select-list"
+    },
+    {
+      "file": "packages/tui/src/components/select-list.ts",
+      "line": 506,
       "sink": "truncateToWidth",
       "entry": "shared-select-list"
     },

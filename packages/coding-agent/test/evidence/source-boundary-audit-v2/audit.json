@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "1a42030812c165f1c1ac0f8b5ab6762d0ba7e01c",
-  "fingerprint": "fdf4a7f0abe8bea30893a61a703b29d694bb3197bfa3760200114d1ac5426a13",
+  "revision": "993b2ad62c17acf23831ca4c69bb78d4416b3a21",
+  "fingerprint": "db7fc70dc31c072ad05d9fe9d3582a1bee4d263664e5d53f83f0abfc578ebbea",
   "counts": {
-    "total": 291,
+    "total": 292,
     "components": 129,
-    "integrations": 162
+    "integrations": 163
   },
   "audits": [
     {
@@ -568,6 +568,7 @@
         "packages/coding-agent/test/internal-urls/terraform-put-operation.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
         "packages/coding-agent/test/linux-self-update.test.ts",
         "packages/coding-agent/test/litellm-audit.test.ts",
@@ -1872,6 +1873,7 @@
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.plugin.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/main-interactive-input.test.ts",
@@ -2391,6 +2393,7 @@
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.plugin.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/kiro-startup.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
@@ -2714,6 +2717,7 @@
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.plugin.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/main-interactive-input.test.ts",
@@ -2854,7 +2858,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "extensions",
-      "sha256": "9912ee8b30030c2345cba8d71ebb39abf0e0d316c2fe8f85f9aea29ff104d8a4",
+      "sha256": "40c6f2b9804d6419214accbd9919b65d50e5709cebd320cf0ea3298ebbe372c7",
       "exports": [
         "BUILTIN_SLASH_COMMANDS",
         "FileSlashCommand",
@@ -2879,6 +2883,7 @@
         "packages/coding-agent/test/context-completion.test.ts",
         "packages/coding-agent/test/input-controller-background.test.ts",
         "packages/coding-agent/test/interactive-mode-lsp-startup.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/marketplace/slash-install-parser.test.ts",
@@ -5576,6 +5581,7 @@
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.plugin.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
         "packages/coding-agent/test/kiro-startup.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
@@ -7183,6 +7189,7 @@
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.plugin.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/main-interactive-input.test.ts",
@@ -8662,6 +8669,7 @@
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.plugin.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/main-interactive-input.test.ts",
@@ -9946,6 +9954,7 @@
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol-console.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/litellm-audit.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/manager.int.test.ts",
@@ -10173,7 +10182,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "5203daff1b5ca153534f3bc2e53a686cc4657f8e65f10a1be141e51083792196",
+      "sha256": "368a3a7a27a356e5ee222bc0536940cf55bfc2ab12b455c6c7c912b715dd8a46",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -10207,6 +10216,7 @@
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
         "packages/coding-agent/test/interactive-mode-status.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/media-message-component.test.ts",
         "packages/coding-agent/test/modes/controllers/btw-controller.test.ts",
@@ -10498,6 +10508,7 @@
         "packages/coding-agent/test/internal-urls/console-links.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/marketplace/cache.test.ts",
         "packages/coding-agent/test/marketplace/discovery.test.ts",
@@ -11316,6 +11327,7 @@
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.plugin.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/main-interactive-input.test.ts",
@@ -12234,7 +12246,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "b24fdee399f202b392b067e64e1b3dc2937976e17ba6ff506c79b2a38a90f1f8",
+      "sha256": "5441b01840ea94e4ef6ba8da5384a1c7204fae9c7f0893f70d50d69c679d8cbd",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -12333,6 +12345,7 @@
         "packages/coding-agent/test/internal-urls/fleet-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/plugin-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol-console.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/marketplace/project-scope.test.ts",
@@ -12438,11 +12451,31 @@
       "classification": "packages/coding-agent/src/slash-commands/fast-command.ts is individually classified as reviewed-mutation-adapter in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/slash-commands/inventory-navigation.ts",
+      "kind": "integration",
+      "ownership": "runtime-lifecycle",
+      "domain": "core",
+      "sha256": "c512efc2f955a370f8aa04b55931e0cf50b17ee5526dfb90b21f6bc684bca3dc",
+      "exports": [
+        "completeInventoryArguments",
+        "findInventoryPath",
+        "inventoryNavigation",
+        "inventoryRowsUnavailable",
+        "parseInventoryPath"
+      ],
+      "interactionSignals": [],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/inventory-navigation.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/slash-commands/inventory-navigation.ts is individually classified as runtime-lifecycle in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/slash-commands/inventory.ts",
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "5bb18d99f15c38bbce135e649eb1f7ccc40565e581619cacebb261f8f4384f8a",
+      "sha256": "f30a09f2f0124f5c53622392d39b50e70cb6d1bb2602bfa90407d15a683a335e",
       "exports": [
         "handleInventoryCommand"
       ],
@@ -12462,6 +12495,7 @@
         "packages/coding-agent/test/internal-urls/api-spec-network-allowlist.test.ts",
         "packages/coding-agent/test/internal-urls/console-links.test.ts",
         "packages/coding-agent/test/internal-urls/documentation-resolve.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/login-model.test.ts",
         "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
         "packages/coding-agent/test/model-selector-registry-integration.test.ts",
@@ -12685,6 +12719,7 @@
         "packages/coding-agent/test/internal-urls/terraform-reference-index.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/login-model.test.ts",
@@ -13819,6 +13854,7 @@
         "packages/coding-agent/test/internal-urls/terraform-documentation.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/kiro-startup.test.ts",
         "packages/coding-agent/test/litellm-audit.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
@@ -14443,6 +14479,7 @@
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/keybindings-display.test.ts",
         "packages/coding-agent/test/kiro-startup.test.ts",
         "packages/coding-agent/test/linux-self-update.test.ts",
@@ -17365,7 +17402,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "reports",
-      "sha256": "4755738b18ba743103d779b56d8103eaada3d25578cfa55c2a4c053f0537f095",
+      "sha256": "d1e1e4414841e63a9587ffcad5c18ff16e8a3ff54f679cce161c6e3fc284287a",
       "exports": [
         "AutocompleteItem",
         "AutocompleteProvider",
@@ -17642,7 +17679,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "0793e3d7151a9d9076244bb3794a0d69342f6c8c91fa59ffd703e7c49acff3e1",
+      "sha256": "ebdea539281fbc29a308fbe69529a39ccd95064202df6a04cb3ca7dba2b886de",
       "exports": [
         "Editor",
         "EditorElement",
@@ -17653,6 +17690,7 @@
       "interactionSignals": [
         "render",
         "keyboard-input",
+        "selection-callback",
         "async-progress",
         "terminal-control"
       ],
@@ -18558,7 +18596,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "7bed36722490ce9eec5e6f8c4ceaf62f1ea9648d580cf015d3eec0c82b1ac944",
+      "sha256": "83673445c8de2726b760e4886a8f5feca9a9bdce84fa92d415ae9fb8dca3a07f",
       "exports": [
         "SelectItem",
         "SelectList",
@@ -18746,6 +18784,7 @@
         "packages/coding-agent/test/internal-urls/terraform-enum-index.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/linux-self-update.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
@@ -19193,6 +19232,7 @@
         "packages/coding-agent/test/internal-urls/xcsh-protocol-console.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/inventory-navigation.test.ts",
         "packages/coding-agent/test/issue-3461-repro.test.ts",
         "packages/coding-agent/test/join-patch.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
