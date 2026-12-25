@@ -14,6 +14,12 @@ on:
         required: true
         type: string
 
+
+      qualification_run_id:
+        description: "Optional successful historical Linux and Windows qualification on main"
+        required: false
+        type: string
+
       promote_latest:
         description: "Recover canonical npm latest only for the latest immutable release"
         required: false
@@ -86,6 +92,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id }}
+          PROMOTE_LATEST: ${{ inputs.promote_latest }}
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
@@ -110,6 +118,10 @@ jobs:
 
           last_attempt=$(jq -er '.run_attempt' <<<"$run")
           bash scripts/ci-qualify-release-source.sh "$REPOSITORY" "$SOURCE_RUN_ID" "$last_attempt"
+          if [[ -n "$QUALIFICATION_RUN_ID" ]]; then
+            test "$PROMOTE_LATEST" = false
+            bash scripts/ci-historical-release-qualification.sh verify "$TAG" "$SOURCE_RUN_ID" "$QUALIFICATION_RUN_ID" >/dev/null
+          fi
 
           gh api "repos/${REPOSITORY}/releases/tags/${TAG}" \
             | jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == false and .prerelease == false and .immutable == true' \
@@ -140,6 +152,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id }}
         run: |
           set -euo pipefail
           index_dir=.release-source/packages/coding-agent/src/internal-urls/.documentation-generated/terraform
@@ -154,7 +167,7 @@ jobs:
             --pattern xcsh-linux-x64 --pattern xcsh-linux-x64.provenance.json
           bun scripts/recover-prebuilt-npm-index.ts \
             "$recovery/xcsh-linux-x64" "$recovery/xcsh-linux-x64.provenance.json" \
-            .release-source/tools/terraform-documentation-release.json "$TAG_SHA" "$VERSION" "$SOURCE_RUN_ID" \
+            .release-source/tools/terraform-documentation-release.json "$TAG_SHA" "$VERSION" "${QUALIFICATION_RUN_ID:-$SOURCE_RUN_ID}" \
             "$index_dir/terraform-documentation.sqlite.gz"
 
       - name: Install immutable release dependencies

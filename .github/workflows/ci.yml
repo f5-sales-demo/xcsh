@@ -9,6 +9,14 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      historical_release_tag:
+        description: "Exact historical tag to qualify on main without publishing"
+        type: string
+        default: ""
+      historical_source_run_id:
+        description: "Original CI tag push run for the historical qualification"
+        type: string
+        default: ""
       full_native_matrix:
         description: "Qualify all native release platforms without publishing"
         type: boolean
@@ -58,7 +66,21 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && !inputs.macos_recovery_tag }}
 
 jobs:
+  historical-qualification:
+    name: Historical release qualification
+    if: >-
+      github.repository == 'f5-sales-demo/xcsh' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && (inputs.historical_release_tag != '' || inputs.historical_source_run_id != '')
+    uses: ./.github/workflows/release-qualification.yml
+    permissions:
+      actions: read # Inspect the original tag run and download its qualified artifacts.
+      contents: read # Read and check out the immutable release source.
+    with:
+      tag: ${{ inputs.historical_release_tag }}
+      source_run_id: ${{ inputs.historical_source_run_id }}
+
   toolchains:
+    if: inputs.historical_release_tag == '' && inputs.historical_source_run_id == ''
     name: Select stable build tools / Resolve selected releases
     runs-on: xcsh-socketless
     permissions:
