@@ -63,7 +63,7 @@ import {
 	submittedImageDisplaySources,
 	submittedImageSourceRecords,
 } from "./components/image-source-records";
-import { getPlanReviewContext, PlanReviewComponent } from "./components/plan-review";
+import { PlanReviewComponent } from "./components/plan-review";
 import type { PythonExecutionComponent } from "./components/python-execution";
 import {
 	modelPromptBlock,
@@ -1195,7 +1195,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		void this.#extensionUiController
 			.showHookCustom<PlanAction | undefined>(
 				(tui, _theme, _keys, done) => {
-					const context = getPlanReviewContext(this.session.messages, this.session.model);
+					const context = this.session.getContextUsage();
 					const unsubscribe = this.session.subscribe(event => {
 						if ((event.type === "plan_resolved" && event.planId === planId) || event.type === "agent_start")
 							done(undefined);

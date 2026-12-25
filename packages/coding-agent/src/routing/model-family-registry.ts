@@ -61,7 +61,6 @@ export interface ModelFamilyDefinition {
 	alternativeLabel?: string;
 	balancedEffort?: "medium" | "high";
 	retainImageHistory?: boolean;
-	checkContextCapacity?: boolean;
 }
 
 export function isCompleteFamilyReview(review: FamilyReview): review is FamilyReview & { models: FamilyModels } {

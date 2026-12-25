@@ -36,6 +36,7 @@ import {
 	getOpenAIResponsesHistoryPayload,
 	resolveCacheRetention,
 	sanitizeOpenAIResponsesHistoryItemsForReplay,
+	scopeOpenAICompactionHistory,
 } from "../utils";
 import { createAbortSourceTracker } from "../utils/abort";
 import { AssistantMessageEventStream } from "../utils/event-stream";
@@ -481,6 +482,10 @@ export function buildParams(
 	providerSessionState: OpenAIResponsesProviderSessionState | undefined,
 	resolvedBaseUrl?: string,
 ): { conversationMessages: ResponseInput; params: OpenAIResponsesSamplingParams } {
+	context = scopeOpenAICompactionHistory(context, model, options?.apiKey || getEnvApiKey(model.provider) || "", {
+		...model.headers,
+		...options?.headers,
+	});
 	const strictResponsesPairing =
 		options?.strictResponsesPairing ??
 		(isAzureOpenAIBaseUrl(model.baseUrl ?? "") || model.provider === "github-copilot");

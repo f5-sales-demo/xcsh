@@ -470,6 +470,8 @@ export type StopReason = "stop" | "length" | "toolUse" | "error" | "aborted";
 
 export interface OpenAIResponsesHistoryPayload {
 	type: "openaiResponsesHistory";
+	/** Present on compaction prefixes bound to one route and credential. */
+	compactionBinding?: string;
 	provider?: string;
 	dt?: boolean;
 	items: Array<Record<string, unknown>>;

@@ -292,30 +292,28 @@ const costSegment: StatusLineSegment = {
 	},
 };
 
+function renderContextPercentage(ctx: SegmentContext, compact: boolean, model?: string): RenderedSegment {
+	const pct = ctx.contextPercent;
+	const { bg, fg } = getContextGradientColors(pct);
+	const autoIcon = ctx.autoCompactEnabled && theme.icon.auto ? ` ${theme.icon.auto}` : "";
+	const text = compact
+		? `${Math.round(pct)}%`
+		: withIcon(theme.icon.context, `${pct.toFixed(1)}%/${formatNumber(ctx.contextWindow)}${autoIcon}`);
+	return {
+		content: model ? `${text} ${model}` : text,
+		visible: true,
+		bg: hexToBgAnsi(bg),
+		fg: hexToFgAnsi(fg),
+	};
+}
+
 const contextPctSegment: StatusLineSegment = {
 	id: "context_pct",
 	render(ctx) {
-		const pct = ctx.contextPercent;
-		const window = ctx.contextWindow;
-		const { bg, fg } = getContextGradientColors(pct);
-		const compact = ctx.options?.context_pct?.compact;
-
-		let text: string;
-		if (compact) {
-			text = `${Math.round(pct)}%`;
-		} else {
-			const autoIcon = ctx.autoCompactEnabled && theme.icon.auto ? ` ${theme.icon.auto}` : "";
-			text = `${pct.toFixed(1)}%/${formatNumber(window)}${autoIcon}`;
-		}
-
-		const content = compact ? text : withIcon(theme.icon.context, text);
-
-		return {
-			content,
-			visible: true,
-			bg: hexToBgAnsi(bg),
-			fg: hexToFgAnsi(fg),
-		};
+		return renderContextPercentage(ctx, !!ctx.options?.context_pct?.compact, ctx.contextModel);
+	},
+	truncate(_maxWidth, ctx) {
+		return renderContextPercentage(ctx, true);
 	},
 };
 

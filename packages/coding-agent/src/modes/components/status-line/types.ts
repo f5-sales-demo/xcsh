@@ -37,6 +37,7 @@ export interface SegmentContext {
 		tokensPerSecond: number | null;
 	};
 	contextPercent: number;
+	contextModel?: string;
 	contextWindow: number;
 	autoCompactEnabled: boolean;
 	subagentCount: number;

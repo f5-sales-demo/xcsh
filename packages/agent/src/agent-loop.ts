@@ -11,6 +11,7 @@ import {
 	type ToolResultMessage,
 	validateToolArguments,
 } from "@f5-sales-demo/pi-ai";
+import { isContextOverflow } from "@f5-sales-demo/pi-ai/utils/overflow";
 import { classifyRecoveryFailure, RecoveryState, raceRecoveryAbort } from "@f5-sales-demo/pi-ai/utils/recovery";
 import { logger } from "@f5-sales-demo/pi-utils";
 import { LiveSteeringChannel } from "./live-steering";
@@ -23,10 +24,27 @@ import type {
 	AgentMessage,
 	AgentTool,
 	AgentToolResult,
+	ContextCapacityPolicy,
 	PreparedAnalysis,
 	StreamFn,
 } from "./types";
 import { getToolExecutionKind } from "./types";
+
+class ContextCapacityError extends Error {
+	constructor(model: AgentLoopConfig["model"]) {
+		super(
+			`Context window exceeded for ${model.provider}/${model.id}. Shorten the input, use /compact or select a family with more context in /model.`,
+		);
+	}
+}
+
+function isServerToolEvent(event: AgentEvent): boolean {
+	return (
+		event.type === "message_update" &&
+		(event.assistantMessageEvent.type === "server_tool_start" ||
+			event.assistantMessageEvent.type === "server_tool_end")
+	);
+}
 
 function isStructuredInputReply(message: import("@f5-sales-demo/pi-ai").Message): boolean {
 	if (message.role !== "user") return false;
@@ -444,6 +462,8 @@ async function runLoop(
 			let preparedAnswer = false;
 			let proseToolRecoveryAttempted = false;
 			let singleToolResult: ToolResultMessage | undefined;
+			let capacityCompactionAttempted = false;
+			const capacityRejected: AgentLoopConfig["model"][] = [];
 
 			// Inner loop: process tool calls and steering messages
 			while (hasMoreToolCalls || pendingMessages.length > 0) {
@@ -456,6 +476,8 @@ async function runLoop(
 				// Process pending messages (inject before next assistant response)
 				if (pendingMessages.length > 0) {
 					if (pendingMessages.some(message => message.role === "user")) {
+						capacityCompactionAttempted = false;
+						capacityRejected.length = 0;
 						preparedAnswer = false;
 						proseToolRecoveryAttempted = false;
 						preparedResponse = undefined;
@@ -546,6 +568,11 @@ async function runLoop(
 					? AbortSignal.any([signal, responseController.signal])
 					: responseController.signal;
 				const responseStartIndex = currentContext.messages.length;
+				const contextCapacity = config.getContextCapacityPolicy?.();
+				let preparedRequest:
+					| Pick<Parameters<ContextCapacityPolicy["recover"]>[0], "context" | "options">
+					| undefined;
+				let contextRejected = false;
 				let message: AssistantMessage;
 				let lastCheckpoint: AssistantMessage | undefined;
 				let preparedTool: AgentTool | undefined;
@@ -623,10 +650,18 @@ async function runLoop(
 							streamFn,
 							streamingDispatch ? (partial, call) => scheduler.admit(partial, [call]) : undefined,
 							preparedAnalysis ?? (typeof answer === "object" ? answer : preparedAnswer),
+							contextCapacity &&
+								((context, options) => {
+									preparedRequest = { context, options };
+									if (!contextCapacity.fits(config.model, context, options)) {
+										throw new ContextCapacityError(config.model);
+									}
+								}),
 						);
 					}
 				} catch (error) {
 					responseController.abort();
+					contextRejected = error instanceof ContextCapacityError;
 					const prior =
 						lastCheckpoint ?? currentContext.messages.slice(responseStartIndex).find(m => m.role === "assistant");
 					message =
@@ -642,7 +677,9 @@ async function runLoop(
 								};
 					message.content = lastCheckpoint?.content ?? [];
 					message.providerPayload = lastCheckpoint?.providerPayload;
-					message.recoveryFailure = classifyRecoveryFailure(error, "connection");
+					message.recoveryFailure = contextRejected
+						? { kind: "terminal", stage: "stream", reason: message.errorMessage ?? "Context window exceeded" }
+						: classifyRecoveryFailure(error, "connection");
 					message.recoveryId = recovery.id;
 					const ownedIndex = currentContext.messages.findIndex(
 						(m, index) =>
@@ -654,14 +691,19 @@ async function runLoop(
 						recovery.canRetry(message.recoveryFailure, recovery.layerForFailure(message.recoveryFailure), signal)
 					)
 						recovery.deferOutput(message);
-					stream.push(
-						recovery.canRetry(message.recoveryFailure, recovery.layerForFailure(message.recoveryFailure), signal)
-							? {
-									type: "message_recovery",
-									message: { ...message, content: [], stopReason: "stop", errorMessage: undefined },
-								}
-							: { type: "message_end", message },
-					);
+					if (!contextRejected)
+						stream.push(
+							recovery.canRetry(
+								message.recoveryFailure,
+								recovery.layerForFailure(message.recoveryFailure),
+								signal,
+							)
+								? {
+										type: "message_recovery",
+										message: { ...message, content: [], stopReason: "stop", errorMessage: undefined },
+									}
+								: { type: "message_end", message },
+						);
 				}
 				if (toolsDisabled && !usePreparedCalls && message.content.some(block => block.type === "toolCall")) {
 					message.content = message.content.filter(block => block.type === "text");
@@ -725,6 +767,57 @@ async function runLoop(
 					}
 				}
 				const steeringMessagesFromExecution = executionResult.steeringMessages;
+
+				if (
+					contextCapacity &&
+					preparedRequest &&
+					message.stopReason === "error" &&
+					!signal?.aborted &&
+					!message.content.length &&
+					!dispatchedResults.length &&
+					contextRejected
+				) {
+					capacityRejected.push(config.model);
+					const next = await contextCapacity
+						.recover({
+							...preparedRequest,
+							options: { ...preparedRequest.options, signal },
+							model: config.model,
+							allowCompaction: !capacityCompactionAttempted,
+							rejected: capacityRejected,
+						})
+						.catch(error => {
+							if (!signal?.aborted) logger.warn("Context recovery failed", { error });
+							return undefined;
+						});
+					capacityCompactionAttempted = true;
+					if (next && !signal?.aborted) {
+						recovery?.settle();
+						recovery = undefined;
+						config.model = next.model;
+						config.reasoning = next.reasoning;
+						const isFailedMessage = (candidate: AgentMessage) =>
+							candidate.role === "assistant" &&
+							candidate.timestamp === message.timestamp &&
+							candidate.stopReason === "error" &&
+							!candidate.content.length;
+						currentContext.messages = (next.messages ?? currentContext.messages).filter(m => !isFailedMessage(m));
+						const failedIndex = newMessages.findLastIndex(isFailedMessage);
+						if (failedIndex >= 0) newMessages.splice(failedIndex, 1);
+						pendingMessages = steeringMessagesFromExecution ?? ((await config.getSteeringMessages?.()) || []);
+						recoveryToolChoice = { value: selectedToolChoice };
+						hasMoreToolCalls = true;
+						continue;
+					}
+					if (signal?.aborted) {
+						message.stopReason = "aborted";
+						message.errorMessage = "Request was aborted";
+					} else {
+						message.errorMessage = new ContextCapacityError(config.model).message;
+					}
+					stream.push({ type: "message_start", message: { ...message } });
+					stream.push({ type: "message_end", message });
+				}
 
 				if (recovery && message.stopReason === "error" && !signal?.aborted) {
 					recoveryToolChoiceServed ||= !!exactToolName(selectedToolChoice) && dispatchedResults.length > 0;
@@ -896,6 +989,7 @@ async function streamAssistantResponse(
 		call: Extract<AssistantMessage["content"][number], { type: "toolCall" }>,
 	) => void,
 	preparedAnswer: boolean | PreparedAnalysis = false,
+	checkCapacity?: (context: Context, options: AgentLoopConfig) => void,
 ): Promise<AssistantMessage> {
 	// Apply context transform if configured (AgentMessage[] → AgentMessage[])
 	let messages = context.messages;
@@ -972,6 +1066,7 @@ async function streamAssistantResponse(
 	const dynamicToolChoice = config.getToolChoice?.();
 	const selectedToolChoice = dynamicToolChoice ?? config.toolChoice;
 	if (preparedAnswer) llmContext.tools = undefined;
+	checkCapacity?.(llmContext, { ...config, signal, toolChoice: selectedToolChoice });
 	const requestNamedTool = async (
 		attemptContext: Context,
 		name: string,
@@ -995,6 +1090,7 @@ async function streamAssistantResponse(
 		// call; retry that pre-invocation failure once with the exact same choice.
 		for (let attempt = 0; attempt < 2; attempt++) {
 			const attemptContext = attempt === 0 ? llmContext : forcedToolRetryContext(llmContext, requiredToolName);
+			if (attempt > 0) checkCapacity?.(attemptContext, { ...config, signal, toolChoice: selectedToolChoice });
 			let confirmed: AssistantMessage | undefined;
 			const buffered = await requestNamedTool(
 				attemptContext,
@@ -1033,6 +1129,14 @@ async function streamAssistantResponse(
 				return buffered.message;
 			}
 			if (buffered.message.stopReason === "error") {
+				if (
+					checkCapacity &&
+					!buffered.message.content.length &&
+					isContextOverflow(buffered.message) &&
+					!buffered.events.some(isServerToolEvent)
+				) {
+					throw new ContextCapacityError(config.model);
+				}
 				if (onCompletedCall && buffered.message.interruption) {
 					context.messages.push(retainedAssistant(buffered.message));
 					stream.push(assistantEndEvent(buffered.message, config, signal));
@@ -1188,6 +1292,15 @@ async function streamAssistantResponse(
 	);
 	if (preparedAnswer) {
 		const { message, events } = await bufferAssistantResponse(response, config.model, signal);
+		if (
+			checkCapacity &&
+			message.stopReason === "error" &&
+			!message.content.length &&
+			isContextOverflow(message) &&
+			!events.some(isServerToolEvent)
+		) {
+			throw new ContextCapacityError(config.model);
+		}
 		if (localTranscriptFor) {
 			message.preparedAnswerFor = localTranscriptFor;
 			message.providerPayload = undefined;
@@ -1328,6 +1441,15 @@ async function streamAssistantResponse(
 			case "done":
 			case "error": {
 				const received = await response.result();
+				if (
+					checkCapacity &&
+					!unsafeServerToolActivity &&
+					received.stopReason === "error" &&
+					!received.content.length &&
+					isContextOverflow(received)
+				) {
+					throw new ContextCapacityError(config.model);
+				}
 				const finalMessage = !unsafeServerToolActivity && recoveryTool ? await finalizeProse(received) : received;
 				if (
 					(finalMessage.stopReason === "stop" || finalMessage.stopReason === "toolUse") &&
