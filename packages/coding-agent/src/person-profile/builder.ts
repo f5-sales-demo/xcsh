@@ -1,5 +1,5 @@
 import { mapToSupportedLocale, setLocale } from "@f5-sales-demo/pi-utils";
-import type { MachineProfileService } from "./machine-profile";
+import { MACHINE_PROFILE_FRESH_MS, type MachineProfileService } from "./machine-profile";
 import type { PersonProfileService } from "./service";
 
 interface Client {
@@ -14,6 +14,7 @@ class ProfileCoordinator {
 	#timer?: ReturnType<typeof setInterval>;
 	constructor(
 		private readonly person: PersonProfileService,
+		private readonly machine: MachineProfileService,
 		private readonly release: () => void,
 	) {}
 	start(): void {
@@ -35,7 +36,15 @@ class ProfileCoordinator {
 			if (!allowed()) controller.abort();
 		}, 25);
 		guard.unref();
-		this.#pending = this.person
+		const refreshComputer = async () => {
+			const profile = await this.person.get();
+			if (profile.configuredSources.includes("system") && allowed())
+				await this.machine.refresh(controller.signal, MACHINE_PROFILE_FRESH_MS, allowed);
+		};
+		const unavailable = () => {
+			if (!controller.signal.aborted) for (const client of this.clients) client.unavailable();
+		};
+		const person = this.person
 			.reconcileFromCollectors(controller.signal, 5 * 60000, allowed, true)
 			.then(person => {
 				if (!person || controller.signal.aborted || process.env.XCSH_LOCALE) return;
@@ -43,9 +52,9 @@ class ProfileCoordinator {
 				const locale = primary ? mapToSupportedLocale(primary) : undefined;
 				if (locale) setLocale(locale);
 			})
-			.catch(() => {
-				if (!controller.signal.aborted) for (const client of this.clients) client.unavailable();
-			})
+			.catch(unavailable);
+		this.#pending = Promise.all([person, refreshComputer().catch(unavailable)])
+			.then(() => {})
 			.finally(() => {
 				clearInterval(guard);
 				this.#pending = undefined;
@@ -80,7 +89,7 @@ export class ProfileBuilder {
 		const key = `${person.path}\u0000${machine.path}`;
 		let coordinator = coordinators.get(key);
 		if (!coordinator) {
-			coordinator = new ProfileCoordinator(person, () => coordinators.delete(key));
+			coordinator = new ProfileCoordinator(person, machine, () => coordinators.delete(key));
 			coordinators.set(key, coordinator);
 		}
 		this.#coordinator = coordinator;

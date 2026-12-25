@@ -1121,7 +1121,13 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		notifs.push({ kind: "error", message: modelRegistryError.message });
 	}
 
-	if (!isInteractive && mode !== "rpc" && mode !== "acp" && !session.modelFamily) {
+	const printInputs = initialMessage === undefined ? parsedArgs.messages : [initialMessage, ...parsedArgs.messages];
+	const localIdentityOnly =
+		!parsedArgs.requireToolCall &&
+		!initialImages?.length &&
+		printInputs.length > 0 &&
+		printInputs.every(message => session.canAnswerIdentityLocally(message));
+	if (!isInteractive && mode !== "rpc" && mode !== "acp" && !session.modelFamily && !localIdentityOnly) {
 		throw new CliUsageError(modelFallbackMessage ?? "Choose a qualified model family with --model-family.");
 	}
 

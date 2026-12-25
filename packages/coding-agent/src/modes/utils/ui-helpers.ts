@@ -28,6 +28,7 @@ import type { CompactionQueuedMessage, InteractiveModeContext } from "../../mode
 import { AI_ASSISTANT_TRANSCRIPT_TYPE } from "../../services/ai-assistant";
 import { INVENTORY_TRANSCRIPT } from "../../services/http-load-balancer-inventory";
 import { inventoryCard } from "../../session/http-load-balancer-inventory";
+import { LOCAL_IDENTITY_TRANSCRIPT } from "../../session/local-identity";
 import { type CustomMessage, SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../../session/messages";
 import { readRecaps } from "../../session/recap";
 import type { SessionContext } from "../../session/session-manager";
@@ -165,6 +166,7 @@ export class UiHelpers {
 
 					if (
 						(message.customType === AI_ASSISTANT_TRANSCRIPT_TYPE ||
+							message.customType === LOCAL_IDENTITY_TRANSCRIPT ||
 							message.customType.startsWith("async-result-")) &&
 						typeof message.content === "string"
 					) {

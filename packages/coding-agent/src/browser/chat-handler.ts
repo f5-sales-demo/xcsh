@@ -19,6 +19,7 @@ import {
 import { extractReferences } from "../references";
 import { isLiteLLMFamily, isModelFamilyId, modelFamilyProvider } from "../routing/model-families";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
+import { localIdentityAnswer } from "../session/local-identity";
 import { questionToolRecap } from "../shared-interactions/answer-recap";
 import { parseQuestionReplies } from "../shared-interactions/async-answer";
 import { isInteractionCommand } from "../shared-interactions/transport";
@@ -434,6 +435,14 @@ export class ChatHandler {
 
 	#handleSessionEvent(chat: ActiveChat, event: AgentSessionEvent): void {
 		if (chat.terminalSent) return;
+		const localAnswer = localIdentityAnswer(event);
+		if (localAnswer !== undefined) {
+			const itemId = `${chat.id}:assistant:${chat.nextItem++}`;
+			this.#server.send({ type: "chat_message_start", id: chat.id, itemId, phase: "final_answer" });
+			this.#server.send({ type: "chat_delta", id: chat.id, itemId, seq: 0, delta: localAnswer });
+			return;
+		}
+
 		if (event.type === "agent_end") {
 			this.#sendTerminal(chat, {
 				type: "chat_done",

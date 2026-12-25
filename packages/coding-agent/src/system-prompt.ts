@@ -1,5 +1,3 @@
-import { loadGpuCache } from "./person-profile/gpu";
-import personAwarenessTemplate from "./prompts/system/person-awareness.md" with { type: "text" };
 /**
  * System prompt construction and project context loading
  */
@@ -33,22 +31,6 @@ const START_FOLDER_MARKER = "%%START_FOLDER%%";
 /** Baseline registry used only when prompt construction runs without a concrete tool map. */
 const DEFAULT_SYSTEM_PROMPT_TOOL_NAMES = ["read", "bash", "python", "edit", "write"] as const;
 
-let _buildMeta: { version: string; repoSlug: string } | null = null;
-
-function getBuildMeta(): { version: string; repoSlug: string } {
-	if (_buildMeta) return _buildMeta;
-	try {
-		// eslint-disable-next-line @typescript-eslint/no-require-imports
-		const mod = require("./internal-urls/build-info.generated");
-		_buildMeta = {
-			version: mod.BUILD_INFO?.version ?? "unknown",
-			repoSlug: mod.BUILD_INFO?.repoSlug ?? "unknown",
-		};
-	} catch {
-		_buildMeta = { version: "unknown", repoSlug: "unknown" };
-	}
-	return _buildMeta;
-}
 interface AlwaysApplyRule {
 	name: string;
 	content: string;
@@ -334,36 +316,6 @@ export async function buildAgentsMdSearch(cwd: string, signal?: AbortSignal): Pr
 	};
 }
 
-function getTerminalName(): string | undefined {
-	const termProgram = Bun.env.TERM_PROGRAM;
-	const termProgramVersion = Bun.env.TERM_PROGRAM_VERSION;
-	if (termProgram) {
-		return termProgramVersion ? `${termProgram} ${termProgramVersion}` : termProgram;
-	}
-
-	if (Bun.env.WT_SESSION) return "Windows Terminal";
-
-	const term = firstNonEmpty(Bun.env.TERM, Bun.env.COLORTERM, Bun.env.TERMINAL_EMULATOR);
-	return term ?? undefined;
-}
-
-async function getEnvironmentInfo(signal?: AbortSignal): Promise<Array<{ label: string; value: string }>> {
-	const gpu = (await loadGpuCache(signal))?.gpu;
-	const cpus = os.cpus();
-	const build = getBuildMeta();
-	const entries: Array<{ label: string; value: string | undefined }> = [
-		{ label: "xcsh", value: `v${build.version} (${build.repoSlug})` },
-		{ label: "OS", value: `${os.platform()} ${os.release()}` },
-		{ label: "Distro", value: os.type() },
-		{ label: "Kernel", value: os.version() },
-		{ label: "Arch", value: os.arch() },
-		{ label: "CPU", value: `${cpus[0]?.model}` },
-		{ label: "GPU", value: gpu },
-		{ label: "Terminal", value: getTerminalName() },
-	];
-	return entries.filter((e): e is { label: string; value: string } => !!e.value);
-}
-
 /** Resolve input as file path or literal string */
 export async function resolvePromptInput(
 	input: string | undefined,
@@ -570,7 +522,6 @@ export type SystemPromptPreparationStageName =
 	| "agents_index"
 	| "skills"
 	| "plugin_summaries"
-	| "environment"
 	| "start_folder";
 
 export interface SystemPromptPreparationStage {
@@ -596,7 +547,6 @@ export interface PreparedSystemPromptInputs {
 	readonly skillWarnings: readonly SkillWarning[];
 	readonly pluginSummaries: readonly XcshPluginSummary[];
 	readonly pluginCacheGeneration: number;
-	readonly environment: ReadonlyArray<{ label: string; value: string }>;
 	readonly startFolder: StartFolder;
 	readonly stages: readonly SystemPromptPreparationStage[];
 }
@@ -635,7 +585,6 @@ export interface SystemPromptPreparationDependencies {
 	loadPluginSummaries: (
 		signal: AbortSignal,
 	) => Promise<{ summaries: XcshPluginSummary[]; cacheStatus: "completed" | "cached"; generation?: number }>;
-	getEnvironmentInfo: (signal: AbortSignal) => Promise<Array<{ label: string; value: string }>>;
 	resolveStartFolder: (signal: AbortSignal) => Promise<StartFolder>;
 }
 
@@ -667,7 +616,6 @@ export async function prepareSystemPromptInputs(
 				? Promise.resolve({ skills: [], warnings: [] })
 				: loadSkills({ ...mergedSkillsSettings, cwd: resolvedCwd, signal }),
 		loadPluginSummaries: signal => loadXcshPluginSummaries(os.homedir(), resolvedCwd, signal),
-		getEnvironmentInfo,
 		resolveStartFolder: signal => resolveStartFolderBounded(resolvedCwd, signal),
 		...dependencyOverrides,
 	};
@@ -683,7 +631,6 @@ export async function prepareSystemPromptInputs(
 		skillWarnings: SkillWarning[];
 		pluginSummaries: XcshPluginSummary[];
 		pluginCacheGeneration: number;
-		environment: Array<{ label: string; value: string }>;
 		startFolder: StartFolder;
 	} = {
 		systemPromptCustomization: null,
@@ -698,7 +645,6 @@ export async function prepareSystemPromptInputs(
 		skillWarnings: [],
 		pluginSummaries: [],
 		pluginCacheGeneration: getXcshPluginCacheGeneration(),
-		environment: [],
 		startFolder: options.startFolder ?? { kind: "plain" },
 	};
 	const stageOrder: SystemPromptPreparationStageName[] = [
@@ -709,7 +655,6 @@ export async function prepareSystemPromptInputs(
 		"agents_index",
 		"skills",
 		"plugin_summaries",
-		"environment",
 		"start_folder",
 	];
 	const stageStates = new Map<
@@ -815,13 +760,6 @@ export async function prepareSystemPromptInputs(
 			value => value.cacheStatus,
 		),
 		run(
-			"environment",
-			() => dependencies.getEnvironmentInfo(controller.signal),
-			value => {
-				values.environment = value;
-			},
-		),
-		run(
 			"start_folder",
 			() =>
 				options.startFolder !== undefined
@@ -896,7 +834,6 @@ export async function prepareSystemPromptInputs(
 		skillWarnings: Object.freeze([...values.skillWarnings]),
 		pluginSummaries: Object.freeze([...values.pluginSummaries]),
 		pluginCacheGeneration: values.pluginCacheGeneration,
-		environment: Object.freeze([...values.environment]),
 		startFolder: Object.freeze({ ...values.startFolder }),
 		stages,
 	});
@@ -1020,7 +957,6 @@ export function renderSystemPrompt(
 	const promptSources = [effectiveSystemPromptCustomization, resolvedCustomPrompt, resolvedAppendPrompt];
 	const injectedAlwaysApplyRules = dedupeAlwaysApplyRules(alwaysApplyRules, promptSources);
 
-	const environment = prepared.environment;
 	const startFolder = prepared.startFolder;
 	const data = {
 		tenantWorkspace: options.tenantWorkspace ?? false,
@@ -1035,7 +971,6 @@ export function renderSystemPrompt(
 		commandExecution: prompt.render(commandExecutionTemplate, { tools: toolNames }).trimEnd(),
 		toolInfo,
 		repeatToolDescriptions,
-		environment,
 		contextFiles,
 		agentsMdSearch,
 		skills: contextFilteredSkills,
@@ -1070,7 +1005,6 @@ export function renderSystemPrompt(
 	const workspaceBoundary = prompt.render(workspaceBoundaryTemplate, data).trimEnd();
 	const startFolderBlock = prompt.render(startFolderTemplate, data).trimEnd();
 	const deprecationGuardrails = renderDeprecationGuardrails();
-	const personAwareness = prompt.render(personAwarenessTemplate, data).trimEnd();
 	const applyMandatoryBlocks = (candidate: string): string => {
 		let result = candidate;
 		result = result.includes(WORKSPACE_BOUNDARY_MARKER)
@@ -1082,7 +1016,6 @@ export function renderSystemPrompt(
 		result = result.includes(DEPRECATION_GUARDRAILS_MARKER)
 			? result.replace(DEPRECATION_GUARDRAILS_MARKER, deprecationGuardrails)
 			: `${result}\n\n## Deprecation guardrails\n\n${deprecationGuardrails}`;
-		if (!result.includes(personAwareness)) result += `\n\n${personAwareness}`;
 		return result;
 	};
 
