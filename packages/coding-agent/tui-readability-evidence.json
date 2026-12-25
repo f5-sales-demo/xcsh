@@ -212,14 +212,14 @@
       "5bf52c56"
     ],
     "packages/coding-agent/src/modes/components/footer.ts": [
-      "76bb0370",
-      "f6bda150",
-      "7a9f0de3",
-      "81e194c3",
-      "c31433df",
-      "57cd1f7d",
-      "7a3ba378",
-      "d99903f9"
+      "30101686",
+      "f1f26cf5",
+      "9a714fc3",
+      "cc8cc023",
+      "214bf222",
+      "2a8f6240",
+      "04aab0c7",
+      "0ceb8884"
     ],
     "packages/coding-agent/src/modes/components/history-search.ts": [
       "3811cd26",
@@ -1503,7 +1503,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/footer.ts",
-      "line": 256,
+      "line": 264,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

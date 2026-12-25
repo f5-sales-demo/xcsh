@@ -184,8 +184,7 @@ export class FooterComponent implements Component {
 		} else {
 			contextPercentStr = contextPercentDisplay;
 		}
-		const contextModel = contextUsage?.limitingRoute?.model;
-		statsParts.push(width >= 100 && contextModel ? `${contextPercentStr} ${contextModel}` : contextPercentStr);
+		statsParts.push(contextPercentStr);
 
 		let statsLeft = statsParts.join(" ");
 
@@ -203,6 +202,16 @@ export class FooterComponent implements Component {
 
 		let statsLeftWidth = visibleWidth(statsLeft);
 		const rightSideWidth = visibleWidth(rightSide);
+		const minPadding = 2;
+		const contextModel = contextUsage?.limitingRoute?.model;
+		if (contextModel && contextModel !== modelName) {
+			const expanded = `${statsLeft} ${contextModel}`;
+			const expandedWidth = visibleWidth(expanded);
+			if (expandedWidth + minPadding + rightSideWidth <= width) {
+				statsLeft = expanded;
+				statsLeftWidth = expandedWidth;
+			}
+		}
 
 		// If statsLeft is too wide, truncate it
 		if (statsLeftWidth > width) {
@@ -213,7 +222,6 @@ export class FooterComponent implements Component {
 		}
 
 		// Calculate available space for padding (minimum 2 spaces between stats and model)
-		const minPadding = 2;
 		const totalNeeded = statsLeftWidth + minPadding + rightSideWidth;
 
 		let statsLine: string;
