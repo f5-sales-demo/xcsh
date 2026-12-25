@@ -398,7 +398,10 @@ def make_profile(
         "--no-title",
         "--no-memories",
         "--tools",
-        "xcsh_context,xcsh_api,bash,grep",
+        "xcsh_api"
+        if fixture.scenario in WORKSPACE_SCENARIOS
+        or (fixture.shared_profiles and fixture.scenario == "automatic-startup")
+        else "xcsh_context,xcsh_api,bash,grep",
         "--session-dir",
         str(profile / "sessions"),
     ]

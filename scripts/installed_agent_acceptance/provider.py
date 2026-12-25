@@ -104,8 +104,19 @@ def tool_arguments(fixture: Fixture, name: str) -> Json:
     return args
 
 
+def is_inventory_classifier(body: Json) -> bool:
+    """Identify the tool-free helper separately from the agent's tool surface."""
+    system = text_content({"content": body.get("system", [])})
+    return not body.get("tools") and system.startswith(
+        "Classify an xcsh user's request about the read-only "
+        "HTTP load balancer inventory."
+    )
+
+
 def response(fixture: Fixture, body: Json) -> list[tuple[str, Json]]:
     """Emit one provider turn based on already executed tools."""
+    if is_inventory_classifier(body):
+        return message_events(body["model"], text='{"action":"other"}')
     latest = max(
         (
             i
