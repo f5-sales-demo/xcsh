@@ -618,17 +618,14 @@ export class CommandController {
 		if (outcome === "missing") this.ctx.showWarning("The artifact is unavailable for desktop handoff.");
 	}
 
-	async handlePaintedLink(url: string, current?: () => boolean): Promise<void> {
+	async handlePaintedLink(url: string): Promise<void> {
 		const manager = this.ctx.sessionManager;
 		const sessionId = manager.getSessionId();
 		await reviewExternalUrlAction(this.ctx, {
 			title: "external link",
 			identity: `painted-link:${sessionId}:${url}`,
-			scope: current
-				? "External browser navigation from inventory sidebar"
-				: "External browser navigation from transcript",
-			current: () =>
-				this.ctx.sessionManager === manager && manager.getSessionId() === sessionId && (current?.() ?? true),
+			scope: "External browser navigation from transcript",
+			current: () => this.ctx.sessionManager === manager && manager.getSessionId() === sessionId,
 			resolveUrl: () => url,
 			open: link => this.openHttpUrl(link),
 		});

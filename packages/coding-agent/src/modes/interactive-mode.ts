@@ -291,7 +291,11 @@ export class InteractiveMode implements InteractiveModeContext {
 				!!target.context &&
 				target.context === this.session.getInventoryResourceScope(),
 			readResource: (target, signal) => this.session.readInventoryResource(target, signal),
-			openWeb: (url, current) => void this.#commandController.handlePaintedLink(url, current),
+			openWeb: url => void this.#commandController.handlePaintedLink(url),
+			openConsole: async url => {
+				const result = await this.#commandController.openHttpUrl(url);
+				if (!result.ok) this.showError(`Could not open Console link: ${result.error}`);
+			},
 			openDesktop: (file, reveal, current) =>
 				void this.#commandController.handleArtifactDesktop(file, reveal, current),
 			showImages: () => this.settings.get("terminal.showImages"),

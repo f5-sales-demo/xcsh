@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "308fa04c18151da8681b2aed2a9b04e448316ae1",
-  "fingerprint": "cb8e3d842089c2381a4ef61d344b845a7e3cd2b7ba650e80584dd7da1779a51a",
+  "revision": "94a40f49d686f8c53f185c5f304f4cc77fb77eb8",
+  "fingerprint": "103e311717d969d8ff9f6b775135b43ac51ffbd346ba8e5d9d74de0965e600cd",
   "counts": {
     "total": 292,
     "components": 129,
@@ -4564,7 +4564,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "014142978bd5dc94d0e98b8298ebf84b949b93332f511ecbbde1c6e5065ba40a",
+      "sha256": "16d27d03332ea53b6bc89cf23bdc171578a61179390fb6b1a50898d5d688d031",
       "exports": [
         "ArtifactReader",
         "resolveArtifactDesktop"
@@ -9300,7 +9300,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "657271e47f9bd8144aa3f2ac465091678681b9cd19a7ca3f5267fc5248039d51",
+      "sha256": "aba94d6af04c164524c4a574df0dc3ed76ed7b0cd30f4dc2b9dd15032d752b80",
       "exports": [
         "CommandController",
         "renderProviderSection",
@@ -10217,7 +10217,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "23713a9199c3a68cd30daaecc004f8ddc0672866a64dd1ebeacef220deef8838",
+      "sha256": "a7eea5e0e88f6e418f248873a86e1c1a11212d735c81ffd90630369ef4f263a6",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -15618,6 +15618,7 @@
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/agent-session-role-thinking.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/backup.test.ts",
         "packages/coding-agent/test/bash-result-preview.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",

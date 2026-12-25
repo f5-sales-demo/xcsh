@@ -277,7 +277,7 @@ test("renders a live resource report as one document and dismisses it on a conte
 	let reads = 0;
 	const endpointUrl = "https://example.console.ves.volterra.io/web/endpoints(overlay:object-editor;name=endpoint)";
 	const opened: string[] = [];
-	let current: (() => boolean) | undefined;
+	const reviewed: string[] = [];
 	const scopeOwner = {};
 	const reader = new ArtifactReader({
 		scope: () => ({ owner: scopeOwner, id: "fixture", cwd: tmpdir() }),
@@ -291,10 +291,8 @@ test("renders a live resource report as one document and dismisses it on a conte
 			};
 		},
 		readArtifact: async () => undefined,
-		openWeb: (url, valid) => {
-			opened.push(url);
-			current = valid;
-		},
+		openWeb: url => reviewed.push(url),
+		openConsole: url => opened.push(url),
 		openDesktop: () => {},
 		showImages: () => false,
 		focus: value => {
@@ -344,11 +342,12 @@ test("renders a live resource report as one document and dismisses it on a conte
 	reader.handleInput("\t");
 	reader.handleInput("\r");
 	expect(opened).toEqual([endpointUrl, endpointUrl, endpointUrl]);
-	expect(current?.()).toBeTrue();
+	expect(reviewed).toEqual([]);
 	reader.openResource(target);
 	expect(reads).toBe(1);
 	binding = "other-context";
-	expect(current?.()).toBeFalse();
+	expect(reader.open(endpointUrl, target)).toBeFalse();
+	expect(opened).toHaveLength(3);
 	expect(reader.width(150)).toBe(0);
 	expect(reader.available()).toBeFalse();
 });

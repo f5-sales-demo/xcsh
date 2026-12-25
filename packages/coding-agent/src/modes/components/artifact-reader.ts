@@ -68,7 +68,8 @@ interface ReaderOptions extends TranscriptSelectionOptions {
 	resourceScope?(): string | undefined;
 	supportsResource?(target: InventoryResourceTarget): boolean;
 	readResource?(target: InventoryResourceTarget, signal: AbortSignal): Promise<InventoryResourceDocument | undefined>;
-	openWeb(url: string, current?: () => boolean): void;
+	openWeb(url: string): void;
+	openConsole?(url: string): void;
 	openDesktop(file: string, reveal: boolean, current: () => boolean): void;
 	showImages(): boolean;
 	focus(reader: boolean): void;
@@ -245,22 +246,19 @@ export class ArtifactReader implements Focusable {
 		const scope = this.#sync();
 		const destination = resolveReaderDestination(href, from?.kind === "file" ? path.dirname(from.path) : scope.cwd);
 		if (!destination) return false;
-		const tab = from?.kind === "resource" ? this.#active : undefined;
-		if (
-			from?.kind === "resource" &&
-			(tab?.target !== from || destination.kind !== "web" || !this.#links.some(link => link.href === href))
-		)
-			return false;
+		if (from?.kind === "resource") {
+			if (
+				this.#active?.target !== from ||
+				destination.kind !== "web" ||
+				!this.#links.some(link => link.href === href) ||
+				!this.options.openConsole
+			)
+				return false;
+			this.options.openConsole(destination.url);
+			return true;
+		}
 		if (destination.kind === "web") {
-			const document = tab?.text;
-			this.options.openWeb(
-				destination.url,
-				tab &&
-					(() => {
-						this.#sync();
-						return this.#tabs.includes(tab) && tab.text === document;
-					}),
-			);
+			this.options.openWeb(destination.url);
 			return true;
 		}
 		const key =
