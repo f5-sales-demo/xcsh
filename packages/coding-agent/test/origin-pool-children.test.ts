@@ -39,6 +39,8 @@ function fixture({
 	emptyClusters = false,
 	allPassing = false,
 	checkSettingsDenied = false,
+	failureReason = "fixture-token",
+	failureDetail = "health_check_timed_out",
 } = {}) {
 	const gets: string[] = [];
 	const client = new XCSHApiClient({
@@ -133,10 +135,9 @@ function fixture({
 														{
 															health_check: { name: "example-check" },
 															health_status: allPassing || index < 2 ? "HEALTH_UP" : "HEALTH_DOWN",
-															health_status_failure_reason:
-																allPassing || index < 2 ? "" : "fixture-token",
+															health_status_failure_reason: allPassing || index < 2 ? "" : failureReason,
 															health_status_failure_details:
-																allPassing || index < 2 ? "" : "health_check_timed_out",
+																allPassing || index < 2 ? "" : failureDetail,
 														},
 													],
 												}),
@@ -325,6 +326,15 @@ test("shows reported failure evidence when check settings are unavailable", asyn
 	expect(report).toContain("Health check timed out");
 	expect(report).toContain("1 failing · 2 passing");
 	expect(report).not.toContain("Response timeout");
+});
+
+test.each([
+	["health_check_time_out", "health_check_timed_out", "Health check timed out"],
+	["Health check timed out", "health_check_time_out", "Health check timed out"],
+	["health_check_time_out", "No response headers received", "No response headers received · Health check timed out"],
+])("renders the timeout once for reason %s and detail %s", async (failureReason, failureDetail, diagnostic) => {
+	const report = await fixture({ failureReason, failureDetail }).read();
+	expect(report).toContain(`| Failing | **${diagnostic}** · example-site-c |`);
 });
 
 test("reads probe settings only for a currently failing check", async () => {

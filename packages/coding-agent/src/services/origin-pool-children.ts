@@ -354,11 +354,12 @@ function probeSettings(spec: Fields, text: ReturnType<typeof projectText>): Chec
 }
 
 function failureDetails(check: Fields, text: ReturnType<typeof projectText>) {
-	const reason = text(check.health_status_failure_reason);
-	const detail =
-		check.health_status_failure_details === "health_check_timed_out"
+	const describe = (value: unknown) =>
+		typeof value === "string" && /^health_check_time(?:d)?_out$/i.test(value.trim())
 			? "Health check timed out"
-			: text(check.health_status_failure_details);
+			: text(value);
+	const reason = describe(check.health_status_failure_reason);
+	const detail = describe(check.health_status_failure_details);
 	if (detail && reason?.toLowerCase() === detail.toLowerCase()) return detail;
 	return [detail, reason].filter(Boolean).join(" · ") || undefined;
 }
