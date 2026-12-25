@@ -66,9 +66,14 @@ export function namespaceFixture(cert: string, key: string) {
 		credential: string;
 	}[] = [];
 	const failures: string[] = [];
-	const modelRequests: { method: string; path: string; model?: string }[] = [];
+	const modelRequests: { method: string; path: string; model?: string; question?: string; context?: string }[] = [];
 	const options = {
 		startupTranscript: false,
+		consoleRouting: false,
+		consoleClassifierGate: undefined as Promise<void> | undefined,
+		consoleRowSuffix: "fixture-web",
+		deniedConsoleDetail: false,
+		invalidConsoleClassification: false,
 		familyCatalog: false,
 		discovery: "normal" as "normal" | "empty" | "denied" | "malformed" | "offline" | "paged",
 		inventory: "normal" as "normal" | "empty" | "builtins" | "partial" | "denied" | "malformed",
@@ -97,9 +102,42 @@ export function namespaceFixture(cert: string, key: string) {
 					return Response.json({ object: "list", data: availableModels.map(id => ({ id, object: "model" })) });
 				}
 				if (request.method === "POST" && url.pathname === "/v1/chat/completions") {
-					const { model, messages } = (await request.json()) as { model: string; messages: { role: string }[] };
-					modelRequests.push({ method: request.method, path: url.pathname, model });
+					const { model, messages, tools } = (await request.json()) as {
+						model: string;
+						messages: { role: string; content?: unknown }[];
+						tools?: unknown[];
+					};
+					const modelRequest: (typeof modelRequests)[number] = {
+						method: request.method,
+						path: url.pathname,
+						model,
+					};
+					modelRequests.push(modelRequest);
 					if (!availableModels.includes(model)) return new Response(null, { status: 400 });
+					if (options.consoleRouting) {
+						const turn = messages.findLast(message => message.role === "user");
+						let candidates: unknown;
+						try {
+							if (typeof turn?.content === "string") {
+								const payload = JSON.parse(turn.content);
+								candidates = payload.candidates;
+								modelRequest.question = typeof payload.question === "string" ? payload.question : undefined;
+								modelRequest.context = typeof payload.xcContext === "string" ? payload.xcContext : undefined;
+							}
+						} catch {
+							// The contract check below reports malformed classification input.
+						}
+						if (
+							tools?.length ||
+							!Array.isArray(candidates) ||
+							candidates.length !== 1 ||
+							candidates[0]?.id !== "http_loadbalancer"
+						) {
+							failures.push("Unexpected Console classifier payload");
+							return new Response(null, { status: 400 });
+						}
+						if (options.consoleClassifierGate) await options.consoleClassifierGate;
+					}
 					if (options.startupTranscript && !messages.some(message => message.role === "tool")) {
 						const toolCall = {
 							index: 0,
@@ -114,7 +152,11 @@ export function namespaceFixture(cert: string, key: string) {
 					}
 					const content = options.startupTranscript
 						? Array.from({ length: 80 }, (_, i) => `Reply row ${String(i + 1).padStart(3, "0")}`).join("\n\n")
-						: "AUDIT_ROUTE_OK";
+						: options.consoleRouting
+							? options.invalidConsoleClassification
+								? '{"action":"list","namespace":"unmentioned"}'
+								: '{"action":"list"}'
+							: "AUDIT_ROUTE_OK";
 					return modelResponse(model, { role: "assistant", content }, "stop");
 				}
 				return new Response(null, { status: 404 });
@@ -249,6 +291,31 @@ export function namespaceFixture(cert: string, key: string) {
 					if (/^\/api\/config\/namespaces\/(default|app-common)\/[a-z_]+$/.test(path)) {
 						return Response.json({ items: [] });
 					}
+				}
+				if (options.consoleRouting) {
+					const detail = /^\/api\/config\/namespaces\/([^/]+)\/http_loadbalancers\/([^/]+)$/.exec(path);
+					if (detail?.[2] === route + "-" + options.consoleRowSuffix) {
+						if (options.deniedConsoleDetail) return new Response(null, { status: 403 });
+						return Response.json({
+							metadata: { name: detail[2], namespace: detail[1] },
+							system_metadata: { tenant: id },
+							spec: {},
+							status: [],
+						});
+					}
+					const collection = /^\/api\/config\/namespaces\/([^/]+)\/http_loadbalancers$/.exec(path);
+					if (collection)
+						return Response.json({
+							items: [
+								{
+									name: route + "-" + options.consoleRowSuffix,
+									namespace: collection[1],
+									tenant: id,
+									get_spec: {},
+									status_set: [],
+								},
+							],
+						});
 				}
 				if (/^\/api\/config\/namespaces\/[^/]+\/(http|tcp)_loadbalancers$/.test(path)) {
 					return Response.json({ items: [] });

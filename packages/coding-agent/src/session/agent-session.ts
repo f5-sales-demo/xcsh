@@ -1,7 +1,21 @@
 import { createHash } from "node:crypto";
 import { HerdrClient } from "../herdr/client";
 import { HerdrInteractionBridge } from "../herdr/interactions";
-import { consoleContext, lookupConsole } from "../internal-urls/console-links";
+import {
+	type ConsoleMatch,
+	type ConsoleQuery,
+	consoleContext,
+	consoleLinkCandidates,
+	formatConsoleLookup,
+	lookupConsole,
+} from "../internal-urls/console-links";
+import {
+	CONSOLE_TRANSCRIPT,
+	classifiedConsoleCandidate,
+	consoleClassifierPrompt,
+	consoleQuestion,
+} from "../internal-urls/console-question";
+import { resolveEmbeddedConsole } from "../internal-urls/console-resolve";
 import {
 	AI_ASSISTANT_TRANSCRIPT_TYPE,
 	type AIAssistantConversation,
@@ -31,11 +45,16 @@ import {
 	consoleInventoryLink,
 	consoleInventoryRoute,
 	inventoryBreadcrumbs,
+	inventoryObjectPath,
 	newConsoleInventoryQuery,
 	resolveInventoryScope,
 } from "../services/console-inventory";
 import { consoleInventoryIntent } from "../services/console-inventory-intent";
-import { readConsoleInventoryRoute, readInventoryAcrossNamespaces } from "../services/console-inventory-read";
+import {
+	readConsoleInventoryObject,
+	readConsoleInventoryRoute,
+	readInventoryAcrossNamespaces,
+} from "../services/console-inventory-read";
 import {
 	type ContextExecutionSnapshot,
 	captureContextExecution,
@@ -52,8 +71,10 @@ import {
 	type InventoryAction,
 	inventoryClassifierInput,
 	inventoryPriorForClassification,
+	localHttpInventoryAction,
 	mayClassifyInventory,
 	prepareInventoryAction,
+	routineHttpInventoryParaphrase,
 } from "../services/http-load-balancer-intent";
 import {
 	type InventoryCard,
@@ -903,7 +924,8 @@ export class AgentSession {
 	#steeringMessages: string[] = [];
 	/** Tracks pending follow-up messages for UI display. Removed when delivered. */
 	#followUpMessages: string[] = [];
-	#familyFollowUps: {
+	/** Follow-ups that the session delivers after a turn settles. */
+	#sessionFollowUps: {
 		text: string;
 		humanText: string;
 		displayText: string;
@@ -911,7 +933,7 @@ export class AgentSession {
 		learn: boolean;
 		signal?: AbortSignal;
 	}[] = [];
-	#drainingFamilyFollowUps = false;
+	#drainingSessionFollowUps = false;
 	/** Messages queued to be included with the next user prompt as context ("asides"). */
 	#pendingNextTurnMessages: CustomMessage[] = [];
 	#scheduledHiddenNextTurnGeneration: number | undefined = undefined;
@@ -1027,6 +1049,7 @@ export class AgentSession {
 	#activeTlsEvidenceMode: TlsEvidenceMode | undefined;
 	#assistantRequest?: AbortController;
 	#inventoryRequest?: AbortController;
+	#localReadTurn?: symbol;
 	#assistantAdmission?: AIAssistantQuestion;
 	#modelChangeRevision = 0;
 	#toolChangeRevision = 0;
@@ -3981,6 +4004,7 @@ export class AgentSession {
 			this.#promptInFlightCount > 0 ||
 			this.#assistantRequest !== undefined ||
 			this.#inventoryRequest !== undefined ||
+			this.#localReadTurn !== undefined ||
 			this.#identityRequest !== undefined
 		);
 	}
@@ -4649,6 +4673,7 @@ export class AgentSession {
 		this.#sessionTransitions.assertAvailable();
 		const humanText = options?.userTaskText ?? text;
 		const generation = this.#promptGeneration;
+		const queueAfterLocalRead = this.#localReadTurn !== undefined && !!options?.streamingBehavior;
 		const identityRequest =
 			!reviewed &&
 			!assistantEvidence &&
@@ -4658,26 +4683,20 @@ export class AgentSession {
 			!options?.images?.length &&
 			!options?.responseMedia?.length &&
 			!options?.serverTools?.length &&
-			!this.#toolChoiceQueue.inspect().length;
+			!this.#toolChoiceQueue.inspect().length &&
+			(!this.isStreaming || !options?.streamingBehavior);
 		const execution = captureNextContextExecution(this.settings);
 
-		if (
-			identityRequest &&
-			!this.isStreaming &&
-			(await this.#promptIdentity(humanText, execution, generation, options?.signal))
-		)
-			return;
-		if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
-		const localRequest = identityRequest && !this.#planModeState?.enabled;
+		const eligibleForLocalRead = identityRequest && !this.#planModeState?.enabled;
 		const xcContext = classifyXcContext(execution);
-		const contextIntent = localRequest
+		const contextIntent = eligibleForLocalRead
 			? resolveXcContextIntent(humanText, xcContext, xcContextTenant(execution))
 			: undefined;
-		if (contextIntent && contextIntent.kind !== "scoped" && (!this.isStreaming || !options?.streamingBehavior)) {
+		if (contextIntent && contextIntent.kind !== "scoped") {
 			if (options?.signal?.aborted) return;
 			const status = this.contextService?.getStatus();
 			this.endAIAssistantCarryover();
-			await this.#showInventoryTurn(
+			await this.#showLocalReadTurn(
 				humanText,
 				async () => {
 					if (!isUnchangedConsoleExecution(this.settings, execution)) return;
@@ -4697,23 +4716,101 @@ export class AgentSession {
 			);
 			return;
 		}
-		const direct = localRequest
-			? consoleInventoryIntent(
-					contextIntent?.kind === "scoped" ? contextIntent.question : humanText,
-					this.getInventoryCard(undefined, true),
-				)
-			: undefined;
+		const scopedReadText = contextIntent?.kind === "scoped" ? contextIntent.question : humanText;
+		const scopedCurrent = () =>
+			contextIntent?.kind !== "scoped" || isUnchangedConsoleExecution(this.settings, execution);
+		const catalog = eligibleForLocalRead ? consoleQuestion(scopedReadText) : undefined;
+		if (catalog) {
+			if (options?.signal?.aborted) return;
+			this.endAIAssistantCarryover();
+			await this.#showLocalReadTurn(
+				humanText,
+				async () => {
+					if (!scopedCurrent()) return;
+					if ("inventory" in catalog)
+						return this.#answerConsoleInventoryQuestion(
+							humanText,
+							catalog.inventory,
+							generation,
+							options?.signal,
+						);
+					const content =
+						"uri" in catalog
+							? (await resolveEmbeddedConsole(catalog.uri)).content
+							: "query" in catalog
+								? await this.#answerConsoleQuestion(humanText, catalog.query, generation, options?.signal)
+								: catalog.message;
+					if (content !== undefined)
+						return {
+							message: {
+								role: "custom",
+								customType: CONSOLE_TRANSCRIPT,
+								content,
+								display: true,
+								attribution: "agent",
+								timestamp: Date.now(),
+							},
+						};
+				},
+				options?.signal,
+			);
+			return;
+		}
+		const priorCard = eligibleForLocalRead ? this.getInventoryCard(undefined, true) : undefined;
+		const priorHttp = priorCard && !priorCard.state && this.#isHttpInventory(priorCard.query) ? priorCard : undefined;
+		const scopedInventory = eligibleForLocalRead && inventoryScope(this.contextService?.getStatus());
+		const preserveNativeRead =
+			eligibleForLocalRead &&
+			mayClassifyInventory(scopedReadText, priorHttp?.query) &&
+			this.#prepareNativeRead(scopedReadText);
+		const routeLocally =
+			eligibleForLocalRead && !(preserveNativeRead && (preserveNativeRead.name === "tls_audit" || !scopedInventory));
+		const direct = routeLocally ? consoleInventoryIntent(scopedReadText, priorCard) : undefined;
+		const localHttp =
+			routeLocally && !direct
+				? localHttpInventoryAction(
+						scopedReadText,
+						this.contextService?.getStatus().activeContextNamespace ?? "",
+						priorHttp?.query,
+					)
+				: undefined;
 		if (
-			direct &&
-			(!this.isStreaming || !options?.streamingBehavior) &&
-			!(this.getPreparedTool(IAM_TOOL) && prepareIamIntent(humanText))
+			localHttp?.kind === "clarify" ||
+			(localHttp &&
+				"query" in localHttp &&
+				!localHttp.focus &&
+				(localHttp.kind === "list" || localHttp.kind === "detail"))
 		) {
 			if (options?.signal?.aborted) return;
 			this.endAIAssistantCarryover();
-			await this.#showInventoryTurn(
+			const cardId =
+				priorHttp &&
+				inventoryPriorForClassification(scopedReadText, priorHttp.query) &&
+				"query" in localHttp &&
+				localHttp.kind === "list" &&
+				localHttp.query.routeId === priorHttp.query.routeId &&
+				localHttp.query.namespace === priorHttp.query.namespace
+					? priorHttp.id
+					: undefined;
+			await this.#showLocalReadTurn(
 				humanText,
 				async () => {
-					if (contextIntent?.kind === "scoped" && !isUnchangedConsoleExecution(this.settings, execution)) return;
+					if (!scopedCurrent()) return;
+					return localHttp.kind === "clarify"
+						? { message: inventoryMessage(localHttp.message, {}) }
+						: this.#readInventoryTurn(localHttp, options?.signal, cardId);
+				},
+				options?.signal,
+			);
+			return;
+		}
+		if (direct && !(this.getPreparedTool(IAM_TOOL) && prepareIamIntent(humanText))) {
+			if (options?.signal?.aborted) return;
+			this.endAIAssistantCarryover();
+			await this.#showLocalReadTurn(
+				humanText,
+				async () => {
+					if (!scopedCurrent()) return;
 					if (direct.kind === "clarify") return { message: inventoryMessage(direct.message, {}) };
 					if (direct.kind === "details") {
 						const card = this.getInventoryCard(direct.card.id);
@@ -4726,7 +4823,8 @@ export class AgentSession {
 						route &&
 						this.#readInventoryTurn(
 							{
-								kind: "list",
+								kind: direct.kind,
+								object: direct.object,
 								query: {
 									...newConsoleInventoryQuery(route, direct.namespace),
 									namespaceScope: direct.namespaceScope,
@@ -4740,9 +4838,63 @@ export class AgentSession {
 			);
 			return;
 		}
-		if (!text.startsWith("/")) await this.#assertModelFamilyReady();
+		if (
+			routeLocally &&
+			scopedInventory &&
+			!direct &&
+			!localHttp &&
+			!requestsTlsAuditReview(scopedReadText) &&
+			routineHttpInventoryParaphrase(scopedReadText, priorHttp?.query)
+		) {
+			if (options?.signal?.aborted) return;
+			this.endAIAssistantCarryover();
+			await this.#showLocalReadTurn(
+				humanText,
+				async () => {
+					if (!scopedCurrent()) return;
+					const action = await this.#classifyRoutineHttpInventory(
+						scopedReadText,
+						priorHttp,
+						generation,
+						options?.signal,
+					);
+					if (!action) return;
+					if (action.kind === "clarify") return { message: inventoryMessage(action.message, {}) };
+					if ("query" in action && !action.focus && (action.kind === "list" || action.kind === "detail")) {
+						const cardId =
+							priorHttp &&
+							action.kind === "list" &&
+							action.query.namespace === priorHttp.query.namespace &&
+							action.query.namespaceScope === priorHttp.query.namespaceScope
+								? priorHttp.id
+								: undefined;
+						if (cardId && priorHttp) action.query.routeId = priorHttp.query.routeId;
+						return this.#readInventoryTurn(action, options?.signal, cardId);
+					}
+					return {
+						message: inventoryMessage("Specify one HTTP load balancer inventory or an exact object name.", {}),
+					};
+				},
+				options?.signal,
+			);
+			return;
+		}
+		if (
+			identityRequest &&
+			!this.isStreaming &&
+			(await this.#promptIdentity(humanText, execution, generation, options?.signal))
+		)
+			return;
+		if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
+		if (!queueAfterLocalRead && !text.startsWith("/")) await this.#assertModelFamilyReady();
 		if (!this.#isPromptCurrent(generation)) return;
-		if (!reviewed && !assistantEvidence && !options?.synthetic && (options?.attribution ?? "user") === "user") {
+		if (
+			!queueAfterLocalRead &&
+			!reviewed &&
+			!assistantEvidence &&
+			!options?.synthetic &&
+			(options?.attribution ?? "user") === "user"
+		) {
 			const attachments = !!(options?.images?.length || options?.responseMedia?.length);
 			const conversation = getAIAssistantConversation(this.sessionManager);
 			let admitted = admitAIAssistantQuestion(humanText, { attachments });
@@ -5278,13 +5430,194 @@ export class AgentSession {
 		await this.#promptWithMessage(customMessage, textContent, options);
 	}
 
+	async #answerConsoleQuestion(question: string, query: ConsoleQuery, generation: number, signal?: AbortSignal) {
+		const execution = captureNextContextExecution(this.settings);
+		const context = consoleContext(execution);
+		const lookup = lookupConsole(context, query);
+		if (lookup.links.length || lookup.matches.length || query.action === "search") return formatConsoleLookup(lookup);
+		const candidates = consoleLinkCandidates(context, query);
+		if (!candidates.length) return formatConsoleLookup(lookup);
+
+		const id = await this.#classifyConsoleCandidate(question, "link", candidates, execution, generation, signal);
+		if (id === undefined) return;
+		const answer = id && lookupConsole(context, { ...query, query: id });
+		if (answer && answer.links.length === 1) return formatConsoleLookup(answer);
+		return formatConsoleLookup({
+			message: "Choose a Console route ID or add a workspace to narrow the request.",
+			links: [],
+			matches: candidates,
+		});
+	}
+
+	async #answerConsoleInventoryQuestion(
+		question: string,
+		query: ConsoleQuery,
+		generation: number,
+		signal?: AbortSignal,
+	) {
+		const text = [
+			"List",
+			query.query,
+			query.workspace ? "in " + query.workspace + " workspace" : "",
+			query.namespace ? "in namespace " + query.namespace : "",
+		]
+			.filter(Boolean)
+			.join(" ");
+		const exact = consoleInventoryIntent(text);
+		const explain = (message: string) => ({ message: inventoryMessage(message, {}) });
+		if (/\b(?:only|filter|where|with|without|except|sort|count)\b/i.test(query.query))
+			return explain("Give the Console destination first, then filter the returned inventory.");
+		if (exact?.kind === "clarify") return explain(exact.message);
+		let id = exact?.kind === "list" ? exact.routeId : undefined;
+		if (!id) {
+			const execution = captureNextContextExecution(this.settings);
+			const console = consoleContext(execution);
+			if (!console || !inventoryScope(this.contextService?.getStatus()))
+				return explain("Select an XC context with /context before reading inventory.");
+			const candidates = consoleLinkCandidates(console, { ...query, action: "link" }).filter(candidate => {
+				const route = consoleInventoryRoute(candidate.id);
+				return (
+					route?.reader?.modes.includes(console.mode) &&
+					!resolveInventoryScope(route, query.namespace, console.namespace).error
+				);
+			});
+			const choose = () =>
+				explain(
+					formatConsoleLookup({
+						message: "Give one registered Console inventory route ID and its namespace.",
+						links: [],
+						matches: candidates,
+					}),
+				);
+			if (candidates.length !== 1) return choose();
+			const classified = await this.#classifyConsoleCandidate(
+				question,
+				"list",
+				candidates,
+				execution,
+				generation,
+				signal,
+			);
+			if (classified === undefined) return;
+			if (!classified) return choose();
+			id = classified;
+		}
+		const route = consoleInventoryRoute(id);
+		if (!route) return explain("Give one registered Console inventory route ID.");
+		return this.#readInventoryTurn(
+			{
+				kind: "list",
+				query: {
+					...newConsoleInventoryQuery(route, query.namespace),
+					namespaceScope: query.namespace ? "explicit" : "selected",
+				},
+			},
+			signal,
+		);
+	}
+
+	/** An undefined result means the turn was superseded. A null result asks for local clarification. */
+	async #classifyConsoleCandidate(
+		question: string,
+		action: "link" | "list",
+		candidates: readonly ConsoleMatch[],
+		execution: ContextExecutionSnapshot,
+		generation: number,
+		signal?: AbortSignal,
+	): Promise<string | null | undefined> {
+		const family = this.#activeModelFamily();
+		const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
+		if (!utility) return null;
+		const leaf = this.sessionManager.getLeafId();
+		const controller = new AbortController();
+		const cancellation = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+		const context = this.contextService;
+		const current = () =>
+			this.#isPromptCurrent(generation) &&
+			this.sessionManager.getLeafId() === leaf &&
+			isUnchangedConsoleExecution(this.settings, execution);
+		const changed = () => {
+			if (!current()) controller.abort();
+		};
+		context?.onContextChange(changed);
+		this.#inventoryRequest = controller;
+		try {
+			const raw = await this.#requestRoutingText(question, utility, utility, cancellation, () => {}, {
+				systemPrompt: consoleClassifierPrompt(action),
+				input: JSON.stringify({ question, candidates: candidates.map(({ id, label }) => ({ id, label })) }),
+				timeoutMs: 6000,
+				authorize: model => this.authorizeFamilyRequest(model),
+				kind: "xcsh_console_classifier",
+			});
+			if (cancellation.aborted || !current()) return;
+			if (this.#activeModelFamily() !== family) return null;
+			return classifiedConsoleCandidate(raw, action, candidates) ?? null;
+		} finally {
+			context?.offContextChange(changed);
+			if (this.#inventoryRequest === controller) this.#inventoryRequest = undefined;
+		}
+	}
+
+	async #classifyRoutineHttpInventory(
+		question: string,
+		prior: InventoryCard | undefined,
+		generation: number,
+		signal?: AbortSignal,
+	) {
+		const context = this.contextService;
+		const status = context?.getStatus();
+		if (!inventoryScope(status))
+			return { kind: "clarify", message: "Select an XC context with /context before reading inventory." } as const;
+		const family = this.#activeModelFamily();
+		const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
+		const namespace = status?.activeContextNamespace ?? "";
+		if (!utility) return prepareInventoryAction(undefined, question, namespace, prior?.query);
+		const execution = captureNextContextExecution(this.settings);
+		const leaf = this.sessionManager.getLeafId();
+		const controller = new AbortController();
+		const cancellation = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+		const current = () =>
+			this.#isPromptCurrent(generation) &&
+			this.sessionManager.getLeafId() === leaf &&
+			context?.getStatus().contextRevision === status?.contextRevision &&
+			isUnchangedConsoleExecution(this.settings, execution);
+		const changed = () => {
+			if (!current()) controller.abort();
+		};
+		context?.onContextChange(changed);
+		this.#inventoryRequest = controller;
+		try {
+			const raw = await this.#requestRoutingText(question, utility, utility, cancellation, () => {}, {
+				systemPrompt: INVENTORY_CLASSIFIER_PROMPT,
+				input: inventoryClassifierInput(question),
+				timeoutMs: 6000,
+				authorize: model => this.authorizeFamilyRequest(model),
+			});
+			if (!current() || cancellation.aborted || (prior && this.getInventoryCard(undefined, true)?.id !== prior.id))
+				return;
+			return prepareInventoryAction(
+				this.#activeModelFamily() === family ? raw : undefined,
+				question,
+				namespace,
+				prior?.query,
+			);
+		} finally {
+			context?.offContextChange(changed);
+			if (this.#inventoryRequest === controller) this.#inventoryRequest = undefined;
+		}
+	}
+
+	#isHttpInventory(query: InventoryQuery): boolean {
+		return !query.routeId || consoleInventoryRoute(query.routeId)?.reader?.kind === "http-load-balancers";
+	}
+
 	getInventoryCard(id?: string, adjacent = false): InventoryCard | undefined {
 		const scope = inventoryScope(this.contextService?.getStatus());
 		return scope ? findInventoryCard(this.sessionManager.getBranch(), scope, id, adjacent) : undefined;
 	}
 
 	async showInventory(query: InventoryQuery, input?: string, cardId?: string): Promise<void> {
-		await this.#showInventoryTurn(input, () => this.#readInventoryTurn({ kind: "list", query }, undefined, cardId));
+		await this.#showLocalReadTurn(input, () => this.#readInventoryTurn({ kind: "list", query }, undefined, cardId));
 	}
 
 	/** Editable UI can admit routine questions even while the model picker needs attention. */
@@ -5436,7 +5769,7 @@ export class AgentSession {
 		}
 	}
 
-	async #showInventoryTurn(
+	async #showLocalReadTurn(
 		input: string | undefined,
 		read: () => Promise<{ message: CustomMessage } | undefined>,
 		signal?: AbortSignal,
@@ -5448,12 +5781,23 @@ export class AgentSession {
 		const user = input
 			? ({ role: "user", content: input, attribution: "user", timestamp: Date.now() } as const)
 			: undefined;
-		await this.#runLocalTurn(async () => {
-			const result = await read();
-			if (!result || signal?.aborted || !this.#isPromptCurrent(generation)) return "aborted";
-			await this.#publishLocalTurn(user, result.message);
-			return inventoryReadFailed(result.message) ? "error" : "stop";
-		});
+		const turn = Symbol();
+		this.#localReadTurn = turn;
+		try {
+			await this.#runLocalTurn(async () => {
+				const result = await read();
+				if (!result || signal?.aborted || !this.#isPromptCurrent(generation)) return "aborted";
+				await this.#publishLocalTurn(user, result.message);
+				return inventoryReadFailed(result.message) ? "error" : "stop";
+			}, signal);
+		} finally {
+			if (this.#localReadTurn === turn) {
+				this.#localReadTurn = undefined;
+				const selection = this.#settleModelSelectionWhenIdle();
+				if (selection) await selection;
+			}
+		}
+		await this.#drainSessionFollowUps(generation);
 	}
 
 	async #runLocalTurn(run: () => Promise<"stop" | "error" | "aborted">, signal?: AbortSignal): Promise<void> {
@@ -5555,12 +5899,21 @@ export class AgentSession {
 		if (input.namespaceScope === "all" && route?.scope.kind === "fixed")
 			return state("missing-scope", "This Console destination uses a fixed namespace.");
 		if (allNamespaces && action.kind === "detail")
-			return state("missing-scope", "Give one namespace for this HTTP load balancer detail.");
+			return state("missing-scope", "Give one namespace for this Console object.");
 		if (binding?.error) return state("missing-scope", binding.error);
+		if (!route && !allNamespaces && !query.namespace)
+			return state("missing-scope", "Select one XC namespace before reading the HTTP load balancer inventory.");
 		if (route && !route.reader)
 			return state("coverage", route.unavailable ?? "This Console destination has no verified list reader.");
 		if (route?.reader && !route.reader.modes.includes(mode))
 			return state("coverage", "This destination has no verified list reader in the active access mode.");
+		if (
+			route &&
+			route.reader?.kind !== "http-load-balancers" &&
+			action.kind === "detail" &&
+			(!action.object || !inventoryObjectPath(route.id, query.namespace, mode, action.object))
+		)
+			return state("coverage", "This Console destination has no verified named reader.");
 		if (!context || !status || !scope || !client || (route && execution.authority !== "context"))
 			return state("missing-scope", "Select an XC context with /context before reading the inventory.");
 
@@ -5632,28 +5985,31 @@ export class AgentSession {
 				const contextUsername = sensitive.some(([key, value]) => key !== "XCSH_USERNAME" && value === username)
 					? undefined
 					: username;
-				const readRoute = (name: string, discoveredTenantId?: string) =>
-					readConsoleInventoryRoute(
-						route,
-						{ ...query, namespace: name },
-						client,
-						{
-							namespace: name,
-							tenant,
-							tenantId: tenantId ?? discoveredTenantId ?? namespace?.tenantId,
-							secrets,
-							contextUsername,
-						},
-						this.settings,
-						execution,
-						signal,
-					);
+				const readRoute = (name: string, discoveredTenantId?: string) => {
+					const scopedQuery = { ...query, namespace: name };
+					const subject = {
+						namespace: name,
+						tenant,
+						tenantId: tenantId ?? discoveredTenantId ?? namespace?.tenantId,
+						secrets,
+						contextUsername,
+					};
+					return action.kind === "detail" && action.object
+						? readConsoleInventoryObject(route, scopedQuery, client, subject, action.object, signal)
+						: readConsoleInventoryRoute(route, scopedQuery, client, subject, this.settings, execution, signal);
+				};
 				const result = allNamespaces
 					? await readInventoryAcrossNamespaces(client, readRoute, checkCurrent, signal)
 					: await readRoute(query.namespace);
 				checkCurrent();
 				signal.throwIfAborted();
-				return { message: inventoryMessage("", { ...base, ...result }) };
+				return {
+					message: inventoryMessage("", {
+						...base,
+						...result,
+						...(action.kind === "detail" && { title: action.object ?? base.title, view: "details" }),
+					}),
+				};
 			}
 
 			const read = (readQuery: InventoryQuery, kind: InventoryReceipt["kind"], name?: string) => {
@@ -5697,9 +6053,34 @@ export class AgentSession {
 				message = inventoryMessage("", card);
 			}
 			if (action.kind === "list" && message) return { message };
-			const analysisQuery = inventoryAnalysisQuery(action);
+			const analysisQuery = action.kind === "detail" && !action.focus ? query : inventoryAnalysisQuery(action);
 			const results = await read(analysisQuery, "analysis", action.object);
 			checkCurrent();
+			if (action.kind === "detail" && !action.focus) {
+				const legacyRoute = httpLoadBalancerRoute();
+				const link = lookupConsole(console, {
+					action: "link",
+					query: "http_loadbalancer",
+					name: action.object,
+					namespace: query.namespace,
+					workspace: route?.workspace ?? legacyRoute.workspace,
+				}).links[0]?.url;
+				return {
+					message: inventoryMessage("", {
+						...results,
+						version: 1,
+						id: base?.id ?? crypto.randomUUID(),
+						scope,
+						tenant: tenant ?? "Unavailable",
+						title: action.object ?? legacyRoute.label,
+						breadcrumbs: base?.breadcrumbs ?? inventoryBreadcrumbs(legacyRoute.breadcrumbs, namespaceLabel),
+						query: analysisQuery,
+						link,
+						view: "details",
+						schemaVersion: HTTP_LOAD_BALANCER_SCHEMA_VERSION,
+					}),
+				};
+			}
 			return {
 				message: message ?? inventoryMessage("", {}),
 				analysis: inventoryAnalysis(analysisQuery, results, () => {
@@ -6226,7 +6607,7 @@ export class AgentSession {
 					)) ||
 					(await this.#promptIam(message, humanQuestion, execution, generation, options?.signal, onAdmission))
 				) {
-					if (!options?.skipPostPromptRecoveryWait) await this.#drainFamilyFollowUps(generation);
+					if (!options?.skipPostPromptRecoveryWait) await this.#drainSessionFollowUps(generation);
 					return;
 				}
 			}
@@ -6277,7 +6658,7 @@ export class AgentSession {
 					},
 				);
 				agentLoopStarted = true;
-				if (!options?.skipPostPromptRecoveryWait) await this.#drainFamilyFollowUps(generation);
+				if (!options?.skipPostPromptRecoveryWait) await this.#drainSessionFollowUps(generation);
 				return;
 			}
 			const tlsReview = tlsReviewRequested ? prepareTlsAuditReview(branch, reviewScope) : undefined;
@@ -6300,11 +6681,7 @@ export class AgentSession {
 					? this.#prepareNativeRead(nativeQuestion)
 					: undefined;
 			const priorCard = humanQuestion ? this.getInventoryCard(undefined, true) : undefined;
-			const priorRoute = priorCard?.query.routeId ? consoleInventoryRoute(priorCard.query.routeId) : undefined;
-			const priorInventory =
-				priorCard && (!priorRoute || priorRoute.reader?.kind === "http-load-balancers")
-					? priorCard.query
-					: undefined;
+			const priorInventory = priorCard && this.#isHttpInventory(priorCard.query) ? priorCard.query : undefined;
 			if (
 				message.role === "user" &&
 				humanQuestion &&
@@ -6341,39 +6718,40 @@ export class AgentSession {
 						inventoryScope(status) === scope
 					);
 				};
+				const activeNamespace = inventoryStatus?.activeContextNamespace ?? "";
+				const local = localHttpInventoryAction(humanQuestion, activeNamespace, priorInventory);
 				let classifier: string | undefined;
 				let responseModel: string | undefined;
 				let raw: string | undefined;
 				try {
-					raw = await this.#requestRoutingText(
-						humanQuestion,
-						utility,
-						utility,
-						signal,
-						model => {
-							classifier = modelSelector(model);
-						},
-						{
-							systemPrompt: INVENTORY_CLASSIFIER_PROMPT,
-							input: inventoryClassifierInput(
-								humanQuestion,
-								inventoryPriorForClassification(humanQuestion, priorInventory || undefined),
-							),
-							timeoutMs: 10_000,
-							authorize: model => this.authorizeFamilyRequest(model),
-							onResponse: response => {
-								responseModel = response.model;
+					if (!local) {
+						raw = await this.#requestRoutingText(
+							humanQuestion,
+							utility,
+							utility,
+							signal,
+							model => {
+								classifier = modelSelector(model);
 							},
-						},
-					);
+							{
+								systemPrompt: INVENTORY_CLASSIFIER_PROMPT,
+								input: inventoryClassifierInput(
+									humanQuestion,
+									inventoryPriorForClassification(humanQuestion, priorInventory),
+								),
+								timeoutMs: 6000,
+								authorize: model => this.authorizeFamilyRequest(model),
+								onResponse: response => {
+									responseModel = response.model;
+								},
+							},
+						);
+					}
 				} finally {
 					this.#holmesIntentControllers.delete(controller);
 				}
 				if (!current() || this.sessionManager.getLeafId() !== leaf) return;
-				if (!classifier)
-					throw new ModelFamilyRequiredError("Inventory classifier authorization is unavailable. Review /model.");
-				const activeNamespace = this.contextService?.getStatus().activeContextNamespace ?? "";
-				const action = prepareInventoryAction(raw, humanQuestion, activeNamespace, priorInventory);
+				const action = local ?? prepareInventoryAction(raw, humanQuestion, activeNamespace, priorInventory);
 				if (
 					"query" in action &&
 					priorInventory?.routeId &&
@@ -6387,7 +6765,7 @@ export class AgentSession {
 					classifier,
 					responseModel,
 					action: action.kind,
-					classifierOutcome: raw === undefined ? "unavailable" : "completed",
+					classifierOutcome: local ? "local" : raw === undefined ? "unavailable" : "completed",
 					namespaceScope: "query" in action ? action.query.namespaceScope : undefined,
 					turnId: phaseTurnId,
 				});
@@ -6395,7 +6773,17 @@ export class AgentSession {
 					const result =
 						action.kind === "clarify"
 							? { message: inventoryMessage(action.message, {}) }
-							: await this.#readInventoryTurn(action, signal);
+							: await this.#readInventoryTurn(
+									action,
+									signal,
+									priorCard &&
+										priorInventory &&
+										inventoryPriorForClassification(humanQuestion, priorInventory) &&
+										action.kind === "list" &&
+										priorInventory.namespace === action.query.namespace
+										? priorCard.id
+										: undefined,
+								);
 					if (!result || !current()) return;
 					if (result.analysis) {
 						const tier = holmesAnswerTier(undefined, humanQuestion);
@@ -6880,15 +7268,15 @@ export class AgentSession {
 			}
 			this.#recaps.refresh();
 		}
-		if (!options?.skipPostPromptRecoveryWait) await this.#drainFamilyFollowUps(generation);
+		if (!options?.skipPostPromptRecoveryWait) await this.#drainSessionFollowUps(generation);
 	}
 
-	async #drainFamilyFollowUps(generation: number): Promise<void> {
-		if (this.#drainingFamilyFollowUps || !this.#familyFollowUps.length) return;
-		this.#drainingFamilyFollowUps = true;
+	async #drainSessionFollowUps(generation: number): Promise<void> {
+		if (this.#drainingSessionFollowUps || !this.#sessionFollowUps.length) return;
+		this.#drainingSessionFollowUps = true;
 		try {
 			while (this.#isPromptCurrent(generation) && !this.isStreaming) {
-				const input = this.#familyFollowUps.shift();
+				const input = this.#sessionFollowUps.shift();
 				if (!input) return;
 				const index = this.#followUpMessages.indexOf(input.displayText);
 				if (index >= 0) this.#followUpMessages.splice(index, 1);
@@ -6902,14 +7290,14 @@ export class AgentSession {
 					});
 				} catch (error) {
 					if (this.#isPromptCurrent(generation)) {
-						this.#familyFollowUps.unshift(input);
+						this.#sessionFollowUps.unshift(input);
 						this.#followUpMessages.splice(Math.max(0, index), 0, input.displayText);
 					}
 					throw error;
 				}
 			}
 		} finally {
-			this.#drainingFamilyFollowUps = false;
+			this.#drainingSessionFollowUps = false;
 		}
 	}
 
@@ -7090,6 +7478,7 @@ export class AgentSession {
 			kind?:
 				| "xcsh_iam_classifier"
 				| "xcsh_support_list_classifier"
+				| "xcsh_console_classifier"
 				| "xcsh_identity_classifier"
 				| "xcsh_identity_reasoning";
 			authorize: (model: Model) => Promise<{ apiKey?: string; project?: string }>;
@@ -7112,7 +7501,9 @@ export class AgentSession {
 				if (!auth?.apiKey || cancellation.aborted) return;
 				onRequest(model);
 				const scoped = !request?.kind?.startsWith("xcsh_identity_");
-				const xcContext = scoped ? classifyXcContext(currentContextExecution()) : undefined;
+				const xcContext = scoped
+					? classifyXcContext(currentContextExecution() ?? captureNextContextExecution(this.settings))
+					: undefined;
 				const input = request ? JSON.parse(request.input) : { question };
 				const stream = await this.agent.streamFn(
 					model,
@@ -7468,15 +7859,17 @@ export class AgentSession {
 		signal?: AbortSignal,
 	): Promise<void> {
 		const generation = this.#promptGeneration;
-		await this.#assertModelFamilyReady();
+		const localRead = this.#localReadTurn !== undefined;
+		if (!localRead) await this.#assertModelFamilyReady();
 		if (!this.#isPromptCurrent(generation)) return;
+		if (signal?.aborted) return;
 		if (this.#planDecisionInFlight) throw new AgentBusyError();
 		this.#invalidatePlanReview();
 		this.#pendingPlanInputs++;
 		try {
 			const displayText = text || (images && images.length > 0 ? "[Image]" : "");
-			if (delivery === "followUp" && this.#activeModelFamily()) {
-				this.#familyFollowUps.push({ text, humanText, displayText, images, learn, signal });
+			if (localRead || (delivery === "followUp" && this.#activeModelFamily())) {
+				this.#sessionFollowUps.push({ text, humanText, displayText, images, learn, signal });
 				this.#followUpMessages.push(displayText);
 				return;
 			}
@@ -7736,7 +8129,7 @@ export class AgentSession {
 		const followUp = this.#followUpMessages.filter(text => !keepReply(text));
 		this.#steeringMessages = this.#steeringMessages.filter(keepReply);
 		this.#followUpMessages = this.#followUpMessages.filter(keepReply);
-		this.#familyFollowUps = this.#familyFollowUps.filter(input => keepReply(input.displayText));
+		this.#sessionFollowUps = this.#sessionFollowUps.filter(input => keepReply(input.displayText));
 		this.agent.clearAllQueues(
 			options?.keepQuestionReplies
 				? message => message.role === "user" && keepReply(this.#getUserMessageText(message))
@@ -7769,7 +8162,7 @@ export class AgentSession {
 		// Then from follow-up
 		if (this.#followUpMessages.length > 0) {
 			const message = this.#followUpMessages.pop();
-			if (this.#familyFollowUps.at(-1)?.displayText === message) this.#familyFollowUps.pop();
+			if (this.#sessionFollowUps.at(-1)?.displayText === message) this.#sessionFollowUps.pop();
 			else this.agent.popLastFollowUp();
 			return message;
 		}
@@ -7905,6 +8298,7 @@ export class AgentSession {
 		this.#cancelXcshMutationReview?.();
 		this.#assistantRequest?.abort();
 		this.#inventoryRequest?.abort();
+		this.#localReadTurn = undefined;
 		this.#activeHumanInput = undefined;
 		this.#invalidatePlanReview();
 		this.userInteractions.cancelAll("interrupted");
@@ -8008,7 +8402,7 @@ export class AgentSession {
 			this.agent.sessionId = this.sessionManager.getSessionId();
 			this.#steeringMessages = [];
 			this.#followUpMessages = [];
-			this.#familyFollowUps = [];
+			this.#sessionFollowUps = [];
 			this.#pendingNextTurnMessages = [];
 			this.#scheduledHiddenNextTurnGeneration = undefined;
 			this.#apiCatalogPreflightContext = undefined;
@@ -9100,7 +9494,7 @@ export class AgentSession {
 			if (this.model) this.sessionManager.appendModelChange(`${this.model.provider}/${this.model.id}`);
 			this.#steeringMessages = [];
 			this.#followUpMessages = [];
-			this.#familyFollowUps = [];
+			this.#sessionFollowUps = [];
 			this.#pendingNextTurnMessages = [];
 			this.#scheduledHiddenNextTurnGeneration = undefined;
 		} else if (
@@ -10339,7 +10733,7 @@ export class AgentSession {
 	async #tryRetryModelFallback(currentSelector: string): Promise<boolean> {
 		const family = this.#activeModelFamily();
 		if (family) {
-			const balanced = resolveCommittedFamily(this.#modelRegistry, family)?.models.balanced;
+			const balanced = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.balanced;
 			if (!balanced || (this.model && modelsAreEqual(this.model, balanced))) return false;
 			const current = this.#modelChangeGuard(true);
 			const key = await this.#getRequestApiKey(balanced).catch(() => undefined);
@@ -11047,7 +11441,7 @@ export class AgentSession {
 			const previousAgentMessages = [...this.agent.state.messages];
 			const previousSteeringMessages = [...this.#steeringMessages];
 			const previousFollowUpMessages = [...this.#followUpMessages];
-			const previousFamilyFollowUps = this.#familyFollowUps;
+			const previousSessionFollowUps = this.#sessionFollowUps;
 			const previousPendingNextTurnMessages = [...this.#pendingNextTurnMessages];
 			const previousScheduledHiddenNextTurnGeneration = this.#scheduledHiddenNextTurnGeneration;
 			const previousModel = this.model;
@@ -11059,7 +11453,7 @@ export class AgentSession {
 			const previousSystemPrompt = this.agent.state.systemPrompt;
 			this.#steeringMessages = [];
 			this.#followUpMessages = [];
-			this.#familyFollowUps = [];
+			this.#sessionFollowUps = [];
 			this.#pendingNextTurnMessages = [];
 			this.#scheduledHiddenNextTurnGeneration = undefined;
 
@@ -11174,7 +11568,7 @@ export class AgentSession {
 				this.agent.replaceMessages(previousAgentMessages);
 				this.#steeringMessages = previousSteeringMessages;
 				this.#followUpMessages = previousFollowUpMessages;
-				this.#familyFollowUps = previousFamilyFollowUps;
+				this.#sessionFollowUps = previousSessionFollowUps;
 				this.#pendingNextTurnMessages = previousPendingNextTurnMessages;
 				this.#scheduledHiddenNextTurnGeneration = previousScheduledHiddenNextTurnGeneration;
 				if (previousModel) {

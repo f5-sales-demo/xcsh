@@ -257,3 +257,19 @@ export function sanitizePublicIpv4Examples(text: string): string {
 		return documentationAddress(value, prefix);
 	});
 }
+
+/**
+ * The catalog is captured from a live console, so it carries whatever tenant the operator who
+ * captured it was signed in to — typically a personal staging tenant named after them. That is a
+ * real identifier and must not be committed to a public repository (#2659). Rewrite it at the write
+ * site so a re-capture cannot reintroduce it.
+ */
+export function sanitizeTenantHosts(text: string): string {
+	return (
+		text
+			.replace(/\b[a-z0-9][a-z0-9-]*\.staging\.volterra\.us\b/gi, "example.staging.volterra.us")
+			// Catalog prose names the tenant too ("on the live <name> staging tenant"). Matched by shape
+			// rather than by the person's name, so this file never has to carry the identifier it removes.
+			.replace(/\b(?!example\b)[A-Za-z][\w.-]*(?=\s+staging\s+tenant\b)/g, "example")
+	);
+}
