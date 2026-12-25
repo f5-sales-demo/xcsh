@@ -5422,7 +5422,7 @@ export class AgentSession {
 				if (this.#isPromptCurrent(generation) && this.sessionId === sessionId)
 					this.#emit({ type: "agent_end", messages: [] });
 				return "stop";
-			});
+			}, signal);
 			return true;
 		} catch (error) {
 			if (!current()) return true;
@@ -5456,7 +5456,7 @@ export class AgentSession {
 		});
 	}
 
-	async #runLocalTurn(run: () => Promise<"stop" | "error" | "aborted">): Promise<void> {
+	async #runLocalTurn(run: () => Promise<"stop" | "error" | "aborted">, signal?: AbortSignal): Promise<void> {
 		this.#flushPendingBashMessages();
 		this.#flushPendingPythonMessages();
 		this.#turnPhase.startTurn();
@@ -5464,6 +5464,9 @@ export class AgentSession {
 		let outcome: "stop" | "error" | "aborted" = "error";
 		try {
 			outcome = await run();
+		} catch (error) {
+			if (!signal?.aborted) throw error;
+			outcome = "aborted";
 		} finally {
 			if (this.#turnPhase.current.turnId === turnId) this.#turnPhase.settle(outcome);
 		}

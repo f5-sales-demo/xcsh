@@ -284,15 +284,25 @@ test("invalid or disabled stores fail closed, and a cancelled lookup emits no an
 		await session.prompt("Who am I?");
 		expect(answers[0]).toContain("unavailable");
 		const pending = Promise.withResolvers<Awaited<ReturnType<MachineProfileService["get"]>>>();
-		const read = spyOn(machine, "get").mockImplementation(() => pending.promise);
+		const entered = Promise.withResolvers<void>();
+		const read = spyOn(machine, "get").mockImplementation(() => {
+			entered.resolve();
+			return pending.promise;
+		});
+		const outcomes: string[] = [];
+		const unsubscribe = session.subscribe(event => {
+			if (event.type === "turn_phase" && event.outcome) outcomes.push(event.outcome);
+		});
 		try {
 			const controller = new AbortController();
 			const task = session.prompt("What is my GPU?", { signal: controller.signal });
-			await Bun.sleep(0);
+			await entered.promise;
 			controller.abort();
 			await task;
 			expect(answers).toHaveLength(1);
+			expect(outcomes).toEqual(["interrupted"]);
 		} finally {
+			unsubscribe();
 			read.mockRestore();
 		}
 	});
