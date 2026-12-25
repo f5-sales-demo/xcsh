@@ -24,6 +24,18 @@ The selected row shows its setup effects and dependencies. Enter installs the pl
 
 Run `xcsh plugin discover` or the marketplace action shown by `xcsh plugin --help`. Review the package source, version, requested features, and install scope.
 
+## Install a plugin from a chat request
+
+When a request needs one missing plugin, xcsh opens its install review in the TUI. Include “in this project
+only” to review a project installation. If more than one plugin matches, reply with the full plugin identifier
+shown in the question. In clients without an install dialog, xcsh provides the equivalent terminal command.
+After installation, resubmit the request.
+
+A plugin can ship `.xcsh-plugin/classifications.json` with `version` set to `1` and an `entries` array. Each
+entry has an `id`, an `intent`, example `examples` and a `capability` with a registered `kind` and `name`.
+Supported kinds are `tool`, `command`, `skill` and `integration`. xcsh uses the library from the active
+installed copy and checks its references against the capabilities available in the current workspace.
+
 ## How does reviewed configuration setup work?
 
 Integrations may declare `prepareConfiguration(signal)` alongside their authentication setup plan. It returns a title, summary, questions with optional defaults or choices, a validation callback, and an apply callback. Discovery prepares a proposal without writing configuration.

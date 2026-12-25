@@ -194,6 +194,8 @@ test("requires review before a model can change an XC resource", async () => {
 			const content: AssistantMessage["content"] = [];
 			if (context.systemPrompt?.startsWith("Classify the question.")) {
 				content.push({ type: "text", text: '{"recipe":"ordinary"}' });
+			} else if (context.systemPrompt?.startsWith("Select registered capabilities")) {
+				content.push({ type: "text", text: '{"operations":[]}' });
 			} else if (next) {
 				content.push({ type: "toolCall", id: crypto.randomUUID(), name: "xcsh_api", arguments: next });
 				next = undefined;
@@ -1367,9 +1369,10 @@ for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_F
 }
 
 const contextUsageFixture = async (
-	family: "litellm/openai" | "openai-codex/openai",
-	api: "openai-responses" | "openai-completions" | "openai-codex-responses",
+	family: "litellm/openai" | "litellm/anthropic" | "openai-codex/openai",
+	api: "openai-responses" | "openai-completions" | "anthropic-messages" | "openai-codex-responses",
 	maintenance = true,
+	toolNames: string[] = [],
 ) => {
 	const cwd = await mkdtemp(join(tmpdir(), "xcsh-family-context-"));
 	const auth = await AuthStorage.create(":memory:");
@@ -1401,7 +1404,7 @@ const contextUsageFixture = async (
 			skills: [],
 			promptTemplates: [],
 			slashCommands: [],
-			toolNames: [],
+			toolNames,
 			settings: Settings.isolated({
 				"compaction.enabled": maintenance,
 				"compaction.remoteEnabled": false,
@@ -1458,6 +1461,104 @@ function fixtureStream(message: AssistantMessage): AssistantMessageEventStream {
 	else stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
 	return stream;
 }
+
+test("shared session routes an ordinary installed capability on the committed utility tier", async () => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["bash"]);
+	try {
+		const { session, tiers, manager } = fixture;
+		const question = "Show the local Git commit history";
+		const packetModels: string[] = [];
+		session.agent.streamFn = (model, context, options) => {
+			if (context.systemPrompt?.includes("Select registered capabilities")) {
+				packetModels.push(model.id);
+				expect(options?.maxTokens).toBe(1536);
+				expect(JSON.stringify(context.messages)).toContain("native:bash");
+				return fixtureStream(
+					fixtureReply(model, [
+						{
+							type: "text",
+							text: JSON.stringify({
+								operations: [{ clause: 1, id: "native:bash", evidence: question }],
+							}),
+						},
+					]),
+				);
+			}
+			expect(JSON.stringify(context.messages)).toContain(
+				"The current request matched these registered capabilities",
+			);
+			expect(JSON.stringify(context.messages)).toContain('{"kind":"tool","name":"bash"}'.replaceAll('"', '\\"'));
+			return fixtureStream(fixtureReply(model, [{ type: "text", text: "Fixture answer." }]));
+		};
+		await session.prompt(question);
+		expect(packetModels).toEqual([tiers.utility.id]);
+		expect(manager.getBranch()).toContainEqual(
+			expect.objectContaining({
+				type: "custom",
+				customType: "capability_route",
+				data: { candidates: ["native:bash"] },
+			}),
+		);
+	} finally {
+		await fixture.close();
+	}
+});
+
+test.each([
+	{
+		tool: "read",
+		family: "litellm/anthropic",
+		api: "anthropic-messages",
+		question: "What are the contents of the file routing-fixture.txt?",
+		result: "route-fixture-content",
+	},
+	{
+		tool: "calc",
+		family: "litellm/openai",
+		api: "openai-responses",
+		question: "Calculate the difference between 1603 and 341.",
+		result: "1262",
+	},
+] as const)(
+	"a grounded $tool route dispatches only its matched tool before answering",
+	async ({ tool, question, result, family, api }) => {
+		const fixture = await contextUsageFixture(family, api, false, [tool, "find"]);
+		try {
+			const { session, manager } = fixture;
+			if (tool === "read") await Bun.write(join(manager.getCwd(), "routing-fixture.txt"), result);
+			const calls: string[] = [];
+			const unsubscribe = session.subscribe(event => {
+				if (event.type === "tool_execution_start") calls.push(event.toolName);
+			});
+			session.agent.streamFn = (model, context, options) => {
+				if (context.systemPrompt?.includes("Select registered capabilities")) {
+					return fixtureStream(
+						fixtureReply(model, [
+							{
+								type: "text",
+								text: JSON.stringify({
+									operations: [{ clause: "1", id: `native:${tool}`, evidence: question }],
+								}),
+							},
+						]),
+					);
+				}
+				expect(context.messages.some(message => message.role === "toolResult")).toBe(true);
+				expect(options?.toolChoice).toBe("none");
+				expect(JSON.stringify(context.messages)).toContain(result);
+				return fixtureStream(fixtureReply(model, [{ type: "text", text: "Operation complete." }]));
+			};
+			try {
+				await session.prompt(question);
+				expect(calls).toEqual([tool]);
+			} finally {
+				unsubscribe();
+			}
+		} finally {
+			await fixture.close();
+		}
+	},
+);
 
 test("context usage deduplicates shared answer assignments and follows Plan Mode", async () => {
 	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false);

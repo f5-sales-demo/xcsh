@@ -17,6 +17,7 @@ import {
 
 export interface ReviewedAction<T> {
 	review: ActionReview;
+	onOpen?(): void;
 	resolve(): Promise<{ review: ActionReview; target: T } | undefined>;
 	execute(target: T, signal: AbortSignal): Promise<void>;
 	cancellable?: boolean;
@@ -193,14 +194,16 @@ export async function runReviewedAction<T>(
 	activeReviews.add(ctx);
 	try {
 		return await ctx.showHookCustom<ReviewedActionOutcome>(
-			(ui, _theme, _keys, done) =>
-				new ReviewedActionDialog(
+			(ui, _theme, _keys, done) => {
+				action.onOpen?.();
+				return new ReviewedActionDialog(
 					title,
 					action,
 					done,
 					() => ui.requestRender(),
 					() => ui.terminal.rows,
-				),
+				);
+			},
 			{ overlay: true, fullscreen: true },
 		);
 	} finally {
