@@ -204,7 +204,14 @@ export function prepareClassifiedOriginPool(raw: string | undefined, question: s
 			return unsupported();
 		if (result.action === "other") return { kind: "other" as const };
 		if (typeof result.subject !== "string" || !pool.test(result.subject)) return unsupported();
-		const subject = result.subject.trim().replace(/\s+/g, " ");
+		const literal = result.subject
+			.trim()
+			.replace(/[?.!]$/, "")
+			.replace(/\s+/g, " ");
+		if (!question.replace(/\s+/g, " ").toLowerCase().includes(literal.toLowerCase())) return unsupported();
+		const classified = requestScope(literal);
+		if (classified.kind !== "scope") return unsupported();
+		const subject = classified.text;
 		const index = scope.text.toLowerCase().indexOf(subject.toLowerCase());
 		if (index < 0) return unsupported();
 		const prefix = normalizeConsoleTerm(scope.text.slice(0, index));

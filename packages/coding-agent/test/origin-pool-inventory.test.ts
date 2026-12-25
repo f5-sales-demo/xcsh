@@ -64,6 +64,13 @@ test("preserves a grounded workspace, flags, and relationship direction in both 
 test("accepts an unfamiliar read phrasing only when its complete subject grounds the classifier output", () => {
 	const raw = JSON.stringify({ action: "list", subject: "the origin pools with port 443" });
 	const question = "Could you fetch all the origin pools with port 443?";
+	const scoped = JSON.stringify({ action: "list", subject: "the origin pools in namespace example-demo" });
+	expect(
+		prepareClassifiedOriginPool(scoped, "Could you fetch the origin pools in namespace example-demo?"),
+	).toMatchObject({
+		kind: "origin-pool",
+		query: { namespace: "example-demo", namespaceScope: "explicit" },
+	});
 	expect(prepareClassifiedOriginPool(raw, question)).toMatchObject({
 		kind: "origin-pool",
 		query: { namespaceScope: "all", filters: { port: 443 } },
