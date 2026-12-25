@@ -1201,7 +1201,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			// /plugins install (no args) → interactive browser
 			if (sub === "install" && !rest) {
 				try {
-					runtime.ctx.showPluginDashboard();
+					runtime.ctx.showPluginDashboard("all");
 				} catch (err) {
 					pluginStatus(t("commands.plugin.error", { message: String(err) }));
 				}
@@ -1211,7 +1211,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 			// /plugins uninstall (no args) → interactive uninstall selector
 			if (sub === "uninstall" && !rest) {
 				try {
-					runtime.ctx.showPluginDashboard();
+					runtime.ctx.showPluginDashboard("installed");
 				} catch (err) {
 					pluginStatus(t("commands.plugin.error", { message: String(err) }));
 				}

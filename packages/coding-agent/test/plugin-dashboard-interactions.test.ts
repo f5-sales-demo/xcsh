@@ -3,6 +3,7 @@ import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { registerLocales } from "@f5-sales-demo/pi-utils";
 import { locales } from "../src/locales/index";
 import { PluginDashboard } from "../src/modes/components/plugins/plugin-dashboard";
+import { buildTabs, filterByTab } from "../src/modes/components/plugins/state-manager";
 import type {
 	DashboardPlugin,
 	PluginDashboardOperations,
@@ -27,22 +28,12 @@ function plugin(overrides: Partial<DashboardPlugin> & { id: string; name: string
 	};
 }
 
-function state(items: DashboardPlugin[], activeTab: "all" | "recommended" | "updates" = "all") {
-	const tabs = [
-		{ id: "all" as const, label: "All", count: items.length },
-		{
-			id: "recommended" as const,
-			label: "Recommended",
-			count: items.filter(item => item.recommended && !item.installed).length,
-		},
-		{ id: "updates" as const, label: "Updates", count: items.filter(item => item.hasUpdate).length },
-	];
+type Tab = PluginDashboardState["tabs"][number]["id"];
+
+function state(items: DashboardPlugin[], activeTab: Tab = "installed") {
+	const tabs = buildTabs(items);
 	const activeTabIndex = tabs.findIndex(tab => tab.id === activeTab);
-	const visible = items.filter(item => {
-		if (activeTab === "recommended") return item.recommended && !item.installed;
-		if (activeTab === "updates") return item.hasUpdate;
-		return true;
-	});
+	const visible = filterByTab(items, activeTab);
 	return {
 		tabs,
 		activeTabIndex,
@@ -51,7 +42,6 @@ function state(items: DashboardPlugin[], activeTab: "all" | "recommended" | "upd
 		searchFiltered: visible,
 		searchQuery: "",
 		selectedIndex: 0,
-		scrollOffset: 0,
 		notice: null,
 		loading: false,
 		loadError: null,
@@ -60,7 +50,7 @@ function state(items: DashboardPlugin[], activeTab: "all" | "recommended" | "upd
 
 function create(
 	items: DashboardPlugin[],
-	activeTab: "all" | "recommended" | "updates" = "all",
+	activeTab: Tab = "all",
 	operations: Partial<PluginDashboardOperations> = {},
 	rows = 24,
 ) {
@@ -75,7 +65,7 @@ describe("PluginDashboard interaction contract", () => {
 	it("uses Escape for back and only advertises paging when details overflow", () => {
 		let rows = 40;
 		const dashboard = PluginDashboard.createForTest(
-			state([plugin({ id: "alpha@catalog", name: "alpha", description: "Long description. ".repeat(100) })]),
+			state([plugin({ id: "alpha@catalog", name: "alpha", description: "Long description. ".repeat(100) })], "all"),
 			{ rows: () => rows },
 		);
 		const close = vi.fn();
@@ -154,7 +144,7 @@ describe("PluginDashboard interaction contract", () => {
 		expect(text(dashboard)).toContain("Finish setup");
 		dashboard.handleInput("\x1bOQ");
 		expect(text(dashboard)).toContain("Finish setup");
-		expect(text(dashboard)).toContain("Status: Finish setup");
+		expect(text(dashboard)).toContain("Status: Setup required");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
 		expect(prepareSetup).toHaveBeenCalledWith(
@@ -187,7 +177,7 @@ describe("PluginDashboard interaction contract", () => {
 				],
 			}),
 		]);
-		expect(text(dashboard)).toContain("Dependencies: xorg");
+		expect(text(dashboard)).toContain("Enter: Install");
 		dashboard.handleInput("\x1bOQ");
 		expect(text(dashboard)).toContain("Dependency install order: xorg@catalog@1.0.1 → zoom@catalog@1.0.1");
 	});
@@ -208,7 +198,8 @@ describe("PluginDashboard interaction contract", () => {
 				},
 			}),
 		]);
-		expect(text(dashboard)).toContain("Review setup after installation");
+		expect(text(dashboard)).toContain("Enter: Install and set up");
+		dashboard.handleInput("\x1bOQ");
 		expect(text(dashboard)).toContain("Terraform CLI");
 	});
 
@@ -296,7 +287,7 @@ describe("PluginDashboard interaction contract", () => {
 		const check = vi.fn(async () => ({ state: "ready" as const }));
 		dashboard.onSetup = check;
 		expect(text(dashboard)).toContain("Enter: Retry");
-		expect(text(dashboard)).toContain("Check service availability");
+		expect(text(dashboard)).toContain("Unavailable");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
 		expect(check).toHaveBeenCalledWith(firecrawl, expect.any(AbortSignal), expect.any(Function), true);
@@ -328,10 +319,9 @@ describe("PluginDashboard interaction contract", () => {
 			{ remove },
 			32,
 		);
-		dashboard.handleInput("\r");
-		dashboard.handleInput("\x1b[A");
-		expect(text(dashboard)).toContain("Uninstall from project scope");
-		expect(text(dashboard)).toContain("Remains: Shared CLI installation");
+		dashboard.handleInput("\x1b[B");
+		expect(text(dashboard)).toContain("Uninstall alpha · project scope");
+		expect(text(dashboard)).toContain("Enter: Uninstall from project scope");
 		expect(remove).not.toHaveBeenCalled();
 		dashboard.handleInput("\r");
 		dashboard.handleInput("\r");
@@ -373,85 +363,157 @@ describe("PluginDashboard interaction contract", () => {
 		expect(text(dashboard)).toContain("Plugin details");
 	});
 
-	it.each([
-		{ status: "Ready", enabled: true, scope: "user", readiness: { state: "ready" } },
-		{
-			status: "Unavailable",
-			enabled: true,
-			scope: "user",
-			readiness: { state: "unavailable", reason: "dependency_missing" },
+	const outdated = plugin({
+		id: "alpha@catalog",
+		name: "alpha",
+		installed: true,
+		enabled: true,
+		scope: "project",
+		version: "1.0.0",
+		updateVersion: "2.0.0",
+		hasUpdate: true,
+		readiness: { state: "setup_required" },
+		lifecycle: {
+			mode: "integrated",
+			integrations: ["alpha"],
+			requirements: [],
+			setupRequired: true,
+			collectedData: [],
+			pluginDependencies: [],
 		},
-		{ status: "Setup required", enabled: true, scope: "project", readiness: { state: "setup_required" } },
-		{ status: "Disabled", enabled: false, scope: "project", readiness: undefined },
-	] satisfies (Pick<DashboardPlugin, "enabled" | "scope" | "readiness"> & { status: string })[])(
-		"reviews the scoped upgrade from Updates when the installed status is $status",
-		async ({ status, ...installed }) => {
-			const item = plugin({
-				...installed,
-				id: "alpha@catalog",
-				name: "alpha",
-				installed: true,
-				version: "1.0.0",
-				hasUpdate: true,
-				updateVersion: "2.0.0",
-				lifecycle: {
-					mode: "integrated",
-					integrations: ["alpha"],
-					requirements: ["Old prerequisite"],
-					setupRequired: true,
-					collectedData: [],
-					pluginDependencies: [],
-				},
-			});
-			const otherScope = {
-				...item,
-				scope: item.scope === "user" ? ("project" as const) : ("user" as const),
-			};
-			let current = item;
+	});
+
+	it.each(["setup", "ready", "upgrade fails", "reload fails", "setup fails"] as const)(
+		"upgrades the displayed scope and handles %s",
+		async outcome => {
+			let current = { ...outdated, installPath: "/old" };
+			const user = { ...current, scope: "user" as const, shadowedBy: "project" as const };
 			const upgrade = vi.fn(async () => {
+				if (outcome === "upgrade fails") throw new Error("storage unavailable");
 				current = {
-					...item,
+					...current,
+					installPath: "/new",
 					version: "2.0.0",
 					hasUpdate: false,
 					updateVersion: undefined,
-					readiness: item.enabled ? { state: "degraded" } : undefined,
+					readiness: { state: outcome === "ready" ? "ready" : "setup_required" },
 				};
 			});
-			const setup = vi.fn();
-			const reload = vi.fn();
-			const dashboard = create([item, otherScope], "updates", { upgrade, load: async () => [current, otherScope] });
-			dashboard.handleInput("\x1b[B");
-			dashboard.onSetup = setup;
+			const dashboard = create([current, user], "installed", { upgrade, load: async () => [current, user] });
+			const reload = vi.fn(async () => {
+				if (outcome === "reload fails") throw new Error("extension load failed");
+			});
+			const setup = vi.fn(async () => {
+				if (outcome === "setup fails") throw new Error("fixture sign-in failed");
+				return { state: "ready" as const };
+			});
 			dashboard.onReloadContributions = reload;
-			expect(text(dashboard)).toContain("Enter: Review upgrade");
-			expect(text(dashboard)).toContain("1.0.0 → 2.0.0");
-
+			dashboard.onSetup = setup;
+			expect(text(dashboard)).toContain("Enter: Upgrade and set up");
+			expect(text(dashboard)).not.toContain("1.0.0");
 			dashboard.handleInput("\r");
-			expect(text(dashboard)).toContain("❯ Upgrade plugin");
-			expect(text(dashboard)).toContain("Enter: Confirm upgrade");
-			expect(text(dashboard)).toContain(`Scope: ${item.scope} plugin registry`);
-			expect(text(dashboard)).toContain("Installed version: 1.0.0 → 2.0.0");
-			expect(text(dashboard)).toContain(`Status: ${status}`);
-			expect(upgrade).not.toHaveBeenCalled();
-			expect(setup).not.toHaveBeenCalled();
-
-			dashboard.handleInput("\x1b");
-			expect(text(dashboard)).toContain("Plugin manager");
-			expect(upgrade).not.toHaveBeenCalled();
-
-			dashboard.handleInput("\r");
-			text(dashboard);
 			dashboard.handleInput("\r");
 			await Bun.sleep(0);
 			expect(upgrade).toHaveBeenCalledTimes(1);
-			expect(upgrade).toHaveBeenCalledWith(item);
-			expect(reload).toHaveBeenCalledTimes(1);
-			expect(setup).not.toHaveBeenCalled();
-			expect(text(dashboard)).toContain(`2.0.0 · ${item.enabled ? "Degraded" : "Disabled"}`);
+			expect(upgrade).toHaveBeenCalledWith(expect.objectContaining({ scope: "project", installPath: "/old" }));
+			expect(reload).toHaveBeenCalledTimes(outcome === "upgrade fails" ? 0 : 1);
+			expect(setup).toHaveBeenCalledTimes(outcome === "setup" || outcome === "setup fails" ? 1 : 0);
+			if (outcome === "setup" || outcome === "setup fails") {
+				expect(setup).toHaveBeenCalledWith(
+					expect.objectContaining({ scope: "project", version: "2.0.0", installPath: "/new" }),
+					expect.any(AbortSignal),
+					expect.any(Function),
+					false,
+					true,
+				);
+			}
+			const screen = text(dashboard);
+			if (outcome === "upgrade fails") expect(screen).toContain("Upgrade failed");
+			else expect(screen).toContain("Upgrade completed");
+			if (outcome === "reload fails") expect(screen).toContain("Contribution reload failed");
+			if (outcome === "setup fails") {
+				expect(screen).toContain("Setup failed");
+				expect(screen).toContain("Enter: Finish setup");
+			}
 		},
 	);
 
-	it("reviews the full Updates list during search and pages outcomes in a narrow terminal", async () => {
+	it("keeps the browse frame fixed while navigating, scrolling, searching, and changing tabs", () => {
+		const normal = { ...outdated, hasUpdate: false, readiness: { state: "ready" as const } };
+		const items = [
+			{ ...normal, name: "alpha", description: "Alpha description" },
+			{ ...outdated, scope: "user" as const, description: "User copy description ".repeat(40) },
+			...Array.from({ length: 18 }, (_, index) => ({
+				...normal,
+				id: `plugin-${index}@catalog`,
+				name: `plugin-${index}`,
+			})),
+		];
+		for (const [width, rows] of [
+			[100, 22],
+			[60, 18],
+			[40, 16],
+		] as const) {
+			const dashboard = create(items, "installed", {}, rows);
+			const layout = () => {
+				const lines = dashboard.render(width);
+				expect(lines).toHaveLength(rows);
+				expect(lines.every(line => visibleWidth(line) === width)).toBe(true);
+				const plain = lines.map(line => Bun.stripANSI(line));
+				return {
+					plain,
+					positions: ["Installed Plugins", "Search", "Actions", "Upgrade all", "Ctrl+R"].map(label =>
+						plain.findIndex(line => line.includes(label)),
+					),
+				};
+			};
+			const initial = layout();
+			expect(initial.plain.join("\n")).toContain("Installed Plugins (20)");
+			expect(initial.plain.join("\n")).not.toContain("Ready");
+			if (width >= 60) {
+				const copies = initial.plain.filter(line => /alpha.*(project|user)/.test(line));
+				expect(copies.some(line => line.includes("project") && !line.includes("Setup required"))).toBe(true);
+				expect(
+					copies.some(line => line.includes("user") && line.includes("Yes") && line.includes("Setup required")),
+				).toBe(true);
+			}
+			dashboard.handleInput("\x1b[B");
+			expect(layout().positions).toEqual(initial.positions);
+			if (width === 100) {
+				expect(layout().plain.join("\n")).toContain("User copy description");
+				expect(layout().plain.join("\n")).not.toContain("Alpha description");
+			} else {
+				expect(layout().plain.join("\n")).not.toContain("User copy description");
+				dashboard.handleInput("\x1bOQ");
+				const pages = [text(dashboard, width)];
+				for (let page = 0; page < 4; page++) {
+					dashboard.handleInput("\x1b[6~");
+					pages.push(text(dashboard, width));
+				}
+				expect(pages.join("\n")).toContain("User copy description");
+				dashboard.handleInput("\x1b");
+			}
+			for (let index = 0; index < 18; index++) dashboard.handleInput("\x1b[B");
+			expect(layout().plain.join("\n")).toContain("Uninstall plugin-17");
+			dashboard.handleInput("\x1b[B");
+			dashboard.handleInput("\x1b[B");
+			expect(layout().plain.join("\n")).toContain("Uninstall plugin-17");
+			expect(layout().positions).toEqual(initial.positions);
+			dashboard.handleInput("no matches");
+			expect(layout().positions).toEqual(initial.positions);
+			expect(layout().plain.join("\n")).toContain("No plugins match");
+			dashboard.handleInput("\x1b[C");
+			expect(layout().plain.join("\n")).toContain("no matches");
+			dashboard.handleInput("\x1b");
+			dashboard.handleInput("\x1b[C");
+			expect(layout().positions).toEqual(initial.positions);
+			expect(layout().plain.join("\n")).toContain("No recommended");
+			dashboard.handleInput("\x1b[C");
+			expect(layout().positions).toEqual(initial.positions);
+		}
+	});
+
+	it("upgrades the full batch during search and retries only remaining targets", async () => {
 		const items = Array.from({ length: 7 }, (_, index) =>
 			plugin({
 				id: `plugin-${index}@catalog`,
@@ -503,62 +565,46 @@ describe("PluginDashboard interaction contract", () => {
 			throw new Error("fixture reload failed");
 		});
 		const load = vi.fn(async () => items.slice(0, 1));
-		const dashboard = create(items, "updates", { prepareUpgradeAll, upgradeAll, load }, 16);
+		const dashboard = create(items, "installed", { prepareUpgradeAll, upgradeAll, load }, 20);
 		dashboard.onSetup = setup;
 		dashboard.onReloadContributions = reload;
 		const render = () => {
 			const lines = dashboard.render(40);
-			expect(lines.length).toBeLessThanOrEqual(16);
+			expect(lines.length).toBeLessThanOrEqual(20);
 			expect(lines.every(line => visibleWidth(line) === 40)).toBe(true);
 			return Bun.stripANSI(lines.join("\n"));
 		};
 
 		dashboard.handleInput("missing");
-		expect(render()).toContain("Upgrade all plugins… (7)");
+		expect(render()).toContain("Upgrade all plugins… · 7 · user");
 		expect(render()).toContain("No plugins match");
-		dashboard.handleInput("\r");
-		await Bun.sleep(0);
-		expect(prepareUpgradeAll).toHaveBeenLastCalledWith(items);
-		dashboard.handleInput("\r");
-		expect(upgradeAll).not.toHaveBeenCalled();
-		expect(render()).toContain("7 installations");
+		dashboard.handleInput("\x1b[B");
 		expect(render()).toContain("Enter: Upgrade all");
-		expect(render()).toContain("plugin-0@catalog");
-		for (let index = 0; index < 6; index++) {
-			dashboard.handleInput("\x1b[6~");
-			render();
-		}
-		expect(render()).toContain("plugin-6@catalog");
-		dashboard.handleInput("\x1b");
-		expect(render()).toContain("Upgrade all plugins… (7)");
-		expect(upgradeAll).not.toHaveBeenCalled();
-
-		dashboard.handleInput("\r");
-		await Bun.sleep(0);
-		render();
 		dashboard.handleInput("\r");
 		dashboard.handleInput("\r");
-		expect(render()).toContain("1 of 7");
-		await Bun.sleep(10);
+		await Bun.sleep(15);
+		expect(prepareUpgradeAll).toHaveBeenLastCalledWith(items);
 		expect(upgradeAll).toHaveBeenCalledTimes(1);
 		expect(setup).not.toHaveBeenCalled();
 		expect(reload).toHaveBeenCalledTimes(1);
 		expect(load).toHaveBeenCalledTimes(1);
 		expect(render()).toContain("Contribution reload failed");
 		expect(render()).toContain("Failed · plugin-0@catalog");
-		expect(render()).toContain("unavailable");
+		dashboard.handleInput("\x1b[6~");
+		expect(render()).toContain("plugin-6@catalog");
 		dashboard.handleInput("\x1b");
-		expect(render()).toContain("Upgrade all plugins… (1)");
+		expect(render()).toContain("Upgrade all plugins… · 1 · user");
 		dashboard.handleInput("\r");
-		await Bun.sleep(0);
+		await Bun.sleep(15);
 		expect(prepareUpgradeAll).toHaveBeenLastCalledWith(items.slice(0, 1));
-		expect(render()).toMatch(/\b1 installation\b/);
+		expect(upgradeAll).toHaveBeenCalledTimes(2);
 	});
 
-	it("omits Upgrade all plugins when Updates is empty", () => {
-		const dashboard = create([], "updates");
-		expect(text(dashboard)).toContain("Installed plugins are up to date");
-		expect(text(dashboard)).not.toContain("Upgrade all plugins");
+	it("shows the empty installed dashboard and the disabled batch action", () => {
+		const dashboard = create([], "installed");
+		expect(text(dashboard)).toContain("No plugins installed");
+		expect(text(dashboard)).toContain("Upgrade all plugins… · 0 installations");
+		expect(text(dashboard)).not.toContain("Updates");
 	});
 
 	it("revalidates installation, update, and removal reviews before mutation", async () => {
@@ -587,13 +633,11 @@ describe("PluginDashboard interaction contract", () => {
 			updateVersion: "2.0.0",
 		});
 		const upgrade = vi.fn(async () => {});
-		const updater = create([installed], "updates", {
+		const updater = create([installed], "installed", {
 			upgrade,
 			load: async () => [{ ...installed, updateVersion: "3.0.0" }],
 		});
-		updater.handleInput("\x1b[B");
-		updater.handleInput("\r");
-		expect(text(updater)).toContain("Installed version: 1.0.0 → 2.0.0");
+		expect(text(updater)).toContain("Enter: Upgrade plugin");
 		updater.handleInput("\r");
 		await Bun.sleep(0);
 		expect(upgrade).not.toHaveBeenCalled();
@@ -604,10 +648,8 @@ describe("PluginDashboard interaction contract", () => {
 			remove,
 			load: async () => [{ ...installed, version: "1.1.0" }],
 		});
-		remover.handleInput("\r");
-		remover.handleInput("\x1b[B");
-		remover.handleInput("\x1b[B");
-		remover.handleInput("\x1b[B");
+		remover.handleInput("\x1b[A");
+		expect(text(remover)).toContain("Uninstall alpha · user scope");
 		remover.handleInput("\r");
 		await Bun.sleep(0);
 		expect(remove).not.toHaveBeenCalled();
@@ -738,27 +780,24 @@ describe("PluginDashboard interaction contract", () => {
 			updateVersion: "2.0.0",
 		});
 		let attempts = 0;
-		const dashboard = create([item], "updates", {
+		const dashboard = create([item], "installed", {
 			upgrade: async () => {
 				if (++attempts === 1) throw new Error("offline");
 				Object.assign(item, { version: "2.0.0", hasUpdate: false, updateVersion: undefined });
 			},
 			load: async () => [item],
 		});
-		dashboard.handleInput("\x1b[B");
-		dashboard.handleInput("\r");
-		expect(text(dashboard)).toContain("Status: Disabled");
-		expect(attempts).toBe(0);
-		expect(text(dashboard)).toContain("Installed version: 1.0.0 → 2.0.0");
+		expect(text(dashboard)).toContain("Disabled");
+		expect(text(dashboard)).toContain("Enter: Upgrade plugin");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
-		expect(text(dashboard)).toContain("Plugin details");
+		expect(text(dashboard)).toContain("Upgrade failed");
 		expect(text(dashboard)).toContain("offline");
 		dashboard.handleInput("\r");
 		await Bun.sleep(0);
 		expect(attempts).toBe(2);
 		expect(text(dashboard)).toContain("Upgrade completed.");
-		dashboard.handleInput("\r");
+		dashboard.handleInput("\x1bOQ");
 		expect(text(dashboard)).toContain("Installed version: 2.0.0");
 		expect(text(dashboard)).not.toContain("Upgrade plugin");
 	});
@@ -856,7 +895,11 @@ describe("PluginDashboard interaction contract", () => {
 					for (const screen of ["browse", "details"] as const) {
 						const lines = dashboard.render(columns);
 						expect(lines.length).toBeLessThanOrEqual(rows);
-						expect(lines.every(line => visibleWidth(line) === Math.min(columns, 100))).toBe(true);
+						expect(
+							lines.every(
+								line => visibleWidth(line) === (screen === "browse" ? columns : Math.min(columns, 100)),
+							),
+						).toBe(true);
 						const rendered = Bun.stripANSI(lines.join("\n"));
 						if (screen === "browse") expect(rendered).toContain("Ctrl+R: refresh");
 						else expect(rendered).toContain("Install in project scope");
@@ -870,7 +913,7 @@ it("cycles filters from the list, preserves the query and starts a single instal
 	const available = plugin({ id: "azure@catalog", name: "Azure", recommended: true });
 	const install = vi.fn(async () => {});
 	const dashboard = create([available], "all", { install });
-	expect(text(dashboard, 60)).toContain("←/→ or Tab to switch filters");
+	expect(text(dashboard, 60)).toContain("←/→ or Tab: switch tabs");
 	dashboard.handleInput("azx");
 	dashboard.handleInput("\x1b[D");
 	dashboard.handleInput("u");
