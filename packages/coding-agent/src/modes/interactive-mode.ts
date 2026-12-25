@@ -1049,9 +1049,15 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	updateEditorTopBorder(): void {
-		const availableWidth = this.editor.getTopBorderAvailableWidth(this.ui.terminal.columns);
-		const topBorder = this.statusLine.getTopBorder(availableWidth);
-		this.editor.setTopBorder(topBorder);
+		let availableWidth = this.editor.getTopBorderAvailableWidth(this.ui.terminal.columns);
+		let topBorder = this.statusLine.getTopBorder(availableWidth);
+		this.editor.setTopBorder(width => {
+			if (width !== availableWidth) {
+				availableWidth = width;
+				topBorder = this.statusLine.getTopBorder(width);
+			}
+			return topBorder;
+		});
 	}
 
 	rebuildChatFromMessages(): void {

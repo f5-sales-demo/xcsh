@@ -1,7 +1,11 @@
 import { expect, it } from "bun:test";
 import { parseSgrMouse } from "@f5-sales-demo/pi-tui";
 import { Settings } from "../src/config/settings";
-import { InventoryCardComponent, inventoryDetails } from "../src/modes/components/inventory-card";
+import {
+	InventoryCardComponent,
+	inventoryDetails,
+	inventoryNameLinkStyle,
+} from "../src/modes/components/inventory-card";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { consoleLinkForeground, getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
 import {
@@ -972,7 +976,7 @@ it("opens painted resource names without activating the row disclosure or interc
 	expect(frame[fragment.row]).toContain(consoleLinkForeground().slice(2));
 	mouse(35, fragment.row, fragment.start);
 	const hovered = render();
-	expect(hovered[fragment.row]).toContain(consoleLinkForeground(true) + "\x1b[4m");
+	expect(hovered[fragment.row]).toContain(inventoryNameLinkStyle(true));
 	expect(viewport.linkPointer).toBeTrue();
 	expect(Bun.stripANSI(hovered[fragment.row]!)).toBe(Bun.stripANSI(frame[fragment.row]!));
 	expect(hovered[first.row]).toBe(frame[first.row]);
@@ -1012,4 +1016,52 @@ it("opens painted resource names without activating the row disclosure or interc
 	expect(component.resourceLinks).toEqual([]);
 	expect(component.rowDisclosures).toEqual([]);
 	expect(viewport.focusLink()).toBeFalse();
+});
+
+it("keeps a wrapped Name link's foreground out of adjacent cells before and during hover", async () => {
+	await initTheme();
+	const inventory = new InventoryCardComponent({
+		version: 1,
+		id: "fixture",
+		scope: "fixture",
+		query: { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name", "description"] },
+		title: origin.label,
+		breadcrumbs: [],
+		tenant: "example-corp",
+		rows: [["fixture-resource-with-a-long-wrapped-name", "NEIGHBOR"]],
+		matched: 1,
+		examined: 1,
+		unclassified: 0,
+		incomplete: false,
+	});
+	const viewport = new TranscriptViewport(
+		() => "fixture",
+		() => "ctrl+o",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: false, error: "fixture" }),
+			openResource() {},
+			requestRender() {},
+		},
+	);
+	viewport.addChild(inventory);
+	const width = 40;
+	const render = () => viewport.paint(viewport.project(viewport.render(width), 30), 0, width, 30);
+	const frame = render();
+	expect(inventory.resourceLinks.length).toBeGreaterThan(1);
+	const { row, start } = inventory.resourceLinks[0]!;
+	const foregroundBeforeNeighbor = (line: string) => {
+		const neighbor = line.indexOf("NEIGHBOR");
+		expect(neighbor, Bun.stripANSI(line)).toBeGreaterThan(0);
+		return line
+			.slice(0, neighbor)
+			.match(/\x1b\[(?:[0-9]+;)*(?:38;[0-9;]+|39)m/g)
+			?.at(-1);
+	};
+	expect(foregroundBeforeNeighbor(frame[row]!)).toBe("\x1b[39m");
+	const mouse = parseSgrMouse("\x1b[<35;" + (start + 1) + ";" + (row + 1) + "M")!;
+	viewport.routeMouse(mouse, row, start);
+	const hovered = render();
+	expect(foregroundBeforeNeighbor(hovered[row]!)).toBe("\x1b[39m");
+	expect(hovered[row]).toBe(frame[row]!.replace(inventoryNameLinkStyle(), inventoryNameLinkStyle(true)));
 });

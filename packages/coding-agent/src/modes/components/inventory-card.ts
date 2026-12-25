@@ -2,6 +2,7 @@ import {
 	type Component,
 	type PaintedTableRows,
 	renderTable,
+	sliceByColumn,
 	type TableTheme,
 	visibleWidth,
 	wrapTextWithAnsi,
@@ -29,6 +30,11 @@ function renderHeading(title: string, width: number, link?: string): string[] {
 		const label = theme.bold(`${foreground}\x1b[4m${line}\x1b[24m\x1b[39m`);
 		return `\x1b]8;;${link}\x07${label}\x1b]8;;\x07`;
 	});
+}
+
+export function inventoryNameLinkStyle(hovered = false): string {
+	const foreground = consoleLinkForeground(hovered);
+	return `${hovered && foreground === "\x1b[39m" ? theme.getFgAnsi("mdLink") : foreground}\x1b[4m`;
 }
 
 function inventoryCoverage(card: InventoryCard): string[] {
@@ -273,11 +279,8 @@ export class InventoryCardComponent implements Component {
 			rows.map((rowIndex, tableRow) =>
 				columns.map((column, index) => {
 					const text = value(tableCell(card.rows[rowIndex], column) ?? "");
-					if (index === nameColumn && targets[tableRow]) {
-						const disclosure = disclosures[tableRow];
-						const link = `${consoleLinkForeground()}\x1b[4m${text}\x1b[24m\x1b[39m`;
-						return disclosure ? theme.fg("accent", disclosure.marker) + " " + link : link;
-					}
+					const disclosure = disclosures[tableRow];
+					if (index === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
 					return column.timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;
 				}),
 			),
@@ -314,7 +317,14 @@ export class InventoryCardComponent implements Component {
 			}
 			const start = name.start + visibleWidth(prefix);
 			const end = name.start + visibleWidth(name.text.trimEnd());
-			if (end > start) this.resourceLinks.push({ target, row: tableStart + line, start, end });
+			if (end <= start) continue;
+			const outputRow = tableStart + line;
+			this.resourceLinks.push({ target, row: outputRow, start, end });
+			const rendered = lines[outputRow]!;
+			const before = sliceByColumn(rendered, 0, start, true);
+			const label = name.text.slice(prefix.length).trimEnd();
+			const after = sliceByColumn(rendered, end, width - end, true);
+			lines[outputRow] = `${before}${inventoryNameLinkStyle()}${label}\x1b[24m\x1b[39m${after}`;
 		}
 	}
 }

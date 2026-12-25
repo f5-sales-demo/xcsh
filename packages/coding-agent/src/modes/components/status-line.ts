@@ -618,13 +618,14 @@ export class StatusLineComponent implements Component {
 					group.parts.map(part => ({
 						group,
 						part,
-						priority: part.activity
-							? dropOrder.length + 1
-							: part.id === "context_xcsh" && this.#turnPhase !== "idle"
-								? dropOrder.length
-								: part.id
-									? dropOrder.indexOf(part.id)
-									: -1,
+						priority:
+							part.id === "context_xcsh"
+								? dropOrder.length + 1
+								: part.activity
+									? dropOrder.length
+									: part.id
+										? dropOrder.indexOf(part.id)
+										: -1,
 					})),
 				);
 				dropQueue.sort((a, b) => a.priority - b.priority);
@@ -650,7 +651,7 @@ export class StatusLineComponent implements Component {
 				}
 			} else {
 				const groups = [rightGroup, leftGroup];
-				const priority = (part: SegPart) => (part.activity ? 2 : part.id === "context_xcsh" ? 1 : 0);
+				const priority = (part: SegPart) => (part.id === "context_xcsh" ? 2 : part.activity ? 1 : 0);
 				const candidates = groups
 					.flatMap(group => group.parts.toReversed().map(part => ({ group, part })))
 					.sort((a, b) => priority(a.part) - priority(b.part));

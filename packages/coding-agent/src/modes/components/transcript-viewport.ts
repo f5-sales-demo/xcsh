@@ -3,7 +3,6 @@ import {
 	Container,
 	Input,
 	type SgrMouseEvent,
-	sliceByColumn,
 	truncateToWidth,
 	visibleWidth,
 } from "@f5-sales-demo/pi-tui";
@@ -14,7 +13,7 @@ import { consoleLinkForeground, theme } from "../theme/theme";
 import { type InventoryResourceTarget, isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
-import { InventoryCardComponent, type InventoryResourceLink } from "./inventory-card";
+import { InventoryCardComponent, type InventoryResourceLink, inventoryNameLinkStyle } from "./inventory-card";
 import { safeToolText } from "./tool-evidence";
 import { ToolExecutionComponent } from "./tool-execution";
 import {
@@ -508,7 +507,7 @@ export class TranscriptViewport extends DisposableContainer {
 			// Selection and find highlights have precedence over link hover.
 			if (line && painted[point.row] === line) {
 				const hoveredLink = resource?.resource
-					? this.#paintResourceLink(line, resource.start, resource.end, width)
+					? line.replace(inventoryNameLinkStyle(), inventoryNameLinkStyle(true))
 					: line.includes("\x1b]8;") && this.#isInventoryRow(this.#sourceTop + point.row)
 						? this.#paintConsoleLink(line, point.col)
 						: line;
@@ -527,13 +526,6 @@ export class TranscriptViewport extends DisposableContainer {
 		return this.#projected.spans.some(
 			({ component, start, end }) => component instanceof InventoryCardComponent && row >= start && row < end,
 		);
-	}
-
-	#paintResourceLink(line: string, start: number, end: number, width: number): string {
-		const before = sliceByColumn(line, 0, start, true);
-		const label = Bun.stripANSI(sliceByColumn(line, start, end - start, true));
-		const after = sliceByColumn(line, end, width - end, true);
-		return `${before}${consoleLinkForeground(true)}\x1b[4m${label}\x1b[24m\x1b[39m${after}`;
 	}
 
 	#paintConsoleLink(line: string, col: number): string {

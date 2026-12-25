@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "0bd63e17afef8159f744427d95f7399e4c8c2a3a",
-  "fingerprint": "a397ae80b391972d59d9f999027f8036bea89d56629a087498e60c9404277749",
+  "revision": "4fce020a723b0cb5f739868614ca895e8ece52b0",
+  "fingerprint": "fe241f234735f50b490bd2b6705de158cd48f9bb8f1c817557c59794eeb5fb36",
   "counts": {
     "total": 291,
     "components": 129,
@@ -6343,11 +6343,12 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "c737063275472b074dbeea6475ecf967c21eef84990473ed29c5e180a68bf561",
+      "sha256": "dcc8ba46e09d0c4f6f8759b986a31079119e0f70d420563c0747954c6fb87dbd",
       "exports": [
         "InventoryCardComponent",
         "InventoryResourceLink",
-        "inventoryDetails"
+        "inventoryDetails",
+        "inventoryNameLinkStyle"
       ],
       "interactionSignals": [
         "render"
@@ -8106,7 +8107,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "reports",
-      "sha256": "196c9bde0a3fc1f9ef4b40a62f8de506c6423035ac519c1dd6424a2c3b5e304f",
+      "sha256": "2cf57952523e8c06c4c9f09dcde57eabed5966f540c0d770055e57c613072e37",
       "exports": [
         "StatusLineComponent",
         "StatusLineSegmentOptions",
@@ -9004,7 +9005,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "85116ec446280f926dd109981c890f9295a4eb390da0dd21a9f5f98c8fda7146",
+      "sha256": "dbebf754d669e5f25d459057afc49714c1998669d588cf6b43985110f748af80",
       "exports": [
         "TranscriptViewport"
       ],
@@ -10170,7 +10171,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "577a54b70b6cd6e2f0f3ddc77c40d60144a2107c5996494e0749563e77b9f92a",
+      "sha256": "5203daff1b5ca153534f3bc2e53a686cc4657f8e65f10a1be141e51083792196",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -17639,7 +17640,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "cce6b02296dd7980d234fd7615811eda61706cbabd89f977300930992fc840f2",
+      "sha256": "0793e3d7151a9d9076244bb3794a0d69342f6c8c91fa59ffd703e7c49acff3e1",
       "exports": [
         "Editor",
         "EditorElement",
