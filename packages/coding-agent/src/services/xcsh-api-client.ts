@@ -1,7 +1,7 @@
 import { logger } from "@f5-sales-demo/pi-utils";
 import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
-import { type InventoryCollectionOptions, inventoryCollectionPath } from "./console-inventory";
+import { type InventoryCollectionOptions, inventoryCollectionPath, inventoryObjectPath } from "./console-inventory";
 import { type InventoryReadOptions, inventoryReadPath } from "./http-load-balancer-inventory";
 import { assertDelegatedRequest, type DelegatedTenant } from "./xcsh-delegated-access";
 import { isIamReadPath } from "./xcsh-iam-paths";
@@ -163,6 +163,22 @@ export class XCSHApiClient {
 			options,
 		);
 		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
+	}
+
+	/** Read the crosswalk-attested named object for this collection and access mode. */
+	async readConsoleInventoryObject(routeId: string, namespace: string, name: string, signal: AbortSignal) {
+		const path = inventoryObjectPath(routeId, namespace, this.#delegatedTenant ? "managed_support" : "direct", name);
+		if (!path) throw new Error("This Console destination has no verified named reader.");
+		const response = await this.#jsonOnce(
+			path,
+			"GET",
+			undefined,
+			signal,
+			8 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
+		return { ...response, path };
 	}
 
 	/** Internal IAM inventory reads use exact Console API projections. */

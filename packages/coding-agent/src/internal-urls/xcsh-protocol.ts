@@ -52,9 +52,7 @@ import type {
 import { resolveBlindfold } from "./blindfold-resolve";
 import { getRuntimeBuildInfo, type RuntimeBuildInfo, renderAboutDoc } from "./build-info-runtime";
 import { type ChangesResolver, createChangesResolver } from "./changes-resolve";
-import { type ConsoleCatalogData, EMPTY_CONSOLE_CATALOG } from "./console-catalog-types";
-import { type ConsoleFieldMetadataData, EMPTY_CONSOLE_FIELD_METADATA } from "./console-field-metadata-types";
-import { type ConsoleResolver, createConsoleResolver } from "./console-resolve";
+import { resolveEmbeddedConsole } from "./console-resolve";
 import { EMBEDDED_DOC_FILENAMES, EMBEDDED_DOCS } from "./docs-index.generated";
 import { EMBEDDED_DOCUMENTATION_ASSETS } from "./documentation-assets.generated";
 import { createEmbeddedDocumentationRepository } from "./documentation-repository";
@@ -334,32 +332,6 @@ function loadBranding(): {
 	return _brandingCache;
 }
 
-let _consoleCatalogCache: ConsoleCatalogData | null = null;
-function loadConsoleCatalog(): ConsoleCatalogData {
-	if (_consoleCatalogCache) return _consoleCatalogCache;
-	try {
-		const mod = require("./console-catalog.generated") as { CONSOLE_CATALOG_DATA?: ConsoleCatalogData };
-		_consoleCatalogCache = mod.CONSOLE_CATALOG_DATA ?? EMPTY_CONSOLE_CATALOG;
-	} catch {
-		_consoleCatalogCache = EMPTY_CONSOLE_CATALOG;
-	}
-	return _consoleCatalogCache;
-}
-
-let _consoleFieldMetaCache: ConsoleFieldMetadataData | null = null;
-function loadConsoleFieldMetadata(): ConsoleFieldMetadataData {
-	if (_consoleFieldMetaCache) return _consoleFieldMetaCache;
-	try {
-		const mod = require("./console-field-metadata.generated") as {
-			CONSOLE_FIELD_METADATA?: ConsoleFieldMetadataData;
-		};
-		_consoleFieldMetaCache = mod.CONSOLE_FIELD_METADATA ?? EMPTY_CONSOLE_FIELD_METADATA;
-	} catch {
-		_consoleFieldMetaCache = EMPTY_CONSOLE_FIELD_METADATA;
-	}
-	return _consoleFieldMetaCache;
-}
-
 export interface InternalDocsProtocolOptions {
 	personProfileService?: PersonProfileService;
 	machineProfileService?: MachineProfileService;
@@ -399,7 +371,6 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 	#terraformResolver: TerraformResolver | null;
 	#registryResolver: RegistryResolver | null = null;
 	#providerDocumentation = new ProviderDocumentationResolver();
-	#consoleResolver: ConsoleResolver | null = null;
 	#pluginResolver: PluginResolver | null = null;
 	#changesResolver: ChangesResolver | null = null;
 	#sourceResolver: SourceResolver | null = null;
@@ -482,13 +453,6 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 	#getRegistryResolver(): RegistryResolver {
 		if (!this.#registryResolver) this.#registryResolver = createRegistryResolver(this.#registryDeps);
 		return this.#registryResolver;
-	}
-
-	#getConsoleResolver(): ConsoleResolver {
-		if (!this.#consoleResolver) {
-			this.#consoleResolver = createConsoleResolver(loadConsoleCatalog(), loadConsoleFieldMetadata());
-		}
-		return this.#consoleResolver;
 	}
 
 	#getPluginResolver(): PluginResolver {
@@ -583,7 +547,7 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 		}
 
 		if (host === CONSOLE_HOST) {
-			return this.#getConsoleResolver().resolve(url);
+			return resolveEmbeddedConsole(url);
 		}
 
 		if (host === TERRAFORM_HOST) {
