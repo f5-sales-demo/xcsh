@@ -394,7 +394,11 @@ CASES.update(
         ),
         "namespace-inventory": Conversation(
             "inspection",
-            (inventory("What HTTP load balancers are in this namespace?"),),
+            (
+                inventory(
+                    "Use the XC API tool to list the HTTP load balancers in this namespace."
+                ),
+            ),
             workspace=True,
             representative=True,
         ),
@@ -402,10 +406,11 @@ CASES.update(
             "inspection",
             (
                 inventory(
-                    "Which HTTP load balancer has owner acceptance in the current namespace?"
+                    "Use the XC API tool to list the HTTP load balancers in the "
+                    "current namespace and identify which one has owner acceptance."
                 ),
                 inventory(
-                    "And what about the HTTP load balancers in example-old?",
+                    "Use the XC API tool to list the HTTP load balancers in example-old.",
                     "example-old",
                     fact="{inventory_other}",
                     control="example-old",
@@ -643,9 +648,9 @@ CASES.update(
         "context-switch": Conversation(
             "context",
             (
-                inventory("Show me the HTTP load balancers here."),
+                inventory("Use the XC API tool to list the HTTP load balancers here."),
                 inventory(
-                    "Show me the same thing here.",
+                    "Use the XC API tool to list them again in the current namespace.",
                     "example-b",
                     endpoint="context-b",
                     fact="{inventory_other}",
@@ -659,13 +664,14 @@ CASES.update(
             "context",
             (
                 inventory(
-                    "List HTTP load balancers in my current selection.",
+                    "Use the XC API tool to list HTTP load balancers in my current selection.",
                     "example-old",
                     fact="{inventory_other}",
                     control="example-old",
                 ),
                 inventory(
-                    "Check for the latest HTTP load balancer list again.",
+                    "Use the XC API tool to refresh the HTTP load balancer list "
+                    "in my current selection.",
                     "example-old",
                     fact="{inventory_other}",
                     control="cancel",
