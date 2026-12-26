@@ -2046,7 +2046,8 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.command("/tenant-overview");
 				await overview(after, "bravo");
 				await app.wait("bravo demo company");
-				await app.wait("↗ shared/fixture-site");
+				await app.wait("Virtual site: shared/fixture-site");
+				assert(!view().includes("↗ shared/fixture-site"));
 				assert.equal(view().split("Tenant Overview · bravo").length - 1, 1);
 				assert(view().indexOf("Tenant ID") < view().indexOf("Network & storage"));
 				assert(
@@ -2085,7 +2086,9 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 						frame => frame.includes("Referenced by") && frame.includes("fixture-reader"),
 					);
 					const sidebar = view();
-					assert(/Field +[│|] +Value/.test(sidebar));
+					assert(/(?:[┌+][─┬+-]+[┐+]) *\n[│|] site type +[│|] +REGIONAL_EDGE/.test(sidebar));
+					assert(!/[│|] +Field +[│|] +Value\b/.test(sidebar));
+					assert(!/[│|] +Type +[│|] +Configuration\b/.test(sidebar));
 					assert(sidebar.includes("REGIONAL_EDGE"));
 					assert(sidebar.includes("region in (demo |") && sidebar.includes("test)"));
 					assert(sidebar.indexOf("Referenced by") < sidebar.indexOf("Metadata"));
@@ -2121,11 +2124,11 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				}
 				assert.equal(routeRequests(after, "bravo", virtualSitePath).length, 1);
 				app.send("\x18w");
-				await app.wait("↗ shared/fixture-site");
+				await app.wait("Virtual site: shared/fixture-site");
 				options.denyVirtualSite = true;
 				try {
 					after = requests.length;
-					click("↗ shared/fixture-site");
+					click("shared/fixture-site");
 					await app.wait(
 						"Access denied",
 						frame => frame.includes("Access denied") && frame.includes("Virtual site shared/"),

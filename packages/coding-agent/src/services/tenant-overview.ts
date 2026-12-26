@@ -312,10 +312,11 @@ function configurationRows(value: unknown, path: string, rows: string[][]): void
 	}
 }
 
-function markdownTable(headings: string[], rows: string[][]): string {
+function markdownTable(rows: string[][]): string {
+	const columns = rows[0] ?? [];
 	const escapeCell = (cell: string) => cell.replace(/\s+/g, " ").replace(/[\\|*\x60_[\]<>~:]/g, "\\$&");
 	const line = (cells: string[]) => "| " + cells.map(escapeCell).join(" | ") + " |";
-	return [line(headings), line(headings.map(() => "---")), ...rows.map(line)].join("\n");
+	return [line(columns.map(() => "")), line(columns.map(() => "---")), ...rows.map(line)].join("\n");
 }
 
 function referenceRows(
@@ -479,12 +480,12 @@ export class TenantOverview {
 			const refs = referenceRows(object.referring_objects, site, tenantId, inventory, this.#secrets);
 			const sections = [
 				"## Configuration",
-				fields.length ? markdownTable(["Field", "Value"], fields) : "No configuration returned.",
+				fields.length ? markdownTable(fields) : "No configuration returned.",
 				"## Referenced by",
-				refs.length ? markdownTable(["Type", "Configuration"], refs) : "No references found in these sources.",
+				refs.length ? markdownTable(refs) : "No references found in these sources.",
 				"Sources: virtual-site API and visible Public IP inventory.",
 			];
-			if (metadataFields.length) sections.push("## Metadata", markdownTable(["Field", "Value"], metadataFields));
+			if (metadataFields.length) sections.push("## Metadata", markdownTable(metadataFields));
 			const text = sections.join("\n\n");
 			const facts = virtualSiteDescriptionFacts(spec);
 			if (!facts || bound.aborted) return text;

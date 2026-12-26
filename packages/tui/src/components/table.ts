@@ -6,6 +6,7 @@ export interface TableTheme {
 	bold(text: string): string;
 	border?(text: string): string;
 	compact?: boolean;
+	showHeader?: boolean;
 	bullet?: string;
 }
 
@@ -48,8 +49,9 @@ export function renderTable(
 ): string[] {
 	const lines: string[] = [];
 	const numCols = headers.length;
+	const showHeader = theme.showHeader !== false;
 
-	if (numCols === 0) {
+	if (numCols === 0 || (!showHeader && !rows.length)) {
 		return lines;
 	}
 
@@ -70,7 +72,7 @@ export function renderTable(
 		for (const [rowIndex, row] of records.entries()) {
 			for (let i = 0; i < numCols; i++) {
 				const value = Bun.stripANSI(row[i] ?? "");
-				const label = `${theme.bold(headers[i])}: `;
+				const label = showHeader ? `${theme.bold(headers[i])}: ` : "";
 				const wrapped = wrapTextWithAnsi(label + (row[i] ?? ""), Math.max(1, availableWidth));
 				let remainingLabel = Bun.stripANSI(label).length;
 				for (const line of wrapped) {
@@ -232,31 +234,26 @@ export function renderTable(
 	if (!theme.compact)
 		lines.push(border(`${t.topLeft}${h}${topBorderCells.join(`${h}${t.teeDown}${h}`)}${h}${t.topRight}`));
 
-	// Render header with wrapping
-	const headerCellLines: string[][] = headers.map((text, i) => wrapTextWithAnsi(text, columnWidths[i]));
-	const headerLineCount = Math.max(...headerCellLines.map(c => c.length));
-
-	for (let lineIdx = 0; lineIdx < headerLineCount; lineIdx++) {
-		cellMap(
-			0,
-			headers,
-			headerCellLines.map(cell => cell[lineIdx] ?? ""),
-			[],
-		);
-		const rowParts = headerCellLines.map((cellLines, colIdx) => {
-			const text = cellLines[lineIdx] || "";
-			const padded = text + padding(Math.max(0, columnWidths[colIdx] - visibleWidth(text)));
-			return theme.bold(padded);
-		});
-		lines.push(renderRow(rowParts));
-	}
-
-	// Render separator
 	const separatorCells = columnWidths.map(w => h.repeat(w));
 	const separator = (join: string) =>
 		border(`${t.teeRight}${h}${separatorCells.join(`${h}${join}${h}`)}${h}${t.teeLeft}`);
 	const separatorLine = separator(t.cross);
-	lines.push(theme.compact ? border(columnWidths.map(width => h.repeat(width + 2)).join("  ")) : separatorLine);
+	if (showHeader) {
+		const headerCellLines = headers.map((text, i) => wrapTextWithAnsi(text, columnWidths[i]));
+		const headerLineCount = Math.max(...headerCellLines.map(c => c.length));
+		for (let lineIdx = 0; lineIdx < headerLineCount; lineIdx++) {
+			const parts = headerCellLines.map(cell => cell[lineIdx] ?? "");
+			cellMap(0, headers, parts, []);
+			lines.push(
+				renderRow(
+					parts.map((text, column) =>
+						theme.bold(text + padding(Math.max(0, columnWidths[column] - visibleWidth(text)))),
+					),
+				),
+			);
+		}
+		lines.push(theme.compact ? border(columnWidths.map(width => h.repeat(width + 2)).join("  ")) : separatorLine);
+	}
 	const tableWidth = columnWidths.reduce((sum, width) => sum + width, borderOverhead);
 	const detailWidth = theme.compact ? tableWidth : tableWidth - 4;
 	const decorateDetail = theme.compact
@@ -350,7 +347,10 @@ export function renderTableWithSpans(
 	if (hasColumns) lines.push(...columnLines.slice(1, -1));
 	else {
 		for (const row of rows)
-			for (const [index, header] of headers.entries()) content(`${theme.bold(header)}: ${row[index] ?? ""}`);
+			for (const [index, header] of headers.entries()) {
+				const value = row[index] ?? "";
+				content(theme.showHeader === false ? value : `${theme.bold(header)}: ${value}`);
+			}
 	}
 	for (const span of spans) {
 		separator();

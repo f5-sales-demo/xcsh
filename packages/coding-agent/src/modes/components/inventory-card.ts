@@ -235,7 +235,6 @@ export class InventoryCardComponent implements Component {
 			return { id, expanded, marker: expanded ? theme.nav.collapse : theme.nav.expand };
 		});
 		const actions = rows.map(index => this.options?.rowAction(index));
-		const actionMarker = "↗";
 		const painted: PaintedTableRows | undefined =
 			disclosures.some(Boolean) || actions.some(Boolean) ? new Map() : undefined;
 		const details = new Map<number, string[]>();
@@ -253,7 +252,7 @@ export class InventoryCardComponent implements Component {
 				const disclosure = disclosures[tableRow];
 				if (index === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
 				if (actions[tableRow]?.column === column.id)
-					return `${consoleLinkForeground()}${actionMarker} ${text}\x1b[39m`;
+					return `${consoleLinkForeground()}\x1b[4m${text}\x1b[24m\x1b[39m`;
 				return column.timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;
 			}),
 		);
@@ -290,7 +289,7 @@ export class InventoryCardComponent implements Component {
 				if (
 					!action ||
 					action.column !== columns[cell.column]?.id ||
-					!cell.text.startsWith(actionMarker) ||
+					!cell.text.trim() ||
 					registeredActions.has(row)
 				)
 					continue;

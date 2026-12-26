@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "0ebadb5e08ded30a0b1a279f51fcb7dc1bb5557d",
-  "fingerprint": "7e258f3e371efed74d2bbd0759b2b409d315183af25fb72d9545b16d2ed69e7b",
+  "revision": "77ad6b725ffd7729d21c0db79f6216f598febf2f",
+  "fingerprint": "a8da270b9cf49371a078803ed125de2db81e8920aa32a790240615544b7f37ee",
   "counts": {
     "total": 291,
     "components": 129,
@@ -848,6 +848,7 @@
         "packages/tui/test/fullscreen-overlay.test.ts",
         "packages/tui/test/issue-2045-repro.test.ts",
         "packages/tui/test/markdown-media.test.ts",
+        "packages/tui/test/markdown.test.ts",
         "packages/tui/test/notifications.test.ts",
         "packages/tui/test/overlay-scroll.test.ts",
         "packages/tui/test/render-regressions.test.ts",
@@ -4525,7 +4526,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "f07765a2ae7e8301babedd9439bf9dd65c95dfb45e943ef6d96afa4a177d7598",
+      "sha256": "91c493c1ad6e2bf3e747a03da5ddac2833299b182b4ad29f688a9879b44cd9f3",
       "exports": [
         "ReaderDestination",
         "SourceRange",
@@ -4536,7 +4537,8 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/artifact-reader.test.ts"
+        "packages/coding-agent/test/artifact-reader.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/artifact-destination.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -4545,7 +4547,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "d169c70db3ebbe2c6b58d713885209373e3c86c6df1be61409943cfe87e01b51",
+      "sha256": "1b68547a6b373af5fab728aedc72bf55eaed4016c2bad069596010343063ca91",
       "exports": [
         "ArtifactReader",
         "resolveArtifactDesktop"
@@ -6348,7 +6350,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "3f724a8e01d8bb217d51b3fe9b17eb196c783990e1e71a1977a27f18b2ab0e14",
+      "sha256": "6219f2ffffa684b24b70fd07ceaf481427c8ae86620e9473b4d2087c6d59b147",
       "exports": [
         "InventoryCardComponent",
         "inventoryDetails"
@@ -9010,7 +9012,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "7cf29d0c149281971802bce8b61d0da87c785e64bbce7584e31b815a665930ed",
+      "sha256": "f5eb2b05d831393994cb96eefeed1e8a93748e41969f9968aca89dc929d9b4ec",
       "exports": [
         "TranscriptViewport"
       ],
@@ -9310,7 +9312,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "8d336b78d79873346aa9c11b5edf720fea88fea2da71a30bef7253a8bbf9664e",
+      "sha256": "75e69af492daa2a12a915b3e1cca2280e7f72efec1f75c4e0b14219e77ec72a0",
       "exports": [
         "ContextCommandController"
       ],
@@ -9447,7 +9449,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "51670d94b05bc712e655c3cb41f8468c3944c1d5a5b9a47ee2e7df31706e955a",
+      "sha256": "771d2b46f471c8e8f6d77e2061210405ea91397e8dcf158606ae1d9225bad95f",
       "exports": [
         "InputController"
       ],
@@ -9716,7 +9718,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "71bc25167c59b33e347b3f30e6cf4c4e142cb930550aef0a863e9cf9f3122178",
+      "sha256": "bdc66c43834c3d6d88f017c80d60fd093583092b05e921343d693bc90b1c8892",
       "exports": [
         "TenantSelectionController",
         "activeTenantScope"
@@ -10176,7 +10178,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "703cae8935b2c461a9e122fca179ee7da998baca9fdd31edc6e50885fbc2371c",
+      "sha256": "4b068b46e6f71c7e21fc194d64492daeaec596084c45b69c7fd0accc69d28155",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -11238,7 +11240,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "ad933ffa4fc54757165bac47824dac9b79ad6edfef08c3283e9185f66fc74ac4",
+      "sha256": "2e6e74e116ec3aeed3801eba34a52e3948eaf701713f4af74b9d1d5498110f46",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -12240,7 +12242,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "07ee68e5b6d9bb597f43b51adaf833f2f1487808fb10cbf127d7b1c7d440ddca",
+      "sha256": "6de5f384dd4646abed9e039d2c0d988aec5dc085801f51c9a2c35fb33ea79491",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -12382,6 +12384,8 @@
         "packages/coding-agent/test/tools/chunk-mode.test.ts",
         "packages/coding-agent/test/tools/idempotency.test.ts",
         "packages/coding-agent/test/tools/schema-validation.test.ts",
+        "packages/coding-agent/test/transcript-image-scroll.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/utils/clipboard-x11.test.ts",
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
         "packages/coding-agent/test/workflow-action-pins.test.ts",
@@ -14008,6 +14012,7 @@
         "packages/coding-agent/test/tools/web-search-firecrawl.test.ts",
         "packages/coding-agent/test/tools/web-search-render.test.ts",
         "packages/coding-agent/test/tools/web-search-session.test.ts",
+        "packages/coding-agent/test/transcript-image-scroll.test.ts",
         "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/ttft-report.test.ts",
@@ -16343,7 +16348,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "a8bd0f2c03ee7a779d17a4ef37ce63c4155c9e9db46f77a2060b2bded13bdaa9",
+      "sha256": "1dc0b54c3e10b8a45b210259f5486f4fcfb8afcead287842f4eeaba4b260f9c3",
       "exports": [
         "applyHyperlinkSetting",
         "fileHyperlink",
@@ -16352,7 +16357,8 @@
         "recoveryUrlHyperlink",
         "resolveHyperlinkMode",
         "safeRecoveryUrl",
-        "urlHyperlink"
+        "urlHyperlink",
+        "verifiedWebHyperlink"
       ],
       "interactionSignals": [],
       "persistenceSignals": [],
@@ -17790,7 +17796,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "8498f9bc4d28c0312238cb54db00306ed43bd2c5d3fad0cfca09284ed18e313e",
+      "sha256": "7664430ac0e51abb3ff930e11080603a18cd9f6c18aac622484953857628bd75",
       "exports": [
         "Image",
         "ImageOptions",
@@ -18457,7 +18463,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "c4dc1ef83bde8cb482dc8ae11e6bd2babfe330af0e171828af53f3f9fab0779d",
+      "sha256": "c706d5df1930a8d57eb0ef71db40d66108c5ff29f9ffef9162e08115bf03a88e",
       "exports": [
         "DefaultTextStyle",
         "Markdown",
@@ -18682,7 +18688,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "b0d3298ec117fde908bd8f85e8cfe905d0b97452fc67df31a1fd69b9341c7e98",
+      "sha256": "bc603ddce806bc9a79136dc6a206b73e58b250ffeee04f14e9c0e2e47c300f7f",
       "exports": [
         "PaintedTableCell",
         "PaintedTableRows",
@@ -20003,7 +20009,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "378060eb21d23969e40e41577e0db5789dce4768e21acf8445ebe340d8863295",
+      "sha256": "eb6ff22a5ac555aeae77e0f969ce22189e2132cda629e245adcbfd249c44158a",
       "exports": [
         "ImagePreview",
         "ImagePreviewBounds",
@@ -20741,7 +20747,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "42a6486014568efa0c57e5f4e4ba3893a4dd76aba25c96bc71478854e032c6f6",
+      "sha256": "6f761137e31693e3a3c5a866db56573be726b3fc815b7827ae19be8e8660e796",
       "exports": [
         "CellDimensions",
         "ImageDimensions",

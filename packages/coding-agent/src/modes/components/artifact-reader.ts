@@ -385,6 +385,7 @@ export class ArtifactReader implements Focusable {
 		) {
 			tab.text = new Markdown(content.text, 0, 0, getMarkdownTheme(), undefined, {
 				interactiveLink: tab.target.kind === "preview" ? () => false : isReaderLink,
+				omitEmptyTableHeaders: true,
 			});
 		}
 		// Keep the previous layout long enough to map the reading position to the new content.
