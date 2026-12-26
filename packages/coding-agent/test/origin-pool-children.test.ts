@@ -397,7 +397,6 @@ test("sends the complete sanitized Origin Pool sidebar and keeps site counts sco
 			JSON.stringify({
 				relationships: "other-app/frontend selects other-app/edge-policy.",
 				configuration: "Backend port 443 with TLS enabled.",
-				probe: "Health Check example-check probes HTTP GET /ready.",
 			}),
 		);
 	});
@@ -408,6 +407,8 @@ test("sends the complete sanitized Origin Pool sidebar and keeps site counts sco
 	expect(summary).toContain("Endpoint example-endpoint reported Operational Installed.");
 	expect(summary).not.toContain("Endpoint second-endpoint reported");
 	expect(summary).toContain("other-app/frontend selects other-app/edge-policy");
+	expect(summary).toContain("example-check · HTTP GET /ready · Response timeout 3 s · Interval 15 s");
+	expect(summary?.match(/HTTP GET \/ready/g)).toHaveLength(1);
 	expect(doc.markdown).toContain("example-site-c");
 });
 

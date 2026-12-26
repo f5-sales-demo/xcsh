@@ -201,9 +201,7 @@ test.skipIf(process.platform === "win32")(
 				expect(split.some(line => line.includes("│") && line.includes(RESOURCE_PLACEHOLDER))).toBeTrue();
 				expect(terminal.buffer.active.type).toBe("alternate");
 				clickRow(split, "Secondary fixture", 16);
-				await until(frame =>
-					frame.some(line => line.includes(SHARED_POOL + " · demo-a") && line.includes(SHARED_POOL + " · demo-b")),
-				);
+				await until(frame => frame.some(line => line.includes(" · demo-a") && line.includes(" · demo-b")));
 
 				resize(60);
 				await until(frame => has(RESOURCE_PLACEHOLDER)(frame) && !has(INVENTORY_HEADING)(frame));
@@ -214,10 +212,8 @@ test.skipIf(process.platform === "win32")(
 				await until(frame => has(RESOURCE_PLACEHOLDER)(frame) && !has(INVENTORY_HEADING)(frame));
 				resize(inventoryColumns);
 				const rejoined = await until(frame => has(INVENTORY_HEADING)(frame) && has(RESOURCE_PLACEHOLDER)(frame));
-				const tabs = rejoined.find(
-					line => line.includes(SHARED_POOL + " · demo-a") && line.includes(SHARED_POOL + " · demo-b"),
-				);
-				expect(tabs?.match(/qa-pool · /g)).toHaveLength(2);
+				const tabs = rejoined.find(line => line.includes(" · demo-a") && line.includes(" · demo-b"));
+				expect(tabs?.match(/ · demo-[ab] ×/g)).toHaveLength(2);
 				const clickHeader = (line: string, glyph: string, from = 0) => {
 					const offset = line.indexOf(glyph, from);
 					expect(offset).toBeGreaterThanOrEqual(0);
@@ -228,10 +224,8 @@ test.skipIf(process.platform === "win32")(
 				await until(frame => has(INVENTORY_HEADING)(frame) && !has(RESOURCE_PLACEHOLDER)(frame));
 				send("\x18s");
 				const restored = await until(has(RESOURCE_PLACEHOLDER));
-				clickHeader(restored[0]!, "×", restored[0]!.indexOf(SHARED_POOL + " · demo-a"));
-				const remaining = await until(
-					frame => has(RESOURCE_PLACEHOLDER)(frame) && !has(SHARED_POOL + " · demo-a")(frame),
-				);
+				clickHeader(restored[0]!, "×", restored[0]!.indexOf(" · demo-a"));
+				const remaining = await until(frame => has(RESOURCE_PLACEHOLDER)(frame) && !has(" · demo-a")(frame));
 				expect(remaining.some(line => line.includes(SHARED_POOL) && line.includes("×"))).toBeTrue();
 			} finally {
 				response.dispose();

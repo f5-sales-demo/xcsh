@@ -63,8 +63,8 @@ export function renderOriginPoolAnalysis(
 ): string | undefined {
 	const json = output.trim().replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i, "$1");
 	const answer = apiFields(parseApiJson(json));
-	if (!answer || Object.keys(answer).length !== 3) return;
-	const fields = [answer.relationships, answer.configuration, answer.probe];
+	if (!answer || Object.keys(answer).length !== 2) return;
+	const fields = [answer.relationships, answer.configuration];
 	if (!fields.every(value => typeof value === "string")) return;
 	const { text } = inventoryResourceDocument(secrets, undefined, 240);
 	const outcomes = evidence.endpoints.flatMap(({ name, reportingSites, partial, probes }) => {
@@ -92,12 +92,21 @@ export function renderOriginPoolAnalysis(
 		return `${verified.length} verified ${label}${partial ? " (partial coverage)" : ""}`;
 	});
 	const hasDependencies = Object.keys(evidence.dependencies?.resourceCounts ?? {}).length > 0;
-	const hasProbeSettings = evidence.endpoints.some(endpoint => endpoint.probes.some(probe => probe.settings?.length));
-	const findings = [
-		hasDependencies && answer.relationships,
-		answer.configuration,
-		hasProbeSettings && answer.probe,
-	].flatMap(value => (typeof value === "string" && value.trim() ? [`- ${text(value.trim())}`] : []));
+	const findings = [hasDependencies && answer.relationships, answer.configuration].flatMap(value =>
+		typeof value === "string" && value.trim() ? ["- " + text(value.trim())] : [],
+	);
+	const probeSettings = new Set<string>();
+	for (const { probes } of evidence.endpoints) {
+		for (const { check, settings } of probes) {
+			const configured = settings?.flatMap(([label, value]) =>
+				value ? [label === "Probe" ? value : label + " " + value] : [],
+			);
+			if (configured?.length) probeSettings.add("- " + check + " · " + configured.join(" · "));
+		}
+	}
+	const probes = [...probeSettings].slice(0, 4);
+	if (probes.length < probeSettings.size) probes.push("- Further probe settings appear in the report.");
+
 	const conditions = evidence.conditions
 		.slice(0, 4)
 		.map(({ kind, name, reports }) => `- ${kind} ${name} reported ${list.format(reports)}.`);
@@ -105,6 +114,6 @@ export function renderOriginPoolAnalysis(
 	return joinInventorySections([
 		`${list.format(childCounts)}.`,
 		bullets.join("\n"),
-		[...findings, ...conditions].join("\n"),
+		[...findings, ...probes, ...conditions].join("\n"),
 	]);
 }
