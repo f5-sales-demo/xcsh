@@ -978,7 +978,7 @@ test.each(["operating", "managed"] as const)(
 		const switchTenantContext = vi.fn(async () => {});
 		Object.assign(h.ctx, { switchTenantContext });
 		const fixtureFetch = async () =>
-			Response.json({ access_config: [{ name: "alpha-id", link: { name: "alpha" } }] });
+			Response.json({ access_config: [{ name: "example-alpha-id", link: { name: "alpha" } }] });
 		const fetch = vi
 			.spyOn(globalThis, "fetch")
 			.mockImplementation(Object.assign(fixtureFetch, { preconnect: () => {} }));
@@ -988,7 +988,7 @@ test.each(["operating", "managed"] as const)(
 			if (kind === "managed") h.input("\x1b[B");
 			h.input("\r");
 			expect(await selecting).toBe(true);
-			const scope = kind === "managed" ? { kind, routeName: "alpha", tenantId: "alpha-id" } : { kind };
+			const scope = kind === "managed" ? { kind, routeName: "alpha", tenantId: "example-alpha-id" } : { kind };
 			expect(switchTenantContext).toHaveBeenLastCalledWith({
 				target,
 				scope,
@@ -1017,7 +1017,7 @@ test("discovery failure offers retry and explicit operating selection while empt
 	const fetch = vi
 		.spyOn(globalThis, "fetch")
 		.mockResolvedValueOnce(new Response(null, { status: 503 }))
-		.mockResolvedValueOnce(Response.json({ access_config: [{ name: "alpha-id", link: { name: "alpha" } }] }))
+		.mockResolvedValueOnce(Response.json({ access_config: [{ name: "example-alpha-id", link: { name: "alpha" } }] }))
 		.mockResolvedValueOnce(Response.json({ access_config: [] }));
 	try {
 		const controller = TenantSelectionController.for(h.ctx);
@@ -1037,7 +1037,7 @@ test("discovery failure offers retry and explicit operating selection while empt
 			target,
 			expectedOrigin: profile.apiUrl,
 			showOverview: true,
-			scope: { kind: "managed", routeName: "alpha", tenantId: "alpha-id" },
+			scope: { kind: "managed", routeName: "alpha", tenantId: "example-alpha-id" },
 		});
 
 		expect(await controller.applyProfile(service, target)).toBe(true);
@@ -1088,7 +1088,7 @@ test("tenant routes require a unique live match and Tab pins the immutable ID", 
 			{ label: "alpha", value: "alpha@Alpha-1", description: "Alpha-1", unselectedEnter: "submit-typed" },
 		]);
 
-		id = "Alpha-2";
+		id = "example-Alpha-2";
 		await controller.handle("alpha@Alpha-1");
 		expect(h.ctx.showError).toHaveBeenLastCalledWith(expect.stringContaining("route changed"));
 		expect(switchTenantContext).not.toHaveBeenCalled();
@@ -1103,7 +1103,7 @@ test("tenant routes require a unique live match and Tab pins the immutable ID", 
 		expect(switchTenantContext).toHaveBeenCalledTimes(1);
 		expect(switchTenantContext).toHaveBeenLastCalledWith(
 			expect.objectContaining({
-				scope: { kind: "managed", routeName: "alpha", tenantId: "Alpha-2" },
+				scope: { kind: "managed", routeName: "alpha", tenantId: "example-Alpha-2" },
 			}),
 		);
 		await controller.handle("--operating");
@@ -1138,8 +1138,8 @@ test("tenant completion started before a scope handoff cannot populate the repla
 			return pendingSearch.promise;
 		}
 		if (url.pathname.endsWith("/managed_tenants_by_user"))
-			return Response.json({ access_config: [{ name: "Alpha-ID", link: { name: "alpha" } }] });
-		return Response.json({ items: [{ name: "default", tenant: "Alpha-ID" }] });
+			return Response.json({ access_config: [{ name: "example-Alpha-ID", link: { name: "alpha" } }] });
+		return Response.json({ items: [{ name: "default", tenant: "example-Alpha-ID" }] });
 	}) as typeof globalThis.fetch);
 	try {
 		controller.refreshAvailability();
@@ -1148,12 +1148,12 @@ test("tenant completion started before a scope handoff cannot populate the repla
 		await searchStarted.promise;
 		const staged = await service.prepareTenantContext(
 			{ name: profile.name },
-			{ kind: "managed", routeName: "alpha", tenantId: "Alpha-ID" },
+			{ kind: "managed", routeName: "alpha", tenantId: "example-Alpha-ID" },
 			getProjectDir(),
 			profile.apiUrl,
 		);
 		staged.commit();
-		pendingSearch.resolve(Response.json({ access_config: [{ name: "Alpha-ID", link: { name: "alpha" } }] }));
+		pendingSearch.resolve(Response.json({ access_config: [{ name: "example-Alpha-ID", link: { name: "alpha" } }] }));
 		expect(await completion).toBeNull();
 		expect(controller.available).toBe(false);
 	} finally {
@@ -1181,7 +1181,7 @@ test("successful discovery after startup recovery exposes /tenant in the existin
 		.spyOn(globalThis, "fetch")
 		.mockResolvedValueOnce(new Response(null, { status: 503 }))
 		.mockResolvedValueOnce(new Response(null, { status: 503 }))
-		.mockResolvedValueOnce(Response.json({ access_config: [{ name: "Alpha-ID", link: { name: "alpha" } }] }));
+		.mockResolvedValueOnce(Response.json({ access_config: [{ name: "example-Alpha-ID", link: { name: "alpha" } }] }));
 	try {
 		controller.refreshAvailability();
 		const selecting = controller.handle("");
