@@ -223,6 +223,8 @@ export function namespaceFixture(cert: string, key: string) {
 							max_api_certificate_expiry_days: 90,
 							max_api_token_expiry_days: 90,
 							max_kube_config_expiry_days: 0,
+							retention_policy:
+								route === "operating" ? null : route === "bravo" ? { retention_days: 7 } : undefined,
 						},
 					});
 				}
@@ -289,7 +291,22 @@ export function namespaceFixture(cert: string, key: string) {
 					return Response.json({
 						metadata: { name: "fixture-site", namespace: "shared" },
 						system_metadata: { tenant: id, uid: "fixture-site-uid" },
-						spec: { site_type: "CUSTOMER_EDGE", description: "Fixture virtual site configuration" },
+						spec: {
+							site_type: "CUSTOMER_EDGE",
+							description: "Fixture virtual site configuration",
+							site_selector: { expressions: ["region in (demo | test)"] },
+							password: "fixture-private-value",
+						},
+						referring_objects: [
+							{ kind: "ves.io.schema.http_loadbalancer.Object", namespace: "shared", name: "fixture-reader" },
+							{ kind: "ves.io.schema.public_ip.Object", namespace: "shared", name: "fixture-ip" },
+							{
+								kind: "ves.io.schema.http_loadbalancer.Object",
+								namespace: "shared",
+								name: "wrong-route",
+								tenant: routes.alpha.id,
+							},
+						],
 					});
 				}
 				if (path === WHOAMI_PATH) return Response.json({});

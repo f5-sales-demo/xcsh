@@ -103,7 +103,18 @@ function namedFields(
 	return Object.entries(labels).map(([key, label]) => [label, fieldText(object?.[key], secrets)]);
 }
 
+function retentionPeriod(policy: unknown): string | undefined {
+	if (policy === null) return "Never";
+	const fields = apiFields(policy);
+	if (!fields) return;
+	if (apiFields(fields.retain_indefinitely) && fields.retention_days == null) return "Never";
+	const days = fields.retention_days;
+	if (fields.retain_indefinitely == null && typeof days === "number" && Number.isInteger(days) && days >= 0)
+		return days === 1 ? "1 day" : days + " days";
+}
+
 function settingsFields(object: Fields, secrets: readonly string[]): OverviewField[] {
+	const credentials = apiFields(object.max_credentials_expiry);
 	return [
 		...namedFields(
 			object,
@@ -117,7 +128,7 @@ function settingsFields(object: Fields, secrets: readonly string[]): OverviewFie
 			secrets,
 		),
 		...namedFields(
-			apiFields(object.max_credentials_expiry),
+			credentials,
 			{
 				max_api_certificate_expiry_days: "Max API certificate expiry (days)",
 				max_api_token_expiry_days: "Max API token expiry (days)",
@@ -125,6 +136,7 @@ function settingsFields(object: Fields, secrets: readonly string[]): OverviewFie
 			},
 			secrets,
 		),
+		["Expired credentials auto-deletion period", retentionPeriod(credentials?.retention_policy)],
 	];
 }
 
@@ -279,6 +291,63 @@ function publicIpInventory(
 	};
 }
 
+function configurationRows(value: unknown, path: string, rows: string[][]): void {
+	if (Array.isArray(value)) {
+		for (const [index, item] of value.entries()) configurationRows(item, path + " [" + (index + 1) + "]", rows);
+	} else {
+		const fields = apiFields(value);
+		if (fields) {
+			for (const [key, item] of Object.entries(fields)) {
+				const label = key.replaceAll("_", " ");
+				configurationRows(item, path ? path + " / " + label : label, rows);
+			}
+		} else if (value != null && String(value).trim()) {
+			rows.push([path, String(value)]);
+		}
+	}
+}
+
+function markdownTable(headings: string[], rows: string[][]): string {
+	const escapeCell = (cell: string) => cell.replace(/\s+/g, " ").replace(/[\\|*\x60_[\]<>~:]/g, "\\$&");
+	const line = (cells: string[]) => "| " + cells.map(escapeCell).join(" | ") + " |";
+	return [line(headings), line(headings.map(() => "---")), ...rows.map(line)].join("\n");
+}
+
+function referenceRows(
+	referring: unknown,
+	site: VirtualSiteReference,
+	tenantId: string | undefined,
+	inventory: PublicIpInventory,
+	secrets: readonly string[],
+): string[][] {
+	const references = new Map<string, string[]>();
+	const add = (kind: string, namespace: string, name: string) => {
+		const type =
+			kind === "public_ip"
+				? "Public IP"
+				: kind === "http_loadbalancer"
+					? "HTTP load balancer"
+					: kind.replaceAll("_", " ");
+		references.set(kind + "/" + namespace + "/" + name, [type, cleanText(namespace + "/" + name, secrets)]);
+	};
+	for (const candidate of Array.isArray(referring) ? referring : []) {
+		const ref = apiFields(candidate);
+		const { kind, namespace, name } = ref ?? {};
+		if (!ref || !matchesTenant(ref, tenantId) || !isNamespaceName(namespace) || !isInventoryObjectName(name))
+			continue;
+		const type =
+			typeof kind === "string" ? /^(?:ves\.io\.schema\.)?([a-z0-9_]+)(?:\.Object)?$/.exec(kind)?.[1] : undefined;
+		add(type ?? "Configuration", namespace, name);
+	}
+	for (const [index, ref] of inventory.sites.entries()) {
+		if (ref?.namespace !== site.namespace || ref.name !== site.name || (ref.uid && site.uid && ref.uid !== site.uid))
+			continue;
+		const [name, namespace] = inventory.card.rows[index] ?? [];
+		if (isInventoryObjectName(name) && isNamespaceName(namespace)) add("public_ip", namespace, name);
+	}
+	return [...references.values()];
+}
+
 export class TenantOverview {
 	readonly tenant: string;
 	readonly consoleUrl: string;
@@ -372,7 +441,7 @@ export class TenantOverview {
 		);
 	}
 
-	async readSite(site: VirtualSiteReference, signal: AbortSignal): Promise<string> {
+	async readSite(site: VirtualSiteReference, inventory: PublicIpInventory, signal: AbortSignal): Promise<string> {
 		const bound = AbortSignal.any([this.signal, signal]);
 		try {
 			bound.throwIfAborted();
@@ -380,18 +449,29 @@ export class TenantOverview {
 			if (response.status !== 200) return readStatus(response.status);
 			const object = apiFields(response.body);
 			const metadata = apiFields(object?.metadata);
+			const tenantId = await this.#identity;
 			if (
 				!object ||
-				!matchesTenant(object, await this.#identity) ||
+				!matchesTenant(object, tenantId) ||
 				metadata?.namespace !== site.namespace ||
 				metadata?.name !== site.name ||
 				(site.uid && apiFields(object.system_metadata)?.uid !== site.uid)
 			)
 				return "Unavailable · the virtual site response did not match the requested configuration.";
-			const spec = apiFields(object.spec);
-			return spec
-				? JSON.stringify(safeJson({ metadata, spec }, this.#secrets), null, 2)
-				: "No configuration returned.";
+			const fields: string[][] = [];
+			const metadataFields: string[][] = [];
+			configurationRows(safeJson(apiFields(object.spec), this.#secrets), "", fields);
+			configurationRows(safeJson(metadata, this.#secrets), "", metadataFields);
+			const refs = referenceRows(object.referring_objects, site, tenantId, inventory, this.#secrets);
+			const sections = [
+				"## Configuration",
+				fields.length ? markdownTable(["Field", "Value"], fields) : "No configuration returned.",
+				"## Referenced by",
+				refs.length ? markdownTable(["Type", "Configuration"], refs) : "No references found in these sources.",
+				"Sources: virtual-site API and visible Public IP inventory.",
+			];
+			if (metadataFields.length) sections.push("## Metadata", markdownTable(["Field", "Value"], metadataFields));
+			return sections.join("\n\n");
 		} catch {
 			return "Unavailable";
 		}

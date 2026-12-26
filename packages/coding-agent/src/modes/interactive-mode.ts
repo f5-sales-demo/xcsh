@@ -35,7 +35,7 @@ import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
 import { captureNextContextExecution } from "../services/context-execution";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
-import { TenantOverview } from "../services/tenant-overview";
+import { type PublicIpInventory, TenantOverview } from "../services/tenant-overview";
 import { ADMIN_PUBLIC_IP_ROUTE } from "../services/tenant-overview-paths";
 import type { TenantContextSelection } from "../services/tenant-session";
 import { ContextService, type TokenValidationResult } from "../services/xcsh-context";
@@ -1369,21 +1369,27 @@ export class InteractiveMode implements InteractiveModeContext {
 			},
 			{
 				rowAction: index => {
-					const site = sites[index];
-					if (!site) return;
+					const inventory = publicIpInventory;
+					const site = inventory?.sites[index];
+					if (!inventory || !site) return;
 					const label = `Virtual site ${site.namespace}/${site.name}`;
 					return {
 						column: "virtualSite",
 						label,
 						open: () => {
 							if (current())
-								this.#artifactReader.openPreview(label, label, signal => overview.readSite(site, signal));
+								this.#artifactReader.openPreview(
+									label,
+									label,
+									signal => overview.readSite(site, inventory, signal),
+									"markdown",
+								);
 						},
 					};
 				},
 			},
 		);
-		let sites: import("../services/tenant-overview").PublicIpInventory["sites"] = [];
+		let publicIpInventory: PublicIpInventory | undefined;
 		const current = () =>
 			!controller.signal.aborted &&
 			this.sessionManager.getSessionId() === sessionId &&
@@ -1416,7 +1422,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			if (update.section === "publicIps") {
 				if ("value" in update.result) {
 					publicIps.card = update.result.value.card;
-					sites = update.result.value.sites;
+					publicIpInventory = update.result.value;
 				} else publicIps.card = { ...publicIps.card, note: update.result.status };
 			} else details.update(update);
 			this.ui.requestRender();

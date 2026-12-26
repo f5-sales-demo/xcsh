@@ -132,14 +132,14 @@
       "b44cd9f3"
     ],
     "packages/coding-agent/src/modes/components/artifact-reader.ts": [
-      "7b5e9a71",
-      "1507bc1b",
-      "b9f3bc5a",
-      "e145db13",
-      "ea31c5e8",
-      "48455ed3",
-      "f6241ed3",
-      "35b3814d"
+      "8898cc05",
+      "e008378c",
+      "d9047296",
+      "7b2a08ab",
+      "a707863a",
+      "91c0a132",
+      "7c55b705",
+      "94a02d36"
     ],
     "packages/coding-agent/src/modes/components/async-question.ts": [
       "4647e72d",
@@ -1271,19 +1271,19 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 523,
+      "line": 541,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 533,
+      "line": 551,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 629,
+      "line": 647,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

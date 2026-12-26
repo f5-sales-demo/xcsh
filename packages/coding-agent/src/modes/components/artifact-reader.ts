@@ -49,7 +49,12 @@ const revealTypes = /(?:\.(?:zip|tar|gz|tgz|7z|rar|exe|app|dmg|pkg|msi|msix|comm
 
 type DocumentTarget =
 	| Exclude<ReaderDestination, { kind: "web" }>
-	| { kind: "preview"; load(signal: AbortSignal): Promise<string>; controller: AbortController };
+	| {
+			kind: "preview";
+			load(signal: AbortSignal): Promise<string>;
+			controller: AbortController;
+			format: "text" | "markdown";
+	  };
 type Content =
 	| { kind: "text"; text: string }
 	| { kind: "image"; data: string; mime: string }
@@ -259,13 +264,22 @@ export class ArtifactReader implements Focusable {
 		return true;
 	}
 
-	openPreview(id: string, label: string, load: (signal: AbortSignal) => Promise<string>): void {
+	openPreview(
+		id: string,
+		label: string,
+		load: (signal: AbortSignal) => Promise<string>,
+		format: "text" | "markdown" = "text",
+	): void {
 		this.#sync();
 		const key = `preview:${id}`;
 		const existing = this.#tabs.find(tab => tab.key === key);
 		const tab =
 			existing ??
-			this.#newTab(key, { kind: "preview", load, controller: new AbortController() }, safeDocumentText(label));
+			this.#newTab(
+				key,
+				{ kind: "preview", load, controller: new AbortController(), format },
+				safeDocumentText(label),
+			);
 		if (!existing) this.#tabs.push(tab);
 		this.#activate(tab, true);
 	}
@@ -359,11 +373,12 @@ export class ArtifactReader implements Focusable {
 		tab.content = content;
 		if (
 			content.kind === "text" &&
-			tab.target.kind === "file" &&
-			!tab.target.range &&
-			/\.(?:md|markdown|mdown)$/i.test(tab.target.path)
+			((tab.target.kind === "preview" && tab.target.format === "markdown") ||
+				(tab.target.kind === "file" && !tab.target.range && /\.(?:md|markdown|mdown)$/i.test(tab.target.path)))
 		) {
-			tab.text = new Markdown(content.text, 0, 0, getMarkdownTheme(), undefined, { interactiveLink: isReaderLink });
+			tab.text = new Markdown(content.text, 0, 0, getMarkdownTheme(), undefined, {
+				interactiveLink: tab.target.kind === "preview" ? () => false : isReaderLink,
+			});
 		}
 		// Keep the previous layout long enough to map the reading position to the new content.
 		if (tab.layout) tab.layout.width = 0;
@@ -451,9 +466,12 @@ export class ArtifactReader implements Focusable {
 		const content = tab.content;
 		if (content?.kind === "text") {
 			if (tab.text) {
-				layout.lines = tab.text.render(width);
-				tab.text.transcriptRows.forEach((entry, row) => {
+				const heading =
+					tab.target.kind === "preview" ? [...wrapTextWithAnsi(theme.bold(tab.label), width), ""] : [];
+				layout.lines = [...heading, ...tab.text.render(width)];
+				tab.text.transcriptRows.forEach((entry, index) => {
 					if (entry) {
+						const row = heading.length + index;
 						layout.rows.set(row, entry);
 						for (const link of entry.links ?? []) layout.links.push({ ...link, row });
 					}

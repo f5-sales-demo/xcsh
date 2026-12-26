@@ -1156,6 +1156,8 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 							].every(label => frame.includes(label)) && !frame.includes("Loading"),
 					);
 					const frame = app.screen();
+					assert(frame.includes("Credentials Expiry Policy"));
+					assert(/Auto-delete after expiry +Never/.test(frame));
 					assert(/Display name +Operating demo/.test(frame));
 					assert(!frame.includes("Older operating name"));
 					assert(/Absolute timeout +24 hours/.test(frame));
@@ -1164,7 +1166,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					assert(/Min\. lowercase \/ uppercase +1 \/ 1/.test(frame));
 					assert(/Min\. digits \/ symbols +1 \/ 1/.test(frame));
 					assert(/Username as password +Disallowed/.test(frame));
-					assert(/Kubeconfig \(days\) +0/.test(frame));
+					assert(/Kubeconfig max \(days\) +0/.test(frame));
 					if (columns >= 96)
 						assert(
 							app
@@ -2057,7 +2059,8 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				assert(!view().includes("Default IPv6 VIP"));
 				assert(!view().includes("IPv6 address"));
 				assert(!view().includes("No custom logo"));
-				assert(/Kubeconfig \(days\) +0/.test(view()));
+				assert(/Kubeconfig max \(days\) +0/.test(view()));
+				assert(/Auto-delete after expiry +7 days/.test(view()));
 				assert(/SCIM +Disabled/.test(view()));
 				await captureView("tenant-overview-narrow", 44, 52);
 				app.send(expandTool);
@@ -2073,7 +2076,19 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 
 				after = requests.length;
 				app.send("\x1b[108;4u", enter);
-				await app.wait("Fixture virtual site");
+				await app.wait(
+					"sidebar tables",
+					frame => frame.includes("Referenced by") && frame.includes("fixture-reader"),
+				);
+				const sidebar = view();
+				assert(/Field +[│|] +Value/.test(sidebar));
+				assert(sidebar.includes("CUSTOMER_EDGE"));
+				assert(sidebar.includes("region in (demo |") && sidebar.includes("test)"));
+				assert(sidebar.indexOf("Referenced by") < sidebar.indexOf("Metadata"));
+				assert(sidebar.includes("shared/fixture-ip"));
+				assert.equal(sidebar.split("shared/fixture-ip").length - 1, 1);
+				assert(!sidebar.includes("wrong-route"));
+				assert(!sidebar.includes("fixture-private-value"));
 				await captureView("tenant-overview-site-sidebar", 44, 52);
 				assert.equal(routeRequests(after, "bravo", virtualSitePath).length, 1);
 				app.send("\x18w");

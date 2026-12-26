@@ -164,10 +164,11 @@ export class TenantOverviewComponent implements Component {
 			...this.#block("Login options", "settings", ["SSO", "SCIM", "OTP"]),
 			link: consoleLinks.loginOptions,
 		};
-		const credentials = this.#block("Maximum credential lifetime", "settings", [
-			["Max API certificate expiry (days)", "API certificate (days)"],
-			["Max API token expiry (days)", "API token (days)"],
-			["Max kubeconfig expiry (days)", "Kubeconfig (days)"],
+		const credentials = this.#block("Credentials Expiry Policy", "settings", [
+			["Max API certificate expiry (days)", "API certificate max (days)"],
+			["Max kubeconfig expiry (days)", "Kubeconfig max (days)"],
+			["Max API token expiry (days)", "API token max (days)"],
+			["Expired credentials auto-deletion period", "Auto-delete after expiry"],
 		]);
 		const session = this.#block("User Session Expiration", "idm", [
 			["Absolute session timeout", "Absolute timeout"],
