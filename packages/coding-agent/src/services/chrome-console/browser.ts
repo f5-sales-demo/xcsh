@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { postmortem } from "@f5-sales-demo/pi-utils";
 import type { Browser, Page } from "puppeteer-core";
 import { locateChrome } from "../../browser/chrome-locate";
 import type { ConsoleProxy } from "./proxy";
@@ -81,6 +82,11 @@ async function startDisplay(dir: string, env: NodeJS.ProcessEnv, signal: AbortSi
 		},
 	);
 	const done = exited(xvfb);
+	const terminate = () => {
+		xvfb.kill();
+	};
+	process.once("exit", terminate);
+	void done.then(() => process.off("exit", terminate));
 	try {
 		const deadline = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
 		const number = await new Promise<string>((resolve, reject) => {
@@ -120,12 +126,25 @@ export async function launchConsoleBrowser(options: {
 	if (missing.length) throw new Error(missing.join(" "));
 	const executablePath = locateChrome()?.path;
 	if (!executablePath) throw new Error("Install Google Chrome.");
-	const { signal, proxy } = options;
+	const { proxy } = options;
+	const owner = new AbortController();
+	const signal = AbortSignal.any([options.signal, owner.signal]);
+	signal.throwIfAborted();
 	const env = browserEnvironment();
 	const dir = await mkdtemp(join(tmpdir(), "xcsh-chrome-console-"));
 	let browser: Browser | undefined;
 	let stopDisplay: (() => Promise<void>) | undefined;
 	let closing: Promise<void> | undefined;
+	const settled = Promise.withResolvers<void>();
+	const unregister = postmortem.register("chrome-console-browser", async reason => {
+		owner.abort();
+		if (reason === postmortem.Reason.EXIT) {
+			browser?.process()?.kill();
+			return;
+		}
+		await settled.promise;
+		await close();
+	});
 	const close = () =>
 		(closing ??= (async () => {
 			try {
@@ -134,6 +153,7 @@ export async function launchConsoleBrowser(options: {
 				try {
 					await stopDisplay?.();
 				} finally {
+					unregister();
 					await rm(dir, { recursive: true, force: true, maxRetries: 3 });
 				}
 			}
@@ -161,6 +181,7 @@ export async function launchConsoleBrowser(options: {
 			args,
 			headless: false,
 			pipe: true,
+			signal,
 			userDataDir: join(dir, "profile"),
 			defaultViewport: null,
 			timeout: 15_000,
@@ -215,6 +236,8 @@ export async function launchConsoleBrowser(options: {
 			`Could not launch sandboxed Chrome in ${display} mode. Check Chrome and display setup with xcsh plugin status chrome.`,
 			{ cause: error },
 		);
+	} finally {
+		settled.resolve();
 	}
 }
 

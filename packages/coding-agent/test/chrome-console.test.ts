@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { type ConsoleProxy, startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { AUDIT_LOGS, HOME, SESSION_COOKIE } from "../src/services/chrome-console/routes";
@@ -290,4 +293,58 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 		}
 	},
 	60_000,
+);
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"shutdown during Chrome readiness releases the private Xvfb display and scratch profile",
+	async () => {
+		const root = await mkdtemp(join(tmpdir(), "xcsh-chrome-shutdown-test-"));
+		const ready = join(root, "launch-started");
+		const moduleUrl = new URL("../src/services/chrome-console/browser.ts", import.meta.url);
+		let probe: ReturnType<typeof Bun.spawn> | undefined;
+		try {
+			await writeFile(
+				join(root, "google-chrome"),
+				'#!/bin/sh\n: > "$(dirname -- "$0")/launch-started"\nexec sleep 120\n',
+				{
+					mode: 0o700,
+				},
+			);
+			probe = Bun.spawn(
+				[
+					process.execPath,
+					"-e",
+					`const { chromeConsoleHost } = await import(${JSON.stringify(moduleUrl.href)});
+					try { await chromeConsoleHost.verify(); } catch { }`,
+				],
+				{
+					env: {
+						...process.env,
+						PATH: `${root}:${process.env.PATH}`,
+						TMPDIR: root,
+						XCSH_CHROME_FIXTURE_READY: ready,
+					},
+					stdout: "ignore",
+					stderr: "ignore",
+				},
+			);
+			const deadline = performance.now() + 10_000;
+			while (!(await Bun.file(ready).exists()) && probe.exitCode === null && performance.now() < deadline) {
+				await Bun.sleep(25);
+			}
+			expect(await Bun.file(ready).exists()).toBe(true);
+			const profiles = (await readdir(root)).filter(name => name.startsWith("xcsh-chrome-console-"));
+			expect(profiles).toHaveLength(1);
+			probe.kill("SIGTERM");
+			expect(await probe.exited).toBe(143);
+			expect((await readdir(root)).filter(name => name.startsWith("xcsh-chrome-console-"))).toEqual([]);
+		} finally {
+			if (probe?.exitCode === null) {
+				probe.kill();
+				await probe.exited;
+			}
+			await rm(root, { recursive: true, force: true });
+		}
+	},
+	30_000,
 );
