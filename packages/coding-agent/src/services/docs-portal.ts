@@ -440,7 +440,12 @@ export class DocsPortal {
 		}
 		const projects = directory(root.content);
 		if (!query?.trim()) return result(status, [], projects);
-		const terminology = query.replace(/\bclient access\b/gi, "client access source authorization");
+		const terminology = query
+			.replace(/\bclient access\b/gi, "$& actual source authorization")
+			.replace(
+				/\b(?:source[- ]country|country[- ](?:policy|matcher))\b/gi,
+				"$& actual source address authorization classification default deny",
+			);
 		const terms = [...new Set(words(terminology))];
 		const selected = selectProjects(projects, query, terms);
 		if (!selected.length)

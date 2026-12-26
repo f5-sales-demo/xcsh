@@ -216,3 +216,30 @@ test("selects the Canada project and explanatory page for traffic and access par
 	const paraphrase = await portal.retrieve({ query: "Explain the Canadian traffic path." });
 	expect(paraphrase.passages[0]?.citation).toBe(page);
 });
+
+test("prioritizes source-country decisions over the configuration map", async () => {
+	const { portal, entries } = fixture();
+	const map = `${site}/canada/_llms-txt/en/architecture.txt`;
+	const policy =
+		"The service policy classifies the actual source address. It authorizes only COUNTRY_CA and applies default deny to outside or unknown sources.";
+	entries.set(
+		contents,
+		new Response(
+			"# Canada overview\n\n## Contents\n" +
+				"- [Configuration map](/canada/_llms-txt/en/architecture.txt): Locate the country-policy controls in the API source.\n" +
+				"- [Canadian traffic path](/canada/_llms-txt/en/use-case.txt): Follow actual-source authorization and origin discovery.",
+		),
+	);
+	entries.set(map, new Response("# Configuration map\n\nThe source-country policy belongs to the public listener."));
+	entries.set(section, new Response(`# Canadian traffic path\n\n${policy}`));
+	entries.set(
+		page,
+		new Response(`<link rel="canonical" href="${page}"><main><p>${policy}</p></main>`, {
+			headers: { "content-type": "text/html" },
+		}),
+	);
+	const result = await portal.retrieve({
+		query: "Canada topology source country policy for a denied request at the public listener and the country matcher",
+	});
+	expect(result.passages[0]).toMatchObject({ citation: page, text: policy });
+});
