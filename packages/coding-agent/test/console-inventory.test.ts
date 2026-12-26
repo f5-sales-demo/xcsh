@@ -918,6 +918,98 @@ it.each([
 	},
 );
 
+it("keeps the collection usable when its optional configuration projection is unavailable", async () => {
+	const route = consoleInventoryRoutes().find(
+		route => route.reader?.kind === "collection" && route.reader.path.endsWith("/tcp_loadbalancers"),
+	)!;
+	const query = { ...newConsoleInventoryQuery(route, "demo"), columns: ["name"], customColumns: true };
+	const seen: string[] = [];
+	const client = new XCSHApiClient({
+		apiUrl: "https://example-corp.console.ves.volterra.io",
+		apiToken: "fixture-token",
+		fetch: async input => {
+			const url = new URL(String(input));
+			seen.push(url.search);
+			if (url.searchParams.has("report_fields")) return Response.json({}, { status: 403 });
+			return Response.json({ items: [{ name: "list-only", namespace: "demo", tenant: "example-corp" }] });
+		},
+	});
+	const settings = await Settings.init({ inMemory: true });
+	const result = await readConsoleInventoryRoute(
+		route,
+		query,
+		client,
+		{ namespace: "demo", tenant: "example-corp" },
+		settings,
+		captureNextContextExecution(settings),
+		signal,
+	);
+	expect(seen).toEqual(["?report_fields=get_spec", ""]);
+	expect(result.rows).toEqual([["list-only"]]);
+	expect(result.rowConfigurations).toBeUndefined();
+});
+
+it("uses the shared JSON disclosure for Health Checks and other schema-backed collections", async () => {
+	await initTheme();
+	const health = consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
+	const tcp = consoleInventoryRoutes().find(
+		route => route.reader?.kind === "collection" && route.reader.path.endsWith("/tcp_loadbalancers"),
+	)!;
+	for (const [route, spec, expected] of [
+		[
+			health,
+			{
+				timeout: 4,
+				http_health_check: {
+					path: "/ready?key=private-query",
+					headers: { Authorization: "private-header" },
+					expected_response: "private-payload",
+					use_http2: false,
+					unverified: "private-unmodeled",
+				},
+			},
+			{ timeout: 4, http_health_check: { path: "/ready" } },
+		],
+		[tcp, { listen_port: 8443 }, { listen_port: 8443 }],
+	] as const) {
+		const query = { ...newConsoleInventoryQuery(route, "demo"), columns: ["name"], customColumns: true };
+		expect(inventoryCollectionPath(route.id, "demo", "direct", { spec: true })).toContain("report_fields=get_spec");
+		const result = readConsoleCollection(
+			{
+				status: 200,
+				body: {
+					items: [
+						{ name: "z-unavailable", namespace: "demo", tenant: "example-corp" },
+						{ name: "a-configured", namespace: "demo", tenant: "example-corp", get_spec: spec },
+					],
+				},
+			},
+			query,
+			{ namespace: "demo", tenant: "example-corp" },
+			signal,
+		);
+		expect(result.rowConfigurations).toEqual([{ spec: expected }, null]);
+		const inventory = new InventoryCardComponent({
+			...JSON.parse(JSON.stringify(result)),
+			version: 1,
+			id: "shared-expansion",
+			tenant: "example-corp",
+			scope: "fixture",
+			query,
+			title: route.label,
+			breadcrumbs: [],
+		});
+		const collapsed = Bun.stripANSI(inventory.render(100).join("\n"));
+		expect(collapsed).not.toMatch(/"timeout"|"listen_port"/);
+		expect(inventory.rowDisclosures).toHaveLength(1);
+		inventory.setExpandedRows(new Set([inventory.rowDisclosures[0]!.id]));
+		const expanded = Bun.stripANSI(inventory.render(100).join("\n"));
+		expect(expanded.indexOf('"spec"')).toBeGreaterThan(expanded.indexOf("a-configured"));
+		expect(expanded.indexOf('"spec"')).toBeLessThan(expanded.indexOf("z-unavailable"));
+		expect(expanded).not.toMatch(/private-|use_http2|Authorization/);
+	}
+});
+
 it("expands Origin Pool JSON across the table directly beneath its row", async () => {
 	await initTheme();
 	const query = { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name", "description"], customColumns: true };

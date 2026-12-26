@@ -5764,14 +5764,14 @@ export class AgentSession {
 			signal.throwIfAborted();
 			if (query.namespace && !namespace)
 				return state("missing-scope", "XC could not verify the requested namespace.");
+			const sensitive = Object.entries(execution.environment).filter(
+				([key]) => key === "XCSH_API_TOKEN" || execution.sensitiveKeys.includes(key),
+			);
+			const secrets = sensitive.map(([, value]) => value);
 			if (route && base && route.reader?.kind !== "http-load-balancers") {
 				if (!allNamespaces && !query.namespace && tenantId && route.reader?.kind !== "namespaces")
 					await client.readNamespaceInventory(signal);
 				checkCurrent();
-				const sensitive = Object.entries(execution.environment).filter(
-					([key]) => key === "XCSH_API_TOKEN" || execution.sensitiveKeys.includes(key),
-				);
-				const secrets = sensitive.map(([, value]) => value);
 				const username = execution.environment.XCSH_USERNAME;
 				const contextUsername = sensitive.some(([key, value]) => key !== "XCSH_USERNAME" && value === username)
 					? undefined
@@ -5837,7 +5837,7 @@ export class AgentSession {
 						checkCurrent,
 						signal,
 						receipt => receipts.push(receipt),
-						{ kind, name, tenant, tenantId: tenantId ?? discoveredTenantId ?? namespace?.tenantId },
+						{ kind, name, tenant, tenantId: tenantId ?? discoveredTenantId ?? namespace?.tenantId, secrets },
 					);
 				return allNamespaces
 					? readInventoryAcrossNamespaces(client, readNamespace, checkCurrent, signal)

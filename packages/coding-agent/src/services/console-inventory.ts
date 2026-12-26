@@ -20,6 +20,11 @@ import {
 	isInventoryObjectName,
 } from "./http-load-balancer-inventory";
 import {
+	inventoryConfigurationRequested,
+	inventoryConfigurationSchema,
+	projectInventoryConfiguration,
+} from "./inventory-configuration";
+import {
 	ORIGIN_POOL_COLLECTION_PATH,
 	originPoolColumns,
 	originPoolConfiguration,
@@ -260,10 +265,7 @@ export function inventoryCollectionPath(
 	const path = reader.path.replace("{namespace}", scope.namespace);
 	const params = new URLSearchParams();
 	if (options.systemMetadata && reader.reportsSystemMetadata) params.append("report_fields", "system_metadata");
-	if (
-		options.spec &&
-		(isOriginPoolRoute(route) || isHealthCheckRoute(route) || reader.path === TCP_LOAD_BALANCER_COLLECTION_PATH)
-	)
+	if (options.spec && inventoryConfigurationSchema(reader.path, reader.operation))
 		params.append("report_fields", "get_spec");
 	return params.size ? `${path}?${params}` : path;
 }
@@ -570,6 +572,12 @@ export function inventoryCollectionRows(
 	const originPool = isOriginPoolRoute(route);
 	const healthCheck = isHealthCheckRoute(route) && healthCheckSpecRequired(query);
 	const includeSpec = originPool && originPoolSpecRequired(query);
+	const disclose = inventoryConfigurationRequested(query.columns);
+	const reader = route?.reader;
+	const schema =
+		disclose && !originPool && reader?.kind === "collection"
+			? inventoryConfigurationSchema(reader.path, reader.operation)
+			: undefined;
 	let incomplete = false;
 	const rows = items.map(({ item, metadata, systemMetadata, name, namespace }) => {
 		const row: ConsoleRow = {
@@ -586,8 +594,8 @@ export function inventoryCollectionRows(
 			row.objectIndex = systemMetadata?.object_index;
 			row.uid = systemMetadata?.uid ?? item.uid;
 		}
+		const spec = healthCheck || includeSpec || schema ? apiFields(named ? item.spec : item.get_spec) : undefined;
 		if (healthCheck) {
-			const spec = apiFields(named ? item.spec : item.get_spec);
 			if (spec) {
 				const settings = healthCheckInventoryFields(spec);
 				Object.assign(row, settings);
@@ -597,7 +605,6 @@ export function inventoryCollectionRows(
 			} else incomplete = true;
 		}
 		if (includeSpec) {
-			const spec = apiFields(named ? item.spec : item.get_spec);
 			if (spec) {
 				const settings = originPoolSettings(spec);
 				Object.assign(row, settings);
@@ -606,21 +613,20 @@ export function inventoryCollectionRows(
 				);
 				for (const id of query.columns)
 					if (originPoolOverrideFields.has(id)) row[id] = originPoolOverrideValue(spec, id);
-				if (query.columns.includes("name")) {
-					row[configuration] = originPoolConfiguration(
-						spec,
-						{
-							description: row.description,
-							disable: row.disabled,
-							labels: metadata?.labels ?? item?.labels,
-							annotations: metadata?.annotations ?? item?.annotations,
-						},
-						scope.secrets ?? [],
-					);
-				}
 			} else {
 				incomplete = true;
 			}
+		}
+		if (spec && disclose) {
+			const configuredMetadata = {
+				description: row.description,
+				disable: row.disabled,
+				labels: metadata?.labels ?? item.labels,
+				annotations: metadata?.annotations ?? item.annotations,
+			};
+			if (originPool) row[configuration] = originPoolConfiguration(spec, configuredMetadata, scope.secrets ?? []);
+			else if (schema)
+				row[configuration] = projectInventoryConfiguration(schema, spec, configuredMetadata, scope.secrets ?? []);
 		}
 		return row;
 	});

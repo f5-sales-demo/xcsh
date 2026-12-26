@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { API_SPEC_DATA } from "../internal-urls/api-spec-index.generated";
-import { resolveSchemaRef } from "../internal-urls/api-spec-resolve";
 import type { OpenAPISpec } from "../internal-urls/api-spec-types";
-import { apiFields, safeApiText, sensitiveField } from "../tools/xcsh-api-presentation";
+import { apiFields } from "../tools/xcsh-api-presentation";
 import type { InventoryField } from "./http-load-balancer-fields";
+import { projectInventoryConfiguration } from "./inventory-configuration";
 import { nonDefaultInventoryValue } from "./inventory-resource-document";
 
 export const ORIGIN_POOL_COLLECTION_PATH = "/api/config/namespaces/{namespace}/origin_pools";
@@ -160,57 +160,18 @@ export function originPoolConfiguration(
 	metadata: Record<string, unknown>,
 	secrets: readonly string[],
 ): Record<string, unknown> {
-	const clean = (value: string) => {
-		let text = value;
-		for (const secret of secrets) if (secret) text = text.replaceAll(secret, "[Redacted]");
-		return safeApiText(text);
-	};
-	const project = (value: unknown, descriptor: Record<string, unknown> | undefined, path: string): unknown => {
-		if (!descriptor || value == null) return undefined;
-		const schema = resolveSchemaRef(descriptor, apiSpec);
-		if (schema.readOnly === true || schema.writeOnly === true || schema.format === "password") return undefined;
-		if (
-			isDeepStrictEqual(value, schema.default) ||
-			isDeepStrictEqual(value, additionalDefaults.get(path)) ||
-			originPoolOverrideFields.get(path)?.defaults?.some(candidate => candidate === value)
-		)
-			return undefined;
-		if (Array.isArray(value)) {
-			const items = apiFields(schema.items);
-			const projected = value.map(item => project(item, items, path + "[]")).filter(item => item !== undefined);
-			return projected.length ? projected : undefined;
-		}
-		const object = apiFields(value);
-		if (object) {
-			const properties = apiFields(schema.properties) ?? {};
-			const additional = apiFields(schema.additionalProperties);
-			const entries = Object.entries(object).flatMap(([key, child]) => {
-				if (
-					(sensitiveField(key) && key !== "header_transformation_type") ||
-					key === "certificate_url" ||
-					key === "trusted_ca_url"
-				)
-					return [];
-				const knownProperty = Object.hasOwn(properties, key);
-				const childSchema = knownProperty ? apiFields(properties[key]) : additional;
-				const projected =
-					!knownProperty && additional?.type === "string" && child === ""
-						? ""
-						: project(child, childSchema, path + "." + key);
-				return projected === undefined ? [] : [[clean(key), projected] as const];
-			});
-			if (entries.length) return Object.fromEntries(entries);
-			if (explicitChoices.has(path) || schema["x-displayname"] === "Empty") return {};
-			return undefined;
-		}
-		if (typeof value === "string") return clean(value) || undefined;
-		if (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return value;
-		return undefined;
-	};
-	const configuredMetadata = apiFields(project(metadata, originPoolMetadata, "metadata"));
-	const configuredSpec = apiFields(project(spec, originPoolSpec, "spec"));
-	return {
-		...(configuredMetadata && { metadata: configuredMetadata }),
-		...(configuredSpec && { spec: configuredSpec }),
-	};
+	return (
+		projectInventoryConfiguration(
+			{ api: apiSpec, spec: originPoolSpec, metadata: originPoolMetadata },
+			spec,
+			metadata,
+			secrets,
+			{
+				explicitChoices,
+				isDefault: (path, value) =>
+					isDeepStrictEqual(value, additionalDefaults.get(path)) ||
+					originPoolOverrideFields.get(path)?.defaults?.some(candidate => candidate === value) === true,
+			},
+		) ?? {}
+	);
 }

@@ -14,6 +14,7 @@ import {
 import type { ContextExecutionSnapshot, isUnchangedConsoleExecution } from "./context-execution";
 import { healthCheckMetadataColumns } from "./health-check-inventory";
 import { type InventoryQuery, type InventoryResults, isInventoryObjectName } from "./http-load-balancer-inventory";
+import { inventoryConfigurationRequested, inventoryConfigurationSchema } from "./inventory-configuration";
 import { readOriginPoolInventory } from "./origin-pool-inventory-read";
 import { queryTenantQuotas } from "./tenant-quotas";
 import type { XCSHApiClient } from "./xcsh-api-client";
@@ -50,16 +51,24 @@ export async function readConsoleInventoryRoute(
 				const { rows, incomplete } = inventoryCollectionRows(object ? [object] : [], query, subject, true);
 				return projectConsoleRows(rows, query, incomplete, subject.secrets, subject.contextUsername);
 			}
-			const response = await client.readConsoleInventory(route.id, query.namespace, signal, {
-				systemMetadata: query.columns.some(
-					id =>
-						id === "creatorId" ||
-						id === "createdAt" ||
-						id === "modifiedAt" ||
-						(healthCheck && healthCheckMetadataColumns.some(field => field.id === id)),
-				),
-				spec: healthCheck && healthCheckSpecRequired(query),
-			});
+			const systemMetadata = query.columns.some(
+				id =>
+					id === "creatorId" ||
+					id === "createdAt" ||
+					id === "modifiedAt" ||
+					(healthCheck && healthCheckMetadataColumns.some(field => field.id === id)),
+			);
+			const needsSpec = healthCheck && healthCheckSpecRequired(query);
+			const disclosure =
+				inventoryConfigurationRequested(query.columns) &&
+				!!inventoryConfigurationSchema(route.reader.path, route.reader.operation);
+			const read = (spec: boolean) =>
+				client.readConsoleInventory(route.id, query.namespace, signal, { systemMetadata, spec });
+			let response = await read(needsSpec || disclosure);
+			if (disclosure && !needsSpec && (response.status !== 200 || response.invalidBody)) {
+				signal.throwIfAborted();
+				response = await read(false);
+			}
 			return readConsoleCollection(response, query, subject, signal);
 		}
 		case "iam": {
