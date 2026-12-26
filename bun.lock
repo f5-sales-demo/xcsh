@@ -104,6 +104,7 @@
         "lru-cache": "latest",
         "openai": "latest",
         "puppeteer": "latest",
+        "puppeteer-core": "25.19.0",
         "tar-stream": "latest",
         "yaml": "latest",
       },

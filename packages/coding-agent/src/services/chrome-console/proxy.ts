@@ -1,0 +1,197 @@
+import { randomBytes } from "node:crypto";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { pipeline } from "node:stream/promises";
+import { consolePageLink, consoleRequest, SESSION_COOKIE } from "./routes";
+
+const MAX_BODY = 1024 * 1024;
+const ttlSeconds = 60 * 60;
+const isolatedPolicy =
+	"connect-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'";
+const readOnlyBanner =
+	'<aside role="status" style="position:fixed;bottom:0;right:0;z-index:2147483647;background:#152339;color:white;padding:6px 12px;font:14px sans-serif">xcsh Console · Read-only</aside>';
+
+interface ProxyOptions {
+	upstream: string;
+	prefix: string;
+	token: string;
+	signal: AbortSignal;
+	fetch?: typeof globalThis.fetch;
+}
+
+export interface ConsoleProxy {
+	origin: string;
+	cookie: string;
+	expires: number;
+	close(): void;
+}
+
+function refuse(res: ServerResponse, status: number, message: string): void {
+	res.writeHead(status, {
+		"Content-Type": "text/plain; charset=utf-8",
+		"Cache-Control": "no-store",
+		"X-Content-Type-Options": "nosniff",
+	});
+	res.end(message);
+}
+
+async function readBody(req: IncomingMessage, signal: AbortSignal): Promise<Uint8Array | undefined> {
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+		signal.throwIfAborted();
+		size += chunk.length;
+		if (size > MAX_BODY) return undefined;
+		chunks.push(chunk);
+	}
+	return Buffer.concat(chunks);
+}
+
+async function forward(
+	req: IncomingMessage,
+	res: ServerResponse,
+	origin: string,
+	cookie: string,
+	expires: number,
+	options: ProxyOptions,
+): Promise<void> {
+	if (options.signal.aborted || Date.now() >= expires * 1000)
+		return refuse(res, 403, "Console session expired. Reopen with /chrome-console.");
+	if (
+		req.headers.host !== new URL(origin).host ||
+		req.headers.cookie
+			?.split(/;\s*/)
+			.filter(value => value.startsWith(`${SESSION_COOKIE}=`))
+			.join() !== `${SESSION_COOKIE}=${cookie}`
+	) {
+		return refuse(res, 403, "Console browser session required.");
+	}
+	const method = req.method ?? "";
+	if (
+		(req.headers.origin !== undefined && req.headers.origin !== origin) ||
+		(method !== "GET" && req.headers.origin !== origin) ||
+		(req.headers["sec-fetch-site"] !== undefined && !["same-origin", "none"].includes(req.headers["sec-fetch-site"]))
+	)
+		return refuse(res, 403, "Console request origin refused.");
+	const request = consoleRequest(
+		method,
+		req.url ?? "",
+		options.prefix,
+		req.headers.accept?.includes("text/html") ?? false,
+	);
+	if (!request) return refuse(res, 403, "Outside the read-only Console routes.");
+	const disconnect = new AbortController();
+	const signal = AbortSignal.any([options.signal, disconnect.signal, AbortSignal.timeout(30_000)]);
+	res.on("close", () => disconnect.abort());
+	const headers = new Headers({ Authorization: `APIToken ${options.token}` });
+	if (req.headers.accept) headers.set("Accept", req.headers.accept);
+	let body: Uint8Array | undefined;
+	if (method !== "GET") {
+		if (!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] ?? "")) {
+			return refuse(res, 415, "Console read requests require JSON.");
+		}
+		if (Number(req.headers["content-length"]) > MAX_BODY)
+			return refuse(res, 413, "Console read request exceeds the size limit.");
+		body = await readBody(req, signal);
+		if (!body) return refuse(res, 413, "Console read request exceeds the size limit.");
+		headers.set("Content-Type", "application/json");
+	}
+	signal.throwIfAborted();
+	const url = new URL(options.upstream + request.path + request.query);
+	const upstream = await (options.fetch ?? fetch)(url.href, { method, headers, body, redirect: "manual", signal });
+	try {
+		signal.throwIfAborted();
+		if ([401, 403].includes(upstream.status)) {
+			return refuse(
+				res,
+				upstream.status,
+				"XC refused this Console read. Check the selected profile and tenant with /context.",
+			);
+		}
+		if ([301, 302, 303, 307, 308].includes(upstream.status)) {
+			const location = upstream.headers.get("location");
+			const next = location && URL.canParse(location, url.href) ? new URL(location, url) : undefined;
+			if (method !== "GET" || !next || !consolePageLink(next.href, options.upstream, options.prefix)) {
+				return refuse(res, 502, "XC Console redirect outside the read-only pages.");
+			}
+			res.writeHead(upstream.status, {
+				Location: next.pathname + next.search + next.hash,
+				"Cache-Control": "no-store",
+			});
+			res.end();
+			return;
+		}
+		const type = upstream.headers.get("content-type") ?? "application/octet-stream";
+		const page = request.kind === "page" && /^text\/html(?:;|$)/i.test(type);
+		if (request.kind !== "page" && /(?:html|svg)/i.test(type) && request.kind !== "asset") {
+			return refuse(res, 502, "Unexpected Console API response.");
+		}
+		if (request.kind === "asset" && /^text\/html(?:;|$)/i.test(type)) {
+			return refuse(res, 502, "Unexpected Console asset response.");
+		}
+		const policy = upstream.headers
+			.get("content-security-policy")
+			?.replace(/(?:^|;)\s*upgrade-insecure-requests\s*(?=;|$)/gi, "");
+		res.setHeader("Content-Security-Policy", policy?.trim() ? [policy, isolatedPolicy] : isolatedPolicy);
+		res.setHeader("Cache-Control", "no-store");
+		res.setHeader("Content-Type", type);
+		res.setHeader("X-Content-Type-Options", "nosniff");
+		res.setHeader("Referrer-Policy", "no-referrer");
+		res.statusCode = upstream.status;
+		const output = page
+			? new HTMLRewriter()
+					.on("body", {
+						element: element => {
+							element.prepend(readOnlyBanner, { html: true });
+						},
+					})
+					.transform(upstream)
+			: upstream;
+		if (output.body) await pipeline(output.body, res, { signal });
+		else res.end();
+	} finally {
+		if (!upstream.bodyUsed) await upstream.body?.cancel().catch(() => {});
+	}
+}
+
+export async function startConsoleProxy(options: ProxyOptions): Promise<ConsoleProxy> {
+	options.signal.throwIfAborted();
+	const cookie = randomBytes(32).toString("base64url");
+	const expires = Math.floor(Date.now() / 1000) + ttlSeconds;
+	let origin = "";
+	const server = createServer(
+		{ requestTimeout: 30_000, headersTimeout: 10_000, maxHeaderSize: 16_384 },
+		(req, res) => {
+			void forward(req, res, origin, cookie, expires, options).catch(() => {
+				if (res.destroyed) return;
+				if (res.headersSent || options.signal.aborted) res.destroy();
+				else refuse(res, 502, "XC Console request failed.");
+			});
+		},
+	);
+	const close = () => {
+		clearTimeout(expiry);
+		options.signal.removeEventListener("abort", close);
+		server.close();
+		server.closeAllConnections();
+	};
+	const expiry = setTimeout(close, ttlSeconds * 1000);
+	expiry.unref();
+	try {
+		await new Promise<void>((resolve, reject) => {
+			server.once("error", reject);
+			server.listen(0, "127.0.0.1", () => {
+				server.off("error", reject);
+				resolve();
+			});
+		});
+		options.signal.throwIfAborted();
+		const bound = server.address();
+		if (!bound || typeof bound === "string") throw new Error("Console loopback listener unavailable.");
+		origin = `http://xcsh-${randomBytes(16).toString("hex")}.localhost:${bound.port}`;
+		options.signal.addEventListener("abort", close, { once: true });
+		return { origin, cookie, expires, close };
+	} catch (error) {
+		close();
+		throw error;
+	}
+}

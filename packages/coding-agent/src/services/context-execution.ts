@@ -24,6 +24,7 @@ export function contextExecutionScope(snapshot: ContextExecutionSnapshot | undef
 
 const execution = new AsyncLocalStorage<ContextExecutionSnapshot>();
 const contextRevisions = new WeakMap<object, number>();
+const consoleContextChanges = new WeakMap<object, AbortController>();
 const snapshotRevisions = new WeakMap<ContextExecutionSnapshot, number>();
 const settingsAliases = new WeakMap<object, object>();
 const scimBindings = new WeakMap<object, string>();
@@ -94,6 +95,9 @@ export function setContextExecutionDelegatedTenant(
 	contextRevisions.set(settings, (contextRevisions.get(settings) ?? 0) + 1);
 	if (tenant) delegatedTenants.set(settings, { tenant: Object.freeze({ ...tenant }), apiBase });
 	else delegatedTenants.delete(settings);
+	const previous = consoleContextChanges.get(settings);
+	consoleContextChanges.delete(settings);
+	previous?.abort();
 }
 
 export function setContextExecutionScimBinding(settings: object, revision: string | undefined): void {
@@ -182,6 +186,17 @@ export function isCurrentXcshExecution(
 			key => current.environment[key] === admitted.environment[key],
 		)
 	);
+}
+
+/** Revokes long-lived Console operations as soon as the applied context changes. */
+export function consoleContextChangeSignal(settings: object): AbortSignal {
+	const owner = contextSettingsOwner(settings);
+	let controller = consoleContextChanges.get(owner);
+	if (!controller) {
+		controller = new AbortController();
+		consoleContextChanges.set(owner, controller);
+	}
+	return controller.signal;
 }
 
 /** Includes activation events even when a user switches away and back during a read. */

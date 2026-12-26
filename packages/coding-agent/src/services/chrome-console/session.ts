@@ -1,0 +1,293 @@
+import { postmortem } from "@f5-sales-demo/pi-utils";
+import type { Page } from "puppeteer-core";
+import { consoleContext, lookupConsole } from "../../internal-urls/console-links";
+import {
+	type ContextExecutionSnapshot,
+	captureXcshToolExecution,
+	consoleContextChangeSignal,
+	isUnchangedConsoleExecution,
+} from "../context-execution";
+import { XCSH_API_TOKEN } from "../xcsh-env";
+import { type ConsoleBrowser, type ConsoleDisplay, launchConsoleBrowser } from "./browser";
+import { type ConsoleProxy, startConsoleProxy } from "./proxy";
+import { consolePageLink, HOME } from "./routes";
+
+type ContextSettings = Parameters<typeof captureXcshToolExecution>[0];
+
+export type ChromeConsoleAction =
+	| { action: "open"; view?: "home" | "audit-logs"; range?: "24h" | "7d"; display?: ConsoleDisplay }
+	| { action: "inspect" }
+	| { action: "follow"; link: string }
+	| { action: "close" };
+
+export type ChromeConsoleResult = {
+	state: "closed" | "open";
+	view?: "home" | "audit-logs";
+	title?: string;
+	headings?: string[];
+	timeRange?: string;
+	links?: { id: string; label: string }[];
+};
+
+interface BrowserEvidence {
+	title: string;
+	headings: string[];
+	range?: string;
+	links: { label: string; href: string }[];
+}
+
+async function readEvidence(page: Page): Promise<BrowserEvidence> {
+	const cdp = await page.createCDPSession();
+	try {
+		const { frameTree } = await cdp.send("Page.getFrameTree");
+		const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
+			frameId: frameTree.frame.id,
+			worldName: "xcsh-console-inspection",
+		});
+		const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", {
+			contextId: executionContextId,
+			returnByValue: true,
+			expression: `(() => {
+				const visible = element => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+				const text = element => element.innerText.trim().slice(0, 512);
+				const headings = Array.from(document.querySelectorAll("h1,h2,[role=heading]"))
+					.slice(0, 100).filter(visible).slice(0, 12).map(text).filter(Boolean);
+				const range = Array.from(document.querySelectorAll("button,[role=button],[role=combobox],[aria-selected=true]"))
+					.slice(0, 500).filter(visible).map(text).find(label => /^(?:Last )?(?:24 hours|7 days)$/i.test(label));
+				const links = Array.from(document.querySelectorAll("a[href]"))
+					.slice(0, 300).filter(visible).map(a => ({ label: text(a), href: a.href }))
+					.filter(link => link.label && link.href.length < 2048);
+				return { title: document.title.slice(0, 512), headings, range, links };
+			})()`,
+		});
+		if (exceptionDetails || !result.value) throw new Error("Chrome could not inspect the Console page.");
+		return result.value as BrowserEvidence;
+	} finally {
+		await cdp.detach().catch(() => {});
+	}
+}
+
+const auditRoute = "route-6ba43853a467d42c5a92";
+
+function redact(value: string, token: string): string {
+	return value
+		.replaceAll(token, "[redacted]")
+		.replace(/[\p{Cc}\p{Cf}]/gu, " ")
+		.trim()
+		.slice(0, 180);
+}
+
+interface OpenSession {
+	execution: ContextExecutionSnapshot;
+	controller: AbortController;
+	contextSignal: AbortSignal;
+	expires: ReturnType<typeof setTimeout>;
+	unsubscribe: () => void;
+	proxy?: ConsoleProxy;
+	browser?: ConsoleBrowser;
+	started?: Promise<void>;
+	prefix: string;
+	token: string;
+	display?: ConsoleDisplay;
+	lastInspection?: { document: string; links: Map<string, string> };
+	nextInspection: number;
+}
+
+/** Owner is one extension runner and therefore one xcsh session. */
+export class ChromeConsoleSession {
+	#session?: OpenSession;
+	#closing?: Promise<void>;
+	#busy = false;
+
+	constructor(private readonly settings: ContextSettings) {}
+
+	async execute(action: ChromeConsoleAction, signal?: AbortSignal): Promise<ChromeConsoleResult> {
+		if (action.action === "close") {
+			await this.close();
+			return { state: "closed" };
+		}
+		if (this.#busy) throw new Error("A Chrome Console operation is already running.");
+		this.#busy = true;
+		try {
+			signal?.throwIfAborted();
+			if (action.action === "open") return await this.#open(action, signal);
+			const current = this.#session;
+			if (!current?.browser) throw new Error("Open the Console first with /chrome-console.");
+			this.#assertCurrent(current, signal);
+			if (action.action === "follow") {
+				const inspection = current.lastInspection;
+				const href = inspection?.links.get(action.link);
+				if (!href || inspection?.document !== current.browser.page.url()) {
+					throw new Error("Inspect the current page and choose one of its returned link IDs.");
+				}
+				await this.#navigate(current, href, signal);
+			}
+			return await this.#inspect(current, signal);
+		} finally {
+			this.#busy = false;
+		}
+	}
+
+	async #open(
+		action: Extract<ChromeConsoleAction, { action: "open" }>,
+		signal?: AbortSignal,
+	): Promise<ChromeConsoleResult> {
+		const execution = captureXcshToolExecution(this.settings);
+		const context = consoleContext(execution);
+		const token = execution.environment[XCSH_API_TOKEN];
+		if (!context || !token || (execution.delegatedAccess && !execution.delegatedTenant)) {
+			throw new Error("Select a token-backed operating profile or a verified managed tenant with /context.");
+		}
+		if (!isUnchangedConsoleExecution(this.settings, execution))
+			throw new Error("The active /context changed. Reopen the Console.");
+		const upstream = new URL(context.base);
+		const prefix = upstream.pathname === "/" ? "" : upstream.pathname;
+		const view = action.view ?? "home";
+		let destination = prefix + HOME;
+		if (view === "audit-logs") {
+			const resolved = lookupConsole(context, { action: "link", query: auditRoute }).links[0];
+			if (!resolved) throw new Error("Audit Logs is unavailable for this Console context.");
+			destination = `${new URL(resolved.url).pathname};dateTime=${action.range === "7d" ? 604800 : 86400}`;
+		}
+		if (this.#session && action.display !== undefined && this.#session.display !== action.display) await this.close();
+		await this.#closing;
+		if (!this.#session) {
+			const controller = new AbortController();
+			const contextSignal = consoleContextChangeSignal(this.settings);
+			const revoke = () => {
+				if (this.#session === current) void this.close().catch(() => {});
+			};
+			const expires = setTimeout(revoke, 60 * 60_000);
+			expires.unref();
+			const unsubscribeCleanup = postmortem.register("chrome-console", () => this.close());
+			const current: OpenSession = {
+				execution,
+				token,
+				prefix,
+				controller,
+				contextSignal,
+				expires,
+				unsubscribe: () => {
+					contextSignal.removeEventListener("abort", revoke);
+					unsubscribeCleanup();
+				},
+				display: action.display,
+				nextInspection: 0,
+			};
+			this.#session = current;
+			contextSignal.addEventListener("abort", revoke, { once: true });
+			const cancel = () => {
+				void this.close().catch(() => {});
+			};
+			signal?.addEventListener("abort", cancel, { once: true });
+			current.started = (async () => {
+				this.#assertCurrent(current, signal);
+				current.proxy = await startConsoleProxy({
+					upstream: upstream.origin,
+					prefix,
+					token,
+					signal: controller.signal,
+				});
+				current.browser = await launchConsoleBrowser({
+					signal: controller.signal,
+					display: action.display,
+					proxy: current.proxy,
+					onClosed: revoke,
+				});
+			})();
+			try {
+				await current.started;
+			} catch (error) {
+				await this.close();
+				throw error;
+			} finally {
+				signal?.removeEventListener("abort", cancel);
+			}
+		}
+		const current = this.#session;
+		if (!current?.proxy) throw new Error("The Chrome Console session closed. Reopen it with /chrome-console.");
+		try {
+			await this.#navigate(current, current.proxy.origin + destination, signal);
+			return await this.#inspect(current, signal);
+		} catch (error) {
+			await this.close();
+			throw error;
+		}
+	}
+
+	#assertCurrent(session: OpenSession, signal?: AbortSignal): void {
+		signal?.throwIfAborted();
+		if (
+			session.controller.signal.aborted ||
+			session.contextSignal.aborted ||
+			!isUnchangedConsoleExecution(this.settings, session.execution)
+		)
+			throw new Error("The active /context changed or the Chrome window closed. Reopen the Console.");
+	}
+
+	async #navigate(session: OpenSession, href: string, signal?: AbortSignal): Promise<void> {
+		this.#assertCurrent(session, signal);
+		const page = session.browser!.page;
+		session.lastInspection = undefined;
+		const response = await page.goto(href, { waitUntil: "domcontentloaded", timeout: 20_000, signal }).catch(() => {
+			this.#assertCurrent(session, signal);
+			throw new Error("Chrome could not load the read-only Console page.");
+		});
+		this.#assertCurrent(session, signal);
+		if (response && [401, 403].includes(response.status())) {
+			throw new Error("XC refused this Console page. Check the selected profile and tenant with /context.");
+		}
+		if (response && response.status() >= 400) throw new Error(`XC Console page returned HTTP ${response.status()}.`);
+		await page.waitForNetworkIdle({ idleTime: 400, timeout: 4500, signal }).catch(() => {});
+	}
+
+	async #inspect(session: OpenSession, signal?: AbortSignal): Promise<ChromeConsoleResult> {
+		const page = session.browser!.page;
+		const origin = session.proxy!.origin;
+		const documentUrl = page.url();
+		const current = consolePageLink(documentUrl, origin, session.prefix);
+		if (!current) throw new Error("Open a supported read-only Console page first.");
+		const evidence = await readEvidence(page);
+		this.#assertCurrent(session, signal);
+		if (documentUrl !== page.url()) throw new Error("The Console changed pages during inspection. Inspect it again.");
+		const inspection = ++session.nextInspection;
+		const links = new Map<string, string>();
+		const resultLinks: { id: string; label: string }[] = [];
+		for (const link of evidence.links) {
+			if (resultLinks.length >= 20) break;
+			if (!consolePageLink(link.href, origin, session.prefix)) continue;
+			const id = `${inspection}-${resultLinks.length + 1}`;
+			links.set(id, link.href);
+			resultLinks.push({ id, label: redact(link.label, session.token) });
+		}
+		session.lastInspection = { document: documentUrl, links };
+		return {
+			state: "open",
+			view: current.pathname.split(";")[0] === session.prefix + HOME ? "home" : "audit-logs",
+			title: redact(evidence.title, session.token),
+			headings: evidence.headings.map(heading => redact(heading, session.token)),
+			timeRange: evidence.range,
+			links: resultLinks,
+		};
+	}
+
+	async close(): Promise<void> {
+		const current = this.#session;
+		this.#session = undefined;
+		if (!current) return this.#closing;
+		current.unsubscribe();
+		clearTimeout(current.expires);
+		current.controller.abort();
+		current.proxy?.close();
+		const closing = (async () => {
+			await current.started?.catch(() => {});
+			await current.browser?.close();
+		})();
+		this.#closing = closing;
+		try {
+			await closing;
+		} finally {
+			if (this.#closing === closing) this.#closing = undefined;
+		}
+	}
+}

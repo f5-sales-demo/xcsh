@@ -92,6 +92,7 @@
 		"linkedom": "latest",
 		"lru-cache": "latest",
 		"puppeteer": "latest",
+		"puppeteer-core": "25.19.0",
 		"tar-stream": "latest",
 		"yaml": "latest",
 		"openai": "latest"
