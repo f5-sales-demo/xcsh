@@ -40,6 +40,9 @@ from .quota_assessment import (
 )
 from .quota_compound import COMPOUND_RESPONSES, compound_cases, verify_compound_card
 from .quota_report_ui import (
+    normalized,
+    slash_turn,
+    verdict_matches,
     verify_quota_discovery,
     verify_reopened_export,
     verify_report_card,
@@ -173,24 +176,6 @@ ARGUMENTS = (
     "verifyLimits",
     "inventoryNamespace",
 )
-
-
-def normalized(value: str) -> str:
-    """Allow PTY wrapping and the synthetic endpoint's loopback tenant name."""
-    value = re.sub(
-        r"Tenant (?:127(?:\.0\.0\.1)?|example-alpha|example-beta) · tenant-wide",
-        "Tenant fixture · tenant-wide",
-        value,
-    )
-    return " ".join(value.split())
-
-
-def verdict_matches(expected: str, actual: str) -> bool:
-    """Recognize the current wording of the unresolved-quantity clarification."""
-    return normalized(expected) in normalized(actual) or (
-        expected == "Which exact object quota key"
-        and "Which quota and quantity should I check" in actual
-    )
 
 
 def interpretation_counters(turn: Json) -> dict[str, int]:
@@ -568,67 +553,6 @@ def chat_turn(
         "localAnswer": final.get("preparedAnswerFor") == QUOTA_TOOL,
         "providerCalls": None if live_model else provider_calls,
     }
-
-
-def slash_verdict_matches(expected: str, visible: str) -> bool:
-    """Recognize the same decision and category counts in structured report sections."""
-    if verdict_matches(expected, visible):
-        return True
-    text = normalized(visible.replace("|", " ").replace("│", " "))
-    capacity = re.fullmatch(
-        r"(Fits|Insufficient capacity|Capacity unknown) · requested (\d+)", expected
-    )
-    if capacity:
-        return capacity[1] in text and f"Requested {capacity[2]}" in text
-    counts = re.findall(r"(\d+) (object|resource|API limit)s?\b", expected)
-    category = {
-        "object": "Object quotas",
-        "resource": "Resource quotas",
-        "API limit": "API limits",
-    }
-    return bool(counts) and all(
-        f"{category[kind]} {count} captured" in text for count, kind in counts
-    )
-
-
-def slash_turn(terminal: Terminal, turn: Json) -> Json:
-    """Run a slash report and return to the editor before the next turn."""
-    terminal.settle(0.08)
-    old_size = len(terminal.raw)
-    terminal.send(turn["user"] + "\r")
-    picker = turn["user"].strip() == "/quotas"
-    if picker:
-        terminal.wait(
-            lambda: "Quota categories" in terminal.screen.text(), "quota-picker"
-        )
-        terminal.send("\r")
-    terminal.wait(
-        lambda: (
-            len(terminal.raw) > old_size
-            and slash_verdict_matches(turn["verdict"], terminal.screen.text())
-        ),
-        "quota-slash-verdict",
-        seconds=15,
-    )
-    if turn["allowedCalls"]:
-        terminal.wait(
-            lambda: "to open quota details" in terminal.screen.text(), "quota-summary"
-        )
-        terminal.send("\x1b")
-        terminal.wait(
-            lambda: "to open quota details" not in terminal.screen.text(),
-            "quota-summary-dismissed",
-        )
-    if picker:
-        terminal.wait(
-            lambda: "Quota categories" in terminal.screen.text(), "quota-picker-return"
-        )
-        terminal.send("\x1b")
-        terminal.wait(
-            lambda: "Quota categories" not in terminal.screen.text(),
-            "quota-picker-dismissed",
-        )
-    return {"slash": True}
 
 
 def select_scope(

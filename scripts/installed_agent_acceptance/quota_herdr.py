@@ -4,23 +4,16 @@ from __future__ import annotations
 
 import argparse
 import csv
-import fcntl
 import json
 import os
 import pathlib
-import pty
 import re
-import select
 import shlex
 import shutil
-import signal
-import struct
 import subprocess
 import sys
 import tempfile
-import termios
 import time
-from contextlib import suppress
 from copy import deepcopy
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -31,20 +24,13 @@ if TYPE_CHECKING:
 from . import quota
 from .common import Json, fail, text_content, write_json
 from .provider import message_events
+from .quota_herdr_session import herdr_binary, run_session
 from .scenarios import RunOptions
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 COMPACT_COLUMNS = 100
 COMPOUND_SECTIONS = 3
 ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07)")
-
-
-def herdr_binary() -> str:
-    """Resolve the authorized local Herdr executable without invoking a shell."""
-    binary = shutil.which("herdr")
-    if binary is None:
-        fail("Herdr is required on the Ubuntu workstation")
-    return binary
 
 
 def herdr(*args: str) -> str:
@@ -840,156 +826,6 @@ def in_pane(root: pathlib.Path) -> None:
     finally:
         fixture.close()
         herdr("tab", "close", created["tab"]["tab_id"])
-
-
-def owned_processes(root: pathlib.Path) -> list[int]:
-    """Identify only processes using this run's private Herdr configuration."""
-    identities = {
-        f"HERDR_CONFIG_PATH={root / 'herdr/herdr.toml'}".encode(),
-        f"PI_CODING_AGENT_DIR={root / 'profile/config/agent'}".encode(),
-    }
-    workers = []
-    for process in pathlib.Path("/proc").iterdir():
-        if not process.name.isdigit():
-            continue
-        try:
-            if process.stat().st_uid == os.getuid() and identities.intersection(
-                (process / "environ").read_bytes().split(b"\0")
-            ):
-                workers.append(int(process.name))
-        except OSError:
-            pass
-    return workers
-
-
-def run_session(
-    root: pathlib.Path, columns: int, rows: int, theme: str, symbols: str
-) -> Json:
-    """Bootstrap a named private Herdr session and let its pane drive the test."""
-    tls = root / "tls"
-    tls.mkdir()
-    openssl = shutil.which("openssl")
-    if openssl is None:
-        fail("OpenSSL is required for the loopback certificate")
-    subprocess.run(  # noqa: S603 - resolved executable, synthetic localhost certificate
-        [
-            openssl,
-            "req",
-            "-x509",
-            "-newkey",
-            "rsa:2048",
-            "-nodes",
-            "-days",
-            "1",
-            "-keyout",
-            str(tls / "key.pem"),
-            "-out",
-            str(tls / "certificate.pem"),
-            "-subj",
-            "/CN=127.0.0.1",
-            "-addext",
-            "subjectAltName=IP:127.0.0.1",
-        ],
-        check=True,
-        capture_output=True,
-    )
-    home = root / "herdr"
-    home.mkdir()
-    runtime = home / "runtime"
-    runtime.mkdir(mode=0o700)
-    config = home / "herdr.toml"
-    config.write_text(
-        'onboarding = false\n[terminal]\ndefault_shell = "/bin/bash"\nshell_mode = "non_login"\n'
-    )
-    write_json(
-        root / "appearance.json",
-        {"theme": {"forceSlot": theme}, "symbolPreset": symbols},
-    )
-    name = root.name
-    command = shlex.join(
-        [
-            sys.executable,
-            "-B",
-            "-m",
-            __name__
-            if __name__ != "__main__"
-            else "scripts.installed_agent_acceptance.quota_herdr",
-            "--inside",
-            str(root),
-        ]
-    )
-    marker = shlex.quote(str(home / "started"))
-    (home / ".bashrc").write_text(
-        'if [ "'
-        "$"
-        '{HERDR_ENV:-}" = 1 ] && mkdir '
-        + marker
-        + " 2>/dev/null; then\n"
-        + command
-        + "\nherdr session stop "
-        + shlex.quote(name)
-        + "\nfi\n"
-    )
-    env = {
-        "PATH": os.environ["PATH"],
-        "HOME": str(home),
-        "TERM": "xterm-256color",
-        "LANG": "C.UTF-8",
-        "SHELL": "/bin/bash",
-        "HERDR_CONFIG_PATH": str(config),
-        "XDG_RUNTIME_DIR": str(runtime),
-        "XDG_CONFIG_HOME": str(home / "config"),
-        "XDG_STATE_HOME": str(home / "state"),
-        "XDG_DATA_HOME": str(home / "data"),
-    }
-    master, slave = pty.openpty()
-    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
-
-    def setup_tty() -> None:
-        os.setsid()
-        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-
-    process = subprocess.Popen(  # noqa: S603 - resolved executable and owned session
-        [herdr_binary(), "--session", name],
-        cwd=ROOT,
-        env=env,
-        stdin=slave,
-        stdout=slave,
-        stderr=slave,
-        preexec_fn=setup_tty,  # noqa: PLW1509 - bootstrap has one thread
-    )
-    os.close(slave)
-    try:
-        deadline = time.monotonic() + 480
-        while process.poll() is None and time.monotonic() < deadline:
-            if select.select([master], [], [], 0.2)[0]:
-                try:
-                    os.read(master, 65536)
-                except OSError:
-                    break
-        result = root / "result.json"
-        return (
-            json.loads(result.read_text())
-            if result.is_file()
-            else {"error": "Managed pane produced no receipt"}
-        )
-    finally:
-        if process.poll() is None:
-            process.terminate()
-        process.wait(timeout=10)
-        os.close(master)
-        deadline = time.monotonic() + 10
-        while owned_processes(root) and time.monotonic() < deadline:
-            time.sleep(0.1)
-        for pid in owned_processes(root):
-            with suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGTERM)
-        deadline = time.monotonic() + 5
-        while owned_processes(root) and time.monotonic() < deadline:
-            time.sleep(0.1)
-        if owned_processes(root):
-            fail("Private Herdr session is still active")
-        time.sleep(0.2)
 
 
 def main() -> int:
