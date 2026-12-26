@@ -1,6 +1,6 @@
 import { deflateSync } from "node:zlib";
 
-export function fineLinePng(width: number, height: number): Buffer {
+export function fineLinePng(width: number, height: number, horizontalPadding = 0): Buffer {
 	const chunk = (name: string, bytes: Buffer) => {
 		const body = Buffer.concat([Buffer.from(name), bytes]);
 		const size = Buffer.alloc(4),
@@ -17,7 +17,7 @@ export function fineLinePng(width: number, height: number): Buffer {
 	const row = Buffer.alloc(1 + width * 4);
 	for (let x = 0; x < width; x++) {
 		const value = x % 2 ? 0 : 255;
-		row.set([value, value, value, 255], 1 + x * 4);
+		row.set([value, value, value, x >= horizontalPadding && x < width - horizontalPadding ? 255 : 0], 1 + x * 4);
 	}
 	return Buffer.concat([
 		Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),

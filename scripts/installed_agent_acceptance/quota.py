@@ -23,7 +23,12 @@ from .common import (
     write_json,
 )
 from .fixtures import Fixture
-from .profiles import make_profile, messages_in, namespace_command
+from .profiles import (
+    make_profile,
+    messages_in,
+    namespace_command,
+    requires_interactive_family,
+)
 from .provider import message_events
 from .quota_assessment import (
     EMPTY_CASE,
@@ -34,6 +39,11 @@ from .quota_assessment import (
     verify_quota_completion,
 )
 from .quota_compound import COMPOUND_RESPONSES, compound_cases, verify_compound_card
+from .quota_report_ui import (
+    verify_quota_discovery,
+    verify_reopened_export,
+    verify_report_card,
+)
 from .terminal import Terminal
 
 if TYPE_CHECKING:
@@ -60,7 +70,11 @@ PRESSURE_ORDER = (
     "custom-exhausted",
     "global_log_receiver",
 )
-REPORT_ACTION: Json = {"fixture": REPORT_CASE, "tenant": "alpha", "namespace": "demo"}
+REPORT_ACTION: Json = {
+    "fixture": REPORT_CASE,
+    "tenant": "example-alpha",
+    "namespace": "demo",
+}
 REPORT_CONVERSATION: Json = {
     "id": REPORT_CASE,
     "turns": [
@@ -83,7 +97,7 @@ REPORT_CONVERSATION: Json = {
 }
 PRESSURE_ACTION: Json = {
     "fixture": "pressure-report",
-    "tenant": "alpha",
+    "tenant": "example-alpha",
     "namespace": "demo",
 }
 PRESSURE_CONVERSATION: Json = {
@@ -130,7 +144,7 @@ ASSESSMENT_CASES = assessment_cases(REPORTED_CONVERSATION["turns"][0])
 REPORT_CASES = (REPORT_CASE, PRESSURE_CASE, REPORTED_CASE)
 REPORT_FIXTURES = (REPORT_CASE, PRESSURE_ACTION["fixture"], REPORTED_CASE)
 PROFILE_ROUTES = {"/api/web/namespaces", "/api/web/custom/namespaces/system/whoami"}
-FIXTURE_NAMESPACES = ("default", "app-two", "demo", "sandbox")
+FIXTURE_NAMESPACES = ("default", "example-app-two", "demo", "example-sandbox")
 DIALOGUES = (
     pathlib.Path(__file__).resolve().parents[2]
     / "packages/coding-agent/test/fixtures/tenant-quotas"
@@ -164,7 +178,7 @@ ARGUMENTS = (
 def normalized(value: str) -> str:
     """Allow PTY wrapping and the synthetic endpoint's loopback tenant name."""
     value = re.sub(
-        r"Tenant (?:127(?:\.0\.0\.1)?|alpha|beta) · tenant-wide",
+        r"Tenant (?:127(?:\.0\.0\.1)?|example-alpha|example-beta) · tenant-wide",
         "Tenant fixture · tenant-wide",
         value,
     )
@@ -393,61 +407,6 @@ def verify_resolved(turn: Json, details: Json) -> None:
         fail("quota report disagreed with the selected conversation namespace")
 
 
-def verify_report_card(terminal: Terminal, result: Json, turn: Json) -> int:
-    """Open the quota card and account for every captured row while scrolling."""
-    keys = [row["key"] for row in result["details"]["rows"]]
-    terminal.wait(lambda: "Show details" in terminal.screen.text(), "folded-quota-card")
-    if "Tenant quota report" in terminal.screen.text():
-        fail("folded quota card showed the full report")
-    if turn["user"] == PRESSURE_PROMPT and not (
-        f"{len(interpretation_counters(turn))} tight" in terminal.screen.text()
-        and "Partial quota data" in terminal.screen.text()
-    ):
-        fail("folded quota card omitted pressure or partial coverage")
-    terminal.send("\x0f")
-    terminal.wait(
-        lambda: "Hide details" in terminal.screen.text(), "expanded-quota-card"
-    )
-    seen: set[str] = set()
-    expected = set(keys)
-    saw_report = False
-    saw_reopen = False
-    for _ in range(max(1, len(keys))):
-        terminal.settle()
-        screen = terminal.screen.text()
-        saw_report |= "Tenant quota report" in screen
-        saw_reopen |= "/tenant-quotas --last" in screen
-        rows = [
-            line[1:].strip().split(maxsplit=1)[0]
-            for line in (row.lstrip() for row in screen.splitlines())
-            if line.startswith("|") and line[1:].strip()
-        ]
-        seen.update(expected.intersection(rows))
-        if seen == expected and saw_report and saw_reopen:
-            break
-        terminal.send("\x1b[6~")
-    if (
-        not keys
-        or len(keys) != len(expected)
-        or seen != expected
-        or not saw_report
-        or not saw_reopen
-    ):
-        fail("expanded quota card did not render every captured row")
-    terminal.send("\x0f")
-    terminal.wait(
-        lambda: "Show details" in terminal.screen.text(), "refolded-quota-card"
-    )
-    terminal.send("\x1b")
-    terminal.settle()
-    evidence = text_content(result)
-    if not all(name in evidence for name in interpretation_counters(turn)) or (
-        not report_evidence_matches(turn, evidence)
-    ):
-        fail("quota tool omitted classification or priority evidence")
-    return len(keys)
-
-
 def verify_report_turn(
     terminal: Terminal, result: Json, turn: Json, live_model: str | None
 ) -> int | None:
@@ -476,7 +435,18 @@ def verify_report_turn(
                     lambda: turn["verdict"] in normalized(terminal.screen.text()),
                     "visible-quota-model-assessment",
                 )
-            return verify_report_card(terminal, result, turn)
+            counters = interpretation_counters(turn)
+            rendered_rows = verify_report_card(
+                terminal,
+                result,
+                len(counters) if turn["user"] == PRESSURE_PROMPT else None,
+            )
+            evidence = text_content(result)
+            if not all(
+                name in evidence for name in counters
+            ) or not report_evidence_matches(turn, evidence):
+                fail("quota tool omitted classification or priority evidence")
+            return rendered_rows
     return None
 
 
@@ -487,6 +457,7 @@ def chat_turn(
     turn: Json,
     live_model: str | None,
     require_prepared: bool,
+    cwd: pathlib.Path,
 ) -> Json:
     """Submit an original chat prompt and validate its persisted tool and answer."""
     provider_start = len(fixture.events.provider)
@@ -505,16 +476,12 @@ def chat_turn(
     assistant = [m for m in messages if m["role"] == "assistant"]
     final = assistant[-1]
     provider_calls = len(fixture.events.provider) - provider_start
-    results = [
-        m
-        for m in messages
-        if m["role"] == "toolResult" and m.get("toolName") == QUOTA_TOOL
-    ]
+    results = [m for m in messages if m["role"] == "toolResult"]
     calls = [
         block
         for message in assistant
         for block in message.get("content", [])
-        if block.get("type") == "toolCall" and block.get("name") == QUOTA_TOOL
+        if block.get("type") == "toolCall"
     ]
     if turn["action"].get("interpretation"):
         if not live_model and (not fixture.provider_prompt_seen or provider_calls != 1):
@@ -545,6 +512,12 @@ def chat_turn(
         or final.get("stopReason") != ("error" if provider_failure else "stop")
     ):
         fail("missing single quota tool execution or expected assistant completion")
+    if (
+        calls[0]["name"] != QUOTA_TOOL
+        or results[0]["toolName"] != QUOTA_TOOL
+        or results[0]["toolCallId"] != calls[0]["id"]
+    ):
+        fail("quota tool call and result must match the canonical tool ID")
     result = results[0]
     if not live_model and require_prepared and fixture.provider_used:
         fail("expected a prepared quota read before contacting the provider")
@@ -572,7 +545,13 @@ def chat_turn(
         and not verdict_matches(turn["verdict"], text_content(final))
     ):
         fail("visible scripted reply disagreed with the quota tool")
+    if turn["user"] == REPORT_PROMPT:
+        verify_reopened_export(terminal, cwd, details)
+        if len(fixture.events.provider) != provider_start + provider_calls:
+            fail("reopening a quota report or exporting it contacted the provider")
     return {
+        "tool": QUOTA_TOOL,
+        **({"reopenedJsonExport": True} if turn["user"] == REPORT_PROMPT else {}),
         "arguments": {
             key: calls[0]["arguments"][key]
             for key in ARGUMENTS
@@ -650,9 +629,9 @@ def select_scope(
             fail("unbound fixture must start with a fresh profile")
         return None, None
     tenant, namespace = action["tenant"], action["namespace"]
-    label = "context-a" if tenant == "alpha" else "context-b"
+    label = "context-a" if tenant == "example-alpha" else "context-b"
     if tenant != previous_tenant:
-        context = CONTEXT_A if tenant == "alpha" else CONTEXT_B
+        context = CONTEXT_A if tenant == "example-alpha" else CONTEXT_B
         start = len(fixture.events.requests)
         terminal.send(f"/context activate {context}\r")
         terminal.wait(
@@ -680,18 +659,24 @@ def replay_turn(
     live_model: str | None,
     *,
     require_prepared: bool,
+    cwd: pathlib.Path,
 ) -> Json:
     """Run the prompt and check its authenticated tenant requests in order."""
     turn = fixture.turn
     start = len(fixture.events.requests)
+    provider_start = len(fixture.events.provider)
     try:
         outcome = (
             slash_turn(terminal, turn)
             if "slash" in turn["action"]
             else chat_turn(
-                terminal, profile, fixture, turn, live_model, require_prepared
+                terminal, profile, fixture, turn, live_model, require_prepared, cwd
             )
         )
+        if "slash" in turn["action"] and not live_model:
+            if len(fixture.events.provider) != provider_start:
+                fail("a quota slash command contacted the provider")
+            outcome["providerCalls"] = 0
     except AcceptanceError as error:
         outcome = {"failure": str(error)}
     events = [
@@ -701,7 +686,9 @@ def replay_turn(
     ]
     expected: list[str] = turn["allowedCalls"]
     ordered = [f"{r['method']} {r['path']}" for r in events]
-    label = {"alpha": "context-a", "beta": "context-b"}.get(turn["action"]["tenant"])
+    label = {"example-alpha": "context-a", "example-beta": "context-b"}.get(
+        turn["action"]["tenant"]
+    )
     scope_ok = all(
         r["endpoint"] == label and r.get("credentialMatches") for r in events
     )
@@ -723,6 +710,7 @@ def replay_turn(
 def replay_conversation(
     terminal: Terminal,
     profile: pathlib.Path,
+    cwd: pathlib.Path,
     fixture: QuotaFixture,
     case: Json,
     live_model: str | None,
@@ -739,6 +727,7 @@ def replay_conversation(
             profile,
             fixture,
             live_model,
+            cwd=cwd,
             require_prepared=bool(turn.get("compoundEvidence"))
             or index in REGRESSIONS.get(case["id"], {}),
         )
@@ -868,7 +857,14 @@ def conversation(
     ) as directory:
         private = pathlib.Path(directory)
         profile, cwd, env, args = make_profile(
-            private, fixture, options.executable, "deterministic", options.tls, None
+            private,
+            fixture,
+            options.executable,
+            "deterministic",
+            options.tls,
+            None,
+            scripted_family=not live_model
+            and requires_interactive_family(options.fingerprint["version"]),
         )
         args[args.index("--tools") + 1] = QUOTA_TOOL
         if live_model:
@@ -881,8 +877,11 @@ def conversation(
         terminal = Terminal(args, env, cwd, private, rows=rows)
         try:
             terminal.wait(lambda: "\x1b[?2004h" in terminal.raw, "quota-input-handler")
+            terminal.settle()
+            if case["id"] == REPORT_CASE:
+                verify_quota_discovery(terminal)
             receipts.extend(
-                replay_conversation(terminal, profile, fixture, case, live_model)
+                replay_conversation(terminal, profile, cwd, fixture, case, live_model)
             )
             if saved != {p.name: p.read_bytes() for p in contexts.glob("*.json")}:
                 fail("saved synthetic profile bytes changed")

@@ -64,6 +64,7 @@ import {
 	getPluginsCacheDir,
 	MarketplaceManager,
 } from "./extensibility/plugins/marketplace";
+import { consoleQuestion } from "./internal-urls/console-question";
 import { InteractiveMode, runAcpMode, runPrintMode, runRpcMode } from "./modes";
 import { StartupContextGuidance } from "./modes/components/startup-context";
 import { initTheme, stopThemeWatcher } from "./modes/theme/theme";
@@ -212,6 +213,8 @@ async function runMarketplaceMaintenance(): Promise<void> {
 	}
 }
 
+type InteractiveSessionResult = CreateAgentSessionResult & { showTenantOverview?: boolean };
+
 async function runInteractiveMode(
 	session: AgentSession,
 	version: string,
@@ -224,12 +227,12 @@ async function runInteractiveMode(
 	startup: Pick<
 		CreateAgentSessionResult,
 		"startupContextUnavailable" | "startupUnavailableProfile" | "startupContextValidation"
-	>,
-	prepareSwitch: (session: AgentSession, selection: TenantContextSelection) => Promise<CreateAgentSessionResult>,
-): Promise<CreateAgentSessionResult> {
+	> & { showTenantOverview?: boolean },
+	prepareSwitch: (session: AgentSession, selection: TenantContextSelection) => Promise<InteractiveSessionResult>,
+): Promise<InteractiveSessionResult> {
 	profileMark("interactive: enter runInteractiveMode");
 
-	const replacement = Promise.withResolvers<CreateAgentSessionResult>();
+	const replacement = Promise.withResolvers<InteractiveSessionResult>();
 	let switching = false;
 	const mode = new InteractiveMode(
 		session,
@@ -267,6 +270,7 @@ async function runInteractiveMode(
 	profileMark("interactive: mode.init() done");
 
 	mode.renderInitialMessages();
+	if (startup.showTenantOverview) mode.showTenantOverview();
 	profileMark("interactive: initial render requested");
 
 	for (const notify of notifs) {
@@ -1112,7 +1116,14 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 	}
 	profileMark("createAgentSession done");
 
-	if (modelFallbackMessage && !isInteractive) {
+	const printInputs = initialMessage === undefined ? parsedArgs.messages : [initialMessage, ...parsedArgs.messages];
+	const localPromptsOnly =
+		!parsedArgs.requireToolCall &&
+		!initialImages?.length &&
+		printInputs.length > 0 &&
+		printInputs.every(message => consoleQuestion(message) || session.canAnswerIdentityLocally(message));
+
+	if (modelFallbackMessage && !isInteractive && !localPromptsOnly) {
 		notifs.push({ kind: "warn", message: modelFallbackMessage });
 	}
 
@@ -1121,13 +1132,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 		notifs.push({ kind: "error", message: modelRegistryError.message });
 	}
 
-	const printInputs = initialMessage === undefined ? parsedArgs.messages : [initialMessage, ...parsedArgs.messages];
-	const localIdentityOnly =
-		!parsedArgs.requireToolCall &&
-		!initialImages?.length &&
-		printInputs.length > 0 &&
-		printInputs.every(message => session.canAnswerIdentityLocally(message));
-	if (!isInteractive && mode !== "rpc" && mode !== "acp" && !session.modelFamily && !localIdentityOnly) {
+	if (!isInteractive && mode !== "rpc" && mode !== "acp" && !session.modelFamily && !localPromptsOnly) {
 		throw new CliUsageError(modelFallbackMessage ?? "Choose a qualified model family with --model-family.");
 	}
 
@@ -1244,14 +1249,18 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 				} catch (error) {
 					logger.warn("Could not remember the applied tenant selection", { error: String(error) });
 				}
-				return { ...next, startupContextValidation: service.validateToken() };
+				return {
+					...next,
+					showTenantOverview: selection.showOverview,
+					startupContextValidation: service.validateToken(),
+				};
 			} catch (error) {
 				await staged.sessionManager.close();
 				throw error;
 			}
 		};
 		let view: Pick<
-			CreateAgentSessionResult,
+			InteractiveSessionResult,
 			| "session"
 			| "setToolUIContext"
 			| "lspServers"
@@ -1259,6 +1268,7 @@ export async function runRootCommand(rawArgs: string[], resumeCommand = false): 
 			| "startupContextUnavailable"
 			| "startupUnavailableProfile"
 			| "startupContextValidation"
+			| "showTenantOverview"
 		> = {
 			session,
 			setToolUIContext,

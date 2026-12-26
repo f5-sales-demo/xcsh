@@ -1487,7 +1487,10 @@ it("uses the route and scope from the referenced card for follow-ups", () => {
 	});
 	expect(consoleInventoryIntent("full values", card)?.kind).toBe("details");
 	expect(consoleInventoryIntent("details for origin-a")).toBeUndefined();
-	expect(consoleInventoryIntent("show HTTP load balancers in namespace demo", card)).toBeUndefined();
+	expect(consoleInventoryIntent("show HTTP load balancers in namespace demo", card)).toMatchObject({
+		kind: "list",
+		namespace: "demo",
+	});
 });
 
 it("uses the searched namespace in the breadcrumb and the default link for an aggregate", () => {
@@ -1834,4 +1837,23 @@ it("omits an exact-name summary when the matching pool name is visible", async (
 	expect(render({ ...card, query: { ...query, columns: ["description"] }, rows: [["Fixture"]] })).toContain(
 		"Name is example-pool",
 	);
+});
+
+it("admits plain HTTP inventory before model authorization", () => {
+	expect(consoleInventoryIntent("List HTTP load balancers")).toMatchObject({
+		kind: "list",
+		namespaceScope: "selected",
+	});
+	expect(consoleInventoryIntent("List HTTP load balancers in namespace demo")).toMatchObject({
+		kind: "list",
+		namespaceScope: "explicit",
+		namespace: "demo",
+	});
+	expect(consoleInventoryIntent("List all HTTP load balancers")).toMatchObject({
+		kind: "list",
+		namespaceScope: "all",
+	});
+	expect(consoleInventoryIntent("List origin pools in namespace a and namespace b")).toMatchObject({
+		kind: "clarify",
+	});
 });

@@ -209,7 +209,7 @@ export function quotaReportFromToolResult(result: {
 	isError?: boolean;
 	details?: unknown;
 }): TenantQuotaReport | undefined {
-	if (result.toolName !== "xcsh_tenant_quotas" || result.isError) return;
+	if (result.toolName !== "xcsh_quotas" || result.isError) return;
 	const report = result.details as Partial<TenantQuotaReport> | undefined;
 	if (
 		report &&
@@ -361,7 +361,7 @@ export function quotaRecovery(report: TenantQuotaReport): string | undefined {
 	if (report.usage.failure === "connection unavailable") return "Connect or activate a tenant with /context.";
 	if (report.usage.status === 401 || report.usage.status === 403)
 		return "Check quota read access for the selected tenant.";
-	if (report.usage.status !== 200) return "Retry /tenant-quotas to collect a fresh observation.";
+	if (report.usage.status !== 200) return "Retry /quotas to collect a fresh observation.";
 }
 
 export function quotaInventory(report: TenantQuotaReport): string[] {

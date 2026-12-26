@@ -347,7 +347,10 @@ export function renderTableWithSpans(
 	if (hasColumns) lines.push(...columnLines.slice(1, -1));
 	else {
 		for (const row of rows)
-			for (const [index, header] of headers.entries()) content(`${theme.bold(header)}: ${row[index] ?? ""}`);
+			for (const [index, header] of headers.entries()) {
+				const value = row[index] ?? "";
+				content(theme.showHeader === false ? value : `${theme.bold(header)}: ${value}`);
+			}
 	}
 	for (const span of spans) {
 		separator();

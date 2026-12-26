@@ -129,35 +129,35 @@ describe("MarketplaceManager", () => {
 			);
 			expect(embeddedCatalog.name).toBe(BUILTIN_MARKETPLACE_NAME);
 			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "salesforce")).toMatchObject({
-				version: "3.2.1",
+				version: "3.2.4",
 				minimumRuntimeVersion: "25.2.0",
 			});
-			expect(BUILTIN_MARKETPLACE_PROVENANCE.commit).toBe("364dbf157e1fb65a90b92266cb46c4d4d3e4968a");
+			expect(BUILTIN_MARKETPLACE_PROVENANCE.commit).toBe("bb0e161d5386df61667269bc00fbcf244c39ad77");
 			const discontinuedPrefix = ["F5", "XC_"].join("");
 			expect(JSON.stringify(embeddedCatalog)).not.toContain(discontinuedPrefix);
 			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "kvm")).toMatchObject({
-				version: "3.2.2",
+				version: "3.2.4",
 				lifecycle: { pluginDependencies: ["platform"] },
 			});
 			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "platform")).toMatchObject({
-				version: "6.2.2",
+				version: "6.2.4",
 			});
 			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "github")).toMatchObject({
-				version: "3.3.2",
+				version: "3.3.6",
 			});
 			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "cloudstatus")).toMatchObject({
-				version: "1.9.2",
+				version: "1.9.4",
 			});
 			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "xorg")).toMatchObject({
-				version: "1.3.1",
+				version: "1.3.3",
 				lifecycle: { pluginDependencies: [] },
 			});
 			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "zoom")).toMatchObject({
-				version: "1.3.2",
+				version: "1.3.8",
 				lifecycle: { pluginDependencies: ["xorg", "herdr", "ghostty"] },
 			});
 			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "herdr")).toMatchObject({
-				version: "1.3.4",
+				version: "1.3.6",
 				extensions: ["extensions/integration.ts"],
 				lifecycle: {
 					integrations: ["herdr"],
@@ -165,7 +165,7 @@ describe("MarketplaceManager", () => {
 				},
 			});
 			expect(embeddedCatalog.plugins.find(plugin => plugin.name === "ghostty")).toMatchObject({
-				version: "1.2.2",
+				version: "1.2.4",
 				lifecycle: {
 					integrations: ["ghostty"],
 					setupRequired: true,
@@ -174,7 +174,7 @@ describe("MarketplaceManager", () => {
 				},
 			});
 			expect(BUILTIN_MARKETPLACE_PROVENANCE.sha256).toBe(
-				"a2ba4a349592335aef1f05734e2f3dfd5a6ba92e21d8033007c5c58f699324a2",
+				"4bbc33e9b8c0b124e8720f3ea39624f0e4572837c7491d386de5e8869f1d76c2",
 			);
 			expect(JSON.parse(fs.readFileSync(path.join(root, "marketplaces.json"), "utf8")).version).toBe(2);
 		} finally {

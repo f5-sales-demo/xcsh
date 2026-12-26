@@ -29,13 +29,17 @@
 import os from "node:os";
 import * as path from "node:path";
 import { logger } from "@f5-sales-demo/pi-utils";
+import { collectInstant } from "../person-profile/machine-collectors";
 import {
-	MachineProfileSchema,
+	MachineProfileResourceSchema,
 	type MachineProfileService,
+	machineObservationState,
 	machineProfileService,
 } from "../person-profile/machine-profile";
 import { PersonProfileSchema } from "../person-profile/schema";
 import { type PersonProfileService, personProfileService } from "../person-profile/service";
+import terraformWorkflow from "../prompts/internal-urls/terraform-workflow.md" with { type: "text" };
+import apiToolReference from "../prompts/tools/xcsh-api-reference.md" with { type: "text" };
 import type { ContainmentStatus } from "../sandbox/containment";
 import type { ContextStatus } from "../services/xcsh-context";
 import type { ActiveModelSnapshot } from "../session/active-model";
@@ -52,9 +56,7 @@ import type {
 import { resolveBlindfold } from "./blindfold-resolve";
 import { getRuntimeBuildInfo, type RuntimeBuildInfo, renderAboutDoc } from "./build-info-runtime";
 import { type ChangesResolver, createChangesResolver } from "./changes-resolve";
-import { type ConsoleCatalogData, EMPTY_CONSOLE_CATALOG } from "./console-catalog-types";
-import { type ConsoleFieldMetadataData, EMPTY_CONSOLE_FIELD_METADATA } from "./console-field-metadata-types";
-import { type ConsoleResolver, createConsoleResolver } from "./console-resolve";
+import { resolveEmbeddedConsole } from "./console-resolve";
 import { EMBEDDED_DOC_FILENAMES, EMBEDDED_DOCS } from "./docs-index.generated";
 import { EMBEDDED_DOCUMENTATION_ASSETS } from "./documentation-assets.generated";
 import { createEmbeddedDocumentationRepository } from "./documentation-repository";
@@ -81,6 +83,11 @@ const SCHEME_PREFIX = "xcsh://";
 const ABOUT_ROUTE = "about";
 const API_SPEC_HOST = "api-spec";
 const API_CATALOG_HOST = "api-catalog";
+const API_TOOL_REFERENCE_HOST = "api-tool-reference";
+const referenceGuides = new Map([
+	[API_TOOL_REFERENCE_HOST, apiToolReference],
+	["terraform-workflow", terraformWorkflow],
+]);
 const DOCUMENTATION_HOST = "documentation";
 const TERRAFORM_DOCUMENTATION_HOST = "terraform-documentation";
 const BRANDING_HOST = "branding";
@@ -102,6 +109,7 @@ export function isTenantReadableDocumentation(input: string): boolean {
 	const host = url.rawHost;
 	if (!/^[a-z0-9.-]*$/.test(host)) return false;
 	if (host === API_CATALOG_HOST) return !isLiveApiCatalogRoute(url);
+	if (referenceGuides.has(host)) return true;
 	if (
 		[
 			API_SPEC_HOST,
@@ -334,32 +342,6 @@ function loadBranding(): {
 	return _brandingCache;
 }
 
-let _consoleCatalogCache: ConsoleCatalogData | null = null;
-function loadConsoleCatalog(): ConsoleCatalogData {
-	if (_consoleCatalogCache) return _consoleCatalogCache;
-	try {
-		const mod = require("./console-catalog.generated") as { CONSOLE_CATALOG_DATA?: ConsoleCatalogData };
-		_consoleCatalogCache = mod.CONSOLE_CATALOG_DATA ?? EMPTY_CONSOLE_CATALOG;
-	} catch {
-		_consoleCatalogCache = EMPTY_CONSOLE_CATALOG;
-	}
-	return _consoleCatalogCache;
-}
-
-let _consoleFieldMetaCache: ConsoleFieldMetadataData | null = null;
-function loadConsoleFieldMetadata(): ConsoleFieldMetadataData {
-	if (_consoleFieldMetaCache) return _consoleFieldMetaCache;
-	try {
-		const mod = require("./console-field-metadata.generated") as {
-			CONSOLE_FIELD_METADATA?: ConsoleFieldMetadataData;
-		};
-		_consoleFieldMetaCache = mod.CONSOLE_FIELD_METADATA ?? EMPTY_CONSOLE_FIELD_METADATA;
-	} catch {
-		_consoleFieldMetaCache = EMPTY_CONSOLE_FIELD_METADATA;
-	}
-	return _consoleFieldMetaCache;
-}
-
 export interface InternalDocsProtocolOptions {
 	personProfileService?: PersonProfileService;
 	machineProfileService?: MachineProfileService;
@@ -399,7 +381,6 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 	#terraformResolver: TerraformResolver | null;
 	#registryResolver: RegistryResolver | null = null;
 	#providerDocumentation = new ProviderDocumentationResolver();
-	#consoleResolver: ConsoleResolver | null = null;
 	#pluginResolver: PluginResolver | null = null;
 	#changesResolver: ChangesResolver | null = null;
 	#sourceResolver: SourceResolver | null = null;
@@ -484,13 +465,6 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 		return this.#registryResolver;
 	}
 
-	#getConsoleResolver(): ConsoleResolver {
-		if (!this.#consoleResolver) {
-			this.#consoleResolver = createConsoleResolver(loadConsoleCatalog(), loadConsoleFieldMetadata());
-		}
-		return this.#consoleResolver;
-	}
-
 	#getPluginResolver(): PluginResolver {
 		if (!this.#pluginResolver) {
 			const getRoots = this.#getPluginRoots ?? (async () => []);
@@ -542,7 +516,16 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 			const pathname = url.rawPathname ?? url.pathname;
 			if (new URL(url.href).search || !["", "/", "/schema"].includes(pathname))
 				throw new Error("Unsupported machine profile route; use machine_profile refresh");
-			const content = JSON.stringify(pathname === "/schema" ? MachineProfileSchema : await this.getMachineProfile());
+			const profile = pathname === "/schema" ? undefined : await this.getMachineProfile();
+			const content = JSON.stringify(
+				profile
+					? {
+							...profile,
+							current: collectInstant(),
+							savedObservations: machineObservationState(profile.collectedAt),
+						}
+					: MachineProfileResourceSchema,
+			);
 			return {
 				url: url.href,
 				content,
@@ -583,6 +566,20 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 			return this.#getApiCatalogResolver().resolve(url);
 		}
 
+		const guide = referenceGuides.get(host);
+		if (guide !== undefined) {
+			if (url.search || !["", "/"].includes(url.rawPathname ?? url.pathname)) {
+				throw new Error("Unsupported workflow reference route");
+			}
+			return {
+				url: url.href,
+				content: guide,
+				contentType: "text/markdown",
+				size: Buffer.byteLength(guide),
+				sourcePath: `${SCHEME_PREFIX}${host}`,
+			};
+		}
+
 		if (host === TERRAFORM_DOCUMENTATION_HOST) {
 			if (!this.#terraformDocumentation)
 				throw new Error("Embedded Terraform documentation is unavailable in this build");
@@ -595,7 +592,7 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 		}
 
 		if (host === CONSOLE_HOST) {
-			return this.#getConsoleResolver().resolve(url);
+			return resolveEmbeddedConsole(url);
 		}
 
 		if (host === TERRAFORM_HOST) {
@@ -686,6 +683,8 @@ export class InternalDocsProtocolHandler implements ProtocolHandler {
 			fleetEntry,
 			apiSpecEntry,
 			apiCatalogEntry,
+			`- [${API_TOOL_REFERENCE_HOST}](${SCHEME_PREFIX}${API_TOOL_REFERENCE_HOST}) — XC API payload examples`,
+			"- [terraform-workflow](xcsh://terraform-workflow) — Terraform evidence and configuration workflow",
 			documentationEntry,
 			`- [terraform-documentation/](xcsh://terraform-documentation/) — pinned offline Terraform provider documentation and HCL guidance`,
 			brandingEntry,

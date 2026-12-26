@@ -63,13 +63,15 @@ export function urlHyperlink(target: string, label: string): string {
 	return wrap(normalized, label);
 }
 
-export function recoveryUrlHyperlink(target: string, label: string): string {
+export function verifiedWebHyperlink(target: string, label: string): string {
 	const uri = safeRecoveryUrl(target);
-	// Authentication links must remain actionable in nested terminals whose
-	// capability detection is incomplete. Preserve the explicit user opt-out.
+	// Verified application links remain actionable in nested terminals with
+	// incomplete capability detection. Preserve the explicit user opt-out.
 	if (activeMode === "off" || !uri) return label;
 	return `\x1b]8;;${uri}\x07${label.replace(OSC8_RE, "")}\x1b]8;;\x07`;
 }
+
+export { verifiedWebHyperlink as recoveryUrlHyperlink };
 
 export function safeRecoveryUrl(target: string): string | undefined {
 	const normalized = /^www\./iu.test(target) ? `https://${target}` : target;

@@ -254,11 +254,11 @@ export function completedTitleExchanges(entries: SessionEntry[]): CompletedTitle
 		if (entry.type === "message") {
 			const message = entry.message;
 			role = message.role;
-			if (message.role === "toolResult" && message.toolName === "xcsh_tenant_quotas") quotaTurn = true;
+			if (message.role === "toolResult" && message.toolName === "xcsh_quotas") quotaTurn = true;
 			if (message.role !== "user" && message.role !== "assistant") continue;
 			if (message.role === "user" && message.attribution === "agent") continue;
 			if (message.role === "user") quotaTurn = false;
-			else if (quotaTurn || message.preparedAnswerFor === "xcsh_tenant_quotas") continue;
+			else if (quotaTurn || message.preparedAnswerFor === "xcsh_quotas") continue;
 			text = messageText(message);
 			if (role === "user") delegated = text.trim().startsWith("<realtime_delegation>");
 			if (delegated) continue;
@@ -364,8 +364,8 @@ export function coordinateSessionTitle(
 		entry =>
 			entry.type === "message" &&
 			((entry.message.role === "user" && entry.message.attribution !== "agent") ||
-				(entry.message.role === "assistant" && entry.message.preparedAnswerFor === "xcsh_tenant_quotas") ||
-				(entry.message.role === "toolResult" && entry.message.toolName === "xcsh_tenant_quotas")),
+				(entry.message.role === "assistant" && entry.message.preparedAnswerFor === "xcsh_quotas") ||
+				(entry.message.role === "toolResult" && entry.message.toolName === "xcsh_quotas")),
 	);
 	if (turnBoundary?.type === "message" && turnBoundary.message.role !== "user") return Promise.resolve(null);
 	const exchanges = completedTitleExchanges(entries);

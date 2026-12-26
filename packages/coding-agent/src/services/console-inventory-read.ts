@@ -1,4 +1,5 @@
 import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-types";
+import { consoleApiIdentity } from "../internal-urls/console-links";
 import {
 	ConsoleInventoryError,
 	checkInventoryResponse,
@@ -107,6 +108,30 @@ export async function readConsoleInventoryRoute(
 		default:
 			throw new ConsoleInventoryError("failed", "This Console destination has no collection reader.");
 	}
+}
+
+export async function readConsoleInventoryObject(
+	route: ConsoleInventoryRoute,
+	query: InventoryQuery,
+	client: XCSHApiClient,
+	subject: InventorySubject,
+	name: string,
+	signal: AbortSignal,
+): Promise<InventoryResults> {
+	const response = await client.readConsoleInventoryObject(route.id, query.namespace, name, signal);
+	signal.throwIfAborted();
+	checkInventoryResponse(response.status);
+	if (response.invalidBody || !consoleApiIdentity(response.path, response.body))
+		throw new ConsoleInventoryError("failed", "XC could not verify the requested object identity.");
+	const body = response.body as Record<string, unknown>;
+	const rows = readConsoleCollection(
+		{ status: response.status, body: { items: [{ ...body, get_spec: body.spec }] } },
+		query,
+		subject,
+		signal,
+	);
+	if (rows.matched !== 1) throw new ConsoleInventoryError("failed", "XC could not verify the requested object scope.");
+	return rows;
 }
 
 // Enumerate the active tenant once, then run bounded batches of the existing namespace readers.

@@ -1,3 +1,11 @@
+import {
+	TENANT_FLOW_PATH,
+	TENANT_IDM_PATH,
+	TENANT_LOGO_PATH,
+	TENANT_SETTINGS_PATH,
+	TENANT_SUPPORT_ACCESS_PATH,
+	VIRTUAL_SITE_REFERENCES_FORMAT,
+} from "../src/services/tenant-overview-paths";
 import { WHOAMI_PATH } from "../src/services/xcsh-api-paths";
 import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
@@ -18,6 +26,10 @@ export const credentials = {
 export const modelIds = ["west-text", "east-text"];
 export const startupModelIds = ["gpt-6-luna", "gpt-5.6-terra", "gpt-6.2-sol"];
 export const modelKey = "fixture-model-key";
+export const publicIpPath = "/api/config/namespaces/system/public_ips";
+export const virtualSitePath = "/api/config/namespaces/shared/virtual_sites/fixture-site";
+export const namedVirtualSitePath = "/api/config/namespaces/demo-app/virtual_sites/example-site";
+export const referencedLoadBalancerPath = "/api/config/namespaces/shared/http_loadbalancers/fixture-reader";
 export const startupTranscriptToolPath = "/api/config/namespaces/default/http_loadbalancers/fixture-web";
 
 export const profileIds = {
@@ -52,17 +64,38 @@ export function namespaceFixture(cert: string, key: string) {
 		route: string;
 		path: string;
 		search: string;
+		reportFields?: string;
+		responseFormat?: string;
 		cursor: string;
 		credential: string;
 	}[] = [];
 	const failures: string[] = [];
-	const modelRequests: { method: string; path: string; model?: string }[] = [];
+	const modelRequests: {
+		method: string;
+		path: string;
+		model?: string;
+		question?: string;
+		context?: string;
+		virtualSiteFacts?: unknown;
+	}[] = [];
 	const options = {
 		startupTranscript: false,
+		consoleRouting: false,
+		consoleClassifierGate: undefined as Promise<void> | undefined,
+		consoleRowSuffix: "fixture-web",
+		deniedConsoleDetail: false,
+		invalidConsoleClassification: false,
 		familyCatalog: false,
 		discovery: "normal" as "normal" | "empty" | "denied" | "malformed" | "offline" | "paged",
 		inventory: "normal" as "normal" | "empty" | "builtins" | "partial" | "denied" | "malformed",
 		inventoryGate: undefined as Promise<void> | undefined,
+		overviewGate: undefined as { route: Route; wait: Promise<void> } | undefined,
+		overviewMismatch: undefined as Route | undefined,
+		sparseIdmPolicy: false,
+		denyVirtualSite: false,
+		denyVirtualSiteReferences: false,
+		virtualSiteReferencesGate: undefined as Promise<void> | undefined,
+		virtualSiteDescriptionGate: undefined as Promise<void> | undefined,
 		detailGate: undefined as { name: string; wait: Promise<void> } | undefined,
 		deniedNamespace: undefined as string | undefined,
 		mismatchedRoute: undefined as Route | undefined,
@@ -84,9 +117,56 @@ export function namespaceFixture(cert: string, key: string) {
 					return Response.json({ object: "list", data: availableModels.map(id => ({ id, object: "model" })) });
 				}
 				if (request.method === "POST" && url.pathname === "/v1/chat/completions") {
-					const { model, messages } = (await request.json()) as { model: string; messages: { role: string }[] };
-					modelRequests.push({ method: request.method, path: url.pathname, model });
+					const { model, messages, tools } = (await request.json()) as {
+						model: string;
+						messages: { role: string; content?: unknown }[];
+						tools?: unknown[];
+					};
+					const modelRequest: (typeof modelRequests)[number] = {
+						method: request.method,
+						path: url.pathname,
+						model,
+					};
+					modelRequests.push(modelRequest);
 					if (!availableModels.includes(model)) return new Response(null, { status: 400 });
+					const prompt = messages.find(message => message.role === "system")?.content;
+					if (typeof prompt === "string" && prompt.includes("Write exactly one plain sentence")) {
+						const input = messages.find(message => message.role === "user")?.content;
+						const facts = typeof input === "string" ? JSON.parse(input) : undefined;
+						modelRequest.virtualSiteFacts = facts;
+						if (tools?.length || messages.length !== 2)
+							failures.push("Unexpected virtual-site description request");
+						if (options.virtualSiteDescriptionGate) await options.virtualSiteDescriptionGate;
+						return modelResponse(
+							model,
+							{ role: "assistant", content: "This virtual site selects F5 regional edge locations in Toronto." },
+							"stop",
+						);
+					}
+					if (options.consoleRouting) {
+						const turn = messages.findLast(message => message.role === "user");
+						let candidates: unknown;
+						try {
+							if (typeof turn?.content === "string") {
+								const payload = JSON.parse(turn.content);
+								candidates = payload.candidates;
+								modelRequest.question = typeof payload.question === "string" ? payload.question : undefined;
+								modelRequest.context = typeof payload.xcContext === "string" ? payload.xcContext : undefined;
+							}
+						} catch {
+							// The contract check below reports malformed classification input.
+						}
+						if (
+							tools?.length ||
+							!Array.isArray(candidates) ||
+							candidates.length !== 1 ||
+							candidates[0]?.id !== "http_loadbalancer"
+						) {
+							failures.push("Unexpected Console classifier payload");
+							return new Response(null, { status: 400 });
+						}
+						if (options.consoleClassifierGate) await options.consoleClassifierGate;
+					}
 					if (options.startupTranscript && !messages.some(message => message.role === "tool")) {
 						const toolCall = {
 							index: 0,
@@ -101,7 +181,11 @@ export function namespaceFixture(cert: string, key: string) {
 					}
 					const content = options.startupTranscript
 						? Array.from({ length: 80 }, (_, i) => `Reply row ${String(i + 1).padStart(3, "0")}`).join("\n\n")
-						: "AUDIT_ROUTE_OK";
+						: options.consoleRouting
+							? options.invalidConsoleClassification
+								? '{"action":"list","namespace":"demo-app"}'
+								: '{"action":"list"}'
+							: "AUDIT_ROUTE_OK";
 					return modelResponse(model, { role: "assistant", content }, "stop");
 				}
 				return new Response(null, { status: 404 });
@@ -119,6 +203,8 @@ export function namespaceFixture(cert: string, key: string) {
 				destination: url.origin,
 				route: routeName,
 				path,
+				reportFields: url.searchParams.get("report_fields") ?? undefined,
+				responseFormat: url.searchParams.get("response_format") ?? undefined,
 				search,
 				cursor,
 				credential,
@@ -152,6 +238,138 @@ export function namespaceFixture(cert: string, key: string) {
 				return new Response(null, { status: 204 });
 			}
 			if (request.method === "GET") {
+				const overviewTenant = options.overviewMismatch === route ? "different-tenant-id" : id;
+				if (path === TENANT_SETTINGS_PATH) {
+					if (options.overviewGate?.route === route) await options.overviewGate.wait;
+					return Response.json({
+						name: overviewTenant,
+						display_name: route === "operating" ? "Older operating name" : undefined,
+						company_name: `${route} demo company`,
+						scim_enabled: false,
+						sso_enabled: true,
+						otp_enabled: false,
+						max_credentials_expiry: {
+							max_api_certificate_expiry_days: 90,
+							max_api_token_expiry_days: 90,
+							max_kube_config_expiry_days: 0,
+							retention_policy:
+								route === "operating" ? null : route === "bravo" ? { retention_days: 7 } : undefined,
+						},
+					});
+				}
+				if (path === `/api/config/tenants/${id}/summary`)
+					return Response.json({
+						vip: "192.0.2.1",
+						vip_v6: route === "bravo" ? "" : "2001:db8::1",
+						preferred_lma_region: "US",
+					});
+				if (path === TENANT_IDM_PATH) {
+					if (route !== "operating") return new Response(null, { status: 403 });
+					if (options.sparseIdmPolicy)
+						return Response.json({
+							tenant_details: { display_name: " " },
+							basic_configuration: { display_name: "Legacy fixture name" },
+							password_policy: { digits: 0, not_username: false },
+						});
+					return Response.json({
+						tenant_details: { display_name: "Operating demo" },
+						brute_force_detection_settings: {},
+						brute_force_detection: { max_login_failures: 0 },
+						user_session_expiration: {
+							absolute_timeout: { hours: { duration: 24 } },
+							idle_timeout: { hours: { duration: 2 } },
+						},
+						password_policy: {
+							minimum_length: 10,
+							expire_password: 90,
+							digits: 1,
+							lowercase_characters: 1,
+							uppercase_characters: 1,
+							special_characters: 1,
+							not_recently_used: 4,
+							not_username: true,
+						},
+					});
+				}
+				if (path === TENANT_SUPPORT_ACCESS_PATH) return Response.json({ access_config: { disable: true } });
+				if (path === TENANT_FLOW_PATH)
+					return Response.json({ result: "AS_SUBSCRIBED", flow_anomaly_detection_result: "AS_NONE" });
+				if (path === TENANT_LOGO_PATH) return new Response(null, { status: 404 });
+				if (path === publicIpPath) {
+					if (url.searchParams.get("report_fields") !== "get_spec") return unexpected();
+					return Response.json({
+						items: [
+							{
+								name: "fixture-ip",
+								namespace: "shared",
+								tenant: overviewTenant,
+								get_spec: {
+									ip: "192.0.2.18",
+									ipv6: route === "bravo" ? undefined : "2001:db8::18",
+									virtual_sites: [
+										{ name: "fixture-site", namespace: "shared", tenant: id, uid: "fixture-site-uid" },
+									],
+								},
+								annotations: { password: "fixture-private-value", description: "Fixture IP JSON" },
+							},
+						],
+					});
+				}
+				if (path === virtualSitePath || path === namedVirtualSitePath) {
+					if (options.denyVirtualSite) return new Response(null, { status: 403 });
+					if (url.searchParams.get("response_format") === VIRTUAL_SITE_REFERENCES_FORMAT) {
+						if (options.virtualSiteReferencesGate) await options.virtualSiteReferencesGate;
+						if (options.denyVirtualSiteReferences) return new Response(null, { status: 403 });
+						return Response.json({
+							metadata: null,
+							system_metadata: null,
+							next_page: path === namedVirtualSitePath ? "fixture-continuation" : undefined,
+							referring_objects: [
+								{
+									kind: "ves.io.schema.views.http_loadbalancer.Object",
+									namespace: "shared",
+									name: "fixture-reader",
+								},
+								{ kind: "origin_pool", namespace: "shared", name: "fixture-pool" },
+								{
+									kind: "advertise_policy",
+									namespace: "shared",
+									name: "ves-io-http-loadbalancer-fixture-reader-internal-mirror-54bdd998cb1357901234",
+								},
+								{ kind: "endpoint", namespace: "shared", name: "ves-io-origin-pool-fixture-pool-68c9446679" },
+								{ kind: "advertise_policy", namespace: "shared", name: "app-policy" },
+								{ kind: "endpoint", namespace: "shared", name: "app-endpoint" },
+								{ kind: "public_ip", namespace: "shared", name: "fixture-ip" },
+								{
+									kind: "http_loadbalancer",
+									namespace: "shared",
+									name: "wrong-route",
+									tenant: routes.alpha.id,
+								},
+							],
+						});
+					}
+					return Response.json({
+						metadata:
+							path === virtualSitePath
+								? { name: "fixture-site", namespace: "shared" }
+								: { name: "example-site", namespace: "demo-app" },
+						system_metadata: { tenant: id, uid: "fixture-site-uid" },
+						spec: {
+							site_type: "REGIONAL_EDGE",
+							description: "Fixture virtual site configuration",
+							site_selector: { expressions: ["region in (demo | test)", "ves.io/region in (ves-io-toronto)"] },
+							password: "fixture-private-value",
+						},
+						referring_objects: [],
+					});
+				}
+				if (path === referencedLoadBalancerPath)
+					return Response.json({
+						metadata: { name: "fixture-reader", namespace: "shared" },
+						system_metadata: { tenant: id },
+						spec: { domains: ["fixture-reader.example.com"] },
+					});
 				if (path === WHOAMI_PATH) return Response.json({});
 				if (options.startupTranscript) {
 					if (path === startupTranscriptToolPath) {
@@ -164,6 +382,31 @@ export function namespaceFixture(cert: string, key: string) {
 					if (/^\/api\/config\/namespaces\/(default|app-common)\/[a-z_]+$/.test(path)) {
 						return Response.json({ items: [] });
 					}
+				}
+				if (options.consoleRouting) {
+					const detail = /^\/api\/config\/namespaces\/([^/]+)\/http_loadbalancers\/([^/]+)$/.exec(path);
+					if (detail?.[2] === route + "-" + options.consoleRowSuffix) {
+						if (options.deniedConsoleDetail) return new Response(null, { status: 403 });
+						return Response.json({
+							metadata: { name: detail[2], namespace: detail[1] },
+							system_metadata: { tenant: id },
+							spec: {},
+							status: [],
+						});
+					}
+					const collection = /^\/api\/config\/namespaces\/([^/]+)\/http_loadbalancers$/.exec(path);
+					if (collection)
+						return Response.json({
+							items: [
+								{
+									name: route + "-" + options.consoleRowSuffix,
+									namespace: collection[1],
+									tenant: id,
+									get_spec: {},
+									status_set: [],
+								},
+							],
+						});
 				}
 				if (/^\/api\/config\/namespaces\/[^/]+\/(http|tcp)_loadbalancers$/.test(path)) {
 					return Response.json({ items: [] });
@@ -245,6 +488,7 @@ export function namespaceFixture(cert: string, key: string) {
 		modelRequests,
 		failures,
 		objects,
+		routes,
 	};
 }
 

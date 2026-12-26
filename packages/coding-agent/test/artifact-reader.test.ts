@@ -217,17 +217,7 @@ test("reuses bound resource tabs and keeps incomplete report rows separate", () 
 
 test("pages hidden tabs and independently closes tabs and hides the reader from its header", () => {
 	const { reader, frame } = setup("/unused");
-	const target = {
-		kind: "resource" as const,
-		context: "bound-context",
-		tenant: "example-corp",
-		resourceType: "/api/config/namespaces/{namespace}/origin_pools",
-		resourceLabel: "Origin Pools",
-		namespace: "demo-app",
-		report: "fixture",
-	};
-	for (const [row, name] of ["one", "two", "three", "four", "five", "six"].entries())
-		reader.openResource({ ...target, name, row });
+	for (const name of ["one", "two", "three", "four", "five", "six"]) reader.openPreview(name, name, async () => name);
 
 	const header = () => Bun.stripANSI(frame(114)).split("\n")[0]!;
 	const mouse = (button: number, col: number, release = false) => {

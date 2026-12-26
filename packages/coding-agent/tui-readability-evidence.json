@@ -122,24 +122,24 @@
       "00f94da2"
     ],
     "packages/coding-agent/src/modes/components/artifact-destination.ts": [
-      "4249de4a",
-      "e8838aa6",
-      "e9e7dc08",
-      "eacf1191",
-      "45629a22",
-      "e42058a1",
-      "bbf6aa1c",
-      "5276de23"
+      "a3039078",
+      "b9808f58",
+      "7e8ec90b",
+      "4639e089",
+      "680e72df",
+      "8520a72d",
+      "be175857",
+      "61455470"
     ],
     "packages/coding-agent/src/modes/components/artifact-reader.ts": [
-      "165e6351",
-      "b4ebdfec",
-      "beee72c5",
-      "65bda085",
-      "99bdd430",
-      "bb61a140",
-      "776a8b4b",
-      "d5eafa2b"
+      "c3bd8148",
+      "862f2928",
+      "9d015699",
+      "b1bb5ac5",
+      "3bf8757f",
+      "cb288ff1",
+      "c7473b97",
+      "3019a0ce"
     ],
     "packages/coding-agent/src/modes/components/async-question.ts": [
       "4647e72d",
@@ -422,14 +422,14 @@
       "63daa583"
     ],
     "packages/coding-agent/src/modes/components/reviewed-action-dialog.ts": [
-      "08071c70",
-      "6a2759d3",
-      "d4ce6b2d",
-      "dc4b4148",
-      "bb1937d4",
-      "d62432a0",
-      "05f8fdb0",
-      "c5b948e8"
+      "091661bf",
+      "10195395",
+      "28f5706f",
+      "60f2e782",
+      "1af9e80d",
+      "07eb87ab",
+      "8f459c98",
+      "96cd6699"
     ],
     "packages/coding-agent/src/modes/components/searchable-select-list.ts": [
       "75332bd8",
@@ -532,24 +532,24 @@
       "f135462b"
     ],
     "packages/coding-agent/src/modes/components/tenant-quota-report.ts": [
-      "8e243dcd",
-      "f5d06ad5",
-      "728aaa99",
-      "ffd06647",
-      "e228e3a1",
-      "61942a16",
-      "bc9e3fac",
-      "622c329a"
+      "be0c5561",
+      "f29f9e1a",
+      "4d147263",
+      "f6b637d0",
+      "fd0d75a5",
+      "d203ba9e",
+      "41a33411",
+      "4639d66c"
     ],
     "packages/coding-agent/src/modes/components/tool-execution.ts": [
-      "568140da",
-      "e1d6b513",
-      "1d82c2ed",
-      "65683549",
-      "72471fe5",
-      "aad9fd16",
-      "1347ed65",
-      "c81078d8"
+      "2c9d6887",
+      "fbf543dc",
+      "85b1b9a3",
+      "3217b8ce",
+      "f0dc25bb",
+      "574f4c47",
+      "ae776a54",
+      "affa33dc"
     ],
     "packages/coding-agent/src/modes/components/transcript-notice.ts": [
       "93ef3925",
@@ -562,14 +562,14 @@
       "67c9fc23"
     ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "39a12aab",
-      "968af2cc",
-      "6cfcac64",
-      "62784e5b",
-      "d48f7f47",
-      "582e08a9",
-      "fd3d9340",
-      "7f365e78"
+      "4c6b0240",
+      "4814dcab",
+      "cbb400d3",
+      "994f728a",
+      "136d1f22",
+      "930e42fb",
+      "746506d6",
+      "2f341c1f"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -842,14 +842,14 @@
       "a2b886de"
     ],
     "packages/tui/src/components/image.ts": [
-      "8498f9bc",
-      "4d28c031",
-      "2238cb54",
-      "db00306e",
-      "d43bd2c5",
-      "d3fad0cf",
-      "ca09284e",
-      "d18e313e"
+      "7664430a",
+      "c0e51abb",
+      "3ff930e1",
+      "1080603a",
+      "18cd9f6c",
+      "18aac622",
+      "48495385",
+      "7628bd75"
     ],
     "packages/tui/src/components/markdown.ts": [
       "93392c99",
@@ -1265,37 +1265,37 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-destination.ts",
-      "line": 96,
+      "line": 97,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 633,
+      "line": 701,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 635,
+      "line": 703,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 649,
+      "line": 717,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 650,
+      "line": 718,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 797,
+      "line": 866,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -2039,19 +2039,19 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/reviewed-action-dialog.ts",
-      "line": 75,
+      "line": 76,
       "sink": "selectorFrame",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/reviewed-action-dialog.ts",
-      "line": 83,
+      "line": 84,
       "sink": "selectorProse",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/reviewed-action-dialog.ts",
-      "line": 89,
+      "line": 90,
       "sink": "selectorRow",
       "entry": "selector-surfaces"
     },
@@ -2447,7 +2447,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
-      "line": 441,
+      "line": 464,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -3209,13 +3209,13 @@
     },
     {
       "file": "packages/tui/src/components/image.ts",
-      "line": 213,
+      "line": 215,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },
     {
       "file": "packages/tui/src/components/image.ts",
-      "line": 249,
+      "line": 252,
       "sink": "truncateToWidth",
       "entry": "tui-core-compact"
     },

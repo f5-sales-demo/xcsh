@@ -2,6 +2,7 @@ import type { ContextExecutionSnapshot } from "../services/context-execution";
 import type {
 	ApiConsoleMapping,
 	ConsoleAccess,
+	ConsoleCatalogFacts,
 	ConsoleCollection,
 	ConsoleRoute,
 	ConsoleSearchEntry,
@@ -178,13 +179,14 @@ export type ConsoleQuery = Bindings & {
 	workspace?: string;
 	collection?: ConsoleCollection;
 };
-interface ConsoleMatch {
+export interface ConsoleMatch {
 	category: ConsoleSearchEntry[0];
 	id: string;
 	label: string;
 	workspace: string | null;
 	destination?: string | null;
 	parent?: string;
+	facts?: ConsoleCatalogFacts;
 }
 export interface ConsoleLookup {
 	message: string;
@@ -198,7 +200,8 @@ const result = (message: string, links: ConsoleLink[] = [], matches: ConsoleMatc
 });
 
 function matchesWorkspace(actual: string | null, requested: string | undefined) {
-	return !requested || (actual !== null && normalize(actual) === normalize(requested));
+	const key = (value: string) => normalize(value.replaceAll("&", " and "));
+	return !requested || (actual !== null && key(actual) === key(requested));
 }
 function matchesNamespace(route: ConsoleRoute | undefined, namespace: string | undefined) {
 	const fixed = /\/namespaces\/([^/(;]+)/.exec(route?.[1] ?? "")?.[1];
@@ -214,13 +217,18 @@ function getSearchIndex(collection?: ConsoleCollection) {
 	return navigation;
 }
 
-function search(data: ConsoleIndex, context: ConsoleContext | undefined, query: ConsoleQuery): ConsoleLookup {
+function search(
+	data: ConsoleIndex,
+	context: ConsoleContext | undefined,
+	query: ConsoleQuery,
+	exactOnly = false,
+): ConsoleLookup {
 	const key = normalize(query.query);
 	if (!key) return result("Enter a Console search term.");
 	const source = getSearchIndex(query.collection);
 	const mode = modeIndex(context?.mode ?? "direct");
 	const exact = new Set(Object.hasOwn(source.exact, key) ? source.exact[key] : undefined);
-	const termIndexes = words(key).map(word => {
+	const termIndexes = (exactOnly ? [] : words(key)).map(word => {
 		if (Object.hasOwn(source.tokens, word)) return new Set(source.tokens[word]);
 		const prefixes = new Set<number>();
 		for (const [token, rows] of Object.entries(source.tokens)) {
@@ -243,12 +251,14 @@ function search(data: ConsoleIndex, context: ConsoleContext | undefined, query: 
 			!matchesNamespace(route, query.namespace)
 		)
 			return [];
+		const facts = source.facts?.[category + ":" + id];
 		const match: ConsoleMatch = {
 			category,
 			id,
 			label,
 			workspace,
 			destination: target,
+			...(facts && { facts }),
 			...(parent ? { parent: data.routes.get(parent)?.[3] ?? parent } : {}),
 		};
 		const score =
@@ -269,8 +279,9 @@ function search(data: ConsoleIndex, context: ConsoleContext | undefined, query: 
 			a.match.label.localeCompare(b.match.label, "en") ||
 			a.match.id.localeCompare(b.match.id, "en"),
 	);
+	const exactMatches = query.collection ? scored.filter(entry => entry.score <= 2) : [];
 	const destinations = new Set<string>();
-	const matches = scored
+	const matches = (exactMatches.length ? exactMatches : scored)
 		.flatMap(({ match, parent }) => {
 			const identity = match.destination ?? (parent ? `${parent}:${match.label}` : match.id);
 			if (destinations.has(identity)) return [];
@@ -289,11 +300,23 @@ export function lookupConsole(context: ConsoleContext | undefined, query: Consol
 		if (!context) return result("Select a supported HTTPS Console context.");
 		const term = query.query.trim();
 		const exact = data.routes.get(term);
-		const candidates = exact ? [exact] : (data.kinds.get(normalize(term)) ?? []);
+		const kind = data.kinds.get(normalize(term));
+		const aliases =
+			!exact && !kind
+				? search(data, context, query, true).matches.flatMap(match => {
+						const route = match.destination && data.routes.get(match.destination);
+						return route ? [route] : [];
+					})
+				: [];
+		const candidates = exact ? [exact] : (kind ?? aliases);
 		const scoped = candidates.filter(
 			route => matchesWorkspace(route[2], query.workspace) && matchesNamespace(route, query.namespace),
 		);
-		const subjects = exact ? scoped : scoped.filter(route => route[5] === (query.name ? "object" : "list"));
+		const subjects = exact
+			? scoped
+			: scoped.filter(route =>
+					query.name ? route[5] === "object" : kind ? route[5] === "list" : route[5] !== "object",
+				);
 		let links = uniqueLinks(subjects.map(route => renderLink(route, context, query)));
 		if (!links.length && query.name) {
 			links = uniqueLinks(subjects.map(route => fallback(route, data, context, query)));
@@ -325,6 +348,44 @@ export function lookupConsole(context: ConsoleContext | undefined, query: Consol
 	} catch {
 		return result("Console catalog unavailable.");
 	}
+}
+
+/** Suggest existing, currently renderable destinations for a paraphrased link request. */
+export function consoleLinkCandidates(context: ConsoleContext | undefined, query: ConsoleQuery): ConsoleMatch[] {
+	const data = consoleIndex();
+	if (!data || !context || query.action !== "link") return [];
+	const subject = normalize(query.query);
+	const tokens = new Set(
+		words(subject).filter(
+			word =>
+				word.length > 3 &&
+				!/^(?:find|finds|where|which|thing|things|that|with|from|page|pages|console|workspace|named|need|want|would|should|could|like|open|link)$/.test(
+					word,
+				),
+		),
+	);
+	const scores = new Map<string, { match: ConsoleMatch; score: number }>();
+	for (const token of [...tokens].slice(0, 8)) {
+		for (const match of search(data, context, { ...query, query: token }).matches) {
+			if (!match.destination) continue;
+			const route = data.routes.get(match.destination);
+			if (
+				!route ||
+				(query.name ? route[5] !== "object" : route[5] === "object") ||
+				!renderLink(route, context, query)
+			)
+				continue;
+			const score = scores.get(route[0])?.score ?? 0;
+			scores.set(route[0], {
+				match: { category: "route", id: route[0], label: route[3], workspace: route[2] },
+				score: score + 1,
+			});
+		}
+	}
+	const ranked = [...scores.values()].sort((a, b) => b.score - a.score || a.match.id.localeCompare(b.match.id));
+	const best = ranked[0]?.score;
+	const shortlist = ranked.filter(entry => entry.score === best);
+	return shortlist.length <= 8 ? shortlist.map(entry => entry.match) : [];
 }
 
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -367,6 +428,16 @@ function apiOperation(data: ConsoleIndex, rawPath: string) {
 	} catch {
 		return undefined;
 	}
+}
+
+/** Bind a named GET only when the API crosswalk attests the same collection and operation. */
+export function consoleNamedInventoryPath(routeId: string, collectionPath: string, name: string): string | undefined {
+	const data = consoleIndex();
+	const operation = data && apiOperation(data, collectionPath);
+	if (!operation?.namespace || operation.name || !operation.mapping[3] || !operation.mapping[4].includes(routeId))
+		return;
+	const encoded = segment(name);
+	if (encoded) return collectionPath + "/" + encoded;
 }
 
 /** Select only identities attested by the parsed response and pinned GET contract. */
@@ -451,11 +522,33 @@ export function resolveConsoleApiRead(
 	return identity && resolveConsoleApiIdentity(context, identity, objectRouteId);
 }
 
+function formatConsoleFacts(facts: ConsoleCatalogFacts): string[] {
+	switch (facts.collection) {
+		case "forms":
+			return facts.fields.map(
+				field =>
+					"  - " +
+					[
+						field.name,
+						field.section,
+						field.widget,
+						field.required === true ? "required" : field.required === false ? "optional" : undefined,
+					]
+						.filter(Boolean)
+						.join(" · "),
+			);
+		case "api-fields":
+			return ["  - " + [facts.resource, facts.section, facts.type].join(" · ")];
+		case "workflows":
+			return ["  - " + [facts.operation, facts.confidence, ...facts.resources].join(" · ")];
+	}
+}
+
 export function formatConsoleLookup(lookup: ConsoleLookup): string {
 	return [
 		lookup.message,
 		...lookup.links.map(link => `${link.label} · ${link.url}`),
-		...lookup.matches.map(match =>
+		...lookup.matches.flatMap(match => [
 			[
 				`${match.label} [${match.category}]`,
 				match.workspace,
@@ -465,6 +558,7 @@ export function formatConsoleLookup(lookup: ConsoleLookup): string {
 			]
 				.filter(Boolean)
 				.join(" · "),
-		),
+			...(match.facts && lookup.matches.length === 1 ? formatConsoleFacts(match.facts) : []),
+		]),
 	].join("\n");
 }

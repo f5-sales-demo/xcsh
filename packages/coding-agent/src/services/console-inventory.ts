@@ -1,7 +1,7 @@
 import coverage from "../internal-urls/console-inventory.generated.json";
 import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-types";
 import { type ConsoleAccess, normalizeConsoleTerm } from "../internal-urls/console-link-types";
-import { type ConsoleContext, lookupConsole } from "../internal-urls/console-links";
+import { type ConsoleContext, consoleNamedInventoryPath, lookupConsole } from "../internal-urls/console-links";
 import { apiFields, hasContinuation, safeApiText } from "../tools/xcsh-api-presentation";
 import {
 	HEALTH_CHECK_COLLECTION_PATH,
@@ -248,6 +248,7 @@ export function consoleInventoryNamespaceLink(link: string | undefined, namespac
 export interface InventoryCollectionOptions {
 	systemMetadata?: boolean;
 	spec?: boolean;
+	publicIpSpec?: boolean;
 }
 
 export function inventoryCollectionPath(
@@ -265,9 +266,24 @@ export function inventoryCollectionPath(
 	const path = reader.path.replace("{namespace}", scope.namespace);
 	const params = new URLSearchParams();
 	if (options.systemMetadata && reader.reportsSystemMetadata) params.append("report_fields", "system_metadata");
-	if (options.spec && inventoryConfigurationSchema(reader.path, reader.operation))
+	if (
+		(options.spec && inventoryConfigurationSchema(reader.path, reader.operation)) ||
+		(options.publicIpSpec && reader.path === "/api/config/namespaces/{namespace}/public_ips")
+	)
 		params.append("report_fields", "get_spec");
 	return params.size ? `${path}?${params}` : path;
+}
+
+export function inventoryObjectPath(id: string, namespace: string, mode: ConsoleAccess, name: string) {
+	const route = byId.get(id);
+	if (
+		route?.reader?.kind !== "collection" ||
+		!route.reader.modes.includes(mode) ||
+		!/^[a-z0-9][a-z0-9_.-]{0,62}$/.test(name)
+	)
+		return;
+	const collection = inventoryCollectionPath(id, namespace, mode);
+	return consoleNamedInventoryPath(id, collection, name);
 }
 
 const labels: Record<string, string> = {
@@ -279,6 +295,9 @@ const labels: Record<string, string> = {
 	),
 	name: "Name",
 	namespace: "Namespace",
+	ipv4: "IPv4 address",
+	ipv6: "IPv6 address",
+	virtualSite: "Virtual site",
 	description: "Description",
 	disabled: "Disabled",
 	creatorId: "Creator ID",
@@ -377,6 +396,27 @@ export function newConsoleInventoryQuery(route: ConsoleInventoryRoute, namespace
 						? columns
 						: columns.slice(0, 5),
 	};
+}
+
+export function namedInventoryQuery(
+	kind: string,
+	namespace: string,
+	name: string,
+	mode: ConsoleAccess,
+): InventoryQuery | undefined {
+	if (!isNamespaceName(namespace) || !isInventoryObjectName(name)) return;
+	const path = "/api/config/namespaces/{namespace}/" + kind + "s";
+	const route = routes.find(candidate => {
+		const { reader } = candidate;
+		if (!reader?.modes.includes(mode) || !resolveInventoryScope(candidate, namespace).namespace) return false;
+		if (kind === "http_loadbalancer") return reader.kind === "http-load-balancers";
+		return (
+			reader.kind === "collection" &&
+			reader.path === path &&
+			!!inventoryObjectPath(candidate.id, namespace, mode, name)
+		);
+	});
+	if (route) return { ...newConsoleInventoryQuery(route, namespace), namespaceScope: "explicit" };
 }
 
 export function cardColumnLabel(card: InventoryCard, id: string): string {

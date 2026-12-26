@@ -8,6 +8,7 @@ import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { getAgentDbPath } from "@f5-sales-demo/pi-utils";
 import { CONTEXT_HANDOFF_ENV, serializeContextHandoff } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { liteLLMGateway } from "../src/config/litellm-audit";
+import { TENANT_SETTINGS_PATH, VIRTUAL_SITE_REFERENCES_FORMAT } from "../src/services/tenant-overview-paths";
 import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -16,12 +17,16 @@ import { seedLiteLLMQualifications } from "../test/helpers/litellm-qualification
 import {
 	credentials,
 	modelKey,
+	namedVirtualSitePath,
 	namespaceFixture,
 	profileIds,
+	publicIpPath,
 	type Route,
+	referencedLoadBalancerPath,
 	savedProfile,
 	startupModelIds,
 	startupTranscriptToolPath,
+	virtualSitePath,
 } from "./context-namespace-uat-fixture";
 import { createTerminalUatProfile, parseTerminalUatVariant } from "./terminal-uat-profile";
 
@@ -32,6 +37,9 @@ const searchOnly = args.includes("--search-only");
 const consoleSearch = args.includes("--console-search");
 const inventoryNavigation = args.includes("--inventory-navigation");
 const startupTranscript = args.includes("--startup-transcript");
+const consoleRouting = args.includes("--console-routing");
+const tenantOverviewOnly = args.includes("--tenant-overview");
+const captureOverview = args.includes("--capture-overview");
 const [output, ...positional] = args.filter(
 	arg =>
 		![
@@ -41,13 +49,21 @@ const [output, ...positional] = args.filter(
 			"--console-search",
 			"--inventory-navigation",
 			"--startup-transcript",
+			"--console-routing",
+			"--tenant-overview",
+			"--capture-overview",
 		].includes(arg),
 );
 const executable = positional[0]?.startsWith("--") ? undefined : positional.shift();
 const variantArgs = positional;
-if (!output || (herdrMode && (!executable || process.env.HERDR_ENV !== "1")) || (narrow && !herdrMode))
+if (
+	!output ||
+	(herdrMode && process.env.HERDR_ENV !== "1") ||
+	(narrow && !herdrMode) ||
+	(captureOverview && (herdrMode || !tenantOverviewOnly))
+)
 	throw new Error(
-		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --inventory-navigation | --startup-transcript] [--size SIZE --theme THEME --symbols SYMBOLS]",
+		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --console-routing | --inventory-navigation | --startup-transcript | --tenant-overview] [--capture-overview] [--size SIZE --theme THEME --symbols SYMBOLS]",
 	);
 const variant = {
 	...parseTerminalUatVariant(variantArgs),
@@ -96,7 +112,7 @@ async function waitFor<T>(
 	throw new Error(`Timed out waiting for ${label}`);
 }
 
-function terminalSession(profile: Profile, flags: string[], resume?: string[], useSessionDir = true) {
+function applicationArgs(profile: Profile, flags: string[], resume?: string[], useSessionDir = true) {
 	const args = executable ? [executable] : profile.args.slice(0, 2);
 	const common = profile.args.slice(2);
 	if (flags.includes("--tools")) common.splice(common.indexOf("--no-tools"), 1);
@@ -105,7 +121,11 @@ function terminalSession(profile: Profile, flags: string[], resume?: string[], u
 		const sessionDir = common.indexOf("--session-dir");
 		common.splice(sessionDir, 2);
 	}
-	args.push(...common, ...flags);
+	return [...args, ...common, ...flags];
+}
+
+function terminalSession(profile: Profile, flags: string[], resume?: string[], useSessionDir = true) {
+	const args = applicationArgs(profile, flags, resume, useSessionDir);
 	const command = ["env", "-i", ...Object.entries(profile.env).map(([k, v]) => `${k}=${v}`), ...args]
 		.map(quote)
 		.join(" ");
@@ -260,7 +280,12 @@ function herdrSession(profile: Profile, command: string) {
 }
 
 async function journals(root: string) {
-	const result: { file: string; header: SessionHeader; state: ContextChangeEntry | undefined }[] = [];
+	const result: {
+		file: string;
+		header: SessionHeader;
+		state: ContextChangeEntry | undefined;
+		entries: FileEntry[];
+	}[] = [];
 	for (const file of (await readdir(root, { recursive: true })).sort()) {
 		if (!file.endsWith(".jsonl")) continue;
 		const source = await readFile(join(root, file), "utf8");
@@ -273,7 +298,7 @@ async function journals(root: string) {
 		const header = entries[0];
 		if (header?.type !== "session") continue;
 		const state = entries.findLast((entry): entry is ContextChangeEntry => entry.type === "context_change");
-		result.push({ file, header, state });
+		result.push({ file, header, state, entries });
 	}
 	return result;
 }
@@ -305,7 +330,7 @@ async function appendTranscriptMarker(
 	);
 }
 
-const receipts: { name: string; reads: number; writes: number }[] = [];
+const receipts: { name: string; reads: number; writes: number; modelRequests?: number }[] = [];
 /** Return the inverse-video cell within the search field, including an end-of-line space. */
 function caretOffset(line: string, prefix: string): number {
 	let inverse = false;
@@ -716,6 +741,234 @@ async function configureLiteLLM(fixture: Fixture, profile: Profile) {
 	);
 }
 
+async function runConsoleRouting(fixture: Fixture, profile: Profile) {
+	fixture.options.consoleRouting = true;
+	fixture.options.familyCatalog = true;
+	const printQuestion = "Read xcsh://console/http-load-balancer";
+	const firstRead = fixture.requests.length;
+	const firstModel = fixture.modelRequests.length;
+	const printed = Bun.spawn(
+		applicationArgs(profile, ["--print", printQuestion, "Show Console fields for spec.domains"]),
+		{
+			cwd: profile.cwd,
+			env: profile.env,
+			stdin: "ignore",
+			stdout: "pipe",
+			stderr: "pipe",
+			timeout: 25_000,
+		},
+	);
+	const [stdout, stderr, exit] = await Promise.all([
+		new Response(printed.stdout).text(),
+		new Response(printed.stderr).text(),
+		printed.exited,
+	]);
+	assert.equal(exit, 0, stderr);
+	assert.match(stdout, /^# HTTP Load Balancers\b/m, "Print mode must emit the local Markdown document");
+	assert.match(stdout, /array<string>/, "Print mode must emit the subsequent field lookup");
+	assert.deepEqual(fixture.requests.slice(firstRead), [], "Catalog print must work without any XC context or request");
+	assert.equal(fixture.modelRequests.slice(firstModel).filter(call => call.method === "POST").length, 0);
+	console.log("PASS Console URI in print mode without a model");
+	receipts.push({ name: "Console URI in print mode without a model", reads: 0, writes: 0, modelRequests: 0 });
+
+	profile.env[CONTEXT_HANDOFF_ENV] = serializeContextHandoff({
+		selection: {
+			profileId: profileIds.delegated,
+			origin: fixture.server.url.origin,
+			tenant: { kind: "operating" },
+			namespace: "default",
+		},
+		suppressInherited: true,
+	});
+
+	await configureLiteLLM(fixture, profile);
+	const app = terminalSession(profile, []);
+	let managed = false;
+	async function turn(
+		name: string,
+		question: string,
+		rendered: string,
+		expected: [string, string][],
+		modelRequests = 0,
+		preceding?: { question: string; rendered: string },
+	) {
+		const previous = new Set(
+			(await journals(profile.root)).flatMap(({ entries }) =>
+				entries.flatMap(entry => ("id" in entry ? [entry.id] : [])),
+			),
+		);
+		const network = fixture.requests.length;
+		const inference = fixture.modelRequests.length;
+		const queued = (view: string) =>
+			view.split("\n").some(line => line.includes(question) && /^\s*(?:Steer|Follow-up):/.test(line));
+		if (preceding) {
+			const classifier = Promise.withResolvers<void>();
+			fixture.options.consoleClassifierGate = classifier.promise;
+			try {
+				await app.command(preceding.question);
+				await waitFor(
+					() => fixture.modelRequests.slice(inference).some(call => call.question === preceding.question),
+					`${name} classifier request`,
+				);
+				await app.command(question);
+				await app.wait(`${name} queued prompt`, queued);
+			} finally {
+				fixture.options.consoleClassifierGate = undefined;
+				classifier.resolve();
+			}
+			await app.wait(preceding.rendered);
+		} else {
+			await app.command(question);
+		}
+		await waitFor(async () => {
+			for (const journal of await journals(profile.root)) {
+				const user = journal.entries.find(
+					entry =>
+						entry.type === "message" &&
+						entry.message.role === "user" &&
+						entry.message.content === question &&
+						!previous.has(entry.id),
+				);
+				if (!user || !("id" in user)) continue;
+				const answer = journal.entries.find((entry, index) => {
+					if (
+						entry.type !== "custom_message" ||
+						!entry.display ||
+						(entry.customType !== "xcsh-console" && entry.customType !== "xcsh-inventory")
+					)
+						return false;
+					let parent = entry.parentId;
+					// Local turns may journal bookkeeping between the user message and display result.
+					for (let i = index - 1; i >= 0; i--) {
+						const previous = journal.entries[i]!;
+						if (!("id" in previous) || previous.id !== parent) continue;
+						if (previous.type !== "custom") return previous.id === user.id;
+						parent = previous.parentId;
+					}
+					return false;
+				});
+				if (answer?.type !== "custom_message") continue;
+				const output = answer.content || JSON.stringify(answer.details);
+				assert.equal(typeof output, "string", name);
+				assert(String(output).replace(/\s+/g, " ").includes(rendered), name + " journal result");
+				assert.equal(journal.header.contextBinding?.profileId, profileIds.delegated, name);
+				assert.deepEqual(
+					journal.header.contextBinding?.tenant,
+					managed ? { kind: "managed", tenantId: fixture.routes.alpha.id } : { kind: "operating" },
+					name,
+				);
+				assert.equal(journal.state?.namespace, managed ? "app-common" : "default", name);
+				return true;
+			}
+		}, name + " committed result");
+		await app.wait(name, view => view.replace(/\s+/g, " ").includes(rendered) && (!preceding || !queued(view)));
+		const calls = fixture.requests.slice(network);
+		const reads = calls.filter(call => call.method === "GET");
+		const writes = calls.filter(call => call.method !== "GET" && call.method !== "HEAD");
+		const models = fixture.modelRequests.slice(inference).filter(call => call.method === "POST");
+		assert.deepEqual(writes, [], name);
+		assert.deepEqual(
+			reads.map(({ route, path, credential }) => [route, path, credential]),
+			expected.map(([route, path]) => [route, path, "delegated"]),
+			name,
+		);
+		assert.equal(models.length, modelRequests, name);
+		if (modelRequests)
+			assert.deepEqual(
+				models.map(({ model, context, question }) => [model, context, question]),
+				[["gpt-6-luna", managed ? "managed" : "management", preceding?.question ?? question]],
+				name,
+			);
+		receipts.push({ name, reads: reads.length, writes: writes.length, modelRequests });
+		console.log("PASS " + name);
+	}
+	try {
+		await app.ready();
+		await app.wait("OpenAI · LiteLLM");
+		await turn("Console URI", "Read xcsh://console/http-load-balancer", "HTTP Load Balancers", []);
+		await turn("Console field", "Show Console fields for spec.domains", "array<string>", []);
+		await turn("Console ambiguity", "List origin pools", "Choose a Console destination", []);
+		await turn("Operating list", "List HTTP load balancers in namespace default", "operating-fixture-web", [
+			["operating", NAMESPACE_PATH + "/default"],
+			["operating", "/api/config/namespaces/default/http_loadbalancers"],
+			["operating", "/api/config/namespaces/default/http_loadbalancers/operating-fixture-web"],
+		]);
+		fixture.options.invalidConsoleClassification = true;
+		await turn(
+			"Rejected classifier scope",
+			"Which HTTP load balancers are currently listed?",
+			"Give the exact namespace name",
+			[],
+			1,
+		);
+		await app.command("/tenant alpha@alpha-id");
+		await app.wait("alpha:default");
+		await app.command("/namespace use app-common");
+		await app.wait("alpha:app-common");
+		fixture.options.invalidConsoleClassification = false;
+		managed = true;
+		await turn("Managed list", "List HTTP load balancers in namespace app-common", "alpha-fixture-web", [
+			["alpha", NAMESPACE_PATH + "/app-common"],
+			["alpha", "/api/config/namespaces/app-common/http_loadbalancers"],
+			["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-fixture-web"],
+		]);
+		fixture.options.consoleRowSuffix = "utility-web";
+		await turn(
+			"Managed utility fallback",
+			"Which HTTP load balancers are visible here?",
+			"alpha-utility-web",
+			[
+				["alpha", NAMESPACE_PATH + "/app-common"],
+				["alpha", "/api/config/namespaces/app-common/http_loadbalancers"],
+				["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-utility-web"],
+			],
+			1,
+		);
+		fixture.options.consoleRowSuffix = "queued-web";
+		await turn(
+			"Managed scope conflict queued during local classification",
+			"List HTTP load balancers in managed tenant bravo",
+			"The request targets a different tenant scope.",
+			[
+				["alpha", `${NAMESPACE_PATH}/app-common`],
+				["alpha", "/api/config/namespaces/app-common/http_loadbalancers"],
+				["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-queued-web"],
+			],
+			1,
+			{ question: "Which HTTP load balancers are visible here?", rendered: "alpha-queued-web" },
+		);
+		fixture.options.consoleRowSuffix = "detail-web";
+		await turn(
+			"Managed named detail",
+			"Inspect HTTP load balancer alpha-detail-web in namespace app-common",
+			"alpha-detail-web",
+			[
+				["alpha", NAMESPACE_PATH + "/app-common"],
+				["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-detail-web"],
+			],
+		);
+		fixture.options.deniedConsoleDetail = true;
+		await turn(
+			"Managed denied detail",
+			"Inspect HTTP load balancer alpha-detail-web in namespace app-common",
+			"access was denied",
+			[
+				["alpha", NAMESPACE_PATH + "/app-common"],
+				["alpha", "/api/config/namespaces/app-common/http_loadbalancers/alpha-detail-web"],
+			],
+		);
+		await turn(
+			"Managed scope conflict",
+			"List HTTP load balancers in managed tenant bravo",
+			"The request targets a different tenant scope.",
+			[],
+		);
+		assert.deepEqual(fixture.failures, []);
+	} finally {
+		await app.close();
+	}
+}
+
 async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 	const banner = "xcsh v";
 	const hint = /Choose (?:an application )?namespace/;
@@ -853,6 +1106,22 @@ async function runStartupTranscript(fixture: Fixture, profile: Profile) {
 async function runScenarios(fixture: Fixture, profile: Profile, contexts: string) {
 	let app = terminalSession(profile, []);
 	const { options, requests, objects, server } = fixture;
+	const captureView = async (name: string, columns: number, rows: number) => {
+		if (!captureOverview || !capture) return;
+		const colours =
+			variant.theme === "light"
+				? { foreground: "#242830", background: "#f6f7f9" }
+				: { foreground: "#e1e5ea", background: "#171b20" };
+		await capture.writeTerminalCapture(output, name, app.ansi().split("\n"), { columns, rows }, colours, {
+			kind: "actual-terminal-viewport",
+			synthetic: true,
+			theme: variant.theme,
+			checkoutRevision,
+		});
+	};
+	const modelFlags = ["--model-family", "litellm/openai"];
+	const openSession = (flags: string[], resume?: string[], useSessionDir = true) =>
+		terminalSession(profile, [...modelFlags, ...flags], resume, useSessionDir);
 	const writeRequests = (after: number) => requests.slice(after).filter(request => request.method !== "GET");
 	const routeRequests = (after: number, route: Route, path = NAMESPACE_PATH) =>
 		requests
@@ -901,12 +1170,22 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				),
 			`${route} journal at ${name}`,
 		);
+	const overviewRequests = (after: number, route: Route) => routeRequests(after, route, TENANT_SETTINGS_PATH);
+	const overview = async (after: number, route: Route, credential = "delegated") => {
+		await waitFor(() => overviewRequests(after, route).length === 1, `${route} overview GET`);
+		assert.equal(overviewRequests(after, route)[0]?.credential, credential);
+		await waitFor(
+			() => routeRequests(after, route, publicIpPath).some(request => request.reportFields === "get_spec"),
+			`${route} Administration Public IP Addresses projection`,
+		);
+	};
 	const applyProfile = (id = profileIds.delegated) => app.command(`/context activate ${id}`);
-	const switchTenant = async (selector: string, route: Route, name: string) => {
+	const switchTenant = async (selector: string, route: Route, name?: string) => {
 		const after = requests.length;
 		await app.command(`/tenant ${selector}`);
+		await overview(after, route);
 		await waitFor(() => routeRequests(after, route).length, `${route} verification`);
-		await app.wait(`:${name}`);
+		if (name) await app.wait(`:${name}`);
 	};
 	const review = async (verb: string, command: string, confirm = true, beforeConfirm?: () => void) => {
 		const after = requests.length;
@@ -958,7 +1237,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 	};
 	const replay = async (...flags: string[]) => {
 		await app.close();
-		app = terminalSession(profile, flags);
+		app = openSession(flags);
 		await app.ready();
 	};
 	const editProfile = async (id: string, token: string, origin?: string) => {
@@ -978,14 +1257,14 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"cold start without model or applied profile",
 			async () => {
 				await app.ready();
-				await app.wait("Connect a model provider");
-				await app.command("Explain why this draft stays in the editor");
-				await app.wait("Connect a model provider with /login, then submit again.");
-				await app.wait("Explain why this draft stays in the editor");
-				app.send("\x15");
-				await app.command("/namespace list");
-				await app.wait("Choose an F5 XC profile with /context first.");
+				await app.wait("Connect a provider");
+				app.send(esc);
+				await app.wait("Model setup required");
+				assert(!app.screen().includes("Tenant Overview"));
 				assert.equal(requests.length, 0);
+				options.familyCatalog = true;
+				await configureLiteLLM(fixture, profile);
+				await replay();
 			},
 		],
 		[
@@ -1000,8 +1279,48 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					false,
 					"Picker waits before verification",
 				);
+				const after = requests.length;
 				app.send(enter);
 				await app.wait("127:default");
+				await overview(after, "operating");
+				if (captureOverview) {
+					await app.wait(
+						"settled direct overview",
+						frame =>
+							[
+								"Tenant Overview",
+								"Tenant ID",
+								"Network & storage",
+								"Tenant Policies",
+								"User Session Expiration",
+								"Brute Force Detection",
+								"Password Policy",
+								"Public IP Addresses",
+								"fixture-ip",
+								"Minimum length",
+							].every(label => frame.includes(label)) && !frame.includes("Loading"),
+					);
+					const frame = app.screen();
+					assert(frame.includes("Credentials Expiry Policy"));
+					assert(/Auto-delete after expiry +Never/.test(frame));
+					assert(/Display name +Operating demo/.test(frame));
+					assert(!frame.includes("Older operating name"));
+					assert(/Absolute timeout +24 hours/.test(frame));
+					assert(/Idle timeout +2 hours/.test(frame));
+					assert(/Max login failures +0/.test(frame));
+					assert(/Min\. lowercase \/ uppercase +1 \/ 1/.test(frame));
+					assert(/Min\. digits \/ symbols +1 \/ 1/.test(frame));
+					assert(/Username as password +Disallowed/.test(frame));
+					assert(/Kubeconfig max \(days\) +0/.test(frame));
+					if (columns >= 96)
+						assert(
+							app
+								.screen()
+								.split("\n")
+								.some(line => /Network & storage +Tenant Policies/.test(line)),
+						);
+					await captureView("tenant-overview-wide", columns, rows);
+				}
 				await list("operating", "operating-only");
 				await selectNamespace("operating-only");
 				await journal("operating", "operating-only");
@@ -1014,8 +1333,10 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await picker("alpha", "bravo");
 				app.send(down);
 				await app.wait("Full name: alpha-id");
+				const after = requests.length;
 				app.send(enter);
 				await app.wait("alpha:default");
+				await overview(after, "alpha");
 				await list("alpha", "alpha-only");
 				await app.command("/namespace");
 				await app.wait("Search namespaces:");
@@ -1076,7 +1397,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"inline namespace autocomplete Enter uses the full selected name",
 			async () => {
 				app.send("/namespace app-co");
-				await app.wait("app-common completion", view => /❯ app-common +Namespace/.test(view));
+				await app.wait("app-common completion", view => /[❯>] app-common +Namespace/.test(view));
 				app.send(enter);
 				await app.wait("Search namespaces: app-co");
 				await namespaceRow("app-common");
@@ -1115,10 +1436,10 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				const selectedWest = (view: string) => /[❯>] west-internal\s*[│|]/.test(view);
 				app.send(down);
 				await app.wait("highlight west-internal", selectedWest);
-				app.send(down);
-				await app.wait("arrow crosses into actions", view => /[❯>] Refresh namespaces/.test(view));
-				app.send(up);
-				await app.wait("arrow returns to west-internal", selectedWest);
+				app.send(tab);
+				await app.wait("Tab enters actions", view => /[❯>] Refresh namespaces/.test(view));
+				app.send(shiftTab);
+				await app.wait("Shift+Tab returns to west-internal", selectedWest);
 				app.send(tab, down, enter);
 				await app.wait("Enter exact namespace name");
 				app.send(esc);
@@ -1148,9 +1469,11 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				try {
 					await app.command("/namespace");
 					await app.wait("Namespace inventory is unavailable");
+					app.send(tab);
+					await app.wait("focused namespace actions", view => /[❯>] Refresh namespaces/.test(view));
+					app.send(down);
+					await app.wait("focused manual namespace action", view => /[❯>] Enter exact name/.test(view));
 					app.send(enter);
-					await app.wait("Enter exact name");
-					app.send(down, down, enter);
 					await app.wait("Enter exact namespace name");
 					app.send("app-common", enter);
 					await journal("alpha", "app-common");
@@ -1174,6 +1497,8 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				try {
 					app.send(enter);
 					await app.wait("Namespace east was not found");
+					app.send(esc, esc);
+					await closePicker("Search namespaces:");
 					await checkNamespace("app-common");
 				} finally {
 					alpha.set("east", deleted);
@@ -1188,8 +1513,13 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.command("/context activate");
 				await app.wait("Choose a profile");
 				const after = requests.length;
-				app.send(pageUp);
-				await app.wait("base saved-profile row", view => /❯ 127\s/.test(view));
+				const baseSelected = (view: string) => view.includes("Enter: choose tenant");
+				for (let move = 0; move < 3 && !baseSelected(app.screen()); move++) {
+					const frame = app.screen();
+					app.send(up);
+					await app.wait("profile selection moved", view => view !== frame);
+				}
+				await app.wait("base saved-profile row", baseSelected);
 				app.send(enter);
 				await picker("alpha", "bravo");
 				assert.equal(routeRequests(after, "operating").length, 0);
@@ -1214,7 +1544,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await list("operating", "operating-only");
 				assert.equal((await journal("operating", "operating-only")).header.id, before.header.id);
 				app.send("/tenant al");
-				await app.wait("alpha pinned suggestion", view => /❯ alpha +alpha-id/.test(view));
+				await app.wait("alpha pinned suggestion", view => /[❯>] alpha +alpha-id/.test(view));
 				app.send("\t");
 				await app.wait("/tenant alpha@alpha-id");
 				app.send(enter);
@@ -1225,8 +1555,10 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"same scope verifies without switching and failed handoff leaves alpha active",
 			async () => {
 				const before = await journal("alpha", "alpha-only");
-				await switchTenant("alpha@alpha-id", "alpha", "alpha-only");
+				const sameTenant = requests.length;
+				await app.command("/tenant alpha@alpha-id");
 				await app.wait("Already using this tenant.");
+				assert.equal(overviewRequests(sameTenant, "alpha").length, 0);
 				await switchTenant("--operating", "operating", "operating-only");
 				await switchTenant("alpha", "alpha", "alpha-only");
 				options.mismatchedRoute = "bravo";
@@ -1249,7 +1581,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("invalid response");
 				await picker("Retry discovery");
 				options.discovery = "paged";
-				app.send(down, enter);
+				app.send(tab, enter);
 				await picker("alpha", "Next page");
 				app.send(enter);
 				await picker("bravo", "Previous page");
@@ -1270,7 +1602,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			async () => {
 				for (const prefix of ["", "use ", "get ", "update ", "delete "]) {
 					app.send(`/namespace ${prefix}alpha-o`);
-					await app.wait("alpha-only completion", view => /❯ alpha-only +Namespace/.test(view));
+					await app.wait("alpha-only completion", view => /[❯>] alpha-only +Namespace/.test(view));
 					app.send("\t");
 					await app.wait(`/namespace ${prefix}alpha-only`);
 					app.send("\x15");
@@ -1464,7 +1796,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await appendTranscriptMarker(profile.root, old, alphaMarker);
 				await appendTranscriptMarker(profile.root, bravo, bravoMarker);
 				const after = requests.length;
-				app = terminalSession(profile, [], undefined, false);
+				app = openSession([], undefined, false);
 				await app.ready();
 				await app.wait("alpha:default");
 				assert(!app.screen().includes(alphaMarker));
@@ -1478,14 +1810,14 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 
 				await app.close();
 				await appendFile(join(profile.agentDir, "config.yml"), "\nautoResume: true\n");
-				app = terminalSession(profile, [], undefined, false);
+				app = openSession([], undefined, false);
 				await app.wait("alpha:east");
 				await selectNamespace("shared");
 				assert.equal((await journal("alpha", "shared")).header.id, fresh.header.id);
 				await selectNamespace("east");
 
 				await app.close();
-				app = terminalSession(profile, [], []);
+				app = openSession([], []);
 				await app.wait("Resume a previous session");
 				app.send(old.header.id);
 				await app.wait(`Search: ${old.header.id}`);
@@ -1506,7 +1838,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.close();
 				const freshMarker = "FIXTURE_ALPHA_FRESH_TRANSCRIPT";
 				await appendTranscriptMarker(profile.root, fresh, freshMarker);
-				app = terminalSession(profile, [], [join(profile.root, fresh.file)]);
+				app = openSession([], [join(profile.root, fresh.file)]);
 				await app.wait("alpha:east");
 				await app.wait(freshMarker);
 				assert(!app.screen().includes(alphaMarker));
@@ -1517,7 +1849,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await selectNamespace("default");
 
 				await app.close();
-				app = terminalSession(profile, [], ["--all"]);
+				app = openSession([], ["--all"]);
 				await app.wait("Resume a previous session");
 				app.send(old.header.id);
 				await app.wait(`Search: ${old.header.id}`);
@@ -1583,14 +1915,17 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("alpha:default");
 				await waitFor(() => routeRequests(after, "alpha").length, "restored alpha request");
 				assert.equal((await journal("alpha", "default")).header.id, alpha.header.id);
+				assert.equal(overviewRequests(after, "alpha").length, 0);
 			},
 		],
 		[
 			"verified empty delegated discovery applies operating; plain denial also applies",
 			async () => {
 				options.discovery = "empty";
+				const after = requests.length;
 				await applyProfile();
 				await app.wait(":operating-only");
+				await overview(after, "operating");
 				await list("operating", "operating-only");
 				options.discovery = "normal";
 				await Bun.write(
@@ -1712,16 +2047,10 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 		[
 			"explicit startup selects operating and namespace hints follow verified inventory",
 			async () => {
-				profile.env.ANTHROPIC_API_KEY = "fixture-model-key";
-				await Bun.write(
-					join(profile.agentDir, "models.yml"),
-					JSON.stringify({
-						providers: { anthropic: { baseUrl: server.url.origin, apiKey: "fixture-model-key" } },
-					}),
-				);
 				const after = requests.length;
-				await replay("--context", profileIds.delegated, "--provider", "anthropic", "--model", "claude-sonnet-4-5");
+				await replay("--context", profileIds.delegated);
 				await app.wait("127:default");
+				assert.equal(overviewRequests(after, "operating").length, 0);
 				assert.equal(
 					requests.slice(after).some(request => request.route !== "operating"),
 					false,
@@ -1758,6 +2087,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await replay("--no-session");
 				await applyProfile();
 				await app.wait("127:default");
+				await overview(after, "operating");
 				await list("operating", "operating-only");
 				const verification = requests.length;
 				await selectNamespace("west-internal");
@@ -1771,9 +2101,275 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				assert.deepEqual(await journals(profile.root), before);
 			},
 		],
+		[
+			"tenant overview handles failures and repeats with mouse and keyboard at a narrow width",
+			async () => {
+				if (!app.resize) return;
+				await replay("--context", profileIds.delegated);
+				app.resize(44, 52);
+				const view = () => app.screen();
+				const click = (marker: string) => {
+					const lines = view().split("\n");
+					const row = lines.findIndex(line => line.includes(marker));
+					assert(row >= 0, marker);
+					const col = lines[row]!.indexOf(marker) + 1;
+					app.send(`\x1b[<0;${col};${row + 1}M\x1b[<0;${col};${row + 1}m`);
+				};
+				const ready = (route: Route) =>
+					app.wait(`Tenant ID for ${route}`, frame => new RegExp(`Tenant ID +${route}-id`).test(frame));
+				let after = requests.length;
+				await app.command("/tenant --operating");
+				await app.wait("Already using this tenant.");
+				assert.equal(overviewRequests(after, "operating").length, 0);
+
+				options.sparseIdmPolicy = true;
+				try {
+					after = requests.length;
+					await app.command("/tenant-overview");
+					await overview(after, "operating");
+					await app.wait("Legacy fixture name");
+					const frame = view();
+					assert(/Tenant Policies\s*\n\s*Password Policy/.test(frame));
+					assert(/Min\. digits +0/.test(frame));
+					assert(/Username as password +Allowed/.test(frame));
+					assert(!frame.includes("User Session Expiration"));
+					assert(!frame.includes("Brute Force Detection"));
+					assert(!frame.includes("Min. symbols"));
+					assert(!frame.includes("Minimum length"));
+					await captureView("tenant-overview-sparse", 44, 52);
+				} finally {
+					options.sparseIdmPolicy = false;
+				}
+
+				after = requests.length;
+				await app.command("/tenant");
+				await picker("alpha", "bravo");
+				app.send(esc);
+				await closePicker("Search managed tenants:");
+				assert.equal(overviewRequests(after, "operating").length, 0);
+
+				const failed = requests.length;
+				options.mismatchedRoute = "bravo";
+				try {
+					await app.command("/tenant bravo");
+					await app.wait("Unable to verify the saved managed");
+					assert.equal(overviewRequests(failed, "bravo").length, 0);
+				} finally {
+					options.mismatchedRoute = undefined;
+				}
+
+				const gate = Promise.withResolvers<void>();
+				options.overviewGate = { route: "alpha", wait: gate.promise };
+				try {
+					await switchTenant("alpha", "alpha");
+					await ready("alpha");
+					await app.wait("denied tenant policies", frame => /Tenant Policies\s*\n\s*Access denied/.test(frame));
+					await app.wait("Public IP Addresses");
+					await app.wait("192.0.2.18");
+					assert(/Login & credential limits\s*\n\s*Loading/.test(view()));
+					after = requests.length;
+					options.overviewMismatch = "bravo";
+					await switchTenant("bravo", "bravo");
+					await ready("bravo");
+					await app.wait("unavailable login options", frame =>
+						/Login & credential limits\s*\n\s*Unavailable/.test(frame),
+					);
+					await app.wait("Partial coverage.");
+					await captureView("tenant-overview-partial", 44, 52);
+					gate.resolve();
+					assert(!view().includes("alpha demo company"));
+					assert(!view().includes("different-tenant-id"));
+					assert(!view().includes("fixture-ip"));
+					await overview(after, "bravo");
+				} finally {
+					gate.resolve();
+					options.overviewGate = undefined;
+					options.overviewMismatch = undefined;
+				}
+
+				after = requests.length;
+				await app.command("/tenant-overview");
+				await overview(after, "bravo");
+				await app.wait("bravo demo company");
+				await app.wait("Virtual site: shared/fixture-site");
+				assert(!view().includes("↗ shared/fixture-site"));
+				assert.equal(view().split("Tenant Overview · bravo").length - 1, 1);
+				assert(view().indexOf("Tenant ID") < view().indexOf("Network & storage"));
+				assert(
+					!view()
+						.split("\n")
+						.some(line => /Network & storage +Tenant Policies/.test(line)),
+				);
+				assert.equal(view().match(/Access denied/g)?.length, 1);
+				assert(!view().includes("Display name"));
+				assert(!view().includes("Default IPv6 VIP"));
+				assert(!view().includes("IPv6 address"));
+				assert(!view().includes("No custom logo"));
+				assert(/Kubeconfig max \(days\) +0/.test(view()));
+				assert(/Auto-delete after expiry +7 days/.test(view()));
+				assert(/SCIM +Disabled/.test(view()));
+				await captureView("tenant-overview-narrow", 44, 52);
+				app.send(expandTool);
+				await app.wait("Fixture IP JSON");
+				assert(!view().includes("fixture-private-value"));
+				await captureView("tenant-overview-row-json", 44, 52);
+				app.send(expandTool);
+				await app.wait("collapsed row", frame => !frame.includes("Fixture IP JSON"));
+				click(variant.symbols === "ascii" ? "+ fixture-ip" : "▸ fixture-ip");
+				await app.wait("Fixture IP JSON");
+				click(variant.symbols === "ascii" ? "- fixture-ip" : "▾ fixture-ip");
+				await app.wait("collapsed clicked row", frame => !frame.includes("Fixture IP JSON"));
+
+				after = requests.length;
+				const modelStart = fixture.modelRequests.length;
+				const descriptionGate = Promise.withResolvers<void>();
+				const referencesGate = Promise.withResolvers<void>();
+				options.virtualSiteDescriptionGate = descriptionGate.promise;
+				options.virtualSiteReferencesGate = referencesGate.promise;
+				try {
+					app.send("\x1b[108;4u", enter);
+					await app.wait(
+						"sidebar tables",
+						frame => frame.includes("Looking up direct references") && frame.includes("shared/fixture-ip"),
+					);
+					const sidebar = view();
+					assert(/(?:[┌+][─┬+-]+[┐+]) *\n[│|] site type +[│|] +REGIONAL_EDGE/.test(sidebar));
+					assert(!/[│|] +Field +[│|] +Value\b/.test(sidebar));
+					assert(!/[│|] +Type +[│|] +Configuration\b/.test(sidebar));
+					assert(sidebar.includes("REGIONAL_EDGE"));
+					assert(sidebar.includes("region in (demo |") && sidebar.includes("test)"));
+					assert(sidebar.indexOf("Referenced by") < sidebar.indexOf("Metadata"));
+					assert(sidebar.includes("shared/fixture-ip"));
+					assert.equal(sidebar.split("shared/fixture-ip").length - 1, 1);
+					assert(!sidebar.includes("fixture-reader"));
+					assert(!sidebar.includes("fixture-private-value"));
+					assert(
+						sidebar
+							.replace(/\s+/g, " ")
+							.includes("This virtual site selects F5 regional edge locations using configured labels."),
+					);
+					const request = await waitFor(
+						() => fixture.modelRequests.slice(modelStart).find(request => request.virtualSiteFacts),
+						"fast virtual-site description request",
+					);
+					assert.equal(request.model, "gpt-6-luna");
+					assert.deepEqual(request.virtualSiteFacts, {
+						siteType: "REGIONAL_EDGE",
+						regionalLocations: ["ves-io-toronto"],
+						hasOtherSelectors: true,
+					});
+					referencesGate.resolve();
+					await app.wait(
+						"direct references",
+						frame => frame.includes("shared/fixture-reader") && frame.includes("shared/fixture-pool"),
+					);
+					const references = view();
+					assert(references.includes("Origin pool"));
+					assert(references.includes("shared/app-policy"));
+					assert(references.includes("shared/app-endpoint"));
+					assert(!references.split("Referenced by", 2)[1]?.includes("ves-io-"));
+					assert(!references.includes("XC returned an incomplete reference list."));
+					assert(!references.includes("XC returned reference entries"));
+					assert(!references.includes("Some references could not be verified."));
+					assert.equal(references.split("shared/fixture-ip").length - 1, 1);
+					assert(!references.includes("wrong-route"));
+					assert.deepEqual(
+						routeRequests(after, "bravo", virtualSitePath).map(request => request.responseFormat),
+						[undefined, VIRTUAL_SITE_REFERENCES_FORMAT],
+					);
+					descriptionGate.resolve();
+					await app.wait("generated site description", frame =>
+						frame
+							.replace(/\s+/g, " ")
+							.includes("This virtual site selects F5 regional edge locations in Toronto."),
+					);
+					await captureView("tenant-overview-site-sidebar", 44, 52);
+				} finally {
+					descriptionGate.resolve();
+					options.virtualSiteDescriptionGate = undefined;
+					referencesGate.resolve();
+					options.virtualSiteReferencesGate = undefined;
+				}
+				app.send("\x18w");
+				await app.wait("Virtual site: shared/fixture-site");
+				options.denyVirtualSiteReferences = true;
+				try {
+					after = requests.length;
+					click("shared/fixture-site");
+					await app.wait(
+						"denied direct reference lookup",
+						frame =>
+							frame.includes("XC direct reference lookup") &&
+							frame.includes("Access denied") &&
+							frame.includes("shared/fixture-ip"),
+					);
+					assert(!view().includes("shared/fixture-pool"));
+					assert.deepEqual(
+						routeRequests(after, "bravo", virtualSitePath).map(request => request.responseFormat),
+						[undefined, VIRTUAL_SITE_REFERENCES_FORMAT],
+					);
+				} finally {
+					options.denyVirtualSiteReferences = false;
+					app.send("\x18w");
+				}
+				await app.wait("Virtual site: shared/fixture-site");
+				options.denyVirtualSite = true;
+				try {
+					after = requests.length;
+					click("shared/fixture-site");
+					await app.wait(
+						"Access denied",
+						frame => frame.includes("Access denied") && frame.includes("Virtual site shared/"),
+					);
+					assert.equal(routeRequests(after, "bravo", virtualSitePath).length, 1);
+				} finally {
+					options.denyVirtualSite = false;
+					app.send("\x18w");
+				}
+				after = requests.length;
+				await app.command("/tenant-overview virtual-site demo-app/example-site");
+				await app.wait(
+					"named virtual-site references",
+					frame =>
+						frame.includes("Virtual site demo-app/example-site") &&
+						frame.includes("shared/fixture-pool") &&
+						frame.includes("shared/fixture-reader") &&
+						frame.includes("XC returned an incomplete reference list."),
+				);
+				assert.deepEqual(
+					routeRequests(after, "bravo", namedVirtualSitePath).map(request => request.responseFormat),
+					[undefined, VIRTUAL_SITE_REFERENCES_FORMAT],
+				);
+				await app.wait("locations in Toronto.");
+				const postsBeforeLink = fixture.modelRequests.filter(request => request.method === "POST").length;
+				after = requests.length;
+				click("shared/fixture-reader");
+				await app.wait("Domains: fixture-reader.example.com");
+				assert(view().includes("/inventory get"));
+				assert.equal(routeRequests(after, "bravo", referencedLoadBalancerPath).length, 1);
+				assert.equal(routeRequests(after, "bravo", NAMESPACE_PATH + "/shared").length, 1);
+				assert.equal(fixture.modelRequests.filter(request => request.method === "POST").length, postsBeforeLink);
+				app.send("\x18w");
+
+				after = requests.length;
+				const modelPosts = fixture.modelRequests.filter(request => request.method === "POST").length;
+				await app.command("show me information about the tenant");
+				await overview(after, "bravo");
+				await app.wait("bravo demo company");
+				assert.equal(routeRequests(after, "bravo", virtualSitePath).length, 0);
+				assert.equal(fixture.modelRequests.filter(request => request.method === "POST").length, modelPosts);
+			},
+		],
 	];
 	try {
 		for (const [name, run] of scenarios) {
+			if (
+				tenantOverviewOnly &&
+				!/^(?:cold start|bare context opens|tenant picker selects|console names|base row reapply|typed fresh apply|same scope|verified empty|explicit startup|environment credentials|tenant overview)/.test(
+					name,
+				)
+			)
+				continue;
 			const start = requests.length;
 			try {
 				await run();
@@ -1839,6 +2435,7 @@ try {
 				assert.deepEqual(failures, [], "Every picker must render the caret after each edit");
 			} else if (consoleSearch) await runConsoleSearch(fixture, profile);
 			else if (inventoryNavigation) await runInventoryNavigation(fixture, profile);
+			else if (consoleRouting) await runConsoleRouting(fixture, profile);
 			else if (startupTranscript) await runStartupTranscript(fixture, profile);
 			else await runScenarios(fixture, profile, contexts);
 			assert.equal(await readFile(file, "utf8"), saved, "Session actions left the saved base profile intact");

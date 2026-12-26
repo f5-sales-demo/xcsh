@@ -286,7 +286,7 @@ export function renderQuotaCard(report: TenantQuotaReport, width: number): strin
 	if (!showEvidenceFirst) sections.push(...evidence);
 	sections.push([
 		`${report.rows.length} ${report.rows.length === 1 ? "counter" : "counters"} captured`,
-		`/tenant-quotas --last${theme.sep.dot}search/export`,
+		`/quotas --last${theme.sep.dot}search/export`,
 	]);
 	const lines = renderOutputBlock(
 		{

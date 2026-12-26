@@ -23,7 +23,7 @@ export class PreparedToolTranscript {
 		this.#toolCount++;
 		if (result.isError) return;
 		const report = name === TLS_AUDIT_NAME ? tlsAuditReport(result.details) : undefined;
-		if (name === "xcsh_tenant_quotas" || report?.inventory) this.#card = { name, text: plainText(result.content) };
+		if (name === "xcsh_quotas" || report?.inventory) this.#card = { name, text: plainText(result.content) };
 		else if (report && hasNamedTlsConfigurationSummary(report)) {
 			const text = renderPreparedTlsAuditAnswer(report);
 			if (text) this.#card = { name, text };

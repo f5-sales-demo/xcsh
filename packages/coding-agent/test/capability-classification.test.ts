@@ -1,0 +1,330 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import development from "../bench/capability-routing/development.json";
+import { MarketplaceManager } from "../src/extensibility/plugins/marketplace";
+import {
+	analyzeCapabilityRequest,
+	type CapabilityCandidate,
+	isRestrictedCapabilityRequest,
+	parseCapabilityLibrary,
+	retrieveCapabilities as retrieve,
+	validateCapabilitySelection,
+} from "../src/routing/capability-classification";
+import { nativeClassifications } from "../src/routing/native-classifications";
+import { loadPluginClassifications } from "../src/routing/plugin-classifications";
+import { BUILTIN_TOOLS, HIDDEN_TOOLS } from "../src/tools";
+
+function plugin(name: string, anchors: string[], marketplace = "first-party"): CapabilityCandidate {
+	return {
+		id: `plugin:${name}@${marketplace}`,
+		plugin: { name, marketplace, state: "absent", revision: "fixture" },
+		intent: name,
+		anchors,
+	};
+}
+
+function retrieveCapabilities(question: string, candidates: readonly CapabilityCandidate[]) {
+	return retrieve(analyzeCapabilityRequest(question), candidates).candidates;
+}
+
+function select(
+	question: string,
+	candidates: readonly CapabilityCandidate[],
+	operations: readonly { clause: number; id: string; evidence: string }[],
+) {
+	return validateCapabilitySelection(
+		retrieve(analyzeCapabilityRequest(question), candidates),
+		JSON.stringify({ operations }),
+	);
+}
+
+describe("shared capability classification", () => {
+	test("covers every factory and keeps hidden factories internal", () => {
+		expect(Object.keys(nativeClassifications).sort()).toEqual(
+			Object.keys({ ...BUILTIN_TOOLS, ...HIDDEN_TOOLS }).sort(),
+		);
+		for (const name of Object.keys(HIDDEN_TOOLS)) expect(nativeClassifications[name]).toBeNull();
+	});
+
+	test("separates Terraform from an Azure operation", () => {
+		const terraform = plugin("terraform", ["terraform"]);
+		const azure = plugin("azure", ["azure"]);
+		const question = "Run Terraform plan for Azure";
+		const candidates = retrieveCapabilities(question, [terraform, azure]);
+		expect(candidates.map(candidate => candidate.id)).toEqual([terraform.id]);
+		expect(select(question, candidates, [{ clause: 1, id: terraform.id, evidence: question }])).toMatchObject({
+			reason: "accepted",
+			operations: [{ candidate: terraform }],
+		});
+	});
+
+	test("rejects unsupported, ungrounded, canceled and explanatory proposals", () => {
+		const github = plugin("github", ["github", "pull requests"]);
+		for (const question of [
+			"What are GitHub pull requests?",
+			"Do not list GitHub pull requests",
+			"Show the weather",
+		]) {
+			expect(select(question, [github], [{ clause: 1, id: github.id, evidence: question }]).reason).not.toBe(
+				"accepted",
+			);
+		}
+		const question = "List GitHub pull requests";
+		for (const operation of [
+			{ clause: 1, id: "unknown", evidence: question },
+			{ clause: 2, id: github.id, evidence: question },
+			{ clause: 1, id: github.id, evidence: "GitHub pull requests" },
+			{ clause: 1, id: github.id, evidence: "List" },
+		])
+			expect(select(question, [github], [operation]).reason).not.toBe("accepted");
+	});
+
+	test("retains duplicate catalog candidates beyond the model packet for explicit user choice", () => {
+		const question = "List open GitHub pull requests";
+		const github = plugin("github", ["github", "pull requests"]);
+		const mirrors = Array.from({ length: 12 }, (_, i) => plugin("github", ["github"], `mirror-${i}`));
+		const retrieval = retrieve(analyzeCapabilityRequest(question), [github, ...mirrors]);
+		expect(retrieval.candidates).toHaveLength(10);
+		expect(select(question, [github, ...mirrors], [{ clause: 1, id: github.id, evidence: question }])).toMatchObject({
+			reason: "accepted",
+			operations: [{ candidate: github, alternatives: expect.arrayContaining(mirrors) }],
+		});
+	});
+
+	test("accepts data-only libraries and rejects arbitrary references and fields", () => {
+		const entry = {
+			id: "list",
+			intent: "Read existing records",
+			examples: ["List existing records"],
+			capability: { kind: "integration" as const, name: "fixture" },
+		};
+		expect(parseCapabilityLibrary({ version: 1, entries: [entry] })).toEqual([entry]);
+		expect(parseCapabilityLibrary({ version: 2, entries: [entry] })).toBeUndefined();
+		expect(parseCapabilityLibrary({ version: 1, entries: [{ ...entry, exec: "fixture" }] })).toBeUndefined();
+		expect(
+			parseCapabilityLibrary({
+				version: 1,
+				entries: [{ ...entry, capability: { kind: "skill", name: "../escape" } }],
+			}),
+		).toBeUndefined();
+	});
+});
+
+test("requires the current catalog qualification and scope", () => {
+	const github = plugin("github", ["github", "pull requests"]);
+	const mirror = plugin("github", ["github"], "mirror");
+	const question = "List pull requests on github@mirror in this project only";
+	expect(retrieveCapabilities(question, [github, mirror]).map(candidate => candidate.id)).toEqual([mirror.id]);
+	expect(analyzeCapabilityRequest(question).clauses[0]?.scope).toBe("project");
+	expect(analyzeCapabilityRequest("List GitHub pull requests for the project x").clauses[0]?.scope).toBe("user");
+	expect(retrieveCapabilities("Show me how to list GitHub PRs", [github])).toEqual([]);
+	expect(isRestrictedCapabilityRequest("ARTEX restricted operation fixture")).toBe(true);
+});
+
+test("uses a separate clause for a distinct cloud operation", () => {
+	const terraform = plugin("terraform", ["terraform"]);
+	const azure = plugin("azure", ["azure"]);
+	const question = "Run Terraform plan for Azure, then list Azure resource groups.";
+	const candidates = retrieveCapabilities(question, [terraform, azure]);
+	expect(
+		select(question, candidates, [
+			{ clause: 1, id: terraform.id, evidence: "Run Terraform plan for Azure" },
+			{ clause: 2, id: azure.id, evidence: "list Azure resource groups" },
+		]),
+	).toMatchObject({ reason: "accepted", operations: [{ candidate: terraform }, { candidate: azure }] });
+	expect(
+		select(question, candidates, [{ clause: 1, id: azure.id, evidence: "list Azure resource groups" }]).reason,
+	).toBe("unknown-selection");
+});
+
+function acceptsGroundedCandidate(question: string, candidates: readonly CapabilityCandidate[], id: string): boolean {
+	const retrieval = retrieve(analyzeCapabilityRequest(question), candidates);
+	return retrieval.clauses.some(
+		({ clause, candidates: options }) =>
+			options.some(candidate => candidate.id === id) &&
+			validateCapabilitySelection(
+				retrieval,
+				JSON.stringify({
+					operations: [{ clause: clause.id, id, evidence: clause.text }],
+				}),
+			).reason === "accepted",
+	);
+}
+
+test("development prompts retrieve and ground every routable native factory", () => {
+	const native = Object.entries(nativeClassifications).flatMap(([name, entry]) =>
+		entry ? [{ id: name, intent: entry[0], anchors: entry.slice(1), nativeTool: name }] : [],
+	);
+	expect(Object.keys(development.native).sort()).toEqual(native.map(candidate => candidate.id).sort());
+	expect(Object.keys(development.nativeParaphrases).sort()).toEqual(Object.keys(development.native).sort());
+	for (const [id, question] of [
+		...Object.entries(development.native),
+		...Object.entries(development.nativeParaphrases),
+	]) {
+		expect(acceptsGroundedCandidate(question, native, id), question).toBe(true);
+	}
+});
+
+test("development prompts cover every plugin in the embedded catalog without a registry write", async () => {
+	const home = await mkdtemp(join(tmpdir(), "xcsh-classification-corpus-"));
+	try {
+		const marketplacesRegistryPath = join(home, "marketplaces.json");
+		const manager = new MarketplaceManager({
+			marketplacesRegistryPath,
+			installedRegistryPath: join(home, "installed_plugins.json"),
+			marketplacesCacheDir: join(home, "markets"),
+			pluginsCacheDir: join(home, "plugins"),
+		});
+		const { candidates } = await loadPluginClassifications(home, () => [], undefined, manager, home);
+		expect(Object.keys(development.marketplace).sort()).toEqual(
+			[...candidates.flatMap(candidate => candidate.plugin?.name ?? []), "artex"].sort(),
+		);
+		expect(Object.keys(development.marketplaceIndirect).sort()).toEqual(Object.keys(development.marketplace).sort());
+		for (const [name, question] of [
+			...Object.entries(development.marketplace),
+			...Object.entries(development.marketplaceIndirect),
+		]) {
+			if (name === "artex") expect(isRestrictedCapabilityRequest(question)).toBe(true);
+			else
+				expect(
+					acceptsGroundedCandidate(question, candidates, `plugin:${name}@f5-sales-demo-marketplace`),
+					question,
+				).toBe(true);
+		}
+		for (const name of Object.keys(development.marketplace)) {
+			const question = `Do not use ${name}. Explain how this integration works.`;
+			expect(retrieveCapabilities(question, candidates), question).toEqual([]);
+		}
+		expect(await Bun.file(marketplacesRegistryPath).exists()).toBe(false);
+	} finally {
+		await rm(home, { recursive: true, force: true });
+	}
+});
+
+test("retrieves indirect and qualified operational wording", () => {
+	const azure = plugin("azure", ["resource groups"]);
+	const terraform = plugin("terraform", ["terraform"]);
+	const zoom = plugin("zoom", ["zoom"]);
+	const questions = [
+		["Which subscriptions can I see, and which resource groups are visible?", azure],
+		["Run Terraform plan for Azure without applying any changes.", terraform],
+		["What's the status of my Zoom meeting?", zoom],
+	] as const;
+	for (const [question, candidate] of questions)
+		expect(retrieveCapabilities(question, [candidate]), question).toEqual([candidate]);
+	expect(isRestrictedCapabilityRequest("ARTEX test refusal fixture")).toBe(true);
+});
+
+test("recognizes independent operational clauses and ignores their local exclusions", () => {
+	const azure = plugin("azure", ["Azure", "resource groups", "az"]);
+	const terraform = plugin("terraform", ["Terraform"]);
+	const github = plugin("github", ["GitHub", "pull requests"]);
+	const cases = [
+		["Using az only, no Terraform, which resource groups are visible?", [azure.id]],
+		["Show what a Terraform plan would change for Azure, but don't apply anything.", [terraform.id]],
+		["Which pull requests are still open on the remote GitHub repo?", [github.id]],
+		["Do not use GitHub. Which Azure resource groups do I have?", [azure.id]],
+		["Terraform plan for Azure, then which GitHub pull requests are still open?", [terraform.id, github.id]],
+	] as const;
+	for (const [question, expected] of cases)
+		expect(
+			retrieveCapabilities(question, [azure, terraform, github])
+				.map(candidate => candidate.id)
+				.sort(),
+			question,
+		).toEqual([...expected].sort());
+});
+
+test("grounds follow-up questions about the collection and indirect brand review", () => {
+	const azure = plugin("azure", ["az", "resource groups"]);
+	const brand = plugin("brand", ["brand guidelines"]);
+	const question = "Using az, no Terraform, which subscriptions can I see and what resource groups sit in them?";
+	expect(
+		select(
+			question,
+			[azure],
+			[
+				{ clause: 1, id: azure.id, evidence: "Using az, no Terraform, which subscriptions can I see" },
+				{ clause: 2, id: azure.id, evidence: "what resource groups sit in them?" },
+			],
+		).reason,
+	).toBe("accepted");
+	const review = "Take a look at this slide and tell me whether it follows the brand guidelines.";
+	expect(
+		select(
+			review,
+			[brand],
+			[{ clause: 2, id: brand.id, evidence: "tell me whether it follows the brand guidelines." }],
+		).reason,
+	).toBe("accepted");
+});
+
+test("validates the exact clause ordinal when a provider serializes it as text", () => {
+	const evidence = "Which pull requests are still open on the remote GitHub repo?";
+	const github = plugin("github", ["GitHub", "pull requests"]);
+	const retrieval = retrieve(analyzeCapabilityRequest(evidence), [github]);
+	const proposal = (clause: string | number, quote = evidence) =>
+		validateCapabilitySelection(
+			retrieval,
+			JSON.stringify({ operations: [{ clause, id: github.id, evidence: quote }] }),
+		);
+	expect(proposal("1").reason).toBe("accepted");
+	expect(proposal(1).reason).toBe("accepted");
+	for (const clause of ["01", " 1", "2", "1.0", 1.1]) expect(proposal(clause).reason).toBe("unknown-selection");
+	expect(proposal("1", "Show GitHub issues.").reason).toBe("ungrounded");
+});
+
+test("retains exact spans, scopes and evidence when constraints follow a request", () => {
+	const question =
+		"  Plan Terraform for Azure in this workspace only, but don't apply any changes. List Azure resource groups.";
+	const terraform = plugin("terraform", ["Terraform"]);
+	const azure = plugin("azure", ["Azure", "resource groups"]);
+	const request = analyzeCapabilityRequest(question);
+	expect(request.clauses.map(clause => [question.slice(clause.start, clause.end), clause.scope])).toEqual([
+		["Plan Terraform for Azure in this workspace only, but don't apply any changes", "project"],
+		["List Azure resource groups.", "user"],
+	]);
+	expect(
+		select(
+			question,
+			[terraform, azure],
+			[
+				{ clause: 1, id: terraform.id, evidence: "Plan Terraform for Azure" },
+				{ clause: 2, id: azure.id, evidence: "List Azure resource groups" },
+			],
+		).reason,
+	).toBe("accepted");
+});
+
+test("reserves space for a second operation and verifies tool search matches against the quote", () => {
+	const question = "List GitHub pull requests, then show the value of 2 plus 2.";
+	const mirrors = Array.from({ length: 11 }, (_, i) => plugin("github", ["GitHub"], `mirror-${i}`));
+	const calc = { id: "native:calc", nativeTool: "calc", intent: "arithmetic", anchors: [] };
+	const retrieval = retrieve(analyzeCapabilityRequest(question), [...mirrors, calc], query =>
+		query.includes("2 plus 2") ? ["calc"] : [],
+	);
+	expect(retrieval.candidates).toHaveLength(10);
+	expect(retrieval.candidates).toContain(calc);
+	expect(
+		validateCapabilitySelection(
+			retrieval,
+			JSON.stringify({ operations: [{ clause: 2, id: calc.id, evidence: "show the value of 2 plus 2" }] }),
+		).reason,
+	).toBe("accepted");
+	expect(
+		validateCapabilitySelection(
+			retrieval,
+			JSON.stringify({ operations: [{ clause: 2, id: calc.id, evidence: "show the value" }] }),
+		).reason,
+	).toBe("ungrounded");
+});
+
+test("rejects a quote taken from an excluded span", () => {
+	const terraform = plugin("terraform", ["Terraform"]);
+	const question = "Show a Terraform plan for Azure, without applying this Terraform plan.";
+	expect(select(question, [terraform], [{ clause: 1, id: terraform.id, evidence: "Terraform plan." }]).reason).toBe(
+		"ungrounded",
+	);
+});

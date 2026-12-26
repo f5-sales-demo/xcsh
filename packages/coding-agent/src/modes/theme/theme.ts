@@ -863,6 +863,7 @@ const ThemeJsonSchema = Type.Object({
 			// Markdown (10 colors)
 			mdHeading: ColorValueSchema,
 			mdLink: ColorValueSchema,
+			mdLinkHover: Type.Optional(ColorValueSchema),
 			mdLinkUrl: ColorValueSchema,
 			mdCode: ColorValueSchema,
 			mdCodeBlock: ColorValueSchema,
@@ -974,6 +975,7 @@ export type ThemeColor =
 	| "toolOutput"
 	| "mdHeading"
 	| "mdLink"
+	| "mdLinkHover"
 	| "mdLinkUrl"
 	| "mdCode"
 	| "mdCodeBlock"
@@ -1061,6 +1063,7 @@ const THEME_COLOR_RECORD = {
 	toolOutput: true,
 	mdHeading: true,
 	mdLink: true,
+	mdLinkHover: true,
 	mdLinkUrl: true,
 	mdCode: true,
 	mdCodeBlock: true,
@@ -1339,6 +1342,7 @@ export class Theme {
 		}
 		// gutterError remains optional — neither shipped theme carries it
 		this.#fgColors.gutterError ??= this.#fgColors.error;
+		this.#fgColors.mdLinkHover ??= this.#fgColors.mdLink;
 		this.#bgColors = {} as Record<ThemeBg, string>;
 		for (const [key, value] of Object.entries(bgColors) as [ThemeBg, string | number][]) {
 			this.#bgColors[key] = bgAnsi(value, mode);
@@ -1377,6 +1381,10 @@ export class Theme {
 
 	underline(text: string): string {
 		return chalk.underline(text);
+	}
+
+	link(text: string): string {
+		return this.fg("mdLink", `\x1b[4m${text}\x1b[24m`);
 	}
 
 	strikethrough(text: string): string {
@@ -1890,17 +1898,6 @@ export function resolveThemeSlot(
 	if (forceSlot === "dark") return darkTheme;
 	if (forceSlot === "light") return lightTheme;
 	return detected === "light" ? lightTheme : darkTheme;
-}
-
-/**
- * The dark Console link matches the sampled Codex TUI. The light colors come
- * from Codex's Catppuccin Latte link scope and light-background hover accent.
- * Codex uses the terminal foreground when the link is already near its accent.
- */
-export function consoleLinkForeground(hovered = false): string {
-	const light = resolveThemeSlot(currentForceSlot, detectTerminalBackground(), "dark", "light") === "light";
-	const color = light ? (hovered ? "#1c64c8" : "#1e66f5") : hovered ? "" : "#92b3f4";
-	return fgAnsi(color, theme.getColorMode());
 }
 
 function getDefaultTheme(): string {
@@ -2553,6 +2550,12 @@ export function getMarkdownTheme(active?: Theme): MarkdownTheme {
 		},
 		highlightCode,
 	};
+}
+
+export function consoleLinkForeground(hovered = false): string {
+	const light = resolveThemeSlot(currentForceSlot, detectTerminalBackground(), "dark", "light") === "light";
+	const color = light ? (hovered ? "#1c64c8" : "#1e66f5") : hovered ? "" : "#92b3f4";
+	return fgAnsi(color, theme.getColorMode());
 }
 
 export function getConsoleMarkdownTheme(): MarkdownTheme {

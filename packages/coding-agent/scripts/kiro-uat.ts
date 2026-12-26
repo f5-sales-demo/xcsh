@@ -296,17 +296,15 @@ try {
 		const fixture = { path, value };
 		tool = await inference("read-only-tool", fixture);
 	}
-	await input("/quit");
+	await input("/exit");
 	await Bun.sleep(500);
 	await launchCandidate("restart");
 	const second = await inference("restart-inference");
 	await input("/logout");
 	await wait(/Disconnect a provider/, "logout-provider");
 	await input("kiro");
-	await wait(/Review provider credential removal/, "logout-review");
-	await keys("down", "enter");
 	await wait(/Logged out|logged out|removed|Removed/, "logout");
-	await input("/quit");
+	await input("/exit");
 	await writeFile(
 		join(evidence, "status.json"),
 		JSON.stringify({ ...paneInfo, status: "passed", first, second, tool }, null, 2),

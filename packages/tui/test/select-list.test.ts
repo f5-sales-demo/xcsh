@@ -98,7 +98,7 @@ describe("SelectList", () => {
 			[
 				{
 					value: "tenant-quotas",
-					label: "/tenant-quotas",
+					label: "/quotas",
 					description: "Show tenant quota usage and available object capacity",
 				},
 			],
@@ -108,7 +108,7 @@ describe("SelectList", () => {
 		);
 		const rows = list.render(40);
 		expect(rows).toHaveLength(1);
-		expect(rows[0]).toContain("/tenant-quotas");
+		expect(rows[0]).toContain("/quotas");
 		expect(visibleWidth(rows[0])).toBeLessThanOrEqual(40);
 	});
 

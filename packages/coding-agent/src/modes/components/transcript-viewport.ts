@@ -19,6 +19,7 @@ import {
 	type InventoryResourceLink,
 	inventoryNameLinkStyle,
 } from "./inventory-card";
+import { TenantOverviewComponent } from "./tenant-overview";
 import { safeToolText } from "./tool-evidence";
 import { ToolExecutionComponent } from "./tool-execution";
 import {
@@ -49,6 +50,7 @@ type Control = Pick<Header, "start" | "end"> & {
 	separate?: boolean;
 	destination?: string;
 	resource?: InventoryResourceTarget;
+	hoverStyle?: "inline";
 	component?: Component;
 };
 type Layout = {
@@ -56,6 +58,7 @@ type Layout = {
 	rows: Map<number, MarkdownTranscriptRow>;
 	headers: Map<string, Header>;
 	resources: Map<number, InventoryResourceLink & { owner: Span }>;
+	actions: Map<string, Control & { row: number }>;
 	spans: Span[];
 	targets: CopyTarget[];
 	prompts: Span[];
@@ -63,7 +66,16 @@ type Layout = {
 };
 
 function layout(lines: string[] = []): Layout {
-	return { lines, rows: new Map(), headers: new Map(), resources: new Map(), spans: [], targets: [], prompts: [] };
+	return {
+		lines,
+		rows: new Map(),
+		headers: new Map(),
+		resources: new Map(),
+		actions: new Map(),
+		spans: [],
+		targets: [],
+		prompts: [],
+	};
 }
 
 const RETURN = "return";
@@ -193,6 +205,17 @@ export class TranscriptViewport extends DisposableContainer {
 						start: offset + link.start,
 						end: offset + link.end,
 						owner: span,
+					});
+				}
+				for (const action of inventory?.rowActions ?? []) {
+					rendered.actions.set(`${action.id}:${action.row}`, {
+						id: action.id,
+						row: start + action.row,
+						start: offset + action.start,
+						end: offset + action.end,
+						destination: action.label,
+						hoverStyle: "inline",
+						action: action.open,
 					});
 				}
 				const control = card?.disclosureControl;
@@ -472,8 +495,13 @@ export class TranscriptViewport extends DisposableContainer {
 		const source = this.#projected;
 		let visible = Math.min(this.#height, Math.max(0, source.lines.length - this.#sourceTop));
 		if (visible === 0) visible = Math.min(lines.length, this.#height);
-		if ((this.options.openLink || this.options.openResource) && !this.#copy && !this.#find?.editing)
-			this.#paintLinks(lines, visible);
+		if (!this.#copy && !this.#find?.editing) {
+			if (this.options.openLink || this.options.openResource) this.#paintLinks(lines, visible);
+			for (const action of source.actions.values()) {
+				const row = action.row - this.#sourceTop;
+				if (row >= 0 && row < visible) this.#addControl(row, action);
+			}
+		}
 		const target =
 			this.#copy &&
 			source.targets.find(
@@ -494,14 +522,15 @@ export class TranscriptViewport extends DisposableContainer {
 		const hovered = [...this.#painted]
 			.flatMap(([row, controls]) => controls.map(control => ({ row, control })))
 			.find(
-				({ control }) =>
-					control.id === (this.#keyboardLink ?? this.#hover) && (!control.resource || this.#keyboardLink),
+				({ row, control }) =>
+					control.id === (this.#keyboardLink ?? this.#hover) &&
+					(this.#keyboardLink !== undefined || (!control.resource && this.#hoverPoint?.row === row)),
 			);
 		if (hovered && hovered.control.id !== RETURN && !this.#selection.hasMouseCapture) {
 			const { row, control } = hovered;
 			painted = painted.slice();
 			painted[row] = highlightTranscript(painted[row]!, control.start, control.end, width);
-			if (control.destination) paintLinkDestination(painted, row, width, control.destination);
+			if (control.destination && !control.hoverStyle) paintLinkDestination(painted, row, width, control.destination);
 		}
 		const point = this.#hoverPoint;
 		this.#linkPointer = false;
@@ -513,7 +542,7 @@ export class TranscriptViewport extends DisposableContainer {
 			if (line && painted[point.row] === line) {
 				const hoveredLink = resource?.resource
 					? line.replace(inventoryNameLinkStyle(), inventoryNameLinkStyle(true))
-					: line.includes("\x1b]8;") && this.#isInventoryRow(this.#sourceTop + point.row)
+					: line.includes("\x1b]8;") && this.#hasTerminalConsoleLinks(this.#sourceTop + point.row)
 						? this.#paintConsoleLink(line, point.col)
 						: line;
 				if (hoveredLink !== line) {
@@ -527,12 +556,14 @@ export class TranscriptViewport extends DisposableContainer {
 		return painted;
 	}
 
-	#isInventoryRow(row: number): boolean {
+	#hasTerminalConsoleLinks(row: number): boolean {
 		return this.#projected.spans.some(
 			({ component, start, end }) =>
 				row >= start &&
 				row < end &&
-				(component instanceof InventoryCardComponent || component instanceof InventoryDocumentComponent),
+				(component instanceof InventoryCardComponent ||
+					component instanceof InventoryDocumentComponent ||
+					component instanceof TenantOverviewComponent),
 		);
 	}
 
@@ -544,7 +575,9 @@ export class TranscriptViewport extends DisposableContainer {
 			return (
 				line.slice(0, match.index) +
 				open +
-				label!.replace(consoleLinkForeground(), consoleLinkForeground(true)) +
+				(label!.includes(consoleLinkForeground())
+					? label!.replace(consoleLinkForeground(), consoleLinkForeground(true))
+					: label!.replace(theme.getFgAnsi("mdLink"), theme.getFgAnsi("mdLinkHover"))) +
 				close +
 				line.slice(match.index + match[0].length)
 			);
@@ -580,8 +613,8 @@ export class TranscriptViewport extends DisposableContainer {
 			};
 			for (const link of this.#projected.rows.get(sourceRow)?.links ?? []) add(link);
 			if (!line.includes("\x1b]8;")) continue;
-			// Inventory titles belong to the terminal on the user's side of the SSH connection.
-			if (this.#isInventoryRow(sourceRow)) continue;
+			// Let the terminal on the user's side of SSH open verified Console links.
+			if (this.#hasTerminalConsoleLinks(sourceRow)) continue;
 			for (const match of line.matchAll(OSC8_WEB_LINK)) {
 				const { href, label } = match.groups!;
 				if (!href || safeToolText(href) !== href) continue;

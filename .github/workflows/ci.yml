@@ -9,6 +9,14 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      historical_release_tag:
+        description: "Exact historical tag to qualify on main without publishing"
+        type: string
+        default: ""
+      historical_source_run_id:
+        description: "Original CI tag push run for the historical qualification"
+        type: string
+        default: ""
       full_native_matrix:
         description: "Qualify all native release platforms without publishing"
         type: boolean
@@ -58,7 +66,247 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && !inputs.macos_recovery_tag }}
 
 jobs:
+  historical-qualification:
+    name: Qualify historical Linux and Windows binaries
+    if: >-
+      github.repository == 'f5-sales-demo/xcsh' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.historical_release_tag != '' || inputs.historical_source_run_id != '')
+    permissions:
+      actions: read # Inspect the original tag run and download its qualified artifacts.
+      contents: read # Read and check out the immutable release source.
+    runs-on: xcsh-compute
+    timeout-minutes: 90
+    environment: release # Provides the licensed Vertex build inputs.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Bind original source and prerequisites
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.historical_release_tag }}
+          SOURCE_RUN_ID: ${{ inputs.historical_source_run_id }}
+        run: |
+          set -euo pipefail
+          sha=$(bash scripts/ci-historical-release-qualification.sh source "$TAG" "$SOURCE_RUN_ID")
+          verifier=$(bash scripts/ci-historical-release-qualification.sh conversation-verifier "$TAG" "$sha")
+          printf 'sha=%s\nconversation_verifier_sha=%s\n' "$sha" "$verifier" >> "$GITHUB_OUTPUT"
+
+      - name: Check out immutable release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          path: .release-source
+          persist-credentials: false
+          lfs: true
+
+      - name: Verify checkout and version
+        working-directory: .release-source
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          TAG: ${{ inputs.historical_release_tag }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse 'HEAD^{commit}')" = "$SOURCE_SHA"
+          test "$(jq -r .version packages/coding-agent/package.json)" = "${TAG#v}"
+
+      - name: Download original toolchain selection
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.historical_source_run_id }}
+          name: xcsh-toolchains
+          path: ${{ runner.temp }}/historical-release-toolchains
+
+      - name: Bind and install selected Bun
+        working-directory: .release-source
+        run: |
+          set -euo pipefail
+          selection="$RUNNER_TEMP/historical-release-toolchains/toolchain-selection.json"
+          python3 scripts/resolve_toolchains.py --require-existing --output "$selection" --github-env "$GITHUB_ENV"
+          python3 scripts/install_selected_toolchain.py bun --selection "$selection" \
+            --root "$RUNNER_TEMP/xcsh-tool-installations.noindex" --github-path "$GITHUB_PATH"
+
+      - name: Install selected Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Resolve the tagged documentation cache key
+        id: historical-index-cache
+        working-directory: .release-source
+        run: |
+          set -euo pipefail
+          key=$(bun scripts/ci-documentation-index.ts key)
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore documentation bytes pinned by the tag
+        id: restore-historical-index
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/xcsh-documentation-index-cache
+          key: ${{ steps.historical-index-cache.outputs.key }}
+
+      - name: Verify and stage restored documentation indexes
+        if: steps.restore-historical-index.outputs.cache-hit == 'true'
+        working-directory: .release-source
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/xcsh-documentation-index-cache"
+          bun scripts/ci-documentation-index.ts verify "$cache"
+          indexes=packages/coding-agent/src/internal-urls/.documentation-generated
+          mkdir -p "$indexes/terraform"
+          mv "$cache/documentation-index.sqlite.gz" "$indexes/"
+          mv "$cache/terraform-documentation.sqlite.gz" "$indexes/terraform/"
+
+      - name: Install frozen release dependencies
+        working-directory: .release-source
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci-bun-install.sh
+          bun install --cpu '*' --os '*' --frozen-lockfile --ignore-scripts
+          XCSH_VERIFY_CROSS_TARGET=1 bun test packages/coding-agent/test/scripts/release-markit-targets.test.ts
+
+      - name: Download original native addons
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.historical_source_run_id }}
+          pattern: pi-natives-*
+          path: .release-source/packages/natives/native
+          merge-multiple: true
+
+      - name: Verify native addons
+        working-directory: .release-source
+        run: |
+          set -euo pipefail
+          command -v llvm-nm
+          bun run ci:release:verify-natives
+
+      - name: Build Linux and Windows binaries
+        working-directory: .release-source
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          XCSH_BUILD_BRANCH: main
+          XCSH_DOCUMENTATION_INDEX_MODE: prebuilt
+          GH_TOKEN: ${{ github.token }}
+          XCSH_VERTEX_OAUTH_CLIENT_ID: ${{ secrets.XCSH_VERTEX_OAUTH_CLIENT_ID }}
+          XCSH_VERTEX_OAUTH_CLIENT_SECRET: ${{ secrets.XCSH_VERTEX_OAUTH_CLIENT_SECRET }}
+        run: bun scripts/ci-release-build-binaries.ts --platform linux,win32
+
+      - name: Verify compiled Linux sandbox in a direct-home profile
+        working-directory: .release-source
+        env:
+          XCSH_TEST_SANDBOX_CHECK_BINARY: ${{ github.workspace }}/.release-source/packages/coding-agent/binaries/xcsh-linux-x64
+        run: bun test packages/coding-agent/test/sandbox-check.test.ts
+
+      - name: Check out the approved conversation verifier
+        if: steps.source.outputs.conversation_verifier_sha != steps.source.outputs.sha
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.source.outputs.conversation_verifier_sha }}
+          path: .conversation-verifier
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Qualify compiled Linux conversations
+        working-directory: .release-source
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          CONVERSATION_VERIFIER_SHA: ${{ steps.source.outputs.conversation_verifier_sha }}
+        run: |
+          set -euo pipefail
+          verifier="$PWD"
+          if [[ "$CONVERSATION_VERIFIER_SHA" != "$SOURCE_SHA" ]]; then
+            verifier="$GITHUB_WORKSPACE/.conversation-verifier"
+          fi
+          test "$(git -C "$verifier" rev-parse 'HEAD^{commit}')" = "$CONVERSATION_VERIFIER_SHA"
+          python3 "$verifier/scripts/installed_agent_e2e.py" \
+            --executable "$PWD/packages/coding-agent/binaries/xcsh-linux-x64" \
+            --output "$RUNNER_TEMP/installed-conversations" \
+            --backend deterministic --artifact-origin local-build --conversation-matrix
+
+      - name: Qualify compiled model setup and Enter
+        working-directory: .release-source
+        run: >-
+          python3 scripts/installed_agent_e2e.py
+          --executable "$PWD/packages/coding-agent/binaries/xcsh-linux-x64"
+          --output "$RUNNER_TEMP/installed-model-setup"
+          --backend deterministic --artifact-origin local-build
+          --startup-matrix --startup-case startup-family-submit
+          --startup-case startup-family-focused-card
+
+      - name: Upload compiled conversation receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: historical-conversations-linux-x64-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/installed-conversations/receipts/*.json
+            ${{ runner.temp }}/installed-model-setup/receipts/*.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Stage addons and generate Linux provenance
+        working-directory: .release-source
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          cp packages/natives/native/*.node packages/coding-agent/binaries/
+          GITHUB_SHA="$SOURCE_SHA" bun scripts/linux-release-provenance.ts
+
+      - name: Upload qualified binaries
+        id: payload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-binaries-linux-win-qualified-${{ github.run_attempt }}
+          path: .release-source/packages/coding-agent/binaries/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Bind the qualified artifact to the exact tag and run attempt
+        env:
+          TAG: ${{ inputs.historical_release_tag }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          SOURCE_RUN_ID: ${{ inputs.historical_source_run_id }}
+          ARTIFACT_ID: ${{ steps.payload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.payload.outputs.artifact-digest }}
+          CONVERSATION_VERIFIER_SHA: ${{ steps.source.outputs.conversation_verifier_sha }}
+        run: |
+          set -euo pipefail
+          digest="sha256:${ARTIFACT_DIGEST#sha256:}"
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          jq -n --arg tag "$TAG" --arg sha "$SOURCE_SHA" --arg source "$SOURCE_RUN_ID" \
+            --arg controller "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg artifact "$ARTIFACT_ID" --arg digest "$digest" --arg verifier "$CONVERSATION_VERIFIER_SHA" '
+              {schema: 2, tag: $tag, source_sha: $sha, source_run: $source, controller_sha: $controller,
+                qualification_run: $run, attempt: $attempt, artifact_id: $artifact, artifact_digest: $digest,
+                conversation_verifier_sha: $verifier}
+            ' > "$RUNNER_TEMP/qualification.json"
+
+      - name: Upload qualification binding
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: historical-release-qualification-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualification.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Release task-owned toolchains and documentation cache
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/xcsh-documentation-index-cache"
+          python3 scripts/cleanup_selected_toolchains.py
+
   toolchains:
+    if: inputs.historical_release_tag == '' && inputs.historical_source_run_id == ''
     name: Select stable build tools / Resolve selected releases
     runs-on: xcsh-socketless
     permissions:
@@ -598,6 +846,8 @@ jobs:
       - run: bash scripts/ci-bun-install.sh
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      - name: Review and replay local Console routing
+        run: bash scripts/review-console-routing.sh "$GITHUB_SHA"
       - name: Reset optional Terraform loader for source CLI shard
         run: bun --cwd=packages/coding-agent run generate-terraform-documentation-index --reset
       - name: Test native-dependent TypeScript workspaces

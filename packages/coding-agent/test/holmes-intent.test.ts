@@ -25,8 +25,10 @@ import { ABLITERATION_FAMILY_ID } from "../src/routing/model-families";
 import { VERTEX_FAMILY_ID } from "../src/routing/vertex-family-access";
 import { createAgentSession } from "../src/sdk";
 import { captureNextContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
+import { ContextService } from "../src/services/xcsh-context";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
+import { fixtureContextId, saveContextFixture } from "./context-fixture";
 
 const question = "What differs between origin pool iris and origin pool orchid in namespace demo?";
 const proposal = {
@@ -192,6 +194,8 @@ test("requires review before a model can change an XC resource", async () => {
 			const content: AssistantMessage["content"] = [];
 			if (context.systemPrompt?.startsWith("Classify the question.")) {
 				content.push({ type: "text", text: '{"recipe":"ordinary"}' });
+			} else if (context.systemPrompt?.startsWith("Select registered capabilities")) {
+				content.push({ type: "text", text: '{"operations":[]}' });
 			} else if (next) {
 				content.push({ type: "toolCall", id: crypto.randomUUID(), name: "xcsh_api", arguments: next });
 				next = undefined;
@@ -1337,7 +1341,7 @@ for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_F
 			expect(reads).toBe(1);
 			expect(provider).toEqual([]);
 			expect(JSON.stringify(cards[0])).toContain(sentinel);
-			await session.prompt("Show the HTTP load balancers and compare their DNS readiness");
+			await session.prompt("Show the HTTP load balancers and compare their DNS configuration readiness");
 			expect(reads).toBe(3);
 			expect(JSON.stringify(cards[1])).toContain(sentinel);
 			expect(session.messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "stop" });
@@ -1345,7 +1349,7 @@ for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_F
 			expect(answers).toEqual([tiers.frontier.id]);
 			await session.prompt("Reply with exactly fixture");
 			expect(provider[1]).toBeDefined();
-			expect(classifiers).toEqual([tiers.utility.id, tiers.utility.id]);
+			expect(classifiers).toEqual([tiers.utility.id]);
 			expect(
 				manager
 					.getBranch()
@@ -1365,9 +1369,10 @@ for (const family of [...(Object.keys(familyIds) as FixtureFamilyId[]), VERTEX_F
 }
 
 const contextUsageFixture = async (
-	family: "litellm/openai" | "openai-codex/openai",
-	api: "openai-responses" | "openai-completions" | "openai-codex-responses",
+	family: "litellm/openai" | "litellm/anthropic" | "openai-codex/openai",
+	api: "openai-responses" | "openai-completions" | "anthropic-messages" | "openai-codex-responses",
 	maintenance = true,
+	toolNames: string[] = [],
 ) => {
 	const cwd = await mkdtemp(join(tmpdir(), "xcsh-family-context-"));
 	const auth = await AuthStorage.create(":memory:");
@@ -1399,7 +1404,7 @@ const contextUsageFixture = async (
 			skills: [],
 			promptTemplates: [],
 			slashCommands: [],
-			toolNames: [],
+			toolNames,
 			settings: Settings.isolated({
 				"compaction.enabled": maintenance,
 				"compaction.remoteEnabled": false,
@@ -1456,6 +1461,104 @@ function fixtureStream(message: AssistantMessage): AssistantMessageEventStream {
 	else stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message });
 	return stream;
 }
+
+test("shared session routes an ordinary installed capability on the committed utility tier", async () => {
+	const fixture = await contextUsageFixture("litellm/openai", "openai-responses", false, ["bash"]);
+	try {
+		const { session, tiers, manager } = fixture;
+		const question = "Show the local Git commit history";
+		const packetModels: string[] = [];
+		session.agent.streamFn = (model, context, options) => {
+			if (context.systemPrompt?.includes("Select registered capabilities")) {
+				packetModels.push(model.id);
+				expect(options?.maxTokens).toBe(1536);
+				expect(JSON.stringify(context.messages)).toContain("native:bash");
+				return fixtureStream(
+					fixtureReply(model, [
+						{
+							type: "text",
+							text: JSON.stringify({
+								operations: [{ clause: 1, id: "native:bash", evidence: question }],
+							}),
+						},
+					]),
+				);
+			}
+			expect(JSON.stringify(context.messages)).toContain(
+				"The current request matched these registered capabilities",
+			);
+			expect(JSON.stringify(context.messages)).toContain('{"kind":"tool","name":"bash"}'.replaceAll('"', '\\"'));
+			return fixtureStream(fixtureReply(model, [{ type: "text", text: "Fixture answer." }]));
+		};
+		await session.prompt(question);
+		expect(packetModels).toEqual([tiers.utility.id]);
+		expect(manager.getBranch()).toContainEqual(
+			expect.objectContaining({
+				type: "custom",
+				customType: "capability_route",
+				data: { candidates: ["native:bash"] },
+			}),
+		);
+	} finally {
+		await fixture.close();
+	}
+});
+
+test.each([
+	{
+		tool: "read",
+		family: "litellm/anthropic",
+		api: "anthropic-messages",
+		question: "What are the contents of the file routing-fixture.txt?",
+		result: "route-fixture-content",
+	},
+	{
+		tool: "calc",
+		family: "litellm/openai",
+		api: "openai-responses",
+		question: "Calculate the difference between 1603 and 341.",
+		result: "1262",
+	},
+] as const)(
+	"a grounded $tool route dispatches only its matched tool before answering",
+	async ({ tool, question, result, family, api }) => {
+		const fixture = await contextUsageFixture(family, api, false, [tool, "find"]);
+		try {
+			const { session, manager } = fixture;
+			if (tool === "read") await Bun.write(join(manager.getCwd(), "routing-fixture.txt"), result);
+			const calls: string[] = [];
+			const unsubscribe = session.subscribe(event => {
+				if (event.type === "tool_execution_start") calls.push(event.toolName);
+			});
+			session.agent.streamFn = (model, context, options) => {
+				if (context.systemPrompt?.includes("Select registered capabilities")) {
+					return fixtureStream(
+						fixtureReply(model, [
+							{
+								type: "text",
+								text: JSON.stringify({
+									operations: [{ clause: "1", id: `native:${tool}`, evidence: question }],
+								}),
+							},
+						]),
+					);
+				}
+				expect(context.messages.some(message => message.role === "toolResult")).toBe(true);
+				expect(options?.toolChoice).toBe("none");
+				expect(JSON.stringify(context.messages)).toContain(result);
+				return fixtureStream(fixtureReply(model, [{ type: "text", text: "Operation complete." }]));
+			};
+			try {
+				await session.prompt(question);
+				expect(calls).toEqual([tool]);
+			} finally {
+				unsubscribe();
+			}
+		} finally {
+			await fixture.close();
+		}
+	},
+);
 
 test("context usage deduplicates shared answer assignments and follows Plan Mode", async () => {
 	const fixture = await contextUsageFixture("openai-codex/openai", "openai-codex-responses", false);
@@ -1621,3 +1724,154 @@ test("cancelled overflow compaction preserves the existing branch and prevents a
 		await fixture.close();
 	}
 });
+
+test.each(["litellm/anthropic", "litellm/openai"] as const)(
+	"routes Console reads locally and uses only %s utility for paraphrases",
+	async family => {
+		const cwd = await mkdtemp(join(tmpdir(), "xcsh-console-replay-"));
+		const settings = Settings.isolated({ "compaction.enabled": false });
+		const auth = await AuthStorage.create(":memory:");
+		const context = ContextService.forSettings(settings, join(cwd, "xcsh"));
+		const registry = new ModelRegistry(auth, join(cwd, "models.yml"));
+		const tiers = enableFamily(registry, family);
+		const requests: string[] = [];
+		const transport = vi.spyOn(globalThis, "fetch").mockImplementation(
+			Object.assign(
+				async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+					const url = new URL(input instanceof Request ? input.url : input);
+					if (url.hostname !== "synthetic.console.ves.volterra.io")
+						throw new Error("Unexpected fixture destination");
+					if (url.pathname === "/api/web/namespaces") return Response.json({ items: [{ name: "demo" }] });
+					if (url.pathname === "/api/web/namespaces/demo") return Response.json({ metadata: { name: "demo" } });
+					if (!url.pathname.startsWith("/api/config/namespaces/")) return Response.json({}, { status: 404 });
+					requests.push([init?.method ?? "GET", url.pathname].join(" "));
+					const identity = { name: "iris", namespace: "demo" };
+					if (url.pathname.endsWith("/http_loadbalancers")) return Response.json({ items: [identity] });
+					if (url.pathname.endsWith("/origin_pools"))
+						return Response.json({ items: [{ ...identity, get_spec: {} }] });
+					if (url.pathname.endsWith("/http_loadbalancers/iris"))
+						return Response.json({ metadata: identity, spec: {} });
+					return Response.json({}, { status: 404 });
+				},
+				{ preconnect() {} },
+			),
+		);
+		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+		try {
+			await saveContextFixture(context, {
+				name: "synthetic-console",
+				apiUrl: "https://synthetic.console.ves.volterra.io",
+				apiToken: "synthetic",
+				defaultNamespace: "demo",
+			});
+			({ session } = await createAgentSession({
+				cwd,
+				agentDir: join(cwd, "agent"),
+				contextService: context,
+				contextName: fixtureContextId("synthetic-console"),
+				authStorage: auth,
+				modelRegistry: registry,
+				modelFamily: family,
+				settings,
+				disableExtensionDiscovery: true,
+				enableLsp: false,
+				contextFiles: [],
+				skills: [],
+				rules: [],
+				promptTemplates: [],
+				slashCommands: [],
+				sessionManager: SessionManager.inMemory(cwd),
+			}));
+			context.setNamespace("demo");
+			const models: string[] = [];
+			let validResponse = true;
+			let switchScope = false;
+			session.agent.streamFn = (model, input, options) => {
+				models.push(model.id);
+				expect(model.id).toBe(tiers.utility.id);
+				expect(input.tools ?? []).toHaveLength(0);
+				expect(options?.maxRetries).toBe(0);
+				const request = JSON.parse(String(input.messages[0]?.content)) as {
+					candidates: { id: string; label: string }[];
+				};
+				expect(request.candidates.length).toBeLessThanOrEqual(8);
+				const route = request.candidates.find(candidate => candidate.label === "Origin Pools");
+				const action = input.systemPrompt?.includes('Use action "list"') ? "list" : "link";
+				if (switchScope) context.setNamespace("staging");
+				const result: AssistantMessage = {
+					role: "assistant",
+					api: model.api,
+					model: model.id,
+					provider: model.provider,
+					timestamp: Date.now(),
+					stopReason: "stop",
+					content: [
+						{
+							type: "text",
+							text: JSON.stringify({ action, id: validResponse ? route?.id : "unlisted" }),
+						},
+					],
+					usage: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 0,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+				};
+				const stream = new AssistantMessageEventStream();
+				stream.push({ type: "done", reason: "stop", message: result });
+				return stream;
+			};
+			const transcript = () =>
+				session!.sessionManager
+					.getBranch()
+					.filter(entry => entry.type === "custom_message")
+					.at(-1);
+			await session.prompt("Read xcsh://console/http-load-balancer");
+			expect(transcript()?.content).toContain("HTTP Load Balancer");
+			await session.prompt("Show Console fields for spec.domains");
+			expect(transcript()?.content).toContain("array<string>");
+			await session.prompt("Console link for Origin Pools in workspace Web App & API Protection");
+			expect(transcript()?.content).toContain("/namespaces/demo/");
+			await session.prompt("List origin pools");
+			expect(transcript()?.content).toContain("Choose a Console destination");
+			expect(requests).toEqual([]);
+			expect(models).toHaveLength(0);
+			await session.prompt("List HTTP load balancers in namespace demo");
+			expect(requests[0]).toBe("GET /api/config/namespaces/demo/http_loadbalancers");
+			await session.prompt("Inspect HTTP load balancer iris in namespace demo");
+			expect(requests).toContain("GET /api/config/namespaces/demo/http_loadbalancers/iris");
+			expect(models).toHaveLength(0);
+			const phrasing = "Where in Console can I find upstream origin pools in workspace Web App & API Protection?";
+			const before = requests.length;
+			await session.prompt(phrasing);
+			expect(models).toEqual([tiers.utility.id]);
+			expect(transcript()?.content).toContain("/namespaces/demo/manage/load_balancers/origin_pools");
+			validResponse = false;
+			await session.prompt(phrasing);
+			expect(models).toEqual([tiers.utility.id, tiers.utility.id]);
+			expect(transcript()?.content).toContain("Choose a Console route ID");
+			expect(requests).toHaveLength(before);
+			const inventory = "Console inventory for upstream origin pools in workspace Web App & API Protection";
+			await session.prompt(inventory);
+			expect(requests).toHaveLength(before);
+			expect(transcript()?.content).toContain("Give one registered Console inventory route ID");
+			validResponse = true;
+			await session.prompt(inventory);
+			expect(requests.slice(before)).toEqual(["GET /api/config/namespaces/demo/origin_pools"]);
+			switchScope = true;
+			await session.prompt(inventory);
+			expect(requests.slice(before)).toEqual(["GET /api/config/namespaces/demo/origin_pools"]);
+			expect(models).toEqual(Array(5).fill(tiers.utility.id));
+		} finally {
+			await session?.dispose();
+			context.stopRevalidation();
+			auth.close();
+			transport.mockRestore();
+			await rm(cwd, { recursive: true, force: true });
+		}
+	},
+	20_000,
+);

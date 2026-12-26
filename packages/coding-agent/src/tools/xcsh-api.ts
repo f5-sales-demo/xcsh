@@ -29,6 +29,7 @@ import {
 } from "../internal-urls/http-load-balancer-get";
 import { mutationContract, objectValue } from "../internal-urls/immutable-selection";
 import xcshApiDescription from "../prompts/tools/xcsh-api.md" with { type: "text" };
+import xcshApiReference from "../prompts/tools/xcsh-api-reference.md" with { type: "text" };
 import { isRemoteAsk } from "../sandbox/remote-permissions";
 import { SecretObfuscator } from "../secrets";
 import { type ContextEnv, createContextEnv } from "../services/context-env";
@@ -648,6 +649,7 @@ export class XcshApiTool implements AgentTool<typeof xcshApiSchema, XcshApiToolD
 	) {
 		this.description = prompt.render(xcshApiDescription, {
 			compact: session.settings.get("context.loadingMode") === "progressive",
+			payloadReference: xcshApiReference.trimEnd(),
 		});
 		this.#contextEnv = createContextEnv(session.settings);
 		this.#getContextService = session.getContextService;

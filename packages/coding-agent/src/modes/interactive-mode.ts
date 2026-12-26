@@ -33,13 +33,20 @@ import {
 } from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
+import { namedInventoryQuery } from "../services/console-inventory";
+import { captureNextContextExecution } from "../services/context-execution";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
+import { type PublicIpInventory, TenantOverview, type VirtualSiteReference } from "../services/tenant-overview";
+import { ADMIN_PUBLIC_IP_ROUTE } from "../services/tenant-overview-paths";
 import type { TenantContextSelection } from "../services/tenant-session";
+import { generateVirtualSiteDescription } from "../services/virtual-site-description";
 import { ContextService, type TokenValidationResult } from "../services/xcsh-context";
+import { XCSH_API_TOKEN, XCSH_API_URL } from "../services/xcsh-env";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import { HistoryStorage } from "../session/history-storage";
 import type { NewSessionOptions, SessionContext, SessionManager } from "../session/session-manager";
 import type { PlanAction } from "../shared-interactions/conversation-plan";
+import { reviewInteractivePluginInstall } from "../slash-commands/builtin-registry";
 import { profileMark } from "../startup-profile";
 import { STTController, type SttState } from "../stt";
 import { kPrepareSupportList } from "../tools/xcsh-support";
@@ -58,12 +65,13 @@ import type { GutterBlock } from "./components/gutter-block";
 import type { HookEditorComponent } from "./components/hook-editor";
 import type { HookInputComponent } from "./components/hook-input";
 import type { HookSelectorComponent } from "./components/hook-selector";
-import { ImageDraft, type ImageDraftSnapshot, mergeImageDrafts } from "./components/image-draft";
+import { attachmentsOnlyDraft, ImageDraft, type ImageDraftSnapshot, mergeImageDrafts } from "./components/image-draft";
 import {
 	imageHash,
 	submittedImageDisplaySources,
 	submittedImageSourceRecords,
 } from "./components/image-source-records";
+import { InventoryCardComponent } from "./components/inventory-card";
 import { PlanReviewComponent } from "./components/plan-review";
 import type { PythonExecutionComponent } from "./components/python-execution";
 import {
@@ -75,6 +83,7 @@ import {
 	type StartupModelState,
 } from "./components/startup-context";
 import { StatusLineComponent } from "./components/status-line";
+import { TenantOverviewComponent } from "./components/tenant-overview";
 import type { ToolExecutionHandle } from "./components/tool-execution";
 import { TranscriptViewport } from "./components/transcript-viewport";
 import { WelcomeComponent } from "./components/welcome";
@@ -90,7 +99,7 @@ import { SSHCommandController } from "./controllers/ssh-command-controller";
 import { TenantSelectionController } from "./controllers/tenant-selection-controller";
 import { OAuthManualInputManager } from "./oauth-manual-input";
 import { SessionObserverRegistry } from "./session-observer-registry";
-import { createSessionTeardown, type SessionTeardown } from "./session-teardown";
+import { createSessionTeardown, type SessionTeardown, settleWorkBeforeExit } from "./session-teardown";
 import {
 	inferSlashCommandScope,
 	resolveSlashCommandDiscovery,
@@ -137,6 +146,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	ui: TUI;
 	chatContainer: TranscriptViewport;
 	#artifactReader: ArtifactReader;
+	#clearTenantOverview?: () => void;
 	pendingMessagesContainer: Container;
 	statusContainer: Container;
 	todoContainer: Container;
@@ -239,6 +249,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		readonly switchTenantContext?: (selection: TenantContextSelection) => Promise<void>,
 	) {
 		this.session = session;
+		session.setPluginInstallReviewer((manager, request) => reviewInteractivePluginInstall(this, manager, request));
 		this.sessionManager = session.sessionManager;
 		this.settings = session.settings;
 		this.keybindings = KeybindingsManager.inMemory();
@@ -1340,7 +1351,139 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 	}
 
+	showTenantOverview(selectedSite?: VirtualSiteReference): void {
+		if (!ContextService.initialized || ContextService.instance.getStatus().credentialSource !== "context") {
+			this.showStatus("Choose an F5 XC profile with /context first.");
+			return;
+		}
+		const execution = captureNextContextExecution(this.settings);
+		if (
+			execution.authority !== "context" ||
+			!execution.environment[XCSH_API_URL] ||
+			!execution.environment[XCSH_API_TOKEN]
+		) {
+			this.showStatus("Tenant Overview is unavailable for the active profile.");
+			return;
+		}
+		this.#clearTenantOverview?.();
+		const service = ContextService.instance;
+		const generation = service.getStatus().activationGeneration;
+		const sessionId = this.sessionManager.getSessionId();
+		const controller = new AbortController();
+		const overview = new TenantOverview(execution, controller.signal);
+		const details = new TenantOverviewComponent(overview, () => this.settings.get("terminal.showImages"));
+		const siteAction = (site: VirtualSiteReference, inventory?: PublicIpInventory) => {
+			const label = `Virtual site ${site.namespace}/${site.name}`;
+			return {
+				column: "virtualSite",
+				label,
+				open: () => {
+					if (!current()) return;
+					const actions = new Map<string, () => void>();
+					const previewId = crypto.randomUUID();
+					const mode = execution.delegatedTenant ? "managed_support" : "direct";
+					const linkReference = (kind: string, namespace: string, name: string) => {
+						if (!namedInventoryQuery(kind, namespace, name, mode)) return;
+						const href = `xcsh-inventory:${previewId}/${kind}/${namespace}/${name}`;
+						if (!actions.has(href)) {
+							const args = `get ${kind} ${namespace}/${name}`;
+							actions.set(href, () => {
+								void import("../slash-commands/inventory")
+									.then(async ({ handleInventoryCommand }) => {
+										if (!current()) return;
+										this.chatContainer.follow();
+										await handleInventoryCommand(args, this, controller.signal);
+									})
+									.catch(() => {
+										if (current()) this.showError("Unable to open the named inventory resource.");
+									});
+							});
+						}
+						return href;
+					};
+					this.#artifactReader.openPreview(
+						label,
+						label,
+						(signal, publish) =>
+							overview.readSite(site, inventory, signal, {
+								publish,
+								linkReference,
+								generate: (facts, signal) => generateVirtualSiteDescription(this.session, facts, signal),
+							}),
+						{ format: "markdown", actions },
+					);
+				},
+			};
+		};
+		const publicIps = new InventoryCardComponent(
+			{
+				id: crypto.randomUUID(),
+				version: 1,
+				title: "Public IP Addresses",
+				link: overview.consoleLinks.publicIps,
+				breadcrumbs: [],
+				scope: overview.tenant,
+				tenant: overview.tenant,
+				query: { namespace: "", routeId: ADMIN_PUBLIC_IP_ROUTE, columns: [], filters: {} },
+				rows: [],
+				matched: 0,
+				examined: 0,
+				unclassified: 0,
+				incomplete: false,
+				state: "coverage",
+				note: "Loading",
+			},
+			{
+				rowAction: index => {
+					const inventory = publicIpInventory;
+					const site = inventory?.sites[index];
+					return site && siteAction(site, inventory);
+				},
+			},
+		);
+		let publicIpInventory: PublicIpInventory | undefined;
+		const current = () =>
+			!controller.signal.aborted &&
+			this.sessionManager.getSessionId() === sessionId &&
+			service.getStatus().activationGeneration === generation;
+		const onContextChange = () => {
+			if (!current()) this.#clearTenantOverview?.();
+		};
+		this.#clearTenantOverview = () => {
+			this.#clearTenantOverview = undefined;
+			service.offContextChange(onContextChange);
+			controller.abort();
+			details.dispose();
+			this.#artifactReader.closePreviews();
+			this.chatContainer.removeChild(details);
+			this.chatContainer.removeChild(publicIps);
+		};
+		service.onContextChange(onContextChange);
+		if (selectedSite) siteAction(selectedSite).open();
+		this.chatContainer.addChild(details);
+		this.chatContainer.addChild(publicIps);
+		this.chatContainer.follow();
+		this.ui.requestRender();
+		void overview.tenantId().then(id => {
+			if (!current()) return;
+			details.tenantId = id;
+			details.identityLoading = false;
+			this.ui.requestRender();
+		});
+		overview.load(update => {
+			if (!current()) return;
+			if (update.section === "publicIps") {
+				if ("value" in update.result) {
+					publicIps.card = update.result.value.card;
+					publicIpInventory = update.result.value;
+				} else publicIps.card = { ...publicIps.card, note: update.result.status };
+			} else details.update(update);
+			this.ui.requestRender();
+		});
+	}
+
 	stop(): void {
+		this.#clearTenantOverview?.();
 		this.#artifactReader.reset();
 		this.#inputController.dispose();
 		TenantSelectionController.for(this).dispose();
@@ -1394,9 +1537,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 	}
 
-	async shutdown(): Promise<void> {
+	async shutdown(exit?: { submittedDraft?: ImageDraftSnapshot }): Promise<void> {
 		if (this.#isShuttingDown) return;
 		this.#isShuttingDown = true;
+		this.editor.onSubmitAttempt = () => false;
 		const wasBackgrounded = this.isBackgrounded;
 
 		this.#btwController.dispose();
@@ -1415,34 +1559,61 @@ export class InteractiveMode implements InteractiveModeContext {
 			return;
 		}
 
-		await (this.#signalTeardown?.() ?? this.session.dispose());
-
-		if (this.isInitialized) {
-			if (this.loadingAnimation) {
-				this.loadingAnimation.stop();
-				this.loadingAnimation = undefined;
+		let exitSummary = "";
+		let failure: string | undefined;
+		try {
+			const prepare = exit
+				? async () => {
+						await settleWorkBeforeExit(this.session);
+						if (exit.submittedDraft?.attachments.length) {
+							await this.imageDraft.settled();
+							this.imageDraft.restore(
+								mergeImageDrafts(attachmentsOnlyDraft(exit.submittedDraft), this.imageDraft.snapshot()),
+							);
+						}
+						if (this.sessionManager.hasConversation()) await this.sessionManager.ensureOnDisk();
+					}
+				: undefined;
+			await (this.#signalTeardown?.(prepare) ?? this.session.dispose());
+			if (exit) {
+				const { getSessionExitSummary } = await import("../cli/session-resume");
+				exitSummary = await getSessionExitSummary(this.sessionManager);
 			}
-			this.statusContainer.clear();
-			this.editor.setText("");
-			this.ui.requestRender();
+		} catch (error) {
+			failure = error instanceof Error ? error.message : String(error);
 		}
 
-		// Wait for any pending renders to complete
-		// requestRender() uses process.nextTick(), so we wait one tick
-		await new Promise(resolve => process.nextTick(resolve));
+		try {
+			if (this.isInitialized) {
+				if (this.loadingAnimation) {
+					this.loadingAnimation.stop();
+					this.loadingAnimation = undefined;
+				}
+				this.statusContainer.clear();
+				this.editor.setText("");
+				this.ui.requestRender();
+			}
 
-		// Drain any in-flight Kitty key release events before stopping.
-		// This prevents escape sequences from leaking to the parent shell over slow SSH.
-		await this.ui.terminal.drainInput(1000);
-		popTerminalTitle();
-		this.stop();
+			// Let the last render finish and drain in-flight Kitty key release events.
+			await new Promise(resolve => process.nextTick(resolve));
+			await this.ui.terminal.drainInput(1000);
+		} finally {
+			popTerminalTitle();
+			this.stop();
+		}
 
-		// Transient prompt: erase the 2-line textarea frame and replace with green ❯
-		// After stop(), cursor is 1 line below frame (stop() writes \r\n).
-		// Move up 3 (2 frame lines + 1 blank), erase to end of screen, print prompt.
-		process.stderr.write(`\x1b[3A\x1b[0J\x1b[32m❯\x1b[0m\n`);
-
-		await postmortem.quit(0);
+		// Complete terminal and process cleanup before writing the shell-visible summary.
+		if (exit) await postmortem.cleanup();
+		// Erase the editor frame before returning to the shell.
+		process.stderr.write(exit ? "\x1b[3A\x1b[0J" : "\x1b[3A\x1b[0J\x1b[32m❯\x1b[0m\n");
+		if (failure !== undefined) {
+			await new Promise<void>(resolve => {
+				process.stderr.write(`Failed to save session during shutdown: ${failure}\n`, () => resolve());
+			});
+		} else if (exitSummary) {
+			process.stdout.write(`${exitSummary}\n`);
+		}
+		await postmortem.quit(failure === undefined ? 0 : 1);
 	}
 
 	async checkShutdownRequested(): Promise<void> {

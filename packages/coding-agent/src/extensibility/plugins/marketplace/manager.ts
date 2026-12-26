@@ -72,7 +72,7 @@ interface InstallReview {
 		catalog: MarketplaceCatalog,
 		installed: InstalledPluginsRegistry["plugins"],
 	) => void;
-	record: (installed: ReadonlyMap<string, InstalledPluginEntry>) => void;
+	record?: (installed: ReadonlyMap<string, InstalledPluginEntry>) => void;
 }
 
 export interface PluginUpdate {
@@ -169,7 +169,9 @@ export class MarketplaceManager {
 		this.#opts.clearPluginRootsCache?.(extra);
 	}
 
-	async #readMarketplacesRegistry(): Promise<Awaited<ReturnType<typeof readMarketplacesRegistry>>> {
+	async #readMarketplacesRegistry(
+		persistDefaults = true,
+	): Promise<Awaited<ReturnType<typeof readMarketplacesRegistry>>> {
 		const reg = await readMarketplacesRegistry(this.#opts.marketplacesRegistryPath);
 		if (this.#opts.includeBuiltinMarketplace === false) return reg;
 		const catalogPath = path.join(this.#opts.marketplacesCacheDir, BUILTIN_MARKETPLACE_NAME, "marketplace.json");
@@ -193,6 +195,7 @@ export class MarketplaceManager {
 			),
 		];
 		const updated = { version: 2 as const, marketplaces };
+		if (!persistDefaults) return updated;
 
 		const { json: snapshot } = getBuiltinMarketplaceSnapshot();
 		let catalogUsable = false;
@@ -354,8 +357,8 @@ export class MarketplaceManager {
 		return results;
 	}
 
-	async listMarketplaces(): Promise<MarketplaceRegistryEntry[]> {
-		const reg = await this.#readMarketplacesRegistry();
+	async listMarketplaces(options?: { readOnly?: boolean }): Promise<MarketplaceRegistryEntry[]> {
+		const reg = await this.#readMarketplacesRegistry(!options?.readOnly);
 		return reg.marketplaces;
 	}
 
@@ -551,7 +554,7 @@ export class MarketplaceManager {
 			throw error;
 		}
 		if (!result) throw new Error(`Plugin "${name}" not found in marketplace "${marketplace}"`);
-		options?.review?.record(staged);
+		options?.review?.record?.(staged);
 		const referenced = collectReferencedPaths(...(await this.#readInstalledRegistries()));
 		for (const pluginName of plan) {
 			const pluginId = buildPluginId(pluginName, marketplace);
@@ -839,8 +842,12 @@ export class MarketplaceManager {
 
 	// ── Plugin state ──────────────────────────────────────────────────────────
 
-	async listInstalledPlugins(): Promise<InstalledPluginSummary[]> {
-		const marketplaceReg = await this.#readMarketplacesRegistry();
+	get projectRegistryPath(): string | undefined {
+		return this.#opts.projectInstalledRegistryPath;
+	}
+
+	async listInstalledPlugins(options?: { readOnly?: boolean }): Promise<InstalledPluginSummary[]> {
+		const marketplaceReg = await this.#readMarketplacesRegistry(!options?.readOnly);
 		const marketplaces = new Map(marketplaceReg.marketplaces.map(entry => [entry.name, entry]));
 		const userReg = await readInstalledPluginsRegistry(this.#opts.installedRegistryPath);
 		const projectReg = this.#opts.projectInstalledRegistryPath
@@ -1223,11 +1230,16 @@ export class MarketplaceManager {
 		};
 	}
 
-	async readMarketplaceCatalog(entry: MarketplaceRegistryEntry): Promise<MarketplaceCatalog> {
+	async readMarketplaceCatalog(
+		entry: MarketplaceRegistryEntry,
+		options?: { allowEmbeddedFallback?: boolean },
+	): Promise<MarketplaceCatalog> {
 		try {
 			const content = await Bun.file(entry.catalogPath).text();
 			return parseMarketplaceCatalog(content, entry.catalogPath);
 		} catch (err) {
+			if (options?.allowEmbeddedFallback && entry.builtIn && entry.name === BUILTIN_MARKETPLACE_NAME)
+				return getBuiltinMarketplaceSnapshot().catalog;
 			if (isEnoent(err)) {
 				throw new Error(
 					`Marketplace catalog not found at ${entry.catalogPath}. Try: /plugins marketplace update ${entry.name}`,
