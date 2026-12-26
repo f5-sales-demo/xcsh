@@ -33,6 +33,7 @@ import {
 } from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
+import { namedInventoryQuery } from "../services/console-inventory";
 import { captureNextContextExecution } from "../services/context-execution";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
 import { type PublicIpInventory, TenantOverview, type VirtualSiteReference } from "../services/tenant-overview";
@@ -1356,17 +1357,40 @@ export class InteractiveMode implements InteractiveModeContext {
 				column: "virtualSite",
 				label,
 				open: () => {
-					if (current())
-						this.#artifactReader.openPreview(
-							label,
-							label,
-							(signal, publish) =>
-								overview.readSite(site, inventory, signal, {
-									publish,
-									generate: (facts, signal) => generateVirtualSiteDescription(this.session, facts, signal),
-								}),
-							"markdown",
-						);
+					if (!current()) return;
+					const actions = new Map<string, () => void>();
+					const previewId = crypto.randomUUID();
+					const mode = execution.delegatedTenant ? "managed_support" : "direct";
+					const linkReference = (kind: string, namespace: string, name: string) => {
+						if (!namedInventoryQuery(kind, namespace, name, mode)) return;
+						const href = `xcsh-inventory:${previewId}/${kind}/${namespace}/${name}`;
+						if (!actions.has(href)) {
+							const args = `get ${kind} ${namespace}/${name}`;
+							actions.set(href, () => {
+								void import("../slash-commands/inventory")
+									.then(async ({ handleInventoryCommand }) => {
+										if (!current()) return;
+										this.chatContainer.follow();
+										await handleInventoryCommand(args, this, controller.signal);
+									})
+									.catch(() => {
+										if (current()) this.showError("Unable to open the named inventory resource.");
+									});
+							});
+						}
+						return href;
+					};
+					this.#artifactReader.openPreview(
+						label,
+						label,
+						(signal, publish) =>
+							overview.readSite(site, inventory, signal, {
+								publish,
+								linkReference,
+								generate: (facts, signal) => generateVirtualSiteDescription(this.session, facts, signal),
+							}),
+						{ format: "markdown", actions },
+					);
 				},
 			};
 		};

@@ -19,6 +19,7 @@ import {
 	profileIds,
 	publicIpPath,
 	type Route,
+	referencedLoadBalancerPath,
 	savedProfile,
 	startupModelIds,
 	startupTranscriptToolPath,
@@ -2196,8 +2197,16 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					routeRequests(after, "bravo", namedVirtualSitePath).map(request => request.responseFormat),
 					[undefined, VIRTUAL_SITE_REFERENCES_FORMAT],
 				);
+				await app.wait("locations in Toronto.");
+				const postsBeforeLink = fixture.modelRequests.filter(request => request.method === "POST").length;
+				after = requests.length;
+				click("shared/fixture-reader");
+				await app.wait("Domains: fixture-reader.example.com");
+				assert(view().includes("/inventory get"));
+				assert.equal(routeRequests(after, "bravo", referencedLoadBalancerPath).length, 1);
+				assert.equal(routeRequests(after, "bravo", NAMESPACE_PATH + "/shared").length, 1);
+				assert.equal(fixture.modelRequests.filter(request => request.method === "POST").length, postsBeforeLink);
 				app.send("\x18w");
-				await app.wait("Virtual site: shared/fixture-site");
 
 				after = requests.length;
 				const modelPosts = fixture.modelRequests.filter(request => request.method === "POST").length;

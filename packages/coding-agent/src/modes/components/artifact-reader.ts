@@ -49,13 +49,18 @@ const revealTypes = /(?:\.(?:zip|tar|gz|tgz|7z|rar|exe|app|dmg|pkg|msi|msix|comm
 
 type PreviewLoader = (signal: AbortSignal, publish: (text: string) => void) => Promise<string>;
 
+interface PreviewOptions {
+	format?: "text" | "markdown";
+	actions?: ReadonlyMap<string, () => void>;
+}
+
 type DocumentTarget =
 	| Exclude<ReaderDestination, { kind: "web" }>
 	| {
 			kind: "preview";
 			load: PreviewLoader;
 			controller: AbortController;
-			format: "text" | "markdown";
+			options: PreviewOptions;
 	  };
 type Content =
 	| { kind: "text"; text: string }
@@ -229,6 +234,14 @@ export class ArtifactReader implements Focusable {
 
 	open(href: string, from?: DocumentTarget): boolean {
 		const scope = this.#sync();
+		if (from?.kind === "preview") {
+			const action = from.options.actions?.get(href);
+			if (!action || this.#active?.target !== from || from.controller.signal.aborted) return false;
+			this.#link = this.#hover = undefined;
+			this.options.focus(false);
+			action();
+			return true;
+		}
 		const destination = resolveReaderDestination(href, from?.kind === "file" ? path.dirname(from.path) : scope.cwd);
 		if (!destination) return false;
 		if (destination.kind === "web") {
@@ -266,7 +279,7 @@ export class ArtifactReader implements Focusable {
 		return true;
 	}
 
-	openPreview(id: string, label: string, load: PreviewLoader, format: "text" | "markdown" = "text"): void {
+	openPreview(id: string, label: string, load: PreviewLoader, options: PreviewOptions = {}): void {
 		this.#sync();
 		const key = `preview:${id}`;
 		const existing = this.#tabs.find(tab => tab.key === key);
@@ -274,7 +287,7 @@ export class ArtifactReader implements Focusable {
 			existing ??
 			this.#newTab(
 				key,
-				{ kind: "preview", load, controller: new AbortController(), format },
+				{ kind: "preview", load, controller: new AbortController(), options },
 				safeDocumentText(label),
 			);
 		if (!existing) this.#tabs.push(tab);
@@ -380,11 +393,13 @@ export class ArtifactReader implements Focusable {
 		tab.content = content;
 		if (
 			content.kind === "text" &&
-			((tab.target.kind === "preview" && tab.target.format === "markdown") ||
+			((tab.target.kind === "preview" && tab.target.options.format === "markdown") ||
 				(tab.target.kind === "file" && !tab.target.range && /\.(?:md|markdown|mdown)$/i.test(tab.target.path)))
 		) {
+			const target = tab.target;
 			tab.text = new Markdown(content.text, 0, 0, getMarkdownTheme(), undefined, {
-				interactiveLink: tab.target.kind === "preview" ? () => false : isReaderLink,
+				interactiveLink:
+					target.kind === "preview" ? href => target.options.actions?.has(href) === true : isReaderLink,
 				omitEmptyTableHeaders: true,
 			});
 		}
@@ -640,7 +655,7 @@ export class ArtifactReader implements Focusable {
 		const linkRow = link && link.row - tab.top;
 		if (link && linkRow !== undefined && lines[linkRow] !== undefined) {
 			lines[linkRow] = highlightTranscript(lines[linkRow]!, link.start, link.end, width);
-			paintLinkDestination(lines, linkRow, width, link.href);
+			if (tab.target.kind !== "preview") paintLinkDestination(lines, linkRow, width, link.href);
 		}
 		const footer = this.#search
 			? `Find ${this.#search.render(Math.max(1, width - 18))[0]} ${tab.hits.length ? `${tab.hit + 1}/${tab.hits.length}` : "No matches"}`

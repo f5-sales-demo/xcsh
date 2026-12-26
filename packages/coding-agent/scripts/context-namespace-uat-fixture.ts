@@ -29,6 +29,7 @@ export const modelKey = "fixture-model-key";
 export const publicIpPath = "/api/config/namespaces/system/public_ips";
 export const virtualSitePath = "/api/config/namespaces/shared/virtual_sites/fixture-site";
 export const namedVirtualSitePath = "/api/config/namespaces/demo-app/virtual_sites/example-site";
+export const referencedLoadBalancerPath = "/api/config/namespaces/shared/http_loadbalancers/fixture-reader";
 export const startupTranscriptToolPath = "/api/config/namespaces/default/http_loadbalancers/fixture-web";
 
 export const profileIds = {
@@ -363,6 +364,12 @@ export function namespaceFixture(cert: string, key: string) {
 						referring_objects: [],
 					});
 				}
+				if (path === referencedLoadBalancerPath)
+					return Response.json({
+						metadata: { name: "fixture-reader", namespace: "shared" },
+						system_metadata: { tenant: id },
+						spec: { domains: ["fixture-reader.example.com"] },
+					});
 				if (path === WHOAMI_PATH) return Response.json({});
 				if (options.startupTranscript) {
 					if (path === startupTranscriptToolPath) {

@@ -313,10 +313,15 @@ function configurationRows(value: unknown, path: string, rows: string[][]): void
 	}
 }
 
-function markdownTable(rows: string[][]): string {
+type MarkdownCell = string | { text: string; href: string };
+type ReferenceLink = (kind: string, namespace: string, name: string) => string | undefined;
+
+function markdownTable(rows: MarkdownCell[][]): string {
 	const columns = rows[0] ?? [];
 	const escapeCell = (cell: string) => cell.replace(/\s+/g, " ").replace(/[\\|*\x60_[\]<>~:]/g, "\\$&");
-	const line = (cells: string[]) => "| " + cells.map(escapeCell).join(" | ") + " |";
+	const cellText = (cell: MarkdownCell) =>
+		typeof cell === "string" ? escapeCell(cell) : "[" + escapeCell(cell.text) + "](<" + cell.href + ">)";
+	const line = (cells: MarkdownCell[]) => "| " + cells.map(cellText).join(" | ") + " |";
 	return [line(columns.map(() => "")), line(columns.map(() => "---")), ...rows.map(line)].join("\n");
 }
 
@@ -341,12 +346,16 @@ function referenceRows(
 	tenantId: string | undefined,
 	inventory: PublicIpInventory | undefined,
 	secrets: readonly string[],
+	linkReference?: ReferenceLink,
 ) {
-	const references = new Map<string, string[]>();
+	const references = new Map<string, MarkdownCell[]>();
 	let invalidEntry = false;
 	const add = (kind: string, namespace: string, name: string) => {
 		const type = referenceTypeLabels.get(kind) ?? kind.replaceAll("_", " ");
-		references.set(kind + "/" + namespace + "/" + name, [type, cleanText(namespace + "/" + name, secrets)]);
+		const identity = namespace + "/" + name;
+		const text = cleanText(identity, secrets);
+		const href = text === identity ? linkReference?.(kind, namespace, name) : undefined;
+		references.set(kind + "/" + identity, [type, href ? { text, href } : text]);
 	};
 	for (const candidate of referring) {
 		const ref = apiFields(candidate);
@@ -508,6 +517,7 @@ export class TenantOverview {
 		description: {
 			publish(text: string): void;
 			generate(facts: VirtualSiteDescriptionFacts, signal: AbortSignal): Promise<string | undefined>;
+			linkReference?: ReferenceLink;
 		},
 	): Promise<string> {
 		const bound = AbortSignal.any([this.signal, signal]);
@@ -543,6 +553,7 @@ export class TenantOverview {
 					tenantId,
 					inventory,
 					this.#secrets,
+					description.linkReference,
 				);
 				const sections = sentence ? ["## Description", sentence] : [];
 				sections.push(

@@ -10,6 +10,7 @@ import {
 	type InventoryQuery,
 	InventoryReadError,
 	type InventoryResults,
+	isInventoryObjectName,
 } from "./http-load-balancer-inventory";
 import {
 	ORIGIN_POOL_COLLECTION_PATH,
@@ -219,6 +220,27 @@ export function newConsoleInventoryQuery(route: ConsoleInventoryRoute, namespace
 					? columns
 					: columns.slice(0, 5),
 	};
+}
+
+export function namedInventoryQuery(
+	kind: string,
+	namespace: string,
+	name: string,
+	mode: ConsoleAccess,
+): InventoryQuery | undefined {
+	if (!isNamespaceName(namespace) || !isInventoryObjectName(name)) return;
+	const path = "/api/config/namespaces/{namespace}/" + kind + "s";
+	const route = routes.find(candidate => {
+		const { reader } = candidate;
+		if (!reader?.modes.includes(mode) || !resolveInventoryScope(candidate, namespace).namespace) return false;
+		if (kind === "http_loadbalancer") return reader.kind === "http-load-balancers";
+		return (
+			reader.kind === "collection" &&
+			reader.path === path &&
+			!!inventoryObjectPath(candidate.id, namespace, mode, name)
+		);
+	});
+	if (route) return { ...newConsoleInventoryQuery(route, namespace), namespaceScope: "explicit" };
 }
 
 export function cardColumnLabel(card: InventoryCard, id: string): string {
