@@ -250,7 +250,15 @@ async function runTerminal(
 				{
 					exited: child.exited,
 					rawOutput: () => output,
-					waitForInput: () => eventually(() => Bun.file(runtimeCwdFile).exists(), "the session_start hook"),
+					waitForInput: () =>
+						eventually(async () => {
+							const text = Bun.stripANSI(output);
+							return (
+								(await Bun.file(runtimeCwdFile).exists()) &&
+								text.includes("OpenAI · LiteLLM") &&
+								text.split("\n").some(line => line.trimStart().startsWith("╭─") && line.includes(" idle "))
+							);
+						}, "the session_start hook and idle editor"),
 				},
 			);
 		} finally {

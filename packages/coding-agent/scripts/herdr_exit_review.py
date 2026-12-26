@@ -122,6 +122,17 @@ class Pane:
         """Wait for the current viewport to show the expected text."""
         wait_for(lambda: text in self.view(), 28, f"Missing {text!r} in Herdr")
 
+    def wait_ready(self) -> None:
+        """Wait for the configured provider and idle editor to be visible."""
+
+        def ready() -> bool:
+            view = self.view()
+            return "OpenAI · LiteLLM" in view and any(
+                line.startswith("╭─") and " idle " in line for line in view.splitlines()
+            )
+
+        wait_for(ready, 28, "The idle xcsh editor did not become visible")
+
     def key(self, key: str) -> None:
         """Send one logical key."""
         self.call("send-keys", key)
@@ -142,7 +153,7 @@ class Pane:
         status = f"XCSH_REVIEW_EXIT_{os.getpid()}_{self.sequence}"
         command = "xcsh" + (" " + arguments if arguments else "")
         self.call("run", f'{command}; printf "\\n{status}=%s\\n" "$?"')
-        self.wait(MODELS[1])
+        self.wait_ready()
         if transcript:
             self.wait(transcript)
         time.sleep(0.5)
@@ -557,7 +568,7 @@ def review_custom(
     pane.submit("/logout")
     pane.wait("Disconnect a provider")
     pane.key("esc")
-    pane.wait(MODELS[1])
+    pane.wait_ready()
     require(fixture.credential_providers() == expected, "Escape changed credentials")
     pane.submit("/logout")
     pane.wait("Disconnect a provider")
