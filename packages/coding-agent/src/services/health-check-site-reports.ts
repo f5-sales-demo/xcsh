@@ -114,6 +114,7 @@ export function healthChecksBySite(
 	if (!checks.size || !sites.size) return;
 
 	let listsSites = false;
+	const countsByCheck = new Map<string, Record<string, number>>();
 	const sections = [...checks].sort().map(name => {
 		const groups = new Map<string, { label: string; reason: string; sites: string[] }>();
 		for (const [site, reports] of sites) {
@@ -156,6 +157,7 @@ export function healthChecksBySite(
 					: group.label.toLowerCase();
 			counts.set(label, (counts.get(label) ?? 0) + group.sites.length);
 		}
+		countsByCheck.set(name, Object.fromEntries(counts));
 		const countInRow = uniform && Boolean(settings);
 		const summary = countInRow ? "" : [...counts].map(([label, count]) => `${count} ${label}`).join(" · ");
 		return join([
@@ -178,5 +180,6 @@ export function healthChecksBySite(
 	return {
 		markdown: join([settings ? "#### Health checks by site" : "### Health checks by site", ...sections]),
 		listsSites,
+		countsByCheck,
 	};
 }

@@ -158,7 +158,7 @@ export async function readReportingSiteLocalStatus(
 	checkCurrent: () => void,
 	signal: AbortSignal,
 ) {
-	if (!reportingSites.length) return { overview: "", details: "" };
+	if (!reportingSites.length) return { overview: "", details: "", coverage: undefined };
 	const deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
 	const available = () => {
 		checkCurrent();
@@ -196,7 +196,7 @@ export async function readReportingSiteLocalStatus(
 	}
 	const checked = siteUpdates.size;
 	const unavailable = reportingSites.filter(site => !siteUpdates.has(site)).sort();
-	if (!groups.size && !unavailable.length) return { overview: "", details: "" };
+	if (!groups.size && !unavailable.length) return { overview: "", details: "", coverage: undefined };
 	const conditions = [...groups.values()].sort(compareConditions);
 	const latest = Math.max(0, ...siteUpdates.values());
 	return {
@@ -221,5 +221,15 @@ export async function readReportingSiteLocalStatus(
 			latest ? "Latest update · " + new Date(latest).toISOString() : "",
 		]),
 		details: renderLocalStatusBySite(conditions, siteUpdates),
+		coverage: {
+			reportingSites: reportingSites.length,
+			checkedSites: checked,
+			unavailableSites: unavailable.length,
+			conditionSiteCounts: conditions.map(({ type, result, reports }) => ({
+				condition: type,
+				result,
+				sites: reports.size,
+			})),
+		},
 	};
 }

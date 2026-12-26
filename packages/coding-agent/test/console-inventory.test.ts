@@ -462,6 +462,7 @@ it("renders configured dependencies and retains probe evidence from generated ob
 			}
 		},
 	});
+	let analysisEvidence: unknown;
 	const doc = await readInventoryResourceDocument(
 		client,
 		route,
@@ -470,8 +471,48 @@ it("renders configured dependencies and retains probe evidence from generated ob
 		new Map(),
 		() => {},
 		signal,
-		{ siteSummary: true, console: { mode: "direct", base: "https://example-corp.console.ves.volterra.io" } },
+		{
+			siteSummary: true,
+			console: { mode: "direct", base: "https://example-corp.console.ves.volterra.io" },
+			analyzeHealthCheck: async (report, evidence) => {
+				expect(report).toBe(doc?.markdown ?? "");
+				analysisEvidence = evidence;
+				return "Fixture summary";
+			},
+		},
 	);
+	expect(await doc?.analyze?.(signal)).toBe("Fixture summary");
+	expect(analysisEvidence).toEqual({
+		dependencies: {
+			partial: false,
+			resourceCounts: {
+				"Origin Pools": 2,
+				"HTTP Load Balancers": 4,
+				"TCP Load Balancers": 1,
+				"Service Policies": 1,
+				Routes: 1,
+				"Virtual Hosts": 1,
+			},
+			policyAttachments: [
+				{ loadBalancer: "frontend", policy: "edge-policy", attachment: "selected" },
+				{ loadBalancer: "route-owner", policy: "edge-policy", attachment: "inherited" },
+			],
+			subsetSelections: [
+				{ loadBalancer: "frontend", pool: "pool-a", labels: ["region=west", "tier=blue"] },
+				{ loadBalancer: "tcp-frontend", pool: "pool-a", labels: ["tier=green"] },
+			],
+		},
+		probeReports: { partial: false, siteCounts: { failing: 1, passing: 2 } },
+		localStatusSites: {
+			reportingSites: 3,
+			checkedSites: 2,
+			unavailableSites: 1,
+			conditionSiteCounts: [
+				{ condition: "Operational", result: "Incomplete · VER is not master", sites: 1 },
+				{ condition: "Operational", result: "Installed", sites: 2 },
+			],
+		},
+	});
 	expect(doc?.markdown).toStartWith("## [demo/ready]");
 	expect(doc?.markdown).toContain("### Used by");
 	expect(doc?.markdown).toContain("[pool-a](<https://example-corp.console.ves.volterra.io/");

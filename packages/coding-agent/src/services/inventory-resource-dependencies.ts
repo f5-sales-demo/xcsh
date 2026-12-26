@@ -10,6 +10,7 @@ import {
 import { objectList } from "./health-check-site-reports";
 import { isInventoryObjectName } from "./http-load-balancer-inventory";
 import {
+	type InventoryDependencyPolicy,
 	type InventoryDependencySubset,
 	inventoryDependencyOwner,
 	type InventoryDependencyResource as Resource,
@@ -110,7 +111,9 @@ export async function readInventoryDependencyChain(
 		service_policys: [],
 	};
 	const subsets: InventoryDependencySubset[] = [];
-	if (!roots.origin_pools.length && !roots.clusters.length) return { resources, subsets, incomplete: false };
+	const policyAttachments: InventoryDependencyPolicy[] = [];
+	if (!roots.origin_pools.length && !roots.clusters.length)
+		return { resources, subsets, policyAttachments, incomplete: false };
 
 	const deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
 	let incomplete = false;
@@ -228,7 +231,8 @@ export async function readInventoryDependencyChain(
 		}
 	}
 
-	const policyCandidates: ConfiguredResource[] = [];
+	type PolicyCandidate = { kind: InventoryDependencyPolicy["kind"]; loadBalancer: ConfiguredResource };
+	const policyCandidates: PolicyCandidate[] = [];
 	for (const [collection, kind] of [
 		["http_loadbalancers", "http"],
 		["tcp_loadbalancers", "tcp"],
@@ -275,31 +279,38 @@ export async function readInventoryDependencyChain(
 			);
 		});
 		resources[collection] = matches;
-		policyCandidates.push(...matches);
+		for (const loadBalancer of matches) policyCandidates.push({ kind: collection, loadBalancer });
 	}
 
 	// Resolve only explicitly selected or inherited policies of the verified load balancers.
-	const policyTargets = new Map<string, { namespace: string; name: string; refs: Fields[] }>();
-	const addPolicy = (namespace: string, ref: Fields) => {
-		const location = referenceLocation(ref, namespace, "service_policy", scope);
+	type PolicyReference = PolicyCandidate & Pick<InventoryDependencyPolicy, "attachment"> & { ref: Fields };
+	const policyTargets = new Map<string, { namespace: string; name: string; refs: PolicyReference[] }>();
+	const addPolicy = (candidate: PolicyCandidate, ref: Fields, attachment: PolicyReference["attachment"]) => {
+		const location = referenceLocation(ref, candidate.loadBalancer.namespace, "service_policy", scope);
 		if (!location || !isInventoryObjectName(location.name)) {
 			incomplete = true;
 			return;
 		}
 		const id = key(location);
+		const pending = { ...candidate, attachment, ref };
 		const entry = policyTargets.get(id);
-		if (entry) entry.refs.push(ref);
-		else if (policyTargets.size < namedReadLimit) policyTargets.set(id, { ...location, refs: [ref] });
+		if (entry) entry.refs.push(pending);
+		else if (policyTargets.size < namedReadLimit) policyTargets.set(id, { ...location, refs: [pending] });
 		else incomplete = true;
 	};
-	const inherited = new Set<string>();
-	for (const { namespace, spec } of policyCandidates) {
+	const inherited = new Map<string, PolicyCandidate[]>();
+	for (const candidate of policyCandidates) {
+		const { namespace, spec } = candidate.loadBalancer;
 		const selected = apiFields(spec.active_service_policies);
 		if (selected) {
-			for (const ref of objectList(selected.policies)) addPolicy(namespace, ref);
-		} else if (apiFields(spec.service_policies_from_namespace)) inherited.add(namespace);
+			for (const ref of objectList(selected.policies)) addPolicy(candidate, ref, "selected");
+		} else if (apiFields(spec.service_policies_from_namespace)) {
+			const local = inherited.get(namespace) ?? [];
+			local.push(candidate);
+			inherited.set(namespace, local);
+		}
 	}
-	const inheritedResults = await collect([...inherited], async namespace => {
+	const inheritedResults = await collect([...inherited.keys()], async namespace => {
 		const response = await client.readActiveInventoryServicePolicies(namespace, deadline);
 		const body = apiFields(response.body);
 		if (
@@ -315,18 +326,33 @@ export async function readInventoryDependencyChain(
 		return { namespace, refs: objectList(body.service_policies) };
 	});
 	for (const result of inheritedResults) {
-		if (result) for (const ref of result.refs) addPolicy(result.namespace, ref);
+		if (!result) continue;
+		for (const candidate of inherited.get(result.namespace) ?? []) {
+			for (const ref of result.refs) addPolicy(candidate, ref, "inherited");
+		}
 	}
 	const policies = await collect([...policyTargets.values()], async ({ namespace, name, refs }) => {
 		const response = await client.readInventoryServicePolicy(namespace, name, deadline);
 		const policy = namedInventoryItem(response, { ...scope, namespace }, name);
-		if (!policy || !refs.some(ref => uidMatches(ref, policy.item))) {
-			incomplete = true;
-			return;
-		}
-		return { namespace, name, item: policy.item };
+		const verified = policy ? refs.filter(({ ref }) => uidMatches(ref, policy.item)) : [];
+		incomplete ||= verified.length !== refs.length;
+		if (!policy || !verified.length) return;
+		const resource = { namespace, name, item: policy.item };
+		return {
+			resource,
+			attachments: verified.map(({ kind, loadBalancer, attachment }) => ({
+				kind,
+				loadBalancer,
+				attachment,
+				policy: resource,
+			})),
+		};
 	});
-	resources.service_policys = policies.filter(policy => policy !== undefined);
+	for (const policy of policies) {
+		if (!policy) continue;
+		resources.service_policys.push(policy.resource);
+		policyAttachments.push(...policy.attachments);
+	}
 	available();
-	return { resources, subsets, incomplete };
+	return { resources, subsets, policyAttachments, incomplete };
 }

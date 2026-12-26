@@ -127,7 +127,7 @@ export async function readHealthCheckSiteSummary(
 	}
 	available();
 	partial ||= deadline.aborted;
-	const summary = healthChecksBySite(reports, new Set([check.name]), text, partial)?.markdown;
+	const summary = healthChecksBySite(reports, new Set([check.name]), text, partial);
 	const priorities = new Map<string, number>();
 	for (const { site, stale, checks } of reports) {
 		if (stale || !isInventoryObjectName(site)) continue;
@@ -136,10 +136,11 @@ export async function readHealthCheckSiteSummary(
 	}
 	return {
 		markdown: joinInventorySections([
-			summary ?? "",
+			summary?.markdown ?? "",
 			latest ? "Latest check update · " + new Date(latest).toISOString() : "",
 			partial ? "Partial site coverage. Some probe reports or their sources could not be verified." : "",
 		]),
+		probeReports: { partial, siteCounts: summary?.countsByCheck.get(check.name) ?? {} },
 		sites: [...priorities].sort(([a, left], [b, right]) => left - right || a.localeCompare(b)).map(([site]) => site),
 	};
 }

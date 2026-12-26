@@ -2,6 +2,7 @@ import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-t
 import type { ConsoleContext } from "../internal-urls/console-links";
 import type { InventoryResourceDocument } from "../modes/components/artifact-destination";
 import { type InventorySubject, namedInventoryItem } from "./console-inventory";
+import type { HealthCheckAnalysisEvidence } from "./health-check-analysis";
 import {
 	ENDPOINT_HEALTH_CHECK_ROUTE,
 	HEALTH_CHECK_COLLECTION_PATH,
@@ -45,7 +46,11 @@ export async function readInventoryResourceDocument(
 		site?: string;
 		title?: string;
 		siteSummary?: boolean;
-		analyzeHealthCheck?: (markdown: string, signal: AbortSignal) => Promise<string | undefined>;
+		analyzeHealthCheck?: (
+			markdown: string,
+			evidence: HealthCheckAnalysisEvidence,
+			signal: AbortSignal,
+		) => Promise<string | undefined>;
 	} = {},
 ): Promise<InventoryResourceDocument | undefined> {
 	if (route.reader?.kind !== "collection") return;
@@ -114,7 +119,7 @@ export async function readInventoryResourceDocument(
 			const local =
 				summary && !site
 					? await readReportingSiteLocalStatus(client, name, summary.sites, scope, text, checkCurrent, signal)
-					: { overview: status, details: "" };
+					: { overview: status, details: "", coverage: undefined };
 			return { summary, local };
 		})(),
 		usage && readInventoryDependencyChain(client, scope, usage.resources, usage.namespaces, checkCurrent, signal),
@@ -126,8 +131,9 @@ export async function readInventoryResourceDocument(
 				dependencies?.subsets ?? [],
 				Object.values(usage.incomplete).some(Boolean) || dependencies?.incomplete === true,
 				{ link, text },
+				dependencies?.policyAttachments ?? [],
 			)
-		: "";
+		: undefined;
 	const configuration = inventoryValuesTable([
 		...fields.flatMap(([label, value]) => {
 			const column = inventoryFields.get(label);
@@ -147,7 +153,7 @@ export async function readInventoryResourceDocument(
 		"## " + linkedTitle,
 		...(siteSummary
 			? [
-					usedBy,
+					usedBy?.markdown ?? "",
 					siteReport.local.overview,
 					siteReport.summary?.markdown ?? "",
 					configuration,
@@ -158,6 +164,17 @@ export async function readInventoryResourceDocument(
 	return {
 		markdown,
 		consoleLinks,
-		...(analyzeHealthCheck && { analyze: (signal: AbortSignal) => analyzeHealthCheck(markdown, signal) }),
+		...(analyzeHealthCheck && {
+			analyze: (signal: AbortSignal) =>
+				analyzeHealthCheck(
+					markdown,
+					{
+						dependencies: usedBy?.evidence,
+						probeReports: siteReport.summary?.probeReports,
+						localStatusSites: siteReport.local.coverage,
+					},
+					signal,
+				),
+		}),
 	};
 }

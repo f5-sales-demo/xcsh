@@ -51,7 +51,11 @@ import {
 	isUnchangedConsoleExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
-import { prepareHealthCheckAnalysis, renderHealthCheckAnalysis } from "../services/health-check-analysis";
+import {
+	type HealthCheckAnalysisEvidence,
+	prepareHealthCheckAnalysis,
+	renderHealthCheckAnalysis,
+} from "../services/health-check-analysis";
 import {
 	HEALTH_CHECK_CLASSIFIER_PROMPT,
 	mayClassifyHealthChecks,
@@ -5384,14 +5388,15 @@ export class AgentSession {
 			{
 				console: consoleContext(execution),
 				siteSummary: true,
-				analyzeHealthCheck: (markdown, analysisSignal) =>
-					this.#analyzeHealthCheck(markdown, secrets, checkCurrent, analysisSignal),
+				analyzeHealthCheck: (markdown, evidence, analysisSignal) =>
+					this.#analyzeHealthCheck(markdown, evidence, secrets, checkCurrent, analysisSignal),
 			},
 		);
 	}
 
 	async #analyzeHealthCheck(
 		markdown: string,
+		evidence: HealthCheckAnalysisEvidence,
 		secrets: readonly string[],
 		checkCurrent: () => void,
 		signal: AbortSignal,
@@ -5412,7 +5417,7 @@ export class AgentSession {
 			if (!utility) return "Choose a model family with /model, then reopen the Health Check to generate a summary.";
 			const { model, apiKey, project } = await this.authorizeFamilyRequest(utility);
 			current();
-			const { context, hasDependencies } = prepareHealthCheckAnalysis(markdown);
+			const context = prepareHealthCheckAnalysis(markdown, evidence);
 			const options = {
 				apiKey,
 				project,
@@ -5428,7 +5433,7 @@ export class AgentSession {
 			current();
 			if (response.stopReason !== "stop") return;
 			const output = response.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("");
-			return renderHealthCheckAnalysis(output, secrets, hasDependencies);
+			return renderHealthCheckAnalysis(output, secrets, evidence);
 		});
 	}
 

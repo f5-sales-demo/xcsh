@@ -24,6 +24,21 @@ export type InventoryDependencySubset = {
 	selectors: [key: string, value: string][];
 };
 
+export type InventoryDependencyPolicy = {
+	kind: InventoryDependencySubset["kind"];
+	loadBalancer: InventoryDependencyResource;
+	policy: InventoryDependencyResource;
+	attachment: "selected" | "inherited";
+};
+
+export interface InventoryDependencyEvidence {
+	partial: boolean;
+	resourceCounts: Record<string, number>;
+	singleOriginPool?: string;
+	policyAttachments: { loadBalancer: string; policy: string; attachment: InventoryDependencyPolicy["attachment"] }[];
+	subsetSelections: { loadBalancer: string; pool: string; labels: string[] }[];
+}
+
 type ResourceDocument = Pick<ReturnType<typeof inventoryResourceDocument>, "link" | "text">;
 
 /** XC includes owner_view on generated objects even when the Console catalogs list their resource type. */
@@ -43,6 +58,7 @@ export function renderInventoryDependencies(
 	subsets: readonly InventoryDependencySubset[],
 	incomplete: boolean,
 	{ link, text }: ResourceDocument,
+	policies: readonly InventoryDependencyPolicy[],
 ) {
 	const resourceName = (resource: InventoryDependencyResource) =>
 		resource.namespace === namespace ? resource.name : resource.namespace + "/" + resource.name;
@@ -54,9 +70,17 @@ export function renderInventoryDependencies(
 		);
 
 	const rows: string[][] = [];
+	const evidence: InventoryDependencyEvidence = {
+		partial: incomplete,
+		resourceCounts: {},
+		policyAttachments: [],
+		subsetSelections: [],
+	};
 	for (const kind of Object.keys(kinds) as InventoryDependencyKind[]) {
 		const visible = resources[kind]?.filter(resource => showResource(kind, resource));
 		if (!visible?.length) continue;
+		evidence.resourceCounts[kinds[kind].label] = visible.length;
+		if (kind === "origin_pools" && visible.length === 1) evidence.singleOriginPool = text(resourceName(visible[0]!));
 		const names = visible
 			.sort((a, b) => a.namespace.localeCompare(b.namespace, "en") || a.name.localeCompare(b.name, "en"))
 			.map(resource => resourceLink(kind, resource));
@@ -78,15 +102,35 @@ export function renderInventoryDependencies(
 	}
 	const configuredSubsets = [...selections.keys()].sort().map(id => {
 		const { kind, loadBalancer, pool, selectors } = selections.get(id)!;
-		const labels = selectors.map(([key, value]) => text(key + "=" + value)).filter(Boolean);
+		const labels = selectors.map(([key, value]) => text(key + "=" + value)).filter(label => label !== undefined);
+		const displayLoadBalancer = text(resourceName(loadBalancer));
+		const displayPool = text(resourceName(pool));
+		if (displayLoadBalancer && displayPool)
+			evidence.subsetSelections.push({ loadBalancer: displayLoadBalancer, pool: displayPool, labels });
 		return resourceLink(kind, loadBalancer) + " → " + resourceLink("origin_pools", pool) + " · " + labels.join(", ");
 	});
 	if (configuredSubsets.length) rows.push(["Origin Server Subsets", configuredSubsets.join(" / ")]);
-	return rows.length || incomplete
-		? joinInventorySections([
-				"### Used by",
-				rows.length ? inventoryDocumentTable(undefined, rows) : "",
-				incomplete ? "Partial resource coverage. Some references could not be verified." : "",
-			])
-		: "";
+	const attachments = new Map<string, InventoryDependencyEvidence["policyAttachments"][number]>();
+	for (const { kind, loadBalancer, policy, attachment } of policies) {
+		if (!showResource(kind, loadBalancer) || !showResource("service_policys", policy)) continue;
+		const displayLoadBalancer = text(resourceName(loadBalancer));
+		const displayPolicy = text(resourceName(policy));
+		if (displayLoadBalancer && displayPolicy) {
+			attachments.set(JSON.stringify([kind, displayLoadBalancer, displayPolicy, attachment]), {
+				loadBalancer: displayLoadBalancer,
+				policy: displayPolicy,
+				attachment,
+			});
+		}
+	}
+	evidence.policyAttachments = [...attachments.keys()].sort().map(id => attachments.get(id)!);
+	if (!rows.length && !incomplete) return { markdown: "" };
+	return {
+		markdown: joinInventorySections([
+			"### Used by",
+			rows.length ? inventoryDocumentTable(undefined, rows) : "",
+			incomplete ? "Partial resource coverage. Some references could not be verified." : "",
+		]),
+		evidence,
+	};
 }
