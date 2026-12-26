@@ -8105,9 +8105,9 @@ export class AgentSession {
 			return;
 		const tools = this.getActiveToolNames();
 		const execution = captureContextExecution(this.settings);
-		if (tools.includes("xcsh_tenant_quotas")) {
+		if (tools.includes("xcsh_quotas")) {
 			const quota = admitTenantQuotaIntent(execution, this.sessionManager, question);
-			if (quota) return { name: "xcsh_tenant_quotas", arguments: "query" in quota ? { ...quota.query } : {} };
+			if (quota) return { name: "xcsh_quotas", arguments: "query" in quota ? { ...quota.query } : {} };
 		}
 		const namespace = execution.environment.XCSH_NAMESPACE;
 		if (tools.includes("xcsh_api")) {

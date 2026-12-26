@@ -298,7 +298,7 @@ export function parseTenantQuotaArgs(args: string): TenantQuotaQuery {
 			}
 			default:
 				if (query.key || part.startsWith("-"))
-					throw new Error("Usage: /tenant-quotas [KEY] [--category objects|resources|apis] [--count N]");
+					throw new Error("Usage: /quotas [KEY] [--category objects|resources|apis] [--count N]");
 				query.key = part;
 		}
 	}

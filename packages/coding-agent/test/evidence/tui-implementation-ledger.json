@@ -5703,6 +5703,95 @@
     },
     {
       "surface": {
+        "id": "/quotas",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "command"
+      },
+      "status": "in-progress",
+      "adapter": "Responsive report and counter browser for captured tenant evidence",
+      "reviewPolicy": "Captured quota evidence is read-only. Local CSV and JSON export uses Cancel-first review and revalidates the chosen file before writing.",
+      "states": [
+        "loading",
+        "cancelled",
+        "summary",
+        "expanded-detail",
+        "partial-data",
+        "overview",
+        "details",
+        "search",
+        "sort",
+        "filter",
+        "inspection",
+        "export",
+        "unavailable"
+      ],
+      "tests": [
+        "packages/coding-agent/test/tenant-quotas.test.ts",
+        "packages/f5-core/test/tenant-quotas.test.ts",
+        "test/tenant-quota-report.test.ts",
+        "test/tenant-quotas.test.ts",
+        "test/tenant-quota-transcript.test.ts"
+      ],
+      "persistence": [
+        "The latest query is carried in memory for follow-ups in the same session and tenant.",
+        "Chat evidence remains in the original session journal. Explicit exports use the entire current observation."
+      ],
+      "captures": [
+        "Issue #5966 records signed candidate Herdr observations and live read-only verification."
+      ],
+      "visualVerdicts": [
+        "Compact summary, loading and cancellation at 74 columns, and paged detail at 154 columns on the iMac."
+      ],
+      "fingerprint": null,
+      "notes": [
+        "Managed MacBook smoke stopped before feature acceptance.",
+        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
+      ]
+    },
+    {
+      "surface": {
+        "id": "/quotas <arguments>",
+        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
+        "kind": "typed-arguments",
+        "parent": "/quotas"
+      },
+      "status": "in-progress",
+      "adapter": "Quota intent and read-only transport with /quotas --last for the current conversation",
+      "reviewPolicy": "Captured quota evidence is read-only. Local CSV and JSON export uses Cancel-first review and revalidates the chosen file before writing.",
+      "states": [
+        "loading",
+        "cancelled",
+        "summary",
+        "expanded-detail",
+        "partial-data",
+        "typed-query",
+        "invalid",
+        "reopened-observation"
+      ],
+      "tests": [
+        "packages/coding-agent/test/tenant-quotas.test.ts",
+        "packages/f5-core/test/tenant-quotas.test.ts",
+        "test/tenant-quotas.test.ts",
+        "test/tenant-quota-transcript.test.ts"
+      ],
+      "persistence": [
+        "The latest query is carried in memory for follow-ups in the same session and tenant.",
+        "Chat evidence remains in the original session journal. Explicit exports use the entire current observation."
+      ],
+      "captures": [
+        "Issue #5966 records signed candidate Herdr observations and live read-only verification."
+      ],
+      "visualVerdicts": [
+        "Compact summary, loading and cancellation at 74 columns, and paged detail at 154 columns on the iMac."
+      ],
+      "fingerprint": null,
+      "notes": [
+        "Managed MacBook smoke stopped before feature acceptance.",
+        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
+      ]
+    },
+    {
+      "surface": {
         "id": "/recap",
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
@@ -6973,95 +7062,6 @@
       "fingerprint": null,
       "notes": [
         "Unverified. Source discovery is not implementation or acceptance evidence."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/tenant-quotas",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "command"
-      },
-      "status": "in-progress",
-      "adapter": "Responsive report and counter browser for captured tenant evidence",
-      "reviewPolicy": "Captured quota evidence is read-only. Local CSV and JSON export uses Cancel-first review and revalidates the chosen file before writing.",
-      "states": [
-        "loading",
-        "cancelled",
-        "summary",
-        "expanded-detail",
-        "partial-data",
-        "overview",
-        "details",
-        "search",
-        "sort",
-        "filter",
-        "inspection",
-        "export",
-        "unavailable"
-      ],
-      "tests": [
-        "packages/coding-agent/test/tenant-quotas.test.ts",
-        "packages/f5-core/test/tenant-quotas.test.ts",
-        "test/tenant-quota-report.test.ts",
-        "test/tenant-quotas.test.ts",
-        "test/tenant-quota-transcript.test.ts"
-      ],
-      "persistence": [
-        "The latest query is carried in memory for follow-ups in the same session and tenant.",
-        "Chat evidence remains in the original session journal. Explicit exports use the entire current observation."
-      ],
-      "captures": [
-        "Issue #5966 records signed candidate Herdr observations and live read-only verification."
-      ],
-      "visualVerdicts": [
-        "Compact summary, loading and cancellation at 74 columns, and paged detail at 154 columns on the iMac."
-      ],
-      "fingerprint": null,
-      "notes": [
-        "Managed MacBook smoke stopped before feature acceptance.",
-        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
-      ]
-    },
-    {
-      "surface": {
-        "id": "/tenant-quotas <arguments>",
-        "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
-        "kind": "typed-arguments",
-        "parent": "/tenant-quotas"
-      },
-      "status": "in-progress",
-      "adapter": "Quota intent and read-only transport with /tenant-quotas --last for the current conversation",
-      "reviewPolicy": "Captured quota evidence is read-only. Local CSV and JSON export uses Cancel-first review and revalidates the chosen file before writing.",
-      "states": [
-        "loading",
-        "cancelled",
-        "summary",
-        "expanded-detail",
-        "partial-data",
-        "typed-query",
-        "invalid",
-        "reopened-observation"
-      ],
-      "tests": [
-        "packages/coding-agent/test/tenant-quotas.test.ts",
-        "packages/f5-core/test/tenant-quotas.test.ts",
-        "test/tenant-quotas.test.ts",
-        "test/tenant-quota-transcript.test.ts"
-      ],
-      "persistence": [
-        "The latest query is carried in memory for follow-ups in the same session and tenant.",
-        "Chat evidence remains in the original session journal. Explicit exports use the entire current observation."
-      ],
-      "captures": [
-        "Issue #5966 records signed candidate Herdr observations and live read-only verification."
-      ],
-      "visualVerdicts": [
-        "Compact summary, loading and cancellation at 74 columns, and paged detail at 154 columns on the iMac."
-      ],
-      "fingerprint": null,
-      "notes": [
-        "Managed MacBook smoke stopped before feature acceptance.",
-        "Current implementation and candidate acceptance are tracked in #6075. Earlier capture evidence applies to the source it identifies."
       ]
     },
     {

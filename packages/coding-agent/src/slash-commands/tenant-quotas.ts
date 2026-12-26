@@ -48,12 +48,7 @@ function lastChatReport(ctx: InteractiveModeContext): TenantQuotaReport | undefi
 	for (const entry of ctx.sessionManager.getBranch().toReversed()) {
 		if (entry.type !== "message") continue;
 		const message = entry.message;
-		if (
-			message.role === "toolResult" &&
-			message.toolName === "xcsh_tenant_quotas" &&
-			!message.isError &&
-			message.details
-		)
+		if (message.role === "toolResult" && message.toolName === "xcsh_quotas" && !message.isError && message.details)
 			return message.details as TenantQuotaReport;
 	}
 }

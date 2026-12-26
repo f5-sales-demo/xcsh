@@ -37,10 +37,10 @@ const schema = Type.Object(
 type QuotaToolResult = AgentToolResult<TenantQuotaReport | undefined> & { isError?: boolean };
 
 export class XcshTenantQuotasTool implements AgentTool<typeof schema> {
-	readonly name = "xcsh_tenant_quotas";
+	readonly name = "xcsh_quotas";
 	readonly label = "Tenant quotas";
 	readonly description =
-		"F5 quota by exact key. Use count for one capacity check or checks for several object keys and counts. Follow up after /tenant-quotas or chat. Use inventoryNamespace on request.";
+		"F5 quota by exact key. Use count for one capacity check or checks for several object keys and counts. Follow up after /quotas or chat. Use inventoryNamespace on request.";
 	readonly parameters = schema;
 	readonly strict = false;
 	readonly concurrency = "exclusive";

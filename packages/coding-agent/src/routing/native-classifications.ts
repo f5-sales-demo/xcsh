@@ -118,7 +118,7 @@ export const nativeClassifications: Readonly<Record<string, readonly [string, ..
 		"pending validation",
 		"DNS validation challenges",
 	],
-	xcsh_tenant_quotas: [
+	xcsh_quotas: [
 		"read XC tenant quota limits and usage",
 		"tenant quotas",
 		"quota usage",

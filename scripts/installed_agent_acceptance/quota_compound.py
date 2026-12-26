@@ -170,7 +170,7 @@ def compound_turn(
         "user": prompt,
         "action": {
             "fixture": fixture,
-            "tenant": "alpha",
+            "tenant": "example-alpha",
             "namespace": "demo",
             "query": query,
         },
