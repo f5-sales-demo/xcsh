@@ -1,5 +1,8 @@
+export const docsCitationDirective =
+	/^\s*(?:please\s+)?cite (?:the )?(?:(?:pinned|published|official|provider|product|F5)\s+)*(?:sources?|docs?|documentation|references?)[.!?]?\s*$/i;
+
 const question =
-	/^\s*(?:(?:can|could|would) you\s+|please\s+)?(?:what|which|where|when|why|how|does|is|are|explain|describe|compare|find|show|read|summarize|look up|tell me)\b/i;
+	/^\s*(?:(?:can|could|would) you\s+|please\s+)?(?:also\s+)?(?:what|which|where|when|why|how|does|is|are|explain|describe|compare|find|show|read|summarize|look up|tell me)\b/i;
 const documentation = /\b(?:docs?|documentation|guide|walkthrough|reference|documented|write-up|published example)\b/i;
 const subject =
 	/\b(?:F5(?: XC| Distributed Cloud)?|xcsh|Canada topology|Canadian traffic path|Terraform|HCL|provider schema|sales demo|Regional Edges?|Client-Side Defense|CDN simulator|origin server)\b/i;
@@ -14,7 +17,7 @@ export function isDocsQuestion(text: string): boolean {
 	return (
 		subject.test(prose) &&
 		(documentation.test(prose) ||
-			/^(?:\s*(?:explain|how|what|which|where|when|why|does|is|are|tell me|compare)\b)/i.test(prose))
+			/^(?:\s*(?:also\s+)?(?:explain|how|what|which|where|when|why|does|is|are|tell me|compare)\b)/i.test(prose))
 	);
 }
 
@@ -25,4 +28,11 @@ export function isDocsFollowup(text: string): boolean {
 			text,
 		)
 	);
+}
+
+/** Reported speech alone does not request a lookup. */
+export function isReportedDocsRequest(text: string): boolean {
+	const quote =
+		/^\s*(?:the user|someone|they)\s+(?:wrote|said|asked)\s*:?[ \t]*(?:"([^"]+)"|“([^”]+)”)\s*[.!?]?\s*$/i.exec(text);
+	return !!quote && isDocsQuestion(quote[1] ?? quote[2]);
 }

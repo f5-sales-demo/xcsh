@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import { getXCSHConfigDir } from "@f5-sales-demo/pi-utils";
 import type { InternalResource } from "../internal-urls/types";
+import { docsCitationDirective } from "../routing/docs-intent";
 import { type DocsPassage, DocsPortal, type PortalResult } from "./docs-portal";
 
 export const DOCS_TOOL_NAME = "xcsh_docs";
@@ -31,7 +32,7 @@ const RELEASE_PREFIX = `${TERRAFORM_ROOT}release/`;
 
 interface DocsOptions {
 	fetchEnabled: boolean;
-	portalAllowed?: boolean;
+	releaseAllowed?: boolean;
 	signal?: AbortSignal;
 	resolve: (uri: string) => Promise<InternalResource>;
 }
@@ -67,6 +68,7 @@ const localeNames: Record<string, string> = {
 	arabic: "ar",
 	chinese: "zh-cn",
 	french: "fr",
+	français: "fr",
 	german: "de",
 	hindi: "hi",
 	italian: "it",
@@ -79,14 +81,19 @@ const localeNames: Record<string, string> = {
 	"simplified chinese": "zh-cn",
 };
 
-function requestedLocale(query: string): string | undefined {
+export function requestedDocsLocale(query: string): string | undefined {
+	const explicit = [...query.matchAll(/\blocale[=:]\s*([a-z]+(?:-[a-z]{2})?)\b/gi)].at(-1)?.[1];
+	if (explicit) {
+		const code = explicit.toLowerCase();
+		return Object.hasOwn(localeNames, code) ? localeNames[code] : code;
+	}
 	for (const match of query.matchAll(
-		/\b(?:in|locale[=:])\s*(traditional chinese|simplified chinese|[a-z]+(?:-[a-z]{2})?)\b/gi,
+		/\b(?:in|en)\s+(traditional chinese|simplified chinese|[\p{L}]+(?:-[a-z]{2})?)\b/giu,
 	)) {
 		const language = match[1].toLowerCase();
 		if (language === "en" || language === "english") return "en";
-		if (localeNames[language]) return localeNames[language];
-		if (Object.values(localeNames).includes(language) || match[0].startsWith("locale")) return language;
+		if (Object.hasOwn(localeNames, language)) return localeNames[language];
+		if (Object.values(localeNames).includes(language)) return language;
 	}
 }
 
@@ -129,18 +136,9 @@ export async function retrieveDocs({ query, source }: DocsRequest, options: Docs
 	options.signal?.throwIfAborted();
 	source ??= query ? chooseDocsSource(query) : "portal";
 	if (source === "portal") {
-		if (options.portalAllowed === false) {
-			return {
-				source,
-				status: "disabled",
-				passages: [],
-				requests: 0,
-				gaps: ["Public documentation retrieval is unavailable in the active tenant workspace."],
-			};
-		}
 		return portal.retrieve({
-			query,
-			locale: requestedLocale(query),
+			query: query.replace(/\s+locale:[a-z-]+$/i, ""),
+			locale: requestedDocsLocale(query),
 			signal: options.signal,
 			fetchEnabled: options.fetchEnabled,
 		});
@@ -150,9 +148,17 @@ export async function retrieveDocs({ query, source }: DocsRequest, options: Docs
 	if (
 		source === "terraform" &&
 		query.startsWith(RELEASE_PREFIX) &&
-		(!options.fetchEnabled || options.portalAllowed === false)
+		(!options.fetchEnabled || options.releaseAllowed === false)
 	) {
-		return { ...result, status: "disabled", gaps: ["Release documentation requires fetch.enabled."] };
+		return {
+			...result,
+			status: "disabled",
+			gaps: [
+				options.releaseAllowed === false
+					? "Release documentation is unavailable in the active tenant workspace."
+					: "Release documentation requires fetch.enabled.",
+			],
+		};
 	}
 	if (!query)
 		return { ...result, status: "unavailable", gaps: ["Enter a question or a canonical documentation URI."] };
@@ -163,14 +169,16 @@ export async function retrieveDocs({ query, source }: DocsRequest, options: Docs
 			if (query.startsWith(RELEASE_PREFIX)) result.status = "live";
 		} else {
 			const lookup = new URL(prefix);
-			lookup.searchParams.set("search", query);
+			const suffix = /(?<=[.!?])\s+([^.!?]+[.!?]?)$/.exec(query);
+			const subject = suffix && docsCitationDirective.test(suffix[1]) ? query.slice(0, suffix.index) : query;
+			lookup.searchParams.set("search", subject);
 			lookup.searchParams.set("limit", source === "f5" ? "3" : "4");
 			if (source === "f5") {
 				const domain = query.match(
 					/\b(?:docs\.cloud\.f5\.com|community\.f5\.com|my\.f5\.com|www\.f5\.com)\b/i,
 				)?.[0];
 				if (domain) lookup.searchParams.set("source", domain.toLowerCase().replaceAll(".", "-"));
-				const language = requestedLocale(query);
+				const language = requestedDocsLocale(query);
 				if (language) lookup.searchParams.set("language", language);
 			}
 			const search = (await options.resolve(lookup.href)).content;

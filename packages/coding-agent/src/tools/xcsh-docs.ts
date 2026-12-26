@@ -47,7 +47,7 @@ export class XcshDocsTool implements AgentTool<typeof schema, DocsResult> {
 	async execute(_id: string, request: Static<typeof schema>, signal?: AbortSignal) {
 		const result = await retrieveDocs(request, {
 			fetchEnabled: this.session.settings.get("fetch.enabled"),
-			portalAllowed: !this.session.resolveTenantReadPath,
+			releaseAllowed: !this.session.resolveTenantReadPath,
 			signal,
 			resolve: uri => {
 				if (!this.session.internalRouter) throw new Error("Bundled documentation is unavailable in this session.");

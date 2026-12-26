@@ -116,6 +116,7 @@ function words(text: string): string[] {
 	)
 		.filter(word => word.length >= 2 && !STOP_WORDS.has(word))
 		.map(word => (word.length > 4 ? word.replace(/(?:ies|s)$/, suffix => (suffix === "ies" ? "y" : "")) : word))
+		.map(word => (word === "canadian" ? "canada" : word))
 		.filter(word => !STOP_WORDS.has(word));
 }
 
@@ -140,14 +141,18 @@ function ranked(links: FeedLink[], terms: string[]) {
 				4 * overlap(terms, link.title) +
 				3 * overlap(terms, link.description) +
 				overlap(terms, new URL(link.url).pathname.replace(/llms|txt/g, "")) -
-				(link.url.endsWith("/index.txt") ? 3 : 0),
+				(link.url.endsWith("/index.txt") ? 3 : 0) -
+				(/\b(?:verification|test sequence|troubleshooting)\b/i.test(link.title) &&
+				!terms.some(term => /^(?:verify|verification|test|check|validate|troubleshoot|diagnose)$/.test(term))
+					? 7
+					: 0),
 		}))
 		.sort((a, b) => b.score - a.score);
 }
 
 function selectProjects(projects: FeedLink[], query: string, terms: string[]): FeedLink[] {
 	const matches = ranked(projects, terms).filter(match => match.score > 1);
-	const prose = normalized(query);
+	const prose = normalized(query).replace(/\bcanadian\b/g, "canada");
 	const named = matches.filter(({ link }) => {
 		const slug = new URL(link.url).pathname.split("/")[1];
 		return [normalized(link.title), normalized(slug === "llms.txt" ? "" : slug)].some(
@@ -162,6 +167,8 @@ function selectProjects(projects: FeedLink[], query: string, terms: string[]): F
 
 function passages(content: string, url: string, terms: string[], overview: boolean): DocsPassage[] {
 	const title = /^#\s+(.+)/m.exec(content)?.[1] ?? "Published documentation";
+	const titleTerms = new Set(words(title));
+	const exactTitle = terms.length > 1 && terms.every(term => titleTerms.has(term));
 	const candidates = content
 		.split(/\r?\n\s*\r?\n/)
 		.map(text => text.trim())
@@ -170,10 +177,10 @@ function passages(content: string, url: string, terms: string[], overview: boole
 			const excerpt = text.length <= 2400 ? text : text.slice(0, 2400).replace(/\s+\S*$/, "");
 			return { text: excerpt, score: overlap(terms, excerpt) };
 		})
-		.filter(candidate => candidate.score > 0)
+		.filter(candidate => candidate.score > 0 || exactTitle)
 		.sort((a, b) => b.score - a.score);
 	const chosen = candidates.slice(0, 3);
-	const evidenceTerms = Math.min(overview ? 1 : 3, terms.length);
+	const evidenceTerms = exactTitle ? 0 : Math.min(overview ? 1 : 3, terms.length);
 	if (!chosen.length || overlap(terms, chosen.map(candidate => candidate.text).join(" ")) < evidenceTerms) return [];
 	return chosen.map(({ text }) => ({ title, text, citation: url, readUri: url }));
 }
@@ -433,7 +440,8 @@ export class DocsPortal {
 		}
 		const projects = directory(root.content);
 		if (!query?.trim()) return result(status, [], projects);
-		const terms = [...new Set(words(query))];
+		const terminology = query.replace(/\bclient access\b/gi, "client access source authorization");
+		const terms = [...new Set(words(terminology))];
 		const selected = selectProjects(projects, query, terms);
 		if (!selected.length)
 			walk.gaps.push("No project could be selected from the portal directory. Specify the project or demo.");

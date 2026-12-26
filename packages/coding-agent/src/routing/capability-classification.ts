@@ -1,4 +1,5 @@
-import { isDocsFollowup, isDocsQuestion } from "./docs-intent";
+import { prepareApplicationInventoryRead } from "../services/xcsh-api-paths";
+import { docsCitationDirective, isDocsFollowup, isDocsQuestion } from "./docs-intent";
 
 export type CapabilityReference = { kind: "tool" | "command" | "skill" | "integration"; name: string };
 
@@ -44,8 +45,6 @@ const definition = /^\s*(?:what (?:is|are)|what['’]s)\b/i;
 const present =
 	/\b(?:my|our|current(?:ly)?|this|these|here|right now|today|workspace|selected|open|running|status|state|the contents of)\b/i;
 const instructional = /\b(?:how to|instructions (?:for|to)|example of how|show me (?:a|the) command|sample command)\b/i;
-const citationDirective =
-	/^\s*(?:please\s+)?cite (?:the )?(?:(?:pinned|published|official|provider|product)\s+)*(?:sources?|docs?|documentation|references?)[.!?]?\s*$/i;
 const negativeStart =
 	/^\s*(?:please\s+)?(?:no\b|never\b|do not\b|don['’]t\b|avoid\b|skip\b|without\b|(?:i|we) (?:do not|don['’]t) (?:need|want)\b)/i;
 const separators = new RegExp(
@@ -148,7 +147,7 @@ export function analyzeCapabilityRequest(question: string, docsContext = false):
 		const start = offset + segment.length - segment.trimStart().length;
 		const text = segment.trim();
 		offset = boundary.index + boundary[0].length;
-		if (negativeStart.test(text) || citationDirective.test(text)) continue;
+		if (negativeStart.test(text) || docsCitationDirective.test(text)) continue;
 		const constraints = [...text.matchAll(localConstraint)].map(match => ({
 			start: start + match.index,
 			end: start + match.index + match[0].length,
@@ -422,10 +421,14 @@ const arithmeticOperators: Record<string, string> = {
 
 export function prepareCapabilityNativeCall(
 	selection: CapabilitySelection,
-): { name: "read" | "calc" | "xcsh_docs"; arguments: Record<string, unknown> } | undefined {
+): { name: "read" | "calc" | "xcsh_docs" | "xcsh_api"; arguments: Record<string, unknown> } | undefined {
 	const { candidate, clause } = selection;
 	const text = clause.positive;
 	if (clause.constraints.some(constraint => /\b(?:tools?|tool calls?)\b/i.test(constraint.text))) return;
+	if (candidate.nativeTool === "xcsh_api") {
+		const inventory = prepareApplicationInventoryRead(text);
+		return inventory && { name: "xcsh_api", arguments: inventory };
+	}
 	if (candidate.nativeTool === "xcsh_docs" && clause.documentation !== "follow-up") {
 		if (Buffer.byteLength(text) > 512) return;
 		return { name: "xcsh_docs", arguments: { query: text } };

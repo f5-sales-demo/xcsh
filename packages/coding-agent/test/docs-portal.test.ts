@@ -190,3 +190,29 @@ test("reads provider content leaves with leading Markdown comments", async () =>
 	expect(result.passages[0]).toMatchObject({ readUri: canonicalLeaf, citation: page, text: paragraph });
 	expect(result.gaps).toEqual([]);
 });
+
+test("selects the Canada project and explanatory page for traffic and access paraphrases", async () => {
+	const { portal, entries, requests } = fixture();
+	entries.set(
+		PORTAL_ROOT,
+		new Response(
+			"# Portal\n\n## Demo projects\n\n- [Origin server](/origin-server/llms.txt): Origin placement and routes\n" +
+				"- [Canada topology](/canada/llms.txt): Canadian origins and access",
+		),
+	);
+	entries.set(
+		contents,
+		new Response(
+			"# Canada overview\n\n## Contents\n" +
+				"- [Verification overview](/canada/_llms-txt/en/verify.txt): Check origin placement, source authorization and client access\n" +
+				"- [Canadian traffic path](/canada/_llms-txt/en/use-case.txt): Canadian origin placement, Regional Edge advertisement and source authorization",
+		),
+	);
+	const result = await portal.retrieve({
+		query: "How does the Canada topology separate origin placement and client access?",
+	});
+	expect(result.passages[0]?.citation).toBe(page);
+	expect(requests.some(request => request.url.includes("/verify.txt"))).toBe(false);
+	const paraphrase = await portal.retrieve({ query: "Explain the Canadian traffic path." });
+	expect(paraphrase.passages[0]?.citation).toBe(page);
+});

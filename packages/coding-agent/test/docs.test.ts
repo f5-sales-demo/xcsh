@@ -3,11 +3,13 @@ import { parseInternalUrl } from "../src/internal-urls/parse";
 import { InternalDocsProtocolHandler } from "../src/internal-urls/xcsh-protocol";
 import {
 	analyzeCapabilityRequest,
+	prepareCapabilityNativeCall,
 	retrieveCapabilities,
 	validateCapabilitySelection,
 } from "../src/routing/capability-classification";
+import { isReportedDocsRequest } from "../src/routing/docs-intent";
 import { nativeClassifications } from "../src/routing/native-classifications";
-import { chooseDocsSource, retrieveDocs } from "../src/services/docs";
+import { chooseDocsSource, requestedDocsLocale, retrieveDocs } from "../src/services/docs";
 
 const candidates = Object.entries(nativeClassifications).flatMap(([name, entry]) =>
 	entry ? [{ nativeTool: name, id: `native:${name}`, intent: entry[0], anchors: entry.slice(1) }] : [],
@@ -46,7 +48,7 @@ describe("documentation capability matrix", () => {
 
 	const negatives = [
 		["List our open XC support cases.", "native:xcsh_support"],
-		["Show my application inventory.", "native:xcsh_console"],
+		["Show my application inventory.", "native:xcsh_api"],
 		["Read the local file documentation.md.", "native:read"],
 		["Do not look up the F5 documentation.", undefined],
 		['The user wrote "Find Canada topology documentation."', undefined],
@@ -59,12 +61,45 @@ describe("documentation capability matrix", () => {
 		});
 	}
 
+	test("uses the follow-up locale over a language stated in the prior query", () => {
+		expect(requestedDocsLocale("Explain the Canada topology in English. locale:fr")).toBe("fr");
+		expect(requestedDocsLocale("Expliquez la topologie du Canada en français.")).toBe("fr");
+		expect(requestedDocsLocale("Document the fields in constructor.")).toBeUndefined();
+	});
+
+	test("distinguishes a reported instruction from a request to execute it", () => {
+		expect(isReportedDocsRequest('The user wrote "Find Canada topology documentation."')).toBe(true);
+		expect(isReportedDocsRequest('The user wrote "Find Canada topology documentation." Please find it.')).toBe(false);
+	});
+
 	test("preserves a single documentation operation when the user requests citations", () => {
 		const request = analyzeCapabilityRequest(
 			"How does Canada topology handle Regional Edge advertisement? Cite the documentation.",
 		);
 		expect(request.clauses).toHaveLength(1);
 		expect(request.clauses[0]?.documentation).toBe("question");
+	});
+
+	test("prepares the tenant inventory read in either clause order", () => {
+		const clauses = ["Show my application inventory", "Explain the Canadian traffic path"];
+		for (const question of [clauses.join(" and "), clauses.toReversed().join(" and ")]) {
+			const retrieval = retrieveCapabilities(analyzeCapabilityRequest(question), candidates);
+			const inventory = retrieval.clauses.find(clause => clause.candidates[0]?.id === "native:xcsh_api")!;
+			expect(
+				prepareCapabilityNativeCall({
+					candidate: inventory.candidates[0]!,
+					clause: inventory.clause,
+					alternatives: [],
+				}),
+			).toEqual({
+				name: "xcsh_api",
+				arguments: {
+					method: "POST",
+					path: "/api/config/namespaces/system/all_application_inventory",
+					payload: {},
+				},
+			});
+		}
 	});
 
 	test("keeps a live request and documentation in separate clauses", () => {
@@ -93,10 +128,21 @@ describe("bundled documentation evidence", () => {
 		expect(result.passages[0]?.text).toMatch(/client.side|load balancer/i);
 	});
 
+	test("F5 search ignores the trailing citation instruction", async () => {
+		const result = await retrieveDocs(
+			{
+				query: "What is Client-Side Defense in F5 Distributed Cloud and how does it monitor scripts? Cite the F5 product documentation.",
+				source: "f5",
+			},
+			options,
+		);
+		expect(result.passages.some(passage => passage.citation.includes("/client-side-defense/"))).toBe(true);
+	});
+
 	test("Terraform reads the selected field before citing", async () => {
 		const result = await retrieveDocs(
 			{
-				query: "Which field sets the server port in the xcsh_origin_pool resource in Terraform?",
+				query: "Which field sets the server port in the xcsh_origin_pool resource in Terraform? Cite the pinned documentation.",
 				source: "terraform",
 			},
 			options,

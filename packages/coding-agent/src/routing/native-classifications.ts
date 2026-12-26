@@ -91,6 +91,7 @@ export const nativeClassifications: Readonly<Record<string, readonly [string, ..
 		"origin pool",
 		"XC origin pool",
 		"XC configuration",
+		"application inventory",
 	],
 	xcsh_iam: [
 		"read F5 XC identity and access inventory",
@@ -100,12 +101,7 @@ export const nativeClassifications: Readonly<Record<string, readonly [string, ..
 		"XC users",
 		"role assignments",
 	],
-	xcsh_console: [
-		"inspect the F5 Distributed Cloud Console",
-		"XC Console",
-		"application inventory",
-		"Console applications",
-	],
+	xcsh_console: ["inspect the F5 Distributed Cloud Console", "XC Console", "Console applications"],
 	xcsh_docs: [
 		"retrieve documentation evidence and citations for project and sales demo pages, general F5 products, or pinned Terraform provider schema",
 		"documentation",
