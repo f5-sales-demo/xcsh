@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { CONTEXT_HANDOFF_ENV, serializeContextHandoff } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { liteLLMGateway } from "../src/config/litellm-audit";
-import { TENANT_SETTINGS_PATH } from "../src/services/tenant-overview-paths";
+import { TENANT_SETTINGS_PATH, VIRTUAL_SITE_REFERENCES_FORMAT } from "../src/services/tenant-overview-paths";
 import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
 import type { ContextChangeEntry, FileEntry, SessionHeader } from "../src/session/session-manager";
@@ -2078,12 +2078,14 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				after = requests.length;
 				const modelStart = fixture.modelRequests.length;
 				const descriptionGate = Promise.withResolvers<void>();
+				const referencesGate = Promise.withResolvers<void>();
 				options.virtualSiteDescriptionGate = descriptionGate.promise;
+				options.virtualSiteReferencesGate = referencesGate.promise;
 				try {
 					app.send("\x1b[108;4u", enter);
 					await app.wait(
 						"sidebar tables",
-						frame => frame.includes("Referenced by") && frame.includes("fixture-reader"),
+						frame => frame.includes("Looking up direct references") && frame.includes("shared/fixture-ip"),
 					);
 					const sidebar = view();
 					assert(/(?:[┌+][─┬+-]+[┐+]) *\n[│|] site type +[│|] +REGIONAL_EDGE/.test(sidebar));
@@ -2094,7 +2096,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					assert(sidebar.indexOf("Referenced by") < sidebar.indexOf("Metadata"));
 					assert(sidebar.includes("shared/fixture-ip"));
 					assert.equal(sidebar.split("shared/fixture-ip").length - 1, 1);
-					assert(!sidebar.includes("wrong-route"));
+					assert(!sidebar.includes("fixture-reader"));
 					assert(!sidebar.includes("fixture-private-value"));
 					assert(
 						sidebar
@@ -2111,6 +2113,19 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 						regionalLocations: ["ves-io-toronto"],
 						hasOtherSelectors: true,
 					});
+					referencesGate.resolve();
+					await app.wait(
+						"direct references",
+						frame => frame.includes("shared/fixture-reader") && frame.includes("shared/fixture-pool"),
+					);
+					const references = view();
+					assert(references.includes("Origin pool"));
+					assert.equal(references.split("shared/fixture-ip").length - 1, 1);
+					assert(!references.includes("wrong-route"));
+					assert.deepEqual(
+						routeRequests(after, "bravo", virtualSitePath).map(request => request.responseFormat),
+						[undefined, VIRTUAL_SITE_REFERENCES_FORMAT],
+					);
 					descriptionGate.resolve();
 					await app.wait("generated site description", frame =>
 						frame
@@ -2121,9 +2136,31 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				} finally {
 					descriptionGate.resolve();
 					options.virtualSiteDescriptionGate = undefined;
+					referencesGate.resolve();
+					options.virtualSiteReferencesGate = undefined;
 				}
-				assert.equal(routeRequests(after, "bravo", virtualSitePath).length, 1);
 				app.send("\x18w");
+				await app.wait("Virtual site: shared/fixture-site");
+				options.denyVirtualSiteReferences = true;
+				try {
+					after = requests.length;
+					click("shared/fixture-site");
+					await app.wait(
+						"denied direct reference lookup",
+						frame =>
+							frame.includes("XC direct reference lookup") &&
+							frame.includes("Access denied") &&
+							frame.includes("shared/fixture-ip"),
+					);
+					assert(!view().includes("shared/fixture-pool"));
+					assert.deepEqual(
+						routeRequests(after, "bravo", virtualSitePath).map(request => request.responseFormat),
+						[undefined, VIRTUAL_SITE_REFERENCES_FORMAT],
+					);
+				} finally {
+					options.denyVirtualSiteReferences = false;
+					app.send("\x18w");
+				}
 				await app.wait("Virtual site: shared/fixture-site");
 				options.denyVirtualSite = true;
 				try {

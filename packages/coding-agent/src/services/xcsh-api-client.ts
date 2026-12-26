@@ -10,6 +10,7 @@ import {
 	TENANT_LOGO_PATH,
 	TENANT_SETTINGS_PATH,
 	TENANT_SUPPORT_ACCESS_PATH,
+	VIRTUAL_SITE_REFERENCES_FORMAT,
 } from "./tenant-overview-paths";
 import { WHOAMI_PATH } from "./xcsh-api-paths";
 import { assertDelegatedRequest, type DelegatedTenant, isManagedTenantId } from "./xcsh-delegated-access";
@@ -113,7 +114,7 @@ export class XCSHApiClient {
 		body: unknown,
 		signal?: AbortSignal,
 	): Promise<{ status: number; body: unknown; invalidBody?: boolean }> {
-		const namespace = "[a-z][a-z0-9-]*";
+		const namespace = /[a-z][a-z0-9-]*/.source;
 		const collection = "(?:http_loadbalancers|app_firewalls|sites)";
 		const config = new RegExp(`^/api/config/namespaces/${namespace}/${collection}(?:/[a-z0-9][a-z0-9_.-]{0,62})?$`);
 		const events = new RegExp(`^/api/data/namespaces/${namespace}/app_security/events$`);
@@ -211,18 +212,12 @@ export class XCSHApiClient {
 		);
 	}
 
-	readTenantVirtualSite(namespace: string, name: string, signal: AbortSignal) {
+	readTenantVirtualSite(namespace: string, name: string, signal: AbortSignal, format?: "references") {
 		if (!isNamespaceName(namespace) || !isInventoryObjectName(name))
 			throw new Error("An exact virtual site namespace and name are required.");
-		return this.#jsonOnce(
-			`/api/config/namespaces/${namespace}/virtual_sites/${name}`,
-			"GET",
-			undefined,
-			signal,
-			1024 * 1024,
-			this.#timeoutMs,
-			crypto.randomUUID(),
-		);
+		const path = `/api/config/namespaces/${namespace}/virtual_sites/${name}`;
+		const query = format ? "?response_format=" + VIRTUAL_SITE_REFERENCES_FORMAT : "";
+		return this.#jsonOnce(path + query, "GET", undefined, signal, 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
 	}
 
 	/** Read the crosswalk-attested named object for this collection and access mode. */

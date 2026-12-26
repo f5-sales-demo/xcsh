@@ -24,6 +24,7 @@ type Fields = Record<string, unknown>;
 type Section = Parameters<XCSHApiClient["readTenantOverview"]>[0];
 export type OverviewStatus = "Loading" | "Access denied" | "Unavailable" | "No data returned";
 type ReadResult<T> = { value: T } | { status: OverviewStatus };
+type SiteReferenceLookup = ReadResult<{ entries: unknown[]; incomplete: boolean }>;
 export type OverviewField = readonly [label: string, value: string | undefined];
 
 export interface VirtualSiteReference {
@@ -319,30 +320,39 @@ function markdownTable(rows: string[][]): string {
 	return [line(columns.map(() => "")), line(columns.map(() => "---")), ...rows.map(line)].join("\n");
 }
 
+const referenceTypeLabels = new Map([
+	["public_ip", "Public IP"],
+	["http_loadbalancer", "HTTP load balancer"],
+	["tcp_loadbalancer", "TCP load balancer"],
+	["udp_loadbalancer", "UDP load balancer"],
+	["origin_pool", "Origin pool"],
+	["advertise_policy", "Advertise policy"],
+]);
+
 function referenceRows(
-	referring: unknown,
+	referring: readonly unknown[],
 	site: VirtualSiteReference,
 	tenantId: string | undefined,
 	inventory: PublicIpInventory,
 	secrets: readonly string[],
-): string[][] {
+) {
 	const references = new Map<string, string[]>();
+	let incomplete = false;
 	const add = (kind: string, namespace: string, name: string) => {
-		const type =
-			kind === "public_ip"
-				? "Public IP"
-				: kind === "http_loadbalancer"
-					? "HTTP load balancer"
-					: kind.replaceAll("_", " ");
+		const type = referenceTypeLabels.get(kind) ?? kind.replaceAll("_", " ");
 		references.set(kind + "/" + namespace + "/" + name, [type, cleanText(namespace + "/" + name, secrets)]);
 	};
-	for (const candidate of Array.isArray(referring) ? referring : []) {
+	for (const candidate of referring) {
 		const ref = apiFields(candidate);
 		const { kind, namespace, name } = ref ?? {};
-		if (!ref || !matchesTenant(ref, tenantId) || !isNamespaceName(namespace) || !isInventoryObjectName(name))
+		if (!ref || !matchesTenant(ref, tenantId) || !isNamespaceName(namespace) || !isInventoryObjectName(name)) {
+			incomplete = true;
 			continue;
+		}
 		const type =
-			typeof kind === "string" ? /^(?:ves\.io\.schema\.)?([a-z0-9_]+)(?:\.Object)?$/.exec(kind)?.[1] : undefined;
+			typeof kind === "string"
+				? /^(?:ves\.io\.schema\.(?:views\.)?)?([a-z0-9_]+)(?:\.Object)?$/.exec(kind)?.[1]
+				: undefined;
 		add(type ?? "Configuration", namespace, name);
 	}
 	for (const [index, ref] of inventory.sites.entries()) {
@@ -351,7 +361,7 @@ function referenceRows(
 		const [name, namespace] = inventory.card.rows[index] ?? [];
 		if (isInventoryObjectName(name) && isNamespaceName(namespace)) add("public_ip", namespace, name);
 	}
-	return [...references.values()];
+	return { rows: [...references.values()], incomplete };
 }
 
 export class TenantOverview {
@@ -447,6 +457,37 @@ export class TenantOverview {
 		);
 	}
 
+	async #readSiteReferences(
+		site: VirtualSiteReference,
+		tenantId: string | undefined,
+		signal: AbortSignal,
+	): Promise<SiteReferenceLookup> {
+		try {
+			const response = await this.#client.readTenantVirtualSite(site.namespace, site.name, signal, "references");
+			if (response.status !== 200) return { status: readStatus(response.status) };
+			const body = apiFields(response.body);
+			const metadata = apiFields(body?.metadata);
+			const uid = apiFields(body?.system_metadata)?.uid;
+			// Referring-objects responses normally omit identity metadata. Any returned identity must agree.
+			if (
+				!body ||
+				!matchesTenant(body, tenantId) ||
+				(body.metadata != null && (metadata?.namespace !== site.namespace || metadata?.name !== site.name)) ||
+				(site.uid && uid != null && uid !== site.uid) ||
+				!Array.isArray(body.referring_objects)
+			)
+				return unavailable;
+			return {
+				value: {
+					entries: body.referring_objects,
+					incomplete: hasContinuation(body) || (Array.isArray(body.errors) && body.errors.length > 0),
+				},
+			};
+		} catch {
+			return unavailable;
+		}
+	}
+
 	async readSite(
 		site: VirtualSiteReference,
 		inventory: PublicIpInventory,
@@ -477,24 +518,62 @@ export class TenantOverview {
 			const metadataFields: string[][] = [];
 			configurationRows(safeJson(spec, this.#secrets), "", fields);
 			configurationRows(safeJson(metadata, this.#secrets), "", metadataFields);
-			const refs = referenceRows(object.referring_objects, site, tenantId, inventory, this.#secrets);
-			const sections = [
-				"## Configuration",
-				fields.length ? markdownTable(fields) : "No configuration returned.",
-				"## Referenced by",
-				refs.length ? markdownTable(refs) : "No references found in these sources.",
-				"Sources: virtual-site API and visible Public IP inventory.",
-			];
-			if (metadataFields.length) sections.push("## Metadata", markdownTable(metadataFields));
-			const text = sections.join("\n\n");
+			const detailRefs = Array.isArray(object.referring_objects) ? object.referring_objects : [];
 			const facts = virtualSiteDescriptionFacts(spec);
-			if (!facts || bound.aborted) return text;
-
-			const withDescription = (sentence: string) => ["## Description", sentence, text].join("\n\n");
-			const fallback = withDescription(fallbackVirtualSiteDescription(facts));
-			description.publish(fallback);
-			const sentence = await description.generate(facts, bound).catch(() => undefined);
-			return sentence && !bound.aborted ? withDescription(sentence) : fallback;
+			let sentence = facts && fallbackVirtualSiteDescription(facts);
+			let lookup: SiteReferenceLookup | undefined;
+			const render = () => {
+				const found = lookup && "value" in lookup ? lookup.value : undefined;
+				const refs = referenceRows(
+					[...detailRefs, ...(found?.entries ?? [])],
+					site,
+					tenantId,
+					inventory,
+					this.#secrets,
+				);
+				const sections = sentence ? ["## Description", sentence] : [];
+				sections.push(
+					"## Configuration",
+					fields.length ? markdownTable(fields) : "No configuration returned.",
+					"## Referenced by",
+				);
+				if (refs.rows.length) sections.push(markdownTable(refs.rows));
+				if (!lookup) sections.push("Looking up direct references in XC…");
+				else if ("status" in lookup) {
+					sections.push(
+						"XC direct reference lookup · " + lookup.status,
+						"Showing available references from the site details and visible Public IP inventory.",
+					);
+				} else {
+					if (!refs.rows.length) sections.push("No direct references found.");
+					if (found?.incomplete || refs.incomplete || inventory.card.incomplete)
+						sections.push("Some references could not be verified.");
+					sections.push("Direct references from XC and the visible Public IP inventory.");
+				}
+				if (metadataFields.length) sections.push("## Metadata", markdownTable(metadataFields));
+				return sections.join("\n\n");
+			};
+			const publish = () => {
+				if (!bound.aborted) description.publish(render());
+			};
+			publish();
+			await Promise.all([
+				this.#readSiteReferences(site, tenantId, bound).then(result => {
+					lookup = result;
+					publish();
+				}),
+				facts &&
+					description
+						.generate(facts, bound)
+						.catch(() => undefined)
+						.then(generated => {
+							if (generated) {
+								sentence = generated;
+								publish();
+							}
+						}),
+			]);
+			return render();
 		} catch {
 			return "Unavailable";
 		}

@@ -6,3 +6,4 @@ export const TENANT_LOGO_PATH = "/api/web/namespaces/system/tenant/settings/tena
 export const ADMIN_PUBLIC_IP_ROUTE = "route-c127e56f47858d5a69fd";
 export const LOGIN_OPTIONS_ROUTE = "route-68b5b1f1df7d226925e7";
 export const ADMIN_TENANT_OVERVIEW_ROUTE = "route-5095ab696d1ea2540a4b";
+export const VIRTUAL_SITE_REFERENCES_FORMAT = "GET_RSP_FORMAT_REFERRING_OBJECTS";

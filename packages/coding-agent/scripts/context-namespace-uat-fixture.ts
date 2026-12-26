@@ -4,6 +4,7 @@ import {
 	TENANT_LOGO_PATH,
 	TENANT_SETTINGS_PATH,
 	TENANT_SUPPORT_ACCESS_PATH,
+	VIRTUAL_SITE_REFERENCES_FORMAT,
 } from "../src/services/tenant-overview-paths";
 import { WHOAMI_PATH } from "../src/services/xcsh-api-paths";
 import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
@@ -62,6 +63,7 @@ export function namespaceFixture(cert: string, key: string) {
 		path: string;
 		search: string;
 		reportFields?: string;
+		responseFormat?: string;
 		cursor: string;
 		credential: string;
 	}[] = [];
@@ -89,6 +91,8 @@ export function namespaceFixture(cert: string, key: string) {
 		overviewMismatch: undefined as Route | undefined,
 		sparseIdmPolicy: false,
 		denyVirtualSite: false,
+		denyVirtualSiteReferences: false,
+		virtualSiteReferencesGate: undefined as Promise<void> | undefined,
 		virtualSiteDescriptionGate: undefined as Promise<void> | undefined,
 		detailGate: undefined as { name: string; wait: Promise<void> } | undefined,
 		deniedNamespace: undefined as string | undefined,
@@ -198,6 +202,7 @@ export function namespaceFixture(cert: string, key: string) {
 				route: routeName,
 				path,
 				reportFields: url.searchParams.get("report_fields") ?? undefined,
+				responseFormat: url.searchParams.get("response_format") ?? undefined,
 				search,
 				cursor,
 				credential,
@@ -310,6 +315,29 @@ export function namespaceFixture(cert: string, key: string) {
 				}
 				if (path === virtualSitePath) {
 					if (options.denyVirtualSite) return new Response(null, { status: 403 });
+					if (url.searchParams.get("response_format") === VIRTUAL_SITE_REFERENCES_FORMAT) {
+						if (options.virtualSiteReferencesGate) await options.virtualSiteReferencesGate;
+						if (options.denyVirtualSiteReferences) return new Response(null, { status: 403 });
+						return Response.json({
+							metadata: null,
+							system_metadata: null,
+							referring_objects: [
+								{
+									kind: "ves.io.schema.views.http_loadbalancer.Object",
+									namespace: "shared",
+									name: "fixture-reader",
+								},
+								{ kind: "origin_pool", namespace: "shared", name: "fixture-pool" },
+								{ kind: "public_ip", namespace: "shared", name: "fixture-ip" },
+								{
+									kind: "http_loadbalancer",
+									namespace: "shared",
+									name: "wrong-route",
+									tenant: routes.alpha.id,
+								},
+							],
+						});
+					}
 					return Response.json({
 						metadata: { name: "fixture-site", namespace: "shared" },
 						system_metadata: { tenant: id, uid: "fixture-site-uid" },
@@ -319,16 +347,7 @@ export function namespaceFixture(cert: string, key: string) {
 							site_selector: { expressions: ["region in (demo | test)", "ves.io/region in (ves-io-toronto)"] },
 							password: "fixture-private-value",
 						},
-						referring_objects: [
-							{ kind: "ves.io.schema.http_loadbalancer.Object", namespace: "shared", name: "fixture-reader" },
-							{ kind: "ves.io.schema.public_ip.Object", namespace: "shared", name: "fixture-ip" },
-							{
-								kind: "ves.io.schema.http_loadbalancer.Object",
-								namespace: "shared",
-								name: "wrong-route",
-								tenant: routes.alpha.id,
-							},
-						],
+						referring_objects: [],
 					});
 				}
 				if (path === WHOAMI_PATH) return Response.json({});
