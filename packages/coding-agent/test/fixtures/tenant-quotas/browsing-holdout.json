@@ -1,0 +1,758 @@
+[
+	{
+		"prompt": "Show me the quota overview.",
+		"expected": {
+			"query": {}
+		}
+	},
+	{
+		"prompt": "Report tenant-wide quotas.",
+		"expected": {
+			"query": {}
+		}
+	},
+	{
+		"prompt": "Our quota summary?",
+		"expected": {
+			"query": {}
+		}
+	},
+	{
+		"prompt": "Tenant quota report, please.",
+		"expected": {
+			"query": {}
+		}
+	},
+	{
+		"prompt": "Check the current tenant quotas.",
+		"expected": {
+			"query": {}
+		}
+	},
+	{
+		"prompt": "Give me current quotas.",
+		"expected": {
+			"query": {}
+		}
+	},
+	{
+		"prompt": "Object ceilings.",
+		"expected": {
+			"query": {
+				"category": "objects"
+			}
+		}
+	},
+	{
+		"prompt": "Quotas for objects.",
+		"expected": {
+			"query": {
+				"category": "objects"
+			}
+		}
+	},
+	{
+		"prompt": "Show me current object limits.",
+		"expected": {
+			"query": {
+				"category": "objects"
+			}
+		}
+	},
+	{
+		"prompt": "Report object headroom.",
+		"expected": {
+			"query": {
+				"category": "objects"
+			}
+		}
+	},
+	{
+		"prompt": "Current object counts?",
+		"expected": {
+			"query": {
+				"category": "objects"
+			}
+		}
+	},
+	{
+		"prompt": "Give me all object quotas.",
+		"expected": {
+			"query": {
+				"category": "objects"
+			}
+		}
+	},
+	{
+		"prompt": "Report API rate and burst.",
+		"expected": {
+			"query": {
+				"category": "apis"
+			}
+		}
+	},
+	{
+		"prompt": "Read API rate and burst limits.",
+		"expected": {
+			"query": {
+				"category": "apis"
+			}
+		}
+	},
+	{
+		"prompt": "Can you give me API limits?",
+		"expected": {
+			"query": {
+				"category": "apis"
+			}
+		}
+	},
+	{
+		"prompt": "Our request throttles.",
+		"expected": {
+			"query": {
+				"category": "apis"
+			}
+		}
+	},
+	{
+		"prompt": "Show API quotas, please.",
+		"expected": {
+			"query": {
+				"category": "apis"
+			}
+		}
+	},
+	{
+		"prompt": "Show the API counters.",
+		"expected": {
+			"query": {
+				"category": "apis"
+			}
+		}
+	},
+	{
+		"prompt": "Would twenty-one health checks fit?",
+		"expected": {
+			"query": {
+				"key": "healthcheck",
+				"category": "objects",
+				"count": 21
+			}
+		}
+	},
+	{
+		"prompt": "Can I create twenty one health checks?",
+		"expected": {
+			"query": {
+				"key": "healthcheck",
+				"category": "objects",
+				"count": 21
+			}
+		}
+	},
+	{
+		"prompt": "Could we add 21 healthchecks?",
+		"expected": {
+			"query": {
+				"key": "healthcheck",
+				"category": "objects",
+				"count": 21
+			}
+		}
+	},
+	{
+		"prompt": "Do I have room for 21 healthchecks?",
+		"expected": {
+			"query": {
+				"key": "healthcheck",
+				"category": "objects",
+				"count": 21
+			}
+		}
+	},
+	{
+		"prompt": "Check capacity for twenty-one healthchecks.",
+		"expected": {
+			"query": {
+				"key": "healthcheck",
+				"category": "objects",
+				"count": 21
+			}
+		}
+	},
+	{
+		"prompt": "I need twenty one health checks.",
+		"expected": {
+			"query": {
+				"key": "healthcheck",
+				"category": "objects",
+				"count": 21
+			}
+		}
+	},
+	{
+		"prompt": "Read API limits and resource quotas.",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"category": "apis"
+					},
+					{
+						"category": "resources"
+					}
+				]
+			}
+		}
+	},
+	{
+		"prompt": "Show API quotas, then report resource headroom.",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"category": "apis"
+					},
+					{
+						"category": "resources"
+					}
+				]
+			}
+		}
+	},
+	{
+		"prompt": "API counters and resource counters.",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"category": "apis"
+					},
+					{
+						"category": "resources"
+					}
+				]
+			}
+		}
+	},
+	{
+		"prompt": "Show API limits; show resource limits.",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"category": "apis"
+					},
+					{
+						"category": "resources"
+					}
+				]
+			}
+		}
+	},
+	{
+		"prompt": "Can you show API limits and read resource quotas?",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"category": "apis"
+					},
+					{
+						"category": "resources"
+					}
+				]
+			}
+		}
+	},
+	{
+		"prompt": "Show API limits, and list resource quotas.",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"category": "apis"
+					},
+					{
+						"category": "resources"
+					}
+				]
+			}
+		}
+	},
+	{
+		"prompt": "Show API limits; could I add three healthchecks?",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"category": "apis"
+					},
+					{
+						"key": "healthcheck",
+						"category": "objects",
+						"count": 3
+					}
+				]
+			}
+		}
+	},
+	{
+		"prompt": "Show API rate and burst; can I add 3 health checks?",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"category": "apis"
+					},
+					{
+						"key": "healthcheck",
+						"category": "objects",
+						"count": 3
+					}
+				]
+			}
+		}
+	},
+	{
+		"prompt": "Show API limits, then check capacity for three health checks.",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"category": "apis"
+					},
+					{
+						"key": "healthcheck",
+						"category": "objects",
+						"count": 3
+					}
+				]
+			}
+		}
+	},
+	{
+		"prompt": "Report API limits and check whether I can add three healthchecks.",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"category": "apis"
+					},
+					{
+						"key": "healthcheck",
+						"category": "objects",
+						"count": 3
+					}
+				]
+			}
+		}
+	},
+	{
+		"prompt": "Read API limits. Could three healthchecks fit?",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"category": "apis"
+					},
+					{
+						"key": "healthcheck",
+						"category": "objects",
+						"count": 3
+					}
+				]
+			}
+		}
+	},
+	{
+		"prompt": "Show API quotas, and can I create three healthchecks?",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"category": "apis"
+					},
+					{
+						"key": "healthcheck",
+						"category": "objects",
+						"count": 3
+					}
+				]
+			}
+		}
+	},
+	{
+		"prompt": "List healthcheck inventory in demo.",
+		"expected": {
+			"query": {
+				"key": "healthcheck",
+				"category": "objects",
+				"inventoryNamespace": "demo"
+			}
+		},
+		"namespace": "demo"
+	},
+	{
+		"prompt": "Count healthchecks visible in namespace demo.",
+		"expected": {
+			"query": {
+				"key": "healthcheck",
+				"category": "objects",
+				"inventoryNamespace": "demo"
+			}
+		},
+		"namespace": "demo"
+	},
+	{
+		"prompt": "Show inventory for healthchecks in namespace demo.",
+		"expected": {
+			"query": {
+				"key": "healthcheck",
+				"category": "objects",
+				"inventoryNamespace": "demo"
+			}
+		},
+		"namespace": "demo"
+	},
+	{
+		"prompt": "How many healthchecks are visible in the active namespace?",
+		"expected": {
+			"query": {
+				"key": "healthcheck",
+				"category": "objects",
+				"inventoryNamespace": "demo"
+			}
+		},
+		"namespace": "demo"
+	},
+	{
+		"prompt": "Show current namespace inventory for healthchecks.",
+		"expected": {
+			"query": {
+				"key": "healthcheck",
+				"category": "objects",
+				"inventoryNamespace": "demo"
+			}
+		},
+		"namespace": "demo"
+	},
+	{
+		"prompt": "Check healthchecks in demo inventory.",
+		"expected": {
+			"query": {
+				"key": "healthcheck",
+				"category": "objects",
+				"inventoryNamespace": "demo"
+			}
+		},
+		"namespace": "demo"
+	},
+	{
+		"prompt": "Refresh all.",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"key": "healthcheck",
+						"category": "objects",
+						"count": 3
+					},
+					{
+						"category": "apis"
+					}
+				]
+			}
+		},
+		"last": {
+			"requests": [
+				{
+					"key": "healthcheck",
+					"category": "objects",
+					"count": 3
+				},
+				{
+					"category": "apis"
+				}
+			]
+		}
+	},
+	{
+		"prompt": "Recheck both.",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"key": "healthcheck",
+						"category": "objects",
+						"count": 3
+					},
+					{
+						"category": "apis"
+					}
+				]
+			}
+		},
+		"last": {
+			"requests": [
+				{
+					"key": "healthcheck",
+					"category": "objects",
+					"count": 3
+				},
+				{
+					"category": "apis"
+				}
+			]
+		}
+	},
+	{
+		"prompt": "Recheck the same request.",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"key": "healthcheck",
+						"category": "objects",
+						"count": 3
+					},
+					{
+						"category": "apis"
+					}
+				]
+			}
+		},
+		"last": {
+			"requests": [
+				{
+					"key": "healthcheck",
+					"category": "objects",
+					"count": 3
+				},
+				{
+					"category": "apis"
+				}
+			]
+		}
+	},
+	{
+		"prompt": "Retry the same checks.",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"key": "healthcheck",
+						"category": "objects",
+						"count": 3
+					},
+					{
+						"category": "apis"
+					}
+				]
+			}
+		},
+		"last": {
+			"requests": [
+				{
+					"key": "healthcheck",
+					"category": "objects",
+					"count": 3
+				},
+				{
+					"category": "apis"
+				}
+			]
+		}
+	},
+	{
+		"prompt": "Retry them.",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"key": "healthcheck",
+						"category": "objects",
+						"count": 3
+					},
+					{
+						"category": "apis"
+					}
+				]
+			}
+		},
+		"last": {
+			"requests": [
+				{
+					"key": "healthcheck",
+					"category": "objects",
+					"count": 3
+				},
+				{
+					"category": "apis"
+				}
+			]
+		}
+	},
+	{
+		"prompt": "Now refresh both.",
+		"expected": {
+			"query": {
+				"requests": [
+					{
+						"key": "healthcheck",
+						"category": "objects",
+						"count": 3
+					},
+					{
+						"category": "apis"
+					}
+				]
+			}
+		},
+		"last": {
+			"requests": [
+				{
+					"key": "healthcheck",
+					"category": "objects",
+					"count": 3
+				},
+				{
+					"category": "apis"
+				}
+			]
+		}
+	},
+	{
+		"prompt": "List origin pools in the current namespace.",
+		"expected": null
+	},
+	{
+		"prompt": "Explain the captured quota results.",
+		"expected": null
+	},
+	{
+		"prompt": "Update the healthcheck configuration.",
+		"expected": null
+	},
+	{
+		"prompt": "Where are the docs for API rate limits?",
+		"expected": null
+	},
+	{
+		"prompt": "Show the HTTP request logs and security events.",
+		"expected": null
+	},
+	{
+		"prompt": "What is the namespace for my origin pool?",
+		"expected": null
+	},
+	{
+		"prompt": "How about seven?",
+		"expected": {
+			"clarification": "Which exact object quota key should I check for that quantity?"
+		},
+		"last": {
+			"requests": [
+				{
+					"key": "healthcheck",
+					"category": "objects",
+					"count": 3
+				},
+				{
+					"category": "apis"
+				}
+			]
+		}
+	},
+	{
+		"prompt": "What about eight?",
+		"expected": {
+			"clarification": "Which exact object quota key should I check for that quantity?"
+		},
+		"last": {
+			"requests": [
+				{
+					"key": "healthcheck",
+					"category": "objects",
+					"count": 3
+				},
+				{
+					"category": "apis"
+				}
+			]
+		}
+	},
+	{
+		"prompt": "And nine?",
+		"expected": {
+			"clarification": "Which exact object quota key should I check for that quantity?"
+		},
+		"last": {
+			"requests": [
+				{
+					"key": "healthcheck",
+					"category": "objects",
+					"count": 3
+				},
+				{
+					"category": "apis"
+				}
+			]
+		}
+	},
+	{
+		"prompt": "What about ninety-nine?",
+		"expected": {
+			"clarification": "Which exact object quota key should I check for that quantity?"
+		},
+		"last": {
+			"requests": [
+				{
+					"key": "healthcheck",
+					"category": "objects",
+					"count": 3
+				},
+				{
+					"category": "apis"
+				}
+			]
+		}
+	},
+	{
+		"prompt": "What about 6 more?",
+		"expected": {
+			"clarification": "Which exact object quota key should I check for that quantity?"
+		},
+		"last": {
+			"requests": [
+				{
+					"key": "healthcheck",
+					"category": "objects",
+					"count": 3
+				},
+				{
+					"category": "apis"
+				}
+			]
+		}
+	},
+	{
+		"prompt": "How about just ten?",
+		"expected": {
+			"clarification": "Which exact object quota key should I check for that quantity?"
+		},
+		"last": {
+			"requests": [
+				{
+					"key": "healthcheck",
+					"category": "objects",
+					"count": 3
+				},
+				{
+					"category": "apis"
+				}
+			]
+		}
+	}
+]

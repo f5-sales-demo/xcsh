@@ -598,7 +598,7 @@ test("prepares multiple exact capacity checks without treating create instructio
 	expect(resolveTenantQuotaIntent("Add 3 healthchecks and 2 origin pools.", undefined, undefined)).toBeUndefined();
 	expect(
 		resolveTenantQuotaIntent("Can I add 3 healthchecks and 2 origin pools, then create them?", undefined, undefined),
-	).toBeUndefined();
+	).toEqual({ query: { checks: compoundChecks, category: "objects" } });
 	expect(resolveTenantQuotaIntent("Can I add 0 healthchecks and 2 origin pools?", undefined, undefined)).toMatchObject(
 		{ clarification: "Use a positive safe integer for the requested object count." },
 	);

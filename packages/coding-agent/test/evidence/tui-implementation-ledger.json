@@ -5724,9 +5724,10 @@
         "kind": "command"
       },
       "status": "in-progress",
-      "adapter": "Responsive report and counter browser for captured tenant evidence",
+      "adapter": "Category picker and responsive report for captured tenant evidence",
       "reviewPolicy": "Captured quota evidence is read-only. Local CSV and JSON export uses Cancel-first review and revalidates the chosen file before writing.",
       "states": [
+        "category-picker",
         "loading",
         "cancelled",
         "summary",
@@ -5742,6 +5743,7 @@
         "unavailable"
       ],
       "tests": [
+        "packages/coding-agent/test/tenant-quota-browsing.test.ts",
         "packages/coding-agent/test/tenant-quotas.test.ts",
         "packages/f5-core/test/tenant-quotas.test.ts",
         "test/tenant-quota-report.test.ts",
@@ -5749,7 +5751,7 @@
         "test/tenant-quota-transcript.test.ts"
       ],
       "persistence": [
-        "The latest query is carried in memory for follow-ups in the same session and tenant.",
+        "Captured quota selections restore from the active journal branch in the same XC context.",
         "Chat evidence remains in the original session journal. Explicit exports use the entire current observation."
       ],
       "captures": [
@@ -5791,7 +5793,7 @@
         "test/tenant-quota-transcript.test.ts"
       ],
       "persistence": [
-        "The latest query is carried in memory for follow-ups in the same session and tenant.",
+        "Captured quota selections restore from the active journal branch in the same XC context.",
         "Chat evidence remains in the original session journal. Explicit exports use the entire current observation."
       ],
       "captures": [
@@ -17058,7 +17060,7 @@
         "packages/f5-core/test/tenant-quotas.test.ts"
       ],
       "persistence": [
-        "The latest query is carried in memory for follow-ups in the same session and tenant."
+        "Captured quota selections restore from the active journal branch in the same XC context."
       ],
       "captures": [
         "Issue #5966 records signed candidate Herdr observations and live read-only verification."
@@ -18807,7 +18809,7 @@
         "packages/f5-core/test/tenant-quotas.test.ts"
       ],
       "persistence": [
-        "The latest query is carried in memory for follow-ups in the same session and tenant."
+        "Captured quota selections restore from the active journal branch in the same XC context."
       ],
       "captures": [
         "Issue #5966 records signed candidate Herdr observations and live read-only verification."
