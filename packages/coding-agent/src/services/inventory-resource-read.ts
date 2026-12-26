@@ -13,7 +13,7 @@ import {
 	healthCheckThresholds,
 } from "./health-check-inventory";
 import { readHealthCheckSiteSummary } from "./health-check-inventory-status";
-import { readHealthCheckLocalStatus } from "./health-check-local-status";
+import { readHealthCheckLocalStatus, readReportingSiteLocalStatus } from "./health-check-local-status";
 import { readHealthCheckUsage, renderHealthCheckUsage } from "./health-check-usage";
 import { inventoryResourceDocument, inventoryValuesTable, joinInventorySections } from "./inventory-resource-document";
 import { readOriginPoolChildren } from "./origin-pool-children";
@@ -99,8 +99,12 @@ export async function readInventoryResourceDocument(
 	]);
 	const summary = usage
 		? await readHealthCheckSiteSummary(client, check, scope, usage, text, checkCurrent, signal)
-		: "";
+		: undefined;
 	const usedBy = usage ? renderHealthCheckUsage(usage, scope.namespace, link) : "";
+	const localStatus =
+		summary && !site
+			? await readReportingSiteLocalStatus(client, name, summary.sites, scope, text, checkCurrent, signal)
+			: status;
 	const configuration = inventoryValuesTable([
 		...fields.flatMap(([label, value]) => {
 			const column = inventoryFields.get(label);
@@ -119,9 +123,8 @@ export async function readInventoryResourceDocument(
 	return {
 		markdown: joinInventorySections([
 			`## ${linkedTitle}`,
-			...(siteSummary ? [status, usedBy, summary, configuration] : [configuration, status]),
+			...(siteSummary ? [usedBy, localStatus, summary?.markdown ?? "", configuration] : [configuration, status]),
 		]),
 		consoleLinks,
-		localStatus: true,
 	};
 }

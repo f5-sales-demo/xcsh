@@ -122,24 +122,24 @@
       "00f94da2"
     ],
     "packages/coding-agent/src/modes/components/artifact-destination.ts": [
-      "527043a9",
-      "5cd5375f",
-      "a870bbb6",
-      "954beaff",
-      "bb66a382",
-      "29a8a817",
-      "f4c6cd37",
-      "f6e9117e"
+      "0a8054b3",
+      "94c8247e",
+      "1e95dde1",
+      "5067afb3",
+      "34f7f853",
+      "251bd2e1",
+      "343ece2e",
+      "8ef3a7fb"
     ],
     "packages/coding-agent/src/modes/components/artifact-reader.ts": [
-      "42b68889",
-      "0631e9b5",
-      "3c020708",
-      "5fb4d1de",
-      "1ea4d96e",
-      "8cd64ace",
-      "8f1fc732",
-      "b1293740"
+      "83371024",
+      "d86c6566",
+      "0dceb273",
+      "8cefc4c8",
+      "692837b1",
+      "bf43cb96",
+      "89e0b81e",
+      "a3f5f72e"
     ],
     "packages/coding-agent/src/modes/components/async-question.ts": [
       "4647e72d",
@@ -1265,37 +1265,37 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-destination.ts",
-      "line": 98,
+      "line": 95,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 622,
+      "line": 579,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 624,
+      "line": 581,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 635,
+      "line": 592,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 636,
+      "line": 593,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 783,
+      "line": 740,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

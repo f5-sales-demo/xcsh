@@ -147,7 +147,8 @@ export function consoleInventoryIntent(
 		if (!isInventoryObjectName(site))
 			return {
 				kind: "clarify",
-				message: "Give a site name, or open the Health Check and select Show Local Status.",
+				message:
+					"Give a site name for an exact Local Status report. The Health Check sidebar summarizes reporting sites.",
 			};
 		if (all || (namespace && selected))
 			return { kind: "clarify", message: "Local Status requires one Health Check namespace." };

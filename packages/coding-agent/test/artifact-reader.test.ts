@@ -380,24 +380,20 @@ test("renders a live resource report as one document and dismisses it on a conte
 	reader.handleInput("\r");
 	expect(opened).toHaveLength(3);
 });
-test("selects Local Status with an internal link and updates the same resource tab", async () => {
+test("renders Local Status immediately in the health check resource tab", async () => {
 	const owner = {};
-	const sites: (string | undefined)[] = [];
+	const resources: string[] = [];
 	const reader = new ArtifactReader({
 		scope: () => ({ owner, id: "fixture", cwd: tmpdir() }),
 		resourceScope: () => "fixture",
 		supportsResource: () => true,
 		readArtifact: async () => undefined,
-		readResource: async (_target, _signal, site) => {
-			sites.push(site);
-			return {
-				markdown: site ? `### Local Status · ${site}\n\nValidation Success` : "## Health Check",
-				localStatus: true,
-			};
+		readResource: async target => {
+			resources.push(target.name);
+			return { markdown: "## demo/ready\n\n### Local Status\n\nValidation Success" };
 		},
-		selectResourceSite: async () => "example-edge",
 		openWeb: () => {
-			throw new Error("Local Status must be an internal action");
+			throw new Error("Local Status is part of the resource document");
 		},
 		openDesktop: () => {},
 		showImages: () => false,
@@ -419,11 +415,8 @@ test("selects Local Status with an internal link and updates the same resource t
 	});
 	await Bun.sleep(0);
 	const frame = () => Bun.stripANSI(reader.render(reader.width(150), 20).join("\n"));
-	expect(frame()).toContain("Show Local Status");
-	reader.handleInput("\t");
-	reader.handleInput("\r");
-	await Bun.sleep(0);
-	expect(sites).toEqual([undefined, "example-edge"]);
-	expect(frame()).toContain("Local Status · example-edge");
-	expect(frame()).toContain("Change site");
+	expect(resources).toEqual(["ready"]);
+	expect(frame()).toContain("Local Status");
+	expect(frame()).toContain("Validation Success");
+	expect(frame()).not.toMatch(/Show Local Status|Change site/);
 });

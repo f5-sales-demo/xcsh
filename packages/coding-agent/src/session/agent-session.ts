@@ -56,8 +56,6 @@ import {
 	mayClassifyHealthChecks,
 	prepareClassifiedHealthCheck,
 } from "../services/health-check-classifier";
-import { HEALTH_CHECK_COLLECTION_PATH } from "../services/health-check-inventory";
-import { healthCheckSites } from "../services/health-check-local-status";
 import { HTTP_LOAD_BALANCER_SCHEMA_VERSION, httpLoadBalancerRoute } from "../services/http-load-balancer-fields";
 import {
 	INVENTORY_CLASSIFIER_PROMPT,
@@ -5320,32 +5318,7 @@ export class AgentSession {
 		);
 	}
 
-	async inventoryResourceStatusSites(target: InventoryResourceTarget, signal: AbortSignal): Promise<string[]> {
-		const context = this.contextService;
-		const status = context?.getStatus();
-		const client = context?.getActiveApiClient();
-		if (
-			!client ||
-			!target.namespace ||
-			!this.supportsInventoryResource(target) ||
-			target.resourceType !== HEALTH_CHECK_COLLECTION_PATH
-		)
-			return [];
-		const execution = captureNextContextExecution(this.settings);
-		const namespace = await client.readNamespace(target.namespace, signal);
-		if (!namespace || context?.getStatus().contextRevision !== status?.contextRevision) return [];
-		const sites = await healthCheckSites(
-			client,
-			{ tenant: target.tenant, tenantId: execution.delegatedTenant?.tenantId ?? namespace.tenantId },
-			signal,
-		);
-		signal.throwIfAborted();
-		if (context?.getStatus().contextRevision !== status?.contextRevision || !this.supportsInventoryResource(target))
-			return [];
-		return [...sites.keys()].sort();
-	}
-
-	async readInventoryResource(target: InventoryResourceTarget, signal: AbortSignal, site?: string) {
+	async readInventoryResource(target: InventoryResourceTarget, signal: AbortSignal) {
 		if (!hasInventoryResourceReader(target.resourceType)) return;
 		const card = this.getInventoryCard(target.report);
 		const route = card?.query.routeId ? consoleInventoryRoute(card.query.routeId) : undefined;
@@ -5407,7 +5380,7 @@ export class AgentSession {
 			new Map(columns.map((column, index) => [column, row?.[index] ?? null])),
 			checkCurrent,
 			signal,
-			{ console: consoleContext(execution), site, siteSummary: true },
+			{ console: consoleContext(execution), siteSummary: true },
 		);
 	}
 

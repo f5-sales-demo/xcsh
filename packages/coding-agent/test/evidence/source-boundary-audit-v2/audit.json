@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "0d372bb8bb66499015d8a1663897251e1f5aa763",
-  "fingerprint": "f334bd27b20f9fb17581ecc4cf94ec04aef3de74f52c849a9fdf3628ecb185c8",
+  "revision": "9a92749f646bd80c6efce9dc3b820a2de499b3e1",
+  "fingerprint": "1f1ec487bbae78fdbe682beb27b84950a858c72a3adfbe6ab2a324624106769e",
   "counts": {
     "total": 292,
     "components": 129,
@@ -4546,11 +4546,10 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "527043a95cd5375fa870bbb6954beaffbb66a38229a8a817f4c6cd37f6e9117e",
+      "sha256": "0a8054b394c8247e1e95dde15067afb334f7f853251bd2e1343ece2e8ef3a7fb",
       "exports": [
         "InventoryResourceDocument",
         "InventoryResourceTarget",
-        "LOCAL_STATUS_ACTION",
         "ReaderDestination",
         "SourceRange",
         "isReaderLink",
@@ -4570,7 +4569,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "42b688890631e9b53c0207085fb4d1de1ea4d96e8cd64ace8f1fc732b1293740",
+      "sha256": "83371024d86c65660dceb2738cefc4c8692837b1bf43cb9689e0b81ea3f5f72e",
       "exports": [
         "ArtifactReader",
         "resolveArtifactDesktop"
@@ -10229,7 +10228,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "166bb8590d1dfd41b900bbcca892a8d7897aeb640d475b612963c2093286f947",
+      "sha256": "ee58dc2460248d21756b77e656b1fe80dade0ce68d071582da8c1ca3e83d0f24",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"

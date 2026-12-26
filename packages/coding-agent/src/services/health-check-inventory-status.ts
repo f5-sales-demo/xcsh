@@ -34,7 +34,7 @@ export async function readHealthCheckSiteSummary(
 	text: InventoryDocumentText,
 	checkCurrent: () => void,
 	signal: AbortSignal,
-): Promise<string> {
+) {
 	const deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
 	const available = () => {
 		checkCurrent();
@@ -128,9 +128,18 @@ export async function readHealthCheckSiteSummary(
 	available();
 	partial ||= deadline.aborted;
 	const summary = healthChecksBySite(reports, new Set([check.name]), text, partial)?.markdown;
-	return joinInventorySections([
-		summary ?? "",
-		latest ? "Latest check update · " + new Date(latest).toISOString() : "",
-		partial ? "Partial site coverage. Some probe reports or their sources could not be verified." : "",
-	]);
+	const priorities = new Map<string, number>();
+	for (const { site, stale, checks } of reports) {
+		if (stale || !isInventoryObjectName(site)) continue;
+		const priority = checks.some(check => check.result === "Failing") ? 0 : 1;
+		priorities.set(site, Math.min(priorities.get(site) ?? priority, priority));
+	}
+	return {
+		markdown: joinInventorySections([
+			summary ?? "",
+			latest ? "Latest check update · " + new Date(latest).toISOString() : "",
+			partial ? "Partial site coverage. Some probe reports or their sources could not be verified." : "",
+		]),
+		sites: [...priorities].sort(([a, left], [b, right]) => left - right || a.localeCompare(b)).map(([site]) => site),
+	};
 }

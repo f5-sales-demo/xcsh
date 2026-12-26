@@ -176,7 +176,6 @@ it("reads one verified site and groups Local Status conditions separately from p
 		site: "example-edge",
 		title: "Web App & API Protection › demo › Manage › Load Balancers › Health Checks",
 	});
-	expect(doc?.localStatus).toBeTrue();
 	expect(doc?.markdown).toStartWith("## Web App & API Protection › demo › Manage › Load Balancers › Health Checks");
 	expect(doc?.markdown).toContain("| Host header | example.com |");
 	expect(doc?.markdown).toContain("| HTTP/2 | Enabled |");
@@ -305,6 +304,29 @@ it("shows probe results from the selected Health Check's attached endpoints in i
 							},
 						],
 					});
+				case "sites":
+					return Response.json({
+						items: ["example-edge-a", "example-edge-b", "unrelated-edge"].map(name => ({
+							name,
+							namespace: "system",
+							tenant: "ves-io",
+							get_spec: { site_type: "REGIONAL_EDGE" },
+						})),
+					});
+				case "status_at_site": {
+					const site = request.searchParams.get("site");
+					expect(request.searchParams.get("site_type")).toBe("REGIONAL_EDGE");
+					expect(site === "example-edge-a" || site === "example-edge-b").toBe(true);
+					return Response.json({
+						conditions: [
+							{ type: "Operational", status: "Installed" },
+							{ type: "Operational", status: "Installed" },
+							...(site === "example-edge-a"
+								? [{ type: "Operational", status: "Incomplete", reason: "VER is not master" }]
+								: []),
+						],
+					});
+				}
 				case "endpoint-a":
 				case "endpoint-b":
 					return Response.json({
@@ -314,6 +336,7 @@ it("shows probe results from the selected Health Check's attached endpoints in i
 						status: [
 							report("example-edge-a", "UNHEALTHY"),
 							report("example-edge-b", "HEALTHY"),
+							report("unverified-edge", "HEALTHY"),
 							report("unrelated-edge", "UNHEALTHY", "other"),
 						],
 					});
@@ -340,9 +363,13 @@ it("shows probe results from the selected Health Check's attached endpoints in i
 	expect(doc?.markdown).not.toMatch(
 		/catalog-shared-cluster|unrelated-pool|same-name-unrelated|Partial resource coverage/,
 	);
-	expect(doc?.markdown).toContain("1 failing · 1 passing");
+	expect(doc?.markdown).toContain("1 failing · 2 passing");
+	expect(doc?.markdown).toContain("### Local Status");
+	expect(doc?.markdown).toContain("Checked 2 of 3 reporting sites");
+	expect(doc?.markdown).toContain("| Operational | Incomplete · VER is not master | example-edge-a |");
+	expect(doc?.markdown).toContain("| Operational | Installed | 2 |");
 	expect(doc?.markdown).toContain("| Failing | **Health check timed out** · example-edge-a |");
-	expect(doc?.markdown).toContain("| Passing | example-edge-b |");
+	expect(doc?.markdown).toContain("| Passing | example-edge-b, unverified-edge |");
 	expect(doc?.markdown.match(/Health check timed out/g)).toHaveLength(1);
 	expect(doc?.markdown).not.toMatch(/unrelated-edge|health_check_time_out|Partial coverage/);
 	expect(calls.sort()).toEqual(
@@ -355,6 +382,9 @@ it("shows probe results from the selected Health Check's attached endpoints in i
 			"/api/config/namespaces/other-app/clusters?report_fields=get_spec",
 			"/api/config/namespaces/demo/endpoints/endpoint-a",
 			"/api/config/namespaces/demo/endpoints/endpoint-b",
+			"/api/config/namespaces/system/sites?report_fields=get_spec.site_type",
+			"/api/data/namespaces/demo/healthcheck/ready/status_at_site?site=example-edge-a&site_type=REGIONAL_EDGE",
+			"/api/data/namespaces/demo/healthcheck/ready/status_at_site?site=example-edge-b&site_type=REGIONAL_EDGE",
 		].sort(),
 	);
 });

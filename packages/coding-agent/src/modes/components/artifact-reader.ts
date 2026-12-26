@@ -23,7 +23,6 @@ import {
 	type InventoryResourceDocument,
 	type InventoryResourceTarget,
 	isReaderLink,
-	LOCAL_STATUS_ACTION,
 	paintLinkDestination,
 	type ReaderDestination,
 	resolveReaderDestination,
@@ -68,12 +67,7 @@ interface ReaderOptions extends TranscriptSelectionOptions {
 	readArtifact(id: string, session: string, limit: number): Promise<string | undefined>;
 	resourceScope?(): string | undefined;
 	supportsResource?(target: InventoryResourceTarget): boolean;
-	readResource?(
-		target: InventoryResourceTarget,
-		signal: AbortSignal,
-		site?: string,
-	): Promise<InventoryResourceDocument | undefined>;
-	selectResourceSite?(target: InventoryResourceTarget, signal: AbortSignal): Promise<string | undefined>;
+	readResource?(target: InventoryResourceTarget, signal: AbortSignal): Promise<InventoryResourceDocument | undefined>;
 	openWeb(url: string): void;
 	openConsole?(url: string): void;
 	terminalConsoleLinks?(): boolean;
@@ -101,9 +95,6 @@ interface Tab {
 	loading?: boolean;
 	liveResource?: boolean;
 	request?: AbortController;
-	siteSelection?: AbortController;
-	localStatus?: boolean;
-	site?: string;
 	content?: Content;
 	text?: Markdown;
 	image?: Image;
@@ -232,7 +223,6 @@ export class ArtifactReader implements Focusable {
 		for (const tab of this.#tabs) {
 			tab.image?.dispose();
 			tab.request?.abort();
-			tab.siteSelection?.abort();
 		}
 		this.#tabs = [];
 		this.#history = [];
@@ -255,12 +245,6 @@ export class ArtifactReader implements Focusable {
 
 	open(href: string, from?: DocumentTarget): boolean {
 		const scope = this.#sync();
-		if (from?.kind === "resource" && href === LOCAL_STATUS_ACTION) {
-			const tab = this.#active;
-			if (tab?.target !== from || !tab?.localStatus || !this.#links.some(link => link.href === href)) return false;
-			void this.#selectLocalStatus(tab, from);
-			return true;
-		}
 		const destination = resolveReaderDestination(href, from?.kind === "file" ? path.dirname(from.path) : scope.cwd);
 		if (!destination) return false;
 		if (from?.kind === "resource") {
@@ -286,22 +270,6 @@ export class ArtifactReader implements Focusable {
 			destination.kind === "file" ? safeDocumentText(path.basename(destination.path)) : `Output ${destination.id}`;
 		this.#open(destination, key, label);
 		return true;
-	}
-
-	async #selectLocalStatus(tab: Tab, target: InventoryResourceTarget) {
-		if (tab.loading || tab.siteSelection || !this.options.selectResourceSite) return;
-		const selection = new AbortController();
-		tab.siteSelection = selection;
-		try {
-			const site = await this.options.selectResourceSite(target, selection.signal);
-			this.#sync();
-			if (site && !selection.signal.aborted && this.#active === tab && tab.target === target) {
-				tab.site = site;
-				await this.#loadResource(tab, signal => this.options.readResource?.(target, signal, site));
-			}
-		} finally {
-			if (tab.siteSelection === selection) tab.siteSelection = undefined;
-		}
 	}
 
 	openResource(target: InventoryResourceTarget): void {
@@ -370,7 +338,7 @@ export class ArtifactReader implements Focusable {
 	async #load(tab: Tab): Promise<void> {
 		const target = tab.target;
 		if (target.kind === "resource") {
-			await this.#loadResource(tab, signal => this.options.readResource?.(target, signal, tab.site));
+			await this.#loadResource(tab, target);
 			return;
 		}
 		const scope = this.#scope!;
@@ -427,10 +395,7 @@ export class ArtifactReader implements Focusable {
 		this.options.requestRender();
 	}
 
-	async #loadResource(
-		tab: Tab,
-		load: (signal: AbortSignal) => Promise<InventoryResourceDocument | undefined> | undefined,
-	) {
+	async #loadResource(tab: Tab, target: InventoryResourceTarget) {
 		tab.request?.abort();
 		const controller = new AbortController();
 		const scope = this.#scope;
@@ -444,7 +409,7 @@ export class ArtifactReader implements Focusable {
 		this.options.requestRender();
 		let document: InventoryResourceDocument | undefined;
 		try {
-			document = await load(controller.signal);
+			document = await this.options.readResource?.(target, controller.signal);
 		} catch {
 			document = { markdown: "XC could not read the resource details in the active context." };
 		}
@@ -454,21 +419,14 @@ export class ArtifactReader implements Focusable {
 		tab.loading = false;
 		tab.request = undefined;
 		tab.liveResource = document !== undefined;
-		tab.localStatus = document?.localStatus === true && !!this.options.selectResourceSite;
 		tab.top = 0;
 		tab.layout = undefined;
-		const content = document?.markdown ?? "Resource details will appear here.";
-		const action = tab.localStatus
-			? `\n\n[${tab.site ? "Change site" : "Show Local Status at a site"}](${LOCAL_STATUS_ACTION})`
-			: "";
-		const text = safeDocumentText(content + action);
+		const text = safeDocumentText(document?.markdown ?? "Resource details will appear here.");
 		tab.content = { kind: "text", text };
 		const consoleLinks = document?.consoleLinks;
 		tab.text = document
 			? new Markdown(text, 0, 0, getConsoleMarkdownTheme(), undefined, {
-					interactiveLink: href =>
-						(tab.localStatus && href === LOCAL_STATUS_ACTION) ||
-						(this.options.openConsole !== undefined && consoleLinks?.has(href) === true),
+					interactiveLink: href => this.options.openConsole !== undefined && consoleLinks?.has(href) === true,
 					terminalLink: href => this.options.terminalConsoleLinks?.() === true && consoleLinks?.has(href) === true,
 					omitEmptyTableHeaders: true,
 				})
@@ -529,7 +487,6 @@ export class ArtifactReader implements Focusable {
 	#close(tab: Tab): void {
 		tab.image?.dispose();
 		tab.request?.abort();
-		tab.siteSelection?.abort();
 		this.#tabs = this.#tabs.filter(entry => entry !== tab);
 		this.#history = this.#history.filter(entry => entry !== tab);
 		if (tab !== this.#active) return;

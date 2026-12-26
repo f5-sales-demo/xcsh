@@ -287,20 +287,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			readArtifact: (id, session, limit) => this.sessionManager.readToolOutputArtifact(id, session, limit),
 			resourceScope: () => this.session.getInventoryResourceScope(),
 			supportsResource: target => this.session.supportsInventoryResource(target),
-			readResource: (target, signal, site) => this.session.readInventoryResource(target, signal, site),
-			selectResourceSite: async (target, signal) => {
-				try {
-					const sites = await this.session.inventoryResourceStatusSites(target, signal);
-					if (signal.aborted) return;
-					if (!sites.length) {
-						this.showWarning("XC returned no verified sites for Local Status.");
-						return;
-					}
-					return await this.showHookSelector("Local Status · Select a site", sites, { signal });
-				} catch {
-					if (!signal.aborted) this.showWarning("XC could not read the sites for Local Status.");
-				}
-			},
+			readResource: (target, signal) => this.session.readInventoryResource(target, signal),
 			openWeb: url => void this.#commandController.handlePaintedLink(url),
 			openConsole: isSshSession
 				? undefined
