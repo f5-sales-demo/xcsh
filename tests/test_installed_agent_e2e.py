@@ -41,7 +41,7 @@ from scripts.installed_agent_acceptance.xc_api_cases import (
 )
 from scripts.installed_agent_acceptance.xc_api_prompts import PROMPTS
 from tests.installed_conversation_readiness_cases import (
-    ConversationInputReadyTest,
+    ConversationReadinessTest,
     ScriptedInventoryClassifierTest,
 )
 from tests.installed_conversation_review_cases import ConversationReviewTest
@@ -55,7 +55,7 @@ if TYPE_CHECKING:
 
 
 __all__ = [
-    "ConversationInputReadyTest",
+    "ConversationReadinessTest",
     "ConversationReviewTest",
     "InstalledProviderClassifierTest",
     "ScriptedInventoryClassifierTest",

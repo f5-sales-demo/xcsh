@@ -21,6 +21,9 @@ const documentation =
 	/\b(?:curl|api documentation|api (?:path|endpoint|schema|example)|how (?:to|do i|can i)|without (?:running|executing)|do not (?:run|execute))\b/i;
 const ordinary =
 	/^\s*(?:how (?:do|can|should)|what (?:is|are) (?:an?|the purpose of)|(?:please\s+)?(?:create|update|delete|enable|disable|configure|deploy|change|clone))\b/i;
+const explicitToolRequest =
+	/\b(?:use|using|with)\s+(?:the\s+)?(?:tool\s+)?[\x60"']?(?:xcsh_(?:api|context)|xc(?:sh)?\s+api\s+tool|(?:bash|shell)\s+tool)\b/i;
+const fencedCode = /^[ \t]*(?:\x60{3,}|~{3,})/m;
 const loadBalancer = /\b(?:http(?:s)?[ -]+)?load[ -]+balancers?\b/i;
 const readRequest =
 	/\b(?:list|show|display|inventory|find|which|what|get|see|give|detail|details|describe|review|inspect|analy[sz]e|explain|check)\b/i;
@@ -30,7 +33,14 @@ const inventoryCue =
 	/\b(?:rows?|columns?|names?|those|ones?|them|these|api discovery|dns|description|origin pools?|validity|expiration)\b/i;
 
 export function mayClassifyInventory(question: string, prior?: InventoryQuery): boolean {
-	if (question.length > 4000 || ordinary.test(question) || documentation.test(question) || /^\s*\//.test(question))
+	if (
+		question.length > 4000 ||
+		ordinary.test(question) ||
+		documentation.test(question) ||
+		explicitToolRequest.test(question) ||
+		fencedCode.test(question) ||
+		/^\s*\//.test(question)
+	)
 		return false;
 	return (
 		(loadBalancer.test(question) &&

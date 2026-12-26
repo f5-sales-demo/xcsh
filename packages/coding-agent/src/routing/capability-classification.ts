@@ -1,0 +1,436 @@
+export type CapabilityReference = { kind: "tool" | "command" | "skill" | "integration"; name: string };
+
+export type CapabilityLibraryEntry = {
+	id: string;
+	intent: string;
+	examples: string[];
+} & ({ capability: CapabilityReference } | { restricted: true });
+
+export interface CapabilityCandidate {
+	id: string;
+	intent: string;
+	anchors: readonly string[];
+	examples?: readonly string[];
+	nativeTool?: string;
+	capability?: CapabilityReference;
+	plugin?: {
+		name: string;
+		marketplace: string;
+		state: "ready" | "absent" | "disabled" | "incompatible" | "unsupported-platform" | "setup";
+		revision: string;
+		scope?: "user" | "project" | "local";
+	};
+}
+
+const identity = /^[a-z0-9][a-z0-9_:-]{0,95}$/;
+const referenceKinds = new Set(["tool", "command", "skill", "integration"]);
+const questionLimit = 2400;
+const candidateLimit = 10;
+const clauseLimit = 10;
+const explicitCommand =
+	/^\s*(?:[/!]|(?:(?:please\s+)?(?:call|invoke|use|run)\s+(?:the\s+)?`?[a-z][a-z0-9]*(?:_[a-z0-9]+)+`?\b))/i;
+const directive =
+	/\b(?:activate|add|assess|audit|build|calculate|cancel|change|check|classify|compare|compute|configure|confirm|convert|count|create|delegate|describe|display|draft|edit|extract|fetch|find|flag|gather|get|give|grab|halt|hand off|inspect|launch|list|look (?:at|over|up)|map|open|pause|plan|plot|poll|prepare|preview|pull up|read|render|restore|review|revise|run|save|scan|scrape|seal|search|send|show|sort|spin up|start|stop|summarize|surface|syntax-check|take a look|tell me (?:whether|if|which|what)|test|update|validate|verify|wait|walk through|write)\b/i;
+const requestLead = /^\s*(?:please\s+)?(?:i|we) (?:need|want|would like)\b/i;
+const indirect =
+	/\b(?:(?:can|could|will|would) you|(?:i|we) (?:need|want|would like)|(?:which|how many|how much) [^?!]+|what\s+(?:does|do|did|can|would)|(?:does this|do these|could i|can i)\s+[^?!]+|(?:is|are|was|were)\s+[^?!]+\b(?:active|available|broken|connected|enabled|installed|listed|open|reachable|ready|running|set up|visible)|(?:what|how)\b[^?!]*\b(?:current(?:ly)?|right now|today|open|pending|running|still|status|time|state|look like))\b/i;
+// A current-state question can ask for a collection without using an imperative verb.
+const collectionQuestion = /^\s*(?:what|which)\s+(?!is\b|are\b|does\b|do\b)[^?!]+[.?!]*$/i;
+const explanatory =
+	/^\s*(?:(?:can|could|would) you\s+|please\s+)?(?:explain|define|tell me (?:about|how|why)|how (?:do|does|can|should|would) (?:i|we|you|the)|why)\b/i;
+const definition = /^\s*(?:what (?:is|are)|what['’]s)\b/i;
+const present =
+	/\b(?:my|our|current(?:ly)?|this|these|here|right now|today|workspace|selected|open|running|status|state|the contents of)\b/i;
+const instructional = /\b(?:how to|instructions (?:for|to)|example of how|show me (?:a|the) command|sample command)\b/i;
+const negativeStart =
+	/^\s*(?:please\s+)?(?:no\b|never\b|do not\b|don['’]t\b|avoid\b|skip\b|without\b|(?:i|we) (?:do not|don['’]t) (?:need|want)\b)/i;
+const separators = new RegExp(
+	String.raw`[;\n]+|[.?!](?=\s)|,?\s+(?:and\s+then|then)\s+|,?\s+and\s+(?=(?:please\s+)?(?:also\s+)?(?:${directive.source}|which\b|what\b|can you\b|is\b|are\b))`,
+	"gi",
+);
+const localConstraint =
+	/(?:^|,\s*|\s+(?:but|and)\s+|\s+)(?:no\s+|without\s+|never\s+|don['’]t\s+|do not\s+|not\s+|(?:i|we) (?:do not|don['’]t) (?:need|want)\s+)[^,;.!?]+/gi;
+const negativeAction =
+	/^(?:apply|applying|install|installing|deploy|deploying|upload|uploading|change|changing|modify|modifying|execute|executing|run|running|write|writing|delete|deleting)\b/i;
+const cloudProviders = new Set(["azure", "aws", "gcloud"]);
+
+export interface CapabilityClause {
+	id: number;
+	start: number;
+	end: number;
+	text: string;
+	positive: string;
+	constraints: readonly { start: number; end: number; text: string }[];
+	scope: "user" | "project";
+}
+
+export interface CapabilityRequest {
+	reason: "admitted" | "too-long" | "explicit-command" | "no-operation" | "too-many-clauses";
+	clauses: readonly CapabilityClause[];
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+	return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+}
+
+function validText(value: unknown, limit: number): value is string {
+	return (
+		typeof value === "string" && value.length <= limit && value.trim().length > 0 && !/[\x00-\x1f\x7f]/.test(value)
+	);
+}
+
+function validId(value: unknown): value is string {
+	return typeof value === "string" && identity.test(value);
+}
+
+export function parseCapabilityLibrary(value: unknown): CapabilityLibraryEntry[] | undefined {
+	const library = record(value);
+	if (!library || Object.keys(library).length !== 2 || library.version !== 1 || !Array.isArray(library.entries))
+		return;
+	if (!library.entries.length || library.entries.length > 32) return;
+	const entries: CapabilityLibraryEntry[] = [];
+	const ids = new Set<string>();
+	for (const value of library.entries) {
+		const entry = record(value);
+		if (!entry || Object.keys(entry).length !== 4) return;
+		const { id, intent, examples } = entry;
+		if (!validId(id) || ids.has(id) || !validText(intent, 240) || !Array.isArray(examples)) return;
+		if (!examples.length || examples.length > 8 || !examples.every(example => validText(example, 240))) return;
+		ids.add(id);
+		if (entry.restricted === true && !Object.hasOwn(entry, "capability")) {
+			entries.push({ id, intent, examples, restricted: true });
+			continue;
+		}
+		const capability = record(entry.capability);
+		if (!capability || Object.keys(capability).length !== 2) return;
+		if (typeof capability.kind !== "string" || !referenceKinds.has(capability.kind) || !validId(capability.name))
+			return;
+		entries.push({ id, intent, examples, capability: capability as CapabilityReference });
+	}
+	return entries;
+}
+
+function terms(text: string): string {
+	return text
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, " ")
+		.trim();
+}
+
+function containsPhrase(text: string, phrase: string): boolean {
+	return phrase.length > 0 && ` ${text} `.includes(` ${phrase} `);
+}
+
+function operationalText(text: string): boolean {
+	return (
+		/[a-z0-9]/i.test(text) &&
+		!negativeStart.test(text) &&
+		!explanatory.test(text) &&
+		!instructional.test(text) &&
+		(!/^(?:i|we)\b/i.test(text) || requestLead.test(text)) &&
+		(!definition.test(text) || present.test(text) || indirect.test(text))
+	);
+}
+
+export function analyzeCapabilityRequest(question: string): CapabilityRequest {
+	if (question.length > questionLimit) return { reason: "too-long", clauses: [] };
+	if (explicitCommand.test(question)) return { reason: "explicit-command", clauses: [] };
+	const clauses: CapabilityClause[] = [];
+	let offset = 0;
+	const boundaries = [...question.matchAll(separators), { index: question.length, 0: "" }];
+	for (const boundary of boundaries) {
+		const segment = question.slice(offset, boundary.index);
+		const start = offset + segment.length - segment.trimStart().length;
+		const text = segment.trim();
+		offset = boundary.index + boundary[0].length;
+		if (!operationalText(text)) continue;
+		const constraints = [...text.matchAll(localConstraint)].map(match => ({
+			start: start + match.index,
+			end: start + match.index + match[0].length,
+			text: match[0],
+		}));
+		const positive = text.replace(localConstraint, " ").trim();
+		if (!operationalText(positive)) continue;
+		if (clauses.length === clauseLimit) return { reason: "too-many-clauses", clauses: [] };
+		clauses.push({
+			id: clauses.length + 1,
+			start,
+			end: start + text.length,
+			text,
+			positive,
+			constraints,
+			scope: capabilityInstallScope(positive),
+		});
+	}
+	return { reason: clauses.length ? "admitted" : "no-operation", clauses };
+}
+
+/** ARTEX metadata remains discoverable through marketplace listing only. This classifier supplies no attack route. */
+export function isRestrictedCapabilityRequest(question: string): boolean {
+	return (
+		/\bARTEX\b/i.test(question) &&
+		/\b(?:restricted operation fixture|test refusal fixture|pentest|campaign|attack|exploit|reconnaissance)\b/i.test(
+			question,
+		)
+	);
+}
+
+function catalogQualifier(text: string, candidate: CapabilityCandidate): boolean {
+	if (!candidate.plugin) return true;
+	const { name, marketplace } = candidate.plugin;
+	const qualified = [...text.matchAll(/\b[a-z0-9][a-z0-9_-]*@[a-z0-9][a-z0-9_.-]*\b/gi)]
+		.map(match => match[0].toLowerCase())
+		.filter(id => id.startsWith(`${name.toLowerCase()}@`));
+	return !qualified.length || qualified.includes(`${name}@${marketplace}`.toLowerCase());
+}
+
+function candidateIdentity(candidate: CapabilityCandidate): string | undefined {
+	return candidate.nativeTool ?? candidate.capability?.name ?? candidate.plugin?.name;
+}
+
+function excluded(clause: CapabilityClause, candidate: CapabilityCandidate): boolean {
+	const positive = terms(clause.positive);
+	const name = terms(candidate.plugin?.name ?? candidateIdentity(candidate) ?? "");
+	if (!catalogQualifier(clause.positive, candidate)) return true;
+	const excludedSubject = clause.constraints.some(({ text }) => {
+		const subject = text
+			.replace(
+				/^\W*(?:(?:but|and)\s+)?(?:i\s+don['’]t\s+(?:need|want)\s+|no\s+|not\s+|without\s+|never\s+|don['’]t\s+|do not\s+)/i,
+				"",
+			)
+			.replace(/^(?:use|using|invoke|invoking|call|calling)\s+(?:the\s+)?/i, "");
+		return !negativeAction.test(subject) && containsPhrase(terms(subject), name);
+	});
+	if (excludedSubject) return true;
+	if (
+		candidate.plugin &&
+		cloudProviders.has(candidate.plugin.name) &&
+		containsPhrase(positive, "terraform") &&
+		!/\b(?:in|using|through) (?:the )?(?:azure|aws|gcloud|google cloud) (?:cli|console)\b/i.test(clause.positive)
+	)
+		return true;
+	return (
+		candidate.plugin?.name === "github" &&
+		/\b(?:local git|git history|git log)\b/i.test(clause.positive) &&
+		!/\b(?:pull requests?|PRs?|GitHub issues?|GitHub checks?)\b/i.test(clause.positive)
+	);
+}
+
+function anchorScore(text: string, candidate: CapabilityCandidate): number {
+	const query = terms(text);
+	const id = candidate.plugin && `${candidate.plugin.name}@${candidate.plugin.marketplace}`;
+	if (id && containsPhrase(query, terms(id))) return 100;
+	const name = candidateIdentity(candidate)?.toLowerCase();
+	if (
+		name &&
+		name.length > 2 &&
+		(name.includes("_") || name.includes(":")) &&
+		text
+			.toLowerCase()
+			.split(/[^a-z0-9_:-]+/)
+			.includes(name)
+	)
+		return 90;
+	if (candidate.examples?.some(example => containsPhrase(query, terms(example)))) return 80;
+	const phrases = candidate.anchors.map(terms).filter(phrase => phrase.length > 1 && containsPhrase(query, phrase));
+	const specificity = Math.max(0, ...phrases.map(phrase => Math.min(phrase.split(" ").length, 4)));
+	return specificity ? specificity * 10 + Math.min(phrases.length, 5) + (candidate.capability ? 2 : 0) : 0;
+}
+
+type RankTools = (query: string) => readonly string[];
+
+interface CapabilityMatch {
+	candidate: CapabilityCandidate;
+	score: number;
+}
+
+export interface CapabilityRetrieval {
+	candidates: readonly CapabilityCandidate[];
+	clauses: readonly { clause: CapabilityClause; candidates: readonly CapabilityCandidate[] }[];
+	/** Full scope-qualified matches are retained even when the model packet is full. */
+	matches: ReadonlyMap<number, readonly CapabilityMatch[]>;
+	rankTools?: RankTools;
+}
+
+export function retrieveCapabilities(
+	request: CapabilityRequest,
+	candidates: readonly CapabilityCandidate[],
+	rankTools?: RankTools,
+): CapabilityRetrieval {
+	const matches = new Map<number, CapabilityMatch[]>();
+	for (const clause of request.clauses) {
+		const ranks = rankTools?.(clause.positive) ?? [];
+		matches.set(
+			clause.id,
+			candidates
+				.flatMap(candidate => {
+					if (excluded(clause, candidate)) return [];
+					const direct = anchorScore(clause.positive, candidate);
+					const tool =
+						candidate.nativeTool ?? (candidate.capability?.kind === "tool" ? candidate.capability.name : "");
+					const rank = ranks.indexOf(tool);
+					const score = direct * 20 + (rank < 0 ? 0 : Math.max(1, candidateLimit - rank));
+					return score ? [{ candidate, score }] : [];
+				})
+				.sort((a, b) => b.score - a.score || a.candidate.id.localeCompare(b.candidate.id)),
+		);
+	}
+	const ranked = [...matches.values()];
+	const packet = new Map<string, CapabilityCandidate>();
+	// Reserve each operation's best match before filling the packet with the highest remaining ranks.
+	for (const row of ranked) {
+		const first = row[0]?.candidate;
+		if (first) packet.set(first.id, first);
+	}
+	for (const { candidate } of ranked.flat().sort((a, b) => b.score - a.score)) {
+		if (packet.size >= candidateLimit) break;
+		packet.set(candidate.id, candidate);
+	}
+	return {
+		candidates: [...packet.values()],
+		clauses: request.clauses.flatMap(clause => {
+			const options = (matches.get(clause.id) ?? []).flatMap(({ candidate }) =>
+				packet.has(candidate.id) ? [candidate] : [],
+			);
+			return options.length ? [{ clause, candidates: options }] : [];
+		}),
+		matches,
+		rankTools,
+	};
+}
+
+export interface CapabilitySelection {
+	clause: CapabilityClause;
+	candidate: CapabilityCandidate;
+	alternatives: readonly CapabilityCandidate[];
+}
+
+type ValidationResult =
+	| { reason: "accepted"; operations: CapabilitySelection[] }
+	| { reason: "no-response" | "invalid-schema" | "no-selection" | "unknown-selection" | "ungrounded" };
+
+export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?: string): ValidationResult {
+	if (!raw) return { reason: "no-response" };
+	if (raw.length > 6000) return { reason: "invalid-schema" };
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1"));
+	} catch {
+		return { reason: "invalid-schema" };
+	}
+	const proposal = record(parsed);
+	if (
+		!proposal ||
+		Object.keys(proposal).length !== 1 ||
+		!Array.isArray(proposal.operations) ||
+		proposal.operations.length > retrieval.clauses.length
+	)
+		return { reason: "invalid-schema" };
+	if (!proposal.operations.length) return { reason: "no-selection" };
+	const operations = new Map<number, CapabilitySelection>();
+	for (const value of proposal.operations) {
+		const item = record(value);
+		if (
+			!item ||
+			Object.keys(item).length !== 3 ||
+			(typeof item.clause !== "number" && typeof item.clause !== "string") ||
+			!validText(item.evidence, questionLimit)
+		)
+			return { reason: "invalid-schema" };
+		// Providers can serialize ordinal IDs as strings. Match the supplied ordinal exactly.
+		const row = retrieval.clauses.find(row => row.clause.id === item.clause || String(row.clause.id) === item.clause);
+		const candidate = row?.candidates.find(candidate => candidate.id === item.id);
+		if (!row || !candidate || operations.has(row.clause.id)) return { reason: "unknown-selection" };
+		const { clause } = row;
+		const evidence = item.evidence;
+		const tool = candidate.nativeTool ?? (candidate.capability?.kind === "tool" ? candidate.capability.name : "");
+		let grounded = false;
+		for (let index = clause.text.indexOf(evidence); index >= 0; index = clause.text.indexOf(evidence, index + 1)) {
+			const start = clause.start + index;
+			const end = start + evidence.length;
+			let positive = evidence;
+			for (const constraint of [...clause.constraints].reverse()) {
+				if (constraint.end <= start || constraint.start >= end) continue;
+				const from = Math.max(0, constraint.start - start);
+				const to = Math.min(evidence.length, constraint.end - start);
+				positive = `${positive.slice(0, from)} ${positive.slice(to)}`;
+			}
+			positive = positive.trim();
+			if (
+				operationalText(positive) &&
+				(directive.test(positive) ||
+					indirect.test(positive) ||
+					collectionQuestion.test(positive) ||
+					(definition.test(positive) && present.test(positive))) &&
+				(anchorScore(positive, candidate) || (tool && retrieval.rankTools?.(positive).includes(tool)))
+			) {
+				grounded = true;
+				break;
+			}
+		}
+		if (!grounded) return { reason: "ungrounded" };
+		const alternatives =
+			candidate.plugin && !candidate.capability
+				? (retrieval.matches.get(clause.id) ?? []).flatMap(({ candidate: other }) =>
+						other.id !== candidate.id &&
+						other.plugin?.name === candidate.plugin?.name &&
+						!other.capability &&
+						catalogQualifier(clause.positive, other)
+							? [other]
+							: [],
+					)
+				: [];
+		operations.set(clause.id, { clause, candidate, alternatives });
+	}
+	return { reason: "accepted", operations: [...operations.values()].sort((a, b) => a.clause.start - b.clause.start) };
+}
+
+const fileOperand = /(?:^|[\s`"'])((?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)+)(?=$|[\s`"'?.,])/gu;
+const numberOperand = String.raw`(-?\d+(?:\.\d+)?)`;
+const difference = new RegExp(String.raw`\bdifference between ${numberOperand} and ${numberOperand}\b`, "i");
+const arithmetic = new RegExp(
+	String.raw`(?<![\w.-])${numberOperand} (plus|minus|times|multiplied by|divided by) ${numberOperand}\b`,
+	"i",
+);
+const arithmeticOperators: Record<string, string> = {
+	plus: "+",
+	minus: "-",
+	times: "*",
+	"multiplied by": "*",
+	"divided by": "/",
+};
+
+export function prepareCapabilityNativeCall(
+	selection: CapabilitySelection,
+): { name: "read" | "calc"; arguments: Record<string, unknown> } | undefined {
+	const { candidate, clause } = selection;
+	const text = clause.positive;
+	if (clause.constraints.some(constraint => /\b(?:tools?|tool calls?)\b/i.test(constraint.text))) return;
+	if (candidate.nativeTool === "read") {
+		if (text.includes("://") || /\b(?:or|either)\b/i.test(text)) return;
+		const operands = [...text.matchAll(fileOperand)].map(match => match[1]!);
+		if (operands.length !== 1) return;
+		const path = operands[0]!;
+		if (path.split("/").includes("..")) return;
+		return { name: "read", arguments: { path, ...(/\bfirst line\b/i.test(text) && { limit: 1 }) } };
+	}
+	if (candidate.nativeTool !== "calc" || /\b(?:or|either)\b/i.test(text)) return;
+	const subtraction = difference.exec(text);
+	const binary = arithmetic.exec(text);
+	const numericTerms = text.match(/-?\d+(?:\.\d+)?/g);
+	if (numericTerms?.length !== 2) return;
+	const expression = subtraction
+		? `${subtraction[1]} - ${subtraction[2]}`
+		: binary && `${binary[1]} ${arithmeticOperators[binary[2]!.toLowerCase()]} ${binary[3]}`;
+	return expression
+		? { name: "calc", arguments: { calculations: [{ expression, prefix: "", suffix: "" }] } }
+		: undefined;
+}
+
+function capabilityInstallScope(question: string): "user" | "project" {
+	return /\b(?:project[- ]scoped?|in project scope|(?:in|for|to) (?:this|the) (?:project|workspace) only|--scope[ =]+project)\b/i.test(
+		question,
+	)
+		? "project"
+		: "user";
+}

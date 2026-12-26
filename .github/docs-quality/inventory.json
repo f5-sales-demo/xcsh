@@ -1133,6 +1133,15 @@
           "text": "How do I diagnose a plugin?"
         },
         {
+          "evidence": [
+            "source-authority"
+          ],
+          "legacyConceptIds": [],
+          "purpose": "Describe reviewed setup for a plugin selected from a chat request.",
+          "readerQuestion": "How do I install a plugin that xcsh finds in chat?",
+          "text": "Install a plugin from a chat request"
+        },
+        {
           "text": "How does reviewed configuration setup work?",
           "readerQuestion": "How does reviewed configuration setup work?",
           "purpose": "Explain reviewed configuration refresh after authentication and cancellation without private writes.",

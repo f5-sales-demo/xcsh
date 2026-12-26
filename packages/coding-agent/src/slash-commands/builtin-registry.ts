@@ -4,21 +4,11 @@ import { type AutocompleteItem, Text } from "@f5-sales-demo/pi-tui";
 import { getConfigDirName, isEnoent, t } from "@f5-sales-demo/pi-utils";
 import { backupSubcommands, completeBackupArguments } from "../backup/request";
 import { clearCache as clearCapabilityFsCache, invalidate as invalidateFsCache } from "../capability/fs";
-import {
-	clearXcshPluginRootsCache,
-	resolveActiveProjectRegistryPath,
-	resolveOrDefaultProjectRegistryPath,
-} from "../discovery/helpers.js";
+import { clearXcshPluginRootsCache, resolveActiveProjectRegistryPath } from "../discovery/helpers.js";
 import { PluginManager } from "../extensibility/plugins";
-import {
-	formatMarketplaceRefreshWarning,
-	getInstalledPluginsRegistryPath,
-	getMarketplacesCacheDir,
-	getMarketplacesRegistryPath,
-	getPluginsCacheDir,
-	MarketplaceManager,
-} from "../extensibility/plugins/marketplace";
+import { formatMarketplaceRefreshWarning, type MarketplaceManager } from "../extensibility/plugins/marketplace";
 import { parseMarketplaceCatalog } from "../extensibility/plugins/marketplace/fetcher";
+import { createProjectMarketplaceManager } from "../extensibility/plugins/marketplace/project-manager";
 import {
 	createSetupStepRunner,
 	describeInstallSetupOutcome,
@@ -31,7 +21,7 @@ import {
 import type { IntegrationHandle, IntegrationSetupPlan } from "../integrations/types";
 import { contextProfileRows } from "../modes/components/context-profile-display";
 import { reviewIntegrationConfiguration } from "../modes/components/integration-configuration";
-import type { ActionReview } from "../modes/components/reviewed-action";
+import { type ActionReview, StaleActionReviewError } from "../modes/components/reviewed-action";
 import { runReviewedAction } from "../modes/components/reviewed-action-dialog";
 import { getLoginOptions } from "../modes/controllers/login-options";
 import { theme } from "../modes/theme/theme";
@@ -54,6 +44,7 @@ import {
 	executePluginInstall,
 	executePluginUpgrade,
 	executePluginUpgradeAll,
+	type PluginScope,
 	prepareMarketplaceAddition,
 	prepareMarketplaceEnabled,
 	prepareMarketplaceRemoval,
@@ -148,6 +139,87 @@ export interface BuiltinSlashCommandRuntime {
 	historyCwd?: string;
 	submittedDraft?: import("../modes/components/image-draft").ImageDraftSnapshot;
 	handleBackgroundCommand: () => void;
+}
+
+export interface InteractivePluginInstallRequest {
+	name: string;
+	marketplace: string;
+	scope: PluginScope;
+	force?: boolean;
+	catalogRevision?: string;
+	isCurrent?: () => boolean;
+	isScopeCurrent?: () => boolean;
+	revalidate?: () => Promise<boolean>;
+	onReview?: (review: ActionReview) => void;
+}
+
+export async function reviewInteractivePluginInstall(
+	ctx: InteractiveModeContext,
+	manager: MarketplaceManager,
+	request: InteractivePluginInstallRequest,
+	showSetupReview?: (text: string) => void,
+): Promise<string | undefined> {
+	const { name, marketplace, scope, force = false, catalogRevision, isCurrent } = request;
+	function assertCurrent() {
+		if (isCurrent && !isCurrent()) throw new StaleActionReviewError();
+	}
+	const resolve = async () => {
+		assertCurrent();
+		if (request.revalidate && !(await request.revalidate())) throw new StaleActionReviewError();
+		const current = await preparePluginInstall(manager, name, marketplace, scope, force);
+		assertCurrent();
+		if (catalogRevision !== undefined && current.target.catalogRevision !== catalogRevision)
+			throw new StaleActionReviewError();
+		return current;
+	};
+	const prepared = await resolve();
+	const outcome = await runReviewedAction(ctx, "plugin installation", {
+		review: prepared.review,
+		onOpen: () => request.onReview?.(prepared.review),
+		resolve,
+		execute: target => executePluginInstall(manager, target, assertCurrent),
+	});
+	if (outcome === "busy") return "Another reviewed action is already open.";
+	if (outcome === "unresolved") return "Plugin installation remains unresolved; retry from a fresh review.";
+	if (outcome !== "succeeded") return;
+	const installedId = `${name}@${marketplace}`;
+	const installedCopy = (await manager.listInstalledPlugins({ readOnly: true })).find(
+		entry => entry.id === installedId && entry.scope === scope && entry.effectiveEnabled && !entry.shadowedBy,
+	);
+	await ctx.refreshSlashCommandState(undefined, {
+		reloadExtensions: true,
+		requiredPluginPath: installedCopy?.entries[0]?.installPath,
+	});
+	const handles = ctx.session?.extensionRunner?.getAllRegisteredIntegrations() ?? [];
+	const contextEnv = createContextEnv(ctx.settings);
+	const installed = t("commands.plugin.installed", { name, marketplace });
+	const reviewLines: string[] = [];
+	const setupResult = await executeInstallAuthorizedSetup({
+		plugin: name,
+		lifecycle: prepared.target,
+		trigger: "direct-install",
+		handles,
+		run: createSetupStepRunner(key => contextEnv.get(key) ?? process.env[key]),
+		review: async handle => {
+			if (request.isScopeCurrent && !request.isScopeCurrent()) throw new StaleActionReviewError();
+			const plan = describeSetupPlan(handle);
+			if (showSetupReview) showSetupReview(plan);
+			else reviewLines.push(plan);
+		},
+	});
+	if (setupResult) {
+		await personProfileService.reconcileFromCollectors(undefined, 0);
+		const dependencies = JSON.parse(prepared.target.dependencyPlanRevision) as Array<{ pluginId: string }>;
+		return [
+			installed,
+			...reviewLines,
+			describeInstallSetupOutcome(name, setupResult, dependencies, handles),
+			...(catalogRevision === undefined ? [] : ["Resubmit your original request to retry."]),
+		].join("\n");
+	}
+	const nextAction = describeInteractiveInstallSetupNextAction(name, prepared.target);
+	const result = nextAction ? `${installed}\nnext: ${nextAction}` : installed;
+	return catalogRevision === undefined ? result : `${result}\nResubmit your original request to retry.`;
 }
 
 function activeContextSetupRunner(runtime: BuiltinSlashCommandRuntime) {
@@ -1223,21 +1295,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 				return;
 			}
 
-			const mgr = new MarketplaceManager({
-				marketplacesRegistryPath: getMarketplacesRegistryPath(),
-				installedRegistryPath: getInstalledPluginsRegistryPath(),
-				projectInstalledRegistryPath: await resolveOrDefaultProjectRegistryPath(
-					runtime.ctx.sessionManager.getCwd(),
-				),
-				marketplacesCacheDir: getMarketplacesCacheDir(),
-				pluginsCacheDir: getPluginsCacheDir(),
-				clearPluginRootsCache: (extraPaths?: readonly string[]) => {
-					const home = os.homedir();
-					invalidateFsCache(path.join(home, getConfigDirName(), "plugins", "installed_plugins.json"));
-					for (const p of extraPaths ?? []) invalidateFsCache(p);
-					clearXcshPluginRootsCache();
-				},
-			});
+			const mgr = await createProjectMarketplaceManager(runtime.ctx.sessionManager.getCwd());
 
 			try {
 				const showPluginStatus = (
@@ -1399,44 +1457,18 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 							return;
 						}
 						const { name, marketplace } = resolved;
-						const prepared = await preparePluginInstall(mgr, name, marketplace, parsed.scope, parsed.force);
-						const outcome = await runReviewedAction(runtime.ctx, "plugin installation", {
-							review: prepared.review,
-							resolve: async () => {
-								const current = await preparePluginInstall(mgr, name, marketplace, parsed.scope, parsed.force);
-								return { review: current.review, target: current.target };
+						const result = await reviewInteractivePluginInstall(
+							runtime.ctx,
+							mgr,
+							{
+								name,
+								marketplace,
+								scope: parsed.scope,
+								force: parsed.force,
 							},
-							execute: target => executePluginInstall(mgr, target),
-						});
-						if (outcome === "busy") pluginStatus("Another reviewed action is already open.");
-						else if (outcome === "succeeded") {
-							await runtime.ctx.refreshSlashCommandState(undefined, { reloadExtensions: true });
-							const handles = runtime.ctx.session?.extensionRunner?.getAllRegisteredIntegrations() ?? [];
-							const setupResult = await executeInstallAuthorizedSetup({
-								plugin: name,
-								lifecycle: prepared.target,
-								trigger: "direct-install",
-								handles,
-								run: activeContextSetupRunner(runtime),
-								review: async handle => {
-									showPluginStatus(describeSetupPlan(handle));
-								},
-							});
-							if (setupResult) await personProfileService.reconcileFromCollectors(undefined, 0);
-							const installed = t("commands.plugin.installed", { name, marketplace });
-							if (setupResult) {
-								const dependencyPlan = JSON.parse(prepared.target.dependencyPlanRevision) as Array<{
-									pluginId: string;
-								}>;
-								showPluginStatus(
-									`${installed}\n${describeInstallSetupOutcome(name, setupResult, dependencyPlan, handles)}`,
-								);
-							} else {
-								const nextAction = describeInteractiveInstallSetupNextAction(name, prepared.target);
-								showPluginStatus(nextAction ? `${installed}\nnext: ${nextAction}` : installed);
-							}
-						} else if (outcome === "unresolved")
-							pluginError("Plugin installation remains unresolved; retry from a fresh review.");
+							showPluginStatus,
+						);
+						if (result) showPluginStatus(result);
 						break;
 					}
 					// ── Uninstall ──

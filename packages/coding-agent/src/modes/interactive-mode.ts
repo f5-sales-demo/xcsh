@@ -46,6 +46,7 @@ import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import { HistoryStorage } from "../session/history-storage";
 import type { NewSessionOptions, SessionContext, SessionManager } from "../session/session-manager";
 import type { PlanAction } from "../shared-interactions/conversation-plan";
+import { reviewInteractivePluginInstall } from "../slash-commands/builtin-registry";
 import { profileMark } from "../startup-profile";
 import { STTController, type SttState } from "../stt";
 import { kPrepareSupportList } from "../tools/xcsh-support";
@@ -248,6 +249,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		readonly switchTenantContext?: (selection: TenantContextSelection) => Promise<void>,
 	) {
 		this.session = session;
+		session.setPluginInstallReviewer((manager, request) => reviewInteractivePluginInstall(this, manager, request));
 		this.sessionManager = session.sessionManager;
 		this.settings = session.settings;
 		this.keybindings = KeybindingsManager.inMemory();
