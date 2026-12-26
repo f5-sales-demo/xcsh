@@ -503,15 +503,19 @@ def measure(  # pylint: disable=too-many-arguments,too-many-locals,too-many-bran
     else:
         message = (
             f"replay timed out, keys sent={len(sent)}, drawn={len(rendered)}, "
-            f"first requests={len(server.requests)}"
+            f"first requests={len(server.requests)}, "
+            f"input ready={(trace.parent / 'profile').exists()}"
         )
+        raise RuntimeError(message)
+
+    if submitted is None or first_visible is None:
+        message = "replay completed without submission and response timestamps"
         raise RuntimeError(message)
 
     def ms(seconds: float) -> float:
         return round(1000 * seconds, 1)
 
     first = server.requests[0] if server.requests else None
-    payload = server.payloads[0] if server.payloads else {}
     return {
         "editable_ms": ms(rendered[2] - start),
         "max_postpaint_key_ms": max(
@@ -530,7 +534,9 @@ def measure(  # pylint: disable=too-many-arguments,too-many-locals,too-many-bran
             p["identity_classifier"] for p in server.payloads
         ),
         **{
-            key: value for key, value in payload.items() if key != "identity_classifier"
+            key: value
+            for key, value in (server.payloads[0] if server.payloads else {}).items()
+            if key != "identity_classifier"
         },
         "private_profile_matches": sum(
             p["private_profile_matches"] for p in server.payloads
