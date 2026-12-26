@@ -1174,149 +1174,70 @@ export class CommandController {
 			return;
 		}
 		if (this.#startingSession) {
-			this.ctx.showStatus("A new-session review is already open.");
+			this.ctx.showStatus("A new-session operation is already active.");
 			return;
 		}
 		this.#startingSession = true;
+		const manager = this.ctx.sessionManager;
+		const session = this.ctx.session;
+		const originalId = manager.getSessionId();
+		let createdId: string | undefined;
 		try {
-			const manager = this.ctx.sessionManager;
-			const session = this.ctx.session;
-			const originalId = manager.getSessionId();
 			if (this.#unsavedNewSessions.has(originalId)) {
-				const review = (): ActionReview => ({
-					identity: `session:${originalId}`,
-					scope: `Recover session persistence · ${manager.getSessionFile() ?? "in-memory session"}`,
-					revision: createHash("sha256").update(JSON.stringify(manager.getEntries())).digest("hex"),
-					changes: [
-						{
-							field: "Persistence",
-							before: "Unresolved previous session switch",
-							after: "Save current session",
-						},
-					],
-					consequence:
-						"Retries saving the session already created. Does not create another session or clear current messages.",
-				});
-				const outcome = await runReviewedAction(this.ctx, "session save recovery", {
-					review: review(),
-					resolve: async () =>
-						this.ctx.sessionManager === manager && manager.getSessionId() === originalId
-							? { review: review(), target: manager }
-							: undefined,
-					execute: async target => {
-						await target.retryPersistence();
-						this.#unsavedNewSessions.delete(originalId);
-					},
-				});
-				if (outcome === "succeeded")
-					this.ctx.showStatus(`Session ${originalId} saved. No additional session was created.`);
-				else if (outcome === "unresolved")
-					this.ctx.showError("Session persistence remains unresolved. Run /new to retry saving this session.");
+				await manager.retryPersistence();
+				await this.ctx.reloadTodos();
+				this.#unsavedNewSessions.delete(originalId);
+				this.ctx.showStatus(`Session ${originalId} saved. No additional session was created.`);
 				return;
 			}
 			const preview = manager.previewNewSession();
-			const review = (): ActionReview => ({
-				identity: `session-new:${originalId}:${preview.targetSessionId}`,
-				scope: `New session in ${manager.getCwd()} · ${manager.getSessionDir()}`,
-				revision: createHash("sha256")
-					.update(
-						JSON.stringify([
-							preview,
-							manager.getEntries(),
-							session.isStreaming,
-							session.isCompacting,
-							session.queuedMessageCount,
-							this.ctx.compactionQueuedMessages,
-						]),
-					)
-					.digest("hex"),
-				changes: [
-					{
-						field: "Active conversation",
-						before: manager.getSessionName() ?? originalId,
-						after: `New empty session ${preview.targetSessionId}`,
-					},
-					{
-						field: "Session file",
-						before: preview.sourceSessionFile ?? "In-memory",
-						after: preview.targetSessionFile ?? "In-memory",
-					},
-					{
-						field: "Active work",
-						before: session.isStreaming || session.isCompacting ? "Running" : "Idle",
-						after: "Interrupted; queued prompts cleared",
-					},
-					{
-						field: "Queued prompts",
-						before: String((session.queuedMessageCount ?? 0) + this.ctx.compactionQueuedMessages.length),
-						after: "0",
-					},
-				],
-				consequence: manager.isPersisted()
-					? "Keeps the previous saved conversation for resume. Starts and saves a new session; requests interruption of active jobs and clears queued messages."
-					: "This session is not persisted. Its conversation cannot be resumed after switching; requests interruption of active work and clears queued messages.",
-			});
-			const proposed = review();
-			let createdId: string | undefined;
-			const outcome = await runReviewedAction(this.ctx, "new session", {
-				review: proposed,
-				resolve: async () => {
-					if (
-						this.ctx.session !== session ||
-						this.ctx.sessionManager !== manager ||
-						manager.getSessionId() !== (createdId ?? originalId)
-					)
-						return undefined;
-					return { review: proposed, target: session };
-				},
-				execute: async target => {
-					if (!createdId) {
-						// Fail before resetting the live agent if old-session persistence is unhealthy.
-						await manager.retryPersistence();
-						if (target.isCompacting) {
-							target.abortCompaction();
-							while (target.isCompacting) await Bun.sleep(10);
-						}
-						let switched = false;
-						try {
-							switched = await target.newSession(undefined, preview);
-						} finally {
-							if (manager.getSessionId() !== originalId) {
-								createdId = manager.getSessionId();
-								this.#unsavedNewSessions.add(createdId);
-							}
-						}
-						if (!switched)
-							throw new Error(
-								"New session was declined by an extension or could not be created. Existing view retained.",
-							);
-						if (createdId !== preview.targetSessionId)
-							throw new Error("New session did not produce the reviewed identity.");
-					}
-					await manager.retryPersistence();
-					if (
-						manager.getSessionId() !== preview.targetSessionId ||
-						manager.getSessionFile() !== preview.targetSessionFile
-					)
-						throw new Error("The active session does not match the reviewed destination.");
-					this.#unsavedNewSessions.delete(createdId!);
-				},
-			});
-			if (outcome === "succeeded") await this.resetNewSessionView();
-			else if (outcome === "unresolved") {
-				if (createdId) {
-					this.ctx.rebuildChatFromMessages();
-					this.ctx.statusLine.invalidate();
-					this.ctx.updateEditorTopBorder();
-				}
-				this.ctx.showError(
-					createdId
-						? `Session ${createdId} is active, but saving is unresolved. Run /new to retry saving it without creating another session.`
-						: "Session switch is unresolved. Existing view retained; no completion is claimed.",
-				);
+			if (
+				!manager.isPersisted() &&
+				manager.hasConversation() &&
+				!(await this.ctx.showHookConfirm(
+					"Start a new session?",
+					"The current conversation is in memory. Starting a new session will discard it.",
+				))
+			)
+				return;
+
+			// Fail before resetting the live agent if old-session persistence is unhealthy.
+			await manager.retryPersistence();
+			if (session.isCompacting) {
+				session.abortCompaction();
+				while (session.isCompacting) await Bun.sleep(10);
 			}
+			if (this.ctx.session !== session || this.ctx.sessionManager !== manager)
+				throw new Error("The active session changed before /new could start.");
+			manager.validateNewSessionPreview(preview);
+			let switched: boolean;
+			try {
+				switched = await session.newSession(undefined, preview);
+			} finally {
+				if (manager.getSessionId() === preview.targetSessionId) {
+					createdId = preview.targetSessionId;
+					this.#unsavedNewSessions.add(createdId);
+				}
+			}
+			if (!switched) throw new Error("New session was declined by an extension or could not be created.");
+			await manager.retryPersistence();
+			if (
+				manager.getSessionId() !== preview.targetSessionId ||
+				manager.getSessionFile() !== preview.targetSessionFile
+			)
+				throw new Error("The active session does not match the requested destination.");
+			await this.resetNewSessionView();
+			this.#unsavedNewSessions.delete(preview.targetSessionId);
 		} catch (error) {
-			this.ctx.showError(error instanceof Error ? error.message : String(error));
+			const reason = error instanceof Error ? error.message : String(error);
+			if (createdId && this.ctx.sessionManager === manager && manager.getSessionId() === createdId) {
+				this.ctx.rebuildChatFromMessages();
+				this.ctx.statusLine.invalidate();
+				this.ctx.updateEditorTopBorder();
+				this.ctx.showError(`Session ${createdId} is active. Run /new to finish saving and restoring it. ${reason}`);
+			} else {
+				this.ctx.showError(reason);
+			}
 		} finally {
 			this.#startingSession = false;
 		}
@@ -1361,7 +1282,7 @@ export class CommandController {
 
 	async handleForkCommand(): Promise<void> {
 		if (this.#forkingSession) {
-			this.ctx.showStatus("A session fork review is already open.");
+			this.ctx.showStatus("A session fork is already active.");
 			return;
 		}
 		if (this.ctx.session.isStreaming) {
@@ -1371,126 +1292,50 @@ export class CommandController {
 		this.#forkingSession = true;
 		try {
 			const manager = this.ctx.sessionManager;
+			const session = this.ctx.session;
 			if (this.#pendingFork && this.#pendingFork.manager !== manager)
 				throw new Error("A previous fork remains unresolved in another session. Return to it before retrying.");
 			const preview = this.#pendingFork?.preview ?? manager.previewFork();
 			if (!preview) throw new Error("This in-memory session cannot be forked because it has no saved file.");
-			const statToken = async (targetPath: string) => {
+			const atDestination = () =>
+				manager.getSessionId() === preview.targetSessionId &&
+				manager.getSessionFile() === preview.targetSessionFile;
+			if (this.#pendingFork) {
+				if (!atDestination()) throw new Error("The active session changed. Return to the fork before retrying.");
+				await session.completeReviewedFork(preview, true);
+			} else {
 				try {
-					const stat = await fs.stat(targetPath);
-					return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.isDirectory()] as const;
-				} catch (error) {
-					if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-					throw error;
+					if (!(await session.fork(preview))) throw new Error("Fork was declined by an extension.");
+				} finally {
+					if (atDestination()) this.#pendingFork = { manager, preview };
 				}
-			};
-			const read = async () => {
-				const recovery =
-					manager.getSessionId() === preview.targetSessionId &&
-					manager.getSessionFile() === preview.targetSessionFile;
-				const source = await statToken(preview.sourceSessionFile);
-				const sourceArtifacts = await statToken(preview.sourceArtifactDir);
-				const target = await statToken(preview.targetSessionFile);
-				const targetArtifacts = await statToken(preview.targetArtifactDir);
-				const validSource =
-					manager.getSessionId() === preview.sourceSessionId &&
-					manager.getSessionFile() === preview.sourceSessionFile;
-				if (!validSource && !recovery) return undefined;
-				return {
-					target: { preview, recovery },
-					review: {
-						identity: `session:${preview.sourceSessionId}->${preview.targetSessionId}`,
-						scope: `Session fork · ${manager.getCwd()}`,
-						revision: createHash("sha256")
-							.update(
-								JSON.stringify([
-									manager.getEntries(),
-									preview,
-									source,
-									sourceArtifacts,
-									target,
-									targetArtifacts,
-									recovery,
-								]),
-							)
-							.digest("hex"),
-						changes: [
-							{
-								field: "Session identity",
-								before: preview.sourceSessionId,
-								after: recovery ? `${preview.targetSessionId} (already created)` : preview.targetSessionId,
-							},
-							{
-								field: "Session file",
-								before: preview.sourceSessionFile,
-								after: preview.targetSessionFile,
-							},
-							{
-								field: "Artifacts",
-								before: sourceArtifacts ? preview.sourceArtifactDir : "None present",
-								after: sourceArtifacts ? preview.targetArtifactDir : "None to copy",
-							},
-						],
-						consequence: recovery
-							? "Retries only unresolved saving, artifact copying, and switch notification for the already-created fork. It does not create another session."
-							: "Creates an exact saved conversation copy with a new stable identity and parent link, switches to it, and copies artifacts. The source session remains unchanged; existing destinations are never overwritten.",
-					} satisfies ActionReview,
-				};
-			};
-			const proposed = await read();
-			if (!proposed) throw new Error("The session changed before its fork could be reviewed.");
-			const outcome = await runReviewedAction(
-				this.ctx,
-				proposed.target.recovery ? "session fork recovery" : "session fork",
-				{
-					review: proposed.review,
-					resolve: read,
-					execute: async target => {
-						if (!target.recovery) {
-							this.#pendingFork = { manager, preview: target.preview };
-							const success = await this.ctx.session.fork(target.preview);
-							if (!success) {
-								this.#pendingFork = undefined;
-								throw new Error("Fork was declined by an extension; the source session is unchanged.");
-							}
-						} else {
-							await this.ctx.session.completeReviewedFork(target.preview, true);
-						}
-						await manager.retryPersistence();
-						if (
-							manager.getSessionId() !== target.preview.targetSessionId ||
-							manager.getSessionFile() !== target.preview.targetSessionFile
-						)
-							throw new Error("Forked session identity changed before completion.");
-						this.#pendingFork = undefined;
-					},
-				},
-			);
-			if (outcome === "succeeded") {
-				if (this.ctx.loadingAnimation) {
-					this.ctx.loadingAnimation.stop();
-					this.ctx.loadingAnimation = undefined;
-				}
-				this.ctx.statusContainer.clear();
-				this.ctx.statusLine.invalidate();
-				this.ctx.updateEditorTopBorder();
-				const shortPath = preview.targetSessionFile.split("/").pop()!;
-				this.ctx.chatContainer.addChild(new Spacer(1));
-				this.ctx.chatContainer.addChild(
-					new Text(
-						`${theme.fg("contentAccent", `${theme.status.success} ${t("controller.fork.success", { path: shortPath })}`)}`,
-						1,
-						1,
-					),
-				);
-				this.ctx.ui.requestRender();
-			} else if (outcome === "unresolved") {
-				this.ctx.showError(
-					`Fork ${preview.targetSessionId} is unresolved. Run /fork again to retry only its incomplete save, artifacts, or notification.`,
-				);
 			}
+			if (this.ctx.sessionManager !== manager || !atDestination())
+				throw new Error("Forked session identity changed before completion.");
+			if (this.ctx.loadingAnimation) {
+				this.ctx.loadingAnimation.stop();
+				this.ctx.loadingAnimation = undefined;
+			}
+			this.ctx.statusContainer.clear();
+			this.ctx.statusLine.invalidate();
+			this.ctx.updateEditorTopBorder();
+			const shortPath = path.basename(preview.targetSessionFile);
+			this.ctx.chatContainer.addChild(new Spacer(1));
+			this.ctx.chatContainer.addChild(
+				new Text(
+					`${theme.fg("contentAccent", `${theme.status.success} ${t("controller.fork.success", { path: shortPath })}`)}`,
+					1,
+					1,
+				),
+			);
+			this.ctx.ui.requestRender();
+			this.#pendingFork = undefined;
 		} catch (error) {
-			this.ctx.showError(error instanceof Error ? error.message : String(error));
+			const reason = error instanceof Error ? error.message : String(error);
+			const pending = this.#pendingFork?.preview;
+			this.ctx.showError(
+				pending ? `Fork ${pending.targetSessionId} is unresolved. Run /fork to finish it. ${reason}` : reason,
+			);
 		} finally {
 			this.#forkingSession = false;
 		}

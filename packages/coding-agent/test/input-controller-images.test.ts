@@ -15,7 +15,7 @@ const source = {
 };
 
 describe("image follow-up recovery", () => {
-	it("restores unsent attachments before shutdown saves the draft", async () => {
+	it("passes unsent attachments into shutdown for draft recovery", async () => {
 		const editor = new CustomEditor(getEditorTheme());
 		const draft = new ImageDraft(editor, { autoResize: () => false, changed: () => {}, status: () => {} });
 		editor.onChange = () => draft.synchronize();
@@ -33,8 +33,8 @@ describe("image follow-up recovery", () => {
 				getAsyncJobSnapshot: () => ({ running: [] }),
 			},
 			sessionManager: { getSessionId: () => "fixture-session" },
-			shutdown: async () => {
-				savedAttachments = draft.snapshot().attachments.length;
+			shutdown: async (exit: Parameters<InteractiveModeContext["shutdown"]>[0]) => {
+				savedAttachments = exit?.submittedDraft?.attachments.length ?? 0;
 			},
 			showError: vi.fn(),
 			ui: { requestRender: () => {} },

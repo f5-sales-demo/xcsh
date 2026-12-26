@@ -484,7 +484,7 @@ test("background records its intentional transfer-safety redesign for the comman
 	});
 });
 
-test("exit and quit record their shared intentional reviewed-shutdown safety change", async () => {
+test("the pinned comparison preserves the historical reviewed-shutdown receipt", async () => {
 	const matrix = (await Bun.file(
 		new URL("./evidence/terminal-reviewed-exit-final-v1/matrix.json", import.meta.url),
 	).json()) as {
@@ -529,6 +529,23 @@ test("exit and quit record their shared intentional reviewed-shutdown safety cha
 				"packages/coding-agent/test/evidence/slash-command-all-surfaces-open-cancel-differential-v1/receipts.json",
 			],
 			correctingTests: ["packages/coding-agent/test/slash-commands/exit.test.ts"],
+		});
+	}
+});
+
+test("the current exit receipt records exact first-turn resume from a single submission", async () => {
+	const receipt = await Bun.file(new URL("./evidence/terminal-exit-resume-v1/receipt.json", import.meta.url)).json();
+	expect(receipt.runs).toHaveLength(2);
+	for (const run of receipt.runs) {
+		expect(run.sourceFingerprint).toMatch(/^[a-f0-9]{64}$/);
+		expect(run.persistence).toMatchObject({
+			providerPosts: 1,
+			noAssistantResponseBeforeExit: true,
+			interruptedFirstTurnSaved: true,
+			queuedPromptNotSent: true,
+			resumeHintAfterTerminalRestore: true,
+			exitCode: 0,
+			exactSessionAndTranscriptReopened: true,
 		});
 	}
 });

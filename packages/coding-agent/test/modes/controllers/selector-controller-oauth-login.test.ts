@@ -1013,62 +1013,98 @@ describe("SelectorController ChatGPT device login", () => {
 	});
 });
 
-describe("SelectorController provider logout review", () => {
-	it("cancels before deleting credentials", async () => {
-		const logout = vi.fn(async () => undefined);
-		const showStatus = vi.fn();
-		let screen = "";
+describe("SelectorController provider logout", () => {
+	function harness() {
+		const stored = new Set(["anthropic", "openai"]);
+		const logout = vi.fn(async (provider: string) => {
+			stored.delete(provider);
+		});
+		const refresh = vi.fn(async () => {});
+		const editorContainer = {
+			children: [] as Array<{ handleInput?: (key: string) => void }>,
+			clear() {
+				this.children = [];
+			},
+			addChild(child: { handleInput?: (key: string) => void }) {
+				this.children.push(child);
+			},
+		};
 		const ctx = {
 			hasActiveLlmProvider: () => false,
-			session: { modelRegistry: { authStorage: { hasAuth: () => true, logout } } },
-			ui: { requestRender: vi.fn() },
-			showStatus,
+			editorContainer,
+			editor: {},
+			session: {
+				initializeModelFamily: vi.fn(async () => {}),
+				modelRegistry: {
+					authStorage: {
+						has: (provider: string) => stored.has(provider),
+						hasAuth: (provider: string) => stored.has(provider),
+						logout,
+					},
+					refresh,
+					getApiKeyForProvider: vi.fn(async () => undefined),
+					getProviderInventory: () => [],
+					getConfiguredProviderIds: () => new Set(stored),
+					getProviderAccessState: () => undefined,
+					getProviderPickerMetadata: () => undefined,
+				},
+			},
+			ui: { terminal: { rows: 24 }, requestRender: vi.fn(), setFocus: vi.fn() },
+			chatContainer: { addChild: vi.fn() },
+			statusLine: { invalidate: vi.fn() },
+			updateEditorBorderColor: vi.fn(),
+			showStatus: vi.fn(),
 			showWarning: vi.fn(),
 			showError: vi.fn(),
-			showHookCustom: (factory: Parameters<typeof confirmReviewedAction>[0]) =>
-				new Promise(resolve => {
-					const component = factory({ terminal: { rows: 24 }, requestRender() {} }, {}, {}, resolve);
-					screen = Bun.stripANSI(component.render(80).join("\n"));
-					component.handleInput?.("\r");
-				}),
+			showHookCustom: vi.fn(),
 		} as unknown as InteractiveModeContext;
+		return { controller: new SelectorController(ctx), ctx, editorContainer, logout, refresh, stored };
+	}
 
-		await new SelectorController(ctx).showOAuthSelector("logout", "anthropic");
+	it("Escape before provider selection leaves stored credentials intact", async () => {
+		const h = harness();
+		await h.controller.showOAuthSelector("logout");
+		h.editorContainer.children[0]?.handleInput?.("\x1b");
+		expect(h.logout).not.toHaveBeenCalled();
+		expect(h.stored).toEqual(new Set(["anthropic", "openai"]));
+	});
 
-		expect(screen).toContain("Review provider credential removal");
-		expect(screen).toContain("Credential: Stored (masked) → Removed");
-		expect(logout).not.toHaveBeenCalled();
-		expect(showStatus).toHaveBeenCalledWith("Logout cancelled. Existing credentials unchanged.");
+	it("one Enter removes only the selected provider and refreshes afterwards", async () => {
+		const h = harness();
+		h.refresh.mockImplementationOnce(async () => {
+			expect(h.stored).toEqual(new Set(["openai"]));
+		});
+		await h.controller.showOAuthSelector("logout");
+		const selector = h.editorContainer.children[0];
+		for (const char of "anthropic") selector?.handleInput?.(char);
+		selector?.handleInput?.("\r");
+		await Bun.sleep(0);
+		expect(h.logout).toHaveBeenCalledTimes(1);
+		expect(h.logout).toHaveBeenCalledWith("anthropic");
+		expect(h.refresh).toHaveBeenCalledTimes(1);
+		expect(h.ctx.showHookCustom).not.toHaveBeenCalled();
+		expect(h.ctx.showWarning).not.toHaveBeenCalled();
+	});
+
+	it("reports a removal failure and leaves catalog refresh unstarted", async () => {
+		const h = harness();
+		h.logout.mockRejectedValueOnce(new Error("synthetic write failure"));
+		await h.controller.showOAuthSelector("logout", "anthropic");
+		expect(h.refresh).not.toHaveBeenCalled();
+		expect(h.ctx.showError).toHaveBeenCalledWith(
+			"Could not remove credentials for anthropic: synthetic write failure",
+		);
+		expect(h.stored).toEqual(new Set(["anthropic", "openai"]));
 	});
 
 	it("reports a completed removal separately from a failed catalog refresh", async () => {
-		let stored = true;
-		const logout = vi.fn(async () => {
-			stored = false;
-		});
-		const showWarning = vi.fn();
-		const ctx = {
-			hasActiveLlmProvider: () => false,
-			session: {
-				modelRegistry: {
-					authStorage: { hasAuth: () => stored, logout },
-					refresh: vi.fn(async () => {
-						throw new Error("synthetic offline catalog");
-					}),
-				},
-			},
-			ui: { requestRender: vi.fn() },
-			showStatus: vi.fn(),
-			showWarning,
-			showError: vi.fn(),
-			showHookCustom: confirmReviewedAction,
-		} as unknown as InteractiveModeContext;
-
-		await new SelectorController(ctx).showOAuthSelector("logout", "anthropic");
-
-		expect(logout).toHaveBeenCalledTimes(1);
-		expect(stored).toBe(false);
-		expect(showWarning).toHaveBeenCalledWith(
+		const h = harness();
+		h.refresh.mockRejectedValueOnce(new Error("synthetic offline catalog"));
+		await h.controller.showOAuthSelector("logout", "anthropic");
+		expect(h.logout).toHaveBeenCalledTimes(1);
+		expect(h.logout).toHaveBeenCalledWith("anthropic");
+		expect(h.stored).toEqual(new Set(["openai"]));
+		expect(h.ctx.showWarning).toHaveBeenCalledWith(
 			"Credentials were removed, but provider refresh failed: synthetic offline catalog",
 		);
 	});
