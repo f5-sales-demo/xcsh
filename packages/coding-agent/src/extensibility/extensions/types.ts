@@ -236,6 +236,11 @@ export interface CompactOptions {
  * Context passed to extension event handlers.
  */
 export interface ExtensionContext {
+	/** Session-bound, read-only Console browser operations. */
+	chromeConsole?(
+		action: import("../../services/chrome-console/session").ChromeConsoleAction,
+		signal?: AbortSignal,
+	): Promise<import("../../services/chrome-console/session").ChromeConsoleResult>;
 	/** UI methods for user interaction */
 	ui: ExtensionUIContext;
 	/** Get current context usage for the active model. */
@@ -1067,6 +1072,8 @@ export interface ExtensionAPI {
 
 	/** Canonical, provenance-aware person profile integration. */
 	readonly host: typeof import("../../host/host").host;
+	/** Inspect prerequisites and verify sandboxed Chrome without a Console credential. */
+	readonly chromeConsoleHost?: typeof import("../../services/chrome-console/browser").chromeConsoleHost;
 	readonly software: typeof import("../../host/software").software;
 	readonly personProfile: {
 		get(): Promise<import("../../person-profile/schema").PersonProfile>;

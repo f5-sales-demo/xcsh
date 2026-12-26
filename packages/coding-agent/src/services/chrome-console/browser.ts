@@ -1,0 +1,232 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Browser, Page } from "puppeteer-core";
+import { locateChrome } from "../../browser/chrome-locate";
+import type { ConsoleProxy } from "./proxy";
+import { SESSION_COOKIE } from "./routes";
+
+export type ConsoleDisplay = "isolated" | "xorg" | "wayland";
+
+export function chromeConsoleRequirements(display: ConsoleDisplay = "isolated"): string[] {
+	if (process.platform !== "linux") return ["Chrome Console requires Linux."];
+	const missing: string[] = [];
+	if (!locateChrome()) missing.push("Install Google Chrome.");
+	if (display === "isolated" && (!Bun.which("Xvfb") || !Bun.which("xauth"))) missing.push("Install xvfb and xauth.");
+	if (display === "xorg" && !process.env.DISPLAY) missing.push("Start xcsh in a desktop session with DISPLAY set.");
+	if (display === "wayland" && (!process.env.WAYLAND_DISPLAY || !process.env.XDG_RUNTIME_DIR)) {
+		missing.push("Start xcsh in a Wayland session with WAYLAND_DISPLAY and XDG_RUNTIME_DIR set.");
+	}
+	return missing;
+}
+
+/** Chrome and Xvfb inherit display and OS settings. The xcsh environment stays in the parent. */
+function browserEnvironment(): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = {};
+	for (const name of [
+		"PATH",
+		"HOME",
+		"USER",
+		"LOGNAME",
+		"TMPDIR",
+		"LANG",
+		"LC_ALL",
+		"DISPLAY",
+		"XAUTHORITY",
+		"WAYLAND_DISPLAY",
+		"XDG_RUNTIME_DIR",
+		"DBUS_SESSION_BUS_ADDRESS",
+	]) {
+		if (process.env[name] !== undefined) env[name] = process.env[name];
+	}
+	return env;
+}
+
+function exited(child: ChildProcess): Promise<void> {
+	return new Promise(resolve => {
+		child.once("exit", () => resolve());
+		child.once("error", () => resolve());
+	});
+}
+
+async function stop(child: ChildProcess, done: Promise<void>): Promise<void> {
+	child.kill();
+	await Promise.race([done, delay(2000, undefined, { ref: false })]);
+	if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+	await done;
+}
+
+async function startDisplay(dir: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<() => Promise<void>> {
+	const auth = join(dir, "Xauthority");
+	const cookie = randomBytes(16).toString("hex");
+	await writeFile(auth, "", { mode: 0o600 });
+	// FamilyWild and an empty display number match the display that Xvfb reserves via -displayfd.
+	const xauth = Bun.spawn([Bun.which("xauth")!, "-f", auth, "nmerge", "-"], {
+		env,
+		stdin: Buffer.from(`ffff 0000 0000 0012 4d49542d4d414749432d434f4f4b49452d31 0010 ${cookie}\n`),
+		stdout: "ignore",
+		stderr: "ignore",
+	});
+	if ((await xauth.exited) !== 0) throw new Error("Could not create private Xvfb authorization.");
+	signal.throwIfAborted();
+	const xvfb = spawn(
+		Bun.which("Xvfb")!,
+		["-displayfd", "1", "-auth", auth, "-nolisten", "tcp", "-screen", "0", "1280x850x24"],
+		{
+			env,
+			stdio: ["ignore", "pipe", "ignore"],
+		},
+	);
+	const done = exited(xvfb);
+	try {
+		const deadline = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+		const number = await new Promise<string>((resolve, reject) => {
+			const interrupted = () => reject(deadline.reason);
+			deadline.addEventListener("abort", interrupted, { once: true });
+			let output = "";
+			xvfb.stdout!.on("data", chunk => {
+				output += chunk;
+				if (/^\d+\n$/.test(output)) resolve(output.trim());
+				else if (output.length > 12) reject(new Error("Unexpected Xvfb display response."));
+			});
+			void done.then(() => reject(new Error("Xvfb exited before the display was ready.")));
+		});
+		env.DISPLAY = `:${number}`;
+		env.XAUTHORITY = auth;
+		delete env.WAYLAND_DISPLAY;
+		return () => stop(xvfb, done);
+	} catch (error) {
+		await stop(xvfb, done);
+		throw error;
+	}
+}
+
+export interface ConsoleBrowser {
+	page: Page;
+	close(): Promise<void>;
+}
+
+export async function launchConsoleBrowser(options: {
+	signal: AbortSignal;
+	display?: ConsoleDisplay;
+	proxy?: ConsoleProxy;
+	onClosed?: () => void;
+}): Promise<ConsoleBrowser> {
+	const display = options.display ?? "isolated";
+	const missing = chromeConsoleRequirements(display);
+	if (missing.length) throw new Error(missing.join(" "));
+	const executablePath = locateChrome()?.path;
+	if (!executablePath) throw new Error("Install Google Chrome.");
+	const { signal, proxy } = options;
+	const env = browserEnvironment();
+	const dir = await mkdtemp(join(tmpdir(), "xcsh-chrome-console-"));
+	let browser: Browser | undefined;
+	let stopDisplay: (() => Promise<void>) | undefined;
+	let closing: Promise<void> | undefined;
+	const close = () =>
+		(closing ??= (async () => {
+			try {
+				await browser?.close().catch(() => {});
+			} finally {
+				try {
+					await stopDisplay?.();
+				} finally {
+					await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+				}
+			}
+		})());
+	try {
+		if (display === "isolated") stopDisplay = await startDisplay(dir, env, signal);
+		signal.throwIfAborted();
+		// Puppeteer Core accepts the discovered executable without loading project configuration.
+		const { default: puppeteer } = await import("puppeteer-core");
+		const proxyUrl = proxy ? new URL(proxy.origin) : undefined;
+		const args = [
+			"--app=about:blank",
+			"--disable-extensions",
+			"--disable-quic",
+			"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+			`--host-resolver-rules=MAP * ~NOTFOUND${proxyUrl ? `, EXCLUDE ${proxyUrl.hostname}` : ""}`,
+			`--proxy-server=http://127.0.0.1:${proxyUrl?.port ?? "1"}`,
+			`--proxy-bypass-list=<-loopback>${proxyUrl ? `;${proxyUrl.origin}` : ""}`,
+		];
+		if (display === "wayland") args.push("--ozone-platform=wayland");
+		if (display === "xorg" || display === "isolated") args.push("--ozone-platform=x11");
+		browser = await puppeteer.launch({
+			executablePath,
+			env,
+			args,
+			headless: false,
+			pipe: true,
+			userDataDir: join(dir, "profile"),
+			defaultViewport: null,
+			timeout: 15_000,
+			protocolTimeout: 15_000,
+			ignoreDefaultArgs: ["--disable-popup-blocking"],
+			handleSIGINT: false,
+			handleSIGTERM: false,
+			handleSIGHUP: false,
+		});
+		signal.throwIfAborted();
+		const [page, ...otherPages] = await browser.pages();
+		if (!page) throw new Error("Chrome did not create a Console window.");
+		await Promise.all(otherPages.map(other => other.close()));
+		await page.setBypassServiceWorker(true);
+		await page.setCacheEnabled(false);
+		await page.setRequestInterception(true);
+		page.on("request", request => {
+			const url = request.url();
+			const allowed =
+				url === "about:blank" || (proxyUrl && URL.canParse(url) && new URL(url).origin === proxyUrl.origin);
+			void (allowed ? request.continue() : request.abort("blockedbyclient")).catch(() => {});
+		});
+		browser.on("targetcreated", target => {
+			if (target.type() === "page")
+				void target
+					.page()
+					.then(other => other?.close())
+					.catch(() => {});
+		});
+		if (proxy) {
+			await browser.defaultBrowserContext().setCookie({
+				name: SESSION_COOKIE,
+				value: proxy.cookie,
+				domain: proxyUrl!.hostname,
+				path: "/",
+				httpOnly: true,
+				sameSite: "Strict",
+				expires: proxy.expires,
+			});
+		}
+		const closed = () => {
+			options.onClosed?.();
+			void close().catch(() => {});
+		};
+		page.once("close", closed);
+		browser.once("disconnected", closed);
+		return { page, close };
+	} catch (error) {
+		await close();
+		if (signal.aborted) signal.throwIfAborted();
+		throw new Error(
+			`Could not launch sandboxed Chrome in ${display} mode. Check Chrome and display setup with xcsh plugin status chrome.`,
+			{ cause: error },
+		);
+	}
+}
+
+export const chromeConsoleHost = Object.freeze({
+	requirements: chromeConsoleRequirements,
+	async verify(signal = new AbortController().signal): Promise<void> {
+		const browser = await launchConsoleBrowser({ signal });
+		try {
+			signal.throwIfAborted();
+			await browser.page.title();
+		} finally {
+			await browser.close();
+		}
+	},
+});

@@ -1,0 +1,293 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { request } from "node:http";
+import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
+import { type ConsoleProxy, startConsoleProxy } from "../src/services/chrome-console/proxy";
+import { AUDIT_LOGS, HOME, SESSION_COOKIE } from "../src/services/chrome-console/routes";
+import { consoleContextChangeSignal, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
+
+const token = "fixture-token";
+const support = "https://support.example.test";
+const prefix = "/managed_tenant/example";
+let active: ConsoleProxy | undefined;
+afterEach(() => {
+	active?.close();
+	active = undefined;
+});
+
+function local(
+	proxy: ConsoleProxy,
+	target: string,
+	options: { method?: string; headers?: Record<string, string>; body?: string } = {},
+) {
+	return new Promise<{ status?: number; headers: Record<string, unknown>; text: string }>((resolve, reject) => {
+		const url = new URL(proxy.origin);
+		const req = request(
+			{
+				hostname: "127.0.0.1",
+				port: url.port,
+				path: target,
+				method: options.method ?? "GET",
+				headers: {
+					host: url.host,
+					cookie: `${SESSION_COOKIE}=${proxy.cookie}`,
+					accept: "text/html",
+					...options.headers,
+				},
+			},
+			res => {
+				let text = "";
+				res.setEncoding("utf8").on("data", chunk => {
+					text += chunk;
+				});
+				res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, text }));
+				res.on("error", reject);
+			},
+		);
+		req.on("error", reject);
+		req.end(options.body);
+	});
+}
+
+describe("Chrome Console proxy", () => {
+	test.each(["", prefix])("binds reads to the context and strips sensitive headers (%s)", async scope => {
+		const controller = new AbortController();
+		const received: { url: string; headers: Headers; method?: string }[] = [];
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix: scope,
+			token,
+			signal: controller.signal,
+			fetch: (async (url, init) => {
+				received.push({ url: String(url), headers: new Headers(init?.headers), method: init?.method });
+				return new Response("<html><body><h1>Audit Logs</h1></body></html>", {
+					headers: {
+						"Content-Type": "text/html",
+						"Set-Cookie": "upstream=secret",
+						"Content-Security-Policy": "upgrade-insecure-requests; default-src 'self'",
+					},
+				});
+			}) as typeof fetch,
+		});
+		const result = await local(active, `${scope + AUDIT_LOGS};dateTime=604800;logsFilter=%7B%7D?key=active`, {
+			headers: {
+				authorization: "Bearer browser-token",
+				forwarding: "untrusted",
+				"x-forwarded-host": "foreign.example",
+				"x-http-method-override": "DELETE",
+			},
+		});
+		expect(result.status).toBe(200);
+		expect(result.text).toContain("Read-only");
+		expect(result.headers["set-cookie"]).toBeUndefined();
+		expect(result.headers["cache-control"]).toBe("no-store");
+		expect(JSON.stringify(result.headers["content-security-policy"])).not.toContain("upgrade-insecure-requests");
+		expect(received).toHaveLength(1);
+		expect(received[0]!.url).toBe(`${support + scope + AUDIT_LOGS}?key=active`);
+		expect(received[0]!.method).toBe("GET");
+		expect([...received[0]!.headers]).toEqual([
+			["accept", "text/html"],
+			["authorization", `APIToken ${token}`],
+		]);
+	});
+
+	test("refuses other tenants, malformed targets, write methods, mismatched origin and cookie", async () => {
+		let forwarded = 0;
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			signal: new AbortController().signal,
+			fetch: (async () => {
+				forwarded++;
+				return Response.json({});
+			}) as unknown as typeof fetch,
+		});
+		const paths = [
+			`/managed_tenant/foreign${HOME}`,
+			`${prefix}/web/../web/home`,
+			`${prefix}/web/%2e%2e/web/home`,
+			`${prefix}/web//home`,
+			`${prefix}/api/web/namespaces/system/api_credentials`,
+			`${prefix}/api/data/namespaces/system/audit_logs;dateTime=86400`,
+			`${prefix}/api/config/namespaces/default/managed_tenant/foreign/api/config/namespaces`,
+		];
+		for (const path of paths) expect((await local(active, path)).status).toBe(403);
+		const namespace = `${prefix}/api/config/namespaces`;
+		expect((await local(active, namespace, { method: "DELETE", headers: { origin: active.origin } })).status).toBe(
+			403,
+		);
+		expect((await local(active, namespace, { method: "POST", headers: { origin: active.origin } })).status).toBe(403);
+		expect((await local(active, namespace, { headers: { host: "foreign.example" } })).status).toBe(403);
+		expect((await local(active, namespace, { headers: { cookie: "wrong" } })).status).toBe(403);
+		expect((await local(active, namespace, { headers: { origin: "https://foreign.example" } })).status).toBe(403);
+		expect(forwarded).toBe(0);
+	});
+
+	test("only sends reviewed JSON reads and caps the request body", async () => {
+		const bodies: unknown[] = [];
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			signal: new AbortController().signal,
+			fetch: (async (_url, init) => {
+				bodies.push(init?.body);
+				return Response.json({});
+			}) as typeof fetch,
+		});
+		const target = `${prefix}/api/data/namespaces/system/audit_logs`;
+		const headers = { origin: active.origin, "content-type": "application/json" };
+		expect((await local(active, target, { method: "POST", headers, body: "{}" })).status).toBe(200);
+		expect(
+			(
+				await local(active, target, {
+					method: "POST",
+					headers: { ...headers, "content-type": "text/plain" },
+					body: "{}",
+				})
+			).status,
+		).toBe(415);
+		expect(
+			(
+				await local(active, target, {
+					method: "POST",
+					headers: { ...headers, "content-length": "1048577" },
+					body: " ".repeat(1048577),
+				})
+			).status,
+		).toBe(413);
+		expect(
+			(
+				await local(active, target, {
+					method: "POST",
+					headers: { ...headers, "transfer-encoding": "chunked" },
+					body: " ".repeat(1048577),
+				})
+			).status,
+		).toBe(413);
+		expect(
+			(await local(active, `${prefix}/api/web/namespaces/system/catalogs`, { method: "PUT", headers, body: "{}" }))
+				.status,
+		).toBe(200);
+		expect(bodies).toHaveLength(2);
+		expect(Buffer.from(bodies[0] as Uint8Array).toString()).toBe("{}");
+	});
+
+	test("rewrites verified redirects and provides the /context action on rejected credentials", async () => {
+		let reply = new Response(null, {
+			status: 302,
+			headers: { Location: `${prefix + AUDIT_LOGS};dateTime=86400?q=1#view` },
+		});
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			signal: new AbortController().signal,
+			fetch: (async () => reply) as unknown as typeof fetch,
+		});
+		expect((await local(active, prefix + HOME)).headers.location).toBe(
+			`${prefix + AUDIT_LOGS};dateTime=86400?q=1#view`,
+		);
+		for (const location of [`https://foreign.example${prefix}${HOME}`, `${support}/managed_tenant/foreign${HOME}`]) {
+			reply = new Response(null, { status: 302, headers: { Location: location } });
+			expect((await local(active, prefix + HOME)).status).toBe(502);
+		}
+		reply = new Response("internal credential details", { status: 401 });
+		const result = await local(active, prefix + HOME);
+		expect(result.status).toBe(401);
+		expect(result.text).toContain("/context");
+		expect(result.text).not.toContain("internal credential details");
+	});
+
+	test("applied context changes revoke the old listener and abort in-flight forwarding", async () => {
+		const settings = {};
+		const admitted = consoleContextChangeSignal(settings);
+		const started = Promise.withResolvers<AbortSignal>();
+		active = await startConsoleProxy({
+			upstream: support,
+			prefix,
+			token,
+			signal: admitted,
+			fetch: (async (_url, init) => {
+				started.resolve(init!.signal!);
+				return new Promise<Response>((_resolve, reject) =>
+					init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true }),
+				);
+			}) as typeof fetch,
+		});
+		const pending = local(active, prefix + HOME).catch(error => error as Error);
+		const signal = await started.promise;
+		setContextExecutionDelegatedTenant(settings, support);
+		expect(signal.aborted).toBe(true);
+		expect(await pending).toBeInstanceOf(Error);
+		expect(consoleContextChangeSignal(settings).aborted).toBe(false);
+	});
+});
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"sandboxed Chrome preserves rendered Audit Logs ranges across reload",
+	async () => {
+		const controller = new AbortController();
+		let browser: Awaited<ReturnType<typeof launchConsoleBrowser>> | undefined;
+		const paths: string[] = [];
+		let externalRequests = 0;
+		const forbidden = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch() {
+				externalRequests++;
+				return new Response();
+			},
+		});
+		try {
+			active = await startConsoleProxy({
+				upstream: support,
+				prefix,
+				token,
+				signal: controller.signal,
+				fetch: (async url => {
+					const path = new URL(String(url)).pathname;
+					paths.push(path);
+					if (path === prefix + HOME)
+						return new Response("<h1>Console Home</h1>", { headers: { "content-type": "text/html" } });
+					if (path !== prefix + AUDIT_LOGS) return new Response(null, { status: 404 });
+					return new Response(
+						`<h1>Audit Logs</h1><button></button><script>
+					document.querySelector("button").textContent =
+						location.pathname.includes("604800") ? "Last 7 days" : "Last 24 hours";
+					fetch("${forbidden.url}").catch(() => {});
+				</script>`,
+						{ headers: { "content-type": "text/html" } },
+					);
+				}) as typeof fetch,
+			});
+			browser = await launchConsoleBrowser({ signal: controller.signal, proxy: active });
+			expect((await browser.page.goto(active.origin + prefix + HOME))?.status()).toBe(200);
+			expect(await browser.page.$eval("h1", el => el.textContent)).toBe("Console Home");
+			for (const [seconds, range] of [
+				[86400, "Last 24 hours"],
+				[604800, "Last 7 days"],
+			] as const) {
+				expect(
+					(
+						await browser.page.goto(`${active.origin}${prefix}${AUDIT_LOGS};dateTime=${seconds}?active=yes#range`)
+					)?.status(),
+				).toBe(200);
+				expect(await browser.page.$eval("button", el => el.textContent)).toBe(range);
+				expect((await browser.page.reload())?.status()).toBe(200);
+				expect(await browser.page.$eval("button", el => el.textContent)).toBe(range);
+				expect(browser.page.url()).toEndWith(`;dateTime=${seconds}?active=yes#range`);
+			}
+			expect(paths.filter(path => path === prefix + AUDIT_LOGS)).toHaveLength(4);
+			expect(externalRequests).toBe(0);
+		} finally {
+			controller.abort();
+			try {
+				await browser?.close();
+			} finally {
+				forbidden.stop(true);
+			}
+		}
+	},
+	60_000,
+);
