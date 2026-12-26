@@ -297,7 +297,7 @@ describe("AgentSession API catalog preflight", () => {
 			return prompt.startsWith("First") ? result : null;
 		});
 
-		await current.prompt("First, inspect the F5 XC HTTP load balancer limit.");
+		await current.prompt("First, inspect the F5 XC HTTP load balancer schema.");
 		await current.prompt("Now discuss something unrelated.");
 		await current.prompt("What is its maximum?");
 
@@ -311,7 +311,7 @@ describe("AgentSession API catalog preflight", () => {
 			return prompt.startsWith("First") ? result : null;
 		});
 
-		await current.prompt("First, inspect the F5 XC HTTP load balancer limit.");
+		await current.prompt("First, inspect the F5 XC HTTP load balancer schema.");
 		expect(await current.newSession()).toBe(true);
 		await current.prompt("What is its maximum?");
 

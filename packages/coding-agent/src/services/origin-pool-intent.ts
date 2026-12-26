@@ -106,6 +106,7 @@ function requestScope(question: string, priorRoute?: string) {
 		route,
 		namespace,
 		allNamespaces,
+		qualifiedList: Boolean(namespace || selected || allNamespaces || explicitWorkspace || isOriginPoolRoute(prior)),
 	};
 }
 
@@ -152,7 +153,7 @@ function queryFor(
 	};
 }
 
-export function originPoolIntent(question: string, priorRoute?: string) {
+export function originPoolIntent(question: string, priorRoute?: string, requireQualifiedList = false) {
 	if (!mayClassifyOriginPools(question)) return;
 	const scope = requestScope(question, priorRoute);
 	if (scope.kind === "clarify") return scope;
@@ -168,6 +169,7 @@ export function originPoolIntent(question: string, priorRoute?: string) {
 	const request = list.exec(scope.text);
 	if (!request) return;
 	const [, state, count, suffix] = request;
+	if (requireQualifiedList && !suffix && !state && !scope.qualifiedList) return;
 	const base = state ? { enabled: inventoryEnabled(state) } : {};
 	const forwards = forward.exec(suffix!);
 	if (forwards && isInventoryObjectName(forwards[2]))
