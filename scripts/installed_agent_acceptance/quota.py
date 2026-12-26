@@ -596,6 +596,12 @@ def slash_turn(terminal: Terminal, turn: Json) -> Json:
     terminal.settle(0.08)
     old_size = len(terminal.raw)
     terminal.send(turn["user"] + "\r")
+    picker = turn["user"].strip() == "/quotas"
+    if picker:
+        terminal.wait(
+            lambda: "Quota categories" in terminal.screen.text(), "quota-picker"
+        )
+        terminal.send("\r")
     terminal.wait(
         lambda: (
             len(terminal.raw) > old_size
@@ -612,6 +618,15 @@ def slash_turn(terminal: Terminal, turn: Json) -> Json:
         terminal.wait(
             lambda: "to open quota details" not in terminal.screen.text(),
             "quota-summary-dismissed",
+        )
+    if picker:
+        terminal.wait(
+            lambda: "Quota categories" in terminal.screen.text(), "quota-picker-return"
+        )
+        terminal.send("\x1b")
+        terminal.wait(
+            lambda: "Quota categories" not in terminal.screen.text(),
+            "quota-picker-dismissed",
         )
     return {"slash": True}
 

@@ -193,20 +193,14 @@ async function readEndpoint(
 	}
 }
 
-export async function readTenantQuotas(
-	apiBase: string,
-	transport: HttpTransport | undefined,
-	options: {
-		key?: string;
-		keys?: readonly string[];
-		category?: QuotaCategory;
-		verifyLimits?: boolean;
-		signal?: AbortSignal;
-	} = {},
-): Promise<QuotaEvidence> {
-	const usage = await readEndpoint(transport, apiBase, QUOTA_USAGE_PATH, options.signal);
-	const observedAt = new Date().toISOString();
-	const { rows, missing } = readRows(usage.body, "usage");
+export interface QuotaSelection {
+	key?: string;
+	keys?: readonly string[];
+	category?: QuotaCategory;
+	verifyLimits?: boolean;
+}
+
+function quotaSelection(rows: QuotaRows, options: QuotaSelection) {
 	const categories = options.category ? [options.category] : QUOTA_CATEGORIES;
 	const keys = options.keys ?? (options.key === undefined ? undefined : [options.key]);
 	const fallbackKeys = new Set(
@@ -217,42 +211,91 @@ export async function readTenantQuotas(
 			}),
 		),
 	);
-	const result = { rows, usage: usage.endpoint, observedAt, missingCategories: missing } as QuotaEvidence;
-	if (!options.signal?.aborted && (options.verifyLimits || (fallbackKeys.size && usage.endpoint.status === 200))) {
-		const limits = await readEndpoint(transport, apiBase, QUOTA_LIMITS_PATH, options.signal);
-		result.limits = limits.endpoint;
-		const configured = readRows(limits.body, "limits").rows;
-		for (const category of categories) {
-			if (options.verifyLimits) {
-				const compared = keys ?? new Set([...rows[category].keys(), ...configured[category].keys()]);
-				for (const key of compared) {
-					const reported = rows[category].get(key);
-					const limit = configured[category].get(key);
-					if (reported || limit) rows[category].set(key, compareQuotaRows(reported, limit));
-				}
+	return { categories, keys, fallbackKeys };
+}
+
+function applyQuotaLimits(
+	rows: QuotaRows,
+	configured: QuotaRows,
+	selection: ReturnType<typeof quotaSelection>,
+	verifyLimits?: boolean,
+): void {
+	const { categories, keys, fallbackKeys } = selection;
+	for (const category of categories) {
+		if (verifyLimits) {
+			const compared = keys ?? new Set([...rows[category].keys(), ...configured[category].keys()]);
+			for (const key of compared) {
+				const reported = rows[category].get(key);
+				const limit = configured[category].get(key);
+				if (reported || limit) rows[category].set(key, compareQuotaRows(reported, limit));
+			}
+			continue;
+		}
+		for (const key of keys ?? []) {
+			const limit = configured[category].get(key);
+			if (!limit) continue;
+			const reported = rows[category].get(key);
+			if (!fallbackKeys.has(key)) {
+				if (reported) rows[category].set(key, { ...reported, ...quotaMetadata(reported, limit) });
 				continue;
 			}
-			for (const key of keys ?? []) {
-				const limit = configured[category].get(key);
-				if (!limit) continue;
-				const reported = rows[category].get(key);
-				if (!fallbackKeys.has(key)) {
-					if (reported) rows[category].set(key, { ...reported, ...quotaMetadata(reported, limit) });
-					continue;
-				}
-				rows[category].set(key, {
-					...limit,
-					...quotaMetadata(reported, limit),
-					used: reported?.used,
-					maximum: reconcile(reported?.maximum, limit.maximum),
-					rate: reconcile(reported?.rate, limit.rate),
-					burst: reconcile(reported?.burst, limit.burst),
-					unit: reconcile(reported?.unit, limit.unit),
-				});
-			}
+			rows[category].set(key, {
+				...limit,
+				...quotaMetadata(reported, limit),
+				used: reported?.used,
+				maximum: reconcile(reported?.maximum, limit.maximum),
+				rate: reconcile(reported?.rate, limit.rate),
+				burst: reconcile(reported?.burst, limit.burst),
+				unit: reconcile(reported?.unit, limit.unit),
+			});
 		}
 	}
-	return result;
+}
+
+export async function readTenantQuotaSelections(
+	apiBase: string,
+	transport: HttpTransport | undefined,
+	options: readonly QuotaSelection[],
+	signal?: AbortSignal,
+): Promise<QuotaEvidence[]> {
+	const usage = await readEndpoint(transport, apiBase, QUOTA_USAGE_PATH, signal);
+	const observedAt = new Date().toISOString();
+	const { rows, missing } = readRows(usage.body, "usage");
+	const selections = options.map(option => quotaSelection(rows, option));
+	const needsLimits = options.map(
+		(option, index) =>
+			option.verifyLimits || (usage.endpoint.status === 200 && selections[index].fallbackKeys.size > 0),
+	);
+	const limits =
+		!signal?.aborted && needsLimits.some(Boolean)
+			? await readEndpoint(transport, apiBase, QUOTA_LIMITS_PATH, signal)
+			: undefined;
+	const configured = limits && readRows(limits.body, "limits").rows;
+	return options.map((option, index) => {
+		const projected = {
+			objects: new Map(rows.objects),
+			resources: new Map(rows.resources),
+			apis: new Map(rows.apis),
+		};
+		if (configured && needsLimits[index])
+			applyQuotaLimits(projected, configured, selections[index], option.verifyLimits);
+		return {
+			rows: projected,
+			usage: usage.endpoint,
+			observedAt,
+			missingCategories: missing,
+			limits: needsLimits[index] ? limits?.endpoint : undefined,
+		};
+	});
+}
+
+export async function readTenantQuotas(
+	apiBase: string,
+	transport: HttpTransport | undefined,
+	options: QuotaSelection & { signal?: AbortSignal } = {},
+): Promise<QuotaEvidence> {
+	const [evidence] = await readTenantQuotaSelections(apiBase, transport, [options], options.signal);
+	return evidence;
 }
 
 export function quotaHeadroom(row: QuotaRow | undefined, consumed = 0): number | undefined {

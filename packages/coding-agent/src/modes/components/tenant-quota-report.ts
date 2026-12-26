@@ -27,6 +27,7 @@ import {
 	quotaPressureSummary,
 	quotaRecovery,
 	quotaReportScope,
+	quotaRequestSummary,
 	quotaRowContext,
 	quotaRowFields,
 	quotaStatus,
@@ -247,8 +248,9 @@ export function renderQuotaCard(report: TenantQuotaReport, width: number): strin
 	const withSymbols = (lines: string[]) => lines.map(line => line.replaceAll(" · ", theme.sep.dot));
 	const sections = [
 		withSymbols([...quotaReportScope(report), report.completeness]),
-		withSymbols(quotaDecision(report)),
+		withSymbols(report.requests ? [] : quotaDecision(report)),
 	];
+	if (report.requests) sections.push(...report.requests.map(section => withSymbols(quotaRequestSummary(section))));
 	const evidence = evidenceSections(report).map(withSymbols);
 	const showEvidenceFirst = Boolean(
 		report.key || report.verifyLimits || report.inventory || report.usage.status !== 200,
@@ -322,6 +324,7 @@ export class TenantQuotaReportComponent extends Container {
 		private readonly report: TenantQuotaReport,
 		private readonly done: (action?: TenantQuotaReportAction) => void,
 		private readonly height: () => number,
+		private readonly returnToPicker = false,
 	) {
 		super();
 		this.#categories = quotaCategories(report);
@@ -369,7 +372,7 @@ export class TenantQuotaReportComponent extends Container {
 		const scope = wrap(
 			[
 				...(shortCounterView ? reportScope.slice(0, -1) : reportScope),
-				...(this.report.checks ? decisions.slice(0, 1) : decisions),
+				...(this.report.requests ? [] : this.report.checks ? decisions.slice(0, 1) : decisions),
 			],
 			inner,
 		);
@@ -434,7 +437,11 @@ export class TenantQuotaReportComponent extends Container {
 			const evidenceFirst = this.report.usage.status !== 200 || this.report.verifyLimits;
 			const metadata = inspect && quotaCounterMetadata(row);
 			const evidence = evidenceSections(this.report).flatMap(section => wrap(section, inner));
-			const overview = inspect ? [] : overviewSections(this.report, inner).flat();
+			const overview = inspect
+				? []
+				: this.report.requests
+					? this.report.requests.flatMap(section => wrap(quotaRequestSummary(section), inner))
+					: overviewSections(this.report, inner).flat();
 			const lines = metadata
 				? [
 						...wrapTextWithAnsi(
@@ -461,7 +468,7 @@ export class TenantQuotaReportComponent extends Container {
 					];
 			footer = [
 				...(inspect ? [] : [`${selectorKeys("confirm")} to open quota details`, "F4 export"]),
-				selectorCancelHint(inspect ? "counters" : "close"),
+				selectorCancelHint(inspect ? "counters" : this.returnToPicker ? "quota categories" : "close"),
 			];
 			const capacity = Math.max(1, height - 4 - navigation.length - wrap(footer, inner).length);
 			if (lines.length > capacity) footer.push(`${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: more`);
