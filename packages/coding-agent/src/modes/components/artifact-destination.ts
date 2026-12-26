@@ -25,6 +25,7 @@ export interface InventoryResourceTarget {
 export interface InventoryResourceDocument {
 	markdown: string;
 	consoleLinks?: ReadonlySet<string>;
+	analyze?(signal: AbortSignal): Promise<string | undefined>;
 }
 
 export type ReaderDestination =

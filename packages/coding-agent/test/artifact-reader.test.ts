@@ -420,3 +420,58 @@ test("renders Local Status immediately in the health check resource tab", async 
 	expect(frame()).toContain("Validation Success");
 	expect(frame()).not.toMatch(/Show Local Status|Change site/);
 });
+
+test("prepares analysis beside resource evidence and cancels it when the resource closes", async () => {
+	const owner = {};
+	const pending = Promise.withResolvers<string>();
+	let analysisSignal: AbortSignal | undefined;
+	const reader = new ArtifactReader({
+		scope: () => ({ owner, id: "fixture", cwd: tmpdir() }),
+		resourceScope: () => "fixture",
+		supportsResource: () => true,
+		readArtifact: async () => undefined,
+		readResource: async () => ({
+			markdown: "## demo/ready\n\n### Local Status\n\nValidation Success",
+			analyze: signal => {
+				analysisSignal = signal;
+				return pending.promise;
+			},
+		}),
+		openWeb: () => {},
+		openDesktop: () => {},
+		showImages: () => false,
+		focus: focused => {
+			reader.focused = focused;
+		},
+		copyOnRelease: false,
+		copy: async () => ({ ok: false, error: "fixture" }),
+		requestRender: () => {},
+	});
+	const target = {
+		kind: "resource",
+		name: "ready",
+		resourceType: "healthchecks",
+		namespace: "demo",
+		context: "fixture",
+		tenant: "demo-tenant",
+		resourceLabel: "Health Checks",
+		report: "fixture",
+		row: 0,
+	} as const;
+	const frame = () => Bun.stripANSI(reader.render(reader.width(180), 20).join("\n"));
+	reader.openResource(target);
+	await Bun.sleep(0);
+	expect(analysisSignal).toBeDefined();
+	expect(frame()).toContain("AI analysis");
+	expect(frame()).toContain("Validation Success");
+	reader.action("app.artifacts.tabs");
+	reader.handleInput("\x1b[C");
+	expect(frame()).toContain("Generating analysis");
+	reader.handleInput("\x1b[D");
+	expect(frame()).toContain("Validation Success");
+	reader.action("app.artifacts.close");
+	expect(analysisSignal?.aborted).toBe(true);
+	pending.resolve("Late analysis result");
+	await Bun.sleep(0);
+	expect(reader.available()).toBe(false);
+});

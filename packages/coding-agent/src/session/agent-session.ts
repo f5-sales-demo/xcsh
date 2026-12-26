@@ -51,6 +51,7 @@ import {
 	isUnchangedConsoleExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
+import { healthCheckAnalysisContext, renderHealthCheckAnalysis } from "../services/health-check-analysis";
 import {
 	HEALTH_CHECK_CLASSIFIER_PROMPT,
 	mayClassifyHealthChecks,
@@ -5380,8 +5381,55 @@ export class AgentSession {
 			new Map(columns.map((column, index) => [column, row?.[index] ?? null])),
 			checkCurrent,
 			signal,
-			{ console: consoleContext(execution), siteSummary: true },
+			{
+				console: consoleContext(execution),
+				siteSummary: true,
+				analyzeHealthCheck: (markdown, analysisSignal) =>
+					this.#analyzeHealthCheck(markdown, { namespace, name, secrets }, checkCurrent, analysisSignal),
+			},
 		);
+	}
+
+	async #analyzeHealthCheck(
+		markdown: string,
+		resource: { namespace: string; name: string; secrets: readonly string[] },
+		checkCurrent: () => void,
+		signal: AbortSignal,
+	): Promise<string | undefined> {
+		const sessionId = this.sessionId;
+		const cancellation = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
+		return untilAborted(cancellation, async () => {
+			if (this.#startupModel) await this.#startupModel;
+			const family = this.#activeModelFamily();
+			const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
+			const current = () => {
+				cancellation.throwIfAborted();
+				checkCurrent();
+				if (this.sessionId !== sessionId || this.#activeModelFamily() !== family)
+					throw new Error("The Health Check analysis scope changed.");
+			};
+			current();
+			if (!utility) return "Choose a model family with /model, then reopen the Health Check to generate analysis.";
+			const { model, apiKey, project } = await this.authorizeFamilyRequest(utility);
+			current();
+			const context = healthCheckAnalysisContext(markdown);
+			const options = {
+				apiKey,
+				project,
+				signal: cancellation,
+				maxTokens: model.provider === VERTEX_FAMILY_PROVIDER ? 900 : 540,
+				maxRetries: 0,
+				reasoning: toReasoningEffort(resolveThinkingLevelForModel(model, ThinkingLevel.Low)),
+			};
+			if (!requestFits(context, model, options))
+				return "The full Health Check report exceeds the utility model’s input capacity.";
+			const stream = await this.agent.streamFn(model, context, options);
+			const response = await stream.result();
+			current();
+			if (response.stopReason !== "stop") return;
+			const output = response.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("");
+			return renderHealthCheckAnalysis(output, resource, modelSelector(model));
+		});
 	}
 
 	async showInventory(query: InventoryQuery, input?: string, cardId?: string): Promise<void> {

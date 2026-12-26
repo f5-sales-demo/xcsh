@@ -36,8 +36,15 @@ export async function readInventoryResourceDocument(
 		console,
 		site,
 		siteSummary = false,
+		analyzeHealthCheck,
 		title = scope.namespace + "/" + name,
-	}: { console?: ConsoleContext; site?: string; title?: string; siteSummary?: boolean } = {},
+	}: {
+		console?: ConsoleContext;
+		site?: string;
+		title?: string;
+		siteSummary?: boolean;
+		analyzeHealthCheck?: (markdown: string, signal: AbortSignal) => Promise<string | undefined>;
+	} = {},
 ): Promise<InventoryResourceDocument | undefined> {
 	if (route.reader?.kind !== "collection") return;
 	const { path } = route.reader;
@@ -120,13 +127,15 @@ export async function readInventoryResourceDocument(
 		}),
 		["Jitter", probeJitter === row.get("probeJitter") ? undefined : probeJitter],
 	]);
+	const markdown = joinInventorySections([
+		"## " + linkedTitle,
+		...(siteSummary
+			? [usedBy, localStatus.overview, summary?.markdown ?? "", configuration, localStatus.details]
+			: [configuration, status]),
+	]);
 	return {
-		markdown: joinInventorySections([
-			`## ${linkedTitle}`,
-			...(siteSummary
-				? [usedBy, localStatus.overview, summary?.markdown ?? "", configuration, localStatus.details]
-				: [configuration, status]),
-		]),
+		markdown,
 		consoleLinks,
+		...(analyzeHealthCheck && { analyze: (signal: AbortSignal) => analyzeHealthCheck(markdown, signal) }),
 	};
 }

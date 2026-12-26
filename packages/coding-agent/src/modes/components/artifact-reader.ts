@@ -95,6 +95,7 @@ interface Tab {
 	loading?: boolean;
 	liveResource?: boolean;
 	request?: AbortController;
+	sourceTab?: Tab;
 	content?: Content;
 	text?: Markdown;
 	image?: Image;
@@ -280,9 +281,8 @@ export class ArtifactReader implements Focusable {
 		this.#open(target, `resource:${JSON.stringify(identity)}`, safeDocumentText(name));
 	}
 
-	#open(destination: DocumentTarget, key: string, label: string): void {
-		const existing = this.#tabs.find(tab => tab.key === key);
-		const tab: Tab = existing ?? {
+	#createTab(destination: DocumentTarget, key: string, label: string): Tab {
+		return {
 			key,
 			target: destination,
 			label,
@@ -299,6 +299,11 @@ export class ArtifactReader implements Focusable {
 			hits: [],
 			hit: 0,
 		};
+	}
+
+	#open(destination: DocumentTarget, key: string, label: string): void {
+		const existing = this.#tabs.find(tab => tab.key === key);
+		const tab = existing ?? this.#createTab(destination, key, label);
 		const oldRange = tab.target.kind === "file" ? tab.target.range : undefined;
 		const range = destination.kind === "file" ? destination.range : undefined;
 		if (range) {
@@ -433,6 +438,41 @@ export class ArtifactReader implements Focusable {
 			: undefined;
 		if (this.#active === tab) this.#clearControls();
 		this.options.requestRender();
+		if (document?.analyze) void this.#loadResourceAnalysis(tab, document.analyze);
+	}
+
+	async #loadResourceAnalysis(source: Tab, analyze: NonNullable<InventoryResourceDocument["analyze"]>) {
+		const key = source.key + ":analysis";
+		if (this.#tabs.some(tab => tab.key === key)) return;
+		const scope = this.#scope;
+		const controller = new AbortController();
+		const tab = this.#createTab(source.target, key, "AI analysis");
+		tab.sourceTab = source;
+		tab.liveResource = true;
+		tab.request = controller;
+		tab.content = { kind: "text", text: "Generating analysis…" };
+		this.#tabs.splice(this.#tabs.indexOf(source) + 1, 0, tab);
+		this.options.requestRender();
+
+		let markdown: string | undefined;
+		try {
+			markdown = await analyze(controller.signal);
+		} catch {
+			markdown = undefined;
+		}
+		this.#sync();
+		if (controller.signal.aborted || this.#scope !== scope || tab.request !== controller || !this.#tabs.includes(tab))
+			return;
+		tab.request = undefined;
+		const text = safeDocumentText(markdown ?? "Analysis is unavailable. Close and reopen the Health Check to retry.");
+		tab.content = { kind: "text", text };
+		tab.text = new Markdown(text, 0, 0, getMarkdownTheme(), undefined, {
+			interactiveLink: () => false,
+			omitEmptyTableHeaders: true,
+		});
+		tab.layout = undefined;
+		if (this.#active === tab) this.#clearControls();
+		this.options.requestRender();
 	}
 
 	available(): boolean {
@@ -485,11 +525,14 @@ export class ArtifactReader implements Focusable {
 	}
 
 	#close(tab: Tab): void {
-		tab.image?.dispose();
-		tab.request?.abort();
-		this.#tabs = this.#tabs.filter(entry => entry !== tab);
-		this.#history = this.#history.filter(entry => entry !== tab);
-		if (tab !== this.#active) return;
+		const closing = new Set(this.#tabs.filter(entry => entry === tab || entry.sourceTab === tab));
+		for (const entry of closing) {
+			entry.image?.dispose();
+			entry.request?.abort();
+		}
+		this.#tabs = this.#tabs.filter(entry => !closing.has(entry));
+		this.#history = this.#history.filter(entry => !closing.has(entry));
+		if (!this.#active || !closing.has(this.#active)) return;
 		const previous = this.#history.at(-1);
 		if (previous) this.#activate(previous, this.focused);
 		else {
@@ -579,13 +622,16 @@ export class ArtifactReader implements Focusable {
 		if (target.kind !== "resource") return truncateToWidth(label, width);
 		const peers = this.#tabs.filter(entry => entry.label === tab.label);
 		if (peers.length < 2) return truncateToWidth(label, width);
-		const values = [target.namespace, target.tenant, target.resourceLabel];
+		const values = [target.name, target.namespace, target.tenant, target.resourceLabel];
 		const scope = values.find(
 			(value, index) =>
 				value &&
 				peers.every(peer => {
 					if (peer === tab || peer.target.kind !== "resource") return true;
-					return value !== [peer.target.namespace, peer.target.tenant, peer.target.resourceLabel][index];
+					return (
+						value !==
+						[peer.target.name, peer.target.namespace, peer.target.tenant, peer.target.resourceLabel][index]
+					);
 				}),
 		);
 		const qualifier = scope ? safeDocumentText(scope) : "Tab " + (peers.indexOf(tab) + 1);
