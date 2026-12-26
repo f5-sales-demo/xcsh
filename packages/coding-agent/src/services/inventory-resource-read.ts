@@ -14,6 +14,7 @@ import {
 } from "./health-check-inventory";
 import { readHealthCheckSiteSummary } from "./health-check-inventory-status";
 import { readHealthCheckLocalStatus } from "./health-check-local-status";
+import { readHealthCheckUsage, renderHealthCheckUsage } from "./health-check-usage";
 import { inventoryResourceDocument, inventoryValuesTable, joinInventorySections } from "./inventory-resource-document";
 import { readOriginPoolChildren } from "./origin-pool-children";
 import { ORIGIN_POOL_COLLECTION_PATH } from "./origin-pool-inventory";
@@ -83,7 +84,7 @@ export async function readInventoryResourceDocument(
 		["Unhealthy threshold", "unhealthyThreshold"],
 	]);
 	const { probeJitter } = healthCheckSettings(spec);
-	const [status, summary] = await Promise.all([
+	const [status, usage] = await Promise.all([
 		site
 			? readHealthCheckLocalStatus(client, name, site, scope, text, checkCurrent, signal).catch(() => {
 					checkCurrent();
@@ -94,8 +95,12 @@ export async function readInventoryResourceDocument(
 					]);
 				})
 			: "",
-		siteSummary ? readHealthCheckSiteSummary(client, check, scope, text, checkCurrent, signal) : "",
+		siteSummary ? readHealthCheckUsage(client, check, scope, checkCurrent, signal) : undefined,
 	]);
+	const summary = usage
+		? await readHealthCheckSiteSummary(client, check, scope, usage, text, checkCurrent, signal)
+		: "";
+	const usedBy = usage ? renderHealthCheckUsage(usage, scope.namespace, link) : "";
 	const configuration = inventoryValuesTable([
 		...fields.flatMap(([label, value]) => {
 			const column = inventoryFields.get(label);
@@ -114,7 +119,7 @@ export async function readInventoryResourceDocument(
 	return {
 		markdown: joinInventorySections([
 			`## ${linkedTitle}`,
-			...(siteSummary ? [status, summary, configuration] : [configuration, status]),
+			...(siteSummary ? [status, usedBy, summary, configuration] : [configuration, status]),
 		]),
 		consoleLinks,
 		localStatus: true,

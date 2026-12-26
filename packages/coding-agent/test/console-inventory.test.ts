@@ -227,8 +227,44 @@ it("shows probe results from the selected Health Check's attached endpoints in i
 		apiToken: "fixture-token",
 		fetch: async input => {
 			const request = new URL(String(input));
+			const source = request.pathname.split("/")[4];
 			calls.push(request.pathname + request.search);
 			switch (request.pathname.split("/").at(-1)) {
+				case "namespaces":
+					return Response.json({
+						items: [
+							{ name: namespace, tenant },
+							{ name: "other-app", tenant },
+						],
+					});
+				case "origin_pools":
+					return Response.json({
+						items:
+							source === namespace
+								? [
+										{ name: "pool-a", namespace, tenant, get_spec: { healthcheck: [check("ready")] } },
+										{
+											name: "unrelated-pool",
+											namespace,
+											tenant,
+											get_spec: { healthcheck: [check("other")] },
+										},
+									]
+								: [
+										{
+											name: "cross-app-pool",
+											namespace: source,
+											tenant,
+											get_spec: { healthcheck: [check("ready")] },
+										},
+										{
+											name: "same-name-unrelated",
+											namespace: source,
+											tenant,
+											get_spec: { healthcheck: [{ name: "ready" }] },
+										},
+									],
+					});
 				case "ready":
 					return Response.json({
 						metadata: { name: "ready", namespace },
@@ -238,6 +274,7 @@ it("shows probe results from the selected Health Check's attached endpoints in i
 						referring_objects: [],
 					});
 				case "clusters":
+					if (source !== namespace) return Response.json({ items: [] });
 					return Response.json({
 						items: [
 							{
@@ -293,20 +330,33 @@ it("shows probe results from the selected Health Check's attached endpoints in i
 		new Map(),
 		() => {},
 		signal,
-		{ siteSummary: true },
+		{ siteSummary: true, console: { mode: "direct", base: "https://example-corp.console.ves.volterra.io" } },
 	);
-	expect(doc?.markdown).toStartWith("## demo/ready");
+	expect(doc?.markdown).toStartWith("## [demo/ready]");
+	expect(doc?.markdown).toContain("### Used by");
+	expect(doc?.markdown).toContain("[pool-a](<https://example-corp.console.ves.volterra.io/");
+	expect(doc?.markdown).toContain("[other-app/cross-app-pool](<https://example-corp.console.ves.volterra.io/");
+	expect(doc?.markdown).toContain("cluster-a, cluster-b");
+	expect(doc?.markdown).not.toMatch(
+		/catalog-shared-cluster|unrelated-pool|same-name-unrelated|Partial resource coverage/,
+	);
 	expect(doc?.markdown).toContain("1 failing · 1 passing");
 	expect(doc?.markdown).toContain("| Failing | **Health check timed out** · example-edge-a |");
 	expect(doc?.markdown).toContain("| Passing | example-edge-b |");
 	expect(doc?.markdown.match(/Health check timed out/g)).toHaveLength(1);
 	expect(doc?.markdown).not.toMatch(/unrelated-edge|health_check_time_out|Partial coverage/);
-	expect(calls).toEqual([
-		"/api/config/namespaces/demo/healthchecks/ready",
-		"/api/config/namespaces/demo/clusters?report_fields=get_spec",
-		"/api/config/namespaces/demo/endpoints/endpoint-a",
-		"/api/config/namespaces/demo/endpoints/endpoint-b",
-	]);
+	expect(calls.sort()).toEqual(
+		[
+			"/api/web/namespaces",
+			"/api/config/namespaces/demo/healthchecks/ready",
+			"/api/config/namespaces/demo/origin_pools?report_fields=get_spec",
+			"/api/config/namespaces/demo/clusters?report_fields=get_spec",
+			"/api/config/namespaces/other-app/origin_pools?report_fields=get_spec",
+			"/api/config/namespaces/other-app/clusters?report_fields=get_spec",
+			"/api/config/namespaces/demo/endpoints/endpoint-a",
+			"/api/config/namespaces/demo/endpoints/endpoint-b",
+		].sort(),
+	);
 });
 
 it("projects Health Checks and shows only additional, verified settings in the sidebar", async () => {
