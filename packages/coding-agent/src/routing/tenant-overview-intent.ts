@@ -151,6 +151,7 @@ export function resolveTenantOverviewIntent(
 ): TenantOverviewIntent | undefined {
 	if (question.length > 2400 || question.startsWith("/")) return;
 	const parts = question
+		.replace(/^(\s*(?:for|in|under|from) (?:the )?(?:tenant (?:overview|settings)|login options)),\s*/i, "$1 ")
 		.split(clauses)
 		.map(part => part.trim().replace(/,$/, ""))
 		.filter(Boolean);

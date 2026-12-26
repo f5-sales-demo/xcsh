@@ -103,9 +103,10 @@ describe("tenant overview scored questions", () => {
 	});
 
 	test("admits a bounded paraphrase and rejects named foreign scope", () => {
-		expect(resolveTenantOverviewIntent("For Tenant Overview, where do event records persist?")).toHaveProperty(
-			"interpret",
-		);
+		expect(resolveTenantOverviewIntent("For Tenant Overview, where do event records persist?")).toEqual({
+			interpret: "For Tenant Overview where do event records persist?",
+			remainder: [],
+		});
 		expect(resolveTenantOverviewIntent("Show the IPv4 VIP for tenant other-tenant")).toHaveProperty("clarification");
 	});
 
