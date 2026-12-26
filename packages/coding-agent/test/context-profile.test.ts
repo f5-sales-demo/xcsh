@@ -64,6 +64,36 @@ describe("privacy-safe context profiling", () => {
 		expect(openai.categoryBytes.system_prompt).toBeGreaterThan(0);
 	});
 
+	it("profiles Gemini SDK configuration and full JSON schemas", () => {
+		const secret = "profile-private-fixture";
+		const schema = { type: "object", properties: { path: { type: "string" } } };
+		const config = {
+			systemInstruction: "Rules for " + secret,
+			tools: [{ functionDeclarations: [{ name: "xcsh_api", description: secret, parametersJsonSchema: schema }] }],
+		};
+		const snapshot = profileProviderPayload(
+			{
+				model: "gemini-4-neon",
+				config,
+				contents: [
+					{ role: "user", parts: [{ text: "Read the fixture." }] },
+					{ role: "user", parts: [{ functionResponse: { name: "xcsh_api", response: { result: secret } } }] },
+				],
+			},
+			{ ...model, provider: "google-vertex", api: "google-vertex" } as Model,
+			1,
+		);
+		expect(snapshot.categoryBytes.system_prompt).toBe(Buffer.byteLength(JSON.stringify(config.systemInstruction)));
+		expect(snapshot.categoryBytes.tools).toBe(Buffer.byteLength(JSON.stringify(config.tools)));
+		expect(snapshot.categoryBytes.tool_results).toBeGreaterThan(0);
+		expect(snapshot.toolCount).toBe(1);
+		expect(snapshot.tools[0]).toMatchObject({
+			name: "xcsh_api",
+			schemaBytes: Buffer.byteLength(JSON.stringify(schema)),
+		});
+		expect(JSON.stringify(snapshot)).not.toContain(secret);
+	});
+
 	it("attributes tool results separately from ordinary messages", () => {
 		const snapshot = profileProviderPayload(
 			{
