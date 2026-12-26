@@ -5,6 +5,7 @@ import { _resetSettingsForTest, Settings } from "../../../src/config/settings";
 import { initTheme } from "../../../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../../../src/modes/types";
 import { UiHelpers } from "../../../src/modes/utils/ui-helpers";
+import { inventoryMarkdownMessage, inventoryMessage } from "../../../src/session/http-load-balancer-inventory";
 import type { SessionContext } from "../../../src/session/session-manager";
 
 function baseCtx(): InteractiveModeContext {
@@ -41,6 +42,37 @@ describe("UiHelpers.renderSessionContext spacing", () => {
 
 	afterAll(() => {
 		_resetSettingsForTest();
+	});
+
+	test("renders classified inventory documents as tables on arrival and on transcript replay", () => {
+		const message = inventoryMarkdownMessage(
+			[
+				"## Health Check · demo",
+				"|  |  |\n| --- | --- |\n| Probe | HTTP GET /ready |",
+				"### Local Status · example-edge",
+				"| Condition | Result | Reports |\n| --- | --- | --- |\n| Validation | Success | 16 |",
+			].join("\n\n"),
+		);
+		const live = baseCtx();
+		new UiHelpers(live).addMessageToChat(message);
+		const restored = baseCtx();
+		const helper = new UiHelpers(restored);
+		restored.addMessageToChat = value => helper.addMessageToChat(value);
+		helper.renderSessionContext(emptySessionContext([JSON.parse(JSON.stringify(message))]));
+		const legacy = baseCtx();
+		new UiHelpers(legacy).addMessageToChat({ ...message, details: {} });
+		for (const width of [48, 92, 160]) {
+			const frame = Bun.stripANSI(live.chatContainer.render(width).join("\n"));
+			expect(Bun.stripANSI(restored.chatContainer.render(width).join("\n"))).toBe(frame);
+			expect(Bun.stripANSI(legacy.chatContainer.render(width).join("\n"))).toBe(frame);
+			expect(frame).toContain("Local Status · example-edge");
+			expect(frame).toContain("HTTP GET /ready");
+			expect(frame).toMatch(/[│|]\s*Validation\s*[│|]\s*Success\s*[│|]\s*16/);
+			expect(frame).not.toContain("###");
+			expect(frame).not.toContain("| --- |");
+		}
+		new UiHelpers(live).addMessageToChat(inventoryMessage("A marker # remains plain text.", {}));
+		expect(Bun.stripANSI(live.chatContainer.render(92).join("\n"))).toContain("A marker # remains plain text.");
 	});
 
 	test("inserts Spacer(1) before a non-Read tool gutter", () => {

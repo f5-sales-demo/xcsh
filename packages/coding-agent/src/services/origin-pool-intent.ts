@@ -192,6 +192,9 @@ export const ORIGIN_POOL_CLASSIFIER_PROMPT = `Classify a read-only XC Origin Poo
 A named namespace or workspace is a valid scope. An omitted namespace uses the selected namespace unless the request asks for all pools. A polite question can be a direct inventory request.
 Question: "Could you fetch the origin pools in namespace example-demo?" Output: {"action":"list","subject":"the origin pools in namespace example-demo"}
 Question: "Please retrieve all origin pools with TLS enabled." Output: {"action":"list","subject":"all origin pools with TLS enabled"}
+Question: "Could you pull up origin pools used by the TCP load balancer example-listener in namespace example-demo?" Output: {"action":"forward","subject":"origin pools used by the TCP load balancer example-listener in namespace example-demo"}
+Question: "Could you fetch HTTP load balancers that use the origin pool example-origin in namespace example-demo?" Output: {"action":"reverse","subject":"HTTP load balancers that use the origin pool example-origin in namespace example-demo"}
+Question: "Why is health check example-ready failing for origin pool example-origin?" Output: {"action":"other","subject":""}
 Question: "Can you show origin pools in namespace example-demo or another namespace?" Output: {"action":"clarify","subject":"origin pools in namespace example-demo or another namespace"}`;
 
 export function prepareClassifiedOriginPool(raw: string | undefined, question: string, priorRoute?: string) {

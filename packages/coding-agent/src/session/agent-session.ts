@@ -50,6 +50,11 @@ import {
 	isUnchangedConsoleExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
+import {
+	HEALTH_CHECK_CLASSIFIER_PROMPT,
+	mayClassifyHealthChecks,
+	prepareClassifiedHealthCheck,
+} from "../services/health-check-classifier";
 import { HEALTH_CHECK_COLLECTION_PATH } from "../services/health-check-inventory";
 import { healthCheckSites } from "../services/health-check-local-status";
 import { HTTP_LOAD_BALANCER_SCHEMA_VERSION, httpLoadBalancerRoute } from "../services/http-load-balancer-fields";
@@ -97,6 +102,7 @@ import {
 	inventoryAnalysis,
 	inventoryAnalysisQuery,
 	inventoryCard,
+	inventoryMarkdownMessage,
 	inventoryMessage,
 	inventoryReadFailed,
 	inventoryScope,
@@ -5790,7 +5796,11 @@ export class AgentSession {
 						query.healthCheckSite,
 					);
 					checkCurrent();
-					return { message: inventoryMessage(document?.markdown ?? "XC could not read Local Status.", {}) };
+					return {
+						message: document
+							? inventoryMarkdownMessage(document.markdown)
+							: inventoryMessage("XC could not read Local Status.", { failed: true }),
+					};
 				}
 				if (query.originPoolRelationship) {
 					const result = await readOriginPoolRelationships(client, query, subject, checkCurrent, signal);
@@ -6470,6 +6480,7 @@ export class AgentSession {
 					? priorCard.query
 					: undefined;
 			const classifyOriginPools = humanQuestion && mayClassifyOriginPools(humanQuestion);
+			const classifyHealthChecks = humanQuestion && mayClassifyHealthChecks(humanQuestion, priorCard);
 			if (
 				message.role === "user" &&
 				humanQuestion &&
@@ -6481,7 +6492,9 @@ export class AgentSession {
 				(nativeCall?.name !== "tls_audit" ||
 					("inventory" in nativeCall.arguments && nativeCall.arguments.inventory === "list")) &&
 				inventoryScope(this.contextService?.getStatus()) &&
-				(classifyOriginPools || mayClassifyInventory(humanQuestion, priorInventory || undefined))
+				(classifyHealthChecks ||
+					classifyOriginPools ||
+					mayClassifyInventory(humanQuestion, priorInventory || undefined))
 			) {
 				const family = this.#activeModelFamily();
 				const routes = family && resolveCommittedFamily(this.#modelRegistry, family);
@@ -6519,13 +6532,24 @@ export class AgentSession {
 							classifier = modelSelector(model);
 						},
 						{
-							systemPrompt: classifyOriginPools ? ORIGIN_POOL_CLASSIFIER_PROMPT : INVENTORY_CLASSIFIER_PROMPT,
-							input: classifyOriginPools
-								? JSON.stringify({ question: humanQuestion })
-								: inventoryClassifierInput(
-										humanQuestion,
-										inventoryPriorForClassification(humanQuestion, priorInventory || undefined),
-									),
+							systemPrompt: classifyHealthChecks
+								? HEALTH_CHECK_CLASSIFIER_PROMPT
+								: classifyOriginPools
+									? ORIGIN_POOL_CLASSIFIER_PROMPT
+									: INVENTORY_CLASSIFIER_PROMPT,
+							input:
+								classifyHealthChecks || classifyOriginPools
+									? JSON.stringify({
+											question: humanQuestion,
+											...(classifyHealthChecks &&
+												isHealthCheckRoute(priorRoute) && {
+													prior: { namedHealthCheck: !!priorCard?.query.filters.exactName },
+												}),
+										})
+									: inventoryClassifierInput(
+											humanQuestion,
+											inventoryPriorForClassification(humanQuestion, priorInventory || undefined),
+										),
 							timeoutMs: 10_000,
 							authorize: model => this.authorizeFamilyRequest(model),
 							onResponse: response => {
@@ -6540,15 +6564,21 @@ export class AgentSession {
 				if (!classifier)
 					throw new ModelFamilyRequiredError("Inventory classifier authorization is unavailable. Review /model.");
 				const activeNamespace = this.contextService?.getStatus().activeContextNamespace ?? "";
-				const origin = classifyOriginPools
-					? prepareClassifiedOriginPool(raw, humanQuestion, findOriginPoolRoute(branch, inventoryStatus))
+				const healthCheck = classifyHealthChecks
+					? prepareClassifiedHealthCheck(raw, humanQuestion, priorCard)
 					: undefined;
+				const origin =
+					classifyOriginPools && !classifyHealthChecks
+						? prepareClassifiedOriginPool(raw, humanQuestion, findOriginPoolRoute(branch, inventoryStatus))
+						: undefined;
 				const action: InventoryAction =
-					origin?.kind === "origin-pool"
+					healthCheck ??
+					(origin?.kind === "origin-pool"
 						? { kind: "list", query: origin.query }
-						: (origin ?? prepareInventoryAction(raw, humanQuestion, activeNamespace, priorInventory));
+						: (origin ?? prepareInventoryAction(raw, humanQuestion, activeNamespace, priorInventory)));
 				if (
 					!origin &&
+					!healthCheck &&
 					"query" in action &&
 					priorInventory?.routeId &&
 					inventoryPriorForClassification(humanQuestion, priorInventory) &&
@@ -6562,6 +6592,11 @@ export class AgentSession {
 					responseModel,
 					action: action.kind,
 					classifierOutcome: raw === undefined ? "unavailable" : "completed",
+					inventoryKind: classifyHealthChecks
+						? "health-checks"
+						: classifyOriginPools
+							? "origin-pools"
+							: "http-load-balancers",
 					namespaceScope: "query" in action ? action.query.namespaceScope : undefined,
 					turnId: phaseTurnId,
 				});

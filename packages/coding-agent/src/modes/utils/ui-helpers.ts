@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import type { AssistantMessage, ImageContent, Message } from "@f5-sales-demo/pi-ai";
-import { Spacer, Text, TruncatedText } from "@f5-sales-demo/pi-tui";
+import { Markdown, Spacer, Text, TruncatedText } from "@f5-sales-demo/pi-tui";
 import { projectDocumentationTranscript } from "../../internal-urls/public-citations";
 import { createMarkdownMediaOptions } from "../../media/markdown-resolver";
 import { AnswerRecapComponent } from "../../modes/components/answer-recap";
@@ -23,11 +23,11 @@ import { RecapMessageComponent } from "../../modes/components/recap-message";
 import { SkillMessageComponent } from "../../modes/components/skill-message";
 import { createTranscriptToolCard, ToolExecutionComponent } from "../../modes/components/tool-execution";
 import { UserMessageComponent } from "../../modes/components/user-message";
-import { theme } from "../../modes/theme/theme";
+import { getMarkdownTheme, theme } from "../../modes/theme/theme";
 import type { CompactionQueuedMessage, InteractiveModeContext } from "../../modes/types";
 import { AI_ASSISTANT_TRANSCRIPT_TYPE } from "../../services/ai-assistant";
 import { INVENTORY_TRANSCRIPT } from "../../services/http-load-balancer-inventory";
-import { inventoryCard } from "../../session/http-load-balancer-inventory";
+import { inventoryCard, isInventoryMarkdown } from "../../session/http-load-balancer-inventory";
 import { LOCAL_IDENTITY_TRANSCRIPT } from "../../session/local-identity";
 import { type CustomMessage, SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../../session/messages";
 import { readRecaps } from "../../session/recap";
@@ -144,8 +144,15 @@ export class UiHelpers {
 					if (message.customType === INVENTORY_TRANSCRIPT) {
 						const card = inventoryCard(message.details);
 						if (!card) {
-							if (typeof message.content === "string" && message.content)
-								this.ctx.chatContainer.addChild(createTextGutter(this.ctx.ui, new Text(message.content, 1, 1)));
+							if (typeof message.content === "string" && message.content) {
+								const content = isInventoryMarkdown(message.details, message.content)
+									? new Markdown(message.content, 1, 1, getMarkdownTheme(), undefined, {
+											omitEmptyTableHeaders: true,
+											interactiveLink: () => false,
+										})
+									: new Text(message.content, 1, 1);
+								this.ctx.chatContainer.addChild(createTextGutter(this.ctx.ui, content));
+							}
 							break;
 						}
 						const existing = this.ctx.chatContainer.children.find(

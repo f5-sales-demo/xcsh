@@ -75,7 +75,10 @@ export function findOriginPoolRoute(branch: readonly SessionEntry[], status: Con
 	}
 }
 
-export function inventoryMessage(content: string, details: InventoryCard | { failed?: boolean }): CustomMessage {
+export function inventoryMessage(
+	content: string,
+	details: InventoryCard | { failed?: boolean; presentation?: "markdown" },
+): CustomMessage {
 	return {
 		role: "custom",
 		customType: INVENTORY_TRANSCRIPT,
@@ -87,6 +90,17 @@ export function inventoryMessage(content: string, details: InventoryCard | { fai
 	};
 }
 
+export function inventoryMarkdownMessage(content: string): CustomMessage {
+	return inventoryMessage(content, { presentation: "markdown" });
+}
+
+export function isInventoryMarkdown(value: unknown, content: string): boolean {
+	return (
+		inventoryRecord(value)?.presentation === "markdown" ||
+		// Local Status documents written before the presentation marker.
+		/^## Health Check · [a-z][a-z0-9-]*\n\n/u.test(content)
+	);
+}
 export const inventoryReadFailed = (message: CustomMessage) => {
 	const details = inventoryRecord(message.details);
 	return details?.failed === true || ["failed", "denied", "missing-scope"].includes(String(details?.state));

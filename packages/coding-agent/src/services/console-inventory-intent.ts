@@ -127,7 +127,7 @@ export function consoleInventoryIntent(
 	if (namespace) subject = subject.slice(0, namespace.index) + subject.slice(namespace.index + namespace[0].length);
 	subject = subject.replace(allInventoryNamespaces, "").replace(selectedInventoryNamespace, "");
 	const localStatus =
-		/^(?:local status (?:for|of) (?:the )?health[ -]?check\s+["'`]?([a-z0-9.-]+)["'`]?|health[ -]?check\s+["'`]?([a-z0-9.-]+)["'`]?\s+local status)(?:\s+(?:at|for|on|in)\s+(?:site\s+)?["'`]?([a-z0-9.-]+)["'`]?)?$/i.exec(
+		/^(?:(?:local status|site status|site conditions) (?:for|of) (?:the )?health[ -]?check\s+(?:(?:named|called)\s+)?["'`]?([a-z0-9.-]+)["'`]?|health[ -]?check\s+["'`]?([a-z0-9.-]+)["'`]?\s+(?:local status|site status|site conditions))(?:\s+(?:at|for|on|in)\s+(?:site\s+)?["'`]?([a-z0-9.-]+)["'`]?)?$/i.exec(
 			subject.trim(),
 		);
 	const followUpSite = /^local status\s+(?:at|for|on|in)\s+(?:site\s+)?["'`]?([a-z0-9.-]+)["'`]?$/i.exec(
@@ -135,7 +135,13 @@ export function consoleInventoryIntent(
 	)?.[1];
 	const priorRoute = prior?.query.routeId ? consoleInventoryRoute(prior.query.routeId) : undefined;
 	const priorCheck = isHealthCheckRoute(priorRoute) ? prior?.query.filters.exactName : undefined;
+	const healthRoute =
+		isHealthCheckRoute(priorRoute) && priorRoute?.scope.kind === "namespace"
+			? priorRoute
+			: consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
 	const statusCheck = localStatus?.[1] ?? localStatus?.[2] ?? (followUpSite ? priorCheck : undefined);
+	if (followUpSite && !isInventoryObjectName(statusCheck))
+		return { kind: "clarify", message: "Name one Health Check for Local Status." };
 	if (isInventoryObjectName(statusCheck)) {
 		const site = localStatus?.[3] ?? followUpSite;
 		if (!isInventoryObjectName(site))
@@ -145,37 +151,47 @@ export function consoleInventoryIntent(
 			};
 		if (all || (namespace && selected))
 			return { kind: "clarify", message: "Local Status requires one Health Check namespace." };
-		const route =
-			isHealthCheckRoute(priorRoute) && priorRoute?.scope.kind === "namespace"
-				? priorRoute
-				: consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
 		const requestedNamespace =
 			namespace?.[1]?.toLowerCase() ??
 			(!selected && statusCheck === priorCheck ? prior?.query.namespace : undefined);
 		return {
 			kind: "query",
 			query: {
-				...newConsoleInventoryQuery(route, requestedNamespace),
+				...newConsoleInventoryQuery(healthRoute, requestedNamespace),
 				namespaceScope: requestedNamespace ? "explicit" : "selected",
 				filters: { exactName: statusCheck },
 				healthCheckSite: site,
 			},
 		};
 	}
-	const healthCheckName = /^health[ -]?check\s+["'`]?([a-z0-9.-]+)["'`]?$/i.exec(subject.trim())?.[1];
+	const healthCheckName = /^health[ -]?check\s+(?:(?:named|called)\s+)?["'`]?([a-z0-9.-]+)["'`]?$/i.exec(
+		subject.trim(),
+	)?.[1];
 	if (isInventoryObjectName(healthCheckName)) {
 		if ((all && (namespace || selected)) || (namespace && selected))
 			return { kind: "clarify", message: "Choose one namespace or request all namespaces." };
-		const route =
-			isHealthCheckRoute(priorRoute) && priorRoute?.scope.kind === "namespace"
-				? priorRoute
-				: consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
 		return {
 			kind: "query",
 			query: {
-				...newConsoleInventoryQuery(route, namespace?.[1]?.toLowerCase()),
+				...newConsoleInventoryQuery(healthRoute, namespace?.[1]?.toLowerCase()),
 				namespaceScope: all ? "all" : namespace ? "explicit" : "selected",
 				filters: { exactName: healthCheckName },
+			},
+		};
+	}
+	const healthFilter =
+		/^health[ -]?checks\s+(?:with names? containing|where (?:the )?name contains)\s+["'`]?([a-z0-9_.@-]+)["'`]?$/i.exec(
+			subject.trim(),
+		)?.[1];
+	if (healthFilter) {
+		if ((all && (namespace || selected)) || (namespace && selected))
+			return { kind: "clarify", message: "Choose one namespace or request all namespaces." };
+		return {
+			kind: "query",
+			query: {
+				...newConsoleInventoryQuery(healthRoute, namespace?.[1]?.toLowerCase()),
+				namespaceScope: all ? "all" : namespace ? "explicit" : "selected",
+				filters: { name: healthFilter },
 			},
 		};
 	}
