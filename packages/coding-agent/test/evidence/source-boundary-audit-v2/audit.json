@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "b7b704589eaef21495411aad14d094a4e7256e3e",
-  "fingerprint": "519b7c0493933768d58355f39e0c04538329889acf47cc4241dd0bdedc32ee63",
+  "revision": "2c5be3fb333ac983cfd8f24d205e410ca85eb9b0",
+  "fingerprint": "6bd696a8d33afb0a615258218979b31e7e9e580d4eb8dc2f2e7614f0f2d491f3",
   "counts": {
     "total": 292,
     "components": 130,
@@ -12897,7 +12897,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "e11e72117cbc268ed648916e976f3674b1d84496b117d5d1704c333fc04f3b79",
+      "sha256": "b709526a6561ad7f979dc2ba4ea2e4cd5eb10ec9ccd7396bc1ba957e3ad4ab8a",
       "exports": [
         "handleTenantQuotas"
       ],

@@ -125,16 +125,12 @@ export async function handleTenantQuotas(args: string, ctx: InteractiveModeConte
 	const snapshot = captureNextContextExecution(ctx.settings);
 	const owner = ctx.sessionManager;
 	const id = owner.getSessionId();
-	let leaf = owner.getLeafId();
+	const leaf = owner.getLeafId();
 	const current = () =>
 		ctx.sessionManager === owner &&
 		owner.getSessionId() === id &&
-		owner.getLeafId() === leaf &&
+		(!leaf || owner.getBranch().some(entry => entry.id === leaf)) &&
 		isUnchangedConsoleExecution(ctx.settings, snapshot);
-	const remember = (report: TenantQuotaReport) => {
-		rememberSlashQuotaReport(owner, report);
-		leaf = owner.getLeafId();
-	};
 	const text = args.trim();
 	if (text === "--last") {
 		const report = latestTenantQuotaReport(snapshot, owner, true);
@@ -152,7 +148,7 @@ export async function handleTenantQuotas(args: string, ctx: InteractiveModeConte
 		}
 		const report = await collectReport(query, ctx, snapshot, current);
 		if (report && current()) {
-			remember(report);
+			rememberSlashQuotaReport(owner, report);
 			await showReport(ctx, report, current);
 		}
 		return;
@@ -163,7 +159,7 @@ export async function handleTenantQuotas(args: string, ctx: InteractiveModeConte
 		const selected = await chooseCategory(ctx);
 		if (!current()) return;
 		if (selected === undefined) {
-			if (selectedReport) remember(selectedReport);
+			if (selectedReport) rememberSlashQuotaReport(owner, selectedReport);
 			return;
 		}
 		captured ??= await collectReport({}, ctx, snapshot, current);
