@@ -4860,15 +4860,13 @@ export class AgentSession {
 				preserveNativeRead &&
 				(preserveNativeRead.name === "xcsh_quotas" || preserveNativeRead.name === "tls_audit" || !scopedInventory)
 			);
-		const inventoryIntent = routeLocally
+		const direct = routeLocally
 			? consoleInventoryIntent(
 					scopedReadText,
 					priorCard,
 					findOriginPoolRoute(this.sessionManager.getBranch(), this.contextService?.getStatus()),
 				)
 			: undefined;
-		const direct =
-			inventoryIntent?.kind === "origin-pool" && execution.authority === "environment" ? undefined : inventoryIntent;
 		const localHttp =
 			routeLocally && !direct
 				? localHttpInventoryAction(
@@ -4907,7 +4905,11 @@ export class AgentSession {
 			);
 			return;
 		}
-		if (direct && !(this.getPreparedTool(IAM_TOOL) && prepareIamIntent(humanText))) {
+		if (
+			direct &&
+			(scopedInventory || (direct.kind !== "origin-pool" && direct.kind !== "query")) &&
+			!(this.getPreparedTool(IAM_TOOL) && prepareIamIntent(humanText))
+		) {
 			if (options?.signal?.aborted) return;
 			this.endAIAssistantCarryover();
 			await this.#showLocalReadTurn(

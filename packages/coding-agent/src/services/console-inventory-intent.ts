@@ -123,7 +123,7 @@ export function consoleInventoryIntent(
 		const intent = followUp(text, prior);
 		if (intent) return intent;
 	}
-	const origin = originPoolIntent(text, originPoolRoute);
+	const origin = originPoolIntent(text, originPoolRoute, true);
 	if (origin) return origin;
 	const request =
 		/^(?:show(?: me)?|list|display|view|get|give me (?:a list of)|what (?:are|is))\s+(?:(?:all|every|the|my)\s+)*(.*)$/i.exec(

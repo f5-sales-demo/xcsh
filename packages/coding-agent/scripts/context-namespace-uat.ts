@@ -892,12 +892,7 @@ async function runConsoleRouting(fixture: Fixture, profile: Profile) {
 		await app.wait("OpenAI · LiteLLM");
 		await turn("Console URI", "Read xcsh://console/http-load-balancer", "HTTP Load Balancers", []);
 		await turn("Console field", "Show Console fields for spec.domains", "array<string>", []);
-		await turn(
-			"Console ambiguity",
-			"List origin pools in namespace demo and namespace staging",
-			"Give one exact namespace name for this inventory.",
-			[],
-		);
+		await turn("Console ambiguity", "List origin pools", "Choose a Console destination", []);
 		await turn("Operating list", "List HTTP load balancers in namespace default", "operating-fixture-web", [
 			["operating", NAMESPACE_PATH + "/default"],
 			["operating", "/api/config/namespaces/default/http_loadbalancers"],

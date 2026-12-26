@@ -9,8 +9,7 @@ const needInventory = "Provide an exact object kind and one namespace for the in
 const counterOnly = /\b(?:counters?|quotas?) only\b|\b(?:only|just) (?:the )?(?:quotas?|counters?)\b/;
 const historical =
 	/\b(?:captured|previous|earlier|above|saved) (?:quota )?(?:report|evidence|results?|snapshot|counters?)\b|\b(?:without (?:a |another )?(?:read|refresh)|(?:do not|don't) (?:make another read|read again|refresh))\b/;
-const documentationTerms =
-	/\b(?:documentation|docs|examples?|syntax|what does [^.?!]+?\s+(?:mean|describe|represent)|how to configure)\b/;
+const documentationTerms = /\b(?:documentation|docs|examples?|syntax|what does \w+ mean|how to configure)\b/;
 const toolOptOut = /\b(?:no tools?|(?:do not|dont|never) (?:use|call|invoke) (?:any |the )?tools?)\b/;
 const mutationClause =
 	/^(?:please )?(?:actually |also )?(?:make|create|add|provision|deploy|delete|remove|update|write|run|apply)\b/;
@@ -617,6 +616,7 @@ function resolveSingleQuotaIntent(
 	if (
 		!text ||
 		text.startsWith("/") ||
+		/^what (?:does|do) .+ (?:describe|mean|represent)[.!?]*$/.test(text) ||
 		/[\n"'“”]/.test(text) ||
 		/\b(?:recommend(?:s|ed|ing|ations?)?|interpret(?:ing|ation)?|prioriti[sz]e|why)\b|\bwhat should\b/.test(text) ||
 		/^(?:(?:can|could|would|will) you )?(?:please )?explain\b/.test(text) ||
