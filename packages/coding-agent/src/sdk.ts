@@ -1963,6 +1963,7 @@ async function createAgentSessionInternal(
 			"write",
 			"xcsh_api",
 			"xcsh_context",
+			"xcsh_tenant-overview",
 			"xcsh_tenant_quotas",
 			"xcsh_console",
 			"tls_audit",

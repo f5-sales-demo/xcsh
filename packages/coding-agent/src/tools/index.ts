@@ -9,6 +9,7 @@ import type { Skill } from "../extensibility/skills";
 import type { InternalUrlRouter } from "../internal-urls";
 import { LspTool } from "../lsp";
 import type { PlanModeState } from "../plan-mode/state";
+import { TENANT_OVERVIEW_TOOL } from "../routing/tenant-overview-intent";
 import type { CustomMessage } from "../session/messages";
 import type { ToolChoiceQueue } from "../session/tool-choice-queue";
 import { TaskTool } from "../task";
@@ -64,6 +65,7 @@ import { XcshConsoleTool } from "./xcsh-console";
 import { XcshContextTool } from "./xcsh-context";
 import { XcshIamTool } from "./xcsh-iam";
 import { XcshSupportTool } from "./xcsh-support";
+import { XcshTenantOverviewTool } from "./xcsh-tenant-overview";
 import { XcshTenantQuotasTool } from "./xcsh-tenant-quotas";
 
 export * from "../edit";
@@ -309,6 +311,7 @@ export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	xcsh_console: s => new XcshConsoleTool(s),
 	xcsh_support: s => new XcshSupportTool(s),
 	domain_challenge_pending: s => new DomainChallengePendingTool(s),
+	[TENANT_OVERVIEW_TOOL]: s => new XcshTenantOverviewTool(s),
 	xcsh_tenant_quotas: s => new XcshTenantQuotasTool(s),
 	xc_configuration_guidance: s => new XcConfigurationGuidanceTool(s),
 	xcsh_blindfold: s => new XcshBlindfoldTool(s),

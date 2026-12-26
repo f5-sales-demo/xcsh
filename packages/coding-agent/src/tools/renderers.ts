@@ -8,6 +8,7 @@ import { editToolRenderer } from "../edit/renderer";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { lspToolRenderer } from "../lsp/render";
 import type { Theme } from "../modes/theme/theme";
+import { TENANT_OVERVIEW_TOOL } from "../routing/tenant-overview-intent";
 import { taskToolRenderer } from "../task/render";
 import { webSearchToolRenderer } from "../web/search/render";
 import { actionRenderer } from "./action-renderer";
@@ -36,6 +37,7 @@ import { xcshApiToolRenderer } from "./xcsh-api-renderer";
 import { xcshBlindfoldRenderer } from "./xcsh-blindfold-renderer";
 import { xcshContextToolRenderer } from "./xcsh-context-renderer";
 import { xcshIamRenderer } from "./xcsh-iam-renderer";
+import { xcshTenantOverviewRenderer } from "./xcsh-tenant-overview";
 import { xcshTenantQuotasRenderer } from "./xcsh-tenant-quotas";
 
 type ToolRenderer = {
@@ -83,6 +85,7 @@ export const toolRenderers: Record<string, ToolRenderer> = {
 	xcsh_api: xcshApiToolRenderer as ToolRenderer,
 	xcsh_iam: xcshIamRenderer as ToolRenderer,
 	domain_challenge_pending: domainChallengeRenderer as ToolRenderer,
+	[TENANT_OVERVIEW_TOOL]: xcshTenantOverviewRenderer as ToolRenderer,
 	xcsh_tenant_quotas: xcshTenantQuotasRenderer as ToolRenderer,
 	xcsh_context: xcshContextToolRenderer,
 	xcsh_blindfold: xcshBlindfoldRenderer,

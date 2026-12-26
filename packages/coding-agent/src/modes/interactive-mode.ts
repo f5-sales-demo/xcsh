@@ -1338,7 +1338,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 	}
 
-	showTenantOverview(selectedSite?: VirtualSiteReference): void {
+	showTenantOverview(selectedSite?: VirtualSiteReference, loaded?: TenantOverview): void {
 		if (!ContextService.initialized || ContextService.instance.getStatus().credentialSource !== "context") {
 			this.showStatus("Choose an F5 XC profile with /context first.");
 			return;
@@ -1357,7 +1357,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		const generation = service.getStatus().activationGeneration;
 		const sessionId = this.sessionManager.getSessionId();
 		const controller = new AbortController();
-		const overview = new TenantOverview(execution, controller.signal);
+		const overview = loaded ?? new TenantOverview(execution, controller.signal);
 		const details = new TenantOverviewComponent(overview, () => this.settings.get("terminal.showImages"));
 		const siteAction = (site: VirtualSiteReference, inventory?: PublicIpInventory) => {
 			const label = `Virtual site ${site.namespace}/${site.name}`;
@@ -1392,7 +1392,7 @@ export class InteractiveMode implements InteractiveModeContext {
 						label,
 						label,
 						(signal, publish) =>
-							overview.readSite(site, inventory, signal, {
+							overview.readSite(site, inventory, AbortSignal.any([signal, controller.signal]), {
 								publish,
 								linkReference,
 								generate: (facts, signal) => generateVirtualSiteDescription(this.session, facts, signal),
