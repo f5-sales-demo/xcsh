@@ -2,6 +2,7 @@ import {
 	type Component,
 	type PaintedTableRows,
 	renderTable,
+	sliceByColumn,
 	type TableTheme,
 	visibleWidth,
 	wrapTextWithAnsi,
@@ -14,7 +15,7 @@ import {
 import { httpLoadBalancerFields } from "../../services/http-load-balancer-fields";
 import type { InventoryCard, InventoryQuery } from "../../services/http-load-balancer-inventory";
 import { originPoolOverrideFields } from "../../services/origin-pool-inventory";
-import { consoleLinkForeground, getSymbolTheme, theme } from "../theme/theme";
+import { getSymbolTheme, highlightCode, theme } from "../theme/theme";
 
 function inventoryTitle(card: InventoryCard): string {
 	return card.breadcrumbs.join(" › ") || card.title;
@@ -23,9 +24,8 @@ function inventoryTitle(card: InventoryCard): string {
 function renderHeading(title: string, width: number, link?: string): string[] {
 	const lines = wrapTextWithAnsi(title, width);
 	if (!link) return lines.map(line => theme.bold(line));
-	const foreground = consoleLinkForeground();
 	return lines.map(line => {
-		const label = theme.bold(`${foreground}\x1b[4m${line}\x1b[24m\x1b[39m`);
+		const label = theme.bold(theme.link(line));
 		return `\x1b]8;;${link}\x07${label}\x1b]8;;\x07`;
 	});
 }
@@ -149,11 +149,21 @@ function tableCell(row: InventoryCard["rows"][number] | undefined, column: Table
 	return latest;
 }
 
+interface InventoryRowAction {
+	column: string;
+	label: string;
+	open(): void;
+}
+
 export class InventoryCardComponent implements Component {
 	#expanded?: ReadonlySet<string>;
 	readonly rowDisclosures: InventoryRowDisclosure[] = [];
+	readonly rowActions: (InventoryRowDisclosure & { label: string; open(): void })[] = [];
 
-	constructor(public card: InventoryCard) {}
+	constructor(
+		public card: InventoryCard,
+		private readonly options?: { rowAction(row: number): InventoryRowAction | undefined },
+	) {}
 
 	setExpandedRows(expanded: ReadonlySet<string>): void {
 		this.#expanded = expanded;
@@ -163,6 +173,7 @@ export class InventoryCardComponent implements Component {
 
 	render(width: number): string[] {
 		this.rowDisclosures.length = 0;
+		this.rowActions.length = 0;
 		const { card } = this;
 		const { query } = card;
 		const lines = ["", ...renderHeading(inventoryTitle(card), width, card.link)];
@@ -173,7 +184,11 @@ export class InventoryCardComponent implements Component {
 		if (card.view === "details") {
 			for (const line of fullRows(card)) wrap(line);
 		} else if (card.rows.length) {
-			const tableTheme: TableTheme = { symbols: getSymbolTheme().table, bold: text => theme.bold(text) };
+			const tableTheme: TableTheme = {
+				symbols: getSymbolTheme().table,
+				bold: text => theme.bold(text),
+				border: this.options ? text => theme.fg("muted", text) : undefined,
+			};
 			const grouped =
 				query.namespaceScope === "all" &&
 				(!query.routeId || consoleInventoryRoute(query.routeId)?.scope.kind === "namespace");
@@ -181,7 +196,7 @@ export class InventoryCardComponent implements Component {
 			const columns = tableColumns(query.columns).filter(({ id }) => showNamespaceColumn || !isNamespaceColumn(id));
 			const groups = grouped ? rowsByNamespace(card) : [["", card.rows.map((_, index) => index)] as const];
 			for (const [namespace, rows] of groups) {
-				lines.push("");
+				if (!this.options || grouped) lines.push("");
 				if (grouped) {
 					const link = consoleInventoryNamespaceLink(card.link, namespace);
 					lines.push(...renderHeading(namespace || "Namespace unavailable", width, link), "");
@@ -219,28 +234,43 @@ export class InventoryCardComponent implements Component {
 			const expanded = this.#expanded?.has(id) === true;
 			return { id, expanded, marker: expanded ? theme.nav.collapse : theme.nav.expand };
 		});
-		const painted: PaintedTableRows | undefined = disclosures.some(Boolean) ? new Map() : undefined;
+		const actions = rows.map(index => this.options?.rowAction(index));
+		const painted: PaintedTableRows | undefined =
+			disclosures.some(Boolean) || actions.some(Boolean) ? new Map() : undefined;
 		const details = new Map<number, string[]>();
 		for (const [row, disclosure] of disclosures.entries()) {
 			if (!disclosure?.expanded) continue;
 			const configuration = card.rowConfigurations?.[rows[row]!];
-			details.set(row, JSON.stringify(configuration, null, 2).split("\n"));
+			const json = JSON.stringify(configuration, null, 2);
+			details.set(row, this.options ? highlightCode(json, "json") : json.split("\n"));
 		}
 		const detailEndRows = new Map<number, number>();
+		const headers = columns.map(column => (column.latestOf ? "Timestamp" : cardColumnLabel(card, column.id)));
+		const values = rows.map((rowIndex, tableRow) =>
+			columns.map((column, index) => {
+				const text = value(tableCell(card.rows[rowIndex], column) ?? "");
+				const disclosure = disclosures[tableRow];
+				if (index === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
+				return column.timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;
+			}),
+		);
+		// Keep the tenant inventory legible after empty columns disappear. The table
+		// renderer stacks each record when its unwrapped cells cannot fit.
+		const sizing = this.options
+			? headers.map((label, index) => ({
+					minWidth: values.reduce(
+						(max, row) => Math.max(max, visibleWidth(row[index] ?? "")),
+						visibleWidth(label),
+					),
+				}))
+			: undefined;
 		const table = renderTable(
-			columns.map(column => (column.latestOf ? "Timestamp" : cardColumnLabel(card, column.id))),
-			rows.map((rowIndex, tableRow) =>
-				columns.map((column, index) => {
-					const text = value(tableCell(card.rows[rowIndex], column) ?? "");
-					const disclosure = disclosures[tableRow];
-					if (index === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
-					return column.timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;
-				}),
-			),
+			headers,
+			values,
 			width,
 			tableTheme,
 			undefined,
-			undefined,
+			sizing,
 			painted,
 			details.size ? { rows: details, endRows: detailEndRows } : undefined,
 		);
@@ -250,6 +280,26 @@ export class InventoryCardComponent implements Component {
 
 		const registered = new Set<number>();
 		for (const [line, cells] of painted) {
+			for (const cell of cells) {
+				const row = cell.row - 1;
+				const action = actions[row];
+				const label = cell.text.trimEnd();
+				if (!action || action.column !== columns[cell.column]?.id || !label) continue;
+				const outputRow = tableStart + line;
+				const end = cell.start + visibleWidth(label);
+				const rendered = lines[outputRow]!;
+				const before = sliceByColumn(rendered, 0, cell.start, true);
+				const after = sliceByColumn(rendered, end, width - end, true);
+				lines[outputRow] = `${before}${theme.link(label)}${after}`;
+				this.rowActions.push({
+					id: `inventory-action:${card.id}:${rows[row]}`,
+					row: outputRow,
+					start: cell.start,
+					end,
+					label: action.label,
+					open: action.open,
+				});
+			}
 			const name = cells.find(cell => cell.column === nameColumn);
 			const row = (name?.row ?? 0) - 1;
 			const disclosure = disclosures[row];

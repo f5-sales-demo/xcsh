@@ -72,7 +72,6 @@ import { UserMessageSelectorComponent } from "../components/user-message-selecto
 import type { SessionObserverRegistry } from "../session-observer-registry";
 import { reviewClipboardAction } from "../utils/clipboard-action";
 import { buildCopyTargets } from "../utils/copy-targets";
-import { reviewExternalUrlAction } from "../utils/open-action";
 import { dashboardPluginReadiness, runDashboardPluginSetup } from "./dashboard-plugin-setup";
 import type { LoginRecoveryAction } from "./litellm-login-flow";
 import { commitLiteLLMLogin } from "./litellm-login-transaction";
@@ -482,6 +481,12 @@ export class SelectorController {
 						entry.type === "message",
 				);
 		let closed = false;
+		let openingLink = false;
+		const current = () =>
+			!closed &&
+			this.ctx.session === session &&
+			session.sessionManager === manager &&
+			manager.getSessionId() === sessionId;
 		let overlay: ReturnType<typeof this.ctx.ui.showOverlay>;
 		const selector = new CopySelectorComponent(tail.entries, {
 			requestRender: () => this.ctx.ui.requestRender(),
@@ -498,11 +503,7 @@ export class SelectorController {
 					label,
 					success: `${label} copied to the local clipboard.`,
 					reopen: "Choose the transcript target again to review and retry.",
-					current: () =>
-						!closed &&
-						this.ctx.session === session &&
-						session.sessionManager === manager &&
-						manager.getSessionId() === sessionId,
+					current,
 					resolveText: () => {
 						const target = buildCopyTargets(loadAllEntries()).find(target => target.id === source.targetId);
 						if (!target) return undefined;
@@ -513,26 +514,18 @@ export class SelectorController {
 				if (result === "copied" || result === "requested") close();
 			},
 			onOpen: (href, label) => {
-				void reviewExternalUrlAction(this.ctx, {
-					title: "transcript link",
-					identity: `copy-link:${sessionId}`,
-					scope: `External browser navigation · transcript selector · session ${sessionId}`,
-					current: () =>
-						!closed &&
-						this.ctx.session === session &&
-						session.sessionManager === manager &&
-						manager.getSessionId() === sessionId,
-					resolveUrl: () =>
-						buildCopyTargets(loadAllEntries()).some(target => target.blocks.some(block => block.href === href))
-							? href
-							: undefined,
-					open: url => this.ctx.openHttpUrl(url),
-				}).then(outcome => {
-					if (outcome === "succeeded") {
-						this.ctx.showStatus(`Opened ${label}.`);
-						close();
-					} else if (outcome === "busy") this.ctx.showStatus("Another reviewed action is already open.");
-					else if (outcome === "missing") this.ctx.showWarning("The selected link is no longer available.");
+				if (openingLink || !current()) return;
+				if (!buildCopyTargets(loadAllEntries()).some(target => target.blocks.some(block => block.href === href))) {
+					this.ctx.showWarning("The selected link is no longer available.");
+					return;
+				}
+				openingLink = true;
+				void this.ctx.openHttpUrl(href).then(result => {
+					openingLink = false;
+					if (!current()) return;
+					close();
+					if (result.ok) this.ctx.showStatus(`Opened ${label}.`);
+					else this.ctx.showError(`Could not open link: ${result.error}`);
 				});
 			},
 		});

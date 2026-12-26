@@ -10,6 +10,7 @@ import {
 	type InventoryQuery,
 	InventoryReadError,
 	type InventoryResults,
+	isInventoryObjectName,
 } from "./http-load-balancer-inventory";
 import {
 	ORIGIN_POOL_COLLECTION_PATH,
@@ -99,6 +100,7 @@ export function consoleInventoryNamespaceLink(link: string | undefined, namespac
 export interface InventoryCollectionOptions {
 	systemMetadata?: boolean;
 	originPoolSpec?: boolean;
+	publicIpSpec?: boolean;
 }
 
 export function inventoryCollectionPath(
@@ -116,7 +118,10 @@ export function inventoryCollectionPath(
 	const path = reader.path.replace("{namespace}", scope.namespace);
 	const params = new URLSearchParams();
 	if (options.systemMetadata && reader.reportsSystemMetadata) params.append("report_fields", "system_metadata");
-	if (options.originPoolSpec && reader.path === ORIGIN_POOL_COLLECTION_PATH)
+	if (
+		(options.originPoolSpec && reader.path === ORIGIN_POOL_COLLECTION_PATH) ||
+		(options.publicIpSpec && reader.path === "/api/config/namespaces/{namespace}/public_ips")
+	)
 		params.append("report_fields", "get_spec");
 	return params.size ? `${path}?${params}` : path;
 }
@@ -136,6 +141,9 @@ export function inventoryObjectPath(id: string, namespace: string, mode: Console
 const labels: Record<string, string> = {
 	name: "Name",
 	namespace: "Namespace",
+	ipv4: "IPv4 address",
+	ipv6: "IPv6 address",
+	virtualSite: "Virtual site",
 	description: "Description",
 	disabled: "Disabled",
 	creatorId: "Creator ID",
@@ -212,6 +220,27 @@ export function newConsoleInventoryQuery(route: ConsoleInventoryRoute, namespace
 					? columns
 					: columns.slice(0, 5),
 	};
+}
+
+export function namedInventoryQuery(
+	kind: string,
+	namespace: string,
+	name: string,
+	mode: ConsoleAccess,
+): InventoryQuery | undefined {
+	if (!isNamespaceName(namespace) || !isInventoryObjectName(name)) return;
+	const path = "/api/config/namespaces/{namespace}/" + kind + "s";
+	const route = routes.find(candidate => {
+		const { reader } = candidate;
+		if (!reader?.modes.includes(mode) || !resolveInventoryScope(candidate, namespace).namespace) return false;
+		if (kind === "http_loadbalancer") return reader.kind === "http-load-balancers";
+		return (
+			reader.kind === "collection" &&
+			reader.path === path &&
+			!!inventoryObjectPath(candidate.id, namespace, mode, name)
+		);
+	});
+	if (route) return { ...newConsoleInventoryQuery(route, namespace), namespaceScope: "explicit" };
 }
 
 export function cardColumnLabel(card: InventoryCard, id: string): string {

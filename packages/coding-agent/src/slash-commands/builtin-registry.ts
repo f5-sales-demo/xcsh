@@ -30,8 +30,9 @@ import { reviewClipboardAction } from "../modes/utils/clipboard-action";
 import { personProfileService } from "../person-profile/service";
 import { resolveRemoteThreadId } from "../remote-control/thread-identity";
 import { createContextEnv } from "../services/context-env";
+import { isInventoryObjectName } from "../services/http-load-balancer-inventory";
 import { ContextService } from "../services/xcsh-context";
-import { NAMESPACE_SUBCOMMANDS } from "../services/xcsh-namespace";
+import { isNamespaceName, NAMESPACE_SUBCOMMANDS } from "../services/xcsh-namespace";
 import { handleFastCommand } from "./fast-command";
 import {
 	parseMarketplaceInstallArgs,
@@ -1978,6 +1979,27 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
+		name: "tenant-overview",
+		description: "Show the active tenant overview or open a named virtual site",
+		inlineHint: "[virtual-site <namespace>/<name>]",
+		allowArgs: true,
+		handle: (command, runtime) => {
+			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
+			runtime.ctx.editor.setText("");
+			const args = command.args.trim();
+			if (!args) {
+				runtime.ctx.showTenantOverview?.();
+				return;
+			}
+			const [, namespace, name] = /^virtual-site\s+([^/\s]+)\/([^/\s]+)$/.exec(args) ?? [];
+			if (!isNamespaceName(namespace) || !isInventoryObjectName(name)) {
+				runtime.ctx.showStatus("Usage /tenant-overview virtual-site <namespace>/<name>");
+				return;
+			}
+			runtime.ctx.showTenantOverview?.({ namespace, name });
+		},
+	},
+	{
 		name: "namespace",
 		description: "Select or manage namespaces in the active tenant",
 		subcommands: [...NAMESPACE_SUBCOMMANDS],
@@ -2015,8 +2037,9 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	},
 	{
 		name: "inventory",
-		description: "Show HTTP load balancers or browse Console inventories",
-		inlineHint: "[NAMESPACE] | routes [QUERY] | --route ROUTE_ID [--namespace NAMESPACE] | columns | details",
+		description: "Browse Console inventories or show a named resource",
+		inlineHint:
+			"[NAMESPACE] | get KIND NAMESPACE/NAME | routes [QUERY] | --route ROUTE_ID [--namespace NAMESPACE] | columns | details",
 		allowArgs: true,
 		handle: async (command, runtime) => {
 			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);

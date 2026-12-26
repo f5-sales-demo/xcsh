@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "2de3cd5834a7e79990d512c020885d1aab8bc543",
-  "fingerprint": "daeaddea39348fe4cdc0aa8ee7ccd17815730dfcf725787b1be4ab0569c69b41",
+  "revision": "313183be2d84e0cb3d59b5439ca8a6560df38f23",
+  "fingerprint": "4b4d4aba4c39481d0eb33194b7600572c5d7f46feb3b575d5ed031546c800e6a",
   "counts": {
-    "total": 291,
-    "components": 129,
+    "total": 292,
+    "components": 130,
     "integrations": 162
   },
   "audits": [
@@ -64,6 +64,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -567,6 +568,7 @@
         "packages/coding-agent/test/internal-urls/terraform-put-operation.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
         "packages/coding-agent/test/linux-self-update.test.ts",
         "packages/coding-agent/test/litellm-audit.test.ts",
@@ -608,7 +610,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-handoff.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-new.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -848,6 +849,7 @@
         "packages/tui/test/fullscreen-overlay.test.ts",
         "packages/tui/test/issue-2045-repro.test.ts",
         "packages/tui/test/markdown-media.test.ts",
+        "packages/tui/test/markdown.test.ts",
         "packages/tui/test/notifications.test.ts",
         "packages/tui/test/overlay-scroll.test.ts",
         "packages/tui/test/render-regressions.test.ts",
@@ -1318,6 +1320,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -3251,6 +3254,7 @@
         "packages/coding-agent/test/internal-urls/xcsh-protocol-console.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.plugin.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
         "packages/coding-agent/test/kiro-startup.test.ts",
         "packages/coding-agent/test/litellm-audit.test.ts",
@@ -3855,6 +3859,7 @@
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/login-cli.test.ts",
         "packages/coding-agent/test/login-prompt-input.test.ts",
@@ -3889,7 +3894,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-handoff.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -4187,6 +4191,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -4526,7 +4531,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "f07765a2ae7e8301babedd9439bf9dd65c95dfb45e943ef6d96afa4a177d7598",
+      "sha256": "91c493c1ad6e2bf3e747a03da5ddac2833299b182b4ad29f688a9879b44cd9f3",
       "exports": [
         "ReaderDestination",
         "SourceRange",
@@ -4537,7 +4542,8 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/artifact-reader.test.ts"
+        "packages/coding-agent/test/artifact-reader.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/artifact-destination.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -4546,7 +4552,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "d169c70db3ebbe2c6b58d713885209373e3c86c6df1be61409943cfe87e01b51",
+      "sha256": "baad318262b30a64a1d61a560d8ed4b294a8d0d1a3bb9fe94fc3e3d29767b6f3",
       "exports": [
         "ArtifactReader",
         "resolveArtifactDesktop"
@@ -5157,6 +5163,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -6055,6 +6062,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -6350,7 +6358,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "3f724a8e01d8bb217d51b3fe9b17eb196c783990e1e71a1977a27f18b2ab0e14",
+      "sha256": "ab89b039e61bf169167abc35f13a299423a30b5cb031a2fbea82fbf9f728ef28",
       "exports": [
         "InventoryCardComponent",
         "inventoryDetails"
@@ -6361,7 +6369,8 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/console-inventory.test.ts",
-        "packages/coding-agent/test/http-load-balancer-inventory.test.ts"
+        "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/inventory-card.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -6787,6 +6796,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -8117,7 +8127,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "reports",
-      "sha256": "196c9bde0a3fc1f9ef4b40a62f8de506c6423035ac519c1dd6424a2c3b5e304f",
+      "sha256": "cb5248d3dad04f2b80518705beb2d9beed1a9f3dcb2f506236fca68087595167",
       "exports": [
         "StatusLineComponent",
         "StatusLineSegmentOptions",
@@ -8159,7 +8169,8 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/modes/components/status-line/context-gradient.test.ts"
+        "packages/coding-agent/test/modes/components/status-line/context-gradient.test.ts",
+        "packages/coding-agent/test/status-line-chord-indicator.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/status-line/context-gradient.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -8201,7 +8212,8 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/modes/components/status-line/hex-ansi.test.ts"
+        "packages/coding-agent/test/modes/components/status-line/hex-ansi.test.ts",
+        "packages/coding-agent/test/status-line-chord-indicator.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/status-line/hex-ansi.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -8223,6 +8235,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -8520,7 +8533,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "reports",
-      "sha256": "bb3fbd0c4611a14c0dcbd5a1d95323b475014a08c34ba4f339b14ac6f424fadd",
+      "sha256": "046de6973ead9cd4c6d142c5e62008df7dc03fc79d5f7c3267fbd6bb80b37ed5",
       "exports": [
         "ALL_SEGMENT_IDS",
         "SEGMENTS",
@@ -8594,7 +8607,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "reports",
-      "sha256": "2992e6e32c0de064552eb9754013a7c5f2cb8453cf09524b772fabf27d957a38",
+      "sha256": "48de009da092797e620444462de3af10234e2f4d8014af8927b2e2c4035ebb84",
       "exports": [
         "PresetDef",
         "RGB",
@@ -8828,6 +8841,26 @@
       "classification": "packages/coding-agent/src/modes/components/support-panel.ts is individually classified as caller-owned-draft in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
     {
+      "source": "packages/coding-agent/src/modes/components/tenant-overview.ts",
+      "kind": "component",
+      "ownership": "read-only-renderer",
+      "domain": "core",
+      "sha256": "6963a6d272b32025cb3ce36c9301866be02a2b0ee93b44e032945d7a551139a9",
+      "exports": [
+        "TenantOverviewComponent"
+      ],
+      "interactionSignals": [
+        "render"
+      ],
+      "persistenceSignals": [],
+      "testCandidates": [
+        "packages/coding-agent/test/slash-command-discovery.test.ts",
+        "packages/coding-agent/test/transcript-image-scroll.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts"
+      ],
+      "classification": "packages/coding-agent/src/modes/components/tenant-overview.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
+    },
+    {
       "source": "packages/coding-agent/src/modes/components/tenant-quota-report.ts",
       "kind": "component",
       "ownership": "caller-owned-draft",
@@ -9015,7 +9048,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "7cf29d0c149281971802bce8b61d0da87c785e64bbce7584e31b815a665930ed",
+      "sha256": "3605e6854bf5804c8edda46fe9a484d4cd8cb5465da037b5266d512dcccafca7",
       "exports": [
         "TranscriptViewport"
       ],
@@ -9028,6 +9061,7 @@
       "testCandidates": [
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/transcript-image-scroll.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts"
@@ -9268,7 +9302,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "841d4294f00a8646474a57bd891a4805bd2c14bb2b48b697a472fe69aa02fe67",
+      "sha256": "8516111723d89d0c650fe9e1b146be53bb190c985e94f2209fd083397bdc53e4",
       "exports": [
         "CommandController",
         "renderProviderSection",
@@ -9315,7 +9349,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "connections",
-      "sha256": "8d336b78d79873346aa9c11b5edf720fea88fea2da71a30bef7253a8bbf9664e",
+      "sha256": "75e69af492daa2a12a915b3e1cca2280e7f72efec1f75c4e0b14219e77ec72a0",
       "exports": [
         "ContextCommandController"
       ],
@@ -9452,7 +9486,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "51670d94b05bc712e655c3cb41f8468c3944c1d5a5b9a47ee2e7df31706e955a",
+      "sha256": "771d2b46f471c8e8f6d77e2061210405ea91397e8dcf158606ae1d9225bad95f",
       "exports": [
         "InputController"
       ],
@@ -9667,7 +9701,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "7dbc4a3f2d03357b331d265973b13490e04ab560cbbe09c9eea778bdae46ef77",
+      "sha256": "5fe59e9aeb9552cd01613d2091e8aa778cc61217d6d33e46dcb2c4a10c192e99",
       "exports": [
         "SelectorController"
       ],
@@ -9721,7 +9755,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "71bc25167c59b33e347b3f30e6cf4c4e142cb930550aef0a863e9cf9f3122178",
+      "sha256": "bdc66c43834c3d6d88f017c80d60fd093583092b05e921343d693bc90b1c8892",
       "exports": [
         "TenantSelectionController",
         "activeTenantScope"
@@ -9842,6 +9876,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -10182,7 +10217,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "c915ed5375b2f67380d9123f0ca37bcc9711dc2c5ff2c32420aa007b95259630",
+      "sha256": "bf487a57e8452c4aaeca0cdd3fb467c0e7089f1759e112ded252f18bb61cb93f",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -10511,6 +10546,7 @@
         "packages/coding-agent/test/internal-urls/console-links.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/marketplace/cache.test.ts",
         "packages/coding-agent/test/marketplace/discovery.test.ts",
@@ -10640,6 +10676,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -10964,7 +11001,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "settings",
-      "sha256": "5f0f57a597f88ad0f2d7deb3c965d7c5af0a27f688b961366b78bbe1d045c5ac",
+      "sha256": "5cc29eb1a13b4eaee748460bb1055b378f73d949055ab2eb35f5c1760b793bd3",
       "exports": [
         "SpinnerType",
         "SymbolKey",
@@ -10974,7 +11011,6 @@
         "ThemeColor",
         "ThemeForceSlot",
         "ThemeInfo",
-        "consoleLinkForeground",
         "enableAutoTheme",
         "getAvailableSymbolPresets",
         "getAvailableThemes",
@@ -11066,6 +11102,7 @@
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
         "packages/coding-agent/test/interactive-mode-status.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
@@ -11246,7 +11283,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "e11ef4ca6b611cf283190d817883b978046bd3eb2cff75b7c3de9e2b819d361a",
+      "sha256": "543616b5b409e38e8bad1ecd67d56ab063d9b01220f254ac8209258c3ed53897",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -11549,9 +11586,8 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "c1066661e995b98ba1c411af3ac5a242dce4ce0fa54ff27c0bdc305dcfff1e6f",
+      "sha256": "1befd95f2bc38fb2676c6b1306bf99e19326dc2fea4185b265d8d595cebc7b77",
       "exports": [
-        "reviewExternalUrlAction",
         "reviewLocalPathAction"
       ],
       "interactionSignals": [],
@@ -12252,7 +12288,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "290b70a8f896966dbe1d87c70a2388b16e36e0d656033c2a994bfe345e9e605b",
+      "sha256": "f7cca9fc96004fc53101d00f407c8a28db61251bcfa624ebdee555cfd41cdb14",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
@@ -12398,6 +12434,8 @@
         "packages/coding-agent/test/tools/chunk-mode.test.ts",
         "packages/coding-agent/test/tools/idempotency.test.ts",
         "packages/coding-agent/test/tools/schema-validation.test.ts",
+        "packages/coding-agent/test/transcript-image-scroll.test.ts",
+        "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/utils/clipboard-x11.test.ts",
         "packages/coding-agent/test/windows-drive-containment.uat.test.ts",
         "packages/coding-agent/test/workflow-action-pins.test.ts",
@@ -12467,7 +12505,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "d050e3d140fda8abba64059459083fcad344a6fdd30c66d0238f15d0da5a2a32",
+      "sha256": "f2a74353938d64ad20053c59bc31584d06219d159aee8ade37f6cc28b7e41725",
       "exports": [
         "handleInventoryCommand"
       ],
@@ -12487,6 +12525,7 @@
         "packages/coding-agent/test/internal-urls/console-links.test.ts",
         "packages/coding-agent/test/internal-urls/console-local-routing.test.ts",
         "packages/coding-agent/test/internal-urls/documentation-resolve.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/login-model.test.ts",
         "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
         "packages/coding-agent/test/model-selector-registry-integration.test.ts",
@@ -12934,6 +12973,7 @@
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/login-cli.test.ts",
         "packages/coding-agent/test/login-prompt-input.test.ts",
@@ -12968,7 +13008,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-handoff.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -13852,6 +13891,7 @@
         "packages/coding-agent/test/internal-urls/terraform-documentation.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/kiro-startup.test.ts",
         "packages/coding-agent/test/litellm-audit.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
@@ -14026,6 +14066,7 @@
         "packages/coding-agent/test/tools/web-search-firecrawl.test.ts",
         "packages/coding-agent/test/tools/web-search-render.test.ts",
         "packages/coding-agent/test/tools/web-search-session.test.ts",
+        "packages/coding-agent/test/transcript-image-scroll.test.ts",
         "packages/coding-agent/test/transcript-mouse-pty.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts",
         "packages/coding-agent/test/ttft-report.test.ts",
@@ -14479,6 +14520,7 @@
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/keybindings-display.test.ts",
         "packages/coding-agent/test/kiro-startup.test.ts",
         "packages/coding-agent/test/linux-self-update.test.ts",
@@ -15548,6 +15590,7 @@
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/agent-session-role-thinking.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/backup.test.ts",
         "packages/coding-agent/test/bash-result-preview.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
@@ -16363,7 +16406,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "a8bd0f2c03ee7a779d17a4ef37ce63c4155c9e9db46f77a2060b2bded13bdaa9",
+      "sha256": "1dc0b54c3e10b8a45b210259f5486f4fcfb8afcead287842f4eeaba4b260f9c3",
       "exports": [
         "applyHyperlinkSetting",
         "fileHyperlink",
@@ -16372,7 +16415,8 @@
         "recoveryUrlHyperlink",
         "resolveHyperlinkMode",
         "safeRecoveryUrl",
-        "urlHyperlink"
+        "urlHyperlink",
+        "verifiedWebHyperlink"
       ],
       "interactionSignals": [],
       "persistenceSignals": [],
@@ -16853,6 +16897,7 @@
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/login-cli.test.ts",
         "packages/coding-agent/test/login-prompt-input.test.ts",
@@ -16887,7 +16932,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-handoff.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -17179,6 +17223,7 @@
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/login-cli.test.ts",
         "packages/coding-agent/test/login-prompt-input.test.ts",
@@ -17213,7 +17258,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-handoff.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -17684,7 +17728,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "cce6b02296dd7980d234fd7615811eda61706cbabd89f977300930992fc840f2",
+      "sha256": "0793e3d7151a9d9076244bb3794a0d69342f6c8c91fa59ffd703e7c49acff3e1",
       "exports": [
         "Editor",
         "EditorElement",
@@ -17807,7 +17851,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "8498f9bc4d28c0312238cb54db00306ed43bd2c5d3fad0cfca09284ed18e313e",
+      "sha256": "7664430ac0e51abb3ff930e11080603a18cd9f6c18aac622484953857628bd75",
       "exports": [
         "Image",
         "ImageOptions",
@@ -18151,7 +18195,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-export.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-handoff.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -18475,7 +18518,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "c4dc1ef83bde8cb482dc8ae11e6bd2babfe330af0e171828af53f3f9fab0779d",
+      "sha256": "c706d5df1930a8d57eb0ef71db40d66108c5ff29f9ffef9162e08115bf03a88e",
       "exports": [
         "DefaultTextStyle",
         "Markdown",
@@ -18537,6 +18580,7 @@
         "packages/coding-agent/test/internal-urls/terraform-hcl-task.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol-console.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
         "packages/coding-agent/test/markdown-media-resolver.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",
@@ -18700,7 +18744,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "b0d3298ec117fde908bd8f85e8cfe905d0b97452fc67df31a1fd69b9341c7e98",
+      "sha256": "bc603ddce806bc9a79136dc6a206b73e58b250ffeee04f14e9c0e2e47c300f7f",
       "exports": [
         "PaintedTableCell",
         "PaintedTableRows",
@@ -20024,7 +20068,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "378060eb21d23969e40e41577e0db5789dce4768e21acf8445ebe340d8863295",
+      "sha256": "09538612c78c8df52358dbda2e640512e9d42fc6e7e4ca3db71658967dd8a536",
       "exports": [
         "ImagePreview",
         "ImagePreviewBounds",
@@ -20081,6 +20125,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -20666,6 +20711,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/agent-dashboard.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/debug/log-viewer.test.ts",
@@ -20673,6 +20719,7 @@
         "packages/coding-agent/test/extension-dashboard.test.ts",
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/modes/components/session-selector-mouse.test.ts",
         "packages/coding-agent/test/modes/components/tree-selector-navigation.test.ts",
@@ -20759,7 +20806,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "42a6486014568efa0c57e5f4e4ba3893a4dd76aba25c96bc71478854e032c6f6",
+      "sha256": "6f761137e31693e3a3c5a866db56573be726b3fc815b7827ae19be8e8660e796",
       "exports": [
         "CellDimensions",
         "ImageDimensions",
@@ -20933,7 +20980,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-fork.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-handoff.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -21114,6 +21160,7 @@
         "file-write"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
@@ -21164,6 +21211,7 @@
         "packages/coding-agent/test/internal-urls/build-info-runtime.test.ts",
         "packages/coding-agent/test/internal-urls/documentation-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
         "packages/coding-agent/test/keybindings-migration.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
@@ -21193,7 +21241,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-handoff.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-new.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -21399,6 +21446,7 @@
         "packages/coding-agent/test/agent-session-terraform-preflight.test.ts",
         "packages/coding-agent/test/agent-session-turn-phase.test.ts",
         "packages/coding-agent/test/agent-session-user-shortcut-hooks.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/auth-storage-minimax-login.test.ts",
         "packages/coding-agent/test/auth-storage-rotation.test.ts",
@@ -21738,6 +21786,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",

@@ -9,11 +9,12 @@ import {
 import type { MarkdownLinkSpan, MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
 import { projectImageFrames } from "@f5-sales-demo/pi-tui/image-frame";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
-import { consoleLinkForeground, theme } from "../theme/theme";
+import { theme } from "../theme/theme";
 import { isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
 import { InventoryCardComponent } from "./inventory-card";
+import { TenantOverviewComponent } from "./tenant-overview";
 import { safeToolText } from "./tool-evidence";
 import { ToolExecutionComponent } from "./tool-execution";
 import {
@@ -43,12 +44,14 @@ type Control = Pick<Header, "start" | "end"> & {
 	action: () => void;
 	separate?: boolean;
 	destination?: string;
+	hoverStyle?: "inline";
 	component?: Component;
 };
 type Layout = {
 	lines: string[];
 	rows: Map<number, MarkdownTranscriptRow>;
 	headers: Map<string, Header>;
+	actions: Map<string, Control & { row: number }>;
 	spans: Span[];
 	targets: CopyTarget[];
 	prompts: Span[];
@@ -56,7 +59,7 @@ type Layout = {
 };
 
 function layout(lines: string[] = []): Layout {
-	return { lines, rows: new Map(), headers: new Map(), spans: [], targets: [], prompts: [] };
+	return { lines, rows: new Map(), headers: new Map(), actions: new Map(), spans: [], targets: [], prompts: [] };
 }
 
 const RETURN = "return";
@@ -173,6 +176,17 @@ export class TranscriptViewport extends DisposableContainer {
 						start: offset + disclosure.start,
 						end: offset + disclosure.end,
 						detailEnd: disclosure.detailEnd === undefined ? undefined : start + disclosure.detailEnd,
+					});
+				}
+				for (const action of inventory?.rowActions ?? []) {
+					rendered.actions.set(`${action.id}:${action.row}`, {
+						id: action.id,
+						row: start + action.row,
+						start: offset + action.start,
+						end: offset + action.end,
+						destination: action.label,
+						hoverStyle: "inline",
+						action: action.open,
 					});
 				}
 				const control = card?.disclosureControl;
@@ -452,7 +466,13 @@ export class TranscriptViewport extends DisposableContainer {
 		const source = this.#projected;
 		let visible = Math.min(this.#height, Math.max(0, source.lines.length - this.#sourceTop));
 		if (visible === 0) visible = Math.min(lines.length, this.#height);
-		if (this.options.openLink && !this.#copy && !this.#find?.editing) this.#paintLinks(lines, visible);
+		if (!this.#copy && !this.#find?.editing) {
+			if (this.options.openLink) this.#paintLinks(lines, visible);
+			for (const action of source.actions.values()) {
+				const row = action.row - this.#sourceTop;
+				if (row >= 0 && row < visible) this.#addControl(row, action);
+			}
+		}
 		const target =
 			this.#copy &&
 			source.targets.find(
@@ -472,12 +492,16 @@ export class TranscriptViewport extends DisposableContainer {
 		}
 		const hovered = [...this.#painted]
 			.flatMap(([row, controls]) => controls.map(control => ({ row, control })))
-			.find(({ control }) => control.id === (this.#keyboardLink ?? this.#hover));
+			.find(
+				({ row, control }) =>
+					control.id === (this.#keyboardLink ?? this.#hover) &&
+					(this.#keyboardLink !== undefined || this.#hoverPoint?.row === row),
+			);
 		if (hovered && hovered.control.id !== RETURN && !this.#selection.hasMouseCapture) {
 			const { row, control } = hovered;
 			painted = painted.slice();
 			painted[row] = highlightTranscript(painted[row]!, control.start, control.end, width);
-			if (control.destination) paintLinkDestination(painted, row, width, control.destination);
+			if (control.destination && !control.hoverStyle) paintLinkDestination(painted, row, width, control.destination);
 		}
 		const point = this.#hoverPoint;
 		if (point && point.row < visible && !this.#selection.hasMouseCapture && !this.#copy && !this.#find?.editing) {
@@ -486,7 +510,7 @@ export class TranscriptViewport extends DisposableContainer {
 			if (
 				line?.includes("\x1b]8;") &&
 				painted[point.row] === line &&
-				this.#isInventoryRow(this.#sourceTop + point.row)
+				this.#hasTerminalConsoleLinks(this.#sourceTop + point.row)
 			) {
 				const hoveredLink = this.#paintConsoleLink(line, point.col);
 				if (hoveredLink !== line) {
@@ -500,9 +524,12 @@ export class TranscriptViewport extends DisposableContainer {
 		return painted;
 	}
 
-	#isInventoryRow(row: number): boolean {
+	#hasTerminalConsoleLinks(row: number): boolean {
 		return this.#projected.spans.some(
-			({ component, start, end }) => component instanceof InventoryCardComponent && row >= start && row < end,
+			({ component, start, end }) =>
+				(component instanceof InventoryCardComponent || component instanceof TenantOverviewComponent) &&
+				row >= start &&
+				row < end,
 		);
 	}
 
@@ -514,7 +541,7 @@ export class TranscriptViewport extends DisposableContainer {
 			return (
 				line.slice(0, match.index) +
 				open +
-				label!.replace(consoleLinkForeground(), consoleLinkForeground(true)) +
+				label!.replace(theme.getFgAnsi("mdLink"), theme.getFgAnsi("mdLinkHover")) +
 				close +
 				line.slice(match.index + match[0].length)
 			);
@@ -538,8 +565,8 @@ export class TranscriptViewport extends DisposableContainer {
 			};
 			for (const link of this.#projected.rows.get(sourceRow)?.links ?? []) add(link);
 			if (!line.includes("\x1b]8;")) continue;
-			// Inventory titles belong to the terminal on the user's side of the SSH connection.
-			if (this.#isInventoryRow(sourceRow)) continue;
+			// Let the terminal on the user's side of SSH open verified Console links.
+			if (this.#hasTerminalConsoleLinks(sourceRow)) continue;
 			for (const match of line.matchAll(OSC8_WEB_LINK)) {
 				const { href, label } = match.groups!;
 				if (!href || safeToolText(href) !== href) continue;
@@ -550,9 +577,13 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	focusLink(backward = false): boolean {
-		const links = [...this.#painted.entries()]
-			.sort(([a], [b]) => a - b)
-			.flatMap(([, controls]) => controls.filter(control => control.destination));
+		const byId = new Map<string, Control>();
+		for (const [, controls] of [...this.#painted].sort(([a], [b]) => a - b)) {
+			for (const control of controls) {
+				if (control.destination && !byId.has(control.id)) byId.set(control.id, control);
+			}
+		}
+		const links = [...byId.values()];
 		if (!links.length) return false;
 		const current = links.findIndex(link => link.id === this.#keyboardLink);
 		const next =

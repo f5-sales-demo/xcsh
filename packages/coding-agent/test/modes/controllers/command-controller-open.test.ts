@@ -1,6 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from "bun:test";
 import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
-import type { Component } from "@f5-sales-demo/pi-tui";
 import { registerLocales } from "@f5-sales-demo/pi-utils";
 import { locales } from "../../../src/locales";
 import { CommandController } from "../../../src/modes/controllers/command-controller";
@@ -16,10 +15,12 @@ function user(content: string): AgentMessage {
 
 function harness(messages: AgentMessage[]) {
 	let currentMessages = messages;
-	let component: Component | undefined;
 	const showError = vi.fn();
 	const showWarning = vi.fn();
 	const showStatus = vi.fn();
+	const showHookCustom = vi.fn(() => {
+		throw new Error("Browser navigation must use no review overlay");
+	});
 	const session = {
 		get messages() {
 			return currentMessages;
@@ -31,10 +32,7 @@ function harness(messages: AgentMessage[]) {
 		showError,
 		showWarning,
 		showStatus,
-		showHookCustom: (factory: any) =>
-			new Promise(resolve => {
-				component = factory({ terminal: { rows: 32 }, requestRender() {} }, {}, {}, resolve);
-			}),
+		showHookCustom,
 	} as unknown as InteractiveModeContext;
 	const controller = new CommandController(ctx);
 	return {
@@ -42,20 +40,11 @@ function harness(messages: AgentMessage[]) {
 		showError,
 		showWarning,
 		showStatus,
-		text: () => (component ? Bun.stripANSI(component.render(100).join("\n")) : ""),
-		input: (key: string) => component?.handleInput?.(key),
+		showHookCustom,
 		setMessages: (next: AgentMessage[]) => {
 			currentMessages = next;
 		},
 	};
-}
-
-async function waitFor(predicate: () => boolean) {
-	for (let attempt = 0; attempt < 100; attempt++) {
-		if (predicate()) return;
-		await Bun.sleep(5);
-	}
-	throw new Error("Open-link review state not reached");
 }
 
 describe("CommandController /open", () => {
@@ -67,73 +56,57 @@ describe("CommandController /open", () => {
 		expect(state.showError).toHaveBeenCalledWith("Usage: /open");
 	});
 
-	it.each([false, true])("reviews only the latest transcript HTTP(S) link (confirm: %s)", async confirm => {
+	it("opens only the latest transcript HTTP(S) link directly", async () => {
 		const state = harness([
 			user("[file](file:///tmp/no) [old](https://example.test/old)"),
 			user("javascript:alert(1) then https://example.test/latest"),
 		]);
 		const opener = vi.spyOn(state.controller, "openHttpUrl").mockResolvedValue({ ok: true });
-		const pending = state.controller.handleOpenCommand("");
-		await waitFor(() => state.text().includes("Review external link"));
-		expect(state.text()).toContain("https://example.test/latest");
-		expect(state.text()).toContain("https://example.test");
-		expect(opener).not.toHaveBeenCalled();
-		if (confirm) state.input("\x1b[B");
-		state.input("\r");
-		await pending;
-		expect(opener).toHaveBeenCalledTimes(confirm ? 1 : 0);
-		expect(state.showStatus).toHaveBeenCalledTimes(confirm ? 1 : 0);
+		await state.controller.handleOpenCommand("");
+		expect(opener).toHaveBeenCalledTimes(1);
+		expect(opener).toHaveBeenCalledWith("https://example.test/latest");
+		expect(state.showStatus).toHaveBeenCalledWith("Opened latest transcript link.");
+		expect(state.showHookCustom).not.toHaveBeenCalled();
 	});
 
-	it("revalidates the latest link and does not launch a changed target", async () => {
-		const state = harness([user("https://example.test/original")]);
-		const opener = vi.spyOn(state.controller, "openHttpUrl").mockResolvedValue({ ok: true });
-		const pending = state.controller.handleOpenCommand("");
-		await waitFor(() => state.text().includes("Review external link"));
-		state.setMessages([user("https://example.test/changed")]);
-		state.input("\x1b[B");
-		state.input("\r");
-		await waitFor(() => state.text().includes("proposal changed"));
-		expect(opener).not.toHaveBeenCalled();
-		state.input("\r");
-		await pending;
-	});
-
-	it("rejects a duplicate review and keeps the first exact target", async () => {
+	it("ignores duplicate commands while the first launch is pending", async () => {
 		const state = harness([user("https://example.test/first")]);
-		const opener = vi.spyOn(state.controller, "openHttpUrl").mockResolvedValue({ ok: true });
+		const result = Promise.withResolvers<{ ok: true }>();
+		const opener = vi.spyOn(state.controller, "openHttpUrl").mockReturnValue(result.promise);
 		const pending = state.controller.handleOpenCommand("");
-		await waitFor(() => state.text().includes("Review external link"));
 		state.setMessages([user("https://example.test/second")]);
 		await state.controller.handleOpenCommand("");
-		expect(state.showWarning).toHaveBeenCalledWith("Another link review or launch is already active.");
-		expect(state.text()).toContain("https://example.test/first");
-		expect(opener).not.toHaveBeenCalled();
-		state.input("\r");
+		expect(opener).toHaveBeenCalledTimes(1);
+		expect(opener).toHaveBeenCalledWith("https://example.test/first");
+		expect(state.showWarning).toHaveBeenCalledWith("Another link launch is already active.");
+		result.resolve({ ok: true });
 		await pending;
+		await state.controller.handleOpenCommand("");
+		expect(opener).toHaveBeenNthCalledWith(2, "https://example.test/second");
 	});
 
-	it("reports launcher failure as unresolved and retries the exact link", async () => {
+	it("reports launcher failure inline and accepts a fresh command", async () => {
 		const state = harness([user("https://example.test/retry")]);
 		const opener = vi
 			.spyOn(state.controller, "openHttpUrl")
 			.mockResolvedValueOnce({ ok: false, error: "Synthetic launcher failure" })
 			.mockResolvedValueOnce({ ok: true });
-		const pending = state.controller.handleOpenCommand("");
-		await waitFor(() => state.text().includes("Review external link"));
-		state.input("\x1b[B");
-		state.input("\r");
-		await waitFor(
-			() => state.text().includes("Unresolved external link") && state.text().includes("Synthetic launcher failure"),
-		);
+		await state.controller.handleOpenCommand("");
+		expect(state.showError).toHaveBeenCalledWith("Could not open link: Synthetic launcher failure");
 		expect(state.showStatus).not.toHaveBeenCalled();
-		state.input("\x1b[B");
-		state.input("\r");
-		await pending;
+		await state.controller.handleOpenCommand("");
 		expect(opener).toHaveBeenCalledTimes(2);
-		expect(opener).toHaveBeenNthCalledWith(1, "https://example.test/retry");
 		expect(opener).toHaveBeenNthCalledWith(2, "https://example.test/retry");
 		expect(state.showStatus).toHaveBeenCalledTimes(1);
+		expect(state.showHookCustom).not.toHaveBeenCalled();
+	});
+
+	it("opens a painted browser link directly", async () => {
+		const state = harness([]);
+		const opener = vi.spyOn(state.controller, "openHttpUrl").mockResolvedValue({ ok: true });
+		await state.controller.handlePaintedLink("https://example.test/painted");
+		expect(opener).toHaveBeenCalledWith("https://example.test/painted");
+		expect(state.showHookCustom).not.toHaveBeenCalled();
 	});
 
 	it("keeps arbitrary non-HTTP links closed", async () => {

@@ -6,6 +6,7 @@ import {
 	consoleInventoryColumns,
 	consoleInventoryRoute,
 	inventoryRouteLabel,
+	namedInventoryQuery,
 	newConsoleInventoryQuery,
 	parseInventoryRouteSelection,
 	searchInventoryRoutes,
@@ -59,7 +60,21 @@ async function openInventoryDetails(ctx: InteractiveModeContext, card: Inventory
 	);
 }
 
-export async function handleInventoryCommand(args: string, ctx: InteractiveModeContext) {
+export async function handleInventoryCommand(args: string, ctx: InteractiveModeContext, signal?: AbortSignal) {
+	if (/^get(?:\s|$)/.test(args)) {
+		if (signal?.aborted) return;
+		if (ctx.session.isStreaming) return ctx.showWarning("Wait for the current turn to finish.");
+		const target = /^get\s+([a-z][a-z0-9_]*)\s+([a-z][a-z0-9-]*)\/([a-z][a-z0-9-]*)$/.exec(args);
+		if (!target) return ctx.showWarning("Use /inventory get KIND NAMESPACE/NAME.");
+		const kind = target[1]!;
+		const namespace = target[2]!;
+		const name = target[3]!;
+		const mode = ctx.session.contextService?.getStatus().activeManagedTenant ? "managed_support" : "direct";
+		const query = namedInventoryQuery(kind, namespace, name, mode);
+		if (!query) return ctx.showWarning("This resource has no verified named inventory reader in the active context.");
+		await ctx.session.showInventoryObject(query, name, "/inventory " + args, signal);
+		return;
+	}
 	if (args === "columns") return openInventoryColumns(ctx);
 	if (args === "details") {
 		const card = ctx.session.getInventoryCard();
@@ -99,7 +114,7 @@ export async function handleInventoryCommand(args: string, ctx: InteractiveModeC
 	const namespace = match?.[1] ?? ctx.session.contextService?.getStatus().activeContextNamespace;
 	if (!match)
 		return ctx.showWarning(
-			"Usage: /inventory [NAMESPACE] · /inventory routes [QUERY] · /inventory --route ROUTE_ID [--namespace NAMESPACE] · /inventory columns · /inventory details",
+			"Usage: /inventory [NAMESPACE] · /inventory get KIND NAMESPACE/NAME · /inventory routes [QUERY] · /inventory --route ROUTE_ID [--namespace NAMESPACE] · /inventory columns · /inventory details",
 		);
 	if (!namespace || !isNamespaceName(namespace)) return ctx.showWarning("Select an XC context and namespace first.");
 	if (ctx.session.isStreaming) return ctx.showWarning("Wait for the current turn to finish.");

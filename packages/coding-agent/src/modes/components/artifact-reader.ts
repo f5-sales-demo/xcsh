@@ -18,7 +18,7 @@ import {
 } from "@f5-sales-demo/pi-tui";
 import { getImageDimensions } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { readBoundedFile } from "../../utils/bounded-file";
-import { getMarkdownTheme, theme } from "../theme/theme";
+import { getMarkdownTheme, highlightCode, theme } from "../theme/theme";
 import {
 	isReaderLink,
 	paintLinkDestination,
@@ -47,7 +47,21 @@ const desktopTypes =
 	/^(?:html?|svg|gif|hei[cf]|tiff?|bmp|avif|pdf|docx?|odt|rtf|xlsx?|ods|pptx?|odp|mp4|mov|webm|mkv|m4v|avi|mp3|wav|m4a|ogg|flac|aac)$/i;
 const revealTypes = /(?:\.(?:zip|tar|gz|tgz|7z|rar|exe|app|dmg|pkg|msi|msix|command)|\.tar\.xz)$/i;
 
-type DocumentTarget = Exclude<ReaderDestination, { kind: "web" }>;
+type PreviewLoader = (signal: AbortSignal, publish: (text: string) => void) => Promise<string>;
+
+interface PreviewOptions {
+	format?: "text" | "markdown";
+	actions?: ReadonlyMap<string, () => void>;
+}
+
+type DocumentTarget =
+	| Exclude<ReaderDestination, { kind: "web" }>
+	| {
+			kind: "preview";
+			load: PreviewLoader;
+			controller: AbortController;
+			options: PreviewOptions;
+	  };
 type Content =
 	| { kind: "text"; text: string }
 	| { kind: "image"; data: string; mime: string }
@@ -99,6 +113,9 @@ interface Tab {
 	hits: TranscriptRange[];
 	hit: number;
 }
+
+type HeaderTarget = { kind: "select" | "close"; tab: Tab } | { kind: "hide"; tab?: never };
+type HeaderControl = HeaderTarget & { start: number; end: number };
 
 function safeDocumentText(text: string): string {
 	return Bun.stripANSI(text)
@@ -176,7 +193,9 @@ export class ArtifactReader implements Focusable {
 	#drag?: { col: number; width: number };
 	#search?: Input;
 	#tabFocus = false;
-	#tabSpans: { tab: Tab; start: number; end: number; close: number }[] = [];
+	#headerControls: HeaderControl[] = [];
+	#headerPress?: { control: HeaderControl; col: number; moved: boolean };
+	#headerHover?: number;
 	#links: ReaderLink[] = [];
 	#link?: ReaderLink;
 	#pressed?: ReaderLink;
@@ -196,7 +215,10 @@ export class ArtifactReader implements Focusable {
 	reset(): void {
 		this.#watch?.();
 		this.#watch = undefined;
-		for (const tab of this.#tabs) tab.image?.dispose();
+		for (const tab of this.#tabs) {
+			tab.image?.dispose();
+			if (tab.target.kind === "preview") tab.target.controller.abort();
+		}
 		this.#tabs = [];
 		this.#history = [];
 		this.#active = undefined;
@@ -212,11 +234,20 @@ export class ArtifactReader implements Focusable {
 		this.#drag = undefined;
 		this.#link = this.#pressed = this.#hover = undefined;
 		this.#links = [];
-		this.#tabSpans = [];
+		this.#headerControls = [];
+		this.#headerPress = this.#headerHover = undefined;
 	}
 
 	open(href: string, from?: DocumentTarget): boolean {
 		const scope = this.#sync();
+		if (from?.kind === "preview") {
+			const action = from.options.actions?.get(href);
+			if (!action || this.#active?.target !== from || from.controller.signal.aborted) return false;
+			this.#link = this.#hover = undefined;
+			this.options.focus(false);
+			action();
+			return true;
+		}
 		const destination = resolveReaderDestination(href, from?.kind === "file" ? path.dirname(from.path) : scope.cwd);
 		if (!destination) return false;
 		if (destination.kind === "web") {
@@ -228,22 +259,15 @@ export class ArtifactReader implements Focusable {
 				? destination.path
 				: `artifact:${destination.session ?? scope.id}:${destination.id}`;
 		const existing = this.#tabs.find(tab => tab.key === key);
-		const tab = existing ?? {
-			key,
-			target: destination,
-			label:
+		const tab =
+			existing ??
+			this.#newTab(
+				key,
+				destination,
 				destination.kind === "file"
 					? safeDocumentText(path.basename(destination.path))
 					: `Output ${destination.id}`,
-			generation: 0,
-			selection: new TranscriptSelection(this.options),
-			top: 0,
-			jump: false,
-			highlight: false,
-			query: "",
-			hits: [],
-			hit: 0,
-		};
+			);
 		const oldRange = tab.target.kind === "file" ? tab.target.range : undefined;
 		const range = destination.kind === "file" ? destination.range : undefined;
 		if (range) {
@@ -259,6 +283,41 @@ export class ArtifactReader implements Focusable {
 		if (!existing) this.#tabs.push(tab);
 		this.#activate(tab, true);
 		return true;
+	}
+
+	openPreview(id: string, label: string, load: PreviewLoader, options: PreviewOptions = {}): void {
+		this.#sync();
+		const key = `preview:${id}`;
+		const existing = this.#tabs.find(tab => tab.key === key);
+		const tab =
+			existing ??
+			this.#newTab(
+				key,
+				{ kind: "preview", load, controller: new AbortController(), options },
+				safeDocumentText(label),
+			);
+		if (!existing) this.#tabs.push(tab);
+		this.#activate(tab, true);
+	}
+
+	closePreviews(): void {
+		for (const tab of this.#tabs.slice()) if (tab.target.kind === "preview") this.#close(tab);
+	}
+
+	#newTab(key: string, target: DocumentTarget, label: string): Tab {
+		return {
+			key,
+			target,
+			label,
+			generation: 0,
+			selection: new TranscriptSelection(this.options),
+			top: 0,
+			jump: false,
+			highlight: false,
+			query: "",
+			hits: [],
+			hit: 0,
+		};
 	}
 
 	#activate(tab: Tab, focus: boolean): void {
@@ -284,12 +343,29 @@ export class ArtifactReader implements Focusable {
 	async #load(tab: Tab): Promise<void> {
 		const scope = this.#scope!;
 		const generation = ++tab.generation;
+		const isCurrent = () => {
+			const now = this.#sync();
+			return (
+				scope.owner === now.owner &&
+				scope.id === now.id &&
+				tab.generation === generation &&
+				this.#tabs.includes(tab)
+			);
+		};
 		tab.loading = true;
 		let content: Content;
 		try {
 			const target = tab.target;
 			if (target.kind === "file") {
 				content = await readLocalDocument(target.path, target.range !== undefined);
+			} else if (target.kind === "preview") {
+				const { signal } = target.controller;
+				const text = await target.load(signal, text => {
+					if (!signal.aborted && isCurrent())
+						this.#applyContent(tab, { kind: "text", text: safeDocumentText(text) });
+				});
+				if (target.controller.signal.aborted) return;
+				content = { kind: "text", text: safeDocumentText(text) };
 			} else {
 				if (target.session !== undefined && target.session !== scope.id)
 					throw new Error("Output is unavailable in this session.");
@@ -309,15 +385,12 @@ export class ArtifactReader implements Focusable {
 							: safeDocumentText(String((error as Error).message ?? error)),
 			};
 		}
-		const now = this.#sync();
-		if (
-			scope.owner !== now.owner ||
-			scope.id !== now.id ||
-			tab.generation !== generation ||
-			!this.#tabs.includes(tab)
-		)
-			return;
+		if (!isCurrent()) return;
 		tab.loading = false;
+		this.#applyContent(tab, content);
+	}
+
+	#applyContent(tab: Tab, content: Content): void {
 		if (tab.content?.kind === "text" && content.kind === "text" && tab.content.text === content.text) return;
 		tab.image?.dispose();
 		tab.image = undefined;
@@ -326,11 +399,15 @@ export class ArtifactReader implements Focusable {
 		tab.content = content;
 		if (
 			content.kind === "text" &&
-			tab.target.kind === "file" &&
-			!tab.target.range &&
-			/\.(?:md|markdown|mdown)$/i.test(tab.target.path)
+			((tab.target.kind === "preview" && tab.target.options.format === "markdown") ||
+				(tab.target.kind === "file" && !tab.target.range && /\.(?:md|markdown|mdown)$/i.test(tab.target.path)))
 		) {
-			tab.text = new Markdown(content.text, 0, 0, getMarkdownTheme(), undefined, { interactiveLink: isReaderLink });
+			const target = tab.target;
+			tab.text = new Markdown(content.text, 0, 0, getMarkdownTheme(), undefined, {
+				interactiveLink:
+					target.kind === "preview" ? href => target.options.actions?.has(href) === true : isReaderLink,
+				omitEmptyTableHeaders: true,
+			});
 		}
 		// Keep the previous layout long enough to map the reading position to the new content.
 		if (tab.layout) tab.layout.width = 0;
@@ -387,6 +464,7 @@ export class ArtifactReader implements Focusable {
 	}
 
 	#close(tab: Tab): void {
+		if (tab.target.kind === "preview") tab.target.controller.abort();
 		tab.image?.dispose();
 		this.#tabs = this.#tabs.filter(entry => entry !== tab);
 		this.#history = this.#history.filter(entry => entry !== tab);
@@ -417,15 +495,21 @@ export class ArtifactReader implements Focusable {
 		const content = tab.content;
 		if (content?.kind === "text") {
 			if (tab.text) {
-				layout.lines = tab.text.render(width);
-				tab.text.transcriptRows.forEach((entry, row) => {
+				const heading =
+					tab.target.kind === "preview" ? [...wrapTextWithAnsi(theme.bold(tab.label), width), ""] : [];
+				layout.lines = [...heading, ...tab.text.render(width)];
+				tab.text.transcriptRows.forEach((entry, index) => {
 					if (entry) {
+						const row = heading.length + index;
 						layout.rows.set(row, entry);
 						for (const link of entry.links ?? []) layout.links.push({ ...link, row });
 					}
 				});
 			} else {
-				const source = content.text.split("\n");
+				const preview = tab.target.kind === "preview";
+				const source =
+					preview && content.text.startsWith("{") ? highlightCode(content.text, "json") : content.text.split("\n");
+				if (preview) layout.lines.push(...wrapTextWithAnsi(theme.bold(tab.label), width), "");
 				const numbers = tab.target.kind === "file" && tab.target.range !== undefined;
 				const numberWidth = numbers && width > 12 ? String(source.length).length + 1 : 0;
 				for (const [index, line] of source.entries()) {
@@ -437,7 +521,7 @@ export class ArtifactReader implements Focusable {
 								: padding(numberWidth);
 						layout.rows.set(layout.lines.length, {
 							start: numberWidth,
-							text: part,
+							text: preview ? Bun.stripANSI(part) : part,
 							after: partIndex === parts.length - 1 ? "\n" : "",
 						});
 						layout.lines.push(prefix + part);
@@ -475,25 +559,54 @@ export class ArtifactReader implements Focusable {
 	}
 
 	#tabsLine(width: number, active: Tab): string {
+		this.#headerControls = [];
+		if (width < 1) return "";
 		let line = "";
 		let cells = 0;
-		this.#tabSpans = [];
-		const index = this.#tabs.indexOf(active);
-		const itemWidth = Math.max(4, Math.min(24, Math.floor(width / Math.min(3, this.#tabs.length))));
-		const capacity = Math.max(1, Math.floor(width / itemWidth));
-		const first = Math.max(0, Math.min(index, this.#tabs.length - capacity));
-		for (const tab of this.#tabs.slice(first, first + capacity)) {
-			const label = truncateToWidth(` ${tab.label} `, itemWidth - 2);
-			const text = label + "× ";
+		const append = (text: string, target: HeaderTarget, accent = false) => {
 			const end = cells + visibleWidth(text);
-			this.#tabSpans.push({ tab, start: cells, end, close: end - 2 });
+			this.#headerControls.push({ ...target, start: cells, end });
+			line += theme.fg(accent ? "accent" : "dim", text);
 			cells = end;
-			line += theme.fg(
-				tab === active ? "accent" : "dim",
-				tab === active && this.#tabFocus ? theme.bold(text) : text,
-			);
+		};
+		const padTo = (column: number) => {
+			line += padding(column - cells);
+			cells = column;
+		};
+		const available = width - Math.min(3, width - 1);
+		const preferred = Math.max(4, Math.min(24, Math.floor(available / Math.min(3, this.#tabs.length))));
+		const gutter = this.#tabs.length * preferred > available && available >= 8 ? 2 : 0;
+		const space = available - 2 * gutter;
+		const itemWidth = Math.min(preferred, space);
+		const capacity = Math.max(1, Math.floor(space / itemWidth));
+		const index = this.#tabs.indexOf(active);
+		const first = Math.max(0, index - capacity + 1);
+		const end = Math.min(first + capacity, this.#tabs.length);
+		const previous = this.#tabs[first - 1];
+		if (gutter && previous) append("‹", { kind: "select", tab: previous });
+		padTo(gutter);
+		for (const tab of this.#tabs.slice(first, end)) {
+			const close = itemWidth > 2;
+			const label = truncateToWidth(` ${tab.label} `, itemWidth - (close ? 2 : 0));
+			append(tab === active && this.#tabFocus ? theme.bold(label) : label, { kind: "select", tab }, tab === active);
+			if (close) {
+				append("×", { kind: "close", tab }, tab === active);
+				padTo(cells + 1);
+			}
 		}
-		return truncateToWidth(line, width);
+		const next = this.#tabs[end];
+		if (gutter && next) {
+			padTo(available - 1);
+			append("›", { kind: "select", tab: next });
+		}
+		if (available < width) {
+			padTo(available);
+			append(width - available === 3 ? " » " : "»", { kind: "hide" });
+		}
+		const hovered = this.#headerControls.find(
+			({ start, end }) => this.#headerHover !== undefined && this.#headerHover >= start && this.#headerHover < end,
+		);
+		return hovered ? highlightTranscript(line, hovered.start, hovered.end, width) : line;
 	}
 
 	render(width: number, height = this.#height): string[] {
@@ -577,7 +690,7 @@ export class ArtifactReader implements Focusable {
 		const linkRow = link && link.row - tab.top;
 		if (link && linkRow !== undefined && lines[linkRow] !== undefined) {
 			lines[linkRow] = highlightTranscript(lines[linkRow]!, link.start, link.end, width);
-			paintLinkDestination(lines, linkRow, width, link.href);
+			if (tab.target.kind !== "preview") paintLinkDestination(lines, linkRow, width, link.href);
 		}
 		const footer = this.#search
 			? `Find ${this.#search.render(Math.max(1, width - 18))[0]} ${tab.hits.length ? `${tab.hit + 1}/${tab.hits.length}` : "No matches"}`
@@ -608,8 +721,9 @@ export class ArtifactReader implements Focusable {
 
 	#cycleTab(delta: number): void {
 		const index = this.#tabs.indexOf(this.#active!);
+		const tabFocus = this.#tabFocus;
 		this.#activate(this.#tabs[(index + this.#tabs.length + delta) % this.#tabs.length]!, true);
-		this.#tabFocus = true;
+		this.#tabFocus = tabFocus;
 	}
 
 	handleInput(data: string): void {
@@ -714,11 +828,42 @@ export class ArtifactReader implements Focusable {
 	}
 
 	get hasMouseCapture(): boolean {
-		return !!this.#pressed || !!this.#drag || this.#active?.selection.hasMouseCapture === true;
+		return !!this.#headerPress || !!this.#pressed || !!this.#drag || this.#active?.selection.hasMouseCapture === true;
 	}
 
 	leaveMouse(): void {
-		this.#hover = undefined;
+		this.#hover = this.#headerHover = undefined;
+	}
+
+	#routeHeaderMouse(event: SgrMouseEvent, row: number, col: number): boolean {
+		const hit = row === 0 && this.#headerControls.find(control => col >= control.start && col < control.end);
+		if (event.motion) this.#headerHover = hit && (event.button & 3) === 3 ? col : undefined;
+		const press = this.#headerPress;
+		if (press) {
+			if (event.motion && (row !== 0 || press.col !== col)) press.moved = true;
+			if (event.release) {
+				this.#headerPress = undefined;
+				if (
+					!press.moved &&
+					event.button === 0 &&
+					press.col === col &&
+					hit &&
+					hit.kind === press.control.kind &&
+					hit.tab === press.control.tab
+				) {
+					if (hit.kind === "hide") this.#hide();
+					else if (hit.kind === "close") this.#close(hit.tab);
+					else this.#activate(hit.tab, true);
+				}
+			}
+			return true;
+		}
+		if (row !== 0 || !event.leftClick) return false;
+		if (event.button === 0 && hit) {
+			this.#headerPress = { control: hit, col, moved: false };
+			this.#pressed = undefined;
+		}
+		return true;
 	}
 
 	routeMouse(event: SgrMouseEvent, row: number, col: number): void {
@@ -734,18 +879,13 @@ export class ArtifactReader implements Focusable {
 			return;
 		}
 		if (event.wheel !== null) {
-			this.#move(tab, tab.top + event.wheel * 3);
+			if (row === 0) {
+				if (this.#tabs.length > 1) this.#cycleTab(event.wheel);
+			} else this.#move(tab, tab.top + event.wheel * 3);
 			return;
 		}
+		if (this.#routeHeaderMouse(event, row, col)) return;
 		if (event.leftClick) this.options.focus(true);
-		if (row === 0 && event.leftClick) {
-			const span = this.#tabSpans.find(span => col >= span.start && col < span.end);
-			if (span) {
-				if (col === span.close) this.#close(span.tab);
-				else this.#activate(span.tab, true);
-			}
-			return;
-		}
 		const link =
 			row > 0 && row < this.#height - 1
 				? this.#links.find(link => link.row === tab.top + row - 1 && col >= link.start && col < link.end)

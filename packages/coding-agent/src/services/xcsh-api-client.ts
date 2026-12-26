@@ -2,9 +2,18 @@ import { logger } from "@f5-sales-demo/pi-utils";
 import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 import { type InventoryCollectionOptions, inventoryCollectionPath, inventoryObjectPath } from "./console-inventory";
-import { type InventoryReadOptions, inventoryReadPath } from "./http-load-balancer-inventory";
+import { type InventoryReadOptions, inventoryReadPath, isInventoryObjectName } from "./http-load-balancer-inventory";
+import {
+	ADMIN_PUBLIC_IP_ROUTE,
+	TENANT_FLOW_PATH,
+	TENANT_IDM_PATH,
+	TENANT_LOGO_PATH,
+	TENANT_SETTINGS_PATH,
+	TENANT_SUPPORT_ACCESS_PATH,
+	VIRTUAL_SITE_REFERENCES_FORMAT,
+} from "./tenant-overview-paths";
 import { WHOAMI_PATH } from "./xcsh-api-paths";
-import { assertDelegatedRequest, type DelegatedTenant } from "./xcsh-delegated-access";
+import { assertDelegatedRequest, type DelegatedTenant, isManagedTenantId } from "./xcsh-delegated-access";
 import { isIamReadPath } from "./xcsh-iam-paths";
 
 import {
@@ -105,7 +114,7 @@ export class XCSHApiClient {
 		body: unknown,
 		signal?: AbortSignal,
 	): Promise<{ status: number; body: unknown; invalidBody?: boolean }> {
-		const namespace = "[a-z][a-z0-9-]*";
+		const namespace = /[a-z][a-z0-9-]*/.source;
 		const collection = "(?:http_loadbalancers|app_firewalls|sites)";
 		const config = new RegExp(`^/api/config/namespaces/${namespace}/${collection}(?:/[a-z0-9][a-z0-9_.-]{0,62})?$`);
 		const events = new RegExp(`^/api/data/namespaces/${namespace}/app_security/events$`);
@@ -164,6 +173,51 @@ export class XCSHApiClient {
 			options,
 		);
 		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
+	}
+
+	/** Read one documented Tenant Overview section on the bound route. */
+	readTenantOverview(
+		section: "settings" | "idm" | "support" | "flow" | "logo" | "publicIps" | "summary",
+		signal: AbortSignal,
+		tenantId?: string,
+	) {
+		const paths = {
+			settings: TENANT_SETTINGS_PATH,
+			idm: TENANT_IDM_PATH,
+			support: TENANT_SUPPORT_ACCESS_PATH,
+			flow: TENANT_FLOW_PATH,
+			logo: TENANT_LOGO_PATH,
+			publicIps: inventoryCollectionPath(
+				ADMIN_PUBLIC_IP_ROUTE,
+				"system",
+				this.#delegatedTenant ? "managed_support" : "direct",
+				{ publicIpSpec: true },
+			),
+		};
+		if (
+			section === "summary" &&
+			(!isManagedTenantId(tenantId) || (this.#delegatedTenant && tenantId !== this.#delegatedTenant.tenantId))
+		)
+			throw new Error("Tenant summary requires the bound tenant ID.");
+		const path = section === "summary" ? `/api/config/tenants/${tenantId}/summary` : paths[section];
+		return this.#jsonOnce(
+			path,
+			"GET",
+			undefined,
+			signal,
+			section === "publicIps" ? 8 * 1024 * 1024 : 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+			section === "logo",
+		);
+	}
+
+	readTenantVirtualSite(namespace: string, name: string, signal: AbortSignal, format?: "references") {
+		if (!isNamespaceName(namespace) || !isInventoryObjectName(name))
+			throw new Error("An exact virtual site namespace and name are required.");
+		const path = `/api/config/namespaces/${namespace}/virtual_sites/${name}`;
+		const query = format ? "?response_format=" + VIRTUAL_SITE_REFERENCES_FORMAT : "";
+		return this.#jsonOnce(path + query, "GET", undefined, signal, 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
 	}
 
 	/** Read the crosswalk-attested named object for this collection and access mode. */
@@ -266,6 +320,7 @@ export class XCSHApiClient {
 		limit: number,
 		timeoutMs: number,
 		requestId?: string,
+		acceptImage = false,
 	): Promise<{ status: number; body: unknown; invalidBody?: boolean; retryAfter?: string }> {
 		const requestSignal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
 		const url = `${this.#apiUrl}${path}`;
@@ -291,6 +346,8 @@ export class XCSHApiClient {
 		}
 		const reader = response.body?.getReader();
 		if (!reader) return { status: response.status, body: null, invalidBody: true };
+		const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim();
+		const image = acceptImage && contentType?.startsWith("image/") ? ([] as Uint8Array[]) : undefined;
 		const decoder = new TextDecoder();
 		let bytes = 0;
 		let text = "";
@@ -303,13 +360,19 @@ export class XCSHApiClient {
 					await reader.cancel().catch(() => {});
 					return { status: response.status, body: null, invalidBody: true };
 				}
-				text += decoder.decode(value, { stream: true });
+				if (image) image.push(value);
+				else text += decoder.decode(value, { stream: true });
 			}
 		} finally {
 			reader.releaseLock();
 		}
 		try {
-			return { status: response.status, body: JSON.parse(text + decoder.decode()) };
+			return {
+				status: response.status,
+				body: image
+					? { content_type: contentType, data: Buffer.concat(image, bytes).toString("base64") }
+					: JSON.parse(text + decoder.decode()),
+			};
 		} catch {
 			return { status: response.status, body: null, invalidBody: true };
 		}
