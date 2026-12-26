@@ -421,9 +421,9 @@ test("renders Local Status immediately in the health check resource tab", async 
 	expect(frame()).not.toMatch(/Show Local Status|Change site/);
 });
 
-test("prepares analysis beside resource evidence and cancels it when the resource closes", async () => {
+test("adds AI analysis to the resource report, preserves the reading position, and cancels on close", async () => {
 	const owner = {};
-	const pending = Promise.withResolvers<string>();
+	let pending = Promise.withResolvers<string>();
 	let analysisSignal: AbortSignal | undefined;
 	const reader = new ArtifactReader({
 		scope: () => ({ owner, id: "fixture", cwd: tmpdir() }),
@@ -431,7 +431,10 @@ test("prepares analysis beside resource evidence and cancels it when the resourc
 		supportsResource: () => true,
 		readArtifact: async () => undefined,
 		readResource: async () => ({
-			markdown: "## demo/ready\n\n### Local Status\n\nValidation Success",
+			markdown:
+				"## demo/ready\n\n### Local Status\n\nValidation Success\n\n" +
+				"Fixture condition\n\n".repeat(24) +
+				"Last site condition",
 			analyze: signal => {
 				analysisSignal = signal;
 				return pending.promise;
@@ -462,13 +465,35 @@ test("prepares analysis beside resource evidence and cancels it when the resourc
 	reader.openResource(target);
 	await Bun.sleep(0);
 	expect(analysisSignal).toBeDefined();
-	expect(frame()).toContain("AI analysis");
+	const loading = frame();
+	expect(loading.split("\n")[0]).not.toContain("AI analysis");
+	expect(loading).toContain("AI analysis");
+	expect(loading).toContain("Generating analysis");
+	expect(loading).toContain("Validation Success");
+	reader.handleInput("\x1b[F");
+	const end = frame();
+	expect(end).toContain("Last site condition");
+	pending.resolve("45 reporting sites passed.\n\nThe Local Status coverage is partial.");
+	await Bun.sleep(0);
+	expect(frame()).toBe(end);
+	reader.handleInput("\x1b[H");
+	const complete = frame();
+	expect(complete).toContain("45 reporting sites passed.");
+	expect(complete).toContain("Validation Success");
+
+	reader.action("app.artifacts.close");
+	pending = Promise.withResolvers<string>();
+	reader.openResource(target);
+	await Bun.sleep(0);
+	pending.reject(new Error("Analysis failed"));
+	await Bun.sleep(0);
+	expect(frame()).toContain("Analysis is unavailable");
 	expect(frame()).toContain("Validation Success");
-	reader.action("app.artifacts.tabs");
-	reader.handleInput("\x1b[C");
-	expect(frame()).toContain("Generating analysis");
-	reader.handleInput("\x1b[D");
-	expect(frame()).toContain("Validation Success");
+
+	reader.action("app.artifacts.close");
+	pending = Promise.withResolvers<string>();
+	reader.openResource(target);
+	await Bun.sleep(0);
 	reader.action("app.artifacts.close");
 	expect(analysisSignal?.aborted).toBe(true);
 	pending.resolve("Late analysis result");

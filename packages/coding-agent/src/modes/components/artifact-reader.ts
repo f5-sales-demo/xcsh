@@ -95,7 +95,6 @@ interface Tab {
 	loading?: boolean;
 	liveResource?: boolean;
 	request?: AbortController;
-	sourceTab?: Tab;
 	content?: Content;
 	text?: Markdown;
 	image?: Image;
@@ -404,6 +403,15 @@ export class ArtifactReader implements Focusable {
 		tab.request?.abort();
 		const controller = new AbortController();
 		const scope = this.#scope;
+		const isCurrent = () => {
+			this.#sync();
+			return (
+				!controller.signal.aborted &&
+				tab.request === controller &&
+				this.#scope === scope &&
+				this.#tabs.includes(tab)
+			);
+		};
 		tab.request = controller;
 		tab.loading = true;
 		tab.liveResource = false;
@@ -418,15 +426,19 @@ export class ArtifactReader implements Focusable {
 		} catch {
 			document = { markdown: "XC could not read the resource details in the active context." };
 		}
-		this.#sync();
-		if (controller.signal.aborted || tab.request !== controller || this.#scope !== scope || !this.#tabs.includes(tab))
-			return;
+		if (!isCurrent()) return;
 		tab.loading = false;
-		tab.request = undefined;
 		tab.liveResource = document !== undefined;
 		tab.top = 0;
 		tab.layout = undefined;
-		const text = safeDocumentText(document?.markdown ?? "Resource details will appear here.");
+		const evidence = safeDocumentText(document?.markdown ?? "Resource details will appear here.");
+		const analyze = document?.analyze;
+		const withAnalysis = (analysis: string) => {
+			const heading = /^#{1,6} [^\n]+/.exec(evidence)?.[0] ?? "";
+			const details = evidence.slice(heading.length).replace(/^\n+/, "");
+			return [heading, `### AI analysis\n\n${safeDocumentText(analysis)}`, details].filter(Boolean).join("\n\n");
+		};
+		const text = analyze ? withAnalysis("Generating analysis…") : evidence;
 		tab.content = { kind: "text", text };
 		const consoleLinks = document?.consoleLinks;
 		tab.text = document
@@ -438,40 +450,42 @@ export class ArtifactReader implements Focusable {
 			: undefined;
 		if (this.#active === tab) this.#clearControls();
 		this.options.requestRender();
-		if (document?.analyze) void this.#loadResourceAnalysis(tab, document.analyze);
+		if (!analyze) {
+			tab.request = undefined;
+			return;
+		}
+
+		let analysis: string | undefined;
+		try {
+			analysis = await analyze(controller.signal);
+		} catch {
+			analysis = undefined;
+		}
+		if (!isCurrent()) return;
+		tab.request = undefined;
+		this.#replaceResourceReport(
+			tab,
+			withAnalysis(analysis ?? "Analysis is unavailable. Close and reopen the resource to retry."),
+		);
 	}
 
-	async #loadResourceAnalysis(source: Tab, analyze: NonNullable<InventoryResourceDocument["analyze"]>) {
-		const key = source.key + ":analysis";
-		if (this.#tabs.some(tab => tab.key === key)) return;
-		const scope = this.#scope;
-		const controller = new AbortController();
-		const tab = this.#createTab(source.target, key, "AI analysis");
-		tab.sourceTab = source;
-		tab.liveResource = true;
-		tab.request = controller;
-		tab.content = { kind: "text", text: "Generating analysis…" };
-		this.#tabs.splice(this.#tabs.indexOf(source) + 1, 0, tab);
-		this.options.requestRender();
-
-		let markdown: string | undefined;
-		try {
-			markdown = await analyze(controller.signal);
-		} catch {
-			markdown = undefined;
-		}
-		this.#sync();
-		if (controller.signal.aborted || this.#scope !== scope || tab.request !== controller || !this.#tabs.includes(tab))
-			return;
-		tab.request = undefined;
-		const text = safeDocumentText(markdown ?? "Analysis is unavailable. Close and reopen the Health Check to retry.");
-		tab.content = { kind: "text", text };
-		tab.text = new Markdown(text, 0, 0, getMarkdownTheme(), undefined, {
-			interactiveLink: () => false,
-			omitEmptyTableHeaders: true,
-		});
+	#replaceResourceReport(tab: Tab, markdown: string): void {
+		tab.content = { kind: "text", text: markdown };
+		tab.text?.setText(markdown);
+		const previous = tab.layout;
 		tab.layout = undefined;
-		if (this.#active === tab) this.#clearControls();
+		tab.selection.reset();
+		if (previous?.width && tab.top > 0) {
+			const { lines } = this.#layoutDocument(tab, previous.width);
+			// The report below the analysis may have moved. Keep its visible rows in place.
+			const shift = lines.length - previous.lines.length;
+			if (
+				tab.top + shift >= 0 &&
+				previous.lines.slice(tab.top).every((line, row) => line === lines[tab.top + shift + row])
+			)
+				tab.top += shift;
+		}
+		if (this.#active === tab) this.#link = this.#pressed = this.#hover = undefined;
 		this.options.requestRender();
 	}
 
@@ -525,14 +539,11 @@ export class ArtifactReader implements Focusable {
 	}
 
 	#close(tab: Tab): void {
-		const closing = new Set(this.#tabs.filter(entry => entry === tab || entry.sourceTab === tab));
-		for (const entry of closing) {
-			entry.image?.dispose();
-			entry.request?.abort();
-		}
-		this.#tabs = this.#tabs.filter(entry => !closing.has(entry));
-		this.#history = this.#history.filter(entry => !closing.has(entry));
-		if (!this.#active || !closing.has(this.#active)) return;
+		tab.image?.dispose();
+		tab.request?.abort();
+		this.#tabs = this.#tabs.filter(entry => entry !== tab);
+		this.#history = this.#history.filter(entry => entry !== tab);
+		if (this.#active !== tab) return;
 		const previous = this.#history.at(-1);
 		if (previous) this.#activate(previous, this.focused);
 		else {

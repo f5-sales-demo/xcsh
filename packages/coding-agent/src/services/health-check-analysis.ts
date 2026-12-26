@@ -25,12 +25,12 @@ export function healthCheckAnalysisContext(markdown: string): Context {
 
 export function renderHealthCheckAnalysis(
 	output: string,
-	resource: { name: string; namespace: string; secrets: readonly string[] },
+	secrets: readonly string[],
 	model: string,
 ): string | undefined {
 	const json = output.trim().replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i, "$1");
 	const answer = apiFields(parseApiJson(json));
-	const { text } = inventoryResourceDocument(resource.secrets);
+	const { text } = inventoryResourceDocument(secrets);
 	const summary = typeof answer?.summary === "string" ? text(answer.summary) : undefined;
 	if (!summary) return;
 	const findings = Array.isArray(answer?.findings)
@@ -39,10 +39,5 @@ export function renderHealthCheckAnalysis(
 				return label ? ["- " + label] : [];
 			})
 		: [];
-	return joinInventorySections([
-		"## " + text(resource.namespace + "/" + resource.name),
-		"Utility model · " + text(model),
-		summary,
-		findings.length ? "### Findings\n\n" + findings.join("\n") : "",
-	]);
+	return joinInventorySections([summary, findings.join("\n"), `Utility model · ${text(model)}`]);
 }

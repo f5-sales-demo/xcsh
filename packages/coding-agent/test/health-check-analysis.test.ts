@@ -21,22 +21,22 @@ test("uses the whole Health Check report with its display labels as the only mod
 });
 
 test("renders structured analysis as escaped text and omits empty sections", () => {
-	const resource = { namespace: "demo", name: "ready", secrets: ["example-test-credential"] };
+	const secrets = ["example-test-credential"];
 	const markdown = renderHealthCheckAnalysis(
 		JSON.stringify({
 			summary: "45 reported probes pass.",
 			findings: ["An example-test-credential [label](<remote>)", 123],
 		}),
-		resource,
+		secrets,
 		"demo-provider/fast",
 	);
-	expect(markdown).toContain("## demo/ready\n\nUtility model · demo-provider/fast");
+	expect(markdown).toContain("Utility model · demo-provider/fast");
 	expect(markdown).toContain("45 reported probes pass.");
 	expect(markdown).toContain("\\[Redacted\\]");
 	expect(markdown).toContain("\\[label\\]\\(\\<remote\\>\\)");
 	expect(markdown).not.toMatch(/example-test-credential|123/);
-	expect(
-		renderHealthCheckAnalysis('{"summary":"Fixture","findings":[]}', resource, "demo-provider/fast"),
-	).not.toContain("Findings");
-	expect(renderHealthCheckAnalysis("unstructured response", resource, "demo-provider/fast")).toBeUndefined();
+	expect(renderHealthCheckAnalysis('{"summary":"Fixture","findings":[]}', secrets, "demo-provider/fast")).toBe(
+		"Fixture\n\nUtility model · demo-provider/fast",
+	);
+	expect(renderHealthCheckAnalysis("unstructured response", secrets, "demo-provider/fast")).toBeUndefined();
 });

@@ -5385,14 +5385,14 @@ export class AgentSession {
 				console: consoleContext(execution),
 				siteSummary: true,
 				analyzeHealthCheck: (markdown, analysisSignal) =>
-					this.#analyzeHealthCheck(markdown, { namespace, name, secrets }, checkCurrent, analysisSignal),
+					this.#analyzeHealthCheck(markdown, secrets, checkCurrent, analysisSignal),
 			},
 		);
 	}
 
 	async #analyzeHealthCheck(
 		markdown: string,
-		resource: { namespace: string; name: string; secrets: readonly string[] },
+		secrets: readonly string[],
 		checkCurrent: () => void,
 		signal: AbortSignal,
 	): Promise<string | undefined> {
@@ -5428,7 +5428,7 @@ export class AgentSession {
 			current();
 			if (response.stopReason !== "stop") return;
 			const output = response.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("");
-			return renderHealthCheckAnalysis(output, resource, modelSelector(model));
+			return renderHealthCheckAnalysis(output, secrets, modelSelector(model));
 		});
 	}
 
