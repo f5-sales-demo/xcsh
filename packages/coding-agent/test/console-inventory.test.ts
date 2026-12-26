@@ -199,6 +199,116 @@ it("reads one verified site and groups Local Status conditions separately from p
 	expect(calls.filter(path => path.includes("status_at_site"))).toHaveLength(1);
 });
 
+it("shows probe results from the selected Health Check's attached endpoints in its sidebar", async () => {
+	const route = consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
+	const namespace = "demo";
+	const tenant = "example-corp";
+	const calls: string[] = [];
+	const owner = { kind: "origin_pool", name: "pool-a", namespace, uid: "pool-a-uid" };
+	const check = (name: string) => ({ kind: "healthcheck", name, namespace, tenant });
+	const endpoint = (name: string) => ({ kind: "endpoint", name, namespace, tenant });
+	const report = (site: string, state: string, name = "ready") => ({
+		ver_status: [
+			{
+				site,
+				health_check_details: [
+					{
+						health_check: check(name),
+						health_status: state,
+						health_status_failure_reason: "health_check_time_out",
+						health_status_failure_details: "Health check timed out",
+					},
+				],
+			},
+		],
+	});
+	const client = new XCSHApiClient({
+		apiUrl: "https://example-corp.console.ves.volterra.io",
+		apiToken: "fixture-token",
+		fetch: async input => {
+			const request = new URL(String(input));
+			calls.push(request.pathname + request.search);
+			switch (request.pathname.split("/").at(-1)) {
+				case "ready":
+					return Response.json({
+						metadata: { name: "ready", namespace },
+						system_metadata: { tenant },
+						spec: { http_health_check: { path: "/ready" }, timeout: 3 },
+						status: [],
+						referring_objects: [],
+					});
+				case "clusters":
+					return Response.json({
+						items: [
+							{
+								name: "cluster-a",
+								namespace,
+								tenant,
+								owner_view: owner,
+								get_spec: { health_checks: [check("ready")], endpoints: [endpoint("endpoint-a")] },
+							},
+							{
+								name: "cluster-b",
+								namespace,
+								tenant,
+								owner_view: owner,
+								get_spec: { health_checks: [check("ready")], endpoints: [endpoint("endpoint-b")] },
+							},
+							{
+								name: "unrelated",
+								namespace,
+								tenant,
+								get_spec: { health_checks: [check("other")], endpoints: [endpoint("unrelated")] },
+							},
+							{
+								name: "catalog-shared-cluster",
+								namespace: "shared",
+								tenant,
+								get_spec: { health_checks: [check("ready")], endpoints: [endpoint("unrelated")] },
+							},
+						],
+					});
+				case "endpoint-a":
+				case "endpoint-b":
+					return Response.json({
+						metadata: { name: request.pathname.split("/").at(-1), namespace },
+						system_metadata: { tenant, owner_view: owner },
+						spec: {},
+						status: [
+							report("example-edge-a", "UNHEALTHY"),
+							report("example-edge-b", "HEALTHY"),
+							report("unrelated-edge", "UNHEALTHY", "other"),
+						],
+					});
+				default:
+					throw new Error("Unexpected request");
+			}
+		},
+	});
+	const doc = await readInventoryResourceDocument(
+		client,
+		route,
+		"ready",
+		{ namespace, tenant },
+		new Map(),
+		() => {},
+		signal,
+		{ siteSummary: true },
+	);
+	expect(doc?.markdown).toStartWith("## demo/ready");
+	expect(doc?.markdown).toContain("1 failing · 1 passing");
+	expect(doc?.markdown).toContain("| Failing | **Health check timed out** · example-edge-a |");
+	expect(doc?.markdown).toContain("| Passing | example-edge-b |");
+	expect(doc?.markdown.match(/Health check timed out/g)).toHaveLength(1);
+	expect(doc?.markdown).not.toMatch(/unrelated-edge|health_check_time_out|Partial coverage/);
+	expect(calls).toEqual([
+		"/api/config/namespaces/demo/healthchecks/ready",
+		"/api/config/namespaces/demo/clusters?report_fields=get_spec",
+		"/api/config/namespaces/demo/endpoints/endpoint-a",
+		"/api/config/namespaces/demo/endpoints/endpoint-b",
+	]);
+});
+
 it("projects Health Checks and shows only additional, verified settings in the sidebar", async () => {
 	const route = consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
 	const scope = { namespace: "demo", tenant: "example-corp", secrets: ["private-value"] };
@@ -275,7 +385,7 @@ it("projects Health Checks and shows only additional, verified settings in the s
 	expect(doc?.markdown).toContain("| Healthy threshold | 2 |");
 	expect(doc?.markdown).not.toMatch(/private-value|15 s|3 s|Jitter/);
 	expect([...doc!.consoleLinks!][0]).toContain("mode=view;name=ready;namespace=demo;objectType=healthcheck");
-	expect(doc?.markdown).toStartWith(`## [Health Check · demo](<${[...doc!.consoleLinks!][0]}>)`);
+	expect(doc?.markdown).toStartWith(`## [demo/ready](<${[...doc!.consoleLinks!][0]}>)`);
 	expect(doc?.markdown).not.toContain("Open in Console");
 	selected = { ...response, metadata: { name: "other", namespace: "demo" } };
 	await expect(

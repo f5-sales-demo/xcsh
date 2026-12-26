@@ -12,6 +12,7 @@ import {
 	healthCheckSettings,
 	healthCheckThresholds,
 } from "./health-check-inventory";
+import { readHealthCheckSiteSummary } from "./health-check-inventory-status";
 import { readHealthCheckLocalStatus } from "./health-check-local-status";
 import { inventoryResourceDocument, inventoryValuesTable, joinInventorySections } from "./inventory-resource-document";
 import { readOriginPoolChildren } from "./origin-pool-children";
@@ -33,8 +34,9 @@ export async function readInventoryResourceDocument(
 	{
 		console,
 		site,
-		title = `Health Check · ${scope.namespace}`,
-	}: { console?: ConsoleContext; site?: string; title?: string } = {},
+		siteSummary = false,
+		title = scope.namespace + "/" + name,
+	}: { console?: ConsoleContext; site?: string; title?: string; siteSummary?: boolean } = {},
 ): Promise<InventoryResourceDocument | undefined> {
 	if (route.reader?.kind !== "collection") return;
 	const { path } = route.reader;
@@ -81,35 +83,38 @@ export async function readInventoryResourceDocument(
 		["Unhealthy threshold", "unhealthyThreshold"],
 	]);
 	const { probeJitter } = healthCheckSettings(spec);
-	const status = site
-		? await readHealthCheckLocalStatus(client, name, site, scope, text, checkCurrent, signal).catch(() => {
-				checkCurrent();
-				signal.throwIfAborted();
-				return joinInventorySections([
-					`### Local Status · ${text(site) ?? "Site"}`,
-					"XC could not read Local Status at this site.",
-				]);
-			})
-		: "";
+	const [status, summary] = await Promise.all([
+		site
+			? readHealthCheckLocalStatus(client, name, site, scope, text, checkCurrent, signal).catch(() => {
+					checkCurrent();
+					signal.throwIfAborted();
+					return joinInventorySections([
+						`### Local Status · ${text(site) ?? "Site"}`,
+						"XC could not read Local Status at this site.",
+					]);
+				})
+			: "",
+		siteSummary ? readHealthCheckSiteSummary(client, check, scope, text, checkCurrent, signal) : "",
+	]);
+	const configuration = inventoryValuesTable([
+		...fields.flatMap(([label, value]) => {
+			const column = inventoryFields.get(label);
+			if (column && value === text(row.get(column))) return [];
+			if (label === "HTTP/2" && row.get("probeHttp2") === "true") return [];
+			const inventoryPath = text(row.get("probePath"));
+			return [
+				[
+					label,
+					label === "Probe" && inventoryPath && value === `HTTP GET ${inventoryPath}` ? "HTTP GET" : value,
+				] as const,
+			];
+		}),
+		["Jitter", probeJitter === row.get("probeJitter") ? undefined : probeJitter],
+	]);
 	return {
 		markdown: joinInventorySections([
 			`## ${linkedTitle}`,
-			inventoryValuesTable([
-				...fields.flatMap(([label, value]) => {
-					const column = inventoryFields.get(label);
-					if (column && value === text(row.get(column))) return [];
-					if (label === "HTTP/2" && row.get("probeHttp2") === "true") return [];
-					const inventoryPath = text(row.get("probePath"));
-					return [
-						[
-							label,
-							label === "Probe" && inventoryPath && value === `HTTP GET ${inventoryPath}` ? "HTTP GET" : value,
-						] as const,
-					];
-				}),
-				["Jitter", probeJitter === row.get("probeJitter") ? undefined : probeJitter],
-			]),
-			status,
+			...(siteSummary ? [status, summary, configuration] : [configuration, status]),
 		]),
 		consoleLinks,
 		localStatus: true,

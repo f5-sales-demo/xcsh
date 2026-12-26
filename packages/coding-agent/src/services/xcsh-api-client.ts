@@ -182,6 +182,7 @@ export class XCSHApiClient {
 		namespace: string,
 		name: string | undefined,
 		signal: AbortSignal,
+		options?: Pick<InventoryCollectionOptions, "spec">,
 	) {
 		if (
 			(kind !== "endpoints" && kind !== "clusters") ||
@@ -190,7 +191,16 @@ export class XCSHApiClient {
 		)
 			throw new Error("An exact child object namespace and name are required.");
 		const path = `/api/config/namespaces/${namespace}/${kind}${name === undefined ? "" : `/${name}`}`;
-		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
+		const query = name === undefined && options?.spec ? "?report_fields=get_spec" : "";
+		return this.#jsonOnce(
+			path + query,
+			"GET",
+			undefined,
+			signal,
+			8 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
 	}
 
 	/** Read only the fields needed to select a site for Local Status. */

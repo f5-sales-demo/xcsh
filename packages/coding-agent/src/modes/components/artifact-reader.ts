@@ -459,7 +459,7 @@ export class ArtifactReader implements Focusable {
 		tab.layout = undefined;
 		const content = document?.markdown ?? "Resource details will appear here.";
 		const action = tab.localStatus
-			? `\n\n[${tab.site ? "Change site" : "Show Local Status"}](${LOCAL_STATUS_ACTION})`
+			? `\n\n[${tab.site ? "Change site" : "Show Local Status at a site"}](${LOCAL_STATUS_ACTION})`
 			: "";
 		const text = safeDocumentText(content + action);
 		tab.content = { kind: "text", text };

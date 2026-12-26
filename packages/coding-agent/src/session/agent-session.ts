@@ -5407,7 +5407,7 @@ export class AgentSession {
 			new Map(columns.map((column, index) => [column, row?.[index] ?? null])),
 			checkCurrent,
 			signal,
-			{ console: consoleContext(execution), site },
+			{ console: consoleContext(execution), site, siteSummary: true },
 		);
 	}
 
