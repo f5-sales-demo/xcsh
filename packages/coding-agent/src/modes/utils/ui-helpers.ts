@@ -27,7 +27,11 @@ import { theme } from "../../modes/theme/theme";
 import type { CompactionQueuedMessage, InteractiveModeContext } from "../../modes/types";
 import { AI_ASSISTANT_TRANSCRIPT_TYPE } from "../../services/ai-assistant";
 import { INVENTORY_TRANSCRIPT } from "../../services/http-load-balancer-inventory";
-import { inventoryCard } from "../../session/http-load-balancer-inventory";
+import {
+	inventoryCard,
+	inventoryMarkdownConsoleLinks,
+	isInventoryMarkdown,
+} from "../../session/http-load-balancer-inventory";
 import { LOCAL_IDENTITY_TRANSCRIPT } from "../../session/local-identity";
 import { type CustomMessage, SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../../session/messages";
 import { readRecaps } from "../../session/recap";
@@ -40,7 +44,7 @@ import { formatBytes, formatDuration } from "../../tools/render-utils";
 import { WAF_SIGNATURE_TITLE, WAF_SIGNATURE_TOOL_NAME } from "../../tools/waf-signatures";
 import { consoleCardLinks } from "../../tools/xcsh-api-console";
 import { resolveRetainedImageSource } from "../components/image-source-records";
-import { InventoryCardComponent } from "../components/inventory-card";
+import { InventoryCardComponent, InventoryDocumentComponent } from "../components/inventory-card";
 import { PreparedToolTranscript } from "../components/prepared-tool-transcript";
 
 type TextBlock = { type: "text"; text: string };
@@ -144,8 +148,16 @@ export class UiHelpers {
 					if (message.customType === INVENTORY_TRANSCRIPT) {
 						const card = inventoryCard(message.details);
 						if (!card) {
-							if (typeof message.content === "string" && message.content)
-								this.ctx.chatContainer.addChild(createTextGutter(this.ctx.ui, new Text(message.content, 1, 1)));
+							if (typeof message.content === "string" && message.content) {
+								const consoleLinks = inventoryMarkdownConsoleLinks(message.details);
+								const content = isInventoryMarkdown(message.details, message.content)
+									? new InventoryDocumentComponent(
+											message.content,
+											href => consoleLinks.has(href) && this.ctx.settings.get("tui.hyperlinks") !== "off",
+										)
+									: new Text(message.content, 1, 1);
+								this.ctx.chatContainer.addChild(createTextGutter(this.ctx.ui, content));
+							}
 							break;
 						}
 						const existing = this.ctx.chatContainer.children.find(

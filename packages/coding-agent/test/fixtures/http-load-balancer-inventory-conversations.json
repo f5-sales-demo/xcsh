@@ -476,7 +476,7 @@
     "id": "slash-and-unrelated",
     "turns": [
       {
-        "prompt": "/inventory",
+        "prompt": "/inventory webapp-api-protection",
         "expect": "slash",
         "query": {
           "namespace": "webapp-api-protection"

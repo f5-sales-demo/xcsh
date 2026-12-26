@@ -3,13 +3,20 @@ import { consoleApiIdentity } from "../internal-urls/console-links";
 import {
 	ConsoleInventoryError,
 	checkInventoryResponse,
+	healthCheckSpecRequired,
 	type InventorySubject,
+	inventoryCollectionRows,
+	isHealthCheckRoute,
+	isOriginPoolRoute,
+	namedInventoryItem,
 	projectConsoleRows,
 	readConsoleCollection,
 } from "./console-inventory";
 import type { ContextExecutionSnapshot, isUnchangedConsoleExecution } from "./context-execution";
-import type { InventoryQuery, InventoryResults } from "./http-load-balancer-inventory";
-import { ORIGIN_POOL_COLLECTION_PATH, originPoolOverrideFields } from "./origin-pool-inventory";
+import { healthCheckMetadataColumns } from "./health-check-inventory";
+import { type InventoryQuery, type InventoryResults, isInventoryObjectName } from "./http-load-balancer-inventory";
+import { inventoryConfigurationRequested, inventoryConfigurationSchema } from "./inventory-configuration";
+import { readOriginPoolInventory } from "./origin-pool-inventory-read";
 import { queryTenantQuotas } from "./tenant-quotas";
 import type { XCSHApiClient } from "./xcsh-api-client";
 import { parseIamInventory } from "./xcsh-iam";
@@ -36,12 +43,33 @@ export async function readConsoleInventoryRoute(
 			);
 		}
 		case "collection": {
-			const response = await client.readConsoleInventory(route.id, query.namespace, signal, {
-				systemMetadata: query.columns.some(id => id === "creatorId" || id === "createdAt" || id === "modifiedAt"),
-				originPoolSpec:
-					route.reader.path === ORIGIN_POOL_COLLECTION_PATH &&
-					query.columns.some(id => id === "name" || originPoolOverrideFields.has(id)),
-			});
+			if (isOriginPoolRoute(route)) return readOriginPoolInventory(client, route, query, subject, signal);
+			const healthCheck = isHealthCheckRoute(route);
+			const name = query.filters.exactName;
+			if (healthCheck && isInventoryObjectName(name)) {
+				const path = `${route.reader.path.replace("{namespace}", query.namespace)}/${name}`;
+				const object = namedInventoryItem(await client.readGuidanceObject(path, signal), subject, name);
+				const { rows, incomplete } = inventoryCollectionRows(object ? [object] : [], query, subject, true);
+				return projectConsoleRows(rows, query, incomplete, subject.secrets, subject.contextUsername);
+			}
+			const systemMetadata = query.columns.some(
+				id =>
+					id === "creatorId" ||
+					id === "createdAt" ||
+					id === "modifiedAt" ||
+					(healthCheck && healthCheckMetadataColumns.some(field => field.id === id)),
+			);
+			const needsSpec = healthCheck && healthCheckSpecRequired(query);
+			const disclosure =
+				inventoryConfigurationRequested(query.columns) &&
+				!!inventoryConfigurationSchema(route.reader.path, route.reader.operation);
+			const read = (spec: boolean) =>
+				client.readConsoleInventory(route.id, query.namespace, signal, { systemMetadata, spec });
+			let response = await read(needsSpec || disclosure);
+			if (disclosure && !needsSpec && (response.status !== 200 || response.invalidBody)) {
+				signal.throwIfAborted();
+				response = await read(false);
+			}
 			return readConsoleCollection(response, query, subject, signal);
 		}
 		case "iam": {

@@ -279,6 +279,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				openLink: url => {
 					this.#artifactReader.open(url);
 				},
+				openResource: target => this.#artifactReader.openResource(target),
 				requestRender: () => this.ui.requestRender(),
 			},
 		);
@@ -287,6 +288,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.todoContainer = new Container();
 		this.btwContainer = new Container();
 		this.editor = new CustomEditor(getEditorTheme());
+		const isSshSession = Boolean(Bun.env.SSH_CONNECTION || Bun.env.SSH_CLIENT || Bun.env.SSH_TTY);
 		this.#artifactReader = new ArtifactReader({
 			scope: () => ({
 				owner: this.sessionManager,
@@ -294,7 +296,17 @@ export class InteractiveMode implements InteractiveModeContext {
 				cwd: this.sessionManager.getCwd(),
 			}),
 			readArtifact: (id, session, limit) => this.sessionManager.readToolOutputArtifact(id, session, limit),
+			resourceScope: () => this.session.getInventoryResourceScope(),
+			supportsResource: target => this.session.supportsInventoryResource(target),
+			readResource: (target, signal) => this.session.readInventoryResource(target, signal),
 			openWeb: url => void this.#commandController.handlePaintedLink(url),
+			openConsole: isSshSession
+				? undefined
+				: async url => {
+						const result = await this.#commandController.openHttpUrl(url);
+						if (!result.ok) this.showError(`Could not open Console link: ${result.error}`);
+					},
+			terminalConsoleLinks: () => isSshSession && this.settings.get("tui.hyperlinks") !== "off",
 			openDesktop: (file, reveal, current) =>
 				void this.#commandController.handleArtifactDesktop(file, reveal, current),
 			showImages: () => this.settings.get("terminal.showImages"),
@@ -345,6 +357,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		const builtinCommands = getBuiltinSlashCommandDiscoveryCandidates(
 			TenantSelectionController.for(this),
 			NamespaceController.for(this),
+			() => this.session.contextService?.getStatus(),
 		);
 		const builtinCommandNames = new Set(builtinCommands.map(c => c.name));
 		const extensionCommands: SlashCommandDiscoveryCandidate[] = (

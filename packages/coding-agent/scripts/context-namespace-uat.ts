@@ -4,11 +4,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { visibleWidth } from "@f5-sales-demo/pi-tui";
+import { getAgentDbPath } from "@f5-sales-demo/pi-utils";
 import { CONTEXT_HANDOFF_ENV, serializeContextHandoff } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { liteLLMGateway } from "../src/config/litellm-audit";
 import { TENANT_SETTINGS_PATH, VIRTUAL_SITE_REFERENCES_FORMAT } from "../src/services/tenant-overview-paths";
 import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
+import { AuthStorage } from "../src/session/auth-storage";
 import type { ContextChangeEntry, FileEntry, SessionHeader } from "../src/session/session-manager";
 import { seedLiteLLMQualifications } from "../test/helpers/litellm-qualification";
 import {
@@ -32,6 +35,7 @@ const herdrMode = args.includes("--herdr");
 const narrow = args.includes("--narrow");
 const searchOnly = args.includes("--search-only");
 const consoleSearch = args.includes("--console-search");
+const inventoryNavigation = args.includes("--inventory-navigation");
 const startupTranscript = args.includes("--startup-transcript");
 const consoleRouting = args.includes("--console-routing");
 const tenantOverviewOnly = args.includes("--tenant-overview");
@@ -43,6 +47,7 @@ const [output, ...positional] = args.filter(
 			"--narrow",
 			"--search-only",
 			"--console-search",
+			"--inventory-navigation",
 			"--startup-transcript",
 			"--console-routing",
 			"--tenant-overview",
@@ -58,7 +63,7 @@ if (
 	(captureOverview && (herdrMode || !tenantOverviewOnly))
 )
 	throw new Error(
-		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --console-routing | --startup-transcript | --tenant-overview] [--capture-overview] [--size SIZE --theme THEME --symbols SYMBOLS]",
+		"Usage: bun scripts/context-namespace-uat.ts OUTPUT_DIRECTORY [INSTALLED_EXECUTABLE] [--herdr [--narrow]] [--search-only | --console-search | --console-routing | --inventory-navigation | --startup-transcript | --tenant-overview] [--capture-overview] [--size SIZE --theme THEME --symbols SYMBOLS]",
 	);
 const variant = {
 	...parseTerminalUatVariant(variantArgs),
@@ -573,6 +578,144 @@ async function runConsoleSearch(fixture: Fixture, profile: Profile) {
 		const name = app.resize ? "console search and resize" : "console search";
 		receipts.push({ name, reads: 0, writes: 0 });
 		console.log(`PASS ${name}`);
+	} finally {
+		await app.close();
+	}
+}
+
+async function runInventoryNavigation(fixture: Fixture, profile: Profile) {
+	const db = getAgentDbPath(profile.agentDir);
+	await mkdir(join(db, ".."), { recursive: true });
+	const auth = await AuthStorage.create(db);
+	try {
+		await auth.set("openai-codex", {
+			type: "oauth",
+			access: "fixture-access",
+			refresh: "fixture-refresh",
+			accountId: "fixture-account",
+			expires: Date.now() + 3_600_000,
+		});
+	} finally {
+		auth.close();
+	}
+	const preload = join(profile.root, "inventory-provider-fixture.ts");
+	const unexpectedProviderCall = join(profile.root, "unexpected-provider-request");
+	await Bun.write(
+		preload,
+		`
+		const original = fetch;
+		globalThis.fetch = async (input, options) => {
+			const url = new URL(input instanceof Request ? input.url : input);
+			if (url.origin === ${JSON.stringify(fixture.server.url.origin)}) return original(input, options);
+			if (url.hostname === "registry.npmjs.org") return Response.json({ version: "0.159.0" });
+			if (url.hostname === "chatgpt.com") {
+				if (url.pathname === "/backend-api/codex/models" && options?.method === "GET")
+					return Response.json({ models: [{ slug: "gpt-6-luna" }, { slug: "gpt-6.2-sol" }] });
+				await Bun.write(${JSON.stringify(unexpectedProviderCall)}, url.pathname);
+			}
+			return new Response(null, { status: 503 });
+		};
+	`,
+	);
+	profile.env.BUN_OPTIONS = `--preload ${preload}`;
+	const app = terminalSession(profile, ["--context", profileIds.delegated, "--model-family", "openai-codex/openai"]);
+	const command = "/inventory waap load-balancers http-load-balancers";
+	const click = (label: string) => {
+		const lines = app.screen().split("\n");
+		const row = lines.findIndex(line => line.includes(label));
+		assert.ok(row >= 0, `Mouse target missing: ${label}`);
+		const col = visibleWidth(lines[row]!.slice(0, lines[row]!.indexOf(label))) + 1;
+		app.send(`\x1b[<0;${col};${row + 1}M`, `\x1b[<0;${col};${row + 1}m`);
+	};
+	try {
+		await app.ready();
+		await app.wait(":default");
+		await app.wait("Choose an application namespace");
+		const baseline = fixture.requests.length;
+
+		app.send("/inventory", " ");
+		await app.wait("Administration");
+		assert.doesNotMatch(app.screen(), /Console inventory ›/);
+		app.send("waa");
+		await app.wait("Web App & API Protection");
+		app.send(tab);
+		await app.wait("API Security");
+		app.send("load-b");
+		await app.wait("Load Balancers", view => view.includes("waap load-b") && view.includes("Load Balancers"));
+		app.send(down, enter);
+		await app.wait("Origin Pools");
+		assert.equal(fixture.requests.length, baseline);
+		app.send("\x15");
+		await app.wait("closed completions", view => !view.includes("Origin Pools"));
+
+		await app.command("/inventory");
+		await app.wait("Console inventory");
+		app.send("web app");
+		await app.wait("Web App & API Protection");
+		app.send(enter);
+		await app.wait("API Security");
+		app.send("shared objects");
+		await app.wait("Shared Objects ›");
+		app.send(enter);
+		await app.wait("Authorization Server");
+		app.send("back");
+		await app.wait("filtered Back choice", view => view.includes("1 of") && view.includes("‹ Back"));
+		app.send(enter);
+		await app.wait("API Security");
+		click("API Security");
+		await app.wait("API Discovery Policies");
+		app.send(esc);
+		await app.wait("closed wizard", view => !view.includes("API Discovery Policies"));
+		assert.equal(fixture.requests.length, baseline);
+
+		await app.command("/inventory waap missing");
+		await app.wait("Usage");
+		await app.command(`${command} --namespace`);
+		await app.wait("Usage");
+		assert.equal(fixture.requests.length, baseline);
+
+		app.send("/inventory waap load-b");
+		await app.wait("Load Balancers");
+		click("Load Balancers");
+		await app.wait("Origin Pools");
+		assert.equal(fixture.requests.length, baseline);
+		app.send("http-load-balancers");
+		await app.wait("HTTP Load Balancers");
+		app.send(enter);
+		const listPath = (namespace: string) => `/api/config/namespaces/${namespace}/http_loadbalancers`;
+		await waitFor(
+			() => fixture.requests.some(request => request.path === listPath("default")),
+			"active namespace read",
+		);
+		await app.wait("HTTP Load Balancers");
+
+		app.send(command, " ");
+		await app.wait("--namespace");
+		app.send("--namespace", " ");
+		await app.wait("Active namespace");
+		app.send("app-common", enter);
+		await waitFor(
+			() => fixture.requests.some(request => request.path === listPath("app-common")),
+			"explicit namespace read",
+		);
+		const aggregate = fixture.requests.length;
+		await app.command(`${command} --all-namespaces`);
+		await waitFor(
+			() => fixture.requests.slice(aggregate).some(request => request.path === listPath("east")),
+			"aggregate read",
+		);
+		await app.wait("All namespaces");
+		assert.ok(fixture.requests.slice(aggregate).some(request => request.path === NAMESPACE_PATH));
+		assert.equal(fixture.modelRequests.length, 0);
+		assert.equal(await Bun.file(unexpectedProviderCall).exists(), false);
+		assert.deepEqual(fixture.failures, []);
+		const requests = fixture.requests.slice(baseline);
+		assert.ok(requests.every(request => request.method === "GET"));
+		const name = `inventory navigation at ${columns}×${rows}`;
+		receipts.push({ name, reads: requests.length, writes: 0 });
+		console.log(`PASS ${name}`);
+	} catch (error) {
+		throw new Error(`${error}\n${app.screen()}\n${JSON.stringify(fixture.requests)}`, { cause: error });
 	} finally {
 		await app.close();
 	}
@@ -2291,6 +2434,7 @@ try {
 				const failures = await searchInteractions(fixture, profile);
 				assert.deepEqual(failures, [], "Every picker must render the caret after each edit");
 			} else if (consoleSearch) await runConsoleSearch(fixture, profile);
+			else if (inventoryNavigation) await runInventoryNavigation(fixture, profile);
 			else if (consoleRouting) await runConsoleRouting(fixture, profile);
 			else if (startupTranscript) await runStartupTranscript(fixture, profile);
 			else await runScenarios(fixture, profile, contexts);

@@ -265,3 +265,27 @@ describe("ProcessTerminal OSC 11 appearance detection", () => {
 		terminal.stop();
 	});
 });
+
+describe("ProcessTerminal link pointer", () => {
+	it.each([
+		[{ TERM: "xterm-ghostty" }, "\x1b]22;pointer\x1b\\\x1b]22;text\x1b\\"],
+		[{ TERM: "xterm-kitty" }, "\x1b]22;>pointer\x1b\\\x1b]22;<\x1b\\"],
+		[{ TERM: "xterm-ghostty", HERDR_ENV: "1" }, ""],
+		[{ TERM: "xterm-256color" }, ""],
+	] as const)("uses terminal-specific pointer controls in %j", (terminalEnv, expected) => {
+		const child = Bun.spawnSync(
+			[
+				process.execPath,
+				"-e",
+				`import { ProcessTerminal } from "@f5-sales-demo/pi-tui/terminal";
+				const terminal = new ProcessTerminal();
+				terminal.setLinkPointer(true);
+				terminal.setLinkPointer(true);
+				terminal.setLinkPointer(false);`,
+			],
+			{ env: { PATH: process.env.PATH, ...terminalEnv } },
+		);
+		expect(child.exitCode, child.stderr.toString()).toBe(0);
+		expect(child.stdout.toString()).toBe(expected);
+	});
+});

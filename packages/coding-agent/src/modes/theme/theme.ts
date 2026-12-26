@@ -2552,6 +2552,19 @@ export function getMarkdownTheme(active?: Theme): MarkdownTheme {
 	};
 }
 
+export function consoleLinkForeground(hovered = false): string {
+	const light = resolveThemeSlot(currentForceSlot, detectTerminalBackground(), "dark", "light") === "light";
+	const color = light ? (hovered ? "#1c64c8" : "#1e66f5") : hovered ? "" : "#92b3f4";
+	return fgAnsi(color, theme.getColorMode());
+}
+
+export function getConsoleMarkdownTheme(): MarkdownTheme {
+	return Object.assign(getMarkdownTheme(), {
+		link: (text: string) => `${consoleLinkForeground()}${text}\x1b[39m`,
+		linkUrl: () => "",
+	});
+}
+
 export function getSelectListTheme(): SelectListTheme {
 	return {
 		selectedPrefix: (text: string) => theme.fg("chromeAccent", text),
