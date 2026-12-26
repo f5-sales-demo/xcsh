@@ -172,14 +172,14 @@
       "85a6a935"
     ],
     "packages/coding-agent/src/modes/components/cloudstatus-card.ts": [
-      "4be3801d",
-      "459e60f2",
-      "5794caa4",
-      "c2525d53",
-      "8c7649e0",
-      "4b503d03",
-      "97f8bb44",
-      "1663ec4d"
+      "03ae2077",
+      "6763c337",
+      "ef2d3f04",
+      "71abd49b",
+      "88ec8c91",
+      "3aaa792e",
+      "8fb622e8",
+      "3a497134"
     ],
     "packages/coding-agent/src/modes/components/context-add-wizard.ts": [
       "4fc1bc64",
@@ -572,24 +572,24 @@
       "67c9fc23"
     ],
     "packages/coding-agent/src/modes/components/transcript-tooltip.ts": [
-      "b06516f1",
-      "dd5037e5",
-      "cae64378",
-      "22030c45",
-      "ffbeabcf",
-      "9d83843a",
-      "6a5986e9",
-      "e0739362"
+      "1d00a4b4",
+      "63eafb45",
+      "6f0a86c5",
+      "998a80e9",
+      "48edab49",
+      "3335a35f",
+      "f8131c07",
+      "b08a37cb"
     ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "fe3fcb0c",
-      "525cdded",
-      "0cebb0c9",
-      "660232c7",
-      "0e40447c",
-      "858492a4",
-      "c4dc528d",
-      "a85e54f8"
+      "99c9dba4",
+      "cf941d5b",
+      "33f5110b",
+      "4d411b3e",
+      "9c63d240",
+      "247e8696",
+      "026c7e42",
+      "c0896642"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -1351,13 +1351,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 197,
+      "line": 203,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 222,
+      "line": 228,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -2467,7 +2467,7 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/transcript-tooltip.ts",
-      "line": 79,
+      "line": 109,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

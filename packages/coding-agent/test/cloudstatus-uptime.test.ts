@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
+import chalk from "chalk";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
 import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-card";
+import { placeTranscriptTooltip, type TranscriptTooltip } from "../src/modes/components/transcript-tooltip";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
-import { initTheme } from "../src/modes/theme/theme";
+import { bgAnsi, fgAnsi, initTheme, theme } from "../src/modes/theme/theme";
 import type { CloudstatusReport } from "../src/services/cloudstatus/briefing";
 import {
 	F5_STATUSPAGE,
@@ -365,7 +367,7 @@ test("shows simple notice timing without a second disclosure and keeps unique ev
 	expect(narrow.some(line => line.includes("2026-12-27 08:00 → 10:00 UTC · 1 affected"))).toBe(true);
 });
 
-test("clicking a closed uptime chart opens the selected day and arrows browse days", async () => {
+test("uptime day inspection supports keyboard browsing and leaves links to the terminal", async () => {
 	await initTheme(false, "unicode");
 	const terminal = new VirtualTerminal(118, 32);
 	const ui = new TUI(terminal);
@@ -387,6 +389,8 @@ test("clicking a closed uptime chart opens the selected day and arrows browse da
 		{
 			...report,
 			operation: "uptime",
+			history: [],
+			historySources: [`${F5_STATUSPAGE}/api/v2/incidents.json`],
 			briefing: {
 				...report.briefing!,
 				groups: [
@@ -444,24 +448,91 @@ test("clicking a closed uptime chart opens the selected day and arrows browse da
 		expect((await snapshot()).join("\n")).toContain("A related incident");
 		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;${linkCol + 1};${linkRow + 1}${suffix}`);
 		await snapshot();
-		expect(opened).toEqual([`${F5_STATUSPAGE}/incidents/incident123`]);
+		expect(opened).toEqual([]);
 		terminal.sendInput(`\x1b[<35;1;${chart + 1}M`);
 		expect((await snapshot()).join("\n")).not.toContain("Partial outage");
 		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;${day!.start + 1};${chart + 1}${suffix}`);
 		const selected = (await snapshot()).join("\n");
-		expect(selected).toContain("2026-10-01 UTC");
+		expect(selected).toContain("1 Oct 2026");
 		expect(selected).toContain("Partial outage · 6 min");
 		terminal.sendInput("\x1b[C");
 		const next = (await snapshot()).join("\n");
-		expect(next).toContain("2026-10-02 UTC");
-		expect(next).toContain("No downtime recorded");
+		expect(next).toContain("2 Oct 2026");
+		expect(next).toContain("No downtime recorded on this day.");
 		expect(next).not.toContain("Partial outage");
 		terminal.sendInput("\x1b");
-		expect((await snapshot()).join("\n")).not.toContain("No downtime recorded");
+		const dismissed = await snapshot();
+		expect(dismissed.join("\n")).not.toContain("No downtime recorded");
+		const historyRow = dismissed.findIndex(line => line.includes("Public incident history"));
+		expect(historyRow).toBeGreaterThanOrEqual(0);
+		const historyCol = dismissed[historyRow]!.indexOf("Public incident history");
+		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;${historyCol + 1};${historyRow + 1}${suffix}`);
+		await snapshot();
+		expect(opened).toEqual([]);
+		expect(viewport.focusLink()).toBe(false);
 	} finally {
 		ui.stop();
 		card.unmount();
 	}
+});
+
+test("styles the uptime popover like Statuspage and links every wrapped title line", async () => {
+	await initTheme(false, "unicode");
+	const href = `${F5_STATUSPAGE}/incidents/incident123`;
+	const day: TranscriptTooltip = {
+		style: "uptime-day",
+		lines: [
+			{ text: "23 Nov 2026", heading: true },
+			{ text: "No downtime recorded on this day." },
+			{ text: "RELATED", tone: "muted" },
+			{ text: "F5 Distributed Cloud: Holiday maintenance pause", href },
+		],
+	};
+	const popup = placeTranscriptTooltip(day, { row: 2, start: 62, end: 63 }, 120, 22)!;
+	const plain = popup.lines.map(line => Bun.stripANSI(line));
+	expect(popup.top).toBe(4);
+	expect(popup.pointer).toMatchObject({ row: 3, col: 62 });
+	expect(popup.pointer?.text).toContain("▲");
+	expect(plain.map(line => visibleWidth(line))).toEqual(Array(10).fill(52));
+	expect(plain.slice(1, -1).map(line => line.slice(1, -1).trim())).toEqual([
+		"23 Nov 2026",
+		"",
+		"No downtime recorded on this day.",
+		"",
+		"RELATED",
+		"",
+		"F5 Distributed Cloud: Holiday maintenance",
+		"pause",
+	]);
+	const mode = theme.getColorMode();
+	expect(popup.lines[1]).toContain(bgAnsi("#ffffff", mode));
+	expect(popup.lines[1]).toContain(fgAnsi("#0f1e57", mode));
+	expect(popup.lines[5]).toContain(fgAnsi("#a0a7c2", mode));
+	expect(popup.lines[7]).not.toContain("\x1b[4m");
+	expect(popup.lines[7]).toContain(`\x1b]8;;${href}\x07`);
+	expect(popup.lines[8]).toContain(`\x1b]8;;${href}\x07`);
+	const previousLevel = chalk.level;
+	chalk.level = 1;
+	try {
+		const hovered = placeTranscriptTooltip(day, { row: 2, start: 62, end: 63 }, 120, 22, {
+			row: 12,
+			col: popup.left + 5,
+		})!;
+		expect(hovered.lines[7]).toContain("\x1b[4m");
+		expect(hovered.lines[8]).toContain("\x1b[4m");
+	} finally {
+		chalk.level = previousLevel;
+	}
+
+	const compact = placeTranscriptTooltip(day, { row: 5, start: 27, end: 28 }, 28, 7)!;
+	expect(compact.left).toBe(0);
+	expect(compact.top).toBe(0);
+	expect(compact.pointer).toBeUndefined();
+	expect(compact.lines.slice(1, -1).map(line => Bun.stripANSI(line).slice(1, -1).trim())).toEqual([
+		"23 Nov 2026",
+		"No downtime recorded on",
+		"this day.",
+	]);
 });
 
 test("wraps long notice titles and exposes an incident's separately published impact", async () => {

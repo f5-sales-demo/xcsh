@@ -513,7 +513,7 @@ export class TranscriptViewport extends DisposableContainer {
 			if (
 				line?.includes("\x1b]8;") &&
 				painted[point.row] === line &&
-				this.#isInventoryRow(this.#sourceTop + point.row)
+				this.#componentAt(this.#sourceTop + point.row) instanceof InventoryCardComponent
 			) {
 				const hoveredLink = this.#paintConsoleLink(line, point.col);
 				if (hoveredLink !== line) {
@@ -535,6 +535,7 @@ export class TranscriptViewport extends DisposableContainer {
 								{ row, start: header.start, end: header.end },
 								width,
 								visible,
+								point,
 							)
 						: undefined;
 				if (popup) {
@@ -551,10 +552,8 @@ export class TranscriptViewport extends DisposableContainer {
 		return painted;
 	}
 
-	#isInventoryRow(row: number): boolean {
-		return this.#projected.spans.some(
-			({ component, start, end }) => component instanceof InventoryCardComponent && row >= start && row < end,
-		);
+	#componentAt(row: number): Component | undefined {
+		return this.#projected.spans.find(({ start, end }) => row >= start && row < end)?.component;
 	}
 
 	#paintConsoleLink(line: string, col: number): string {
@@ -589,8 +588,14 @@ export class TranscriptViewport extends DisposableContainer {
 			};
 			for (const link of this.#projected.rows.get(sourceRow)?.links ?? []) add(link);
 			if (!line.includes("\x1b]8;")) continue;
-			// Inventory titles belong to the terminal on the user's side of the SSH connection.
-			if (this.#isInventoryRow(sourceRow)) continue;
+			const component = this.#componentAt(sourceRow);
+			// The terminal on the user's side of the SSH connection opens these links.
+			if (
+				component instanceof InventoryCardComponent ||
+				component instanceof CloudstatusCardComponent ||
+				(component && this.#card(component)?.cloudstatusCard)
+			)
+				continue;
 			for (const match of line.matchAll(OSC8_WEB_LINK)) {
 				const { href, label } = match.groups!;
 				if (!href || safeToolText(href) !== href) continue;
@@ -770,27 +775,20 @@ export class TranscriptViewport extends DisposableContainer {
 
 	#tipAt(row: number, col: number) {
 		const panel = this.#tooltipPanel;
-		return panel &&
-			row >= panel.top &&
-			row < panel.top + panel.lines.length &&
-			col >= panel.left &&
-			col < panel.left + panel.width
-			? panel
-			: undefined;
+		if (!panel || col < panel.left || col >= panel.left + panel.width) return;
+		// Allow the pointer to cross the gap from the chart into the open card.
+		if (panel.pointer?.row === row || (row >= panel.top && row < panel.top + panel.lines.length)) return panel;
 	}
 
 	#hit(row: number, col: number): Control | undefined {
 		const panel = this.#tipAt(row, col);
 		if (panel) {
-			const link = panel.links.find(link => row === link.row && col >= link.start && col < link.end);
 			return {
-				id: `${panel.id}:panel:${link?.href ?? ""}`,
+				id: `${panel.id}:panel`,
 				start: panel.left,
 				end: panel.left + panel.width,
 				separate: true,
-				action: () => {
-					if (link) this.options.openLink?.(link.href);
-				},
+				action: () => {},
 			};
 		}
 		return this.#painted.get(row)?.find(hit => col >= hit.start && col < hit.end);

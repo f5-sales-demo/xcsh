@@ -8,6 +8,7 @@ import {
 	StatuspageClient,
 } from "../../services/cloudstatus/statuspage";
 import type { UptimeDay, UptimeTimeline, UptimeTimelines } from "../../services/cloudstatus/uptime";
+import { safeRecoveryUrl, terminalWebHyperlink } from "../../tui/hyperlink";
 import { theme } from "../theme/theme";
 import { safeToolText } from "./tool-evidence";
 import type { TranscriptTooltip } from "./transcript-tooltip";
@@ -22,6 +23,13 @@ export interface TranscriptRowDisclosure {
 	keyboardOnly?: true;
 	tooltip?: TranscriptTooltip;
 }
+
+const uptimeDateFormat = new Intl.DateTimeFormat("en-GB", {
+	timeZone: "UTC",
+	day: "numeric",
+	month: "short",
+	year: "numeric",
+});
 
 function utc(value: string): string {
 	const at = Date.parse(value);
@@ -97,9 +105,7 @@ function regionalEdgeLabel(edge: RegionalEdge): string {
 }
 
 function link(url: string, label: string): string {
-	const safe = safeToolText(url);
-	if (!/^https?:\/\/[^\p{Cc}]+$/u.test(safe)) return "";
-	return `\x1b]8;;${safe}\x1b\\${theme.underline(theme.fg("muted", label))}\x1b]8;;\x1b\\`;
+	return safeRecoveryUrl(url) ? terminalWebHyperlink(url, theme.underline(theme.fg("muted", label))) : "";
 }
 
 function noticeTitle(notice: StatusNotice): string {
@@ -344,26 +350,28 @@ export class CloudstatusCardComponent implements Component {
 		const dayTooltip = (day: UptimeDay, timeline: UptimeTimeline): TranscriptTooltip => {
 			const unknown = timeline.startDate && day.date < timeline.startDate;
 			const summary = unknown
-				? "No data for this day"
+				? "No data exists for this day."
 				: [
 						day.major && `Major outage · ${outageDuration(day.major)}`,
 						day.partial && `Partial outage · ${outageDuration(day.partial)}`,
 					]
 						.filter(Boolean)
-						.join(" · ") || "No downtime recorded";
+						.join(" · ") || "No downtime recorded on this day.";
 			const lines: TranscriptTooltip["lines"] = [
-				{ text: `${day.date} UTC`, heading: true },
-				{ text: summary, tone: unknown ? "muted" : day.major ? "error" : day.partial ? "warning" : "text" },
+				{ text: uptimeDateFormat.format(new Date(day.date)), heading: true },
+				{ text: summary },
 			];
 			if (day.events.length) {
-				lines.push({ text: "Related", tone: "muted", heading: true });
-				for (const event of day.events)
+				lines.push({ text: "RELATED", tone: "muted" });
+				for (const event of day.events) {
+					const title = [...safeToolText(event.name)];
 					lines.push({
-						text: safeToolText(event.name),
+						text: title.length > 90 ? `${title.slice(0, 90).join("")}...` : title.join(""),
 						href: `${F5_STATUSPAGE}/incidents/${event.code}`,
 					});
+				}
 			}
-			return { lines };
+			return { style: "uptime-day", lines };
 		};
 		const drawComponent = (component: StatusComponent, depth: number) => {
 			const name = safeToolText(component.name);

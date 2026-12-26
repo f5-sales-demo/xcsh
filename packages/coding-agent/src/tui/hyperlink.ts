@@ -63,13 +63,14 @@ export function urlHyperlink(target: string, label: string): string {
 	return wrap(normalized, label);
 }
 
-export function recoveryUrlHyperlink(target: string, label: string): string {
+/** The local terminal owns these links, including when it is reached over SSH. */
+export function terminalWebHyperlink(target: string, label: string): string {
 	const uri = safeRecoveryUrl(target);
-	// Authentication links must remain actionable in nested terminals whose
-	// capability detection is incomplete. Preserve the explicit user opt-out.
 	if (activeMode === "off" || !uri) return label;
 	return `\x1b]8;;${uri}\x07${label.replace(OSC8_RE, "")}\x1b]8;;\x07`;
 }
+
+export const recoveryUrlHyperlink = terminalWebHyperlink;
 
 export function safeRecoveryUrl(target: string): string | undefined {
 	const normalized = /^www\./iu.test(target) ? `https://${target}` : target;
