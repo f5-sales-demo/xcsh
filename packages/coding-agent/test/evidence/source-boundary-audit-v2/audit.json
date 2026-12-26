@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "7681428a00b539271301c5701d1b5a72c5aad0c4",
+  "revision": "d6fac23f839257b7a755445c42c3b7f946aebaf1",
   "fingerprint": "0e94a8f40ac9929f56b83ac222833c8c168a2742f8e5d6a2c6e5d4b55c29f063",
   "counts": {
     "total": 291,
@@ -13870,6 +13870,7 @@
         "packages/coding-agent/test/litellm-login-flow.test.ts",
         "packages/coding-agent/test/litellm-login-transaction.test.ts",
         "packages/coding-agent/test/loader-bundled-extensions.test.ts",
+        "packages/coding-agent/test/local-identity.test.ts",
         "packages/coding-agent/test/login-model.test.ts",
         "packages/coding-agent/test/manager-wait-diagnostics.test.ts",
         "packages/coding-agent/test/manager-waits.test.ts",

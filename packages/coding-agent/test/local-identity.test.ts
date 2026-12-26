@@ -475,3 +475,23 @@ test("cold lookups serve an empty profile before a store has been created", asyn
 		expect((await person.status()).status).toBe("missing");
 	});
 });
+
+test("compound identity fields and named tool requests bypass the utility classifier", async () => {
+	await fixture(async ({ session, answers }) => {
+		const requests: Context[] = [];
+		session.agent.streamFn = (selected, context) => {
+			requests.push(context);
+			return reply(selected, "ORDINARY");
+		};
+		for (const question of [
+			"What is my name and email?",
+			"Could you invoke person_profile to find my email?",
+			"Could you use bash to display my shell?",
+		]) {
+			expect(identityShortlist(question)).toEqual([]);
+			await session.prompt(question);
+		}
+		expect(requests).toHaveLength(3);
+		expect(answers).toEqual([]);
+	});
+});

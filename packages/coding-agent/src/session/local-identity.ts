@@ -138,10 +138,10 @@ export function identityShortlist(question: string): Field[] {
 	if (!isLiteralIdentityRequest(question)) return [];
 	const text = normalize(question);
 	if (
-		/\bxcsh:\/\/|[?;]|\b(?:and|then) (?:then |also )?(?:who|what|where|how|which|list|show|open|read|run|use|call|create|delete|update|inspect|check|explain|write|summarize)\b/.test(
+		/\bxcsh:\/\/|[?;]|\b(?:and|then)\b/.test(text) ||
+		/\b(?:use|call|run|invoke|execute)\b.{0,40}\b(?:tool|read|bash|python|person_profile|machine_profile|xcsh_api)\b/.test(
 			text,
-		) ||
-		/\b(?:use|call|run|invoke|execute)\b.{0,40}\btool\b/.test(text)
+		)
 	)
 		return [];
 	if (
