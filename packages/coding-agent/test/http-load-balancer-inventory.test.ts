@@ -21,6 +21,7 @@ import {
 	mayClassifyInventory,
 	newInventoryQuery,
 	prepareInventoryAction,
+	routineHttpInventoryParaphrase,
 } from "../src/services/http-load-balancer-intent";
 import {
 	INVENTORY_TRANSCRIPT,
@@ -484,6 +485,21 @@ it("only prepares inventory analysis when the request grounds its purpose and fi
 	const assessment = "Please assess routing for the HTTP load balancers in namespace demo.";
 	expect(classify(assessment, "certificates")).toMatchObject({ kind: "clarify" });
 	expect(classify(assessment)).toMatchObject({ kind: "analysis", focus: "routing" });
+});
+
+it("keeps explicit tools and compound commands on the agent path", () => {
+	const prompts = [
+		"Inspect the current context using xcsh_context with action=status.\n" +
+			"Run a shell command and use xcsh_api to list the HTTP load balancers.",
+		"Which HTTP load balancers are configured? Use the XC API tool.",
+		"List HTTP load balancers using \x60xcsh_api\x60.",
+		"Inspect the HTTP load balancers after running this command:\n\x60\x60\x60bash\nprintf ready\n\x60\x60\x60",
+	];
+	for (const prompt of prompts) {
+		expect(mayClassifyInventory(prompt)).toBe(false);
+		expect(routineHttpInventoryParaphrase(prompt)).toBe(false);
+	}
+	expect(routineHttpInventoryParaphrase("Inspect the HTTP load balancers in the current namespace.")).toBe(true);
 });
 
 it("validates classifier scope, filters, columns, and named drill-down before any read", () => {
