@@ -1,4 +1,5 @@
 import type { PreparedAnalysis } from "@f5-sales-demo/pi-agent-core";
+import { consoleInventoryRoute, isOriginPoolRoute } from "../services/console-inventory";
 import { DEFAULT_INVENTORY_COLUMNS, inventoryFieldLabel, inventoryRecord } from "../services/http-load-balancer-fields";
 import type { InventoryAction } from "../services/http-load-balancer-intent";
 import {
@@ -48,7 +49,36 @@ export function findInventoryCard(branch: readonly SessionEntry[], scope: string
 	}
 }
 
-export function inventoryMessage(content: string, details: InventoryCard | { failed?: boolean }): CustomMessage {
+export function findOriginPoolRoute(branch: readonly SessionEntry[], status: ContextStatus | undefined) {
+	const scope = inventoryScope(status);
+	if (!scope) return;
+	for (let index = branch.length - 1; index >= 0; index--) {
+		const entry = branch[index]!;
+		if (entry.type !== "custom_message" || entry.customType !== INVENTORY_TRANSCRIPT) continue;
+		const card = inventoryCard(entry.details);
+		const routeId = card?.query.routeId;
+		if (
+			!card ||
+			card.state ||
+			(card.incomplete && !card.rows.length) ||
+			card.view === "details" ||
+			!routeId ||
+			!isOriginPoolRoute(consoleInventoryRoute(routeId))
+		)
+			continue;
+		try {
+			const binding = JSON.parse(card.scope);
+			if (Array.isArray(binding) && binding[1] === status?.activeContextRestoreIdentity) return routeId;
+		} catch {
+			// Older cards may have no reusable scope binding.
+		}
+	}
+}
+
+export function inventoryMessage(
+	content: string,
+	details: InventoryCard | { failed?: boolean; presentation?: "markdown"; consoleLinks?: string[] },
+): CustomMessage {
 	return {
 		role: "custom",
 		customType: INVENTORY_TRANSCRIPT,
@@ -60,6 +90,28 @@ export function inventoryMessage(content: string, details: InventoryCard | { fai
 	};
 }
 
+export function inventoryMarkdownMessage(content: string, links?: ReadonlySet<string>): CustomMessage {
+	return inventoryMessage(content, {
+		presentation: "markdown",
+		...(links?.size && { consoleLinks: [...links] }),
+	});
+}
+
+export function inventoryMarkdownConsoleLinks(value: unknown): ReadonlySet<string> {
+	const details = inventoryRecord(value);
+	const links = details?.presentation === "markdown" ? details.consoleLinks : undefined;
+	const consoleUrl =
+		/^https:\/\/[a-z0-9-]+\.console\.ves\.volterra\.io(?:\/managed_tenant\/[a-z0-9-]+)?\/web\/[a-z0-9_/%():=;.,-]+$/i;
+	return new Set(Array.isArray(links) ? links.filter(link => typeof link === "string" && consoleUrl.test(link)) : []);
+}
+
+export function isInventoryMarkdown(value: unknown, content: string): boolean {
+	return (
+		inventoryRecord(value)?.presentation === "markdown" ||
+		// Local Status documents written before the presentation marker.
+		/^## Health Check · [a-z][a-z0-9-]*\n\n/u.test(content)
+	);
+}
 export const inventoryReadFailed = (message: CustomMessage) => {
 	const details = inventoryRecord(message.details);
 	return details?.failed === true || ["failed", "denied", "missing-scope"].includes(String(details?.state));

@@ -3,10 +3,15 @@ import {
 	consoleInventoryColumns,
 	consoleInventoryRoute,
 	consoleInventoryRoutes,
+	inventoryQueryForOptions,
 	inventoryRouteLabel,
+	isHealthCheckRoute,
+	isOriginPoolRoute,
+	newConsoleInventoryQuery,
 	parseInventoryRouteSelection,
 } from "./console-inventory";
-import type { InventoryCard, InventoryQuery } from "./http-load-balancer-inventory";
+import { HEALTH_CHECK_DEFAULT_ROUTE } from "./health-check-inventory";
+import { type InventoryCard, type InventoryQuery, isInventoryObjectName } from "./http-load-balancer-inventory";
 
 import {
 	allInventoryNamespaces,
@@ -15,6 +20,7 @@ import {
 	requestsAllInventoryNamespaces,
 	selectedInventoryNamespace,
 } from "./inventory-namespace-intent";
+import { originPoolIntent } from "./origin-pool-intent";
 
 type LocalIntent =
 	| {
@@ -24,6 +30,8 @@ type LocalIntent =
 			namespaceScope: InventoryNamespaceScope;
 			object?: string;
 	  }
+	| { kind: "origin-pool"; query: InventoryQuery }
+	| { kind: "query"; query: InventoryQuery }
 	| { kind: "update"; query: InventoryQuery; cardId: string }
 	| { kind: "details"; card: InventoryCard }
 	| { kind: "clarify"; message: string };
@@ -38,7 +46,10 @@ function followUp(text: string, card: InventoryCard): LocalIntent | undefined {
 		cardId: card.id,
 	});
 	if (/^(?:(?:show|open)(?: me)? (?:the )?)?(?:details|full values)$/i.test(text)) return { kind: "details", card };
-	if (/^(?:clear|reset|remove)(?: all)? (?:the )?filters$/i.test(text)) return update({ filters: {} });
+	if (/^(?:clear|reset|remove)(?: all)? (?:the )?filters$/i.test(text))
+		return update({
+			filters: query.originPoolRelationship?.kind === "reverse" ? { exactName: query.filters.exactName } : {},
+		});
 	const named =
 		/^(?:(?:show (?:the )?)?details (?:for|of)|(?:filter(?: by)? name(?: contains)?|names containing))\s+["']?([\w.@ -]{1,253}?)["']?$/i.exec(
 			text,
@@ -46,19 +57,28 @@ function followUp(text: string, card: InventoryCard): LocalIntent | undefined {
 	if (named) {
 		const exact = /details/i.test(text.split(/\s+(?:of|for)\s+/i)[0]!);
 		return update({
-			filters: exact ? { exactName: named[1] } : { name: named[1] },
-			...(exact && { columns: consoleInventoryColumns(route).map(column => column.id) }),
+			filters: exact
+				? { exactName: named[1] }
+				: {
+						name: named[1],
+						...(query.originPoolRelationship?.kind === "reverse" && { exactName: query.filters.exactName }),
+					},
+			...(exact && {
+				columns: consoleInventoryColumns(route, query.originPoolRelationship).map(column => column.id),
+				customColumns: false,
+			}),
 		});
 	}
 	const columns = /^(?:show (?:only )?|(?:set|use|show)(?: the)? columns(?: to|:)? )(.+?)(?: columns)?$/i.exec(text);
 	if (columns) {
 		const requested = columns[1]!.split(/\s*,\s*|\s+and\s+/i);
-		const fields = consoleInventoryColumns(route);
+		const fields = consoleInventoryColumns(route, query.originPoolRelationship);
 		const ids = requested.map(
 			value =>
 				fields.find(field => [field.id, field.label].some(label => normalize(label) === normalize(value)))?.id,
 		);
-		if (ids.every((id): id is string => id !== undefined)) return update({ columns: [...new Set(ids)] });
+		if (ids.every((id): id is string => id !== undefined))
+			return update({ columns: [...new Set(ids)], customColumns: true });
 		if (/\bcolumns?\b/i.test(text))
 			return {
 				kind: "clarify",
@@ -67,20 +87,26 @@ function followUp(text: string, card: InventoryCard): LocalIntent | undefined {
 	}
 }
 
-export function consoleInventoryIntent(question: string, prior?: InventoryCard): LocalIntent | undefined {
+export function consoleInventoryIntent(
+	question: string,
+	prior?: InventoryCard,
+	originPoolRoute?: string,
+): LocalIntent | undefined {
 	const text = question
 		.trim()
 		.replace(/[?.!]$/, "")
 		.trimEnd()
-		.replace(/^please\s+/i, "");
+		.replace(/^please\s+/i, "")
+		.replace(
+			/^(?:could|would|can) you (?:please )?(?:show|list|display|fetch|retrieve|pull up|bring up|get|find|view)(?: me)?\s+(?=(?:(?:all|every|the|my)\s+)*health[ -]?checks\s+(?:with names? containing|where (?:the )?name contains)\s+)/i,
+			"show ",
+		);
 	if (/^\/inventory\s+--route(?:\s|$)/.test(text)) {
 		const selected = parseInventoryRouteSelection(text.replace(/^\/inventory\s+/, ""));
 		return selected
 			? {
-					kind: "list",
-					routeId: selected.route.id,
-					namespace: selected.namespace,
-					namespaceScope: selected.namespace ? "explicit" : "selected",
+					kind: isOriginPoolRoute(selected.route) ? "origin-pool" : "query",
+					query: inventoryQueryForOptions(selected.route, selected),
 				}
 			: {
 					kind: "clarify",
@@ -97,8 +123,12 @@ export function consoleInventoryIntent(question: string, prior?: InventoryCard):
 		const intent = followUp(text, prior);
 		if (intent) return intent;
 	}
+	const origin = originPoolIntent(text, originPoolRoute);
+	if (origin) return origin;
 	const request =
-		/^(?:show(?: me)?|list|display|give me (?:a list of)|what are)\s+(?:(?:all|every|the|my)\s+)*(.*)$/i.exec(text);
+		/^(?:show(?: me)?|list|display|view|get|give me (?:a list of)|what (?:are|is))\s+(?:(?:all|every|the|my)\s+)*(.*)$/i.exec(
+			text,
+		);
 	const detail =
 		/^(?:(?:show|display)(?: me)? (?:the )?details (?:for|of)|get|inspect|describe)\s+(?:the )?(.+?)\s+named\s+["']?([a-z0-9][a-z0-9_.-]{0,62})["']?(\s+.*)?$/i.exec(
 			text,
@@ -122,7 +152,77 @@ export function consoleInventoryIntent(question: string, prior?: InventoryCard):
 	const selected = selectedInventoryNamespace.test(subject);
 	if (namespace) subject = subject.slice(0, namespace.index) + subject.slice(namespace.index + namespace[0].length);
 	subject = subject.replace(allInventoryNamespaces, "").replace(selectedInventoryNamespace, "");
-	const terms = normalize(subject.replace(/\s+please$/i, ""));
+	const localStatus =
+		/^(?:(?:local status|site status|site conditions) (?:for|of) (?:the )?health[ -]?check\s+(?:(?:named|called)\s+)?["'`]?([a-z0-9.-]+)["'`]?|health[ -]?check\s+["'`]?([a-z0-9.-]+)["'`]?\s+(?:local status|site status|site conditions))(?:\s+(?:at|for|on|in)\s+(?:site\s+)?["'`]?([a-z0-9.-]+)["'`]?)?$/i.exec(
+			subject.trim(),
+		);
+	const followUpSite = /^local status\s+(?:at|for|on|in)\s+(?:site\s+)?["'`]?([a-z0-9.-]+)["'`]?$/i.exec(
+		subject.trim(),
+	)?.[1];
+	const priorRoute = prior?.query.routeId ? consoleInventoryRoute(prior.query.routeId) : undefined;
+	const priorCheck = isHealthCheckRoute(priorRoute) ? prior?.query.filters.exactName : undefined;
+	const healthRoute =
+		isHealthCheckRoute(priorRoute) && priorRoute?.scope.kind === "namespace"
+			? priorRoute
+			: consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
+	const statusCheck = localStatus?.[1] ?? localStatus?.[2] ?? (followUpSite ? priorCheck : undefined);
+	if (followUpSite && !isInventoryObjectName(statusCheck))
+		return { kind: "clarify", message: "Name one Health Check for Local Status." };
+	if (isInventoryObjectName(statusCheck)) {
+		const site = localStatus?.[3] ?? followUpSite;
+		if (!isInventoryObjectName(site))
+			return {
+				kind: "clarify",
+				message:
+					"Give a site name for an exact Local Status report. The Health Check sidebar summarizes reporting sites.",
+			};
+		if (all || (namespace && selected))
+			return { kind: "clarify", message: "Local Status requires one Health Check namespace." };
+		const requestedNamespace =
+			namespace?.[1]?.toLowerCase() ??
+			(!selected && statusCheck === priorCheck ? prior?.query.namespace : undefined);
+		return {
+			kind: "query",
+			query: {
+				...newConsoleInventoryQuery(healthRoute, requestedNamespace),
+				namespaceScope: requestedNamespace ? "explicit" : "selected",
+				filters: { exactName: statusCheck },
+				healthCheckSite: site,
+			},
+		};
+	}
+	const healthCheckName = /^health[ -]?check\s+(?:(?:named|called)\s+)?["'`]?([a-z0-9.-]+)["'`]?$/i.exec(
+		subject.trim(),
+	)?.[1];
+	if (isInventoryObjectName(healthCheckName)) {
+		if ((all && (namespace || selected)) || (namespace && selected))
+			return { kind: "clarify", message: "Choose one namespace or request all namespaces." };
+		return {
+			kind: "query",
+			query: {
+				...newConsoleInventoryQuery(healthRoute, namespace?.[1]?.toLowerCase()),
+				namespaceScope: all ? "all" : namespace ? "explicit" : "selected",
+				filters: { exactName: healthCheckName },
+			},
+		};
+	}
+	const healthFilter =
+		/^health[ -]?checks\s+(?:with names? containing|where (?:the )?name contains)\s+["'`]?([a-z0-9_.@-]+)["'`]?$/i.exec(
+			subject.trim(),
+		)?.[1];
+	if (healthFilter) {
+		if ((all && (namespace || selected)) || (namespace && selected))
+			return { kind: "clarify", message: "Choose one namespace or request all namespaces." };
+		return {
+			kind: "query",
+			query: {
+				...newConsoleInventoryQuery(healthRoute, namespace?.[1]?.toLowerCase()),
+				namespaceScope: all ? "all" : namespace ? "explicit" : "selected",
+				filters: { name: healthFilter },
+			},
+		};
+	}
+	const terms = normalize(subject.replace(/\s+please$/i, "")).replace(/^health\s?checks?$/, "health checks");
 	if (!terms) return;
 	const candidates = consoleInventoryRoutes().filter(route => {
 		const workspace = [route.workspace, route.breadcrumbs[0]].filter(Boolean).map(value => normalize(value!));
@@ -161,7 +261,13 @@ export function consoleInventoryIntent(question: string, prior?: InventoryCard):
 					route.scope.kind === "namespace",
 			)
 		: undefined;
-	const match = matches.length === 1 ? matches[0] : defaultHttp;
+	const unqualifiedHealthChecks = /^(?:health checks?|healthchecks?)$/.test(terms);
+	const match =
+		matches.length === 1
+			? matches[0]
+			: (matches.find(route => route.id === prior?.query.routeId) ??
+				(unqualifiedHealthChecks ? matches.find(route => route.id === HEALTH_CHECK_DEFAULT_ROUTE) : undefined) ??
+				defaultHttp);
 	if (match && detail && all) return { kind: "clarify", message: "Give one namespace for this Console object." };
 	if (match)
 		return {

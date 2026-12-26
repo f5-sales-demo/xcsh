@@ -1,0 +1,129 @@
+import { apiFields } from "../tools/xcsh-api-presentation";
+import {
+	type InventorySubject,
+	inventoryTenantMatches,
+	type namedInventoryItem,
+	originPoolRoutes,
+	scopedInventoryCollection,
+} from "./console-inventory";
+import { healthCheckReference, objectList } from "./health-check-site-reports";
+import { isInventoryObjectName } from "./http-load-balancer-inventory";
+import { readInventoryDependencyNamespaces } from "./inventory-resource-dependencies";
+import type { XCSHApiClient } from "./xcsh-api-client";
+import { isNamespaceName } from "./xcsh-namespace";
+
+type Client = Pick<XCSHApiClient, "readOriginPoolChildCollection" | "readConsoleInventory" | "readNamespaceInventory">;
+type Check = NonNullable<ReturnType<typeof namedInventoryItem>>;
+type Scope = InventorySubject & { namespace: string };
+type ResourceKind = "origin_pools" | "clusters";
+type UsedBy = {
+	namespace: string;
+	name: string;
+	item: Record<string, unknown>;
+	spec: Record<string, unknown>;
+	owner?: Record<string, unknown>;
+};
+
+const sources = [
+	{ kind: "origin_pools", field: "healthcheck" },
+	{ kind: "clusters", field: "health_checks" },
+] as const;
+const originPoolRoute = originPoolRoutes.find(route => route.scope.kind === "namespace")!;
+const concurrency = 4;
+
+export function referencesHealthCheck(
+	ref: Record<string, unknown>,
+	check: Check,
+	scope: Scope,
+	sourceNamespace: string,
+) {
+	return (
+		(ref.kind == null || ref.kind === "healthcheck") &&
+		healthCheckReference(ref, { ...scope, namespace: sourceNamespace }) ===
+			(sourceNamespace === scope.namespace ? check.name : scope.namespace + "/" + check.name) &&
+		(!ref.uid || ref.uid === check.systemMetadata?.uid)
+	);
+}
+
+export async function readHealthCheckUsage(
+	client: Client,
+	check: Check,
+	scope: Scope,
+	checkCurrent: () => void,
+	signal: AbortSignal,
+) {
+	const deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
+	const available = () => {
+		checkCurrent();
+		signal.throwIfAborted();
+	};
+	const { namespaces, incomplete: unverifiedScope } = await readInventoryDependencyNamespaces(
+		client,
+		scope,
+		() =>
+			objectList(check.item.referring_objects).flatMap(ref =>
+				(ref.kind === "cluster" || ref.kind === "origin_pool") &&
+				typeof ref.namespace === "string" &&
+				isNamespaceName(ref.namespace) &&
+				inventoryTenantMatches(scope, ref.tenant)
+					? [ref.namespace]
+					: [],
+			),
+		checkCurrent,
+		signal,
+		deadline,
+	);
+	const jobs = namespaces.flatMap(namespace => sources.map(source => ({ namespace, ...source })));
+	const resources: Record<ResourceKind, UsedBy[]> = { origin_pools: [], clusters: [] };
+	const incomplete: Record<ResourceKind, boolean> = { origin_pools: unverifiedScope, clusters: unverifiedScope };
+	let offset = 0;
+	for (; offset < jobs.length && !deadline.aborted; offset += concurrency) {
+		available();
+		const batch = jobs.slice(offset, offset + concurrency);
+		const outcomes = await Promise.allSettled(
+			batch.map(async ({ namespace, kind, field }) => {
+				const response = await (kind === "origin_pools"
+					? client.readConsoleInventory(originPoolRoute.id, namespace, deadline, { spec: true })
+					: client.readOriginPoolChildCollection("clusters", namespace, undefined, deadline, { spec: true }));
+				const result = scopedInventoryCollection(response, { ...scope, namespace }, deadline, value => {
+					const item = apiFields(value);
+					const reported = item?.namespace ?? apiFields(item?.metadata)?.namespace;
+					// The list can contain shared objects outside the requested namespace.
+					return reported == null || reported === namespace;
+				});
+				let partial = result.incomplete;
+				const matches = result.verified.flatMap(({ item, name, metadata, systemMetadata }) => {
+					const spec = apiFields(item.get_spec);
+					if (!spec) {
+						partial = true;
+						return [];
+					}
+					const refs = spec[field];
+					if (refs != null && !Array.isArray(refs)) partial = true;
+					if (!objectList(refs).some(ref => referencesHealthCheck(ref, check, scope, namespace))) return [];
+					if (!isInventoryObjectName(name) || (item.namespace ?? metadata?.namespace) !== namespace) {
+						partial = true;
+						return [];
+					}
+					return [
+						{ namespace, name, item, spec, owner: apiFields(item.owner_view ?? systemMetadata?.owner_view) },
+					];
+				});
+				return { matches, partial };
+			}),
+		);
+		available();
+		for (const [index, outcome] of outcomes.entries()) {
+			const { kind } = batch[index]!;
+			if (outcome.status === "rejected") incomplete[kind] = true;
+			else {
+				incomplete[kind] ||= outcome.value.partial;
+				resources[kind].push(...outcome.value.matches);
+			}
+		}
+	}
+	for (const { kind } of jobs.slice(offset)) incomplete[kind] = true;
+	return { resources, incomplete, namespaces };
+}
+
+export type HealthCheckUsage = Awaited<ReturnType<typeof readHealthCheckUsage>>;

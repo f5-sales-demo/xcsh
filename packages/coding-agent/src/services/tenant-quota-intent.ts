@@ -9,7 +9,8 @@ const needInventory = "Provide an exact object kind and one namespace for the in
 const counterOnly = /\b(?:counters?|quotas?) only\b|\b(?:only|just) (?:the )?(?:quotas?|counters?)\b/;
 const historical =
 	/\b(?:captured|previous|earlier|above|saved) (?:quota )?(?:report|evidence|results?|snapshot|counters?)\b|\b(?:without (?:a |another )?(?:read|refresh)|(?:do not|don't) (?:make another read|read again|refresh))\b/;
-const documentationTerms = /\b(?:documentation|docs|examples?|syntax|what does \w+ mean|how to configure)\b/;
+const documentationTerms =
+	/\b(?:documentation|docs|examples?|syntax|what does [^.?!]+?\s+(?:mean|describe|represent)|how to configure)\b/;
 const toolOptOut = /\b(?:no tools?|(?:do not|dont|never) (?:use|call|invoke) (?:any |the )?tools?)\b/;
 const mutationClause =
 	/^(?:please )?(?:actually |also )?(?:make|create|add|provision|deploy|delete|remove|update|write|run|apply)\b/;
@@ -452,7 +453,7 @@ function expandedQuotaSelection(
 		return { query: { category, ...(compare ? { verifyLimits: true } : {}) } };
 }
 
-function quotaAdmissionSignal(question: string): boolean {
+export function quotaAdmissionSignal(question: string): boolean {
 	const text = quotaText(question);
 	return (
 		/\b(?:quotas?|headroom|throttl\w*|api (?:rate|limits?)|rate and burst|remaining .* slots?)\b/.test(text) ||

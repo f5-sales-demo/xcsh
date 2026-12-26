@@ -42,6 +42,12 @@ test("combines categories, quantities, and explicitly scoped inventory", () => {
 	});
 });
 
+test("leaves inventory field definitions for documentation routing", () => {
+	const question = "What does inventory dns_info describe?";
+	expect(resolveTenantQuotaIntent(question, undefined, undefined)).toBeUndefined();
+	expect(quotaClassification(question, [], undefined)).toBeUndefined();
+});
+
 test("keeps API rate limits at category scope inside a compound turn", () => {
 	expect(
 		resolveTenantQuotaIntent(

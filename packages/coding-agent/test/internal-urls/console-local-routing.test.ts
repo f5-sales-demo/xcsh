@@ -56,7 +56,7 @@ test("development replay distinguishes catalog links, facts and live reads", () 
 	expect(consoleQuestion("Console link for Origin Pools in namespace demo in namespace staging")).toHaveProperty(
 		"message",
 	);
-	expect(consoleInventoryIntent("List origin pools")).toHaveProperty("kind", "clarify");
+	expect(consoleInventoryIntent("List origin pools")).toHaveProperty("kind", "origin-pool");
 	expect(
 		consoleInventoryIntent("Describe origin pools in Web App & API Protection named iris in namespace demo"),
 	).toMatchObject({

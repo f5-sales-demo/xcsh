@@ -171,6 +171,50 @@ test("renders bounded file errors and discards closed or cross-tenant loads", as
 	}
 });
 
+test("reuses bound resource tabs and keeps incomplete report rows separate", () => {
+	const { reader, frame, switchOwner } = setup("/unused", () => {
+		throw new Error("A resource placeholder must not read artifacts");
+	});
+	const target = {
+		kind: "resource" as const,
+		context: "bound-context",
+		tenant: "example-corp",
+		resourceType: "/api/config/namespaces/{namespace}/origin_pools",
+		resourceLabel: "Origin Pools",
+		namespace: "example-a",
+		name: "shared",
+		report: "first",
+		row: 0,
+	};
+	const tabs = () => Bun.stripANSI(frame(140)).split("\n")[0]!;
+	const placeholder = "Resource details will appear here.";
+	reader.openResource(target);
+	expect(reader.focused).toBeTrue();
+	expect(frame()).toContain(placeholder);
+	reader.openResource({ ...target, report: "second", row: 4 });
+	expect(tabs().match(/shared/g)).toHaveLength(1);
+	reader.openResource({ ...target, namespace: "example-b" });
+	expect(tabs()).toContain("shared · example-a");
+	expect(tabs()).toContain("shared · example-b");
+	reader.openResource(target);
+	reader.action("app.artifacts.close");
+	expect(tabs()).toContain("shared");
+	expect(tabs()).not.toContain("example-a");
+	reader.openResource({ ...target, namespace: undefined });
+	reader.openResource({ ...target, namespace: undefined, report: "second" });
+	expect(frame(88)).toContain(placeholder);
+	reader.action("app.artifacts.close");
+	reader.action("app.artifacts.close");
+	expect(reader.available()).toBeTrue();
+	expect(frame()).toContain(placeholder);
+	reader.action("app.artifacts.hide");
+	expect(reader.width(88)).toBe(0);
+	reader.action("app.artifacts.focus");
+	expect(reader.width(88)).toBe(88);
+	switchOwner();
+	expect(reader.available()).toBeFalse();
+});
+
 test("pages hidden tabs and independently closes tabs and hides the reader from its header", () => {
 	const { reader, frame } = setup("/unused");
 	for (const name of ["one", "two", "three", "four", "five", "six"]) reader.openPreview(name, name, async () => name);
@@ -216,4 +260,245 @@ test("pages hidden tabs and independently closes tabs and hides the reader from 
 	expect(header()).toContain("four");
 	mouse(64, 0);
 	expect(header()).toContain("three");
+});
+
+test("renders a live resource report as one document and dismisses it on a context change", async () => {
+	let binding = "fixture-context";
+	let reads = 0;
+	let terminalConsoleLinks = false;
+	const endpointUrl = "https://example.console.ves.volterra.io/web/endpoints(overlay:object-editor;name=endpoint)";
+	const opened: string[] = [];
+	const reviewed: string[] = [];
+	const scopeOwner = {};
+	const reader = new ArtifactReader({
+		scope: () => ({ owner: scopeOwner, id: "fixture", cwd: tmpdir() }),
+		resourceScope: () => binding,
+		supportsResource: () => true,
+		readResource: async () => {
+			reads++;
+			return {
+				markdown: `## Child objects\n\n### Endpoints\n\n|  |  |\n| --- | --- |\n| Endpoint | [example-endpoint](<${endpointUrl}>) |\n| Port | 443 |\n| Algorithm | Round robin |\n\n| Clusters |\n| --- |\n| [unverified](https://example.org/unverified) |`,
+				consoleLinks: new Set([endpointUrl]),
+			};
+		},
+		readArtifact: async () => undefined,
+		openWeb: url => reviewed.push(url),
+		openConsole: url => opened.push(url),
+		terminalConsoleLinks: () => terminalConsoleLinks,
+		openDesktop: () => {},
+		showImages: () => false,
+		focus: value => {
+			reader.focused = value;
+		},
+		copyOnRelease: false,
+		copy: async () => ({ ok: true, delivery: "copied" }),
+		requestRender: () => {},
+	});
+	const paint = (width: number) => Bun.stripANSI(reader.render(reader.width(width), 26).join("\n"));
+	expect(reader.width(150)).toBe(0);
+	const target = {
+		kind: "resource" as const,
+		context: binding,
+		tenant: "example-tenant",
+		namespace: "example-app",
+		name: "example-pool",
+		resourceType: "origin_pools",
+		resourceLabel: "Origin Pools",
+		report: "fixture",
+		row: 0,
+	};
+	reader.openResource(target);
+	await Bun.sleep(0);
+	for (const width of [150, 88]) {
+		const frame = paint(width);
+		expect(frame).toContain("Child objects");
+		expect(frame).toContain("Endpoints");
+		expect(frame).toContain("Clusters");
+		expect(frame).toContain("443");
+		expect(frame).toContain("Round robin");
+		expect(frame).toMatch(/┌[─┬]+┐ *\n│ Endpoint /u);
+		expect(frame).toMatch(/┌─+┐ *\n│ Clusters /u);
+	}
+	const position = (label: string) => {
+		const lines = paint(150).split("\n");
+		const row = lines.findIndex(line => line.includes(label));
+		expect(row).toBeGreaterThan(0);
+		const line = lines[row]!;
+		const col = visibleWidth(line.slice(0, line.indexOf(label)));
+		return { row, col };
+	};
+	const { row, col } = position("example-endpoint");
+	const render = () => reader.render(reader.width(150), 26).join("\n");
+	const beforeHover = render();
+	reader.routeMouse(parseSgrMouse(`\x1b[<35;${col + 1};${row + 1}M`)!, row, col);
+	const hovered = render();
+	expect(hovered).not.toBe(beforeHover);
+	expect(Bun.stripANSI(hovered)).toBe(Bun.stripANSI(beforeHover));
+
+	const click = (label: string) => {
+		const { row, col } = position(label);
+		for (const suffix of ["M", "m"])
+			reader.routeMouse(parseSgrMouse(`\x1b[<0;${col + 1};${row + 1}${suffix}`)!, row, col);
+	};
+	click("example-endpoint");
+	click("unverified");
+	expect(opened).toEqual([endpointUrl]);
+	reader.handleInput("\t");
+	expect(paint(150)).not.toContain("https://example.console.ves.volterra.io");
+	reader.handleInput("\r");
+	reader.handleInput("\t");
+	reader.handleInput("\r");
+	expect(opened).toEqual([endpointUrl, endpointUrl, endpointUrl]);
+	expect(reviewed).toEqual([]);
+	reader.openResource(target);
+	expect(reads).toBe(1);
+	binding = "other-context";
+	expect(reader.open(endpointUrl, target)).toBeFalse();
+	expect(opened).toHaveLength(3);
+	expect(reader.width(150)).toBe(0);
+	expect(reader.available()).toBeFalse();
+
+	terminalConsoleLinks = true;
+	reader.openResource({ ...target, context: binding });
+	await Bun.sleep(0);
+	const terminalFrame = render();
+	expect(terminalFrame).toContain(`\x1b]8;;${endpointUrl}\x07`);
+	expect(terminalFrame).not.toContain("\x1b]8;;https://example.org/unverified");
+	expect(Bun.stripANSI(terminalFrame)).not.toContain(endpointUrl);
+	click("example-endpoint");
+	reader.handleInput("\t");
+	reader.handleInput("\r");
+	expect(opened).toHaveLength(3);
+});
+test("renders Local Status immediately in the health check resource tab", async () => {
+	const owner = {};
+	const resources: string[] = [];
+	const reader = new ArtifactReader({
+		scope: () => ({ owner, id: "fixture", cwd: tmpdir() }),
+		resourceScope: () => "fixture",
+		supportsResource: () => true,
+		readArtifact: async () => undefined,
+		readResource: async target => {
+			resources.push(target.name);
+			return { markdown: "## demo/ready\n\n### Local Status\n\nValidation Success" };
+		},
+		openWeb: () => {
+			throw new Error("Local Status is part of the resource document");
+		},
+		openDesktop: () => {},
+		showImages: () => false,
+		focus: focused => {
+			reader.focused = focused;
+		},
+		copyOnRelease: false,
+		copy: async () => ({ ok: false, error: "fixture" }),
+		requestRender: () => {},
+	});
+	reader.openResource({
+		kind: "resource",
+		name: "ready",
+		resourceType: "healthchecks",
+		context: "fixture",
+		resourceLabel: "Health Checks",
+		report: "fixture",
+		row: 0,
+	});
+	await Bun.sleep(0);
+	const frame = () => Bun.stripANSI(reader.render(reader.width(150), 20).join("\n"));
+	expect(resources).toEqual(["ready"]);
+	expect(frame()).toContain("Local Status");
+	expect(frame()).toContain("Validation Success");
+	expect(frame()).not.toMatch(/Show Local Status|Change site/);
+});
+
+test("adds a Summary to the resource report, preserves the reading position, and cancels on close", async () => {
+	const owner = {};
+	let resourceScope = "fixture";
+	let pending = Promise.withResolvers<string>();
+	let analysisSignal: AbortSignal | undefined;
+	const reader = new ArtifactReader({
+		scope: () => ({ owner, id: "fixture", cwd: tmpdir() }),
+		resourceScope: () => resourceScope,
+		supportsResource: () => true,
+		readArtifact: async () => undefined,
+		readResource: async () => ({
+			markdown:
+				"## demo/ready\n\n### Local Status\n\nValidation Success\n\n" +
+				"Fixture condition\n\n".repeat(24) +
+				"Last site condition",
+			analyze: signal => {
+				analysisSignal = signal;
+				return pending.promise;
+			},
+		}),
+		openWeb: () => {},
+		openDesktop: () => {},
+		showImages: () => false,
+		focus: focused => {
+			reader.focused = focused;
+		},
+		copyOnRelease: false,
+		copy: async () => ({ ok: false, error: "fixture" }),
+		requestRender: () => {},
+	});
+	const target = {
+		kind: "resource",
+		name: "ready",
+		resourceType: "healthchecks",
+		namespace: "demo",
+		context: "fixture",
+		tenant: "demo-tenant",
+		resourceLabel: "Health Checks",
+		report: "fixture",
+		row: 0,
+	} as const;
+	const frame = () => Bun.stripANSI(reader.render(reader.width(180), 20).join("\n"));
+	reader.openResource(target);
+	await Bun.sleep(0);
+	expect(analysisSignal).toBeDefined();
+	const loading = frame();
+	expect(loading.split("\n")[0]).not.toContain("Summary");
+	expect(loading).toContain("Summary");
+	expect(loading).toContain("Generating summary");
+	expect(loading).toContain("Validation Success");
+	reader.handleInput("\x1b[F");
+	const end = frame();
+	expect(end).toContain("Last site condition");
+	pending.resolve("45 reporting sites passed.\n\nThe Local Status coverage is partial.");
+	await Bun.sleep(0);
+	expect(frame()).toBe(end);
+	reader.handleInput("\x1b[H");
+	const complete = frame();
+	expect(complete).toContain("45 reporting sites passed.");
+	expect(complete).toContain("Validation Success");
+
+	reader.action("app.artifacts.close");
+	pending = Promise.withResolvers<string>();
+	reader.openResource(target);
+	await Bun.sleep(0);
+	pending.reject(new Error("Analysis failed"));
+	await Bun.sleep(0);
+	expect(frame()).toContain("Summary is unavailable");
+	expect(frame()).toContain("Validation Success");
+
+	reader.action("app.artifacts.close");
+	pending = Promise.withResolvers<string>();
+	reader.openResource(target);
+	await Bun.sleep(0);
+	reader.action("app.artifacts.close");
+	expect(analysisSignal?.aborted).toBe(true);
+	pending.resolve("Late analysis result");
+	await Bun.sleep(0);
+	expect(reader.available()).toBe(false);
+
+	pending = Promise.withResolvers<string>();
+	reader.openResource(target);
+	await Bun.sleep(0);
+	expect(analysisSignal?.aborted).toBe(false);
+	resourceScope = "next-context";
+	expect(reader.available()).toBe(false);
+	expect(analysisSignal?.aborted).toBe(true);
+	pending.resolve("Previous context analysis");
+	await Bun.sleep(0);
+	expect(frame()).not.toContain("Previous context analysis");
 });

@@ -5,7 +5,13 @@ import {
 	inventoryRecord,
 	OPTIONAL_LIST_METADATA_COLUMNS,
 } from "./http-load-balancer-fields";
+import {
+	inventoryConfigurationRequested,
+	inventoryConfigurationSchema,
+	projectInventoryConfiguration,
+} from "./inventory-configuration";
 import type { InventoryNamespaceScope } from "./inventory-namespace-intent";
+import type { OriginPoolRelationship } from "./origin-pool-inventory";
 import { isNamespaceName } from "./xcsh-namespace";
 
 export const INVENTORY_TRANSCRIPT = "xcsh-inventory";
@@ -14,7 +20,19 @@ export interface InventoryQuery {
 	namespaceScope?: InventoryNamespaceScope;
 	routeId?: string;
 	columns: string[];
-	filters: { discovery?: boolean; dns?: string; name?: string; exactName?: string };
+	/** Explicit column selections bypass the default table presentation rules. */
+	customColumns?: boolean;
+	filters: {
+		discovery?: boolean;
+		dns?: string;
+		name?: string;
+		exactName?: string;
+		port?: number;
+		tls?: boolean;
+		enabled?: boolean;
+	};
+	originPoolRelationship?: OriginPoolRelationship;
+	healthCheckSite?: string;
 }
 
 export interface InventoryReceipt {
@@ -80,7 +98,7 @@ export function inventoryReadPath(namespace: string, options: InventoryReadOptio
 	if (options.name) return `${base}/${options.name}`;
 	const params = new URLSearchParams();
 	if (options.spec) params.append("report_fields", "get_spec");
-	else if (options.systemMetadata) params.append("report_fields", "system_metadata");
+	if (options.systemMetadata) params.append("report_fields", "system_metadata");
 	if (options.status) params.append("report_status_fields", "virtual_host_status");
 	return params.size ? `${base}?${params}` : base;
 }
@@ -136,10 +154,22 @@ export async function readHttpLoadBalancerInventory(
 	checkCurrent: () => void,
 	signal: AbortSignal,
 	record: (receipt: InventoryReceipt) => void,
-	options: { kind?: InventoryReceipt["kind"]; name?: string; tenant?: string; tenantId?: string } = {},
+	options: {
+		kind?: InventoryReceipt["kind"];
+		name?: string;
+		tenant?: string;
+		tenantId?: string;
+		secrets?: readonly string[];
+	} = {},
 ): Promise<InventoryResults> {
 	const { namespace, columns, filters } = query;
 	const kind = options.kind ?? "inventory";
+	const schema =
+		kind === "inventory" && inventoryConfigurationRequested(columns)
+			? inventoryConfigurationSchema(HTTP_LOAD_BALANCER_LIST_PATH)
+			: undefined;
+	const configuration = (object: Record<string, unknown>) =>
+		schema ? projectInventoryConfiguration(schema, object.spec, object.metadata, options.secrets ?? []) : undefined;
 	const allowedTenants = [options.tenant, options.tenantId].filter(Boolean);
 	const scopeMatches = (tenant: unknown) =>
 		!tenant || !allowedTenants.length || allowedTenants.includes(tenant as string);
@@ -186,8 +216,10 @@ export async function readHttpLoadBalancerInventory(
 	if (options.name) {
 		const body = await read({ name: options.name });
 		if (!identity(body, options.name)) throw new InventoryReadError("XC returned a different HTTP load balancer.");
+		const projected = configuration(body);
 		return {
 			rows: [columns.map(id => inventoryFieldValue(body, id))],
+			...(projected && { rowConfigurations: [projected] }),
 			matched: 1,
 			examined: 1,
 			unclassified: 0,
@@ -195,11 +227,14 @@ export async function readHttpLoadBalancerInventory(
 		};
 	}
 
-	const spec =
+	const needsSpec =
 		columns.some(id => id.startsWith("spec.")) || filters.dns !== undefined || filters.discovery !== undefined;
 	const status = columns.some(id => id.startsWith("status[]"));
 	const systemMetadata = columns.some(id => id.startsWith("system_metadata."));
-	const body = await read({ spec, status, systemMetadata });
+	const body = await read({ spec: needsSpec || !!schema, status, systemMetadata }).catch(error => {
+		if (!schema || needsSpec || !(error instanceof InventoryReadError)) throw error;
+		return read({ status, systemMetadata });
+	});
 	// Both null and [] are documented wire representations of empty repeated fields.
 	if (!Object.hasOwn(body, "items") || (body.items !== null && !Array.isArray(body.items)))
 		throw new InventoryReadError("XC returned an invalid HTTP load balancer collection.");
@@ -299,8 +334,10 @@ export async function readHttpLoadBalancerInventory(
 	);
 	checkCurrent();
 	signal.throwIfAborted();
+	const rowConfigurations = schema ? matched.map(name => configuration(resources.get(name)!) ?? null) : undefined;
 	return {
 		rows: matched.map(name => columns.map(id => inventoryFieldValue(resources.get(name), id))),
+		...(rowConfigurations?.some(Boolean) && { rowConfigurations }),
 		matched: matched.length,
 		examined: resources.size,
 		unclassified,

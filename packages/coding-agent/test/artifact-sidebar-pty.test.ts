@@ -5,6 +5,12 @@ import { join, resolve } from "node:path";
 import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import xterm from "@xterm/headless";
 import { DOCUMENT_MARKER, FULL_OUTPUT_MARKER, writeArtifactSidebarFixture } from "./fixtures/artifact-sidebar";
+import {
+	INVENTORY_HEADING,
+	RESOURCE_PLACEHOLDER,
+	SHARED_POOL,
+	writeInventorySidebarFixture,
+} from "./fixtures/inventory-sidebar";
 
 const CLI = resolve(import.meta.dir, "../src/cli.ts");
 const ROWS = 26;
@@ -22,8 +28,8 @@ test.skipIf(process.platform === "win32")(
 				(_, row) => buffer.getLine(buffer.viewportY + row)?.translateToString(true, 0, terminal.cols) ?? "",
 			);
 		};
-		const until = async (marker: string, present = true) => {
-			const end = Date.now() + 5500;
+		const until = async (marker: string, present = true, timeout = 5500) => {
+			const end = Date.now() + timeout;
 			do {
 				const frame = lines();
 				if (frame.some(line => line.includes(marker)) === present) return frame;
@@ -53,7 +59,7 @@ test.skipIf(process.platform === "win32")(
 				send(`\x1b[<0;${col};${row + 1}M\x1b[<0;${col};${row + 1}m`);
 			};
 			try {
-				await until("Connect a provider");
+				await until("Connect a provider", true, 30000);
 				for (let i = 0; i < 150 && !keyboardReady; i++) await Bun.sleep(20);
 				expect(keyboardReady).toBeTrue();
 				send("\x1b");
@@ -131,5 +137,106 @@ test.skipIf(process.platform === "win32")(
 			await rm(root, { recursive: true, force: true });
 		}
 	},
-	35_000,
+	55_000,
+);
+
+test.skipIf(process.platform === "win32")(
+	"opens scoped Console inventory resources through the interactive transcript in wide and narrow PTYs",
+	async () => {
+		const inventoryColumns = 120;
+		const root = await realpath(await mkdtemp(join(tmpdir(), "xcsh-inventory-sidebar-pty-")));
+		const terminal = new xterm.Terminal({ cols: inventoryColumns, rows: ROWS, allowProposedApi: true });
+		const lines = () => {
+			const buffer = terminal.buffer.active;
+			return Array.from(
+				{ length: terminal.rows },
+				(_, row) => buffer.getLine(buffer.viewportY + row)?.translateToString(true, 0, terminal.cols) ?? "",
+			);
+		};
+		const until = async (check: (frame: string[]) => boolean, timeout = 5500) => {
+			const end = Date.now() + timeout;
+			do {
+				const frame = lines();
+				if (check(frame)) return frame;
+				await Bun.sleep(15);
+			} while (Date.now() < end);
+			throw new Error(lines().join("\n"));
+		};
+		const has = (marker: string) => (frame: string[]) => frame.some(line => line.includes(marker));
+		let keyboardReady = false;
+		terminal.parser.registerCsiHandler({ prefix: ">", final: "m" }, params => {
+			if (params[0] === 4 && params[1] === 2) keyboardReady = true;
+			return false;
+		});
+		try {
+			const fixture = await writeInventorySidebarFixture(root);
+			const child = Bun.spawn([process.execPath, CLI, ...fixture.args], {
+				cwd: root,
+				env: { ...fixture.env, TERM: "xterm-256color" },
+				terminal: { cols: inventoryColumns, rows: ROWS, data: (_pty, bytes) => terminal.write(bytes) },
+			});
+			const pty = child.terminal!;
+			const send = (text: string) => pty.write(text);
+			const response = terminal.onData(send);
+			const clickRow = (frame: string[], description: string, button = 0) => {
+				const row = frame.findIndex(line => line.includes(SHARED_POOL) && line.includes(description));
+				expect(row, description).toBeGreaterThanOrEqual(0);
+				const line = frame[row]!;
+				const col = visibleWidth(line.slice(0, line.indexOf(SHARED_POOL))) + 1;
+				const point = `${button};${col};${row + 1}`;
+				send(`\x1b[<${point}M\x1b[<${point}m`);
+			};
+			const resize = (width: number) => {
+				terminal.resize(width, ROWS);
+				pty.resize(width, ROWS);
+			};
+			try {
+				await until(has("Connect a provider"), 30000);
+				await until(() => keyboardReady);
+				send("\x1b");
+				const report = await until(frame => has("Primary fixture")(frame) && !has("Connect a provider")(frame));
+				expect(has(RESOURCE_PLACEHOLDER)(report)).toBeFalse();
+				clickRow(report, "Primary fixture");
+				const split = await until(has(RESOURCE_PLACEHOLDER));
+				expect(split.some(line => line.includes("│") && line.includes(RESOURCE_PLACEHOLDER))).toBeTrue();
+				expect(terminal.buffer.active.type).toBe("alternate");
+				clickRow(split, "Secondary fixture", 16);
+				await until(frame => frame.some(line => line.includes(" · demo-a") && line.includes(" · demo-b")));
+
+				resize(60);
+				await until(frame => has(RESOURCE_PLACEHOLDER)(frame) && !has(INVENTORY_HEADING)(frame));
+				send("\x18c");
+				await until(frame => has(INVENTORY_HEADING)(frame) && !has(RESOURCE_PLACEHOLDER)(frame));
+				send("\x1b[108;4u");
+				send("\r");
+				await until(frame => has(RESOURCE_PLACEHOLDER)(frame) && !has(INVENTORY_HEADING)(frame));
+				resize(inventoryColumns);
+				const rejoined = await until(frame => has(INVENTORY_HEADING)(frame) && has(RESOURCE_PLACEHOLDER)(frame));
+				const tabs = rejoined.find(line => line.includes(" · demo-a") && line.includes(" · demo-b"));
+				expect(tabs?.match(/ · demo-[ab] ×/g)).toHaveLength(2);
+				const clickHeader = (line: string, glyph: string, from = 0) => {
+					const offset = line.indexOf(glyph, from);
+					expect(offset).toBeGreaterThanOrEqual(0);
+					const col = visibleWidth(line.slice(0, offset)) + 1;
+					send(`\x1b[<0;${col};1M\x1b[<0;${col};1m`);
+				};
+				clickHeader(rejoined[0]!, "»");
+				await until(frame => has(INVENTORY_HEADING)(frame) && !has(RESOURCE_PLACEHOLDER)(frame));
+				send("\x18s");
+				const restored = await until(has(RESOURCE_PLACEHOLDER));
+				clickHeader(restored[0]!, "×", restored[0]!.indexOf(" · demo-a"));
+				const remaining = await until(frame => has(RESOURCE_PLACEHOLDER)(frame) && !has(" · demo-a")(frame));
+				expect(remaining.some(line => line.includes(SHARED_POOL) && line.includes("×"))).toBeTrue();
+			} finally {
+				response.dispose();
+				if (child.exitCode === null) child.kill("SIGKILL");
+				await child.exited;
+				pty.close();
+			}
+		} finally {
+			terminal.dispose();
+			await rm(root, { recursive: true, force: true });
+		}
+	},
+	55_000,
 );

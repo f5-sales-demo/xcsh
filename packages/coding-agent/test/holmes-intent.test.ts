@@ -1836,11 +1836,11 @@ test.each(["litellm/anthropic", "litellm/openai"] as const)(
 			await session.prompt("Console link for Origin Pools in workspace Web App & API Protection");
 			expect(transcript()?.content).toContain("/namespaces/demo/");
 			await session.prompt("List origin pools");
-			expect(transcript()?.content).toContain("Choose a Console destination");
-			expect(requests).toEqual([]);
+			expect(session.getInventoryCard()?.title).toContain("Origin Pools");
+			expect(requests).toEqual(["GET /api/config/namespaces/demo/origin_pools"]);
 			expect(models).toHaveLength(0);
 			await session.prompt("List HTTP load balancers in namespace demo");
-			expect(requests[0]).toBe("GET /api/config/namespaces/demo/http_loadbalancers");
+			expect(requests[1]).toBe("GET /api/config/namespaces/demo/http_loadbalancers");
 			await session.prompt("Inspect HTTP load balancer iris in namespace demo");
 			expect(requests).toContain("GET /api/config/namespaces/demo/http_loadbalancers/iris");
 			expect(models).toHaveLength(0);
