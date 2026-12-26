@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "d7951c79125d9d7701b0b991ac1472005609c064",
-  "fingerprint": "badb446795929df6bbcb47bf8b64db1a828ba6d1a33fec433713e741632839f1",
+  "revision": "7681428a00b539271301c5701d1b5a72c5aad0c4",
+  "fingerprint": "0e94a8f40ac9929f56b83ac222833c8c168a2742f8e5d6a2c6e5d4b55c29f063",
   "counts": {
     "total": 291,
     "components": 129,
@@ -10517,6 +10517,7 @@
         "packages/coding-agent/test/internal-urls/console-links.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
+        "packages/coding-agent/test/local-identity.test.ts",
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/marketplace/cache.test.ts",
         "packages/coding-agent/test/marketplace/discovery.test.ts",
@@ -12723,6 +12724,7 @@
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
+        "packages/coding-agent/test/local-identity.test.ts",
         "packages/coding-agent/test/login-model.test.ts",
         "packages/coding-agent/test/machine-profile.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
@@ -14275,7 +14277,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "52e7f49353628b6d5888a1df392a80348f2449cf4157a00fc471daef3f684bbc",
+      "sha256": "04fe2e2dca9dfe1b086a12005b858f720a7de651ea190498c5513a24114b4167",
       "exports": [
         "ReadTool",
         "ReadToolDetails",
@@ -20975,6 +20977,7 @@
         "packages/coding-agent/test/openai-subscription-uat.test.ts",
         "packages/coding-agent/test/output-block.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
+        "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/provider-selector-layout.test.ts",
         "packages/coding-agent/test/python-execution-outcome.test.ts",
         "packages/coding-agent/test/question-transcript.test.ts",

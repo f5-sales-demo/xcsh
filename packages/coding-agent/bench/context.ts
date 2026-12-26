@@ -104,7 +104,10 @@ function scenarioContract(scenario: ContextScenarioId): { prompt: string; expect
 		case "repo-read":
 			return { prompt: "Use read to inspect package.json, then respond exactly READ_OK.", expected: "READ_OK" };
 		case "deferred-calculator":
-			return { prompt: "Discover and activate the calculator tool, use it to compute 17*19, then respond exactly 323.", expected: "323" };
+			return {
+				prompt: "Use calc to compute 17*19. Discover calc if it is inactive. Then respond exactly 323.",
+				expected: "323",
+			};
 		case "plugin-catalog":
 			return { prompt: "Use read on xcsh://plugin, then respond exactly PLUGIN_OK.", expected: "PLUGIN_OK" };
 		case "large-tool-result":
@@ -183,7 +186,9 @@ async function runSample(
 	const initial = session.getContextProfile();
 	const unsubscribe = session.subscribe(event => {
 		events.push(event);
-		if (event.type === "tool_execution_start") timeToFirstToolMs ??= performance.now() - startedAt;
+		if (event.type === "tool_execution_start" && event.toolName !== "search_tool_bm25") {
+			timeToFirstToolMs ??= performance.now() - startedAt;
+		}
 		const visibleIdentity = localIdentityAnswer(event);
 		if (visibleIdentity !== undefined) {
 			localAnswer = visibleIdentity;

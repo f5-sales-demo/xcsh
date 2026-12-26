@@ -21,18 +21,22 @@ import tempfile
 import termios
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
+# Direct script execution puts scripts/ on sys.path.
+# pylint: disable=import-error
 from installed_agent_acceptance.background_poll import certificate
 from installed_agent_acceptance.common import CONTEXT_A
 from installed_agent_acceptance.fixtures import Fixture as TenantFixture
 from installed_agent_acceptance.profiles import save_contexts
 
+# pylint: enable=import-error
+
 REPLAY_TIMEOUT = 30
 LAUNCH_KEYS = 3
 FIRST_KEY_SECONDS = 0.05
 KEY_INTERVAL = 0.1
-SUBMIT_AFTER = 3.5
 PROJECT_GUIDANCE = "REPLAY_PROJECT_GUIDANCE"
 TURN_MARKER = b"REPLAY_DONE"
 FIRST_MARKER = b"REPLAY_FIRST"
@@ -50,6 +54,14 @@ METRICS = (
 KEYS = "zqjkvwbfhy"
 MODELS = ("gpt-6.2-luna", "gpt-6.2-terra", "gpt-6.2-sol")
 SYNTHETIC_PROFILE_VALUE = "STARTUP_PRIVATE_PROFILE_FIXTURE"
+LOCAL_QUESTIONS = {
+    "identity": ("Who are you?", LOCAL_MARKER),
+    "profile": ("What is my name?", SYNTHETIC_PROFILE_VALUE.encode()),
+    "classifier": (
+        "Could you tell me the name you have on my profile?",
+        SYNTHETIC_PROFILE_VALUE.encode(),
+    ),
+}
 ESCAPES = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\\\)")
 COLLECTOR = """
 export default function (api) {
@@ -106,7 +118,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_POST(self) -> None:  # pylint: disable=invalid-name
+    def do_POST(self) -> None:  # pylint: disable=invalid-name,too-many-locals
         """Stream a synthetic assistant response."""
         raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         body = json.loads(raw)
@@ -147,6 +159,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             )
         )
         tool_results = [msg for msg in conversation if msg["role"] == "tool"]
+        classifier = b"Classify one question about the current xcsh" in raw
 
         self.server.payloads.append(
             {
@@ -161,18 +174,20 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 "wire_bytes": len(raw),
                 "tools": tool_sizes,
                 "private_profile_matches": raw.count(SYNTHETIC_PROFILE_VALUE.encode()),
-                "identity_classifier": int(
-                    b"Classify one question about the current xcsh" in raw
-                ),
+                "identity_classifier": int(classifier),
             }
         )
         self.server.requests.append(received)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
+        text = (
+            '{"field":"name","action":"read"}'
+            if classifier
+            else FIRST_MARKER.decode() + " " + TURN_MARKER.decode()
+        )
         for delta, reason in [
-            ({"role": "assistant", "content": FIRST_MARKER.decode() + " "}, None),
-            ({"content": TURN_MARKER.decode()}, None),
+            ({"role": "assistant", "content": text}, None),
             ({}, "stop"),
         ]:
             data = {
@@ -186,7 +201,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
-def fixture_environment(root: Path, delay: int, port: int) -> dict[str, str]:
+def fixture_environment(root: Path, delay: int, port: int) -> dict[str, str]:  # pylint: disable=too-many-locals
     """Prepare tool stubs and a local model in an empty profile."""
     agent = root / "agent"
     bins = root / "bin"
@@ -293,11 +308,13 @@ def fixture_environment(root: Path, delay: int, port: int) -> dict[str, str]:
     project = root / "project"
     project.mkdir()
     (project / "tsconfig.json").write_text("{}")
-    (project / "AGENTS.md").write_text(
+    guidance = (
         f"{PROJECT_GUIDANCE}:begin\n"
         "Use the synthetic project fixture.\n"
         f"{PROJECT_GUIDANCE}:end\n"
     )
+    for name in ("AGENTS.md", "XCSH.md"):
+        (project / name).write_text(guidance)
     profile = root / "profile"
     env = {
         "HOME": str(root),
@@ -324,14 +341,14 @@ def fixture_environment(root: Path, delay: int, port: int) -> dict[str, str]:
     return env
 
 
-def replay(
+def replay(  # pylint: disable=too-many-arguments,too-many-locals
     binary: Path,
     root: Path,
     env: dict[str, str],
     server: FixtureServer,
     session_options: list[str],
     *,
-    local: bool,
+    local: tuple[str, bytes] | None,
 ) -> dict:
     """Run a launch against an isolated fixture and explicit session options."""
     server.requests.clear()
@@ -419,14 +436,14 @@ def stop_replay(proc: subprocess.Popen | None, master: int) -> None:
             proc.wait(timeout=3)
 
 
-def measure(
+def measure(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches
     proc: subprocess.Popen,
     master: int,
     start: float,
     server: FixtureServer,
     trace: Path,
     *,
-    local: bool,
+    local: tuple[str, bytes] | None,
 ) -> dict:
     """Measure rendered input, first request and first returned content."""
     raw = b""
@@ -436,6 +453,8 @@ def measure(
     first_visible = None
     done = False
     next_probe = start + FIRST_KEY_SECONDS
+    first_marker = local[1] if local else FIRST_MARKER
+    final_marker = local[1] if local else TURN_MARKER
     while time.monotonic() - start < REPLAY_TIMEOUT:
         now = time.monotonic()
         if len(rendered) < LAUNCH_KEYS and now >= next_probe:
@@ -452,14 +471,10 @@ def measure(
         ):
             os.write(master, KEYS[len(sent)].encode())
             sent.append(now)
-        if (
-            len(rendered) == len(KEYS)
-            and submitted is None
-            and now - start > SUBMIT_AFTER
-        ):
+        if len(rendered) == len(KEYS) and submitted is None:
             raw = b""
             if local:
-                os.write(master, b"\x15Who are you?")
+                os.write(master, b"\x15" + local[0].encode())
             os.write(master, b"\r")
             submitted = now
         if proc.poll() is not None:
@@ -474,12 +489,9 @@ def measure(
                     break
                 rendered.append(frame)
             if submitted and (local or server.requests):
-                if (
-                    first_visible is None
-                    and (LOCAL_MARKER if local else FIRST_MARKER) in plain
-                ):
+                if first_visible is None and first_marker in plain:
                     first_visible = frame
-                done = (LOCAL_MARKER if local else TURN_MARKER) in plain
+                done = final_marker in plain
         if done and first_visible is not None and trace.exists():
             events = [
                 json.loads(line)
@@ -547,7 +559,7 @@ def measure(
     }
 
 
-def run_sample(
+def run_sample(  # pylint: disable=too-many-locals
     binary: Path,
     delay: int,
     server: FixtureServer,
@@ -560,11 +572,11 @@ def run_sample(
         env = fixture_environment(root, delay, server.server_port)
         args = ["--no-session"]
         if cohort == "warm":
-            replay(binary, root, env, server, args, local=False)
+            replay(binary, root, env, server, args, local=None)
         if cohort == "resume":
             session_dir = root / "sessions"
             args = ["--session-dir", str(session_dir)]
-            replay(binary, root, env, server, args, local=False)
+            replay(binary, root, env, server, args, local=None)
             journals = list(session_dir.rglob("*.jsonl"))
             if len(journals) != 1:
                 message = "seed launch did not produce one resumable journal"
@@ -577,7 +589,9 @@ def run_sample(
             save_contexts(contexts, root / "project", fixture)
             env["NODE_EXTRA_CA_CERTS"] = str(cert)
             args = ["--context", CONTEXT_A, "--session-dir", str(root / "sessions")]
-        result = replay(binary, root, env, server, args, local=cohort == "identity")
+        result = replay(
+            binary, root, env, server, args, local=LOCAL_QUESTIONS.get(cohort)
+        )
         if tenant is not None and not any(
             (root / "sessions/.tenant-workspaces").rglob("*.jsonl")
         ):
@@ -593,17 +607,19 @@ def run_sample(
         return result
 
 
-def start_tenant_fixture(stack: contextlib.ExitStack) -> tuple[TenantFixture, Path]:
+@contextlib.contextmanager
+def start_tenant_fixture() -> Iterator[tuple[TenantFixture, Path]]:
     """Start the installed acceptance fixture with a temporary loopback certificate."""
-    root = Path(
-        stack.enter_context(tempfile.TemporaryDirectory(prefix="xcsh-startup-tenant-"))
-    )
-    cert_dir = root / "tls"
-    cert_dir.mkdir()
-    certificate(cert_dir)
-    fixture = TenantFixture(root, cert_dir, "explicit", shared_profiles=True)
-    stack.callback(fixture.close)
-    return fixture, cert_dir / "certificate.pem"
+    with tempfile.TemporaryDirectory(prefix="xcsh-startup-tenant-") as scratch:
+        root = Path(scratch)
+        cert_dir = root / "tls"
+        cert_dir.mkdir()
+        certificate(cert_dir)
+        fixture = TenantFixture(root, cert_dir, "explicit", shared_profiles=True)
+        try:
+            yield fixture, cert_dir / "certificate.pem"
+        finally:
+            fixture.close()
 
 
 def distribution(values: list[float]) -> dict:
@@ -617,7 +633,7 @@ def distribution(values: list[float]) -> dict:
     }
 
 
-def main() -> None:
+def main() -> None:  # pylint: disable=too-many-locals
     """Print one sanitized JSON record per launch and the paired timing summary."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -625,7 +641,7 @@ def main() -> None:
     parser.add_argument("--pairs", type=int, default=5)
     parser.add_argument(
         "--cohort",
-        choices=("fresh", "warm", "resume", "tenant", "identity"),
+        choices=("fresh", "warm", "resume", "tenant", *LOCAL_QUESTIONS),
         default="fresh",
     )
     parser.add_argument(
@@ -638,7 +654,11 @@ def main() -> None:
     delays = list(dict.fromkeys(args.delay or [0, COLLECTOR_DELAY]))
     with contextlib.ExitStack() as stack:
         server = stack.enter_context(FixtureServer(("127.0.0.1", 0), Fixture))
-        tenant = start_tenant_fixture(stack) if args.cohort == "tenant" else None
+        tenant = (
+            stack.enter_context(start_tenant_fixture())
+            if args.cohort == "tenant"
+            else None
+        )
         server.requests, server.connections, server.payloads = [], [], []
         threading.Thread(target=server.serve_forever, daemon=True).start()
         stack.callback(server.shutdown)
@@ -660,6 +680,8 @@ def main() -> None:
                         )
                     except RuntimeError as error:
                         result = {"failure": str(error)}
+                    except OSError as error:
+                        result = {"failure": f"replay I/O errno {error.errno}"}
                     samples[label][delay][pair] = result
                     if not args.summary_only or "failure" in result:
                         print(
@@ -694,6 +716,20 @@ def main() -> None:
                             "identity_classifier_requests",
                             "private_profile_matches",
                         )
+                    },
+                    "max_postpaint_key_ms": max(
+                        (row["max_postpaint_key_ms"] for row in passed), default=None
+                    ),
+                    "identity_timings_ms": {
+                        phase: distribution(
+                            [
+                                event["elapsedMs"]
+                                for row in passed
+                                for event in row["identity_timings"]
+                                if event["type"] == phase
+                            ]
+                        )
+                        for phase in ("xcsh_identity_classifier", "xcsh_identity_read")
                     },
                     "bytes": {
                         key: distribution([row[key] for row in passed if key in row])
