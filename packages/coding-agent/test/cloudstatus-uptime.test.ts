@@ -90,6 +90,11 @@ test("loads published 90-day and shorter uptime bands only when the service sect
 	expect(view(126)).toMatch(/90 days ago {2}─+ {2}99\.99% uptime {2}─+ {2}Today/);
 	expect(view(78)).toMatch(/60 days ago {2}─+ {2}100% uptime {2}─+ {2}Today/);
 	expect(view(44)).toContain("100% uptime · 30 days");
+	const bands = view(24)
+		.split("\n")
+		.filter(line => line.includes("▮"));
+	expect(bands).toHaveLength(2);
+	expect(bands.join("").match(/▮/g)).toHaveLength(30);
 	expect(view(126)).not.toContain("ignored HTML");
 	expect(
 		view(126)
@@ -306,4 +311,119 @@ test("shows simple notice timing without a second disclosure and keeps unique ev
 	};
 	expect(Bun.stripANSI(rendered())).toContain("DNS configuration propagation may slow.");
 	expect(card.rowDisclosures.map(control => control.id)).toEqual(["cloud:maintenance"]);
+	card.report = {
+		...card.report,
+		briefing: {
+			...card.report.briefing!,
+			maintenance: [
+				{
+					...detailed,
+					start: "2026-12-27T08:00:00Z",
+					end: "2026-12-27T10:00:00Z",
+				},
+				simple,
+			],
+		},
+	};
+	const narrow = card.render(46).map(line => Bun.stripANSI(line));
+	expect(narrow.some(line => line.includes("2026-12-27 08:00 → 10:00 UTC · 1 affected"))).toBe(true);
+});
+
+test("clicking a closed uptime chart opens the selected day and arrows browse days", async () => {
+	await initTheme(false, "unicode");
+	const terminal = new VirtualTerminal(118, 32);
+	const ui = new TUI(terminal);
+	const viewport = new TranscriptViewport(
+		() => "days",
+		() => "Ctrl+O",
+		{
+			copyOnRelease: true,
+			copy: async () => ({ ok: true, delivery: "copied" }),
+			requestRender: () => ui.requestRender(),
+		},
+	);
+	const client = new StatuspageClient(undefined, { fetch: async () => Response.json(response) });
+	const loaded = Promise.withResolvers<void>();
+	const card = new CloudstatusCardComponent(
+		"cloud",
+		{ ...report, operation: "uptime" },
+		() => {
+			ui.requestRender();
+			loaded.resolve();
+		},
+		(groups, signal) => client.uptime(groups, signal),
+	);
+	ui.addChild(viewport);
+	ui.setInlineViewport(viewport, () => true);
+	ui.addInputListener(data => {
+		if (!viewport.navigate(data, true)) return;
+		ui.requestRender();
+		return { consume: true };
+	});
+	viewport.addChild(card);
+	const snapshot = async () => {
+		await new Promise(resolve => setImmediate(resolve));
+		return terminal.flushAndGetViewport();
+	};
+	ui.start();
+	try {
+		await loaded.promise;
+		const before = await snapshot();
+		const chart = before.findIndex(line => line.includes("▮"));
+		const day = card.rowDisclosures.find(row => row.id === "cloud:uptime:servicegroup:2026-10-01");
+		expect(day).toBeDefined();
+		expect(chart).toBeGreaterThanOrEqual(0);
+		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;${day!.start + 1};${chart + 1}${suffix}`);
+		const selected = (await snapshot()).join("\n");
+		expect(selected).toContain("2026-10-01 UTC");
+		expect(selected).toContain("Partial outage · 6 min");
+		terminal.sendInput("\x1b[C");
+		const next = (await snapshot()).join("\n");
+		expect(next).toContain("2026-10-02 UTC");
+		expect(next).toContain("No downtime recorded");
+		expect(next).not.toContain("Partial outage");
+	} finally {
+		ui.stop();
+		card.unmount();
+	}
+});
+
+test("wraps long notice titles and exposes an incident's separately published impact", async () => {
+	await initTheme(false, "unicode");
+	const major: StatusNotice = {
+		id: "major",
+		kind: "incident",
+		name: "Intermittent errors accessing the customer portal and dashboard",
+		status: "investigating",
+		impact: "major",
+		publishedAt: "2026-12-25T12:00:00Z",
+		start: "",
+		end: "",
+		link: "",
+		affected: [],
+		updates: [],
+	};
+	const other = { ...major, id: "other", name: "Routine advisory", impact: "none" };
+	const card = new CloudstatusCardComponent(
+		"cloud",
+		{
+			...report,
+			operation: "incidents",
+			briefing: { ...report.briefing!, incidents: [major, other] },
+		},
+		() => {},
+	);
+	card.setExpandedRows(new Set(["cloud:incidents"]));
+	const view = () =>
+		card
+			.render(38)
+			.map(line => Bun.stripANSI(line))
+			.join(" ")
+			.replace(/\s+/g, " ");
+	expect(view()).toContain(major.name);
+	expect(card.rowDisclosures.some(row => row.id === "cloud:notice:incident:major")).toBe(true);
+	card.setExpandedRows(new Set(["cloud:incidents", "cloud:notice:incident:major"]));
+	const expanded = view();
+	expect(expanded).toContain("Impact · Major");
+	expect(expanded.split(major.name)).toHaveLength(2);
 });

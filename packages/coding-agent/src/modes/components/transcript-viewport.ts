@@ -655,29 +655,32 @@ export class TranscriptViewport extends DisposableContainer {
 		if (this.#layout.streaming && !this.#browser && this.#selection.active) this.#pinned ??= this.#layout;
 	}
 
+	#keyboardDisclosureIds(): string[] {
+		return [...this.#layout.headers].flatMap(([id, header]) => (header.selectionGroup ? [] : [id]));
+	}
+
 	#toggle(id: string, row: number): void {
 		this.#stopSelection();
-		this.#focused = id;
-		this.#anchor = { id, row };
+		const group = this.#layout.headers.get(id)?.selectionGroup;
+		this.#focused = group ?? id;
+		this.#anchor = { id: this.#focused, row: group ? (this.#visibleHeader(group) ?? row) : row };
 		if (id === this.#searchCard) this.#searchCard = undefined;
-		if (this.#expanded.has(id)) this.#expanded.delete(id);
-		else {
-			const group = this.#layout.headers.get(id)?.selectionGroup;
-			if (group)
-				for (const selected of this.#expanded) {
-					if (selected.startsWith(`${group}:`)) this.#expanded.delete(selected);
-				}
+		if (group) {
+			for (const selected of this.#expanded) {
+				if (selected.startsWith(`${group}:`)) this.#expanded.delete(selected);
+			}
+			this.#expanded.add(group);
 			this.#expanded.add(id);
-		}
+		} else if (this.#expanded.has(id)) this.#expanded.delete(id);
+		else this.#expanded.add(id);
 		if (this.#session !== undefined) {
 			if (this.#expanded.size) this.#sessionExpansions.set(this.#session, this.#expanded);
 			else this.#sessionExpansions.delete(this.#session);
 		}
 	}
-
 	toggleFocused(): boolean {
 		this.#syncSession();
-		const ids = [...this.#layout.headers.keys()];
+		const ids = this.#keyboardDisclosureIds();
 		const id = this.#focused && ids.includes(this.#focused) ? this.#focused : ids.at(-1);
 		if (!id) return false;
 		this.#toggle(id, this.#visibleHeader(id) ?? 1);
@@ -690,7 +693,7 @@ export class TranscriptViewport extends DisposableContainer {
 
 	focusActivity(): boolean {
 		this.#syncSession();
-		const id = [...this.#layout.headers.keys()].at(-1);
+		const id = this.#keyboardDisclosureIds().at(-1);
 		if (!id) return false;
 		this.#stopSelection();
 		this.#focused = id;
@@ -953,8 +956,23 @@ export class TranscriptViewport extends DisposableContainer {
 		}
 		if (!this.#focused || !this.#layout.headers.has(this.#focused)) return false;
 		if (matchesKey(data, "enter")) return composerEmpty && this.toggleFocused();
+		if (
+			composerEmpty &&
+			this.#expanded.has(this.#focused) &&
+			(matchesKey(data, "left") || matchesKey(data, "right"))
+		) {
+			const options = [...this.#layout.headers].flatMap(([id, header]) =>
+				header.selectionGroup === this.#focused ? [id] : [],
+			);
+			if (options.length) {
+				const current = options.findIndex(id => this.#expanded.has(id));
+				const next = options[(current < 0 ? options.length - 1 : current) + this.#step(data)];
+				if (next) this.#toggle(next, this.#visibleHeader(this.#focused) ?? 1);
+				return true;
+			}
+		}
 		if (!matchesKey(data, "up") && !matchesKey(data, "down")) return false;
-		const ids = [...this.#layout.headers.keys()];
+		const ids = this.#keyboardDisclosureIds();
 		const next = ids[ids.indexOf(this.#focused) + this.#step(data)];
 		if (next) {
 			this.#stopSelection();

@@ -190,8 +190,8 @@ export class CloudstatusCardComponent implements Component {
 			const destination = link(url, title);
 			if (destination) lines.push(pad + destination);
 		};
-		type RowOptions = { status?: string; muted?: boolean; href?: string };
-		const row = (title: string, depth: number, { status = "", muted, href }: RowOptions, marker = "") => {
+		type RowOptions = { status?: string; muted?: boolean; href?: string; wrap?: boolean };
+		const row = (title: string, depth: number, { status = "", muted, href, wrap }: RowOptions, marker = "") => {
 			const pad = indent(depth);
 			const available = width - pad.length;
 			const glyph = status ? statusGlyph(status) : "";
@@ -199,7 +199,11 @@ export class CloudstatusCardComponent implements Component {
 			const showStatus = statusWidth > 0 && available >= statusWidth + 6;
 			const note = status && status !== "operational" && status !== "unknown" ? ` · ${statusLabel(status)}` : "";
 			const label = safeToolText(marker + title + note);
-			const heading = truncateToWidth(label, available - (showStatus ? statusWidth + 2 : 0));
+			const headingWidth = available - (showStatus ? statusWidth + 2 : 0);
+			const continuation = wrap ? Math.min(visibleWidth(marker), Math.max(0, headingWidth - 1)) : 0;
+			const [heading = "", ...rest] = wrap
+				? wrapTextWithAnsi(label, headingWidth - continuation)
+				: [truncateToWidth(label, headingWidth)];
 			const gap = showStatus ? " ".repeat(available - visibleWidth(heading) - statusWidth) : "";
 			const glyphColor = statusColor(status);
 			const outlined = glyph === "[✓]" || glyph === "[+]";
@@ -212,6 +216,7 @@ export class CloudstatusCardComponent implements Component {
 			const control = { row: lines.length, start: pad.length, end: pad.length + visibleWidth(heading + badge) };
 			const painted = (href && link(href, heading)) || theme.fg(muted ? "muted" : "text", heading);
 			lines.push(pad + painted + badge);
+			for (const part of rest) lines.push(pad + " ".repeat(continuation) + theme.fg(muted ? "muted" : "text", part));
 			return control;
 		};
 		const fold = (
@@ -238,54 +243,67 @@ export class CloudstatusCardComponent implements Component {
 			const available = width - pad.length;
 			if (available < 4) return;
 			const window = available >= 90 ? 90 : available >= 60 ? 60 : 30;
-			const days = timeline.days.slice(-Math.min(window, available));
+			const days = timeline.days.slice(-window);
 			const key = `uptime:${component.id}`;
+			const group = this.#key(key);
 			const isOpen = this.#open(key);
-			const row = lines.length;
-			let bars = "";
-			let selected: UptimeDay | undefined;
-			for (const [index, day] of days.entries()) {
-				const id = this.#key(`${key}:${day.date}`);
-				const unknown = timeline.startDate && day.date < timeline.startDate;
-				const tone = unknown ? "muted" : day.major ? "error" : day.partial ? "warning" : "success";
-				const active = isOpen && this.#expanded.has(id);
-				if (active) selected = day;
-				bars += theme.fg(tone, active ? "█" : unknown ? "┊" : "▮");
-				if (isOpen)
+			const selected = isOpen
+				? (days.find(day => this.#expanded.has(this.#key(`${key}:${day.date}`))) ?? days.at(-1))
+				: undefined;
+			const perRow = Math.ceil(days.length / Math.ceil(days.length / available));
+			const cellWidth = Math.min(2, Math.floor(available / perRow));
+			const chartWidth = perRow * cellWidth;
+			for (let offset = 0; offset < days.length; offset += perRow) {
+				const band = days.slice(offset, offset + perRow);
+				const row = lines.length;
+				let bars = "";
+				for (const [index, day] of band.entries()) {
+					const start = index * cellWidth;
+					const end = start + cellWidth;
+					const unknown = timeline.startDate && day.date < timeline.startDate;
+					const tone = unknown ? "muted" : day.major ? "error" : day.partial ? "warning" : "success";
+					const mark = unknown ? "┊" : day.major ? "×" : day.partial ? "▴" : "▮";
+					bars += theme.fg(tone, day === selected ? theme.underline(mark) : mark) + " ".repeat(end - start - 1);
 					this.rowDisclosures.push({
-						id,
+						id: this.#key(`${key}:${day.date}`),
 						row,
-						start: pad.length + index,
-						end: pad.length + index + 1,
-						selectionGroup: this.#key(key),
+						start: pad.length + start,
+						end: pad.length + end,
+						selectionGroup: group,
 					});
+				}
+				lines.push(pad + bars.trimEnd());
 			}
-			lines.push(pad + bars);
 			const percent = timeline.percentages[window];
 			const label = percent === undefined ? `${window}-day uptime` : `${percent}% uptime · ${window} days`;
 			const left = `${window} days ago`;
 			const center = percent === undefined ? "Uptime" : `${percent}% uptime`;
 			const right = "Today";
-			const room = days.length - visibleWidth(left + center + right) - 10;
+			const room = chartWidth - visibleWidth(left + center + right) - 10;
 			const line = "─".repeat(Math.max(0, Math.floor(room / 2)));
-			const legend = room >= 2 ? `${left}  ${line}  ${center}  ${line}  ${right}` : label;
+			const legend = window !== 30 && room >= 2 ? `${left}  ${line}  ${center}  ${line}  ${right}` : label;
 			fold(
 				key,
 				legend,
 				depth,
 				() => {
-					const day = selected ?? days.at(-1);
-					if (day) drawDay(day, timeline, depth + 1);
+					if (selected) drawDay(selected, timeline, depth + 1);
 				},
 				{ muted: true },
 			);
 		};
 		const drawDay = (day: UptimeDay, timeline: UptimeTimeline, depth: number) => {
-			write(`${day.date} UTC`, depth);
-			if (timeline.startDate && day.date < timeline.startDate) write("No data for this day", depth, "muted");
-			else if (!day.major && !day.partial) write("No downtime recorded", depth, "success");
-			if (day.major) write(`Major outage · ${outageDuration(day.major)}`, depth, "error");
-			if (day.partial) write(`Partial outage · ${outageDuration(day.partial)}`, depth, "warning");
+			const unknown = timeline.startDate && day.date < timeline.startDate;
+			const summary = unknown
+				? "No data for this day"
+				: [
+						day.major && `Major outage · ${outageDuration(day.major)}`,
+						day.partial && `Partial outage · ${outageDuration(day.partial)}`,
+					]
+						.filter(Boolean)
+						.join(" · ") || "No downtime recorded";
+			const tone = unknown ? "muted" : day.major ? "error" : day.partial ? "warning" : "success";
+			write(`${day.date} UTC · ${summary}`, depth, tone);
 			for (const event of day.events) writeLink(`${F5_STATUSPAGE}/incidents/${event.code}`, event.name, depth);
 		};
 		const drawComponent = (component: StatusComponent, depth: number) => {
@@ -321,7 +339,10 @@ export class CloudstatusCardComponent implements Component {
 			const dates = [notice.start || notice.publishedAt, notice.end]
 				.filter(Boolean)
 				.map(value => utc(value).replace(/(\d\d:\d\d):00 UTC$/, "$1 UTC"));
-			const window = dates.length === 2 ? `${dates[0]!.replace(/ UTC$/, "")} → ${dates[1]}` : (dates[0] ?? "");
+			const [start, end] = dates;
+			const sameDay = end?.endsWith(" UTC") && start?.endsWith(" UTC") && end.slice(0, 10) === start.slice(0, 10);
+			const window =
+				start && end ? `${start.replace(/ UTC$/, "")} → ${sameDay ? end.slice(11) : end}` : (start ?? "");
 			const observed = Date.parse(this.report.briefing?.observedAt ?? "");
 			const inWindow =
 				notice.kind === "maintenance" &&
@@ -355,7 +376,7 @@ export class CloudstatusCardComponent implements Component {
 				return { ...update, body };
 			});
 			const impact =
-				/(?:minor|major|critical)/i.test(notice.impact) && !/impact\s*:/i.test(name)
+				/\b(?:minor|major|critical)\b/i.test(notice.impact) && !/\bimpact\s*:/i.test(notice.name)
 					? statusLabel(notice.impact)
 					: "";
 			const shortUpdate = safeToolText(updates[0]?.body ?? "")
@@ -380,7 +401,6 @@ export class CloudstatusCardComponent implements Component {
 				return;
 			}
 			const details = () => {
-				if (!onlyNotice && visibleWidth(name) + 2 > available) write(name, depth + 1);
 				if (impact) write(`Impact · ${impact}`, depth + 1);
 				const listed = new Set(notice.affected);
 				if (listed.size) write(`Affected · ${[...listed].join(", ")}`, depth + 1);
@@ -400,7 +420,7 @@ export class CloudstatusCardComponent implements Component {
 				write(heading, depth);
 				preview();
 				details();
-			} else fold(`notice:${notice.kind}:${notice.id}`, heading, depth, details, { preview });
+			} else fold(`notice:${notice.kind}:${notice.id}`, heading, depth, details, { preview, wrap: true });
 		};
 		const notices = (key: string, label: string, items: StatusNotice[]) => {
 			if (!items.length) {
