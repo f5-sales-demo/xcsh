@@ -4883,7 +4883,11 @@ export class AgentSession {
 			);
 			return;
 		}
-		if (direct && !(this.getPreparedTool(IAM_TOOL) && prepareIamIntent(humanText))) {
+		if (
+			direct &&
+			(scopedInventory || (direct.kind !== "origin-pool" && direct.kind !== "query")) &&
+			!(this.getPreparedTool(IAM_TOOL) && prepareIamIntent(humanText))
+		) {
 			if (options?.signal?.aborted) return;
 			this.endAIAssistantCarryover();
 			await this.#showLocalReadTurn(
