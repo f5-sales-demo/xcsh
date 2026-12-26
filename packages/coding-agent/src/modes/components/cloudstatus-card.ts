@@ -10,6 +10,7 @@ import {
 import type { UptimeDay, UptimeTimeline, UptimeTimelines } from "../../services/cloudstatus/uptime";
 import { theme } from "../theme/theme";
 import { safeToolText } from "./tool-evidence";
+import type { TranscriptTooltip } from "./transcript-tooltip";
 
 export interface TranscriptRowDisclosure {
 	id: string;
@@ -18,6 +19,8 @@ export interface TranscriptRowDisclosure {
 	end: number;
 	detailEnd?: number;
 	selectionGroup?: string;
+	keyboardOnly?: true;
+	tooltip?: TranscriptTooltip;
 }
 
 function utc(value: string): string {
@@ -195,8 +198,14 @@ export class CloudstatusCardComponent implements Component {
 			const destination = link(url, title);
 			if (destination) lines.push(pad + destination);
 		};
-		type RowOptions = { status?: string; muted?: boolean; href?: string; wrap?: boolean };
-		const row = (title: string, depth: number, { status = "", muted, href, wrap }: RowOptions, marker = "") => {
+		type RowOptions = {
+			status?: string;
+			muted?: boolean;
+			href?: string;
+			wrap?: boolean;
+			info?: { key: string; text: string };
+		};
+		const row = (title: string, depth: number, { status = "", muted, href, wrap, info }: RowOptions, marker = "") => {
 			const pad = indent(depth);
 			const available = width - pad.length;
 			const glyph = status ? statusGlyph(status) : "";
@@ -205,11 +214,14 @@ export class CloudstatusCardComponent implements Component {
 			const note = status && status !== "operational" && status !== "unknown" ? ` · ${statusLabel(status)}` : "";
 			const label = safeToolText(marker + title + note);
 			const headingWidth = available - (showStatus ? statusWidth + 2 : 0);
+			const showInfo = headingWidth >= 6 ? info : undefined;
+			const infoWidth = showInfo ? 4 : 0;
 			const continuation = wrap ? Math.min(visibleWidth(marker), Math.max(0, headingWidth - 1)) : 0;
 			const [heading = "", ...rest] = wrap
 				? wrapTextWithAnsi(label, headingWidth - continuation)
-				: [truncateToWidth(label, headingWidth)];
-			const gap = showStatus ? " ".repeat(available - visibleWidth(heading) - statusWidth) : "";
+				: [truncateToWidth(label, headingWidth - infoWidth)];
+			const headingEnd = pad.length + visibleWidth(heading);
+			const gap = showStatus ? " ".repeat(available - visibleWidth(heading) - infoWidth - statusWidth) : "";
 			const glyphColor = statusColor(status);
 			const outlined = glyph === "[✓]" || glyph === "[+]";
 			const badge = showStatus
@@ -218,9 +230,17 @@ export class CloudstatusCardComponent implements Component {
 						? theme.fg("muted", "[") + theme.fg(glyphColor, glyph[1]!) + theme.fg("muted", "]")
 						: theme.fg(glyphColor, glyph))
 				: "";
-			const control = { row: lines.length, start: pad.length, end: pad.length + visibleWidth(heading + badge) };
+			const control = { row: lines.length, start: pad.length, end: headingEnd + infoWidth + visibleWidth(badge) };
 			const painted = (href && link(href, heading)) || theme.fg(muted ? "muted" : "text", heading);
-			lines.push(pad + painted + badge);
+			if (showInfo)
+				disclosures.push({
+					id: this.#key(showInfo.key),
+					row: control.row,
+					start: headingEnd + 1,
+					end: headingEnd + infoWidth,
+					tooltip: { above: true, lines: [{ text: showInfo.text }] },
+				});
+			lines.push(pad + painted + (showInfo ? theme.fg("muted", " (?)") : "") + badge);
 			for (const part of rest) lines.push(pad + " ".repeat(continuation) + theme.fg(muted ? "muted" : "text", part));
 			return control;
 		};
@@ -306,6 +326,7 @@ export class CloudstatusCardComponent implements Component {
 						start: pad.length + start,
 						end: pad.length + end,
 						selectionGroup: group,
+						tooltip: dayTooltip(day, timeline),
 					});
 				}
 				lines.push(pad + bars.trimEnd());
@@ -318,14 +339,9 @@ export class CloudstatusCardComponent implements Component {
 			const room = chartWidth - visibleWidth(left + center + right) - 10;
 			const line = "─".repeat(Math.max(0, Math.floor(room / 2)));
 			const legend = window !== 30 && room >= 2 ? `${left}  ${line}  ${center}  ${line}  ${right}` : label;
-			const control: TranscriptRowDisclosure = { id: group, ...row(legend, depth, { muted: true }) };
-			disclosures.push(control);
-			if (selected) {
-				drawDay(selected, timeline, depth + 1);
-				control.detailEnd = lines.length - 1;
-			}
+			disclosures.push({ id: group, ...row(legend, depth, { muted: true }), keyboardOnly: true });
 		};
-		const drawDay = (day: UptimeDay, timeline: UptimeTimeline, depth: number) => {
+		const dayTooltip = (day: UptimeDay, timeline: UptimeTimeline): TranscriptTooltip => {
 			const unknown = timeline.startDate && day.date < timeline.startDate;
 			const summary = unknown
 				? "No data for this day"
@@ -335,36 +351,37 @@ export class CloudstatusCardComponent implements Component {
 					]
 						.filter(Boolean)
 						.join(" · ") || "No downtime recorded";
-			const tone = unknown ? "muted" : day.major ? "error" : day.partial ? "warning" : "success";
-			write(`${day.date} UTC · ${summary}`, depth, tone);
-			for (const event of day.events) writeLink(`${F5_STATUSPAGE}/incidents/${event.code}`, event.name, depth);
+			const lines: TranscriptTooltip["lines"] = [
+				{ text: `${day.date} UTC`, heading: true },
+				{ text: summary, tone: unknown ? "muted" : day.major ? "error" : day.partial ? "warning" : "text" },
+			];
+			if (day.events.length) {
+				lines.push({ text: "Related", tone: "muted", heading: true });
+				for (const event of day.events)
+					lines.push({
+						text: safeToolText(event.name),
+						href: `${F5_STATUSPAGE}/incidents/${event.code}`,
+					});
+			}
+			return { lines };
 		};
 		const drawComponent = (component: StatusComponent, depth: number) => {
 			const name = safeToolText(component.name);
 			const description = distinctDescription(component);
 			const edge = this.report.enrichment?.matched[component.id];
-			const options = { status: component.status };
-			const inline =
-				description &&
-				component.status === "operational" &&
-				visibleWidth(`${name} · ${description}`) +
-					indent(depth).length +
-					visibleWidth(statusGlyph(component.status)) +
-					4 <=
-					width;
-			const title = inline ? `${name} · ${description}` : name;
-			if (edge || (description && !inline))
+			const options = {
+				status: component.status,
+				info: description ? { key: `info:component:${component.id}`, text: description } : undefined,
+			};
+			if (edge)
 				fold(
 					`component:${component.id}`,
-					title,
+					name,
 					depth,
-					() => {
-						if (description && !inline) write(description, depth + 1);
-						if (edge) write(regionalEdgeLabel(edge), depth + 1, "muted");
-					},
+					() => write(regionalEdgeLabel(edge), depth + 1, "muted"),
 					options,
 				);
-			else row(title, depth, options);
+			else row(name, depth, options);
 			drawUptime(component, depth);
 		};
 		const drawNotice = (notice: StatusNotice, depth: number, onlyNotice: boolean, scheduledSection: boolean) => {
@@ -498,16 +515,19 @@ export class CloudstatusCardComponent implements Component {
 							const count = affected
 								? `${affected} of ${group.members.length} affected`
 								: String(group.members.length);
+							const description = f5 && group.name === "Services" ? "" : distinctDescription(group);
 							const closed = fold(
 								`group:${group.id}`,
 								`${group.name} · ${count}`,
 								1,
 								() => {
-									const description = distinctDescription(group);
-									if (description && !(f5 && group.name === "Services")) write(description, 2, "muted");
 									for (const member of group.members) drawComponent(member, 2);
 								},
-								{ status: group.status, minimumLines: group.members.length },
+								{
+									status: group.status,
+									minimumLines: group.members.length,
+									info: description ? { key: `info:group:${group.id}`, text: description } : undefined,
+								},
 							);
 							if (closed) drawUptime(group, 1);
 						}

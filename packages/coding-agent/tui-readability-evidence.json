@@ -172,14 +172,14 @@
       "85a6a935"
     ],
     "packages/coding-agent/src/modes/components/cloudstatus-card.ts": [
-      "8dc8612b",
-      "9d84daec",
-      "83695ddc",
-      "2408659b",
-      "ae8dabae",
-      "daf9c431",
-      "cfeee6af",
-      "88cdb685"
+      "4be3801d",
+      "459e60f2",
+      "5794caa4",
+      "c2525d53",
+      "8c7649e0",
+      "4b503d03",
+      "97f8bb44",
+      "1663ec4d"
     ],
     "packages/coding-agent/src/modes/components/context-add-wizard.ts": [
       "4fc1bc64",
@@ -571,15 +571,25 @@
       "970b4519",
       "67c9fc23"
     ],
+    "packages/coding-agent/src/modes/components/transcript-tooltip.ts": [
+      "b06516f1",
+      "dd5037e5",
+      "cae64378",
+      "22030c45",
+      "ffbeabcf",
+      "9d83843a",
+      "6a5986e9",
+      "e0739362"
+    ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "54eed42e",
-      "60c9f7c8",
-      "caffca42",
-      "f3e5314e",
-      "54a3b909",
-      "1db28c98",
-      "374fee85",
-      "0969d4ea"
+      "fe3fcb0c",
+      "525cdded",
+      "0cebb0c9",
+      "660232c7",
+      "0e40447c",
+      "858492a4",
+      "c4dc528d",
+      "a85e54f8"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -1341,13 +1351,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 194,
+      "line": 197,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
-      "line": 211,
+      "line": 222,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -2456,8 +2466,14 @@
       "entry": "complete-transcript-notice"
     },
     {
+      "file": "packages/coding-agent/src/modes/components/transcript-tooltip.ts",
+      "line": 79,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
       "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
-      "line": 430,
+      "line": 442,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

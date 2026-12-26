@@ -24,7 +24,7 @@ const services: StatusGroup = {
 	status: "operational",
 	regional: false,
 	members: [
-		{ id: "dns", name: "DNS", description: "DNS service", status: "operational", showcase: true },
+		{ id: "dns", name: "DNS", description: "Resolves application domains", status: "operational", showcase: true },
 		{ id: "cdn", name: "CDN", description: "F5 Distributed Cloud CDN", status: "operational" },
 		{ id: "portal", name: "Portal", description: "", status: "operational" },
 		{ id: "logs", name: "Logs", description: "", status: "operational" },
@@ -122,8 +122,11 @@ test("loads published 90-day and shorter uptime bands only when the service sect
 	expanded.add("cloud:group:servicegroup");
 	expanded.add("cloud:uptime:dns");
 	expanded.add("cloud:uptime:dns:2026-10-01");
-	expect(view(126)).toContain("Partial outage · 6 min");
-	expect(view(126)).toContain("A related incident");
+	expect(view(126)).not.toContain("Partial outage");
+	expect(view(126)).not.toContain("A related incident");
+	const affected = card.rowDisclosures.find(row => row.id === "cloud:uptime:dns:2026-10-01");
+	expect(affected?.tooltip?.lines.map(line => line.text)).toContain("Partial outage · 6 min");
+	expect(affected?.tooltip?.lines.at(-1)?.text).toBe("A related incident");
 	expect(card.rowDisclosures.filter(row => row.selectionGroup === "cloud:uptime:dns")).toHaveLength(90);
 	expect(view(44)).not.toContain("Partial outage");
 	expect(calls).toHaveLength(1);
@@ -206,6 +209,24 @@ test("mouse expands only the selected Cloudstatus group", async () => {
 		expect(details).not.toContain("Public F5 services");
 		expect(details).toContain("DNS");
 		expect(details).toContain("CDN");
+		expect(details).not.toContain("Resolves application domains");
+		const dns = (await snapshot()).findIndex(line => line.includes("DNS (?)"));
+		expect(dns).toBeGreaterThanOrEqual(0);
+		const col = (await snapshot())[dns]!.indexOf("(?)");
+		const before = (await snapshot())[dns];
+		terminal.sendInput(`\x1b[<35;${col + 1};${dns + 1}M`);
+		const popover = await snapshot();
+		expect(popover.join("\n")).toContain("Resolves application domains");
+		expect(popover[dns]).toBe(before);
+		terminal.sendInput(`\x1b[<35;1;${dns + 1}M`);
+		expect((await snapshot()).join("\n")).not.toContain("Resolves application domains");
+		expect(viewport.focusActivity()).toBe(true);
+		expect(viewport.navigate("\r", true)).toBe(true);
+		ui.requestRender();
+		expect((await snapshot()).join("\n")).toContain("Resolves application domains");
+		expect(viewport.navigate("\x1b", true)).toBe(true);
+		ui.requestRender();
+		expect((await snapshot()).join("\n")).not.toContain("Resolves application domains");
 		expect(details).not.toContain("F5 Distributed Cloud CDN");
 		expect(details).toContain("Scheduled Maintenance · None reported");
 	} finally {
@@ -348,6 +369,7 @@ test("clicking a closed uptime chart opens the selected day and arrows browse da
 	await initTheme(false, "unicode");
 	const terminal = new VirtualTerminal(118, 32);
 	const ui = new TUI(terminal);
+	const opened: string[] = [];
 	const viewport = new TranscriptViewport(
 		() => "days",
 		() => "Ctrl+O",
@@ -355,13 +377,31 @@ test("clicking a closed uptime chart opens the selected day and arrows browse da
 			copyOnRelease: true,
 			copy: async () => ({ ok: true, delivery: "copied" }),
 			requestRender: () => ui.requestRender(),
+			openLink: href => opened.push(href),
 		},
 	);
 	const client = new StatuspageClient(undefined, { fetch: async () => Response.json(response) });
 	const loaded = Promise.withResolvers<void>();
 	const card = new CloudstatusCardComponent(
 		"cloud",
-		{ ...report, operation: "uptime" },
+		{
+			...report,
+			operation: "uptime",
+			briefing: {
+				...report.briefing!,
+				groups: [
+					...groups,
+					...["West", "North", "East"].map(id => ({
+						id,
+						name: id,
+						description: "",
+						status: "operational",
+						members: [],
+						regional: true,
+					})),
+				],
+			},
+		},
 		() => {
 			ui.requestRender();
 			loaded.resolve();
@@ -386,8 +426,27 @@ test("clicking a closed uptime chart opens the selected day and arrows browse da
 		const before = await snapshot();
 		const chart = before.findIndex(line => line.includes("▮"));
 		const day = card.rowDisclosures.find(row => row.id === "cloud:uptime:servicegroup:2026-10-01");
+		const caption = before.findIndex(line => line.includes("90 days ago"));
 		expect(day).toBeDefined();
 		expect(chart).toBeGreaterThanOrEqual(0);
+		expect(caption).toBeGreaterThanOrEqual(0);
+		expect(card.rowDisclosures.find(row => row.id === "cloud:uptime:servicegroup")?.keyboardOnly).toBe(true);
+		terminal.sendInput(`\x1b[<35;6;${caption + 1}M`);
+		expect(await snapshot()).toEqual(before);
+		terminal.sendInput(`\x1b[<35;${day!.start + 1};${chart + 1}M`);
+		const hovered = await snapshot();
+		expect(hovered.join("\n")).toContain("Partial outage · 6 min");
+		expect(hovered.join("\n")).toContain("A related incident");
+		expect(hovered[chart]).toBe(before[chart]);
+		const linkRow = hovered.findIndex(line => line.includes("A related incident"));
+		const linkCol = hovered[linkRow]!.indexOf("A related incident");
+		terminal.sendInput(`\x1b[<35;${linkCol + 1};${linkRow + 1}M`);
+		expect((await snapshot()).join("\n")).toContain("A related incident");
+		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;${linkCol + 1};${linkRow + 1}${suffix}`);
+		await snapshot();
+		expect(opened).toEqual([`${F5_STATUSPAGE}/incidents/incident123`]);
+		terminal.sendInput(`\x1b[<35;1;${chart + 1}M`);
+		expect((await snapshot()).join("\n")).not.toContain("Partial outage");
 		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;${day!.start + 1};${chart + 1}${suffix}`);
 		const selected = (await snapshot()).join("\n");
 		expect(selected).toContain("2026-10-01 UTC");
@@ -397,6 +456,8 @@ test("clicking a closed uptime chart opens the selected day and arrows browse da
 		expect(next).toContain("2026-10-02 UTC");
 		expect(next).toContain("No downtime recorded");
 		expect(next).not.toContain("Partial outage");
+		terminal.sendInput("\x1b");
+		expect((await snapshot()).join("\n")).not.toContain("No downtime recorded");
 	} finally {
 		ui.stop();
 		card.unmount();
