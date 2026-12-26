@@ -44,7 +44,7 @@ type Control = Pick<Header, "start" | "end"> & {
 	action: () => void;
 	separate?: boolean;
 	destination?: string;
-	hoverStyle?: "console" | "inline";
+	hoverStyle?: "inline";
 	component?: Component;
 };
 type Layout = {
@@ -500,10 +500,7 @@ export class TranscriptViewport extends DisposableContainer {
 		if (hovered && hovered.control.id !== RETURN && !this.#selection.hasMouseCapture) {
 			const { row, control } = hovered;
 			painted = painted.slice();
-			painted[row] =
-				control.hoverStyle === "console" && this.#keyboardLink !== control.id
-					? this.#paintConsoleLink(painted[row]!, control.start)
-					: highlightTranscript(painted[row]!, control.start, control.end, width);
+			painted[row] = highlightTranscript(painted[row]!, control.start, control.end, width);
 			if (control.destination && !control.hoverStyle) paintLinkDestination(painted, row, width, control.destination);
 		}
 		const point = this.#hoverPoint;
@@ -513,7 +510,7 @@ export class TranscriptViewport extends DisposableContainer {
 			if (
 				line?.includes("\x1b]8;") &&
 				painted[point.row] === line &&
-				this.#isInventoryRow(this.#sourceTop + point.row)
+				this.#hasTerminalConsoleLinks(this.#sourceTop + point.row)
 			) {
 				const hoveredLink = this.#paintConsoleLink(line, point.col);
 				if (hoveredLink !== line) {
@@ -527,9 +524,12 @@ export class TranscriptViewport extends DisposableContainer {
 		return painted;
 	}
 
-	#isInventoryRow(row: number): boolean {
+	#hasTerminalConsoleLinks(row: number): boolean {
 		return this.#projected.spans.some(
-			({ component, start, end }) => component instanceof InventoryCardComponent && row >= start && row < end,
+			({ component, start, end }) =>
+				(component instanceof InventoryCardComponent || component instanceof TenantOverviewComponent) &&
+				row >= start &&
+				row < end,
 		);
 	}
 
@@ -553,30 +553,25 @@ export class TranscriptViewport extends DisposableContainer {
 		for (let row = 0; row < visible; row++) {
 			const line = lines[row]!;
 			const sourceRow = this.#sourceTop + row;
-			const add = ({ href, start, end }: MarkdownLinkSpan, consoleLink = false) => {
+			const add = ({ href, start, end }: MarkdownLinkSpan) => {
 				if (!isReaderLink(href)) return;
 				this.#addControl(row, {
 					id: `${LINK}${sourceRow}:${start}:${href}`,
 					start,
 					end: Math.min(end, this.#width),
 					destination: href,
-					hoverStyle: consoleLink ? "console" : undefined,
 					action: () => this.options.openLink?.(href),
 				});
 			};
 			for (const link of this.#projected.rows.get(sourceRow)?.links ?? []) add(link);
 			if (!line.includes("\x1b]8;")) continue;
-			// Inventory titles belong to the terminal on the user's side of the SSH connection.
-			if (this.#isInventoryRow(sourceRow)) continue;
-			const consoleLink = this.#projected.spans.some(
-				({ component, start, end }) =>
-					component instanceof TenantOverviewComponent && sourceRow >= start && sourceRow < end,
-			);
+			// Let the terminal on the user's side of SSH open verified Console links.
+			if (this.#hasTerminalConsoleLinks(sourceRow)) continue;
 			for (const match of line.matchAll(OSC8_WEB_LINK)) {
 				const { href, label } = match.groups!;
 				if (!href || safeToolText(href) !== href) continue;
 				const start = visibleWidth(line.slice(0, match.index));
-				add({ href, start, end: start + visibleWidth(label!) }, consoleLink);
+				add({ href, start, end: start + visibleWidth(label!) });
 			}
 		}
 	}

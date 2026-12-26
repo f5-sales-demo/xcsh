@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "4f274e21830beb327d7345c7e8bd75a9c7f387be",
-  "fingerprint": "7f08a076ba3a0b253df56e78b9076dc894f25f7c8195376f85a49ac6a0f840ff",
+  "revision": "9dbe61eb77da5a37c2062f00a6b7ce1f67d581bc",
+  "fingerprint": "a2218e6ac668b25b188fb484a2a148e7d776399b0b0f51105e4bc30adf194396",
   "counts": {
     "total": 292,
     "components": 130,
@@ -609,7 +609,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-handoff.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-new.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -3892,7 +3891,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-new.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -8842,7 +8840,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "9a8adba6de5142aa14ae48e584d5b61a2c98a274e85d53e0a9cd6e0a5b03a0ed",
+      "sha256": "7c8555c909403372141319c81ad53b434e7b6ccec45c94f5f17fd68f4f394f7c",
       "exports": [
         "TenantOverviewComponent"
       ],
@@ -9044,7 +9042,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "3b4feea9141ce49ea3cfc4028144b2f627ee27189e23e51d32c7334119b5356c",
+      "sha256": "3605e6854bf5804c8edda46fe9a484d4cd8cb5465da037b5266d512dcccafca7",
       "exports": [
         "TranscriptViewport"
       ],
@@ -9298,7 +9296,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "aba94d6af04c164524c4a574df0dc3ed76ed7b0cd30f4dc2b9dd15032d752b80",
+      "sha256": "47d64f976f4034a3939468c808ad73db6bcd9b339be8865fe6531ecd1f019054",
       "exports": [
         "CommandController",
         "renderProviderSection",
@@ -9697,7 +9695,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "19711dafd338b84e90bcb3d83538a5042b01d24cb6bcedce1a43c41240a4d36c",
+      "sha256": "4c415c2baf8e30c4c581326a431932a745fed8c0a87772f73a08a33c2c1eda71",
       "exports": [
         "SelectorController"
       ],
@@ -11578,9 +11576,8 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "c1066661e995b98ba1c411af3ac5a242dce4ce0fa54ff27c0bdc305dcfff1e6f",
+      "sha256": "1befd95f2bc38fb2676c6b1306bf99e19326dc2fea4185b265d8d595cebc7b77",
       "exports": [
-        "reviewExternalUrlAction",
         "reviewLocalPathAction"
       ],
       "interactionSignals": [],
@@ -12993,7 +12990,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-new.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -16915,7 +16911,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-new.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -17244,7 +17239,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-new.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -18182,7 +18176,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-handoff.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-new.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -20968,7 +20961,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-handoff.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-new.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",
@@ -21230,7 +21222,6 @@
         "packages/coding-agent/test/modes/controllers/command-controller-handoff.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-memory.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-new.test.ts",
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-rename.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-reports.test.ts",
         "packages/coding-agent/test/modes/controllers/context-command-controller-review.test.ts",

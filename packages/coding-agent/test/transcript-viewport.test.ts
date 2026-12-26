@@ -681,9 +681,21 @@ test("double-clicks a word inside a table cell", async () => {
 	expect(copies).toEqual(["café"]);
 });
 
-test("tenant overview links hover and focus without changing other rows", async () => {
+test.each([
+	{ base: "https://fixture.console.ves.volterra.io", delegatedTenant: undefined },
+	{
+		base: "https://operator.console.ves.volterra.io/managed_tenant/fixture",
+		delegatedTenant: { routeName: "fixture", tenantId: "example-corp" },
+	},
+])("tenant overview uses terminal navigation with $base", async ({ base, delegatedTenant }) => {
 	await initTheme(false, "unicode");
 	const terminal = new VirtualTerminal(100, 34);
+	const writes: string[] = [];
+	const write = terminal.write.bind(terminal);
+	terminal.write = data => {
+		writes.push(data);
+		write(data);
+	};
 	const ui = new TUI(terminal);
 	const opened: string[] = [];
 	const viewport = new TranscriptViewport(
@@ -700,16 +712,16 @@ test("tenant overview links hover and focus without changing other rows", async 
 		{
 			authority: "context",
 			environment: {
-				XCSH_API_URL: "https://operator.console.ves.volterra.io/managed_tenant/fixture",
+				XCSH_API_URL: base,
 				XCSH_API_TOKEN: "fixture-token",
 			},
 			sensitiveKeys: [],
-			delegatedTenant: { routeName: "fixture", tenantId: "fixture-id" },
+			delegatedTenant,
 		},
-		new AbortController().signal,
+		AbortSignal.abort(),
 	);
 	const card = new TenantOverviewComponent(overview, () => false);
-	card.tenantId = "fixture-id";
+	card.tenantId = "example-corp";
 	card.update({ section: "logo", result: { status: "No data returned" } });
 	viewport.addChild(card);
 	const composer = { focused: false, render: () => ["Composer"], invalidate() {} };
@@ -720,18 +732,25 @@ test("tenant overview links hover and focus without changing other rows", async 
 	ui.start();
 	try {
 		const before = await terminal.flushAndGetViewport();
-		const row = before.findIndex(line => line.includes("Tenant Overview · fixture"));
-		expect(row).toBeGreaterThanOrEqual(0);
-		expect(overview.consoleLinks.overview).toBeDefined();
-		for (const x of [3, 91, 6, 92, 2]) {
-			terminal.sendInput(`\x1b[<35;${x};${row + 1}M`);
+		const route = "/web/workspaces/administration/tenant-settings/tenant-overview";
+		const output = writes.join("");
+		const labels = [...output.matchAll(/\x1b\]8;;(https?:[^\x07]+)\x07(.*?)\x1b\]8;;\x07/gu)].map(
+			([, href, label]) => [href, Bun.stripANSI(label!)],
+		);
+		expect(labels).toContainEqual([base + route, "Tenant Overview · fixture"]);
+		expect(labels).toContainEqual([new URL(base).href, base]);
+		for (const marker of ["Tenant Overview · fixture", base]) {
+			const row = before.findIndex(line => line.includes(marker));
+			expect(row).toBeGreaterThanOrEqual(0);
+			const x = before[row]!.indexOf(marker) + 1;
+			terminal.sendInput(`\x1b[<35;${x};${row + 1}M\x1b[<35;99;${row + 1}M`);
+			expect(await terminal.flushAndGetViewport()).toEqual(before);
+			terminal.sendInput(`\x1b[<0;${x};${row + 1}M\x1b[<0;${x};${row + 1}m`);
 			expect(await terminal.flushAndGetViewport()).toEqual(before);
 		}
-		expect(viewport.focusLink()).toBe(true);
-		ui.requestRender();
-		expect(await terminal.flushAndGetViewport()).toEqual(before);
-		expect(viewport.handleLinkKey("\r")).toBe(true);
-		expect(opened).toEqual([overview.consoleLinks.overview!]);
+		expect(viewport.focusLink()).toBe(false);
+		expect(viewport.handleLinkKey("\r")).toBe(false);
+		expect(opened).toEqual([]);
 	} finally {
 		ui.stop();
 	}

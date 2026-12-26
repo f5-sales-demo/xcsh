@@ -4601,18 +4601,13 @@
         "source": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
         "kind": "command"
       },
-      "status": "verified",
-      "adapter": "CommandController.handleOpenCommand -> reviewExternalUrlAction -> runReviewedAction -> openHttpUrl",
-      "reviewPolicy": "The exact normalized HTTP(S) destination and remote origin are Cancel-first, current-session and latest-link revalidated, and disclosed before browser navigation. Duplicate launch is rejected; launcher failure remains unresolved and retryable.",
+      "status": "in-progress",
+      "adapter": "CommandController.handleOpenCommand -> openHttpUrl",
+      "reviewPolicy": "An explicit /open command launches the latest HTTP(S) link immediately. Overlapping launches are blocked and launcher errors appear inline.",
       "states": [
         "missing-link",
-        "review",
-        "cancelled",
-        "stale-link",
-        "renewed-review",
         "launching",
         "failure",
-        "retry",
         "success",
         "duplicate"
       ],
@@ -4623,18 +4618,13 @@
         "packages/coding-agent/scripts/terminal-uat-matrix.ts --publication-launcher-fixture"
       ],
       "persistence": [
-        "16/16 isolated launcher receipts prove Cancel/no attempt, in-memory latest-link replacement, renewed review of the changed exact URL, successful launch, injected launcher failure, one unresolved retry, duplicate prevention, and unchanged session reopen."
+        "Focused tests exercise direct launch, launcher failure, a fresh command after failure, and duplicate prevention."
       ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-publication-launcher-final-v1 (224 total publication/launcher viewport state sets; 14 contact sheets)"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-publication-launcher-final-v1/visual-review.md - all 224 PNGs directly inspected; pass-actual-terminal slice verdict"
-      ],
-      "fingerprint": "325e99538fd6ceb065fc5885dd101e8cc233625d6f7393602ef651a2f35f215e",
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
       "notes": [
-        "The final actual-terminal matrix opens only the revalidated changed URL through a fake launcher and never uses a real browser. Full complete-candidate acceptance remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+        "The prior reviewed-launch matrix is historical. The direct-launch workflow needs a refreshed responsive matrix."
       ]
     },
     {
@@ -4644,39 +4634,23 @@
         "kind": "typed-arguments",
         "parent": "/open"
       },
-      "status": "verified",
-      "adapter": "CommandController.handleOpenCommand strict argument rejection; valid argument-free requests use reviewExternalUrlAction -> runReviewedAction -> openHttpUrl",
-      "reviewPolicy": "Typed arguments fail closed with usage guidance and cannot bypass exact-link Cancel-first review, latest-link revalidation, duplicate prevention, or launcher outcome handling.",
+      "status": "in-progress",
+      "adapter": "CommandController.handleOpenCommand rejects typed arguments before launch.",
+      "reviewPolicy": "Typed arguments show usage guidance. An argument-free /open selects the latest HTTP(S) link.",
       "states": [
         "invalid-arguments",
-        "no-launch",
-        "shared-review",
-        "shared-cancel",
-        "shared-stale-renewal",
-        "shared-failure",
-        "shared-retry"
+        "no-launch"
       ],
       "tests": [
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
-        "packages/coding-agent/test/scripts/terminal-uat-profile.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --publication-launcher-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --publication-launcher-fixture"
+        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts"
       ],
       "persistence": [
-        "Focused tests prove typed input reports Usage: /open and performs no launcher call.",
-        "The shared 16-variant launcher receipts prove Cancel/no-attempt, stale-link renewal, successful launch, failure, one unresolved retry, duplicate prevention, and unchanged session reopen."
+        "The focused test proves typed input shows Usage: /open and makes no launcher call."
       ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-publication-launcher-final-v1 · 224 actual-terminal publication and launcher viewport state sets"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-publication-launcher-final-v1/visual-review.md · all 224 PNGs directly inspected; pass-actual-terminal"
-      ],
-      "fingerprint": "ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b",
-      "notes": [
-        "Typed input has no independent mutation path; valid execution remains owned by the shared argument-free adapter.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
-      ]
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": []
     },
     {
       "surface": {
@@ -16190,9 +16164,9 @@
         "source": "packages/coding-agent/src/modes/utils/open-action.ts",
         "kind": "integration"
       },
-      "status": "verified",
-      "adapter": "reviewExternalUrlAction and reviewLocalPathAction -> runReviewedAction",
-      "reviewPolicy": "External URLs and local application/file-manager targets resolve identity, exact target, origin or object description, old-to-new navigation state, and consequences before Cancel-first confirmation; confirmation re-resolves and failures remain unresolved.",
+      "status": "in-progress",
+      "adapter": "reviewLocalPathAction -> runReviewedAction",
+      "reviewPolicy": "Local application and file-manager launches confirm the resolved target and object description. The action revalidates the target before execution.",
       "states": [
         "review",
         "cancelled",
@@ -16206,24 +16180,15 @@
         "duplicate"
       ],
       "tests": [
-        "packages/coding-agent/test/modes/controllers/command-controller-open.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-export.test.ts",
-        "packages/coding-agent/scripts/terminal-uat-walkthrough.ts --publication-launcher-fixture",
-        "packages/coding-agent/scripts/terminal-uat-matrix.ts --publication-launcher-fixture"
+        "packages/coding-agent/test/artifact-reader.test.ts"
       ],
-      "persistence": [
-        "16/16 fake-launcher receipts prove no launch on Cancel, exact target after revalidation, stale renewal, failure preservation, and unresolved retry without opening a real browser or application."
-      ],
-      "captures": [
-        "packages/coding-agent/test/evidence/terminal-publication-launcher-final-v1"
-      ],
-      "visualVerdicts": [
-        "packages/coding-agent/test/evidence/terminal-publication-launcher-final-v1/visual-review.md - pass-actual-terminal for the exercised external-link and local-export launch consumers"
-      ],
-      "fingerprint": "325e99538fd6ceb065fc5885dd101e8cc233625d6f7393602ef651a2f35f215e",
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
       "notes": [
-        "Other first-party consumers of the shared local-path helper still require individual classification and dependency recapture; complete-candidate acceptance remains pending.",
-        "Final current-source actual-terminal evidence is fingerprint-pinned at ca9c5c03475c256d54a3d5b0edd0e06b78802dc7b56dd777652299df0fb2a98b; all applicable 16-variant matrices and direct visual reviews pass."
+        "Direct browser navigation is handled by the controllers and terminal."
       ]
     },
     {

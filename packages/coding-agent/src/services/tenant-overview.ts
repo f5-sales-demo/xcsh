@@ -389,7 +389,7 @@ function referenceRows(
 export class TenantOverview {
 	readonly tenant: string;
 	readonly consoleUrl: string;
-	readonly consoleLinks: { overview?: string; loginOptions?: string; publicIps?: string };
+	readonly consoleLinks: { home?: string; overview?: string; loginOptions?: string; publicIps?: string };
 	readonly #client: XCSHApiClient;
 	readonly #secrets: string[];
 	readonly #identity: Promise<string | undefined>;
@@ -406,6 +406,7 @@ export class TenantOverview {
 		this.consoleUrl = console?.base ?? new URL(apiUrl).href;
 		const link = (query: string) => lookupConsole(console, { action: "link", query }).links[0]?.url;
 		this.consoleLinks = {
+			home: console?.base,
 			overview: link(ADMIN_TENANT_OVERVIEW_ROUTE),
 			loginOptions: link(LOGIN_OPTIONS_ROUTE),
 			publicIps: link(ADMIN_PUBLIC_IP_ROUTE),

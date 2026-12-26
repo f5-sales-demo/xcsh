@@ -152,7 +152,7 @@ export class TenantOverviewComponent implements Component {
 				["Tenant ID", this.tenantId ?? (this.identityLoading ? "Loading" : undefined)],
 				["Display name", name === tenant ? undefined : name],
 				["Company", this.#field("settings", "Company")],
-				["Console", consoleUrl, consoleLinks.overview ? consoleUrl : undefined],
+				["Console", consoleUrl, consoleLinks.home],
 			],
 		};
 		const network = this.#block("Network & storage", "summary", [
