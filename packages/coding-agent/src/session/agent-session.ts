@@ -3962,20 +3962,23 @@ export class AgentSession {
 		}
 		await disposeKernelSessionsByOwner(this.#pythonKernelOwnerId);
 		this.#stopPowerAssertion();
-		await this.sessionManager.close();
-		this.#closeAllProviderSessions("dispose");
-		this.#disconnectFromAgent();
-		this.#eventListeners = [];
+		try {
+			await this.sessionManager.close();
+		} finally {
+			this.#closeAllProviderSessions("dispose");
+			this.#disconnectFromAgent();
+			this.#eventListeners = [];
 
-		// Run caller-registered cleanups last so they observe a fully-torn-down session.
-		for (const hook of this.#disposeHooks) {
-			try {
-				await hook();
-			} catch (error) {
-				logger.warn("AgentSession dispose hook threw", { error: String(error) });
+			// Run caller-registered cleanups last so they observe a fully-torn-down session.
+			for (const hook of this.#disposeHooks) {
+				try {
+					await hook();
+				} catch (error) {
+					logger.warn("AgentSession dispose hook threw", { error: String(error) });
+				}
 			}
+			this.#disposeHooks = [];
 		}
-		this.#disposeHooks = [];
 	}
 
 	#closeAllProviderSessions(reason: string): void {

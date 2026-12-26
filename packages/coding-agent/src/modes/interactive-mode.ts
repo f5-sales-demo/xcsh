@@ -59,7 +59,7 @@ import type { GutterBlock } from "./components/gutter-block";
 import type { HookEditorComponent } from "./components/hook-editor";
 import type { HookInputComponent } from "./components/hook-input";
 import type { HookSelectorComponent } from "./components/hook-selector";
-import { ImageDraft, type ImageDraftSnapshot, mergeImageDrafts } from "./components/image-draft";
+import { attachmentsOnlyDraft, ImageDraft, type ImageDraftSnapshot, mergeImageDrafts } from "./components/image-draft";
 import {
 	imageHash,
 	submittedImageDisplaySources,
@@ -91,7 +91,7 @@ import { SSHCommandController } from "./controllers/ssh-command-controller";
 import { TenantSelectionController } from "./controllers/tenant-selection-controller";
 import { OAuthManualInputManager } from "./oauth-manual-input";
 import { SessionObserverRegistry } from "./session-observer-registry";
-import { createSessionTeardown, type SessionTeardown } from "./session-teardown";
+import { createSessionTeardown, type SessionTeardown, settleWorkBeforeExit } from "./session-teardown";
 import {
 	inferSlashCommandScope,
 	resolveSlashCommandDiscovery,
@@ -1377,9 +1377,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 	}
 
-	async shutdown(): Promise<void> {
+	async shutdown(exit?: { submittedDraft?: ImageDraftSnapshot }): Promise<void> {
 		if (this.#isShuttingDown) return;
 		this.#isShuttingDown = true;
+		this.editor.onSubmitAttempt = () => false;
 		const wasBackgrounded = this.isBackgrounded;
 
 		this.#btwController.dispose();
@@ -1398,34 +1399,61 @@ export class InteractiveMode implements InteractiveModeContext {
 			return;
 		}
 
-		await (this.#signalTeardown?.() ?? this.session.dispose());
-
-		if (this.isInitialized) {
-			if (this.loadingAnimation) {
-				this.loadingAnimation.stop();
-				this.loadingAnimation = undefined;
+		let resumeCommand: string | undefined;
+		let failure: string | undefined;
+		try {
+			const prepare = exit
+				? async () => {
+						await settleWorkBeforeExit(this.session);
+						if (exit.submittedDraft?.attachments.length) {
+							await this.imageDraft.settled();
+							this.imageDraft.restore(
+								mergeImageDrafts(attachmentsOnlyDraft(exit.submittedDraft), this.imageDraft.snapshot()),
+							);
+						}
+						if (this.sessionManager.hasConversation()) await this.sessionManager.ensureOnDisk();
+					}
+				: undefined;
+			await (this.#signalTeardown?.(prepare) ?? this.session.dispose());
+			if (exit) {
+				const { getSessionResumeCommand } = await import("../cli/session-resume");
+				resumeCommand = await getSessionResumeCommand(this.sessionManager);
 			}
-			this.statusContainer.clear();
-			this.editor.setText("");
-			this.ui.requestRender();
+		} catch (error) {
+			failure = error instanceof Error ? error.message : String(error);
 		}
 
-		// Wait for any pending renders to complete
-		// requestRender() uses process.nextTick(), so we wait one tick
-		await new Promise(resolve => process.nextTick(resolve));
+		try {
+			if (this.isInitialized) {
+				if (this.loadingAnimation) {
+					this.loadingAnimation.stop();
+					this.loadingAnimation = undefined;
+				}
+				this.statusContainer.clear();
+				this.editor.setText("");
+				this.ui.requestRender();
+			}
 
-		// Drain any in-flight Kitty key release events before stopping.
-		// This prevents escape sequences from leaking to the parent shell over slow SSH.
-		await this.ui.terminal.drainInput(1000);
-		popTerminalTitle();
-		this.stop();
+			// Let the last render finish and drain in-flight Kitty key release events.
+			await new Promise(resolve => process.nextTick(resolve));
+			await this.ui.terminal.drainInput(1000);
+		} finally {
+			popTerminalTitle();
+			this.stop();
+		}
 
-		// Transient prompt: erase the 2-line textarea frame and replace with green ❯
-		// After stop(), cursor is 1 line below frame (stop() writes \r\n).
-		// Move up 3 (2 frame lines + 1 blank), erase to end of screen, print prompt.
+		// Complete terminal and process cleanup before writing the shell-visible summary.
+		if (exit) await postmortem.cleanup();
+		// Erase the editor frame and replace it with the transient prompt.
 		process.stderr.write(`\x1b[3A\x1b[0J\x1b[32m❯\x1b[0m\n`);
-
-		await postmortem.quit(0);
+		if (failure !== undefined) {
+			await new Promise<void>(resolve => {
+				process.stderr.write(`Failed to save session during shutdown: ${failure}\n`, () => resolve());
+			});
+		} else if (resumeCommand) {
+			process.stdout.write(`To continue this session, run:\n  ${resumeCommand}\n`);
+		}
+		await postmortem.quit(failure === undefined ? 0 : 1);
 	}
 
 	async checkShutdownRequested(): Promise<void> {

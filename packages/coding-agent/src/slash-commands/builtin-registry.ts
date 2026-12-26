@@ -256,155 +256,6 @@ function parseBuiltinSlashCommand(text: string): ParsedBuiltinSlashCommand | nul
 	};
 }
 
-interface ShutdownSnapshot {
-	sessionId: string;
-	streaming: boolean;
-	compacting: boolean;
-	handoff: boolean;
-	bash: boolean;
-	python: boolean;
-	queued: number;
-	asyncJobs: string[];
-	stoppableJobs: string[];
-}
-
-function inspectShutdown(ctx: InteractiveModeContext): ShutdownSnapshot {
-	const asyncJobs: string[] = [];
-	const stoppableJobs: string[] = [];
-	for (const job of ctx.session.getAsyncJobSnapshot()?.running ?? []) {
-		const jobs = job.type === "terminal" || job.type === "telemetry" ? stoppableJobs : asyncJobs;
-		jobs.push(job.id);
-	}
-	return {
-		sessionId: ctx.sessionManager.getSessionId(),
-		streaming: ctx.session.isStreaming,
-		compacting: ctx.session.isCompacting,
-		handoff: ctx.session.isGeneratingHandoff,
-		bash: ctx.session.isBashRunning,
-		python: ctx.session.isPythonRunning,
-		queued: ctx.session.queuedMessageCount,
-		asyncJobs: asyncJobs.sort(),
-		stoppableJobs: stoppableJobs.sort(),
-	};
-}
-
-function hasOutstandingShutdownWork(snapshot: ShutdownSnapshot): boolean {
-	return (
-		snapshot.streaming ||
-		snapshot.compacting ||
-		snapshot.handoff ||
-		snapshot.bash ||
-		snapshot.python ||
-		snapshot.queued > 0 ||
-		snapshot.asyncJobs.length > 0 ||
-		snapshot.stoppableJobs.length > 0
-	);
-}
-
-function shutdownReview(snapshot: ShutdownSnapshot): ActionReview {
-	const changes: ActionReview["changes"] = [
-		...(snapshot.streaming ? [{ field: "Active response", before: "Running", after: "Interrupt" }] : []),
-		...(snapshot.compacting ? [{ field: "Compaction", before: "Running", after: "Interrupt" }] : []),
-		...(snapshot.handoff ? [{ field: "Handoff", before: "Running", after: "Interrupt" }] : []),
-		...(snapshot.bash ? [{ field: "Shell command", before: "Running", after: "Interrupt" }] : []),
-		...(snapshot.python ? [{ field: "Python execution", before: "Running", after: "Interrupt" }] : []),
-		...(snapshot.queued > 0
-			? [
-					{
-						field: "Queued prompts",
-						before: String(snapshot.queued),
-						after: "Discard",
-					},
-				]
-			: []),
-		...(snapshot.stoppableJobs.length > 0
-			? [
-					{
-						field: "Terminal sessions and telemetry watches",
-						before: `${snapshot.stoppableJobs.length} (${snapshot.stoppableJobs.join(", ")})`,
-						after: "Cancel",
-					},
-				]
-			: []),
-		...(snapshot.asyncJobs.length > 0
-			? [
-					{
-						field: "Non-cancellable async jobs",
-						before: `${snapshot.asyncJobs.length} (${snapshot.asyncJobs.join(", ")})`,
-						after: "Wait for completion",
-					},
-				]
-			: []),
-		{ field: "Process", before: "Running", after: "Exit after settlement" },
-	];
-	return {
-		identity: `session:${snapshot.sessionId}`,
-		scope: "Current xcsh process · current session",
-		revision: JSON.stringify(snapshot),
-		changes,
-		consequence:
-			"Interrupts supported foreground work, cancels terminal sessions and telemetry watches, discards queued prompts, waits for other async jobs, flushes session state, then exits. Use /background instead to keep the active response running.",
-	};
-}
-
-async function settleWorkBeforeShutdown(ctx: InteractiveModeContext): Promise<void> {
-	const session = ctx.session;
-	session.clearQueue();
-	session.abortCompaction();
-	session.abortHandoff();
-	session.abortBash();
-	session.abortPython();
-	if (session.isStreaming) await session.abort();
-	while (
-		session.isStreaming ||
-		session.isCompacting ||
-		session.isGeneratingHandoff ||
-		session.isBashRunning ||
-		session.isPythonRunning
-	)
-		await Bun.sleep(10);
-	for (const id of inspectShutdown(ctx).stoppableJobs) session.stopSessionJobs(id);
-	while ((session.getAsyncJobSnapshot()?.running.length ?? 0) > 0) await Bun.sleep(25);
-}
-
-const shutdownHandler = async (
-	_command: ParsedBuiltinSlashCommand,
-	runtime: BuiltinSlashCommandRuntime,
-): Promise<void> => {
-	const ctx = runtime.ctx;
-	ctx.editor.setText("");
-	const restoreAttachments = async () => {
-		if (!runtime.submittedDraft?.attachments.length || !ctx.imageDraft) return;
-		await ctx.imageDraft.settled();
-		const { attachmentsOnlyDraft, mergeImageDrafts } = await import("../modes/components/image-draft");
-		ctx.imageDraft.restore(mergeImageDrafts(attachmentsOnlyDraft(runtime.submittedDraft), ctx.imageDraft.snapshot()));
-	};
-	const initial = inspectShutdown(ctx);
-	if (!hasOutstandingShutdownWork(initial)) {
-		await restoreAttachments();
-		await ctx.shutdown();
-		return;
-	}
-
-	const session = ctx.session;
-	const manager = ctx.sessionManager;
-	const outcome = await runReviewedAction(ctx, "exit session", {
-		review: shutdownReview(initial),
-		resolve: async () => {
-			if (ctx.session !== session || ctx.sessionManager !== manager) return undefined;
-			const current = inspectShutdown(ctx);
-			if (current.sessionId !== initial.sessionId) return undefined;
-			return { review: shutdownReview(current), target: ctx };
-		},
-		execute: settleWorkBeforeShutdown,
-	});
-	if (outcome === "busy") ctx.showStatus("Another reviewed action is already open.");
-	else if (outcome === "succeeded") {
-		await restoreAttachments();
-		await ctx.shutdown();
-	}
-};
-
 function savedContextCompletions(prefix: string): AutocompleteItem[] {
 	const lower = prefix.toLowerCase();
 	const service = tryGetContextService();
@@ -1192,7 +1043,10 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	{
 		name: "exit",
 		description: t("commands.exit.description"),
-		handle: shutdownHandler,
+		handle: async (_command, { ctx, submittedDraft }) => {
+			ctx.editor.setText("");
+			await ctx.shutdown({ submittedDraft });
+		},
 	},
 	{
 		name: "plugins",

@@ -135,7 +135,7 @@ export interface InteractiveModeContext {
 	// Lifecycle
 	init(): Promise<void>;
 	requestShutdown(): void;
-	shutdown(): Promise<void>;
+	shutdown(exit?: { submittedDraft?: import("./components/image-draft").ImageDraftSnapshot }): Promise<void>;
 	checkShutdownRequested(): Promise<void>;
 
 	// Extension UI integration

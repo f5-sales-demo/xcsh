@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "issue": 6735,
+  "fixture": "terminal-uat-walkthrough.ts --exit-fixture",
+  "platform": "Ubuntu linux-x64",
+  "runs": [
+    {
+      "terminal": {
+        "columns": 80,
+        "rows": 24,
+        "theme": "dark",
+        "symbols": "unicode"
+      },
+      "baseRevision": "549866c845c5e1608d4a0df18922555398962777",
+      "sourceFingerprint": "a4512cb7853ff6c013a7a43966b3321c3e02aa8e3f5ea289a92374425b1aa8f7",
+      "persistence": {
+        "providerPosts": 1,
+        "noAssistantResponseBeforeExit": true,
+        "interruptedFirstTurnSaved": true,
+        "queuedPromptNotSent": true,
+        "resumeHintAfterTerminalRestore": true,
+        "exitCode": 0,
+        "exactSessionAndTranscriptReopened": true
+      }
+    },
+    {
+      "terminal": {
+        "columns": 120,
+        "rows": 40,
+        "theme": "dark",
+        "symbols": "unicode"
+      },
+      "baseRevision": "549866c845c5e1608d4a0df18922555398962777",
+      "sourceFingerprint": "87cddc0446407641ba153d2f943b47ff97199db314d8fbe986ce2720274a6bfe",
+      "persistence": {
+        "providerPosts": 1,
+        "noAssistantResponseBeforeExit": true,
+        "interruptedFirstTurnSaved": true,
+        "queuedPromptNotSent": true,
+        "resumeHintAfterTerminalRestore": true,
+        "exitCode": 0,
+        "exactSessionAndTranscriptReopened": true
+      }
+    }
+  ]
+}

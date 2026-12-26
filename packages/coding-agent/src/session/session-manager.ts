@@ -2350,6 +2350,24 @@ export class SessionManager {
 		if (this.#persistError) throw this.#persistError;
 	}
 
+	/** Detect conversation records even when the first response has yet to arrive. */
+	hasConversation(): boolean {
+		return this.#fileEntries.some(
+			entry =>
+				entry.type === "message" ||
+				entry.type === "assistant_checkpoint" ||
+				entry.type === "custom_message" ||
+				entry.type === "compaction" ||
+				entry.type === "branch_summary",
+		);
+	}
+
+	hasSavedDraft(): boolean {
+		return [this.#draftPath(), this.#draftSnapshotPath()].some(
+			file => file !== null && this.storage.existsSync(file),
+		);
+	}
+
 	getCwd(): string {
 		return this.cwd;
 	}

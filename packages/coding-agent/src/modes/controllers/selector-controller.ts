@@ -119,9 +119,8 @@ export class SelectorController {
 	#resumingSession = false;
 	#pendingResume:
 		| {
+				manager: InteractiveModeContext["sessionManager"];
 				target: SessionInfo;
-				sourceId: string;
-				sourceFile: string | undefined;
 		  }
 		| undefined;
 	#pendingTreeLabels = new Map<string, string | undefined>();
@@ -165,7 +164,7 @@ export class SelectorController {
 		);
 	}
 
-	#providerCredentialProposal(providerId: string, operation: "login" | "logout") {
+	#providerLoginProposal(providerId: string) {
 		const authStorage = this.ctx.session.modelRegistry.authStorage;
 		const stored = authStorage.hasAuth?.(providerId) ?? authStorage.has?.(providerId) ?? false;
 		const providerName = getProviderDisplayName(providerId);
@@ -178,28 +177,22 @@ export class SelectorController {
 					{
 						field: "Credential",
 						before: stored ? "Stored (masked)" : "Not stored",
-						after:
-							operation === "login"
-								? stored
-									? "Replace after successful sign-in (masked)"
-									: "Store after successful sign-in (masked)"
-								: "Removed",
+						after: stored
+							? "Replace after successful sign-in (masked)"
+							: "Store after successful sign-in (masked)",
 					},
 				],
-				consequence:
-					operation === "login"
-						? `Starts ${providerName} authorization and refreshes its catalog after credentials are stored. The active model is unchanged until explicitly selected.`
-						: `Removes the saved ${providerName} credential. Saved provider configuration remains, but authenticated models may become unavailable.`,
+				consequence: `Starts ${providerName} authorization and refreshes its catalog after credentials are stored. The active model is unchanged until explicitly selected.`,
 			},
 			target: providerId,
 		};
 	}
 
 	async #reviewProviderLogin(providerId: string): Promise<boolean> {
-		const proposal = this.#providerCredentialProposal(providerId, "login");
+		const proposal = this.#providerLoginProposal(providerId);
 		const outcome = await runReviewedAction(this.ctx, "provider sign-in", {
 			review: proposal.review,
-			resolve: async () => this.#providerCredentialProposal(providerId, "login"),
+			resolve: async () => this.#providerLoginProposal(providerId),
 			execute: async () => {},
 		});
 		if (outcome === "busy") {
@@ -1466,8 +1459,8 @@ export class SelectorController {
 			sessions,
 			async sessionPath => {
 				const selected = [...sessions, ...allSessions].find(session => session.path === sessionPath);
-				await this.handleResumeSession(sessionPath, selected);
-				if (this.ctx.sessionManager.getSessionFile() === sessionPath) done();
+				done();
+				if (selected) await this.handleResumeSession(sessionPath, selected);
 			},
 			done,
 			done,
@@ -1580,111 +1573,89 @@ export class SelectorController {
 
 	async handleResumeSession(sessionPath: string, selected?: SessionInfo): Promise<void> {
 		if (this.#resumingSession) {
-			this.ctx.showStatus("A session resume review or operation is already active.");
+			this.ctx.showStatus("A session resume operation is already active.");
 			return;
 		}
 		this.#resumingSession = true;
 		try {
 			const manager = this.ctx.sessionManager;
 			const session = this.ctx.session;
-			const sourceId = this.#pendingResume?.sourceId ?? manager.getSessionId();
-			const sourceFile = this.#pendingResume?.sourceFile ?? manager.getSessionFile();
-			const sessionDir = selected ? undefined : manager.getResumeSessionDir();
-			const candidates = selected
-				? [selected]
-				: await (sessionDir
-						? SessionManager.listForResume(manager.getCwd(), true, sessionDir)
-						: SessionManager.listAll());
-			const target = this.#pendingResume?.target ?? candidates.find(candidate => candidate.path === sessionPath);
-			if (!target) throw new Error(`Session is no longer available: ${sessionPath}`);
-			if (manager.getSessionFile() === target.path && !this.#pendingResume) {
-				this.ctx.showStatus(`Session ${target.id} is already active.`);
-				return;
-			}
-			const statToken = async () => {
-				const stat = await fs.stat(target.path);
-				if (!stat.isFile()) throw new Error("Resume target is not a regular session file.");
-				return [stat.dev, stat.ino, stat.size, stat.mtimeMs] as const;
-			};
-			const read = async () => {
-				const recovery = Boolean(
-					this.#pendingResume && manager.getSessionId() === target.id && manager.getSessionFile() === target.path,
+			const sourceId = manager.getSessionId();
+			const sourceFile = manager.getSessionFile();
+			const pending = this.#pendingResume;
+			const recovery =
+				pending?.manager === manager && pending.target.id === sourceId && pending.target.path === sourceFile;
+			if (recovery && pending.target.path !== sessionPath)
+				throw new Error(
+					`Resume for session ${sourceId} is incomplete. Select it again to finish restoring the view.`,
 				);
+			if (!recovery) this.#pendingResume = undefined;
+			const sessionDir = manager.getResumeSessionDir();
+			const target =
+				(recovery ? pending.target : selected) ??
+				(
+					await (sessionDir
+						? SessionManager.listForResume(manager.getCwd(), true, sessionDir)
+						: SessionManager.listAll())
+				).find(candidate => candidate.path === sessionPath);
+			if (!target || target.path !== sessionPath) throw new Error(`Session is no longer available: ${sessionPath}`);
+			if (!recovery) {
+				if (sourceId === target.id && sourceFile === target.path) {
+					this.ctx.showStatus(`Session ${target.id} is already active.`);
+					return;
+				}
 				if (
-					this.ctx.session !== session ||
-					this.ctx.sessionManager !== manager ||
-					(!recovery && (manager.getSessionId() !== sourceId || manager.getSessionFile() !== sourceFile))
+					!manager.isPersisted() &&
+					manager.hasConversation() &&
+					!(await this.ctx.showHookConfirm(
+						"Resume a saved session?",
+						"The current conversation is in memory. Resuming a saved session will discard it.",
+					))
 				)
-					return undefined;
-				const stat = await statToken();
+					return;
 				const current = (await SessionManager.list(target.cwd, path.dirname(target.path))).find(
 					candidate => candidate.path === target.path,
 				);
-				if (!current || current.id !== target.id) return undefined;
-				return {
-					target: { recovery },
-					review: {
-						identity: `session-resume:${target.id}`,
-						scope: `Saved session · ${target.cwd || "unknown working directory"}`,
-						revision: createHash("sha256")
-							.update(JSON.stringify([target, stat, recovery]))
-							.digest("hex"),
-						changes: [
-							{ field: "Active session", before: sourceId, after: target.id },
-							{ field: "Session file", before: sourceFile ?? "In-memory", after: target.path },
-							{
-								field: "Runtime working directory",
-								before: manager.getCwd(),
-								after: `Retained (${manager.getCwd()})`,
-							},
-							{
-								field: "Session's recorded directory",
-								before: "Not active",
-								after: target.cwd || "Unknown",
-							},
-							{
-								field: "Conversation view",
-								before: recovery ? "Target loaded; UI refresh incomplete" : "Current transcript",
-								after: `${target.messageCount} saved messages`,
-							},
-						],
-						consequence: recovery
-							? "Retries only UI and todo restoration for the session already loaded. It does not switch or interrupt work again."
-							: "Flushes the current session, requests interruption of active work, loads this exact saved session into the current runtime working directory, restores its tools and state, and replaces the conversation view. The editor draft is retained.",
-					},
-				};
-			};
-			const initial = await read();
-			if (!initial) throw new Error("The resume target changed before review.");
-			const outcome = await runReviewedAction(this.ctx, "session resume", {
-				review: initial.review,
-				resolve: async () => read(),
-				execute: async targetState => {
-					if (!targetState.recovery) {
-						await manager.retryPersistence();
-						const switched = await session.switchSession(target.path, target);
-						if (!switched) throw new Error("Session resume was declined; the current session is retained.");
-						this.#pendingResume = { target, sourceId, sourceFile };
-					}
-					if (manager.getSessionId() !== target.id || manager.getSessionFile() !== target.path)
-						throw new Error("The active session does not match the reviewed resume target.");
-					await this.ctx.restoreStartupContext();
-					this.#clearTransientSessionUi();
-					this.#refreshSessionTerminalTitle();
-					this.ctx.updateEditorBorderColor();
-					this.ctx.chatContainer.clear();
-					this.ctx.renderInitialMessages();
-					await this.ctx.reloadTodos();
-					this.#pendingResume = undefined;
-				},
-			});
-			if (outcome === "succeeded") this.ctx.showStatus(`Resumed session ${target.id}.`);
-			else if (outcome === "unresolved")
-				this.ctx.showError(
-					"Session resume remains unresolved. Retry the same target to finish without switching twice.",
-				);
+				if (!current || current.id !== target.id || current.fileIdentity !== target.fileIdentity)
+					throw new Error("The selected session changed. Open the picker again.");
+				await manager.retryPersistence();
+				if (
+					this.ctx.session !== session ||
+					this.ctx.sessionManager !== manager ||
+					manager.getSessionId() !== sourceId ||
+					manager.getSessionFile() !== sourceFile
+				)
+					throw new Error("The active session changed before resuming the selected session.");
+				try {
+					if (!(await session.switchSession(target.path, target))) throw new Error("Session resume was declined.");
+				} finally {
+					if (manager.getSessionId() === target.id && manager.getSessionFile() === target.path)
+						this.#pendingResume = { manager, target };
+				}
+			}
+			if (
+				this.ctx.sessionManager !== manager ||
+				manager.getSessionId() !== target.id ||
+				manager.getSessionFile() !== target.path
+			)
+				throw new Error("The active session does not match the selected resume target.");
+			await this.ctx.restoreStartupContext();
+			this.#clearTransientSessionUi();
+			this.#refreshSessionTerminalTitle();
+			this.ctx.updateEditorBorderColor();
+			this.ctx.chatContainer.clear();
+			this.ctx.renderInitialMessages();
+			await this.ctx.reloadTodos();
+			this.#pendingResume = undefined;
+			this.ctx.showStatus(`Resumed session ${target.id}.`);
 		} catch (error) {
-			this.ctx.showError(error instanceof Error ? error.message : String(error));
+			const reason = error instanceof Error ? error.message : String(error);
+			const pending = this.#pendingResume?.target;
+			this.ctx.showError(
+				pending && pending.path === sessionPath
+					? `Session ${pending.id} is active. Select it again to finish restoring the view. ${reason}`
+					: reason,
+			);
 		} finally {
 			this.#resumingSession = false;
 		}
@@ -2340,47 +2311,47 @@ export class SelectorController {
 		this.ctx.ui.requestRender();
 	}
 
+	#loggingOut = false;
+
 	async #handleOAuthLogout(providerId: string): Promise<boolean> {
-		const proposal = this.#providerCredentialProposal(providerId, "logout");
-		const outcome = await runReviewedAction(this.ctx, "provider credential removal", {
-			review: proposal.review,
-			resolve: async () => {
-				const current = this.#providerCredentialProposal(providerId, "logout");
-				return current.review.revision.endsWith(":stored") ? current : undefined;
-			},
-			execute: async () => {
-				await this.ctx.session.modelRegistry.authStorage.logout(providerId);
-			},
-		});
-		if (outcome === "busy") {
-			this.ctx.showWarning("Another reviewed action is already active.");
+		if (this.#loggingOut) return false;
+		const registry = this.ctx.session.modelRegistry;
+		if (!registry.authStorage.has(providerId)) {
+			this.ctx.showWarning(`No stored credential for ${getProviderDisplayName(providerId)}.`);
 			return false;
 		}
-		if (outcome !== "succeeded") {
-			if (outcome === "cancelled") this.ctx.showStatus("Logout cancelled. Existing credentials unchanged.");
-			else if (outcome === "unresolved")
-				this.ctx.showError("Credential removal is unresolved. Review the action again to retry.");
-			return false;
-		}
+		this.#loggingOut = true;
 		try {
-			await this.ctx.session.modelRegistry.refresh();
-			await this.ctx.session.initializeModelFamily(true);
-			this.ctx.statusLine.invalidate();
-			this.ctx.updateEditorBorderColor();
-			this.ctx.chatContainer.addChild(new Spacer(1));
-			this.ctx.chatContainer.addChild(
-				new Text(theme.fg("success", `${theme.status.success} Successfully logged out of ${providerId}`), 1, 0),
-			);
-			this.ctx.chatContainer.addChild(
-				new Text(theme.fg("dim", `Credentials removed from ${getAgentDbPath()}`), 1, 0),
-			);
-			this.ctx.ui.requestRender();
-		} catch (error: unknown) {
-			this.ctx.showWarning(
-				`Credentials were removed, but provider refresh failed: ${error instanceof Error ? error.message : String(error)}`,
-			);
+			try {
+				await registry.authStorage.logout(providerId);
+			} catch (error) {
+				this.ctx.showError(
+					`Could not remove credentials for ${providerId}: ${error instanceof Error ? error.message : String(error)}`,
+				);
+				return false;
+			}
+			try {
+				await registry.refresh();
+				await this.ctx.session.initializeModelFamily(true);
+				this.ctx.statusLine.invalidate();
+				this.ctx.updateEditorBorderColor();
+				this.ctx.chatContainer.addChild(new Spacer(1));
+				this.ctx.chatContainer.addChild(
+					new Text(theme.fg("success", `${theme.status.success} Successfully logged out of ${providerId}`), 1, 0),
+				);
+				this.ctx.chatContainer.addChild(
+					new Text(theme.fg("dim", `Credentials removed from ${getAgentDbPath()}`), 1, 0),
+				);
+				this.ctx.ui.requestRender();
+			} catch (error: unknown) {
+				this.ctx.showWarning(
+					`Credentials were removed, but provider refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+			return true;
+		} finally {
+			this.#loggingOut = false;
 		}
-		return true;
 	}
 
 	async showOAuthSelector(mode: "login" | "logout", providerId?: string, onReturn?: () => void): Promise<void> {

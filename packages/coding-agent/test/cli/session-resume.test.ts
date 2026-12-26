@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, realpath, rm, symlink, utimes } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rename, rm, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import xterm from "@xterm/headless";
@@ -15,7 +15,7 @@ async function fixture() {
 	const agent = join(home, "agent");
 	const cwd = join(home, "project");
 	const sibling = join(home, "project-next");
-	const custom = join(home, "custom");
+	const custom = join(home, "custom store's journals");
 	const provider = join(home, "fixture-provider.ts");
 	await Promise.all([agent, cwd, sibling, custom].map(dir => mkdir(dir)));
 	await Bun.write(
@@ -211,8 +211,14 @@ test("startup resume aliases, last, and exact paths activate the expected histor
 async function runTerminal(
 	profile: Awaited<ReturnType<typeof fixture>>,
 	args: string[],
-	run: (output: () => string, send: (text: string) => void) => Promise<void>,
+	run: (
+		output: () => string,
+		send: (text: string) => void,
+		child: { exited: Promise<number>; rawOutput: () => string; waitForInput: () => Promise<void> },
+	) => Promise<void>,
 ) {
+	const runtimeCwdFile = join(profile.home, "runtime-cwd");
+	await rm(runtimeCwdFile, { force: true });
 	let output = "";
 	let keyboardReady = false;
 	const screen = new xterm.Terminal({ cols: 100, rows: 26, allowProposedApi: true });
@@ -241,6 +247,11 @@ async function runTerminal(
 			await run(
 				() => Bun.stripANSI(output),
 				text => terminal.write(text),
+				{
+					exited: child.exited,
+					rawOutput: () => output,
+					waitForInput: () => eventually(() => Bun.file(runtimeCwdFile).exists(), "the session_start hook"),
+				},
 			);
 		} finally {
 			replies.dispose();
@@ -323,7 +334,8 @@ test.skipIf(process.platform === "win32")(
 					await eventually(() => output().includes(expected), "the session from the All scope");
 					send(`\x1b[200~${expected}\x1b[201~`);
 					send("\r");
-					await eventually(() => output().includes("Review session resume"), "the switch review");
+					await eventually(() => output().includes("Resumed session"), "the completed switch");
+					expect(output()).toContain(args.length ? "History for custom" : "History for other");
 					expect(output()).not.toContain(unexpected);
 				});
 			}
@@ -333,4 +345,264 @@ test.skipIf(process.platform === "win32")(
 		}
 	},
 	105_000,
+);
+
+const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
+async function executePrintedResume(profile: Awaited<ReturnType<typeof fixture>>, command: string) {
+	const argv = profile.argv();
+	const entryEnd = argv.indexOf(cli) + 1;
+	const invocation = argv.slice(0, entryEnd).map(shellQuote).join(" ");
+	const fixtureFlags = argv.slice(entryEnd).map(shellQuote).join(" ");
+	const child = Bun.spawn(["sh", "-c", `xcsh() { ${invocation} "$@"; }; ${command} --mode rpc ${fixtureFlags}`], {
+		cwd: profile.cwd,
+		env: profile.env,
+		stdin: new Blob(['{"type":"get_state"}\n{"type":"get_messages"}\n']),
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const timer = setTimeout(() => child.kill(), 25_000);
+	try {
+		const [code, stdout, stderr] = await Promise.all([
+			child.exited,
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+		]);
+		expect({ code, stderr }).toMatchObject({ code: 0 });
+		const replies = stdout
+			.trim()
+			.split("\n")
+			.map(line => JSON.parse(line));
+		return {
+			state: replies.find(reply => reply.command === "get_state")?.data,
+			messages: replies.find(reply => reply.command === "get_messages")?.data.messages,
+		};
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+function printedResume(output: string): string {
+	const command = output.match(/To continue this session, run:\r?\n *(xcsh resume .*?)\r?\n/)?.[1];
+	if (!command) throw new Error("No resume command was printed");
+	return command;
+}
+
+test.skipIf(process.platform === "win32")(
+	"/exit prints one executable resume command for the exact saved conversation after restoring the terminal",
+	async () => {
+		const profile = await fixture();
+		try {
+			const local = join(profile.agent, "sessions", "-project");
+			const defaultFile = await writeSession(local, profile.cwd, "catalog-target", "Default history", 100);
+			const customFile = await writeSession(profile.custom, profile.cwd, "custom-target", "Custom history", 200);
+			const external = join(profile.home, "external journals");
+			const externalFile = await writeSession(external, profile.cwd, "external-target", "External history", 300);
+			for (const [args, id, file, expectedCommand] of [
+				[["resume", "catalog-target"], "catalog-target", defaultFile, "xcsh resume catalog-target"],
+				[
+					["resume", "custom-target", "--session-dir", profile.custom],
+					"custom-target",
+					customFile,
+					`xcsh resume ${shellQuote(customFile)}`,
+				],
+				[["resume", externalFile], "external-target", externalFile, `xcsh resume ${shellQuote(externalFile)}`],
+			] as const) {
+				let command = "";
+				await runTerminal(profile, [...args], async (output, send, child) => {
+					await child.waitForInput();
+					if (id === "custom-target") {
+						const image = join(profile.cwd, "small.png");
+						await Bun.write(
+							image,
+							Buffer.from(
+								"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+								"base64",
+							),
+						);
+						send(`\x1b[200~${image}\x1b[201~`);
+						await eventually(() => output().includes("Image1"), "finished image attachment");
+					}
+					send("/exit\r");
+					await eventually(() => output().includes(expectedCommand), `printed resume command for ${id}`);
+					expect(await child.exited).toBe(0);
+					const raw = child.rawOutput();
+					const hint = "To continue this session, run:";
+					const position = raw.indexOf(hint);
+					expect(position).toBeGreaterThan(raw.lastIndexOf("\x1b[?2004l"));
+					expect(raw.lastIndexOf("\x1b[?2004l")).toBeGreaterThanOrEqual(0);
+					expect(raw.match(/To continue this session, run:/g)).toHaveLength(1);
+					command = printedResume(output());
+					expect(command).toBe(expectedCommand);
+				});
+				const result = await executePrintedResume(profile, command);
+				expect(result.state).toMatchObject({ sessionId: id, sessionFile: file });
+				expect(result.messages).toEqual([expect.objectContaining({ content: `History for ${id}` })]);
+				if (id === "custom-target") {
+					const draft = await Bun.file(join(file.slice(0, -6), "draft.json")).json();
+					expect(draft.attachments).toHaveLength(1);
+					expect(Object.values(draft.sources)).toEqual([expect.objectContaining({ mimeType: "image/png" })]);
+					expect(JSON.stringify(draft.editor)).not.toContain("/exit");
+					await runTerminal(profile, ["resume", file], async output => {
+						await eventually(() => output().includes("[Image #1]"), "the recovered image in the resumed draft");
+					});
+				}
+			}
+		} finally {
+			profile.stop();
+			await rm(profile.home, { recursive: true, force: true });
+		}
+	},
+	110_000,
+);
+
+test.skipIf(process.platform === "win32")(
+	"/exit omits empty and in-memory sessions and reports save failures after terminal restoration",
+	async () => {
+		const profile = await fixture();
+		try {
+			for (const args of [[], ["--no-session"]]) {
+				await runTerminal(profile, args, async (output, send, child) => {
+					await child.waitForInput();
+					send("/exit\r");
+					expect(await child.exited).toBe(0);
+					expect(output()).not.toContain("xcsh resume");
+				});
+			}
+			await runTerminal(profile, ["--session-dir", profile.custom], async (output, send, child) => {
+				await child.waitForInput();
+				await rename(profile.custom, `${profile.custom}.original`);
+				await Bun.write(profile.custom, "block journal writes");
+				send("/exit\r");
+				await eventually(() => output().includes("Failed to save session during shutdown:"), "save failure");
+				expect(await child.exited).toBe(1);
+				const raw = child.rawOutput();
+				expect(raw.lastIndexOf("\x1b[?2004l")).toBeGreaterThanOrEqual(0);
+				expect(raw.indexOf("Failed to save session during shutdown:")).toBeGreaterThan(
+					raw.lastIndexOf("\x1b[?2004l"),
+				);
+				expect(output()).not.toContain("xcsh resume");
+			});
+		} finally {
+			profile.stop();
+			await rm(profile.home, { recursive: true, force: true });
+		}
+	},
+	75_000,
+);
+
+test.skipIf(process.platform === "win32")(
+	"the printed tenant resume command reopens the exact journal under its saved binding",
+	async () => {
+		const profile = await fixture();
+		try {
+			const origin = "https://xcsh-exit-fixture.example.test";
+			const preload = join(profile.home, "tenant-fetch.ts");
+			const seed = join(profile.home, "seed-tenant.ts");
+			await Bun.write(
+				preload,
+				`const realFetch = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+	const url = new URL(input instanceof Request ? input.url : input);
+	if (url.origin !== ${JSON.stringify(origin)}) return realFetch(input, init);
+	return Promise.resolve(url.pathname.endsWith("/whoami")
+		? Response.json({ type: "USER", name: "dana@example.com" })
+		: Response.json({ items: [{ name: "default" }] }));
+};
+`,
+			);
+			const source = new URL("../../src/", import.meta.url);
+			const fromSource = (relativePath: string) => JSON.stringify(new URL(relativePath, source).pathname);
+			await Bun.write(
+				seed,
+				`import { getAgentDir, getXCSHConfigDir } from ${JSON.stringify(import.meta.resolve("@f5-sales-demo/pi-utils"))};
+import { ContextService } from ${fromSource("services/xcsh-context.ts")};
+import { createTenantSessionBinding } from ${fromSource("services/tenant-session-binding.ts")};
+import { prepareTenantWorkspace } from ${fromSource("services/tenant-workspace.ts")};
+import { SessionManager } from ${fromSource("session/session-manager.ts")};
+const origin = ${JSON.stringify(origin)};
+const service = ContextService.init(getXCSHConfigDir());
+const saved = await service.createContext({ apiUrl: origin, apiToken: "synthetic-tenant-token", defaultNamespace: "default" });
+const binding = createTenantSessionBinding(process.cwd(), saved.name, origin, { kind: "operating" });
+const workspace = prepareTenantWorkspace(binding, { agentDir: getAgentDir(), delegated: false, label: "fixture" });
+const journal = await SessionManager.forTenantWorkspace(workspace, false);
+journal.appendMessage({ role: "user", content: "Saved tenant conversation", timestamp: 1 });
+await journal.ensureOnDisk();
+await journal.close();
+console.log(JSON.stringify({ id: journal.getSessionId(), file: journal.getSessionFile(), binding }));
+`,
+			);
+			const seeded = Bun.spawnSync([process.execPath, "--preload", preload, seed], {
+				env: profile.env,
+				cwd: profile.cwd,
+				stderr: "pipe",
+				stdout: "pipe",
+			});
+			expect({ exitCode: seeded.exitCode, stderr: seeded.stderr.toString() }).toMatchObject({ exitCode: 0 });
+			const saved = JSON.parse(seeded.stdout.toString());
+			const argv = profile.argv;
+			profile.argv = (...args: string[]) => [process.execPath, "--preload", preload, ...argv(...args).slice(1)];
+			let command = "";
+			await runTerminal(profile, ["resume", saved.file], async (output, send, child) => {
+				await eventually(
+					() => output().includes("idle") && output().includes("Saved tenant conversation"),
+					"tenant journal",
+				);
+				send("/exit\r");
+				await eventually(() => output().includes(`xcsh resume ${saved.id}`), "tenant resume hint");
+				expect(await child.exited).toBe(0);
+				command = printedResume(output());
+			});
+			const result = await executePrintedResume(profile, command);
+			expect(result.state).toMatchObject({ sessionId: saved.id, sessionFile: saved.file });
+			expect(result.messages).toEqual([expect.objectContaining({ content: "Saved tenant conversation" })]);
+			const header = JSON.parse((await Bun.file(saved.file).text()).split("\n")[0]);
+			expect(header.contextBinding).toEqual(saved.binding);
+		} finally {
+			profile.stop();
+			await rm(profile.home, { recursive: true, force: true });
+		}
+	},
+	55_000,
+);
+
+test.skipIf(process.platform === "win32")(
+	"saved /fork, /resume, and /new each complete on the selected Enter",
+	async () => {
+		const profile = await fixture();
+		try {
+			const dir = join(profile.agent, "sessions", "-project");
+			const source = await writeSession(dir, profile.cwd, "fork-source", "Original history", 100);
+			const journals = async () => (await readdir(dir)).filter(file => file.endsWith(".jsonl"));
+			await runTerminal(profile, ["resume", "fork-source"], async (output, send, child) => {
+				await child.waitForInput();
+				send("/fork\r");
+				await eventually(() => output().includes("Session forked to"), "fork created on submission");
+				const forked = (await journals()).filter(file => file !== "fork-source.jsonl");
+				expect(forked).toHaveLength(1);
+				const forkHeader = JSON.parse((await Bun.file(join(dir, forked[0])).text()).split("\n")[0]);
+				expect(forkHeader.parentSession).toBe("fork-source");
+				expect(
+					(await Bun.file(source).text()).split("\n").filter(line => line.includes("History for fork-source")),
+				).toHaveLength(1);
+
+				send("/resume\r");
+				await eventually(() => output().includes("Resume a previous session"), "session picker");
+				send("\x1b[200~fork-source.jsonl\x1b[201~");
+				await eventually(() => output().includes("Search: fork-source.jsonl"), "exact session search");
+				send("\r");
+				await eventually(() => output().includes("Resumed session fork-source"), "resume selected with one Enter");
+
+				send("/new\r");
+				await eventually(() => output().includes("New session"), "new session created on submission");
+				expect(await journals()).toHaveLength(3);
+				send("/exit\r");
+				expect(await child.exited).toBe(0);
+			});
+		} finally {
+			profile.stop();
+			await rm(profile.home, { recursive: true, force: true });
+		}
+	},
+	55_000,
 );

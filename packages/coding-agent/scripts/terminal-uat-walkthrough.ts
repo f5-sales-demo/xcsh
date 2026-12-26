@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { PtySession } from "@f5-sales-demo/pi-natives";
 import { getAgentDbPath } from "@f5-sales-demo/pi-utils";
 import { YAML } from "bun";
+import { liteLLMGateway } from "../src/config/litellm-audit";
 import { MarketplaceManager } from "../src/extensibility/plugins/marketplace";
 import { resolveLocalUrlToPath } from "../src/internal-urls";
 import { getMemoryRoot, inspectMemoryClear, inspectMemoryConsolidation } from "../src/memories";
@@ -11,6 +12,7 @@ import { closeMemoryDb, openMemoryDb, upsertThreads } from "../src/memories/stor
 import { getSettingsForTab } from "../src/modes/components/settings-defs";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
+import { seedLiteLLMQualifications } from "../test/helpers/litellm-qualification";
 import { createCaptureTerminal, terminalViewportAnsi, writeTerminalCapture } from "./terminal-capture";
 import { createTerminalUatProfile, parseTerminalUatVariant } from "./terminal-uat-profile";
 
@@ -130,6 +132,10 @@ if (sessionsFixture) {
 	const config = Bun.file(join(profile.agentDir, "config.yml"));
 	await Bun.write(config, `${await config.text()}branchSummary:\n  enabled: true\n`);
 }
+// These walkthroughs use a disposable loopback provider. The launch CLI now selects model families.
+const useFixtureFamily = exitFixture || sessionsFixture;
+const fixtureClaudeModels = ["claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-5"];
+if (useFixtureFamily) profile.args.splice(profile.args.indexOf("--provider"), 4, "--model-family", "litellm/anthropic");
 const chromeRequests: Array<{ method: string; path: string; status: number }> = [];
 let cleanupBrowserFixture = async () => {};
 let stopBrowserEndpoint = async () => {};
@@ -238,7 +244,6 @@ const copyAssistantText =
 const copyCommand = "printf synthetic-clipboard-command";
 let copySessionFile: string | undefined;
 let compactSessionFile: string | undefined;
-let exitSessionFile: string | undefined;
 let publicationSessionFile: string | undefined;
 let reportsSessionFile: string | undefined;
 let reportsSeedBytes: string | undefined;
@@ -521,14 +526,6 @@ if (compactFixture) {
 	if (!compactSessionFile) throw new Error("Missing disposable compaction session");
 	await seed.close();
 	profile.args.push("--session", compactSessionFile);
-}
-if (exitFixture) {
-	const seed = SessionManager.create(profile.cwd, join(profile.root, "sessions"));
-	await seed.retryPersistence();
-	exitSessionFile = seed.getSessionFile();
-	if (!exitSessionFile) throw new Error("Missing disposable exit session");
-	await seed.close();
-	profile.args.push("--session", exitSessionFile);
 }
 const root = resolve(import.meta.dir, "../../..");
 let pluginSource = "";
@@ -965,7 +962,8 @@ const localProvider = usesProviderFixture
 			hostname: "127.0.0.1",
 			port: 0,
 			async fetch(request) {
-				const requestPath = new URL(request.url).pathname;
+				const originalPath = new URL(request.url).pathname;
+				const requestPath = useFixtureFamily ? originalPath.replace(/^\/anthropic(?=\/v1\/)/, "") : originalPath;
 				providerRequests.push({ method: request.method, path: requestPath });
 				if (reportsFixture && request.method === "POST" && requestPath === "/v1/messages") {
 					const body = await request.text();
@@ -1012,7 +1010,9 @@ const localProvider = usesProviderFixture
 							? requestPath === "/anthropic/v1/models"
 								? ["claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-5"]
 								: ["gpt-5.6-sol", "claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-5"]
-							: ["claude-sonnet-4-5"]
+							: useFixtureFamily
+								? fixtureClaudeModels
+								: ["claude-sonnet-4-5"]
 						).map(id => ({
 							id,
 							display_name: `Synthetic fixture ${id}`,
@@ -1051,7 +1051,7 @@ const localProvider = usesProviderFixture
 				if (exitFixture && request.method === "POST" && requestPath === "/v1/messages") {
 					// PNG generation may cold-start the host font stack while the active
 					// viewport is captured. Keep the disposable request outstanding long
-					// enough for every capture host; confirmation aborts it immediately.
+					// enough for every capture host; /exit interrupts the request.
 					await exitProviderGate.promise;
 					return anthropicPlanningResponse();
 				}
@@ -1069,7 +1069,21 @@ if (foundationFixture && localProvider) {
 	profile.env.LITELLM_BASE_URL = localProvider.url.toString();
 	profile.env.LITELLM_API_KEY = "xcsh-uat-foundation-litellm-key";
 }
-if (localProvider)
+if (localProvider && useFixtureFamily) {
+	const baseUrl = new URL("/v1", localProvider.url).href;
+	const apiKey = "synthetic-terminal-walkthrough-key";
+	const gateway = liteLLMGateway(baseUrl, apiKey, { catalog: baseUrl });
+	seedLiteLLMQualifications(profile.agentDir, gateway, fixtureClaudeModels);
+	await Bun.write(
+		join(profile.agentDir, "models.yml"),
+		JSON.stringify({
+			configVersion: 2,
+			providers: {
+				litellm: { baseUrl, api: "openai-completions", apiKey, discovery: { type: "openai-compat", baseUrl } },
+			},
+		}),
+	);
+} else if (localProvider)
 	await Bun.write(
 		join(profile.agentDir, "models.yml"),
 		JSON.stringify({
@@ -1278,7 +1292,7 @@ const capture = async (name: string, persistenceProof = false, stableMillisecond
 																	: backgroundFixture
 																		? "disposable-background-transfer-v1"
 																		: exitFixture
-																			? "disposable-reviewed-exit-v1"
+																			? "disposable-exit-resume-v1"
 																			: forceFixture
 																				? "disposable-force-read-v1"
 																				: memoryFixture
@@ -1355,7 +1369,9 @@ try {
 							? screen().includes("127:demo")
 							: reportsFixture
 								? screen().includes("Synthetic media frame one")
-								: screen().includes("idle")) ||
+								: exitFixture
+									? Bun.stripANSI(stream).includes("Anthropic · LiteLLM")
+									: screen().includes("idle")) ||
 					screen().includes(profile.cwd) ||
 					// A constrained status line may omit both values while the editor is
 					// fully interactive. The application header is retained at every
@@ -1809,15 +1825,7 @@ try {
 		if (movedHeader.cwd !== sessionFixture.moveDirectory)
 			throw new Error("Moved session header retained the old cwd");
 
-		send("/fork\r", "Review an exact session fork including artifacts and parent linkage");
-		await wait(() => screen().includes("Review session fork"), "session fork review");
-		await capture("fork-review", true);
-		send("\r", "Cancel session fork first");
-		await wait(() => !screen().includes("Review session fork"), "cancelled session fork");
-		if (allSessionFiles().length !== 2) throw new Error("Cancelled fork created another session file");
-		send("/fork\r", "Reopen exact session fork review");
-		await wait(() => screen().includes("Review session fork"), "second session fork review");
-		send("\x1b[B\r", "Confirm reviewed session fork");
+		send("/fork\r", "Fork the current session with one Enter");
 		await wait(() => screen().includes("Session forked to"), "session fork completion");
 		await capture("fork-success", true);
 		const afterForkFiles = allSessionFiles();
@@ -1880,44 +1888,22 @@ try {
 		if (!handoffSession) throw new Error("Handoff context did not survive independent reopen");
 
 		send("/resume\r", "Open the scoped/all session browser after handoff");
-		await wait(() => screen().includes("Sessions") && screen().includes("Current"), "session resume browser");
+		await wait(() => screen().includes("Resume a previous session"), "session resume browser");
 		await capture("resume-browse", true);
-		send("\t", "Switch to the stable All sessions scope");
-		await wait(() => screen().includes("All saved session directories"), "all sessions scope");
-		send(sessionFixture.resumeId, "Search by exact duplicate-safe session identity");
+		send("\x1b[C", "Switch the session filter to All");
+		await wait(() => screen().includes("All"), "all sessions scope");
+		send(`\x1b[200~${sessionFixture.resumeId}\x1b[201~`, "Search by exact session identity");
 		await wait(() => screen().includes("Synthetic resume target"), "resume target result");
 		await capture("resume-search", true);
-		send("\r", "Open exact resume target details");
-		await wait(
-			() => screen().includes("Session details") && screen().includes(sessionFixture.resumeId),
-			"resume details",
-		);
-		await capture("resume-details", true);
-		send("\r", "Open explicit resume review");
-		await wait(() => screen().includes("Review session resume"), "resume review");
-		await capture("resume-review", true);
-		send("\r", "Cancel resume first");
-		await wait(() => screen().includes("Session details"), "resume cancellation");
-		send("\r", "Reopen exact resume review");
-		await wait(() => screen().includes("Review session resume"), "second resume review");
-		send("\x1b[B\r", "Confirm reviewed session resume");
+		send("\r", "Resume the selected session with one Enter");
 		await wait(() => screen().includes(`Resumed session ${sessionFixture.resumeId}`), "resume completion");
 		await capture("resume-success", true);
 
 		const beforeNewFiles = allSessionFiles().length;
-		send("/new\r", "Review an exact new empty session destination");
-		await wait(() => screen().includes("Review new session"), "new-session review");
-		await capture("new-review", true);
-		send("\r", "Cancel new session first");
-		await wait(() => !screen().includes("Review new session"), "new-session cancellation");
-		if (allSessionFiles().length !== beforeNewFiles) throw new Error("Cancelled /new created a session");
-		send("/new\r", "Reopen exact new-session review");
-		await wait(() => screen().includes("Review new session"), "second new-session review");
-		send("\x1b[B\r", "Confirm reviewed new session");
+		send("/new\r", "Start a saved empty session with one Enter");
 		await wait(() => screen().includes("New session"), "new-session completion");
 		await capture("new-success", true);
-		if (allSessionFiles().length !== beforeNewFiles + 1)
-			throw new Error("Confirmed /new did not create exactly one session");
+		if (allSessionFiles().length !== beforeNewFiles + 1) throw new Error("/new did not create exactly one session");
 
 		persistence = {
 			activeSession: sessionFixture.activeId,
@@ -1930,7 +1916,6 @@ try {
 			handoffCancelAvoidedModelWork: true,
 			handoffContextReopened: true,
 			resumeVerifiedIdentity: true,
-			newCancelNoFile: true,
 			newCreatedExactlyOneSession: true,
 		};
 	} else if (pluginFixture) {
@@ -2539,19 +2524,15 @@ try {
 		await capture("logout-provider-selector", true);
 		send("\x1b[200~anthropic\x1b[201~", "Search logout targets by exact provider identity");
 		await wait(() => screen().includes("Search providers: anthropic"), "exact logout target");
-		send("\r", "Review removal of the selected stored credential");
-		await wait(() => screen().includes("Review provider credential removal"), "credential removal review");
-		await capture("logout-review");
-		await pageReview("logout-review", "Target: provider:anthropic");
-		send("\r", "Cancel the initially selected credential removal");
-		await wait(
-			() => screen().includes("Disconnect a provider") && screen().includes("anthropic"),
-			"logout context after cancel",
-		);
+		send("\x1b", "Clear provider search");
+		send("\x1b", "Close logout before selecting a credential");
+		await wait(() => !screen().includes("Disconnect a provider"), "closed logout picker");
 		if (!(await hasAnthropicCredential())) throw new Error("Cancelled logout removed the credential");
-		send("\r", "Reopen credential removal review from retained selection");
-		await wait(() => screen().includes("Review provider credential removal"), "credential removal review again");
-		send("\x1b[B\r", "Confirm the reviewed credential removal");
+		send("/logout\r", "Reopen the stored-credential picker");
+		await wait(() => screen().includes("Disconnect a provider"), "reopened logout picker");
+		send("\x1b[200~anthropic\x1b[201~", "Select the stored Anthropic credential");
+		await wait(() => screen().includes("Search providers: anthropic"), "selected logout target");
+		send("\r", "Remove the selected provider credential with one Enter");
 		await wait(() => screen().includes("Successfully logged out of anthropic"), "credential removal success");
 		await capture("logout-saved", true);
 		if (await hasAnthropicCredential()) throw new Error("Confirmed logout credential remained in the reopened store");
@@ -3609,56 +3590,92 @@ try {
 	} else if (exitFixture) {
 		const postCount = () =>
 			providerRequests.filter(request => request.method === "POST" && request.path === "/v1/messages").length;
-		send("Continue synthetic work until reviewed exit\r", "Start one delayed response before exit review");
-		await wait(() => postCount() === 1 && screen().includes("Ctrl+C"), "active response before exit review");
+		const firstPrompt = "Keep the first turn for resume";
+		const queuedPrompt = "Discard queued prompt on exit";
+		const sessionDir = join(profile.root, "sessions");
+		const journals = () => [...new Bun.Glob("*.jsonl").scanSync({ cwd: sessionDir })];
+		send(`${firstPrompt}\r`, "Start a delayed first response");
+		await wait(() => postCount() === 1 && screen().includes("Ctrl+C"), "first response");
 		await capture("exit-active", false, 0);
-		if (!exitSessionFile) throw new Error("Missing seeded exit session path");
-		const sessionFile = exitSessionFile;
-		const activeBytes = await Bun.file(sessionFile).text();
+		for (const file of journals()) {
+			const entries = (await Bun.file(join(sessionDir, file)).text())
+				.trim()
+				.split("\n")
+				.map(line => JSON.parse(line));
+			if (entries.some(entry => entry.message?.role === "assistant"))
+				throw new Error("Exit fixture received an assistant response before shutdown");
+		}
 
-		send("/exit", "Type /exit while the response is active");
-		await wait(() => screen().includes("/exit"), "/exit text in editor");
-		send("\r", "Open outstanding-work review through /exit");
-		await wait(() => screen().includes("Review exit session"), "/exit review");
-		await capture("exit-review");
-		if ((await Bun.file(sessionFile).text()) !== activeBytes) throw new Error("Exit review changed session state");
-		send("\r", "Initially selected Cancel keeps the response running");
-		await wait(
-			() => !screen().includes("Review exit session") && screen().includes("Ctrl+C"),
-			"cancelled exit review",
-		);
-		if ((await Bun.file(sessionFile).text()) !== activeBytes)
-			throw new Error("Cancelled exit review changed session state");
-		await capture("exit-cancelled", false, 0);
-
-		send("/exit", "Type /exit while the response is active");
-		await wait(() => screen().includes("/exit"), "/exit text in editor");
-		send("\r", "Reopen the outstanding-work review with /exit");
-		await wait(() => screen().includes("Review exit session"), "/exit review");
-		await capture("quit-review");
-		if ((await Bun.file(sessionFile).text()) !== activeBytes)
-			throw new Error("Quit alias review changed session before confirmation");
-		send("\x1b[B\r", "Confirm interrupt, settlement and exit");
+		send(`${queuedPrompt}\r`, "Queue a steering prompt during the response");
+		await wait(() => screen().includes(`Steer: ${queuedPrompt}`), "queued prompt");
+		send("/exit\r", "Start graceful shutdown with one Enter");
 		await wait(
 			async () =>
 				(await Bun.file(candidateExitStatus).exists()) &&
 				(await Bun.file(candidateExitStatus).text()).trim() === "0",
 			"clean candidate exit status",
 		);
-		const reopened = await SessionManager.open(sessionFile);
-		const entries = reopened.getEntries();
-		await reopened.close();
-		if (!JSON.stringify(entries).includes("Continue synthetic work until reviewed exit"))
-			throw new Error("Reviewed exit did not retain the submitted user message");
+		const hint = "To continue this session, run:";
+		const hintAt = stream.indexOf(hint);
+		const restoreAt = stream.lastIndexOf("\x1b[?2004l");
+		if (restoreAt < 0 || hintAt <= restoreAt || stream.indexOf(hint, hintAt + hint.length) !== -1)
+			throw new Error("Exit did not write exactly one resume hint after restoring the terminal");
+		const resumeCommand = Bun.stripANSI(stream.slice(hintAt)).match(
+			/To continue this session, run:\r?\n *(xcsh resume .*?)\r?\n/,
+		)?.[1];
+		const files = journals();
+		if (files.length !== 1 || !resumeCommand) throw new Error("Exit did not save one resumable first turn");
+		const sessionFile = join(sessionDir, files[0]);
+		const header = JSON.parse((await Bun.file(sessionFile).text()).split("\n")[0]);
+		if (resumeCommand !== `xcsh resume ${quote(sessionFile)}`)
+			throw new Error("Exit hint did not identify the custom-store journal");
+
+		const [executable, entry, ...flags] = profile.args;
+		const resumed = Bun.spawn(
+			[
+				"sh",
+				"-c",
+				`xcsh() { ${quote(executable)} ${quote(entry)} "$@"; }; ${resumeCommand} --mode rpc ${flags.map(quote).join(" ")}`,
+			],
+			{
+				env: profile.env,
+				cwd: profile.cwd,
+				stdin: new Blob(['{"type":"get_state"}\n{"type":"get_messages"}\n']),
+				stdout: "pipe",
+				stderr: "pipe",
+			},
+		);
+		const [code, stdout, stderr] = await Promise.all([
+			resumed.exited,
+			new Response(resumed.stdout).text(),
+			new Response(resumed.stderr).text(),
+		]);
+		if (code !== 0) throw new Error(`Printed resume command failed (${code}): ${stderr}`);
+		const replies = stdout
+			.trim()
+			.split("\n")
+			.map(line => JSON.parse(line));
+		const state = replies.find(reply => reply.command === "get_state")?.data;
+		const messages = replies.find(reply => reply.command === "get_messages")?.data.messages;
+		if (state?.sessionId !== header.id || state?.sessionFile !== sessionFile)
+			throw new Error("Printed command opened a different session");
+		const userMessages = messages?.filter((message: { role: string }) => message.role === "user");
+		const userHistory = JSON.stringify(userMessages);
+		if (
+			userMessages?.length !== 1 ||
+			!userHistory.includes(firstPrompt) ||
+			userHistory.includes(queuedPrompt) ||
+			postCount() !== 1
+		)
+			throw new Error("Resumed history did not contain exactly the original user turn");
 		persistence = {
-			sessionFile,
 			providerPosts: postCount(),
-			noWriteBeforeReview: true,
-			cancelLeftBytesUnchanged: true,
-			exitAndQuitSharedReview: true,
-			confirmedExitCode: 0,
-			reopenedSubmittedMessage: true,
-			providerRequests,
+			noAssistantResponseBeforeExit: true,
+			interruptedFirstTurnSaved: true,
+			queuedPromptNotSent: true,
+			resumeHintAfterTerminalRestore: true,
+			exitCode: 0,
+			exactSessionAndTranscriptReopened: true,
 		};
 	} else if (planFixture) {
 		const sessionDir = join(profile.root, "sessions");

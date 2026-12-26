@@ -1,6 +1,6 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import { isContextId, normalizePathForComparison } from "@f5-sales-demo/pi-utils";
+import { getSessionsDir, isContextId, normalizePathForComparison, pathIsWithin } from "@f5-sales-demo/pi-utils";
 import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
 import type { TenantContextSelection } from "../services/tenant-session";
 import { isDelegatedTenant } from "../services/xcsh-delegated-access";
@@ -24,6 +24,30 @@ export type StartupResume =
 			open: () => Promise<SessionManager>;
 			tenant?: TenantContextSelection;
 	  };
+
+/** Prefer an ID only when the normal resume catalog finds this exact journal. */
+export async function getSessionResumeCommand(manager: SessionManager): Promise<string | undefined> {
+	const file = manager.getSessionFile();
+	if (
+		!manager.isPersisted() ||
+		!file ||
+		!manager.hasPersistedSessionFile() ||
+		(!manager.hasConversation() && !manager.hasSavedDraft())
+	)
+		return undefined;
+	const absolute = path.resolve(file);
+	const id = manager.getSessionId();
+	if (
+		(!manager.getResumeSessionDir() || manager.tenantWorkspace) &&
+		pathIsWithin(getSessionsDir(), absolute) &&
+		/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(id)
+	) {
+		const match = await resolveResumableSession(id, manager.getCwd()).catch(() => undefined);
+		if (match && normalizePathForComparison(match.session.path) === normalizePathForComparison(absolute))
+			return `xcsh resume ${id}`;
+	}
+	return `xcsh resume '${absolute.replaceAll("'", `'"'"'`)}'`;
+}
 
 async function tenantResume(file: string, expected?: Pick<SessionInfo, "id" | "fileIdentity">) {
 	const storage = new FileSessionStorage();
