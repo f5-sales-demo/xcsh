@@ -757,6 +757,7 @@ test.each([
 			"Login options",
 			"Credentials Expiry Policy",
 			"Flow analysis",
+			"Support access",
 		]) {
 			expect(before.some(line => line.includes(section))).toBe(true);
 			expect(labels.some(([, label]) => label === section)).toBe(false);

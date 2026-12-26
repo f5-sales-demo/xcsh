@@ -6,7 +6,7 @@ import { theme } from "../theme/theme";
 
 type Section = Exclude<OverviewUpdate["section"], "logo" | "publicIps">;
 type Field = readonly [label: string, value: string | undefined, link?: string];
-type Block = { title?: string; rows: Field[]; status?: OverviewStatus; link?: string };
+type Block = { title?: string; rows: Field[]; status?: OverviewStatus };
 type BlockGroup = { title: string; blocks: Block[] };
 
 const hasValue = (value: string | undefined): value is string => Boolean(value?.trim());
@@ -30,7 +30,7 @@ function renderBlock(block: Block | BlockGroup, width: number): string[] {
 	const rows = block.rows.filter((row): row is readonly [string, string, string?] => hasValue(row[1]));
 	if (!rows.length && !block.status) return [];
 	const wrap = (line: string) => wrapTextWithAnsi(line, width);
-	const lines = block.title ? renderHeading(block.title, width, block.link) : [];
+	const lines = block.title ? renderHeading(block.title, width) : [];
 	if (block.status) lines.push(...wrap(statusColor(block.status)));
 	const labels = rows.map(([label]) => visibleWidth(label));
 	const labelWidth = Math.max(0, ...labels);
@@ -124,13 +124,11 @@ export class TenantOverviewComponent implements Component {
 		title: string,
 		section: Section,
 		labels: ReadonlyArray<string | readonly [source: string, label: string]>,
-		link?: string,
 	): Block {
 		const fields = this.#sections.get(section);
-		if (!Array.isArray(fields)) return { title, link, rows: [], status: fields ?? "Loading" };
+		if (!Array.isArray(fields)) return { title, rows: [], status: fields ?? "Loading" };
 		return {
 			title,
-			link,
 			rows: labels.map(entry => {
 				const [source, label] = typeof entry === "string" ? [entry, entry] : entry;
 				return [label, this.#field(section, source)];
@@ -216,12 +214,7 @@ export class TenantOverviewComponent implements Component {
 			["Flow collection", "Collection"],
 			["Flow anomaly detection", "Anomaly detection"],
 		]);
-		const support = this.#block(
-			"Support access",
-			"support",
-			[["Support access", "Permission"]],
-			consoleLinks.overview,
-		);
+		const support = this.#block("Support access", "support", [["Support access", "Permission"]]);
 		lines.push(...renderBlock(identity, width));
 		lines.push("");
 		if (width >= 96) {
