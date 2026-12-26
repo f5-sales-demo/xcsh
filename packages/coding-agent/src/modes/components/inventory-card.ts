@@ -15,7 +15,7 @@ import {
 import { httpLoadBalancerFields } from "../../services/http-load-balancer-fields";
 import type { InventoryCard, InventoryQuery } from "../../services/http-load-balancer-inventory";
 import { originPoolOverrideFields } from "../../services/origin-pool-inventory";
-import { consoleLinkForeground, getSymbolTheme, highlightCode, theme } from "../theme/theme";
+import { getSymbolTheme, highlightCode, theme } from "../theme/theme";
 
 function inventoryTitle(card: InventoryCard): string {
 	return card.breadcrumbs.join(" › ") || card.title;
@@ -24,9 +24,8 @@ function inventoryTitle(card: InventoryCard): string {
 function renderHeading(title: string, width: number, link?: string): string[] {
 	const lines = wrapTextWithAnsi(title, width);
 	if (!link) return lines.map(line => theme.bold(line));
-	const foreground = consoleLinkForeground();
 	return lines.map(line => {
-		const label = theme.bold(`${foreground}\x1b[4m${line}\x1b[24m\x1b[39m`);
+		const label = theme.bold(theme.link(line));
 		return `\x1b]8;;${link}\x07${label}\x1b]8;;\x07`;
 	});
 }
@@ -291,7 +290,7 @@ export class InventoryCardComponent implements Component {
 				const rendered = lines[outputRow]!;
 				const before = sliceByColumn(rendered, 0, cell.start, true);
 				const after = sliceByColumn(rendered, end, width - end, true);
-				lines[outputRow] = `${before}${consoleLinkForeground()}\x1b[4m${label}\x1b[24m\x1b[39m${after}`;
+				lines[outputRow] = `${before}${theme.link(label)}${after}`;
 				this.rowActions.push({
 					id: `inventory-action:${card.id}:${rows[row]}`,
 					row: outputRow,

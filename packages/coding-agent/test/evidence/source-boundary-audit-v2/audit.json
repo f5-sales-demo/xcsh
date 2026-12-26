@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "cb18995f3905ca71ab578c4418d0429982d49f49",
-  "fingerprint": "e2db8c5ce4f2668139ac588c08e9c69969bd22c7b5935899e973fc3cec38c0b5",
+  "revision": "4f274e21830beb327d7345c7e8bd75a9c7f387be",
+  "fingerprint": "7f08a076ba3a0b253df56e78b9076dc894f25f7c8195376f85a49ac6a0f840ff",
   "counts": {
     "total": 292,
     "components": 130,
@@ -3251,6 +3251,7 @@
         "packages/coding-agent/test/internal-urls/xcsh-protocol-console.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.plugin.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
         "packages/coding-agent/test/kiro-startup.test.ts",
         "packages/coding-agent/test/litellm-audit.test.ts",
@@ -6357,7 +6358,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "97f78bbbf9121a24ccac7ce99c239e890a0bed7644af79d32d4c917b8706c528",
+      "sha256": "ab89b039e61bf169167abc35f13a299423a30b5cb031a2fbea82fbf9f728ef28",
       "exports": [
         "InventoryCardComponent",
         "inventoryDetails"
@@ -8841,7 +8842,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "a2f311b46566c2bcb7adbe87181df40588b9d94a6e0be794103c60fdcf16217d",
+      "sha256": "9a8adba6de5142aa14ae48e584d5b61a2c98a274e85d53e0a9cd6e0a5b03a0ed",
       "exports": [
         "TenantOverviewComponent"
       ],
@@ -9043,7 +9044,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "c9e846cb65d360cd3f4bcd3aedd780cb7245f35f20eef3067aa13e671a4f448a",
+      "sha256": "3b4feea9141ce49ea3cfc4028144b2f627ee27189e23e51d32c7334119b5356c",
       "exports": [
         "TranscriptViewport"
       ],
@@ -10993,7 +10994,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "settings",
-      "sha256": "5f0f57a597f88ad0f2d7deb3c965d7c5af0a27f688b961366b78bbe1d045c5ac",
+      "sha256": "5cc29eb1a13b4eaee748460bb1055b378f73d949055ab2eb35f5c1760b793bd3",
       "exports": [
         "SpinnerType",
         "SymbolKey",
@@ -11003,7 +11004,6 @@
         "ThemeColor",
         "ThemeForceSlot",
         "ThemeInfo",
-        "consoleLinkForeground",
         "enableAutoTheme",
         "getAvailableSymbolPresets",
         "getAvailableThemes",
@@ -18568,6 +18568,7 @@
         "packages/coding-agent/test/internal-urls/terraform-hcl-task.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol-console.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
         "packages/coding-agent/test/markdown-media-resolver.test.ts",
         "packages/coding-agent/test/modes/controllers/command-controller-hotkeys.test.ts",

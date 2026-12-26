@@ -1,8 +1,17 @@
 import { expect, it } from "bun:test";
-import { parseSgrMouse } from "@f5-sales-demo/pi-tui";
+import { Markdown, parseSgrMouse } from "@f5-sales-demo/pi-tui";
 import { InventoryCardComponent } from "../src/modes/components/inventory-card";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
-import { initTheme } from "../src/modes/theme/theme";
+import {
+	getMarkdownTheme,
+	getResolvedThemeColors,
+	initTheme,
+	setThemeInstance,
+	Theme,
+	type ThemeBg,
+	type ThemeColor,
+	theme,
+} from "../src/modes/theme/theme";
 
 it("keeps wrapped virtual-site links clickable and confines their styling to each fragment", async () => {
 	await initTheme(false, "unicode");
@@ -51,4 +60,49 @@ it("keeps wrapped virtual-site links clickable and confines their styling to eac
 	expect(viewport.focusLink()).toBeTrue();
 	expect(viewport.handleLinkKey("\r")).toBeTrue();
 	expect(opened).toBe(2);
+});
+
+it("uses a custom theme link color for inventory actions and sidebar Markdown", async () => {
+	await initTheme(false, "unicode");
+	const original = theme;
+	const colors = await getResolvedThemeColors("xcsh-dark");
+	delete colors.mdLinkHover;
+	const fg = { ...colors, mdLink: "#ba4a95" } as Record<ThemeColor, string>;
+	const custom = new Theme(fg, colors as Record<ThemeBg, string>, "truecolor", "unicode", {});
+	setThemeInstance(custom);
+	try {
+		const inventory = new InventoryCardComponent(
+			{
+				version: 1,
+				id: "fixture",
+				scope: "fixture",
+				tenant: "example-corp",
+				title: "Public IP Addresses",
+				breadcrumbs: [],
+				query: { namespace: "", columns: ["name", "virtualSite"], filters: {} },
+				rows: [["fixture-ip", "shared/fixture-site"]],
+				matched: 1,
+				examined: 1,
+				unclassified: 0,
+				incomplete: false,
+			},
+			{ rowAction: () => ({ column: "virtualSite", label: "Virtual site", open() {} }) },
+		);
+		const sidebar = new Markdown(
+			"[shared/fixture-site](xcsh-inventory:fixture)",
+			0,
+			0,
+			getMarkdownTheme(),
+			undefined,
+			{
+				interactiveLink: href => href === "xcsh-inventory:fixture",
+			},
+		);
+		const color = custom.getFgAnsi("mdLink");
+		expect(inventory.render(64).find(line => line.includes("shared/fixture-site"))).toContain(color);
+		expect(sidebar.render(64).find(line => line.includes("shared/fixture-site"))).toContain(color);
+		expect(custom.getFgAnsi("mdLinkHover")).toBe(color);
+	} finally {
+		setThemeInstance(original);
+	}
 });

@@ -9,7 +9,7 @@ import {
 import type { MarkdownLinkSpan, MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
 import { projectImageFrames } from "@f5-sales-demo/pi-tui/image-frame";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
-import { consoleLinkForeground, theme } from "../theme/theme";
+import { theme } from "../theme/theme";
 import { isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
@@ -541,7 +541,7 @@ export class TranscriptViewport extends DisposableContainer {
 			return (
 				line.slice(0, match.index) +
 				open +
-				label!.replace(consoleLinkForeground(), consoleLinkForeground(true)) +
+				label!.replace(theme.getFgAnsi("mdLink"), theme.getFgAnsi("mdLinkHover")) +
 				close +
 				line.slice(match.index + match[0].length)
 			);

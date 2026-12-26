@@ -2,7 +2,7 @@ import { type Component, Image, visibleWidth, wrapTextWithAnsi } from "@f5-sales
 import { getImageDimensions, TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import type { OverviewField, OverviewStatus, OverviewUpdate, TenantOverview } from "../../services/tenant-overview";
 import { verifiedWebHyperlink } from "../../tui/hyperlink";
-import { consoleLinkForeground, theme } from "../theme/theme";
+import { theme } from "../theme/theme";
 
 type Section = Exclude<OverviewUpdate["section"], "logo" | "publicIps">;
 type Field = readonly [label: string, value: string | undefined, link?: string];
@@ -13,7 +13,7 @@ const hasValue = (value: string | undefined): value is string => Boolean(value?.
 const statusColor = (status: OverviewStatus) => theme.fg(status === "Access denied" ? "warning" : "muted", status);
 
 function renderLink(text: string, link?: string): string {
-	return link ? verifiedWebHyperlink(link, `${consoleLinkForeground()}\x1b[4m${text}\x1b[24m\x1b[39m`) : text;
+	return link ? verifiedWebHyperlink(link, theme.link(text)) : text;
 }
 
 function renderHeading(title: string, width: number, link?: string): string[] {

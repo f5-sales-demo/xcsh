@@ -1254,7 +1254,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"inline namespace autocomplete Enter uses the full selected name",
 			async () => {
 				app.send("/namespace app-co");
-				await app.wait("app-common completion", view => /❯ app-common +Namespace/.test(view));
+				await app.wait("app-common completion", view => /[❯>] app-common +Namespace/.test(view));
 				app.send(enter);
 				await app.wait("Search namespaces: app-co");
 				await namespaceRow("app-common");
@@ -1401,7 +1401,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await list("operating", "operating-only");
 				assert.equal((await journal("operating", "operating-only")).header.id, before.header.id);
 				app.send("/tenant al");
-				await app.wait("alpha pinned suggestion", view => /❯ alpha +alpha-id/.test(view));
+				await app.wait("alpha pinned suggestion", view => /[❯>] alpha +alpha-id/.test(view));
 				app.send("\t");
 				await app.wait("/tenant alpha@alpha-id");
 				app.send(enter);
@@ -1459,7 +1459,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			async () => {
 				for (const prefix of ["", "use ", "get ", "update ", "delete "]) {
 					app.send(`/namespace ${prefix}alpha-o`);
-					await app.wait("alpha-only completion", view => /❯ alpha-only +Namespace/.test(view));
+					await app.wait("alpha-only completion", view => /[❯>] alpha-only +Namespace/.test(view));
 					app.send("\t");
 					await app.wait(`/namespace ${prefix}alpha-only`);
 					app.send("\x15");
