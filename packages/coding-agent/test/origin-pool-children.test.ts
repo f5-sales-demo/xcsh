@@ -401,11 +401,13 @@ test("sends the complete sanitized Origin Pool sidebar and keeps site counts sco
 		);
 	});
 	const summary = await doc.analyze?.(signal);
-	expect(summary).toContain("example-endpoint · example-check · 3 reporting sites: 1 failing and 2 passing.");
+	expect(summary).toContain(
+		"example-endpoint · example-check · 3 reporting sites: 1 failing and 2 passing · Health check timed out.",
+	);
 	expect(summary).toContain("second-endpoint · example-check · 1 reporting site: 1 passing.");
 	expect(summary).toContain("Health check timed out");
-	expect(summary).toContain("Endpoint example-endpoint reported Operational Installed.");
-	expect(summary).not.toContain("Endpoint second-endpoint reported");
+	expect(summary).toContain("Endpoint example-endpoint · Operational Installed.");
+	expect(summary).not.toContain("Endpoint second-endpoint ·");
 	expect(summary).toContain("other-app/frontend selects other-app/edge-policy");
 	expect(summary).toContain("example-check · HTTP GET /ready · Response timeout 3 s · Interval 15 s");
 	expect(summary?.match(/HTTP GET \/ready/g)).toHaveLength(1);

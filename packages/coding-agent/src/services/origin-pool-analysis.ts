@@ -73,9 +73,9 @@ export function renderOriginPoolAnalysis(
 			return [{ summary: `${name} · No site-level probe results were reported.${coverage}`, priority: 0 }];
 		return probes.map(({ check, siteCounts, failureReasons }, index) => {
 			const counts = Object.entries(siteCounts).map(([status, count]) => `${count} ${status}`);
-			const reasons = failureReasons.length ? ` Reported failures included ${list.format(failureReasons)}.` : "";
+			const reasons = failureReasons.length ? ` · ${list.format(failureReasons)}` : "";
 			const unit = reportingSites === 1 ? "site" : "sites";
-			const summary = `${name} · ${check} · ${reportingSites} reporting ${unit}: ${list.format(counts)}.${reasons}`;
+			const summary = `${name} · ${check} · ${reportingSites} reporting ${unit}: ${list.format(counts)}${reasons}.`;
 			return {
 				summary: summary + (index === 0 ? coverage : ""),
 				priority: siteCounts.failing || siteCounts.conflicting ? 1 : 0,
@@ -109,7 +109,7 @@ export function renderOriginPoolAnalysis(
 
 	const conditions = evidence.conditions
 		.slice(0, 4)
-		.map(({ kind, name, reports }) => `- ${kind} ${name} reported ${list.format(reports)}.`);
+		.map(({ kind, name, reports }) => `- ${kind} ${name} · ${list.format(reports)}.`);
 	if (evidence.conditions.length > conditions.length) conditions.push("- Further conditions appear in the report.");
 	return joinInventorySections([
 		`${list.format(childCounts)}.`,
