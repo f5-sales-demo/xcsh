@@ -23,7 +23,10 @@ const locators: readonly (readonly [TenantOverviewFieldId, RegExp])[] = [
 	["logo", /\b(?:tenant |company |custom )?(?:logo|branding)\b/i],
 	["ipv4", /\b(?:ipv4|both default vips?|default (?:public )?vip)\b/i],
 	["ipv6", /\b(?:ipv6|both default vips?)\b/i],
-	["logStorageRegion", /\b(?:log(?:ging)? storage|(?:persistent |tenant )?logs? (?:are )?stored)\b/i],
+	[
+		"logStorageRegion",
+		/\b(?:log(?:ging)? storage|(?:persistent |tenant )?logs? (?:are )?stored|(?:region|geography)\b.*\b(?:persistent |tenant )?logs?\b|(?:persistent |tenant )?logs?\b.*\b(?:region|geography))\b/i,
+	],
 	["sso", /\b(?:sso|single sign[- ]on)\b/i],
 	["scim", /\bscim\b/i],
 	["otp", /\b(?:otp|one[- ]time passwords?)\b/i],
@@ -177,8 +180,16 @@ export function resolveTenantOverviewIntent(
 }
 
 export const TENANT_OVERVIEW_ROUTING_PROMPT = [
-	"Classify only a read of existing F5 XC Tenant Overview or Login Options fields from the current tenant.",
-	"Return only a JSON object with a fields array of the IDs directly requested. Return an empty array when ambiguous, explanatory, out of scope, or requesting a change. Do not infer a tenant, add fields, or answer the question.",
+	"The caller is asking about F5 XC. Select the configured values they want to read from the active tenant.",
+	"A phrase such as 'For Tenant Overview' introduces the subject. Use the question that follows it. The request can describe a setting in ordinary words without naming the field, the tenant, or the product.",
+	"Return only a JSON object with a fields array of exact IDs from the list below. Return an empty array for changes, explanations, unrelated settings, or a genuinely unresolved reference. Never infer a different tenant, add fields, or answer the question.",
+	"Examples:",
+	'Which geography retains tenant log records? → {"fields":["logStorageRegion"]}',
+	'How long can a signed-in session remain inactive? → {"fields":["idleTimeout"]}',
+	'How many attempts at sign-in are allowed to fail? → {"fields":["maxLoginFailures"]}',
+	'What is the maximum lifetime of a credential used for programmatic API access? → {"fields":["apiTokenExpiry"]}',
+	'Show the default addresses for both internet protocols → {"fields":["ipv4","ipv6"]}',
+	'Turn on two-factor sign-in → {"fields":[]}',
 	"Available fields:",
 	...tenantOverviewFieldIds.map(id => id + " = " + tenantOverviewFields[id].label),
 ].join("\n");

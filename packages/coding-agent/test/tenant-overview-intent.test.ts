@@ -27,6 +27,7 @@ const cases: readonly (readonly [string, readonly string[] | "overview" | undefi
 	["What is the kubeconfig lifetime?", ["kubeconfigExpiry"]],
 	["When are expired credentials deleted?", ["credentialRetention"]],
 	["Where are persistent logs stored?", ["logStorageRegion"]],
+	["Which geographic region retains the persistent log data?", ["logStorageRegion"]],
 	["What is the idle session timeout?", ["idleTimeout"]],
 	["What is the absolute timeout?", ["absoluteTimeout"]],
 	["Show session expiration", ["absoluteTimeout", "idleTimeout"]],
