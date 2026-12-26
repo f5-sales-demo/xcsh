@@ -1,6 +1,7 @@
 import { logger } from "@f5-sales-demo/pi-utils";
 import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
+import { regionalEdgesPath } from "./cloudstatus/regional-edge-path";
 import { type InventoryCollectionOptions, inventoryCollectionPath, inventoryObjectPath } from "./console-inventory";
 import { type InventoryReadOptions, inventoryReadPath } from "./http-load-balancer-inventory";
 import { WHOAMI_PATH } from "./xcsh-api-paths";
@@ -148,6 +149,11 @@ export class XCSHApiClient {
 			this.#timeoutMs,
 			requestId,
 		);
+	}
+
+	/** Read the fixed Regional Edge projection in the active tenant. */
+	readRegionalEdgeInventory(signal?: AbortSignal) {
+		return this.#jsonOnce(regionalEdgesPath, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs);
 	}
 
 	/** Read a documented inventory collection bound to this client's access mode. */

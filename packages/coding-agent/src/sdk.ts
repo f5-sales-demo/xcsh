@@ -1964,6 +1964,7 @@ async function createAgentSessionInternal(
 			"xcsh_api",
 			"xcsh_context",
 			"xcsh_tenant_quotas",
+			"xcsh_cloudstatus",
 			"xcsh_console",
 			"tls_audit",
 			"waf_signatures",
@@ -2235,6 +2236,14 @@ async function createAgentSessionInternal(
 					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
 				}
 				if (!clientPrepared) return;
+				if (
+					result.toolName === "xcsh_cloudstatus" &&
+					result.details &&
+					typeof result.details === "object" &&
+					"type" in result.details &&
+					result.details.type === "cloudstatus-briefing"
+				)
+					return result.content[0]?.type === "text" ? result.content[0].text : undefined;
 				if (
 					result.toolName === "xc_configuration_guidance" ||
 					(result.toolName === "xcsh_api" && isLoadBalancerInventoryResult(result.details))

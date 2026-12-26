@@ -1,3 +1,5 @@
+import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent } from "./cloudstatus-intent";
+
 export type CapabilityReference = { kind: "tool" | "command" | "skill" | "integration"; name: string };
 
 export type CapabilityLibraryEntry = {
@@ -192,6 +194,7 @@ function excluded(clause: CapabilityClause, candidate: CapabilityCandidate): boo
 	const positive = terms(clause.positive);
 	const name = terms(candidate.plugin?.name ?? candidateIdentity(candidate) ?? "");
 	if (!catalogQualifier(clause.positive, candidate)) return true;
+	if (candidate.nativeTool === CLOUDSTATUS_TOOL_NAME && !cloudstatusIntent(clause.text)) return true;
 	const excludedSubject = clause.constraints.some(({ text }) => {
 		const subject = text
 			.replace(
@@ -358,7 +361,8 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 			positive = positive.trim();
 			if (
 				operationalText(positive) &&
-				(directive.test(positive) ||
+				((tool === CLOUDSTATUS_TOOL_NAME && cloudstatusIntent(positive)) ||
+					directive.test(positive) ||
 					indirect.test(positive) ||
 					collectionQuestion.test(positive) ||
 					(definition.test(positive) && present.test(positive))) &&

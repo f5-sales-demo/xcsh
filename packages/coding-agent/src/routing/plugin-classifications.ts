@@ -10,6 +10,7 @@ import {
 } from "../extensibility/plugins/marketplace";
 import { createProjectMarketplaceManager } from "../extensibility/plugins/marketplace/project-manager";
 import { assertRuntimeRequirement } from "../extensibility/plugins/marketplace/runtime";
+import { isSupersededPlugin } from "../extensibility/plugins/superseded";
 import {
 	type CapabilityCandidate,
 	type CapabilityLibraryEntry,
@@ -26,14 +27,6 @@ const aliases: Readonly<Record<string, readonly string[]>> = {
 	aws: ["EC2 instances", "AWS VPCs", "Amazon Web Services"],
 	azure: ["resource groups", "Azure subscriptions"],
 	brand: ["F5 branding", "F5 brand", "visual identity", "brand guidelines", "brand standards"],
-	cloudstatus: [
-		"public service incidents",
-		"cloud outages",
-		"public cloud providers",
-		"public cloud outages",
-		"RPKI",
-		"RDAP",
-	],
 	"docs-pipeline": [
 		"docs site",
 		"documentation preview",
@@ -154,7 +147,7 @@ export async function loadPluginClassifications(
 	]);
 	const usableRoots = new Map<string, XcshPluginRoot>();
 	for (const root of roots) {
-		if (usableRoots.has(root.id)) continue;
+		if (isSupersededPlugin(root.id) || usableRoots.has(root.id)) continue;
 		// The discovery cache can lag registry changes made by another process.
 		if (
 			root.scope !== "local" &&
@@ -180,6 +173,7 @@ export async function loadPluginClassifications(
 			.catch(() => []);
 		for (const entry of entries) {
 			const id = `${entry.name}@${marketplace.name}`;
+			if (isSupersededPlugin(id)) continue;
 			lifecycles.set(id, entry.lifecycle);
 			const root = usableRoots.get(id);
 			const existing = installed.find(summary => summary.id === id && !summary.shadowedBy);
@@ -216,7 +210,13 @@ export async function loadPluginClassifications(
 		}
 	}
 	for (const summary of installed) {
-		if (summary.shadowedBy || candidates.has(summary.id) || usableRoots.has(summary.id)) continue;
+		if (
+			isSupersededPlugin(summary.id) ||
+			summary.shadowedBy ||
+			candidates.has(summary.id) ||
+			usableRoots.has(summary.id)
+		)
+			continue;
 		const id = parsePluginId(summary.id);
 		if (!id || !summary.entries[0]) continue;
 		candidates.set(summary.id, {

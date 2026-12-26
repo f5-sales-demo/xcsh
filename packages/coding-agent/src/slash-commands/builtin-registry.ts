@@ -2172,6 +2172,18 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
+		name: "cloud-status",
+		description: "Read public service status, incidents, maintenance, and uptime",
+		inlineHint: "status | briefing | components | incidents | maintenance | search | history | uptime | watch",
+		allowArgs: true,
+		handle: async (command, runtime) => {
+			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
+			runtime.ctx.editor.setText("");
+			const { handleCloudStatus } = await import("./cloud-status");
+			handleCloudStatus(command.args, runtime.ctx);
+		},
+	},
+	{
 		name: "tenant-quotas",
 		description: "Show tenant-wide quota usage and available object capacity",
 		inlineHint: "[KEY] [--category objects|resources|apis] [--count N] | --last",
