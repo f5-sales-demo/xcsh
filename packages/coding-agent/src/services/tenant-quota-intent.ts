@@ -9,7 +9,15 @@ const needInventory = "Provide an exact object kind and one namespace for the in
 const counterOnly = /\b(?:counters?|quotas?) only\b|\b(?:only|just) (?:the )?(?:quotas?|counters?)\b/;
 const historical =
 	/\b(?:captured|previous|earlier|above|saved) (?:quota )?(?:report|evidence|results?|snapshot|counters?)\b|\b(?:without (?:a |another )?(?:read|refresh)|(?:do not|don't) (?:make another read|read again|refresh))\b/;
-const documentationTerms = /\b(?:documentation|docs|examples?|syntax|what does \w+ mean|how to configure)\b/;
+const documentationTerms =
+	/\b(?:documentation|docs|examples?|syntax|how to configure)\b|\bwhat does [^?!.]+ (?:mean|describe)\b/;
+const productLimitLookup =
+	/\b(?:inspect|look up|describe) (?:the )?f5 (?:xc|distributed cloud)\b.*\b(?:limits?|maximum)\b/;
+const operationalQuotaScope = /\b(?:quotas?|counters?|headroom|configured|usage|tenant)\b/;
+
+function isQuotaDocumentation(text: string): boolean {
+	return documentationTerms.test(text) || (productLimitLookup.test(text) && !operationalQuotaScope.test(text));
+}
 const toolOptOut = /\b(?:no tools?|(?:do not|dont|never) (?:use|call|invoke) (?:any |the )?tools?)\b/;
 const mutationClause =
 	/^(?:please )?(?:actually |also )?(?:make|create|add|provision|deploy|delete|remove|update|write|run|apply)\b/;
@@ -272,7 +280,7 @@ export function resolveTenantQuotaIntent(
 		text.startsWith("/") ||
 		/["'“”]/.test(text) ||
 		historical.test(text) ||
-		documentationTerms.test(text) ||
+		isQuotaDocumentation(text) ||
 		toolOptOut.test(text)
 	)
 		return;
@@ -490,6 +498,7 @@ export function quotaClassification(
 		text.length > 1600 ||
 		text.startsWith("/") ||
 		historical.test(text) ||
+		isQuotaDocumentation(text) ||
 		/\b(?:documentation|docs|examples?|syntax|explain|why|interpret|recommend|(?:do not|dont|never) (?:use|call|invoke) (?:any )?tools?)\b/.test(
 			text,
 		)

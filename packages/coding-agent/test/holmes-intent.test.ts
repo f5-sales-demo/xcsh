@@ -248,8 +248,10 @@ test("requires review before a model can change an XC resource", async () => {
 		const apply = (approval: Awaited<ReturnType<typeof propose>>, extra?: Record<string, unknown>) =>
 			send(approval.phrase, { method: "PUT", mutationProposalId: approval.id, ...extra });
 
-		await send("Show origin pool iris in namespace demo.");
+		// Populate the canonical API tool's named-read receipt used by mutation review.
+		await send("Read this exact saved configuration with xcsh_api.", { method: "GET", path });
 		const readsBeforeReview = calls.filter(call => call.method === "GET").length;
+		expect(readsBeforeReview).toBe(1);
 		const namedReview = await send(prompt, { method: "GET", path });
 		expect(calls.filter(call => call.method === "GET")).toHaveLength(readsBeforeReview);
 		expect(namedReview).toContain(`PUT ${server.url.origin}${path}`);

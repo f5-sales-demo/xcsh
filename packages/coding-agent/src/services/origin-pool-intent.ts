@@ -95,17 +95,17 @@ function requestScope(question: string, priorRoute?: string) {
 				text,
 			));
 	const prior = priorRoute ? consoleInventoryRoute(priorRoute) : undefined;
-	const route =
+	const selectedRoute =
 		originPoolRoutes.find(route => route.workspace === explicitWorkspace?.workspace) ??
-		(isOriginPoolRoute(prior)
-			? prior!
-			: originPoolRoutes.find(route => route.workspace === "web-app-and-api-protection")!);
+		(isOriginPoolRoute(prior) ? prior : undefined);
+	const route = selectedRoute ?? originPoolRoutes.find(route => route.workspace === "web-app-and-api-protection")!;
 	return {
 		kind: "scope" as const,
 		text: text.trim().replace(/\s+/g, " "),
 		route,
 		namespace,
 		allNamespaces,
+		needsDestination: !selectedRoute && !namespace && !selected && !allNamespaces,
 	};
 }
 
@@ -168,6 +168,7 @@ export function originPoolIntent(question: string, priorRoute?: string) {
 	const request = list.exec(scope.text);
 	if (!request) return;
 	const [, state, count, suffix] = request;
+	if (scope.needsDestination && count?.toLowerCase() === "pools" && !state && !suffix) return;
 	const base = state ? { enabled: inventoryEnabled(state) } : {};
 	const forwards = forward.exec(suffix!);
 	if (forwards && isInventoryObjectName(forwards[2]))
@@ -237,7 +238,7 @@ export function prepareClassifiedOriginPool(raw: string | undefined, question: s
 			)
 		)
 			return unsupported();
-		const parsed = originPoolIntent(`show ${subject}`);
+		const parsed = originPoolIntent(`show ${subject}`, scope.needsDestination ? undefined : scope.route.id);
 		if (parsed?.kind !== "origin-pool") return unsupported();
 		const { filters, originPoolRelationship } = parsed.query;
 		const action = originPoolRelationship?.kind ?? (filters.exactName ? "named" : "list");

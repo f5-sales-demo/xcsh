@@ -158,6 +158,19 @@ const snapshot: ContextExecutionSnapshot = {
 	},
 };
 
+test("leaves inventory schema and product catalog limit lookup to the catalog", () => {
+	for (const question of [
+		"What does inventory dns_info describe?",
+		"First, inspect the F5 XC HTTP load balancer limit.",
+	]) {
+		expect(resolveTenantQuotaIntent(question, undefined, undefined, "demo")).toBeUndefined();
+		expect(quotaClassification(question, [], "demo")).toBeUndefined();
+	}
+	expect(resolveTenantQuotaIntent("Show the HTTP load balancer quota", undefined, undefined)).toEqual({
+		query: { key: "http_loadbalancer", category: "objects" },
+	});
+});
+
 test("answers explicit tenant API throttling requests locally", () => {
 	for (const question of [
 		"Fetch the tenant API throttling quotas.",
