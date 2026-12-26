@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "9b9e42cc1db3e880e84891f0f942749ff4350392",
-  "fingerprint": "d9e068892be758211f0261a2c25f47e64bae6bdc9bd28aa0413346a6caa2353b",
+  "revision": "c3d5f58c19f2c711ea6d3865ae27195ce9722355",
+  "fingerprint": "1d0e6171206064df5d92bb281098c70a1ba9dc00b2457fb17d1734fca8d042d6",
   "counts": {
     "total": 292,
     "components": 130,
@@ -20086,7 +20086,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "eb6ff22a5ac555aeae77e0f969ce22189e2132cda629e245adcbfd249c44158a",
+      "sha256": "09538612c78c8df52358dbda2e640512e9d42fc6e7e4ca3db71658967dd8a536",
       "exports": [
         "ImagePreview",
         "ImagePreviewBounds",

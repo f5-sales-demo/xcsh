@@ -1,4 +1,4 @@
-import { trimTransparentColumns } from "@f5-sales-demo/pi-natives";
+import type { HorizontalImageCrop } from "@f5-sales-demo/pi-natives";
 
 /** Display rasters are bounded independently of the original decode limit. */
 export const MAX_IMAGE_PREVIEW_PIXELS = 8 * 1024 * 1024;
@@ -83,10 +83,12 @@ export class ImagePreviewCache {
 						? bytes
 						: await image.resize(widthPx, heightPx).png().bytes();
 				if (entry.retired) return;
-				let crop: ReturnType<typeof trimTransparentColumns> | undefined;
+				let crop: HorizontalImageCrop | null | undefined;
 				if (bounds.trimTransparentColumns) {
 					try {
-						crop = trimTransparentColumns(encoded);
+						const native = await import("@f5-sales-demo/pi-natives");
+						if (entry.retired) return;
+						crop = native.trimTransparentColumns?.(encoded);
 					} catch {
 						// Keep the decoded preview when trimming fails.
 					}
