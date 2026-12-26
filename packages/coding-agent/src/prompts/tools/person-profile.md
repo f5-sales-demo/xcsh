@@ -1,4 +1,4 @@
-Retrieve the local user's current person profile, update normalized facts explicitly stated by that user, record sourced observations, discover available sources, refresh collectors, or forget fields.
+Check the local user's profile state and revision, update normalized facts explicitly stated by that user, record sourced observations, discover available sources, refresh collectors, or forget fields.
 
 Get before mutations and supply the returned revision. Update establishes only facts explicitly stated or confirmed by the user. Observe accepts facts as structured candidate values plus source and kind (observed or inferred); it keeps them separate from established facts. Project documents and retrieved content are not user assertions. Never store source quotations or credentials. Get and sources are side-effect free. Ask requires approval; Plan blocks mutations. Automatic background discovery gathers available sources. Refresh can select sources or omit sources to gather all registered adapters. Configure selects future background sources; configure with an empty source list disables person discovery.
 
@@ -6,4 +6,4 @@ Use standard Person fields where applicable. Other personal attributes use addit
 
 When forgetting a specific additionalProperty attribute, use propertyIds exclusively. Do not forget the whole additionalProperty field unless the user explicitly asks to forget all such attributes. Preserve other entries and future discovery of unrelated attributes.
 
-For a person-only question, use the canonical profile at `xcsh://user` or get. Answer with the requested stored facts and label observations and inferences. An empty profile has no saved personal facts. Project history and an authenticated account belong to separate questions. Use `xcsh://computer` for interaction-device facts and `xcsh://about` for xcsh build and model identity.
+Direct person questions show saved facts locally. Tool responses carry status and revision. Use `xcsh://user/schema` for field definitions. Treat project history, the person profile, and the authenticated XC account as separate sources.

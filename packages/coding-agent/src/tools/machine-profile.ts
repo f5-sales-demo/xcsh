@@ -54,9 +54,8 @@ export class MachineProfileTool implements AgentTool<typeof schema> {
 			args.action === "get"
 				? await service.get()
 				: await service.refresh(signal, 0, () => !this.session.getPlanModeState?.()?.enabled);
-		return {
-			content: [{ type: "text", text: JSON.stringify(result) }],
-			details: { schemaVersion: result.schemaVersion, revision: result.revision, state: result.state },
-		};
+		const { schemaVersion, revision, state } = result;
+		const details = { schemaVersion, revision, state };
+		return { content: [{ type: "text", text: JSON.stringify(details) }], details };
 	}
 }
