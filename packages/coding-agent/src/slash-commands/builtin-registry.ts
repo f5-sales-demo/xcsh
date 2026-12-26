@@ -2054,7 +2054,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	},
 	{
 		name: "quotas",
-		description: "Show tenant-wide quota usage and available object capacity",
+		description: "Browse tenant-wide quotas or check object capacity",
 		inlineHint: "[KEY] [--category objects|resources|apis] [--count N] | --last",
 		allowArgs: true,
 		handle: async (command, runtime) => {

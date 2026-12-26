@@ -1,39 +1,140 @@
+import { createHash, randomUUID } from "node:crypto";
 import {
 	kindResolver,
 	QUOTA_CATEGORIES,
 	type QuotaCategory,
 	type QuotaEndpoint,
+	type QuotaEvidence,
 	type QuotaRow,
-	readTenantQuotas,
+	readTenantQuotaSelections,
 	SingleAttemptTransport,
 } from "@f5-sales-demo/xcsh-f5-core";
+import type { SessionManager } from "../session/session-manager";
 import type { ContextExecutionSnapshot } from "./context-execution";
-import { resolveTenantQuotaIntent, type TenantQuotaIntent } from "./tenant-quota-intent";
+import {
+	quotaCategoryReply,
+	quotaClassification,
+	resolveTenantQuotaIntent,
+	type TenantQuotaIntent,
+} from "./tenant-quota-intent";
 import { assertDelegatedRequest } from "./xcsh-delegated-access";
-import { deriveTenantFromUrl, XCSH_API_TOKEN, XCSH_API_URL, XCSH_NAMESPACE } from "./xcsh-env";
+import { deriveTenantFromUrl, XCSH_API_TOKEN, XCSH_API_URL, XCSH_CONTEXT_NAME, XCSH_NAMESPACE } from "./xcsh-env";
 
 export interface TenantQuotaCheck {
 	key: string;
 	count: number;
 }
 
-export interface TenantQuotaQuery {
-	checks?: readonly TenantQuotaCheck[];
+export interface TenantQuotaRequest {
 	key?: string;
 	category?: QuotaCategory;
 	count?: number;
-	followUp?: boolean;
 	verifyLimits?: boolean;
 	inventoryNamespace?: string;
 }
 
-interface QuotaSession {
-	getSessionId(): string;
+export interface TenantQuotaQuery extends TenantQuotaRequest {
+	checks?: readonly TenantQuotaCheck[];
+	requests?: readonly TenantQuotaRequest[];
+	followUp?: boolean;
+}
+
+type QuotaSession = Pick<SessionManager, "getSessionId"> &
+	Partial<Pick<SessionManager, "getBranch" | "getContextBinding" | "getLeafId" | "appendCustomEntry">>;
+
+const environmentScope = randomUUID();
+const observationEntry = "xcsh_quota_observation";
+const changedScope = "The XC context or conversation changed. Run the quota request again.";
+
+function tenantQuotaScope(snapshot: ContextExecutionSnapshot): string {
+	const base = snapshot.environment[XCSH_API_URL];
+	const url = base && URL.canParse(base) ? new URL(base) : undefined;
+	return createHash("sha256")
+		.update(
+			JSON.stringify([
+				snapshot.authority === "context" ? "context" : environmentScope,
+				snapshot.environment[XCSH_CONTEXT_NAME],
+				url ? url.origin + url.pathname.replace(/\/+$/, "") : "",
+				snapshot.delegatedTenant?.tenantId,
+				snapshot.scimBinding,
+			]),
+		)
+		.digest("hex");
+}
+
+export function latestTenantQuotaReport(
+	snapshot: ContextExecutionSnapshot,
+	owner: QuotaSession,
+	chatOnly = false,
+	invalidBefore?: string | null,
+): TenantQuotaReport | undefined {
+	const scope = tenantQuotaScope(snapshot);
+	invalidBefore ??= conversationFor(snapshot, owner).invalidBefore;
+	for (const entry of owner.getBranch?.().toReversed() ?? []) {
+		if (entry.id === invalidBefore) break;
+		let value: unknown;
+		if (
+			entry.type === "message" &&
+			entry.message.role === "toolResult" &&
+			entry.message.toolName === "xcsh_quotas" &&
+			!entry.message.isError
+		)
+			value = entry.message.details;
+		if (!chatOnly && entry.type === "custom" && entry.customType === observationEntry) value = entry.data;
+		if (!value || typeof value !== "object") continue;
+		const report = value as TenantQuotaReport;
+		if (!Array.isArray(report.rows) || !report.usage) continue;
+		if (report.contextScope === scope) return report;
+		if (report.contextScope) break;
+		// The original report format can be reopened from a verified operating-tenant journal.
+		if (snapshot.authority === "context" && !snapshot.delegatedTenant) {
+			const binding = owner.getContextBinding?.();
+			const base = snapshot.environment[XCSH_API_URL];
+			if (
+				base &&
+				binding?.tenant.kind === "operating" &&
+				binding.origin.replace(/\/+$/, "") === base.replace(/\/+$/, "") &&
+				report.tenant === deriveTenantFromUrl(base)
+			)
+				return report;
+		}
+	}
+}
+
+export function rememberSlashQuotaReport(owner: QuotaSession, report: TenantQuotaReport): void {
+	owner.appendCustomEntry?.(observationEntry, report);
+}
+
+function lastQuotaQuery(snapshot: ContextExecutionSnapshot, owner: QuotaSession, state: QuotaConversation) {
+	const report = owner.getBranch ? latestTenantQuotaReport(snapshot, owner, false, state.invalidBefore) : undefined;
+	const previous: TenantQuotaQuery | undefined = owner.getBranch
+		? report && {
+				key: report.key,
+				category: report.category,
+				count: report.count,
+				checks: report.checks,
+				requests: report.requests?.map(section => section.selection),
+				verifyLimits: report.verifyLimits,
+				inventoryNamespace: report.inventory?.namespace,
+			}
+		: state.last;
+	const namespace = snapshot.environment[XCSH_NAMESPACE];
+	if (!previous || !report || report.targetNamespace === namespace) return previous;
+	return {
+		...previous,
+		inventoryNamespace: undefined,
+		requests: previous.requests?.map(({ inventoryNamespace: _namespace, ...selection }) => selection),
+	};
 }
 
 interface QuotaConversation {
 	sessionId: string;
 	scope: string;
+	namespace?: string;
+	pendingQuestion?: string;
+	pendingKey?: string;
+	invalidBefore?: string | null;
+	token?: string;
 	last?: TenantQuotaQuery;
 	pendingCount?: number;
 	admitted?: { snapshot: ContextExecutionSnapshot; question: string; intent: TenantQuotaIntent | undefined };
@@ -42,16 +143,26 @@ interface QuotaConversation {
 const conversations = new WeakMap<QuotaSession, QuotaConversation>();
 
 function conversationFor(snapshot: ContextExecutionSnapshot, owner: QuotaSession): QuotaConversation {
-	const base = snapshot.environment[XCSH_API_URL];
-	const url = base && URL.canParse(base) ? new URL(base) : undefined;
-	const scope = JSON.stringify([
-		url ? url.origin + url.pathname.replace(/\/+$/, "") : "",
-		snapshot.delegatedTenant?.tenantId,
-	]);
+	const scope = tenantQuotaScope(snapshot);
+	const namespace = snapshot.environment[XCSH_NAMESPACE];
 	const sessionId = owner.getSessionId();
 	const previous = conversations.get(owner);
-	if (previous?.sessionId === sessionId && previous.scope === scope) return previous;
-	const current = { sessionId, scope };
+	const token = snapshot.environment[XCSH_API_TOKEN];
+	if (previous?.sessionId === sessionId && previous.scope === scope && previous.token === token) {
+		if (previous.namespace !== namespace) {
+			previous.namespace = namespace;
+			previous.admitted = undefined;
+			previous.pendingKey = undefined;
+		}
+		return previous;
+	}
+	const current = {
+		sessionId,
+		scope,
+		namespace,
+		token,
+		invalidBefore: previous?.sessionId === sessionId ? owner.getLeafId?.() : undefined,
+	};
 	conversations.set(owner, current);
 	return current;
 }
@@ -64,19 +175,74 @@ export function admitTenantQuotaIntent(
 	snapshot: ContextExecutionSnapshot,
 	owner: QuotaSession | undefined,
 	question: string,
+	commit = true,
 ): TenantQuotaIntent | undefined {
 	const conversation = owner && conversationFor(snapshot, owner);
-	const intent = resolveTenantQuotaIntent(
-		question,
-		conversation?.last,
-		conversation?.pendingCount,
-		snapshot.environment[XCSH_NAMESPACE],
-	);
-	if (conversation) {
-		conversation.pendingCount = intent && "pendingCount" in intent ? intent.pendingCount : undefined;
-		conversation.admitted = { snapshot, question, intent };
-	}
+	const branch = owner?.getBranch?.();
+	const previousUser = branch?.findLast(entry => entry.type === "message" && entry.message.role === "user");
+	const message = previousUser?.type === "message" && previousUser.message.role === "user" && previousUser.message;
+	const previousText =
+		message &&
+		(typeof message.content === "string"
+			? message.content
+			: message.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join(""));
+	const sameTurn = !branch || previousText === conversation?.pendingQuestion;
+	const pending = sameTurn ? conversation?.pendingCount : undefined;
+	const categoryReply = sameTurn && conversation?.pendingKey && quotaCategoryReply(question);
+	const intent =
+		categoryReply && conversation.pendingKey
+			? { query: { key: conversation.pendingKey, category: categoryReply } }
+			: resolveTenantQuotaIntent(
+					question,
+					conversation && owner ? lastQuotaQuery(snapshot, owner, conversation) : undefined,
+					pending,
+					snapshot.environment[XCSH_NAMESPACE],
+					owner ? observedQuotaCounters(snapshot, owner) : [],
+				);
+	if (commit) rememberQuotaIntent(snapshot, owner, question, intent);
 	return intent;
+}
+
+function observedQuotaCounters(snapshot: ContextExecutionSnapshot, owner: QuotaSession): TenantQuotaRequest[] {
+	const state = conversationFor(snapshot, owner);
+	return (latestTenantQuotaReport(snapshot, owner, false, state.invalidBefore)?.rows ?? []).map(
+		({ key, category }) => ({ key, category }),
+	);
+}
+
+export function tenantQuotaClassification(snapshot: ContextExecutionSnapshot, owner: QuotaSession, question: string) {
+	return quotaClassification(
+		question,
+		observedQuotaCounters(snapshot, owner),
+		snapshot.environment[XCSH_NAMESPACE],
+		lastQuotaQuery(snapshot, owner, conversationFor(snapshot, owner)),
+	);
+}
+
+export function rememberQuotaIntent(
+	snapshot: ContextExecutionSnapshot,
+	owner: QuotaSession | undefined,
+	question: string,
+	intent: TenantQuotaIntent | undefined,
+): void {
+	if (!owner) return;
+	const conversation = conversationFor(snapshot, owner);
+	conversation.pendingKey = undefined;
+	conversation.pendingCount = intent && "pendingCount" in intent ? intent.pendingCount : undefined;
+	conversation.pendingQuestion = conversation.pendingCount === undefined ? undefined : question;
+	conversation.admitted = { snapshot, question, intent };
+}
+
+export function rememberQuotaCategoryClarification(
+	snapshot: ContextExecutionSnapshot,
+	owner: QuotaSession | undefined,
+	question: string,
+	key: string,
+): void {
+	if (!owner) return;
+	const conversation = conversationFor(snapshot, owner);
+	conversation.pendingKey = key;
+	conversation.pendingQuestion = question;
 }
 
 export function tenantQuotaToolIntent(
@@ -93,7 +259,16 @@ export function tenantQuotaToolIntent(
 
 const keyPattern = /^[A-Za-z0-9_./:{}-]+$/;
 
+export interface TenantQuotaInventory {
+	namespace: string;
+	count?: number;
+	more?: boolean;
+	status?: number;
+}
+
 export interface TenantQuotaReport {
+	contextScope?: string;
+	requests?: readonly { selection: TenantQuotaRequest; report: TenantQuotaReport; ambiguity?: string }[];
 	tenant: string;
 	targetNamespace?: string;
 	observedAt: string;
@@ -107,10 +282,33 @@ export interface TenantQuotaReport {
 	checks?: readonly TenantQuotaCheck[];
 	key?: string;
 	category?: QuotaCategory;
-	inventory?: { namespace: string; count?: number; more?: boolean; status?: number };
+	inventory?: TenantQuotaInventory;
 }
 
 export function validateTenantQuotaQuery(query: TenantQuotaQuery): string | undefined {
+	if (query.requests !== undefined) {
+		if (
+			!Array.isArray(query.requests) ||
+			query.requests.length < 2 ||
+			query.requests.length > 12 ||
+			Object.entries(query).some(([key, value]) => key !== "requests" && value !== undefined)
+		)
+			return "Provide two to twelve quota requests without other arguments.";
+		for (const request of query.requests) {
+			if (
+				!request ||
+				typeof request !== "object" ||
+				Object.keys(request).some(
+					key => !["key", "category", "count", "verifyLimits", "inventoryNamespace"].includes(key),
+				) ||
+				(!request.category && !request.key)
+			)
+				return "Choose a category or exact quota key for each request.";
+			const invalid = validateTenantQuotaQuery(request);
+			if (invalid) return invalid;
+		}
+		return;
+	}
 	if (query.checks !== undefined) {
 		if (
 			query.key !== undefined ||
@@ -127,14 +325,25 @@ export function validateTenantQuotaQuery(query: TenantQuotaQuery): string | unde
 			return "Use a positive safe integer for each requested object count.";
 	}
 
-	if (query.key !== undefined && !keyPattern.test(query.key)) return "Which exact quota key should I check?";
+	if (query.key !== undefined && (typeof query.key !== "string" || !keyPattern.test(query.key)))
+		return "Which exact quota key should I check?";
 	if (query.category !== undefined && !QUOTA_CATEGORIES.includes(query.category))
 		return "Choose objects, resources, or apis for the quota category.";
 	if (query.count !== undefined && (!Number.isSafeInteger(query.count) || query.count < 1))
 		return "Use a positive safe integer for the requested object count.";
 	if (!query.followUp && query.count !== undefined && (!query.key || (query.category && query.category !== "objects")))
 		return "Which exact object quota key should I check for that quantity?";
-	if (query.inventoryNamespace !== undefined && (!query.key || !/^[\w.-]+$/.test(query.inventoryNamespace)))
+	if (query.verifyLimits !== undefined && typeof query.verifyLimits !== "boolean")
+		return "Choose whether to compare configured limits.";
+	if (
+		query.inventoryNamespace !== undefined &&
+		(!query.key ||
+			(query.category && query.category !== "objects") ||
+			typeof query.inventoryNamespace !== "string" ||
+			!/^[\w.-]+$/.test(query.inventoryNamespace) ||
+			query.inventoryNamespace === "." ||
+			query.inventoryNamespace === "..")
+	)
 		return "Provide an exact object kind and one namespace for the inventory lookup.";
 }
 
@@ -143,7 +352,8 @@ export async function queryTenantQuotas(
 	input: TenantQuotaQuery,
 	owner?: QuotaSession,
 	signal?: AbortSignal,
-): Promise<{ report: TenantQuotaReport } | { clarification: string }> {
+	isCurrent: () => boolean = () => true,
+): Promise<{ report: TenantQuotaReport } | { clarification: string; pendingKey?: string }> {
 	const invalidInput = validateTenantQuotaQuery(input);
 	if (invalidInput) return { clarification: invalidInput };
 
@@ -153,10 +363,10 @@ export async function queryTenantQuotas(
 	const origin = URL.canParse(apiBase) ? new URL(apiBase).origin : "";
 	const delegated = snapshot.delegatedTenant;
 	const conversation = owner && conversationFor(snapshot, owner);
-	const previous = conversation?.last;
+	const previous = conversation && owner && lastQuotaQuery(snapshot, owner, conversation);
 	let query = input;
 	if (input.followUp && previous) {
-		if (previous.checks && !input.key && (!input.category || input.count !== undefined))
+		if ((previous.checks || previous.requests) && !input.key && (!input.category || input.count !== undefined))
 			return { clarification: "Which exact object quota key should I check?" };
 		const newSelection =
 			(input.key !== undefined && input.key !== previous.key) ||
@@ -171,57 +381,140 @@ export async function queryTenantQuotas(
 	const invalidQuery = validateTenantQuotaQuery(query);
 	if (invalidQuery) return { clarification: invalidQuery };
 
-	let inventoryPath: string | undefined;
-	if (query.inventoryNamespace !== undefined) {
-		try {
-			if (query.category === "objects" && query.key) {
-				const path = kindResolver.resolveKind(query.key).paths.list;
-				if (path.includes("{namespace}"))
-					inventoryPath = path.replaceAll("{namespace}", encodeURIComponent(query.inventoryNamespace));
-			}
-		} catch {
-			// Inventory requires a verified namespaced catalog route.
-		}
-		if (!inventoryPath) return { clarification: "Which namespaced catalog object kind should I list for inventory?" };
+	const selections = query.requests?.map(normalizeQuotaSelection) ?? [query];
+	const inventoryPaths = new Map<TenantQuotaRequest, string>();
+	for (const selection of selections) {
+		if (selection.inventoryNamespace === undefined) continue;
+		const path = quotaInventoryPath(selection);
+		if (!path) return { clarification: "Which namespaced catalog object kind should I list for inventory?" };
+		inventoryPaths.set(selection, path);
 	}
+	if (!isCurrent()) return { clarification: changedScope };
 
 	const transport =
 		origin && token
-			? new SingleAttemptTransport(
-					token,
-					signal,
-					delegated ? url => assertDelegatedRequest(apiBase, url) : undefined,
-				)
+			? new SingleAttemptTransport(token, signal, url => {
+					if (!isCurrent()) throw new Error(changedScope);
+					if (delegated) assertDelegatedRequest(apiBase, url);
+				})
 			: undefined;
-	const checks = query.checks;
-	const keys = checks && new Set(checks.map(check => check.key));
-	const evidence = await readTenantQuotas(apiBase, transport, { ...query, keys: keys && [...keys], signal });
+	const keys = query.checks?.map(check => check.key);
+	const evidence = await readTenantQuotaSelections(
+		apiBase,
+		transport,
+		selections.map(selection => ({
+			...selection,
+			keys,
+		})),
+		signal,
+	);
 	signal?.throwIfAborted();
+	if (!isCurrent()) return { clarification: changedScope };
+
+	const inventories = new Map<string, TenantQuotaInventory>();
+	const sections = [];
+	for (const [index, selection] of selections.entries()) {
+		const path = inventoryPaths.get(selection);
+		let inventory = path ? inventories.get(path) : undefined;
+		if (path && selection.inventoryNamespace && !inventory) {
+			inventory = { namespace: selection.inventoryNamespace };
+			try {
+				const response = await transport?.request({ method: "GET", url: apiBase + path, signal });
+				inventory.status = response?.httpStatus;
+				if (response?.httpStatus === 200 && Array.isArray(response.body?.items)) {
+					inventory.count = response.body.items.length;
+					inventory.more = Boolean(
+						response.body.next_page_token || response.body.continue || response.body.has_more,
+					);
+				}
+			} catch {
+				signal?.throwIfAborted();
+			}
+			if (!isCurrent()) return { clarification: changedScope };
+			inventories.set(path, inventory);
+		}
+		const section = buildQuotaReport(snapshot, evidence[index], selection, inventory, query.checks);
+		if (section.ambiguity && !query.requests) return { clarification: section.ambiguity, pendingKey: selection.key };
+		sections.push({ selection, ...section });
+	}
+
+	let report = sections[0].report;
+	if (query.requests) {
+		const rows = new Map<string, QuotaRow>();
+		for (const section of sections) {
+			for (const row of section.report.rows) {
+				const id = JSON.stringify([row.category, row.key]);
+				if (row.comparison || !rows.has(id)) rows.set(id, row);
+			}
+		}
+		report = {
+			contextScope: report.contextScope,
+			tenant: report.tenant,
+			targetNamespace: report.targetNamespace,
+			observedAt: report.observedAt,
+			usage: report.usage,
+			limits: evidence.find(item => item.limits)?.limits,
+			completeness:
+				sections.every(section => section.report.completeness === report.completeness) &&
+				!sections.some(section => section.ambiguity)
+					? report.completeness
+					: "Partial quota data",
+			missingCategories: [...new Set(evidence.flatMap(item => item.missingCategories))],
+			rows: [...rows.values()],
+			requests: sections,
+		};
+	}
+	if (
+		conversation &&
+		owner &&
+		origin &&
+		conversations.get(owner) === conversation &&
+		owner.getSessionId() === conversation.sessionId
+	) {
+		conversation.last = query;
+		conversation.pendingCount = undefined;
+	}
+	return { report };
+}
+
+function normalizeQuotaSelection(selection: TenantQuotaRequest): TenantQuotaRequest {
+	return selection.count !== undefined || selection.inventoryNamespace !== undefined
+		? { ...selection, category: selection.category ?? "objects" }
+		: selection;
+}
+
+function quotaInventoryPath(selection: TenantQuotaRequest): string | undefined {
+	if (selection.category !== "objects" || !selection.key || !selection.inventoryNamespace) return;
+	try {
+		const path = kindResolver.resolveKind(selection.key).paths.list;
+		if (path.includes("{namespace}"))
+			return path.replaceAll("{namespace}", encodeURIComponent(selection.inventoryNamespace));
+	} catch {
+		// Inventory requires a verified namespaced catalog route.
+	}
+}
+
+function buildQuotaReport(
+	snapshot: ContextExecutionSnapshot,
+	evidence: QuotaEvidence,
+	query: TenantQuotaRequest,
+	inventory?: TenantQuotaInventory,
+	checks?: readonly TenantQuotaCheck[],
+): { report: TenantQuotaReport; ambiguity?: string } {
+	const apiBase = snapshot.environment[XCSH_API_URL] ?? "";
+	const origin = URL.canParse(apiBase) ? new URL(apiBase).origin : "";
+	const keys = checks && new Set(checks.map(check => check.key));
 	const categories = query.category ? [query.category] : QUOTA_CATEGORIES;
-	const rows = categories.flatMap(category =>
+	let rows = categories.flatMap(category =>
 		[...evidence.rows[category].values()]
 			.filter(row => (keys ? keys.has(row.key) : query.key === undefined || row.key === query.key))
 			.sort((a, b) => a.key.localeCompare(b.key)),
 	);
-	if (query.key && !query.category && new Set(rows.map(row => row.category)).size > 1)
-		return {
-			clarification: `Which category should I use for ${query.key}: ${rows.map(row => row.category).join(", ")}?`,
-		};
-
-	let inventory: TenantQuotaReport["inventory"];
-	if (query.inventoryNamespace && inventoryPath) {
-		inventory = { namespace: query.inventoryNamespace };
-		try {
-			const response = await transport?.request({ method: "GET", url: apiBase + inventoryPath });
-			inventory.status = response?.httpStatus;
-			if (response?.httpStatus === 200 && Array.isArray(response.body?.items)) {
-				inventory.count = response.body.items.length;
-				inventory.more = Boolean(response.body.next_page_token || response.body.continue || response.body.has_more);
-			}
-		} catch {
-			signal?.throwIfAborted();
-		}
-	}
+	const ambiguity =
+		query.key && !query.category && rows.length > 1
+			? `Which category should I use for ${query.key}: ${rows.map(row => row.category).join(", ")}?`
+			: undefined;
+	if (ambiguity) rows = [];
 
 	const unknown = rows.filter(row =>
 		row.category === "apis"
@@ -232,26 +525,22 @@ export async function queryTenantQuotas(
 	const completeness =
 		evidence.usage.status !== 200
 			? "Usage unavailable"
-			: absent.length || unknown || (query.key && rows.length === 0) || (keys && rows.length < keys.size)
+			: absent.length ||
+					unknown ||
+					(inventory !== undefined && inventory.count === undefined) ||
+					(query.key && rows.length === 0) ||
+					(keys && rows.length < keys.size)
 				? "Partial quota data"
 				: "Complete for the returned counters";
-	if (
-		owner &&
-		conversation &&
-		origin &&
-		conversations.get(owner) === conversation &&
-		owner.getSessionId() === conversation.sessionId
-	) {
-		conversation.last = query;
-		conversation.pendingCount = undefined;
-	}
 	return {
+		ambiguity,
 		report: {
+			contextScope: tenantQuotaScope(snapshot),
 			tenant:
-				delegated?.tenantId ??
+				snapshot.delegatedTenant?.tenantId ??
 				deriveTenantFromUrl(apiBase) ??
 				(origin ? new URL(origin).hostname : "no active tenant"),
-			targetNamespace: env[XCSH_NAMESPACE],
+			targetNamespace: snapshot.environment[XCSH_NAMESPACE],
 			observedAt: evidence.observedAt,
 			completeness,
 			rows,
