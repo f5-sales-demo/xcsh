@@ -42,6 +42,19 @@ test("combines categories, quantities, and explicitly scoped inventory", () => {
 	});
 });
 
+test("a newly named kind cannot inherit a previous counter", () => {
+	const last = { key: "healthcheck", category: "objects" as const };
+	expect(resolveTenantQuotaIntent("Can I fit three more HTTP load balancers?", last, undefined)).toEqual({
+		query: { key: "http_loadbalancer", category: "objects", count: 3 },
+	});
+	expect(resolveTenantQuotaIntent("Can I fit three more invented widgets?", last, undefined)).toHaveProperty(
+		"clarification",
+	);
+	expect(resolveTenantQuotaIntent("What are our API rate limits?", last, undefined)).toEqual({
+		query: { category: "apis" },
+	});
+});
+
 test("validates the entire compound argument before a read", () => {
 	expect(
 		validateTenantQuotaQuery({

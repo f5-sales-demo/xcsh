@@ -85,6 +85,13 @@ function names(): KindNames {
 	}
 	add("health check", "healthcheck");
 	add("health checks", "healthcheck");
+	for (const protocol of ["http", "tcp"]) {
+		const key = `${protocol}_loadbalancer`;
+		if (exact.has(key)) {
+			add(`${protocol} load balancer`, key);
+			add(`${protocol} load balancers`, key);
+		}
+	}
 	for (const key of new Set(kindResolver.getKindsWithApiPaths())) {
 		try {
 			const list = kindResolver.resolveKind(key).paths.list.split("/").at(-1);
@@ -262,6 +269,12 @@ export function resolveTenantQuotaIntent(
 	)
 		return;
 	if (telemetryTerms.test(text) && !quotaTerms.test(text)) return;
+	if (
+		/^(?:please )?(?:(?:show(?: me)?|give(?: me)?|read|report|check|list|what are) )?(?:(?:my|our|the|current) )*(?:api rate(?: and burst)? limits?|rate and burst limits?)(?: please)?[.!?]*$/.test(
+			text,
+		)
+	)
+		return { query: { category: "apis" } };
 	const grouped = groupedQuotaCategories(text);
 	if (grouped) return grouped;
 	const followUp = compoundFollowUp(text, last);
@@ -559,6 +572,20 @@ export function classifyTenantQuotaResponse(raw: string | undefined, input: Quot
 	}
 }
 
+function refersToPreviousQuota(text: string): boolean {
+	const quantity = [...text.matchAll(countPattern)][0];
+	const suffix = quantity
+		? text
+				.slice(quantity.index + quantity[0].length)
+				.replace(/[.!?]\s+check capacity only[.!?]*$/, "")
+				.replace(/[.!?]+$/, "")
+				.trim()
+		: "";
+	return /^(?:(?:more|fit|fits|now|anyway|instead|please|still)\b\s*)*(?:(?:using|against|from|on) (?:(?:the )?same|that|this) (?:quota|counter|request)|in (?:(?:the |my )?(?:(?:newly )?selected |active |current )?(?:application )?namespace|(?:this|the current|my other) tenant)|after\b.*)?$/.test(
+		suffix,
+	);
+}
+
 function resolveSingleQuotaIntent(
 	question: string,
 	last: TenantQuotaQuery | undefined,
@@ -652,6 +679,8 @@ function resolveSingleQuotaIntent(
 	if (ambiguous && (bareKind || kinds.length > 1)) return { clarification: "Which exact quota key should I check?" };
 	if (kinds.length > 1) return;
 	const key = kinds[0];
+	if (!key && count !== undefined && last?.key && (capacity || relative) && !refersToPreviousQuota(text))
+		return { clarification: needObject };
 	if (scope && (!scope.namespace || !key)) return { clarification: needInventory };
 
 	const selection = key
