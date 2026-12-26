@@ -104,7 +104,7 @@ export async function readInventoryResourceDocument(
 	const localStatus =
 		summary && !site
 			? await readReportingSiteLocalStatus(client, name, summary.sites, scope, text, checkCurrent, signal)
-			: status;
+			: { overview: status, details: "" };
 	const configuration = inventoryValuesTable([
 		...fields.flatMap(([label, value]) => {
 			const column = inventoryFields.get(label);
@@ -123,7 +123,9 @@ export async function readInventoryResourceDocument(
 	return {
 		markdown: joinInventorySections([
 			`## ${linkedTitle}`,
-			...(siteSummary ? [usedBy, localStatus, summary?.markdown ?? "", configuration] : [configuration, status]),
+			...(siteSummary
+				? [usedBy, localStatus.overview, summary?.markdown ?? "", configuration, localStatus.details]
+				: [configuration, status]),
 		]),
 		consoleLinks,
 	};

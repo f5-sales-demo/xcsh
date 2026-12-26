@@ -319,7 +319,11 @@ it("shows probe results from the selected Health Check's attached endpoints in i
 					expect(site === "example-edge-a" || site === "example-edge-b").toBe(true);
 					return Response.json({
 						conditions: [
-							{ type: "Operational", status: "Installed" },
+							{
+								type: "Operational",
+								status: "Installed",
+								last_update_time: site === "example-edge-a" ? "2026-10-30T02:33:14Z" : "2026-10-30T03:33:14Z",
+							},
 							{ type: "Operational", status: "Installed" },
 							...(site === "example-edge-a"
 								? [{ type: "Operational", status: "Incomplete", reason: "VER is not master" }]
@@ -366,8 +370,14 @@ it("shows probe results from the selected Health Check's attached endpoints in i
 	expect(doc?.markdown).toContain("1 failing · 2 passing");
 	expect(doc?.markdown).toContain("### Local Status");
 	expect(doc?.markdown).toContain("Checked 2 of 3 reporting sites");
-	expect(doc?.markdown).toContain("| Operational | Incomplete · VER is not master | example-edge-a |");
-	expect(doc?.markdown).toContain("| Operational | Installed | 2 |");
+	expect(doc?.markdown).toContain("Unavailable at unverified-edge");
+	expect(doc?.markdown).toContain("| Operational | Incomplete · VER is not master | example-edge-a | 1 |");
+	expect(doc?.markdown).toContain("| Operational | Installed | 2 | 2 |");
+	expect(doc?.markdown).toContain("Latest update · 2026-10-30T03:33:14.000Z");
+	expect(doc?.markdown).toContain("### Local Status by site");
+	expect(doc?.markdown).toContain("| Sites | Incomplete | Latest update |");
+	expect(doc?.markdown).toContain("| example-edge-a | 1 | 2026-10-30T02:33:14.000Z |");
+	expect(doc?.markdown).toContain("| example-edge-b | 0 | 2026-10-30T03:33:14.000Z |");
 	expect(doc?.markdown).toContain("| Failing | **Health check timed out** · example-edge-a |");
 	expect(doc?.markdown).toContain("| Passing | example-edge-b, unverified-edge |");
 	expect(doc?.markdown.match(/Health check timed out/g)).toHaveLength(1);

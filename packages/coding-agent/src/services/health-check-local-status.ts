@@ -117,6 +117,38 @@ function projectLocalStatus(
 	return { groups: [...groups.values()], latest };
 }
 
+type SiteCondition = Condition & { reports: Map<string, number> };
+
+function renderLocalStatusBySite(conditions: readonly SiteCondition[], siteUpdates: ReadonlyMap<string, number>) {
+	const varying = conditions.filter(
+		({ reports }) => reports.size !== siteUpdates.size || new Set(reports.values()).size > 1,
+	);
+	const varyingUpdates = new Set(siteUpdates.values()).size > 1;
+	if (!varying.length && !varyingUpdates) return "";
+
+	const shortLabels = varying.map(({ result }) => result.split(" · ", 1)[0]!);
+	const labels = varying.map(({ type, result }, index) => {
+		const short = shortLabels[index]!;
+		return shortLabels.indexOf(short) === shortLabels.lastIndexOf(short) ? short : type + " · " + result;
+	});
+	const groups = new Map<string, { sites: string[]; fields: (string | undefined)[] }>();
+	for (const [site, update] of [...siteUpdates].sort(([a], [b]) => a.localeCompare(b))) {
+		const fields: (string | undefined)[] = varying.map(({ reports }) => String(reports.get(site) ?? 0));
+		if (varyingUpdates) fields.push(update ? new Date(update).toISOString() : undefined);
+		const key = JSON.stringify(fields);
+		const group = groups.get(key) ?? { sites: [], fields };
+		group.sites.push(site);
+		groups.set(key, group);
+	}
+	return joinInventorySections([
+		"### Local Status by site",
+		inventoryDocumentTable(
+			["Sites", ...labels, ...(varyingUpdates ? ["Latest update"] : [])],
+			[...groups.values()].map(({ sites, fields }) => [sites.join(", "), ...fields]),
+		),
+	]);
+}
+
 export async function readReportingSiteLocalStatus(
 	client: Client,
 	name: string,
@@ -125,8 +157,8 @@ export async function readReportingSiteLocalStatus(
 	text: InventoryDocumentText,
 	checkCurrent: () => void,
 	signal: AbortSignal,
-): Promise<string> {
-	if (!reportingSites.length) return "";
+) {
+	if (!reportingSites.length) return { overview: "", details: "" };
 	const deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
 	const available = () => {
 		checkCurrent();
@@ -141,8 +173,8 @@ export async function readReportingSiteLocalStatus(
 			return type ? [{ site, type }] : [];
 		})
 		.slice(0, siteReportLimit);
-	const groups = new Map<string, Condition & { sites: string[] }>();
-	let checked = 0;
+	const groups = new Map<string, SiteCondition>();
+	const siteUpdates = new Map<string, number>();
 	for (let offset = 0; offset < targets.length && !deadline.aborted; offset += 12) {
 		const batch = targets.slice(offset, offset + 12);
 		const outcomes = await Promise.allSettled(
@@ -152,28 +184,42 @@ export async function readReportingSiteLocalStatus(
 		for (const [index, outcome] of outcomes.entries()) {
 			const result = outcome.status === "fulfilled" ? projectLocalStatus(outcome.value, text) : undefined;
 			if (!result) continue;
-			checked++;
-			for (const { type, result: status } of result.groups) {
+			const { site } = batch[index]!;
+			siteUpdates.set(site, result.latest);
+			for (const { type, result: status, count } of result.groups) {
 				const key = conditionKey({ type, result: status });
-				const group = groups.get(key) ?? { type, result: status, sites: [] };
-				group.sites.push(batch[index]!.site);
+				const group = groups.get(key) ?? { type, result: status, reports: new Map<string, number>() };
+				group.reports.set(site, count);
 				groups.set(key, group);
 			}
 		}
 	}
-	if (!groups.size && checked === reportingSites.length) return "";
-	const sitesLabel = (sites: string[]) =>
-		sites.length === checked || sites.length > 5 ? String(sites.length) : sites.sort().join(", ");
-	return joinInventorySections([
-		"### Local Status",
-		checked < reportingSites.length ? "Checked " + checked + " of " + reportingSites.length + " reporting sites" : "",
-		groups.size
-			? inventoryDocumentTable(
-					["Condition", "Result", "Sites"],
-					[...groups.values()]
-						.sort(compareConditions)
-						.map(({ type, result, sites }) => [type, result, sitesLabel(sites)]),
-				)
-			: "",
-	]);
+	const checked = siteUpdates.size;
+	const unavailable = reportingSites.filter(site => !siteUpdates.has(site)).sort();
+	if (!groups.size && !unavailable.length) return { overview: "", details: "" };
+	const conditions = [...groups.values()].sort(compareConditions);
+	const latest = Math.max(0, ...siteUpdates.values());
+	return {
+		overview: joinInventorySections([
+			"### Local Status",
+			unavailable.length ? "Checked " + checked + " of " + reportingSites.length + " reporting sites" : "",
+			checked && unavailable.length ? "Unavailable at " + unavailable.join(", ") : "",
+			conditions.length
+				? inventoryDocumentTable(
+						["Condition", "Result", "Sites", "Reports/site"],
+						conditions.map(({ type, result, reports }) => {
+							const sites =
+								reports.size === checked || reports.size > 5
+									? String(reports.size)
+									: [...reports.keys()].sort().join(", ");
+							const min = Math.min(...reports.values());
+							const max = Math.max(...reports.values());
+							return [type, result, sites, min === max ? String(min) : min + "–" + max];
+						}),
+					)
+				: "",
+			latest ? "Latest update · " + new Date(latest).toISOString() : "",
+		]),
+		details: renderLocalStatusBySite(conditions, siteUpdates),
+	};
 }
