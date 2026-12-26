@@ -47,19 +47,20 @@ const edgeCode = /\(([a-z0-9-]*[0-9][a-z0-9-]*)\)/i;
 
 export function regionalEdgeLocation(name: string): {
 	country: string;
+	state?: string;
 	metro: string;
-	site?: string;
+	networkOnly: boolean;
 } {
 	const [place = name, ...qualifiers] = name.split(/,\s*/);
 	const countryLabel = qualifiers.pop()?.trim();
-	const code = edgeCode.exec(place);
 	const network = /\s+\(Network\)$/i;
-	const metro = [place.replace(edgeCode, "").trim(), ...qualifiers].join(", ");
+	const metro = place.replace(edgeCode, "").trim();
 	const country = countryLabel?.replace(network, "") || "Country not listed";
 	return {
 		country: country === "Asia" && metro === "Hong Kong" ? "Hong Kong" : country,
+		state: qualifiers.join(", ") || undefined,
 		metro,
-		site: code?.[1] ?? (countryLabel && network.test(countryLabel) ? "Network" : undefined),
+		networkOnly: network.test(name),
 	};
 }
 

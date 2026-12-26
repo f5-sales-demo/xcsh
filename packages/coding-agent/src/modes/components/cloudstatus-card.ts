@@ -11,6 +11,7 @@ import {
 import type { UptimeDay, UptimeTimeline, UptimeTimelines } from "../../services/cloudstatus/uptime";
 import { safeRecoveryUrl, terminalWebHyperlink } from "../../tui/hyperlink";
 import { theme } from "../theme/theme";
+import { renderRegionalEdgeMap } from "./regional-edge-map";
 import { safeToolText } from "./tool-evidence";
 import type { TranscriptTooltip } from "./transcript-tooltip";
 
@@ -32,10 +33,6 @@ const uptimeDateFormat = new Intl.DateTimeFormat("en-GB", {
 	year: "numeric",
 });
 const placeOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
-
-function sortGroups<T>(rows: readonly T[], key: (entry: T) => string): [string, T[]][] {
-	return [...Map.groupBy(rows, key)].sort(([a], [b]) => placeOrder.compare(a, b));
-}
 
 function utc(value: string): string {
 	const at = Date.parse(value);
@@ -255,9 +252,9 @@ export class CloudstatusCardComponent implements Component {
 			const headingWidth = available - (showStatus ? statusWidth + 2 : 0);
 			const showInfo = headingWidth >= 6 ? info : undefined;
 			const infoWidth = showInfo ? 4 : 0;
-			const continuation = wrap ? Math.min(visibleWidth(marker), Math.max(0, headingWidth - 1)) : 0;
+			const continuation = wrap ? Math.min(visibleWidth(marker), Math.max(0, headingWidth - infoWidth - 1)) : 0;
 			const [heading = "", ...rest] = wrap
-				? wrapTextWithAnsi(label, headingWidth - continuation)
+				? wrapTextWithAnsi(label, headingWidth - infoWidth - continuation)
 				: [truncateToWidth(label, headingWidth - infoWidth)];
 			const headingEnd = pad.length + visibleWidth(heading);
 			const gap = showStatus ? " ".repeat(available - visibleWidth(heading) - infoWidth - statusWidth) : "";
@@ -408,17 +405,16 @@ export class CloudstatusCardComponent implements Component {
 			return { style: "uptime-day", lines };
 		};
 		const drawComponent = (component: StatusComponent, depth: number, title = component.name, muted = false) => {
-			const description = distinctDescription(component);
 			const edge = this.report.enrichment?.matched[component.id];
-			const name = safeToolText(title);
-			const options = {
+			const description = [distinctDescription(component), edge && regionalEdgeLabel(edge, false)]
+				.filter(Boolean)
+				.join(" · ");
+			row(safeToolText(title), depth, {
 				status: component.status,
 				muted,
+				wrap: depth === 3,
 				info: description ? { key: `info:component:${component.id}`, text: description } : undefined,
-			};
-			const details = edge ? regionalEdgeLabel(edge, false) : "";
-			if (details) fold(`component:${component.id}`, name, depth, () => write(details, depth + 1, "muted"), options);
-			else row(name, depth, options);
+			});
 			drawUptime(component, depth);
 		};
 		const groupLabel = (name: string, members: readonly StatusComponent[]) => {
@@ -583,6 +579,11 @@ export class CloudstatusCardComponent implements Component {
 								groupLabel("PoPs", metros),
 								1,
 								() => {
+									if (enrichment) {
+										const mapped = metros.flatMap(metro => enrichment.matched[metro.id] ?? []);
+										for (const line of renderRegionalEdgeMap(mapped, width - indent(2).length))
+											lines.push(indent(2) + line);
+									}
 									for (const region of regions.toSorted((a, b) => placeOrder.compare(a.name, b.name))) {
 										row(
 											groupLabel(region.name.replace(/\s+PoPs$/i, ""), region.members),
@@ -590,26 +591,15 @@ export class CloudstatusCardComponent implements Component {
 											groupOptions(region, f5),
 										);
 										drawUptime(region, 2);
-										const locations = region.members.map(component => ({
-											component,
-											...regionalEdgeLocation(component.name),
-										}));
-										for (const [country, entries] of sortGroups(locations, location => location.country)) {
-											row(country, 3, { muted: true });
-											for (const [metro, sites] of sortGroups(entries, location => location.metro)) {
-												const multiple = sites.length > 1;
-												if (multiple) row(metro, 4, {});
-												for (const { component, site } of sites) {
-													const code = enrichment?.matched[component.id]?.name ?? site;
-													const title = multiple
-														? (code ?? component.name)
-														: code
-															? `${metro} (${code})`
-															: metro;
-													drawComponent(component, multiple ? 5 : 4, title, site === "Network");
-												}
-											}
-										}
+										const locations = region.members.map(component => {
+											const { country, state, metro, networkOnly } = regionalEdgeLocation(component.name);
+											const site = enrichment?.matched[component.id];
+											const order = [country, state, metro, site?.name].filter(Boolean).join(", ");
+											return { component, order, title: site ? order : component.name, networkOnly };
+										});
+										if (enrichment) locations.sort((a, b) => placeOrder.compare(a.order, b.order));
+										for (const { component, title, networkOnly } of locations)
+											drawComponent(component, 3, title, networkOnly);
 									}
 								},
 								{ minimumLines: regions.length + metros.length },

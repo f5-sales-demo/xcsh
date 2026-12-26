@@ -237,7 +237,7 @@ test("mouse expands only the selected Cloudstatus group", async () => {
 	}
 });
 
-test("sorts PoPs by continent, country, and metro under one disclosure", async () => {
+test("keeps public PoP names and adds normalized rows and a green-dot map with authenticated data", async () => {
 	await initTheme(false, "unicode");
 	const northAmerica: StatusGroup = {
 		id: "northamerica",
@@ -296,22 +296,37 @@ test("sorts PoPs by continent, country, and metro under one disclosure", async (
 	expect(card.rowDisclosures.some(control => control.id === "cloud:pops")).toBe(true);
 	expanded.add("cloud:pops");
 	card.setExpandedRows(expanded);
-	const initial = lines().replace(/ {2,}\[✓\]$/gm, "");
-	expect(initial).toContain("    North America · 4\n      Canada\n        Toronto (tr2-tor)");
-	expect(initial).toContain("      United States\n        Ashburn, VA\n          dc12-ash");
-	expect(initial).toContain("            39, -77 · Site state ONLINE\n          b-dc12");
-	expect(card.render(112).find(line => line.includes("Miami, FL (Network)"))).toContain(
-		theme.fg("muted", "Miami, FL (Network)"),
+	const authenticated = lines().replace(/ {2,}\[✓\]$/gm, "");
+	expect(authenticated).toContain("    North America · 4\n      Canada, Toronto, tr2-tor");
+	expect(authenticated).toContain("      United States, VA, Ashburn, dc12-ash (?)");
+	expect(authenticated).toContain("      Ashburn (b-dc12), VA, United States");
+	expect(authenticated).not.toContain("39, -77 · Site state ONLINE");
+	expect(
+		card.rowDisclosures.find(control => control.id === "cloud:info:component:ashburn")?.tooltip?.lines[0]?.text,
+	).toContain("39, -77 · Site state ONLINE");
+	const map = card.render(112);
+	expect(map.some(line => line.includes("Regional Edge map"))).toBe(true);
+	expect(map.some(line => !line.includes("Regional Edge map") && line.includes(theme.fg("success", "●")))).toBe(true);
+	expect(map.every(line => visibleWidth(line) <= 112)).toBe(true);
+	expect(map.find(line => line.includes("Miami, FL, United States (Network)"))).toContain(
+		theme.fg("muted", "Miami, FL, United States (Network)"),
 	);
-	expect(initial).toMatch(/^ {4}Oceania · 1/m);
-	expect(initial).toContain("      Australia\n        Sydney");
-	expect(initial.indexOf("North America")).toBeLessThan(initial.indexOf("Oceania"));
-	expect(initial).not.toContain("Status · Operational");
-	expect(initial).not.toContain("Toronto, Canada Edge PoP");
+	expect(authenticated).toMatch(/^ {4}Oceania · 1/m);
+	expect(authenticated).toContain("      Sydney, Australia");
+	expect(authenticated.indexOf("North America")).toBeLessThan(authenticated.indexOf("Oceania"));
+	expect(authenticated).not.toContain("Status · Operational");
+	expect(authenticated).not.toContain("Toronto, Canada Edge PoP");
 	expect(card.rowDisclosures.some(control => control.id === "cloud:component:toronto")).toBe(false);
 	expect(card.rowDisclosures.some(control => control.id === "cloud:component:ashburn")).toBe(false);
 	expect(card.rowDisclosures.some(control => control.id === "cloud:group:northamerica")).toBe(false);
 	expect(lines()).not.toContain("dc12 Ashburn Edge PoP");
+	card.report = { ...view, enrichment: undefined };
+	const publicRows = lines().replace(/ {2,}\[✓\]$/gm, "");
+	expect(publicRows).not.toContain("Regional Edge map");
+	expect(publicRows).toContain(
+		"    North America · 4\n      Ashburn (dc12), VA, United States\n      Toronto, Canada",
+	);
+	expect(publicRows).not.toContain("tr2-tor");
 	card.unmount();
 });
 
