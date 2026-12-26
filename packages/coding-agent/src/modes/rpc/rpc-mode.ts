@@ -10,7 +10,7 @@
  * - Events: AgentSessionEvent objects streamed as they occur
  * - Extension UI: Extension UI requests are emitted, client responds with extension_ui_response
  */
-import { $env, readJsonl, Snowflake, setLocale, VERSION } from "@f5-sales-demo/pi-utils";
+import { $env, postmortem, readJsonl, Snowflake, setLocale, VERSION } from "@f5-sales-demo/pi-utils";
 import type {
 	ExtensionUIContext,
 	ExtensionUIDialogOptions,
@@ -904,6 +904,7 @@ export async function runRpcMode(session: AgentSession): Promise<never> {
 			await extensionRunner.emit({ type: "session_shutdown" });
 		}
 
+		await postmortem.cleanup();
 		process.exit(0);
 	}
 
@@ -944,5 +945,6 @@ export async function runRpcMode(session: AgentSession): Promise<never> {
 
 	// stdin closed — RPC client is gone, exit cleanly
 	hostToolBridge.rejectAllPending("RPC client disconnected before host tool execution completed");
+	await postmortem.cleanup();
 	process.exit(0);
 }
