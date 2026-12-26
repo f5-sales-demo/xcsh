@@ -22,6 +22,7 @@ import { computeEditDiff, computeHashlineDiff, computePatchDiff, type DiffError,
 import { usablePluginView } from "../../extensibility/presentation-validity";
 import type { ConsoleLink } from "../../internal-urls/console-links";
 import { theme } from "../../modes/theme/theme";
+import { TENANT_OVERVIEW_TOOL } from "../../routing/tenant-overview-intent";
 import { quotaDecision, quotaPressureSummary, quotaReportFromToolResult } from "../../services/tenant-quota-report";
 import { hasNamedTlsConfigurationSummary } from "../../services/tls-audit-summary";
 import { questionToolRecap } from "../../shared-interactions/answer-recap";
@@ -711,6 +712,11 @@ export class ToolExecutionComponent extends Container {
 		const innerWidth = width - detailIndent.length;
 		const pending = !this.#incomplete && (!this.#result || this.#isPartial);
 		const result = this.#result;
+		if (this.#toolName === TENANT_OVERVIEW_TOOL && !pending && !this.#incomplete && result) {
+			return toolRenderers[TENANT_OVERVIEW_TOOL]
+				.renderResult(result, { expanded: false, isPartial: false }, theme)
+				.render(width);
+		}
 		if (this.#toolName === "xcsh_api" && !this.#apiCard) {
 			try {
 				this.#apiCard = xcshApiTranscriptView(this.#args, result, pending);

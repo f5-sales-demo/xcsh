@@ -10,7 +10,7 @@ import type {
 	ExtensionWidgetOptions,
 } from "../extensibility/extensions";
 import type { CompactOptions } from "../extensibility/extensions/types";
-import type { VirtualSiteReference } from "../services/tenant-overview";
+import type { TenantOverview, VirtualSiteReference } from "../services/tenant-overview";
 import type { TenantContextSelection } from "../services/tenant-session";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import type { HistoryStorage } from "../session/history-storage";
@@ -89,7 +89,7 @@ export interface InteractiveModeContext {
 	historyStorage?: HistoryStorage;
 	lspServers?: LspStartupServerInfo[];
 	switchTenantContext?: (selection: TenantContextSelection) => Promise<void>;
-	showTenantOverview?(site?: VirtualSiteReference): void;
+	showTenantOverview?(site?: VirtualSiteReference, loaded?: TenantOverview): void;
 
 	// State
 	isInitialized: boolean;

@@ -454,7 +454,7 @@ function expandedQuotaSelection(
 		return { query: { category, ...(compare ? { verifyLimits: true } : {}) } };
 }
 
-function quotaAdmissionSignal(question: string): boolean {
+export function quotaAdmissionSignal(question: string): boolean {
 	const text = quotaText(question);
 	return (
 		/\b(?:quotas?|headroom|throttl\w*|api (?:rate|limits?)|rate and burst|remaining .* slots?)\b/.test(text) ||

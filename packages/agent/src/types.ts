@@ -204,6 +204,8 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	preparedToolAnswer?: (result: ToolResultMessage) => string | PreparedAnalysis | undefined;
 	/** Permit explicitly prepared local calls on chat-only routes. */
 	preparedCallsOnChat?: boolean;
+	/** After a prepared call, resume normal inference for the remaining work in this turn. */
+	continueAfterPreparedCalls?: boolean;
 	/** Resolve an allowed, deferred implementation for an already prepared client call. */
 	getPreparedTool?: (name: string) => AgentTool | undefined;
 	/** Optional local answer or instructions for a tools-disabled response after a tool result. */

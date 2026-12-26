@@ -169,9 +169,7 @@ export class TenantOverviewComponent implements Component {
 			["Absolute session timeout", "Absolute timeout"],
 			["Idle session timeout", "Idle timeout"],
 		]);
-		const bruteForce = this.#block("Brute Force Detection", "idm", [
-			["Brute-force detection · max login failures", "Max login failures"],
-		]);
+		const bruteForce = this.#block("Brute Force Detection", "idm", [["Max login failures", "Max login failures"]]);
 		const password = this.#block("Password Policy", "idm", [
 			["Password minimum length", "Minimum length"],
 			["Password expiry (days)", "Expiry (days)"],

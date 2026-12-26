@@ -1945,6 +1945,7 @@ async function createAgentSessionInternal(
 			"write",
 			"xcsh_api",
 			"xcsh_context",
+			"xcsh_tenant-overview",
 			"xcsh_quotas",
 			"xcsh_console",
 			"xcsh_docs",

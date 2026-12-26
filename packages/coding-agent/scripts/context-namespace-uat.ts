@@ -8,7 +8,12 @@ import { visibleWidth } from "@f5-sales-demo/pi-tui";
 import { getAgentDbPath } from "@f5-sales-demo/pi-utils";
 import { CONTEXT_HANDOFF_ENV, serializeContextHandoff } from "@f5-sales-demo/xcsh-f5-core/contexts";
 import { liteLLMGateway } from "../src/config/litellm-audit";
-import { TENANT_SETTINGS_PATH, VIRTUAL_SITE_REFERENCES_FORMAT } from "../src/services/tenant-overview-paths";
+import { TENANT_OVERVIEW_TOOL } from "../src/routing/tenant-overview-intent";
+import {
+	TENANT_IDM_PATH,
+	TENANT_SETTINGS_PATH,
+	VIRTUAL_SITE_REFERENCES_FORMAT,
+} from "../src/services/tenant-overview-paths";
 import { MANAGED_TENANTS_PATH } from "../src/services/xcsh-delegated-access";
 import { NAMESPACE_PATH } from "../src/services/xcsh-namespace";
 import { AuthStorage } from "../src/session/auth-storage";
@@ -2105,7 +2110,7 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 			"tenant overview handles failures and repeats with mouse and keyboard at a narrow width",
 			async () => {
 				if (!app.resize) return;
-				await replay("--context", profileIds.delegated);
+				await replay("--context", profileIds.delegated, "--tools", TENANT_OVERVIEW_TOOL);
 				app.resize(44, 52);
 				const view = () => app.screen();
 				const click = (marker: string) => {
@@ -2357,6 +2362,79 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await overview(after, "bravo");
 				await app.wait("bravo demo company");
 				assert.equal(routeRequests(after, "bravo", virtualSitePath).length, 0);
+				assert.equal(fixture.modelRequests.filter(request => request.method === "POST").length, modelPosts);
+
+				const fields = async (input: string, question: string, ids: string[], paths: string[], marker: string) => {
+					const start = requests.length;
+					await app.command(input);
+					await app.wait(marker);
+					await waitFor(async () => {
+						const entries = (await journal("bravo", "default")).entries;
+						const turn = entries.slice(
+							entries.findLastIndex(
+								entry =>
+									entry.type === "message" &&
+									entry.message.role === "user" &&
+									(typeof entry.message.content === "string"
+										? entry.message.content === question
+										: entry.message.content.some(part => part.type === "text" && part.text === question)),
+							),
+						);
+						const calls = turn.flatMap(entry =>
+							entry.type === "message" && entry.message.role === "assistant"
+								? entry.message.content.flatMap(part => (part.type === "toolCall" ? [part] : []))
+								: [],
+						);
+						const result = turn.find(
+							entry =>
+								entry.type === "message" &&
+								entry.message.role === "toolResult" &&
+								entry.message.toolName === TENANT_OVERVIEW_TOOL,
+						);
+						if (
+							!result ||
+							!turn.some(
+								entry =>
+									entry.type === "message" &&
+									entry.message.role === "assistant" &&
+									entry.message.preparedAnswerFor === TENANT_OVERVIEW_TOOL,
+							)
+						)
+							return;
+						assert.equal(calls.length, 1);
+						assert.equal(calls[0]?.name, TENANT_OVERVIEW_TOOL);
+						assert.deepEqual(calls[0]?.arguments, { mode: "fields", fields: ids });
+						return true;
+					}, "one scoped Tenant Overview prepared tool call");
+					assert.deepEqual(
+						requests
+							.slice(start)
+							.map(request => [request.method, request.route, request.path])
+							.sort(),
+						paths.map(path => ["GET", "bravo", path]).sort(),
+					);
+				};
+				await fields(
+					"What is the tenant IP address?",
+					"What is the tenant IP address?",
+					["ipv4"],
+					["/api/config/tenants/bravo-id/summary"],
+					"Default public IPv4 VIP",
+				);
+				await fields(
+					"/tenant-overview Is SSO on and how long do API tokens last?",
+					"Is SSO on and how long do API tokens last?",
+					["sso", "apiTokenExpiry"],
+					[TENANT_SETTINGS_PATH],
+					"Max API token expiry",
+				);
+				await fields(
+					"and the idle timeout?",
+					"and the idle timeout?",
+					["idleTimeout"],
+					[TENANT_IDM_PATH],
+					"Idle session timeout",
+				);
 				assert.equal(fixture.modelRequests.filter(request => request.method === "POST").length, modelPosts);
 			},
 		],

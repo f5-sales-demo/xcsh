@@ -18790,6 +18790,25 @@
     },
     {
       "surface": {
+        "id": "source:packages/coding-agent/src/tools/xcsh-tenant-overview.ts",
+        "source": "packages/coding-agent/src/tools/xcsh-tenant-overview.ts",
+        "kind": "integration"
+      },
+      "status": "required",
+      "adapter": null,
+      "reviewPolicy": null,
+      "states": [],
+      "tests": [],
+      "persistence": [],
+      "captures": [],
+      "visualVerdicts": [],
+      "fingerprint": null,
+      "notes": [
+        "Unverified. Source discovery is not implementation or acceptance evidence."
+      ]
+    },
+    {
+      "surface": {
         "id": "source:packages/coding-agent/src/tools/xcsh-tenant-quotas.ts",
         "source": "packages/coding-agent/src/tools/xcsh-tenant-quotas.ts",
         "kind": "integration"

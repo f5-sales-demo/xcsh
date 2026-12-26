@@ -9,13 +9,20 @@ import {
 } from "../tools/xcsh-api-presentation";
 import type { ContextExecutionSnapshot } from "./context-execution";
 import { type InventoryCard, isInventoryObjectName } from "./http-load-balancer-inventory";
-import { ADMIN_PUBLIC_IP_ROUTE, ADMIN_TENANT_OVERVIEW_ROUTE } from "./tenant-overview-paths";
+import {
+	formatOverviewScalar,
+	type OverviewScalar,
+	type TenantOverviewFieldId,
+	tenantOverviewFieldIds,
+	tenantOverviewFields,
+} from "./tenant-overview-fields";
+import { ADMIN_LOGIN_OPTIONS_ROUTE, ADMIN_PUBLIC_IP_ROUTE, ADMIN_TENANT_OVERVIEW_ROUTE } from "./tenant-overview-paths";
 import {
 	fallbackVirtualSiteDescription,
 	type VirtualSiteDescriptionFacts,
 	virtualSiteDescriptionFacts,
 } from "./virtual-site-description";
-import { XCSHApiClient } from "./xcsh-api-client";
+import { XCSHApiClient, XCSHApiError } from "./xcsh-api-client";
 import { isManagedTenantId } from "./xcsh-delegated-access";
 import { deriveTenantFromUrl, XCSH_API_TOKEN, XCSH_API_URL } from "./xcsh-env";
 import { isNamespaceName } from "./xcsh-namespace";
@@ -23,7 +30,19 @@ import { isNamespaceName } from "./xcsh-namespace";
 type Fields = Record<string, unknown>;
 type Section = Parameters<XCSHApiClient["readTenantOverview"]>[0];
 export type OverviewStatus = "Loading" | "Access denied" | "Unavailable" | "No data returned";
-type ReadResult<T> = { value: T } | { status: OverviewStatus };
+type ReadResult<T> = { value: T } | { status: Exclude<OverviewStatus, "Loading"> };
+export type TenantOverviewQuery = { mode: "overview" } | { mode: "fields"; fields: TenantOverviewFieldId[] };
+export type OverviewPublicIps = {
+	rows: ReadonlyArray<
+		readonly [name: string, namespace: string, ipv4: string | null, ipv6: string | null, virtualSite: string | null]
+	>;
+	incomplete: boolean;
+};
+export type TenantOverviewReport = {
+	mode: TenantOverviewQuery["mode"];
+	tenant: string;
+	fields: (ReadResult<OverviewScalar | OverviewPublicIps> & { id: TenantOverviewFieldId; link?: string })[];
+};
 type SiteReferenceLookup = ReadResult<{ entries: unknown[]; incomplete: boolean }>;
 export type OverviewField = readonly [label: string, value: string | undefined];
 
@@ -38,24 +57,21 @@ export interface PublicIpInventory {
 	sites: (VirtualSiteReference | undefined)[];
 }
 
-type SectionValues = {
-	settings: OverviewField[];
-	idm: OverviewField[];
-	support: OverviewField[];
-	flow: OverviewField[];
-	summary: OverviewField[];
+type Scalars = Partial<Record<TenantOverviewFieldId, OverviewScalar>>;
+type ScalarSection = Exclude<Section, "logo" | "publicIps">;
+type SectionValues = Record<ScalarSection, Scalars> & {
 	logo: { data: string; mime: string };
 	publicIps: PublicIpInventory;
 };
 
 export type OverviewUpdate = {
-	[K in Section]: { section: K; result: ReadResult<SectionValues[K]> };
+	[K in Section]: { section: K; result: ReadResult<K extends ScalarSection ? OverviewField[] : SectionValues[K]> };
 }[Section];
 
 const unavailable = { status: "Unavailable" } as const;
 const empty = { status: "No data returned" } as const;
 
-function readStatus(status: number): OverviewStatus {
+function readStatus(status: number): Exclude<OverviewStatus, "Loading"> {
 	return status === 401 || status === 403
 		? "Access denied"
 		: status === 204 || status === 404
@@ -95,125 +111,32 @@ function safeJson(value: unknown, secrets: readonly string[], depth = 0): unknow
 	);
 }
 
-function fieldText(value: unknown, secrets: readonly string[]): string | undefined {
-	if (typeof value === "string") return displayApiText(cleanText(value, secrets)) || undefined;
-	if (typeof value === "number") return String(value);
-	if (typeof value === "boolean") return value ? "Enabled" : "Disabled";
-}
-
-function namedFields(
-	object: Fields | undefined,
-	labels: Record<string, string>,
-	secrets: readonly string[],
-): OverviewField[] {
-	return Object.entries(labels).map(([key, label]) => [label, fieldText(object?.[key], secrets)]);
-}
-
-function retentionPeriod(policy: unknown): string | undefined {
-	if (policy === null) return "Never";
-	const fields = apiFields(policy);
-	if (!fields) return;
-	if (apiFields(fields.retain_indefinitely) && fields.retention_days == null) return "Never";
-	const days = fields.retention_days;
-	if (fields.retain_indefinitely == null && typeof days === "number" && Number.isInteger(days) && days >= 0)
-		return days === 1 ? "1 day" : days + " days";
-}
-
-function settingsFields(object: Fields, secrets: readonly string[]): OverviewField[] {
-	const credentials = apiFields(object.max_credentials_expiry);
-	return [
-		...namedFields(
-			object,
-			{
-				display_name: "Display name",
-				company_name: "Company",
-				sso_enabled: "SSO",
-				scim_enabled: "SCIM",
-				otp_enabled: "OTP",
-			},
-			secrets,
-		),
-		...namedFields(
-			credentials,
-			{
-				max_api_certificate_expiry_days: "Max API certificate expiry (days)",
-				max_api_token_expiry_days: "Max API token expiry (days)",
-				max_kube_config_expiry_days: "Max kubeconfig expiry (days)",
-			},
-			secrets,
-		),
-		["Expired credentials auto-deletion period", retentionPeriod(credentials?.retention_policy)],
-	];
-}
-
-function duration(value: unknown): string | undefined {
-	const object = apiFields(value);
-	if (!object) return;
-	for (const unit of ["seconds", "minutes", "hours", "days"]) {
-		const amount = apiFields(object[unit])?.duration;
-		if (typeof amount === "number" || (typeof amount === "string" && /^\d+$/.test(amount)))
-			return `${amount} ${unit}`;
+function overviewScalars(section: ScalarSection, object: Fields, secrets: readonly string[]): Scalars {
+	const values: Scalars = {};
+	for (const id of tenantOverviewFieldIds) {
+		const { source, select } = tenantOverviewFields[id];
+		if (source !== section || !select) continue;
+		const value = select(object);
+		if (value !== undefined)
+			values[id] = typeof value === "string" ? displayApiText(cleanText(value, secrets)) : value;
 	}
+	if (section === "settings" && typeof object.display_name === "string") {
+		values.displayName = displayApiText(cleanText(object.display_name, secrets)) || undefined;
+	}
+	return values;
 }
 
-function idmFields(object: Fields, secrets: readonly string[]): OverviewField[] {
-	const expiry = apiFields(object.user_session_expiration);
-	const password = apiFields(object.password_policy);
-	return [
-		[
-			"Display name",
-			fieldText(apiFields(object.tenant_details)?.display_name, secrets) ??
-				fieldText(apiFields(object.basic_configuration)?.display_name, secrets),
-		],
-		["Absolute session timeout", duration(expiry?.absolute_timeout)],
-		["Idle session timeout", duration(expiry?.idle_timeout)],
-		[
-			"Brute-force detection · max login failures",
-			fieldText(apiFields(object.brute_force_detection_settings)?.max_login_failures, secrets) ??
-				fieldText(apiFields(object.brute_force_detection)?.max_login_failures, secrets),
-		],
-		...namedFields(
-			password,
-			{
-				minimum_length: "Password minimum length",
-				expire_password: "Password expiry (days)",
-				digits: "Minimum digits",
-				lowercase_characters: "Minimum lowercase",
-				uppercase_characters: "Minimum uppercase",
-				special_characters: "Minimum special characters",
-				not_recently_used: "Password history size",
-				not_username: "Disallow username as password",
-			},
-			secrets,
-		),
-	];
-}
-
-function supportFields(object: Fields): OverviewField[] {
-	const access = apiFields(object.access_config);
-	const status =
-		access?.disable === true
-			? "Disabled"
-			: apiFields(access?.read_write_all)
-				? "Read/write"
-				: apiFields(access?.read_write_ns)
-					? "Read/write in selected namespaces"
-					: apiFields(access?.read_only)
-						? "Read only"
-						: undefined;
-	return [["Support access", status]];
-}
-
-function flowFields(object: Fields, secrets: readonly string[]): OverviewField[] {
-	const status = (value: unknown) => {
-		if (value === "AS_NONE") return "Disabled";
-		const label = fieldText(value, secrets)?.replace(/^AS_/, "").toLowerCase().replaceAll("_", " ");
-		return label ? label[0]!.toUpperCase() + label.slice(1) : undefined;
-	};
-	return [
-		["Flow collection", status(object.result)],
-		["Flow anomaly detection", status(object.flow_anomaly_detection_result)],
-	];
+function logo(object: Fields): SectionValues["logo"] | undefined {
+	const { content_type: mime, data } = object;
+	if (
+		typeof mime !== "string" ||
+		!/^image\/(?:png|jpeg|gif|webp)$/.test(mime) ||
+		typeof data !== "string" ||
+		data.length > 1_400_000 ||
+		!/^[\w+/]+={0,2}$/.test(data)
+	)
+		return;
+	return { mime, data };
 }
 
 const ip = (value: unknown, version: number): string | null =>
@@ -389,10 +312,12 @@ function referenceRows(
 export class TenantOverview {
 	readonly tenant: string;
 	readonly consoleUrl: string;
-	readonly consoleLinks: { home?: string; overview?: string; publicIps?: string };
+	readonly consoleLinks: { home?: string; overview?: string; login?: string; publicIps?: string };
 	readonly #client: XCSHApiClient;
 	readonly #secrets: string[];
-	readonly #identity: Promise<string | undefined>;
+	readonly #delegatedId?: string;
+	#identity?: Promise<ReadResult<string>>;
+	readonly #sections = new Map<Section, Promise<ReadResult<SectionValues[Section]>>>();
 
 	constructor(
 		snapshot: ContextExecutionSnapshot,
@@ -402,81 +327,150 @@ export class TenantOverview {
 		const apiUrl = environment[XCSH_API_URL]!;
 		const apiToken = environment[XCSH_API_TOKEN]!;
 		const console = consoleContext(snapshot);
-		this.tenant = delegatedTenant?.routeName ?? deriveTenantFromUrl(apiUrl) ?? new URL(apiUrl).hostname;
+		this.#secrets = [...new Set([apiToken, ...snapshot.sensitiveKeys.map(key => environment[key])])].filter(Boolean);
+		this.tenant = cleanText(
+			delegatedTenant?.routeName ?? deriveTenantFromUrl(apiUrl) ?? new URL(apiUrl).hostname,
+			this.#secrets,
+		);
 		this.consoleUrl = console?.base ?? new URL(apiUrl).href;
 		const link = (query: string) => lookupConsole(console, { action: "link", query }).links[0]?.url;
 		this.consoleLinks = {
 			home: console?.base,
 			overview: link(ADMIN_TENANT_OVERVIEW_ROUTE),
+			login: link(ADMIN_LOGIN_OPTIONS_ROUTE),
 			publicIps: link(ADMIN_PUBLIC_IP_ROUTE),
 		};
 		this.#client = new XCSHApiClient({ apiUrl, apiToken, delegatedTenant, timeoutMs: 5000 });
-		this.#secrets = [...new Set([apiToken, ...snapshot.sensitiveKeys.map(key => environment[key])])].filter(Boolean);
-		this.#identity = delegatedTenant
-			? Promise.resolve(delegatedTenant.tenantId)
-			: this.#client.readNamespaceInventory(signal).then(
-					({ tenantId }) => (isManagedTenantId(tenantId) ? tenantId : undefined),
-					() => undefined,
-				);
+		this.#delegatedId = delegatedTenant?.tenantId;
 	}
 
-	tenantId(): Promise<string | undefined> {
+	#readIdentity(): Promise<ReadResult<string>> {
+		this.#identity ??= this.#delegatedId
+			? Promise.resolve({ value: this.#delegatedId })
+			: this.#client.readNamespaceInventory(this.signal).then(
+					({ tenantId }) => (isManagedTenantId(tenantId) ? { value: tenantId } : empty),
+					error => (error instanceof XCSHApiError ? { status: readStatus(error.status ?? 0) } : unavailable),
+				);
 		return this.#identity;
 	}
 
+	async tenantId(): Promise<string | undefined> {
+		const identity = await this.#readIdentity();
+		if ("value" in identity) return identity.value;
+	}
+
+	#read<K extends Section>(section: K): Promise<ReadResult<SectionValues[K]>> {
+		let read = this.#sections.get(section);
+		if (!read) {
+			read = this.#readSection(section).catch(() => unavailable);
+			this.#sections.set(section, read);
+		}
+		return read as Promise<ReadResult<SectionValues[K]>>;
+	}
+
+	async #readSection(section: Section): Promise<ReadResult<SectionValues[Section]>> {
+		this.signal.throwIfAborted();
+		const summaryIdentity = section === "summary" ? await this.#readIdentity() : undefined;
+		if (summaryIdentity && "status" in summaryIdentity) return summaryIdentity;
+		const response = await this.#client.readTenantOverview(section, this.signal, summaryIdentity?.value);
+		if (response.status !== 200) return { status: readStatus(response.status) };
+		const object = apiFields(response.body);
+		if (!object || response.invalidBody) return unavailable;
+		if (!Object.keys(object).length) return empty;
+		const tenantId =
+			section === "settings" || section === "publicIps" || tenantIdentities(object).length
+				? await this.tenantId()
+				: undefined;
+		if (!matchesTenant(object, tenantId) || (section === "settings" && (!tenantId || object.name !== tenantId)))
+			return unavailable;
+		if (section === "logo") {
+			const value = logo(object);
+			return value ? { value } : unavailable;
+		}
+		if (section === "publicIps") {
+			const value = publicIpInventory(object, this.tenant, tenantId, this.#secrets, this.consoleLinks.publicIps);
+			return value ? { value } : unavailable;
+		}
+		return { value: overviewScalars(section, object, this.#secrets) };
+	}
+
 	load(update: (update: OverviewUpdate) => void): void {
-		const run = <K extends Section>(
-			section: K,
-			project: (object: Fields, tenantId: string | undefined) => SectionValues[K] | undefined,
-		) => {
-			void (async () => {
-				const response =
-					section === "summary"
-						? await this.#client.readTenantOverview(section, this.signal, await this.#identity)
-						: await this.#client.readTenantOverview(section, this.signal);
-				if (response.status !== 200) return { status: readStatus(response.status) };
-				const object = apiFields(response.body);
-				if (!object || response.invalidBody) return unavailable;
-				if (!Object.keys(object).length) return empty;
-				const tenantId =
-					section === "settings" || section === "publicIps" || tenantIdentities(object).length
-						? await this.#identity
-						: undefined;
-				if (!matchesTenant(object, tenantId)) return unavailable;
-				const value = project(object, tenantId);
-				return value === undefined ? empty : { value };
-			})()
-				.catch(() => unavailable)
-				.then(result => {
-					if (!this.signal.aborted) update({ section, result } as OverviewUpdate);
-				});
-		};
-		run("settings", (object, tenantId) => {
-			if (object.name !== tenantId) throw new Error("Tenant settings identity mismatch.");
-			return settingsFields(object, this.#secrets);
-		});
-		run("summary", object => [
-			["Default public IPv4 VIP", ip(object.vip, 4) ?? undefined],
-			["Default public IPv6 VIP", ip(object.vip_v6, 6) ?? undefined],
-			["Persistent log storage region", fieldText(object.preferred_lma_region, this.#secrets)],
-		]);
-		run("idm", object => idmFields(object, this.#secrets));
-		run("support", supportFields);
-		run("flow", object => flowFields(object, this.#secrets));
-		run("logo", ({ content_type: mime, data }) => {
-			if (
-				typeof mime !== "string" ||
-				!/^image\/(?:png|jpeg|gif|webp)$/.test(mime) ||
-				typeof data !== "string" ||
-				data.length > 1_400_000 ||
-				!/^[\w+/]+={0,2}$/.test(data)
-			)
-				return;
-			return { mime, data };
-		});
-		run("publicIps", (object, tenantId) =>
-			publicIpInventory(object, this.tenant, tenantId, this.#secrets, this.consoleLinks.publicIps),
+		for (const section of ["settings", "summary", "idm", "support", "flow", "logo", "publicIps"] as const) {
+			void this.#read(section).then(result => {
+				if (this.signal.aborted) return;
+				if (section === "logo" || section === "publicIps" || "status" in result) {
+					update({ section, result } as OverviewUpdate);
+					return;
+				}
+				const values = result.value as Scalars;
+				const fields = (Object.keys(values) as TenantOverviewFieldId[]).map(
+					(id): OverviewField => [
+						tenantOverviewFields[id].label,
+						values[id] === undefined ? undefined : formatOverviewScalar(values[id]),
+					],
+				);
+				update({ section, result: { value: fields } });
+			});
+		}
+	}
+
+	async query(query: TenantOverviewQuery): Promise<TenantOverviewReport> {
+		const ids = query.mode === "overview" ? tenantOverviewFieldIds : [...new Set(query.fields)];
+		const fields = await Promise.all(
+			ids.map(async id => {
+				const { source, group } = tenantOverviewFields[id];
+				const link =
+					source === "publicIps"
+						? this.consoleLinks.publicIps
+						: group === "Login Options" || (source === "idm" && id !== "displayName")
+							? this.consoleLinks.login
+							: this.consoleLinks.overview;
+				const result = await this.#readField(id);
+				return { id, ...result, ...(link && { link }) };
+			}),
 		);
+		this.signal.throwIfAborted();
+		return { mode: query.mode, tenant: this.tenant, fields };
+	}
+
+	async #readField(id: TenantOverviewFieldId): Promise<ReadResult<OverviewScalar | OverviewPublicIps>> {
+		const { source } = tenantOverviewFields[id];
+		if (source === "identity") {
+			if (id === "tenantName") return { value: this.tenant };
+			const result = await this.#readIdentity();
+			return "status" in result ? result : { value: cleanText(result.value, this.#secrets) };
+		}
+		if (source === "logo") {
+			const result = await this.#read(source);
+			return "status" in result ? result : { value: "Custom logo configured" };
+		}
+		if (source === "publicIps") {
+			const result = await this.#read(source);
+			if ("status" in result) return result;
+			const { card } = result.value;
+			const cell = (value: unknown) => (typeof value === "string" ? cleanText(value, this.#secrets) : null);
+			return {
+				value: {
+					rows: card.rows.map(([name, namespace, ipv4, ipv6, site]) => [
+						cell(name) ?? "",
+						cell(namespace) ?? "",
+						cell(ipv4),
+						cell(ipv6),
+						cell(site),
+					]),
+					incomplete: card.incomplete,
+				},
+			};
+		}
+		const result = await this.#read(source);
+		const value = "value" in result ? result.value[id] : undefined;
+		if (value !== undefined) return { value };
+		if (id === "displayName") {
+			const settings = await this.#read("settings");
+			if ("value" in settings && settings.value.displayName !== undefined)
+				return { value: settings.value.displayName };
+		}
+		return "status" in result ? result : empty;
 	}
 
 	async #readSiteReferences(
@@ -527,7 +521,7 @@ export class TenantOverview {
 			if (response.status !== 200) return readStatus(response.status);
 			const object = apiFields(response.body);
 			const metadata = apiFields(object?.metadata);
-			const tenantId = await this.#identity;
+			const tenantId = await this.tenantId();
 			if (
 				!object ||
 				!matchesTenant(object, tenantId) ||
