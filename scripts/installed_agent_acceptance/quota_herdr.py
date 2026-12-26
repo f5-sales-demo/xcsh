@@ -129,7 +129,12 @@ class Pane:
         self.text(value)
         if value.startswith("/context activate "):
             command, selector = value.rsplit(" ", 1)
-            self.see("profile selector in the editor", command, selector, before=before)
+            self.see(
+                "profile selector in the editor",
+                command,
+                selector.split("@", 1)[0] + "@",
+                before=before,
+            )
         else:
             self.see(f"input ready for {value[:24]}", value[:24], before=before)
         herdr("pane", "send-keys", self.pane, "enter")
