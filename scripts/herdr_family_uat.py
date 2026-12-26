@@ -469,8 +469,10 @@ CASES = (
     ),
     (
         "compound-profile",
-        "Tell me where I can view my name and email without using tools. "
-        "End with HERDR_COMPOUND_PROFILE_4206.",
+        (
+            "Tell me where I can view my name and email without using tools. "
+            "End with HERDR_COMPOUND_PROFILE_4206."
+        ),
         "HERDR_COMPOUND_PROFILE_4206",
         None,
         None,
@@ -491,32 +493,40 @@ CASES = (
     ),
     (
         "api-reference",
-        "Use the read tool on xcsh://api-tool-reference, then say what API resource "
-        "a SecureMesh Site v2 creation targets. End with HERDR_API_4206.",
+        (
+            "Use the read tool on xcsh://api-tool-reference, then say what API resource "
+            "a SecureMesh Site v2 creation targets. End with HERDR_API_4206."
+        ),
         "HERDR_API_4206",
         None,
         "read",
     ),
     (
         "terraform-guide",
-        "Use the read tool on xcsh://terraform-workflow. Report how to check an "
-        "exact schema field. End with HERDR_TERRAFORM_4206.",
+        (
+            "Use the read tool on xcsh://terraform-workflow. Report how to check an "
+            "exact schema field. End with HERDR_TERRAFORM_4206."
+        ),
         "HERDR_TERRAFORM_4206",
         None,
         "read",
     ),
     (
         "private-resource",
-        "Use the read tool on xcsh://user. Tell me where values can be displayed, "
-        "then end with HERDR_PRIVATE_4206.",
+        (
+            "Use the read tool on xcsh://user. Tell me where values can be displayed, "
+            "then end with HERDR_PRIVATE_4206."
+        ),
         "HERDR_PRIVATE_4206",
         None,
         "read",
     ),
     (
         "deferred-tool",
-        "Use search_tool_bm25 once to discover herdr_audit_echo, "
-        "then call herdr_audit_echo and repeat its returned marker.",
+        (
+            "Use search_tool_bm25 once to discover herdr_audit_echo, "
+            "then call herdr_audit_echo and repeat its returned marker."
+        ),
         "HERDR_ECHO_4206",
         None,
         "herdr_audit_echo",
@@ -598,8 +608,27 @@ def review_family(app: Pane, target: str, *, search: bool = False) -> dict[str, 
         query = FAMILY_QUERIES[target]
         herdr("pane", "send-text", app.pane, query)
         wait_for(lambda: query in visible(), "target family filter", seconds=8)
-    if "Enter: refresh catalog" in visible():
-        herdr("pane", "send-keys", app.pane, "Enter")
+    refresh_limit = 2
+    refreshes = 0
+    assignments: dict[str, str] = {}
+
+    def review_ready() -> bool:
+        nonlocal assignments, refreshes
+        frame = visible()
+        if "Enter: refresh catalog" in frame and refreshes < refresh_limit:
+            refreshes += 1
+            herdr("pane", "send-keys", app.pane, "Enter")
+            time.sleep(0.5)
+            return False
+        if "Enter: apply and save" not in frame:
+            return False
+        routes = rendered_assignments(frame)
+        if not {"utility", "balanced", "frontier"} <= routes.keys() or not all(
+            route.startswith(FAMILIES[target] + "/") for route in routes.values()
+        ):
+            return False
+        assignments = routes
+        return True
 
     def saved() -> bool:
         return (
@@ -607,27 +636,16 @@ def review_family(app: Pane, target: str, *, search: bool = False) -> dict[str, 
             and "Model family saved." in app.screen()
         )
 
-    for _ in range(2):
-        wait_for(
-            lambda: "Enter: apply and save" in visible(),
-            "target family review",
-            seconds=45,
+    def saved_or_revised() -> bool:
+        frame = visible()
+        return saved() or (
+            "Assignments changed." in frame
+            and rendered_assignments(frame) != assignments
         )
-        assignments = rendered_assignments(visible())
-        if not {"utility", "balanced", "frontier"} <= assignments.keys() or not all(
-            route.startswith(FAMILIES[target] + "/") for route in assignments.values()
-        ):
-            message = f"model picker did not render a qualified review of {target}"
-            raise RuntimeError(message)
+
+    for _ in range(2):
+        wait_for(review_ready, f"qualified review of {target}", seconds=45)
         herdr("pane", "send-keys", app.pane, "Enter")
-
-        def saved_or_revised(reviewed: dict[str, str] = assignments) -> bool:
-            frame = visible()
-            return saved() or (
-                "Assignments changed." in frame
-                and rendered_assignments(frame) != reviewed
-            )
-
         wait_for(
             saved_or_revised,
             "model family save or revised review",
