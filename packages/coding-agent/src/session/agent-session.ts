@@ -4886,7 +4886,11 @@ export class AgentSession {
 			);
 			return;
 		}
-		if (direct && !(this.getPreparedTool(IAM_TOOL) && prepareIamIntent(humanText))) {
+		if (
+			direct &&
+			(scopedInventory || (direct.kind !== "origin-pool" && direct.kind !== "query")) &&
+			!(this.getPreparedTool(IAM_TOOL) && prepareIamIntent(humanText))
+		) {
 			if (options?.signal?.aborted) return;
 			this.endAIAssistantCarryover();
 			await this.#showLocalReadTurn(
@@ -7526,7 +7530,15 @@ export class AgentSession {
 						this.getPreparedTool("xcsh_api") === portReviewTool &&
 						isUnchangedConsoleExecution(this.settings, execution));
 				const choices = (function* () {
-					if ((!holmes || holmes.isCurrent()) && portReviewCurrent()) yield choice;
+					if (routedCalls?.length && capabilityRoute) {
+						for (const call of calls) {
+							if (!capabilityRoute.isCurrent())
+								throw new Error("The active context or capability changed. Resubmit the request.");
+							yield { choice: { type: "function", name: call.name } as const, preparedCall: call };
+						}
+					} else if ((!holmes || holmes.isCurrent()) && portReviewCurrent()) {
+						yield choice;
+					}
 					if (holmes) {
 						for (const [, read] of [...dependentReads].sort(([left], [right]) => left - right)) {
 							if (!holmes.isCurrent()) break;
@@ -7541,11 +7553,11 @@ export class AgentSession {
 							yield { choice, preparedCall: call };
 						}
 					}
-					yield "none" as const;
+					if (!routedCalls?.length || !capabilityRoute?.continueWithTools) yield "none" as const;
 				})();
 				this.#toolChoiceQueue.push(choices, {
 					label: directive,
-					preparedCall: calls.length === 1 ? calls[0] : calls,
+					preparedCall: routedCalls?.length ? undefined : calls.length === 1 ? calls[0] : calls,
 				});
 			} else if (evidenceOnly || holmes?.isCurrent()) {
 				this.#toolChoiceQueue.pushOnce("none", { label: directive });
@@ -8047,7 +8059,8 @@ export class AgentSession {
 				isCurrent: () => boolean;
 				hints?: CapabilityReference[];
 				message?: string;
-				prepared?: NonNullable<ReturnType<typeof prepareCapabilityNativeCall>>[];
+				prepared?: { name: string; arguments: Record<string, unknown> }[];
+				continueWithTools?: boolean;
 		  }
 		| undefined
 	> {
@@ -8380,28 +8393,37 @@ export class AgentSession {
 				})
 			);
 		};
-		const docsOperations = operations.filter(operation => operation.candidate.nativeTool === "xcsh_docs");
+		const docsCount = operations.filter(operation => operation.candidate.nativeTool === "xcsh_docs").length;
 		const nativeOperations =
-			request.clauses.length === 1 && operations.length === 1
-				? operations
-				: docsOperations.length === 1
-					? operations.filter(operation =>
-							["xcsh_docs", "xcsh_api"].includes(operation.candidate.nativeTool ?? ""),
-						)
-					: [];
-		const prepared = /\b(?:no tools?|(?:do not|don['’]t|never) (?:use|call|invoke) (?:any |the )?tools?)\b/i.test(
-			reply,
-		)
-			? []
-			: nativeOperations.flatMap(operation => {
-					const call = prepareCapabilityNativeCall(operation);
-					return call ? [call] : [];
-				});
+			(request.clauses.length === 1 && operations.length === 1) || docsCount === 1 ? operations : [];
+		const prepared: { name: string; arguments: Record<string, unknown> }[] = [];
+		if (!/\b(?:no tools?|(?:do not|don['’]t|never) (?:use|call|invoke) (?:any |the )?tools?)\b/i.test(reply)) {
+			for (const operation of nativeOperations) {
+				const call = prepareCapabilityNativeCall(operation);
+				if (call) {
+					prepared.push(call);
+				} else if (
+					operation.candidate.nativeTool === "xcsh_support" &&
+					!operation.clause.constraints.some(constraint => /\btools?\b/i.test(constraint.text))
+				) {
+					const support = this.getPreparedTool("xcsh_support") as
+						| (AgentTool & Partial<Pick<XcshSupportTool, typeof kPrepareSupportList>>)
+						| undefined;
+					const args = support?.[kPrepareSupportList]?.(operation.clause.positive);
+					if (args) prepared.push({ name: "xcsh_support", arguments: { ...args } });
+				}
+			}
+		}
 		trace("effect", "route-prepared", {
 			ids: selected.map(candidate => candidate.id),
 			directTool: prepared[0]?.name,
 		});
-		return { isCurrent: isDispatchCurrent, hints, prepared: prepared.length ? prepared : undefined };
+		return {
+			isCurrent: isDispatchCurrent,
+			hints,
+			prepared: prepared.length ? prepared : undefined,
+			continueWithTools: prepared.length < request.clauses.length,
+		};
 	}
 
 	async #prepareHolmesIntent(

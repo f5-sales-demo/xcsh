@@ -618,6 +618,7 @@ function resolveSingleQuotaIntent(
 	if (
 		!text ||
 		text.startsWith("/") ||
+		/^what (?:does|do) .+ (?:describe|mean|represent)[.!?]*$/.test(text) ||
 		/[\n"'“”]/.test(text) ||
 		/\b(?:recommend(?:s|ed|ing|ations?)?|interpret(?:ing|ation)?|prioriti[sz]e|why)\b|\bwhat should\b/.test(text) ||
 		/^(?:(?:can|could|would|will) you )?(?:please )?explain\b/.test(text) ||
