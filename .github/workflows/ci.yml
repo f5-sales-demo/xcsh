@@ -92,7 +92,8 @@ jobs:
         run: |
           set -euo pipefail
           sha=$(bash scripts/ci-historical-release-qualification.sh source "$TAG" "$SOURCE_RUN_ID")
-          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+          verifier=$(bash scripts/ci-historical-release-qualification.sh conversation-verifier "$TAG" "$sha")
+          printf 'sha=%s\nconversation_verifier_sha=%s\n' "$sha" "$verifier" >> "$GITHUB_OUTPUT"
 
       - name: Check out immutable release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -135,21 +136,32 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
 
-      - name: Download canonical documentation index
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.historical_source_run_id }}
-          name: documentation-index-${{ steps.source.outputs.sha }}
-          path: .release-source/packages/coding-agent/src/internal-urls/.documentation-generated
+      - name: Resolve the tagged documentation cache key
+        id: historical-index-cache
+        working-directory: .release-source
+        run: |
+          set -euo pipefail
+          key=$(bun scripts/ci-documentation-index.ts key)
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
 
-      - name: Download canonical Terraform documentation index
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Restore documentation bytes pinned by the tag
+        id: restore-historical-index
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.historical_source_run_id }}
-          name: terraform-documentation-index-${{ steps.source.outputs.sha }}
-          path: .release-source/packages/coding-agent/src/internal-urls/.documentation-generated/terraform
+          path: ${{ runner.temp }}/xcsh-documentation-index-cache
+          key: ${{ steps.historical-index-cache.outputs.key }}
+
+      - name: Verify and stage restored documentation indexes
+        if: steps.restore-historical-index.outputs.cache-hit == 'true'
+        working-directory: .release-source
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/xcsh-documentation-index-cache"
+          bun scripts/ci-documentation-index.ts verify "$cache"
+          indexes=packages/coding-agent/src/internal-urls/.documentation-generated
+          mkdir -p "$indexes/terraform"
+          mv "$cache/documentation-index.sqlite.gz" "$indexes/"
+          mv "$cache/terraform-documentation.sqlite.gz" "$indexes/terraform/"
 
       - name: Install frozen release dependencies
         working-directory: .release-source
@@ -194,13 +206,31 @@ jobs:
           XCSH_TEST_SANDBOX_CHECK_BINARY: ${{ github.workspace }}/.release-source/packages/coding-agent/binaries/xcsh-linux-x64
         run: bun test packages/coding-agent/test/sandbox-check.test.ts
 
+      - name: Check out the approved conversation verifier
+        if: steps.source.outputs.conversation_verifier_sha != steps.source.outputs.sha
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.source.outputs.conversation_verifier_sha }}
+          path: .conversation-verifier
+          sparse-checkout: scripts
+          persist-credentials: false
+
       - name: Qualify compiled Linux conversations
         working-directory: .release-source
-        run: >-
-          python3 scripts/installed_agent_e2e.py
-          --executable "$PWD/packages/coding-agent/binaries/xcsh-linux-x64"
-          --output "$RUNNER_TEMP/installed-conversations"
-          --backend deterministic --artifact-origin local-build --conversation-matrix
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          CONVERSATION_VERIFIER_SHA: ${{ steps.source.outputs.conversation_verifier_sha }}
+        run: |
+          set -euo pipefail
+          verifier="$PWD"
+          if [[ "$CONVERSATION_VERIFIER_SHA" != "$SOURCE_SHA" ]]; then
+            verifier="$GITHUB_WORKSPACE/.conversation-verifier"
+          fi
+          test "$(git -C "$verifier" rev-parse 'HEAD^{commit}')" = "$CONVERSATION_VERIFIER_SHA"
+          python3 "$verifier/scripts/installed_agent_e2e.py" \
+            --executable "$PWD/packages/coding-agent/binaries/xcsh-linux-x64" \
+            --output "$RUNNER_TEMP/installed-conversations" \
+            --backend deterministic --artifact-origin local-build --conversation-matrix
 
       - name: Qualify compiled model setup and Enter
         working-directory: .release-source
@@ -248,15 +278,17 @@ jobs:
           SOURCE_RUN_ID: ${{ inputs.historical_source_run_id }}
           ARTIFACT_ID: ${{ steps.payload.outputs.artifact-id }}
           ARTIFACT_DIGEST: ${{ steps.payload.outputs.artifact-digest }}
+          CONVERSATION_VERIFIER_SHA: ${{ steps.source.outputs.conversation_verifier_sha }}
         run: |
           set -euo pipefail
           digest="sha256:${ARTIFACT_DIGEST#sha256:}"
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           jq -n --arg tag "$TAG" --arg sha "$SOURCE_SHA" --arg source "$SOURCE_RUN_ID" \
             --arg controller "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
-            --arg artifact "$ARTIFACT_ID" --arg digest "$digest" '
-              {schema: 1, tag: $tag, source_sha: $sha, source_run: $source, controller_sha: $controller,
-                qualification_run: $run, attempt: $attempt, artifact_id: $artifact, artifact_digest: $digest}
+            --arg artifact "$ARTIFACT_ID" --arg digest "$digest" --arg verifier "$CONVERSATION_VERIFIER_SHA" '
+              {schema: 2, tag: $tag, source_sha: $sha, source_run: $source, controller_sha: $controller,
+                qualification_run: $run, attempt: $attempt, artifact_id: $artifact, artifact_digest: $digest,
+                conversation_verifier_sha: $verifier}
             ' > "$RUNNER_TEMP/qualification.json"
 
       - name: Upload qualification binding
@@ -267,9 +299,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Release task-owned toolchain installations
+      - name: Release task-owned toolchains and documentation cache
         if: always()
-        run: python3 scripts/cleanup_selected_toolchains.py
+        run: |
+          rm -rf -- "$RUNNER_TEMP/xcsh-documentation-index-cache"
+          python3 scripts/cleanup_selected_toolchains.py
 
   toolchains:
     if: inputs.historical_release_tag == '' && inputs.historical_source_run_id == ''
