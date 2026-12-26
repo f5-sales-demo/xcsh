@@ -34,7 +34,7 @@ export function collectInstant(): Partial<MachineFacts> {
 		totalMemoryBytes: os.totalmem(),
 		totalMemoryGB: Math.round(os.totalmem() / 1024 ** 3),
 		hostname: os.hostname(),
-		shell: Bun.env.SHELL ?? Bun.env.COMSPEC,
+		shell: (Bun.env.SHELL ?? Bun.env.COMSPEC)?.trim() || undefined,
 		terminal: getTerminalName(),
 	};
 }

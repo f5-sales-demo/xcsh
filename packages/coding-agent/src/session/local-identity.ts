@@ -1,9 +1,11 @@
 import { stripVTControlCharacters } from "node:util";
+import { BUILD_INFO } from "../internal-urls/build-info.generated";
 import type { InternalDocsProtocolHandler } from "../internal-urls/xcsh-protocol";
 import { collectInstant } from "../person-profile/machine-collectors";
-import { MACHINE_PROFILE_FRESH_MS, type MachineFacts } from "../person-profile/machine-profile";
+import { type MachineFacts, machineObservationState } from "../person-profile/machine-profile";
 import type { PersonProfile, UserProfile, UserProfileObservation } from "../person-profile/schema";
 import type { AgentSessionEvent } from "./agent-session";
+import { xcshProductIdentity } from "./product-identity";
 
 export const LOCAL_IDENTITY_TRANSCRIPT = "xcsh-local-identity";
 
@@ -18,21 +20,27 @@ export function localIdentityAnswer(event: AgentSessionEvent): string | undefine
 
 export type IdentityResources = Pick<
 	InternalDocsProtocolHandler,
-	"getBuildIdentity" | "getActiveModelIdentity" | "getPersonProfile" | "getMachineProfile"
+	"getActiveModelIdentity" | "getPersonProfile" | "getMachineProfile"
 >;
 
 const subjects = {
 	assistant: "about",
 	version: "about",
 	model: "about",
+	mission: "about",
+	capabilities: "about",
+	behavior: "about",
 	person: "user",
 	name: "user",
 	email: "user",
 	location: "user",
 	employer: "user",
 	job: "user",
+	preferredLanguage: "user",
+	knowsLanguage: "user",
 	computer: "computer",
 	os: "computer",
+	architecture: "computer",
 	cpu: "computer",
 	gpu: "computer",
 	memory: "computer",
@@ -71,12 +79,21 @@ const exact: ReadonlyArray<readonly [RegExp, Field]> = [
 		/^(?:what|which) (?:ai )?(?:model|llm)(?: is (?:active|selected|running)| are you(?: using| running)?| am i using)$/,
 		"model",
 	],
+	[/^what(?: is|'s) (?:your|xcsh's) (?:mission|purpose)$/, "mission"],
+	[/^(?:what can (?:you|xcsh) do|what(?: are|'re) (?:your|xcsh's) capabilities)$/, "capabilities"],
+	[/^how (?:do you|does xcsh) (?:work|operate|behave)$/, "behavior"],
 	[/^(?:who am i|what do you (?:know|remember) about me|show (?:me )?my (?:person|personal) profile)$/, "person"],
 	[/^(?:what(?: is|'s) my (?:full )?name|do you know my name)$/, "name"],
+	[
+		/^(?:can|could|would) you (?:please )?(?:tell me|remind me of) the (?:full )?name you have (?:on|in) my (?:personal )?profile$/,
+		"name",
+	],
 	[/^what(?: is|'s) my (?:email|e-mail)(?: address)?$/, "email"],
 	[/^(?:where do i live|what(?: is|'s) my location)$/, "location"],
 	[/^(?:who do i work for|what(?: is|'s) my employer)$/, "employer"],
 	[/^what(?: is|'s) my (?:job title|occupation)$/, "job"],
+	[/^(?:what(?: is|'s) my preferred language|(?:what|which) language do i prefer)$/, "preferredLanguage"],
+	[/^(?:what|which) languages do i (?:know|speak)$/, "knowsLanguage"],
 	[
 		/^(?:what|which) (?:computer|machine|device|host) (?:am i using|(?:are you|is xcsh) running on|is this)$/,
 		"computer",
@@ -86,6 +103,7 @@ const exact: ReadonlyArray<readonly [RegExp, Field]> = [
 		"os",
 	],
 	[/^what(?: is|'s) (?:my|the) (?:os|operating system|platform)$/, "os"],
+	[/^what(?: is|'s) (?:my|the) (?:cpu )?architecture$/, "architecture"],
 	[/^what(?: is|'s) (?:my|the) (?:cpu|processor)$/, "cpu"],
 	[/^what(?: is|'s) (?:my|the) (?:gpu|graphics card)$/, "gpu"],
 	[/^how much (?:ram|memory) (?:do i have|does this (?:computer|machine) have)$/, "memory"],
@@ -96,9 +114,24 @@ const exact: ReadonlyArray<readonly [RegExp, Field]> = [
 		"account",
 	],
 	[/^(?:who am i logged in as|(?:what|which) account am i (?:using|logged in (?:as|to)))$/, "clarify"],
+	[/^what(?: is|'s) my (?:f5 )?xc (?:account|user) name$/, "account"],
+	[
+		/^(?:which identity is mine,? )?(?:my )?(?:person|personal) profile or (?:my )?(?:f5 )?(?:xc|distributed cloud) account$/,
+		"clarify",
+	],
 ];
 
+function isLiteralIdentityRequest(question: string): boolean {
+	return (
+		question.length <= 500 &&
+		!/[\r\n`"“”]/.test(question) &&
+		!/(?:^|\s)['‘][^'’]+['’](?=\s|[?!.]|$)/.test(question) &&
+		!/^[/'>]/.test(question.trim())
+	);
+}
+
 export function exactIdentityIntent(question: string): IdentityIntent | undefined {
+	if (!isLiteralIdentityRequest(question)) return;
 	const normalized = normalize(question);
 	const match = exact.find(([pattern]) => pattern.test(normalized));
 	return match && { field: match[1] };
@@ -106,8 +139,15 @@ export function exactIdentityIntent(question: string): IdentityIntent | undefine
 
 /** Only questions anchored to this assistant, this operator, or this runtime reach classification. */
 export function identityShortlist(question: string): Field[] {
-	if (question.length > 500 || /[\r\n`]/.test(question) || /^[/"'>]/.test(question.trim())) return [];
+	if (!isLiteralIdentityRequest(question)) return [];
 	const text = normalize(question);
+	if (
+		/\bxcsh:\/\/|[?;]|\b(?:and|then)\b/.test(text) ||
+		/\b(?:use|call|run|invoke|execute)\b.{0,40}\b(?:tool|read|bash|python|person_profile|machine_profile|xcsh_api)\b/.test(
+			text,
+		)
+	)
+		return [];
 	if (
 		!/^(?:who|what|which|where|how|can|could|would|do|does|tell|describe|give|show|write|draft|based|using|given)\b/.test(
 			text,
@@ -115,10 +155,19 @@ export function identityShortlist(question: string): Field[] {
 	)
 		return [];
 	const fields: Field[] = [];
-	if (/\b(?:your|you|xcsh)\b/.test(text) && /\b(?:identity|yourself|assistant|version|build|model|llm)\b/.test(text))
-		fields.push("assistant", "version", "model");
-	if (/\b(?:about me|myself|my (?:profile|name|email|address|location|employer|job(?: title)?|identity))\b/.test(text))
-		fields.push("person", "name", "email", "location", "employer", "job");
+	if (
+		/\b(?:your|you|xcsh)\b/.test(text) &&
+		/\b(?:identity|yourself|assistant|version|build|model|llm|mission|purpose|capabilities|behavior)\b/.test(text)
+	)
+		fields.push("assistant", "version", "model", "mission", "capabilities", "behavior");
+	if (
+		/\b(?:about me|myself|my (?:(?:personal? )?profile|name|email|address|location|employer|job(?: title)?|identity))\b/.test(
+			text,
+		)
+	)
+		fields.push("person", "name", "email", "location", "employer", "job", "preferredLanguage", "knowsLanguage");
+	else if (/\b(?:my (?:preferred )?languages?|languages? i (?:speak|know|prefer))\b/.test(text))
+		fields.push("preferredLanguage", "knowsLanguage");
 	if (
 		/\b(?:my|current|local) (?:computer|machine|os|operating system|platform|cpu|gpu|ram|architecture|terminal|shell|workstation)\b/.test(
 			text,
@@ -127,13 +176,15 @@ export function identityShortlist(question: string): Field[] {
 			text,
 		)
 	)
-		fields.push("computer", "os", "cpu", "gpu", "memory", "terminal", "shell");
+		fields.push("computer", "os", "architecture", "cpu", "gpu", "memory", "terminal", "shell");
 	if (
 		/\b(?:signed in|logged in|connected as|whoami|my (?:xc |f5 )?account|xc (?:account|identity|principal))\b/.test(
 			text,
 		)
 	)
-		fields.push("account", "clarify");
+		return /\b(?:xc|distributed cloud)\b/.test(text) && !fields.some(field => subjects[field] === "user")
+			? ["account", "clarify"]
+			: ["clarify"];
 	return fields;
 }
 
@@ -200,24 +251,26 @@ function personFact(profile: PersonProfile, field: Field): LocalAnswer {
 		["employer", "Employer", display(facts.worksFor?.name), "worksFor"],
 		["location", "Location", location, "address"],
 		["email", "Email", display(facts.email), "email"],
+		["preferredLanguage", "Preferred language", display(facts.preferredLanguage), "preferredLanguage"],
+		["knowsLanguage", "Languages", display(facts.knowsLanguage), "knowsLanguage"],
 	] as const;
 	const label = (entry: (typeof entries)[number]) =>
 		`${entry[1]}: ${entry[2]}${provenance[entry[3]]?.owner === "user" ? "" : " (observed)"}`;
 	if (field !== "person") {
 		const entry = entries.find(([key]) => key === field);
-		if (!entry?.[2])
-			return { text: `I have no saved ${entry?.[1].toLowerCase() ?? "value"} for you.`, outcome: "missing" };
-		return { text: label(entry), value: entry[2], outcome: "available" };
+		if (entry?.[2]) return { text: label(entry), value: entry[2], outcome: "available" };
+		if (entry && (field === "preferredLanguage" || field === "knowsLanguage")) {
+			const observation = observations.find(item => item.field === field && display(item.value));
+			const value = display(observation?.value);
+			if (observation && value)
+				return { text: `${entry[1]}: ${value} (${observation.kind})`, value, outcome: "available" };
+		}
+		return { text: `I have no saved ${entry?.[1].toLowerCase() ?? "value"} for you.`, outcome: "missing" };
 	}
 	const supported = entries
 		.filter(entry => entry[2])
 		.slice(0, 4)
 		.map(label);
-	const language = display(facts.preferredLanguage);
-	if (language && supported.length < 4)
-		supported.push(
-			`Preferred language: ${language}${provenance.preferredLanguage?.owner === "user" ? "" : " (observed)"}`,
-		);
 	for (const observation of observations) {
 		if (supported.length === 4) break;
 		const value = display(observation.value);
@@ -241,26 +294,23 @@ function personFact(profile: PersonProfile, field: Field): LocalAnswer {
 			};
 }
 
-function computerFact(field: Field, facts: MachineFacts, collectedAt?: string): LocalAnswer {
-	const stale = collectedAt && Date.now() - Date.parse(collectedAt) >= MACHINE_PROFILE_FRESH_MS;
-	const instant: Partial<MachineFacts> = field === "gpu" ? {} : collectInstant();
-	const present = {
-		...facts,
-		...Object.fromEntries(Object.entries(instant).filter(([, value]) => value !== undefined)),
-	};
-	const { platform, architecture } = present;
+function computerFact(field: Field, facts: MachineFacts = {}, collectedAt?: string): LocalAnswer {
+	const observation = machineObservationState(collectedAt);
+	const instant = collectInstant();
+	const { platform, architecture } = instant;
 	const os =
 		platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : platform === "linux" ? "Linux" : platform;
 	const entries = [
-		["os", "Operating system", list([os, (!stale && facts.osVersion) || present.osRelease, architecture])],
-		["cpu", "CPU", display(present.cpuModel)],
-		["memory", "Memory", present.totalMemoryGB === undefined ? undefined : `${present.totalMemoryGB} GB`],
+		["os", "Operating system", list([os, instant.osRelease, architecture])],
+		["architecture", "Architecture", display(architecture)],
+		["cpu", "CPU", display(instant.cpuModel)],
+		["memory", "Memory", instant.totalMemoryGB === undefined ? undefined : `${instant.totalMemoryGB} GB`],
 		["gpu", "GPU", display(facts.gpu)],
 		["terminal", "Terminal", display(instant.terminal)],
 		["shell", "Shell", display(instant.shell)],
 	] as const;
 	const line = (entry: (typeof entries)[number]) =>
-		`${entry[1]}: ${entry[2]}${stale && entry[0] === "gpu" ? " (stale observation)" : ""}`;
+		`${entry[1]}: ${entry[2]}${entry[0] === "gpu" ? (observation === "fresh" ? " (saved observation)" : " (stale observation)") : ""}`;
 	const environment: LocalAnswer["platform"] =
 		platform === "darwin" || platform === "linux" || platform === "win32"
 			? { os: platform, architecture: architecture === "arm64" || architecture === "x64" ? architecture : undefined }
@@ -297,17 +347,20 @@ export async function readIdentity(
 						: { text: "No model is active in this session.", outcome: "missing" };
 				}
 				if (intent.field === "version") {
-					const info = await resources.getBuildIdentity();
 					return {
-						text: `xcsh version ${display(info.version)} (build ${display(info.shortCommit) ?? "unknown"}).`,
+						text: `xcsh version ${display(BUILD_INFO.version)} (build ${display(BUILD_INFO.shortCommit) ?? "unknown"}).`,
 						outcome: "available",
 					};
 				}
-				return { text: "I’m xcsh, F5’s sales-engineering assistant.", outcome: "available" };
+				const field = intent.field;
+				if (field in xcshProductIdentity)
+					return { text: xcshProductIdentity[field as keyof typeof xcshProductIdentity], outcome: "available" };
+				return unavailableIdentity(subject);
 			}
 			case "user":
 				return personFact(await resources.getPersonProfile(), intent.field);
 			case "computer": {
+				if (intent.field !== "gpu" && intent.field !== "computer") return computerFact(intent.field);
 				const profile = await resources.getMachineProfile();
 				return computerFact(intent.field, profile.facts, profile.collectedAt);
 			}

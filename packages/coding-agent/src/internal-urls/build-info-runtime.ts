@@ -8,6 +8,7 @@ import containmentTemplate from "../prompts/internal-urls/containment.md" with {
 import type { ContainmentStatus } from "../sandbox/containment";
 import type { ContextStatus } from "../services/xcsh-context";
 import type { ActiveModelSnapshot } from "../session/active-model";
+import { xcshProductIdentity } from "../session/product-identity";
 import { BUILD_INFO, type BuildInfo } from "./build-info.generated";
 
 export type BuildInfoSource = "compiled" | "live-git" | "embedded-fallback";
@@ -185,6 +186,7 @@ export function renderAboutDoc(
 ): string {
 	return prompt.render(aboutTemplate, {
 		info,
+		product: xcshProductIdentity,
 		platformContext: renderPlatformContext(context, Date.now()),
 		activeModel: renderActiveModel(model),
 		containment: renderContainment(containment),
