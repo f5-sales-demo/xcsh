@@ -104,3 +104,51 @@ for (const delivered of ["copied", "requested"] as const) {
 		expect(hide).toHaveBeenCalledTimes(1);
 	});
 }
+
+it("opens a selected HTTP link directly and ignores repeated input during launch", async () => {
+	const url = "https://example.test/docs";
+	const entry: SessionMessageEntry = {
+		type: "message",
+		id: "entry-a",
+		parentId: null,
+		timestamp: "2026-09-10T00:00:00Z",
+		message: { role: "user", content: `[docs](${url})`, timestamp: 1 },
+	};
+	let selector!: CopySelectorComponent;
+	const hide = vi.fn();
+	const manager = {
+		getSessionId: () => "synthetic-session",
+		getMessageBranchTail: () => ({ entries: [entry], truncated: false }),
+		getBranch: () => [entry],
+	};
+	const launch = Promise.withResolvers<{ ok: true }>();
+	const openHttpUrl = vi.fn(() => launch.promise);
+	const showHookCustom = vi.fn();
+	const ctx = {
+		session: { sessionManager: manager },
+		ui: {
+			terminal: { rows: 24 },
+			requestRender: vi.fn(),
+			showOverlay: (component: CopySelectorComponent) => {
+				selector = component;
+				return { hide };
+			},
+		},
+		openHttpUrl,
+		showHookCustom,
+		showStatus: vi.fn(),
+	} as unknown as InteractiveModeContext;
+	new SelectorController(ctx).showCopySelector();
+	selector.handleInput("\r");
+	selector.handleInput("\x1b[B");
+	selector.handleInput("\x1b[B");
+	selector.handleInput("\r");
+	selector.handleInput("\r");
+	expect(openHttpUrl).toHaveBeenCalledTimes(1);
+	expect(openHttpUrl).toHaveBeenCalledWith(url);
+	expect(showHookCustom).not.toHaveBeenCalled();
+	expect(hide).not.toHaveBeenCalled();
+	launch.resolve({ ok: true });
+	await launch.promise;
+	expect(hide).toHaveBeenCalledTimes(1);
+});

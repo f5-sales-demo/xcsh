@@ -3054,58 +3054,28 @@ try {
 			throw new Error("Publisher did not receive the current transcript");
 		if ((await readNul(launcherLog)).length !== 0) throw new Error("Returned share URL was opened automatically");
 
-		const openLinkReview = async (expected: string) => {
-			send("/open\r", "Review the exact latest transcript link");
-			await wait(() => screen().includes("Review external link") && screen().includes(expected), "open-link review");
-		};
-		await openLinkReview("https://example.test/original-before-review");
-		await capture("open-review-cancel");
-		send("\r", "Cancel browser navigation from the initially selected action");
-		await wait(() => !screen().includes("Review external link"), "cancelled open-link review");
-		if ((await readNul(launcherLog)).length !== 0) throw new Error("Cancelled /open invoked the launcher");
+		const originalUrl = "https://example.test/original-before-review";
+		const changedUrl = "https://example.test/changed-after-review";
+		send("/open\r", "Open the latest transcript link directly");
+		await wait(() => screen().includes("Opened latest transcript link."), "direct browser launch");
+		if ((await readNul(launcherLog)).join("\n") !== originalUrl)
+			throw new Error("The fake launcher did not receive the original link once");
+		await capture("open-succeeded", true);
 
 		send("/uat-schedule-link\r", "Schedule an in-memory latest-link change through the isolated extension");
-		await wait(() => screen().includes("Scheduled disposable link update"), "scheduled link update");
-		await openLinkReview("https://example.test/original-before-review");
-		await Bun.sleep(900);
-		send("\x1b[B\r", "Confirm after the latest transcript link changes");
-		await wait(
-			() =>
-				screen().includes("The proposal changed.") &&
-				screen().includes("https://example.test/changed-after-review"),
-			"renewed stale link review",
-		);
-		await capture("open-stale-renewed");
-		if ((await readNul(launcherLog)).length !== 0) throw new Error("Stale /open launched the unreviewed target");
-		send("\r", "Cancel the renewed link proposal");
-		await wait(() => !screen().includes("Review external link"), "cancelled renewed link review");
-
-		await openLinkReview("https://example.test/changed-after-review");
-		send("\x1b[B\r", "Confirm exact browser navigation with the fake launcher");
-		await wait(
-			() => !screen().includes("Review external link") && screen().includes("Opened latest transcript link."),
-			"open success",
-		);
-		await capture("open-succeeded", true);
-		if ((await readNul(launcherLog)).at(-1) !== "https://example.test/changed-after-review")
-			throw new Error("Fake launcher did not receive the exact reviewed link");
-
+		await wait(() => screen().includes(changedUrl), "changed latest transcript link");
 		await Bun.write(launcherFailure, "fail\n");
-		await openLinkReview("https://example.test/changed-after-review");
-		send("\x1b[B\r", "Confirm browser navigation with an injected launcher failure");
-		await wait(
-			() => screen().includes("Unresolved external link") && screen().includes("Synthetic launcher failure"),
-			"open launcher failure",
-		);
+		send("/open\r", "Open the updated link with an injected launcher failure");
+		await wait(() => screen().includes("Could not open link: Synthetic launcher failure"), "open launcher failure");
+		if ((await readNul(launcherLog)).join("\n") !== [originalUrl, changedUrl].join("\n"))
+			throw new Error("The fake launcher did not receive the updated link once on failure");
 		await capture("open-launcher-failed");
+
 		await rm(launcherFailure, { force: true });
-		send("\x1b[B", "Select retry for the unresolved browser launch");
-		await wait(() => /[❯>] Retry change/u.test(screen()), "selected open retry");
-		send("\r", "Retry only the unresolved browser launch");
-		await wait(
-			() => !screen().includes("Review external link") && screen().includes("Opened latest transcript link."),
-			"open retry",
-		);
+		send("/open\r", "Run /open again after the launcher recovers");
+		await wait(() => screen().includes("Opened latest transcript link."), "open retry");
+		if ((await readNul(launcherLog)).join("\n") !== [originalUrl, changedUrl, changedUrl].join("\n"))
+			throw new Error("The second command did not open the updated link exactly once");
 		await capture("open-retry-succeeded", true);
 
 		const openExportReview = async () => {
@@ -3175,9 +3145,9 @@ try {
 			shareFailureRetriedOnce: true,
 			shareStagingRemoved: true,
 			shareUrlDisplayedWithoutAutomaticOpen: true,
-			openCancelMadeNoAttempt: true,
-			openStaleTargetRenewed: true,
-			openFailureRetriedOnce: true,
+			openLaunchedDirectly: true,
+			openUsedLatestLink: true,
+			openRecoveredOnNextCommand: true,
 			launcherAttempts,
 			exportSavedBeforeOpenFailure: true,
 			exportPermissions: "0600",

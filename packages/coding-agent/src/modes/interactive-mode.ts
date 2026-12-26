@@ -33,9 +33,15 @@ import {
 } from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
+import { namedInventoryQuery } from "../services/console-inventory";
+import { captureNextContextExecution } from "../services/context-execution";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
+import { type PublicIpInventory, TenantOverview, type VirtualSiteReference } from "../services/tenant-overview";
+import { ADMIN_PUBLIC_IP_ROUTE } from "../services/tenant-overview-paths";
 import type { TenantContextSelection } from "../services/tenant-session";
+import { generateVirtualSiteDescription } from "../services/virtual-site-description";
 import { ContextService, type TokenValidationResult } from "../services/xcsh-context";
+import { XCSH_API_TOKEN, XCSH_API_URL } from "../services/xcsh-env";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import { HistoryStorage } from "../session/history-storage";
 import type { NewSessionOptions, SessionContext, SessionManager } from "../session/session-manager";
@@ -65,6 +71,7 @@ import {
 	submittedImageDisplaySources,
 	submittedImageSourceRecords,
 } from "./components/image-source-records";
+import { InventoryCardComponent } from "./components/inventory-card";
 import { PlanReviewComponent } from "./components/plan-review";
 import type { PythonExecutionComponent } from "./components/python-execution";
 import {
@@ -76,6 +83,7 @@ import {
 	type StartupModelState,
 } from "./components/startup-context";
 import { StatusLineComponent } from "./components/status-line";
+import { TenantOverviewComponent } from "./components/tenant-overview";
 import type { ToolExecutionHandle } from "./components/tool-execution";
 import { TranscriptViewport } from "./components/transcript-viewport";
 import { WelcomeComponent } from "./components/welcome";
@@ -138,6 +146,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	ui: TUI;
 	chatContainer: TranscriptViewport;
 	#artifactReader: ArtifactReader;
+	#clearTenantOverview?: () => void;
 	pendingMessagesContainer: Container;
 	statusContainer: Container;
 	todoContainer: Container;
@@ -1075,9 +1084,15 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	updateEditorTopBorder(): void {
-		const availableWidth = this.editor.getTopBorderAvailableWidth(this.ui.terminal.columns);
-		const topBorder = this.statusLine.getTopBorder(availableWidth);
-		this.editor.setTopBorder(topBorder);
+		let availableWidth = this.editor.getTopBorderAvailableWidth(this.ui.terminal.columns);
+		let topBorder = this.statusLine.getTopBorder(availableWidth);
+		this.editor.setTopBorder(width => {
+			if (width !== availableWidth) {
+				availableWidth = width;
+				topBorder = this.statusLine.getTopBorder(width);
+			}
+			return topBorder;
+		});
 	}
 
 	rebuildChatFromMessages(): void {
@@ -1323,7 +1338,139 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 	}
 
+	showTenantOverview(selectedSite?: VirtualSiteReference): void {
+		if (!ContextService.initialized || ContextService.instance.getStatus().credentialSource !== "context") {
+			this.showStatus("Choose an F5 XC profile with /context first.");
+			return;
+		}
+		const execution = captureNextContextExecution(this.settings);
+		if (
+			execution.authority !== "context" ||
+			!execution.environment[XCSH_API_URL] ||
+			!execution.environment[XCSH_API_TOKEN]
+		) {
+			this.showStatus("Tenant Overview is unavailable for the active profile.");
+			return;
+		}
+		this.#clearTenantOverview?.();
+		const service = ContextService.instance;
+		const generation = service.getStatus().activationGeneration;
+		const sessionId = this.sessionManager.getSessionId();
+		const controller = new AbortController();
+		const overview = new TenantOverview(execution, controller.signal);
+		const details = new TenantOverviewComponent(overview, () => this.settings.get("terminal.showImages"));
+		const siteAction = (site: VirtualSiteReference, inventory?: PublicIpInventory) => {
+			const label = `Virtual site ${site.namespace}/${site.name}`;
+			return {
+				column: "virtualSite",
+				label,
+				open: () => {
+					if (!current()) return;
+					const actions = new Map<string, () => void>();
+					const previewId = crypto.randomUUID();
+					const mode = execution.delegatedTenant ? "managed_support" : "direct";
+					const linkReference = (kind: string, namespace: string, name: string) => {
+						if (!namedInventoryQuery(kind, namespace, name, mode)) return;
+						const href = `xcsh-inventory:${previewId}/${kind}/${namespace}/${name}`;
+						if (!actions.has(href)) {
+							const args = `get ${kind} ${namespace}/${name}`;
+							actions.set(href, () => {
+								void import("../slash-commands/inventory")
+									.then(async ({ handleInventoryCommand }) => {
+										if (!current()) return;
+										this.chatContainer.follow();
+										await handleInventoryCommand(args, this, controller.signal);
+									})
+									.catch(() => {
+										if (current()) this.showError("Unable to open the named inventory resource.");
+									});
+							});
+						}
+						return href;
+					};
+					this.#artifactReader.openPreview(
+						label,
+						label,
+						(signal, publish) =>
+							overview.readSite(site, inventory, signal, {
+								publish,
+								linkReference,
+								generate: (facts, signal) => generateVirtualSiteDescription(this.session, facts, signal),
+							}),
+						{ format: "markdown", actions },
+					);
+				},
+			};
+		};
+		const publicIps = new InventoryCardComponent(
+			{
+				id: crypto.randomUUID(),
+				version: 1,
+				title: "Public IP Addresses",
+				link: overview.consoleLinks.publicIps,
+				breadcrumbs: [],
+				scope: overview.tenant,
+				tenant: overview.tenant,
+				query: { namespace: "", routeId: ADMIN_PUBLIC_IP_ROUTE, columns: [], filters: {} },
+				rows: [],
+				matched: 0,
+				examined: 0,
+				unclassified: 0,
+				incomplete: false,
+				state: "coverage",
+				note: "Loading",
+			},
+			{
+				rowAction: index => {
+					const inventory = publicIpInventory;
+					const site = inventory?.sites[index];
+					return site && siteAction(site, inventory);
+				},
+			},
+		);
+		let publicIpInventory: PublicIpInventory | undefined;
+		const current = () =>
+			!controller.signal.aborted &&
+			this.sessionManager.getSessionId() === sessionId &&
+			service.getStatus().activationGeneration === generation;
+		const onContextChange = () => {
+			if (!current()) this.#clearTenantOverview?.();
+		};
+		this.#clearTenantOverview = () => {
+			this.#clearTenantOverview = undefined;
+			service.offContextChange(onContextChange);
+			controller.abort();
+			details.dispose();
+			this.#artifactReader.closePreviews();
+			this.chatContainer.removeChild(details);
+			this.chatContainer.removeChild(publicIps);
+		};
+		service.onContextChange(onContextChange);
+		if (selectedSite) siteAction(selectedSite).open();
+		this.chatContainer.addChild(details);
+		this.chatContainer.addChild(publicIps);
+		this.chatContainer.follow();
+		this.ui.requestRender();
+		void overview.tenantId().then(id => {
+			if (!current()) return;
+			details.tenantId = id;
+			details.identityLoading = false;
+			this.ui.requestRender();
+		});
+		overview.load(update => {
+			if (!current()) return;
+			if (update.section === "publicIps") {
+				if ("value" in update.result) {
+					publicIps.card = update.result.value.card;
+					publicIpInventory = update.result.value;
+				} else publicIps.card = { ...publicIps.card, note: update.result.status };
+			} else details.update(update);
+			this.ui.requestRender();
+		});
+	}
+
 	stop(): void {
+		this.#clearTenantOverview?.();
 		this.#artifactReader.reset();
 		this.#inputController.dispose();
 		TenantSelectionController.for(this).dispose();

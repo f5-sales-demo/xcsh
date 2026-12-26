@@ -1,3 +1,5 @@
+import type { HorizontalImageCrop } from "@f5-sales-demo/pi-natives";
+
 /** Display rasters are bounded independently of the original decode limit. */
 export const MAX_IMAGE_PREVIEW_PIXELS = 8 * 1024 * 1024;
 
@@ -5,6 +7,7 @@ export interface ImagePreviewBounds {
 	maxWidthPx: number;
 	maxHeightPx?: number;
 	maxEdge?: number;
+	trimTransparentColumns?: boolean;
 }
 
 export interface ImagePreview {
@@ -12,6 +15,7 @@ export interface ImagePreview {
 	widthPx: number;
 	heightPx: number;
 	bytes: number;
+	uncroppedWidthPx?: number;
 }
 
 export interface PreviewEntry {
@@ -40,7 +44,7 @@ export class ImagePreviewCache {
 		size: number | ImagePreviewBounds = this.limits.maxEdge,
 	): PreviewEntry {
 		const bounds = typeof size === "number" ? { maxWidthPx: size, maxHeightPx: size } : size;
-		const key = `${mimeType}:${bounds.maxWidthPx}:${bounds.maxHeightPx ?? "auto"}:${bounds.maxEdge ?? "auto"}:${new Bun.CryptoHasher("sha256").update(data).digest("hex")}`;
+		const key = `${mimeType}:${bounds.maxWidthPx}:${bounds.maxHeightPx ?? "auto"}:${bounds.maxEdge ?? "auto"}:${Boolean(bounds.trimTransparentColumns)}:${new Bun.CryptoHasher("sha256").update(data).digest("hex")}`;
 		const cached = this.#entries.get(key);
 		if (cached) {
 			this.#entries.delete(key);
@@ -79,9 +83,26 @@ export class ImagePreviewCache {
 						? bytes
 						: await image.resize(widthPx, heightPx).png().bytes();
 				if (entry.retired) return;
-				entry.preview = { data: encoded.toBase64(), widthPx, heightPx, bytes: encoded.byteLength };
+				let crop: HorizontalImageCrop | null | undefined;
+				if (bounds.trimTransparentColumns) {
+					try {
+						const native = await import("@f5-sales-demo/pi-natives");
+						if (entry.retired) return;
+						crop = native.trimTransparentColumns?.(encoded);
+					} catch {
+						// Keep the decoded preview when trimming fails.
+					}
+				}
+				const raster = crop?.png ?? encoded;
+				entry.preview = {
+					data: raster.toBase64(),
+					widthPx: crop?.width ?? widthPx,
+					heightPx,
+					bytes: raster.byteLength,
+					uncroppedWidthPx: crop ? widthPx : undefined,
+				};
 				entry.status = "ready";
-				this.#bytes += encoded.byteLength;
+				this.#bytes += raster.byteLength;
 				this.#trim();
 			} catch {
 				if (!entry.retired) entry.status = "error";

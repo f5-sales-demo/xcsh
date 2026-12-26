@@ -1,9 +1,9 @@
-//! Image decoding and SIXEL encoding for terminal rendering.
+//! Image transforms and SIXEL encoding for terminal rendering.
 
 use std::io::Cursor;
 
 use icy_sixel::{EncodeOptions, sixel_encode};
-use image::{DynamicImage, ImageReader, imageops::FilterType};
+use image::{DynamicImage, ImageFormat, ImageReader, imageops};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -28,12 +28,51 @@ pub fn encode_sixel(
 	let resized = if source.width() == target_width_px && source.height() == target_height_px {
 		source
 	} else {
-		source.resize_exact(target_width_px, target_height_px, FilterType::Lanczos3)
+		source.resize_exact(target_width_px, target_height_px, imageops::FilterType::Lanczos3)
 	};
 	let rgba = resized.to_rgba8();
 	let options = EncodeOptions::default();
 	sixel_encode(rgba.as_raw(), target_width_px as usize, target_height_px as usize, &options)
 		.map_err(|err| Error::from_reason(format!("Failed to encode SIXEL: {err}")))
+}
+
+#[napi(object)]
+pub struct HorizontalImageCrop {
+	pub png: Buffer,
+	pub width: u32,
+}
+
+/// Remove fully transparent columns at the left and right edges.
+/// Returns no crop when the image uses its full width or has no visible pixels.
+#[napi]
+pub fn trim_transparent_columns(bytes: Uint8Array) -> Result<Option<HorizontalImageCrop>> {
+	let source = decode_image_from_bytes(bytes.as_ref())?;
+	if !source.color().has_alpha() {
+		return Ok(None);
+	}
+	let rgba = source.into_rgba8();
+	let mut left = rgba.width();
+	let mut right = 0;
+	for (x, _, pixel) in rgba.enumerate_pixels() {
+		if pixel[3] > 0 {
+			left = left.min(x);
+			right = right.max(x + 1);
+			if left == 0 && right == rgba.width() {
+				return Ok(None);
+			}
+		}
+	}
+	if right <= left {
+		return Ok(None);
+	}
+
+	let width = right - left;
+	let cropped = imageops::crop_imm(&rgba, left, 0, width, rgba.height()).to_image();
+	let mut png = Cursor::new(Vec::new());
+	cropped
+		.write_to(&mut png, ImageFormat::Png)
+		.map_err(|error| Error::from_reason(format!("Failed to encode cropped image: {error}")))?;
+	Ok(Some(HorizontalImageCrop { png: png.into_inner().into(), width }))
 }
 
 fn decode_image_from_bytes(bytes: &[u8]) -> Result<DynamicImage> {

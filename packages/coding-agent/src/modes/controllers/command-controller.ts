@@ -68,7 +68,7 @@ import { setSessionTerminalTitle } from "../../utils/title-generator";
 import { resolveArtifactDesktop } from "../components/artifact-reader";
 import { ReferenceReportComponent } from "../components/reference-report";
 import { reviewClipboardAction } from "../utils/clipboard-action";
-import { reviewExternalUrlAction, reviewLocalPathAction } from "../utils/open-action";
+import { reviewLocalPathAction } from "../utils/open-action";
 
 /** Accept macOS's documented logical temporary-directory aliases, but not arbitrary symlinks. */
 function isExpectedResolvedDirectory(requested: string, resolved: string): boolean {
@@ -619,16 +619,8 @@ export class CommandController {
 	}
 
 	async handlePaintedLink(url: string): Promise<void> {
-		const manager = this.ctx.sessionManager;
-		const sessionId = manager.getSessionId();
-		await reviewExternalUrlAction(this.ctx, {
-			title: "external link",
-			identity: `painted-link:${sessionId}:${url}`,
-			scope: "External browser navigation from transcript",
-			current: () => this.ctx.sessionManager === manager && manager.getSessionId() === sessionId,
-			resolveUrl: () => url,
-			open: link => this.openHttpUrl(link),
-		});
+		const result = await this.openHttpUrl(url);
+		if (!result.ok) this.ctx.showError(`Could not open link: ${result.error}`);
 	}
 
 	async handleOpenCommand(args?: string): Promise<void> {
@@ -637,31 +629,19 @@ export class CommandController {
 			return;
 		}
 		if (this.#openingLink) {
-			this.ctx.showWarning("Another link review or launch is already active.");
+			this.ctx.showWarning("Another link launch is already active.");
+			return;
+		}
+		const url = extractLastLink(projectDocumentationTranscript(this.ctx.session.messages));
+		if (!url) {
+			this.ctx.showWarning(t("controller.copy.warnings.noLink"));
 			return;
 		}
 		this.#openingLink = true;
 		try {
-			const session = this.ctx.session;
-			const manager = this.ctx.sessionManager;
-			const sessionId = manager.getSessionId();
-			const current = () =>
-				this.ctx.session === session && this.ctx.sessionManager === manager && manager.getSessionId() === sessionId;
-			if (!extractLastLink(projectDocumentationTranscript(session.messages))) {
-				this.ctx.showWarning(t("controller.copy.warnings.noLink"));
-				return;
-			}
-			const outcome = await reviewExternalUrlAction(this.ctx, {
-				title: "external link",
-				identity: `session-link:${sessionId}`,
-				scope: `External browser navigation · session ${sessionId}`,
-				current,
-				resolveUrl: () => extractLastLink(projectDocumentationTranscript(session.messages)) ?? undefined,
-				open: link => this.openHttpUrl(link),
-			});
-			if (outcome === "busy") this.ctx.showStatus("Another reviewed action is already open.");
-			else if (outcome === "missing") this.ctx.showWarning(t("controller.copy.warnings.noLink"));
-			else if (outcome === "succeeded") this.ctx.showStatus(t("controller.open.status"));
+			const result = await this.openHttpUrl(url);
+			if (result.ok) this.ctx.showStatus(t("controller.open.status"));
+			else this.ctx.showError(`Could not open link: ${result.error}`);
 		} finally {
 			this.#openingLink = false;
 		}

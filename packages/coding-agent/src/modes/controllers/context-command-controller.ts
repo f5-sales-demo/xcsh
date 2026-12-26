@@ -354,7 +354,9 @@ export class ContextCommandController {
 			this.#invalidateIntegrations();
 			void service.validateToken({ timeoutMs: 5000 }).then(result => {
 				if (service.getStatus().activationGeneration !== generation) return;
-				if (result.status !== "connected") {
+				if (result.status === "connected") {
+					this.#ctx.showTenantOverview?.();
+				} else {
 					this.#ctx.showStatus(
 						`${validationFailureMessage(result.failureReason)}\nOpen the picker and press ${contextActionsKey()} for profile actions.\n/context`,
 						{ dim: false },

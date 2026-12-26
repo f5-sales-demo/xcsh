@@ -15,6 +15,7 @@ import type { InteractiveModeContext, SubmittedUserInput } from "../../modes/typ
 import { reviewClipboardAction } from "../../modes/utils/clipboard-action";
 import { appInterruptHint } from "../../modes/utils/keybinding-matchers";
 import { mayResolveSupportList } from "../../routing/support-list-intent";
+import { isTenantOverviewRequest } from "../../routing/tenant-overview-intent";
 import { admitAIAssistantQuestion } from "../../services/ai-assistant-admission";
 import { parseSignatureIntent } from "../../services/waf-signatures";
 import type { AgentSessionEvent } from "../../session/agent-session";
@@ -521,6 +522,20 @@ export class InputController {
 				const slashName = slashResult === false && text.startsWith("/") ? text.slice(1).split(/\s+/, 1)[0] : "";
 				const registeredSlash = this.#registeredSlashCommands.has(slashName) ? slashName : undefined;
 				const extensionCommand = slashName && runner?.getCommand?.(slashName);
+				if (
+					!assistantInput &&
+					!media.length &&
+					!inputImages?.length &&
+					text === userTaskText &&
+					this.ctx.showTenantOverview &&
+					isTenantOverviewRequest(text)
+				) {
+					this.ctx.editor.addToHistory(text, historyCwd);
+					this.ctx.editor.setText("");
+					this.ctx.flushPendingBashComponents();
+					this.ctx.showTenantOverview();
+					return;
+				}
 				if (
 					!assistantInput &&
 					!media.length &&
