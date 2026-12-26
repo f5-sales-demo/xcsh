@@ -6,7 +6,9 @@ import { pathToFileURL } from "node:url";
 import { Settings } from "../src/config/settings";
 import { resolveReaderDestination } from "../src/modes/components/artifact-destination";
 import { ArtifactReader } from "../src/modes/components/artifact-reader";
+import { statusNoticeDocument } from "../src/modes/components/cloudstatus-card";
 import { initTheme } from "../src/modes/theme/theme";
+import { StatuspageClient } from "../src/services/cloudstatus/statuspage";
 
 beforeAll(async () => {
 	await Settings.init({ inMemory: true });
@@ -36,10 +38,10 @@ function setup(
 		requestRender: () => {},
 	});
 	const frame = (columns = 120, height = 12) => reader.render(reader.width(columns), height).join("\n");
-	const until = async (marker: string) => {
+	const until = async (marker: string, height = 12) => {
 		const stop = Date.now() + 3000;
 		while (Date.now() < stop) {
-			const text = frame();
+			const text = frame(120, height);
 			if (Bun.stripANSI(text).includes(marker)) return text;
 			await Bun.sleep(15);
 		}
@@ -167,5 +169,65 @@ test("renders bounded file errors and discards closed or cross-tenant loads", as
 	} finally {
 		reader.reset();
 		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("loads a related maintenance notice in one in-memory sidebar tab", async () => {
+	const { reader, frame, until } = setup(tmpdir());
+	const paths: string[] = [];
+	const id = "7r2tr25t14r5";
+	const client = new StatuspageClient(undefined, {
+		fetch: async url => {
+			const path = new URL(url instanceof Request ? url.url : url).pathname;
+			paths.push(path);
+			if (path.includes("/incidents/")) return new Response(null, { status: 404 });
+			return Response.json({
+				scheduled_maintenance: {
+					id,
+					name: "Holiday maintenance pause",
+					status: "scheduled",
+					scheduled_for: "2026-11-20T18:00:00Z",
+					scheduled_until: "2027-01-04T00:00:00Z",
+					incident_updates: [{ status: "scheduled", body: "Production changes will resume in January." }],
+					components: [{ name: "Portal & Customer Login", status: "operational" }],
+				},
+			});
+		},
+	});
+	const open = () =>
+		reader.openMarkdown(id, "Maintenance", async signal =>
+			statusNoticeDocument(await client.relatedNotice(id, signal)),
+		);
+	try {
+		open();
+		open();
+		expect(frame()).toContain("Loading");
+		const notice = Bun.stripANSI(await until("Production changes", 20));
+		expect(notice).toContain("Holiday maintenance pause");
+		expect(notice).toContain("2026-11-20 18:00:00 UTC");
+		expect(paths).toEqual([`/api/v2/incidents/${id}.json`, `/api/v2/scheduled-maintenances/${id}.json`]);
+		open();
+		expect(paths).toHaveLength(2);
+		const aborted = Promise.withResolvers<void>();
+		reader.openMarkdown(
+			"pending",
+			"Pending",
+			signal =>
+				new Promise((_resolve, reject) =>
+					signal.addEventListener(
+						"abort",
+						() => {
+							aborted.resolve();
+							reject(signal.reason);
+						},
+						{ once: true },
+					),
+				),
+		);
+		reader.action("app.artifacts.close");
+		await aborted.promise;
+		expect(Bun.stripANSI(frame())).toContain("Holiday maintenance pause");
+	} finally {
+		reader.reset();
 	}
 });

@@ -43,6 +43,26 @@ const aliases = new Map([
 	["toronto, canada", "tr2-tor"],
 ]);
 
+const edgeCode = /\(([a-z0-9-]*[0-9][a-z0-9-]*)\)/i;
+
+export function regionalEdgeLocation(name: string): {
+	country: string;
+	metro: string;
+	site?: string;
+} {
+	const [place = name, ...qualifiers] = name.split(/,\s*/);
+	const countryLabel = qualifiers.pop()?.trim();
+	const code = edgeCode.exec(place);
+	const network = /\s+\(Network\)$/i;
+	const metro = [place.replace(edgeCode, "").trim(), ...qualifiers].join(", ");
+	const country = countryLabel?.replace(network, "") || "Country not listed";
+	return {
+		country: country === "Asia" && metro === "Hong Kong" ? "Hong Kong" : country,
+		metro,
+		site: code?.[1] ?? (countryLabel && network.test(countryLabel) ? "Network" : undefined),
+	};
+}
+
 function coordinate(raw: unknown, limit: number): number | undefined {
 	return typeof raw === "number" && Number.isFinite(raw) && Math.abs(raw) <= limit ? raw : undefined;
 }
@@ -84,7 +104,7 @@ export function joinRegionalEdges(
 		.flatMap(group => group.members)
 		.flatMap(component => {
 			const name = component.name.toLowerCase();
-			const code = /\(([a-z0-9-]*[0-9][a-z0-9-]*)\)/.exec(name)?.[1];
+			const code = edgeCode.exec(name)?.[1];
 			const alias = aliases.get(name);
 			const matches = sites.filter(site =>
 				alias

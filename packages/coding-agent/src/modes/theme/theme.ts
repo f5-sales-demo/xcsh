@@ -1172,7 +1172,7 @@ function colorToAnsi(color: string, mode: ColorMode): string {
 	return ansi;
 }
 
-export function fgAnsi(color: string | number, mode: ColorMode): string {
+function fgAnsi(color: string | number, mode: ColorMode): string {
 	if (color === "") return "\x1b[39m";
 	if (typeof color === "number") return `\x1b[38;5;${color}m`;
 	if (typeof color === "string") {
@@ -1181,7 +1181,7 @@ export function fgAnsi(color: string | number, mode: ColorMode): string {
 	throw new Error(`Invalid color value: ${color}`);
 }
 
-export function bgAnsi(color: string | number, mode: ColorMode): string {
+function bgAnsi(color: string | number, mode: ColorMode): string {
 	if (color === "") return "\x1b[49m";
 	if (typeof color === "number") return `\x1b[48;5;${color}m`;
 	const ansi = colorToAnsi(color, mode);

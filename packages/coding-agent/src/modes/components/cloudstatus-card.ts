@@ -1,9 +1,10 @@
 import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@f5-sales-demo/pi-tui";
 import type { CloudstatusReport } from "../../services/cloudstatus/briefing";
-import type { RegionalEdge } from "../../services/cloudstatus/regional-edges";
+import { type RegionalEdge, regionalEdgeLocation } from "../../services/cloudstatus/regional-edges";
 import {
 	F5_STATUSPAGE,
 	type StatusComponent,
+	type StatusGroup,
 	type StatusNotice,
 	StatuspageClient,
 } from "../../services/cloudstatus/statuspage";
@@ -30,6 +31,11 @@ const uptimeDateFormat = new Intl.DateTimeFormat("en-GB", {
 	month: "short",
 	year: "numeric",
 });
+const placeOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
+function sortGroups<T>(rows: readonly T[], key: (entry: T) => string): [string, T[]][] {
+	return [...Map.groupBy(rows, key)].sort(([a], [b]) => placeOrder.compare(a, b));
+}
 
 function utc(value: string): string {
 	const at = Date.parse(value);
@@ -43,6 +49,33 @@ function utc(value: string): string {
 
 function statusLabel(value: string): string {
 	return value.replaceAll("_", " ").replace(/^./, first => first.toUpperCase());
+}
+
+export function statusNoticeDocument(notice: StatusNotice): string {
+	const literal = (value: string) => safeToolText(value).replace(/[\\`*_{}[\]<>#~|!]/g, "\\$&");
+	const heading = notice.kind === "maintenance" ? "Maintenance" : "Incident";
+	const status = [heading, statusLabel(notice.status)];
+	if (notice.kind === "incident" && notice.impact && notice.impact !== "none")
+		status.push(`Impact · ${statusLabel(notice.impact)}`);
+	const times = [
+		notice.start && `**Starts** ${literal(utc(notice.start))}`,
+		notice.end && `**${notice.kind === "maintenance" ? "Ends" : "Resolved"}** ${literal(utc(notice.end))}`,
+	].filter(Boolean);
+	const updates = notice.updates.flatMap(update => [
+		`### ${literal(statusLabel(update.status) || "Update")}`,
+		...(update.at ? [literal(utc(update.at))] : []),
+		...(update.body ? [literal(update.body)] : []),
+		...(update.affected.length ? [`**Affected** ${update.affected.map(literal).join(", ")}`] : []),
+	]);
+	return [
+		`# ${literal(notice.name.replace(/\s+/g, " "))}`,
+		literal(status.join(" · ")),
+		...(times.length ? [times.join("  \n")] : []),
+		...updates,
+		...(notice.affected.length
+			? ["## Affected components", notice.affected.map(name => `- ${literal(name)}`).join("\n")]
+			: []),
+	].join("\n\n");
 }
 
 function statusColor(status: string): "success" | "warning" | "error" | "muted" {
@@ -91,9 +124,9 @@ function distinctDescription(component: StatusComponent): string {
 		: "";
 }
 
-function regionalEdgeLabel(edge: RegionalEdge): string {
+function regionalEdgeLabel(edge: RegionalEdge, includeName = true): string {
 	return [
-		edge.name,
+		includeName ? edge.name : "",
 		edge.region?.replace(/^ves-io-/, ""),
 		edge.country?.replace(/^ves-io-/, "").toUpperCase(),
 		edge.latitude !== undefined ? `${edge.latitude}, ${edge.longitude}` : "",
@@ -362,35 +395,42 @@ export class CloudstatusCardComponent implements Component {
 				{ text: summary },
 			];
 			if (day.events.length) {
-				lines.push({ text: "RELATED", tone: "muted" });
+				lines.push({ text: "RELATED", tone: "muted", spaceBefore: true });
 				for (const event of day.events) {
-					const title = [...safeToolText(event.name)];
+					const title = safeToolText(event.name);
+					const characters = [...title];
 					lines.push({
-						text: title.length > 90 ? `${title.slice(0, 90).join("")}...` : title.join(""),
-						href: `${F5_STATUSPAGE}/incidents/${event.code}`,
+						text: characters.length > 90 ? `${characters.slice(0, 90).join("")}...` : title,
+						notice: { id: event.code, title },
 					});
 				}
 			}
 			return { style: "uptime-day", lines };
 		};
-		const drawComponent = (component: StatusComponent, depth: number) => {
-			const name = safeToolText(component.name);
+		const drawComponent = (component: StatusComponent, depth: number, title = component.name, muted = false) => {
 			const description = distinctDescription(component);
 			const edge = this.report.enrichment?.matched[component.id];
+			const name = safeToolText(title);
 			const options = {
 				status: component.status,
+				muted,
 				info: description ? { key: `info:component:${component.id}`, text: description } : undefined,
 			};
-			if (edge)
-				fold(
-					`component:${component.id}`,
-					name,
-					depth,
-					() => write(regionalEdgeLabel(edge), depth + 1, "muted"),
-					options,
-				);
+			const details = edge ? regionalEdgeLabel(edge, false) : "";
+			if (details) fold(`component:${component.id}`, name, depth, () => write(details, depth + 1, "muted"), options);
 			else row(name, depth, options);
 			drawUptime(component, depth);
+		};
+		const groupLabel = (name: string, members: readonly StatusComponent[]) => {
+			const affected = members.filter(member => member.status !== "operational").length;
+			return `${name} · ${affected ? `${affected} of ${members.length} affected` : members.length}`;
+		};
+		const groupOptions = (group: StatusGroup, f5: boolean): RowOptions => {
+			const description = f5 && group.name === "Services" ? "" : distinctDescription(group);
+			return {
+				status: group.status,
+				info: description ? { key: `info:group:${group.id}`, text: description } : undefined,
+			};
 		};
 		const drawNotice = (notice: StatusNotice, depth: number, onlyNotice: boolean, scheduledSection: boolean) => {
 			const name = noticeTitle(notice);
@@ -509,35 +549,71 @@ export class CloudstatusCardComponent implements Component {
 				row("Service Status · No matching components", 0, {});
 			} else if (!["incidents", "maintenance"].includes(operation)) {
 				const f5 = briefing.source.startsWith(`${F5_STATUSPAGE}/api/v2/`);
+				const services = briefing.groups.filter(group => !group.regional);
+				const regions = briefing.groups.filter(group => group.regional);
+				const groupCount = services.length + Number(regions.length > 0);
 				fold(
 					"services",
-					`Service Status · ${briefing.groups.length} ${briefing.groups.length === 1 ? "group" : "groups"}`,
+					`Service Status · ${groupCount} ${groupCount === 1 ? "group" : "groups"}`,
 					0,
 					() => {
 						if (f5) {
 							if (this.#fetching) write("Loading uptime…", 1, "muted");
 							if (this.#uptimeError) write("Uptime history unavailable", 1, "warning");
 						}
-						for (const group of briefing.groups) {
-							const affected = group.members.filter(member => member.status !== "operational").length;
-							const count = affected
-								? `${affected} of ${group.members.length} affected`
-								: String(group.members.length);
-							const description = f5 && group.name === "Services" ? "" : distinctDescription(group);
+						for (const group of services) {
 							const closed = fold(
 								`group:${group.id}`,
-								`${group.name} · ${count}`,
+								groupLabel(group.name, group.members),
 								1,
 								() => {
 									for (const member of group.members) drawComponent(member, 2);
 								},
 								{
-									status: group.status,
+									...groupOptions(group, f5),
 									minimumLines: group.members.length,
-									info: description ? { key: `info:group:${group.id}`, text: description } : undefined,
 								},
 							);
 							if (closed) drawUptime(group, 1);
+						}
+						if (regions.length) {
+							const metros = regions.flatMap(region => region.members);
+							fold(
+								"pops",
+								groupLabel("PoPs", metros),
+								1,
+								() => {
+									for (const region of regions.toSorted((a, b) => placeOrder.compare(a.name, b.name))) {
+										row(
+											groupLabel(region.name.replace(/\s+PoPs$/i, ""), region.members),
+											2,
+											groupOptions(region, f5),
+										);
+										drawUptime(region, 2);
+										const locations = region.members.map(component => ({
+											component,
+											...regionalEdgeLocation(component.name),
+										}));
+										for (const [country, entries] of sortGroups(locations, location => location.country)) {
+											row(country, 3, { muted: true });
+											for (const [metro, sites] of sortGroups(entries, location => location.metro)) {
+												const multiple = sites.length > 1;
+												if (multiple) row(metro, 4, {});
+												for (const { component, site } of sites) {
+													const code = enrichment?.matched[component.id]?.name ?? site;
+													const title = multiple
+														? (code ?? component.name)
+														: code
+															? `${metro} (${code})`
+															: metro;
+													drawComponent(component, multiple ? 5 : 4, title, site === "Network");
+												}
+											}
+										}
+									}
+								},
+								{ minimumLines: regions.length + metros.length },
+							);
 						}
 						if (enrichment?.unmatched.length)
 							fold(
@@ -552,7 +628,7 @@ export class CloudstatusCardComponent implements Component {
 					},
 					{
 						initiallyOpen: operation === "uptime" || briefing.groups.length <= 3,
-						minimumLines: briefing.groups.length,
+						minimumLines: groupCount,
 					},
 				);
 			}

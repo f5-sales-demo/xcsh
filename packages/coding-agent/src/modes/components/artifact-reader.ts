@@ -47,7 +47,9 @@ const desktopTypes =
 	/^(?:html?|svg|gif|hei[cf]|tiff?|bmp|avif|pdf|docx?|odt|rtf|xlsx?|ods|pptx?|odp|mp4|mov|webm|mkv|m4v|avi|mp3|wav|m4a|ogg|flac|aac)$/i;
 const revealTypes = /(?:\.(?:zip|tar|gz|tgz|7z|rar|exe|app|dmg|pkg|msi|msix|command)|\.tar\.xz)$/i;
 
-type DocumentTarget = Exclude<ReaderDestination, { kind: "web" }>;
+type DocumentTarget =
+	| Exclude<ReaderDestination, { kind: "web" }>
+	| { kind: "markdown"; load(signal: AbortSignal): Promise<string> };
 type Content =
 	| { kind: "text"; text: string }
 	| { kind: "image"; data: string; mime: string }
@@ -86,6 +88,7 @@ interface Tab {
 	label: string;
 	generation: number;
 	loading?: boolean;
+	loadAbort?: AbortController;
 	content?: Content;
 	text?: Markdown;
 	image?: Image;
@@ -196,7 +199,10 @@ export class ArtifactReader implements Focusable {
 	reset(): void {
 		this.#watch?.();
 		this.#watch = undefined;
-		for (const tab of this.#tabs) tab.image?.dispose();
+		for (const tab of this.#tabs) {
+			tab.loadAbort?.abort();
+			tab.image?.dispose();
+		}
 		this.#tabs = [];
 		this.#history = [];
 		this.#active = undefined;
@@ -227,23 +233,11 @@ export class ArtifactReader implements Focusable {
 			destination.kind === "file"
 				? destination.path
 				: `artifact:${destination.session ?? scope.id}:${destination.id}`;
-		const existing = this.#tabs.find(tab => tab.key === key);
-		const tab = existing ?? {
+		const tab = this.#tab(
 			key,
-			target: destination,
-			label:
-				destination.kind === "file"
-					? safeDocumentText(path.basename(destination.path))
-					: `Output ${destination.id}`,
-			generation: 0,
-			selection: new TranscriptSelection(this.options),
-			top: 0,
-			jump: false,
-			highlight: false,
-			query: "",
-			hits: [],
-			hit: 0,
-		};
+			destination,
+			destination.kind === "file" ? safeDocumentText(path.basename(destination.path)) : `Output ${destination.id}`,
+		);
 		const oldRange = tab.target.kind === "file" ? tab.target.range : undefined;
 		const range = destination.kind === "file" ? destination.range : undefined;
 		if (range) {
@@ -256,9 +250,34 @@ export class ArtifactReader implements Focusable {
 			tab.layout = undefined;
 		}
 		tab.target = destination;
-		if (!existing) this.#tabs.push(tab);
 		this.#activate(tab, true);
 		return true;
+	}
+
+	openMarkdown(id: string, label: string, load: (signal: AbortSignal) => Promise<string>): void {
+		this.#sync();
+		const tab = this.#tab(`markdown:${id}`, { kind: "markdown", load }, safeDocumentText(label));
+		this.#activate(tab, true);
+	}
+
+	#tab(key: string, target: DocumentTarget, label: string): Tab {
+		const existing = this.#tabs.find(tab => tab.key === key);
+		if (existing) return existing;
+		const tab: Tab = {
+			key,
+			target,
+			label,
+			generation: 0,
+			selection: new TranscriptSelection(this.options),
+			top: 0,
+			jump: false,
+			highlight: false,
+			query: "",
+			hits: [],
+			hit: 0,
+		};
+		this.#tabs.push(tab);
+		return tab;
 	}
 
 	#activate(tab: Tab, focus: boolean): void {
@@ -276,7 +295,13 @@ export class ArtifactReader implements Focusable {
 			watchFile(file, { persistent: false, interval: 500 }, listener);
 			this.#watch = () => unwatchFile(file, listener);
 		}
-		if (!tab.loading && (tab.target.kind === "file" || !tab.content)) void this.#load(tab);
+		if (
+			!tab.loading &&
+			(tab.target.kind === "file" ||
+				!tab.content ||
+				(tab.target.kind === "markdown" && tab.content.kind === "error"))
+		)
+			void this.#load(tab);
 		if (focus) this.options.focus(true);
 		this.options.requestRender();
 	}
@@ -285,11 +310,15 @@ export class ArtifactReader implements Focusable {
 		const scope = this.#scope!;
 		const generation = ++tab.generation;
 		tab.loading = true;
+		const target = tab.target;
+		const controller = target.kind === "markdown" ? new AbortController() : undefined;
+		tab.loadAbort = controller;
 		let content: Content;
 		try {
-			const target = tab.target;
 			if (target.kind === "file") {
 				content = await readLocalDocument(target.path, target.range !== undefined);
+			} else if (target.kind === "markdown") {
+				content = { kind: "text", text: safeDocumentText(await target.load(controller!.signal)) };
 			} else {
 				if (target.session !== undefined && target.session !== scope.id)
 					throw new Error("Output is unavailable in this session.");
@@ -309,6 +338,7 @@ export class ArtifactReader implements Focusable {
 							: safeDocumentText(String((error as Error).message ?? error)),
 			};
 		}
+		if (controller?.signal.aborted) return;
 		const now = this.#sync();
 		if (
 			scope.owner !== now.owner ||
@@ -318,6 +348,7 @@ export class ArtifactReader implements Focusable {
 		)
 			return;
 		tab.loading = false;
+		tab.loadAbort = undefined;
 		if (tab.content?.kind === "text" && content.kind === "text" && tab.content.text === content.text) return;
 		tab.image?.dispose();
 		tab.image = undefined;
@@ -326,9 +357,8 @@ export class ArtifactReader implements Focusable {
 		tab.content = content;
 		if (
 			content.kind === "text" &&
-			tab.target.kind === "file" &&
-			!tab.target.range &&
-			/\.(?:md|markdown|mdown)$/i.test(tab.target.path)
+			(tab.target.kind === "markdown" ||
+				(tab.target.kind === "file" && !tab.target.range && /\.(?:md|markdown|mdown)$/i.test(tab.target.path)))
 		) {
 			tab.text = new Markdown(content.text, 0, 0, getMarkdownTheme(), undefined, { interactiveLink: isReaderLink });
 		}
@@ -387,6 +417,7 @@ export class ArtifactReader implements Focusable {
 	}
 
 	#close(tab: Tab): void {
+		tab.loadAbort?.abort();
 		tab.image?.dispose();
 		this.#tabs = this.#tabs.filter(entry => entry !== tab);
 		this.#history = this.#history.filter(entry => entry !== tab);

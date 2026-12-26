@@ -233,7 +233,7 @@ export class StatuspageClient {
 		return `${this.base}/api/v2/${feed}`;
 	}
 
-	async #read(url: string, signal?: AbortSignal): Promise<unknown> {
+	async #read(url: string, signal?: AbortSignal, allowMissing = false): Promise<unknown> {
 		const bound = AbortSignal.timeout(timeoutMs);
 		const combined = signal ? AbortSignal.any([signal, bound]) : bound;
 		const response = await (this.options.fetch ?? fetch)(url, {
@@ -243,6 +243,7 @@ export class StatuspageClient {
 		});
 		if (!response.ok || !response.body) {
 			await response.body?.cancel().catch(() => {});
+			if (allowMissing && response.status === 404) return;
 			throw new Error(`Statuspage request unavailable (HTTP ${response.status}).`);
 		}
 		const json = await readStreamCappedText(response.body, { maxBytes, signal: combined });
@@ -283,6 +284,21 @@ export class StatuspageClient {
 
 	async feed(kind: NoticeKind, feed: string, signal?: AbortSignal): Promise<StatusNotice[]> {
 		return notices(object(await this.#read(this.url(feed), signal)), kind);
+	}
+
+	async relatedNotice(id: string, signal?: AbortSignal): Promise<StatusNotice> {
+		if (!/^[a-z0-9]{1,40}$/.test(id)) throw new Error("Invalid Statuspage notice ID.");
+		for (const [kind, endpoint, key] of [
+			["incident", "incidents", "incident"],
+			["maintenance", "scheduled-maintenances", "scheduled_maintenance"],
+		] as const) {
+			const data = await this.#read(this.url(`${endpoint}/${id}.json`), signal, true);
+			if (data === undefined) continue;
+			const result = notice(object(data)[key], kind);
+			if (result.id !== id) throw new Error("Statuspage returned a different notice.");
+			return result;
+		}
+		throw new Error("Statuspage notice unavailable.");
 	}
 }
 

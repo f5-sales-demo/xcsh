@@ -5,7 +5,7 @@ import { VirtualTerminal } from "../../tui/test/virtual-terminal";
 import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-card";
 import { placeTranscriptTooltip, type TranscriptTooltip } from "../src/modes/components/transcript-tooltip";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
-import { bgAnsi, fgAnsi, initTheme, theme } from "../src/modes/theme/theme";
+import { initTheme, theme } from "../src/modes/theme/theme";
 import type { CloudstatusReport } from "../src/services/cloudstatus/briefing";
 import {
 	F5_STATUSPAGE,
@@ -85,7 +85,7 @@ test("loads published 90-day and shorter uptime bands only when the service sect
 			.render(126)
 			.map(line => Bun.stripANSI(line))
 			.join("\n"),
-	).not.toContain("Europe PoPs");
+	).not.toContain("Europe · 0");
 	expect(calls).toEqual([]);
 	expanded.add("cloud:services");
 	card.setExpandedRows(expanded);
@@ -161,7 +161,7 @@ test("shareable transcript disclosure focuses and expands the status section wit
 		.render(70)
 		.map(line => Bun.stripANSI(line))
 		.join("\n");
-	expect(expanded).toContain("Europe PoPs");
+	expect(expanded).toContain("Europe · 0");
 	expect(expanded).not.toContain("DNS service");
 	expect(expanded).toContain("Current Incidents · None reported");
 	expect(card.rowDisclosures.some(control => control.id === "cloud:incidents")).toBe(false);
@@ -237,7 +237,7 @@ test("mouse expands only the selected Cloudstatus group", async () => {
 	}
 });
 
-test("shows short PoP details inline and omits redundant descriptions", async () => {
+test("sorts PoPs by continent, country, and metro under one disclosure", async () => {
 	await initTheme(false, "unicode");
 	const northAmerica: StatusGroup = {
 		id: "northamerica",
@@ -253,14 +253,28 @@ test("shows short PoP details inline and omits redundant descriptions", async ()
 				status: "operational",
 			},
 			{ id: "toronto", name: "Toronto, Canada", description: "Toronto, Canada Edge PoP", status: "operational" },
+			{ id: "ashburn2", name: "Ashburn (b-dc12), VA, United States", description: "", status: "operational" },
+			{ id: "miami", name: "Miami, FL, United States (Network)", description: "", status: "operational" },
 		],
 	};
 	const view: CloudstatusReport = {
 		...report,
-		briefing: { ...report.briefing!, groups: [northAmerica] },
+		briefing: {
+			...report.briefing!,
+			groups: [
+				northAmerica,
+				{
+					...groups[3]!,
+					members: [{ id: "sydney", name: "Sydney, Australia", description: "", status: "operational" }],
+				},
+			],
+		},
 		enrichment: {
 			unmatched: [],
-			matched: { ashburn: { name: "dc12-ash", state: "ONLINE", latitude: 39, longitude: -77 } },
+			matched: {
+				ashburn: { name: "dc12-ash", state: "ONLINE", latitude: 39, longitude: -77 },
+				toronto: { name: "tr2-tor" },
+			},
 		},
 	};
 	const card = new CloudstatusCardComponent(
@@ -276,11 +290,24 @@ test("shows short PoP details inline and omits redundant descriptions", async ()
 			.render(112)
 			.map(line => Bun.stripANSI(line))
 			.join("\n");
-	const initial = lines();
-	expect(initial).toContain("Toronto, Canada");
+	const collapsed = lines();
+	expect(collapsed).toContain("PoPs · 5");
+	expect(collapsed).not.toContain("Toronto");
+	expect(card.rowDisclosures.some(control => control.id === "cloud:pops")).toBe(true);
+	expanded.add("cloud:pops");
+	card.setExpandedRows(expanded);
+	const initial = lines().replace(/ {2,}\[✓\]$/gm, "");
+	expect(initial).toContain("    North America · 4\n      Canada\n        Toronto (tr2-tor)");
+	expect(initial).toContain("      United States\n        Ashburn, VA\n          dc12-ash");
+	expect(initial).toContain("            39, -77 · Site state ONLINE\n          b-dc12");
+	expect(card.render(112).find(line => line.includes("Miami, FL (Network)"))).toContain(
+		theme.fg("muted", "Miami, FL (Network)"),
+	);
+	expect(initial).toMatch(/^ {4}Oceania · 1/m);
+	expect(initial).toContain("      Australia\n        Sydney");
+	expect(initial.indexOf("North America")).toBeLessThan(initial.indexOf("Oceania"));
 	expect(initial).not.toContain("Status · Operational");
 	expect(initial).not.toContain("Toronto, Canada Edge PoP");
-	expect(initial).toContain("dc12-ash · 39, -77 · Site state ONLINE");
 	expect(card.rowDisclosures.some(control => control.id === "cloud:component:toronto")).toBe(false);
 	expect(card.rowDisclosures.some(control => control.id === "cloud:component:ashburn")).toBe(false);
 	expect(card.rowDisclosures.some(control => control.id === "cloud:group:northamerica")).toBe(false);
@@ -367,11 +394,12 @@ test("shows simple notice timing without a second disclosure and keeps unique ev
 	expect(narrow.some(line => line.includes("2026-12-27 08:00 → 10:00 UTC · 1 affected"))).toBe(true);
 });
 
-test("uptime day inspection supports keyboard browsing and leaves links to the terminal", async () => {
+test("uptime day inspection supports keyboard browsing and opens related notices in the sidebar", async () => {
 	await initTheme(false, "unicode");
 	const terminal = new VirtualTerminal(118, 32);
 	const ui = new TUI(terminal);
 	const opened: string[] = [];
+	const related: string[] = [];
 	const viewport = new TranscriptViewport(
 		() => "days",
 		() => "Ctrl+O",
@@ -380,6 +408,7 @@ test("uptime day inspection supports keyboard browsing and leaves links to the t
 			copy: async () => ({ ok: true, delivery: "copied" }),
 			requestRender: () => ui.requestRender(),
 			openLink: href => opened.push(href),
+			openStatusNotice: notice => related.push(notice.id),
 		},
 	);
 	const client = new StatuspageClient(undefined, { fetch: async () => Response.json(response) });
@@ -449,6 +478,7 @@ test("uptime day inspection supports keyboard browsing and leaves links to the t
 		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;${linkCol + 1};${linkRow + 1}${suffix}`);
 		await snapshot();
 		expect(opened).toEqual([]);
+		expect(related).toEqual(["incident123"]);
 		terminal.sendInput(`\x1b[<35;1;${chart + 1}M`);
 		expect((await snapshot()).join("\n")).not.toContain("Partial outage");
 		for (const suffix of ["M", "m"]) terminal.sendInput(`\x1b[<0;${day!.start + 1};${chart + 1}${suffix}`);
@@ -476,16 +506,17 @@ test("uptime day inspection supports keyboard browsing and leaves links to the t
 	}
 });
 
-test("styles the uptime popover like Statuspage and links every wrapped title line", async () => {
-	await initTheme(false, "unicode");
-	const href = `${F5_STATUSPAGE}/incidents/incident123`;
+test("uses the active theme and makes every wrapped notice title line selectable", async () => {
+	await initTheme(false, "unicode", undefined, undefined, undefined, "dark");
+	const title = "F5 Distributed Cloud: Holiday maintenance pause for all production services";
+	const notice = { id: "incident123", title };
 	const day: TranscriptTooltip = {
 		style: "uptime-day",
 		lines: [
 			{ text: "23 Nov 2026", heading: true },
 			{ text: "No downtime recorded on this day." },
-			{ text: "RELATED", tone: "muted" },
-			{ text: "F5 Distributed Cloud: Holiday maintenance pause", href },
+			{ text: "RELATED", tone: "muted", spaceBefore: true },
+			{ text: title, notice },
 		],
 	};
 	const popup = placeTranscriptTooltip(day, { row: 2, start: 62, end: 63 }, 120, 22)!;
@@ -493,33 +524,31 @@ test("styles the uptime popover like Statuspage and links every wrapped title li
 	expect(popup.top).toBe(4);
 	expect(popup.pointer).toMatchObject({ row: 3, col: 62 });
 	expect(popup.pointer?.text).toContain("▲");
-	expect(plain.map(line => visibleWidth(line))).toEqual(Array(10).fill(52));
+	expect(plain.map(line => visibleWidth(line))).toEqual(Array(8).fill(52));
 	expect(plain.slice(1, -1).map(line => line.slice(1, -1).trim())).toEqual([
 		"23 Nov 2026",
-		"",
 		"No downtime recorded on this day.",
 		"",
 		"RELATED",
-		"",
-		"F5 Distributed Cloud: Holiday maintenance",
-		"pause",
+		"F5 Distributed Cloud: Holiday maintenance pause",
+		"for all production services",
 	]);
-	const mode = theme.getColorMode();
-	expect(popup.lines[1]).toContain(bgAnsi("#ffffff", mode));
-	expect(popup.lines[1]).toContain(fgAnsi("#0f1e57", mode));
-	expect(popup.lines[5]).toContain(fgAnsi("#a0a7c2", mode));
-	expect(popup.lines[7]).not.toContain("\x1b[4m");
-	expect(popup.lines[7]).toContain(`\x1b]8;;${href}\x07`);
-	expect(popup.lines[8]).toContain(`\x1b]8;;${href}\x07`);
+	expect(popup.lines[4]).toContain(theme.fg("muted", "RELATED"));
+	expect(popup.lines[5]).toContain(theme.fg("mdLink", "F5 Distributed Cloud: Holiday maintenance pause"));
+	expect(popup.lines[5]).not.toContain("\x1b]8;");
+	expect(popup.notices).toEqual([
+		{ row: 9, start: popup.left + 2, end: popup.left + 49, notice },
+		{ row: 10, start: popup.left + 2, end: popup.left + 29, notice },
+	]);
 	const previousLevel = chalk.level;
 	chalk.level = 1;
 	try {
 		const hovered = placeTranscriptTooltip(day, { row: 2, start: 62, end: 63 }, 120, 22, {
-			row: 12,
-			col: popup.left + 5,
+			row: 10,
+			col: popup.left + 2,
 		})!;
-		expect(hovered.lines[7]).toContain("\x1b[4m");
-		expect(hovered.lines[8]).toContain("\x1b[4m");
+		expect(hovered.lines[5]).toContain("\x1b[4m");
+		expect(hovered.lines[6]).toContain("\x1b[4m");
 	} finally {
 		chalk.level = previousLevel;
 	}

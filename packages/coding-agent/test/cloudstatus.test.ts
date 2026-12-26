@@ -119,7 +119,7 @@ test("reports public status before tenant metadata and discards a late result af
 			return Response.json(summary);
 		},
 	});
-	const result = collectCloudstatus(client, "briefing", "", {
+	const result = collectCloudstatus(client, "uptime", "", {
 		snapshot,
 		settings,
 		readSites: () => {

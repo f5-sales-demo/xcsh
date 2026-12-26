@@ -33,6 +33,7 @@ import {
 } from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
+import { StatuspageClient } from "../services/cloudstatus/statuspage";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
 import type { TenantContextSelection } from "../services/tenant-session";
 import { ContextService, type TokenValidationResult } from "../services/xcsh-context";
@@ -53,6 +54,7 @@ import { ArtifactReader } from "./components/artifact-reader";
 import type { AssistantMessageComponent } from "./components/assistant-message";
 import { backgroundJobsLine } from "./components/background-jobs";
 import type { BashExecutionComponent } from "./components/bash-execution";
+import { statusNoticeDocument } from "./components/cloudstatus-card";
 import type { ContextProfileList } from "./components/context-profile-list";
 import { CustomEditor } from "./components/custom-editor";
 import type { GutterBlock } from "./components/gutter-block";
@@ -269,6 +271,12 @@ export class InteractiveMode implements InteractiveModeContext {
 				copy: copyToClipboardWithDelivery,
 				openLink: url => {
 					this.#artifactReader.open(url);
+				},
+				openStatusNotice: ({ id, title }) => {
+					const label = title.replace(/^F5 Distributed Cloud(?::|\s+[–—-])\s*/i, "");
+					this.#artifactReader.openMarkdown(`cloudstatus:${id}`, label, async signal =>
+						statusNoticeDocument(await new StatuspageClient().relatedNotice(id, signal)),
+					);
 				},
 				requestRender: () => this.ui.requestRender(),
 			},

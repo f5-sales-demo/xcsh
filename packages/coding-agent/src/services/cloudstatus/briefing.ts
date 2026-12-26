@@ -56,7 +56,7 @@ export async function collectCloudstatus(
 	const f5 = isF5Statuspage(client);
 	const wantsSummary = operation !== "history";
 	const wantsHistory = operation === "history" || operation === "search";
-	const wantsSites = wantsSummary && ["status", "briefing", "components", "search"].includes(operation);
+	const wantsSites = wantsSummary && ["status", "briefing", "components", "search", "uptime"].includes(operation);
 	const currentContext = () => isUnchangedConsoleExecution(options.settings, options.snapshot);
 	const enrichment =
 		f5 && wantsSites && currentContext()
