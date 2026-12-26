@@ -457,7 +457,7 @@ export class Editor implements Component, Focusable {
 	}
 
 	// Custom top border (for status line integration)
-	#topBorderContent?: EditorTopBorder;
+	#topBorderContent?: EditorTopBorder | ((availableWidth: number) => EditorTopBorder);
 	#borderVisible = true;
 
 	constructor(theme: EditorTheme) {
@@ -472,9 +472,10 @@ export class Editor implements Component, Focusable {
 
 	/**
 	 * Set custom content for the top border (e.g., status line).
+	 * A function receives the available width in the current layout.
 	 * Pass undefined to use the default plain border.
 	 */
-	setTopBorder(content: EditorTopBorder | undefined): void {
+	setTopBorder(content: EditorTopBorder | ((availableWidth: number) => EditorTopBorder) | undefined): void {
 		this.#topBorderContent = content;
 	}
 
@@ -830,7 +831,10 @@ export class Editor implements Component, Focusable {
 
 		if (borderVisible) {
 			if (this.#topBorderContent) {
-				const { content, width: statusWidth } = this.#topBorderContent;
+				const { content, width: statusWidth } =
+					typeof this.#topBorderContent === "function"
+						? this.#topBorderContent(topFillWidth)
+						: this.#topBorderContent;
 				if (statusWidth <= topFillWidth) {
 					// Status fits - add fill after it
 					const fillWidth = topFillWidth - statusWidth;

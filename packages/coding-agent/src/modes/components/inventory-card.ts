@@ -2,6 +2,7 @@ import {
 	type Component,
 	type PaintedTableRows,
 	renderTable,
+	sliceByColumn,
 	type TableTheme,
 	visibleWidth,
 	wrapTextWithAnsi,
@@ -251,8 +252,6 @@ export class InventoryCardComponent implements Component {
 				const text = value(tableCell(card.rows[rowIndex], column) ?? "");
 				const disclosure = disclosures[tableRow];
 				if (index === nameColumn && disclosure) return theme.fg("accent", disclosure.marker) + " " + text;
-				if (actions[tableRow]?.column === column.id)
-					return `${consoleLinkForeground()}\x1b[4m${text}\x1b[24m\x1b[39m`;
 				return column.timestamp ? text.split(", ").map(formatTableTimestamp).join(", ") : text;
 			}),
 		);
@@ -281,27 +280,26 @@ export class InventoryCardComponent implements Component {
 		if (!painted) return;
 
 		const registered = new Set<number>();
-		const registeredActions = new Set<number>();
 		for (const [line, cells] of painted) {
 			for (const cell of cells) {
 				const row = cell.row - 1;
 				const action = actions[row];
-				if (
-					!action ||
-					action.column !== columns[cell.column]?.id ||
-					!cell.text.trim() ||
-					registeredActions.has(row)
-				)
-					continue;
+				const label = cell.text.trimEnd();
+				if (!action || action.column !== columns[cell.column]?.id || !label) continue;
+				const outputRow = tableStart + line;
+				const end = cell.start + visibleWidth(label);
+				const rendered = lines[outputRow]!;
+				const before = sliceByColumn(rendered, 0, cell.start, true);
+				const after = sliceByColumn(rendered, end, width - end, true);
+				lines[outputRow] = `${before}${consoleLinkForeground()}\x1b[4m${label}\x1b[24m\x1b[39m${after}`;
 				this.rowActions.push({
 					id: `inventory-action:${card.id}:${rows[row]}`,
-					row: tableStart + line,
+					row: outputRow,
 					start: cell.start,
-					end: cell.start + visibleWidth(cell.text),
+					end,
 					label: action.label,
 					open: action.open,
 				});
-				registeredActions.add(row);
 			}
 			const name = cells.find(cell => cell.column === nameColumn);
 			const row = (name?.row ?? 0) - 1;

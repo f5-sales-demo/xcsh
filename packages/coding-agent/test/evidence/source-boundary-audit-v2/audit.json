@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "65b87a6e6f38ecc5b86bcc22f67a8014d1cc2e50",
-  "fingerprint": "fd9bc6dc5058e08d0fb94eaeec0e79b0380cd5bec1c8ebd4c4c902c746c85bd4",
+  "revision": "cb18995f3905ca71ab578c4418d0429982d49f49",
+  "fingerprint": "e2db8c5ce4f2668139ac588c08e9c69969bd22c7b5935899e973fc3cec38c0b5",
   "counts": {
     "total": 292,
     "components": 130,
@@ -64,6 +64,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -567,6 +568,7 @@
         "packages/coding-agent/test/internal-urls/terraform-put-operation.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
         "packages/coding-agent/test/linux-self-update.test.ts",
         "packages/coding-agent/test/litellm-audit.test.ts",
@@ -1319,6 +1321,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -3852,6 +3855,7 @@
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/login-cli.test.ts",
         "packages/coding-agent/test/login-prompt-input.test.ts",
@@ -4186,6 +4190,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -4547,7 +4552,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "001c218aea4d0b1f69e82b9b06955dfb1d2fb6cc4aa8867b8d2716f86a6973a1",
+      "sha256": "baad318262b30a64a1d61a560d8ed4b294a8d0d1a3bb9fe94fc3e3d29767b6f3",
       "exports": [
         "ArtifactReader",
         "resolveArtifactDesktop"
@@ -5157,6 +5162,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -6054,6 +6060,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -6350,7 +6357,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "6219f2ffffa684b24b70fd07ceaf481427c8ae86620e9473b4d2087c6d59b147",
+      "sha256": "97f78bbbf9121a24ccac7ce99c239e890a0bed7644af79d32d4c917b8706c528",
       "exports": [
         "InventoryCardComponent",
         "inventoryDetails"
@@ -6361,7 +6368,8 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/console-inventory.test.ts",
-        "packages/coding-agent/test/http-load-balancer-inventory.test.ts"
+        "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/inventory-card.ts is individually classified as read-only-renderer in the core domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -6787,6 +6795,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -8114,7 +8123,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "reports",
-      "sha256": "196c9bde0a3fc1f9ef4b40a62f8de506c6423035ac519c1dd6424a2c3b5e304f",
+      "sha256": "cb5248d3dad04f2b80518705beb2d9beed1a9f3dcb2f506236fca68087595167",
       "exports": [
         "StatusLineComponent",
         "StatusLineSegmentOptions",
@@ -8156,7 +8165,8 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/modes/components/status-line/context-gradient.test.ts"
+        "packages/coding-agent/test/modes/components/status-line/context-gradient.test.ts",
+        "packages/coding-agent/test/status-line-chord-indicator.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/status-line/context-gradient.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -8198,7 +8208,8 @@
       "interactionSignals": [],
       "persistenceSignals": [],
       "testCandidates": [
-        "packages/coding-agent/test/modes/components/status-line/hex-ansi.test.ts"
+        "packages/coding-agent/test/modes/components/status-line/hex-ansi.test.ts",
+        "packages/coding-agent/test/status-line-chord-indicator.test.ts"
       ],
       "classification": "packages/coding-agent/src/modes/components/status-line/hex-ansi.ts is individually classified as read-only-renderer in the reports domain; persistence authority remains at its reviewed caller, explicit tool boundary, or protocol contract."
     },
@@ -8220,6 +8231,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -8518,7 +8530,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "reports",
-      "sha256": "bb3fbd0c4611a14c0dcbd5a1d95323b475014a08c34ba4f339b14ac6f424fadd",
+      "sha256": "046de6973ead9cd4c6d142c5e62008df7dc03fc79d5f7c3267fbd6bb80b37ed5",
       "exports": [
         "ALL_SEGMENT_IDS",
         "SEGMENTS",
@@ -8592,7 +8604,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "reports",
-      "sha256": "2992e6e32c0de064552eb9754013a7c5f2cb8453cf09524b772fabf27d957a38",
+      "sha256": "48de009da092797e620444462de3af10234e2f4d8014af8927b2e2c4035ebb84",
       "exports": [
         "PresetDef",
         "RGB",
@@ -9031,7 +9043,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "f5eb2b05d831393994cb96eefeed1e8a93748e41969f9968aca89dc929d9b4ec",
+      "sha256": "c9e846cb65d360cd3f4bcd3aedd780cb7245f35f20eef3067aa13e671a4f448a",
       "exports": [
         "TranscriptViewport"
       ],
@@ -9044,6 +9056,7 @@
       "testCandidates": [
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/tenant-quota-transcript.test.ts",
         "packages/coding-agent/test/transcript-image-scroll.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts"
@@ -9858,6 +9871,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -10197,7 +10211,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "d260ad7d53fcdd00989edb3d71ec60255f62fc8547fb0dd894057053844210ef",
+      "sha256": "8b22799092768a19901f5f7b64accf5a6636a3c63cedd6333a2ab039a10d6ae5",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -10522,6 +10536,7 @@
         "packages/coding-agent/test/internal-urls/console-links.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/marketplace/cache.test.ts",
         "packages/coding-agent/test/marketplace/discovery.test.ts",
@@ -10652,6 +10667,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -11079,6 +11095,7 @@
         "packages/coding-agent/test/interactive-mode-plan-review.test.ts",
         "packages/coding-agent/test/interactive-mode-status-line-resize.test.ts",
         "packages/coding-agent/test/interactive-mode-status.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/markdown-component-fidelity.test.ts",
@@ -12494,6 +12511,7 @@
         "packages/coding-agent/test/internal-urls/console-links.test.ts",
         "packages/coding-agent/test/internal-urls/console-local-routing.test.ts",
         "packages/coding-agent/test/internal-urls/documentation-resolve.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/login-model.test.ts",
         "packages/coding-agent/test/model-selector-provider-tabs.test.ts",
         "packages/coding-agent/test/model-selector-registry-integration.test.ts",
@@ -12939,6 +12957,7 @@
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/login-cli.test.ts",
         "packages/coding-agent/test/login-prompt-input.test.ts",
@@ -13859,6 +13878,7 @@
         "packages/coding-agent/test/internal-urls/terraform-documentation.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/kiro-startup.test.ts",
         "packages/coding-agent/test/litellm-audit.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
@@ -14485,6 +14505,7 @@
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/keybindings-display.test.ts",
         "packages/coding-agent/test/kiro-startup.test.ts",
         "packages/coding-agent/test/linux-self-update.test.ts",
@@ -15556,6 +15577,7 @@
         "packages/coding-agent/test/agent-dashboard.test.ts",
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/agent-session-role-thinking.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/backup.test.ts",
         "packages/coding-agent/test/bash-result-preview.test.ts",
         "packages/coding-agent/test/boxed-gutter-integration.test.ts",
@@ -16857,6 +16879,7 @@
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/login-cli.test.ts",
         "packages/coding-agent/test/login-prompt-input.test.ts",
@@ -17185,6 +17208,7 @@
         "packages/coding-agent/test/internal-urls/terraform-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/uat-knowledge-rules.test.ts",
         "packages/coding-agent/test/internal-urls/xcsh-protocol.active-model.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
         "packages/coding-agent/test/login-cli.test.ts",
         "packages/coding-agent/test/login-prompt-input.test.ts",
@@ -17692,7 +17716,7 @@
       "kind": "component",
       "ownership": "shared-rendering-primitive",
       "domain": "shared-components",
-      "sha256": "cce6b02296dd7980d234fd7615811eda61706cbabd89f977300930992fc840f2",
+      "sha256": "0793e3d7151a9d9076244bb3794a0d69342f6c8c91fa59ffd703e7c49acff3e1",
       "exports": [
         "Editor",
         "EditorElement",
@@ -20085,6 +20109,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",
@@ -20673,6 +20698,7 @@
       "persistenceSignals": [],
       "testCandidates": [
         "packages/coding-agent/test/agent-dashboard.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/console-inventory.test.ts",
         "packages/coding-agent/test/core/apply-patch-regression.test.ts",
         "packages/coding-agent/test/debug/log-viewer.test.ts",
@@ -20680,6 +20706,7 @@
         "packages/coding-agent/test/extension-dashboard.test.ts",
         "packages/coding-agent/test/hook-selector-overflow.test.ts",
         "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/model-family-selector.test.ts",
         "packages/coding-agent/test/modes/components/session-selector-mouse.test.ts",
         "packages/coding-agent/test/modes/components/tree-selector-navigation.test.ts",
@@ -21121,6 +21148,7 @@
         "file-write"
       ],
       "testCandidates": [
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-dashboard-dialog.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
@@ -21171,6 +21199,7 @@
         "packages/coding-agent/test/internal-urls/build-info-runtime.test.ts",
         "packages/coding-agent/test/internal-urls/documentation-resolve.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",
+        "packages/coding-agent/test/inventory-row-action.test.ts",
         "packages/coding-agent/test/keybindings-escape-components.test.ts",
         "packages/coding-agent/test/keybindings-migration.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
@@ -21407,6 +21436,7 @@
         "packages/coding-agent/test/agent-session-terraform-preflight.test.ts",
         "packages/coding-agent/test/agent-session-turn-phase.test.ts",
         "packages/coding-agent/test/agent-session-user-shortcut-hooks.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/auth-storage-minimax-login.test.ts",
         "packages/coding-agent/test/auth-storage-rotation.test.ts",
@@ -21745,6 +21775,7 @@
         "packages/coding-agent/test/agent-session-resolve-reminder.test.ts",
         "packages/coding-agent/test/anthropic-native-compaction.test.ts",
         "packages/coding-agent/test/api-qmd-case-routes.test.ts",
+        "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/artifact-sidebar-pty.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
         "packages/coding-agent/test/autoresearch-tools.test.ts",

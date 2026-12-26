@@ -179,7 +179,7 @@ export class TranscriptViewport extends DisposableContainer {
 					});
 				}
 				for (const action of inventory?.rowActions ?? []) {
-					rendered.actions.set(action.id, {
+					rendered.actions.set(`${action.id}:${action.row}`, {
 						id: action.id,
 						row: start + action.row,
 						start: offset + action.start,
@@ -492,7 +492,11 @@ export class TranscriptViewport extends DisposableContainer {
 		}
 		const hovered = [...this.#painted]
 			.flatMap(([row, controls]) => controls.map(control => ({ row, control })))
-			.find(({ control }) => control.id === (this.#keyboardLink ?? this.#hover));
+			.find(
+				({ row, control }) =>
+					control.id === (this.#keyboardLink ?? this.#hover) &&
+					(this.#keyboardLink !== undefined || this.#hoverPoint?.row === row),
+			);
 		if (hovered && hovered.control.id !== RETURN && !this.#selection.hasMouseCapture) {
 			const { row, control } = hovered;
 			painted = painted.slice();
@@ -578,9 +582,13 @@ export class TranscriptViewport extends DisposableContainer {
 	}
 
 	focusLink(backward = false): boolean {
-		const links = [...this.#painted.entries()]
-			.sort(([a], [b]) => a - b)
-			.flatMap(([, controls]) => controls.filter(control => control.destination));
+		const byId = new Map<string, Control>();
+		for (const [, controls] of [...this.#painted].sort(([a], [b]) => a - b)) {
+			for (const control of controls) {
+				if (control.destination && !byId.has(control.id)) byId.set(control.id, control);
+			}
+		}
+		const links = [...byId.values()];
 		if (!links.length) return false;
 		const current = links.findIndex(link => link.id === this.#keyboardLink);
 		const next =
