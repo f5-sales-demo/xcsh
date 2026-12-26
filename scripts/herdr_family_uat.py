@@ -364,10 +364,7 @@ class Pane:
             visible = True
         except RuntimeError:
             visible = False
-        answered = any(
-            expected.casefold() in event.get("answer", "").casefold()
-            for event in rounds
-        )
+        answered = bool(rounds) and desired in rounds[-1].get("answer", "").casefold()
         # Tool preview and input echo can include a marker, so inference cases
         # require it in the terminal assistant round as well.
         journal = "\n".join(
@@ -577,48 +574,69 @@ TIER_LABELS = {
 }
 
 
-def review_family(app: Pane, query: str | None = None) -> dict[str, str]:
-    """Review and commit this session's family through its rendered picker."""
+def rendered_assignments(frame: str) -> dict[str, str]:
+    """Parse the assignment rows the picker offers to save."""
+    return {
+        TIER_LABELS[label]: route
+        for label, route in re.findall(
+            r"\b(Utility|Haiku|Luna|Balanced|Sonnet|Terra|Frontier|Opus|Sol|Plan)"
+            r"(?: · [\w ]+)? · ([\w.-]+/[\w.-]+)",
+            frame,
+        )
+    }
+
+
+def review_family(app: Pane, target: str, *, search: bool = False) -> dict[str, str]:
+    """Save the intended family after any catalog refresh or revised review."""
     app.send("/model")
-    wait_for(
-        lambda: "Search families:" in app.screen("visible"), "model picker", seconds=12
-    )
-    if query:
+
+    def visible() -> str:
+        return app.screen("visible")
+
+    wait_for(lambda: "Search families:" in visible(), "model picker", seconds=12)
+    if search:
+        query = FAMILY_QUERIES[target]
         herdr("pane", "send-text", app.pane, query)
-        wait_for(
-            lambda: query in app.screen("visible"), "target family filter", seconds=8
+        wait_for(lambda: query in visible(), "target family filter", seconds=8)
+    if "Enter: refresh catalog" in visible():
+        herdr("pane", "send-keys", app.pane, "Enter")
+
+    def saved() -> bool:
+        return (
+            "Search families:" not in visible()
+            and "Model family saved." in app.screen()
         )
-        if "refresh catalog" in app.screen("visible"):
-            herdr("pane", "send-keys", app.pane, "Enter")
+
+    for _ in range(2):
         wait_for(
-            lambda: "apply and save" in app.screen("visible"),
+            lambda: "Enter: apply and save" in visible(),
             "target family review",
-            seconds=30,
+            seconds=45,
         )
-    frame = app.screen("visible")
-    assignments: dict[str, str] = {}
-    for label, route in re.findall(
-        r"\b(Utility|Haiku|Luna|Balanced|Sonnet|Terra|Frontier|Opus|Sol|Plan)"
-        r"(?: · [\w ]+)? · ([\w.-]+/[\w.-]+)",
-        frame,
-    ):
-        assignments[TIER_LABELS[label]] = route
-    if (
-        "apply and save" not in frame
-        or not {"utility", "balanced", "frontier"} <= assignments.keys()
-    ):
-        message = "model picker did not render a qualified three-tier review"
-        raise RuntimeError(message)
-    herdr("pane", "send-keys", app.pane, "Enter")
-    wait_for(
-        lambda: (
-            "Model family saved." in app.screen()
-            and "Search families:" not in app.screen("visible")
-        ),
-        "model family save",
-        seconds=30,
-    )
-    return assignments
+        assignments = rendered_assignments(visible())
+        if not {"utility", "balanced", "frontier"} <= assignments.keys() or not all(
+            route.startswith(FAMILIES[target] + "/") for route in assignments.values()
+        ):
+            message = f"model picker did not render a qualified review of {target}"
+            raise RuntimeError(message)
+        herdr("pane", "send-keys", app.pane, "Enter")
+
+        def saved_or_revised(reviewed: dict[str, str] = assignments) -> bool:
+            frame = visible()
+            return saved() or (
+                "Assignments changed." in frame
+                and rendered_assignments(frame) != reviewed
+            )
+
+        wait_for(
+            saved_or_revised,
+            "model family save or revised review",
+            seconds=45,
+        )
+        if saved():
+            return assignments
+    message = "model picker did not save after the revised review"
+    raise RuntimeError(message)
 
 
 PLAN_CASE = (
@@ -643,9 +661,9 @@ def verify_plan(app: Pane, expected: str) -> dict:
 
     wait_for(active, "native plan mode", seconds=12)
     result = app.roundtrip(*PLAN_CASE[:3])
-    result["pass"] = (
-        matches(PLAN_CASE, result) and result["rounds"][0]["model"] == expected
-    )
+    result["pass"] = matches(PLAN_CASE, result) and [
+        (row["model"], row["effort"]) for row in result["rounds"]
+    ] == [(expected, "high")]
     return result
 
 
@@ -660,12 +678,12 @@ FAMILY_QUERIES = {
 
 def switch_family(app: Pane, target: str) -> dict:
     """Confirm model identity and the following live turn after an in-place switch."""
-    assignments = review_family(app, FAMILY_QUERIES[target])
+    assignments = review_family(app, target, search=True)
     identity = app.roundtrip(
         "switched-model", "Which model is active?", "The active model is"
     )
     wait_for(
-        lambda: app.active_model() in assignments.values(),
+        lambda: app.active_model() == assignments["balanced"],
         "switched model rendered",
         seconds=8,
     )
@@ -674,15 +692,11 @@ def switch_family(app: Pane, target: str) -> dict:
         "switched-provider", "What is 19 plus 23? Include the result as digits.", "42"
     )
     passed = (
-        identity["visible"]
-        and not identity["rounds"]
-        and not identity["payloads"]
-        and identity["activeModel"] in assignments.values()
-        and not identity["privateLeak"]
-        and next_turn["visible"]
-        and next_turn["answer"]
-        and not next_turn["privateLeak"]
-        and [row["model"] for row in next_turn["rounds"]] == [assignments["balanced"]]
+        matches(("switched-model", None, None, "model", None), identity)
+        and identity["activeModel"] == assignments["balanced"]
+        and matches(("switched-provider", None, None, None, None), next_turn)
+        and len(next_turn["rounds"]) == 1
+        and next_turn["rounds"][0]["model"] in assignments.values()
     )
     return {
         "case": "family-switch",
@@ -726,7 +740,7 @@ def run_family(  # pylint: disable=too-many-locals
                 "selected model editor",
                 seconds=35,
             )
-            assignments = review_family(app) if not selected else {}
+            assignments = review_family(app, family) if not selected else {}
             report["assignments"] = assignments
             for case in CASES:
                 if selected and case[0] not in selected:
@@ -734,6 +748,10 @@ def run_family(  # pylint: disable=too-many-locals
                 try:
                     result = app.roundtrip(*case[:3])
                     result["pass"] = matches(case, result)
+                    if assignments and case[0] == "exact-model":
+                        result["pass"] &= (
+                            result["activeModel"] == assignments["balanced"]
+                        )
                     if assignments and result["rounds"]:
                         result["pass"] &= all(
                             row["model"] == assignments["balanced"]
