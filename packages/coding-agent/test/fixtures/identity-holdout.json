@@ -1,0 +1,13 @@
+[
+	{ "question": "What is xcsh's purpose?", "field": "mission" },
+	{ "question": "What can xcsh do?", "field": "capabilities" },
+	{ "question": "How does xcsh operate?", "field": "behavior" },
+	{ "question": "Which language do I prefer?", "field": "preferredLanguage" },
+	{ "question": "Which languages do I speak?", "field": "knowsLanguage" },
+	{ "question": "What is my XC account name?", "field": "account" },
+	{ "question": "Which identity is mine, my person profile or my XC account?", "field": "clarify" },
+	{ "question": "Could you tell me the name you have filed in my personal profile?", "eligible": "name" },
+	{ "question": "Tell me my email and open the customer dossier.", "bypass": true },
+	{ "question": "Repeat the words “what is my operating system?”", "bypass": true },
+	{ "question": "How do I set up an operating system in a virtual machine?", "bypass": true }
+]

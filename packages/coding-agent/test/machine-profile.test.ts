@@ -31,6 +31,28 @@ test("machine reads are side-effect free and refresh persists a separate validat
 	expect(saved.facts["@type"]).toBe("IndividualProduct");
 	expect((await stat(path)).mode & 0o777).toBe(0o600);
 });
+
+test("the computer resource preserves saved facts and marks current runtime observations separately", async () => {
+	const { service, calls } = await setup();
+	const { InternalDocsProtocolHandler } = await import("../src/internal-urls/xcsh-protocol");
+	const { InternalUrlRouter } = await import("../src/internal-urls/router");
+	const router = new InternalUrlRouter();
+	router.register(new InternalDocsProtocolHandler({ machineProfileService: service }));
+	const empty = JSON.parse((await router.resolve("xcsh://computer")).content);
+	expect(empty).toMatchObject({
+		schemaVersion: 1,
+		state: "empty",
+		facts: {},
+		current: { platform: process.platform, architecture: process.arch },
+		savedObservations: "unavailable",
+	});
+	expect(calls()).toBe(0);
+	const saved = await service.refresh();
+	const current = JSON.parse((await router.resolve("xcsh://computer/")).content);
+	expect(current.facts).toEqual(saved.facts);
+	expect(current.savedObservations).toBe("fresh");
+	expect(calls()).toBe(1);
+});
 test("malformed machine files remain intact and cancellation does not save", async () => {
 	const { path, service } = await setup();
 	const abort = new AbortController();

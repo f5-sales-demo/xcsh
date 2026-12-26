@@ -2,6 +2,7 @@ import type { ContextLoadingMode, ContextProfile, ProviderCallProfile } from "..
 
 export type ContextScenarioId =
 	| "pong"
+	| "local-identity"
 	| "repo-read"
 	| "deferred-calculator"
 	| "plugin-catalog"
@@ -18,6 +19,7 @@ export interface ContextBenchmarkSample {
 	contractPassed: boolean;
 	durationMs: number;
 	ttftMs?: number;
+	timeToFirstToolMs?: number;
 	turns: number;
 	toolCalls: number;
 	discoveryCalls: number;
@@ -38,6 +40,11 @@ export interface ContextBenchmarkSummary {
 	medianWindowPercentage?: number;
 	medianDurationMs: number;
 	medianTtftMs?: number;
+	p95TtftMs?: number;
+	p95DurationMs?: number;
+	medianTimeToFirstToolMs?: number;
+	medianFirstRequestBytes?: number;
+	medianTurnRequestBytes?: number;
 }
 
 export interface ContextBenchmarkReport {
@@ -53,6 +60,10 @@ function median(values: number[]): number | undefined {
 	const sorted = [...values].sort((a, b) => a - b);
 	const middle = Math.floor(sorted.length / 2);
 	return sorted.length % 2 === 0 ? ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2 : sorted[middle];
+}
+
+function p95(values: number[]): number | undefined {
+	return [...values].sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1];
 }
 
 export function summarizeContextBenchmarks(samples: ContextBenchmarkSample[]): ContextBenchmarkSummary[] {
@@ -76,6 +87,13 @@ export function summarizeContextBenchmarks(samples: ContextBenchmarkSample[]): C
 			medianWindowPercentage: median(calls.flatMap(call => call.windowPercentage ?? [])),
 			medianDurationMs: median(group.map(sample => sample.durationMs)) ?? 0,
 			medianTtftMs: median(group.flatMap(sample => sample.ttftMs ?? [])),
+			p95TtftMs: p95(group.flatMap(sample => sample.ttftMs ?? [])),
+			p95DurationMs: p95(group.map(sample => sample.durationMs)),
+			medianTimeToFirstToolMs: median(group.flatMap(sample => sample.timeToFirstToolMs ?? [])),
+			medianFirstRequestBytes: median(group.flatMap(sample => sample.providerCalls[0]?.payloadBytes ?? [])),
+			medianTurnRequestBytes: median(
+				group.map(sample => sample.providerCalls.reduce((bytes, call) => bytes + call.payloadBytes, 0)),
+			),
 		};
 	});
 }
@@ -96,6 +114,7 @@ export function sanitizeContextBenchmarkReport(report: ContextBenchmarkReport): 
 			contractPassed: sample.contractPassed,
 			durationMs: sample.durationMs,
 			ttftMs: sample.ttftMs,
+			timeToFirstToolMs: sample.timeToFirstToolMs,
 			turns: sample.turns,
 			toolCalls: sample.toolCalls,
 			discoveryCalls: sample.discoveryCalls,

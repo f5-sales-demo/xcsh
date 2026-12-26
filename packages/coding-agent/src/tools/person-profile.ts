@@ -140,9 +140,8 @@ export class PersonProfileTool implements AgentTool<typeof schema> {
 				);
 				break;
 		}
-		return {
-			content: [{ type: "text", text: JSON.stringify(result) }],
-			details: { schemaVersion: result.schemaVersion, revision: result.revision, state: result.state },
-		};
+		const { schemaVersion, revision, state } = result;
+		const details = { schemaVersion, revision, state };
+		return { content: [{ type: "text", text: JSON.stringify(details) }], details };
 	}
 }

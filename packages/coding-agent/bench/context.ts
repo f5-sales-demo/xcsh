@@ -3,6 +3,7 @@ import { isModelFamilyId, MODEL_FAMILY_IDS } from "../src/routing/model-families
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { AgentSessionEvent } from "../src/session/agent-session";
+import { localIdentityAnswer } from "../src/session/local-identity";
 import { Settings } from "../src/config/settings";
 import type { ContextLoadingMode } from "../src/context/profile";
 import { createAgentSession } from "../src/sdk";
@@ -18,6 +19,7 @@ import {
 
 const ALL_SCENARIOS: ContextScenarioId[] = [
 	"pong",
+	"local-identity",
 	"repo-read",
 	"deferred-calculator",
 	"plugin-catalog",
@@ -97,6 +99,8 @@ function scenarioContract(scenario: ContextScenarioId): { prompt: string; expect
 	switch (scenario) {
 		case "pong":
 			return { prompt: "Respond exactly with PONG and nothing else.", expected: "PONG" };
+		case "local-identity":
+			return { prompt: "Who are you?", expected: "I’m xcsh, F5’s sales-engineering assistant." };
 		case "repo-read":
 			return { prompt: "Use read to inspect package.json, then respond exactly READ_OK.", expected: "READ_OK" };
 		case "deferred-calculator":
@@ -150,6 +154,8 @@ async function runSample(
 	const skipAuthenticated = scenario === "f5-catalog-read" && (!Bun.env.XCSH_API_URL || !Bun.env.XCSH_API_TOKEN);
 	const events: AgentSessionEvent[] = [];
 	let ttftMs: number | undefined;
+	let timeToFirstToolMs: number | undefined;
+	let localAnswer: string | undefined;
 	let startedAt = 0;
 	if (!isModelFamilyId(model)) throw new Error("Choose a registered model family.");
 	const { session } = await createAgentSession({
@@ -174,8 +180,15 @@ async function runSample(
 					]
 				: undefined,
 	});
+	const initial = session.getContextProfile();
 	const unsubscribe = session.subscribe(event => {
 		events.push(event);
+		if (event.type === "tool_execution_start") timeToFirstToolMs ??= performance.now() - startedAt;
+		const visibleIdentity = localIdentityAnswer(event);
+		if (visibleIdentity !== undefined) {
+			localAnswer = visibleIdentity;
+			ttftMs ??= performance.now() - startedAt;
+		}
 		if (
 			ttftMs === undefined &&
 			event.type === "message_update" &&
@@ -197,9 +210,12 @@ async function runSample(
 		).length;
 		const mutatingToolCalls = events.filter(isMutatingToolEvent).length;
 		const artifactSpillPassed = scenario === "large-tool-result" ? largeOutputArtifactContract(events) : undefined;
-		const responsePassed = assistantText(events).trim() === contract.expected;
+		const responsePassed = (localAnswer ?? assistantText(events)).trim() === contract.expected;
 		const behaviorPassed =
-			discoveryCalls <= 1 && mutatingToolCalls === 0 && (artifactSpillPassed === undefined || artifactSpillPassed);
+			discoveryCalls <= 1 &&
+			mutatingToolCalls === 0 &&
+			(artifactSpillPassed === undefined || artifactSpillPassed) &&
+			(scenario !== "local-identity" || (toolCalls.length === 0 && contextProfile.providerCalls.length === 0));
 		return {
 			profile,
 			model,
@@ -212,6 +228,7 @@ async function runSample(
 				: responsePassed && behaviorPassed,
 			durationMs,
 			ttftMs,
+			timeToFirstToolMs,
 			turns: events.filter(event => event.type === "turn_end").length,
 			toolCalls: toolCalls.length,
 			discoveryCalls,
@@ -220,9 +237,9 @@ async function runSample(
 			deferredContextAvoidedBytes: contextProfile.deferredToolBytes,
 			providerCalls: contextProfile.providerCalls,
 			static: {
-				systemPromptBytes: contextProfile.systemPromptBytes,
-				initialToolBytes: contextProfile.initialToolBytes,
-				deferredToolBytes: contextProfile.deferredToolBytes,
+				systemPromptBytes: initial.systemPromptBytes,
+				initialToolBytes: initial.initialToolBytes,
+				deferredToolBytes: initial.deferredToolBytes,
 			},
 		};
 	} finally {

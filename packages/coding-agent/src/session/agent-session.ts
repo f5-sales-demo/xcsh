@@ -5739,6 +5739,7 @@ export class AgentSession {
 			const allowed = this.#identityAllowed(subject);
 			this.endAIAssistantCarryover();
 			await this.#runLocalTurn(async () => {
+				const readStarted = performance.now();
 				const answer = allowed
 					? await untilAborted(signal, () =>
 							readIdentity(admitted, resources, async () => {
@@ -5750,6 +5751,13 @@ export class AgentSession {
 							}),
 						)
 					: unavailableIdentity(subject);
+				recordRoutingBenchmark({
+					type: "xcsh_identity_read",
+					subject,
+					field: admitted.field,
+					outcome: answer?.outcome ?? "aborted",
+					elapsedMs: performance.now() - readStarted,
+				});
 				if (!answer || !current() || allowed !== this.#identityAllowed(subject)) return "aborted";
 				let text = answer.text;
 				if (admitted.reason && utility && (answer.platform || answer.value)) {

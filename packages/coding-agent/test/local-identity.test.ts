@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Context, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
+import { type AssistantMessage, type Context, getBundledModel, type Model } from "@f5-sales-demo/pi-ai";
 import { AssistantMessageEventStream } from "@f5-sales-demo/pi-ai/utils/event-stream";
 import { Settings } from "../src/config/settings";
 import { MachineProfileService } from "../src/person-profile/machine-profile";
@@ -19,24 +19,43 @@ import {
 } from "../src/session/local-identity";
 import { convertToLlm } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
+import development from "./fixtures/identity-development.json";
+import holdout from "./fixtures/identity-holdout.json";
 
 const model = getBundledModel("openai", "gpt-4o-mini");
 const privateName = "Synthetic Namefixture";
 const privateEmail = "startup-profile-marker@example.test";
 const origin = "https://identity-fixture.example.test";
 
-function reply(selected: Model, text: string) {
+for (const [cohort, cases] of Object.entries({ development, holdout })) {
+	test(`preserves the frozen ${cohort} identity routing cases`, () => {
+		for (const entry of cases) {
+			const exact = exactIdentityIntent(entry.question)?.field;
+			if ("field" in entry) {
+				expect<string | undefined>(exact).toBe(entry.field);
+			} else {
+				expect(exact).toBeUndefined();
+				const shortlist = identityShortlist(entry.question);
+				if ("eligible" in entry) expect(shortlist).toContain(entry.eligible as (typeof shortlist)[number]);
+				else expect(shortlist).toEqual([]);
+			}
+		}
+	});
+}
+
+function reply(selected: Model, text: string | AssistantMessage["content"]) {
 	const stream = new AssistantMessageEventStream();
+	const stopReason = typeof text === "string" ? "stop" : "toolUse";
 	stream.push({
 		type: "done",
-		reason: "stop",
+		reason: stopReason,
 		message: {
 			role: "assistant",
 			api: selected.api,
 			provider: selected.provider,
 			model: selected.id,
-			content: [{ type: "text", text }],
-			stopReason: "stop",
+			content: typeof text === "string" ? [{ type: "text", text }] : text,
+			stopReason,
 			usage: {
 				input: 0,
 				output: 0,
@@ -224,6 +243,92 @@ test("one classifier request handles a paraphrase and value placeholders are res
 		expect(JSON.stringify(calls)).not.toContain(privateEmail);
 		expect(JSON.stringify(calls[2])).toContain("XCSH_PROFILE_VALUE");
 		expect(JSON.stringify(calls[4])).toContain(process.platform);
+	});
+});
+
+test("shared product answers and saved languages stay local, including provenance and missing fields", async () => {
+	await fixture(async ({ session, person, manager, answers }) => {
+		const stream = spyOn(session.agent, "streamFn");
+		try {
+			await person.update({ preferredLanguage: "Synthetic language" }, 0);
+			await person.observe(
+				[
+					{
+						field: "knowsLanguage",
+						value: ["Observed language"],
+						source: "fixture",
+						kind: "observed",
+						observedAt: "2025-01-01T00:00:00.000Z",
+					},
+				],
+				1,
+			);
+			await session.prompt("What is your mission?");
+			await session.prompt("What can you do?");
+			await session.prompt("How do you work?");
+			await session.prompt("What is my preferred language?");
+			await session.prompt("What languages do I know?");
+			await session.prompt("What is my occupation?");
+			expect(answers).toEqual([
+				expect.stringContaining("sales engineers"),
+				expect.stringContaining("F5 XC"),
+				expect.stringContaining("approval"),
+				"Preferred language: Synthetic language",
+				"Languages: Observed language (observed)",
+				expect.stringContaining("no saved job title"),
+			]);
+			expect(stream).not.toHaveBeenCalled();
+			const journal = await readFile(manager.getSessionFile()!, "utf8");
+			expect(journal).not.toContain("Synthetic language");
+			expect(journal).not.toContain("Observed language");
+		} finally {
+			stream.mockRestore();
+		}
+	});
+});
+
+test("model-facing profile protocol reads and tools return value-free results", async () => {
+	await fixture(async ({ session, person, machine, manager }) => {
+		await person.update({ email: privateEmail }, 0);
+		await machine.refresh();
+		const read = session.getPreparedTool("read")!;
+		for (const [path, secret] of [
+			["xcsh://user", privateEmail],
+			["xcsh://computer/", "Synthetic GPU"],
+		]) {
+			const result = await read.execute("explicit", { path });
+			expect(JSON.stringify(result)).not.toContain(secret);
+			expect(JSON.stringify(result)).toContain("local");
+		}
+		for (const [name, secret] of [
+			["person_profile", privateEmail],
+			["machine_profile", "Synthetic GPU"],
+		]) {
+			const result = await session.getPreparedTool(name)!.execute("explicit", { action: "get" });
+			expect(JSON.stringify(result)).not.toContain(secret);
+			expect(result.details).toHaveProperty("revision", 1);
+		}
+		const schema = await read.execute("schema", { path: "xcsh://user/schema" });
+		expect(JSON.stringify(schema.content)).toContain("preferredLanguage");
+		await expect(read.execute("query", { path: "xcsh://user?refresh=true" })).rejects.toThrow(
+			"Unsupported person profile route",
+		);
+		const contexts: Context[] = [];
+		session.agent.streamFn = (selected, context) => {
+			contexts.push(context);
+			return contexts.length === 1
+				? reply(selected, [
+						{ type: "toolCall", id: "profile-read", name: "read", arguments: { path: "xcsh://user" } },
+					])
+				: reply(selected, "DISPLAY_LOCALLY");
+		};
+		await session.prompt("Use the read tool on xcsh://user.");
+		expect(contexts).toHaveLength(2);
+		expect(JSON.stringify(contexts[1])).toContain("Profile values are available in the local identity display");
+		expect(JSON.stringify(contexts)).not.toContain(privateEmail);
+		const journal = await readFile(manager.getSessionFile()!, "utf8");
+		expect(journal).toContain("Profile values are available in the local identity display");
+		expect(journal).not.toContain(privateEmail);
 	});
 });
 

@@ -84,6 +84,21 @@ export const MachineProfileSchema = Type.Object(
 );
 export const MACHINE_PROFILE_FRESH_MS = 24 * 60 * 60 * 1000;
 export type MachineProfile = Static<typeof MachineProfileSchema>;
+export const MachineProfileResourceSchema = Type.Object(
+	{
+		...MachineProfileSchema.properties,
+		current: Type.Optional(MachineFactsSchema),
+		savedObservations: Type.Optional(
+			Type.Union([Type.Literal("fresh"), Type.Literal("stale"), Type.Literal("unavailable")]),
+		),
+	},
+	{ additionalProperties: false },
+);
+
+export function machineObservationState(collectedAt?: string): "fresh" | "stale" | "unavailable" {
+	if (!collectedAt) return "unavailable";
+	return Date.now() - Date.parse(collectedAt) < MACHINE_PROFILE_FRESH_MS ? "fresh" : "stale";
+}
 function validate(value: unknown): void {
 	if (!Value.Check(MachineProfileSchema, value)) throw new Error("Invalid machine profile storage");
 	if (value.state !== (Object.keys(value.facts).length ? "ready" : "empty"))
