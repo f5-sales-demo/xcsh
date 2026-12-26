@@ -83,7 +83,8 @@ import {
 	type InventoryReceipt,
 	readHttpLoadBalancerInventory,
 } from "../services/http-load-balancer-inventory";
-import { admitTenantQuotaIntent } from "../services/tenant-quotas";
+import { classifyTenantQuotaResponse, QUOTA_CLASSIFIER_PROMPT } from "../services/tenant-quota-intent";
+import { admitTenantQuotaIntent, rememberQuotaIntent, tenantQuotaClassification } from "../services/tenant-quotas";
 import { sameTenantSessionBinding } from "../services/tenant-session-binding";
 import { resolveTenantWorkspacePath } from "../services/tenant-workspace";
 import { XCSHApiError } from "../services/xcsh-api-client";
@@ -519,6 +520,13 @@ export type AgentSessionEvent =
 
 /** Listener function for agent session events */
 export type AgentSessionEventListener = (event: AgentSessionEvent) => unknown;
+
+// Discovery queries can contain quota keys and search limits.
+function isExplicitDeferredToolDiscovery(question: string): boolean {
+	return /^\s*(?:please\s+)?(?:call|use|run|invoke)\s+(?:the\s+)?(?:`?search_tool_bm25|(?:deferred\s+)?tool\s+(?:search|discovery))\b/i.test(
+		question,
+	);
+}
 
 function renderApiCatalogPreflight(result: ApiCatalogPreflightResult): string {
 	const selected =
@@ -4802,9 +4810,13 @@ export class AgentSession {
 		const preserveNativeRead =
 			eligibleForLocalRead &&
 			mayClassifyInventory(scopedReadText, priorHttp?.query) &&
-			this.#prepareNativeRead(scopedReadText);
+			this.#prepareNativeRead(scopedReadText, true);
 		const routeLocally =
-			eligibleForLocalRead && !(preserveNativeRead && (preserveNativeRead.name === "tls_audit" || !scopedInventory));
+			eligibleForLocalRead &&
+			!(
+				preserveNativeRead &&
+				(preserveNativeRead.name === "xcsh_quotas" || preserveNativeRead.name === "tls_audit" || !scopedInventory)
+			);
 		const direct = routeLocally ? consoleInventoryIntent(scopedReadText, priorCard) : undefined;
 		const localHttp =
 			routeLocally && !direct
@@ -6725,7 +6737,25 @@ export class AgentSession {
 				evidenceOnly && humanQuestion && execution && !tlsReviewRequested
 					? this.#prepareHolmesPortRecap(humanQuestion, branch, execution)
 					: undefined;
-			const nativeQuestion = humanQuestion && !evidenceOnly && !tlsReviewRequested ? humanQuestion : undefined;
+			const nativeQuestion =
+				humanQuestion && !evidenceOnly && !tlsReviewRequested && !isExplicitDeferredToolDiscovery(humanQuestion)
+					? humanQuestion
+					: undefined;
+			if (
+				nativeQuestion &&
+				message.role === "user" &&
+				!options?.beforeAdmission &&
+				(!this.getPreparedTool("xcsh_quotas") || !this.getActiveToolNames().includes("xcsh_quotas")) &&
+				admitTenantQuotaIntent(captureContextExecution(this.settings), this.sessionManager, nativeQuestion, false)
+			) {
+				await this.#publishLocalTurn(
+					message,
+					inventoryMessage("Enable xcsh_quotas to run this read-only quota check.", {}),
+				);
+				this.#turnPhase.settle("stop");
+				settled = true;
+				return;
+			}
 			const portReviewTool =
 				nativeQuestion && execution && !options?.beforeAdmission && this.getActiveToolNames().includes("xcsh_api")
 					? (this.getPreparedTool("xcsh_api") as
@@ -6736,8 +6766,10 @@ export class AgentSession {
 			const nativeCall = portReview
 				? { name: "xcsh_api", arguments: portReview }
 				: nativeQuestion
-					? this.#prepareNativeRead(nativeQuestion)
+					? ((await this.#prepareQuotaRead(nativeQuestion, generation, options?.signal)) ??
+						this.#prepareNativeRead(nativeQuestion, false))
 					: undefined;
+			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
 			const priorCard = humanQuestion ? this.getInventoryCard(undefined, true) : undefined;
 			const priorInventory = priorCard && this.#isHttpInventory(priorCard.query) ? priorCard.query : undefined;
 			if (
@@ -6748,6 +6780,7 @@ export class AgentSession {
 				!this.#planModeState?.enabled &&
 				!tlsReviewRequested &&
 				!evidenceOnly &&
+				nativeCall?.name !== "xcsh_quotas" &&
 				(nativeCall?.name !== "tls_audit" ||
 					("inventory" in nativeCall.arguments && nativeCall.arguments.inventory === "list")) &&
 				inventoryScope(this.contextService?.getStatus()) &&
@@ -7589,6 +7622,7 @@ export class AgentSession {
 			outputTokens?: number;
 			thinking?: ThinkingLevel;
 			kind?:
+				| "xcsh_quota_classifier"
 				| "xcsh_iam_classifier"
 				| "xcsh_support_list_classifier"
 				| "xcsh_console_classifier"
@@ -8103,18 +8137,76 @@ export class AgentSession {
 		};
 	}
 
-	#prepareNativeRead(question: string): { name: string; arguments: Record<string, unknown> } | undefined {
-		// Discovery queries can contain quota keys and search limits.
+	async #prepareQuotaRead(question: string, generation: number, signal?: AbortSignal) {
+		const tool = this.getPreparedTool("xcsh_quotas");
 		if (
-			/^\s*(?:please\s+)?(?:call|use|run|invoke)\s+(?:the\s+)?(?:`?search_tool_bm25|(?:deferred\s+)?tool\s+(?:search|discovery))\b/i.test(
-				question,
-			)
+			!tool ||
+			!this.getActiveToolNames().includes("xcsh_quotas") ||
+			this.#extensionRunner?.getAllRegisteredTools().some(entry => entry.definition.name === "xcsh_quotas")
 		)
 			return;
+		const owner = this.sessionManager;
+		const leaf = owner.getLeafId();
+		const execution = captureContextExecution(this.settings);
+		const current = () =>
+			this.#isPromptCurrent(generation) &&
+			!signal?.aborted &&
+			this.sessionManager === owner &&
+			owner.getLeafId() === leaf &&
+			this.getPreparedTool("xcsh_quotas") === tool &&
+			this.getActiveToolNames().includes("xcsh_quotas") &&
+			isUnchangedConsoleExecution(this.settings, execution);
+		let intent = admitTenantQuotaIntent(execution, owner, question);
+		if (!intent) {
+			const input = tenantQuotaClassification(execution, owner, question);
+			if (!input?.choices.length) return;
+			const family = this.#activeModelFamily();
+			const utility = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
+			const controller = new AbortController();
+			const cancellation = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+			const context = this.contextService;
+			const changed = () => {
+				if (!current()) controller.abort();
+			};
+			context?.onContextChange(changed);
+			this.#holmesIntentControllers.add(controller);
+			try {
+				const raw =
+					utility && current()
+						? await this.#requestRoutingText(question, utility, utility, cancellation, () => {}, {
+								input: JSON.stringify(input),
+								systemPrompt: QUOTA_CLASSIFIER_PROMPT,
+								timeoutMs: 6000,
+								outputTokens: 512,
+								thinking: ThinkingLevel.Low,
+								kind: "xcsh_quota_classifier",
+								authorize: model => this.authorizeFamilyRequest(model),
+							})
+						: undefined;
+				intent = classifyTenantQuotaResponse(
+					current() && this.#activeModelFamily() === family ? raw : undefined,
+					input,
+				);
+			} finally {
+				context?.offContextChange(changed);
+				this.#holmesIntentControllers.delete(controller);
+			}
+		}
+		if (!current())
+			intent = { clarification: "The XC context or conversation changed. Run the quota request again." };
+		rememberQuotaIntent(execution, owner, question, intent);
+		return { name: "xcsh_quotas", arguments: "query" in intent ? { ...intent.query } : {} };
+	}
+
+	#prepareNativeRead(
+		question: string,
+		previewQuota: boolean,
+	): { name: string; arguments: Record<string, unknown> } | undefined {
+		if (isExplicitDeferredToolDiscovery(question)) return;
 		const tools = this.getActiveToolNames();
 		const execution = captureContextExecution(this.settings);
-		if (tools.includes("xcsh_quotas")) {
-			const quota = admitTenantQuotaIntent(execution, this.sessionManager, question);
+		if (previewQuota && tools.includes("xcsh_quotas") && this.getPreparedTool("xcsh_quotas")) {
+			const quota = admitTenantQuotaIntent(execution, this.sessionManager, question, false);
 			if (quota) return { name: "xcsh_quotas", arguments: "query" in quota ? { ...quota.query } : {} };
 		}
 		const namespace = execution.environment.XCSH_NAMESPACE;

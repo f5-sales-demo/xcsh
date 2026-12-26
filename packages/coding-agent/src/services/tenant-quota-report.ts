@@ -223,7 +223,9 @@ export function quotaReportFromToolResult(result: {
 }
 
 export function quotaCategories(report: TenantQuotaReport): readonly QuotaCategory[] {
-	return report.category ? [report.category] : QUOTA_CATEGORIES;
+	if (report.category) return [report.category];
+	if (!report.requests || report.requests.some(section => !section.selection.category)) return QUOTA_CATEGORIES;
+	return [...new Set(report.requests.map(section => section.selection.category!))];
 }
 
 export function quotaReportScope(report: TenantQuotaReport): string[] {
@@ -249,6 +251,11 @@ function capacityFigures(requested: number, decision: ReturnType<typeof capacity
 }
 
 export function quotaDecision(report: TenantQuotaReport, key?: string): string[] {
+	if (report.requests)
+		return report.requests.flatMap(section => {
+			if (key !== undefined && key !== section.selection.key) return [];
+			return quotaDecision(section.report).map(line => `${quotaRequestLabel(section.report)} · ${line}`);
+		});
 	if (report.checks) {
 		const rows = new Map(report.rows.map(row => [row.key, row]));
 		const decisions = report.checks.map(check => ({
@@ -368,7 +375,7 @@ export function quotaInventory(report: TenantQuotaReport): string[] {
 	return formatInventory(report);
 }
 
-function formatRow(row: QuotaRow): string {
+function formatRow(row: QuotaRow, includeKey = true): string {
 	const fields =
 		row.category === "apis"
 			? [
@@ -379,7 +386,7 @@ function formatRow(row: QuotaRow): string {
 			: quotaRowFields(row).map(([label, value]) => `${label.toLowerCase()} ${value}`);
 	const { shortName, shortNameSource, description } = quotaCounterMetadata(row);
 	return [
-		row.key,
+		includeKey ? row.key : "",
 		...fields,
 		quotaStatus(row),
 		...quotaTightDetails(row, row.category !== "objects"),
@@ -391,8 +398,42 @@ function formatRow(row: QuotaRow): string {
 		.join(" · ");
 }
 
+function quotaRequestLabel(report: TenantQuotaReport): string {
+	return report.key ?? (report.category ? quotaCategoryLabel[report.category] : "All quota categories");
+}
+
+export function quotaRequestSummary(section: NonNullable<TenantQuotaReport["requests"]>[number]): string[] {
+	const { report, ambiguity } = section;
+	if (ambiguity) return [quotaRequestLabel(report), ambiguity, ...quotaEndpoints(report)];
+	if (report.key) {
+		const title = [
+			quotaRequestLabel(report),
+			...(report.count === undefined ? [] : ["capacity"]),
+			...(report.verifyLimits ? ["configured limit comparison"] : []),
+			...(report.inventory ? ["namespace inventory"] : []),
+		].join(" · ");
+		const inventoryOnly = report.inventory && report.count === undefined && !report.verifyLimits;
+		return [
+			title,
+			...quotaDecision(report),
+			...(inventoryOnly
+				? []
+				: report.rows.length
+					? report.rows.map(row => formatRow(row, false))
+					: ["Quota counter unavailable"]),
+			...(report.verifyLimits ? quotaComparisonSummary(report) : quotaEndpoints(report)),
+			...quotaInventory(report),
+		];
+	}
+	return [
+		quotaRequestLabel(report),
+		...formatTenantQuotaSummary(report).split("\n").slice(quotaReportScope(report).length),
+	];
+}
+
 export function formatTenantQuotaSummary(report: TenantQuotaReport): string {
 	const lines = [...quotaReportScope(report), report.completeness];
+	if (report.requests) return [...lines, ...report.requests.flatMap(quotaRequestSummary)].join("\n");
 	const comparison = quotaComparisonSummary(report);
 	if (report.checks) {
 		lines.push(`Usage endpoint · ${endpointStatus(report.usage)}`, ...quotaDecision(report));
@@ -411,19 +452,21 @@ export function formatTenantQuotaSummary(report: TenantQuotaReport): string {
 				? `Usage endpoint · ${endpointStatus(report.usage)}`
 				: categories
 						.map(category => {
-							const label = category === "apis" ? "API limits" : category;
-							return report.missingCategories?.includes(category)
-								? `${label} unavailable`
-								: `${report.rows.filter(row => row.category === category).length} ${label}`;
+							const total = report.rows.filter(row => row.category === category).length;
+							const singular = { objects: "object", resources: "resource", apis: "API limit" }[category];
+							const label = total === 1 ? singular : `${singular}s`;
+							return report.missingCategories?.includes(category) ? `${label} unavailable` : `${total} ${label}`;
 						})
 						.join(" · "),
 			quotaPressureSummary(report.rows),
 		);
-		for (const group of quotaPressureGroups(report.rows)) lines.push(group.title, ...group.rows.map(formatRow));
+		for (const group of quotaPressureGroups(report.rows))
+			lines.push(group.title, ...group.rows.map(row => formatRow(row)));
 		const neutral = Map.groupBy(report.rows, quotaStatus);
 		for (const status of ["No quota allocated", "Conflict", "Unknown"] as const) {
 			const rows = neutral.get(status);
-			if (rows?.length) lines.push(`${status} · ${rows.length}`, ...sortQuotaRows(rows, "Key").map(formatRow));
+			if (rows?.length)
+				lines.push(`${status} · ${rows.length}`, ...sortQuotaRows(rows, "Key").map(row => formatRow(row)));
 		}
 		for (const status of ["Available", "No finite cap"] as const) {
 			const count = neutral.get(status)?.length;
@@ -451,6 +494,7 @@ export function serializeTenantQuotaReport(report: TenantQuotaReport, format: Qu
 		});
 		return `${JSON.stringify({ version: 1, report: { ...report, rows } }, null, 2)}\n`;
 	}
+	if (report.requests) return serializeCompoundQuotaCsv(report.requests);
 	const headers =
 		"tenant,selected_namespace,observed_at,completeness,category,key,status,used,maximum,remaining,rate,burst,unit";
 	const checks = report.checks && new Map(report.checks.map(check => [check.key, check.count]));
@@ -486,4 +530,87 @@ export function serializeTenantQuotaReport(report: TenantQuotaReport, format: Qu
 	});
 	const figures = checks ? `${headers},requested,capacity_verdict,shortfall` : headers;
 	return [`${figures},short_name,short_name_source,description`, ...rows, ""].join("\r\n");
+}
+
+function serializeCompoundQuotaCsv(requests: NonNullable<TenantQuotaReport["requests"]>): string {
+	const header = [
+		"request",
+		"tenant",
+		"selected_namespace",
+		"observed_at",
+		"completeness",
+		"category",
+		"key",
+		"status",
+		"used",
+		"maximum",
+		"remaining",
+		"rate",
+		"burst",
+		"unit",
+		"requested",
+		"capacity_verdict",
+		"shortfall",
+		"usage_endpoint",
+		"limits_endpoint",
+		"comparison",
+		"usage_maximum",
+		"configured_maximum",
+		"usage_rate",
+		"usage_burst",
+		"usage_unit",
+		"configured_rate",
+		"configured_burst",
+		"configured_unit",
+		"inventory_namespace",
+		"inventory_status",
+		"inventory_visible",
+		"inventory_more",
+		"clarification",
+	];
+	const lines = requests.flatMap(({ report, ambiguity }, index) => {
+		const rows: readonly (QuotaRow | undefined)[] = report.rows.length ? report.rows : [undefined];
+		return rows.map(row => {
+			const decision = report.count === undefined ? undefined : capacityDecision(row, report.count);
+			const comparison = row?.comparison;
+			return [
+				index + 1,
+				report.tenant,
+				report.targetNamespace,
+				report.observedAt,
+				report.completeness,
+				row?.category ?? report.category,
+				row?.key ?? report.key,
+				row ? quotaStatus(row) : "Unavailable",
+				row?.used,
+				row?.maximum,
+				quotaHeadroom(row),
+				row?.rate,
+				row?.burst,
+				row?.unit,
+				report.count,
+				decision?.verdict,
+				decision?.shortfall,
+				endpointStatus(report.usage),
+				report.limits && endpointStatus(report.limits),
+				comparison?.outcome,
+				comparison?.usageMaximum,
+				comparison?.configuredMaximum,
+				comparison?.usageApi?.rate,
+				comparison?.usageApi?.burst,
+				comparison?.usageApi?.unit,
+				comparison?.configuredApi?.rate,
+				comparison?.configuredApi?.burst,
+				comparison?.configuredApi?.unit,
+				report.inventory?.namespace,
+				report.inventory?.status,
+				report.inventory?.count,
+				report.inventory?.more,
+				ambiguity,
+			]
+				.map(csvCell)
+				.join(",");
+		});
+	});
+	return [header.join(","), ...lines, ""].join("\r\n");
 }

@@ -1,42 +1,44 @@
+import { QUOTA_CATEGORIES, type QuotaCategory } from "@f5-sales-demo/xcsh-f5-core";
 import { exportTenantQuotaReport } from "../export/tenant-quota";
 import { BorderedLoader } from "../modes/components/bordered-loader";
 import { ConnectionChoiceComponent } from "../modes/components/selector-frame";
 import { type TenantQuotaReportAction, TenantQuotaReportComponent } from "../modes/components/tenant-quota-report";
 import type { InteractiveModeContext } from "../modes/types";
-import { captureContextExecution } from "../services/context-execution";
+import {
+	type ContextExecutionSnapshot,
+	captureNextContextExecution,
+	isUnchangedConsoleExecution,
+} from "../services/context-execution";
 import type { QuotaExportFormat } from "../services/tenant-quota-report";
 import {
+	latestTenantQuotaReport,
 	parseTenantQuotaArgs,
 	queryTenantQuotas,
+	rememberSlashQuotaReport,
 	type TenantQuotaQuery,
 	type TenantQuotaReport,
 } from "../services/tenant-quotas";
 
-async function collectReport(args: string, ctx: InteractiveModeContext): Promise<TenantQuotaReport | undefined> {
-	let query: TenantQuotaQuery;
-	try {
-		query = parseTenantQuotaArgs(args);
-	} catch (error) {
-		ctx.showError((error as Error).message);
-		return;
-	}
-	const snapshot = captureContextExecution(ctx.settings);
-	const owner = ctx.sessionManager;
-	const sessionId = owner.getSessionId();
+async function collectReport(
+	query: TenantQuotaQuery,
+	ctx: InteractiveModeContext,
+	snapshot: ContextExecutionSnapshot,
+	current: () => boolean,
+): Promise<TenantQuotaReport | undefined> {
 	const result = await ctx.showHookCustom<Awaited<ReturnType<typeof queryTenantQuotas>> | undefined>(
 		(ui, theme, _keys, done) => {
 			const loader = new BorderedLoader(ui, theme, "Reading tenant quotas");
-			void queryTenantQuotas(snapshot, query, owner, loader.signal).then(
+			void queryTenantQuotas(snapshot, query, undefined, loader.signal, current).then(
 				report => done(report),
 				() => {
-					if (!loader.signal.aborted) ctx.showError("Tenant quota report failed.");
+					if (!loader.signal.aborted && current()) ctx.showError("Tenant quota report failed.");
 					done(undefined);
 				},
 			);
 			return loader;
 		},
 	);
-	if (!result || ctx.sessionManager !== owner || owner.getSessionId() !== sessionId) return;
+	if (!result || !current()) return;
 	if ("clarification" in result) {
 		ctx.showStatus(result.clarification);
 		return;
@@ -44,13 +46,52 @@ async function collectReport(args: string, ctx: InteractiveModeContext): Promise
 	return result.report;
 }
 
-function lastChatReport(ctx: InteractiveModeContext): TenantQuotaReport | undefined {
-	for (const entry of ctx.sessionManager.getBranch().toReversed()) {
-		if (entry.type !== "message") continue;
-		const message = entry.message;
-		if (message.role === "toolResult" && message.toolName === "xcsh_quotas" && !message.isError && message.details)
-			return message.details as TenantQuotaReport;
-	}
+const categories = [
+	{ label: "All", description: "Overview across categories" },
+	{ label: "Objects", description: "Object counts and remaining capacity", category: QUOTA_CATEGORIES[0] },
+	{ label: "Resources", description: "Resource consumption and ceilings", category: QUOTA_CATEGORIES[1] },
+	{ label: "API Limits", description: "Request rates and bursts", category: QUOTA_CATEGORIES[2] },
+];
+
+function chooseCategory(ctx: InteractiveModeContext, selected: number): Promise<number | undefined> {
+	return ctx.showHookCustom<number | undefined>(
+		(ui, _theme, _keys, done) =>
+			new ConnectionChoiceComponent(
+				"Quota categories",
+				"Browse tenant-wide counters",
+				categories,
+				index => done(index),
+				() => done(undefined),
+				() => ui.terminal.rows,
+				{ selected, confirm: "open category", cancel: "close" },
+			),
+		{ overlay: true, fullscreen: true },
+	);
+}
+
+function categoryReport(report: TenantQuotaReport, category?: QuotaCategory): TenantQuotaReport {
+	if (!category) return report;
+	const rows = report.rows.filter(row => row.category === category);
+	const missingCategories = report.missingCategories?.filter(item => item === category);
+	const partial =
+		missingCategories?.length ||
+		rows.some(row =>
+			category === "apis"
+				? row.rate == null || row.burst == null || row.unit == null
+				: row.used == null || row.maximum == null,
+		);
+	return {
+		...report,
+		rows,
+		category,
+		missingCategories,
+		completeness:
+			report.usage.status !== 200
+				? report.completeness
+				: partial
+					? "Partial quota data"
+					: "Complete for the returned counters",
+	};
 }
 
 async function chooseExport(
@@ -70,6 +111,7 @@ async function chooseExport(
 				index => done(index === 0 ? "csv" : "json"),
 				() => done(undefined),
 				() => ui.terminal.rows,
+				{ confirm: "choose format", cancel: "quota report" },
 			),
 		{ overlay: true, fullscreen: true },
 	);
@@ -78,25 +120,74 @@ async function chooseExport(
 		await ctx.showHookInput(`Save quota report as ${format.toUpperCase()}`, `tenant-quotas.${format}`)
 	)?.trim();
 	if (!path || !current()) return;
-	return exportTenantQuotaReport(ctx, report, format, path);
+	return exportTenantQuotaReport(ctx, report, format, path, current);
 }
 
 export async function handleTenantQuotas(args: string, ctx: InteractiveModeContext): Promise<void> {
-	const fromChat = args.trim() === "--last";
-	const report = fromChat ? lastChatReport(ctx) : await collectReport(args, ctx);
-	if (!report) {
-		if (fromChat) ctx.showStatus("This conversation has no captured quota report.");
-		return;
+	const text = args.trim();
+	let query: TenantQuotaQuery | undefined;
+	if (text && text !== "--last") {
+		try {
+			query = parseTenantQuotaArgs(text);
+		} catch (error) {
+			ctx.showError((error as Error).message);
+			return;
+		}
 	}
+	const snapshot = captureNextContextExecution(ctx.settings);
 	const owner = ctx.sessionManager;
 	const id = owner.getSessionId();
-	const current = () => ctx.sessionManager === owner && owner.getSessionId() === id;
+	const leaf = owner.getLeafId();
+	const current = () =>
+		ctx.sessionManager === owner &&
+		owner.getSessionId() === id &&
+		(!leaf || owner.getBranch().some(entry => entry.id === leaf)) &&
+		isUnchangedConsoleExecution(ctx.settings, snapshot);
+	if (text === "--last") {
+		const report = latestTenantQuotaReport(snapshot, owner, true);
+		if (!report) ctx.showStatus("This conversation has no captured quota report for the active XC context.");
+		else await showReport(ctx, report, current);
+		return;
+	}
+	if (query) {
+		const report = await collectReport(query, ctx, snapshot, current);
+		if (report && current()) {
+			rememberSlashQuotaReport(owner, report);
+			await showReport(ctx, report, current);
+		}
+		return;
+	}
+	let captured: TenantQuotaReport | undefined;
+	let selectedReport: TenantQuotaReport | undefined;
+	let selection = 0;
+	while (current()) {
+		const selected = await chooseCategory(ctx, selection);
+		if (!current()) return;
+		if (selected === undefined) {
+			if (selectedReport) rememberSlashQuotaReport(owner, selectedReport);
+			return;
+		}
+		captured ??= await collectReport({}, ctx, snapshot, current);
+		if (!captured || !current()) return;
+		selection = selected;
+		selectedReport = categoryReport(captured, categories[selected].category);
+		await showReport(ctx, selectedReport, current, true);
+	}
+}
+
+async function showReport(
+	ctx: InteractiveModeContext,
+	report: TenantQuotaReport,
+	current: () => boolean,
+	returnToPicker = false,
+): Promise<void> {
 	let complete: (action?: TenantQuotaReportAction) => void;
 	let rows = () => 24;
 	const component = new TenantQuotaReportComponent(
 		report,
 		action => complete(action),
 		() => rows(),
+		returnToPicker,
 	);
 	while (current()) {
 		const action = await ctx.showHookCustom<TenantQuotaReportAction | undefined>(
