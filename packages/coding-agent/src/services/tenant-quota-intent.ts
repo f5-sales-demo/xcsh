@@ -270,7 +270,7 @@ export function resolveTenantQuotaIntent(
 		return;
 	if (telemetryTerms.test(text) && !quotaTerms.test(text)) return;
 	if (
-		/^(?:please )?(?:(?:show(?: me)?|give(?: me)?|read|report|check|list|what are) )?(?:(?:my|our|the|current) )*(?:api rate(?: and burst)? limits?|rate and burst limits?)(?: please)?[.!?]*$/.test(
+		/^(?:please )?(?:(?:show(?: me)?|give(?: me)?|read|report|check|list|what (?:are|is)|whats) )?(?:(?:my|our|the|current) )*(?:api rate(?: and burst)? limits?|rate and burst limits?)(?: please)?[.!?]*$/.test(
 			text,
 		)
 	)

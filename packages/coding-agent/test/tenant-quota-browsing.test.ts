@@ -50,9 +50,9 @@ test("a newly named kind cannot inherit a previous counter", () => {
 	expect(resolveTenantQuotaIntent("Can I fit three more invented widgets?", last, undefined)).toHaveProperty(
 		"clarification",
 	);
-	expect(resolveTenantQuotaIntent("What are our API rate limits?", last, undefined)).toEqual({
-		query: { category: "apis" },
-	});
+	for (const question of ["What are our API rate limits?", "What’s the API rate limit?"]) {
+		expect(resolveTenantQuotaIntent(question, last, undefined)).toEqual({ query: { category: "apis" } });
+	}
 });
 
 test("validates the entire compound argument before a read", () => {
