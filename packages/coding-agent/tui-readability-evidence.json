@@ -612,14 +612,14 @@
       "15ff8c9e"
     ],
     "packages/coding-agent/src/modes/utils/ui-helpers.ts": [
-      "7eae3b17",
-      "d025c88c",
-      "7b20f24c",
-      "d738cda6",
-      "6fc35882",
-      "5a0f66d1",
-      "9de02f5a",
-      "bebfd6ce"
+      "c4cffc42",
+      "a4fec10c",
+      "86164087",
+      "2ae0f3b7",
+      "559f61d8",
+      "b4b64a3b",
+      "ebe9c77e",
+      "42522258"
     ],
     "packages/coding-agent/src/task/render.ts": [
       "f395a34f",
@@ -2585,13 +2585,13 @@
     },
     {
       "file": "packages/coding-agent/src/modes/utils/ui-helpers.ts",
-      "line": 599,
+      "line": 607,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },
     {
       "file": "packages/coding-agent/src/modes/utils/ui-helpers.ts",
-      "line": 605,
+      "line": 613,
       "sink": "TruncatedText",
       "entry": "coding-agent-previews"
     },

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "522163f6ae920766373888db3d6fa87c096e2d57",
-  "fingerprint": "fc3282c211cf95257c64c42fd82f81baef8cddff8d9503998a5897db63ab10fc",
+  "revision": "5385ce6f8a7b9dcbc8c14899ce88a577534135f9",
+  "fingerprint": "2d7562d6cedf642bd0f44a94376842b9177e758c0d62f2d6cb2f27b907532b06",
   "counts": {
     "total": 292,
     "components": 129,
@@ -11656,7 +11656,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "7eae3b17d025c88c7b20f24cd738cda66fc358825a0f66d19de02f5abebfd6ce",
+      "sha256": "c4cffc42a4fec10c861640872ae0f3b7559f61d8b4b64a3bebe9c77e42522258",
       "exports": [
         "UiHelpers"
       ],
@@ -12399,6 +12399,7 @@
         "packages/coding-agent/test/marketplace/project-scope.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-oauth-login.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
+        "packages/coding-agent/test/modes/utils/ui-helpers-rebuild-spacing.test.ts",
         "packages/coding-agent/test/office-cli.test.ts",
         "packages/coding-agent/test/openai-image-e2e.test.ts",
         "packages/coding-agent/test/origin-pool-children.test.ts",

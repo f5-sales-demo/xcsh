@@ -61,7 +61,7 @@ export async function readInventoryResourceDocument(
 		console?.mode === "managed_support" && route.id === HEALTH_CHECK_DEFAULT_ROUTE
 			? ENDPOINT_HEALTH_CHECK_ROUTE
 			: healthCheckObjectRoutes.get(route.id);
-	const consoleLink = link("Open in Console", objectPath, response.body, objectRoute);
+	const title = link(`Health Check · ${scope.namespace}`, objectPath, response.body, objectRoute);
 	const spec = check.spec;
 	const fields = [
 		...healthCheckProbeFields(spec, text),
@@ -90,8 +90,7 @@ export async function readInventoryResourceDocument(
 		: "";
 	return {
 		markdown: joinInventorySections([
-			heading,
-			consoleLinks.size ? consoleLink : "",
+			`## ${title}`,
 			inventoryValuesTable([
 				...fields.flatMap(([label, value]) => {
 					const column = inventoryFields.get(label);

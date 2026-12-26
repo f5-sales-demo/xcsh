@@ -27,7 +27,11 @@ import { getMarkdownTheme, theme } from "../../modes/theme/theme";
 import type { CompactionQueuedMessage, InteractiveModeContext } from "../../modes/types";
 import { AI_ASSISTANT_TRANSCRIPT_TYPE } from "../../services/ai-assistant";
 import { INVENTORY_TRANSCRIPT } from "../../services/http-load-balancer-inventory";
-import { inventoryCard, isInventoryMarkdown } from "../../session/http-load-balancer-inventory";
+import {
+	inventoryCard,
+	inventoryMarkdownConsoleLinks,
+	isInventoryMarkdown,
+} from "../../session/http-load-balancer-inventory";
 import { LOCAL_IDENTITY_TRANSCRIPT } from "../../session/local-identity";
 import { type CustomMessage, SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../../session/messages";
 import { readRecaps } from "../../session/recap";
@@ -145,10 +149,14 @@ export class UiHelpers {
 						const card = inventoryCard(message.details);
 						if (!card) {
 							if (typeof message.content === "string" && message.content) {
+								const consoleLinks = inventoryMarkdownConsoleLinks(message.details);
+								const markdownTheme = { ...getMarkdownTheme(), linkUrl: () => "" };
 								const content = isInventoryMarkdown(message.details, message.content)
-									? new Markdown(message.content, 1, 1, getMarkdownTheme(), undefined, {
+									? new Markdown(message.content, 1, 1, markdownTheme, undefined, {
 											omitEmptyTableHeaders: true,
-											interactiveLink: () => false,
+											trackTranscript: true,
+											terminalLink: href =>
+												consoleLinks.has(href) && this.ctx.settings.get("tui.hyperlinks") !== "off",
 										})
 									: new Text(message.content, 1, 1);
 								this.ctx.chatContainer.addChild(createTextGutter(this.ctx.ui, content));

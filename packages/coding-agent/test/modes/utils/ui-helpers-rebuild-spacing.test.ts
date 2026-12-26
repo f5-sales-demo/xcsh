@@ -10,6 +10,7 @@ import type { SessionContext } from "../../../src/session/session-manager";
 
 function baseCtx(): InteractiveModeContext {
 	return {
+		settings: Settings.instance,
 		chatContainer: new Container(),
 		pendingTools: new Map(),
 		ui: { requestRender: vi.fn() },
@@ -73,6 +74,23 @@ describe("UiHelpers.renderSessionContext spacing", () => {
 		}
 		new UiHelpers(live).addMessageToChat(inventoryMessage("A marker # remains plain text.", {}));
 		expect(Bun.stripANSI(live.chatContainer.render(92).join("\n"))).toContain("A marker # remains plain text.");
+	});
+
+	test("retains the verified Console title link when reopening Local Status", () => {
+		const href = "https://example.console.ves.volterra.io/web/workspaces/demo/namespaces/demo/health_checks";
+		const unverified = "https://example.org/health-check";
+		const message = inventoryMarkdownMessage(
+			`## [Health Check · demo](<${href}>)\n\n[Unverified link](<${unverified}>)`,
+			new Set([href, unverified]),
+		);
+		for (const value of [message, JSON.parse(JSON.stringify(message))]) {
+			const ctx = baseCtx();
+			new UiHelpers(ctx).addMessageToChat(value);
+			const frame = ctx.chatContainer.render(92).join("\n");
+			expect(frame).toContain(`\x1b]8;;${href}\x07`);
+			expect(frame).not.toContain(unverified);
+			expect(Bun.stripANSI(frame)).not.toContain(href);
+		}
 	});
 
 	test("inserts Spacer(1) before a non-Read tool gutter", () => {

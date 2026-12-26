@@ -289,6 +289,8 @@ it("projects Health Checks and shows only additional, verified settings in the s
 	expect(doc?.markdown).toContain("| Healthy threshold | 2 |");
 	expect(doc?.markdown).not.toMatch(/private-value|15 s|3 s|Jitter/);
 	expect([...doc!.consoleLinks!][0]).toContain("mode=view;name=ready;namespace=demo;objectType=healthcheck");
+	expect(doc?.markdown).toStartWith(`## [Health Check · demo](<${[...doc!.consoleLinks!][0]}>)`);
+	expect(doc?.markdown).not.toContain("Open in Console");
 	selected = { ...response, metadata: { name: "other", namespace: "demo" } };
 	await expect(
 		readInventoryResourceDocument(client, route, "ready", scope, row, () => {}, signal, console),

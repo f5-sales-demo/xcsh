@@ -22,6 +22,7 @@ import {
 	type InventoryValueRows as ValueRows,
 	inventoryValuesTable as valuesTable,
 } from "./inventory-resource-document";
+import { ORIGIN_POOL_COLLECTION_PATH } from "./origin-pool-inventory";
 import type { XCSHApiClient } from "./xcsh-api-client";
 import { isNamespaceName } from "./xcsh-namespace";
 
@@ -252,8 +253,13 @@ export async function readOriginPoolChildren(
 		}),
 	);
 	available();
+	const heading = resourceLabel(
+		`Child objects · ${namespace}`,
+		`${ORIGIN_POOL_COLLECTION_PATH.replace("{namespace}", namespace)}/${name}`,
+		response.body,
+	);
 	return {
-		markdown: join([`## Child objects · ${readText(namespace)}`, ...sections]),
+		markdown: join([`## ${heading}`, ...sections]),
 		consoleLinks,
 	};
 }

@@ -5792,13 +5792,13 @@ export class AgentSession {
 						new Map(),
 						checkCurrent,
 						signal,
-						undefined,
+						consoleContext(execution),
 						query.healthCheckSite,
 					);
 					checkCurrent();
 					return {
 						message: document
-							? inventoryMarkdownMessage(document.markdown)
+							? inventoryMarkdownMessage(document.markdown, document.consoleLinks)
 							: inventoryMessage("XC could not read Local Status.", { failed: true }),
 					};
 				}

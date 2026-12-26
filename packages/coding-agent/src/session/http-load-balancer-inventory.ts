@@ -77,7 +77,7 @@ export function findOriginPoolRoute(branch: readonly SessionEntry[], status: Con
 
 export function inventoryMessage(
 	content: string,
-	details: InventoryCard | { failed?: boolean; presentation?: "markdown" },
+	details: InventoryCard | { failed?: boolean; presentation?: "markdown"; consoleLinks?: string[] },
 ): CustomMessage {
 	return {
 		role: "custom",
@@ -90,8 +90,19 @@ export function inventoryMessage(
 	};
 }
 
-export function inventoryMarkdownMessage(content: string): CustomMessage {
-	return inventoryMessage(content, { presentation: "markdown" });
+export function inventoryMarkdownMessage(content: string, links?: ReadonlySet<string>): CustomMessage {
+	return inventoryMessage(content, {
+		presentation: "markdown",
+		...(links?.size && { consoleLinks: [...links] }),
+	});
+}
+
+export function inventoryMarkdownConsoleLinks(value: unknown): ReadonlySet<string> {
+	const details = inventoryRecord(value);
+	const links = details?.presentation === "markdown" ? details.consoleLinks : undefined;
+	const consoleUrl =
+		/^https:\/\/[a-z0-9-]+\.console\.ves\.volterra\.io(?:\/managed_tenant\/[a-z0-9-]+)?\/web\/[a-z0-9_/%():=;.,-]+$/i;
+	return new Set(Array.isArray(links) ? links.filter(link => typeof link === "string" && consoleUrl.test(link)) : []);
 }
 
 export function isInventoryMarkdown(value: unknown, content: string): boolean {

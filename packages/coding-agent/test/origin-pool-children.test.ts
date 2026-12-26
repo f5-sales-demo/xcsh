@@ -170,7 +170,11 @@ test("links only verified object pages in the selected Console context", async (
 		{ base: "https://support.console.ves.volterra.io/managed_tenant/example-tenant", mode: "managed_support" },
 	] as const) {
 		const { markdown, consoleLinks } = await fixture().document({ ...console, namespace: "default" });
-		expect(consoleLinks?.size).toBe(2);
+		expect(consoleLinks?.size).toBe(3);
+		const titleHref = [...consoleLinks!].find(url => url.includes(`name=${poolName};`));
+		expect(titleHref).toStartWith(`${console.base}/web/`);
+		expect(titleHref).toContain("objectType=origin_pool");
+		expect(markdown).toStartWith(`## [Child objects · example-app](<${titleHref}>)`);
 		for (const name of [endpoint.name, "example-check"]) {
 			const href = [...consoleLinks!].find(url => url.includes(`name=${name};`));
 			expect(href).toStartWith(`${console.base}/web/`);
@@ -184,7 +188,7 @@ test("links only verified object pages in the selected Console context", async (
 		base: "https://example.console.ves.volterra.io",
 		mode: "direct",
 	});
-	expect(denied.consoleLinks?.size).toBe(0);
+	expect(denied.consoleLinks?.size).toBe(1);
 });
 
 test("renders verified children, configuration and site status together", async () => {
