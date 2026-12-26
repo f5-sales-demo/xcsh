@@ -80,6 +80,21 @@ describe("documentation capability matrix", () => {
 		expect(request.clauses[0]?.documentation).toBe("question");
 	});
 
+	test("prepares the same documentation query in either clause order", () => {
+		const docs = "What is Client-Side Defense in F5 Distributed Cloud";
+		const read = "Read the local file documentation.md";
+		for (const question of [`${docs}. Also ${read}.`, `${read}. Also ${docs}`]) {
+			const retrieval = retrieveCapabilities(analyzeCapabilityRequest(question), candidates);
+			const selected = retrieval.clauses.find(clause => clause.candidates[0]?.id === "native:xcsh_docs")!;
+			const call = prepareCapabilityNativeCall({
+				candidate: selected.candidates[0]!,
+				clause: selected.clause,
+				alternatives: [],
+			});
+			expect(call).toEqual({ name: "xcsh_docs", arguments: { query: docs } });
+		}
+	});
+
 	test("prepares the tenant inventory read in either clause order", () => {
 		const clauses = ["Show my application inventory", "Explain the Canadian traffic path"];
 		for (const question of [clauses.join(" and "), clauses.toReversed().join(" and ")]) {

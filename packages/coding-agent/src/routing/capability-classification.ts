@@ -423,7 +423,7 @@ export function prepareCapabilityNativeCall(
 	selection: CapabilitySelection,
 ): { name: "read" | "calc" | "xcsh_docs" | "xcsh_api"; arguments: Record<string, unknown> } | undefined {
 	const { candidate, clause } = selection;
-	const text = clause.positive;
+	const text = clause.positive.replace(/^(?:please\s+)?also\s+/i, "");
 	if (clause.constraints.some(constraint => /\b(?:tools?|tool calls?)\b/i.test(constraint.text))) return;
 	if (candidate.nativeTool === "xcsh_api") {
 		const inventory = prepareApplicationInventoryRead(text);
