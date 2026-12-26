@@ -375,7 +375,7 @@ export function quotaInventory(report: TenantQuotaReport): string[] {
 	return formatInventory(report);
 }
 
-function formatRow(row: QuotaRow): string {
+function formatRow(row: QuotaRow, includeKey = true): string {
 	const fields =
 		row.category === "apis"
 			? [
@@ -386,7 +386,7 @@ function formatRow(row: QuotaRow): string {
 			: quotaRowFields(row).map(([label, value]) => `${label.toLowerCase()} ${value}`);
 	const { shortName, shortNameSource, description } = quotaCounterMetadata(row);
 	return [
-		row.key,
+		includeKey ? row.key : "",
 		...fields,
 		quotaStatus(row),
 		...quotaTightDetails(row, row.category !== "objects"),
@@ -406,11 +406,21 @@ export function quotaRequestSummary(section: NonNullable<TenantQuotaReport["requ
 	const { report, ambiguity } = section;
 	if (ambiguity) return [quotaRequestLabel(report), ambiguity, ...quotaEndpoints(report)];
 	if (report.key) {
-		return [
+		const title = [
 			quotaRequestLabel(report),
+			...(report.count === undefined ? [] : ["capacity"]),
+			...(report.verifyLimits ? ["configured limit comparison"] : []),
+			...(report.inventory ? ["namespace inventory"] : []),
+		].join(" · ");
+		const inventoryOnly = report.inventory && report.count === undefined && !report.verifyLimits;
+		return [
+			title,
 			...quotaDecision(report),
-			...report.rows.map(formatRow),
-			...(report.rows.length ? [] : ["Quota counter unavailable"]),
+			...(inventoryOnly
+				? []
+				: report.rows.length
+					? report.rows.map(row => formatRow(row, false))
+					: ["Quota counter unavailable"]),
 			...(report.verifyLimits ? quotaComparisonSummary(report) : quotaEndpoints(report)),
 			...quotaInventory(report),
 		];
@@ -442,19 +452,21 @@ export function formatTenantQuotaSummary(report: TenantQuotaReport): string {
 				? `Usage endpoint · ${endpointStatus(report.usage)}`
 				: categories
 						.map(category => {
-							const label = category === "apis" ? "API limits" : category;
-							return report.missingCategories?.includes(category)
-								? `${label} unavailable`
-								: `${report.rows.filter(row => row.category === category).length} ${label}`;
+							const total = report.rows.filter(row => row.category === category).length;
+							const singular = { objects: "object", resources: "resource", apis: "API limit" }[category];
+							const label = total === 1 ? singular : `${singular}s`;
+							return report.missingCategories?.includes(category) ? `${label} unavailable` : `${total} ${label}`;
 						})
 						.join(" · "),
 			quotaPressureSummary(report.rows),
 		);
-		for (const group of quotaPressureGroups(report.rows)) lines.push(group.title, ...group.rows.map(formatRow));
+		for (const group of quotaPressureGroups(report.rows))
+			lines.push(group.title, ...group.rows.map(row => formatRow(row)));
 		const neutral = Map.groupBy(report.rows, quotaStatus);
 		for (const status of ["No quota allocated", "Conflict", "Unknown"] as const) {
 			const rows = neutral.get(status);
-			if (rows?.length) lines.push(`${status} · ${rows.length}`, ...sortQuotaRows(rows, "Key").map(formatRow));
+			if (rows?.length)
+				lines.push(`${status} · ${rows.length}`, ...sortQuotaRows(rows, "Key").map(row => formatRow(row)));
 		}
 		for (const status of ["Available", "No finite cap"] as const) {
 			const count = neutral.get(status)?.length;

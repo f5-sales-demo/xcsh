@@ -42,6 +42,24 @@ test("combines categories, quantities, and explicitly scoped inventory", () => {
 	});
 });
 
+test("keeps API rate limits at category scope inside a compound turn", () => {
+	expect(
+		resolveTenantQuotaIntent(
+			"Show the API rate limits, check if I can add three healthchecks against the configured limit, and show healthcheck inventory in namespace demo.",
+			undefined,
+			undefined,
+		),
+	).toEqual({
+		query: {
+			requests: [
+				{ category: "apis" },
+				{ key: "healthcheck", category: "objects", count: 3, verifyLimits: true },
+				{ key: "healthcheck", category: "objects", inventoryNamespace: "demo" },
+			],
+		},
+	});
+});
+
 test("a newly named kind cannot inherit a previous counter", () => {
 	const last = { key: "healthcheck", category: "objects" as const };
 	expect(resolveTenantQuotaIntent("Can I fit three more HTTP load balancers?", last, undefined)).toEqual({
@@ -287,11 +305,12 @@ test("the quota picker does not read on cancel and switches categories with one 
 					const screen = Bun.stripANSI(component.render(120).join("\n"));
 					expect(screen).toContain("Quota categories");
 					expect(screen).toContain("API Limits");
+					expect(screen).toContain("Enter: open category");
 					const action = actions.shift();
 					if (action === "escape") component.handleInput("\x1b");
 					else {
 						component.handleInput("\x1b[B");
-						if (action === "resources") component.handleInput("\x1b[B");
+						if (action === "resources") expect(screen).toContain("Object counts and remaining capacity");
 						component.handleInput("\r");
 					}
 				} else if (component instanceof TenantQuotaReportComponent) {

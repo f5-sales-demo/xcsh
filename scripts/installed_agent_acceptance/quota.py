@@ -580,11 +580,11 @@ def slash_verdict_matches(expected: str, visible: str) -> bool:
     )
     if capacity:
         return capacity[1] in text and f"Requested {capacity[2]}" in text
-    counts = re.findall(r"(\d+) (objects|resources|API limits)", expected)
+    counts = re.findall(r"(\d+) (object|resource|API limit)s?\b", expected)
     category = {
-        "objects": "Object quotas",
-        "resources": "Resource quotas",
-        "API limits": "API limits",
+        "object": "Object quotas",
+        "resource": "Resource quotas",
+        "API limit": "API limits",
     }
     return bool(counts) and all(
         f"{category[kind]} {count} captured" in text for count, kind in counts

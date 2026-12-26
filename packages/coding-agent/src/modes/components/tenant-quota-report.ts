@@ -46,7 +46,6 @@ import {
 	selectorFrame,
 	selectorFrameContentWidth,
 	selectorKeys,
-	selectorNavigationHint,
 } from "./selector-frame";
 
 const sorts: readonly QuotaSort[] = ["Priority", "Key", "Used / rate", "Limit / burst"];
@@ -313,7 +312,7 @@ export class TenantQuotaReportComponent extends Container {
 	#selected = 0;
 	#offset = 0;
 	#pageSize = 1;
-	#pageStart = 0;
+	#previousPageStart = 0;
 	#pageEnd = 0;
 	#lastOffset = 0;
 	#sort = 0;
@@ -328,7 +327,7 @@ export class TenantQuotaReportComponent extends Container {
 	) {
 		super();
 		this.#categories = quotaCategories(report);
-		const firstPopulated = sortQuotaRows(report.rows, "Priority")[0]?.category;
+		const firstPopulated = this.#categories.find(category => report.rows.some(row => row.category === category));
 		if (firstPopulated) this.#category = Math.max(0, this.#categories.indexOf(firstPopulated));
 	}
 
@@ -371,7 +370,7 @@ export class TenantQuotaReportComponent extends Container {
 		const decisions = quotaDecision(this.report);
 		const scope = wrap(
 			[
-				...(shortCounterView ? reportScope.slice(0, -1) : reportScope),
+				...(shortCounterView ? reportScope.slice(0, 1) : reportScope),
 				...(this.report.requests ? [] : this.report.checks ? decisions.slice(0, 1) : decisions),
 			],
 			inner,
@@ -388,31 +387,44 @@ export class TenantQuotaReportComponent extends Container {
 				quotaCategoryLabel[category],
 				`${searchLabel}${this.#search.render(Math.max(1, inner - searchLabel.length))[0] ?? ""}`,
 			);
+			const sortHint = `F2 sort: ${sorts[this.#sort]}`;
+			const filterHint = `F3 filter: ${statuses[this.#status]}`;
+			const sortAndFilter = [sortHint, filterHint].join(theme.sep.dot);
 			footer = [
-				`F2 ${sorts[this.#sort]} · F3 ${statuses[this.#status]}`,
-				"F2 sort · F3 filter · F4 export",
-				...(this.#categories.length > 1 ? ["Tab / Shift+Tab: category"] : []),
-				selectorCancelHint(this.#search.getValue() ? "clear search" : "overview"),
-				selectorNavigationHint("inspect"),
-			].filter(Boolean);
-			if (shortCounterView) footer = [selectorCancelHint(this.#search.getValue() ? "clear search" : "overview")];
+				...(visibleWidth(sortAndFilter) <= inner ? [sortAndFilter] : [sortHint, filterHint]),
+				[
+					"F4 export",
+					this.#categories.length > 1 ? "Tab / Shift+Tab: category" : "",
+					rows.length > 2 ? `${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: page` : "",
+				]
+					.filter(Boolean)
+					.join(theme.sep.dot),
+				[
+					rows.length ? `${selectorKeys("confirm")} to inspect` : "",
+					selectorCancelHint(this.#search.getValue() ? "clear search" : "overview"),
+				]
+					.filter(Boolean)
+					.join(theme.sep.dot),
+			];
 			const capacity = Math.max(1, height - 4 - navigation.length - wrap(footer, inner).length);
 			const { header, records } = counterLayout(category, rows, inner, { maxRows: capacity });
 			sticky = header.length;
 			const available = capacity - sticky;
 			let from = 0;
+			let previousFrom = 0;
 			let to = 0;
 			let occupied = 0;
 			for (const record of records) {
 				if (occupied && occupied + record.length > available) {
 					if (to > this.#selected) break;
+					previousFrom = from;
 					from = to;
 					occupied = 0;
 				}
 				occupied += record.length;
 				to++;
 			}
-			this.#pageStart = from;
+			this.#previousPageStart = previousFrom;
 			this.#pageEnd = to;
 			const page = records.slice(from, to);
 			const selectedRows = page.flatMap((record, index) =>
@@ -524,7 +536,7 @@ export class TenantQuotaReportComponent extends Container {
 				return;
 			}
 			if (matchesSelectorKey(data, "pageUp")) {
-				this.#move(Math.min(-1, this.#pageStart - this.#selected - 1));
+				this.#selected = this.#previousPageStart;
 				return;
 			}
 		}

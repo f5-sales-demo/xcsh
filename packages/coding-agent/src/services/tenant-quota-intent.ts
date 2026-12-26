@@ -269,12 +269,6 @@ export function resolveTenantQuotaIntent(
 	)
 		return;
 	if (telemetryTerms.test(text) && !quotaTerms.test(text)) return;
-	if (
-		/^(?:please )?(?:(?:show(?: me)?|give(?: me)?|read|report|check|list|what (?:are|is)|whats) )?(?:(?:my|our|the|current) )*(?:api rate(?: and burst)? limits?|rate and burst limits?)(?: please)?[.!?]*$/.test(
-			text,
-		)
-	)
-		return { query: { category: "apis" } };
 	const grouped = groupedQuotaCategories(text);
 	if (grouped) return grouped;
 	const followUp = compoundFollowUp(text, last);
@@ -607,6 +601,12 @@ function resolveSingleQuotaIntent(
 	)
 		return;
 
+	if (
+		/^(?:please )?(?:(?:show(?: me)?|give(?: me)?|read|report|check|list|what (?:are|is)|whats) )?(?:(?:my|our|the|current) )*(?:api rate(?: and burst)? limits?|rate and burst limits?)(?: please)?[.!?]*$/.test(
+			text,
+		)
+	)
+		return { query: { category: "apis" } };
 	// An unqualified report has no inherited key or quantity.
 	if (
 		/^(?:please )?(?:(?:can|could|would|will) you (?:please )?)?(?:show(?: me)?|give(?: me)?|get(?: me)?|generate) (?:a |the |my |our )?(?:current )?(?:tenant(?:-wide)? )?quota report(?: please)?[.!?]*$/.test(
@@ -624,7 +624,7 @@ function resolveSingleQuotaIntent(
 	const categoryHint = requestedCategory(text);
 	const verifyLimits =
 		/\bcompare again\b|\bboth (?:quota )?endpoints\b|\b(?:compare|verify)\b.*\bconfigured limits?\b/.test(text) ||
-		/\busage (?:vs\.?|versus|against) (?:(?:its|the) )?configured limits?\b/.test(text);
+		/\b(?:vs\.?|versus|against) (?:(?:its|the) )?configured limits?\b/.test(text);
 	const quota = quotaTerms.test(text);
 	const capacity = /\b(?:fits?|add|need|provision|create|room|capacity|reduce|more)\b/.test(text);
 	const quantifiedKind = kinds.length === 1 && leadingQuantity.test(text);

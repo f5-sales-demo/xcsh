@@ -46,23 +46,24 @@ async function collectReport(
 	return result.report;
 }
 
-const categories = [undefined, ...QUOTA_CATEGORIES];
+const categories = [
+	{ label: "All", description: "Overview across categories" },
+	{ label: "Objects", description: "Object counts and remaining capacity", category: QUOTA_CATEGORIES[0] },
+	{ label: "Resources", description: "Resource consumption and ceilings", category: QUOTA_CATEGORIES[1] },
+	{ label: "API Limits", description: "Request rates and bursts", category: QUOTA_CATEGORIES[2] },
+];
 
-function chooseCategory(ctx: InteractiveModeContext): Promise<number | undefined> {
+function chooseCategory(ctx: InteractiveModeContext, selected: number): Promise<number | undefined> {
 	return ctx.showHookCustom<number | undefined>(
 		(ui, _theme, _keys, done) =>
 			new ConnectionChoiceComponent(
 				"Quota categories",
 				"Browse tenant-wide counters",
-				[
-					{ label: "All", description: "Overview across categories" },
-					{ label: "Objects", description: "Object counts and remaining capacity" },
-					{ label: "Resources", description: "Resource consumption and ceilings" },
-					{ label: "API Limits", description: "Request rates and bursts" },
-				],
+				categories,
 				index => done(index),
 				() => done(undefined),
 				() => ui.terminal.rows,
+				{ selected, confirm: "open category", cancel: "close" },
 			),
 		{ overlay: true, fullscreen: true },
 	);
@@ -110,6 +111,7 @@ async function chooseExport(
 				index => done(index === 0 ? "csv" : "json"),
 				() => done(undefined),
 				() => ui.terminal.rows,
+				{ confirm: "choose format", cancel: "quota report" },
 			),
 		{ overlay: true, fullscreen: true },
 	);
@@ -155,8 +157,9 @@ export async function handleTenantQuotas(args: string, ctx: InteractiveModeConte
 	}
 	let captured: TenantQuotaReport | undefined;
 	let selectedReport: TenantQuotaReport | undefined;
+	let selection = 0;
 	while (current()) {
-		const selected = await chooseCategory(ctx);
+		const selected = await chooseCategory(ctx, selection);
 		if (!current()) return;
 		if (selected === undefined) {
 			if (selectedReport) rememberSlashQuotaReport(owner, selectedReport);
@@ -164,7 +167,8 @@ export async function handleTenantQuotas(args: string, ctx: InteractiveModeConte
 		}
 		captured ??= await collectReport({}, ctx, snapshot, current);
 		if (!captured || !current()) return;
-		selectedReport = categoryReport(captured, categories[selected]);
+		selection = selected;
+		selectedReport = categoryReport(captured, categories[selected].category);
 		await showReport(ctx, selectedReport, current, true);
 	}
 }
