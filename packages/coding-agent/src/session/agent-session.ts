@@ -102,7 +102,11 @@ import {
 	prepareClassifiedOriginPool,
 } from "../services/origin-pool-intent";
 import { readOriginPoolRelationships } from "../services/origin-pool-inventory-read";
-import { classifyTenantQuotaResponse, QUOTA_CLASSIFIER_PROMPT } from "../services/tenant-quota-intent";
+import {
+	classifyTenantQuotaResponse,
+	QUOTA_CLASSIFIER_PROMPT,
+	quotaAdmissionSignal,
+} from "../services/tenant-quota-intent";
 import { admitTenantQuotaIntent, rememberQuotaIntent, tenantQuotaClassification } from "../services/tenant-quotas";
 import { sameTenantSessionBinding } from "../services/tenant-session-binding";
 import { resolveTenantWorkspacePath } from "../services/tenant-workspace";
@@ -359,6 +363,12 @@ import {
 	SUPPORT_LIST_CLASSIFIER_PROMPT,
 	type SupportListIntent,
 } from "../routing/support-list-intent";
+import {
+	parseTenantOverviewSelection,
+	resolveTenantOverviewIntent,
+	TENANT_OVERVIEW_ROUTING_PROMPT,
+	TENANT_OVERVIEW_TOOL,
+} from "../routing/tenant-overview-intent";
 import type { RoutingTier } from "../routing/types";
 import { VERTEX_FAMILY_ID, VERTEX_FAMILY_PROVIDER } from "../routing/vertex-family-access";
 import {
@@ -369,6 +379,8 @@ import {
 } from "../routing/xc-context-classification";
 import { isRemoteAsk } from "../sandbox/remote-permissions";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
+import { isTenantOverviewFieldId, type TenantOverviewFieldId } from "../services/tenant-overview-fields";
+import { ADMIN_LOGIN_OPTIONS_ROUTE } from "../services/tenant-overview-paths";
 import { prepareTlsAuditReview, prepareTlsAuditStatus, requestsTlsAuditReview } from "../services/tls-audit-review";
 import {
 	preparedLoadBalancerInventory,
@@ -413,6 +425,7 @@ import { clampTimeout } from "../tools/tool-timeouts";
 import { guidanceExecutionScope, XC_GUIDANCE_NAME } from "../tools/xc-configuration-guidance";
 import { kPrepareOriginPoolPortReview, type XcshApiTool } from "../tools/xcsh-api";
 import { kPrepareLatestSupportReply, kPrepareSupportList, type XcshSupportTool } from "../tools/xcsh-support";
+import { tenantOverviewBinding } from "../tools/xcsh-tenant-overview";
 import { parseCommandArgs } from "../utils/command-args";
 import { type EditMode, resolveEditMode } from "../utils/edit-mode";
 import { resolveFileDisplayMode } from "../utils/file-display-mode";
@@ -713,6 +726,8 @@ const qualifiedAssistantSynthesisFamilies: ReadonlySet<AIAssistantFamily | "foll
 
 /** Options for AgentSession.prompt() */
 export interface PromptOptions {
+	/** Ask a read-only question from the Tenant Overview slash command. */
+	tenantOverviewQuestion?: boolean;
 	/** User-authored task text when an embedded client composes additional context. */
 	userTaskText?: string;
 	/** Whether to expand file-based prompt templates (default: true) */
@@ -4786,9 +4801,15 @@ export class AgentSession {
 			return;
 		}
 		const scopedReadText = contextIntent?.kind === "scoped" ? contextIntent.question : humanText;
+		const tenantOverview =
+			identityRequest &&
+			(options?.tenantOverviewQuestion ||
+				(eligibleForLocalRead &&
+					this.getPreparedTool(TENANT_OVERVIEW_TOOL) &&
+					resolveTenantOverviewIntent(scopedReadText, this.#previousTenantOverviewFields(execution))));
 		const scopedCurrent = () =>
 			contextIntent?.kind !== "scoped" || isUnchangedConsoleExecution(this.settings, execution);
-		const catalog = eligibleForLocalRead ? consoleQuestion(scopedReadText) : undefined;
+		const catalog = eligibleForLocalRead && !tenantOverview ? consoleQuestion(scopedReadText) : undefined;
 		if (catalog) {
 			if (options?.signal?.aborted) return;
 			this.endAIAssistantCarryover();
@@ -4834,6 +4855,7 @@ export class AgentSession {
 			this.#prepareNativeRead(scopedReadText, true);
 		const routeLocally =
 			eligibleForLocalRead &&
+			!tenantOverview &&
 			!(
 				preserveNativeRead &&
 				(preserveNativeRead.name === "xcsh_quotas" || preserveNativeRead.name === "tls_audit" || !scopedInventory)
@@ -4966,6 +4988,7 @@ export class AgentSession {
 		}
 		if (
 			identityRequest &&
+			!tenantOverview &&
 			!this.isStreaming &&
 			(await this.#promptIdentity(humanText, execution, generation, options?.signal))
 		)
@@ -4986,7 +5009,7 @@ export class AgentSession {
 			const prior = conversation.operationReference;
 			if (!attachments && prior && admitted.kind === "ask" && admitted.family === "follow-up")
 				admitted = { kind: "live", question: admitted.question };
-			if (admitted.kind !== "other") return this.#runAIAssistant(humanText, admitted, options);
+			if (!tenantOverview && admitted.kind !== "other") return this.#runAIAssistant(humanText, admitted, options);
 			if (this.#assistantRequest) throw new AgentBusyError();
 			if (attachments || !isAIAssistantFollowUp(humanText.trim())) conversation.endCarryover();
 		}
@@ -6404,6 +6427,147 @@ export class AgentSession {
 		}
 	}
 
+	#previousTenantOverviewFields(execution: ContextExecutionSnapshot): TenantOverviewFieldId[] | undefined {
+		const binding = tenantOverviewBinding(execution);
+		if (!binding) return;
+		const branch = this.sessionManager.getBranch();
+		for (let index = branch.length - 1; index >= 0; index--) {
+			const entry = branch[index];
+			if (entry?.type !== "message") continue;
+			const message = entry.message;
+			if (message.role === "user") return;
+			if (message.role !== "toolResult" || message.toolName !== TENANT_OVERVIEW_TOOL || message.isError) continue;
+			const report = message.details as { binding?: unknown; fields?: { id?: unknown }[] } | undefined;
+			if (report?.binding !== binding || !Array.isArray(report.fields)) return;
+			return report.fields.flatMap(field => (isTenantOverviewFieldId(field?.id) ? [field.id] : []));
+		}
+	}
+
+	async #promptTenantOverview(
+		message: Extract<AgentMessage, { role: "user" }>,
+		question: string,
+		execution: ContextExecutionSnapshot,
+		generation: number,
+		explicit: boolean,
+		externalSignal: AbortSignal | undefined,
+		onAdmission: () => void,
+	): Promise<boolean> {
+		const tool = this.getPreparedTool(TENANT_OVERVIEW_TOOL);
+		if (!tool && !explicit) return false;
+		const previous = this.#previousTenantOverviewFields(execution);
+		let intent = resolveTenantOverviewIntent(question, previous, explicit);
+		if (!intent && !explicit) return false;
+
+		const controller = new AbortController();
+		const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal;
+		const context = this.contextService;
+		const leaf = this.sessionManager.getLeafId();
+		const sessionId = this.sessionId;
+		const directive = "prepared-tenant-overview-" + this.#turnPhase.current.turnId;
+		const current = () =>
+			!signal.aborted &&
+			this.#isPromptCurrent(generation) &&
+			this.sessionId === sessionId &&
+			this.getPreparedTool(TENANT_OVERVIEW_TOOL) === tool &&
+			isUnchangedConsoleExecution(this.settings, execution);
+		const changed = () => {
+			if (!current()) controller.abort();
+		};
+		this.#holmesIntentControllers.add(controller);
+		context?.onContextChange(changed);
+		try {
+			if (!current()) return true;
+			if (intent && "interpret" in intent && tool && tenantOverviewBinding(execution)) {
+				const family = this.#activeModelFamily();
+				const model = family && resolveCommittedFamily(this.#modelRegistry, family)?.models.utility;
+				const raw =
+					model?.provider === "openai-codex"
+						? await this.#requestRoutingText(intent.interpret, model, model, signal, () => {}, {
+								systemPrompt: TENANT_OVERVIEW_ROUTING_PROMPT,
+								input: JSON.stringify({ question: intent.interpret, previousFields: previous }),
+								timeoutMs: 6_000,
+								outputTokens: 200,
+								thinking: ThinkingLevel.Off,
+								kind: "xcsh_tenant_overview_classifier",
+								authorize: selected => this.#getRequestAuthorization(selected),
+							})
+						: undefined;
+				if (!current() || this.sessionManager.getLeafId() !== leaf) return true;
+				const fields = this.#activeModelFamily() === family ? parseTenantOverviewSelection(raw) : undefined;
+				if (fields) intent = { query: { mode: "fields", fields }, remainder: intent.remainder };
+				else if (intent.remainder.length && !explicit) return false;
+			}
+			const options: AgentPromptOptions = { signal };
+			const messages: AgentMessage[] = [message];
+			if (!tool || !intent || !("query" in intent)) {
+				const text = !tool
+					? "Tenant Overview is unavailable with the current tool selection."
+					: intent && "clarification" in intent
+						? intent.clarification
+						: !tenantOverviewBinding(execution)
+							? "Choose an F5 XC profile with /context first."
+							: "Which Tenant Overview or Login Options field would you like to see?";
+				const login =
+					intent && "clarification" in intent && intent.loginOptions
+						? lookupConsole(consoleContext(execution), { action: "link", query: ADMIN_LOGIN_OPTIONS_ROUTE })
+								.links[0]?.url
+						: undefined;
+				options.preparedResponse = () => ({
+					text: login ? text + " [Open Login Options](<" + login + ">)" : text,
+					preparedAnswerFor: TENANT_OVERVIEW_TOOL,
+				});
+			} else {
+				const call: ToolCall = {
+					type: "toolCall",
+					id: "call_tenant_overview_" + crypto.randomUUID().replaceAll("-", ""),
+					name: TENANT_OVERVIEW_TOOL,
+					arguments: intent.query,
+				};
+				const choice = { type: "function", name: TENANT_OVERVIEW_TOOL } as const;
+				this.#toolChoiceQueue.push(
+					(function* () {
+						if (current()) yield choice;
+					})(),
+					{ label: directive, preparedCall: call },
+				);
+				options.preparedCallsOnChat = true;
+				if (intent.remainder.length) {
+					options.continueAfterPreparedCalls = true;
+					messages.unshift({
+						role: "custom",
+						customType: "tenant-overview-remainder",
+						content:
+							"The prepared Tenant Overview tool answers the tenant settings portion of this turn. " +
+							"Continue with the following remaining clauses using their normal tools. The user sees the Tenant Overview result in its own card.\n" +
+							JSON.stringify(intent.remainder),
+						display: false,
+						contextOnly: true,
+						attribution: "agent",
+						timestamp: message.timestamp,
+					});
+				} else {
+					options.preparedToolAnswer = result => {
+						if (result.toolCallId !== call.id || !current()) return "";
+						return result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+					};
+				}
+			}
+			await this.#promptAgentWithIdleRetry(messages, options, () => {
+				if (!current() || this.sessionManager.getLeafId() !== leaf)
+					throw new Error("The Tenant Overview request was superseded.");
+				onAdmission();
+			});
+			return true;
+		} catch (error) {
+			if (!current()) return true;
+			throw error;
+		} finally {
+			this.#toolChoiceQueue.removeByLabel(directive);
+			this.#holmesIntentControllers.delete(controller);
+			context?.offContextChange(changed);
+		}
+	}
+
 	async #promptIam(
 		message: Extract<AgentMessage, { role: "user" }>,
 		question: string,
@@ -6809,7 +6973,7 @@ export class AgentSession {
 		expandedText: string,
 		options?: Pick<
 			PromptOptions,
-			"toolChoice" | "images" | "skipCompactionCheck" | "serverTools" | "responseMedia"
+			"toolChoice" | "images" | "skipCompactionCheck" | "serverTools" | "responseMedia" | "tenantOverviewQuestion"
 		> & {
 			prependMessages?: AgentMessage[];
 			skipPostPromptRecoveryWait?: boolean;
@@ -6863,6 +7027,28 @@ export class AgentSession {
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
 			const branch = humanQuestion ? this.sessionManager.getBranch() : [];
+			if (
+				message.role === "user" &&
+				humanQuestion &&
+				execution &&
+				!options?.beforeAdmission &&
+				!options?.prependMessages?.length &&
+				(options?.tenantOverviewQuestion || !this.#planModeState?.enabled) &&
+				(await this.#promptTenantOverview(
+					message,
+					humanQuestion,
+					execution,
+					generation,
+					options?.tenantOverviewQuestion ?? false,
+					options?.signal,
+					() => {
+						agentLoopStarted = true;
+					},
+				))
+			) {
+				if (!options?.skipPostPromptRecoveryWait) await this.#drainSessionFollowUps(generation);
+				return;
+			}
 			if (
 				message.role === "user" &&
 				humanQuestion &&
@@ -6954,6 +7140,7 @@ export class AgentSession {
 				message.role === "user" &&
 				!options?.beforeAdmission &&
 				(!this.getPreparedTool("xcsh_quotas") || !this.getActiveToolNames().includes("xcsh_quotas")) &&
+				quotaAdmissionSignal(nativeQuestion) &&
 				admitTenantQuotaIntent(captureContextExecution(this.settings), this.sessionManager, nativeQuestion, false)
 			) {
 				await this.#publishLocalTurn(
@@ -7874,6 +8061,7 @@ export class AgentSession {
 			kind?:
 				| "xcsh_quota_classifier"
 				| "xcsh_iam_classifier"
+				| "xcsh_tenant_overview_classifier"
 				| "xcsh_support_list_classifier"
 				| "xcsh_console_classifier"
 				| "xcsh_identity_classifier"

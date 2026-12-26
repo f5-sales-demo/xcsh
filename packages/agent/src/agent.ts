@@ -208,6 +208,7 @@ export interface AgentPromptOptions {
 	preparedToolAnswer?: AgentLoopConfig["preparedToolAnswer"];
 	preparedAnalysis?: AgentLoopConfig["preparedAnalysis"];
 	preparedCallsOnChat?: AgentLoopConfig["preparedCallsOnChat"];
+	continueAfterPreparedCalls?: AgentLoopConfig["continueAfterPreparedCalls"];
 	/** Publish a host-prepared reply for this turn when it is still applicable. */
 	preparedResponse?: AgentLoopConfig["preparedResponse"];
 	responseMedia?: readonly import("@f5-sales-demo/pi-ai").OpenAIResponseMedia[];
@@ -922,6 +923,7 @@ export class Agent {
 				preparedAnalysis: options?.preparedAnalysis,
 				preparedToolAnswer: options?.preparedToolAnswer,
 				preparedCallsOnChat: options?.preparedCallsOnChat,
+				continueAfterPreparedCalls: options?.continueAfterPreparedCalls,
 				model,
 				getContextCapacityPolicy: this.#getContextCapacityPolicy,
 				reasoning,

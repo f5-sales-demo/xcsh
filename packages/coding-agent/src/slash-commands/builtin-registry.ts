@@ -1980,15 +1980,19 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	},
 	{
 		name: "tenant-overview",
-		description: "Show the active tenant overview or open a named virtual site",
-		inlineHint: "[virtual-site <namespace>/<name>]",
+		description: "Show the active tenant overview, ask a settings question, or open a virtual site",
+		inlineHint: "[question | virtual-site <namespace>/<name>]",
 		allowArgs: true,
-		handle: (command, runtime) => {
+		handle: async (command, runtime) => {
 			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
 			runtime.ctx.editor.setText("");
 			const args = command.args.trim();
 			if (!args) {
 				runtime.ctx.showTenantOverview?.();
+				return;
+			}
+			if (!/^virtual-site(?:\s|$)/.test(args)) {
+				await runtime.ctx.session.prompt(args, { tenantOverviewQuestion: true, expandPromptTemplates: false });
 				return;
 			}
 			const [, namespace, name] = /^virtual-site\s+([^/\s]+)\/([^/\s]+)$/.exec(args) ?? [];

@@ -118,6 +118,16 @@ export const nativeClassifications: Readonly<Record<string, readonly [string, ..
 		"pending validation",
 		"DNS validation challenges",
 	],
+	"xcsh_tenant-overview": [
+		"read the active F5 XC tenant overview and tenant settings fields",
+		"tenant overview",
+		"tenant settings",
+		"tenant IP address",
+		"default IPv4 VIP",
+		"Login Options",
+		"API token expiry",
+		"idle session timeout",
+	],
 	xcsh_quotas: [
 		"read XC tenant quota limits and usage",
 		"tenant quotas",
