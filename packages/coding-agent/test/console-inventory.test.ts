@@ -503,6 +503,7 @@ it("renders configured dependencies and retains probe evidence from generated ob
 			],
 		},
 		probeReports: { partial: false, siteCounts: { failing: 1, passing: 2 } },
+		probeSettings: { Probe: "HTTP GET /ready", "Response timeout": "3 s" },
 		localStatusSites: {
 			reportingSites: 3,
 			checkedSites: 2,

@@ -134,7 +134,7 @@ export async function readInventoryResourceDocument(
 				dependencies?.policyAttachments ?? [],
 			)
 		: undefined;
-	const configuration = inventoryValuesTable([
+	const configurationFields = [
 		...fields.flatMap(([label, value]) => {
 			const column = inventoryFields.get(label);
 			if (column && value === text(row.get(column))) return [];
@@ -148,7 +148,8 @@ export async function readInventoryResourceDocument(
 			];
 		}),
 		["Jitter", probeJitter === row.get("probeJitter") ? undefined : probeJitter],
-	]);
+	] as const;
+	const configuration = inventoryValuesTable(configurationFields);
 	const markdown = joinInventorySections([
 		"## " + linkedTitle,
 		...(siteSummary
@@ -171,6 +172,9 @@ export async function readInventoryResourceDocument(
 					{
 						dependencies: usedBy?.evidence,
 						probeReports: siteReport.summary?.probeReports,
+						probeSettings: Object.fromEntries(
+							configurationFields.filter(([, value]) => Boolean(value)),
+						) as Record<string, string>,
 						localStatusSites: siteReport.local.coverage,
 					},
 					signal,

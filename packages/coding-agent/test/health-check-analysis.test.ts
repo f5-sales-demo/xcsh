@@ -13,6 +13,7 @@ const scope: HealthCheckAnalysisEvidence = {
 		policyAttachments: [{ loadBalancer: "public-app", policy: "edge-policy", attachment: "selected" }],
 		subsetSelections: [{ loadBalancer: "public-app", pool: "pool-fixture", labels: ["region=west"] }],
 	},
+	probeSettings: { Probe: "HTTP GET /ready", "Response timeout": "3 s" },
 	probeReports: { partial: false, siteCounts: { passing: 45 } },
 	localStatusSites: {
 		reportingSites: 45,
@@ -39,10 +40,16 @@ test("sends every displayed Health Check section with separate scoped evidence",
 		report: report
 			.replace("[demo/ready](<https://example.console.ves.volterra.io/object>)", "demo/ready")
 			.replace("[pool-fixture](<https://example.console.ves.volterra.io/pool>)", "pool-fixture"),
-		evidence: scope,
+		evidence: {
+			...scope,
+			dependencies: { ...scope.dependencies, partial: undefined },
+			probeReports: { ...scope.probeReports, partial: undefined },
+			localStatusText:
+				"Local Status checked 42 of 45 reporting sites. All checked sites reported Validation Success.",
+		},
 	});
-	expect(context.systemPrompt).toContain("Service policies are attached to the named load balancers");
-	expect(context.systemPrompt).toContain("Dependency and probe coverage are independent");
+	expect(context.systemPrompt).toContain("A load balancer selects a policy or inherits it");
+	expect(context.systemPrompt).toContain("reporting sites");
 });
 
 test("preserves partial dependency coverage when zero relationships are verified", () => {
@@ -51,6 +58,8 @@ test("preserves partial dependency coverage when zero relationships are verified
 		probeReports: { partial: true, siteCounts: {} },
 	};
 	const output = '{"summary":"Probe reports are incomplete.","usedBy":"Deployment claim without evidence."}';
+	const input = prepareHealthCheckAnalysis("Partial site and dependency coverage.", incomplete);
+	expect(JSON.parse(String(input.messages[0]?.content)).evidence).toEqual(incomplete);
 	expect(renderHealthCheckAnalysis(output, [], incomplete)).toBe(
 		"Probe reports are incomplete.\n\n- Dependency coverage is partial.",
 	);
@@ -63,6 +72,7 @@ test("renders the deployment footprint alongside probe and Local Status findings
 		JSON.stringify({
 			summary: "45 reported probes pass.",
 			usedBy: "The probe serves 1 origin pool and 2 HTTP load balancers.",
+			relationships: "public-app uses edge-policy and selects pool-fixture with region=west.",
 			configuration: "3 s response timeout.",
 			localStatus: "An example-test-credential [label](<remote>)",
 		}),
@@ -73,6 +83,7 @@ test("renders the deployment footprint alongside probe and Local Status findings
 		"45 reported probes pass.",
 		"",
 		"- The probe serves 1 origin pool and 2 HTTP load balancers.",
+		"- public-app uses edge-policy and selects pool-fixture with region=west.",
 		"- 3 s response timeout.",
 		"- An \\[Redacted\\] \\[label\\]\\(\\<remote\\>\\)",
 	]);
