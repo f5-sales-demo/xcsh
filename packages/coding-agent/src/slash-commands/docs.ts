@@ -1,7 +1,7 @@
 import { BorderedLoader } from "../modes/components/bordered-loader";
 import type { InteractiveModeContext } from "../modes/types";
 import { DOCS_TOOL_NAME, type DocsRequest, type DocsSource, docsSources } from "../services/docs";
-import { XcshDocsTool } from "../tools/xcsh-docs";
+import { kNativeDocsTool } from "../tools/xcsh-docs";
 
 const usage = "/docs [--source portal|f5|terraform] <question>, or /docs for the portal directory";
 
@@ -15,12 +15,11 @@ export function parseDocsArgs(args: string): DocsRequest {
 
 export async function handleDocs(args: string, ctx: InteractiveModeContext): Promise<void> {
 	const session = ctx.session;
-	const registered = session.getPreparedTool(DOCS_TOOL_NAME);
-	if (!(registered instanceof XcshDocsTool)) {
+	const tool = session.getPreparedTool(DOCS_TOOL_NAME);
+	if (!tool || !(kNativeDocsTool in tool)) {
 		ctx.showError("Documentation retrieval is disabled by the current tool policy.");
 		return;
 	}
-	const tool: XcshDocsTool = registered;
 	const sessionId = session.sessionId;
 	const current = () =>
 		ctx.session === session &&
@@ -30,11 +29,11 @@ export async function handleDocs(args: string, ctx: InteractiveModeContext): Pro
 		session.getPreparedTool(DOCS_TOOL_NAME) === tool;
 	try {
 		const request = parseDocsArgs(args);
-		const result = await ctx.showHookCustom<Awaited<ReturnType<XcshDocsTool["execute"]>> | Error | undefined>(
+		const result = await ctx.showHookCustom<Awaited<ReturnType<typeof tool.execute>> | Error | undefined>(
 			(ui, theme, _keys, done) => {
 				const loader = new BorderedLoader(ui, theme, "Retrieving documentation");
 				loader.onAbort = () => done(undefined);
-				void tool.execute("docs", request, loader.signal).then(
+				void tool.execute(`docs-${crypto.randomUUID()}`, request, loader.signal).then(
 					value => {
 						if (!loader.signal.aborted) done(value);
 					},
@@ -47,8 +46,10 @@ export async function handleDocs(args: string, ctx: InteractiveModeContext): Pro
 		);
 		if (!result || !current()) return;
 		if (result instanceof Error) throw result;
+		const content = result.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("\n");
+		if (result.isError || !content) throw new Error(content || "Documentation retrieval produced no text.");
 		await session.sendCustomMessage(
-			{ customType: "Documentation", content: result.content[0].text, display: true },
+			{ customType: "Documentation", content, display: true },
 			{ deliverAs: "nextTurn" },
 		);
 		ctx.rebuildChatFromMessages();

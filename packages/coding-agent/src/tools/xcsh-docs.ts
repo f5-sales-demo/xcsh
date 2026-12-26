@@ -32,7 +32,10 @@ const schema = Type.Object(
 	{ additionalProperties: false },
 );
 
+export const kNativeDocsTool = Symbol("xcsh_docs.native");
+
 export class XcshDocsTool implements AgentTool<typeof schema, DocsResult> {
+	readonly [kNativeDocsTool] = true;
 	readonly name = DOCS_TOOL_NAME;
 	readonly label = "Documentation";
 	readonly description =
