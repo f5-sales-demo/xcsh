@@ -172,10 +172,15 @@ def review_pane() -> Iterator[Pane]:
         "result"
     ]["layout"]
     rect = next(
-        item["rect"]
-        for item in layout["panes"]
-        if item["pane_id"] == current["pane_id"]
+        (
+            item["rect"]
+            for item in layout["panes"]
+            if item["pane_id"] == current["pane_id"]
+        ),
+        None,
     )
+    if rect is None:
+        raise RuntimeError("Current pane is missing from the Herdr layout")
     direction = "right" if rect["width"] >= 135 else "down"
     result = json.loads(
         herdr("pane", "split", "--current", "--direction", direction, "--no-focus")
@@ -205,7 +210,7 @@ def provider() -> Iterator[tuple[str, Callable[[], tuple[dict[str, bool], ...]]]
         def log_message(self, *_args: object) -> None:
             """Suppress request logging for the disposable provider."""
 
-        def do_GET(self) -> None:
+        def do_GET(self) -> None:  # pylint: disable=invalid-name
             """Advertise the synthetic model catalog."""
             if not self.path.endswith("/models"):
                 self.send_error(404)
@@ -217,7 +222,7 @@ def provider() -> Iterator[tuple[str, Callable[[], tuple[dict[str, bool], ...]]]
             self.end_headers()
             self.wfile.write(payload)
 
-        def do_POST(self) -> None:
+        def do_POST(self) -> None:  # pylint: disable=invalid-name
             """Hold the interrupted response or return a completed synthetic turn."""
             body = self.rfile.read(
                 int(self.headers.get("Content-Length", "0"))
@@ -606,7 +611,18 @@ def review_custom(
     status = pane.launch(command, FIRST)
     record("active_exit_and_exact_resume", journal_id=sid, queued_prompt_sent=False)
 
-    image = fixture.root / "fixture.png"
+    review_attachment(pane, status, fixture.root, journal, record)
+
+
+def review_attachment(
+    pane: Pane,
+    status: str,
+    root: Path,
+    journal: Path,
+    record: Callable[..., None],
+) -> None:
+    """Round-trip a PNG draft through exit, the journal, and interactive resume."""
+    image = root / "fixture.png"
     image.write_bytes(PNG)
     pane.submit("/attach " + shlex.quote(str(image)))
     pane.wait("Image1")
@@ -747,6 +763,7 @@ def main() -> None:
             "source": "Observed Herdr baseline in PR #6738",
         },
         "herdr_version": server["version"],
+        "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "cases": [],
         "passed": False,
     }
