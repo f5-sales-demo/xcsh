@@ -61,10 +61,15 @@ class Pane:
         return self.screen
 
     def wait(
-        self, label: str, predicate: Callable[[str], bool], *, before: str | None = None
+        self,
+        label: str,
+        predicate: Callable[[str], bool],
+        *,
+        before: str | None = None,
+        timeout: float = 25,
     ) -> str:
         """Observe a stable frame newer than the frame before the last input."""
-        deadline = time.monotonic() + 25
+        deadline = time.monotonic() + timeout
         previous = None
         while time.monotonic() < deadline:
             view = self.read()
@@ -782,10 +787,16 @@ def in_pane(root: pathlib.Path) -> None:
             ]
         )
         herdr("pane", "run", pane.pane, command)
-        pane.see("editor", "idle")
+        pane.wait("editor", lambda view: "idle" in pane.visible_text(view), timeout=60)
         audit = Audit(pane, fixture, profile, project)
         audit.begin()
-        pane.submit(f"/context activate {quota.CONTEXT_A}")
+        activation = f"/context activate {quota.CONTEXT_A}"
+        try:
+            pane.submit(activation)
+        except TimeoutError:
+            # A paste can race editor startup. submit waits for the text before Enter.
+            pane.keys("ctrl+u")
+            pane.submit(activation)
         pane.wait(
             "authenticated profile",
             lambda _: any(

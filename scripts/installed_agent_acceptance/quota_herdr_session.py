@@ -143,7 +143,7 @@ def stop_owned_processes(root: pathlib.Path) -> None:
     for pid in owned_processes(root):
         with suppress(ProcessLookupError):
             os.kill(pid, signal.SIGTERM)
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 15
     while owned_processes(root) and time.monotonic() < deadline:
         time.sleep(0.1)
     if owned_processes(root):
