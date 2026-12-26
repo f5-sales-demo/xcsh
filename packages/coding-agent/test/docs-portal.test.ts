@@ -175,3 +175,18 @@ test("uses an advertised locale's focused content before considering English", a
 	expect(result.gaps).toEqual([]);
 	expect(requests.map(request => request.url)).not.toContain(contents);
 });
+
+test("reads provider content leaves with leading Markdown comments", async () => {
+	const { portal, entries } = fixture();
+	const canonicalLeaf = `${site}/canada/en/use-case/_llms/content/content.txt`;
+	entries.set(
+		contents,
+		new Response(
+			"# Contents\n\n- [Canadian traffic path](/canada/en/use-case/_llms/content/content.txt): origin placement and source authorization",
+		),
+	);
+	entries.set(canonicalLeaf, new Response(`<!-- Publication metadata -->\n\n# Canadian traffic path\n\n${paragraph}`));
+	const result = await portal.retrieve({ query });
+	expect(result.passages[0]).toMatchObject({ readUri: canonicalLeaf, citation: page, text: paragraph });
+	expect(result.gaps).toEqual([]);
+});

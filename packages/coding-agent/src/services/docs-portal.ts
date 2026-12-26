@@ -179,7 +179,13 @@ function passages(content: string, url: string, terms: string[], overview: boole
 }
 
 function publicPage(feed: string, scope: string): string | undefined {
-	const match = /^(.*?)\/_llms-txt\/([a-z][a-z0-9-]*)\/(.+)\.txt$/.exec(new URL(feed).pathname);
+	const pathname = new URL(feed).pathname;
+	const document = /^(.*)\/_llms\/content\/content\.txt$/.exec(pathname)?.[1];
+	if (document) {
+		const url = portalUrl(`${document}/`, feed);
+		return url?.pathname.startsWith(scope) ? url.href : undefined;
+	}
+	const match = /^(.*?)\/_llms-txt\/([a-z][a-z0-9-]*)\/(.+)\.txt$/.exec(pathname);
 	if (!match) return;
 	const [, project, locale, slug] = match;
 	const url = portalUrl(`${project}/${locale}/${slug === "index" ? "" : `${slug}/`}`, feed);
@@ -257,7 +263,9 @@ class PortalWalk {
 		};
 		const readFeed = async (url: string, limit = MAX_FEED_BYTES) => {
 			const result = await this.read(url, limit);
-			return result?.ok && result.content.trimStart().startsWith("# ") ? result.content : "";
+			if (!result?.ok) return "";
+			const markdown = result.content.replace(/<!--[\s\S]*?-->/g, "").trimStart();
+			return markdown.startsWith("# ") ? markdown : "";
 		};
 		const initial = scope === "/" ? root : await readFeed(project.url, MAX_INDEX_BYTES);
 		if (!initial) return [];
