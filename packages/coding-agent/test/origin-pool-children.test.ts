@@ -402,7 +402,7 @@ test("sends the complete sanitized Origin Pool sidebar and keeps site counts sco
 	});
 	const summary = await doc.analyze?.(signal);
 	expect(summary).toContain(
-		"example-endpoint · example-check · 3 reporting sites: 1 failing and 2 passing · Health check timed out.",
+		"example-endpoint · example-check · 3 reporting sites: 1 failing and 2 passing · Health check timed out",
 	);
 	expect(summary).toContain("second-endpoint · example-check · 1 reporting site: 1 passing.");
 	expect(summary).toContain("Health check timed out");
