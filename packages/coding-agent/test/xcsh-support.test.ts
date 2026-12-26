@@ -113,6 +113,13 @@ function slashContext(settings: Settings, answers: (string | undefined)[]) {
 }
 
 describe("Support list routing", () => {
+	it("accepts a Support list clause starting with also", async () => {
+		const result = await resolveSupportList("Also list our open XC support cases.", async () => {
+			throw new Error("Unexpected classifier request");
+		});
+		expect(result).toEqual({ source: "local", intent: { action: "list", scope: "standard", filter: "active" } });
+	});
+
 	it("grounds classifier decisions and derives filter and scope locally", async () => {
 		const question = "Pull up my closed support tickets in standard scope.";
 		const classify = async () => '{"decision":"list","evidence":"support tickets"}';

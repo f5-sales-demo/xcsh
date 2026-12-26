@@ -8,7 +8,7 @@ export interface SupportListIntent {
 
 const supportNoun = /\bsupport (?:cases|tickets|requests)\b/i;
 const listQuestion =
-	/^(?:(?:can|could|would) you )?(?:please )?(show(?: me)?|list|display|pull up|bring up|let me see|can i see|what are|which are) (?:(?:the|my|our) )?((?:(?:all|active|open|closed|recent|latest|newest|most recent|admin|currently) )*)(?:(?:f5 distributed cloud|f5 xc|xc|f5) )?(support (?:cases|tickets|requests))(?: (on file|in (admin|standard) scope))?[.!?]*$/i;
+	/^(?:(?:can|could|would) you )?(?:please )?(?:also )?(show(?: me)?|list|display|pull up|bring up|let me see|can i see|what are|which are) (?:(?:the|my|our) )?((?:(?:all|active|open|closed|recent|latest|newest|most recent|admin|currently) )*)(?:(?:f5 distributed cloud|f5 xc|xc|f5) )?(support (?:cases|tickets|requests))(?: (on file|in (admin|standard) scope))?[.!?]*$/i;
 
 function candidate(question: string) {
 	const input = question.trim().replace(/[ \t]+/g, " ");
