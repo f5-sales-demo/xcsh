@@ -203,6 +203,33 @@ export class XCSHApiClient {
 		);
 	}
 
+	readActiveInventoryServicePolicies(namespace: string, signal: AbortSignal) {
+		if (!isNamespaceName(namespace)) throw new Error("An exact policy namespace is required.");
+		return this.#jsonOnce(
+			`/api/config/namespaces/${namespace}/active_service_policies`,
+			"GET",
+			undefined,
+			signal,
+			2 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
+	}
+
+	readInventoryServicePolicy(namespace: string, name: string, signal: AbortSignal) {
+		if (!isNamespaceName(namespace) || !isInventoryObjectName(name))
+			throw new Error("An exact policy namespace and name are required.");
+		return this.#jsonOnce(
+			`/api/config/namespaces/${namespace}/service_policys/${name}`,
+			"GET",
+			undefined,
+			signal,
+			4 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
+	}
+
 	/** Read only the fields needed to select a site for Local Status. */
 	readLocalStatusSites(signal: AbortSignal) {
 		return this.#jsonOnce(

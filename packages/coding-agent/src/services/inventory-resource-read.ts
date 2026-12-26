@@ -15,6 +15,7 @@ import {
 import { readHealthCheckSiteSummary } from "./health-check-inventory-status";
 import { readHealthCheckLocalStatus, readReportingSiteLocalStatus } from "./health-check-local-status";
 import { readHealthCheckUsage, renderHealthCheckUsage } from "./health-check-usage";
+import { readInventoryDependencyChain } from "./inventory-resource-dependencies";
 import { inventoryResourceDocument, inventoryValuesTable, joinInventorySections } from "./inventory-resource-document";
 import { readOriginPoolChildren } from "./origin-pool-children";
 import { ORIGIN_POOL_COLLECTION_PATH } from "./origin-pool-inventory";
@@ -104,14 +105,20 @@ export async function readInventoryResourceDocument(
 			: "",
 		siteSummary ? readHealthCheckUsage(client, check, scope, checkCurrent, signal) : undefined,
 	]);
-	const summary = usage
-		? await readHealthCheckSiteSummary(client, check, scope, usage, text, checkCurrent, signal)
-		: undefined;
-	const usedBy = usage ? renderHealthCheckUsage(usage, scope.namespace, link) : "";
-	const localStatus =
-		summary && !site
-			? await readReportingSiteLocalStatus(client, name, summary.sites, scope, text, checkCurrent, signal)
-			: { overview: status, details: "" };
+	const [siteReport, dependencies] = await Promise.all([
+		(async () => {
+			const summary = usage
+				? await readHealthCheckSiteSummary(client, check, scope, usage, text, checkCurrent, signal)
+				: undefined;
+			const local =
+				summary && !site
+					? await readReportingSiteLocalStatus(client, name, summary.sites, scope, text, checkCurrent, signal)
+					: { overview: status, details: "" };
+			return { summary, local };
+		})(),
+		usage && readInventoryDependencyChain(client, scope, usage.resources, usage.namespaces, checkCurrent, signal),
+	]);
+	const usedBy = usage ? renderHealthCheckUsage(usage, scope.namespace, link, dependencies) : "";
 	const configuration = inventoryValuesTable([
 		...fields.flatMap(([label, value]) => {
 			const column = inventoryFields.get(label);
@@ -130,7 +137,13 @@ export async function readInventoryResourceDocument(
 	const markdown = joinInventorySections([
 		"## " + linkedTitle,
 		...(siteSummary
-			? [usedBy, localStatus.overview, summary?.markdown ?? "", configuration, localStatus.details]
+			? [
+					usedBy,
+					siteReport.local.overview,
+					siteReport.summary?.markdown ?? "",
+					configuration,
+					siteReport.local.details,
+				]
 			: [configuration, status]),
 	]);
 	return {

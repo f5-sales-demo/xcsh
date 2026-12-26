@@ -198,11 +198,13 @@ it("reads one verified site and groups Local Status conditions separately from p
 	expect(calls.filter(path => path.includes("status_at_site"))).toHaveLength(1);
 });
 
-it("shows probe results from the selected Health Check's attached endpoints in its sidebar", async () => {
+it("renders verified dependency chains and endpoint probe results in the Health Check sidebar", async () => {
 	const route = consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
 	const namespace = "demo";
 	const tenant = "example-corp";
 	const calls: string[] = [];
+	const ref = (kind: string, name: string, uid?: string) => ({ kind, name, namespace, tenant, uid });
+	const row = (name: string, get_spec: object, uid?: string) => ({ name, namespace, tenant, get_spec, uid });
 	const owner = { kind: "origin_pool", name: "pool-a", namespace, uid: "pool-a-uid" };
 	const check = (name: string) => ({ kind: "healthcheck", name, namespace, tenant });
 	const endpoint = (name: string) => ({ kind: "endpoint", name, namespace, tenant });
@@ -264,6 +266,100 @@ it("shows probe results from the selected Health Check's attached endpoints in i
 										},
 									],
 					});
+				case "http_loadbalancers":
+					return Response.json({
+						items:
+							source === namespace
+								? [
+										row("frontend", {
+											default_route_pools: [{ pool: ref("origin_pool", "pool-a") }],
+											active_service_policies: {
+												policies: [ref("service_policy", "edge-policy", "policy-uid")],
+											},
+										}),
+										row("custom-frontend", {
+											routes: [
+												{ custom_route_object: { route_ref: ref("route", "deployed-route", "route-uid") } },
+											],
+										}),
+										row("route-owner", { https: {}, service_policies_from_namespace: {} }, "owner-uid"),
+										row("stale-route-owner", { https: {} }, "new-owner-uid"),
+									]
+								: [
+										{
+											...row("wrong-namespace-lb", { default_route_pools: [{ pool: { name: "pool-a" } }] }),
+											namespace: source,
+										},
+									],
+					});
+				case "tcp_loadbalancers":
+					return Response.json({
+						items:
+							source === namespace
+								? [
+										row("tcp-frontend", { origin_pools_weights: [{ pool: ref("origin_pool", "pool-a") }] }),
+										row("unrelated-tcp", { origin_pools_weights: [{ pool: ref("cluster", "pool-a") }] }),
+									]
+								: [],
+					});
+				case "routes":
+					return Response.json({
+						items:
+							source === namespace
+								? [
+										{
+											...row(
+												"deployed-route",
+												{
+													routes: [
+														{
+															route_destination: {
+																destinations: [
+																	{ cluster: [ref("cluster", "cluster-a", "cluster-a-uid")] },
+																],
+															},
+														},
+													],
+												},
+												"route-uid",
+											),
+											owner_view: ref("http_loadbalancer", "route-owner", "owner-uid"),
+										},
+										{
+											...row("stale-linked-route", {
+												routes: [
+													{
+														route_destination: {
+															destinations: [
+																{ cluster: [ref("cluster", "cluster-a", "old-cluster-uid")] },
+															],
+														},
+													},
+												],
+											}),
+											owner_view: ref("http_loadbalancer", "stale-route-owner", "old-owner-uid"),
+										},
+									]
+								: [],
+					});
+				case "virtual_hosts":
+					return Response.json({
+						items:
+							source === namespace
+								? [
+										row("deployed-host", { routes: [ref("route", "deployed-route", "route-uid")] }),
+										row("stale-host", { routes: [ref("route", "deployed-route", "old-route-uid")] }),
+									]
+								: [],
+					});
+				case "active_service_policies":
+					return Response.json({ service_policies: [ref("service_policy", "edge-policy", "policy-uid")] });
+				case "edge-policy":
+					return Response.json({
+						metadata: { name: "edge-policy", namespace },
+						system_metadata: { tenant, uid: "policy-uid" },
+						spec: {},
+					});
 				case "ready":
 					return Response.json({
 						metadata: { name: "ready", namespace },
@@ -278,6 +374,7 @@ it("shows probe results from the selected Health Check's attached endpoints in i
 						items: [
 							{
 								name: "cluster-a",
+								uid: "cluster-a-uid",
 								namespace,
 								tenant,
 								owner_view: owner,
@@ -364,8 +461,16 @@ it("shows probe results from the selected Health Check's attached endpoints in i
 	expect(doc?.markdown).toContain("[pool-a](<https://example-corp.console.ves.volterra.io/");
 	expect(doc?.markdown).toContain("[other-app/cross-app-pool](<https://example-corp.console.ves.volterra.io/");
 	expect(doc?.markdown).toContain("cluster-a, cluster-b");
+	expect(doc?.markdown).toContain("| HTTP Load Balancers |");
+	expect(doc?.markdown).toContain("[frontend](<https://example-corp.console.ves.volterra.io/");
+	expect(doc?.markdown).toContain("[route-owner](<https://example-corp.console.ves.volterra.io/");
+	expect(doc?.markdown).toContain("[custom-frontend](<https://example-corp.console.ves.volterra.io/");
+	expect(doc?.markdown).toContain("tcp-frontend");
+	expect(doc?.markdown).toContain("| Routes | deployed-route |");
+	expect(doc?.markdown).toContain("| Virtual Hosts | deployed-host |");
+	expect(doc?.markdown).toContain("| Service Policies | edge-policy |");
 	expect(doc?.markdown).not.toMatch(
-		/catalog-shared-cluster|unrelated-pool|same-name-unrelated|Partial resource coverage/,
+		/catalog-shared-cluster|unrelated-pool|same-name-unrelated|wrong-namespace-lb|unrelated-tcp|stale-linked-route|stale-route-owner|stale-host|Partial resource coverage/,
 	);
 	expect(doc?.markdown).toContain("1 failing · 2 passing");
 	expect(doc?.markdown).toContain("### Local Status");
@@ -390,6 +495,16 @@ it("shows probe results from the selected Health Check's attached endpoints in i
 			"/api/config/namespaces/demo/clusters?report_fields=get_spec",
 			"/api/config/namespaces/other-app/origin_pools?report_fields=get_spec",
 			"/api/config/namespaces/other-app/clusters?report_fields=get_spec",
+			"/api/config/namespaces/demo/http_loadbalancers?report_fields=get_spec&report_fields=system_metadata",
+			"/api/config/namespaces/other-app/http_loadbalancers?report_fields=get_spec&report_fields=system_metadata",
+			"/api/config/namespaces/demo/tcp_loadbalancers?report_fields=system_metadata&report_fields=get_spec",
+			"/api/config/namespaces/other-app/tcp_loadbalancers?report_fields=system_metadata&report_fields=get_spec",
+			"/api/config/namespaces/demo/routes?report_fields=system_metadata&report_fields=get_spec",
+			"/api/config/namespaces/other-app/routes?report_fields=system_metadata&report_fields=get_spec",
+			"/api/config/namespaces/demo/virtual_hosts?report_fields=system_metadata&report_fields=get_spec",
+			"/api/config/namespaces/other-app/virtual_hosts?report_fields=system_metadata&report_fields=get_spec",
+			"/api/config/namespaces/demo/active_service_policies",
+			"/api/config/namespaces/demo/service_policys/edge-policy",
 			"/api/config/namespaces/demo/endpoints/endpoint-a",
 			"/api/config/namespaces/demo/endpoints/endpoint-b",
 			"/api/config/namespaces/system/sites?report_fields=get_spec.site_type",

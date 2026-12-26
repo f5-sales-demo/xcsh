@@ -8,6 +8,7 @@ import {
 } from "./console-inventory";
 import { healthCheckReference, objectList } from "./health-check-site-reports";
 import { isInventoryObjectName } from "./http-load-balancer-inventory";
+import { dependencyLabels, type readInventoryDependencyChain } from "./inventory-resource-dependencies";
 import {
 	inventoryDocumentTable,
 	type inventoryResourceDocument,
@@ -81,9 +82,8 @@ export async function readHealthCheckUsage(
 				namespaces.add(ref.namespace);
 		}
 	}
-	const jobs = [...namespaces]
-		.slice(0, namespaceLimit)
-		.flatMap(namespace => sources.map(source => ({ namespace, ...source })));
+	const scannedNamespaces = [...namespaces].slice(0, namespaceLimit);
+	const jobs = scannedNamespaces.flatMap(namespace => sources.map(source => ({ namespace, ...source })));
 	const resources: Record<ResourceKind, UsedBy[]> = { origin_pools: [], clusters: [] };
 	const unverifiedScope = !verifiedInventory || namespaces.size > namespaceLimit;
 	const incomplete: Record<ResourceKind, boolean> = { origin_pools: unverifiedScope, clusters: unverifiedScope };
@@ -134,7 +134,7 @@ export async function readHealthCheckUsage(
 		}
 	}
 	for (const { kind } of jobs.slice(offset)) incomplete[kind] = true;
-	return { resources, incomplete };
+	return { resources, incomplete, namespaces: scannedNamespaces };
 }
 
 export type HealthCheckUsage = Awaited<ReturnType<typeof readHealthCheckUsage>>;
@@ -143,22 +143,29 @@ export function renderHealthCheckUsage(
 	usage: HealthCheckUsage,
 	namespace: string,
 	link: ReturnType<typeof inventoryResourceDocument>["link"],
+	dependencies?: Awaited<ReturnType<typeof readInventoryDependencyChain>>,
 ) {
-	const rows = sources.flatMap(({ kind, label }) => {
-		const resources = usage.resources[kind]
-			.slice()
-			.sort((a, b) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name));
+	const row = (kind: string, label: string, resources: readonly Pick<UsedBy, "name" | "namespace" | "item">[]) => {
 		if (!resources.length) return [];
-		const names = resources.map(({ namespace: resourceNamespace, name, item }) =>
-			link(
-				resourceNamespace === namespace ? name : resourceNamespace + "/" + name,
-				"/api/config/namespaces/" + resourceNamespace + "/" + kind + "/" + name,
-				item,
-			),
-		);
+		const names = resources
+			.slice()
+			.sort((a, b) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name))
+			.map(({ namespace: resourceNamespace, name, item }) =>
+				link(
+					resourceNamespace === namespace ? name : resourceNamespace + "/" + name,
+					"/api/config/namespaces/" + resourceNamespace + "/" + kind + "/" + name,
+					item,
+				),
+			);
 		return [[label, names.join(", ")]];
-	});
-	const partial = Object.values(usage.incomplete).some(Boolean);
+	};
+	const rows = sources.flatMap(({ kind, label }) => row(kind, label, usage.resources[kind]));
+	if (dependencies) {
+		for (const kind of Object.keys(dependencyLabels) as (keyof typeof dependencyLabels)[])
+			rows.push(...row(kind, dependencyLabels[kind], dependencies.resources[kind]));
+	}
+	const partial = Object.values(usage.incomplete).some(Boolean) || dependencies?.incomplete;
+
 	return rows.length || partial
 		? joinInventorySections([
 				"### Used by",

@@ -1,0 +1,318 @@
+import { apiFields } from "../tools/xcsh-api-presentation";
+import {
+	consoleInventoryRoutes,
+	type InventorySubject,
+	inventoryTenantMatches,
+	namedInventoryItem,
+	scopedInventoryCollection,
+	tcpInventoryRoute,
+} from "./console-inventory";
+import { objectList } from "./health-check-site-reports";
+import { isInventoryObjectName } from "./http-load-balancer-inventory";
+import { loadBalancerPoolWeights } from "./origin-pool-inventory-read";
+import type { XCSHApiClient } from "./xcsh-api-client";
+import { isNamespaceName } from "./xcsh-namespace";
+
+type Client = Pick<
+	XCSHApiClient,
+	| "readActiveInventoryServicePolicies"
+	| "readConsoleInventory"
+	| "readHttpLoadBalancerInventory"
+	| "readInventoryServicePolicy"
+	| "readOriginPoolInventoryObject"
+>;
+type Fields = Record<string, unknown>;
+type Scope = InventorySubject & { namespace: string };
+type Resource = { namespace: string; name: string; item: Fields };
+type ConfiguredResource = Resource & { spec: Fields };
+type CollectionRow = Resource & { spec: Fields | undefined };
+type Collection = Exclude<keyof typeof dependencyLabels, "service_policys">;
+
+export const dependencyLabels = {
+	http_loadbalancers: "HTTP Load Balancers",
+	tcp_loadbalancers: "TCP Load Balancers",
+	service_policys: "Service Policies",
+	routes: "Routes",
+	virtual_hosts: "Virtual Hosts",
+} as const;
+
+const upstreamCollections = ["http_loadbalancers", "tcp_loadbalancers", "routes"] as const;
+const routeFor = (collection: "routes" | "virtual_hosts") =>
+	consoleInventoryRoutes().find(
+		route =>
+			route.scope.kind === "namespace" &&
+			route.reader?.kind === "collection" &&
+			route.reader.path === "/api/config/namespaces/{namespace}/" + collection,
+	)!;
+const inventoryRoutes = {
+	routes: routeFor("routes"),
+	virtual_hosts: routeFor("virtual_hosts"),
+	tcp_loadbalancers: tcpInventoryRoute,
+};
+const concurrency = 4;
+const namedReadLimit = 64;
+const key = ({ namespace, name }: Pick<Resource, "namespace" | "name">) => namespace + "/" + name;
+const index = (resources: readonly Resource[]) => new Map(resources.map(resource => [key(resource), resource]));
+
+function referenceLocation(ref: Fields | undefined, localNamespace: string, kind: string, scope: InventorySubject) {
+	const namespace = ref?.namespace === "" ? localNamespace : (ref?.namespace ?? localNamespace);
+	if (
+		!ref ||
+		(ref.kind != null && ref.kind !== "" && ref.kind !== kind) ||
+		typeof ref.name !== "string" ||
+		typeof namespace !== "string" ||
+		!isNamespaceName(namespace) ||
+		!inventoryTenantMatches(scope, ref.tenant === "" ? undefined : ref.tenant)
+	)
+		return;
+	return { namespace, name: ref.name };
+}
+
+function uidMatches(ref: Fields, item: Fields): boolean {
+	const uid = apiFields(item.system_metadata)?.uid ?? item.uid;
+	return ref.uid == null || ref.uid === "" || ref.uid === uid;
+}
+
+function references(
+	targets: ReadonlyMap<string, Resource>,
+	value: unknown,
+	namespace: string,
+	kind: string,
+	scope: InventorySubject,
+) {
+	const ref = apiFields(value);
+	const location = referenceLocation(ref, namespace, kind, scope);
+	const target = location && targets.get(key(location));
+	return ref && target && uidMatches(ref, target.item);
+}
+
+/** Resolve configuration references from origin pools and their deployed clusters. */
+export async function readInventoryDependencyChain(
+	client: Client,
+	scope: Scope,
+	roots: { origin_pools: readonly Resource[]; clusters: readonly Resource[] },
+	namespaces: readonly string[],
+	checkCurrent: () => void,
+	signal: AbortSignal,
+) {
+	const resources: Record<keyof typeof dependencyLabels, Resource[]> = {
+		http_loadbalancers: [],
+		tcp_loadbalancers: [],
+		routes: [],
+		virtual_hosts: [],
+		service_policys: [],
+	};
+	if (!roots.origin_pools.length && !roots.clusters.length) return { resources, incomplete: false };
+
+	const deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
+	let incomplete = false;
+	const available = () => {
+		checkCurrent();
+		signal.throwIfAborted();
+	};
+	const collect = async <T, R>(jobs: readonly T[], read: (job: T) => Promise<R>): Promise<R[]> => {
+		const values: R[] = [];
+		let offset = 0;
+		for (; offset < jobs.length && !deadline.aborted; offset += concurrency) {
+			available();
+			const results = await Promise.allSettled(jobs.slice(offset, offset + concurrency).map(read));
+			available();
+			for (const result of results) {
+				if (result.status === "fulfilled") values.push(result.value);
+				else incomplete = true;
+			}
+		}
+		incomplete ||= offset < jobs.length;
+		return values;
+	};
+
+	const pools = index(roots.origin_pools);
+	const clusters = index(roots.clusters);
+	const namespaceOrder = new Set([
+		scope.namespace,
+		...roots.origin_pools.map(pool => pool.namespace),
+		...roots.clusters.map(cluster => cluster.namespace),
+		...namespaces.slice().sort(),
+	]);
+	const options = { spec: true, systemMetadata: true };
+	const readCollection = async ({ namespace, kind }: { namespace: string; kind: Collection }) => {
+		const local = { ...scope, namespace };
+		const response = await (kind === "http_loadbalancers"
+			? client.readHttpLoadBalancerInventory(namespace, options, crypto.randomUUID(), deadline)
+			: client.readConsoleInventory(inventoryRoutes[kind].id, namespace, deadline, options));
+		const { verified, incomplete: partial } = scopedInventoryCollection(response, local, deadline, value => {
+			const item = apiFields(value);
+			const reported = item?.namespace ?? apiFields(item?.metadata)?.namespace;
+			return reported == null || reported === namespace;
+		});
+		incomplete ||= partial;
+		const records: CollectionRow[] = [];
+		for (const { item, name, metadata } of verified) {
+			if ((item.namespace ?? metadata?.namespace) === namespace)
+				records.push({ namespace, name, item, spec: apiFields(item.get_spec) });
+			else incomplete = true;
+		}
+		return records;
+	};
+
+	const upstream = [...namespaceOrder].flatMap(namespace => upstreamCollections.map(kind => ({ namespace, kind })));
+	const configs: Record<(typeof upstreamCollections)[number], CollectionRow[]> = {
+		http_loadbalancers: [],
+		tcp_loadbalancers: [],
+		routes: [],
+	};
+	for (const { kind, records } of await collect(upstream, async job => ({
+		kind: job.kind,
+		records: await readCollection(job),
+	}))) {
+		for (const record of records) configs[kind].push(record);
+	}
+
+	const namedReads = [];
+	for (const [collection, kind] of [
+		["http_loadbalancers", "http"],
+		["tcp_loadbalancers", "tcp"],
+	] as const) {
+		for (const row of configs[collection]) {
+			if (row.spec && !loadBalancerPoolWeights(kind, row.spec).incomplete) continue;
+			if (isInventoryObjectName(row.name)) namedReads.push({ kind, row });
+		}
+	}
+	incomplete ||= namedReads.length > namedReadLimit;
+	await collect(namedReads.slice(0, namedReadLimit), async ({ kind, row }) => {
+		const { namespace, name, item } = row;
+		const detail = await (kind === "http"
+			? client.readHttpLoadBalancerInventory(namespace, { name }, crypto.randomUUID(), deadline)
+			: client.readOriginPoolInventoryObject("tcp", namespace, name, deadline));
+		const named = namedInventoryItem(detail, { ...scope, namespace }, name);
+		const listUid = apiFields(item.system_metadata)?.uid ?? item.uid;
+		if (named && uidMatches({ uid: listUid }, named.item)) {
+			row.item = named.item;
+			row.spec = named.spec;
+		} else incomplete = true;
+	});
+
+	// Deployed route destinations refer to clusters. Virtual hosts refer to those
+	// routes. Route owner metadata can also connect a route to its load balancer.
+	const linkedRoutes = configs.routes.filter(({ namespace, spec }) =>
+		objectList(spec?.routes).some(route =>
+			objectList(apiFields(route.route_destination)?.destinations).some(destination =>
+				objectList(destination.cluster).some(ref => references(clusters, ref, namespace, "cluster", scope)),
+			),
+		),
+	);
+	resources.routes = linkedRoutes;
+	incomplete ||= configs.routes.some(({ spec }) => !spec || (spec.routes != null && !Array.isArray(spec.routes)));
+	const routeIndex = index(linkedRoutes);
+	const availableRoutes = index(configs.routes.filter(route => route.spec));
+	const hosts = routeIndex.size
+		? collect(
+				[...namespaceOrder].map(namespace => ({ namespace, kind: "virtual_hosts" as const })),
+				readCollection,
+			)
+		: Promise.resolve([]);
+
+	const policyCandidates: ConfiguredResource[] = [];
+	for (const [collection, kind] of [
+		["http_loadbalancers", "http"],
+		["tcp_loadbalancers", "tcp"],
+	] as const) {
+		const owned = new Set<string>();
+		const loadBalancers = index(configs[collection]);
+		for (const route of linkedRoutes) {
+			const owner = apiFields(route.item.owner_view ?? apiFields(route.item.system_metadata)?.owner_view);
+			const objectKind = kind + "_loadbalancer";
+			const location = referenceLocation(owner, route.namespace, objectKind, scope);
+			if (
+				owner?.kind === objectKind &&
+				owner.uid &&
+				location &&
+				references(loadBalancers, owner, route.namespace, objectKind, scope)
+			)
+				owned.add(key(location));
+		}
+		const matches = configs[collection].filter((resource): resource is ConfiguredResource => {
+			const { namespace, spec, name } = resource;
+			if (!spec) {
+				incomplete = true;
+				return false;
+			}
+			const { weights, routeRefs, incomplete: partial } = loadBalancerPoolWeights(kind, spec);
+			incomplete ||= partial || routeRefs.some(ref => !references(availableRoutes, ref, namespace, "route", scope));
+			return (
+				owned.has(key({ namespace, name })) ||
+				routeRefs.some(ref => references(routeIndex, ref, namespace, "route", scope)) ||
+				objectList(weights).some(
+					weight =>
+						references(pools, weight.pool, namespace, "origin_pool", scope) ||
+						references(clusters, weight.cluster, namespace, "cluster", scope),
+				)
+			);
+		});
+		resources[collection] = matches;
+		policyCandidates.push(...matches);
+	}
+
+	// Resolve only explicitly selected or inherited policies of the verified load balancers.
+	const policyTargets = new Map<string, { namespace: string; name: string; refs: Fields[] }>();
+	const addPolicy = (namespace: string, ref: Fields) => {
+		const location = referenceLocation(ref, namespace, "service_policy", scope);
+		if (!location || !isInventoryObjectName(location.name)) {
+			incomplete = true;
+			return;
+		}
+		const id = key(location);
+		const entry = policyTargets.get(id);
+		if (entry) entry.refs.push(ref);
+		else if (policyTargets.size < namedReadLimit) policyTargets.set(id, { ...location, refs: [ref] });
+		else incomplete = true;
+	};
+	const inherited = new Set<string>();
+	for (const { namespace, spec } of policyCandidates) {
+		const selected = apiFields(spec.active_service_policies);
+		if (selected) {
+			for (const ref of objectList(selected.policies)) addPolicy(namespace, ref);
+		} else if (apiFields(spec.service_policies_from_namespace)) inherited.add(namespace);
+	}
+	const readPolicies = async () => {
+		const inheritedResults = await collect([...inherited], async namespace => {
+			const response = await client.readActiveInventoryServicePolicies(namespace, deadline);
+			const body = apiFields(response.body);
+			if (
+				response.status !== 200 ||
+				response.invalidBody ||
+				!body ||
+				!Object.hasOwn(body, "service_policies") ||
+				(body.service_policies != null && !Array.isArray(body.service_policies))
+			) {
+				incomplete = true;
+				return;
+			}
+			return { namespace, refs: objectList(body.service_policies) };
+		});
+		for (const result of inheritedResults) {
+			if (result) for (const ref of result.refs) addPolicy(result.namespace, ref);
+		}
+		return collect([...policyTargets.values()], async ({ namespace, name, refs }) => {
+			const response = await client.readInventoryServicePolicy(namespace, name, deadline);
+			const policy = namedInventoryItem(response, { ...scope, namespace }, name);
+			if (!policy || !refs.some(ref => uidMatches(ref, policy.item))) {
+				incomplete = true;
+				return;
+			}
+			return { namespace, name, item: policy.item };
+		});
+	};
+	const [hostCollections, policies] = await Promise.all([hosts, readPolicies()]);
+	for (const records of hostCollections) {
+		for (const host of records) {
+			const routes = host.spec?.routes;
+			incomplete ||= !host.spec || (routes != null && !Array.isArray(routes));
+			if (objectList(routes).some(ref => references(routeIndex, ref, host.namespace, "route", scope)))
+				resources.virtual_hosts.push(host);
+		}
+	}
+	resources.service_policys = policies.filter(policy => policy !== undefined);
+	available();
+	return { resources, incomplete };
+}

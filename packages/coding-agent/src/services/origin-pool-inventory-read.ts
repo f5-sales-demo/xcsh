@@ -63,41 +63,15 @@ export async function readOriginPoolInventory(
 	return readConsoleCollection(response, query, scope, signal);
 }
 
-function loadBalancerReferences(
-	kind: LoadBalancerKind,
-	spec: Record<string, unknown>,
-	namespace: string,
-	scope: InventorySubject,
-) {
+export function loadBalancerPoolWeights(kind: LoadBalancerKind, spec: Record<string, unknown>) {
+	const weights: unknown[] = [];
+	const routeRefs: Record<string, unknown>[] = [];
 	let incomplete = false;
-	const refs = new Map<string, Reference>();
-	const add = (weights: unknown) => {
-		if (weights == null) return;
-		if (!Array.isArray(weights)) {
-			incomplete = true;
-			return;
-		}
-		for (const weight of weights) {
-			const member = apiFields(weight);
-			if (apiFields(member?.cluster) && member?.pool == null) {
-				// A cluster reference is a different resource type.
-				continue;
-			}
-			const ref = apiFields(member?.pool);
-			const target = ref?.namespace === "" ? namespace : (ref?.namespace ?? namespace);
-			if (
-				!isInventoryObjectName(ref?.name) ||
-				typeof target !== "string" ||
-				!isNamespaceName(target) ||
-				!inventoryTenantMatches(scope, ref?.tenant === "" ? undefined : ref?.tenant) ||
-				!ref
-			) {
-				incomplete = true;
-				continue;
-			}
-			const entry = { namespace: target, name: ref.name };
-			refs.set(referenceKey(entry), entry);
-		}
+	const add = (entries: unknown) => {
+		if (entries == null) return;
+		if (Array.isArray(entries)) {
+			for (const entry of entries) weights.push(entry);
+		} else incomplete = true;
 	};
 	if (kind === "tcp") {
 		if (!Array.isArray(spec.origin_pools_weights)) incomplete = true;
@@ -110,7 +84,9 @@ function loadBalancerReferences(
 			for (const route of spec.routes) {
 				const entry = apiFields(route);
 				const simple = apiFields(entry?.simple_route);
+				const routeRef = apiFields(apiFields(entry?.custom_route_object)?.route_ref);
 				if (simple) add(simple.origin_pools);
+				else if (routeRef) routeRefs.push(routeRef);
 				else if (!apiFields(entry?.redirect_route) && !apiFields(entry?.direct_response_route)) incomplete = true;
 			}
 		} else if (spec.routes != null) incomplete = true;
@@ -120,6 +96,40 @@ function loadBalancerReferences(
 			!["http", "https", "https_auto_cert"].some(key => apiFields(spec[key]))
 		)
 			incomplete = true;
+	}
+	return { weights, routeRefs, incomplete };
+}
+
+function loadBalancerReferences(
+	kind: LoadBalancerKind,
+	spec: Record<string, unknown>,
+	namespace: string,
+	scope: InventorySubject,
+) {
+	const { weights, routeRefs, incomplete: partial } = loadBalancerPoolWeights(kind, spec);
+	// Origin Pool inventory does not yet expand custom route objects.
+	let incomplete = partial || routeRefs.length > 0;
+	const refs = new Map<string, Reference>();
+	for (const weight of weights) {
+		const member = apiFields(weight);
+		if (apiFields(member?.cluster) && member?.pool == null) {
+			// A cluster reference is a different resource type.
+			continue;
+		}
+		const ref = apiFields(member?.pool);
+		const target = ref?.namespace === "" ? namespace : (ref?.namespace ?? namespace);
+		if (
+			!isInventoryObjectName(ref?.name) ||
+			typeof target !== "string" ||
+			!isNamespaceName(target) ||
+			!inventoryTenantMatches(scope, ref?.tenant === "" ? undefined : ref?.tenant) ||
+			!ref
+		) {
+			incomplete = true;
+			continue;
+		}
+		const entry = { namespace: target, name: ref.name };
+		refs.set(referenceKey(entry), entry);
 	}
 	return { refs: [...refs.values()], incomplete };
 }
