@@ -115,6 +115,7 @@ export function healthChecksBySite(
 
 	let listsSites = false;
 	const countsByCheck = new Map<string, Record<string, number>>();
+	const failureReasonsByCheck = new Map<string, string[]>();
 	const sections = [...checks].sort().map(name => {
 		const groups = new Map<string, { label: string; reason: string; sites: string[] }>();
 		for (const [site, reports] of sites) {
@@ -158,6 +159,9 @@ export function healthChecksBySite(
 			counts.set(label, (counts.get(label) ?? 0) + group.sites.length);
 		}
 		countsByCheck.set(name, Object.fromEntries(counts));
+		failureReasonsByCheck.set(name, [
+			...new Set(ordered.flatMap(group => (group.label === "Failing" && group.reason ? [group.reason] : []))),
+		]);
 		const countInRow = uniform && Boolean(settings);
 		const summary = countInRow ? "" : [...counts].map(([label, count]) => `${count} ${label}`).join(" · ");
 		return join([
@@ -181,5 +185,6 @@ export function healthChecksBySite(
 		markdown: join([settings ? "#### Health checks by site" : "### Health checks by site", ...sections]),
 		listsSites,
 		countsByCheck,
+		failureReasonsByCheck,
 	};
 }

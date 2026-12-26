@@ -502,7 +502,11 @@ it("renders configured dependencies and retains probe evidence from generated ob
 				{ loadBalancer: "tcp-frontend", pool: "pool-a", labels: ["tier=green"] },
 			],
 		},
-		probeReports: { partial: false, siteCounts: { failing: 1, passing: 2 } },
+		probeReports: {
+			partial: false,
+			siteCounts: { failing: 1, passing: 2 },
+			failureReasons: ["Health check timed out"],
+		},
 		probeSettings: { Probe: "HTTP GET /ready", "Response timeout": "3 s" },
 		localStatusSites: {
 			reportingSites: 3,

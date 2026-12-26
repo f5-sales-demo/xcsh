@@ -140,7 +140,11 @@ export async function readHealthCheckSiteSummary(
 			latest ? "Latest check update · " + new Date(latest).toISOString() : "",
 			partial ? "Partial site coverage. Some probe reports or their sources could not be verified." : "",
 		]),
-		probeReports: { partial, siteCounts: summary?.countsByCheck.get(check.name) ?? {} },
+		probeReports: {
+			partial,
+			siteCounts: summary?.countsByCheck.get(check.name) ?? {},
+			failureReasons: summary?.failureReasonsByCheck.get(check.name) ?? [],
+		},
 		sites: [...priorities].sort(([a, left], [b, right]) => left - right || a.localeCompare(b)).map(([site]) => site),
 	};
 }

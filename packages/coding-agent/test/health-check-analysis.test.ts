@@ -44,6 +44,8 @@ test("sends every displayed Health Check section with separate scoped evidence",
 			...scope,
 			dependencies: { ...scope.dependencies, partial: undefined },
 			probeReports: { ...scope.probeReports, partial: undefined },
+			probeResultText: "45 reporting sites passed.",
+			usedByText: "Used by 1 origin pool (pool-fixture) and 2 HTTP load balancers.",
 			localStatusText:
 				"Local Status checked 42 of 45 reporting sites. All checked sites reported Validation Success.",
 		},
@@ -59,11 +61,27 @@ test("preserves partial dependency coverage when zero relationships are verified
 	};
 	const output = '{"summary":"Probe reports are incomplete.","usedBy":"Deployment claim without evidence."}';
 	const input = prepareHealthCheckAnalysis("Partial site and dependency coverage.", incomplete);
-	expect(JSON.parse(String(input.messages[0]?.content)).evidence).toEqual(incomplete);
+	expect(JSON.parse(String(input.messages[0]?.content)).evidence).toEqual({
+		...incomplete,
+		probeResultText: "Probe outcomes could not be verified. Probe coverage is partial.",
+	});
 	expect(renderHealthCheckAnalysis(output, [], incomplete)).toBe(
 		"Probe reports are incomplete.\n\n- Dependency coverage is partial.",
 	);
 	expect(renderHealthCheckAnalysis('{"summary":"45 reporting sites passed."}', [], scope)).toBeUndefined();
+});
+
+test("grounds a single-site Local Status finding in the site's displayed conditions", () => {
+	const report = [
+		"### Local Status · edge-east",
+		"|  |  |\n| --- | --- |\n| Validation | Success |\n| Operational | Incomplete · VER is not master |",
+		"### Health checks by site",
+		"Partial site coverage.",
+	].join("\n\n");
+	const input = prepareHealthCheckAnalysis(report, {});
+	expect(JSON.parse(String(input.messages[0]?.content)).evidence.localStatusText).toBe(
+		"edge-east reported Validation Success and Incomplete (VER is not master).",
+	);
 });
 
 test("renders the deployment footprint alongside probe and Local Status findings", () => {
