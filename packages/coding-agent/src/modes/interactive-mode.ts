@@ -1399,7 +1399,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			return;
 		}
 
-		let resumeCommand: string | undefined;
+		let exitSummary = "";
 		let failure: string | undefined;
 		try {
 			const prepare = exit
@@ -1416,8 +1416,8 @@ export class InteractiveMode implements InteractiveModeContext {
 				: undefined;
 			await (this.#signalTeardown?.(prepare) ?? this.session.dispose());
 			if (exit) {
-				const { getSessionResumeCommand } = await import("../cli/session-resume");
-				resumeCommand = await getSessionResumeCommand(this.sessionManager);
+				const { getSessionExitSummary } = await import("../cli/session-resume");
+				exitSummary = await getSessionExitSummary(this.sessionManager);
 			}
 		} catch (error) {
 			failure = error instanceof Error ? error.message : String(error);
@@ -1444,14 +1444,14 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		// Complete terminal and process cleanup before writing the shell-visible summary.
 		if (exit) await postmortem.cleanup();
-		// Erase the editor frame and replace it with the transient prompt.
-		process.stderr.write(`\x1b[3A\x1b[0J\x1b[32m❯\x1b[0m\n`);
+		// Erase the editor frame before returning to the shell.
+		process.stderr.write(exit ? "\x1b[3A\x1b[0J" : "\x1b[3A\x1b[0J\x1b[32m❯\x1b[0m\n");
 		if (failure !== undefined) {
 			await new Promise<void>(resolve => {
 				process.stderr.write(`Failed to save session during shutdown: ${failure}\n`, () => resolve());
 			});
-		} else if (resumeCommand) {
-			process.stdout.write(`To continue this session, run:\n  ${resumeCommand}\n`);
+		} else if (exitSummary) {
+			process.stdout.write(`${exitSummary}\n`);
 		}
 		await postmortem.quit(failure === undefined ? 0 : 1);
 	}

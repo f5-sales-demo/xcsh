@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "bun:test";
+import { getSessionExitSummary } from "../../src/cli/session-resume";
 import type { ImageDraftSnapshot } from "../../src/modes/components/image-draft";
 import { createSessionTeardown, settleWorkBeforeExit } from "../../src/modes/session-teardown";
 import type { InteractiveModeContext } from "../../src/modes/types";
+import { SessionManager } from "../../src/session/session-manager";
+import { MemorySessionStorage } from "../../src/session/session-storage";
 import { executeBuiltinSlashCommand } from "../../src/slash-commands/builtin-registry";
 
 describe("/exit", () => {
@@ -122,5 +125,50 @@ describe("graceful exit", () => {
 		});
 		await expect(teardown(async () => {})).rejects.toThrow("disk unavailable");
 		expect(disposeSession).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("shell exit summary", () => {
+	it("shows the session ID of an empty persisted session and no hint for an in-memory session", async () => {
+		const manager = SessionManager.create("/project", "/journals", new MemorySessionStorage());
+		expect(await getSessionExitSummary(manager)).toBe(`Session ID: ${manager.getSessionId()}`);
+		expect(await getSessionExitSummary(SessionManager.inMemory())).toBe("");
+	});
+
+	it("includes usage and the exact command before the named picker alternative", async () => {
+		const storage = new MemorySessionStorage();
+		const manager = SessionManager.create("/project", "/journals", storage);
+		manager.appendMessage({ role: "user", content: "Inspect the synthetic test", timestamp: 1 });
+		manager.appendMessage({
+			role: "assistant",
+			content: [{ type: "text", text: "Synthetic reply." }],
+			api: "openai-completions",
+			provider: "openai",
+			model: "fixture-model",
+			usage: {
+				input: 9,
+				output: 4,
+				cacheRead: 3,
+				cacheWrite: 0,
+				reasoningTokens: 2,
+				totalTokens: 16,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "stop",
+			timestamp: 2,
+		});
+		await manager.ensureOnDisk();
+		await manager.close();
+		expect(Bun.stripANSI(await getSessionExitSummary(manager)).split("\n")).toEqual([
+			"Token usage: total=13 input=9 (+ 3 cached) output=4 (reasoning 2)",
+			"To continue this session, run:",
+			`  xcsh resume '${manager.getSessionFile()}'`,
+			"Or run xcsh resume --all --session-dir '/journals' and select Inspect the synthetic test.",
+		]);
+		const reopened = await SessionManager.open(manager.getSessionFile()!, "/journals", storage);
+		expect(await getSessionExitSummary(reopened)).not.toContain("Or run");
+		await reopened.setSessionName("Named conversation", "user");
+		expect(await getSessionExitSummary(reopened)).toContain("and select Named conversation.");
+		await reopened.close();
 	});
 });

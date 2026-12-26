@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "549866c845c5e1608d4a0df18922555398962777",
-  "fingerprint": "e345b732203c88edc082b3d8e56d9820bdc8be5c9e5f17536ce854d1808c0a20",
+  "revision": "3b3b907a807cffa335b6803b1e939c5b5fe69be1",
+  "fingerprint": "daeaddea39348fe4cdc0aa8ee7ccd17815730dfcf725787b1be4ab0569c69b41",
   "counts": {
     "total": 291,
     "components": 129,
@@ -10182,7 +10182,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "c845fc37290296a4666961415676c1d74fb50f1ef36b38826acea1daa1e648ad",
+      "sha256": "c915ed5375b2f67380d9123f0ca37bcc9711dc2c5ff2c32420aa007b95259630",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -11984,7 +11984,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "sessions",
-      "sha256": "86d505a8963d29c2aa993a6de5e71960c944b4c1d6919bd1ab7c7b359c58961a",
+      "sha256": "5cb4c30ff049289f9920d443d8519f72086bd3cea4190a5e2046e197113dfd0b",
       "exports": [
         "AssistantCheckpointEntry",
         "AutomaticTitleState",
@@ -12184,6 +12184,7 @@
         "packages/coding-agent/test/session-manager/tree-traversal.test.ts",
         "packages/coding-agent/test/session-manager/usage-statistics.test.ts",
         "packages/coding-agent/test/session/model-resolution-source.test.ts",
+        "packages/coding-agent/test/slash-commands/exit.test.ts",
         "packages/coding-agent/test/slash-commands/fast.test.ts",
         "packages/coding-agent/test/startup-prerequisite-cache.test.ts",
         "packages/coding-agent/test/status-line-cwd-watch.test.ts",
@@ -18296,6 +18297,7 @@
         "packages/coding-agent/test/slash-command-tui-inventory.test.ts",
         "packages/coding-agent/test/slash-commands/browser.test.ts",
         "packages/coding-agent/test/slash-commands/copy.test.ts",
+        "packages/coding-agent/test/slash-commands/exit.test.ts",
         "packages/coding-agent/test/slash-commands/fast.test.ts",
         "packages/coding-agent/test/slash-commands/login.test.ts",
         "packages/coding-agent/test/slash-commands/plugin-setup.test.ts",

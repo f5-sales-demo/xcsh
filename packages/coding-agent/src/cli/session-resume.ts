@@ -2,6 +2,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { getSessionsDir, isContextId, normalizePathForComparison, pathIsWithin } from "@f5-sales-demo/pi-utils";
 import { CliUsageError } from "@f5-sales-demo/pi-utils/cli";
+import chalk from "chalk";
 import type { TenantContextSelection } from "../services/tenant-session";
 import { isDelegatedTenant } from "../services/xcsh-delegated-access";
 import {
@@ -25,28 +26,59 @@ export type StartupResume =
 			tenant?: TenantContextSelection;
 	  };
 
-/** Prefer an ID only when the normal resume catalog finds this exact journal. */
-export async function getSessionResumeCommand(manager: SessionManager): Promise<string | undefined> {
-	const file = manager.getSessionFile();
-	if (
-		!manager.isPersisted() ||
-		!file ||
-		!manager.hasPersistedSessionFile() ||
-		(!manager.hasConversation() && !manager.hasSavedDraft())
-	)
-		return undefined;
-	const absolute = path.resolve(file);
+const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
+/** Format the shell-visible summary of a successfully closed interactive session. */
+export async function getSessionExitSummary(manager: SessionManager): Promise<string> {
+	const lines: string[] = [];
+	const usage = manager.getUsageStatistics();
+	const input = usage.input + usage.cacheWrite;
+	if (input || usage.output || usage.cacheRead) {
+		const reasoning = manager.getEntries().reduce((sum, entry) => {
+			return entry.type === "message" && entry.message.role === "assistant"
+				? sum + (entry.message.usage.reasoningTokens ?? 0)
+				: sum;
+		}, 0);
+		const count = (tokens: number) => tokens.toLocaleString("en-US");
+		const cached = usage.cacheRead > 0 ? ` (+ ${count(usage.cacheRead)} cached)` : "";
+		const reasoned = reasoning > 0 ? ` (reasoning ${count(reasoning)})` : "";
+		lines.push(
+			`Token usage: total=${count(input + usage.output)} input=${count(input)}${cached} output=${count(usage.output)}${reasoned}`,
+		);
+	}
+	if (!manager.isPersisted()) return lines.join("\n");
+
 	const id = manager.getSessionId();
+	const file = manager.getSessionFile();
+	if (!file || !manager.hasPersistedSessionFile() || (!manager.hasConversation() && !manager.hasSavedDraft())) {
+		lines.push(`Session ID: ${id}`);
+		return lines.join("\n");
+	}
+
+	const absolute = path.resolve(file);
+	let catalogMatch = false;
 	if (
 		(!manager.getResumeSessionDir() || manager.tenantWorkspace) &&
 		pathIsWithin(getSessionsDir(), absolute) &&
 		/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(id)
 	) {
 		const match = await resolveResumableSession(id, manager.getCwd()).catch(() => undefined);
-		if (match && normalizePathForComparison(match.session.path) === normalizePathForComparison(absolute))
-			return `xcsh resume ${id}`;
+		catalogMatch = Boolean(
+			match && normalizePathForComparison(match.session.path) === normalizePathForComparison(absolute),
+		);
 	}
-	return `xcsh resume '${absolute.replaceAll("'", `'"'"'`)}'`;
+	const command = `xcsh resume ${catalogMatch ? id : shellQuote(absolute)}`;
+	lines.push("To continue this session, run:", `  ${chalk.cyan(command)}`);
+	const title = Bun.stripANSI(manager.getResumePickerTitle() ?? "")
+		.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ")
+		.trim();
+	if (title) {
+		const picker = catalogMatch
+			? "xcsh resume --all"
+			: `xcsh resume --all --session-dir ${shellQuote(path.dirname(absolute))}`;
+		lines.push(`Or run ${chalk.cyan(picker)} and select ${chalk.cyan(title)}.`);
+	}
+	return lines.join("\n");
 }
 
 async function tenantResume(file: string, expected?: Pick<SessionInfo, "id" | "fileIdentity">) {

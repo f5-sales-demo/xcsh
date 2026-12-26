@@ -467,6 +467,7 @@ test.skipIf(process.platform === "win32")(
 					send("/exit\r");
 					expect(await child.exited).toBe(0);
 					expect(output()).not.toContain("xcsh resume");
+					expect(output().includes("Session ID: ")).toBe(args.length === 0);
 				});
 			}
 			await runTerminal(profile, ["--session-dir", profile.custom], async (output, send, child) => {
