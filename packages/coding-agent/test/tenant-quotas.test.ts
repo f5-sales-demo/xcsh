@@ -10,7 +10,7 @@ import {
 	type TenantQuotaQuery,
 	updateTenantQuotaScope,
 } from "../src/services/tenant-quotas";
-import type { ToolSession } from "../src/tools/index";
+import { BUILTIN_TOOLS, type ToolSession } from "../src/tools/index";
 import { XcshTenantQuotasTool } from "../src/tools/xcsh-tenant-quotas";
 import development from "./fixtures/tenant-quotas/development.json";
 import heldOut from "./fixtures/tenant-quotas/held-out.json";
@@ -49,6 +49,13 @@ function mockQuotaResponse(fixture: string, path: string): Response {
 	if (response?.status === null) throw new Error("synthetic transport failure");
 	return Response.json(response?.body ?? {}, { status: response?.status ?? 200 });
 }
+
+test("registers only the canonical quota tool ID", async () => {
+	const tool = await BUILTIN_TOOLS.xcsh_quotas({} as ToolSession);
+	expect(tool?.name).toBe("xcsh_quotas");
+	expect(tool?.description).toContain("/quotas");
+	expect(Object.hasOwn(BUILTIN_TOOLS, "xcsh_tenant_quotas")).toBe(false);
+});
 
 test("contains 60 unique conversations, including 12 held-out conversations", () => {
 	expect(development).toHaveLength(48);
@@ -165,7 +172,7 @@ test("replays the reported counters and preserves the exact capacity decision", 
 		),
 	);
 	try {
-		const bound = snapshot("alpha", "demo", "reported-pressure");
+		const bound = snapshot("example-alpha", "demo", "reported-pressure");
 		const overview = await queryTenantQuotas(bound, {});
 		if (!("report" in overview)) throw new Error("Expected a report");
 		expect(fetcher).toHaveBeenCalledTimes(1);
@@ -203,7 +210,7 @@ test("the quota tool keeps reported pressure and exact zero-allocation capacity 
 		),
 	);
 	try {
-		const bound = snapshot("alpha", "demo", "pressure-report");
+		const bound = snapshot("example-alpha", "demo", "pressure-report");
 		const overview = await queryTenantQuotas(bound, {});
 		if (!("report" in overview)) throw new Error("Expected a report");
 		const evidence = formatTenantQuotaSummary(overview.report);
@@ -248,7 +255,7 @@ test("cancellation aborts the request without retaining a follow-up", async () =
 		),
 	);
 	try {
-		const bound = snapshot("alpha", "demo", "normal");
+		const bound = snapshot("example-alpha", "demo", "normal");
 		await expect(queryTenantQuotas(bound, { key: "healthcheck" }, owner, controller.signal)).rejects.toThrow();
 		expect(await queryTenantQuotas(bound, { followUp: true }, owner)).toMatchObject({
 			clarification: expect.any(String),
@@ -279,13 +286,13 @@ test("a bare relative quantity uses the slash-command selection despite a blank 
 		),
 	);
 	try {
-		const first = snapshot("alpha", "demo", "normal");
+		const first = snapshot("example-alpha", "demo", "normal");
 		await queryTenantQuotas(first, parseTenantQuotaArgs("healthcheck --count 1"), owner);
 		const modelArgs = { key: "", category: "objects", count: 3, followUp: true, inventoryNamespace: "" } as const;
 		const result = await runWithContextExecution(first, () => tool.execute("same-tenant", modelArgs));
 		expect(result.details).toMatchObject({ key: "healthcheck", count: 3 });
 
-		const changed = snapshot("beta", "another-app", "normal");
+		const changed = snapshot("example-beta", "another-app", "normal");
 		const unknown = await runWithContextExecution(changed, () => tool.execute("new-tenant", modelArgs));
 		expect(unknown.details).toBeUndefined();
 		expect(unknown.content).toEqual([
@@ -298,9 +305,9 @@ test("a bare relative quantity uses the slash-command selection despite a blank 
 		);
 		expect(explicit.details).toMatchObject({ key: "namespace", count: 2 });
 		expect(calls).toEqual([
-			`alpha.example.invalid GET ${QUOTA_USAGE_PATH}`,
-			`alpha.example.invalid GET ${QUOTA_USAGE_PATH}`,
-			`beta.example.invalid GET ${QUOTA_USAGE_PATH}`,
+			`example-alpha.example.invalid GET ${QUOTA_USAGE_PATH}`,
+			`example-alpha.example.invalid GET ${QUOTA_USAGE_PATH}`,
+			`example-beta.example.invalid GET ${QUOTA_USAGE_PATH}`,
 		]);
 	} finally {
 		fetcher.mockRestore();
@@ -323,7 +330,7 @@ test("an empty optional inventory namespace does not turn an explicit limit veri
 		),
 	);
 	try {
-		const bound = snapshot("alpha", "demo", "normal");
+		const bound = snapshot("example-alpha", "demo", "normal");
 		const result = await runWithContextExecution(bound, () =>
 			tool.execute("verify", {
 				key: "healthcheck",
@@ -369,7 +376,7 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 		expectedCalls: string[],
 		visible: string,
 		expected?: Partial<TenantQuotaQuery>,
-		tenant = "alpha",
+		tenant = "example-alpha",
 		namespace = "demo",
 	) => {
 		question = prompt;
@@ -405,7 +412,7 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 			[],
 			"Which quota and quantity",
 			undefined,
-			"beta",
+			"example-beta",
 		);
 		await turn(
 			"Healthchecks.",
@@ -417,7 +424,7 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 				category: "objects",
 				count: 3,
 			},
-			"beta",
+			"example-beta",
 			"sandbox",
 		);
 		fixture = "paged";
@@ -431,7 +438,7 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 				category: "objects",
 				count: undefined,
 			},
-			"beta",
+			"example-beta",
 		);
 		fixture = "inventory-denied";
 		await turn(
@@ -440,7 +447,7 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 			[usage, inventory],
 			"unavailable (HTTP 403)",
 			{ key: "healthcheck" },
-			"beta",
+			"example-beta",
 		);
 		fixture = "normal";
 		await turn(
@@ -453,7 +460,7 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 				category: "objects",
 				count: undefined,
 			},
-			"beta",
+			"example-beta",
 		);
 		for (const missing of ["limits-denied", "limits-missing"]) {
 			fixture = missing;
@@ -463,7 +470,7 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 				[usage, limits],
 				"Capacity unknown · requested 2",
 				{ key: "healthcheck", category: "objects", count: 2 },
-				"beta",
+				"example-beta",
 			);
 			expect(formatTenantQuotaSummary(report!)).toContain("Comparison unverified");
 			expect(formatTenantQuotaSummary(report!)).toContain(
@@ -481,7 +488,7 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 				category: "objects",
 				count: 2,
 			},
-			"beta",
+			"example-beta",
 		);
 		fixture = "normal";
 		await turn(
@@ -494,7 +501,7 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 				category: "objects",
 				count: undefined,
 			},
-			"beta",
+			"example-beta",
 		);
 		await turn(
 			"Could I add three GB of healthchecks?",
@@ -502,7 +509,7 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 			[],
 			"object count",
 			undefined,
-			"beta",
+			"example-beta",
 		);
 		await turn(
 			"Could I add 3GiB of healthchecks and explain storage quotas?",
@@ -510,7 +517,7 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 			[usage],
 			"remaining 3",
 			{ key: "healthcheck", count: undefined },
-			"beta",
+			"example-beta",
 		);
 		await turn(
 			"Show healthcheck inventory in namespace demo and explain the quota policy.",
@@ -518,7 +525,7 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 			[usage, inventory],
 			"2 visible on the returned page",
 			{ key: "healthcheck", count: undefined },
-			"beta",
+			"example-beta",
 		);
 		await turn(
 			"Show the static components quota.",
@@ -526,7 +533,7 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 			[],
 			"Which exact quota key",
 			undefined,
-			"beta",
+			"example-beta",
 		);
 		await turn(
 			"Show the `static_asset` quota.",
@@ -534,7 +541,7 @@ test("human quota intent controls arguments, clarification, comparison, and inve
 			[usage, limits],
 			"static_asset · quota counter unavailable",
 			{ key: "static_asset", count: undefined },
-			"beta",
+			"example-beta",
 		);
 
 		await turn("Can I add three more?", {}, [], "Which quota and quantity", undefined, "gamma");
@@ -612,7 +619,7 @@ test("a compound capacity report shares one observation and captures all request
 	}) as typeof fetch);
 	try {
 		const query = { category: "objects", checks: compoundChecks } as const;
-		const report = await queryTenantQuotas(snapshot("alpha", "demo", "normal"), query);
+		const report = await queryTenantQuotas(snapshot("example-alpha", "demo", "normal"), query);
 		expect(requests).toEqual([`GET ${QUOTA_USAGE_PATH}`]);
 		expect(report).toMatchObject({
 			report: { checks: compoundChecks, rows: [{ key: "healthcheck" }, { key: "origin_pool" }] },

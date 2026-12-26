@@ -5,6 +5,8 @@ import {
 	resolveSlashCommandDiscovery,
 	type SlashCommandDiscoveryCandidate,
 } from "../src/modes/slash-command-discovery";
+import type { InteractiveModeContext } from "../src/modes/types";
+import { executeBuiltinSlashCommand } from "../src/slash-commands/builtin-registry";
 
 function candidate(
 	name: string,
@@ -83,6 +85,25 @@ describe("slash command discovery", () => {
 			scope: "native",
 			shadowed: ["extension (project execution)", "template (project prompt expansion)"],
 		});
+	});
+
+	it("discovers /quotas and routes the retired name through standard handling", async () => {
+		const commands = getBuiltinSlashCommandDiscoveryCandidates();
+		expect(commands.filter(command => command.name === "quotas")).toHaveLength(1);
+		expect(commands.find(command => command.name === "quotas")?.getInlineHint?.("")).toContain("--last");
+		expect(commands.some(command => command.name === "tenant-quotas")).toBe(false);
+
+		const errors: string[] = [];
+		const runtime = {
+			ctx: {
+				editor: { addToHistory() {}, setText() {} },
+				showError: (message: string) => errors.push(message),
+			} as unknown as InteractiveModeContext,
+			handleBackgroundCommand() {},
+		};
+		expect(await executeBuiltinSlashCommand("/tenant-quotas", runtime)).toBe(false);
+		expect(await executeBuiltinSlashCommand("/quotas --unknown", runtime)).toBe(true);
+		expect(errors).toEqual(["Usage: /quotas [KEY] [--category objects|resources|apis] [--count N]"]);
 	});
 
 	it("completes nested marketplace actions from the canonical registry", async () => {

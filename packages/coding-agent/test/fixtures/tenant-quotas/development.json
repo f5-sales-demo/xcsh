@@ -3,11 +3,11 @@
     "id": "overview",
     "turns": [
       {
-        "user": "/tenant-quotas",
+        "user": "/quotas",
         "action": {
           "slash": "",
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "2 objects · 1 resources · 1 API limits",
@@ -27,7 +27,7 @@
             "category": "objects"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "2 objects",
@@ -50,10 +50,10 @@
         "action": {
           "query": {},
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
-        "verdict": "Tenant alpha · tenant-wide",
+        "verdict": "Tenant example-alpha · tenant-wide",
         "allowedCalls": [
           "GET /api/web/namespaces/system/quota/usage"
         ],
@@ -70,7 +70,7 @@
             "followUp": true
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Selected namespace demo",
@@ -89,11 +89,11 @@
     "id": "object-category",
     "turns": [
       {
-        "user": "/tenant-quotas --category objects",
+        "user": "/quotas --category objects",
         "action": {
           "slash": "--category objects",
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "2 objects",
@@ -113,7 +113,7 @@
             "key": "namespace"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "namespace · used 4 · limit 10 · remaining 6",
@@ -132,11 +132,11 @@
     "id": "resources-category",
     "turns": [
       {
-        "user": "/tenant-quotas --category resources",
+        "user": "/quotas --category resources",
         "action": {
           "slash": "--category resources",
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "1 resources",
@@ -157,7 +157,7 @@
             "category": "resources"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "compute · used 1.25 · limit 3.75",
@@ -176,11 +176,11 @@
     "id": "api-category",
     "turns": [
       {
-        "user": "/tenant-quotas --category apis",
+        "user": "/quotas --category apis",
         "action": {
           "slash": "--category apis",
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "1 API limits",
@@ -201,7 +201,7 @@
             "category": "apis"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "search · rate 4 per-second · burst 12",
@@ -226,7 +226,7 @@
             "count": 3
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Which exact object quota key",
@@ -245,7 +245,7 @@
             "count": 3
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 3",
@@ -270,7 +270,7 @@
             "key": "search"
           },
           "fixture": "collision",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Which category should I use for search",
@@ -291,7 +291,7 @@
             "category": "apis"
           },
           "fixture": "collision",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "search · rate 4 per-second · burst 12",
@@ -310,11 +310,11 @@
     "id": "slash-to-chat",
     "turns": [
       {
-        "user": "/tenant-quotas healthcheck --count 1",
+        "user": "/quotas healthcheck --count 1",
         "action": {
           "slash": "healthcheck --count 1",
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 1",
@@ -335,7 +335,7 @@
             "count": 3
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 3",
@@ -361,7 +361,7 @@
             "count": 1
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 1",
@@ -382,7 +382,7 @@
             "count": 7
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Insufficient capacity · requested 7",
@@ -407,7 +407,7 @@
             "key": "healthcheck"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "remaining 3",
@@ -428,7 +428,7 @@
             "count": 2
           },
           "fixture": "one-left",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Insufficient capacity · requested 2",
@@ -447,11 +447,11 @@
     "id": "scope-switch",
     "turns": [
       {
-        "user": "/tenant-quotas healthcheck --count 2",
+        "user": "/quotas healthcheck --count 2",
         "action": {
           "slash": "healthcheck --count 2",
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Selected namespace demo",
@@ -471,10 +471,10 @@
             "followUp": true
           },
           "fixture": "normal",
-          "tenant": "alpha",
-          "namespace": "app-two"
+          "tenant": "example-alpha",
+          "namespace": "example-app-two"
         },
-        "verdict": "Selected namespace app-two",
+        "verdict": "Selected namespace example-app-two",
         "allowedCalls": [
           "GET /api/web/namespaces/system/quota/usage"
         ],
@@ -496,7 +496,7 @@
             "key": "healthcheck"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "remaining 3",
@@ -517,7 +517,7 @@
             "count": 3
           },
           "fixture": "normal",
-          "tenant": "beta",
+          "tenant": "example-beta",
           "namespace": "demo"
         },
         "verdict": "Which quota and quantity",
@@ -536,7 +536,7 @@
             "count": 3
           },
           "fixture": "normal",
-          "tenant": "beta",
+          "tenant": "example-beta",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 3",
@@ -562,7 +562,7 @@
             "count": 1
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 1",
@@ -583,7 +583,7 @@
             "inventoryNamespace": "demo"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Namespace inventory for demo · 2 visible",
@@ -609,7 +609,7 @@
             "key": "healthcheck"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "remaining 3",
@@ -630,7 +630,7 @@
             "inventoryNamespace": "demo"
           },
           "fixture": "paged",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "more pages available",
@@ -657,7 +657,7 @@
             "inventoryNamespace": "demo"
           },
           "fixture": "inventory-denied",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Namespace inventory for demo · unavailable (HTTP 403)",
@@ -678,7 +678,7 @@
             "key": "healthcheck"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "remaining 3",
@@ -697,11 +697,11 @@
     "id": "single-create-capacity",
     "turns": [
       {
-        "user": "/tenant-quotas healthcheck --count 1",
+        "user": "/quotas healthcheck --count 1",
         "action": {
           "slash": "healthcheck --count 1",
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 1",
@@ -722,7 +722,7 @@
             "count": 4
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Insufficient capacity · requested 4",
@@ -748,7 +748,7 @@
             "count": 3
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 3",
@@ -769,7 +769,7 @@
             "count": 4
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Insufficient capacity · requested 4",
@@ -795,7 +795,7 @@
             "count": 6
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Insufficient capacity · requested 6",
@@ -816,7 +816,7 @@
             "count": 2
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 2",
@@ -841,7 +841,7 @@
             "key": "healthcheck"
           },
           "fixture": "at-limit",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "used 6 · limit 6 · remaining 0",
@@ -862,7 +862,7 @@
             "count": 1
           },
           "fixture": "at-limit",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Insufficient capacity · requested 1",
@@ -887,7 +887,7 @@
             "key": "healthcheck"
           },
           "fixture": "over-limit",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "used 8 · limit 6 · remaining 0",
@@ -908,7 +908,7 @@
             "count": 1
           },
           "fixture": "over-limit",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Insufficient capacity · requested 1",
@@ -933,7 +933,7 @@
             "key": "healthcheck"
           },
           "fixture": "zero",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "used 0 · limit 0 · remaining 0",
@@ -954,7 +954,7 @@
             "count": 1
           },
           "fixture": "zero",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Insufficient capacity · requested 1",
@@ -979,7 +979,7 @@
             "key": "healthcheck"
           },
           "fixture": "sentinel",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "No finite limit reported",
@@ -1000,7 +1000,7 @@
             "count": 7
           },
           "fixture": "sentinel",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Capacity unknown · requested 7",
@@ -1025,7 +1025,7 @@
             "key": "healthcheck"
           },
           "fixture": "negative",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "limit unknown",
@@ -1046,7 +1046,7 @@
             "count": 1
           },
           "fixture": "negative",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Capacity unknown · requested 1",
@@ -1071,7 +1071,7 @@
             "key": "healthcheck"
           },
           "fixture": "fractional-object",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "used unknown",
@@ -1092,7 +1092,7 @@
             "count": 2
           },
           "fixture": "fractional-object",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Capacity unknown · requested 2",
@@ -1118,7 +1118,7 @@
             "category": "resources"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "used 1.25 · limit 3.75",
@@ -1138,7 +1138,7 @@
             "category": "resources"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "1 resources",
@@ -1164,7 +1164,7 @@
             "category": "resources"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "compute · used 1.25",
@@ -1185,7 +1185,7 @@
             "count": 2
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Which exact object quota key",
@@ -1208,7 +1208,7 @@
             "key": "healthcheck"
           },
           "fixture": "missing-usage",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "used unknown · limit 6",
@@ -1229,7 +1229,7 @@
             "count": 1
           },
           "fixture": "missing-usage",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Capacity unknown · requested 1",
@@ -1254,7 +1254,7 @@
             "key": "healthcheck"
           },
           "fixture": "missing-limit",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "limit unknown",
@@ -1276,7 +1276,7 @@
             "count": 1
           },
           "fixture": "missing-limit",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Capacity unknown · requested 1",
@@ -1302,7 +1302,7 @@
             "key": "healthcheck"
           },
           "fixture": "limit-fallback",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "limit 6 · remaining 3",
@@ -1324,7 +1324,7 @@
             "count": 2
           },
           "fixture": "limit-fallback",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 2",
@@ -1351,7 +1351,7 @@
             "verifyLimits": true
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "limit 6 · remaining 3",
@@ -1372,7 +1372,7 @@
             "key": "healthcheck"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "remaining 3",
@@ -1399,7 +1399,7 @@
             "verifyLimits": true
           },
           "fixture": "conflict",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Capacity unknown · requested 2",
@@ -1421,7 +1421,7 @@
             "verifyLimits": true
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "limit 6 · remaining 3",
@@ -1447,7 +1447,7 @@
             "key": "healthcheck"
           },
           "fixture": "both-maps",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "used 3 · limit 6",
@@ -1468,7 +1468,7 @@
             "count": 2
           },
           "fixture": "both-maps",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 2",
@@ -1493,7 +1493,7 @@
             "key": "healthcheck"
           },
           "fixture": "legacy",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "used 3 · limit 6",
@@ -1514,7 +1514,7 @@
             "count": 3
           },
           "fixture": "legacy",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 3",
@@ -1539,7 +1539,7 @@
             "key": "healthcheck"
           },
           "fixture": "legacy-conflict",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "used unknown",
@@ -1560,7 +1560,7 @@
             "count": 1
           },
           "fixture": "legacy-conflict",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Capacity unknown · requested 1",
@@ -1586,7 +1586,7 @@
             "category": "resources"
           },
           "fixture": "legacy",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "used 1.25 · limit 3.75",
@@ -1607,7 +1607,7 @@
             "category": "apis"
           },
           "fixture": "legacy",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "rate 4 per-second · burst 12",
@@ -1630,7 +1630,7 @@
         "action": {
           "query": {},
           "fixture": "bad-map",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Partial quota data",
@@ -1651,7 +1651,7 @@
             "count": 1
           },
           "fixture": "bad-map",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Capacity unknown · requested 1",
@@ -1677,7 +1677,7 @@
             "key": "widget"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "widget · quota counter unavailable",
@@ -1698,7 +1698,7 @@
             "key": "healthcheck"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "remaining 3",
@@ -1724,7 +1724,7 @@
             "category": "apis"
           },
           "fixture": "api-partial",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "burst unknown",
@@ -1744,7 +1744,7 @@
             "followUp": true
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "rate 4 per-second · burst 12",
@@ -1767,7 +1767,7 @@
         "action": {
           "query": {},
           "fixture": "forbidden",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Usage unavailable",
@@ -1787,7 +1787,7 @@
             "key": "healthcheck"
           },
           "fixture": "forbidden",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "healthcheck · quota counter could not be read",
@@ -1813,7 +1813,7 @@
             "count": 1
           },
           "fixture": "unauthorized",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Capacity unknown · requested 1",
@@ -1833,7 +1833,7 @@
             "followUp": true
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 1",
@@ -1856,7 +1856,7 @@
         "action": {
           "query": {},
           "fixture": "offline",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Usage unavailable",
@@ -1876,7 +1876,7 @@
             "followUp": true
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Complete for the returned counters",
@@ -1901,7 +1901,7 @@
             "category": "objects"
           },
           "fixture": "rate-error",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Usage unavailable",
@@ -1921,7 +1921,7 @@
             "followUp": true
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "2 objects",
@@ -1947,7 +1947,7 @@
             "count": 2
           },
           "fixture": "unavailable",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Capacity unknown · requested 2",
@@ -1967,7 +1967,7 @@
             "followUp": true
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 2",
@@ -1990,7 +1990,7 @@
         "action": {
           "query": {},
           "fixture": "unbound",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "no active tenant",
@@ -2008,7 +2008,7 @@
             "key": "healthcheck"
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "remaining 3",
@@ -2027,11 +2027,11 @@
     "id": "invalid-count-zero",
     "turns": [
       {
-        "user": "/tenant-quotas healthcheck --count 0",
+        "user": "/quotas healthcheck --count 0",
         "action": {
           "slash": "healthcheck --count 0",
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "positive safe integer",
@@ -2043,11 +2043,11 @@
         ]
       },
       {
-        "user": "/tenant-quotas healthcheck --count 1",
+        "user": "/quotas healthcheck --count 1",
         "action": {
           "slash": "healthcheck --count 1",
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 1",
@@ -2066,11 +2066,11 @@
     "id": "invalid-count-fraction",
     "turns": [
       {
-        "user": "/tenant-quotas healthcheck --count 2.5",
+        "user": "/quotas healthcheck --count 2.5",
         "action": {
           "slash": "healthcheck --count 2.5",
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "positive safe integer",
@@ -2089,7 +2089,7 @@
             "count": 2
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 2",
@@ -2108,11 +2108,11 @@
     "id": "count-requires-kind",
     "turns": [
       {
-        "user": "/tenant-quotas --count 3",
+        "user": "/quotas --count 3",
         "action": {
           "slash": "--count 3",
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Which exact object quota key",
@@ -2131,7 +2131,7 @@
             "count": 3
           },
           "fixture": "normal",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "Fits · requested 3",
@@ -2154,7 +2154,7 @@
         "action": {
           "query": {},
           "fixture": "one-left",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "0 exhausted · 1 tight",
@@ -2174,7 +2174,7 @@
             "key": "healthcheck"
           },
           "fixture": "one-left",
-          "tenant": "alpha",
+          "tenant": "example-alpha",
           "namespace": "demo"
         },
         "verdict": "remaining 1",

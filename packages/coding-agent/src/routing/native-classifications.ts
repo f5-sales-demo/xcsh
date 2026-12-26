@@ -128,7 +128,7 @@ export const nativeClassifications: Readonly<Record<string, readonly [string, ..
 		"API token expiry",
 		"idle session timeout",
 	],
-	xcsh_tenant_quotas: [
+	xcsh_quotas: [
 		"read XC tenant quota limits and usage",
 		"tenant quotas",
 		"quota usage",

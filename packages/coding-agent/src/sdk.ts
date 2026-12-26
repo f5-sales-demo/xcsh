@@ -1964,7 +1964,7 @@ async function createAgentSessionInternal(
 			"xcsh_api",
 			"xcsh_context",
 			"xcsh_tenant-overview",
-			"xcsh_tenant_quotas",
+			"xcsh_quotas",
 			"xcsh_console",
 			"tls_audit",
 			"waf_signatures",
@@ -2222,7 +2222,7 @@ async function createAgentSessionInternal(
 					const review = xcshApi?.renderMutationReview(result);
 					if (review) return review;
 				}
-				if (result.toolName === "xcsh_tenant_quotas") {
+				if (result.toolName === "xcsh_quotas") {
 					const report = quotaReportFromToolResult(result);
 					if (
 						report?.usage.status === 200 &&

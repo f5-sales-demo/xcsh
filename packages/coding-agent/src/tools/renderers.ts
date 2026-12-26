@@ -86,7 +86,7 @@ export const toolRenderers: Record<string, ToolRenderer> = {
 	xcsh_iam: xcshIamRenderer as ToolRenderer,
 	domain_challenge_pending: domainChallengeRenderer as ToolRenderer,
 	[TENANT_OVERVIEW_TOOL]: xcshTenantOverviewRenderer as ToolRenderer,
-	xcsh_tenant_quotas: xcshTenantQuotasRenderer as ToolRenderer,
+	xcsh_quotas: xcshTenantQuotasRenderer as ToolRenderer,
 	xcsh_context: xcshContextToolRenderer,
 	xcsh_blindfold: xcshBlindfoldRenderer,
 	xcsh_ai_assistant: xcshAIAssistantRenderer as ToolRenderer,
