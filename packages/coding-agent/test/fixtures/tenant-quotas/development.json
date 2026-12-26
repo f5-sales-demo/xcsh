@@ -10,7 +10,7 @@
           "tenant": "example-alpha",
           "namespace": "demo"
         },
-        "verdict": "2 objects · 1 resources · 1 API limits",
+        "verdict": "2 objects · 1 resource · 1 API limit",
         "allowedCalls": [
           "GET /api/web/namespaces/system/quota/usage"
         ],
@@ -139,7 +139,7 @@
           "tenant": "example-alpha",
           "namespace": "demo"
         },
-        "verdict": "1 resources",
+        "verdict": "1 resource",
         "allowedCalls": [
           "GET /api/web/namespaces/system/quota/usage"
         ],
@@ -183,7 +183,7 @@
           "tenant": "example-alpha",
           "namespace": "demo"
         },
-        "verdict": "1 API limits",
+        "verdict": "1 API limit",
         "allowedCalls": [
           "GET /api/web/namespaces/system/quota/usage"
         ],
@@ -1141,7 +1141,7 @@
           "tenant": "example-alpha",
           "namespace": "demo"
         },
-        "verdict": "1 resources",
+        "verdict": "1 resource",
         "allowedCalls": [
           "GET /api/web/namespaces/system/quota/usage"
         ],

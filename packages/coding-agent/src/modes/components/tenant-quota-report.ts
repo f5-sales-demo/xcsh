@@ -27,6 +27,7 @@ import {
 	quotaPressureSummary,
 	quotaRecovery,
 	quotaReportScope,
+	quotaRequestSummary,
 	quotaRowContext,
 	quotaRowFields,
 	quotaStatus,
@@ -45,7 +46,6 @@ import {
 	selectorFrame,
 	selectorFrameContentWidth,
 	selectorKeys,
-	selectorNavigationHint,
 } from "./selector-frame";
 
 const sorts: readonly QuotaSort[] = ["Priority", "Key", "Used / rate", "Limit / burst"];
@@ -247,8 +247,9 @@ export function renderQuotaCard(report: TenantQuotaReport, width: number): strin
 	const withSymbols = (lines: string[]) => lines.map(line => line.replaceAll(" · ", theme.sep.dot));
 	const sections = [
 		withSymbols([...quotaReportScope(report), report.completeness]),
-		withSymbols(quotaDecision(report)),
+		withSymbols(report.requests ? [] : quotaDecision(report)),
 	];
+	if (report.requests) sections.push(...report.requests.map(section => withSymbols(quotaRequestSummary(section))));
 	const evidence = evidenceSections(report).map(withSymbols);
 	const showEvidenceFirst = Boolean(
 		report.key || report.verifyLimits || report.inventory || report.usage.status !== 200,
@@ -311,7 +312,7 @@ export class TenantQuotaReportComponent extends Container {
 	#selected = 0;
 	#offset = 0;
 	#pageSize = 1;
-	#pageStart = 0;
+	#previousPageStart = 0;
 	#pageEnd = 0;
 	#lastOffset = 0;
 	#sort = 0;
@@ -322,10 +323,11 @@ export class TenantQuotaReportComponent extends Container {
 		private readonly report: TenantQuotaReport,
 		private readonly done: (action?: TenantQuotaReportAction) => void,
 		private readonly height: () => number,
+		private readonly returnToPicker = false,
 	) {
 		super();
 		this.#categories = quotaCategories(report);
-		const firstPopulated = sortQuotaRows(report.rows, "Priority")[0]?.category;
+		const firstPopulated = this.#categories.find(category => report.rows.some(row => row.category === category));
 		if (firstPopulated) this.#category = Math.max(0, this.#categories.indexOf(firstPopulated));
 	}
 
@@ -368,8 +370,8 @@ export class TenantQuotaReportComponent extends Container {
 		const decisions = quotaDecision(this.report);
 		const scope = wrap(
 			[
-				...(shortCounterView ? reportScope.slice(0, -1) : reportScope),
-				...(this.report.checks ? decisions.slice(0, 1) : decisions),
+				...(shortCounterView ? reportScope.slice(0, 1) : reportScope),
+				...(this.report.requests ? [] : this.report.checks ? decisions.slice(0, 1) : decisions),
 			],
 			inner,
 		);
@@ -385,31 +387,44 @@ export class TenantQuotaReportComponent extends Container {
 				quotaCategoryLabel[category],
 				`${searchLabel}${this.#search.render(Math.max(1, inner - searchLabel.length))[0] ?? ""}`,
 			);
+			const sortHint = `F2 sort: ${sorts[this.#sort]}`;
+			const filterHint = `F3 filter: ${statuses[this.#status]}`;
+			const sortAndFilter = [sortHint, filterHint].join(theme.sep.dot);
 			footer = [
-				`F2 ${sorts[this.#sort]} · F3 ${statuses[this.#status]}`,
-				"F2 sort · F3 filter · F4 export",
-				...(this.#categories.length > 1 ? ["Tab / Shift+Tab: category"] : []),
-				selectorCancelHint(this.#search.getValue() ? "clear search" : "overview"),
-				selectorNavigationHint("inspect"),
-			].filter(Boolean);
-			if (shortCounterView) footer = [selectorCancelHint(this.#search.getValue() ? "clear search" : "overview")];
+				...(visibleWidth(sortAndFilter) <= inner ? [sortAndFilter] : [sortHint, filterHint]),
+				[
+					"F4 export",
+					this.#categories.length > 1 ? "Tab / Shift+Tab: category" : "",
+					rows.length > 2 ? `${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: page` : "",
+				]
+					.filter(Boolean)
+					.join(theme.sep.dot),
+				[
+					rows.length ? `${selectorKeys("confirm")} to inspect` : "",
+					selectorCancelHint(this.#search.getValue() ? "clear search" : "overview"),
+				]
+					.filter(Boolean)
+					.join(theme.sep.dot),
+			];
 			const capacity = Math.max(1, height - 4 - navigation.length - wrap(footer, inner).length);
 			const { header, records } = counterLayout(category, rows, inner, { maxRows: capacity });
 			sticky = header.length;
 			const available = capacity - sticky;
 			let from = 0;
+			let previousFrom = 0;
 			let to = 0;
 			let occupied = 0;
 			for (const record of records) {
 				if (occupied && occupied + record.length > available) {
 					if (to > this.#selected) break;
+					previousFrom = from;
 					from = to;
 					occupied = 0;
 				}
 				occupied += record.length;
 				to++;
 			}
-			this.#pageStart = from;
+			this.#previousPageStart = previousFrom;
 			this.#pageEnd = to;
 			const page = records.slice(from, to);
 			const selectedRows = page.flatMap((record, index) =>
@@ -434,7 +449,11 @@ export class TenantQuotaReportComponent extends Container {
 			const evidenceFirst = this.report.usage.status !== 200 || this.report.verifyLimits;
 			const metadata = inspect && quotaCounterMetadata(row);
 			const evidence = evidenceSections(this.report).flatMap(section => wrap(section, inner));
-			const overview = inspect ? [] : overviewSections(this.report, inner).flat();
+			const overview = inspect
+				? []
+				: this.report.requests
+					? this.report.requests.flatMap(section => wrap(quotaRequestSummary(section), inner))
+					: overviewSections(this.report, inner).flat();
 			const lines = metadata
 				? [
 						...wrapTextWithAnsi(
@@ -461,7 +480,7 @@ export class TenantQuotaReportComponent extends Container {
 					];
 			footer = [
 				...(inspect ? [] : [`${selectorKeys("confirm")} to open quota details`, "F4 export"]),
-				selectorCancelHint(inspect ? "counters" : "close"),
+				selectorCancelHint(inspect ? "counters" : this.returnToPicker ? "quota categories" : "close"),
 			];
 			const capacity = Math.max(1, height - 4 - navigation.length - wrap(footer, inner).length);
 			if (lines.length > capacity) footer.push(`${selectorKeys("pageUp")}/${selectorKeys("pageDown")}: more`);
@@ -517,7 +536,7 @@ export class TenantQuotaReportComponent extends Container {
 				return;
 			}
 			if (matchesSelectorKey(data, "pageUp")) {
-				this.#move(Math.min(-1, this.#pageStart - this.#selected - 1));
+				this.#selected = this.#previousPageStart;
 				return;
 			}
 		}
