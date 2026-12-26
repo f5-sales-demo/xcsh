@@ -374,7 +374,7 @@ describe("progressive context loading", () => {
 		async ({ query, prompt, outcome }) => {
 			const { session } = await create("progressive");
 			try {
-				const nativeReads = ["xcsh_tenant_quotas", "xcsh_api", "tls_audit"].map(name =>
+				const nativeReads = ["xcsh_quotas", "xcsh_api", "tls_audit"].map(name =>
 					spyOn(session.agent.state.tools.find(tool => tool.name === name)!, "execute").mockResolvedValue({
 						content: [{ type: "text", text: "Synthetic XC read" }],
 					}),
@@ -732,7 +732,7 @@ describe("progressive context loading", () => {
 							status: "loaded",
 							list: {
 								...intent,
-								tenant: "private-tenant",
+								tenant: "example-private-tenant",
 								cases: [{ caseId: "123", subject: "private-case" }],
 								partial: true,
 							},
@@ -755,7 +755,7 @@ describe("progressive context loading", () => {
 					},
 				]);
 				expect(JSON.stringify(messages)).not.toContain("private-case");
-				expect(JSON.stringify(messages)).not.toContain("private-tenant");
+				expect(JSON.stringify(messages)).not.toContain("example-private-tenant");
 			} finally {
 				readiness.mockRestore();
 				rebuild.mockRestore();

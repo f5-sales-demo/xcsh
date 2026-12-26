@@ -357,7 +357,7 @@ test.each([false, true])("a prepared quota report does not trigger model-generat
 	if (!local)
 		manager.appendMessage({
 			role: "toolResult",
-			toolName: "xcsh_tenant_quotas",
+			toolName: "xcsh_quotas",
 			toolCallId: "quota-call",
 			content: [{ type: "text", text: "Captured quota evidence" }],
 			isError: false,
@@ -365,7 +365,7 @@ test.each([false, true])("a prepared quota report does not trigger model-generat
 		});
 	manager.appendMessage({
 		...entries[1]!.message,
-		...(local ? { preparedAnswerFor: "xcsh_tenant_quotas" } : {}),
+		...(local ? { preparedAnswerFor: "xcsh_quotas" } : {}),
 	} as never);
 	let calls = 0;
 	await coordinateSessionTitle(target as never, async () => {

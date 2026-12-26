@@ -16,7 +16,7 @@ import type { SessionContext } from "../src/session/session-manager";
 import { auditSummaryText } from "../src/tools/tls-audit";
 import { namedReport, report as tlsReport } from "./fixtures/tls-readiness-report";
 
-const call = { type: "toolCall", id: "quota-1", name: "xcsh_tenant_quotas", arguments: {} } as const;
+const call = { type: "toolCall", id: "quota-1", name: "xcsh_quotas", arguments: {} } as const;
 const report: TenantQuotaReport = {
 	tenant: "example-corp",
 	targetNamespace: "demo-app",
@@ -341,6 +341,20 @@ test("restored model evidence is regenerated without changing or reviving journa
 
 	const pruned = { ...oldResult, prunedAt: 4, content: [{ type: "text" as const, text: "[Output truncated]" }] };
 	expect(convertToLlm([toolCall, pruned, local]).map(message => message.content)).toEqual([[call], pruned.content]);
+});
+
+test("pre-rename quota messages use ordinary transcript projection", () => {
+	const oldName = "xcsh_tenant_quotas";
+	const oldCall = { ...call, name: oldName };
+	const oldResult = { ...result, toolName: oldName };
+	const sender = { ...makeReply(""), content: [oldCall], stopReason: "toolUse" as const };
+	const reply = { ...makeReply("Previously captured quota report"), preparedAnswerFor: oldName };
+
+	expect(convertToLlm([sender, oldResult, reply]).map(message => message.content)).toEqual([
+		[oldCall],
+		oldResult.content,
+		reply.content,
+	]);
 });
 
 test("an exact comparison echo stays visible live and on restore", async () => {

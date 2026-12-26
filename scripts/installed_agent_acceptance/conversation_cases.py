@@ -434,7 +434,7 @@ CASES.update(
             (
                 Turn(
                     "Can I create one healthcheck? Include the remaining capacity.",
-                    (Call("xcsh_tenant_quotas", {}, r"fits"),),
+                    (Call("xcsh_quotas", {}, r"fits"),),
                     (exchange("GET", QUOTA_USAGE, 200),),
                     facts=("{headroom}", r"remaining|available|headroom"),
                 ),

@@ -698,7 +698,7 @@ export class ToolExecutionComponent extends Container {
 
 	renderFoldedDetails(width: number): string[] {
 		if (width < 1) return [];
-		const indent = this.#toolName === "xcsh_tenant_quotas" || width < 3 ? "" : "  ";
+		const indent = this.#toolName === "xcsh_quotas" || width < 3 ? "" : "  ";
 		return this.#disclosureDetails(width - indent.length, this.#apiCard).map(line => indent + line);
 	}
 
@@ -707,7 +707,7 @@ export class ToolExecutionComponent extends Container {
 		this.disclosureDetailsStart = undefined;
 		this.artifactLink = undefined;
 		if (width < 1) return [];
-		const detailIndent = this.#toolName === "xcsh_tenant_quotas" || width < 3 ? "" : "  ";
+		const detailIndent = this.#toolName === "xcsh_quotas" || width < 3 ? "" : "  ";
 		const innerWidth = width - detailIndent.length;
 		const pending = !this.#incomplete && (!this.#result || this.#isPartial);
 		const result = this.#result;
@@ -805,7 +805,7 @@ export class ToolExecutionComponent extends Container {
 		if (this.#toolName === DOMAIN_CHALLENGE_TOOL && typeof summary === "string") return safeToolText(summary);
 		const args = this.#args;
 		const target =
-			this.#toolName === "xcsh_tenant_quotas"
+			this.#toolName === "xcsh_quotas"
 				? (args?.key ?? this.#result?.details?.key)
 				: (args?.path ?? args?.file_path ?? args?.url ?? args?.pattern ?? args?.query ?? args?.command);
 		const label = safeToolText(this.#toolLabel);
@@ -872,7 +872,7 @@ ${link.url}`,
 				for (const line of this.#retainedEvidence(width, true)) lines.push(line);
 			}
 		} else if (
-			this.#toolName === "xcsh_tenant_quotas" &&
+			this.#toolName === "xcsh_quotas" &&
 			Array.isArray(result?.details?.rows) &&
 			result &&
 			!result.isError
