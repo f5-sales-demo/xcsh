@@ -92,6 +92,32 @@ it("limits historical credentials to a main-only dispatch that verifies the immu
 	expect(steps.indexOf(verify)).toBeLessThan(steps.indexOf(build));
 });
 
+it("qualifies the historical binary against its independently pinned conversation verifier", async () => {
+	const workflow = parse(await Bun.file(workflowPath).text()) as WorkflowDocument;
+	const steps = workflow.jobs?.["historical-qualification"]?.steps ?? [];
+	const bind = steps.find(step => step.id === "source");
+	const checkout = steps.find(step => step.name === "Check out the approved conversation verifier");
+	const qualify = steps.find(step => step.name === "Qualify compiled Linux conversations");
+	const receipt = steps.find(step => step.name === "Bind the qualified artifact to the exact tag and run attempt");
+	if (!bind || !checkout || !qualify || !receipt) throw new Error("Historical verifier steps are missing");
+
+	const verifierSha = ["$", "{{ steps.source.outputs.conversation_verifier_sha }}"].join("");
+	expect(bind.run).toContain('ci-historical-release-qualification.sh conversation-verifier "$TAG" "$sha"');
+	expect(checkout.with).toMatchObject({
+		ref: verifierSha,
+		path: ".conversation-verifier",
+		"persist-credentials": false,
+	});
+	expect(qualify.env?.CONVERSATION_VERIFIER_SHA).toBe(verifierSha);
+	expect(qualify["working-directory"]).toBe(".release-source");
+	expect(qualify.run).toContain("rev-parse 'HEAD^{commit}'");
+	expect(qualify.run).toContain('--executable "$PWD/packages/coding-agent/binaries/xcsh-linux-x64"');
+	expect(qualify.run).toContain("--conversation-matrix");
+	expect(receipt.env?.CONVERSATION_VERIFIER_SHA).toBe(verifierSha);
+	expect(steps.indexOf(checkout)).toBeLessThan(steps.indexOf(qualify));
+	expect(steps.indexOf(qualify)).toBeLessThan(steps.indexOf(receipt));
+});
+
 it("full native qualification builds licensed candidate binaries without publishing", async () => {
 	const workflow = await Bun.file(workflowPath).text();
 	for (const name of ["build-release", "build-sign-macos"]) {
