@@ -188,7 +188,8 @@ function exactQuotaKeys(label: string): string[] {
 	return exact.has(label) ? [label] : [...(aliases.get(label.replace(/[_-]+/g, " ")) ?? [])];
 }
 
-function multiCounterCapacity(text: string): TenantQuotaIntent | undefined {
+function multiCounterCapacity(question: string): TenantQuotaIntent | undefined {
+	const text = quotaText(question).replace(/[.!?]+$/, "");
 	const match =
 		text.match(
 			/^(?:please )?(?:(?:can|could|may) (?:i|we) (?:add|create|provision)|check capacity for|check (?:if|whether) (?:i|we) can (?:add|create|provision)) (.+)$/,
@@ -237,8 +238,15 @@ function combinedCounterEvidence(question: string, selectedNamespace?: string): 
 			"",
 		);
 		const { keys, ambiguous } = catalogQuotaKinds(target);
-		if (ambiguous || keys.some(key => key !== query.key))
+		if (ambiguous || keys.some(key => key !== query.key)) {
+			if (
+				!ambiguous &&
+				keys.length === 1 &&
+				(verifiesLimits || (readsInventory && scope.namespace && /\binventory\b/.test(text)))
+			)
+				return;
 			return { clarification: "Use the same exact object quota key for capacity, limits, and inventory." };
+		}
 		if (verifiesLimits) {
 			query.verifyLimits = true;
 		} else if (readsInventory && !query.inventoryNamespace) {
@@ -281,19 +289,24 @@ export function resolveTenantQuotaIntent(
 				clarification: needSelection,
 			}
 		);
-	const compound =
-		multiCounterCapacity(text.replace(/[.!?]+$/, "")) ?? combinedCounterEvidence(question.trim(), selectedNamespace);
+	const groupedCapacity = clauses.length === 1 ? multiCounterCapacity(question) : undefined;
+	const compound = groupedCapacity ?? combinedCounterEvidence(question.trim(), selectedNamespace);
 	if (compound) return compound;
 	if (clauses.length > 1 && clauses.some(quotaAdmissionSignal)) {
 		const requests: TenantQuotaRequest[] = [];
 		for (const clause of reads) {
 			const intent =
+				multiCounterCapacity(clause) ??
 				resolveSingleQuotaIntent(clause, undefined, undefined, selectedNamespace) ??
 				expandedQuotaSelection(clause, observed);
 			if (!intent) return;
 			if ("clarification" in intent) return intent;
-			if (!intent.query.key && !intent.query.category) return;
-			requests.push(intent.query);
+			if (intent.query.checks) {
+				requests.push(...intent.query.checks.map(check => ({ ...check, category: "objects" as const })));
+			} else {
+				if (!intent.query.key && !intent.query.category) return;
+				requests.push(intent.query);
+			}
 		}
 		if (requests.length >= 2 && requests.length <= 12) return { query: { requests } };
 	}

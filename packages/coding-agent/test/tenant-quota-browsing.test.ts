@@ -60,6 +60,41 @@ test("keeps API rate limits at category scope inside a compound turn", () => {
 	});
 });
 
+test("preserves grouped capacity and independent evidence requests", () => {
+	const health = { key: "healthcheck", category: "objects" as const };
+	const origin = { key: "origin_pool", category: "objects" as const };
+	expect(
+		resolveTenantQuotaIntent(
+			"Can I add three healthchecks and two origin pools; verify origin pools against the configured limit; show healthcheck inventory in namespace demo.",
+			undefined,
+			undefined,
+		),
+	).toEqual({
+		query: {
+			requests: [
+				{ ...health, count: 3 },
+				{ ...origin, count: 2 },
+				{ ...origin, verifyLimits: true },
+				{ ...health, inventoryNamespace: "demo" },
+			],
+		},
+	});
+	expect(
+		resolveTenantQuotaIntent(
+			"Check capacity for three healthchecks and verify origin pools against the configured limit.",
+			undefined,
+			undefined,
+		),
+	).toEqual({
+		query: {
+			requests: [
+				{ ...health, count: 3 },
+				{ ...origin, verifyLimits: true },
+			],
+		},
+	});
+});
+
 test("a newly named kind cannot inherit a previous counter", () => {
 	const last = { key: "healthcheck", category: "objects" as const };
 	expect(resolveTenantQuotaIntent("Can I fit three more HTTP load balancers?", last, undefined)).toEqual({

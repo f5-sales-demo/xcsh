@@ -482,6 +482,32 @@ class Audit:
         self.chat("Can I add three more?", {})
         self.chat("Healthchecks.", {**health, "count": 3}, [quota.USAGE])
 
+    def independent_requests(self) -> None:
+        """Keep grouped capacity, a different limit comparison, and inventory in order."""
+        health = {"key": "healthcheck", "category": "objects"}
+        origin = {"key": "origin_pool", "category": "objects"}
+        report = self.chat(
+            "Can I add three healthchecks and two origin pools; verify origin pools against the configured limit; show healthcheck inventory in namespace demo.",
+            {
+                "requests": [
+                    {**health, "count": 3},
+                    {**origin, "count": 2},
+                    {**origin, "verifyLimits": True},
+                    {**health, "inventoryNamespace": "demo"},
+                ]
+            },
+            [quota.USAGE, quota.LIMITS, "/api/config/namespaces/demo/healthchecks"],
+        )
+        self.expect(
+            "origin_pool · configured limit comparison" in text_content(report),
+            "Grouped capacity keeps the independent comparison",
+        )
+        self.chat(
+            "Check capacity for three healthchecks and verify origin pools against the configured limit.",
+            {"requests": [{**health, "count": 3}, {**origin, "verifyLimits": True}]},
+            [quota.USAGE, quota.LIMITS],
+        )
+
     def export(self, kind: str, *, cancel: bool = False) -> None:
         """Exercise the format menu, destination input and reviewed file action."""
         pane = self.pane
@@ -493,13 +519,16 @@ class Audit:
         title = f"Save quota report as {kind}"
         pane.see(f"filename {kind}", title)
         target = self.project / f"quota-uat.{kind.lower()}"
+        before = target.read_bytes() if target.is_file() else None
         pane.submit(target.name)
-        pane.see(f"review {kind}", "Save quota report", "Cancel", absent=(title,))
+        confirm = "Save quota report" if before is None else "Replace file"
+        pane.see(f"review {kind}", confirm, "Cancel", absent=(title,))
         pane.keys("enter" if cancel else "down", *([] if cancel else ["enter"]))
         if cancel:
             pane.see(f"cancel export {kind}", "Tenant quotas")
+            after = target.read_bytes() if target.is_file() else None
             self.expect(
-                not target.exists(), "Cancel-first review leaves the file absent"
+                after == before, "Cancelled review preserves existing destination state"
             )
         else:
             pane.see(f"saved {kind}", "Quota report saved")
@@ -525,11 +554,104 @@ class Audit:
                     "JSON preserves inventory pagination",
                 )
 
+    def error_recovery(self) -> None:
+        """Check denied evidence and recovery through a fresh picker observation."""
+        pane = self.pane
+        self.begin(fixture="forbidden")
+        start = len(self.wire())
+        pane.submit("/quotas")
+        pane.see("picker before denied read", "Quota categories")
+        pane.keys("enter")
+        pane.see(
+            "denied usage", "Usage unavailable", "HTTP 403", "Check quota read access"
+        )
+        pane.keys("enter")
+        pane.see("denied details", "Tenant quota details", "Unavailable")
+        pane.keys("esc")
+        pane.see("denied summary", "to open quota details")
+        pane.keys("esc")
+        pane.see("denied back to picker", "Quota categories")
+        pane.keys("down")
+        pane.keys("enter")
+        pane.see("denied observation reused", "Usage unavailable")
+        pane.keys("esc")
+        pane.see("denied close picker", "Quota categories")
+        pane.keys("esc")
+        pane.see("denied editor", "127:default", absent=("Quota categories",))
+        self.expect(
+            self.wire()[start:] == [f"GET {quota.USAGE}"],
+            "Denied observation performs one usage read",
+        )
+
+        self.begin(fixture="browse")
+        pane.submit("/quotas --category resources")
+        pane.see("fresh resource recovery", "Resource quotas", "1 captured")
+        pane.keys("esc")
+        pane.see("recovered editor", "127:default", absent=("to open quota details",))
+        self.expect(
+            self.wire()[start:] == [f"GET {quota.USAGE}"] * 2,
+            "A fresh report recovers after denial",
+        )
+
+    def revalidate_scope(self) -> None:
+        """Keep tenant counters across namespace changes and isolate operating profiles."""
+        pane = self.pane
+        api = {"category": "apis"}
+        health = {"key": "healthcheck", "category": "objects"}
+        self.chat(
+            "Show API limits and show healthcheck inventory in namespace demo.",
+            {"requests": [api, {**health, "inventoryNamespace": "demo"}]},
+            [quota.USAGE, "/api/config/namespaces/demo/healthchecks"],
+        )
+        pane.submit("/namespace demo")
+        pane.see("changed namespace in editor", "127:demo")
+        refreshed = self.chat(
+            "Refresh all of them.",
+            {"requests": [api, health]},
+            [quota.USAGE],
+        )
+        details = refreshed.get("details") or {}
+        self.expect(
+            details.get("targetNamespace") == "demo",
+            "Refresh journals the newly selected namespace",
+        )
+        self.expect(
+            all(
+                not section["report"].get("inventory")
+                for section in details.get("requests", [])
+            ),
+            "Namespace switch removes inherited inventory evidence",
+        )
+
+        start, reads = len(self.fixture.events.requests), len(self.wire())
+        pane.submit(f"/context activate {quota.CONTEXT_B}")
+        pane.wait(
+            "second profile verified",
+            lambda _: any(
+                event["endpoint"] == "context-b"
+                and event["credentialMatches"]
+                and event["status"] == HTTPStatus.OK
+                for event in self.fixture.events.requests[start:]
+            ),
+        )
+        pane.see("second profile editor", "127:default")
+        pane.submit("/quotas --last")
+        pane.see(
+            "previous profile report excluded",
+            "no captured quota report for the active XC context",
+        )
+        self.expect(
+            len(self.wire()) == reads,
+            "Reopening after a profile switch reads no endpoints",
+        )
+
     def run(self) -> None:
         """Run the menu and conversation journeys from the connected editor."""
         pane = self.pane
         self.picker()
         self.conversations()
+        self.independent_requests()
+        self.error_recovery()
         health = {"key": "healthcheck", "category": "objects"}
         self.chat(
             "Show API limits; verify healthcheck against the configured limit; show healthcheck inventory in namespace demo.",
@@ -565,6 +687,11 @@ class Audit:
         )
         self.export("CSV", cancel=True)
         self.export("CSV")
+        (self.project / "quota-uat.csv").write_text(
+            "previous fixture export", encoding="utf-8"
+        )
+        self.export("CSV", cancel=True)
+        self.export("CSV")
         self.export("JSON")
         pane.keys("esc")
         pane.see(
@@ -589,6 +716,7 @@ class Audit:
             self.wire()[start:] == [f"GET {quota.USAGE}"],
             "Typed query reads exactly once",
         )
+        self.revalidate_scope()
         self.expect(
             all(
                 event["endpoint"] == "context-a"
