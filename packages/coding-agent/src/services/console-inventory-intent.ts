@@ -116,7 +116,9 @@ export function consoleInventoryIntent(
 	const origin = originPoolIntent(text, originPoolRoute);
 	if (origin) return origin;
 	const request =
-		/^(?:show(?: me)?|list|display|give me (?:a list of)|what are)\s+(?:(?:all|every|the|my)\s+)*(.*)$/i.exec(text);
+		/^(?:show(?: me)?|list|display|view|get|give me (?:a list of)|what (?:are|is))\s+(?:(?:all|every|the|my)\s+)*(.*)$/i.exec(
+			text,
+		);
 	if (!request) return;
 	let subject = request[1]!;
 	const namespace = namedInventoryNamespace.exec(subject);
@@ -124,11 +126,46 @@ export function consoleInventoryIntent(
 	const selected = selectedInventoryNamespace.test(subject);
 	if (namespace) subject = subject.slice(0, namespace.index) + subject.slice(namespace.index + namespace[0].length);
 	subject = subject.replace(allInventoryNamespaces, "").replace(selectedInventoryNamespace, "");
+	const localStatus =
+		/^(?:local status (?:for|of) (?:the )?health[ -]?check\s+["'`]?([a-z0-9.-]+)["'`]?|health[ -]?check\s+["'`]?([a-z0-9.-]+)["'`]?\s+local status)(?:\s+(?:at|for|on|in)\s+(?:site\s+)?["'`]?([a-z0-9.-]+)["'`]?)?$/i.exec(
+			subject.trim(),
+		);
+	const followUpSite = /^local status\s+(?:at|for|on|in)\s+(?:site\s+)?["'`]?([a-z0-9.-]+)["'`]?$/i.exec(
+		subject.trim(),
+	)?.[1];
+	const priorRoute = prior?.query.routeId ? consoleInventoryRoute(prior.query.routeId) : undefined;
+	const priorCheck = isHealthCheckRoute(priorRoute) ? prior?.query.filters.exactName : undefined;
+	const statusCheck = localStatus?.[1] ?? localStatus?.[2] ?? (followUpSite ? priorCheck : undefined);
+	if (isInventoryObjectName(statusCheck)) {
+		const site = localStatus?.[3] ?? followUpSite;
+		if (!isInventoryObjectName(site))
+			return {
+				kind: "clarify",
+				message: "Give a site name, or open the Health Check and select Show Local Status.",
+			};
+		if (all || (namespace && selected))
+			return { kind: "clarify", message: "Local Status requires one Health Check namespace." };
+		const route =
+			isHealthCheckRoute(priorRoute) && priorRoute?.scope.kind === "namespace"
+				? priorRoute
+				: consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
+		const requestedNamespace =
+			namespace?.[1]?.toLowerCase() ??
+			(!selected && statusCheck === priorCheck ? prior?.query.namespace : undefined);
+		return {
+			kind: "query",
+			query: {
+				...newConsoleInventoryQuery(route, requestedNamespace),
+				namespaceScope: requestedNamespace ? "explicit" : "selected",
+				filters: { exactName: statusCheck },
+				healthCheckSite: site,
+			},
+		};
+	}
 	const healthCheckName = /^health[ -]?check\s+["'`]?([a-z0-9.-]+)["'`]?$/i.exec(subject.trim())?.[1];
 	if (isInventoryObjectName(healthCheckName)) {
 		if ((all && (namespace || selected)) || (namespace && selected))
 			return { kind: "clarify", message: "Choose one namespace or request all namespaces." };
-		const priorRoute = prior?.query.routeId ? consoleInventoryRoute(prior.query.routeId) : undefined;
 		const route =
 			isHealthCheckRoute(priorRoute) && priorRoute?.scope.kind === "namespace"
 				? priorRoute

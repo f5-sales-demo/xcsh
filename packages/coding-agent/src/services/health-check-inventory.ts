@@ -21,6 +21,21 @@ export const healthCheckColumns = [
 	{ id: "probeJitter", label: "Jitter" },
 ] as const;
 
+export const healthCheckOptionalColumns = [
+	{ id: "probePath", label: "Path" },
+	{ id: "probeExpectedStatus", label: "Expected HTTP Status" },
+	{ id: "probeHostHeader", label: "Host Header" },
+	{ id: "probeHttp2", label: "Use HTTP/2" },
+	{ id: "healthyThreshold", label: "Healthy Threshold" },
+	{ id: "unhealthyThreshold", label: "Unhealthy Threshold" },
+] as const;
+
+export const healthCheckMetadataColumns = [
+	{ id: "creatorClass", label: "Creator Class" },
+	{ id: "objectIndex", label: "Object Index" },
+	{ id: "uid", label: "UID" },
+] as const;
+
 const finitePositive = (value: unknown) => typeof value === "number" && value > 0 && Number.isFinite(value);
 const seconds = (value: unknown) => (finitePositive(value) ? `${value} s` : undefined);
 
@@ -43,24 +58,67 @@ export function healthCheckSettings(spec: Record<string, unknown>) {
 	};
 }
 
-export function healthCheckProbeFields(
-	spec: Record<string, unknown>,
-	text: (value: unknown) => string | undefined,
-): InventoryValueRows {
+function httpProbeOptions(spec: Record<string, unknown>) {
 	const http = apiFields(spec.http_health_check);
 	const path = typeof http?.path === "string" ? http.path.split(/[?#]/, 1)[0] : undefined;
-	const request = path?.startsWith("/") && !path.startsWith("//") ? text(path) : undefined;
 	const statuses = Array.isArray(http?.expected_status_codes)
 		? http.expected_status_codes.filter(
 				(value): value is string => typeof value === "string" && /^[1-5]\d{2}(?:-[1-5]\d{2})?$/.test(value),
 			)
 		: [];
+	return {
+		probePath: path?.startsWith("/") && !path.startsWith("//") ? path : undefined,
+		probeExpectedStatus: [...new Set(statuses)].join(", ") || undefined,
+		probeHostHeader:
+			typeof http?.host_header === "string" && /^[a-z0-9.:[\]-]+$/i.test(http.host_header)
+				? http.host_header
+				: undefined,
+		probeHttp2: typeof http?.use_http2 === "boolean" ? http.use_http2 : undefined,
+	};
+}
+
+export function healthCheckInventoryFields(spec: Record<string, unknown>) {
+	return {
+		...healthCheckSettings(spec),
+		...httpProbeOptions(spec),
+		healthyThreshold: finitePositive(spec.healthy_threshold) ? spec.healthy_threshold : undefined,
+		unhealthyThreshold: finitePositive(spec.unhealthy_threshold) ? spec.unhealthy_threshold : undefined,
+	};
+}
+
+export function healthCheckProbeFields(
+	spec: Record<string, unknown>,
+	text: (value: unknown) => string | undefined,
+): InventoryValueRows {
+	const http = apiFields(spec.http_health_check);
+	const { probePath, probeExpectedStatus } = httpProbeOptions(spec);
+	const request = text(probePath);
 	const settings = healthCheckSettings(spec);
 	return [
 		["Probe", http ? (request ? `HTTP GET ${request}` : "HTTP GET") : settings.probeType],
 		["Response timeout", settings.probeTimeout],
 		["Interval", settings.probeInterval],
-		["Expected HTTP status", [...new Set(statuses)].join(", ")],
+		["Expected HTTP status", probeExpectedStatus],
+	];
+}
+
+export function healthCheckAdditionalProbeFields(
+	spec: Record<string, unknown>,
+	text: (value: unknown) => string | undefined,
+): InventoryValueRows {
+	const http = apiFields(spec.http_health_check);
+	const tcp = apiFields(spec.tcp_health_check);
+	const { probeHostHeader, probeHttp2 } = httpProbeOptions(spec);
+	const added = Object.keys(apiFields(http?.headers) ?? {}).length;
+	const removed = Array.isArray(http?.request_headers_to_remove) ? http.request_headers_to_remove.length : 0;
+	const configured = (value: unknown) => (typeof value === "string" && value.length ? "Configured" : undefined);
+	return [
+		["Host header", text(probeHostHeader)],
+		["HTTP/2", probeHttp2 ? "Enabled" : undefined],
+		["Request headers added", added ? String(added) : undefined],
+		["Request headers removed", removed ? String(removed) : undefined],
+		["Expected response payload", configured(http?.expected_response ?? tcp?.expected_response)],
+		["TCP send payload", configured(tcp?.send_payload)],
 	];
 }
 

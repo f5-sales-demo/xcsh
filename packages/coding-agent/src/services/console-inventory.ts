@@ -3,7 +3,13 @@ import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-t
 import { type ConsoleAccess, normalizeConsoleTerm } from "../internal-urls/console-link-types";
 import { type ConsoleContext, lookupConsole } from "../internal-urls/console-links";
 import { apiFields, hasContinuation, safeApiText } from "../tools/xcsh-api-presentation";
-import { HEALTH_CHECK_COLLECTION_PATH, healthCheckColumns, healthCheckSettings } from "./health-check-inventory";
+import {
+	HEALTH_CHECK_COLLECTION_PATH,
+	healthCheckColumns,
+	healthCheckInventoryFields,
+	healthCheckMetadataColumns,
+	healthCheckOptionalColumns,
+} from "./health-check-inventory";
 import { httpLoadBalancerFields, type InventoryField, inventoryFieldLabel } from "./http-load-balancer-fields";
 import { newInventoryQuery } from "./http-load-balancer-intent";
 import {
@@ -259,7 +265,12 @@ export function inventoryCollectionPath(
 }
 
 const labels: Record<string, string> = {
-	...Object.fromEntries(healthCheckColumns.map(field => [field.id, field.label])),
+	...Object.fromEntries(
+		[...healthCheckColumns, ...healthCheckOptionalColumns, ...healthCheckMetadataColumns].map(field => [
+			field.id,
+			field.label,
+		]),
+	),
 	name: "Name",
 	namespace: "Namespace",
 	description: "Description",
@@ -305,7 +316,8 @@ export function consoleInventoryColumns(
 				"modifiedAt",
 				"disabled",
 			]);
-			if (isHealthCheckRoute(route)) return [...columns, ...healthCheckColumns];
+			if (isHealthCheckRoute(route))
+				return [...columns, ...healthCheckColumns, ...healthCheckOptionalColumns, ...healthCheckMetadataColumns];
 			return isOriginPoolRoute(route)
 				? [
 						...columns,
@@ -565,10 +577,15 @@ export function inventoryCollectionRows(
 			createdAt: systemMetadata?.creation_timestamp,
 			modifiedAt: systemMetadata?.modification_timestamp,
 		};
+		if (isHealthCheckRoute(route)) {
+			row.creatorClass = systemMetadata?.creator_class;
+			row.objectIndex = systemMetadata?.object_index;
+			row.uid = systemMetadata?.uid ?? item.uid;
+		}
 		if (healthCheck) {
 			const spec = apiFields(named ? item.spec : item.get_spec);
 			if (spec) {
-				const settings = healthCheckSettings(spec);
+				const settings = healthCheckInventoryFields(spec);
 				Object.assign(row, settings);
 				incomplete ||= healthCheckColumns.some(
 					({ id }) => id !== "probeJitter" && query.columns.includes(id) && settings[id] === undefined,
@@ -607,7 +624,7 @@ export function inventoryCollectionRows(
 }
 
 export const healthCheckSpecRequired = (query: InventoryQuery) =>
-	healthCheckColumns.some(field => query.columns.includes(field.id));
+	[...healthCheckColumns, ...healthCheckOptionalColumns].some(field => query.columns.includes(field.id));
 
 export function readConsoleCollection(
 	response: InventoryResponse,

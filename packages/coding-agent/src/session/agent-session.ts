@@ -33,6 +33,7 @@ import {
 	consoleInventoryRoute,
 	inventoryBreadcrumbs,
 	inventoryCardRowNamespace,
+	isHealthCheckRoute,
 	isOriginPoolRoute,
 	newConsoleInventoryQuery,
 	resolveInventoryScope,
@@ -49,6 +50,8 @@ import {
 	isUnchangedConsoleExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
+import { HEALTH_CHECK_COLLECTION_PATH } from "../services/health-check-inventory";
+import { healthCheckSites } from "../services/health-check-local-status";
 import { HTTP_LOAD_BALANCER_SCHEMA_VERSION, httpLoadBalancerRoute } from "../services/http-load-balancer-fields";
 import {
 	INVENTORY_CLASSIFIER_PROMPT,
@@ -5310,7 +5313,32 @@ export class AgentSession {
 		);
 	}
 
-	async readInventoryResource(target: InventoryResourceTarget, signal: AbortSignal) {
+	async inventoryResourceStatusSites(target: InventoryResourceTarget, signal: AbortSignal): Promise<string[]> {
+		const context = this.contextService;
+		const status = context?.getStatus();
+		const client = context?.getActiveApiClient();
+		if (
+			!client ||
+			!target.namespace ||
+			!this.supportsInventoryResource(target) ||
+			target.resourceType !== HEALTH_CHECK_COLLECTION_PATH
+		)
+			return [];
+		const execution = captureNextContextExecution(this.settings);
+		const namespace = await client.readNamespace(target.namespace, signal);
+		if (!namespace || context?.getStatus().contextRevision !== status?.contextRevision) return [];
+		const sites = await healthCheckSites(
+			client,
+			{ tenant: target.tenant, tenantId: execution.delegatedTenant?.tenantId ?? namespace.tenantId },
+			signal,
+		);
+		signal.throwIfAborted();
+		if (context?.getStatus().contextRevision !== status?.contextRevision || !this.supportsInventoryResource(target))
+			return [];
+		return [...sites.keys()].sort();
+	}
+
+	async readInventoryResource(target: InventoryResourceTarget, signal: AbortSignal, site?: string) {
 		if (!hasInventoryResourceReader(target.resourceType)) return;
 		const card = this.getInventoryCard(target.report);
 		const route = card?.query.routeId ? consoleInventoryRoute(card.query.routeId) : undefined;
@@ -5373,6 +5401,7 @@ export class AgentSession {
 			checkCurrent,
 			signal,
 			consoleContext(execution),
+			site,
 		);
 	}
 
@@ -5618,6 +5647,7 @@ export class AgentSession {
 			...(input.customColumns && { customColumns: true }),
 			filters: input.filters,
 			...(input.originPoolRelationship && { originPoolRelationship: input.originPoolRelationship }),
+			...(input.healthCheckSite && { healthCheckSite: input.healthCheckSite }),
 		};
 		const namespaceLabel = allNamespaces ? "All namespaces" : query.namespace;
 		const linkNamespace = allNamespaces ? "default" : query.namespace || undefined;
@@ -5708,6 +5738,11 @@ export class AgentSession {
 							query.filters.tls !== undefined ||
 							query.filters.enabled !== undefined)) ||
 					(query.originPoolRelationship?.kind === "reverse" && !isInventoryObjectName(query.filters.exactName)) ||
+					(query.healthCheckSite !== undefined &&
+						(!isHealthCheckRoute(route) ||
+							allNamespaces ||
+							!isInventoryObjectName(query.filters.exactName) ||
+							!isInventoryObjectName(query.healthCheckSite))) ||
 					(route.reader?.kind !== "http-load-balancers" &&
 						(query.filters.dns !== undefined || query.filters.discovery !== undefined))
 				)
@@ -5742,6 +5777,21 @@ export class AgentSession {
 					secrets,
 					contextUsername,
 				};
+				if (query.healthCheckSite && query.filters.exactName) {
+					const document = await readInventoryResourceDocument(
+						client,
+						route,
+						query.filters.exactName,
+						subject,
+						new Map(),
+						checkCurrent,
+						signal,
+						undefined,
+						query.healthCheckSite,
+					);
+					checkCurrent();
+					return { message: inventoryMessage(document?.markdown ?? "XC could not read Local Status.", {}) };
+				}
 				if (query.originPoolRelationship) {
 					const result = await readOriginPoolRelationships(client, query, subject, checkCurrent, signal);
 					checkCurrent();

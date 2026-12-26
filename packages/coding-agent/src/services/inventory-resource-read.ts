@@ -6,11 +6,13 @@ import {
 	ENDPOINT_HEALTH_CHECK_ROUTE,
 	HEALTH_CHECK_COLLECTION_PATH,
 	HEALTH_CHECK_DEFAULT_ROUTE,
+	healthCheckAdditionalProbeFields,
 	healthCheckObjectRoutes,
 	healthCheckProbeFields,
 	healthCheckSettings,
 	healthCheckThresholds,
 } from "./health-check-inventory";
+import { readHealthCheckLocalStatus } from "./health-check-local-status";
 import { inventoryResourceDocument, inventoryValuesTable, joinInventorySections } from "./inventory-resource-document";
 import { readOriginPoolChildren } from "./origin-pool-children";
 import { ORIGIN_POOL_COLLECTION_PATH } from "./origin-pool-inventory";
@@ -29,6 +31,7 @@ export async function readInventoryResourceDocument(
 	checkCurrent: () => void,
 	signal: AbortSignal,
 	console?: ConsoleContext,
+	site?: string,
 ): Promise<InventoryResourceDocument | undefined> {
 	if (route.reader?.kind !== "collection") return;
 	const { path } = route.reader;
@@ -60,28 +63,53 @@ export async function readInventoryResourceDocument(
 			: healthCheckObjectRoutes.get(route.id);
 	const consoleLink = link("Open in Console", objectPath, response.body, objectRoute);
 	const spec = check.spec;
-	const fields = healthCheckProbeFields(spec, text);
+	const fields = [
+		...healthCheckProbeFields(spec, text),
+		...healthCheckThresholds(spec),
+		...healthCheckAdditionalProbeFields(spec, text),
+	];
+	const inventoryFields = new Map([
+		["Probe", "probeType"],
+		["Response timeout", "probeTimeout"],
+		["Interval", "probeInterval"],
+		["Expected HTTP status", "probeExpectedStatus"],
+		["Host header", "probeHostHeader"],
+		["Healthy threshold", "healthyThreshold"],
+		["Unhealthy threshold", "unhealthyThreshold"],
+	]);
 	const { probeJitter } = healthCheckSettings(spec);
+	const status = site
+		? await readHealthCheckLocalStatus(client, name, site, scope, text, checkCurrent, signal).catch(() => {
+				checkCurrent();
+				signal.throwIfAborted();
+				return joinInventorySections([
+					`### Local Status · ${text(site) ?? "Site"}`,
+					"XC could not read Local Status at this site.",
+				]);
+			})
+		: "";
 	return {
 		markdown: joinInventorySections([
 			heading,
 			consoleLinks.size ? consoleLink : "",
 			inventoryValuesTable([
-				...fields.filter(([label, value]) => {
-					const column =
-						label === "Probe"
-							? "probeType"
-							: label === "Response timeout"
-								? "probeTimeout"
-								: label === "Interval"
-									? "probeInterval"
-									: undefined;
-					return !column || value !== row.get(column);
+				...fields.flatMap(([label, value]) => {
+					const column = inventoryFields.get(label);
+					if (column && value === text(row.get(column))) return [];
+					if (label === "HTTP/2" && row.get("probeHttp2") === "true") return [];
+					const inventoryPath = text(row.get("probePath"));
+					return [
+						[
+							label,
+							label === "Probe" && inventoryPath && value === `HTTP GET ${inventoryPath}` ? "HTTP GET" : value,
+						] as const,
+					];
 				}),
-				...healthCheckThresholds(spec),
 				["Jitter", probeJitter === row.get("probeJitter") ? undefined : probeJitter],
 			]),
+			status,
 		]),
 		consoleLinks,
+		localStatus: true,
 	};
 }

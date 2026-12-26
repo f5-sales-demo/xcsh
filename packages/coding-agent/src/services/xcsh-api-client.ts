@@ -193,6 +193,45 @@ export class XCSHApiClient {
 		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
 	}
 
+	/** Read only the fields needed to select a site for Local Status. */
+	readLocalStatusSites(signal: AbortSignal) {
+		return this.#jsonOnce(
+			"/api/config/namespaces/system/sites?report_fields=get_spec.site_type",
+			"GET",
+			undefined,
+			signal,
+			2 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
+	}
+
+	readHealthCheckStatusAtSite(
+		namespace: string,
+		name: string,
+		site: string,
+		siteType: "REGIONAL_EDGE" | "CUSTOMER_EDGE",
+		signal: AbortSignal,
+	) {
+		if (
+			!isNamespaceName(namespace) ||
+			!isInventoryObjectName(name) ||
+			!isInventoryObjectName(site) ||
+			(siteType !== "REGIONAL_EDGE" && siteType !== "CUSTOMER_EDGE")
+		)
+			throw new Error("An exact Health Check and site are required for Local Status.");
+		const params = new URLSearchParams({ site, site_type: siteType });
+		return this.#jsonOnce(
+			`/api/data/namespaces/${namespace}/healthcheck/${name}/status_at_site?${params}`,
+			"GET",
+			undefined,
+			signal,
+			2 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
+	}
+
 	/** WhoAmI identifies the authenticated principal on the bound API origin. */
 	readConnectedAccount(signal?: AbortSignal) {
 		return this.#jsonOnce(WHOAMI_PATH, "GET", undefined, signal, 64 * 1024, Math.min(5000, this.#timeoutMs));

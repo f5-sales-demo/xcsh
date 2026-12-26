@@ -12,6 +12,7 @@ import {
 	readConsoleCollection,
 } from "./console-inventory";
 import type { ContextExecutionSnapshot, isUnchangedConsoleExecution } from "./context-execution";
+import { healthCheckMetadataColumns } from "./health-check-inventory";
 import { type InventoryQuery, type InventoryResults, isInventoryObjectName } from "./http-load-balancer-inventory";
 import { readOriginPoolInventory } from "./origin-pool-inventory-read";
 import { queryTenantQuotas } from "./tenant-quotas";
@@ -50,7 +51,13 @@ export async function readConsoleInventoryRoute(
 				return projectConsoleRows(rows, query, incomplete, subject.secrets, subject.contextUsername);
 			}
 			const response = await client.readConsoleInventory(route.id, query.namespace, signal, {
-				systemMetadata: query.columns.some(id => id === "creatorId" || id === "createdAt" || id === "modifiedAt"),
+				systemMetadata: query.columns.some(
+					id =>
+						id === "creatorId" ||
+						id === "createdAt" ||
+						id === "modifiedAt" ||
+						(healthCheck && healthCheckMetadataColumns.some(field => field.id === id)),
+				),
 				spec: healthCheck && healthCheckSpecRequired(query),
 			});
 			return readConsoleCollection(response, query, subject, signal);

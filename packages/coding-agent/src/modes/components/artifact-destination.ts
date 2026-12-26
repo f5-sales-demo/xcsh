@@ -25,7 +25,10 @@ export interface InventoryResourceTarget {
 export interface InventoryResourceDocument {
 	markdown: string;
 	consoleLinks?: ReadonlySet<string>;
+	localStatus?: boolean;
 }
+
+export const LOCAL_STATUS_ACTION = "xcsh://inventory/local-status";
 
 export type ReaderDestination =
 	| { kind: "file"; path: string; range?: SourceRange }

@@ -91,6 +91,128 @@ it("routes Health Checks lists, named reads and filters through the same invento
 	expect(consoleInventoryIntent("Delete health check ready")).toBeUndefined();
 });
 
+it("classifies Health Check Local Status with the requested name, site, and namespace", () => {
+	const expected = {
+		kind: "query",
+		query: {
+			routeId: HEALTH_CHECK_DEFAULT_ROUTE,
+			namespace: "demo",
+			filters: { exactName: "ready" },
+			healthCheckSite: "example-edge",
+		},
+	};
+	expect(
+		consoleInventoryIntent("Show Local Status for health check ready in namespace demo at site example-edge"),
+	).toMatchObject(expected);
+	expect(
+		consoleInventoryIntent("What is the health check ready local status in namespace demo on example-edge?"),
+	).toMatchObject(expected);
+	expect(consoleInventoryIntent("Show Local Status for health check ready in namespace demo")).toMatchObject({
+		kind: "clarify",
+	});
+	expect(
+		consoleInventoryIntent("Show Local Status for health check ready across all namespaces at site example-edge"),
+	).toMatchObject({ kind: "clarify" });
+	expect(consoleInventoryIntent("Delete local status for health check ready at site example-edge")).toBeUndefined();
+});
+
+it("reads one verified site and groups Local Status conditions separately from probe configuration", async () => {
+	const route = consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
+	const scope = { namespace: "demo", tenant: "example-corp" };
+	const calls: string[] = [];
+	const client = new XCSHApiClient({
+		apiUrl: "https://example-corp.console.ves.volterra.io",
+		apiToken: "fixture-token",
+		fetch: async (input, init) => {
+			expect(init?.method).toBe("GET");
+			const url = new URL(String(input));
+			calls.push(url.pathname + url.search);
+			if (url.pathname.endsWith("/sites"))
+				return Response.json({
+					items: [
+						{
+							name: "example-edge",
+							namespace: "system",
+							tenant: "ves-io",
+							get_spec: { site_type: "REGIONAL_EDGE" },
+						},
+						{
+							name: "foreign-edge",
+							namespace: "system",
+							tenant: "other",
+							get_spec: { site_type: "REGIONAL_EDGE" },
+						},
+					],
+				});
+			if (url.pathname.endsWith("/status_at_site"))
+				return Response.json({
+					error: { code: "EOK" },
+					conditions: [
+						{ type: "Validation", status: "Success", hostname: "example-host-a" },
+						{ type: "Validation", status: "Success", hostname: "example-host-b" },
+						{
+							type: "Operational",
+							status: "Incomplete",
+							reason: "VER is not master",
+							last_update_time: "2026-10-30T02:33:14Z",
+						},
+					],
+				});
+			return Response.json({
+				metadata: { name: "ready", namespace: "demo" },
+				spec: {
+					http_health_check: {
+						path: "/ready",
+						host_header: "example.com",
+						use_http2: true,
+						headers: { Authorization: "private-header-value" },
+						expected_response: "fixture-payload",
+					},
+				},
+			});
+		},
+	});
+	const doc = await readInventoryResourceDocument(
+		client,
+		route,
+		"ready",
+		scope,
+		new Map(),
+		() => {},
+		signal,
+		undefined,
+		"example-edge",
+	);
+	expect(doc?.localStatus).toBeTrue();
+	expect(doc?.markdown).toContain("| Host header | example.com |");
+	expect(doc?.markdown).toContain("| HTTP/2 | Enabled |");
+	expect(doc?.markdown).toContain("| Request headers added | 1 |");
+	expect(doc?.markdown).toContain("| Expected response payload | Configured |");
+	expect(doc?.markdown).not.toMatch(/private-header-value|fixture-payload|example-host/);
+	expect(doc?.markdown).toContain("### Local Status · example-edge");
+	expect(doc?.markdown).toContain("| Operational | Incomplete · VER is not master | 1 |");
+	expect(doc?.markdown).toContain("| Validation | Success | 2 |");
+	expect(doc?.markdown).toContain("Latest update · 2026-10-30T02:33:14.000Z");
+	expect(calls).toEqual([
+		"/api/config/namespaces/demo/healthchecks/ready",
+		"/api/config/namespaces/system/sites?report_fields=get_spec.site_type",
+		"/api/data/namespaces/demo/healthcheck/ready/status_at_site?site=example-edge&site_type=REGIONAL_EDGE",
+	]);
+	const unknown = await readInventoryResourceDocument(
+		client,
+		route,
+		"ready",
+		scope,
+		new Map(),
+		() => {},
+		signal,
+		undefined,
+		"foreign-edge",
+	);
+	expect(unknown?.markdown).toContain("XC could not verify this site");
+	expect(calls.filter(path => path.includes("status_at_site"))).toHaveLength(1);
+});
+
 it("projects Health Checks and shows only additional, verified settings in the sidebar", async () => {
 	const route = consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
 	const scope = { namespace: "demo", tenant: "example-corp", secrets: ["private-value"] };

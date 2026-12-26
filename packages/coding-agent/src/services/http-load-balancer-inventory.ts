@@ -27,6 +27,7 @@ export interface InventoryQuery {
 		enabled?: boolean;
 	};
 	originPoolRelationship?: OriginPoolRelationship;
+	healthCheckSite?: string;
 }
 
 export interface InventoryReceipt {
