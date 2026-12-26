@@ -19,10 +19,15 @@ Use Up, Down, Ctrl+P, or Ctrl+N to move through the menu. Tab completes the high
 | Subsystem | Entry point |
 | --- | --- |
 | Models and routing | `/model` |
-| Sessions and history | `/session`, `/resume`, `/tree`, `/branch`, `/fork`, `/compact`, `/export` |
+| Sessions and history | `/session`, `/new`, `/resume`, `/tree`, `/branch`, `/fork`, `/compact`, `/export` |
 | F5 Distributed Cloud | `/context`, `/tenant`, `/namespace`, `/manifest`, `/diff`, `/apply`, `/get`, `/create`, `/delete` |
 | Capabilities | `/tools`, `/agents`, `/plugins`, `/extensions` |
 | Session state | `/settings`, `/hotkeys`, `/memory`, `/usage`, `/plan` |
+
+- `/new` starts an empty conversation. `/fork` creates a saved copy of the current conversation.
+- `/resume` opens the session picker. Press Enter on a saved session to resume it in the current working directory. If switching would discard an in-memory conversation, xcsh asks you first.
+- `/exit` starts graceful shutdown on submission, even during a response. Use the printed `xcsh resume` command to return to the saved session. Sessions started with `--no-session` have no resume command.
+- `/logout` opens the provider picker. Press Enter on a provider to remove its saved credentials. Escape closes the picker before selection.
 
 Open the plugin dashboard with `/plugins`. Use `/plugins list` to see the installed-plugin report and `/plugins marketplace list` to see configured marketplace sources.
 
