@@ -8,7 +8,7 @@ const text = (result: { content: Array<{ type: string; text?: string }> }) =>
 const resultBytes = (result: unknown) => Buffer.byteLength(JSON.stringify(result));
 test("discovery retries complete candidates with unchanged query and filters", async () => {
 	const seen: string[] = [];
-	const url = "xcsh://terraform-documentation/?search=name&provider_type=resources&node=root&cursor=next";
+	const url = "xcsh://docs/terraform/?search=name&provider_type=resources&node=root&cursor=next";
 	const result = await terraformReadEnvelope(url, async uri => {
 		seen.push(uri);
 		const u = new URL(uri);
@@ -32,7 +32,7 @@ test("discovery retries complete candidates with unchanged query and filters", a
 	expect(text(result)).toContain("Complete candidate");
 });
 test("context envelope preserves fences or returns an explicit complete-read destination", async () => {
-	const uri = "xcsh://terraform-documentation/documentation/resources/fixture/index.md?view=context#schema-name";
+	const uri = "xcsh://docs/terraform/documentation/resources/fixture/index.md?view=context#schema-name";
 	const body = 'Provider: v1.0.0\n```hcl\nname = "synthetic"\n```';
 	const complete = await terraformReadEnvelope(uri, async () => ({
 		url: uri,
@@ -50,12 +50,12 @@ test("context envelope preserves fences or returns an explicit complete-read des
 	expect(text(large)).toContain("?view=full#schema-name");
 });
 test("unlimited exact reads retain complete content and discovery cannot loop at limit one", async () => {
-	const uri = "xcsh://terraform-documentation/documentation/resources/fixture/index.md#schema-name";
+	const uri = "xcsh://docs/terraform/documentation/resources/fixture/index.md#schema-name";
 	const content = "x".repeat(40000);
 	const full = await terraformReadEnvelope(uri, async () => ({ url: uri, content, contentType: "text/markdown" }));
 	expect(text(full)).toBe(content);
 	let calls = 0;
-	const root = "xcsh://terraform-documentation/?search=field&limit=1";
+	const root = "xcsh://docs/terraform/?search=field&limit=1";
 	const bounded = await terraformReadEnvelope(root, async () => {
 		calls++;
 		return { url: root, content, contentType: "text/markdown" };
@@ -70,7 +70,7 @@ test("first resolver call preserves malformed raw paths for canonical rejection"
 		"/documentation/resources/../fixture/index.md?view=context",
 		"/documentation/resources/%2e%2e/fixture/index.md?view=context",
 	]) {
-		const request = `xcsh://terraform-documentation${path}`;
+		const request = `xcsh://docs/terraform${path}`;
 		let seen = "";
 		await expect(
 			terraformReadEnvelope(request, async uri => {
@@ -97,8 +97,8 @@ test("read tool returns complete unpaginated Terraform exact content beyond gene
 		},
 	} as any);
 	for (const uri of [
-		"xcsh://terraform-documentation/documentation/resources/fixture/index.md#schema-name",
-		"xcsh://terraform-documentation/documentation/resources/fixture/index.md?view=full#schema-name",
+		"xcsh://docs/terraform/documentation/resources/fixture/index.md#schema-name",
+		"xcsh://docs/terraform/documentation/resources/fixture/index.md?view=full#schema-name",
 	]) {
 		const result = await tool.execute("exact", { path: uri });
 		expect(text(result)).toBe(content);

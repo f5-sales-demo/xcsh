@@ -41,7 +41,7 @@ describe("runtime Terraform version policy", () => {
 		expect(skill).toContain("terraform init -upgrade");
 		expect(skill).toContain("do not downgrade");
 		expect(skill).toContain("immutable commit");
-		expect(skill).toContain("xcsh://terraform-release/");
+		expect(skill).toContain("xcsh://docs/terraform/release/");
 		expect(skill).toContain("published binary");
 	});
 });
@@ -53,7 +53,7 @@ describe("progressive Terraform policy", () => {
 		const guide = await Bun.file(
 			path.resolve(import.meta.dir, "../src/prompts/internal-urls/terraform-workflow.md"),
 		).text();
-		expect(content).toContain("xcsh://terraform-release/");
+		expect(content).toContain("xcsh://docs/terraform/release/");
 		expect(content).toContain("xcsh://terraform-workflow");
 		expect(content).toContain("follow runtime preflight for validation");
 		expect(guide).toContain("Pin required_providers to the runtime Terraform preflight version");

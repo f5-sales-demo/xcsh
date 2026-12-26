@@ -1,17 +1,11 @@
 import type { Rule } from "./capability/rule";
 import epistemicIntegrity from "./prompts/rules/epistemic-integrity.md" with { type: "text" };
-import llmsSearch from "./prompts/rules/llms-search.md" with { type: "text" };
 
 const definitions = [
 	{
 		name: "epistemic-integrity",
 		description: "Evidence-based dialogue examples for direct, honest technical pushback",
 		content: epistemicIntegrity,
-	},
-	{
-		name: "llms-search",
-		description: "Progressive discovery through the live F5 XC llms.txt documentation hierarchy",
-		content: llmsSearch,
 	},
 ] as const;
 

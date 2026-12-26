@@ -67,14 +67,14 @@ export class ProviderDocumentationResolver {
 	}
 
 	async resolve(url: InternalUrl): Promise<InternalResource> {
-		const raw = url.rawPathname ?? url.pathname;
+		const raw = (url.rawPathname ?? url.pathname).slice("/terraform/release".length);
 		const match =
 			/^\/(v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\/(documentation\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.(?:md|txt))$/.exec(
 				raw,
 			);
 		if (!match || url.search || url.hash)
 			throw new Error(
-				"Expected canonical xcsh://terraform-release/vN.N.N/documentation/<page>/index.md or documentation/llms.txt",
+				"Expected canonical xcsh://docs/terraform/release/vN.N.N/documentation/<page>/index.md or documentation/llms.txt",
 			);
 		const [, version, page] = match;
 		let content: string;

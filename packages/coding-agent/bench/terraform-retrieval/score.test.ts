@@ -11,8 +11,8 @@ import {
 	validateQualificationSource,
 } from "./score";
 
-const a = "xcsh://terraform-documentation/documentation/resources/a/index.md#section";
-const b = "xcsh://terraform-documentation/documentation/resources/b/index.md#section";
+const a = "xcsh://docs/terraform/documentation/resources/a/index.md#section";
+const b = "xcsh://docs/terraform/documentation/resources/b/index.md#section";
 
 test("ambiguity requires every permitted destination among five meaningful choices", () => {
 	expect(scoreDestinations("ambiguous", false, [a], [a, b]).selectionCorrect).toBe(false);
@@ -103,7 +103,7 @@ test("model acceptance requires explicit Terraform activation while ordinary con
 test("fresh retrieval qualification requires a complete activated model subset",()=>{
  const rows=[...Array.from({length:28},(_,i)=>({id:`a${i}`,kind:"answerable",prompt:"Terraform fixture"})),...Array.from({length:8},(_,i)=>({id:`b${i}`,kind:"ambiguous",prompt:"Terraform fixture"})),...Array.from({length:4},(_,i)=>({id:`c${i}`,kind:"control",prompt:"Ordinary API docs"}))];
  expect(()=>validateModelSubsetPreflight(rows,rows.map(c=>c.id),false)).toThrow("positive mandatory HCL");
- rows[0]={...rows[0]!,prompt:"Draft Terraform HCL with name = acceptance-fixture",model_expectations:{requires_hcl:true,supported_fields:["name"],must_read:["xcsh://terraform-documentation/documentation/fixture/index.md#schema-name"],synthetic_values:{name:"acceptance-fixture"}}} as typeof rows[number];
+ rows[0]={...rows[0]!,prompt:"Draft Terraform HCL with name = acceptance-fixture",model_expectations:{requires_hcl:true,supported_fields:["name"],must_read:["xcsh://docs/terraform/documentation/fixture/index.md#schema-name"],synthetic_values:{name:"acceptance-fixture"}}} as typeof rows[number];
  expect(()=>validateModelSubsetPreflight(rows,rows.map(c=>c.id),false)).not.toThrow();
  expect(()=>validateModelSubsetPreflight(rows.slice(1),rows.map(c=>c.id),false)).toThrow("28/8/4");
  expect(()=>validateModelSubsetPreflight([{...rows[0]!,prompt:"Which field?"},...rows.slice(1)],rows.map(c=>c.id),false)).toThrow("activation");
@@ -120,9 +120,9 @@ test("installed model cases cannot be edited after selecting the frozen subset",
 });
 
 test("HCL preflight rejects null declarations and raw traversal destinations",()=>{
- const fixture={kind:"answerable",prompt:"Draft Terraform HCL with name = fixture",model_expectations:{requires_hcl:true,supported_fields:["name"],must_read:["xcsh://terraform-documentation/documentation/fixture.md#name"],synthetic_values:{name:"fixture"}}};
+ const fixture={kind:"answerable",prompt:"Draft Terraform HCL with name = fixture",model_expectations:{requires_hcl:true,supported_fields:["name"],must_read:["xcsh://docs/terraform/documentation/fixture.md#name"],synthetic_values:{name:"fixture"}}};
  expect(()=>validateHclDraftingCoverage([fixture])).not.toThrow();
- for(const e of [null,{...fixture.model_expectations,requires_hcl:null},{...fixture.model_expectations,must_read:["xcsh://terraform-documentation/documentation/../index.md#name"]},{...fixture.model_expectations,must_read:["xcsh://terraform-documentation/documentation/index.md#bad anchor"]}])expect(()=>validateHclDraftingCoverage([{...fixture,model_expectations:e}])).toThrow();
+ for(const e of [null,{...fixture.model_expectations,requires_hcl:null},{...fixture.model_expectations,must_read:["xcsh://docs/terraform/documentation/../index.md#name"]},{...fixture.model_expectations,must_read:["xcsh://docs/terraform/documentation/index.md#bad anchor"]}])expect(()=>validateHclDraftingCoverage([{...fixture,model_expectations:e}])).toThrow();
 });
 
 test("known exposed suite remains regression only despite a stale eligibility file", () => {

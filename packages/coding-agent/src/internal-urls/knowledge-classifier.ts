@@ -54,7 +54,7 @@ const COMMUNITY_INTENT =
 const MARKETING_TOPIC =
 	/\b(?:client[- ]side defense|distributed cloud|web (?:app|application) and api protection|multi[- ]cloud networking|dns load balancer|bot defense|api security|app connect|appstack|content delivery network|cdn|mobile app shield|synthetic monitoring|web app scanning)\b/i;
 const EXCLUDED_API_INTENT = /\b(?:pricing|price|quote|licen[cs]ing|sales)\b/i;
-const DIRECT_URI = /\bxcsh:\/\/(?:api-catalog|api-spec|documentation|terraform-documentation|terraform)\/[^\s)>\]}]*/i;
+const DIRECT_URI = /\bxcsh:\/\/(?:api-catalog|api-spec|docs|terraform)\/[^\s)>\]}]*/i;
 
 function normalizePhrase(value: string): string {
 	return value
@@ -134,8 +134,8 @@ function direct(prompt: string): KnowledgeClassification | null {
 			const domain = parsed.pathname.split("/").filter(Boolean)[0];
 			if (domain) Object.assign(constraints, { domain });
 		}
-		if (parsed.hostname === "documentation") {
-			const source = parsed.pathname.split("/").filter(Boolean)[0];
+		if (parsed.hostname === "docs" && parsed.pathname.startsWith("/f5/")) {
+			const source = parsed.pathname.split("/").filter(Boolean)[1];
 			if (
 				source === "community-f5-com" ||
 				source === "docs-cloud-f5-com" ||

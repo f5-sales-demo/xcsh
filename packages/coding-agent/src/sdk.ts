@@ -21,7 +21,6 @@ import {
 	getLocale,
 	getLocaleDisplayName,
 	getProjectDir,
-	getXCSHConfigDir,
 	logger,
 	pathIsWithin,
 	postmortem,
@@ -915,18 +914,6 @@ async function createAgentSessionInternal(
 		}
 	}
 	const secretsEnabled = obfuscator?.hasSecrets() === true;
-
-	let knowledgeServiceRef: typeof import("./services/xcsh-knowledge").KnowledgeService | null = null;
-	try {
-		const { KnowledgeService } = await import("./services/xcsh-knowledge");
-		knowledgeServiceRef = KnowledgeService;
-		if (!KnowledgeService._hasInstance()) {
-			KnowledgeService.init(getXCSHConfigDir());
-			KnowledgeService.instance.loadCache();
-		}
-	} catch {
-		// KnowledgeService not available — skip.
-	}
 
 	const existingSession = deobfuscateSessionContext(storedSessionContext, obfuscator);
 
@@ -1856,9 +1843,6 @@ async function createAgentSessionInternal(
 				// ContextService not available or not initialized — leave contextForPrompt undefined.
 			}
 
-			const knowledgeService = knowledgeServiceRef?.instance;
-			const knowledgeTopics = knowledgeService?.getTopicSummary() || undefined;
-
 			let contextSkillDirs: string[] | undefined;
 			let contextIncludeSkills: string[] | undefined;
 			let contextExcludeSkills: string[] | undefined;
@@ -1906,7 +1890,6 @@ async function createAgentSessionInternal(
 				secretsEnabled,
 				context: contextForPrompt,
 				locale: localeForPrompt,
-				knowledgeTopics,
 				contextSkillDirs,
 				contextIncludeSkills,
 				contextExcludeSkills,
@@ -1934,7 +1917,6 @@ async function createAgentSessionInternal(
 				secretsEnabled,
 				context: contextForPrompt,
 				locale: localeForPrompt,
-				knowledgeTopics,
 				contextSkillDirs,
 				contextIncludeSkills,
 				contextExcludeSkills,
@@ -1966,6 +1948,7 @@ async function createAgentSessionInternal(
 			"xcsh_tenant-overview",
 			"xcsh_quotas",
 			"xcsh_console",
+			"xcsh_docs",
 			"tls_audit",
 			"waf_signatures",
 			"search_tool_bm25",

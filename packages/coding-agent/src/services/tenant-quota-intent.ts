@@ -1,5 +1,6 @@
 import { kindResolver, type QuotaCategory } from "@f5-sales-demo/xcsh-f5-core";
 import type { TenantQuotaCheck, TenantQuotaQuery, TenantQuotaRequest } from "./tenant-quotas";
+import { prepareApplicationInventoryRead } from "./xcsh-api-paths";
 
 export type TenantQuotaIntent = { query: TenantQuotaQuery } | { clarification: string; pendingCount?: number };
 
@@ -269,6 +270,7 @@ export function resolveTenantQuotaIntent(
 	const text = quotaText(question);
 	if (
 		!text ||
+		prepareApplicationInventoryRead(question) ||
 		text.startsWith("/") ||
 		/["'“”]/.test(text) ||
 		historical.test(text) ||

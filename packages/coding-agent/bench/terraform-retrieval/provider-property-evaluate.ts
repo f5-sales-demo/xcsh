@@ -71,7 +71,7 @@ for (const [i, c] of cases.entries()) {
 			)
 				.slice(0, 5)
 				.map((r, n) => ({
-					uri: `xcsh://terraform-documentation/${r.path}#${r.anchor}`,
+					uri: `xcsh://docs/terraform/${r.path}#${r.anchor}`,
 					score: Number((1 / (20 + p) + 1 / (20 + n)).toFixed(12)),
 					propertyScore: r.score,
 					providerRank: p + 1,
@@ -83,13 +83,13 @@ for (const [i, c] of cases.entries()) {
 				b.score - a.score || b.propertyScore - a.propertyScore || (a.uri < b.uri ? -1 : a.uri > b.uri ? 1 : 0),
 		);
 		destinations = task?.destinations.length
-			? task.destinations.map(r => `xcsh://terraform-documentation/${r.path}#${r.anchor}`)
+			? task.destinations.map(r => `xcsh://docs/terraform/${r.path}#${r.anchor}`)
 			: union
 				? fuseCandidateRoutes(
 						[
 							searchPropertyIndex(db, c.prompt, { providerType: role, providerName: named }, 500)
 								.slice(0, 100)
-								.map(r => `xcsh://terraform-documentation/${r.path}#${r.anchor}`),
+								.map(r => `xcsh://docs/terraform/${r.path}#${r.anchor}`),
 							[...new Set(ranked.map(r => r.uri))],
 						],
 						5,

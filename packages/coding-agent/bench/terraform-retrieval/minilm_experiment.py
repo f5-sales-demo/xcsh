@@ -69,8 +69,7 @@ def validate_inputs(
         raise ValueError(message)
     rows = corpus["destinations"]
     destinations = {
-        "xcsh://terraform-documentation/" + row["path"] + "#" + row["anchor"]
-        for row in rows
+        "xcsh://docs/terraform/" + row["path"] + "#" + row["anchor"] for row in rows
     }
     for case, expected in zip(cases, suite, strict=True):
         if any(case[key] != expected[key] for key in ("prompt", "kind", "expected")):
@@ -136,8 +135,7 @@ def main() -> None:
         raise ValueError(message)
     model = SentenceTransformer(str(args.model), local_files_only=True, device="cpu")
     uris = [
-        "xcsh://terraform-documentation/" + row["path"] + "#" + row["anchor"]
-        for row in rows
+        "xcsh://docs/terraform/" + row["path"] + "#" + row["anchor"] for row in rows
     ]
     uri_set = set(uris)
     results = []

@@ -119,7 +119,7 @@ for (const item of cases) {
 		discovery = boundedTerraformResponse(
 			`${provenance}\nSelection: ${decision.kind}\nReason: ${decision.reason}`,
 			decision.destinations.map(
-				row => `Read: xcsh://terraform-documentation/${row.path}?view=context#${row.anchor}\n${row.description}`,
+				row => `Read: xcsh://docs/terraform/${row.path}?view=context#${row.anchor}\n${row.description}`,
 			),
 			4096,
 		);
@@ -130,11 +130,11 @@ for (const item of cases) {
 				.query("SELECT context_markdown FROM terraform_sections WHERE path=? AND anchor=?")
 				.get(row.path, row.anchor) as { context_markdown: string } | null;
 			if (!section) throw new Error("Missing selected section");
-			const full = `${provenance}\nRead: xcsh://terraform-documentation/${row.path}?view=full#${row.anchor}\n${rewriteTerraformLinks(section.context_markdown, row.path)}`;
+			const full = `${provenance}\nRead: xcsh://docs/terraform/${row.path}?view=full#${row.anchor}\n${rewriteTerraformLinks(section.context_markdown, row.path)}`;
 			context =
 				Buffer.byteLength(full) <= 16384
 					? full
-					: `${provenance}\nOversized section; complete read: xcsh://terraform-documentation/${row.path}?view=full#${row.anchor}`;
+					: `${provenance}\nOversized section; complete read: xcsh://docs/terraform/${row.path}?view=full#${row.anchor}`;
 		}
 		if (Buffer.byteLength(discovery) > 4096 || Buffer.byteLength(context) > 16384)
 			throw new Error("Response budget exceeded");
@@ -145,7 +145,7 @@ for (const item of cases) {
 	}
 	timings.push(...times);
 
-	const destinations = ranked.slice(0, 5).map(row => `xcsh://terraform-documentation/${row.path}#${row.anchor}`);
+	const destinations = ranked.slice(0, 5).map(row => `xcsh://docs/terraform/${row.path}#${row.anchor}`);
 	results.push({
 		id: item.id,
 		kind: item.kind,
@@ -158,17 +158,17 @@ for (const item of cases) {
 		selection: decision.kind,
 		reason: decision.reason,
 		selected_destinations: decision.destinations.map(
-			row => `xcsh://terraform-documentation/${row.path}#${row.anchor}`,
+			row => `xcsh://docs/terraform/${row.path}#${row.anchor}`,
 		),
 		correct_leaf:
 			item.kind === "answerable" &&
 			decision.kind === "leaf" &&
-			`xcsh://terraform-documentation/${decision.destinations[0]!.path}#${decision.destinations[0]!.anchor}` ===
+			`xcsh://docs/terraform/${decision.destinations[0]!.path}#${decision.destinations[0]!.anchor}` ===
 				item.expected[0],
 		false_leaf:
 			item.kind === "answerable" &&
 			decision.kind === "leaf" &&
-			`xcsh://terraform-documentation/${decision.destinations[0]!.path}#${decision.destinations[0]!.anchor}` !==
+			`xcsh://docs/terraform/${decision.destinations[0]!.path}#${decision.destinations[0]!.anchor}` !==
 				item.expected[0],
 		discovery_bytes: Buffer.byteLength(discovery),
 		context_bytes: Buffer.byteLength(context),

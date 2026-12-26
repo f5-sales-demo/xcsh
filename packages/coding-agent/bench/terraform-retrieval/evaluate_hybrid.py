@@ -106,7 +106,7 @@ if vectors.shape[0] != len(pages):
     message = "Embedding rows do not match the pinned property corpus"
     raise ValueError(message)
 uri_to_index = {
-    "xcsh://terraform-documentation/" + p["path"] + "#" + p["anchor"]: i
+    "xcsh://docs/terraform/" + p["path"] + "#" + p["anchor"]: i
     for i, p in enumerate(pages)
 }
 results = []
@@ -148,17 +148,11 @@ for case_no, case in enumerate(suite):
                 key=lambda row: (-row[0], row[1]),
             )
         lexical_destinations = [
-            "xcsh://terraform-documentation/"
-            + pages[i]["path"]
-            + "#"
-            + pages[i]["anchor"]
+            "xcsh://docs/terraform/" + pages[i]["path"] + "#" + pages[i]["anchor"]
             for _, i in lex[:100]
         ]
         semantic_destinations = [
-            "xcsh://terraform-documentation/"
-            + pages[i]["path"]
-            + "#"
-            + pages[i]["anchor"]
+            "xcsh://docs/terraform/" + pages[i]["path"] + "#" + pages[i]["anchor"]
             for _, i in semantic[:100]
         ]
         ranked = [

@@ -92,7 +92,7 @@ test("HTML export projects assistant citations while preserving the original ses
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-html-citation-"));
 	roots.push(root);
 	const sm = SessionManager.create(root, root);
-	const internal = "xcsh://documentation/community-f5-com/t/65170/index.md";
+	const internal = "xcsh://docs/f5/community-f5-com/t/65170/index.md";
 	const message = {
 		role: "assistant",
 		content: [{ type: "text", text: `See [community article](${internal}).` }],
@@ -126,18 +126,18 @@ test("HTML export fails closed for older sessions without a public citation mapp
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-html-old-citation-"));
 	roots.push(root);
 	const sm = SessionManager.create(root, root);
-	const internal = "xcsh://terraform-documentation/documentation/resources/http_loadbalancer/index.md#schema-domains";
+	const internal = "xcsh://docs/terraform/documentation/resources/http_loadbalancer/index.md#schema-domains";
 	sm.appendMessage({
 		role: "toolResult",
 		toolCallId: "old-read",
 		toolName: "read",
 		isError: false,
 		timestamp: 1,
-		details: { meta: { source: { type: "internal", value: "xcsh://terraform-documentation/?search=domains" } } },
+		details: { meta: { source: { type: "internal", value: "xcsh://docs/terraform/?search=domains" } } },
 		content: [
 			{
 				type: "text",
-				text: "Snapshot: documentation-v12.4.0\nRead: xcsh://terraform-documentation/documentation/resources/http_loadbalancer/index.md#schema-domains",
+				text: "Snapshot: documentation-v12.4.0\nRead: xcsh://docs/terraform/documentation/resources/http_loadbalancer/index.md#schema-domains",
 			},
 		],
 	} as ToolResultMessage);

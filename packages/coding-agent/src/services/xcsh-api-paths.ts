@@ -1,3 +1,15 @@
+const APPLICATION_INVENTORY_PATH = "/api/config/namespaces/system/all_application_inventory";
+
+export function prepareApplicationInventoryRead(question: string) {
+	if (
+		!/^(?:please )?(?:also )?(?:show(?: me)?|list|read|display) (?:(?:my|our|the) )?(?:F5 )?(?:XC )?application inventory(?: in the (?:active|current) (?:context|tenant))?[.!?]*$/i.test(
+			question.trim(),
+		)
+	)
+		return;
+	return { method: "POST" as const, path: APPLICATION_INVENTORY_PATH, payload: {} };
+}
+
 export const WHOAMI_PATH = "/api/web/custom/namespaces/system/whoami";
 export const LEGACY_WHOAMI_PATH = "/api/web/custom/namespaces/{namespace}/whoami";
 export const WHOAMI_NAMESPACE_GUIDANCE = `WhoAmI requires the system namespace. Use GET ${WHOAMI_PATH}.`;
@@ -27,7 +39,7 @@ const TENANT_QUERY_POSTS: ReadonlyMap<string, XcshQueryKind> = new Map([
 	["/api/data/namespaces/system/graph/all_ns_service", "graph"],
 	["/api/data/namespaces/system/billing/usage_summary", "billing-summary"],
 	["/api/data/namespaces/system/billing/usage_details", "billing-details"],
-	["/api/config/namespaces/system/all_application_inventory", "app-inventory"],
+	[APPLICATION_INVENTORY_PATH, "app-inventory"],
 ]);
 
 export function isTenantQueryPost(path: string): boolean {

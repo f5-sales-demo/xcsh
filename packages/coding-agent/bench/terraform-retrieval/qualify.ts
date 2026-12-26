@@ -133,12 +133,12 @@ if (!regression) {
  const destinations = db.query("SELECT provider_name,schema_path,description,path,anchor FROM terraform_destinations ORDER BY path,anchor").all() as Array<{provider_name:string;schema_path:string;description:string;path:string;anchor:string}>;
  const modelCases=JSON.parse(await readFile(path.join(path.dirname(suiteFile),"model-subset.json"),"utf8"));
  const needed = new Set([...evidence.flatMap(record => [...record.answer_sections.map(section=>section.uri),...record.peer_adjudications.map(peer=>peer.uri)]),...modelCases.flatMap((c:any)=>c.model_expectations?.must_read??[])]);
- const source: EvidenceDestination[] = destinations.map(row=>({...row,uri:`xcsh://terraform-documentation/${row.path}#${row.anchor}`,markdown:""}));
+ const source: EvidenceDestination[] = destinations.map(row=>({...row,uri:`xcsh://docs/terraform/${row.path}#${row.anchor}`,markdown:""}));
  const byUri = new Map(source.map(row=>[row.uri,row]));
  for (const uri of needed) {
  const url = new URL(uri);
  if(!validateSourceEvidenceUri(uri)) throw new Error("Invalid source evidence URI");
- const docPath=url.pathname.slice(1), anchor=url.hash.slice(1);
+ const docPath=url.pathname.slice("/terraform/".length), anchor=url.hash.slice(1);
  const section=db.query("SELECT context_markdown FROM terraform_sections WHERE path=? AND anchor=?").get(docPath,anchor) as {context_markdown:string}|null;
  if(!section) throw new Error(`Missing evidence section ${uri}`);
  const row=byUri.get(uri);
@@ -150,7 +150,7 @@ if (!regression) {
 }
 
 const read = (uri: string) =>
-	repo.resolve(Object.assign(new URL(uri), { rawHost: "terraform-documentation" }) as InternalUrl);
+	repo.resolve(Object.assign(new URL(uri), { rawHost: "docs" }) as InternalUrl);
 const normalize = (uri: string) => {
 	const u = new URL(uri);
 	u.search = "";
@@ -200,7 +200,7 @@ for (const c of suite) {
 			const target = new URL(node.expected!);
 			target.search = "";
 			targets.push(target.href);
-			const documentPath = target.pathname.slice(1);
+			const documentPath = target.pathname.slice("/terraform/".length);
 			const anchor = decodeURIComponent(target.hash.slice(1));
 			const record = db.query("SELECT id FROM terraform_documents WHERE path=?").get(documentPath) as {
 				id: string;
@@ -275,7 +275,7 @@ for (const c of suite) {
 		});
 		continue;
 	}
-	const uri = `xcsh://terraform-documentation/?search=${encodeURIComponent(c.prompt)}`;
+	const uri = `xcsh://docs/terraform/?search=${encodeURIComponent(c.prompt)}`;
 	const measured = await measureCompleteRetrieval(read, uri, 5);
 	const times = measured.discoveryTimes,
 		content = measured.discovery;

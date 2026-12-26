@@ -4,7 +4,7 @@ import { toolResult } from "./tool-result";
 /** Reserve transport fields while measuring escaped content and source metadata. */
 export async function terraformReadEnvelope(request: string, resolve: (uri: string) => Promise<InternalResource>) {
 	const url = new URL(request);
-	const discovery = ["", "/"].includes(url.pathname);
+	const discovery = ["/terraform", "/terraform/"].includes(url.pathname);
 	const view = url.searchParams.get("view");
 	const budget = discovery || view === "hint" ? 4096 : view === "context" ? 16384 : null;
 	const makeResult = (content: string, source: string) => toolResult().text(content).sourceInternal(source).done();

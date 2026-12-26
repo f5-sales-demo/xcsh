@@ -31,15 +31,7 @@ export type DocumentationCitationResolver = (
 	readUri: string,
 ) => DocumentationCitationDestination | DocumentationCitationFailure | null;
 
-const DOCUMENTATION_HOSTS = new Set([
-	"docs",
-	"documentation",
-	"terraform-documentation",
-	"terraform-release",
-	"terraform",
-	"api-spec",
-	"api-catalog",
-]);
+const DOCUMENTATION_HOSTS = new Set(["docs", "terraform", "api-spec", "api-catalog"]);
 const PROVIDER_PAGES = "https://f5-sales-demo.github.io/terraform-provider-xcsh/";
 
 function destination(
@@ -90,18 +82,18 @@ export function publicCitationForInternalUri(
 	}
 	if (pathname.includes("\\") || pathname.split("/").some(part => part === "." || part === ".."))
 		return { readUri, reason: "missing-public-mapping" };
-	if (url.hostname === "docs") return { readUri, reason: "missing-public-mapping" };
-	if (url.hostname === "documentation") {
-		const key = pathname.replace(/\/index\.md$/, "");
+	if (url.hostname === "docs" && pathname.startsWith("f5/")) {
+		const key = pathname.slice("f5/".length).replace(/\/index\.md$/, "");
 		const document = GENERAL_PUBLIC_DOCUMENTS[key];
 		return document
 			? destination(readUri, document.url, document.title, "documentation")
 			: { readUri, reason: "missing-public-mapping" };
 	}
-	if (url.hostname === "terraform-documentation") {
-		if (!pathname.startsWith("documentation/") || !pathname.endsWith("/index.md"))
+	if (url.hostname === "docs") {
+		if (pathname && !/^(?:f5|terraform)(?:\/|$)/.test(pathname) && pathname !== "about") return null;
+		if (!pathname.startsWith("terraform/documentation/") || !pathname.endsWith("/index.md"))
 			return { readUri, reason: "missing-public-mapping" };
-		return terraformDestination(readUri, pathname);
+		return terraformDestination(readUri, pathname.slice("terraform/".length));
 	}
 	if (url.hostname === "terraform") {
 		return terraformDestination(readUri, `documentation/${pathname}/index.md`);
@@ -129,10 +121,9 @@ function citationKey(value: string): string | null {
 
 function citationCorpus(value: string): DocumentationCitationCorpus | null {
 	try {
-		const host = new URL(value).hostname;
-		if (host === "documentation") return "documentation";
-		if (host === "terraform-documentation" || host === "terraform-release" || host === "terraform")
-			return "terraform";
+		const { hostname: host, pathname } = new URL(value);
+		if (host === "docs" && pathname.startsWith("/f5/")) return "documentation";
+		if (host === "terraform" || (host === "docs" && pathname.startsWith("/terraform/"))) return "terraform";
 		if (host === "api-spec" || host === "api-catalog") return "api";
 	} catch {
 		/* unrelated URL */
@@ -175,13 +166,15 @@ export class SessionCitationRegistry {
 		if (source?.type !== "internal" || typeof source.value !== "string") return;
 		const corpus = citationCorpus(source.value);
 		if (!corpus) return;
-		if (new URL(source.value).hostname === "terraform-release") {
+		if (source.value.startsWith("xcsh://docs/terraform/release/")) {
 			const text = message.content
 				.filter(part => part.type === "text")
 				.map(part => part.text)
 				.join("\n");
 			const parsed = new URL(source.value);
-			const match = /^\/(v\d+\.\d+\.\d+)\/(documentation\/.*\.(?:md|txt))$/.exec(parsed.pathname);
+			const match = /^\/terraform\/release\/(v\d+\.\d+\.\d+)\/(documentation\/.*\.(?:md|txt))$/.exec(
+				parsed.pathname,
+			);
 			const commit = /^Commit: ([a-f0-9]{40})$/m.exec(text)?.[1];
 			const cite = /^Cite: (https:\/\/\S+) \((v\d+\.\d+\.\d+), (sha256:[a-f0-9]{64})\)$/m.exec(text);
 			if (
@@ -308,8 +301,7 @@ export function citationLine(
 		: `Cite: unavailable (${result.reason}; no verified public destination)`;
 }
 
-const DOC_URI =
-	/xcsh:\/\/(?:docs|documentation|terraform-documentation|terraform-release|terraform|api-spec|api-catalog)(?![A-Za-z0-9.-])(?:[/?#][^\s<>)\]}`]*)?/gi;
+const DOC_URI = /xcsh:\/\/(?:docs|terraform|api-spec|api-catalog)(?![A-Za-z0-9.-])(?:[/?#][^\s<>)\]}`]*)?/gi;
 
 /** Project assistant prose only. Tool inputs, tool results, fenced code, and inline protocol examples stay exact. */
 export function normalizeAssistantDocumentationCitations(

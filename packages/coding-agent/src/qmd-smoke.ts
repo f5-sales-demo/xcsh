@@ -34,7 +34,7 @@ const MISSING_PATH = "missing-smoke-document";
 const SOURCE = "docs-cloud-f5-com" as const;
 const SVG_PATH = "administration";
 const SVG_FILENAME = "9b018ba3f71b1f3a7068267cb30fefe9362cfa13e8fd90e1f14e6c67fbfe480c.svg";
-const MISSING_SEARCH_URI = `xcsh://documentation/?search=${MISSING_QUERY}`;
+const MISSING_SEARCH_URI = `xcsh://docs/f5/?search=${MISSING_QUERY}`;
 
 const EXPECTED_EVENTS = [
 	"api-catalog-rank",
@@ -71,15 +71,15 @@ export interface QmdSmokeOptions {
 }
 
 function searchUri(query: string, source: DocumentationSource = SOURCE): string {
-	return `xcsh://documentation/?search=${encodeURIComponent(query)}&source=${source}&limit=1`;
+	return `xcsh://docs/f5/?search=${encodeURIComponent(query)}&source=${source}&limit=1`;
 }
 
 function documentUri(stablePath: string, source: DocumentationSource = SOURCE): string {
-	return `xcsh://documentation/${source}/${stablePath}/index.md`;
+	return `xcsh://docs/f5/${source}/${stablePath}/index.md`;
 }
 
 function assetUri(stablePath: string, filename: string): string {
-	return `xcsh://documentation/${SOURCE}/${stablePath}/assets/${filename}`;
+	return `xcsh://docs/f5/${SOURCE}/${stablePath}/assets/${filename}`;
 }
 
 function assertSearchResult(
@@ -114,7 +114,7 @@ export function parseQmdSmokeOutput(output: string): QmdSmokeTraceEntry[] {
 		if (entry.sequence !== index + 1 || entry.event !== expectedEvent) {
 			throw new Error(`QMD smoke trace event ${index + 1} is out of order`);
 		}
-		if (entry.resource !== undefined && !entry.resource.startsWith("xcsh://documentation")) {
+		if (entry.resource !== undefined && !entry.resource.startsWith("xcsh://docs/f5")) {
 			throw new Error(`QMD smoke trace event ${index + 1} contains a non-documentation resource`);
 		}
 	}

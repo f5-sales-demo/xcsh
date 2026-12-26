@@ -139,17 +139,17 @@ describe("QMD compiled-binary smoke", () => {
 			"documentation-svg-convert",
 			"sqlite-open",
 		]);
-		expect(
-			trace.every(entry => entry.resource === undefined || entry.resource.startsWith("xcsh://documentation")),
-		).toBe(true);
+		expect(trace.every(entry => entry.resource === undefined || entry.resource.startsWith("xcsh://docs/f5"))).toBe(
+			true,
+		);
 		expect(trace[1]).toMatchObject({ title: "Create Web Application Firewall", source: "docs-cloud-f5-com" });
 		expect(trace[3]).toMatchObject({
-			resource: "xcsh://documentation/?search=what%20is%20client%20side%20defense&source=www-f5-com&limit=1",
+			resource: "xcsh://docs/f5/?search=what%20is%20client%20side%20defense&source=www-f5-com&limit=1",
 			title: "F5 Distributed Cloud Client-Side Defense",
 			source: "www-f5-com",
 		});
 		expect(trace[7]).toMatchObject({
-			resource: "xcsh://documentation/docs-cloud-f5-com/dns-management/how-to/configure-dns-load-balancer/index.md",
+			resource: "xcsh://docs/f5/docs-cloud-f5-com/dns-management/how-to/configure-dns-load-balancer/index.md",
 			title: "Set Up DNS Load Balancer",
 			source: "docs-cloud-f5-com",
 		});

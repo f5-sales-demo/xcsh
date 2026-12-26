@@ -53,7 +53,7 @@ for (const [n, item] of cases.entries()) {
 	const expected = item.expected.map((uri: string) => {
 		const m = source
 			.query("SELECT provider_type,provider_name FROM terraform_documents WHERE path=?")
-			.get(new URL(uri).pathname.slice(1)) as any;
+			.get(new URL(uri).pathname.slice("/terraform/".length)) as any;
 		return m ? `${m.provider_type}:${m.provider_name}` : "";
 	});
 	results.push({

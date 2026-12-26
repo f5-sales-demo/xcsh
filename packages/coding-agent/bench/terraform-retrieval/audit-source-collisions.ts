@@ -25,7 +25,7 @@ for (const item of cases) {
 	if (item.kind !== "answerable") continue;
 	for (const expected of item.expected) {
 		const u = new URL(expected);
-		const key = `${u.pathname.slice(1)}#${decodeURIComponent(u.hash.slice(1))}`;
+		const key = `${u.pathname.slice("/terraform/".length)}#${decodeURIComponent(u.hash.slice(1))}`;
 		const row = destinations.get(key);
 		if (!row) continue;
 		const alternatives = sourceCollisionAlternatives(row, source);
@@ -37,7 +37,7 @@ for (const item of cases) {
 				alternatives: alternatives.map(row => ({
 					provider_type: row.provider_type,
 					schema_path: row.schema_path,
-					destination: `xcsh://terraform-documentation/${row.path}#${row.anchor}`,
+					destination: `xcsh://docs/terraform/${row.path}#${row.anchor}`,
 				})),
 			});
 	}

@@ -10,7 +10,7 @@ export function terraformExampleContext(db: Database, path: string): string {
 		)
 		.all(source.provider_type, source.provider_name) as { path: string; anchor: string }[];
 	if (!rows.length) return "";
-	const lines = rows.map(r => `Read ${r.anchor}: xcsh://terraform-documentation/${r.path}?view=context#${r.anchor}`);
+	const lines = rows.map(r => `Read ${r.anchor}: xcsh://docs/terraform/${r.path}?view=context#${r.anchor}`);
 	const result = `Complete declaration context; read before drafting:\n${lines.join("\n")}`;
 	return Buffer.byteLength(result) <= 1500 ? result : "";
 }

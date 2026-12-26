@@ -8,11 +8,11 @@ if(!assetFile||!output||!cache)throw new Error("--assets --output --cache requir
 const assets=JSON.parse(await readFile(assetFile,"utf8")) as TerraformEmbeddedAssets;
 const repo=new TerraformDocumentationRepository(assets,cache),db=await repo.database();
 const rows=db.query("SELECT path FROM terraform_documents ORDER BY path").all() as {path:string}[];
-const read=(uri:string)=>repo.resolve(Object.assign(new URL(uri),{rawHost:"terraform-documentation"}) as InternalUrl);
+const read=(uri:string)=>repo.resolve(Object.assign(new URL(uri),{rawHost:"docs"}) as InternalUrl);
 let hints=0,contexts=0,maxHint=0,maxContext=0,continuations=0,fullReads=0,oversizedReads=0;
 const failures:{path:string;error:string}[]=[],begin=performance.now();
 try {for(const row of rows){try{
- const base=`xcsh://terraform-documentation/${row.path}`;
+ const base=`xcsh://docs/terraform/${row.path}`;
  const hint=await read(`${base}?view=hint`),hintBytes=Buffer.byteLength(hint.content);
  if(hintBytes>4096)throw new Error("Hint budget exceeded");maxHint=Math.max(maxHint,hintBytes);hints++;
  let next=`${base}?view=context`;const visited=new Set<string>();
@@ -21,7 +21,7 @@ try {for(const row of rows){try{
  for(const match of result.content.matchAll(/^Full:\s*(xcsh:\/\/\S+)/gm)){const full=await read(match[1]!);if(!full.content.trim())throw new Error("Empty full read");fullReads++;}
  for(const match of result.content.matchAll(/Oversized section:[^\n]*Complete section:\s*(xcsh:\/\/\S+)/g)){const full=await read(match[1]!);if(!full.content.trim())throw new Error("Empty oversized section read");oversizedReads++;}
  next=result.content.match(/^Continue:\s*(xcsh:\/\/\S+)/m)?.[1]??"";
- if(next){const url=new URL(next);if(url.hostname!=="terraform-documentation"||url.pathname!==new URL(base).pathname||url.searchParams.get("view")!=="context")throw new Error("Continuation escaped document context");continuations++;}
+ if(next){const url=new URL(next);if(url.hostname!=="docs"||url.pathname!==new URL(base).pathname||url.searchParams.get("view")!=="context")throw new Error("Continuation escaped document context");continuations++;}
  }
  }catch(error){failures.push({path:row.path,error:String(error)});}}}
 finally{db.close();}

@@ -1,7 +1,7 @@
 import {expect,test} from "bun:test";
 import {terraformHash} from "../../src/internal-urls/terraform-documentation";
 import {validateInstalledMeasurement} from "./installed-measurement-validation";
-const uri="xcsh://terraform-documentation/?search=synthetic";
+const uri="xcsh://docs/terraform/?search=synthetic";
 const expected={commit:"a".repeat(40),provider_source_commit:"b".repeat(40),index_sha256:"c".repeat(64),request_sha256:"d".repeat(64),requests:[uri]};
 const report=()=>({schema_version:1,installed_resolver:true,qualification_passed:false,build:{commit:expected.commit},provider_source_commit:expected.provider_source_commit,index_sha256:expected.index_sha256,request_sha256:expected.request_sha256,platform:"linux",arch:"x64",repetitions:5,materialization_ms:20,model_network_ms:null,results:[{request:uri,discovery:"No results.",context:"",response_sha256:terraformHash("No results.\0"),discovery_times_ms:[1,2,3,4,5],context_times_ms:[],route_times_ms:[1,2,3,4,5],tool_calls:5,total_response_bytes:55,max_discovery_bytes:11,max_context_bytes:0}]});
 test("installed report verifies complete response hashes and exact build/request provenance",()=>{expect(validateInstalledMeasurement(report(),expected)).toEqual([])});
@@ -16,5 +16,5 @@ test("modified payloads or misleading metrics fail independently of a reported h
 });
 test("budget violations and missing selected-leaf context cannot be hidden",()=>{
  const r=report();r.results[0]!.discovery="x".repeat(4097);expect(validateInstalledMeasurement(r,expected)).toContain("request-0: discovery budget exceeded");
- const s=report();s.results[0]!.discovery="Selected leaf;\nRead: xcsh://terraform-documentation/documentation/fixture.md#section";expect(validateInstalledMeasurement(s,expected)).toContain("request-0: selected leaf requires complete context");
+ const s=report();s.results[0]!.discovery="Selected leaf;\nRead: xcsh://docs/terraform/documentation/fixture.md#section";expect(validateInstalledMeasurement(s,expected)).toContain("request-0: selected leaf requires complete context");
 });

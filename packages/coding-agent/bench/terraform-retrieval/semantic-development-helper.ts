@@ -22,32 +22,32 @@ try {
    const parentPath = row.schema_path.split(".").slice(0, -1).join(".");
    const parent = db.query("SELECT path,anchor FROM terraform_destinations WHERE provider_type=? AND provider_name=? AND schema_path=?")
     .get(row.provider_type, row.provider_name, parentPath) as { path: string; anchor: string } | null;
-   return { uri: `xcsh://terraform-documentation/${row.path}#${row.anchor}`, schema_path: row.schema_path,
-    description: row.description, parent_uri: parent ? `xcsh://terraform-documentation/${parent.path}#${parent.anchor}` : null };
+   return { uri: `xcsh://docs/terraform/${row.path}#${row.anchor}`, schema_path: row.schema_path,
+    description: row.description, parent_uri: parent ? `xcsh://docs/terraform/${parent.path}#${parent.anchor}` : null };
   });
   process.stdout.write(JSON.stringify(candidatePage({ ...item, candidates }, Number(offset))) + "\n");
  } else if(operation === "search" || operation === "discover") {
-  const url = new URL(operation === "search" ? "xcsh://terraform-documentation/" : value);
-  if(url.protocol!=="xcsh:" || url.hostname!=="terraform-documentation" || !["", "/"].includes(url.pathname) || url.hash) throw new Error("Root discovery URI required");
+  const url = new URL(operation === "search" ? "xcsh://docs/terraform/" : value);
+  if(url.protocol!=="xcsh:" || url.hostname!=="docs" || !["/terraform", "/terraform/"].includes(url.pathname) || url.hash) throw new Error("Root discovery URI required");
   if(operation === "search") url.searchParams.set("search", value);
   const assets = await Bun.file(config.assets).json();
   const repo = new TerraformDocumentationRepository(assets, "unused");
   repo.database = async () => db;
   const result = await resolveDiscoveryResponse(url, async attempt => {
-   const resource = await repo.resolve(Object.assign(attempt, { rawHost: "terraform-documentation" }));
+   const resource = await repo.resolve(Object.assign(attempt, { rawHost: "docs" }));
    return "Unpublished development corpus; pin fields do not certify this preview.\n" + resource.content;
   });
   process.stdout.write(JSON.stringify(result) + "\n");
  } else {
   const url = new URL(value);
-  if (url.protocol !== "xcsh:" || url.hostname !== "terraform-documentation" || !url.pathname.endsWith(".md") || !url.hash)
+  if (url.protocol !== "xcsh:" || url.hostname !== "docs" || !url.pathname.endsWith(".md") || !url.hash)
    throw new Error("Exact anchored Terraform destination required");
   if (url.searchParams.size && !(url.searchParams.size === 1 && ["hint", "context", "full"].includes(url.searchParams.get("view") ?? "")))
    throw new Error("Unsupported read query");
   const assets = await Bun.file(config.assets).json();
   const repo = new TerraformDocumentationRepository(assets, "unused");
   repo.database = async () => db;
-  const result = await repo.resolve(Object.assign(url, { rawHost: "terraform-documentation" }));
+  const result = await repo.resolve(Object.assign(url, { rawHost: "docs" }));
   const content = "Unpublished development corpus; pin fields do not certify this preview.\n" + result.content;
   const view = url.searchParams.get("view");
   const budget = view === "hint" ? 4096 : view === "full" || !view ? Number.MAX_SAFE_INTEGER : 16384;

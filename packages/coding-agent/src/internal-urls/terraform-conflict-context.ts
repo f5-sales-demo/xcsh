@@ -27,11 +27,11 @@ export function terraformConflictContext(db: Database, path: string, anchor: str
 	if (!rows.length) return "";
 	let content =
 		"Documented same-document conflicting field choices (provider-schema, not prerequisites). Compare their meaning before choosing; ask a focused question if the request does not distinguish them.";
-	const recovery = `\n\nAdditional conflict choices or descriptions may be omitted. Read the complete containing document: xcsh://terraform-documentation/${path}?view=full`;
+	const recovery = `\n\nAdditional conflict choices or descriptions may be omitted. Read the complete containing document: xcsh://docs/terraform/${path}?view=full`;
 	if (Buffer.byteLength(content + recovery) > 2048) return "";
 	let emitted = 0;
 	for (const row of rows.slice(0, 4)) {
-		const link = `xcsh://terraform-documentation/${row.target_path}?view=context#${encodeURIComponent(row.target_anchor)}`;
+		const link = `xcsh://docs/terraform/${row.target_path}?view=context#${encodeURIComponent(row.target_anchor)}`;
 		let entry = `${row.schema_path}: ${row.description}\nRead: ${link}`;
 		if (Buffer.byteLength(entry) > 1400)
 			entry = `${row.schema_path}: Read its complete section for the field meaning.\nRead: ${link}`;

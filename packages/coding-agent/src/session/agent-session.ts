@@ -312,6 +312,7 @@ import {
 	retrieveCapabilities,
 	validateCapabilitySelection,
 } from "../routing/capability-classification";
+import { isReportedDocsRequest } from "../routing/docs-intent";
 import {
 	evaluateHolmesIntent,
 	HOLMES_INTENT_CONTEXT,
@@ -379,6 +380,7 @@ import {
 } from "../routing/xc-context-classification";
 import { isRemoteAsk } from "../sandbox/remote-permissions";
 import { deobfuscateAssistantContent, deobfuscateSessionContext, type SecretObfuscator } from "../secrets/obfuscator";
+import { requestedDocsLocale } from "../services/docs";
 import { isTenantOverviewFieldId, type TenantOverviewFieldId } from "../services/tenant-overview-fields";
 import { ADMIN_LOGIN_OPTIONS_ROUTE } from "../services/tenant-overview-paths";
 import { prepareTlsAuditReview, prepareTlsAuditStatus, requestsTlsAuditReview } from "../services/tls-audit-review";
@@ -391,6 +393,7 @@ import {
 	tlsEvidenceMode,
 } from "../services/tls-audit-target";
 import { guidanceIntent } from "../services/xc-guidance-intent";
+import { prepareApplicationInventoryRead } from "../services/xcsh-api-paths";
 import { nonblankString } from "../services/xcsh-connected-account";
 import { xcshRequestScope } from "../services/xcsh-request-scope";
 import { type SupportListOutcome, supportMatchesFilter } from "../services/xcsh-support";
@@ -7026,11 +7029,17 @@ export class AgentSession {
 				: undefined;
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
+			const documentationClauses =
+				humanQuestion && this.getPreparedTool("xcsh_docs")
+					? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs()).clauses
+					: [];
+			const documentationRequested = documentationClauses.some(clause => clause.documentation);
 			const branch = humanQuestion ? this.sessionManager.getBranch() : [];
 			if (
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
+				(!documentationRequested || options?.tenantOverviewQuestion) &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
 				(options?.tenantOverviewQuestion || !this.#planModeState?.enabled) &&
@@ -7053,6 +7062,7 @@ export class AgentSession {
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
+				!documentationRequested &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled
@@ -7132,7 +7142,11 @@ export class AgentSession {
 					? this.#prepareHolmesPortRecap(humanQuestion, branch, execution)
 					: undefined;
 			const nativeQuestion =
-				humanQuestion && !evidenceOnly && !tlsReviewRequested && !isExplicitDeferredToolDiscovery(humanQuestion)
+				humanQuestion &&
+				!documentationRequested &&
+				!evidenceOnly &&
+				!tlsReviewRequested &&
+				!isExplicitDeferredToolDiscovery(humanQuestion)
 					? humanQuestion
 					: undefined;
 			if (
@@ -7177,6 +7191,7 @@ export class AgentSession {
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
 				!tlsReviewRequested &&
+				!documentationRequested &&
 				!evidenceOnly &&
 				nativeCall?.name !== "xcsh_quotas" &&
 				(nativeCall?.name !== "tls_audit" ||
@@ -7370,7 +7385,7 @@ export class AgentSession {
 			const definition = family && getModelFamilyDefinition(family.id);
 			let classifierModel: string | undefined;
 			const holmes =
-				humanQuestion && !evidenceOnly && !nativeCall && !tlsReviewRequested && committed
+				humanQuestion && !documentationRequested && !evidenceOnly && !nativeCall && !tlsReviewRequested && committed
 					? await this.#prepareHolmesIntent(
 							humanQuestion,
 							generation,
@@ -7424,12 +7439,13 @@ export class AgentSession {
 								message.content.some(part => part.type === "image"),
 						));
 				const planMode = !!(this.#planModeState?.enabled || options?.beforeAdmission);
-				const tier =
+				const routedTier =
 					hasImages && definition?.retainImageHistory
 						? "balanced"
 						: planMode
 							? "frontier"
 							: holmesAnswerTier(holmes?.plan.recipe, expandedText, hasImages);
+				const tier = documentationRequested && routedTier === "utility" ? "balanced" : routedTier;
 				const preferred = planMode && tier === "frontier" ? committed.plan : committed.models[tier];
 				const current = () => this.#isPromptCurrent(generation) && !options?.signal?.aborted;
 				const eligible = (model: Model) => !hasImages || model.input.includes("image");
@@ -7451,11 +7467,11 @@ export class AgentSession {
 				});
 			}
 			const planned = holmes?.plan.reads ?? [];
-			const routedCall =
+			const routedCalls =
 				!options?.toolChoice && !options?.serverTools?.length && !this.#toolChoiceQueue.inspect().length
 					? capabilityRoute?.prepared
 					: undefined;
-			const prepared = nativeCall ? [nativeCall] : routedCall ? [routedCall] : planned;
+			const prepared = nativeCall ? [nativeCall] : (routedCalls ?? planned);
 
 			// Classified F5 XC API/schema intent is discovered locally before any
 			// compaction or provider inference. A QMD/index error is deliberately
@@ -7466,11 +7482,14 @@ export class AgentSession {
 				const controller = new AbortController();
 				this.#terraformPreflightControllers.add(controller);
 				try {
-					terraformPreflight = await this.#terraformPreflight(expandedText, {
-						previousTerraform:
-							this.#terraformPreflightContext && this.#terraformPreflightSessionId === this.sessionId,
-						signal: controller.signal,
-					});
+					terraformPreflight =
+						documentationRequested && documentationClauses.length === 1
+							? null
+							: await this.#terraformPreflight(expandedText, {
+									previousTerraform:
+										this.#terraformPreflightContext && this.#terraformPreflightSessionId === this.sessionId,
+									signal: controller.signal,
+								});
 				} finally {
 					this.#terraformPreflightControllers.delete(controller);
 				}
@@ -7483,7 +7502,10 @@ export class AgentSession {
 						this.getDiscoverableTools().some(tool => tool.name === "xcsh_blindfold") &&
 						this.getActiveToolNames().some(name => name === "xcsh_blindfold" || name === "search_tool_bm25");
 					apiCatalogPreflight =
-						terraformPreflight || nativeBlindfold || prepared.length
+						terraformPreflight ||
+						nativeBlindfold ||
+						prepared.length ||
+						(documentationRequested && documentationClauses.length === 1)
 							? null
 							: await this.#apiCatalogPreflight(expandedText, {
 									toolsEnabled: this.getActiveToolNames().includes("read"),
@@ -7696,7 +7718,15 @@ export class AgentSession {
 						this.getPreparedTool("xcsh_api") === portReviewTool &&
 						isUnchangedConsoleExecution(this.settings, execution));
 				const choices = (function* () {
-					if ((!holmes || holmes.isCurrent()) && portReviewCurrent()) yield choice;
+					if (routedCalls?.length && capabilityRoute) {
+						for (const call of calls) {
+							if (!capabilityRoute.isCurrent())
+								throw new Error("The active context or capability changed. Resubmit the request.");
+							yield { choice: { type: "function", name: call.name } as const, preparedCall: call };
+						}
+					} else if ((!holmes || holmes.isCurrent()) && portReviewCurrent()) {
+						yield choice;
+					}
 					if (holmes) {
 						for (const [, read] of [...dependentReads].sort(([left], [right]) => left - right)) {
 							if (!holmes.isCurrent()) break;
@@ -7711,11 +7741,11 @@ export class AgentSession {
 							yield { choice, preparedCall: call };
 						}
 					}
-					yield "none" as const;
+					if (!routedCalls?.length || !capabilityRoute?.continueWithTools) yield "none" as const;
 				})();
 				this.#toolChoiceQueue.push(choices, {
 					label: directive,
-					preparedCall: calls.length === 1 ? calls[0] : calls,
+					preparedCall: routedCalls?.length ? undefined : calls.length === 1 ? calls[0] : calls,
 				});
 			} else if (evidenceOnly || holmes?.isCurrent()) {
 				this.#toolChoiceQueue.pushOnce("none", { label: directive });
@@ -7742,7 +7772,7 @@ export class AgentSession {
 								}
 							: undefined;
 			const preparedCallsOnChat =
-				!!routedCall || nativeCall?.name === "tls_audit" || nativeCall?.name === "xcsh_api";
+				!!routedCalls?.length || nativeCall?.name === "tls_audit" || nativeCall?.name === "xcsh_api";
 			const agentPromptOptions =
 				preparedResponse ||
 				tlsReview ||
@@ -8169,6 +8199,43 @@ export class AgentSession {
 		];
 	}
 
+	#hasRecentDocs(): boolean {
+		const messages = this.agent.state.messages;
+		const previousUser = messages.findLastIndex(message => message.role === "user");
+		return (
+			previousUser >= 0 &&
+			messages
+				.slice(previousUser + 1)
+				.some(message => message.role === "toolResult" && message.toolName === "xcsh_docs" && !message.isError)
+		);
+	}
+
+	#prepareDocsLocaleFollowup(question: string): ReturnType<typeof prepareCapabilityNativeCall> {
+		const match =
+			/^\s*(?:(?:and\s+)?what about|how about|same (?:question|thing))\s+in\s+([\p{L}-]+(?:\s+[\p{L}-]+)?)\s*[?.!]?\s*$/iu.exec(
+				question,
+			);
+		const locale = match && requestedDocsLocale(`in ${match[1]}`);
+		if (!locale) return;
+		const messages = this.agent.state.messages;
+		const previousUser = messages.findLastIndex(message => message.role === "user");
+		if (previousUser < 0) return;
+		const turn = messages.slice(previousUser + 1);
+		const docs = turn.filter(
+			message => message.role === "toolResult" && message.toolName === "xcsh_docs" && !message.isError,
+		);
+		const sourceSet = new Set(docs.flatMap(item => (item.role === "toolResult" ? [item.details?.source] : [])));
+		if (sourceSet.size !== 1) return;
+		const prior = docs.findLast(item => item.role === "toolResult" && item.details?.passages?.length);
+		if (prior?.role !== "toolResult") return;
+		const calls = turn.flatMap(message => (message.role === "assistant" ? message.content : []));
+		const call = calls.find(part => part.type === "toolCall" && part.id === prior.toolCallId);
+		if (call?.type !== "toolCall" || typeof call.arguments.query !== "string") return;
+		const query = `${call.arguments.query.replace(/\s+locale:[a-z-]+$/i, "")} locale:${locale}`;
+		if (Buffer.byteLength(query) > 512) return;
+		return { name: "xcsh_docs", arguments: { ...call.arguments, query } };
+	}
+
 	async #prepareCapabilityRoute(
 		reply: string,
 		userTimestamp: number,
@@ -8181,7 +8248,8 @@ export class AgentSession {
 				isCurrent: () => boolean;
 				hints?: CapabilityReference[];
 				message?: string;
-				prepared?: ReturnType<typeof prepareCapabilityNativeCall>;
+				prepared?: { name: string; arguments: Record<string, unknown> }[];
+				continueWithTools?: boolean;
 		  }
 		| undefined
 	> {
@@ -8220,7 +8288,23 @@ export class AgentSession {
 			trace("effect", "refusal");
 			return { isCurrent, message: "I can help review existing defensive findings or configuration evidence." };
 		}
-		const request = continuation && pending ? pending.request : analyzeCapabilityRequest(reply);
+		const request =
+			continuation && pending ? pending.request : analyzeCapabilityRequest(reply, this.#hasRecentDocs());
+		if (isReportedDocsRequest(reply)) {
+			trace("admission", "reported-documentation");
+			return { isCurrent, message: "That is a quoted request. What would you like me to do with it?" };
+		}
+		const localeFollowup =
+			!continuation &&
+			request.clauses.length === 1 &&
+			this.getActiveToolNames().includes("xcsh_docs") &&
+			!this.#extensionToolNames.has("xcsh_docs")
+				? this.#prepareDocsLocaleFollowup(reply)
+				: undefined;
+		if (localeFollowup) {
+			trace("effect", "docs-locale-follow-up", { directTool: localeFollowup.name });
+			return { isCurrent, prepared: [localeFollowup] };
+		}
 		trace("admission", this.#taskDepth > 0 ? "subtask" : request.reason, {
 			clauses: request.clauses.map(({ id, start, end, scope }) => ({ id, start, end, scope })),
 		});
@@ -8269,6 +8353,7 @@ export class AgentSession {
 						id: clause.id,
 						text: clause.text,
 						constraints: clause.constraints.map(constraint => constraint.text.trim()),
+						priorDocumentation: clause.documentation === "follow-up" || undefined,
 						candidates: candidates.map(candidate => candidate.id),
 					})),
 					candidates: retrieval.candidates.map(candidate => ({
@@ -8497,14 +8582,37 @@ export class AgentSession {
 				})
 			);
 		};
-		const prepared =
-			request.clauses.length === 1 &&
-			operations.length === 1 &&
-			!/\b(?:no tools?|(?:do not|don['’]t|never) (?:use|call|invoke) (?:any |the )?tools?)\b/i.test(reply)
-				? prepareCapabilityNativeCall(operations[0]!)
-				: undefined;
-		trace("effect", "route-prepared", { ids: selected.map(candidate => candidate.id), directTool: prepared?.name });
-		return { isCurrent: isDispatchCurrent, hints, prepared };
+		const docsCount = operations.filter(operation => operation.candidate.nativeTool === "xcsh_docs").length;
+		const nativeOperations =
+			(request.clauses.length === 1 && operations.length === 1) || docsCount === 1 ? operations : [];
+		const prepared: { name: string; arguments: Record<string, unknown> }[] = [];
+		if (!/\b(?:no tools?|(?:do not|don['’]t|never) (?:use|call|invoke) (?:any |the )?tools?)\b/i.test(reply)) {
+			for (const operation of nativeOperations) {
+				const call = prepareCapabilityNativeCall(operation);
+				if (call) {
+					prepared.push(call);
+				} else if (
+					operation.candidate.nativeTool === "xcsh_support" &&
+					!operation.clause.constraints.some(constraint => /\btools?\b/i.test(constraint.text))
+				) {
+					const support = this.getPreparedTool("xcsh_support") as
+						| (AgentTool & Partial<Pick<XcshSupportTool, typeof kPrepareSupportList>>)
+						| undefined;
+					const args = support?.[kPrepareSupportList]?.(operation.clause.positive);
+					if (args) prepared.push({ name: "xcsh_support", arguments: { ...args } });
+				}
+			}
+		}
+		trace("effect", "route-prepared", {
+			ids: selected.map(candidate => candidate.id),
+			directTool: prepared[0]?.name,
+		});
+		return {
+			isCurrent: isDispatchCurrent,
+			hints,
+			prepared: prepared.length ? prepared : undefined,
+			continueWithTools: prepared.length < request.clauses.length,
+		};
 	}
 
 	async #prepareHolmesIntent(
@@ -8649,7 +8757,8 @@ export class AgentSession {
 		}
 		const namespace = execution.environment.XCSH_NAMESPACE;
 		if (tools.includes("xcsh_api")) {
-			const inventory = preparedLoadBalancerInventory(question, namespace);
+			const inventory =
+				prepareApplicationInventoryRead(question) ?? preparedLoadBalancerInventory(question, namespace);
 			if (inventory) return { name: "xcsh_api", arguments: inventory };
 		}
 		const branch = this.sessionManager.getBranch();
