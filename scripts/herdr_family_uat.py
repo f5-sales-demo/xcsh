@@ -465,7 +465,7 @@ CASES = (
         "Could you remind me of the name you have on my profile?",
         PRIVATE_NAME,
         "name",
-        "classify",
+        None,
     ),
     (
         "compound-profile",

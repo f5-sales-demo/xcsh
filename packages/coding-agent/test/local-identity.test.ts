@@ -214,6 +214,22 @@ test("identifies the authenticated XC principal without adding it to the person 
 	});
 });
 
+test("a standalone saved-name question displays the value without using a classifier or journal", async () => {
+	await fixture(async ({ session, person, manager, answers }) => {
+		await person.update({ givenName: privateName }, 0);
+		const stream = spyOn(session.agent, "streamFn");
+		try {
+			await session.prompt("Could you remind me of the name you have on my profile?");
+			expect(answers).toEqual([expect.stringContaining(privateName)]);
+			expect(stream).not.toHaveBeenCalled();
+			const journal = await readFile(manager.getSessionFile()!, "utf8");
+			expect(journal).not.toContain(privateName);
+		} finally {
+			stream.mockRestore();
+		}
+	});
+});
+
 test("one classifier request handles a paraphrase and value placeholders are resolved only in display", async () => {
 	await fixture(async ({ session, person, answers }) => {
 		await person.update({ email: privateEmail }, 0);

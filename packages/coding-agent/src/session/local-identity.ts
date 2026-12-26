@@ -84,6 +84,10 @@ const exact: ReadonlyArray<readonly [RegExp, Field]> = [
 	[/^how (?:do you|does xcsh) (?:work|operate|behave)$/, "behavior"],
 	[/^(?:who am i|what do you (?:know|remember) about me|show (?:me )?my (?:person|personal) profile)$/, "person"],
 	[/^(?:what(?: is|'s) my (?:full )?name|do you know my name)$/, "name"],
+	[
+		/^(?:can|could|would) you (?:please )?(?:tell me|remind me of) the (?:full )?name you have (?:on|in) my (?:personal )?profile$/,
+		"name",
+	],
 	[/^what(?: is|'s) my (?:email|e-mail)(?: address)?$/, "email"],
 	[/^(?:where do i live|what(?: is|'s) my location)$/, "location"],
 	[/^(?:who do i work for|what(?: is|'s) my employer)$/, "employer"],
