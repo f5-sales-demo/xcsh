@@ -1,5 +1,5 @@
 const question =
-	/^\s*(?:(?:can|could|would) you\s+|please\s+)?(?:what|where|when|why|how|does|is|are|explain|describe|compare|find|show|read|summarize|look up|tell me)\b/i;
+	/^\s*(?:(?:can|could|would) you\s+|please\s+)?(?:what|which|where|when|why|how|does|is|are|explain|describe|compare|find|show|read|summarize|look up|tell me)\b/i;
 const documentation = /\b(?:docs?|documentation|guide|walkthrough|reference|documented|write-up|published example)\b/i;
 const subject =
 	/\b(?:F5(?: XC| Distributed Cloud)?|xcsh|Canada topology|Canadian traffic path|Terraform|HCL|provider schema|sales demo|Regional Edges?|Client-Side Defense|CDN simulator|origin server)\b/i;
@@ -14,7 +14,7 @@ export function isDocsQuestion(text: string): boolean {
 	return (
 		subject.test(prose) &&
 		(documentation.test(prose) ||
-			/^(?:\s*(?:explain|how|what|where|when|why|does|is|are|tell me|compare)\b)/i.test(prose))
+			/^(?:\s*(?:explain|how|what|which|where|when|why|does|is|are|tell me|compare)\b)/i.test(prose))
 	);
 }
 

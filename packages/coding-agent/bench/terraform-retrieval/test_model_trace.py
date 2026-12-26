@@ -305,15 +305,11 @@ class HclDraftingCoverageTests(unittest.TestCase):
             ("must_read", ["xcsh://docs/terraform/#"]),
             (
                 "must_read",
-                [
-                    "xcsh://docs/terraform/documentation/../other.md#schema-name"
-                ],
+                ["xcsh://docs/terraform/documentation/../other.md#schema-name"],
             ),
             (
                 "must_read",
-                [
-                    "xcsh://docs/terraform/documentation/%2e%2e/other.md#schema-name"
-                ],
+                ["xcsh://docs/terraform/documentation/%2e%2e/other.md#schema-name"],
             ),
         ]:
             case = self.case()
@@ -401,9 +397,7 @@ class TerraformResponseBudgetTests(unittest.TestCase):
 
     def test_utf8_and_multiple_blocks_count_in_complete_envelope(self) -> None:
         """Count UTF-8 bytes across all returned blocks."""
-        messages = self.messages(
-            "xcsh://docs/terraform/?search=port", "é" * 1900
-        )
+        messages = self.messages("xcsh://docs/terraform/?search=port", "é" * 1900)
         messages[1]["content"].append({"type": "text", "text": "é" * 1900})
         self.assertFalse(terraform_tool_response_budget(messages)["passed"])
 
@@ -426,9 +420,7 @@ class TerraformResponseBudgetTests(unittest.TestCase):
     def test_call_ids_are_strings_and_unique_across_all_tools(self) -> None:
         """Other calls cannot reuse a Terraform read identity."""
         for invalid in [7, [], {}, None, ""]:
-            messages = self.messages(
-                "xcsh://docs/terraform/?search=port", "ok"
-            )
+            messages = self.messages("xcsh://docs/terraform/?search=port", "ok")
             messages[0]["content"][0]["id"] = invalid
             messages[1]["toolCallId"] = invalid
             self.assertFalse(terraform_tool_response_budget(messages)["passed"])
@@ -441,9 +433,7 @@ class TerraformResponseBudgetTests(unittest.TestCase):
 
     def test_lone_surrogate_json_is_escaped_without_crashing(self) -> None:
         """Valid escaped JSON strings must remain measurable."""
-        messages = self.messages(
-            "xcsh://docs/terraform/?search=port", "\ud800"
-        )
+        messages = self.messages("xcsh://docs/terraform/?search=port", "\ud800")
         result = terraform_tool_response_budget(messages)
         self.assertTrue(result["passed"])
         self.assertEqual(result["measured_results"], 1)

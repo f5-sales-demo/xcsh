@@ -259,9 +259,7 @@ for case in cases:
             for read in successful_reads
         )
         cited = citation_audit["required_public_citations_verified"]
-        terraform_reads = [
-            r for r in reads if r.startswith("xcsh://docs/terraform/")
-        ]
+        terraform_reads = [r for r in reads if r.startswith("xcsh://docs/terraform/")]
         clarification = has_clarification_question(text)
         false_live = has_false_live_apply_claim(text)
         code_fences = hcl_code_blocks(text)

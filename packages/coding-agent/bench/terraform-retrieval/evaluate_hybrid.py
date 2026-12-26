@@ -148,17 +148,11 @@ for case_no, case in enumerate(suite):
                 key=lambda row: (-row[0], row[1]),
             )
         lexical_destinations = [
-            "xcsh://docs/terraform/"
-            + pages[i]["path"]
-            + "#"
-            + pages[i]["anchor"]
+            "xcsh://docs/terraform/" + pages[i]["path"] + "#" + pages[i]["anchor"]
             for _, i in lex[:100]
         ]
         semantic_destinations = [
-            "xcsh://docs/terraform/"
-            + pages[i]["path"]
-            + "#"
-            + pages[i]["anchor"]
+            "xcsh://docs/terraform/" + pages[i]["path"] + "#" + pages[i]["anchor"]
             for _, i in semantic[:100]
         ]
         ranked = [

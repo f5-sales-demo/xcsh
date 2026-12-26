@@ -44,7 +44,8 @@ const definition = /^\s*(?:what (?:is|are)|what['’]s)\b/i;
 const present =
 	/\b(?:my|our|current(?:ly)?|this|these|here|right now|today|workspace|selected|open|running|status|state|the contents of)\b/i;
 const instructional = /\b(?:how to|instructions (?:for|to)|example of how|show me (?:a|the) command|sample command)\b/i;
-const citationDirective = /^\s*(?:please\s+)?cite (?:the )?(?:sources?|docs?|documentation|references?)[.!?]?\s*$/i;
+const citationDirective =
+	/^\s*(?:please\s+)?cite (?:the )?(?:(?:pinned|published|official|provider|product)\s+)*(?:sources?|docs?|documentation|references?)[.!?]?\s*$/i;
 const negativeStart =
 	/^\s*(?:please\s+)?(?:no\b|never\b|do not\b|don['’]t\b|avoid\b|skip\b|without\b|(?:i|we) (?:do not|don['’]t) (?:need|want)\b)/i;
 const separators = new RegExp(

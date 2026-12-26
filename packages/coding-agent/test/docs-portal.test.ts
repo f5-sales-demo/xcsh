@@ -164,13 +164,13 @@ test("uses an advertised locale's focused content before considering English", a
 	entries.set(
 		frenchIndex,
 		new Response(
-			"# Canada\n\n## Sections\n- [Chemin du trafic](/canada/_llms-txt/fr/use-case.txt): Origine et autorisation",
+			"# Canada\n\n## Sections\n- [Origine et présence](/canada/_llms-txt/fr/use-case.txt): Origine et présence",
 		),
 	);
 	const french =
-		"Les points de présence au Canada annoncent le trafic et autorisent les clients en fonction de leur origine.";
-	entries.set(frenchSection, new Response(`# Chemin du trafic\n\n${french}`));
-	const result = await portal.retrieve({ query: "Canada, trafic, autorisation et origine", locale: "fr" });
+		"Les points de présence au Canada sont distincts. Chaque client rejoint le service selon son origine et les règles du site.";
+	entries.set(frenchSection, new Response(`# Origine et présence\n\n${french}`));
+	const result = await portal.retrieve({ query: "Canada, origine, présence, service", locale: "fr" });
 	expect(result.passages[0]?.text).toBe(french);
 	expect(result.gaps).toEqual([]);
 	expect(requests.map(request => request.url)).not.toContain(contents);

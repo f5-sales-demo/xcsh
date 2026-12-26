@@ -18,6 +18,11 @@ describe("documentation capability matrix", () => {
 		["How does the Canada topology separate origin placement and client access?", "portal", false],
 		["What is a Regional Edge in F5 Distributed Cloud?", "f5", false],
 		["Where is the attribute path documented for the Terraform provider schema?", "terraform", false],
+		[
+			"Which field sets the server port in the xcsh_origin_pool resource in Terraform? Cite the pinned documentation.",
+			"terraform",
+			false,
+		],
 		["Compare Canada topology and CDN simulator.", "portal", false],
 		["What about in French?", undefined, true],
 	] as const;
