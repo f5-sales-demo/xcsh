@@ -3,6 +3,7 @@ import { TUI, visibleWidth } from "@f5-sales-demo/pi-tui";
 import chalk from "chalk";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
 import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-card";
+import { renderRegionalEdgeMap } from "../src/modes/components/regional-edge-map";
 import { placeTranscriptTooltip, type TranscriptTooltip } from "../src/modes/components/transcript-tooltip";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { initTheme, theme } from "../src/modes/theme/theme";
@@ -328,6 +329,25 @@ test("keeps public PoP names and adds normalized rows and a green-dot map with a
 	);
 	expect(publicRows).not.toContain("tr2-tor");
 	card.unmount();
+});
+
+test("uses quadrant blocks for land detail and keeps the same cropped map in ASCII terminals", async () => {
+	const sites = [
+		{ name: "sao-paulo", latitude: -23.55, longitude: -46.63 },
+		{ name: "antarctica", latitude: -75, longitude: 101 },
+	];
+	await initTheme(false, "unicode");
+	const [legend, ...land] = renderRegionalEdgeMap(sites, 108);
+	expect(Bun.stripANSI(legend!)).toContain("● 1 API site");
+	expect(land.join("\n")).toMatch(/[▘▝▖▗]/u);
+	expect(land.join("\n").match(/●/g)).toHaveLength(1);
+	expect(land.every(line => visibleWidth(line) <= 108)).toBe(true);
+
+	await initTheme(false, "ascii");
+	const [asciiLegend, ...asciiLand] = renderRegionalEdgeMap(sites, 38);
+	expect(Bun.stripANSI(asciiLegend!)).toContain("o 1 API site");
+	expect(asciiLand.map(line => Bun.stripANSI(line)).every(line => /^[ .:+#o]*$/.test(line))).toBe(true);
+	expect(asciiLand.join("\n").match(/o/g)).toHaveLength(1);
 });
 
 test("shows simple notice timing without a second disclosure and keeps unique evidence expandable", async () => {

@@ -1,95 +1,142 @@
 import type { RegionalEdge } from "../../services/cloudstatus/regional-edges";
 import { theme } from "../theme/theme";
 
-// Equirectangular land mask sampled from the public domain Natural Earth 1:110m land dataset (v5.1.2).
+const NORTH = 84;
+const SOUTH = -58;
+const LAND_WIDTH = 256;
+const LAND_HEIGHT = 160;
+// Packed equirectangular land samples from the public domain Natural Earth 1:110m land dataset (v5.1.2).
 // https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_110m_land.geojson
-const land =
-	`................................................................................................................
-................................................................................................................
-............................########.##.########................................................................
-.....................#.###.#####..################..........##.........................##.......................
-....................###..######.......############........................##........#######........##...........
-.................######.###.####.......#########........................#....###.###############...###..........
-.....########.#####.####.#.#.##.###.....########.............######........#.###################################
-###.#########################....####..#####......#.........###.###..###########################################
-.....######################.......#.....###...............####.#################################################
-......##.....##############.....##........................####...#####################################.#..#.....
-......#........##############...#####.................#.....#..####################################.....###.....
-................##############.########..............#.#.############################################...........
-................###################...#.................#############################################...........
-.................###################...................############.####.##########################.#...........
-.................#################...................#####.#.####...###.##########################..#...........
-.................################....................###......#########.#####################.##................
-..................##############.....................##.....#....#######.#####################.#..##............
-...................#############......................#####........##########################....#..............
-.....................##########......................#########################################..................
-....................#.####....#.....................##############.####.######################..................
-.....................#.###.........................################.######...#################..................
-.......................###..#......................#######################.....####..####.......................
-........................#####......................#################.####......###...####....#..................
-...........................###.....................####################........##.....####...#..................
-.............................#...##................###################.#........#.......##......................
-................................######..............####################......................#.................
-................................########.............#....#############................#....#...................
-...............................#########...................###########.................#..###...................
-...............................###########.................##########..................##.##.#...#..............
-...............................#############................########....................#..........##...........
-...............................##############...............########......................##.......###...#......
-................................############................#########...........................................
-................................############................#########..#.......................###..#...........
-..................................##########................########..#.......................#######..........#
-..................................#########.................#######...#.....................##########.....#....
-..................................########..................#######...#....................############.........
-..................................#######....................#####.........................#############........
-..................................######.....................####...........................############........
-..................................#####.......................##............................###...#####.........
-.................................#####..............................................................###.........
-.................................####.........................................................................#.
-.................................###.................................................................#.......#..
-................................###.........................................................................#...
-.................................##.............................................................................
-.................................##.............................................................................
-................................................................................................................
-................................................................................................................
-................................................................................................................
-....................................#...........................................................................
-...................................#..............................#.##########..########################........
-........................##.........##...............#########################################################...
-..........##########################..............#########################################################.....
-.....#..########################.........#...###############################################################....
-........#############################...##.###############################################################......
-######.#...#####################################################################################################
-################################################################################################################`.split(
-		"\n",
-	);
+const land = Buffer.from(
+	`AAAAAAAAAAAAAAAA4AcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOD/D4D//wEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACA
+///x////MAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHD///z///8/AAAAAAAIAAAAHAAAAAAAAAAAAAAAAAAA+P8//////wcA
+AOgHAAAAAAB8AAAAAAAAAAAAAAAAAGDg+wP/////AwAAfwAAAAAAAHgDAAAAAAAAAAAAAAAAgI388/////8DAACeAAAAAAAA
+gAMAAAAAAAAAAAAAABgAAPwA/////wMAAAwAAAAAAAAABgAAAAAAAAAAAAAADgZz/sD/////AQAAAAAAAMABAAD/AAAAAAAA
+AAAAAADgHdN5AMD///8DAAAAAAAAHgAA//8BAHwAAAAAAAAAAIABkH8AgP///wMAAAAAAAADAOD/fwAAAAAAAAAAAAAAHwDw
+AAAA////AQAAAAAAwAEA/P//AAAQAAAAAAAAAIBvGDO/AwD+//8AAAAAAADAAAb+////DwAAAAAAAAAAgP8fB/8HAP7/fwAA
+AAAAAGAA7v3///8H+AMAAAMAAwAA4T84/h8A/P//AAAAAAAAwAD3/////8//DwCAAOB/ACCA/3j8/wD+/x8AAAAAPwAAAO//
+////////AwAA8P8f/+d/7jj8APD/PwAAAOD/AAA4////////////fgH+////fxjkOfgA+P8PAAAA8P+HIPru////////////
+B/j/////+/899gP8/wEAAAD8/5/9/+////////////8/8P///////x/wD/z/AAAAAPz/H///9////////////37+////////
+B/gG/B+APQAA/v7h////////////////GP7///////8b/wH4B4A/AAB//OX///////////////8AwP///////3jwA/gHAA8A
+gH//////////////////f4D4//////9/AOAD8AMAAADgn/////////////////9/APz//////z+QiwHgAwAAAPCf////////
+////////7x8A/P//////HwAeAOADAAAA8I///////////////3/2BwD8f/////8fAD4AAAEAAADwH///////////////P/gD
+AOAX8P///x8AfgYAAAAAAPAf8P////////////87DAAAgAfA////PwB/BgAAAAAAMA/+////////////HwAOAAAACwD+//8/
+AP4PAAAAABAAD/7///////////8PAAcAAIAFAP7///8A/A8AAAAAMECO/////////////weADwAAQAAA/P///wP+HwAAAAAw
+QIL/////////////A4AHAAAQAAD4////H/8/AAAAAHBAgf////////////8BgAcAAAAAAPj///8f/38AAAAAzMD4////////
+/////wGAAwAAAAAA8v///z///wAAAADu8P//////////////L4ADAAAAAADg////P///AAAAAOb5//////////////8/gAEA
+AAAAAOD///9///8AAAAA8Pn//////////////y+AAAAAAAAAwP//////vwAAAABw/v//////////////LwAAAAAAAADA////
+//+EAAAAAAD///////////////9vAAAAAAAAAID+////f8MDAAAAgP///////////////y8AAAAAAAAAgP7///+/wwMAAADg
+////////////////BwAAAAAAAAAA//////8DAQAAAMD////3//////////8nAAAAAAAAAAD//////wsAAAAAgP//v/nH////
+/////wMAAAAAAAAAAP//////HwAAAACA//2f+8P/////////AwAAAAAAAAAA//////8GAAAAAID/+Q/48f////////8hAAAA
+AAAAAAD/////PwIAAAAAhJ/7D/Dz/////////2AAAAAAAAAAgP////8/AAAAAAD8Q+MP4OP///////8fMAAAAAAAAAAA////
+/z8AAAAAAPxDx4/B5////////w8IAAAAAAAAAAD/////HwAAAAAA/EHM7/+H////////DxAAAAAAAAAAAP////8HAAAAAAD8
+QMj4/+f//////58HEAAAAAAAAAAA/////wMAAAAAAP5AyPn/x///////TwYQAAAAAAAAAAD/////BwAAAAAA/ACI+f/H////
+//8PBggAAAAAAAAAAP7///8DAAAAAAB8AIb5/8///////38MDAAAAAAAAAAA/v///wMAAAAAABD+AKD8////////PwwOAAAA
+AAAAAAD8////AwAAAAAAgP8AAPz///////8fjA4AAAAAAAAAAPz///8DAAAAAAD4/wCA/P///////x/EBwAAAAAAAAAA8P//
+/wAAAAAAAPh/AAD+////////P8ABAAAAAAAAAADg//9/AAAAAAAA/P8BAP7///////8/cAAAAAAAAAAAAOD//38AAAAAAAD+
+/8cB/v///////z8gAAAAAAAAAAAAIP//PwAAAAAAAP7/z2//////////fwAAAAAAAAAAAAAA//85AAAAAAAA/v//////////
+//8/AAAAAAAAAAAAAED/nyAAAAAAAAD+//////P//////38AAAAAAAAAAAAAgP8PYAAAAAAAAP///3//8///////fwAAAAAA
+AAAAAADA/gdgAAAAAACA//////7n//////8/AAAAAAAAAAAAAID9B0ABAAAAAMD//////E/+/////x8AAAAAAAAAAAAAAP0H
+QAAAAAAAwP/////8H/7/////HwAAAAAAAAAAAAAA+QcAAQAAAADg//////2fAP////9fAAAAAAAAAAAAAADyBwAAAAAAAOD/
+////+f8B/////08AAAAAAAAAAAAAAPADAAAAAAAA8P/////x/wP+////JwAAAAAAAAAAAAAA4APQAAAAAADw//////P/B/7/
+/v8BAAAAAAAAAAAAAADgBwIBAAAAAPD/////8/8D/D/+XwAAAAAAAAAAAAAAAOAHAwYAAAAA8P/////z/wPwP/xPAAAAAAAA
+AAACAAAA4AcDMAAAAADw/////+P/AfAf+GcAAAAAAAAAAAAAAADAjwNwAAAAAPD/////5/8A8A/4JwAAAAAAAAAAAAAAAAD/
+AQIAAAAA8P/////H/wDwB/gPQAAAAAAAAAAAAAAAAP4BAAAAAADw/////88/APAD+A9AAAAAAAAAAAAAAAAA7AEAAAAAAPD/
+////zx8A8APoH0AAAAAAAAAAAAAAAADAHwAAAAAA8P/////fDwDgAeAfIAAAAAAAAAAAAAAAAIAfAAAAAADw/////58HAOAB
+wD9AAAAAAAAAAAAAAAAAAB4AAAAAAPD/////vwEA4AHAP4AAAAAAAAAAAAAAAAAAHAAAAAAA8P////9/AADgAUA/AAAAAAAA
+AAAAAAAAAAAYEAAAAADw/////z8AAMABQD4AAAAAAAAAAAAAAAAAABh8EAAAAOD/////fw4AwAFAHIAAAAAAAAAAAAAAAAAA
+GPwPAAAAwP//////DwDAAEAIkAAAAAAAAAAAAAAAAACg/R8AAACA//////8PAMACQAAAAgAAAAAAAAAAAAAAAED/PwAAAID/
+/////w8AAAJAAIADAAAAAAAAAAAAAAAAQP4/AAAAgP//////BwAAAoAAAAMAAAAAAAAAAAAAAAAA/n8AAAAA//////8HAAAC
+gAEIAQAAAAAAAAAAAAAAAAD+/wMAAAD+8P///wcAAACAARwAAAAAAAAAAAAAAAAAAP7/BwAAAATw////AwAAADADDgAAAAAA
+AAAAAAAAAAAA/v8PAAAAAID///8DAAAAIAEOAAAAAAAAAAAAAAAAAAD+/w8AAAAAgP///wEAAABggw8AAAAAAAAAAAAAAAAA
+AP//DwAAAACA////AAAAAMCCDwAAAAAAAAAAAAAAAACA//8PAAAAAID//38AAAAAwMFfCQAAAAAAAAAAAAAAAID//w8AAAAA
+gP//fwAAAACAww8AAAAAAAAAAAAAAAAAgP//HwAAAADA//8/AAAAAIDDr0AAAAAAAAAAAAAAAACA////AAAAAMD//z8AAAAA
+AMNnQAAAAAAAAAAAAAAAAID///8CAAAAgP//HwAAAAAAx2fADgAAAAAAAAAAAAAAgP///w8AAACA//8PAAAAAAAGZtg/AAAA
+AAAAAAAAAADA////HwAAAAD//w8AAAAAAAZgAH8AAAAAAAAAAAAAAMD///9/AAAAAP7/DwAAAAAABKAA/AgAAAAAAAAAAAAA
+wP///38AAAAA/v8PAAAAAAAIAID8RQAAAAAAAAAAAACA////fwAAAAD+/w8AAAAAAPAAAPiBAAAAAAAAAAAAAID///9/AAAA
+AP7/DwAAAAAAwAMAvAEAAAAAAAAAAAAAAP///38AAAAA/v8PAAAAAAAAeAIwAwQAAAAAAAAAAAAA////fwAAAAD+/w8AAAAA
+AAAgAQAGAAAAAAAAAAAAAAD+//8/AAAAAPz/HwAAAAAAAAAAAAAAAAAAAAAAAAAAAP7//z8AAAAA/P8fAAAAAAAAAEAgAAAA
+AAAAAAAAAAAA/v//HwAAAAD8/x8AAAAAAAAA4CEAAAAAAAAAAAAAAAD8//8PAAAAAP7/HwAAAAAAAADgIQAAAAAAAAAAAAAA
+APz//w8AAAAA/v8fDAAAAAAAAPQhAAAAAAAAAAAAAAAA/P//DwAAAAD+/x8MAAAAAAAA/mAAQAAAAAAAAAAAAAD4//8PAAAA
+AP//HwYAAAAAAAD/YQAAAAAAAAAAAAAAAPD//w8AAAAA//8PBwAAAAAAgP/zAACAAAAAAAAAAAAA4P//DwAAAAD//4cHAAAA
+AACA//8AAEAAAAAAAAAAAADA//8PAAAAAP7/gwcAAAAAAID//wAAAAAAAAAAAAAAAMD//w8AAAAA/v8BBwAAAAAAwP//AQAA
+AAAAAAAAAAAAwP//BwAAAAD+/4EHAAAAAADw//8DAAAAAAAAAAAAAADA//8HAAAAAPz/gQMAAAAAAPz//wMgAAAAAAAAAAAA
+AMD//wcAAAAA/P+BAwAAAAAA/v//A0AAAAAAAAAAAAAAwP//AwAAAAD8/4EDAAAAAAD+//8HAAAAAAAAAAAAAADA//8AAAAA
+APz/gQMAAAAAAP7//w8AAAAAAAAAAAAAAMD/PwAAAAAA/P+BAwAAAAAA/v//DwAAAAAAAAAAAAAAwP8/AAAAAAD4fwAAAAAA
+AAD+//8fAAAAAAAAAAAAAADA/x8AAAAAAPh/AAAAAAAAAP7//x8AAAAAAAAAAAAAAMD/PwAAAAAA+H8AAAAAAAAA/v//HwAA
+AAAAAAAAAAAA4P8fAAAAAAD4fwAAAAAAAAD+//8fAAAAAAAAAAAAAADg/x8AAAAAAPB/AAAAAAAAAPz//x8AAAAAAAAAAAAA
+AOD/DwAAAAAA8D8AAAAAAAAA/P//HwAAAAAAAAAAAAAA4P8PAAAAAADgHwAAAAAAAAD8//8fAAAAAAAAAAAAAADg/wcAAAAA
+AOAfAAAAAAAAAPzP/x8AAAAAAAAAAAAAAOD/BwAAAAAA4A8AAAAAAAAA/IH/DwAAAAAAAAAAAAAA4P8DAAAAAADgBwAAAAAA
+AAD8AP8PAAAAAAAAAAAAAADgvwMAAAAAAEAAAAAAAAAAABwA/QcAAAAAAAAAAAAAAPB/AAAAAAAAAAAAAAAAAAAAAAD8BwAI
+AAAAAAAAAAAA8H8AAAAAAAAAAAAAAAAAAAAAAPgHAAAAAAAAAAAAAADwfwAAAAAAAAAAAAAAAAAAAAAA8AcAEAAAAAAAAAAA
+APB/AAAAAAAAAAAAAAAAAAAAAADwAQBwAAAAAAAAAAAA8B8AAAAAAAAAAAAAAAAAAAAAAAAAAHAAAAAAAAAAAADwDwAAAAAA
+AAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAPAPAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAA+AMAAAAAAAAAAAAAAAAA
+AAAAAIABAAwAAAAAAAAAAAD4BwAAAAAAAAAAAAAAAAAAAAAAgAEABAAAAAAAAAAAAPADAAAAAAAAAAAAAAAAAAAAAAAAAQAG
+AAAAAAAAAAAA8AMAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAD4AQAAAAAAAAAAAAAAAAAAAAAAAACAAwAAAAAAAAAA
+APgAAAAAAAAAAAAAAAAAAAAAAAAAAMABAAAAAAAAAAAA+AEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4AQAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/AAAAAAAAAAAAAAAAAIA
+AAAAAAAAAAAAAAAAAAAAAAB8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHhgAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAeAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+APAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4AMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAA=`,
+	"base64",
+);
+
+// Quadrant blocks represent four land samples per character. The bits run left to right, top to bottom.
+const quadrants = [
+	[1, 2],
+	[4, 8],
+] as const;
+const blockLand = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█";
+const asciiLand = " .:+#";
+
+function renderLandCell(row: number, col: number, rows: number, columns: number, ascii: boolean): string {
+	let pattern = 0;
+	let coverage = 0;
+	for (const [dy, pair] of quadrants.entries()) {
+		const y = Math.floor(((row + (dy + 0.5) / 2) / rows) * LAND_HEIGHT);
+		for (const [dx, dot] of pair.entries()) {
+			const x = Math.floor(((col + (dx + 0.5) / 2) / columns) * LAND_WIDTH);
+			const index = y * LAND_WIDTH + x;
+			if (land[index >> 3]! & (1 << (index % 8))) {
+				pattern |= dot;
+				coverage++;
+			}
+		}
+	}
+	return (ascii ? asciiLand[coverage] : blockLand[pattern])!;
+}
 
 export function renderRegionalEdgeMap(sites: readonly RegionalEdge[], width: number): string[] {
-	const plottable = sites.filter(site => site.latitude !== undefined && site.longitude !== undefined);
+	const plottable = sites.filter(
+		site =>
+			site.longitude !== undefined &&
+			site.latitude !== undefined &&
+			site.latitude >= SOUTH &&
+			site.latitude <= NORTH,
+	);
 	if (!plottable.length || width < 20) return [];
 
-	const columns = Math.min(width, 88);
-	const rows = Math.round(columns / 4.5);
+	const columns = Math.min(width, 108);
+	const rows = Math.max(6, Math.round((columns * (NORTH - SOUTH)) / 720));
 	const points = new Set(
 		plottable.map(site => {
 			const col = Math.min(columns - 1, Math.floor(((site.longitude! + 180) / 360) * columns));
-			const row = Math.min(rows - 1, Math.floor(((90 - site.latitude!) / 180) * rows));
+			const row = Math.min(rows - 1, Math.floor(((NORTH - site.latitude!) / (NORTH - SOUTH)) * rows));
 			return row * columns + col;
 		}),
 	);
 	const ascii = theme.getSymbolPreset() === "ascii";
 	const dot = theme.fg("success", ascii ? "o" : "●");
-	const shade = ascii ? "." : "░";
-	const map = Array.from({ length: rows }, (_, row) => {
-		const line = land[Math.floor(((row + 0.5) / rows) * land.length)]!;
-		return Array.from({ length: columns }, (_, col) =>
-			points.has(row * columns + col) ? "@" : line[Math.floor(((col + 0.5) / columns) * line.length)],
+	const map = Array.from({ length: rows }, (_, row) =>
+		Array.from({ length: columns }, (_, col) =>
+			points.has(row * columns + col) ? "@" : renderLandCell(row, col, rows, columns, ascii),
 		)
 			.join("")
-			.replace(/#+|@|\./g, segment =>
-				segment === "@" ? dot : segment === "." ? " " : theme.fg("dim", shade.repeat(segment.length)),
-			)
-			.trimEnd();
-	});
+			.trimEnd()
+			.replace(/@|[^@]+/g, segment => (segment === "@" ? dot : theme.fg("dim", segment))),
+	);
 	const count = `${dot} ${plottable.length} API ${plottable.length === 1 ? "site" : "sites"}`;
 	const label = width >= 36 ? `${theme.fg("muted", "Regional Edge map")} · ${count}` : count;
 	return [label, ...map];
