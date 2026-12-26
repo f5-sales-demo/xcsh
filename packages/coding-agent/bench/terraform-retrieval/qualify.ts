@@ -138,7 +138,7 @@ if (!regression) {
  for (const uri of needed) {
  const url = new URL(uri);
  if(!validateSourceEvidenceUri(uri)) throw new Error("Invalid source evidence URI");
- const docPath=url.pathname.slice(1), anchor=url.hash.slice(1);
+ const docPath=url.pathname.slice("/terraform/".length), anchor=url.hash.slice(1);
  const section=db.query("SELECT context_markdown FROM terraform_sections WHERE path=? AND anchor=?").get(docPath,anchor) as {context_markdown:string}|null;
  if(!section) throw new Error(`Missing evidence section ${uri}`);
  const row=byUri.get(uri);
@@ -200,7 +200,7 @@ for (const c of suite) {
 			const target = new URL(node.expected!);
 			target.search = "";
 			targets.push(target.href);
-			const documentPath = target.pathname.slice(1);
+			const documentPath = target.pathname.slice("/terraform/".length);
 			const anchor = decodeURIComponent(target.hash.slice(1));
 			const record = db.query("SELECT id FROM terraform_documents WHERE path=?").get(documentPath) as {
 				id: string;

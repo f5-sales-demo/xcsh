@@ -22,7 +22,7 @@ test("permitted or excluded peers must agree with frozen labels",()=>{
 
 test("source evidence destinations must be canonical and credential-free",()=>{
  expect(validateSourceEvidenceUri(a)).toBe(true);
- for(const uri of [a.replace("/resources/","/resources/../resources/"),a.replace("xcsh://","xcsh://user@"),a.replace("terraform-documentation/","terraform-documentation:9/"),a.replace("#schema-name","?view=context#schema-name")]) expect(validateSourceEvidenceUri(uri)).toBe(false);
+ for(const uri of [a.replace("/resources/","/resources/../resources/"),a.replace("xcsh://","xcsh://user@"),a.replace("xcsh://docs/","xcsh://docs:9/"),a.replace("#schema-name","?view=context#schema-name")]) expect(validateSourceEvidenceUri(uri)).toBe(false);
 });
 test("expected ambiguity peers still require reviewed disposition",()=>{
  const c={...cases[0]!,kind:"ambiguous",expected:[a,b]};

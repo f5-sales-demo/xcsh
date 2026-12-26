@@ -201,8 +201,8 @@ def valid_drafting_read(uri: str) -> bool:
     parsed = urlsplit(uri)
     return (
         parsed.scheme == "xcsh"
-        and parsed.netloc == "terraform-documentation"
-        and parsed.path.startswith("/documentation/")
+        and parsed.netloc == "docs"
+        and parsed.path.startswith("/terraform/documentation/")
         and parsed.path.endswith(".md")
         and ".." not in parsed.path.split("/")
         and bool(parsed.fragment.strip())
@@ -363,7 +363,7 @@ def terraform_tool_response_budget(messages: list[dict[str, Any]]) -> dict[str, 
         view = parse_qs(urlsplit(uri).query).get("view", ["full"])[0]
         budget = (
             4096
-            if urlsplit(uri).path in ("", "/") or view == "hint"
+            if urlsplit(uri).path in ("/terraform", "/terraform/") or view == "hint"
             else 16384
             if view == "context"
             else None

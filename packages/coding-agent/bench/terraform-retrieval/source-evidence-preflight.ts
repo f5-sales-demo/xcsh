@@ -22,8 +22,8 @@ export function validateSourceEvidenceBinding(
 export function validateSourceEvidenceUri(uri: string): boolean {
  try {
  const url=new URL(uri);
- return url.protocol === "xcsh:" && url.hostname === "docs" && url.pathname.startsWith("/terraform/") && !url.username && !url.password && !url.port && !url.search && Boolean(url.hash) &&
- url.pathname.startsWith("/documentation/") && url.href === uri && !/%|\\|(?:^|\/)\.{1,2}(?:\/|$)/.test(url.pathname);
+ return url.protocol === "xcsh:" && url.hostname === "docs" && !url.username && !url.password && !url.port && !url.search && Boolean(url.hash) &&
+ url.pathname.startsWith("/terraform/documentation/") && url.href === uri && !/%|\\|(?:^|\/)\.{1,2}(?:\/|$)/.test(url.pathname);
  } catch {return false;}
 }
 export function validateCaseSourceEvidence(
@@ -71,7 +71,7 @@ export function validateCaseSourceEvidence(
  peer.schema_path.split(".").at(-1)!==leaf&&
  peer.description.replace(/\s+/g," ").trim()===d.description.replace(/\s+/g," ").trim()&&!adjudications.has(peer.uri))
  fail(`Unreviewed same-meaning peer ${peer.uri}`);
- const role=(value:string)=>new URL(value).pathname.split("/")[2];
+ const role=(value:string)=>new URL(value).pathname.split("/")[3];
  if(!explicitProvider&&peer.provider_name!==d.provider_name&&role(peer.uri)===role(d.uri)&&
  (peer.schema_path===d.schema_path||peer.schema_path.endsWith(`.${d.schema_path}`))&&!adjudications.has(peer.uri))
  fail(`Unreviewed cross-provider schema peer ${peer.uri}`);
