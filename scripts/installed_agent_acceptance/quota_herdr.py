@@ -477,6 +477,11 @@ class Audit:
             "Fetch the tenant API throttling quotas.",
             {"category": "apis"},
             [quota.USAGE],
+        )
+        self.chat(
+            "Put our tenant throttling envelope on screen.",
+            {"category": "apis"},
+            [quota.USAGE],
             classifier_calls=1,
         )
         self.chat("Can I add three more?", {})

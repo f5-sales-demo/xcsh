@@ -158,16 +158,53 @@ const snapshot: ContextExecutionSnapshot = {
 	},
 };
 
+test("answers explicit tenant API throttling requests locally", () => {
+	for (const question of [
+		"Fetch the tenant API throttling quotas.",
+		"Get our tenant-wide API throttling limits.",
+		"Show the tenant API throttles.",
+		"Could you fetch the current tenant API throttle limits?",
+	]) {
+		expect(resolveTenantQuotaIntent(question, undefined, undefined), question).toEqual({
+			query: { category: "apis" },
+		});
+	}
+	expect(
+		resolveTenantQuotaIntent("Fetch the tenant API throttling configuration.", undefined, undefined),
+	).toBeUndefined();
+});
+
 test("only a validated choice can produce a tool argument", () => {
 	const question = "Put our tenant throttling envelope on screen.";
 	expect(resolveTenantQuotaIntent(question, undefined, undefined)).toBeUndefined();
 	const input = quotaClassification(question, [])!;
+	expect(input.clauses).toEqual([question]);
 	expect(input.choices).toEqual([[{ category: "apis" }]]);
 	expect(classifyTenantQuotaResponse("[0]", input)).toEqual({ query: { category: "apis" } });
 	for (const invalid of [undefined, "null", "[1]", "[0,0]", '["0"]', '{"key":"namespace"}']) {
 		expect(classifyTenantQuotaResponse(invalid, input)).toHaveProperty("clarification");
 	}
 	expect(quotaClassification("Where are the docs for API rate limits?", [])).toBeUndefined();
+});
+
+test("validates utility selections in clause order with their exact namespace", () => {
+	const quote = "Verify healthcheck quota against configured limits; show healthcheck inventory in namespace demo.";
+	const input = quotaClassification(quote, []);
+	const health = { key: "healthcheck", category: "objects" as const };
+	expect(input).toEqual({
+		question: quote,
+		clauses: ["Verify healthcheck quota against configured limits", "show healthcheck inventory in namespace demo."],
+		choices: [[{ ...health, verifyLimits: true }], [{ ...health, inventoryNamespace: "demo" }]],
+	});
+	expect(classifyTenantQuotaResponse("[0,0]", input!)).toEqual({
+		query: {
+			requests: [
+				{ ...health, verifyLimits: true },
+				{ ...health, inventoryNamespace: "demo" },
+			],
+		},
+	});
+	expect(classifyTenantQuotaResponse("[0,1]", input!)).toHaveProperty("clarification");
 });
 
 test("projects ordered evidence and deduplicates reads without hiding conflict or pagination", async () => {
