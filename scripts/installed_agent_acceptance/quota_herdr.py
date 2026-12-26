@@ -676,6 +676,7 @@ def in_pane(root: pathlib.Path) -> None:
                 for event in fixture.events.requests
             ),
         )
+        pane.see("activated profile in the editor", "127:default")
         pane.submit("/context status")
         pane.see("context status", "F5 XC status", "Connected", "Saved profile")
         pane.keys("esc")
