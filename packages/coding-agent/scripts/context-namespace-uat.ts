@@ -2075,21 +2075,50 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 				await app.wait("collapsed clicked row", frame => !frame.includes("Fixture IP JSON"));
 
 				after = requests.length;
-				app.send("\x1b[108;4u", enter);
-				await app.wait(
-					"sidebar tables",
-					frame => frame.includes("Referenced by") && frame.includes("fixture-reader"),
-				);
-				const sidebar = view();
-				assert(/Field +[│|] +Value/.test(sidebar));
-				assert(sidebar.includes("CUSTOMER_EDGE"));
-				assert(sidebar.includes("region in (demo |") && sidebar.includes("test)"));
-				assert(sidebar.indexOf("Referenced by") < sidebar.indexOf("Metadata"));
-				assert(sidebar.includes("shared/fixture-ip"));
-				assert.equal(sidebar.split("shared/fixture-ip").length - 1, 1);
-				assert(!sidebar.includes("wrong-route"));
-				assert(!sidebar.includes("fixture-private-value"));
-				await captureView("tenant-overview-site-sidebar", 44, 52);
+				const modelStart = fixture.modelRequests.length;
+				const descriptionGate = Promise.withResolvers<void>();
+				options.virtualSiteDescriptionGate = descriptionGate.promise;
+				try {
+					app.send("\x1b[108;4u", enter);
+					await app.wait(
+						"sidebar tables",
+						frame => frame.includes("Referenced by") && frame.includes("fixture-reader"),
+					);
+					const sidebar = view();
+					assert(/Field +[│|] +Value/.test(sidebar));
+					assert(sidebar.includes("REGIONAL_EDGE"));
+					assert(sidebar.includes("region in (demo |") && sidebar.includes("test)"));
+					assert(sidebar.indexOf("Referenced by") < sidebar.indexOf("Metadata"));
+					assert(sidebar.includes("shared/fixture-ip"));
+					assert.equal(sidebar.split("shared/fixture-ip").length - 1, 1);
+					assert(!sidebar.includes("wrong-route"));
+					assert(!sidebar.includes("fixture-private-value"));
+					assert(
+						sidebar
+							.replace(/\s+/g, " ")
+							.includes("This virtual site selects F5 regional edge locations using configured labels."),
+					);
+					const request = await waitFor(
+						() => fixture.modelRequests.slice(modelStart).find(request => request.virtualSiteFacts),
+						"fast virtual-site description request",
+					);
+					assert.equal(request.model, "gpt-6-luna");
+					assert.deepEqual(request.virtualSiteFacts, {
+						siteType: "REGIONAL_EDGE",
+						regionalLocations: ["ves-io-toronto"],
+						hasOtherSelectors: true,
+					});
+					descriptionGate.resolve();
+					await app.wait("generated site description", frame =>
+						frame
+							.replace(/\s+/g, " ")
+							.includes("This virtual site selects F5 regional edge locations in Toronto."),
+					);
+					await captureView("tenant-overview-site-sidebar", 44, 52);
+				} finally {
+					descriptionGate.resolve();
+					options.virtualSiteDescriptionGate = undefined;
+				}
 				assert.equal(routeRequests(after, "bravo", virtualSitePath).length, 1);
 				app.send("\x18w");
 				await app.wait("↗ shared/fixture-site");

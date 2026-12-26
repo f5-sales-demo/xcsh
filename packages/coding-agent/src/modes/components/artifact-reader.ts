@@ -47,11 +47,13 @@ const desktopTypes =
 	/^(?:html?|svg|gif|hei[cf]|tiff?|bmp|avif|pdf|docx?|odt|rtf|xlsx?|ods|pptx?|odp|mp4|mov|webm|mkv|m4v|avi|mp3|wav|m4a|ogg|flac|aac)$/i;
 const revealTypes = /(?:\.(?:zip|tar|gz|tgz|7z|rar|exe|app|dmg|pkg|msi|msix|command)|\.tar\.xz)$/i;
 
+type PreviewLoader = (signal: AbortSignal, publish: (text: string) => void) => Promise<string>;
+
 type DocumentTarget =
 	| Exclude<ReaderDestination, { kind: "web" }>
 	| {
 			kind: "preview";
-			load(signal: AbortSignal): Promise<string>;
+			load: PreviewLoader;
 			controller: AbortController;
 			format: "text" | "markdown";
 	  };
@@ -264,12 +266,7 @@ export class ArtifactReader implements Focusable {
 		return true;
 	}
 
-	openPreview(
-		id: string,
-		label: string,
-		load: (signal: AbortSignal) => Promise<string>,
-		format: "text" | "markdown" = "text",
-	): void {
+	openPreview(id: string, label: string, load: PreviewLoader, format: "text" | "markdown" = "text"): void {
 		this.#sync();
 		const key = `preview:${id}`;
 		const existing = this.#tabs.find(tab => tab.key === key);
@@ -327,6 +324,15 @@ export class ArtifactReader implements Focusable {
 	async #load(tab: Tab): Promise<void> {
 		const scope = this.#scope!;
 		const generation = ++tab.generation;
+		const isCurrent = () => {
+			const now = this.#sync();
+			return (
+				scope.owner === now.owner &&
+				scope.id === now.id &&
+				tab.generation === generation &&
+				this.#tabs.includes(tab)
+			);
+		};
 		tab.loading = true;
 		let content: Content;
 		try {
@@ -334,7 +340,11 @@ export class ArtifactReader implements Focusable {
 			if (target.kind === "file") {
 				content = await readLocalDocument(target.path, target.range !== undefined);
 			} else if (target.kind === "preview") {
-				const text = await target.load(target.controller.signal);
+				const { signal } = target.controller;
+				const text = await target.load(signal, text => {
+					if (!signal.aborted && isCurrent())
+						this.#applyContent(tab, { kind: "text", text: safeDocumentText(text) });
+				});
 				if (target.controller.signal.aborted) return;
 				content = { kind: "text", text: safeDocumentText(text) };
 			} else {
@@ -356,15 +366,12 @@ export class ArtifactReader implements Focusable {
 							: safeDocumentText(String((error as Error).message ?? error)),
 			};
 		}
-		const now = this.#sync();
-		if (
-			scope.owner !== now.owner ||
-			scope.id !== now.id ||
-			tab.generation !== generation ||
-			!this.#tabs.includes(tab)
-		)
-			return;
+		if (!isCurrent()) return;
 		tab.loading = false;
+		this.#applyContent(tab, content);
+	}
+
+	#applyContent(tab: Tab, content: Content): void {
 		if (tab.content?.kind === "text" && content.kind === "text" && tab.content.text === content.text) return;
 		tab.image?.dispose();
 		tab.image = undefined;

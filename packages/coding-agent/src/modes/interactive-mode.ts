@@ -38,6 +38,7 @@ import { activateInteractiveStartupContext, validateInteractiveStartupContext } 
 import { type PublicIpInventory, TenantOverview } from "../services/tenant-overview";
 import { ADMIN_PUBLIC_IP_ROUTE } from "../services/tenant-overview-paths";
 import type { TenantContextSelection } from "../services/tenant-session";
+import { generateVirtualSiteDescription } from "../services/virtual-site-description";
 import { ContextService, type TokenValidationResult } from "../services/xcsh-context";
 import { XCSH_API_TOKEN, XCSH_API_URL } from "../services/xcsh-env";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
@@ -1381,7 +1382,12 @@ export class InteractiveMode implements InteractiveModeContext {
 								this.#artifactReader.openPreview(
 									label,
 									label,
-									signal => overview.readSite(site, inventory, signal),
+									(signal, publish) =>
+										overview.readSite(site, inventory, signal, {
+											publish,
+											generate: (facts, signal) =>
+												generateVirtualSiteDescription(this.session, facts, signal),
+										}),
 									"markdown",
 								);
 						},

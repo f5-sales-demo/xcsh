@@ -66,7 +66,14 @@ export function namespaceFixture(cert: string, key: string) {
 		credential: string;
 	}[] = [];
 	const failures: string[] = [];
-	const modelRequests: { method: string; path: string; model?: string; question?: string; context?: string }[] = [];
+	const modelRequests: {
+		method: string;
+		path: string;
+		model?: string;
+		question?: string;
+		context?: string;
+		virtualSiteFacts?: unknown;
+	}[] = [];
 	const options = {
 		startupTranscript: false,
 		consoleRouting: false,
@@ -82,6 +89,7 @@ export function namespaceFixture(cert: string, key: string) {
 		overviewMismatch: undefined as Route | undefined,
 		sparseIdmPolicy: false,
 		denyVirtualSite: false,
+		virtualSiteDescriptionGate: undefined as Promise<void> | undefined,
 		detailGate: undefined as { name: string; wait: Promise<void> } | undefined,
 		deniedNamespace: undefined as string | undefined,
 		mismatchedRoute: undefined as Route | undefined,
@@ -115,6 +123,20 @@ export function namespaceFixture(cert: string, key: string) {
 					};
 					modelRequests.push(modelRequest);
 					if (!availableModels.includes(model)) return new Response(null, { status: 400 });
+					const prompt = messages.find(message => message.role === "system")?.content;
+					if (typeof prompt === "string" && prompt.includes("Write exactly one plain sentence")) {
+						const input = messages.find(message => message.role === "user")?.content;
+						const facts = typeof input === "string" ? JSON.parse(input) : undefined;
+						modelRequest.virtualSiteFacts = facts;
+						if (tools?.length || messages.length !== 2)
+							failures.push("Unexpected virtual-site description request");
+						if (options.virtualSiteDescriptionGate) await options.virtualSiteDescriptionGate;
+						return modelResponse(
+							model,
+							{ role: "assistant", content: "This virtual site selects F5 regional edge locations in Toronto." },
+							"stop",
+						);
+					}
 					if (options.consoleRouting) {
 						const turn = messages.findLast(message => message.role === "user");
 						let candidates: unknown;
@@ -292,9 +314,9 @@ export function namespaceFixture(cert: string, key: string) {
 						metadata: { name: "fixture-site", namespace: "shared" },
 						system_metadata: { tenant: id, uid: "fixture-site-uid" },
 						spec: {
-							site_type: "CUSTOMER_EDGE",
+							site_type: "REGIONAL_EDGE",
 							description: "Fixture virtual site configuration",
-							site_selector: { expressions: ["region in (demo | test)"] },
+							site_selector: { expressions: ["region in (demo | test)", "ves.io/region in (ves-io-toronto)"] },
 							password: "fixture-private-value",
 						},
 						referring_objects: [

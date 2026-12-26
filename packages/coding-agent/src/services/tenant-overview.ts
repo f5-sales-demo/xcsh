@@ -10,6 +10,11 @@ import {
 import type { ContextExecutionSnapshot } from "./context-execution";
 import { type InventoryCard, isInventoryObjectName } from "./http-load-balancer-inventory";
 import { ADMIN_PUBLIC_IP_ROUTE, ADMIN_TENANT_OVERVIEW_ROUTE, LOGIN_OPTIONS_ROUTE } from "./tenant-overview-paths";
+import {
+	fallbackVirtualSiteDescription,
+	type VirtualSiteDescriptionFacts,
+	virtualSiteDescriptionFacts,
+} from "./virtual-site-description";
 import { XCSHApiClient } from "./xcsh-api-client";
 import { isManagedTenantId } from "./xcsh-delegated-access";
 import { deriveTenantFromUrl, XCSH_API_TOKEN, XCSH_API_URL } from "./xcsh-env";
@@ -441,7 +446,15 @@ export class TenantOverview {
 		);
 	}
 
-	async readSite(site: VirtualSiteReference, inventory: PublicIpInventory, signal: AbortSignal): Promise<string> {
+	async readSite(
+		site: VirtualSiteReference,
+		inventory: PublicIpInventory,
+		signal: AbortSignal,
+		description: {
+			publish(text: string): void;
+			generate(facts: VirtualSiteDescriptionFacts, signal: AbortSignal): Promise<string | undefined>;
+		},
+	): Promise<string> {
 		const bound = AbortSignal.any([this.signal, signal]);
 		try {
 			bound.throwIfAborted();
@@ -458,9 +471,10 @@ export class TenantOverview {
 				(site.uid && apiFields(object.system_metadata)?.uid !== site.uid)
 			)
 				return "Unavailable · the virtual site response did not match the requested configuration.";
+			const spec = apiFields(object.spec);
 			const fields: string[][] = [];
 			const metadataFields: string[][] = [];
-			configurationRows(safeJson(apiFields(object.spec), this.#secrets), "", fields);
+			configurationRows(safeJson(spec, this.#secrets), "", fields);
 			configurationRows(safeJson(metadata, this.#secrets), "", metadataFields);
 			const refs = referenceRows(object.referring_objects, site, tenantId, inventory, this.#secrets);
 			const sections = [
@@ -471,7 +485,15 @@ export class TenantOverview {
 				"Sources: virtual-site API and visible Public IP inventory.",
 			];
 			if (metadataFields.length) sections.push("## Metadata", markdownTable(["Field", "Value"], metadataFields));
-			return sections.join("\n\n");
+			const text = sections.join("\n\n");
+			const facts = virtualSiteDescriptionFacts(spec);
+			if (!facts || bound.aborted) return text;
+
+			const withDescription = (sentence: string) => ["## Description", sentence, text].join("\n\n");
+			const fallback = withDescription(fallbackVirtualSiteDescription(facts));
+			description.publish(fallback);
+			const sentence = await description.generate(facts, bound).catch(() => undefined);
+			return sentence && !bound.aborted ? withDescription(sentence) : fallback;
 		} catch {
 			return "Unavailable";
 		}
