@@ -51,7 +51,7 @@ import {
 	isUnchangedConsoleExecution,
 	runWithContextExecution,
 } from "../services/context-execution";
-import { healthCheckAnalysisContext, renderHealthCheckAnalysis } from "../services/health-check-analysis";
+import { prepareHealthCheckAnalysis, renderHealthCheckAnalysis } from "../services/health-check-analysis";
 import {
 	HEALTH_CHECK_CLASSIFIER_PROMPT,
 	mayClassifyHealthChecks,
@@ -5412,7 +5412,7 @@ export class AgentSession {
 			if (!utility) return "Choose a model family with /model, then reopen the Health Check to generate a summary.";
 			const { model, apiKey, project } = await this.authorizeFamilyRequest(utility);
 			current();
-			const context = healthCheckAnalysisContext(markdown);
+			const { context, hasDependencies } = prepareHealthCheckAnalysis(markdown);
 			const options = {
 				apiKey,
 				project,
@@ -5428,7 +5428,7 @@ export class AgentSession {
 			current();
 			if (response.stopReason !== "stop") return;
 			const output = response.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("");
-			return renderHealthCheckAnalysis(output, secrets);
+			return renderHealthCheckAnalysis(output, secrets, hasDependencies);
 		});
 	}
 

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "dde59dcee4edd4da108e806e6db50b49acda84aa",
+  "revision": "ff5b5224ac9a846c5384e66fdbdd434394a26eba",
   "fingerprint": "36bbc6718085c157a64e3805921f6abe37ecc7d619b7029ca386cda3798e40fe",
   "counts": {
     "total": 292,
@@ -18167,7 +18167,6 @@
         "packages/coding-agent/test/family-context-compaction.test.ts",
         "packages/coding-agent/test/google-vertex-runtime-options.test.ts",
         "packages/coding-agent/test/headless-bridge.test.ts",
-        "packages/coding-agent/test/health-check-analysis.test.ts",
         "packages/coding-agent/test/herdr-reporter.test.ts",
         "packages/coding-agent/test/herdr-terminal.test.ts",
         "packages/coding-agent/test/herdr/interaction-bridge.test.ts",
