@@ -25,7 +25,7 @@ const services: StatusGroup = {
 	regional: false,
 	members: [
 		{ id: "dns", name: "DNS", description: "DNS service", status: "operational", showcase: true },
-		{ id: "cdn", name: "CDN", description: "", status: "operational" },
+		{ id: "cdn", name: "CDN", description: "F5 Distributed Cloud CDN", status: "operational" },
 		{ id: "portal", name: "Portal", description: "", status: "operational" },
 		{ id: "logs", name: "Logs", description: "", status: "operational" },
 	],
@@ -205,6 +205,8 @@ test("mouse expands only the selected Cloudstatus group", async () => {
 		const details = (await snapshot()).join("\n");
 		expect(details).not.toContain("Public F5 services");
 		expect(details).toContain("DNS");
+		expect(details).toContain("CDN");
+		expect(details).not.toContain("F5 Distributed Cloud CDN");
 		expect(details).toContain("Scheduled Maintenance · None reported");
 	} finally {
 		ui.stop();

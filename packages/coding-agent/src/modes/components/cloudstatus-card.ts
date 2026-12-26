@@ -74,7 +74,8 @@ function words(value: string): string[] {
 
 function distinctDescription(component: StatusComponent): string {
 	const name = new Set(words(component.name));
-	return words(component.description).some(term => !name.has(term) && !descriptiveTerms.has(term))
+	const description = component.description.replace(/^\s*F5 Distributed Cloud\s+/i, "");
+	return words(description).some(term => !name.has(term) && !descriptiveTerms.has(term))
 		? safeToolText(component.description).replace(/\s+/g, " ").trim()
 		: "";
 }
