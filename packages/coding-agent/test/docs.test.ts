@@ -63,7 +63,7 @@ describe("documentation capability matrix", () => {
 
 	test("uses the follow-up locale over a language stated in the prior query", () => {
 		expect(requestedDocsLocale("Explain the Canada topology in English. locale:fr")).toBe("fr");
-		expect(requestedDocsLocale("Expliquez la topologie du Canada en français.")).toBe("fr");
+		expect(requestedDocsLocale("Canada en français.")).toBe("fr");
 		expect(requestedDocsLocale("Document the fields in constructor.")).toBeUndefined();
 	});
 
