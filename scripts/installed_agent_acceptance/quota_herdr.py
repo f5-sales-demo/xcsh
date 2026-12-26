@@ -64,7 +64,7 @@ class Pane:
         """Bind observations to the returned pane identifier."""
         self.pane = pane
         self.screen = ""
-        self.frames = {}
+        self.frames: dict[str, str] = {}
 
     def read(self) -> str:
         """Read the current viewport, stripping styling for text assertions."""
@@ -183,9 +183,9 @@ class Audit:
         self.fixture = fixture
         self.profile = profile
         self.project = project
-        self.checks = []
-        self.findings = []
-        self.layouts = {}
+        self.checks: list[str] = []
+        self.findings: list[str] = []
+        self.layouts: dict[str, str] = {}
 
     def expect(self, condition: object, label: str) -> None:
         """Collect a usability failure without skipping later reachable steps."""
@@ -389,7 +389,7 @@ class Audit:
         self.begin(prompt, fixture)
         start, providers = len(self.wire()), len(self.fixture.events.provider)
         pane.submit(prompt)
-        results = []
+        results: list[Json] = []
 
         def complete(_: str) -> bool:
             messages = quota.current_messages(self.profile, prompt)
@@ -826,6 +826,7 @@ def in_pane(root: pathlib.Path) -> None:
                 "frames": pane.frames,
             },
         )
+        raise
     else:
         write_json(
             root / "result.json",
