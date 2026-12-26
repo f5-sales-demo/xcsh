@@ -5409,7 +5409,7 @@ export class AgentSession {
 					throw new Error("The Health Check analysis scope changed.");
 			};
 			current();
-			if (!utility) return "Choose a model family with /model, then reopen the Health Check to generate analysis.";
+			if (!utility) return "Choose a model family with /model, then reopen the Health Check to generate a summary.";
 			const { model, apiKey, project } = await this.authorizeFamilyRequest(utility);
 			current();
 			const context = healthCheckAnalysisContext(markdown);
@@ -5428,7 +5428,7 @@ export class AgentSession {
 			current();
 			if (response.stopReason !== "stop") return;
 			const output = response.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("");
-			return renderHealthCheckAnalysis(output, secrets, modelSelector(model));
+			return renderHealthCheckAnalysis(output, secrets);
 		});
 	}
 

@@ -28,15 +28,11 @@ test("renders structured analysis as escaped text and omits empty sections", () 
 			findings: ["An example-test-credential [label](<remote>)", 123],
 		}),
 		secrets,
-		"demo-provider/fast",
 	);
-	expect(markdown).toContain("Utility model · demo-provider/fast");
 	expect(markdown).toContain("45 reported probes pass.");
 	expect(markdown).toContain("\\[Redacted\\]");
 	expect(markdown).toContain("\\[label\\]\\(\\<remote\\>\\)");
-	expect(markdown).not.toMatch(/example-test-credential|123/);
-	expect(renderHealthCheckAnalysis('{"summary":"Fixture","findings":[]}', secrets, "demo-provider/fast")).toBe(
-		"Fixture\n\nUtility model · demo-provider/fast",
-	);
-	expect(renderHealthCheckAnalysis("unstructured response", secrets, "demo-provider/fast")).toBeUndefined();
+	expect(markdown).not.toMatch(/Utility model|example-test-credential|123/);
+	expect(renderHealthCheckAnalysis('{"summary":"Fixture","findings":[]}', secrets)).toBe("Fixture");
+	expect(renderHealthCheckAnalysis("unstructured response", secrets)).toBeUndefined();
 });

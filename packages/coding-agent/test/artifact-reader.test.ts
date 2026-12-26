@@ -421,7 +421,7 @@ test("renders Local Status immediately in the health check resource tab", async 
 	expect(frame()).not.toMatch(/Show Local Status|Change site/);
 });
 
-test("adds AI analysis to the resource report, preserves the reading position, and cancels on close", async () => {
+test("adds a Summary to the resource report, preserves the reading position, and cancels on close", async () => {
 	const owner = {};
 	let pending = Promise.withResolvers<string>();
 	let analysisSignal: AbortSignal | undefined;
@@ -466,9 +466,9 @@ test("adds AI analysis to the resource report, preserves the reading position, a
 	await Bun.sleep(0);
 	expect(analysisSignal).toBeDefined();
 	const loading = frame();
-	expect(loading.split("\n")[0]).not.toContain("AI analysis");
-	expect(loading).toContain("AI analysis");
-	expect(loading).toContain("Generating analysis");
+	expect(loading.split("\n")[0]).not.toContain("Summary");
+	expect(loading).toContain("Summary");
+	expect(loading).toContain("Generating summary");
 	expect(loading).toContain("Validation Success");
 	reader.handleInput("\x1b[F");
 	const end = frame();
@@ -487,7 +487,7 @@ test("adds AI analysis to the resource report, preserves the reading position, a
 	await Bun.sleep(0);
 	pending.reject(new Error("Analysis failed"));
 	await Bun.sleep(0);
-	expect(frame()).toContain("Analysis is unavailable");
+	expect(frame()).toContain("Summary is unavailable");
 	expect(frame()).toContain("Validation Success");
 
 	reader.action("app.artifacts.close");

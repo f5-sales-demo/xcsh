@@ -436,9 +436,9 @@ export class ArtifactReader implements Focusable {
 		const withAnalysis = (analysis: string) => {
 			const heading = /^#{1,6} [^\n]+/.exec(evidence)?.[0] ?? "";
 			const details = evidence.slice(heading.length).replace(/^\n+/, "");
-			return [heading, `### AI analysis\n\n${safeDocumentText(analysis)}`, details].filter(Boolean).join("\n\n");
+			return [heading, `### Summary\n\n${safeDocumentText(analysis)}`, details].filter(Boolean).join("\n\n");
 		};
-		const text = analyze ? withAnalysis("Generating analysis…") : evidence;
+		const text = analyze ? withAnalysis("Generating summary…") : evidence;
 		tab.content = { kind: "text", text };
 		const consoleLinks = document?.consoleLinks;
 		tab.text = document
@@ -465,7 +465,7 @@ export class ArtifactReader implements Focusable {
 		tab.request = undefined;
 		this.#replaceResourceReport(
 			tab,
-			withAnalysis(analysis ?? "Analysis is unavailable. Close and reopen the resource to retry."),
+			withAnalysis(analysis ?? "Summary is unavailable. Close and reopen the resource to retry."),
 		);
 	}
 

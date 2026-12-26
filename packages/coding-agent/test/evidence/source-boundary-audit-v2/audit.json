@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "852217fc1f227033f7a021297b8b3e38f4bd6b9f",
-  "fingerprint": "5b2dfe9468a69a99ed7503ccc520d87b017dfd9b87f89b9c5263631c284c2070",
+  "revision": "dde59dcee4edd4da108e806e6db50b49acda84aa",
+  "fingerprint": "36bbc6718085c157a64e3805921f6abe37ecc7d619b7029ca386cda3798e40fe",
   "counts": {
     "total": 292,
     "components": 129,
@@ -4570,7 +4570,7 @@
       "kind": "component",
       "ownership": "caller-owned-draft",
       "domain": "core",
-      "sha256": "7893bfc66da17681c08b1bcb6df82549272056cf20b98ca942d1f130e4bbe6c9",
+      "sha256": "165e6351b4ebdfecbeee72c565bda08599bdd430bb61a140776a8b4bd5eafa2b",
       "exports": [
         "ArtifactReader",
         "resolveArtifactDesktop"
