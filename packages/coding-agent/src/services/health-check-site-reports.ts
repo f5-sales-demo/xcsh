@@ -186,5 +186,7 @@ export function healthChecksBySite(
 		listsSites,
 		countsByCheck,
 		failureReasonsByCheck,
+		reportingSites: sites.size,
+		partial: limited || rows.some(row => !row.site || row.checksPartial),
 	};
 }

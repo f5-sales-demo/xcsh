@@ -7,6 +7,8 @@ import { projectInventoryConfiguration } from "./inventory-configuration";
 import { nonDefaultInventoryValue } from "./inventory-resource-document";
 
 export const ORIGIN_POOL_COLLECTION_PATH = "/api/config/namespaces/{namespace}/origin_pools";
+// The MCAC object view is verified for both direct and managed support access.
+export const ORIGIN_POOL_OBJECT_ROUTE = "route-3b23ae11599a32886224";
 export const TCP_LOAD_BALANCER_COLLECTION_PATH = "/api/config/namespaces/{namespace}/tcp_loadbalancers";
 
 export type LoadBalancerKind = "http" | "tcp";

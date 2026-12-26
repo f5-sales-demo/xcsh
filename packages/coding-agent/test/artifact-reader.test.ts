@@ -423,11 +423,12 @@ test("renders Local Status immediately in the health check resource tab", async 
 
 test("adds a Summary to the resource report, preserves the reading position, and cancels on close", async () => {
 	const owner = {};
+	let resourceScope = "fixture";
 	let pending = Promise.withResolvers<string>();
 	let analysisSignal: AbortSignal | undefined;
 	const reader = new ArtifactReader({
 		scope: () => ({ owner, id: "fixture", cwd: tmpdir() }),
-		resourceScope: () => "fixture",
+		resourceScope: () => resourceScope,
 		supportsResource: () => true,
 		readArtifact: async () => undefined,
 		readResource: async () => ({
@@ -499,4 +500,15 @@ test("adds a Summary to the resource report, preserves the reading position, and
 	pending.resolve("Late analysis result");
 	await Bun.sleep(0);
 	expect(reader.available()).toBe(false);
+
+	pending = Promise.withResolvers<string>();
+	reader.openResource(target);
+	await Bun.sleep(0);
+	expect(analysisSignal?.aborted).toBe(false);
+	resourceScope = "next-context";
+	expect(reader.available()).toBe(false);
+	expect(analysisSignal?.aborted).toBe(true);
+	pending.resolve("Previous context analysis");
+	await Bun.sleep(0);
+	expect(frame()).not.toContain("Previous context analysis");
 });

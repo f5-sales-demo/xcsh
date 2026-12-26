@@ -52,11 +52,6 @@ import {
 	runWithContextExecution,
 } from "../services/context-execution";
 import {
-	type HealthCheckAnalysisEvidence,
-	prepareHealthCheckAnalysis,
-	renderHealthCheckAnalysis,
-} from "../services/health-check-analysis";
-import {
 	HEALTH_CHECK_CLASSIFIER_PROMPT,
 	mayClassifyHealthChecks,
 	prepareClassifiedHealthCheck,
@@ -78,6 +73,7 @@ import {
 	isInventoryObjectName,
 	readHttpLoadBalancerInventory,
 } from "../services/http-load-balancer-inventory";
+import type { InventoryAnalysis } from "../services/inventory-analysis";
 import { hasInventoryResourceReader, readInventoryResourceDocument } from "../services/inventory-resource-read";
 import {
 	mayClassifyOriginPools,
@@ -5388,16 +5384,13 @@ export class AgentSession {
 			{
 				console: consoleContext(execution),
 				siteSummary: true,
-				analyzeHealthCheck: (markdown, evidence, analysisSignal) =>
-					this.#analyzeHealthCheck(markdown, evidence, secrets, checkCurrent, analysisSignal),
+				analyze: (analysis, analysisSignal) => this.#analyzeInventory(analysis, checkCurrent, analysisSignal),
 			},
 		);
 	}
 
-	async #analyzeHealthCheck(
-		markdown: string,
-		evidence: HealthCheckAnalysisEvidence,
-		secrets: readonly string[],
+	async #analyzeInventory(
+		analysis: InventoryAnalysis,
 		checkCurrent: () => void,
 		signal: AbortSignal,
 	): Promise<string | undefined> {
@@ -5411,13 +5404,18 @@ export class AgentSession {
 				cancellation.throwIfAborted();
 				checkCurrent();
 				if (this.sessionId !== sessionId || this.#activeModelFamily() !== family)
-					throw new Error("The Health Check analysis scope changed.");
+					throw new Error("The inventory analysis scope changed.");
 			};
 			current();
-			if (!utility) return "Choose a model family with /model, then reopen the Health Check to generate a summary.";
+			if (!utility)
+				return (
+					"Choose a model family with /model, then reopen the " +
+					analysis.resourceLabel +
+					" to generate a summary."
+				);
 			const { model, apiKey, project } = await this.authorizeFamilyRequest(utility);
 			current();
-			const context = prepareHealthCheckAnalysis(markdown, evidence);
+			const context = analysis.prepare();
 			const options = {
 				apiKey,
 				project,
@@ -5427,13 +5425,13 @@ export class AgentSession {
 				reasoning: toReasoningEffort(resolveThinkingLevelForModel(model, ThinkingLevel.Low)),
 			};
 			if (!requestFits(context, model, options))
-				return "The full Health Check report exceeds the utility model’s input capacity.";
+				return "The full " + analysis.resourceLabel + " report exceeds the utility model’s input capacity.";
 			const stream = await this.agent.streamFn(model, context, options);
 			const response = await stream.result();
 			current();
 			if (response.stopReason !== "stop") return;
 			const output = response.content.flatMap(part => (part.type === "text" ? [part.text] : [])).join("");
-			return renderHealthCheckAnalysis(output, secrets, evidence);
+			return analysis.render(output);
 		});
 	}
 

@@ -2,7 +2,11 @@ import type { ConsoleInventoryRoute } from "../internal-urls/console-inventory-t
 import type { ConsoleContext } from "../internal-urls/console-links";
 import type { InventoryResourceDocument } from "../modes/components/artifact-destination";
 import { type InventorySubject, namedInventoryItem } from "./console-inventory";
-import type { HealthCheckAnalysisEvidence } from "./health-check-analysis";
+import {
+	type HealthCheckAnalysisEvidence,
+	prepareHealthCheckAnalysis,
+	renderHealthCheckAnalysis,
+} from "./health-check-analysis";
 import {
 	ENDPOINT_HEALTH_CHECK_ROUTE,
 	HEALTH_CHECK_COLLECTION_PATH,
@@ -16,6 +20,7 @@ import {
 import { readHealthCheckSiteSummary } from "./health-check-inventory-status";
 import { readHealthCheckLocalStatus, readReportingSiteLocalStatus } from "./health-check-local-status";
 import { readHealthCheckUsage } from "./health-check-usage";
+import type { AnalyzeInventory } from "./inventory-analysis";
 import { renderInventoryDependencies } from "./inventory-dependency-presentation";
 import { readInventoryDependencyChain } from "./inventory-resource-dependencies";
 import { inventoryResourceDocument, inventoryValuesTable, joinInventorySections } from "./inventory-resource-document";
@@ -39,18 +44,14 @@ export async function readInventoryResourceDocument(
 		console,
 		site,
 		siteSummary = false,
-		analyzeHealthCheck,
+		analyze,
 		title = scope.namespace + "/" + name,
 	}: {
 		console?: ConsoleContext;
 		site?: string;
 		title?: string;
 		siteSummary?: boolean;
-		analyzeHealthCheck?: (
-			markdown: string,
-			evidence: HealthCheckAnalysisEvidence,
-			signal: AbortSignal,
-		) => Promise<string | undefined>;
+		analyze?: AnalyzeInventory;
 	} = {},
 ): Promise<InventoryResourceDocument | undefined> {
 	if (route.reader?.kind !== "collection") return;
@@ -65,6 +66,7 @@ export async function readInventoryResourceDocument(
 			signal,
 			row.get("port") ?? undefined,
 			console,
+			analyze,
 		);
 	if (path !== HEALTH_CHECK_COLLECTION_PATH) return;
 	const { text, link, consoleLinks } = inventoryResourceDocument(scope.secrets ?? [], console);
@@ -165,20 +167,26 @@ export async function readInventoryResourceDocument(
 	return {
 		markdown,
 		consoleLinks,
-		...(analyzeHealthCheck && {
-			analyze: (signal: AbortSignal) =>
-				analyzeHealthCheck(
-					markdown,
+		...(analyze && {
+			analyze: (signal: AbortSignal) => {
+				const evidence: HealthCheckAnalysisEvidence = {
+					dependencies: usedBy?.evidence,
+					probeReports: siteReport.summary?.probeReports,
+					probeSettings: Object.fromEntries(configurationFields.filter(([, value]) => Boolean(value))) as Record<
+						string,
+						string
+					>,
+					localStatusSites: siteReport.local.coverage,
+				};
+				return analyze(
 					{
-						dependencies: usedBy?.evidence,
-						probeReports: siteReport.summary?.probeReports,
-						probeSettings: Object.fromEntries(
-							configurationFields.filter(([, value]) => Boolean(value)),
-						) as Record<string, string>,
-						localStatusSites: siteReport.local.coverage,
+						resourceLabel: "Health Check",
+						prepare: () => prepareHealthCheckAnalysis(markdown, evidence),
+						render: output => renderHealthCheckAnalysis(output, scope.secrets ?? [], evidence),
 					},
 					signal,
-				),
+				);
+			},
 		}),
 	};
 }

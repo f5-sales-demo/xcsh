@@ -35,6 +35,7 @@ export interface InventoryDependencyEvidence {
 	partial: boolean;
 	resourceCounts: Record<string, number>;
 	singleOriginPool?: string;
+	resourceNames?: Record<string, string[]>;
 	policyAttachments: { loadBalancer: string; policy: string; attachment: InventoryDependencyPolicy["attachment"] }[];
 	subsetSelections: { loadBalancer: string; pool: string; labels: string[] }[];
 }
@@ -59,6 +60,7 @@ export function renderInventoryDependencies(
 	incomplete: boolean,
 	{ link, text }: ResourceDocument,
 	policies: readonly InventoryDependencyPolicy[],
+	includeNames = false,
 ) {
 	const resourceName = (resource: InventoryDependencyResource) =>
 		resource.namespace === namespace ? resource.name : resource.namespace + "/" + resource.name;
@@ -67,23 +69,33 @@ export function renderInventoryDependencies(
 			resourceName(resource),
 			"/api/config/namespaces/" + resource.namespace + "/" + kind + "/" + resource.name,
 			resource.item,
+			undefined,
+			kind === "tcp_loadbalancers" || kind === "service_policys",
 		);
 
 	const rows: string[][] = [];
 	const evidence: InventoryDependencyEvidence = {
 		partial: incomplete,
 		resourceCounts: {},
+		...(includeNames && { resourceNames: {} }),
 		policyAttachments: [],
 		subsetSelections: [],
 	};
 	for (const kind of Object.keys(kinds) as InventoryDependencyKind[]) {
-		const visible = resources[kind]?.filter(resource => showResource(kind, resource));
+		const visible = [
+			...new Map(
+				resources[kind]
+					?.filter(resource => showResource(kind, resource))
+					.map(resource => [JSON.stringify([resource.namespace, resource.name]), resource]),
+			).values(),
+		];
 		if (!visible?.length) continue;
 		evidence.resourceCounts[kinds[kind].label] = visible.length;
 		if (kind === "origin_pools" && visible.length === 1) evidence.singleOriginPool = text(resourceName(visible[0]!));
-		const names = visible
-			.sort((a, b) => a.namespace.localeCompare(b.namespace, "en") || a.name.localeCompare(b.name, "en"))
-			.map(resource => resourceLink(kind, resource));
+		visible.sort((a, b) => a.namespace.localeCompare(b.namespace, "en") || a.name.localeCompare(b.name, "en"));
+		if (evidence.resourceNames)
+			evidence.resourceNames[kinds[kind].label] = visible.flatMap(resource => text(resourceName(resource)) ?? []);
+		const names = visible.map(resource => resourceLink(kind, resource));
 		rows.push([kinds[kind].label, names.join(", ")]);
 	}
 	const selections = new Map<string, InventoryDependencySubset>();

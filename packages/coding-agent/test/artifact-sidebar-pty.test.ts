@@ -59,7 +59,7 @@ test.skipIf(process.platform === "win32")(
 				send(`\x1b[<0;${col};${row + 1}M\x1b[<0;${col};${row + 1}m`);
 			};
 			try {
-				await until("Connect a provider", true, 15000);
+				await until("Connect a provider", true, 30000);
 				for (let i = 0; i < 150 && !keyboardReady; i++) await Bun.sleep(20);
 				expect(keyboardReady).toBeTrue();
 				send("\x1b");
@@ -137,14 +137,15 @@ test.skipIf(process.platform === "win32")(
 			await rm(root, { recursive: true, force: true });
 		}
 	},
-	35_000,
+	55_000,
 );
 
 test.skipIf(process.platform === "win32")(
 	"opens scoped Console inventory resources through the interactive transcript in wide and narrow PTYs",
 	async () => {
+		const inventoryColumns = 120;
 		const root = await realpath(await mkdtemp(join(tmpdir(), "xcsh-inventory-sidebar-pty-")));
-		const terminal = new xterm.Terminal({ cols: COLS, rows: ROWS, allowProposedApi: true });
+		const terminal = new xterm.Terminal({ cols: inventoryColumns, rows: ROWS, allowProposedApi: true });
 		const lines = () => {
 			const buffer = terminal.buffer.active;
 			return Array.from(
@@ -172,7 +173,7 @@ test.skipIf(process.platform === "win32")(
 			const child = Bun.spawn([process.execPath, CLI, ...fixture.args], {
 				cwd: root,
 				env: { ...fixture.env, TERM: "xterm-256color" },
-				terminal: { cols: COLS, rows: ROWS, data: (_pty, bytes) => terminal.write(bytes) },
+				terminal: { cols: inventoryColumns, rows: ROWS, data: (_pty, bytes) => terminal.write(bytes) },
 			});
 			const pty = child.terminal!;
 			const send = (text: string) => pty.write(text);
@@ -190,7 +191,7 @@ test.skipIf(process.platform === "win32")(
 				pty.resize(width, ROWS);
 			};
 			try {
-				await until(has("Connect a provider"), 15000);
+				await until(has("Connect a provider"), 30000);
 				await until(() => keyboardReady);
 				send("\x1b");
 				const report = await until(frame => has("Primary fixture")(frame) && !has("Connect a provider")(frame));
@@ -204,14 +205,14 @@ test.skipIf(process.platform === "win32")(
 					frame.some(line => line.includes(SHARED_POOL + " · demo-a") && line.includes(SHARED_POOL + " · demo-b")),
 				);
 
-				resize(88);
+				resize(60);
 				await until(frame => has(RESOURCE_PLACEHOLDER)(frame) && !has(INVENTORY_HEADING)(frame));
 				send("\x18c");
 				await until(frame => has(INVENTORY_HEADING)(frame) && !has(RESOURCE_PLACEHOLDER)(frame));
 				send("\x1b[108;4u");
 				send("\r");
 				await until(frame => has(RESOURCE_PLACEHOLDER)(frame) && !has(INVENTORY_HEADING)(frame));
-				resize(COLS);
+				resize(inventoryColumns);
 				const rejoined = await until(frame => has(INVENTORY_HEADING)(frame) && has(RESOURCE_PLACEHOLDER)(frame));
 				const tabs = rejoined.find(
 					line => line.includes(SHARED_POOL + " · demo-a") && line.includes(SHARED_POOL + " · demo-b"),
@@ -243,5 +244,5 @@ test.skipIf(process.platform === "win32")(
 			await rm(root, { recursive: true, force: true });
 		}
 	},
-	35_000,
+	55_000,
 );

@@ -24,6 +24,7 @@ import { consoleInventoryIntent } from "../src/services/console-inventory-intent
 import { readConsoleInventoryRoute, readInventoryAcrossNamespaces } from "../src/services/console-inventory-read";
 import { captureNextContextExecution } from "../src/services/context-execution";
 import { HEALTH_CHECK_DEFAULT_ROUTE } from "../src/services/health-check-inventory";
+import { inventoryReportText } from "../src/services/inventory-analysis";
 import { readInventoryResourceDocument } from "../src/services/inventory-resource-read";
 import { XCSHApiClient } from "../src/services/xcsh-api-client";
 import { iamCollections, iamListPath } from "../src/services/xcsh-iam-paths";
@@ -67,6 +68,21 @@ it("routes the opening Origin Pools prompts to the selected namespace and tenant
 	expect(consoleInventoryIntent("Show me me all the origin pools")).toMatchObject({
 		kind: "origin-pool",
 		query: { routeId: origin.id, namespaceScope: "all" },
+	});
+});
+
+it.each(["name", "the name"])("reads Origin Pool and polite Health Check filters with %s", subject => {
+	expect(consoleInventoryIntent(`Show origin pools where ${subject} contains sample in namespace demo`)).toMatchObject(
+		{
+			kind: "origin-pool",
+			query: { namespace: "demo", namespaceScope: "explicit", filters: { name: "sample" } },
+		},
+	);
+	expect(
+		consoleInventoryIntent(`Could you retrieve health checks where ${subject} contains ready in namespace demo?`),
+	).toMatchObject({
+		kind: "query",
+		query: { namespace: "demo", namespaceScope: "explicit", filters: { name: "ready" } },
 	});
 });
 
@@ -474,9 +490,16 @@ it("renders configured dependencies and retains probe evidence from generated ob
 		{
 			siteSummary: true,
 			console: { mode: "direct", base: "https://example-corp.console.ves.volterra.io" },
-			analyzeHealthCheck: async (report, evidence) => {
-				expect(report).toBe(doc?.markdown ?? "");
-				analysisEvidence = evidence;
+			analyze: async analysis => {
+				const input = analysis.prepare().messages[0];
+				expect(analysis.resourceLabel).toBe("Health Check");
+				expect(input?.role).toBe("user");
+				if (input?.role !== "user" || typeof input.content !== "string") throw new Error("Expected user input");
+				const { report, evidence } = JSON.parse(input.content);
+				expect(report).toBe(inventoryReportText(doc?.markdown ?? ""));
+				const { probeResultText, usedByText, localStatusText, ...structured } = evidence;
+				expect([probeResultText, usedByText, localStatusText].every(Boolean)).toBeTrue();
+				analysisEvidence = structured;
 				return "Fixture summary";
 			},
 		},
@@ -484,7 +507,6 @@ it("renders configured dependencies and retains probe evidence from generated ob
 	expect(await doc?.analyze?.(signal)).toBe("Fixture summary");
 	expect(analysisEvidence).toEqual({
 		dependencies: {
-			partial: false,
 			resourceCounts: {
 				"Origin Pools": 2,
 				"HTTP Load Balancers": 4,
@@ -503,7 +525,6 @@ it("renders configured dependencies and retains probe evidence from generated ob
 			],
 		},
 		probeReports: {
-			partial: false,
 			siteCounts: { failing: 1, passing: 2 },
 			failureReasons: ["Health check timed out"],
 		},
@@ -530,7 +551,7 @@ it("renders configured dependencies and retains probe evidence from generated ob
 	expect(doc?.markdown).toContain("tcp-frontend");
 	expect(doc?.markdown).toContain("| Routes | ves-io-configured-route |");
 	expect(doc?.markdown).toContain("| Virtual Hosts | application-host |");
-	expect(doc?.markdown).toContain("| Service Policies | edge-policy |");
+	expect(inventoryReportText(doc?.markdown ?? "")).toContain("| Service Policies | edge-policy |");
 	expect(doc?.markdown).toContain("| Origin Server Subsets |");
 	expect(doc?.markdown?.match(/region=west, tier=blue/g)).toHaveLength(1);
 	expect(doc?.markdown?.match(/tier=green/g)).toHaveLength(1);
@@ -1283,7 +1304,7 @@ it("uses the shared JSON disclosure for Health Checks and other schema-backed co
 	}
 });
 
-it("expands Origin Pool JSON across the table directly beneath its row", async () => {
+it.each([60, 120])("expands and collapses inline Origin Pool JSON at %i columns", async width => {
 	await initTheme();
 	const query = { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name", "description"], customColumns: true };
 	const result = readConsoleCollection(
@@ -1352,7 +1373,8 @@ it("expands Origin Pool JSON across the table directly beneath its row", async (
 			tenant: "example-corp",
 		}),
 	);
-	const renderFrame = (height = 40) => viewport.paint(viewport.project(viewport.render(100), height), 0, 100, height);
+	const renderFrame = (height = 40) =>
+		viewport.paint(viewport.project(viewport.render(width), height), 0, width, height);
 	const render = (height = 40) => renderFrame(height).map(Bun.stripANSI);
 	const click = (lines: string[], marker: string) => {
 		const row = lines.findIndex(line => line.includes(marker + " a-overridden"));

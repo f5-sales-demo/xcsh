@@ -25,6 +25,9 @@ import {
 	siteReportLimit,
 } from "./health-check-site-reports";
 import { isInventoryObjectName } from "./http-load-balancer-inventory";
+import type { AnalyzeInventory } from "./inventory-analysis";
+import { renderInventoryDependencies } from "./inventory-dependency-presentation";
+import { readInventoryDependencyChain, readInventoryDependencyNamespaces } from "./inventory-resource-dependencies";
 import {
 	type InventoryDocumentText,
 	inventoryResourceDocument,
@@ -33,13 +36,27 @@ import {
 	type InventoryValueRows as ValueRows,
 	inventoryValuesTable as valuesTable,
 } from "./inventory-resource-document";
-import { ORIGIN_POOL_COLLECTION_PATH } from "./origin-pool-inventory";
+import {
+	type OriginPoolAnalysisEvidence,
+	type OriginPoolConditionEvidence,
+	type OriginPoolEndpointEvidence,
+	prepareOriginPoolAnalysis,
+	renderOriginPoolAnalysis,
+} from "./origin-pool-analysis";
+import { ORIGIN_POOL_COLLECTION_PATH, ORIGIN_POOL_OBJECT_ROUTE, originPoolSettings } from "./origin-pool-inventory";
 import type { XCSHApiClient } from "./xcsh-api-client";
 import { isNamespaceName } from "./xcsh-namespace";
 
 type Client = Pick<
 	XCSHApiClient,
-	"readOriginPoolInventoryObject" | "readOriginPoolChildCollection" | "readGuidanceObject"
+	| "readOriginPoolInventoryObject"
+	| "readOriginPoolChildCollection"
+	| "readGuidanceObject"
+	| "readNamespaceInventory"
+	| "readConsoleInventory"
+	| "readHttpLoadBalancerInventory"
+	| "readActiveInventoryServicePolicies"
+	| "readInventoryServicePolicy"
 >;
 type Kind = "endpoints" | "clusters";
 type Child = { kind: Kind; name: string; uid: string };
@@ -49,7 +66,7 @@ type Fields = Record<string, unknown>;
 const childKinds = ["endpoints", "clusters"] as const;
 const childLimit = 32;
 const readConcurrency = 4;
-const kindLabel = { endpoints: "Endpoint", clusters: "Cluster" };
+const kindLabel = { endpoints: "Endpoint", clusters: "Cluster" } as const;
 
 const identifier = (value: unknown): value is string =>
 	typeof value === "string" && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(value);
@@ -64,8 +81,13 @@ const owns = (value: unknown, pool: Pool) => {
 };
 
 type Value = string | undefined;
-type Detail = { spec: Fields; status: unknown; label: string };
-type ReportedStatus = { fields: ValueRows; diagnostics: string };
+type Detail = { item: Fields; spec: Fields; status: unknown; label: string };
+type ReportedStatus = {
+	fields: ValueRows;
+	diagnostics: string;
+	conditions?: string[];
+	evidence?: Pick<OriginPoolEndpointEvidence, "reportingSites" | "partial" | "probes">;
+};
 
 export async function readOriginPoolChildren(
 	client: Client,
@@ -76,6 +98,7 @@ export async function readOriginPoolChildren(
 	signal: AbortSignal,
 	inventoryPort?: string,
 	console?: ConsoleContext,
+	analyze?: AnalyzeInventory,
 ): Promise<InventoryResourceDocument> {
 	const available = () => {
 		checkCurrent();
@@ -87,6 +110,8 @@ export async function readOriginPoolChildren(
 		consoleLinks,
 	} = inventoryResourceDocument(subject.secrets ?? [], console);
 	const scope = { ...subject, namespace };
+	const title = namespace + "/" + name;
+	const objectPath = ORIGIN_POOL_COLLECTION_PATH.replace("{namespace}", namespace) + "/" + name;
 	available();
 	const response = await client.readOriginPoolInventoryObject("pool", namespace, name, signal);
 	available();
@@ -99,41 +124,44 @@ export async function readOriginPoolChildren(
 		selected.metadata?.namespace !== namespace ||
 		!identifier(uid)
 	)
-		return { markdown: "## Child objects\n\nThe origin pool could not be verified in this namespace." };
+		return { markdown: join(["## " + readText(title), "The origin pool could not be verified in this namespace."]) };
 	const pool: Pool = { name, namespace, uid };
-	const lists = await Promise.allSettled(
-		childKinds.map(async kind => {
-			const read = await client.readOriginPoolChildCollection(kind, namespace, undefined, signal);
-			const { verified, incomplete } = scopedInventoryCollection(read, scope, signal, value => {
-				const item = apiFields(value);
-				if (!item) return true;
-				const metadata = apiFields(item.system_metadata);
-				const rawOwner = item.owner_view ?? metadata?.owner_view;
-				const owner = apiFields(rawOwner);
-				if (!owner) return rawOwner != null;
-				return (
-					owner.kind === "origin_pool" &&
-					(owner.uid === pool.uid || (owner.name === pool.name && owner.namespace === pool.namespace))
-				);
-			});
-			const children: Child[] = [];
-			let partial = incomplete;
-			for (const { item, name: childName, systemMetadata } of verified) {
-				const owner = item.owner_view ?? systemMetadata?.owner_view;
-				if (!owns(owner, pool)) {
-					partial = true;
-					continue;
+	const [dependencyScope, lists] = await Promise.all([
+		readInventoryDependencyNamespaces(client, scope, () => [], checkCurrent, signal),
+		Promise.allSettled(
+			childKinds.map(async kind => {
+				const read = await client.readOriginPoolChildCollection(kind, namespace, undefined, signal);
+				const { verified, incomplete } = scopedInventoryCollection(read, scope, signal, value => {
+					const item = apiFields(value);
+					if (!item) return true;
+					const metadata = apiFields(item.system_metadata);
+					const rawOwner = item.owner_view ?? metadata?.owner_view;
+					const owner = apiFields(rawOwner);
+					if (!owner) return rawOwner != null;
+					return (
+						owner.kind === "origin_pool" &&
+						(owner.uid === pool.uid || (owner.name === pool.name && owner.namespace === pool.namespace))
+					);
+				});
+				const children: Child[] = [];
+				let partial = incomplete;
+				for (const { item, name: childName, systemMetadata } of verified) {
+					const owner = item.owner_view ?? systemMetadata?.owner_view;
+					if (!owns(owner, pool)) {
+						partial = true;
+						continue;
+					}
+					const childUid = item.uid ?? systemMetadata?.uid;
+					if (!isInventoryObjectName(childName) || !identifier(childUid) || children.length >= childLimit) {
+						partial = true;
+						continue;
+					}
+					children.push({ kind, name: childName, uid: childUid });
 				}
-				const childUid = item.uid ?? systemMetadata?.uid;
-				if (!isInventoryObjectName(childName) || !identifier(childUid) || children.length >= childLimit) {
-					partial = true;
-					continue;
-				}
-				children.push({ kind, name: childName, uid: childUid });
-			}
-			return { children: children.sort((a, b) => a.name.localeCompare(b.name)), partial };
-		}),
-	);
+				return { children: children.sort((a, b) => a.name.localeCompare(b.name)), partial };
+			}),
+		),
+	]);
 	available();
 	const siblings = lists.flatMap(list => (list.status === "fulfilled" ? list.value.children : []));
 	const details = new Map<Child, Detail>();
@@ -161,6 +189,7 @@ export async function readOriginPoolChildren(
 					spec
 				)
 					details.set(child, {
+						item: object.item,
 						spec,
 						status: object.item.status,
 						label: resourceLabel(
@@ -208,66 +237,146 @@ export async function readOriginPoolChildren(
 		settings.set(key, next);
 		return next;
 	};
-	const sections = await Promise.all(
-		lists.map(async (list, index) => {
-			const kind = childKinds[index]!;
-			const title = `${kindLabel[kind]}s`;
-			const heading = `### ${title}`;
-			if (list.status === "rejected") return join([heading, "XC could not read this collection."]);
-			const { children, partial } = list.value;
-			if (!children.length && !partial) return "";
-			const documents = await Promise.all(
-				children.map(async child => {
-					const detail = details.get(child);
-					const name = detail?.label ?? readText(child.name);
-					if (!detail)
+	const coverage = (kind: Kind) => {
+		const list = lists[childKinds.indexOf(kind)]!;
+		const children = list.status === "fulfilled" ? list.value.children : [];
+		return {
+			verified: children.flatMap(child => (details.has(child) ? (readText(child.name) ?? []) : [])),
+			partial: list.status === "rejected" || list.value.partial || children.some(child => !details.has(child)),
+		};
+	};
+	const children = { endpoints: coverage("endpoints"), clusters: coverage("clusters") };
+	const [dependencies, sections] = await Promise.all([
+		readInventoryDependencyChain(
+			client,
+			scope,
+			{
+				origin_pools: [{ namespace, name, item: selected.item }],
+				clusters: [...details].flatMap(([child, detail]) =>
+					child.kind === "clusters" ? [{ namespace, name: child.name, item: detail.item }] : [],
+				),
+			},
+			dependencyScope.namespaces,
+			checkCurrent,
+			signal,
+		),
+		Promise.all(
+			lists.map(async (list, index) => {
+				const kind = childKinds[index]!;
+				const title = `${kindLabel[kind]}s`;
+				const heading = `### ${title}`;
+				if (list.status === "rejected")
+					return {
+						markdown: join([heading, "XC could not read this collection."]),
+						endpoints: [],
+						conditions: [],
+					};
+				const { children, partial } = list.value;
+				if (!children.length && !partial) return { markdown: "", endpoints: [], conditions: [] };
+				const documents = await Promise.all(
+					children.map(async child => {
+						const detail = details.get(child);
+						const name = detail?.label ?? readText(child.name);
+						if (!detail)
+							return {
+								name,
+								markdown: valuesTable([
+									["Name", name],
+									["Details", "XC could not verify the current child identity."],
+								]),
+							};
+						const status = await reportedStatus(
+							kind,
+							detail,
+							readText,
+							scope,
+							configuredChecks.get(child),
+							loadSettings,
+						);
+						const configuration =
+							kind === "endpoints" ? endpointSettings(detail.spec, readText, inventoryPort) : [];
+						const fields = [...configuration, ...(status?.fields ?? [])];
+						const diagnostics = status?.diagnostics ?? "";
+						const childName = readText(child.name);
+						const condition: OriginPoolConditionEvidence | undefined =
+							childName && status?.conditions?.length
+								? { kind: kindLabel[kind], name: childName, reports: status.conditions }
+								: undefined;
+						const endpointName = kind === "endpoints" && childName;
+						const endpoint: OriginPoolEndpointEvidence | undefined = endpointName
+							? {
+									name: endpointName,
+									configuration: endpointSettings(detail.spec, readText),
+									reportingSites: 0,
+									partial: false,
+									probes: [],
+									...status?.evidence,
+								}
+							: undefined;
 						return {
 							name,
-							markdown: valuesTable([
-								["Name", name],
-								["Details", "XC could not verify the current child identity."],
-							]),
+							endpoint,
+							condition,
+							markdown:
+								fields.some(([, value]) => value) || diagnostics
+									? join([valuesTable([["Name", name], ...fields]), diagnostics])
+									: "",
 						};
-					const status = await reportedStatus(
-						kind,
-						detail,
-						readText,
-						scope,
-						configuredChecks.get(child),
-						loadSettings,
-					);
-					const configuration = kind === "endpoints" ? endpointSettings(detail.spec, readText, inventoryPort) : [];
-					const fields = [...configuration, ...(status?.fields ?? [])];
-					const diagnostics = status?.diagnostics ?? "";
-					return {
-						name,
-						markdown:
-							fields.some(([, value]) => value) || diagnostics
-								? join([valuesTable([["Name", name], ...fields]), diagnostics])
-								: "",
-					};
-				}),
-			);
-			const reports = documents.map(document => document.markdown).filter(Boolean);
-			const names = documents.filter(document => !document.markdown).map(document => [document.name]);
-			const namesTable = names.length ? table([reports.length ? "Name" : title], names) : "";
-			return join([
-				reports.length || !namesTable ? heading : "",
-				...reports,
-				namesTable,
-				partial ? "Partial coverage. Some child objects could not be verified or exceeded the display limit." : "",
-			]);
-		}),
-	);
+					}),
+				);
+				const reports = documents.map(document => document.markdown).filter(Boolean);
+				const names = documents.filter(document => !document.markdown).map(document => [document.name]);
+				const namesTable = names.length ? table([reports.length ? "Name" : title], names) : "";
+				return {
+					markdown: join([
+						reports.length || !namesTable ? heading : "",
+						...reports,
+						namesTable,
+						partial
+							? "Partial coverage. Some child objects could not be verified or exceeded the display limit."
+							: "",
+					]),
+					endpoints: documents.flatMap(document => document.endpoint ?? []),
+					conditions: documents.flatMap(document => document.condition ?? []),
+				};
+			}),
+		),
+	]);
 	available();
-	const heading = resourceLabel(
-		`Child objects · ${namespace}`,
-		`${ORIGIN_POOL_COLLECTION_PATH.replace("{namespace}", namespace)}/${name}`,
-		response.body,
+	const usedBy = renderInventoryDependencies(
+		namespace,
+		dependencies.resources,
+		dependencies.subsets,
+		dependencyScope.incomplete || children.clusters.partial || dependencies.incomplete,
+		{ text: readText, link: resourceLabel },
+		dependencies.policyAttachments,
+		true,
 	);
+	const heading = resourceLabel(title, objectPath, response.body, ORIGIN_POOL_OBJECT_ROUTE);
+	const markdown = join(["## " + heading, usedBy.markdown, ...sections.map(section => section.markdown)]);
 	return {
-		markdown: join([`## ${heading}`, ...sections]),
+		markdown,
 		consoleLinks,
+		...(analyze && {
+			analyze: (signal: AbortSignal) => {
+				const evidence: OriginPoolAnalysisEvidence = {
+					pool: readText(title) ?? "",
+					configuration: originPoolSettings(apiFields(selected.item.spec)),
+					dependencies: usedBy.evidence,
+					children,
+					endpoints: sections.flatMap(section => section.endpoints),
+					conditions: sections.flatMap(section => section.conditions),
+				};
+				return analyze(
+					{
+						resourceLabel: "Origin Pool",
+						prepare: () => prepareOriginPoolAnalysis(markdown, evidence),
+						render: output => renderOriginPoolAnalysis(output, evidence, subject.secrets ?? []),
+					},
+					signal,
+				);
+			},
+		}),
 	};
 }
 
@@ -377,7 +486,8 @@ async function reportedStatus(
 	}
 
 	const statusLimit = `Site status is limited to the first ${siteReportLimit} entries.`;
-	if (!hasReportedValue) return limited ? { fields: [], diagnostics: statusLimit } : undefined;
+	if (!hasReportedValue && !configuredChecks.size)
+		return limited ? { fields: [], diagnostics: statusLimit } : undefined;
 
 	const failingChecks = new Set(
 		rows.flatMap(row =>
@@ -425,7 +535,27 @@ async function reportedStatus(
 	if (!shared.length && !diagnostics) return;
 	if (hasNamedSites || rows.length > 1 || limited)
 		shared.unshift([hasNamedSites ? "Site reports" : "Status reports", `${rows.length}${limited ? "+" : ""}`]);
-	return { fields: shared, diagnostics };
+	return {
+		fields: shared,
+		diagnostics,
+		conditions: [...new Set(rows.flatMap(row => (row.fields[2] ? [row.fields[2]] : [])))],
+		evidence: checkReport && {
+			reportingSites: checkReport.reportingSites,
+			partial: checkReport.partial,
+			probes: [...checkReport.countsByCheck].flatMap(([check, siteCounts]) => {
+				const label = text(check);
+				if (!label) return [];
+				return [
+					{
+						check: label,
+						siteCounts,
+						failureReasons: checkReport.failureReasonsByCheck.get(check) ?? [],
+						settings: settings.get(check)?.fields,
+					},
+				];
+			}),
+		},
+	};
 }
 
 type SiteStatus = SiteHealthReport & {

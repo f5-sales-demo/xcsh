@@ -2,6 +2,7 @@ import type { Context } from "@f5-sales-demo/pi-ai";
 import { prompt } from "@f5-sales-demo/pi-utils";
 import summaryTemplate from "../prompts/system/health-check-summary.md" with { type: "text" };
 import { apiFields, parseApiJson } from "../tools/xcsh-api-presentation";
+import { inventoryReportText } from "./inventory-analysis";
 import type { InventoryDependencyEvidence } from "./inventory-dependency-presentation";
 import { inventoryResourceDocument, joinInventorySections } from "./inventory-resource-document";
 
@@ -88,8 +89,7 @@ function singleSiteStatusText(report: string): string | undefined {
 }
 
 export function prepareHealthCheckAnalysis(markdown: string, evidence: HealthCheckAnalysisEvidence): Context {
-	// The sidebar displays labels. Console destinations are transport metadata.
-	const report = markdown.replace(/\[((?:\\.|[^\]\\\n])+)\]\(<https:\/\/[^\n>]+>\)/gu, "$1");
+	const report = inventoryReportText(markdown);
 	// Ground coverage wording in reported gaps rather than a false completeness flag.
 	const facts = {
 		...evidence,

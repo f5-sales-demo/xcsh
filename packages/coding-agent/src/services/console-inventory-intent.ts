@@ -90,7 +90,11 @@ export function consoleInventoryIntent(
 		.trim()
 		.replace(/[?.!]$/, "")
 		.trimEnd()
-		.replace(/^please\s+/i, "");
+		.replace(/^please\s+/i, "")
+		.replace(
+			/^(?:could|would|can) you (?:please )?(?:show|list|display|fetch|retrieve|pull up|bring up|get|find|view)(?: me)?\s+(?=(?:(?:all|every|the|my)\s+)*health[ -]?checks\s+(?:with names? containing|where (?:the )?name contains)\s+)/i,
+			"show ",
+		);
 	if (/^\/inventory\s+--route(?:\s|$)/.test(text)) {
 		const selected = parseInventoryRouteSelection(text.replace(/^\/inventory\s+/, ""));
 		return selected

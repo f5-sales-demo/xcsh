@@ -4,20 +4,24 @@ import { displayApiText, safeApiText } from "../tools/xcsh-api-presentation";
 export type InventoryValueRows = readonly (readonly [string, string | undefined])[];
 export type InventoryDocumentText = (value: unknown) => string | undefined;
 
-export function inventoryResourceDocument(secrets: readonly string[], console?: ConsoleContext) {
+export function inventoryResourceDocument(secrets: readonly string[], console?: ConsoleContext, maximum = 180) {
 	const consoleLinks = new Set<string>();
 	const text: InventoryDocumentText = value => {
 		if (typeof value !== "string" && typeof value !== "number") return;
 		let label = String(value);
 		for (const secret of secrets) if (secret) label = label.replaceAll(secret, "[Redacted]");
-		return displayApiText(safeApiText(label), 180).replace(/[\\`*_{}[\]()<>#!|~]/gu, "\\$&") || undefined;
+		return displayApiText(safeApiText(label), maximum).replace(/[\\`*_{}[\]()<>#!|~]/gu, "\\$&") || undefined;
 	};
 	return {
 		text,
 		consoleLinks,
-		link(label: string, path: string, body: unknown, objectRouteId?: string) {
+		link(label: string, path: string, body: unknown, objectRouteId?: string, collectionFallback = false) {
 			const url = resolveConsoleApiRead(console, path, body, objectRouteId);
-			if (url?.type !== "link" || secrets.some(secret => secret && url.url.includes(secret)))
+			if (
+				!url ||
+				(url.type === "list" && !collectionFallback) ||
+				secrets.some(secret => secret && url.url.includes(secret))
+			)
 				return text(label) ?? "";
 			consoleLinks.add(url.url);
 			return `[${text(label)}](<${url.url}>)`;

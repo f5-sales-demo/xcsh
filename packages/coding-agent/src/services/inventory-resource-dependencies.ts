@@ -25,6 +25,7 @@ type Client = Pick<
 	| "readConsoleInventory"
 	| "readHttpLoadBalancerInventory"
 	| "readInventoryServicePolicy"
+	| "readNamespaceInventory"
 	| "readOriginPoolInventoryObject"
 >;
 type Fields = Record<string, unknown>;
@@ -94,9 +95,28 @@ function referencedOwner(
 	return referencedResource(targets, owner, child.namespace, kind, scope);
 }
 
+export async function readInventoryDependencyNamespaces(
+	client: Pick<Client, "readNamespaceInventory">,
+	scope: Scope,
+	fallback: () => readonly string[],
+	checkCurrent: () => void,
+	signal: AbortSignal,
+	deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+) {
+	checkCurrent();
+	signal.throwIfAborted();
+	const inventory = await client.readNamespaceInventory(deadline).catch(() => undefined);
+	checkCurrent();
+	signal.throwIfAborted();
+	const verified = inventory && inventoryTenantMatches(scope, inventory.tenantId);
+	const names = new Set([scope.namespace, ...(verified ? inventory.names : fallback())]);
+	const limit = 64;
+	return { namespaces: [...names].slice(0, limit), incomplete: !verified || names.size > limit };
+}
+
 /** Resolve configuration references from origin pools and their deployed clusters. */
 export async function readInventoryDependencyChain(
-	client: Client,
+	client: Omit<Client, "readNamespaceInventory">,
 	scope: Scope,
 	roots: { origin_pools: readonly Resource[]; clusters: readonly Resource[] },
 	namespaces: readonly string[],
