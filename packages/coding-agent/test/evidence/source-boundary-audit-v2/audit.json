@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "38b15e603ee89d53abceeb874c0124292ef896da",
+  "revision": "d7951c79125d9d7701b0b991ac1472005609c064",
   "fingerprint": "badb446795929df6bbcb47bf8b64db1a828ba6d1a33fec433713e741632839f1",
   "counts": {
     "total": 291,
@@ -13337,6 +13337,7 @@
         "packages/coding-agent/test/highlight-languages.test.ts",
         "packages/coding-agent/test/holmes-intent.test.ts",
         "packages/coding-agent/test/html-markdown-fidelity.test.ts",
+        "packages/coding-agent/test/http-load-balancer-inventory.test.ts",
         "packages/coding-agent/test/input-controller-escape.test.ts",
         "packages/coding-agent/test/input-controller-llm-gate.test.ts",
         "packages/coding-agent/test/internal-urls/fleet-resolve.test.ts",
