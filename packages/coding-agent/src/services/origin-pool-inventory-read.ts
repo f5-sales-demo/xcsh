@@ -80,6 +80,7 @@ export function loadBalancerPoolWeights(kind: LoadBalancerKind, spec: Record<str
 			incomplete = true;
 	} else {
 		add(spec.default_route_pools);
+		add(apiFields(spec.default_pool_list)?.pools);
 		if (Array.isArray(spec.routes)) {
 			for (const route of spec.routes) {
 				const entry = apiFields(route);
@@ -93,6 +94,7 @@ export function loadBalancerPoolWeights(kind: LoadBalancerKind, spec: Record<str
 		if (
 			!("routes" in spec) &&
 			!("default_route_pools" in spec) &&
+			!apiFields(spec.default_pool_list) &&
 			!["http", "https", "https_auto_cert"].some(key => apiFields(spec[key]))
 		)
 			incomplete = true;

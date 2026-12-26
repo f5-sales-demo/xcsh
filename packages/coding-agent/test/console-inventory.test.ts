@@ -198,13 +198,16 @@ it("reads one verified site and groups Local Status conditions separately from p
 	expect(calls.filter(path => path.includes("status_at_site"))).toHaveLength(1);
 });
 
-it("renders verified dependency chains and endpoint probe results in the Health Check sidebar", async () => {
+it("renders configured dependencies and retains probe evidence from generated objects", async () => {
 	const route = consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
 	const namespace = "demo";
 	const tenant = "example-corp";
 	const calls: string[] = [];
 	const ref = (kind: string, name: string, uid?: string) => ({ kind, name, namespace, tenant, uid });
 	const row = (name: string, get_spec: object, uid?: string) => ({ name, namespace, tenant, get_spec, uid });
+	const routeToCluster = (uid: string) => ({
+		routes: [{ route_destination: { destinations: [{ cluster: [ref("cluster", "cluster-a", uid)] }] } }],
+	});
 	const owner = { kind: "origin_pool", name: "pool-a", namespace, uid: "pool-a-uid" };
 	const check = (name: string) => ({ kind: "healthcheck", name, namespace, tenant });
 	const endpoint = (name: string) => ({ kind: "endpoint", name, namespace, tenant });
@@ -243,7 +246,7 @@ it("renders verified dependency chains and endpoint probe results in the Health 
 						items:
 							source === namespace
 								? [
-										{ name: "pool-a", namespace, tenant, get_spec: { healthcheck: [check("ready")] } },
+										row("pool-a", { healthcheck: [check("ready")] }, "pool-a-uid"),
 										{
 											name: "unrelated-pool",
 											namespace,
@@ -272,7 +275,22 @@ it("renders verified dependency chains and endpoint probe results in the Health 
 							source === namespace
 								? [
 										row("frontend", {
-											default_route_pools: [{ pool: ref("origin_pool", "pool-a") }],
+											default_pool_list: {
+												pools: [
+													{
+														pool: ref("origin_pool", "pool-a"),
+														endpoint_subsets: { tier: "blue", region: "west" },
+													},
+													{
+														pool: ref("origin_pool", "pool-a"),
+														endpoint_subsets: { region: "west", tier: "blue" },
+													},
+													{
+														pool: ref("origin_pool", "unrelated-pool"),
+														endpoint_subsets: { region: "unrelated" },
+													},
+												],
+											},
 											active_service_policies: {
 												policies: [ref("service_policy", "edge-policy", "policy-uid")],
 											},
@@ -283,6 +301,7 @@ it("renders verified dependency chains and endpoint probe results in the Health 
 											],
 										}),
 										row("route-owner", { https: {}, service_policies_from_namespace: {} }, "owner-uid"),
+										row("host-owner", { https: {} }, "host-owner-uid"),
 										row("stale-route-owner", { https: {} }, "new-owner-uid"),
 									]
 								: [
@@ -297,7 +316,14 @@ it("renders verified dependency chains and endpoint probe results in the Health 
 						items:
 							source === namespace
 								? [
-										row("tcp-frontend", { origin_pools_weights: [{ pool: ref("origin_pool", "pool-a") }] }),
+										row("tcp-frontend", {
+											origin_pools_weights: [
+												{
+													cluster: ref("cluster", "cluster-a", "cluster-a-uid"),
+													endpoint_subsets: { tier: "green" },
+												},
+											],
+										}),
 										row("unrelated-tcp", { origin_pools_weights: [{ pool: ref("cluster", "pool-a") }] }),
 									]
 								: [],
@@ -308,35 +334,16 @@ it("renders verified dependency chains and endpoint probe results in the Health 
 							source === namespace
 								? [
 										{
-											...row(
-												"deployed-route",
-												{
-													routes: [
-														{
-															route_destination: {
-																destinations: [
-																	{ cluster: [ref("cluster", "cluster-a", "cluster-a-uid")] },
-																],
-															},
-														},
-													],
-												},
-												"route-uid",
-											),
+											...row("deployed-route", routeToCluster("cluster-a-uid"), "route-uid"),
 											owner_view: ref("http_loadbalancer", "route-owner", "owner-uid"),
 										},
 										{
-											...row("stale-linked-route", {
-												routes: [
-													{
-														route_destination: {
-															destinations: [
-																{ cluster: [ref("cluster", "cluster-a", "old-cluster-uid")] },
-															],
-														},
-													},
-												],
-											}),
+											...row("ves-io-configured-route", routeToCluster("cluster-a-uid")),
+											owner_view: null,
+										},
+										row("unverified-owner-route", routeToCluster("cluster-a-uid")),
+										{
+											...row("stale-linked-route", routeToCluster("old-cluster-uid")),
 											owner_view: ref("http_loadbalancer", "stale-route-owner", "old-owner-uid"),
 										},
 									]
@@ -347,7 +354,16 @@ it("renders verified dependency chains and endpoint probe results in the Health 
 						items:
 							source === namespace
 								? [
-										row("deployed-host", { routes: [ref("route", "deployed-route", "route-uid")] }),
+										{
+											...row("deployed-host", { routes: [ref("route", "deployed-route", "route-uid")] }),
+											system_metadata: {
+												owner_view: ref("http_loadbalancer", "host-owner", "host-owner-uid"),
+											},
+										},
+										{
+											...row("application-host", { routes: [ref("route", "deployed-route", "route-uid")] }),
+											system_metadata: { owner_view: null },
+										},
 										row("stale-host", { routes: [ref("route", "deployed-route", "old-route-uid")] }),
 									]
 								: [],
@@ -460,15 +476,21 @@ it("renders verified dependency chains and endpoint probe results in the Health 
 	expect(doc?.markdown).toContain("### Used by");
 	expect(doc?.markdown).toContain("[pool-a](<https://example-corp.console.ves.volterra.io/");
 	expect(doc?.markdown).toContain("[other-app/cross-app-pool](<https://example-corp.console.ves.volterra.io/");
-	expect(doc?.markdown).toContain("cluster-a, cluster-b");
 	expect(doc?.markdown).toContain("| HTTP Load Balancers |");
 	expect(doc?.markdown).toContain("[frontend](<https://example-corp.console.ves.volterra.io/");
 	expect(doc?.markdown).toContain("[route-owner](<https://example-corp.console.ves.volterra.io/");
+	expect(doc?.markdown).toContain("[host-owner](<https://example-corp.console.ves.volterra.io/");
 	expect(doc?.markdown).toContain("[custom-frontend](<https://example-corp.console.ves.volterra.io/");
 	expect(doc?.markdown).toContain("tcp-frontend");
-	expect(doc?.markdown).toContain("| Routes | deployed-route |");
-	expect(doc?.markdown).toContain("| Virtual Hosts | deployed-host |");
+	expect(doc?.markdown).toContain("| Routes | ves-io-configured-route |");
+	expect(doc?.markdown).toContain("| Virtual Hosts | application-host |");
 	expect(doc?.markdown).toContain("| Service Policies | edge-policy |");
+	expect(doc?.markdown).toContain("| Origin Server Subsets |");
+	expect(doc?.markdown?.match(/region=west, tier=blue/g)).toHaveLength(1);
+	expect(doc?.markdown?.match(/tier=green/g)).toHaveLength(1);
+	expect(doc?.markdown).not.toMatch(
+		/cluster-a|cluster-b|deployed-route|deployed-host|unverified-owner-route|region=unrelated/,
+	);
 	expect(doc?.markdown).not.toMatch(
 		/catalog-shared-cluster|unrelated-pool|same-name-unrelated|wrong-namespace-lb|unrelated-tcp|stale-linked-route|stale-route-owner|stale-host|Partial resource coverage/,
 	);

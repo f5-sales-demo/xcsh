@@ -8,12 +8,6 @@ import {
 } from "./console-inventory";
 import { healthCheckReference, objectList } from "./health-check-site-reports";
 import { isInventoryObjectName } from "./http-load-balancer-inventory";
-import { dependencyLabels, type readInventoryDependencyChain } from "./inventory-resource-dependencies";
-import {
-	inventoryDocumentTable,
-	type inventoryResourceDocument,
-	joinInventorySections,
-} from "./inventory-resource-document";
 import type { XCSHApiClient } from "./xcsh-api-client";
 import { isNamespaceName } from "./xcsh-namespace";
 
@@ -30,8 +24,8 @@ type UsedBy = {
 };
 
 const sources = [
-	{ kind: "origin_pools", field: "healthcheck", label: "Origin Pools" },
-	{ kind: "clusters", field: "health_checks", label: "Clusters" },
+	{ kind: "origin_pools", field: "healthcheck" },
+	{ kind: "clusters", field: "health_checks" },
 ] as const;
 const originPoolRoute = originPoolRoutes.find(route => route.scope.kind === "namespace")!;
 const namespaceLimit = 64;
@@ -138,39 +132,3 @@ export async function readHealthCheckUsage(
 }
 
 export type HealthCheckUsage = Awaited<ReturnType<typeof readHealthCheckUsage>>;
-
-export function renderHealthCheckUsage(
-	usage: HealthCheckUsage,
-	namespace: string,
-	link: ReturnType<typeof inventoryResourceDocument>["link"],
-	dependencies?: Awaited<ReturnType<typeof readInventoryDependencyChain>>,
-) {
-	const row = (kind: string, label: string, resources: readonly Pick<UsedBy, "name" | "namespace" | "item">[]) => {
-		if (!resources.length) return [];
-		const names = resources
-			.slice()
-			.sort((a, b) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name))
-			.map(({ namespace: resourceNamespace, name, item }) =>
-				link(
-					resourceNamespace === namespace ? name : resourceNamespace + "/" + name,
-					"/api/config/namespaces/" + resourceNamespace + "/" + kind + "/" + name,
-					item,
-				),
-			);
-		return [[label, names.join(", ")]];
-	};
-	const rows = sources.flatMap(({ kind, label }) => row(kind, label, usage.resources[kind]));
-	if (dependencies) {
-		for (const kind of Object.keys(dependencyLabels) as (keyof typeof dependencyLabels)[])
-			rows.push(...row(kind, dependencyLabels[kind], dependencies.resources[kind]));
-	}
-	const partial = Object.values(usage.incomplete).some(Boolean) || dependencies?.incomplete;
-
-	return rows.length || partial
-		? joinInventorySections([
-				"### Used by",
-				rows.length ? inventoryDocumentTable(undefined, rows) : "",
-				partial ? "Partial resource coverage. Some references could not be verified." : "",
-			])
-		: "";
-}

@@ -9,6 +9,11 @@ import {
 } from "./console-inventory";
 import { objectList } from "./health-check-site-reports";
 import { isInventoryObjectName } from "./http-load-balancer-inventory";
+import {
+	type InventoryDependencySubset,
+	inventoryDependencyOwner,
+	type InventoryDependencyResource as Resource,
+} from "./inventory-dependency-presentation";
 import { loadBalancerPoolWeights } from "./origin-pool-inventory-read";
 import type { XCSHApiClient } from "./xcsh-api-client";
 import { isNamespaceName } from "./xcsh-namespace";
@@ -23,20 +28,11 @@ type Client = Pick<
 >;
 type Fields = Record<string, unknown>;
 type Scope = InventorySubject & { namespace: string };
-type Resource = { namespace: string; name: string; item: Fields };
 type ConfiguredResource = Resource & { spec: Fields };
 type CollectionRow = Resource & { spec: Fields | undefined };
-type Collection = Exclude<keyof typeof dependencyLabels, "service_policys">;
-
-export const dependencyLabels = {
-	http_loadbalancers: "HTTP Load Balancers",
-	tcp_loadbalancers: "TCP Load Balancers",
-	service_policys: "Service Policies",
-	routes: "Routes",
-	virtual_hosts: "Virtual Hosts",
-} as const;
-
 const upstreamCollections = ["http_loadbalancers", "tcp_loadbalancers", "routes"] as const;
+type Collection = (typeof upstreamCollections)[number] | "virtual_hosts";
+
 const routeFor = (collection: "routes" | "virtual_hosts") =>
 	consoleInventoryRoutes().find(
 		route =>
@@ -73,7 +69,7 @@ function uidMatches(ref: Fields, item: Fields): boolean {
 	return ref.uid == null || ref.uid === "" || ref.uid === uid;
 }
 
-function references(
+function referencedResource(
 	targets: ReadonlyMap<string, Resource>,
 	value: unknown,
 	namespace: string,
@@ -83,7 +79,18 @@ function references(
 	const ref = apiFields(value);
 	const location = referenceLocation(ref, namespace, kind, scope);
 	const target = location && targets.get(key(location));
-	return ref && target && uidMatches(ref, target.item);
+	return ref && target && uidMatches(ref, target.item) ? target : undefined;
+}
+
+function referencedOwner(
+	targets: ReadonlyMap<string, Resource>,
+	child: Resource,
+	kind: string,
+	scope: InventorySubject,
+) {
+	const owner = apiFields(inventoryDependencyOwner(child.item));
+	if (owner?.kind !== kind || !owner.uid) return;
+	return referencedResource(targets, owner, child.namespace, kind, scope);
 }
 
 /** Resolve configuration references from origin pools and their deployed clusters. */
@@ -95,14 +102,15 @@ export async function readInventoryDependencyChain(
 	checkCurrent: () => void,
 	signal: AbortSignal,
 ) {
-	const resources: Record<keyof typeof dependencyLabels, Resource[]> = {
+	const resources: Record<Collection | "service_policys", Resource[]> = {
 		http_loadbalancers: [],
 		tcp_loadbalancers: [],
 		routes: [],
 		virtual_hosts: [],
 		service_policys: [],
 	};
-	if (!roots.origin_pools.length && !roots.clusters.length) return { resources, incomplete: false };
+	const subsets: InventoryDependencySubset[] = [];
+	if (!roots.origin_pools.length && !roots.clusters.length) return { resources, subsets, incomplete: false };
 
 	const deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
 	let incomplete = false;
@@ -197,7 +205,7 @@ export async function readInventoryDependencyChain(
 	const linkedRoutes = configs.routes.filter(({ namespace, spec }) =>
 		objectList(spec?.routes).some(route =>
 			objectList(apiFields(route.route_destination)?.destinations).some(destination =>
-				objectList(destination.cluster).some(ref => references(clusters, ref, namespace, "cluster", scope)),
+				objectList(destination.cluster).some(ref => referencedResource(clusters, ref, namespace, "cluster", scope)),
 			),
 		),
 	);
@@ -205,12 +213,20 @@ export async function readInventoryDependencyChain(
 	incomplete ||= configs.routes.some(({ spec }) => !spec || (spec.routes != null && !Array.isArray(spec.routes)));
 	const routeIndex = index(linkedRoutes);
 	const availableRoutes = index(configs.routes.filter(route => route.spec));
-	const hosts = routeIndex.size
-		? collect(
+	const hostCollections = routeIndex.size
+		? await collect(
 				[...namespaceOrder].map(namespace => ({ namespace, kind: "virtual_hosts" as const })),
 				readCollection,
 			)
-		: Promise.resolve([]);
+		: [];
+	for (const records of hostCollections) {
+		for (const host of records) {
+			const routes = host.spec?.routes;
+			incomplete ||= !host.spec || (routes != null && !Array.isArray(routes));
+			if (objectList(routes).some(ref => referencedResource(routeIndex, ref, host.namespace, "route", scope)))
+				resources.virtual_hosts.push(host);
+		}
+	}
 
 	const policyCandidates: ConfiguredResource[] = [];
 	for (const [collection, kind] of [
@@ -219,17 +235,10 @@ export async function readInventoryDependencyChain(
 	] as const) {
 		const owned = new Set<string>();
 		const loadBalancers = index(configs[collection]);
-		for (const route of linkedRoutes) {
-			const owner = apiFields(route.item.owner_view ?? apiFields(route.item.system_metadata)?.owner_view);
-			const objectKind = kind + "_loadbalancer";
-			const location = referenceLocation(owner, route.namespace, objectKind, scope);
-			if (
-				owner?.kind === objectKind &&
-				owner.uid &&
-				location &&
-				references(loadBalancers, owner, route.namespace, objectKind, scope)
-			)
-				owned.add(key(location));
+		const ownerKind = kind + "_loadbalancer";
+		for (const child of [...linkedRoutes, ...resources.virtual_hosts]) {
+			const owner = referencedOwner(loadBalancers, child, ownerKind, scope);
+			if (owner) owned.add(key(owner));
 		}
 		const matches = configs[collection].filter((resource): resource is ConfiguredResource => {
 			const { namespace, spec, name } = resource;
@@ -238,15 +247,31 @@ export async function readInventoryDependencyChain(
 				return false;
 			}
 			const { weights, routeRefs, incomplete: partial } = loadBalancerPoolWeights(kind, spec);
-			incomplete ||= partial || routeRefs.some(ref => !references(availableRoutes, ref, namespace, "route", scope));
-			return (
-				owned.has(key({ namespace, name })) ||
-				routeRefs.some(ref => references(routeIndex, ref, namespace, "route", scope)) ||
-				objectList(weights).some(
-					weight =>
-						references(pools, weight.pool, namespace, "origin_pool", scope) ||
-						references(clusters, weight.cluster, namespace, "cluster", scope),
+			incomplete ||=
+				partial || routeRefs.some(ref => !referencedResource(availableRoutes, ref, namespace, "route", scope));
+			let linkedBackend = false;
+			for (const weight of objectList(weights)) {
+				const cluster = referencedResource(clusters, weight.cluster, namespace, "cluster", scope);
+				const pool =
+					referencedResource(pools, weight.pool, namespace, "origin_pool", scope) ??
+					(cluster && referencedOwner(pools, cluster, "origin_pool", scope));
+				linkedBackend ||= Boolean(pool || cluster);
+				if (!pool) continue;
+				const selectors = Object.entries(apiFields(weight.endpoint_subsets) ?? {}).sort(([left], [right]) =>
+					left.localeCompare(right, "en"),
+				);
+				if (
+					selectors.length &&
+					selectors.every(
+						(pair): pair is [string, string] => pair[0] !== "" && typeof pair[1] === "string" && pair[1] !== "",
+					)
 				)
+					subsets.push({ kind: collection, loadBalancer: resource, pool, selectors });
+			}
+			return (
+				linkedBackend ||
+				owned.has(key({ namespace, name })) ||
+				routeRefs.some(ref => referencedResource(routeIndex, ref, namespace, "route", scope))
 			);
 		});
 		resources[collection] = matches;
@@ -274,45 +299,34 @@ export async function readInventoryDependencyChain(
 			for (const ref of objectList(selected.policies)) addPolicy(namespace, ref);
 		} else if (apiFields(spec.service_policies_from_namespace)) inherited.add(namespace);
 	}
-	const readPolicies = async () => {
-		const inheritedResults = await collect([...inherited], async namespace => {
-			const response = await client.readActiveInventoryServicePolicies(namespace, deadline);
-			const body = apiFields(response.body);
-			if (
-				response.status !== 200 ||
-				response.invalidBody ||
-				!body ||
-				!Object.hasOwn(body, "service_policies") ||
-				(body.service_policies != null && !Array.isArray(body.service_policies))
-			) {
-				incomplete = true;
-				return;
-			}
-			return { namespace, refs: objectList(body.service_policies) };
-		});
-		for (const result of inheritedResults) {
-			if (result) for (const ref of result.refs) addPolicy(result.namespace, ref);
+	const inheritedResults = await collect([...inherited], async namespace => {
+		const response = await client.readActiveInventoryServicePolicies(namespace, deadline);
+		const body = apiFields(response.body);
+		if (
+			response.status !== 200 ||
+			response.invalidBody ||
+			!body ||
+			!Object.hasOwn(body, "service_policies") ||
+			(body.service_policies != null && !Array.isArray(body.service_policies))
+		) {
+			incomplete = true;
+			return;
 		}
-		return collect([...policyTargets.values()], async ({ namespace, name, refs }) => {
-			const response = await client.readInventoryServicePolicy(namespace, name, deadline);
-			const policy = namedInventoryItem(response, { ...scope, namespace }, name);
-			if (!policy || !refs.some(ref => uidMatches(ref, policy.item))) {
-				incomplete = true;
-				return;
-			}
-			return { namespace, name, item: policy.item };
-		});
-	};
-	const [hostCollections, policies] = await Promise.all([hosts, readPolicies()]);
-	for (const records of hostCollections) {
-		for (const host of records) {
-			const routes = host.spec?.routes;
-			incomplete ||= !host.spec || (routes != null && !Array.isArray(routes));
-			if (objectList(routes).some(ref => references(routeIndex, ref, host.namespace, "route", scope)))
-				resources.virtual_hosts.push(host);
-		}
+		return { namespace, refs: objectList(body.service_policies) };
+	});
+	for (const result of inheritedResults) {
+		if (result) for (const ref of result.refs) addPolicy(result.namespace, ref);
 	}
+	const policies = await collect([...policyTargets.values()], async ({ namespace, name, refs }) => {
+		const response = await client.readInventoryServicePolicy(namespace, name, deadline);
+		const policy = namedInventoryItem(response, { ...scope, namespace }, name);
+		if (!policy || !refs.some(ref => uidMatches(ref, policy.item))) {
+			incomplete = true;
+			return;
+		}
+		return { namespace, name, item: policy.item };
+	});
 	resources.service_policys = policies.filter(policy => policy !== undefined);
 	available();
-	return { resources, incomplete };
+	return { resources, subsets, incomplete };
 }

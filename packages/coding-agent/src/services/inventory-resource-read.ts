@@ -14,7 +14,8 @@ import {
 } from "./health-check-inventory";
 import { readHealthCheckSiteSummary } from "./health-check-inventory-status";
 import { readHealthCheckLocalStatus, readReportingSiteLocalStatus } from "./health-check-local-status";
-import { readHealthCheckUsage, renderHealthCheckUsage } from "./health-check-usage";
+import { readHealthCheckUsage } from "./health-check-usage";
+import { renderInventoryDependencies } from "./inventory-dependency-presentation";
 import { readInventoryDependencyChain } from "./inventory-resource-dependencies";
 import { inventoryResourceDocument, inventoryValuesTable, joinInventorySections } from "./inventory-resource-document";
 import { readOriginPoolChildren } from "./origin-pool-children";
@@ -118,7 +119,15 @@ export async function readInventoryResourceDocument(
 		})(),
 		usage && readInventoryDependencyChain(client, scope, usage.resources, usage.namespaces, checkCurrent, signal),
 	]);
-	const usedBy = usage ? renderHealthCheckUsage(usage, scope.namespace, link, dependencies) : "";
+	const usedBy = usage
+		? renderInventoryDependencies(
+				scope.namespace,
+				{ ...usage.resources, ...dependencies?.resources },
+				dependencies?.subsets ?? [],
+				Object.values(usage.incomplete).some(Boolean) || dependencies?.incomplete === true,
+				{ link, text },
+			)
+		: "";
 	const configuration = inventoryValuesTable([
 		...fields.flatMap(([label, value]) => {
 			const column = inventoryFields.get(label);
