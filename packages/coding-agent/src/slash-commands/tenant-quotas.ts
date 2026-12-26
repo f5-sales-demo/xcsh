@@ -124,6 +124,16 @@ async function chooseExport(
 }
 
 export async function handleTenantQuotas(args: string, ctx: InteractiveModeContext): Promise<void> {
+	const text = args.trim();
+	let query: TenantQuotaQuery | undefined;
+	if (text && text !== "--last") {
+		try {
+			query = parseTenantQuotaArgs(text);
+		} catch (error) {
+			ctx.showError((error as Error).message);
+			return;
+		}
+	}
 	const snapshot = captureNextContextExecution(ctx.settings);
 	const owner = ctx.sessionManager;
 	const id = owner.getSessionId();
@@ -133,21 +143,13 @@ export async function handleTenantQuotas(args: string, ctx: InteractiveModeConte
 		owner.getSessionId() === id &&
 		(!leaf || owner.getBranch().some(entry => entry.id === leaf)) &&
 		isUnchangedConsoleExecution(ctx.settings, snapshot);
-	const text = args.trim();
 	if (text === "--last") {
 		const report = latestTenantQuotaReport(snapshot, owner, true);
 		if (!report) ctx.showStatus("This conversation has no captured quota report for the active XC context.");
 		else await showReport(ctx, report, current);
 		return;
 	}
-	if (text) {
-		let query: TenantQuotaQuery;
-		try {
-			query = parseTenantQuotaArgs(text);
-		} catch (error) {
-			ctx.showError((error as Error).message);
-			return;
-		}
+	if (query) {
 		const report = await collectReport(query, ctx, snapshot, current);
 		if (report && current()) {
 			rememberSlashQuotaReport(owner, report);

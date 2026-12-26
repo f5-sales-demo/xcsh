@@ -521,6 +521,13 @@ export type AgentSessionEvent =
 /** Listener function for agent session events */
 export type AgentSessionEventListener = (event: AgentSessionEvent) => unknown;
 
+// Discovery queries can contain quota keys and search limits.
+function isExplicitDeferredToolDiscovery(question: string): boolean {
+	return /^\s*(?:please\s+)?(?:call|use|run|invoke)\s+(?:the\s+)?(?:`?search_tool_bm25|(?:deferred\s+)?tool\s+(?:search|discovery))\b/i.test(
+		question,
+	);
+}
+
 function renderApiCatalogPreflight(result: ApiCatalogPreflightResult): string {
 	const selected =
 		result.ranked.find(candidate => candidate.resource === result.resource && candidate.domain === result.domain) ??
@@ -5755,6 +5762,7 @@ export class AgentSession {
 			const allowed = this.#identityAllowed(subject);
 			this.endAIAssistantCarryover();
 			await this.#runLocalTurn(async () => {
+				const readStarted = performance.now();
 				const answer = allowed
 					? await untilAborted(signal, () =>
 							readIdentity(admitted, resources, async () => {
@@ -5766,6 +5774,13 @@ export class AgentSession {
 							}),
 						)
 					: unavailableIdentity(subject);
+				recordRoutingBenchmark({
+					type: "xcsh_identity_read",
+					subject,
+					field: admitted.field,
+					outcome: answer?.outcome ?? "aborted",
+					elapsedMs: performance.now() - readStarted,
+				});
 				if (!answer || !current() || allowed !== this.#identityAllowed(subject)) return "aborted";
 				let text = answer.text;
 				if (admitted.reason && utility && (answer.platform || answer.value)) {
@@ -6722,7 +6737,10 @@ export class AgentSession {
 				evidenceOnly && humanQuestion && execution && !tlsReviewRequested
 					? this.#prepareHolmesPortRecap(humanQuestion, branch, execution)
 					: undefined;
-			const nativeQuestion = humanQuestion && !evidenceOnly && !tlsReviewRequested ? humanQuestion : undefined;
+			const nativeQuestion =
+				humanQuestion && !evidenceOnly && !tlsReviewRequested && !isExplicitDeferredToolDiscovery(humanQuestion)
+					? humanQuestion
+					: undefined;
 			if (
 				nativeQuestion &&
 				message.role === "user" &&
@@ -8184,13 +8202,7 @@ export class AgentSession {
 		question: string,
 		previewQuota: boolean,
 	): { name: string; arguments: Record<string, unknown> } | undefined {
-		// Discovery queries can contain quota keys and search limits.
-		if (
-			/^\s*(?:please\s+)?(?:call|use|run|invoke)\s+(?:the\s+)?(?:`?search_tool_bm25|(?:deferred\s+)?tool\s+(?:search|discovery))\b/i.test(
-				question,
-			)
-		)
-			return;
+		if (isExplicitDeferredToolDiscovery(question)) return;
 		const tools = this.getActiveToolNames();
 		const execution = captureContextExecution(this.settings);
 		if (previewQuota && tools.includes("xcsh_quotas") && this.getPreparedTool("xcsh_quotas")) {

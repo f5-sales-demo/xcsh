@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "bc89cea15f19ab0cf8fabdf9341d8b1f415b7e55",
-  "fingerprint": "0e57dbb6400fb7f38e8ec8ed93319a9130e8ca510accbddabbb13091d81f8b97",
+  "revision": "d93725b7097b8e2caeff50dece67466dcebb3757",
+  "fingerprint": "24713760472253fb2d658a1bd149a18717792237ca7440cfce5d70315960934a",
   "counts": {
     "total": 292,
     "components": 130,
@@ -10579,6 +10579,7 @@
         "packages/coding-agent/test/internal-urls/terraform-documentation-snapshot.test.ts",
         "packages/coding-agent/test/internal-urls/terraform-retrieval-contract.test.ts",
         "packages/coding-agent/test/inventory-row-action.test.ts",
+        "packages/coding-agent/test/local-identity.test.ts",
         "packages/coding-agent/test/manager.int.test.ts",
         "packages/coding-agent/test/marketplace/cache.test.ts",
         "packages/coding-agent/test/marketplace/discovery.test.ts",
@@ -12796,6 +12797,7 @@
         "packages/coding-agent/test/internal-urls/xcsh-protocol.test.ts",
         "packages/coding-agent/test/litellm-current-models.test.ts",
         "packages/coding-agent/test/litellm-family.test.ts",
+        "packages/coding-agent/test/local-identity.test.ts",
         "packages/coding-agent/test/login-model.test.ts",
         "packages/coding-agent/test/machine-profile.test.ts",
         "packages/coding-agent/test/model-registry.test.ts",
@@ -12897,7 +12899,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "c0a39b8ecbe5404e70a573f15c672db8bb9806077726439da39ded844900de50",
+      "sha256": "e1e7f3a898e27d5cb0218d997d520123b42d4021bf299569691ed5b8867247a8",
       "exports": [
         "handleTenantQuotas"
       ],
@@ -13943,6 +13945,7 @@
         "packages/coding-agent/test/litellm-login-flow.test.ts",
         "packages/coding-agent/test/litellm-login-transaction.test.ts",
         "packages/coding-agent/test/loader-bundled-extensions.test.ts",
+        "packages/coding-agent/test/local-identity.test.ts",
         "packages/coding-agent/test/login-model.test.ts",
         "packages/coding-agent/test/manager-wait-diagnostics.test.ts",
         "packages/coding-agent/test/manager-waits.test.ts",
@@ -14351,7 +14354,7 @@
       "kind": "integration",
       "ownership": "tool-authority-boundary",
       "domain": "tools",
-      "sha256": "52e7f49353628b6d5888a1df392a80348f2449cf4157a00fc471daef3f684bbc",
+      "sha256": "04fe2e2dca9dfe1b086a12005b858f720a7de651ea190498c5513a24114b4167",
       "exports": [
         "ReadTool",
         "ReadToolDetails",
@@ -21052,6 +21055,7 @@
         "packages/coding-agent/test/openai-subscription-uat.test.ts",
         "packages/coding-agent/test/output-block.test.ts",
         "packages/coding-agent/test/plugin-dashboard-interactions.test.ts",
+        "packages/coding-agent/test/progressive-context-loading.test.ts",
         "packages/coding-agent/test/provider-selector-layout.test.ts",
         "packages/coding-agent/test/python-execution-outcome.test.ts",
         "packages/coding-agent/test/question-transcript.test.ts",
