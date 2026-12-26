@@ -3,6 +3,7 @@ import { namespaceItemsMatchTenant } from "@f5-sales-demo/pi-utils/xcsh-auth";
 import { CreateQuotaPreflight } from "@f5-sales-demo/xcsh-f5-core";
 import { type InventoryCollectionOptions, inventoryCollectionPath, inventoryObjectPath } from "./console-inventory";
 import { type InventoryReadOptions, inventoryReadPath, isInventoryObjectName } from "./http-load-balancer-inventory";
+import { ORIGIN_POOL_COLLECTION_PATH, TCP_LOAD_BALANCER_COLLECTION_PATH } from "./origin-pool-inventory";
 import {
 	ADMIN_PUBLIC_IP_ROUTE,
 	TENANT_FLOW_PATH,
@@ -114,10 +115,12 @@ export class XCSHApiClient {
 		body: unknown,
 		signal?: AbortSignal,
 	): Promise<{ status: number; body: unknown; invalidBody?: boolean }> {
-		const namespace = /[a-z][a-z0-9-]*/.source;
+		const namespacePattern = "[a-z][a-z0-9-]*";
 		const collection = "(?:http_loadbalancers|app_firewalls|sites)";
-		const config = new RegExp(`^/api/config/namespaces/${namespace}/${collection}(?:/[a-z0-9][a-z0-9_.-]{0,62})?$`);
-		const events = new RegExp(`^/api/data/namespaces/${namespace}/app_security/events$`);
+		const config = new RegExp(
+			`^/api/config/namespaces/${namespacePattern}/${collection}(?:/[a-z0-9][a-z0-9_.-]{0,62})?$`,
+		);
+		const events = new RegExp(`^/api/data/namespaces/${namespacePattern}/app_security/events$`);
 		if (body === undefined && config.test(path))
 			return this.#jsonOnce(path, "GET", undefined, signal, 4 * 1024 * 1024, this.#timeoutMs);
 		if (body !== undefined && events.test(path))
@@ -234,6 +237,106 @@ export class XCSHApiClient {
 			crypto.randomUUID(),
 		);
 		return { ...response, path };
+	}
+
+	readOriginPoolInventoryObject(kind: "pool" | "tcp", namespace: string, name: string, signal: AbortSignal) {
+		if (!isNamespaceName(namespace) || !isInventoryObjectName(name))
+			throw new Error("An exact inventory namespace and name are required.");
+		const collection = kind === "pool" ? ORIGIN_POOL_COLLECTION_PATH : TCP_LOAD_BALANCER_COLLECTION_PATH;
+		const path = `${collection.replace("{namespace}", namespace)}/${name}`;
+		return this.#jsonOnce(path, "GET", undefined, signal, 8 * 1024 * 1024, this.#timeoutMs, crypto.randomUUID());
+	}
+
+	readOriginPoolChildCollection(
+		kind: "endpoints" | "clusters",
+		namespace: string,
+		name: string | undefined,
+		signal: AbortSignal,
+		options?: Pick<InventoryCollectionOptions, "spec">,
+	) {
+		if (
+			(kind !== "endpoints" && kind !== "clusters") ||
+			!isNamespaceName(namespace) ||
+			(name !== undefined && !isInventoryObjectName(name))
+		)
+			throw new Error("An exact child object namespace and name are required.");
+		const path = `/api/config/namespaces/${namespace}/${kind}${name === undefined ? "" : `/${name}`}`;
+		const query = name === undefined && options?.spec ? "?report_fields=get_spec" : "";
+		return this.#jsonOnce(
+			path + query,
+			"GET",
+			undefined,
+			signal,
+			8 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
+	}
+
+	readActiveInventoryServicePolicies(namespace: string, signal: AbortSignal) {
+		if (!isNamespaceName(namespace)) throw new Error("An exact policy namespace is required.");
+		return this.#jsonOnce(
+			`/api/config/namespaces/${namespace}/active_service_policies`,
+			"GET",
+			undefined,
+			signal,
+			2 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
+	}
+
+	readInventoryServicePolicy(namespace: string, name: string, signal: AbortSignal) {
+		if (!isNamespaceName(namespace) || !isInventoryObjectName(name))
+			throw new Error("An exact policy namespace and name are required.");
+		return this.#jsonOnce(
+			`/api/config/namespaces/${namespace}/service_policys/${name}`,
+			"GET",
+			undefined,
+			signal,
+			4 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
+	}
+
+	/** Read only the fields needed to select a site for Local Status. */
+	readLocalStatusSites(signal: AbortSignal) {
+		return this.#jsonOnce(
+			"/api/config/namespaces/system/sites?report_fields=get_spec.site_type",
+			"GET",
+			undefined,
+			signal,
+			2 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
+	}
+
+	readHealthCheckStatusAtSite(
+		namespace: string,
+		name: string,
+		site: string,
+		siteType: "REGIONAL_EDGE" | "CUSTOMER_EDGE",
+		signal: AbortSignal,
+	) {
+		if (
+			!isNamespaceName(namespace) ||
+			!isInventoryObjectName(name) ||
+			!isInventoryObjectName(site) ||
+			(siteType !== "REGIONAL_EDGE" && siteType !== "CUSTOMER_EDGE")
+		)
+			throw new Error("An exact Health Check and site are required for Local Status.");
+		const params = new URLSearchParams({ site, site_type: siteType });
+		return this.#jsonOnce(
+			`/api/data/namespaces/${namespace}/healthcheck/${name}/status_at_site?${params}`,
+			"GET",
+			undefined,
+			signal,
+			2 * 1024 * 1024,
+			this.#timeoutMs,
+			crypto.randomUUID(),
+		);
 	}
 
 	/** WhoAmI identifies the authenticated principal on the bound API origin. */

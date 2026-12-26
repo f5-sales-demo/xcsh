@@ -1,12 +1,17 @@
 import { expect, it } from "bun:test";
 import { parseSgrMouse } from "@f5-sales-demo/pi-tui";
 import { Settings } from "../src/config/settings";
-import { InventoryCardComponent, inventoryDetails } from "../src/modes/components/inventory-card";
+import {
+	InventoryCardComponent,
+	inventoryDetails,
+	inventoryNameLinkStyle,
+} from "../src/modes/components/inventory-card";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
-import { getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
+import { consoleLinkForeground, getSymbolTheme, initTheme, theme } from "../src/modes/theme/theme";
 import {
 	consoleInventoryLink,
 	consoleInventoryNamespaceLink,
+	consoleInventoryRoute,
 	consoleInventoryRoutes,
 	inventoryBreadcrumbs,
 	inventoryCollectionPath,
@@ -18,6 +23,9 @@ import {
 import { consoleInventoryIntent } from "../src/services/console-inventory-intent";
 import { readConsoleInventoryRoute, readInventoryAcrossNamespaces } from "../src/services/console-inventory-read";
 import { captureNextContextExecution } from "../src/services/context-execution";
+import { HEALTH_CHECK_DEFAULT_ROUTE } from "../src/services/health-check-inventory";
+import { inventoryReportText } from "../src/services/inventory-analysis";
+import { readInventoryResourceDocument } from "../src/services/inventory-resource-read";
 import { XCSHApiClient } from "../src/services/xcsh-api-client";
 import { iamCollections, iamListPath } from "../src/services/xcsh-iam-paths";
 
@@ -37,27 +45,662 @@ it("discovers every standalone Console list by its canonical route ID", () => {
 	}
 });
 
-it("resolves grounded requests and reports ambiguous workspaces", () => {
+it("resolves grounded Origin Pools requests and defaults to WAAP", () => {
 	const request = consoleInventoryIntent("Show origin pools in namespace demo");
-	expect(request?.kind).toBe("clarify");
+	expect(request).toMatchObject({
+		kind: "origin-pool",
+		query: { routeId: origin.id, namespace: "demo", namespaceScope: "explicit" },
+	});
 	const scoped = consoleInventoryIntent("Show origin pools in Web App & API Protection in namespace demo");
-	expect(scoped).toEqual({ kind: "list", routeId: origin.id, namespace: "demo", namespaceScope: "explicit" });
+	expect(scoped).toMatchObject({
+		kind: "origin-pool",
+		query: { routeId: origin.id, namespace: "demo", namespaceScope: "explicit" },
+	});
 	expect(consoleInventoryIntent("Delete origin pools in namespace demo")).toBeUndefined();
 	expect(consoleInventoryIntent("Explain how to list origin pools")).toBeUndefined();
+});
+
+it("routes the opening Origin Pools prompts to the selected namespace and tenant inventory", () => {
+	expect(consoleInventoryIntent("Show me the origin pools in this namespace")).toMatchObject({
+		kind: "origin-pool",
+		query: { routeId: origin.id, namespaceScope: "selected" },
+	});
+	expect(consoleInventoryIntent("Show me me all the origin pools")).toMatchObject({
+		kind: "origin-pool",
+		query: { routeId: origin.id, namespaceScope: "all" },
+	});
+});
+
+it.each(["name", "the name"])("reads Origin Pool and polite Health Check filters with %s", subject => {
+	expect(consoleInventoryIntent(`Show origin pools where ${subject} contains sample in namespace demo`)).toMatchObject(
+		{
+			kind: "origin-pool",
+			query: { namespace: "demo", namespaceScope: "explicit", filters: { name: "sample" } },
+		},
+	);
+	expect(
+		consoleInventoryIntent(`Could you retrieve health checks where ${subject} contains ready in namespace demo?`),
+	).toMatchObject({
+		kind: "query",
+		query: { namespace: "demo", namespaceScope: "explicit", filters: { name: "ready" } },
+	});
+});
+
+it("routes Health Checks lists, named reads and filters through the same inventory entry points", () => {
+	expect(consoleInventoryIntent("Show health checks")).toMatchObject({
+		kind: "list",
+		routeId: HEALTH_CHECK_DEFAULT_ROUTE,
+		namespaceScope: "selected",
+	});
+	expect(consoleInventoryIntent("Show all health checks across all namespaces")).toMatchObject({
+		kind: "list",
+		routeId: HEALTH_CHECK_DEFAULT_ROUTE,
+		namespaceScope: "all",
+	});
+	expect(consoleInventoryIntent("Show health check ready in namespace demo")).toMatchObject({
+		kind: "query",
+		query: { routeId: HEALTH_CHECK_DEFAULT_ROUTE, namespace: "demo", filters: { exactName: "ready" } },
+	});
+	expect(
+		consoleInventoryIntent(`/inventory --route ${HEALTH_CHECK_DEFAULT_ROUTE} --namespace demo --filter name=ready`),
+	).toMatchObject({ kind: "query", query: { filters: { name: "ready" } } });
+	expect(consoleInventoryIntent("Delete health check ready")).toBeUndefined();
+});
+
+it("classifies Health Check Local Status with the requested name, site, and namespace", () => {
+	const expected = {
+		kind: "query",
+		query: {
+			routeId: HEALTH_CHECK_DEFAULT_ROUTE,
+			namespace: "demo",
+			filters: { exactName: "ready" },
+			healthCheckSite: "example-edge",
+		},
+	};
+	expect(
+		consoleInventoryIntent("Show Local Status for health check ready in namespace demo at site example-edge"),
+	).toMatchObject(expected);
+	expect(
+		consoleInventoryIntent("What is the health check ready local status in namespace demo on example-edge?"),
+	).toMatchObject(expected);
+	expect(consoleInventoryIntent("Show Local Status for health check ready in namespace demo")).toMatchObject({
+		kind: "clarify",
+	});
+	expect(
+		consoleInventoryIntent("Show Local Status for health check ready across all namespaces at site example-edge"),
+	).toMatchObject({ kind: "clarify" });
+	expect(consoleInventoryIntent("Delete local status for health check ready at site example-edge")).toBeUndefined();
+});
+
+it("reads one verified site and groups Local Status conditions separately from probe configuration", async () => {
+	const route = consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
+	const scope = { namespace: "demo", tenant: "example-corp" };
+	const calls: string[] = [];
+	const client = new XCSHApiClient({
+		apiUrl: "https://example-corp.console.ves.volterra.io",
+		apiToken: "fixture-token",
+		fetch: async (input, init) => {
+			expect(init?.method).toBe("GET");
+			const url = new URL(String(input));
+			calls.push(url.pathname + url.search);
+			if (url.pathname.endsWith("/sites"))
+				return Response.json({
+					items: [
+						{
+							name: "example-edge",
+							namespace: "system",
+							tenant: "ves-io",
+							get_spec: { site_type: "REGIONAL_EDGE" },
+						},
+						{
+							name: "foreign-edge",
+							namespace: "system",
+							tenant: "other",
+							get_spec: { site_type: "REGIONAL_EDGE" },
+						},
+					],
+				});
+			if (url.pathname.endsWith("/status_at_site"))
+				return Response.json({
+					error: { code: "EOK" },
+					conditions: [
+						{ type: "Validation", status: "Success", hostname: "example-host-a" },
+						{ type: "Validation", status: "Success", hostname: "example-host-b" },
+						{
+							type: "Operational",
+							status: "Incomplete",
+							reason: "VER is not master",
+							last_update_time: "2026-10-30T02:33:14Z",
+						},
+					],
+				});
+			return Response.json({
+				metadata: { name: "ready", namespace: "demo" },
+				spec: {
+					http_health_check: {
+						path: "/ready",
+						host_header: "example.com",
+						use_http2: true,
+						headers: { Authorization: "private-header-value" },
+						expected_response: "fixture-payload",
+					},
+				},
+			});
+		},
+	});
+	const doc = await readInventoryResourceDocument(client, route, "ready", scope, new Map(), () => {}, signal, {
+		site: "example-edge",
+		title: "Web App & API Protection › demo › Manage › Load Balancers › Health Checks",
+	});
+	expect(doc?.markdown).toStartWith("## Web App & API Protection › demo › Manage › Load Balancers › Health Checks");
+	expect(doc?.markdown).toContain("| Host header | example.com |");
+	expect(doc?.markdown).toContain("| HTTP/2 | Enabled |");
+	expect(doc?.markdown).toContain("| Request headers added | 1 |");
+	expect(doc?.markdown).toContain("| Expected response payload | Configured |");
+	expect(doc?.markdown).not.toMatch(/private-header-value|fixture-payload|example-host/);
+	expect(doc?.markdown).toContain("### Local Status · example-edge");
+	expect(doc?.markdown).toContain("| Operational | Incomplete · VER is not master | 1 |");
+	expect(doc?.markdown).toContain("| Validation | Success | 2 |");
+	expect(doc?.markdown).toContain("Latest update · 2026-10-30T02:33:14.000Z");
+	expect(calls).toEqual([
+		"/api/config/namespaces/demo/healthchecks/ready",
+		"/api/config/namespaces/system/sites?report_fields=get_spec.site_type",
+		"/api/data/namespaces/demo/healthcheck/ready/status_at_site?site=example-edge&site_type=REGIONAL_EDGE",
+	]);
+	const unknown = await readInventoryResourceDocument(client, route, "ready", scope, new Map(), () => {}, signal, {
+		site: "foreign-edge",
+	});
+	expect(unknown?.markdown).toContain("XC could not verify this site");
+	expect(calls.filter(path => path.includes("status_at_site"))).toHaveLength(1);
+});
+
+it("renders configured dependencies and retains probe evidence from generated objects", async () => {
+	const route = consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
+	const namespace = "demo";
+	const tenant = "example-corp";
+	const calls: string[] = [];
+	const ref = (kind: string, name: string, uid?: string) => ({ kind, name, namespace, tenant, uid });
+	const row = (name: string, get_spec: object, uid?: string) => ({ name, namespace, tenant, get_spec, uid });
+	const routeToCluster = (uid: string) => ({
+		routes: [{ route_destination: { destinations: [{ cluster: [ref("cluster", "cluster-a", uid)] }] } }],
+	});
+	const owner = { kind: "origin_pool", name: "pool-a", namespace, uid: "pool-a-uid" };
+	const check = (name: string) => ({ kind: "healthcheck", name, namespace, tenant });
+	const endpoint = (name: string) => ({ kind: "endpoint", name, namespace, tenant });
+	const report = (site: string, state: string, name = "ready") => ({
+		ver_status: [
+			{
+				site,
+				health_check_details: [
+					{
+						health_check: check(name),
+						health_status: state,
+						health_status_failure_reason: "health_check_time_out",
+						health_status_failure_details: "Health check timed out",
+					},
+				],
+			},
+		],
+	});
+	const client = new XCSHApiClient({
+		apiUrl: "https://example-corp.console.ves.volterra.io",
+		apiToken: "fixture-token",
+		fetch: async input => {
+			const request = new URL(String(input));
+			const source = request.pathname.split("/")[4];
+			calls.push(request.pathname + request.search);
+			switch (request.pathname.split("/").at(-1)) {
+				case "namespaces":
+					return Response.json({
+						items: [
+							{ name: namespace, tenant },
+							{ name: "other-app", tenant },
+						],
+					});
+				case "origin_pools":
+					return Response.json({
+						items:
+							source === namespace
+								? [
+										row("pool-a", { healthcheck: [check("ready")] }, "pool-a-uid"),
+										{
+											name: "unrelated-pool",
+											namespace,
+											tenant,
+											get_spec: { healthcheck: [check("other")] },
+										},
+									]
+								: [
+										{
+											name: "cross-app-pool",
+											namespace: source,
+											tenant,
+											get_spec: { healthcheck: [check("ready")] },
+										},
+										{
+											name: "same-name-unrelated",
+											namespace: source,
+											tenant,
+											get_spec: { healthcheck: [{ name: "ready" }] },
+										},
+									],
+					});
+				case "http_loadbalancers":
+					return Response.json({
+						items:
+							source === namespace
+								? [
+										row("frontend", {
+											default_pool_list: {
+												pools: [
+													{
+														pool: ref("origin_pool", "pool-a"),
+														endpoint_subsets: { tier: "blue", region: "west" },
+													},
+													{
+														pool: ref("origin_pool", "pool-a"),
+														endpoint_subsets: { region: "west", tier: "blue" },
+													},
+													{
+														pool: ref("origin_pool", "unrelated-pool"),
+														endpoint_subsets: { region: "unrelated" },
+													},
+												],
+											},
+											active_service_policies: {
+												policies: [ref("service_policy", "edge-policy", "policy-uid")],
+											},
+										}),
+										row("custom-frontend", {
+											routes: [
+												{ custom_route_object: { route_ref: ref("route", "deployed-route", "route-uid") } },
+											],
+										}),
+										row("route-owner", { https: {}, service_policies_from_namespace: {} }, "owner-uid"),
+										row("host-owner", { https: {} }, "host-owner-uid"),
+										row("stale-route-owner", { https: {} }, "new-owner-uid"),
+									]
+								: [
+										{
+											...row("wrong-namespace-lb", { default_route_pools: [{ pool: { name: "pool-a" } }] }),
+											namespace: source,
+										},
+									],
+					});
+				case "tcp_loadbalancers":
+					return Response.json({
+						items:
+							source === namespace
+								? [
+										row("tcp-frontend", {
+											origin_pools_weights: [
+												{
+													cluster: ref("cluster", "cluster-a", "cluster-a-uid"),
+													endpoint_subsets: { tier: "green" },
+												},
+											],
+										}),
+										row("unrelated-tcp", { origin_pools_weights: [{ pool: ref("cluster", "pool-a") }] }),
+									]
+								: [],
+					});
+				case "routes":
+					return Response.json({
+						items:
+							source === namespace
+								? [
+										{
+											...row("deployed-route", routeToCluster("cluster-a-uid"), "route-uid"),
+											owner_view: ref("http_loadbalancer", "route-owner", "owner-uid"),
+										},
+										{
+											...row("ves-io-configured-route", routeToCluster("cluster-a-uid")),
+											owner_view: null,
+										},
+										row("unverified-owner-route", routeToCluster("cluster-a-uid")),
+										{
+											...row("stale-linked-route", routeToCluster("old-cluster-uid")),
+											owner_view: ref("http_loadbalancer", "stale-route-owner", "old-owner-uid"),
+										},
+									]
+								: [],
+					});
+				case "virtual_hosts":
+					return Response.json({
+						items:
+							source === namespace
+								? [
+										{
+											...row("deployed-host", { routes: [ref("route", "deployed-route", "route-uid")] }),
+											system_metadata: {
+												owner_view: ref("http_loadbalancer", "host-owner", "host-owner-uid"),
+											},
+										},
+										{
+											...row("application-host", { routes: [ref("route", "deployed-route", "route-uid")] }),
+											system_metadata: { owner_view: null },
+										},
+										row("stale-host", { routes: [ref("route", "deployed-route", "old-route-uid")] }),
+									]
+								: [],
+					});
+				case "active_service_policies":
+					return Response.json({ service_policies: [ref("service_policy", "edge-policy", "policy-uid")] });
+				case "edge-policy":
+					return Response.json({
+						metadata: { name: "edge-policy", namespace },
+						system_metadata: { tenant, uid: "policy-uid" },
+						spec: {},
+					});
+				case "ready":
+					return Response.json({
+						metadata: { name: "ready", namespace },
+						system_metadata: { tenant },
+						spec: { http_health_check: { path: "/ready" }, timeout: 3 },
+						status: [],
+						referring_objects: [],
+					});
+				case "clusters":
+					if (source !== namespace) return Response.json({ items: [] });
+					return Response.json({
+						items: [
+							{
+								name: "cluster-a",
+								uid: "cluster-a-uid",
+								namespace,
+								tenant,
+								owner_view: owner,
+								get_spec: { health_checks: [check("ready")], endpoints: [endpoint("endpoint-a")] },
+							},
+							{
+								name: "cluster-b",
+								namespace,
+								tenant,
+								owner_view: owner,
+								get_spec: { health_checks: [check("ready")], endpoints: [endpoint("endpoint-b")] },
+							},
+							{
+								name: "unrelated",
+								namespace,
+								tenant,
+								get_spec: { health_checks: [check("other")], endpoints: [endpoint("unrelated")] },
+							},
+							{
+								name: "catalog-shared-cluster",
+								namespace: "shared",
+								tenant,
+								get_spec: { health_checks: [check("ready")], endpoints: [endpoint("unrelated")] },
+							},
+						],
+					});
+				case "sites":
+					return Response.json({
+						items: ["example-edge-a", "example-edge-b", "unrelated-edge"].map(name => ({
+							name,
+							namespace: "system",
+							tenant: "ves-io",
+							get_spec: { site_type: "REGIONAL_EDGE" },
+						})),
+					});
+				case "status_at_site": {
+					const site = request.searchParams.get("site");
+					expect(request.searchParams.get("site_type")).toBe("REGIONAL_EDGE");
+					expect(site === "example-edge-a" || site === "example-edge-b").toBe(true);
+					return Response.json({
+						conditions: [
+							{
+								type: "Operational",
+								status: "Installed",
+								last_update_time: site === "example-edge-a" ? "2026-10-30T02:33:14Z" : "2026-10-30T03:33:14Z",
+							},
+							{ type: "Operational", status: "Installed" },
+							...(site === "example-edge-a"
+								? [{ type: "Operational", status: "Incomplete", reason: "VER is not master" }]
+								: []),
+						],
+					});
+				}
+				case "endpoint-a":
+				case "endpoint-b":
+					return Response.json({
+						metadata: { name: request.pathname.split("/").at(-1), namespace },
+						system_metadata: { tenant, owner_view: owner },
+						spec: {},
+						status: [
+							report("example-edge-a", "UNHEALTHY"),
+							report("example-edge-b", "HEALTHY"),
+							report("unverified-edge", "HEALTHY"),
+							report("unrelated-edge", "UNHEALTHY", "other"),
+						],
+					});
+				default:
+					throw new Error("Unexpected request");
+			}
+		},
+	});
+	let analysisEvidence: unknown;
+	const doc = await readInventoryResourceDocument(
+		client,
+		route,
+		"ready",
+		{ namespace, tenant },
+		new Map(),
+		() => {},
+		signal,
+		{
+			siteSummary: true,
+			console: { mode: "direct", base: "https://example-corp.console.ves.volterra.io" },
+			analyze: async analysis => {
+				const input = analysis.prepare().messages[0];
+				expect(analysis.resourceLabel).toBe("Health Check");
+				expect(input?.role).toBe("user");
+				if (input?.role !== "user" || typeof input.content !== "string") throw new Error("Expected user input");
+				const { report, evidence } = JSON.parse(input.content);
+				expect(report).toBe(inventoryReportText(doc?.markdown ?? ""));
+				const { probeResultText, usedByText, localStatusText, ...structured } = evidence;
+				expect([probeResultText, usedByText, localStatusText].every(Boolean)).toBeTrue();
+				analysisEvidence = structured;
+				return "Fixture summary";
+			},
+		},
+	);
+	expect(await doc?.analyze?.(signal)).toBe("Fixture summary");
+	expect(analysisEvidence).toEqual({
+		dependencies: {
+			resourceCounts: {
+				"Origin Pools": 2,
+				"HTTP Load Balancers": 4,
+				"TCP Load Balancers": 1,
+				"Service Policies": 1,
+				Routes: 1,
+				"Virtual Hosts": 1,
+			},
+			policyAttachments: [
+				{ loadBalancer: "frontend", policy: "edge-policy", attachment: "selected" },
+				{ loadBalancer: "route-owner", policy: "edge-policy", attachment: "inherited" },
+			],
+			subsetSelections: [
+				{ loadBalancer: "frontend", pool: "pool-a", labels: ["region=west", "tier=blue"] },
+				{ loadBalancer: "tcp-frontend", pool: "pool-a", labels: ["tier=green"] },
+			],
+		},
+		probeReports: {
+			siteCounts: { failing: 1, passing: 2 },
+			failureReasons: ["Health check timed out"],
+		},
+		probeSettings: { Probe: "HTTP GET /ready", "Response timeout": "3 s" },
+		localStatusSites: {
+			reportingSites: 3,
+			checkedSites: 2,
+			unavailableSites: 1,
+			conditionSiteCounts: [
+				{ condition: "Operational", result: "Incomplete · VER is not master", sites: 1 },
+				{ condition: "Operational", result: "Installed", sites: 2 },
+			],
+		},
+	});
+	expect(doc?.markdown).toStartWith("## [demo/ready]");
+	expect(doc?.markdown).toContain("### Used by");
+	expect(doc?.markdown).toContain("[pool-a](<https://example-corp.console.ves.volterra.io/");
+	expect(doc?.markdown).toContain("[other-app/cross-app-pool](<https://example-corp.console.ves.volterra.io/");
+	expect(doc?.markdown).toContain("| HTTP Load Balancers |");
+	expect(doc?.markdown).toContain("[frontend](<https://example-corp.console.ves.volterra.io/");
+	expect(doc?.markdown).toContain("[route-owner](<https://example-corp.console.ves.volterra.io/");
+	expect(doc?.markdown).toContain("[host-owner](<https://example-corp.console.ves.volterra.io/");
+	expect(doc?.markdown).toContain("[custom-frontend](<https://example-corp.console.ves.volterra.io/");
+	expect(doc?.markdown).toContain("tcp-frontend");
+	expect(doc?.markdown).toContain("| Routes | ves-io-configured-route |");
+	expect(doc?.markdown).toContain("| Virtual Hosts | application-host |");
+	expect(inventoryReportText(doc?.markdown ?? "")).toContain("| Service Policies | edge-policy |");
+	expect(doc?.markdown).toContain("| Origin Server Subsets |");
+	expect(doc?.markdown?.match(/region=west, tier=blue/g)).toHaveLength(1);
+	expect(doc?.markdown?.match(/tier=green/g)).toHaveLength(1);
+	expect(doc?.markdown).not.toMatch(
+		/cluster-a|cluster-b|deployed-route|deployed-host|unverified-owner-route|region=unrelated/,
+	);
+	expect(doc?.markdown).not.toMatch(
+		/catalog-shared-cluster|unrelated-pool|same-name-unrelated|wrong-namespace-lb|unrelated-tcp|stale-linked-route|stale-route-owner|stale-host|Partial resource coverage/,
+	);
+	expect(doc?.markdown).toContain("1 failing · 2 passing");
+	expect(doc?.markdown).toContain("### Local Status");
+	expect(doc?.markdown).toContain("Checked 2 of 3 reporting sites");
+	expect(doc?.markdown).toContain("Unavailable at unverified-edge");
+	expect(doc?.markdown).toContain("| Operational | Incomplete · VER is not master | example-edge-a | 1 |");
+	expect(doc?.markdown).toContain("| Operational | Installed | 2 | 2 |");
+	expect(doc?.markdown).toContain("Latest update · 2026-10-30T03:33:14.000Z");
+	expect(doc?.markdown).toContain("### Local Status by site");
+	expect(doc?.markdown).toContain("| Sites | Incomplete | Latest update |");
+	expect(doc?.markdown).toContain("| example-edge-a | 1 | 2026-10-30T02:33:14.000Z |");
+	expect(doc?.markdown).toContain("| example-edge-b | 0 | 2026-10-30T03:33:14.000Z |");
+	expect(doc?.markdown).toContain("| Failing | **Health check timed out** · example-edge-a |");
+	expect(doc?.markdown).toContain("| Passing | example-edge-b, unverified-edge |");
+	expect(doc?.markdown.match(/Health check timed out/g)).toHaveLength(1);
+	expect(doc?.markdown).not.toMatch(/unrelated-edge|health_check_time_out|Partial coverage/);
+	expect(calls.sort()).toEqual(
+		[
+			"/api/web/namespaces",
+			"/api/config/namespaces/demo/healthchecks/ready",
+			"/api/config/namespaces/demo/origin_pools?report_fields=get_spec",
+			"/api/config/namespaces/demo/clusters?report_fields=get_spec",
+			"/api/config/namespaces/other-app/origin_pools?report_fields=get_spec",
+			"/api/config/namespaces/other-app/clusters?report_fields=get_spec",
+			"/api/config/namespaces/demo/http_loadbalancers?report_fields=get_spec&report_fields=system_metadata",
+			"/api/config/namespaces/other-app/http_loadbalancers?report_fields=get_spec&report_fields=system_metadata",
+			"/api/config/namespaces/demo/tcp_loadbalancers?report_fields=system_metadata&report_fields=get_spec",
+			"/api/config/namespaces/other-app/tcp_loadbalancers?report_fields=system_metadata&report_fields=get_spec",
+			"/api/config/namespaces/demo/routes?report_fields=system_metadata&report_fields=get_spec",
+			"/api/config/namespaces/other-app/routes?report_fields=system_metadata&report_fields=get_spec",
+			"/api/config/namespaces/demo/virtual_hosts?report_fields=system_metadata&report_fields=get_spec",
+			"/api/config/namespaces/other-app/virtual_hosts?report_fields=system_metadata&report_fields=get_spec",
+			"/api/config/namespaces/demo/active_service_policies",
+			"/api/config/namespaces/demo/service_policys/edge-policy",
+			"/api/config/namespaces/demo/endpoints/endpoint-a",
+			"/api/config/namespaces/demo/endpoints/endpoint-b",
+			"/api/config/namespaces/system/sites?report_fields=get_spec.site_type",
+			"/api/data/namespaces/demo/healthcheck/ready/status_at_site?site=example-edge-a&site_type=REGIONAL_EDGE",
+			"/api/data/namespaces/demo/healthcheck/ready/status_at_site?site=example-edge-b&site_type=REGIONAL_EDGE",
+		].sort(),
+	);
+});
+
+it("projects Health Checks and shows only additional, verified settings in the sidebar", async () => {
+	const route = consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
+	const scope = { namespace: "demo", tenant: "example-corp", secrets: ["private-value"] };
+	const response = {
+		metadata: { name: "ready", namespace: "demo" },
+		system_metadata: { tenant: scope.tenant },
+		spec: {
+			http_health_check: { path: "/ready?key=private-value", expected_status_codes: ["200"] },
+			timeout: 3,
+			interval: 15,
+			healthy_threshold: 2,
+			jitter_percent: 0,
+		},
+	};
+	const seen: string[] = [];
+	let selected = response;
+	const client = new XCSHApiClient({
+		apiUrl: "https://example-corp.console.ves.volterra.io",
+		apiToken: "fixture-token",
+		fetch: async (input, options) => {
+			expect(options?.method).toBe("GET");
+			const url = new URL(String(input));
+			seen.push(url.pathname + url.search);
+			if (url.pathname.endsWith("/ready")) return Response.json(selected);
+			return Response.json({
+				items: [
+					{ name: "ready", namespace: "demo", description: "Ready", get_spec: response.spec },
+					{
+						name: "socket",
+						namespace: "demo",
+						get_spec: { tcp_health_check: {}, timeout: 5, interval: 20, jitter_percent: 10 },
+					},
+				],
+			});
+		},
+	});
+	const settings = await Settings.init({ inMemory: true });
+	await initTheme(false, "unicode");
+	const execution = captureNextContextExecution(settings);
+	const query = newConsoleInventoryQuery(route, scope.namespace);
+	const result = await readConsoleInventoryRoute(route, query, client, scope, settings, execution, signal);
+	expect(result.rows).toEqual([
+		["ready", "HTTP", "15 s", "3 s", null, "Ready"],
+		["socket", "TCP", "20 s", "5 s", "10%", null],
+	]);
+	const card = new InventoryCardComponent({
+		version: 1,
+		id: "checks",
+		scope: "fixture-scope",
+		tenant: scope.tenant,
+		query,
+		title: route.label,
+		breadcrumbs: route.breadcrumbs,
+		...result,
+	});
+	expect(Bun.stripANSI(card.render(110).join("\n"))).not.toContain("Description");
+	expect(card.resourceLinks[0]?.target.resourceType).toContain("/healthchecks");
+	expect(seen).toEqual(["/api/config/namespaces/demo/healthchecks?report_fields=get_spec"]);
+	const named = await readConsoleInventoryRoute(
+		route,
+		{ ...query, filters: { exactName: "ready" } },
+		client,
+		scope,
+		settings,
+		execution,
+		signal,
+	);
+	expect(named.rows).toHaveLength(1);
+	expect(seen.at(-1)).toBe("/api/config/namespaces/demo/healthchecks/ready");
+	const row = new Map(query.columns.map((id, index) => [id, result.rows[0]![index] ?? null]));
+	const console = { base: "https://example-corp.console.ves.volterra.io", mode: "direct" } as const;
+	const doc = await readInventoryResourceDocument(client, route, "ready", scope, row, () => {}, signal, { console });
+	expect(doc?.markdown).toContain("| Probe | HTTP GET /ready |");
+	expect(doc?.markdown).toContain("| Healthy threshold | 2 |");
+	expect(doc?.markdown).not.toMatch(/private-value|15 s|3 s|Jitter/);
+	expect([...doc!.consoleLinks!][0]).toContain("mode=view;name=ready;namespace=demo;objectType=healthcheck");
+	expect(doc?.markdown).toStartWith(`## [demo/ready](<${[...doc!.consoleLinks!][0]}>)`);
+	expect(doc?.markdown).not.toContain("Open in Console");
+	selected = { ...response, metadata: { name: "other", namespace: "demo" } };
+	await expect(
+		readInventoryResourceDocument(client, route, "ready", scope, row, () => {}, signal, { console }),
+	).rejects.toThrow("mismatched named inventory object");
 });
 
 it("classifies selected, explicit, and all-namespace reads", () => {
 	const request = (suffix: string, quantifier = "") =>
 		consoleInventoryIntent(`Show ${quantifier}origin pools in Web App & API Protection${suffix}`);
-	expect(request("")).toMatchObject({ kind: "list", namespaceScope: "selected" });
-	expect(request(" in the selected namespace", "all ")).toMatchObject({ kind: "list", namespaceScope: "selected" });
-	expect(request(" in namespace demo", "all ")).toMatchObject({
-		kind: "list",
-		namespaceScope: "explicit",
-		namespace: "demo",
+	expect(request("")).toMatchObject({ kind: "origin-pool", query: { namespaceScope: "selected" } });
+	expect(request(" in the selected namespace", "all ")).toMatchObject({
+		kind: "origin-pool",
+		query: { namespaceScope: "selected" },
 	});
-	expect(request("", "all ")).toMatchObject({ kind: "list", namespaceScope: "all" });
-	expect(request(" across all namespaces")).toMatchObject({ kind: "list", namespaceScope: "all" });
+	expect(request(" in namespace demo", "all ")).toMatchObject({
+		kind: "origin-pool",
+		query: { namespaceScope: "explicit", namespace: "demo" },
+	});
+	expect(request("", "all ")).toMatchObject({ kind: "origin-pool", query: { namespaceScope: "all" } });
+	expect(request(" across all namespaces")).toMatchObject({ kind: "origin-pool", query: { namespaceScope: "all" } });
 	expect(request(" in namespace demo across all namespaces")).toMatchObject({ kind: "clarify" });
 });
 
@@ -74,7 +717,7 @@ it("exercises the projected collection contract for each registered route and ac
 			const rows = await readConsoleCollection(
 				{ status: 200, body: { items: [{ name: "second" }, { name: "first" }] } },
 				query,
-				{ tenant: "fixture", namespace: scope.namespace },
+				{ tenant: "example-corp", namespace: scope.namespace },
 				signal,
 			);
 			expect(rows.rows.map(row => row[0])).toEqual(["first", "second"]);
@@ -103,7 +746,7 @@ it("keeps shared collections distinct and applies fixed and tenant scope binding
 
 it("distinguishes empty, denied and malformed collections and marks partial data", () => {
 	const query = newConsoleInventoryQuery(origin, "demo");
-	const scope = { namespace: "demo", tenantId: "expected" };
+	const scope = { namespace: "demo", tenantId: "example-expected" };
 	expect(readConsoleCollection({ status: 200, body: { items: null } }, query, scope, signal)).toMatchObject({
 		rows: [],
 		incomplete: false,
@@ -111,17 +754,17 @@ it("distinguishes empty, denied and malformed collections and marks partial data
 	expect(() => readConsoleCollection({ status: 403, body: {} }, query, scope, signal)).toThrow(/denied/);
 	expect(() => readConsoleCollection({ status: 200, body: {} }, query, scope, signal)).toThrow(/invalid collection/);
 	expect(() =>
-		readConsoleCollection({ status: 200, body: { items: [], tenant: "wrong" } }, query, scope, signal),
+		readConsoleCollection({ status: 200, body: { items: [], tenant: "example-wrong" } }, query, scope, signal),
 	).toThrow(/different tenant/);
 	const rows = readConsoleCollection(
 		{
 			status: 200,
 			body: {
 				items: [
-					{ name: "same", namespace: "demo", tenant: "expected", get_spec: { secret: "never project" } },
-					{ name: "same", namespace: "demo", tenant: "expected" },
-					{ name: "wrong", namespace: "different", tenant: "expected" },
-					{ name: "wrong-tenant", namespace: "demo", tenant: "different" },
+					{ name: "same", namespace: "demo", tenant: "example-expected", get_spec: { secret: "never project" } },
+					{ name: "same", namespace: "demo", tenant: "example-expected" },
+					{ name: "wrong", namespace: "example-different", tenant: "example-expected" },
+					{ name: "wrong-tenant", namespace: "demo", tenant: "example-different" },
 				],
 				next_page_token: "private token",
 			},
@@ -131,12 +774,15 @@ it("distinguishes empty, denied and malformed collections and marks partial data
 		signal,
 	);
 	expect(rows).toMatchObject({ incomplete: true, matched: 1 });
-	expect(rows.rows[0]?.slice(0, 7)).toEqual(["same", "demo", null, null, null, null, "false"]);
+	expect(rows.rows[0]?.slice(0, 5)).toEqual(["same", null, null, null, null]);
 });
 
 it("shows populated fields and omits the namespace column for a single namespace", async () => {
 	await initTheme();
-	const query = newConsoleInventoryQuery(origin, "demo");
+	const query = {
+		...newConsoleInventoryQuery(origin, "demo"),
+		columns: ["name", "namespace", "description", "creatorId", "createdAt", "modifiedAt", "disabled"],
+	};
 	const items = [
 		{ name: "alpha", metadata: { description: "   " }, system_metadata: { creator_id: "creator-a" } },
 		{
@@ -168,7 +814,7 @@ it("shows populated fields and omits the namespace column for a single namespace
 		query: { ...query, namespaceScope: "explicit" as const },
 		title: origin.label,
 		breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "demo"),
-		tenant: "fixture",
+		tenant: "example-corp",
 	};
 	const render = (component: InventoryCardComponent) => Bun.stripANSI(component.render(120).join("\n"));
 	const table = render(new InventoryCardComponent(card));
@@ -193,8 +839,9 @@ it("shows populated fields and omits the namespace column for a single namespace
 	expect(table).not.toContain("Unavailable");
 	expect(table).toMatch(/│ alpha\s*│[^\n]+│ false\s*│/);
 	expect(table).toMatch(/│ beta\s*│[^\n]+│ true\s*│/);
-	for (const value of ["Description", "A fixture pool", "Creator ID", "creator-a", "Timestamp"])
-		expect(table).toContain(value);
+	for (const value of ["Creator ID", "creator-a", "Timestamp"]) expect(table).toContain(value);
+	expect(table).not.toContain("Description");
+	expect(inventoryDetails(card)).toContain("Description: A fixture pool");
 	expect(inventoryDetails(card)).toContain("Namespace: demo");
 	expect(inventoryDetails(card)).toContain("2030-01-02T11:04:05.123+08:00");
 
@@ -222,7 +869,7 @@ it("groups all-namespace inventory into separate tables with populated fields pe
 		},
 		title: origin.label,
 		breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces"),
-		tenant: "fixture",
+		tenant: "example-corp",
 		link: consoleInventoryLink({ base: "https://fixture.console.ves.volterra.io", mode: "direct" }, origin, "default")
 			?.url,
 		rows: [
@@ -280,7 +927,7 @@ it("groups all-namespace inventory into separate tables with populated fields pe
 });
 
 it("preserves the authenticated username as a Creator ID and masks credential values", () => {
-	const username = "operator@example.test";
+	const username = "operator@example.com";
 	const token = "fixture-auth-secret";
 	const response = {
 		status: 200,
@@ -288,7 +935,7 @@ it("preserves the authenticated username as a Creator ID and masks credential va
 			items: [
 				{ name: "alpha", description: username, system_metadata: { creator_id: username } },
 				{ name: "beta", description: token, system_metadata: { creator_id: token } },
-				{ name: "gamma", system_metadata: { creator_id: "other-operator@example.test" } },
+				{ name: "gamma", system_metadata: { creator_id: "other-operator@example.com" } },
 			],
 		},
 	};
@@ -302,7 +949,7 @@ it("preserves the authenticated username as a Creator ID and masks credential va
 	expect(result.rows).toEqual([
 		["alpha", "[Redacted]", username],
 		["beta", "[Redacted]", "[Redacted]"],
-		["gamma", null, "other-operator@example.test"],
+		["gamma", null, "other-operator@example.com"],
 	]);
 });
 
@@ -402,7 +1049,7 @@ it("shows origin pool overrides per namespace and skips materialized defaults", 
 					max_version: "TLSv1_3",
 				},
 			},
-			use_mtls_obj: { name: "fixture-cert", namespace: "fixtures" },
+			use_mtls_obj: { name: "fixture-cert", namespace: "demo-app" },
 		},
 	};
 	const read = (namespace: string, spec?: Record<string, unknown>) =>
@@ -437,7 +1084,7 @@ it("shows origin pool overrides per namespace and skips materialized defaults", 
 		"spec.use_tls.tls_config.custom_security.cipher_suites": "ECDHE-RSA-AES128-GCM-SHA256",
 		"spec.use_tls.tls_config.custom_security.max_version": "TLSv1_3",
 		"spec.use_tls.tls_config.custom_security.min_version": "TLSv1_2",
-		"spec.use_tls.use_mtls": "fixtures/fixture-cert",
+		"spec.use_tls.use_mtls": "demo-app/fixture-cert",
 		"spec.loadbalancer_algorithm": "LEAST_REQUEST",
 	});
 	const card = {
@@ -452,7 +1099,7 @@ it("shows origin pool overrides per namespace and skips materialized defaults", 
 		query: { ...query, namespace: "", namespaceScope: "all" as const },
 		title: origin.label,
 		breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces"),
-		tenant: "fixture",
+		tenant: "example-corp",
 	};
 	const render = Bun.stripANSI(new InventoryCardComponent(card).render(600).join("\n"));
 	const [before, after] = render.split("\noverride-ns\n");
@@ -510,7 +1157,7 @@ it.each([
 				scope: "fixture",
 				title: origin.label,
 				breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "All namespaces"),
-				tenant: "fixture",
+				tenant: "example-corp",
 				query,
 				link,
 				rows: [["fixture-pool"]],
@@ -565,9 +1212,101 @@ it.each([
 	},
 );
 
-it("expands Origin Pool JSON across the table directly beneath its row", async () => {
+it("keeps the collection usable when its optional configuration projection is unavailable", async () => {
+	const route = consoleInventoryRoutes().find(
+		route => route.reader?.kind === "collection" && route.reader.path.endsWith("/tcp_loadbalancers"),
+	)!;
+	const query = { ...newConsoleInventoryQuery(route, "demo"), columns: ["name"], customColumns: true };
+	const seen: string[] = [];
+	const client = new XCSHApiClient({
+		apiUrl: "https://example-corp.console.ves.volterra.io",
+		apiToken: "fixture-token",
+		fetch: async input => {
+			const url = new URL(String(input));
+			seen.push(url.search);
+			if (url.searchParams.has("report_fields")) return Response.json({}, { status: 403 });
+			return Response.json({ items: [{ name: "list-only", namespace: "demo", tenant: "example-corp" }] });
+		},
+	});
+	const settings = await Settings.init({ inMemory: true });
+	const result = await readConsoleInventoryRoute(
+		route,
+		query,
+		client,
+		{ namespace: "demo", tenant: "example-corp" },
+		settings,
+		captureNextContextExecution(settings),
+		signal,
+	);
+	expect(seen).toEqual(["?report_fields=get_spec", ""]);
+	expect(result.rows).toEqual([["list-only"]]);
+	expect(result.rowConfigurations).toBeUndefined();
+});
+
+it("uses the shared JSON disclosure for Health Checks and other schema-backed collections", async () => {
 	await initTheme();
-	const query = { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name", "description"] };
+	const health = consoleInventoryRoute(HEALTH_CHECK_DEFAULT_ROUTE)!;
+	const tcp = consoleInventoryRoutes().find(
+		route => route.reader?.kind === "collection" && route.reader.path.endsWith("/tcp_loadbalancers"),
+	)!;
+	for (const [route, spec, expected] of [
+		[
+			health,
+			{
+				timeout: 4,
+				http_health_check: {
+					path: "/ready?key=private-query",
+					headers: { Authorization: "private-header" },
+					expected_response: "private-payload",
+					use_http2: false,
+					unverified: "private-unmodeled",
+				},
+			},
+			{ timeout: 4, http_health_check: { path: "/ready" } },
+		],
+		[tcp, { listen_port: 8443 }, { listen_port: 8443 }],
+	] as const) {
+		const query = { ...newConsoleInventoryQuery(route, "demo"), columns: ["name"], customColumns: true };
+		expect(inventoryCollectionPath(route.id, "demo", "direct", { spec: true })).toContain("report_fields=get_spec");
+		const result = readConsoleCollection(
+			{
+				status: 200,
+				body: {
+					items: [
+						{ name: "z-unavailable", namespace: "demo", tenant: "example-corp" },
+						{ name: "a-configured", namespace: "demo", tenant: "example-corp", get_spec: spec },
+					],
+				},
+			},
+			query,
+			{ namespace: "demo", tenant: "example-corp" },
+			signal,
+		);
+		expect(result.rowConfigurations).toEqual([{ spec: expected }, null]);
+		const inventory = new InventoryCardComponent({
+			...JSON.parse(JSON.stringify(result)),
+			version: 1,
+			id: "shared-expansion",
+			tenant: "example-corp",
+			scope: "fixture",
+			query,
+			title: route.label,
+			breadcrumbs: [],
+		});
+		const collapsed = Bun.stripANSI(inventory.render(100).join("\n"));
+		expect(collapsed).not.toMatch(/"timeout"|"listen_port"/);
+		expect(inventory.rowDisclosures).toHaveLength(1);
+		inventory.setExpandedRows(new Set([inventory.rowDisclosures[0]!.id]));
+		const expanded = Bun.stripANSI(inventory.render(100).join("\n"));
+		expect(expanded.indexOf('"spec"')).toBeGreaterThan(expanded.indexOf("a-configured"));
+		expect(expanded.indexOf('"spec"')).toBeLessThan(expanded.indexOf("z-unavailable"));
+		expect(expanded).not.toMatch(/private-|use_http2|Authorization/);
+	}
+});
+
+it.each([60, 120])("expands and collapses inline Origin Pool JSON at %i columns", async width => {
+	await initTheme();
+	const query = { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name", "description"], customColumns: true };
 	const result = readConsoleCollection(
 		{
 			status: 200,
@@ -631,10 +1370,11 @@ it("expands Origin Pool JSON across the table directly beneath its row", async (
 			scope: "fixture",
 			title: origin.label,
 			breadcrumbs: inventoryBreadcrumbs(origin.breadcrumbs, "demo"),
-			tenant: "fixture",
+			tenant: "example-corp",
 		}),
 	);
-	const renderFrame = (height = 40) => viewport.paint(viewport.project(viewport.render(100), height), 0, 100, height);
+	const renderFrame = (height = 40) =>
+		viewport.paint(viewport.project(viewport.render(width), height), 0, width, height);
 	const render = (height = 40) => renderFrame(height).map(Bun.stripANSI);
 	const click = (lines: string[], marker: string) => {
 		const row = lines.findIndex(line => line.includes(marker + " a-overridden"));
@@ -655,7 +1395,7 @@ it("expands Origin Pool JSON across the table directly beneath its row", async (
 	expect(hovered.slice(0, arrow)).toContain("\x1b[7m");
 	const reset = hovered.indexOf("\x1b[0m", arrow);
 	expect(reset).toBeGreaterThan(arrow);
-	expect(hovered.slice(reset + 4)).toBe(collapsed[row]!.slice(col + theme.nav.expand.length));
+	expect(Bun.stripANSI(hovered.slice(reset + 4))).toBe(collapsed[row]!.slice(col + theme.nav.expand.length));
 	expect(collapsed.join("\n")).not.toContain("origin.example.test");
 	click(collapsed, theme.nav.expand);
 	const expanded = render();
@@ -698,7 +1438,10 @@ it("requests origin pool overrides in the same GET as system metadata", async ()
 			return Response.json({ items: [{ name: "example", get_spec: { loadbalancer_algorithm: "RANDOM" } }] });
 		},
 	});
-	const query = newConsoleInventoryQuery(origin, "demo");
+	const query = {
+		...newConsoleInventoryQuery(origin, "demo"),
+		columns: ["name", "creatorId", "spec.loadbalancer_algorithm"],
+	};
 	const result = await readConsoleInventoryRoute(
 		origin,
 		query,
@@ -723,7 +1466,7 @@ it("uses the route and scope from the referenced card for follow-ups", () => {
 		query,
 		title: origin.label,
 		breadcrumbs: origin.breadcrumbs,
-		tenant: "fixture",
+		tenant: "example-corp",
 	};
 	for (const prompt of ["next page", "show 50 rows per page", "Use a page size of 50"])
 		expect(consoleInventoryIntent(prompt, card)).toEqual({
@@ -754,7 +1497,7 @@ it("uses the searched namespace in the breadcrumb and the default link for an ag
 	const context = {
 		mode: "direct" as const,
 		base: "https://synthetic.console.ves.volterra.io",
-		namespace: "selected",
+		namespace: "demo-app",
 	};
 	const path = (name: string) =>
 		`${context.base}/web/workspaces/web-app-and-api-protection/namespaces/${name}/manage/load_balancers/origin_pools`;
@@ -777,7 +1520,7 @@ it("uses the searched namespace in the breadcrumb and the default link for an ag
 
 it("aggregates the verified tenant namespaces and marks unavailable reads as partial", async () => {
 	const calls: [string, string | undefined][] = [];
-	const client = { readNamespaceInventory: async () => ({ names: ["a", "b", "c"], tenantId: "tenant" }) };
+	const client = { readNamespaceInventory: async () => ({ names: ["a", "b", "c"], tenantId: "example-corp" }) };
 	const result = await readInventoryAcrossNamespaces(
 		client,
 		async (namespace, tenant) => {
@@ -796,9 +1539,9 @@ it("aggregates the verified tenant namespaces and marks unavailable reads as par
 		signal,
 	);
 	expect(calls).toEqual([
-		["a", "tenant"],
-		["b", "tenant"],
-		["c", "tenant"],
+		["a", "example-corp"],
+		["b", "example-corp"],
+		["c", "example-corp"],
 	]);
 	expect(result).toEqual({
 		rows: [
@@ -868,14 +1611,16 @@ it("uses the dedicated namespace and IAM list shapes on the bound client", async
 			const client = new XCSHApiClient({
 				apiUrl: base,
 				apiToken: "fixture-token",
-				...(delegated && { delegatedTenant: { tenantId: "tenant-id", routeName: "fixture" } }),
+				...(delegated && { delegatedTenant: { tenantId: "example-tenant-id", routeName: "fixture" } }),
 				fetch: async (url, init) => {
 					expect(String(url)).toBe(base + path);
 					expect(init?.method).toBe("GET");
 					expect(init?.redirect).toBe("error");
 					expect(new Headers(init?.headers).get("Authorization")).toBe("APIToken fixture-token");
 					return Response.json({
-						[collection === "groups" ? "user_groups" : "items"]: [{ name: "example", tenant: "tenant-id" }],
+						[collection === "groups" ? "user_groups" : "items"]: [
+							{ name: "example", tenant: "example-tenant-id" },
+						],
 					});
 				},
 			});
@@ -884,7 +1629,7 @@ it("uses the dedicated namespace and IAM list shapes on the bound client", async
 				route,
 				query,
 				client,
-				{ tenantId: "tenant-id" },
+				{ tenantId: "example-tenant-id" },
 				settings,
 				execution,
 				signal,
@@ -906,12 +1651,191 @@ it("returns all sorted rows, including matches beyond the former largest page", 
 	const result = readConsoleCollection(
 		{ status: 200, body: { items: [...names].reverse().map(name => ({ name, namespace: "demo" })) } },
 		query,
-		{ namespace: "demo", tenant: "fixture" },
+		{ namespace: "demo", tenant: "example-corp" },
 		signal,
 	);
 	expect(result.matched).toBe(105);
-	expect(result.rows.map(row => row.slice(0, 7))).toEqual(
-		names.map(name => [name, "demo", null, null, null, null, "false"]),
+	expect(result.rows.map(row => row.slice(0, 5))).toEqual(names.map(name => [name, null, null, null, null]));
+});
+
+it("opens painted resource names without activating the row disclosure or intercepting a drag", async () => {
+	await initTheme();
+	const name = "fixture-origin-pool-with-a-long-wrapped-name";
+	const card = {
+		version: 1 as const,
+		id: "resource-card",
+		scope: "bound-context",
+		query: {
+			...newConsoleInventoryQuery(origin, "demo"),
+			columns: ["name", "description"],
+			customColumns: true as const,
+		},
+		title: origin.label,
+		breadcrumbs: [],
+		tenant: "example-corp",
+		rows: [
+			[name, "A fixture pool"],
+			["next-pool", null],
+		],
+		rowConfigurations: [{ spec: { port: 8443 } }, null],
+		matched: 2,
+		examined: 2,
+		unclassified: 0,
+		incomplete: false,
+	};
+	const opened: string[] = [];
+	const copied: string[] = [];
+	const viewport = new TranscriptViewport(
+		() => "fixture",
+		() => "ctrl+o",
+		{
+			copyOnRelease: true,
+			copy: async text => {
+				copied.push(text);
+				return { ok: true, delivery: "copied" };
+			},
+			openResource: target => opened.push(target.name),
+			requestRender() {},
+		},
+	);
+	const component = new InventoryCardComponent(card);
+	viewport.addChild(component);
+	const width = 26;
+	const render = () => viewport.paint(viewport.project(viewport.render(width), 40), 0, width, 40);
+	const mouse = (button: number, row: number, col: number, release = false) =>
+		viewport.routeMouse(
+			parseSgrMouse("\x1b[<" + button + ";" + (col + 1) + ";" + (row + 1) + (release ? "m" : "M"))!,
+			row,
+			col,
+		);
+	const frame = render();
+	const first = component.resourceLinks[0]!;
+	const fragment = component.resourceLinks[1]!;
+	expect(first.row).toBeLessThan(fragment.row);
+	expect(fragment.target.name).toBe(name);
+	expect(frame[fragment.row]).toContain(consoleLinkForeground().slice(2));
+	mouse(35, fragment.row, fragment.start);
+	const hovered = render();
+	expect(hovered[fragment.row]).toContain(inventoryNameLinkStyle(true));
+	expect(viewport.linkPointer).toBeTrue();
+	expect(Bun.stripANSI(hovered[fragment.row]!)).toBe(Bun.stripANSI(frame[fragment.row]!));
+	expect(hovered[first.row]).toBe(frame[first.row]);
+	mouse(0, fragment.row, fragment.start);
+	expect(opened).toEqual([]);
+	mouse(0, fragment.row, fragment.start, true);
+	expect(opened).toEqual([name]);
+
+	mouse(0, first.row, first.start);
+	mouse(32, first.row, first.end - 1);
+	mouse(0, first.row, first.end - 1, true);
+	await Bun.sleep(0);
+	expect(copied.join("")).toContain("fixture");
+	expect(opened).toEqual([name]);
+
+	mouse(16, first.row, first.start);
+	expect(opened).toEqual([name, name]);
+	const arrow = component.rowDisclosures[0]!;
+	mouse(0, arrow.row, arrow.start);
+	mouse(0, arrow.row, arrow.start, true);
+	expect(Bun.stripANSI(render().join("\n"))).toContain('"port": 8443');
+	expect(opened).toEqual([name, name]);
+	expect(viewport.focusLink()).toBeTrue();
+	expect(viewport.handleLinkKey("\t")).toBeTrue();
+	expect(viewport.handleLinkKey("\r")).toBeTrue();
+	expect(opened).toEqual([name, name, "next-pool"]);
+
+	component.card = {
+		...card,
+		query: { ...card.query, columns: ["description", "disabled"] },
+		rows: [
+			["A fixture pool", "false"],
+			[null, "false"],
+		],
+	};
+	expect(Bun.stripANSI(render().join("\n"))).toContain("Disabled");
+	expect(component.resourceLinks).toEqual([]);
+	expect(component.rowDisclosures).toEqual([]);
+	expect(viewport.focusLink()).toBeFalse();
+});
+
+it("keeps a wrapped Name link's foreground out of adjacent cells before and during hover", async () => {
+	await initTheme();
+	const inventory = new InventoryCardComponent({
+		version: 1,
+		id: "fixture",
+		scope: "fixture",
+		query: { ...newConsoleInventoryQuery(origin, "demo"), columns: ["name", "description"] },
+		title: origin.label,
+		breadcrumbs: [],
+		tenant: "example-corp",
+		rows: [["fixture-resource-with-a-long-wrapped-name", "NEIGHBOR"]],
+		matched: 1,
+		examined: 1,
+		unclassified: 0,
+		incomplete: false,
+	});
+	const viewport = new TranscriptViewport(
+		() => "fixture",
+		() => "ctrl+o",
+		{
+			copyOnRelease: false,
+			copy: async () => ({ ok: false, error: "fixture" }),
+			openResource() {},
+			requestRender() {},
+		},
+	);
+	viewport.addChild(inventory);
+	const width = 40;
+	const render = () => viewport.paint(viewport.project(viewport.render(width), 30), 0, width, 30);
+	const frame = render();
+	expect(inventory.resourceLinks.length).toBeGreaterThan(1);
+	const { row, start } = inventory.resourceLinks[0]!;
+	const foregroundBeforeNeighbor = (line: string) => {
+		const neighbor = line.indexOf("NEIGHBOR");
+		expect(neighbor, Bun.stripANSI(line)).toBeGreaterThan(0);
+		return line
+			.slice(0, neighbor)
+			.match(/\x1b\[(?:[0-9]+;)*(?:38;[0-9;]+|39)m/g)
+			?.at(-1);
+	};
+	expect(foregroundBeforeNeighbor(frame[row]!)).toBe("\x1b[39m");
+	const mouse = parseSgrMouse("\x1b[<35;" + (start + 1) + ";" + (row + 1) + "M")!;
+	viewport.routeMouse(mouse, row, start);
+	const hovered = render();
+	expect(foregroundBeforeNeighbor(hovered[row]!)).toBe("\x1b[39m");
+	expect(hovered[row]).toBe(frame[row]!.replace(inventoryNameLinkStyle(), inventoryNameLinkStyle(true)));
+});
+
+it("omits an exact-name summary when the matching pool name is visible", async () => {
+	await initTheme();
+	const query = {
+		...newConsoleInventoryQuery(origin, "demo"),
+		columns: ["name", "description"],
+		filters: { exactName: "example-pool" },
+	};
+	const result = readConsoleCollection(
+		{ status: 200, body: { items: [{ name: "example-pool", description: "Fixture", get_spec: {} }] } },
+		query,
+		{ namespace: "demo" },
+		signal,
+	);
+	const card = {
+		...result,
+		version: 1 as const,
+		id: "fixture-exact-name",
+		scope: "fixture",
+		tenant: "example-tenant",
+		title: "Origin Pools",
+		breadcrumbs: [],
+		query,
+	};
+	const render = (result: typeof card) => Bun.stripANSI(new InventoryCardComponent(result).render(80).join("\n"));
+	expect(render(card)).toContain("example-pool");
+	expect(render(card)).not.toContain("Name is");
+	expect(inventoryDetails(card)).not.toContain("Name is");
+	expect(render({ ...card, rows: [], matched: 0 })).toContain("Name is example-pool");
+	expect(render({ ...card, query: { ...query, columns: ["description"] }, rows: [["Fixture"]] })).toContain(
+		"Name is example-pool",
 	);
 });
 

@@ -2037,9 +2037,9 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 	},
 	{
 		name: "inventory",
-		description: "Browse Console inventories or show a named resource",
+		description: "Browse or read Console inventories",
 		inlineHint:
-			"[NAMESPACE] | get KIND NAMESPACE/NAME | routes [QUERY] | --route ROUTE_ID [--namespace NAMESPACE] | columns | details",
+			"[WORKSPACE [MENU …]] | [NAMESPACE] | get KIND NAMESPACE/NAME | routes [QUERY] | --route ROUTE_ID | columns | details",
 		allowArgs: true,
 		handle: async (command, runtime) => {
 			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);

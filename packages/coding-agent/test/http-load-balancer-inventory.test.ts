@@ -356,14 +356,28 @@ it("verifies delegated collection and detail wire paths and never emits a write"
 	await run(active, { ...base, columns: [...base.columns, "status[].virtual_host_status.state"] }, receipts);
 	expect(calls).toHaveLength(2);
 	expect(calls[0]?.url).toEndWith(
-		"/managed_tenant/demo-tenant/api/config/namespaces/demo/http_loadbalancers?report_fields=get_spec&report_status_fields=virtual_host_status",
+		"/managed_tenant/demo-tenant/api/config/namespaces/demo/http_loadbalancers?report_fields=get_spec&report_fields=system_metadata&report_status_fields=virtual_host_status",
 	);
 	expect(calls[1]?.url).toEndWith("/managed_tenant/demo-tenant/api/config/namespaces/demo/http_loadbalancers/app");
 	expect(calls.every(call => call.method === "GET")).toBe(true);
 	expect(calls.map(call => call.requestId)).toEqual(receipts.map(receipt => receipt.requestId));
 	await run(active, { ...base, columns: ["metadata.name", "system_metadata.creator_id"] });
-	expect(calls.at(-1)?.url).toEndWith("/api/config/namespaces/demo/http_loadbalancers?report_fields=system_metadata");
+	expect(calls.at(-1)?.url).toEndWith(
+		"/api/config/namespaces/demo/http_loadbalancers?report_fields=get_spec&report_fields=system_metadata",
+	);
 	expect(() => active.readHttpLoadBalancerInventory("demo", { name: "../app" }, "fixture")).toThrow("exact");
+});
+
+it("keeps optional HTTP load balancer configuration with its inventory row", async () => {
+	const fixture = client({ items: [item("z-unavailable", null), item("a-configured")] });
+	const query = { ...base, columns: ["metadata.name"] };
+	const wire: InventoryReceipt[] = [];
+	const result = await run(fixture.transport, query, wire);
+	expect(fixture.reads).toEqual(["collection"]);
+	expect(wire[0]?.path).toEndWith("?report_fields=get_spec");
+	expect(result.rows).toEqual([["a-configured"], ["z-unavailable"]]);
+	expect(result.rowConfigurations).toMatchObject([{ spec: { domains: ["Example.test."] } }, null]);
+	expect(JSON.stringify(result.rowConfigurations)).not.toContain("fixture-secret");
 });
 
 it("stops on cancellation before scheduling named reads", async () => {

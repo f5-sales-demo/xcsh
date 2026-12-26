@@ -466,6 +466,7 @@ export function consoleApiIdentity(path: string, body: unknown, row = false): Co
 export function resolveConsoleApiIdentity(
 	context: ConsoleContext | undefined,
 	identity: ConsoleApiIdentity,
+	objectRouteId?: string,
 ): ConsoleLink | undefined {
 	const data = consoleIndex();
 	if (!context || !data) return undefined;
@@ -474,6 +475,10 @@ export function resolveConsoleApiIdentity(
 		return undefined;
 	const [, kind, , , listIds, objectIds] = operation.mapping;
 	const bindings = { name: identity.name, namespace: identity.namespace, objectNamespace: identity.namespace };
+	if (objectRouteId) {
+		const route = identity.name && objectIds.includes(objectRouteId) && data.routes.get(objectRouteId);
+		return route ? renderLink(route, context, bindings) : undefined;
+	}
 	const objects = identity.name
 		? uniqueLinks(
 				objectIds.map(id => {
@@ -507,9 +512,14 @@ export function resolveConsoleApiIdentity(
 	return choices.length === 1 || preferredLists.length === 1 ? (preferredLists[0] ?? choices[0]) : undefined;
 }
 
-export function resolveConsoleApiRead(context: ConsoleContext | undefined, path: string, body: unknown) {
+export function resolveConsoleApiRead(
+	context: ConsoleContext | undefined,
+	path: string,
+	body: unknown,
+	objectRouteId?: string,
+) {
 	const identity = consoleApiIdentity(path, body);
-	return identity && resolveConsoleApiIdentity(context, identity);
+	return identity && resolveConsoleApiIdentity(context, identity, objectRouteId);
 }
 
 function formatConsoleFacts(facts: ConsoleCatalogFacts): string[] {

@@ -320,7 +320,7 @@ P2 improves discovery and presentation. “Next” means proposed work, not comp
 | `/get` | Resource inventory: aligned responsive columns, readable empty results, and distinct failure styling. | P1 / next |
 | `/backup` | Capture tenant configuration with interruptible progress. The report shows selection, coverage gaps, counts, and destination. | Focused capture and verification tests pass. |
 | `/manifest` | Resource export: destination/overwrite review, partial-export warning, and error styling instead of ordinary status. | P0 / next |
-| `/inventory` | Browse HTTP load balancers with Console columns and paging. Use `/inventory get KIND NAMESPACE/NAME` or a virtual-site reference link to open a resource in the transcript. Use Columns to choose fields and Full values to read the current page. | Live replay and installed-release acceptance are tracked in #6591. |
+| `/inventory` | Browse the Console wizard or type a space for path completions. Use `/inventory get KIND NAMESPACE/NAME` for an exact object, or Columns and Full values for the current inventory. | Live replay and installed-release acceptance are tracked in #6591. |
 | `/console` | Search the Console catalog or open a context-bound link. Show matches and links in a pageable report and give guidance when nothing matches. | Terminal acceptance pending. |
 | `/context` | Context list/activation/wizard and configuration subcommands: concise wizard hints applied; next, masked identity, scope, confirmation, and retained validation failures. | P0 / partial |
 | `/tenant` | Choose the operating or a managed tenant within an applied Delegated Access profile. | Shared context and tenant picker. |
@@ -329,6 +329,23 @@ P2 improves discovery and presentation. “Next” means proposed work, not comp
 | `/support` | List support requests in the active XC context, open provider case details, read comments by XC object name, or preview a draft. | Managed MacBook prototype replay verified the standard list, case detail, comments, and draft preview. |
 | `/quotas` | Choose All, Objects, Resources, or API Limits. Escape from the summary returns to the category picker and reuses the captured observation. Pass a key, category, or object count to open a report directly, or use <code>/quotas --last</code> for the latest chat report. Open details to search or inspect counters. Use F4 to export CSV or JSON. | Follow current evidence in #6075. |
 | `/ai-assistant` | Read-only question entry and direct answers use the active tenant and namespace. Reset clears session conversation; details expands a redacted response. Suggested actions are informational. | Focused tests and signed iMac command acceptance pass; managed Mac runtime remains incomplete. |
+
+On the Origin Pools path, append `--name NAME` for an exact pool or repeat
+`--filter FIELD=VALUE` to require every condition. Fields are `name` (contains),
+`port` (configured port), `tls` and `enabled` (true or false).
+Use `--for-load-balancer http:NAME` or `tcp:NAME` to see a load balancer's pools.
+Pair `--name NAME` with `--show-load-balancers http|tcp|all` to see references
+to that pool from the active tenant's namespaces.
+The default Origin Pools table shows Description when every row in its
+namespace group has a description. A configuration override column appears
+when at least one row in that group uses a non-default setting.
+Open an Origin Pool name to see the endpoints and clusters XC generated for
+that pool. The sidebar shows Endpoint settings and reported status in tables.
+Sites with identical status share one row, and common fields appear once.
+Health checks group reporting sites by result. A site can have a passing,
+failing, stale, conflicting, or missing result for an individual check.
+Current failures show the diagnostic reported by XC. The sidebar adds the
+probe method, timeout, interval and expected HTTP codes when XC supplies them.
 
 Aliases share their canonical command's review: `models` → `model`, `status` → `extensions`,
 `bg` → `background`, and `marketplace`/`plugin` → `plugins`. Keep explicit-argument paths efficient:

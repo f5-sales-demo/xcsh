@@ -13,6 +13,7 @@ import {
 	completeSubcommands,
 	type SubcommandDef,
 } from "../slash-commands/builtin-registry";
+import { completeInventoryArguments } from "../slash-commands/inventory-navigation";
 import { EMBEDDED_COMMAND_TEMPLATES } from "../task/commands";
 import { parseCommandArgs, substituteArgs } from "../utils/command-args";
 
@@ -110,6 +111,7 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<
 export function getBuiltinSlashCommandDiscoveryCandidates(
 	tenant?: Pick<TenantSelectionController, "available" | "complete">,
 	namespace?: Pick<NamespaceController, "complete">,
+	inventoryStatus?: () => { activeManagedTenant?: unknown; activeContextNamespace?: string | null } | undefined,
 ): SlashCommandDiscoveryCandidate[] {
 	return BUILTIN_SLASH_COMMANDS.map(command => ({
 		...command,
@@ -121,6 +123,15 @@ export function getBuiltinSlashCommandDiscoveryCandidates(
 			namespace && {
 				getArgumentCompletions: (prefix: string, signal?: AbortSignal) => namespace.complete(prefix, signal),
 			}),
+		...(command.name === "inventory" && {
+			getArgumentCompletions: (prefix: string) => {
+				const status = inventoryStatus?.();
+				return completeInventoryArguments(prefix, {
+					mode: status?.activeManagedTenant ? "managed_support" : "direct",
+					namespace: status?.activeContextNamespace,
+				});
+			},
+		}),
 		caseInsensitive: true,
 		requiresExplicitSelection: command.name === "exit" || command.name === "logout",
 		discovery: { behavior: "execution", provenance: "xcsh built-in", scope: "native" },
