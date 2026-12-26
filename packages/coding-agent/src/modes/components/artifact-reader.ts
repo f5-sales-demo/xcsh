@@ -18,7 +18,7 @@ import {
 } from "@f5-sales-demo/pi-tui";
 import { getImageDimensions } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { readBoundedFile } from "../../utils/bounded-file";
-import { getMarkdownTheme, theme } from "../theme/theme";
+import { getConsoleMarkdownTheme, getMarkdownTheme, theme } from "../theme/theme";
 import {
 	type InventoryResourceDocument,
 	type InventoryResourceTarget,
@@ -465,7 +465,7 @@ export class ArtifactReader implements Focusable {
 		tab.content = { kind: "text", text };
 		const consoleLinks = document?.consoleLinks;
 		tab.text = document
-			? new Markdown(text, 0, 0, getMarkdownTheme(), undefined, {
+			? new Markdown(text, 0, 0, getConsoleMarkdownTheme(), undefined, {
 					interactiveLink: href =>
 						(tab.localStatus && href === LOCAL_STATUS_ACTION) ||
 						(this.options.openConsole !== undefined && consoleLinks?.has(href) === true),

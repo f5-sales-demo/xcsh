@@ -13,7 +13,12 @@ import { consoleLinkForeground, theme } from "../theme/theme";
 import { type InventoryResourceTarget, isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
 import { DisposableContainer, GutterBlock } from "./gutter-block";
-import { InventoryCardComponent, type InventoryResourceLink, inventoryNameLinkStyle } from "./inventory-card";
+import {
+	InventoryCardComponent,
+	InventoryDocumentComponent,
+	type InventoryResourceLink,
+	inventoryNameLinkStyle,
+} from "./inventory-card";
 import { safeToolText } from "./tool-evidence";
 import { ToolExecutionComponent } from "./tool-execution";
 import {
@@ -524,7 +529,10 @@ export class TranscriptViewport extends DisposableContainer {
 
 	#isInventoryRow(row: number): boolean {
 		return this.#projected.spans.some(
-			({ component, start, end }) => component instanceof InventoryCardComponent && row >= start && row < end,
+			({ component, start, end }) =>
+				row >= start &&
+				row < end &&
+				(component instanceof InventoryCardComponent || component instanceof InventoryDocumentComponent),
 		);
 	}
 

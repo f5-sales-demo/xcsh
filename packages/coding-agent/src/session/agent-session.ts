@@ -33,6 +33,7 @@ import {
 	consoleInventoryRoute,
 	inventoryBreadcrumbs,
 	inventoryCardRowNamespace,
+	inventoryTitle,
 	isHealthCheckRoute,
 	isOriginPoolRoute,
 	newConsoleInventoryQuery,
@@ -5406,8 +5407,7 @@ export class AgentSession {
 			new Map(columns.map((column, index) => [column, row?.[index] ?? null])),
 			checkCurrent,
 			signal,
-			consoleContext(execution),
-			site,
+			{ console: consoleContext(execution), site },
 		);
 	}
 
@@ -5792,8 +5792,7 @@ export class AgentSession {
 						new Map(),
 						checkCurrent,
 						signal,
-						consoleContext(execution),
-						query.healthCheckSite,
+						{ console, site: query.healthCheckSite, title: inventoryTitle(base) },
 					);
 					checkCurrent();
 					return {

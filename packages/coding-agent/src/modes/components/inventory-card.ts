@@ -1,5 +1,6 @@
 import {
 	type Component,
+	Markdown,
 	type PaintedTableRows,
 	renderTable,
 	sliceByColumn,
@@ -12,18 +13,15 @@ import {
 	consoleInventoryNamespaceLink,
 	consoleInventoryRoute,
 	inventoryCardRowNamespace,
+	inventoryTitle,
 	isOriginPoolRoute,
 	requiresCompleteDescription,
 } from "../../services/console-inventory";
 import { httpLoadBalancerFields } from "../../services/http-load-balancer-fields";
 import type { InventoryCard } from "../../services/http-load-balancer-inventory";
 import { originPoolOverrideFields, originPoolRelationshipColumns } from "../../services/origin-pool-inventory";
-import { consoleLinkForeground, getSymbolTheme, theme } from "../theme/theme";
+import { consoleLinkForeground, getConsoleMarkdownTheme, getSymbolTheme, theme } from "../theme/theme";
 import type { InventoryResourceTarget } from "./artifact-destination";
-
-function inventoryTitle(card: InventoryCard): string {
-	return card.breadcrumbs.join(" › ") || card.title;
-}
 
 function renderHeading(title: string, width: number, link?: string): string[] {
 	const lines = wrapTextWithAnsi(title, width);
@@ -38,6 +36,16 @@ function renderHeading(title: string, width: number, link?: string): string[] {
 export function inventoryNameLinkStyle(hovered = false): string {
 	const foreground = consoleLinkForeground(hovered);
 	return `${hovered && foreground === "\x1b[39m" ? theme.getFgAnsi("mdLink") : foreground}\x1b[4m`;
+}
+
+export class InventoryDocumentComponent extends Markdown {
+	constructor(content: string, terminalLink: (href: string) => boolean) {
+		super(content, 1, 1, getConsoleMarkdownTheme(), undefined, {
+			omitEmptyTableHeaders: true,
+			trackTranscript: true,
+			terminalLink,
+		});
+	}
 }
 
 function inventoryCoverage(card: InventoryCard): string[] {

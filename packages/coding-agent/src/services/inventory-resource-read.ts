@@ -30,8 +30,11 @@ export async function readInventoryResourceDocument(
 	row: ReadonlyMap<string, string | null>,
 	checkCurrent: () => void,
 	signal: AbortSignal,
-	console?: ConsoleContext,
-	site?: string,
+	{
+		console,
+		site,
+		title = `Health Check · ${scope.namespace}`,
+	}: { console?: ConsoleContext; site?: string; title?: string } = {},
 ): Promise<InventoryResourceDocument | undefined> {
 	if (route.reader?.kind !== "collection") return;
 	const { path } = route.reader;
@@ -48,7 +51,7 @@ export async function readInventoryResourceDocument(
 		);
 	if (path !== HEALTH_CHECK_COLLECTION_PATH) return;
 	const { text, link, consoleLinks } = inventoryResourceDocument(scope.secrets ?? [], console);
-	const heading = `## Health Check · ${text(scope.namespace)}`;
+	const heading = `## ${text(title)}`;
 	const objectPath = `${path.replace("{namespace}", scope.namespace)}/${name}`;
 	checkCurrent();
 	signal.throwIfAborted();
@@ -61,7 +64,7 @@ export async function readInventoryResourceDocument(
 		console?.mode === "managed_support" && route.id === HEALTH_CHECK_DEFAULT_ROUTE
 			? ENDPOINT_HEALTH_CHECK_ROUTE
 			: healthCheckObjectRoutes.get(route.id);
-	const title = link(`Health Check · ${scope.namespace}`, objectPath, response.body, objectRoute);
+	const linkedTitle = link(title, objectPath, response.body, objectRoute);
 	const spec = check.spec;
 	const fields = [
 		...healthCheckProbeFields(spec, text),
@@ -90,7 +93,7 @@ export async function readInventoryResourceDocument(
 		: "";
 	return {
 		markdown: joinInventorySections([
-			`## ${title}`,
+			`## ${linkedTitle}`,
 			inventoryValuesTable([
 				...fields.flatMap(([label, value]) => {
 					const column = inventoryFields.get(label);

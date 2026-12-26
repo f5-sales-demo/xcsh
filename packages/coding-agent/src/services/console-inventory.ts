@@ -215,6 +215,10 @@ export function inventoryBreadcrumbs(breadcrumbs: string[], namespace: string): 
 	return [breadcrumbs[0]!, namespace, ...breadcrumbs.slice(1)];
 }
 
+export function inventoryTitle({ breadcrumbs, title }: Pick<InventoryCard, "breadcrumbs" | "title">): string {
+	return breadcrumbs.join(" › ") || title;
+}
+
 export function consoleInventoryLink(
 	context: ConsoleContext | undefined,
 	route: ConsoleInventoryRoute,

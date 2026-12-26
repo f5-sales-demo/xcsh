@@ -172,18 +172,12 @@ it("reads one verified site and groups Local Status conditions separately from p
 			});
 		},
 	});
-	const doc = await readInventoryResourceDocument(
-		client,
-		route,
-		"ready",
-		scope,
-		new Map(),
-		() => {},
-		signal,
-		undefined,
-		"example-edge",
-	);
+	const doc = await readInventoryResourceDocument(client, route, "ready", scope, new Map(), () => {}, signal, {
+		site: "example-edge",
+		title: "Web App & API Protection › demo › Manage › Load Balancers › Health Checks",
+	});
 	expect(doc?.localStatus).toBeTrue();
+	expect(doc?.markdown).toStartWith("## Web App & API Protection › demo › Manage › Load Balancers › Health Checks");
 	expect(doc?.markdown).toContain("| Host header | example.com |");
 	expect(doc?.markdown).toContain("| HTTP/2 | Enabled |");
 	expect(doc?.markdown).toContain("| Request headers added | 1 |");
@@ -198,17 +192,9 @@ it("reads one verified site and groups Local Status conditions separately from p
 		"/api/config/namespaces/system/sites?report_fields=get_spec.site_type",
 		"/api/data/namespaces/demo/healthcheck/ready/status_at_site?site=example-edge&site_type=REGIONAL_EDGE",
 	]);
-	const unknown = await readInventoryResourceDocument(
-		client,
-		route,
-		"ready",
-		scope,
-		new Map(),
-		() => {},
-		signal,
-		undefined,
-		"foreign-edge",
-	);
+	const unknown = await readInventoryResourceDocument(client, route, "ready", scope, new Map(), () => {}, signal, {
+		site: "foreign-edge",
+	});
 	expect(unknown?.markdown).toContain("XC could not verify this site");
 	expect(calls.filter(path => path.includes("status_at_site"))).toHaveLength(1);
 });
@@ -284,7 +270,7 @@ it("projects Health Checks and shows only additional, verified settings in the s
 	expect(seen.at(-1)).toBe("/api/config/namespaces/demo/healthchecks/ready");
 	const row = new Map(query.columns.map((id, index) => [id, result.rows[0]![index] ?? null]));
 	const console = { base: "https://example-corp.console.ves.volterra.io", mode: "direct" } as const;
-	const doc = await readInventoryResourceDocument(client, route, "ready", scope, row, () => {}, signal, console);
+	const doc = await readInventoryResourceDocument(client, route, "ready", scope, row, () => {}, signal, { console });
 	expect(doc?.markdown).toContain("| Probe | HTTP GET /ready |");
 	expect(doc?.markdown).toContain("| Healthy threshold | 2 |");
 	expect(doc?.markdown).not.toMatch(/private-value|15 s|3 s|Jitter/);
@@ -293,7 +279,7 @@ it("projects Health Checks and shows only additional, verified settings in the s
 	expect(doc?.markdown).not.toContain("Open in Console");
 	selected = { ...response, metadata: { name: "other", namespace: "demo" } };
 	await expect(
-		readInventoryResourceDocument(client, route, "ready", scope, row, () => {}, signal, console),
+		readInventoryResourceDocument(client, route, "ready", scope, row, () => {}, signal, { console }),
 	).rejects.toThrow("mismatched named inventory object");
 });
 

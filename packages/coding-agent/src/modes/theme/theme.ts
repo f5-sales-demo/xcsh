@@ -2555,6 +2555,13 @@ export function getMarkdownTheme(active?: Theme): MarkdownTheme {
 	};
 }
 
+export function getConsoleMarkdownTheme(): MarkdownTheme {
+	return Object.assign(getMarkdownTheme(), {
+		link: (text: string) => `${consoleLinkForeground()}${text}\x1b[39m`,
+		linkUrl: () => "",
+	});
+}
+
 export function getSelectListTheme(): SelectListTheme {
 	return {
 		selectedPrefix: (text: string) => theme.fg("chromeAccent", text),
