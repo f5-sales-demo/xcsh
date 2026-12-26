@@ -9,7 +9,7 @@ import {
 } from "../tools/xcsh-api-presentation";
 import type { ContextExecutionSnapshot } from "./context-execution";
 import { type InventoryCard, isInventoryObjectName } from "./http-load-balancer-inventory";
-import { ADMIN_PUBLIC_IP_ROUTE, ADMIN_TENANT_OVERVIEW_ROUTE, LOGIN_OPTIONS_ROUTE } from "./tenant-overview-paths";
+import { ADMIN_PUBLIC_IP_ROUTE, ADMIN_TENANT_OVERVIEW_ROUTE } from "./tenant-overview-paths";
 import {
 	fallbackVirtualSiteDescription,
 	type VirtualSiteDescriptionFacts,
@@ -389,7 +389,7 @@ function referenceRows(
 export class TenantOverview {
 	readonly tenant: string;
 	readonly consoleUrl: string;
-	readonly consoleLinks: { home?: string; overview?: string; loginOptions?: string; publicIps?: string };
+	readonly consoleLinks: { home?: string; overview?: string; publicIps?: string };
 	readonly #client: XCSHApiClient;
 	readonly #secrets: string[];
 	readonly #identity: Promise<string | undefined>;
@@ -408,7 +408,6 @@ export class TenantOverview {
 		this.consoleLinks = {
 			home: console?.base,
 			overview: link(ADMIN_TENANT_OVERVIEW_ROUTE),
-			loginOptions: link(LOGIN_OPTIONS_ROUTE),
 			publicIps: link(ADMIN_PUBLIC_IP_ROUTE),
 		};
 		this.#client = new XCSHApiClient({ apiUrl, apiToken, delegatedTenant, timeoutMs: 5000 });

@@ -7,7 +7,7 @@ import { theme } from "../theme/theme";
 type Section = Exclude<OverviewUpdate["section"], "logo" | "publicIps">;
 type Field = readonly [label: string, value: string | undefined, link?: string];
 type Block = { title?: string; rows: Field[]; status?: OverviewStatus; link?: string };
-type BlockGroup = { title: string; link?: string; blocks: Block[] };
+type BlockGroup = { title: string; blocks: Block[] };
 
 const hasValue = (value: string | undefined): value is string => Boolean(value?.trim());
 const statusColor = (status: OverviewStatus) => theme.fg(status === "Access denied" ? "warning" : "muted", status);
@@ -25,7 +25,7 @@ function renderBlock(block: Block | BlockGroup, width: number): string[] {
 		const indent = width > 2 ? "  " : "";
 		const children = renderStack(block.blocks, width - indent.length);
 		if (!children.length) return [];
-		return [...renderHeading(block.title, width, block.link), ...children.map(line => (line ? indent + line : ""))];
+		return [...renderHeading(block.title, width), ...children.map(line => (line ? indent + line : ""))];
 	}
 	const rows = block.rows.filter((row): row is readonly [string, string, string?] => hasValue(row[1]));
 	if (!rows.length && !block.status) return [];
@@ -124,9 +124,9 @@ export class TenantOverviewComponent implements Component {
 		title: string,
 		section: Section,
 		labels: ReadonlyArray<string | readonly [source: string, label: string]>,
+		link?: string,
 	): Block {
 		const fields = this.#sections.get(section);
-		const link = section === "idm" ? undefined : this.overview.consoleLinks.overview;
 		if (!Array.isArray(fields)) return { title, link, rows: [], status: fields ?? "Loading" };
 		return {
 			title,
@@ -160,10 +160,7 @@ export class TenantOverviewComponent implements Component {
 			["Default public IPv6 VIP", "Default IPv6 VIP"],
 			["Persistent log storage region", "Log storage region"],
 		]);
-		const login = {
-			...this.#block("Login options", "settings", ["SSO", "SCIM", "OTP"]),
-			link: consoleLinks.loginOptions,
-		};
+		const login = this.#block("Login options", "settings", ["SSO", "SCIM", "OTP"]);
 		const credentials = this.#block("Credentials Expiry Policy", "settings", [
 			["Max API certificate expiry (days)", "API certificate max (days)"],
 			["Max kubeconfig expiry (days)", "Kubeconfig max (days)"],
@@ -212,14 +209,19 @@ export class TenantOverviewComponent implements Component {
 			]);
 		}
 		const policies = session.status
-			? { title: "Tenant Policies", link: consoleLinks.overview, rows: [], status: session.status }
-			: { title: "Tenant Policies", link: consoleLinks.overview, blocks: [session, bruteForce, password] };
+			? { title: "Tenant Policies", rows: [], status: session.status }
+			: { title: "Tenant Policies", blocks: [session, bruteForce, password] };
 		if (credentials.status) login.title = "Login & credential limits";
 		const flow = this.#block("Flow analysis", "flow", [
 			["Flow collection", "Collection"],
 			["Flow anomaly detection", "Anomaly detection"],
 		]);
-		const support = this.#block("Support access", "support", [["Support access", "Permission"]]);
+		const support = this.#block(
+			"Support access",
+			"support",
+			[["Support access", "Permission"]],
+			consoleLinks.overview,
+		);
 		lines.push(...renderBlock(identity, width));
 		lines.push("");
 		if (width >= 96) {

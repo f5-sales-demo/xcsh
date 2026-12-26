@@ -720,9 +720,21 @@ test.each([
 		},
 		AbortSignal.abort(),
 	);
+	expect(overview.consoleLinks.publicIps).toBe(`${base}/web/workspaces/administration/tenant-settings/public_ip`);
 	const card = new TenantOverviewComponent(overview, () => false);
 	card.tenantId = "example-corp";
 	card.update({ section: "logo", result: { status: "No data returned" } });
+	card.update({ section: "summary", result: { value: [["Persistent log storage region", "EU"]] } });
+	card.update({
+		section: "settings",
+		result: {
+			value: [
+				["SSO", "Disabled"],
+				["Max API certificate expiry (days)", "90"],
+			],
+		},
+	});
+	card.update({ section: "flow", result: { value: [["Flow collection", "Enabled"]] } });
 	viewport.addChild(card);
 	const composer = { focused: false, render: () => ["Composer"], invalidate() {} };
 	ui.addChild(viewport);
@@ -739,6 +751,16 @@ test.each([
 		);
 		expect(labels).toContainEqual([base + route, "Tenant Overview · fixture"]);
 		expect(labels).toContainEqual([new URL(base).href, base]);
+		for (const section of [
+			"Network & storage",
+			"Tenant Policies",
+			"Login options",
+			"Credentials Expiry Policy",
+			"Flow analysis",
+		]) {
+			expect(before.some(line => line.includes(section))).toBe(true);
+			expect(labels.some(([, label]) => label === section)).toBe(false);
+		}
 		for (const marker of ["Tenant Overview · fixture", base]) {
 			const row = before.findIndex(line => line.includes(marker));
 			expect(row).toBeGreaterThanOrEqual(0);

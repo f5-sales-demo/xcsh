@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "9dbe61eb77da5a37c2062f00a6b7ce1f67d581bc",
-  "fingerprint": "a2218e6ac668b25b188fb484a2a148e7d776399b0b0f51105e4bc30adf194396",
+  "revision": "0f4124b5d69aa7ca0beb26636348fccc599a6e08",
+  "fingerprint": "0225f95411cef1b729cec327e304667ee9105139096eb64c75c417c21baa4a29",
   "counts": {
     "total": 292,
     "components": 130,
@@ -8840,7 +8840,7 @@
       "kind": "component",
       "ownership": "read-only-renderer",
       "domain": "core",
-      "sha256": "7c8555c909403372141319c81ad53b434e7b6ccec45c94f5f17fd68f4f394f7c",
+      "sha256": "788036e70aa50b28ec8502175f741516927d394ac7478a7b5c08dfdd5e62625a",
       "exports": [
         "TenantOverviewComponent"
       ],
