@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "c3d5f58c19f2c711ea6d3865ae27195ce9722355",
+  "revision": "32eb2bea707578e504bbf06732c87db221e853d0",
   "fingerprint": "1d0e6171206064df5d92bb281098c70a1ba9dc00b2457fb17d1734fca8d042d6",
   "counts": {
     "total": 292,
@@ -8862,6 +8862,7 @@
       ],
       "persistenceSignals": [],
       "testCandidates": [
+        "packages/coding-agent/test/slash-command-discovery.test.ts",
         "packages/coding-agent/test/transcript-image-scroll.test.ts",
         "packages/coding-agent/test/transcript-viewport.test.ts"
       ],
