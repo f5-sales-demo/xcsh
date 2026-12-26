@@ -35,7 +35,7 @@ import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
 import { captureNextContextExecution } from "../services/context-execution";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
-import { type PublicIpInventory, TenantOverview } from "../services/tenant-overview";
+import { type PublicIpInventory, TenantOverview, type VirtualSiteReference } from "../services/tenant-overview";
 import { ADMIN_PUBLIC_IP_ROUTE } from "../services/tenant-overview-paths";
 import type { TenantContextSelection } from "../services/tenant-session";
 import { generateVirtualSiteDescription } from "../services/virtual-site-description";
@@ -1329,7 +1329,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 	}
 
-	showTenantOverview(): void {
+	showTenantOverview(selectedSite?: VirtualSiteReference): void {
 		if (!ContextService.initialized || ContextService.instance.getStatus().credentialSource !== "context") {
 			this.showStatus("Choose an F5 XC profile with /context first.");
 			return;
@@ -1350,6 +1350,26 @@ export class InteractiveMode implements InteractiveModeContext {
 		const controller = new AbortController();
 		const overview = new TenantOverview(execution, controller.signal);
 		const details = new TenantOverviewComponent(overview, () => this.settings.get("terminal.showImages"));
+		const siteAction = (site: VirtualSiteReference, inventory?: PublicIpInventory) => {
+			const label = `Virtual site ${site.namespace}/${site.name}`;
+			return {
+				column: "virtualSite",
+				label,
+				open: () => {
+					if (current())
+						this.#artifactReader.openPreview(
+							label,
+							label,
+							(signal, publish) =>
+								overview.readSite(site, inventory, signal, {
+									publish,
+									generate: (facts, signal) => generateVirtualSiteDescription(this.session, facts, signal),
+								}),
+							"markdown",
+						);
+				},
+			};
+		};
 		const publicIps = new InventoryCardComponent(
 			{
 				id: crypto.randomUUID(),
@@ -1372,26 +1392,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				rowAction: index => {
 					const inventory = publicIpInventory;
 					const site = inventory?.sites[index];
-					if (!inventory || !site) return;
-					const label = `Virtual site ${site.namespace}/${site.name}`;
-					return {
-						column: "virtualSite",
-						label,
-						open: () => {
-							if (current())
-								this.#artifactReader.openPreview(
-									label,
-									label,
-									(signal, publish) =>
-										overview.readSite(site, inventory, signal, {
-											publish,
-											generate: (facts, signal) =>
-												generateVirtualSiteDescription(this.session, facts, signal),
-										}),
-									"markdown",
-								);
-						},
-					};
+					return site && siteAction(site, inventory);
 				},
 			},
 		);
@@ -1413,6 +1414,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.chatContainer.removeChild(publicIps);
 		};
 		service.onContextChange(onContextChange);
+		if (selectedSite) siteAction(selectedSite).open();
 		this.chatContainer.addChild(details);
 		this.chatContainer.addChild(publicIps);
 		this.chatContainer.follow();

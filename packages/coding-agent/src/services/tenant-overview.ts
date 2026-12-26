@@ -329,15 +329,21 @@ const referenceTypeLabels = new Map([
 	["advertise_policy", "Advertise policy"],
 ]);
 
+// XC generates these child configurations for the user-facing load balancer or origin pool.
+const generatedReferenceNames = new Map([
+	["advertise_policy", /^ves-io-(?:http|tcp|udp)-loadbalancer-[-a-z0-9]+-[a-f0-9]{10,}$/],
+	["endpoint", /^ves-io-origin-pool-[-a-z0-9]+-[a-f0-9]{10,}$/],
+]);
+
 function referenceRows(
 	referring: readonly unknown[],
 	site: VirtualSiteReference,
 	tenantId: string | undefined,
-	inventory: PublicIpInventory,
+	inventory: PublicIpInventory | undefined,
 	secrets: readonly string[],
 ) {
 	const references = new Map<string, string[]>();
-	let incomplete = false;
+	let invalidEntry = false;
 	const add = (kind: string, namespace: string, name: string) => {
 		const type = referenceTypeLabels.get(kind) ?? kind.replaceAll("_", " ");
 		references.set(kind + "/" + namespace + "/" + name, [type, cleanText(namespace + "/" + name, secrets)]);
@@ -345,23 +351,30 @@ function referenceRows(
 	for (const candidate of referring) {
 		const ref = apiFields(candidate);
 		const { kind, namespace, name } = ref ?? {};
-		if (!ref || !matchesTenant(ref, tenantId) || !isNamespaceName(namespace) || !isInventoryObjectName(name)) {
-			incomplete = true;
+		if (ref && !matchesTenant(ref, tenantId)) continue;
+		if (
+			!ref ||
+			!isNamespaceName(namespace) ||
+			typeof name !== "string" ||
+			!/^[a-z](?:[-a-z0-9]*[a-z0-9])?$/.test(name)
+		) {
+			invalidEntry = true;
 			continue;
 		}
 		const type =
 			typeof kind === "string"
 				? /^(?:ves\.io\.schema\.(?:views\.)?)?([a-z0-9_]+)(?:\.Object)?$/.exec(kind)?.[1]
 				: undefined;
+		if (type && generatedReferenceNames.get(type)?.test(name)) continue;
 		add(type ?? "Configuration", namespace, name);
 	}
-	for (const [index, ref] of inventory.sites.entries()) {
+	for (const [index, ref] of inventory?.sites.entries() ?? []) {
 		if (ref?.namespace !== site.namespace || ref.name !== site.name || (ref.uid && site.uid && ref.uid !== site.uid))
 			continue;
-		const [name, namespace] = inventory.card.rows[index] ?? [];
+		const [name, namespace] = inventory?.card.rows[index] ?? [];
 		if (isInventoryObjectName(name) && isNamespaceName(namespace)) add("public_ip", namespace, name);
 	}
-	return { rows: [...references.values()], incomplete };
+	return { rows: [...references.values()], invalidEntry };
 }
 
 export class TenantOverview {
@@ -490,7 +503,7 @@ export class TenantOverview {
 
 	async readSite(
 		site: VirtualSiteReference,
-		inventory: PublicIpInventory,
+		inventory: PublicIpInventory | undefined,
 		signal: AbortSignal,
 		description: {
 			publish(text: string): void;
@@ -542,13 +555,21 @@ export class TenantOverview {
 				else if ("status" in lookup) {
 					sections.push(
 						"XC direct reference lookup · " + lookup.status,
-						"Showing available references from the site details and visible Public IP inventory.",
+						inventory
+							? "Showing available references from the site details and visible Public IP inventory."
+							: "Showing available references from the site details.",
 					);
 				} else {
-					if (!refs.rows.length) sections.push("No direct references found.");
-					if (found?.incomplete || refs.incomplete || inventory.card.incomplete)
-						sections.push("Some references could not be verified.");
-					sections.push("Direct references from XC and the visible Public IP inventory.");
+					if (!refs.rows.length) sections.push("No user-facing direct references found.");
+					if (found?.incomplete) sections.push("XC returned an incomplete reference list.");
+					if (refs.invalidEntry)
+						sections.push("XC returned reference entries with missing or invalid names or namespaces.");
+					if (inventory?.card.incomplete) sections.push("The Public IP inventory is incomplete.");
+					sections.push(
+						inventory
+							? "Direct references from XC and the visible Public IP inventory."
+							: "Direct references from XC.",
+					);
 				}
 				if (metadataFields.length) sections.push("## Metadata", markdownTable(metadataFields));
 				return sections.join("\n\n");

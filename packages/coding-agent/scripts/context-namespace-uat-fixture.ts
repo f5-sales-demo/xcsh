@@ -28,6 +28,7 @@ export const startupModelIds = ["gpt-6-luna", "gpt-5.6-terra", "gpt-6.2-sol"];
 export const modelKey = "fixture-model-key";
 export const publicIpPath = "/api/config/namespaces/system/public_ips";
 export const virtualSitePath = "/api/config/namespaces/shared/virtual_sites/fixture-site";
+export const namedVirtualSitePath = "/api/config/namespaces/demo-app/virtual_sites/example-site";
 export const startupTranscriptToolPath = "/api/config/namespaces/default/http_loadbalancers/fixture-web";
 
 export const profileIds = {
@@ -313,7 +314,7 @@ export function namespaceFixture(cert: string, key: string) {
 						],
 					});
 				}
-				if (path === virtualSitePath) {
+				if (path === virtualSitePath || path === namedVirtualSitePath) {
 					if (options.denyVirtualSite) return new Response(null, { status: 403 });
 					if (url.searchParams.get("response_format") === VIRTUAL_SITE_REFERENCES_FORMAT) {
 						if (options.virtualSiteReferencesGate) await options.virtualSiteReferencesGate;
@@ -321,6 +322,7 @@ export function namespaceFixture(cert: string, key: string) {
 						return Response.json({
 							metadata: null,
 							system_metadata: null,
+							next_page: path === namedVirtualSitePath ? "fixture-continuation" : undefined,
 							referring_objects: [
 								{
 									kind: "ves.io.schema.views.http_loadbalancer.Object",
@@ -328,6 +330,14 @@ export function namespaceFixture(cert: string, key: string) {
 									name: "fixture-reader",
 								},
 								{ kind: "origin_pool", namespace: "shared", name: "fixture-pool" },
+								{
+									kind: "advertise_policy",
+									namespace: "shared",
+									name: "ves-io-http-loadbalancer-fixture-reader-internal-mirror-54bdd998cb1357901234",
+								},
+								{ kind: "endpoint", namespace: "shared", name: "ves-io-origin-pool-fixture-pool-68c9446679" },
+								{ kind: "advertise_policy", namespace: "shared", name: "app-policy" },
+								{ kind: "endpoint", namespace: "shared", name: "app-endpoint" },
 								{ kind: "public_ip", namespace: "shared", name: "fixture-ip" },
 								{
 									kind: "http_loadbalancer",
@@ -339,7 +349,10 @@ export function namespaceFixture(cert: string, key: string) {
 						});
 					}
 					return Response.json({
-						metadata: { name: "fixture-site", namespace: "shared" },
+						metadata:
+							path === virtualSitePath
+								? { name: "fixture-site", namespace: "shared" }
+								: { name: "example-site", namespace: "demo-app" },
 						system_metadata: { tenant: id, uid: "fixture-site-uid" },
 						spec: {
 							site_type: "REGIONAL_EDGE",

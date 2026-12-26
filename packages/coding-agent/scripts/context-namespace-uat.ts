@@ -14,6 +14,7 @@ import { seedLiteLLMQualifications } from "../test/helpers/litellm-qualification
 import {
 	credentials,
 	modelKey,
+	namedVirtualSitePath,
 	namespaceFixture,
 	profileIds,
 	publicIpPath,
@@ -2120,6 +2121,12 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					);
 					const references = view();
 					assert(references.includes("Origin pool"));
+					assert(references.includes("shared/app-policy"));
+					assert(references.includes("shared/app-endpoint"));
+					assert(!references.split("Referenced by", 2)[1]?.includes("ves-io-"));
+					assert(!references.includes("XC returned an incomplete reference list."));
+					assert(!references.includes("XC returned reference entries"));
+					assert(!references.includes("Some references could not be verified."));
 					assert.equal(references.split("shared/fixture-ip").length - 1, 1);
 					assert(!references.includes("wrong-route"));
 					assert.deepEqual(
@@ -2175,6 +2182,23 @@ async function runScenarios(fixture: Fixture, profile: Profile, contexts: string
 					options.denyVirtualSite = false;
 					app.send("\x18w");
 				}
+				after = requests.length;
+				await app.command("/tenant-overview virtual-site demo-app/example-site");
+				await app.wait(
+					"named virtual-site references",
+					frame =>
+						frame.includes("Virtual site demo-app/example-site") &&
+						frame.includes("shared/fixture-pool") &&
+						frame.includes("shared/fixture-reader") &&
+						frame.includes("XC returned an incomplete reference list."),
+				);
+				assert.deepEqual(
+					routeRequests(after, "bravo", namedVirtualSitePath).map(request => request.responseFormat),
+					[undefined, VIRTUAL_SITE_REFERENCES_FORMAT],
+				);
+				app.send("\x18w");
+				await app.wait("Virtual site: shared/fixture-site");
+
 				after = requests.length;
 				const modelPosts = fixture.modelRequests.filter(request => request.method === "POST").length;
 				await app.command("show me information about the tenant");

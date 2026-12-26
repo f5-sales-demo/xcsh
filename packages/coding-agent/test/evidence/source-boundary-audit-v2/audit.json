@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "77ad6b725ffd7729d21c0db79f6216f598febf2f",
-  "fingerprint": "a8da270b9cf49371a078803ed125de2db81e8920aa32a790240615544b7f37ee",
+  "revision": "805383ff528ff60c7ee034b7de21c4b61acf3d09",
+  "fingerprint": "221979522f29f8480d81261fb2942bf4f8a07450197d65e2e62586fac0cbe321",
   "counts": {
     "total": 291,
     "components": 129,
@@ -10178,7 +10178,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "4b068b46e6f71c7e21fc194d64492daeaec596084c45b69c7fd0accc69d28155",
+      "sha256": "5811930104a7c2b7ed81d5d8f4aa897e308e0d98e0b2ef6c3561d42dec17acec",
       "exports": [
         "InteractiveMode",
         "InteractiveModeOptions"
@@ -11240,7 +11240,7 @@
       "kind": "integration",
       "ownership": "runtime-lifecycle",
       "domain": "core",
-      "sha256": "2e6e74e116ec3aeed3801eba34a52e3948eaf701713f4af74b9d1d5498110f46",
+      "sha256": "0ba94cbaf818a531802ae0ae742a2a256e3b2d2a21a394b13c0fce1133ff65a8",
       "exports": [
         "CompactionQueuedMessage",
         "InteractiveModeContext",
@@ -12242,7 +12242,7 @@
       "kind": "integration",
       "ownership": "reviewed-mutation-adapter",
       "domain": "core",
-      "sha256": "6de5f384dd4646abed9e039d2c0d988aec5dc085801f51c9a2c35fb33ea79491",
+      "sha256": "d5c7b30b3d899d5db9fe22bbadf683b6f67c20fd2c0501bc3d017c0f2dd22a34",
       "exports": [
         "BUILTIN_SLASH_COMMAND_DEFS",
         "BuiltinSlashCommand",
