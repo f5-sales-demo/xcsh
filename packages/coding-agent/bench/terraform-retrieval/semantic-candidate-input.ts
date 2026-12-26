@@ -42,7 +42,7 @@ for (const [i, c] of (parsed.cases ?? parsed).entries()) {
 		role,
 		provider,
 		lexical_ms: performance.now() - before,
-		destinations: rows.slice(0, 100).map(r => `xcsh://terraform-documentation/${r.path}#${r.anchor}`),
+		destinations: rows.slice(0, 100).map(r => `xcsh://docs/terraform/${r.path}#${r.anchor}`),
 	});
 }
 await writeFile(

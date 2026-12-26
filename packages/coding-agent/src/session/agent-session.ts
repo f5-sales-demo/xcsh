@@ -6642,11 +6642,17 @@ export class AgentSession {
 				: undefined;
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
+			const documentationClauses =
+				humanQuestion && this.getPreparedTool("xcsh_docs")
+					? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs()).clauses
+					: [];
+			const documentationRequested = documentationClauses.some(clause => clause.documentation);
 			const branch = humanQuestion ? this.sessionManager.getBranch() : [];
 			if (
 				message.role === "user" &&
 				humanQuestion &&
 				execution &&
+				!documentationRequested &&
 				!options?.beforeAdmission &&
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled
@@ -6725,7 +6731,10 @@ export class AgentSession {
 				evidenceOnly && humanQuestion && execution && !tlsReviewRequested
 					? this.#prepareHolmesPortRecap(humanQuestion, branch, execution)
 					: undefined;
-			const nativeQuestion = humanQuestion && !evidenceOnly && !tlsReviewRequested ? humanQuestion : undefined;
+			const nativeQuestion =
+				humanQuestion && !documentationRequested && !evidenceOnly && !tlsReviewRequested
+					? humanQuestion
+					: undefined;
 			const portReviewTool =
 				nativeQuestion && execution && !options?.beforeAdmission && this.getActiveToolNames().includes("xcsh_api")
 					? (this.getPreparedTool("xcsh_api") as
@@ -6747,6 +6756,7 @@ export class AgentSession {
 				!options?.prependMessages?.length &&
 				!this.#planModeState?.enabled &&
 				!tlsReviewRequested &&
+				!documentationRequested &&
 				!evidenceOnly &&
 				(nativeCall?.name !== "tls_audit" ||
 					("inventory" in nativeCall.arguments && nativeCall.arguments.inventory === "list")) &&
@@ -6900,7 +6910,7 @@ export class AgentSession {
 			const definition = family && getModelFamilyDefinition(family.id);
 			let classifierModel: string | undefined;
 			const holmes =
-				humanQuestion && !evidenceOnly && !nativeCall && !tlsReviewRequested && committed
+				humanQuestion && !documentationRequested && !evidenceOnly && !nativeCall && !tlsReviewRequested && committed
 					? await this.#prepareHolmesIntent(
 							humanQuestion,
 							generation,
@@ -6954,12 +6964,13 @@ export class AgentSession {
 								message.content.some(part => part.type === "image"),
 						));
 				const planMode = !!(this.#planModeState?.enabled || options?.beforeAdmission);
-				const tier =
+				const routedTier =
 					hasImages && definition?.retainImageHistory
 						? "balanced"
 						: planMode
 							? "frontier"
 							: holmesAnswerTier(holmes?.plan.recipe, expandedText, hasImages);
+				const tier = documentationRequested && routedTier === "utility" ? "balanced" : routedTier;
 				const preferred = planMode && tier === "frontier" ? committed.plan : committed.models[tier];
 				const current = () => this.#isPromptCurrent(generation) && !options?.signal?.aborted;
 				const eligible = (model: Model) => !hasImages || model.input.includes("image");
@@ -6996,11 +7007,14 @@ export class AgentSession {
 				const controller = new AbortController();
 				this.#terraformPreflightControllers.add(controller);
 				try {
-					terraformPreflight = await this.#terraformPreflight(expandedText, {
-						previousTerraform:
-							this.#terraformPreflightContext && this.#terraformPreflightSessionId === this.sessionId,
-						signal: controller.signal,
-					});
+					terraformPreflight =
+						documentationRequested && documentationClauses.length === 1
+							? null
+							: await this.#terraformPreflight(expandedText, {
+									previousTerraform:
+										this.#terraformPreflightContext && this.#terraformPreflightSessionId === this.sessionId,
+									signal: controller.signal,
+								});
 				} finally {
 					this.#terraformPreflightControllers.delete(controller);
 				}
@@ -7013,7 +7027,10 @@ export class AgentSession {
 						this.getDiscoverableTools().some(tool => tool.name === "xcsh_blindfold") &&
 						this.getActiveToolNames().some(name => name === "xcsh_blindfold" || name === "search_tool_bm25");
 					apiCatalogPreflight =
-						terraformPreflight || nativeBlindfold || prepared.length
+						terraformPreflight ||
+						nativeBlindfold ||
+						prepared.length ||
+						(documentationRequested && documentationClauses.length === 1)
 							? null
 							: await this.#apiCatalogPreflight(expandedText, {
 									toolsEnabled: this.getActiveToolNames().includes("read"),
@@ -7697,6 +7714,17 @@ export class AgentSession {
 		];
 	}
 
+	#hasRecentDocs(): boolean {
+		const messages = this.agent.state.messages;
+		const previousUser = messages.findLastIndex(message => message.role === "user");
+		return (
+			previousUser >= 0 &&
+			messages
+				.slice(previousUser + 1)
+				.some(message => message.role === "toolResult" && message.toolName === "xcsh_docs" && !message.isError)
+		);
+	}
+
 	async #prepareCapabilityRoute(
 		reply: string,
 		userTimestamp: number,
@@ -7748,7 +7776,8 @@ export class AgentSession {
 			trace("effect", "refusal");
 			return { isCurrent, message: "I can help review existing defensive findings or configuration evidence." };
 		}
-		const request = continuation && pending ? pending.request : analyzeCapabilityRequest(reply);
+		const request =
+			continuation && pending ? pending.request : analyzeCapabilityRequest(reply, this.#hasRecentDocs());
 		trace("admission", this.#taskDepth > 0 ? "subtask" : request.reason, {
 			clauses: request.clauses.map(({ id, start, end, scope }) => ({ id, start, end, scope })),
 		});
@@ -7797,6 +7826,7 @@ export class AgentSession {
 						id: clause.id,
 						text: clause.text,
 						constraints: clause.constraints.map(constraint => constraint.text.trim()),
+						priorDocumentation: clause.documentation === "follow-up" || undefined,
 						candidates: candidates.map(candidate => candidate.id),
 					})),
 					candidates: retrieval.candidates.map(candidate => ({

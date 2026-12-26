@@ -1545,7 +1545,7 @@ export class TerraformDocumentationRepository {
           UNION ALL SELECT d.path,d.id,d.parent_id,d.summary,t.depth+1 FROM terraform_documents d JOIN trail t ON d.id=t.parent WHERE t.depth<20
         ) SELECT path,summary FROM trail ORDER BY depth DESC LIMIT 21`)
 			.all(documentPath) as Array<{ path: string; summary: string }>;
-		return `Documentation trail:\n${nodes.map(n => `- [${n.summary}](xcsh://terraform-documentation/${n.path})`).join("\n")}`;
+		return `Documentation trail:\n${nodes.map(n => `- [${n.summary}](xcsh://docs/terraform/${n.path})`).join("\n")}`;
 	}
 
 	async resolve(url: InternalUrl): Promise<InternalResource> {
@@ -1572,7 +1572,7 @@ export class TerraformDocumentationRepository {
 		for (const key of url.searchParams.keys())
 			if (!allowed.has(key) || url.searchParams.getAll(key).length !== 1)
 				throw new Error(`Invalid Terraform parameter: ${key}`);
-		const rawPath = url.rawPathname ?? url.pathname;
+		const rawPath = (url.rawPathname ?? url.pathname).slice("/terraform".length);
 		if (
 			/%(?:2f|5c|2e)/i.test(rawPath) ||
 			rawPath.includes("\\") ||
@@ -1678,7 +1678,7 @@ export class TerraformDocumentationRepository {
 		const db = await this.database();
 		const provenance = `Provider: ${this.assets.pin.provider_version}\nSnapshot: ${this.assets.pin.release_tag}\nCommit: ${this.assets.pin.source_commit}\nReceipt SHA-256: ${this.assets.pin.receipt_sha256}`;
 		const uri = (p: string, a = "", v = "") =>
-			`xcsh://terraform-documentation/${p}${v ? `?view=${v}` : ""}${a ? `#${encodeURIComponent(a)}` : ""}`;
+			`xcsh://docs/terraform/${p}${v ? `?view=${v}` : ""}${a ? `#${encodeURIComponent(a)}` : ""}`;
 		const readAndCite = (p: string, a = "", v = "") => {
 			const read = uri(p, a, v);
 			return `Read: ${read}\n${citationLine(publicCitationForInternalUri(read) ?? { readUri: read, reason: "missing-public-mapping" }, false)}`;
@@ -1705,7 +1705,7 @@ export class TerraformDocumentationRepository {
 				? terraformChoiceResponse(
 						prefix,
 						rows.map(row => {
-							const refine = new URL("xcsh://terraform-documentation/");
+							const refine = new URL("xcsh://docs/terraform/");
 							refine.searchParams.set("node", row.id);
 							refine.searchParams.set("search", exactAlias);
 							for (const filter of filters) refine.searchParams.set(filter.key, filter.value);
@@ -1831,7 +1831,7 @@ export class TerraformDocumentationRepository {
 						...sections.map(c => `- ${c.heading}: ${uri(documentPath, c.anchor, "context")}`),
 					],
 					4096,
-					`More: xcsh://terraform-documentation/?node=${encodeURIComponent(m.id)}`,
+					`More: xcsh://docs/terraform/?node=${encodeURIComponent(m.id)}`,
 				);
 			} else if (view === "context") {
 				const after = url.searchParams.get("after");
@@ -1904,7 +1904,7 @@ export class TerraformDocumentationRepository {
 					prefix +
 					pieces.join("\n\n") +
 					(remaining
-						? `\n\nContinue: xcsh://terraform-documentation/${documentPath}?view=context&after=${encodeURIComponent(last!)}`
+						? `\n\nContinue: xcsh://docs/terraform/${documentPath}?view=context&after=${encodeURIComponent(last!)}`
 						: "");
 			} else {
 				if (url.searchParams.has("after")) throw new Error("Terraform after requires context view");
@@ -2932,13 +2932,13 @@ export class TerraformDocumentationRepository {
 				`${provenance}\n\n${selected.summary}\n${readAndCite(selected.path, "", "hint")}`,
 				shown.map(
 					r =>
-						`- ${r.summary}: xcsh://terraform-documentation/?node=${encodeURIComponent(r.id)}\n  Hint: ${uri(r.path, "", "hint")}`,
+						`- ${r.summary}: xcsh://docs/terraform/?node=${encodeURIComponent(r.id)}\n  Hint: ${uri(r.path, "", "hint")}`,
 				),
 				4096,
 				rows.length > limit ? `Continue: ${next.href}` : "",
 			);
 		} else {
-			content = `${provenance}\n\n# Offline Terraform documentation\n${this.assets.pin.document_count} Markdown documents from documentation/.\n\nSearch: xcsh://terraform-documentation/?search=<query>&provider_type=<type>&provider_name=<name>&role=<role>&category=<category>&capability=<capability>&task=<task>&limit=<1-10>\nFilters combine with AND. Default limit: five. Use exact facet values from inventory or returned links; provider_name omits the xcsh_ Terraform type prefix.\nFacets: ${facetNames.map(f => `xcsh://terraform-documentation/?facet=${f}`).join("\n")}\nNavigation: xcsh://terraform-documentation/?node=xcsh-docs%3Aprovider%3Axcsh%3Anavigation\nExact reads: xcsh://terraform-documentation/documentation/<path>/index.md#<heading-or-explicit-anchor>\nViews: view=hint (4 KiB), view=context (16 KiB, complete sections and continuations), view=full (complete read). Existing exact reads remain complete.\nGuidance reflects documented schema validation; it is not live-apply evidence.`;
+			content = `${provenance}\n\n# Offline Terraform documentation\n${this.assets.pin.document_count} Markdown documents from documentation/.\n\nSearch: xcsh://docs/terraform/?search=<query>&provider_type=<type>&provider_name=<name>&role=<role>&category=<category>&capability=<capability>&task=<task>&limit=<1-10>\nFilters combine with AND. Default limit: five. Use exact facet values from inventory or returned links; provider_name omits the xcsh_ Terraform type prefix.\nFacets: ${facetNames.map(f => `xcsh://docs/terraform/?facet=${f}`).join("\n")}\nNavigation: xcsh://docs/terraform/?node=xcsh-docs%3Aprovider%3Axcsh%3Anavigation\nExact reads: xcsh://docs/terraform/documentation/<path>/index.md#<heading-or-explicit-anchor>\nViews: view=hint (4 KiB), view=context (16 KiB, complete sections and continuations), view=full (complete read). Existing exact reads remain complete.\nGuidance reflects documented schema validation; it is not live-apply evidence.`;
 		}
 		return {
 			url: url.href,
@@ -2976,7 +2976,7 @@ export function rewriteTerraformLinks(markdown: string, source: string): string 
 	return markdown.replace(/\[([^\]\n]+)\]\(([^)\n]+)\)/g, (whole, title: string, href: string) => {
 		const destination = terraformLinkPath(href, source);
 		return destination
-			? `[${title}](xcsh://terraform-documentation/${destination.path}${destination.anchor ? `#${destination.anchor}` : ""})`
+			? `[${title}](xcsh://docs/terraform/${destination.path}${destination.anchor ? `#${destination.anchor}` : ""})`
 			: whole;
 	});
 }

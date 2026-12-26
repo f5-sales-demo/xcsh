@@ -37,7 +37,7 @@ for (const item of cases) {
 				alternatives: alternatives.map(row => ({
 					provider_type: row.provider_type,
 					schema_path: row.schema_path,
-					destination: `xcsh://terraform-documentation/${row.path}#${row.anchor}`,
+					destination: `xcsh://docs/terraform/${row.path}#${row.anchor}`,
 				})),
 			});
 	}

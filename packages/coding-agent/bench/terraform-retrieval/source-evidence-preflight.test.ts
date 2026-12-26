@@ -1,8 +1,8 @@
 import { expect,test } from "bun:test";
 import { validateModelReadEvidence, validateCaseSourceEvidence, validateSourceEvidenceUri, validateSourceEvidenceBinding } from "./source-evidence-preflight";
-const a="xcsh://terraform-documentation/documentation/resources/fixture/index.md#schema-name";
-const b="xcsh://terraform-documentation/documentation/data-sources/fixture/index.md#schema-name";
-const child="xcsh://terraform-documentation/documentation/resources/fixture/index.md#schema-namespace";
+const a="xcsh://docs/terraform/documentation/resources/fixture/index.md#schema-name";
+const b="xcsh://docs/terraform/documentation/data-sources/fixture/index.md#schema-name";
+const child="xcsh://docs/terraform/documentation/resources/fixture/index.md#schema-namespace";
 const source=[{uri:a,provider_name:"fixture",schema_path:"name",description:"Object name.",markdown:"Object name. Required."},{uri:b,provider_name:"fixture",schema_path:"name",description:"Object name.",markdown:"Object name. Computed."},{uri:child,provider_name:"fixture",schema_path:"namespace",description:"Reference namespace.",markdown:"Reference namespace."}];
 const cases=[{id:"one",kind:"answerable",prompt:"Configure the managed resource name",expected:[a]}];
 const evidence={id:"one",answer_sections:[{uri:a,quote:"Object name."}],peer_adjudications:[{uri:b,disposition:"excluded" as const,reason:"Explicit managed resource role.",prompt_quote:"managed resource",source_quote:"Computed."}]};
@@ -47,7 +47,7 @@ test("qualification source evidence must be bound to an independent v2 review",(
  });
 
 test("omitted provider needs cross-provider exact and ancestor-path adjudication",()=>{
- const uri="xcsh://terraform-documentation/documentation/resources/other/index.md#schema-name";
+ const uri="xcsh://docs/terraform/documentation/resources/other/index.md#schema-name";
  const peer={uri,provider_name:"other",schema_path:"custom.name",description:"Other object name.",markdown:"Other object name."};
  expect(validateCaseSourceEvidence(cases,[evidence],[...source,peer]).some(e=>e.includes("cross-provider"))).toBe(true);
  const explicit=[{...cases[0]!,prompt:"Configure xcsh_fixture managed resource name"}];
@@ -63,7 +63,7 @@ test("mandatory model reads must contain evidence beyond headings and navigation
 });
 
 test("same field meaning with a different key still needs source adjudication",()=>{
- const uri="xcsh://terraform-documentation/documentation/resources/fixture/index.md#schema-display_name";
+ const uri="xcsh://docs/terraform/documentation/resources/fixture/index.md#schema-display_name";
  const peer={...source[0]!,uri,schema_path:"display_name"};
  expect(validateCaseSourceEvidence(cases,[evidence],[...source,peer]).some(e=>e.includes("same-meaning"))).toBe(true);
 });

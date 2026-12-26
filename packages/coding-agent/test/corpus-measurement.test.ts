@@ -7,8 +7,8 @@ test("installed corpus measurement restricts reads to offline corpus routes", ()
 	expect(() => validateCorpusMeasurementRequests([])).toThrow();
 	expect(
 		validateCorpusMeasurementRequests([
-			"xcsh://documentation/",
-			"xcsh://terraform-documentation/",
+			"xcsh://docs/f5/",
+			"xcsh://docs/terraform/",
 			"xcsh://api-spec/sites",
 			"xcsh://api-catalog/",
 		]),
@@ -16,7 +16,7 @@ test("installed corpus measurement restricts reads to offline corpus routes", ()
 });
 test("installed corpus measurement verifies five responses including removed-content errors", async () => {
 	let calls = 0;
-	const results = await measureCorpusRequests(["xcsh://documentation/missing/index.md"], async () => {
+	const results = await measureCorpusRequests(["xcsh://docs/f5/missing/index.md"], async () => {
 		calls++;
 		throw new Error("Document not found");
 	});

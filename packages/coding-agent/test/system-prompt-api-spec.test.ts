@@ -81,7 +81,7 @@ describe("system prompt API spec integration", () => {
 		expect(rendered).toContain("api-catalog-preflight");
 		expect(rendered).toContain("Use deterministic internal discovery first for API metadata");
 		expect(rendered).toContain("Limit public `llms.txt` and web search to conceptual or operational gaps");
-		expect(rendered).toContain("`xcsh://documentation/` first for concepts");
+		expect(rendered).toContain("`xcsh://docs/f5/` first for concepts");
 	});
 
 	it("scopes on-demand API spec reading to schema-first generation", async () => {

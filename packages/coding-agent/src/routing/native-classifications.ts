@@ -50,6 +50,7 @@ export const nativeClassifications: Readonly<Record<string, readonly [string, ..
 	read: [
 		"read workspace files or directories",
 		"read the file",
+		"read the local file",
 		"show file contents",
 		"open the file",
 		"contents of the file",
@@ -104,6 +105,17 @@ export const nativeClassifications: Readonly<Record<string, readonly [string, ..
 		"XC Console",
 		"application inventory",
 		"Console applications",
+	],
+	xcsh_docs: [
+		"retrieve documentation evidence and citations for project and sales demo pages, general F5 products, or pinned Terraform provider schema",
+		"documentation",
+		"docs",
+		"Canada topology",
+		"sales demo",
+		"Regional Edge",
+		"provider schema",
+		"Terraform field",
+		"published guide",
 	],
 	xcsh_support: [
 		"read F5 support case information",

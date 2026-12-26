@@ -453,18 +453,18 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			for (const [uri, expected] of [
 				["xcsh://api-catalog/", "API Catalog"],
 				["xcsh://api-spec/", "API"],
-				["xcsh://documentation/", "Offline F5 documentation"],
-				["xcsh://documentation/?search=client+side+defense", "Offline documentation search"],
-				["xcsh://documentation/?query=client+side+defense", "Offline documentation search"],
+				["xcsh://docs/f5/", "Offline F5 documentation"],
+				["xcsh://docs/f5/?search=client+side+defense", "Offline documentation search"],
+				["xcsh://docs/f5/?query=client+side+defense", "Offline documentation search"],
 			]) {
 				expect(JSON.stringify((await read.execute("embedded", { path: uri })).content)).toContain(expected);
 			}
 			const originPoolSearch = "origin%20pool%20health%20status";
 			const canonicalSearch = await read.execute("canonical-query", {
-				path: `xcsh://documentation/?search=${originPoolSearch}`,
+				path: `xcsh://docs/f5/?search=${originPoolSearch}`,
 			});
 			const aliasSearch = await read.execute("alias-query", {
-				path: `xcsh://documentation/?q=${originPoolSearch}`,
+				path: `xcsh://docs/f5/?q=${originPoolSearch}`,
 			});
 			expect(aliasSearch.content).toEqual(canonicalSearch.content);
 			expect(JSON.stringify(aliasSearch.content)).toContain(
@@ -472,7 +472,7 @@ test("scoped agent instructions, conversation, and tools admit only the verified
 			);
 			await expect(
 				read.execute("ambiguous-query", {
-					path: "xcsh://documentation/?search=client+side+defense&q=health+check",
+					path: "xcsh://docs/f5/?search=client+side+defense&q=health+check",
 				}),
 			).rejects.toThrow("Supply one documentation search value using search=, query=, or q=.");
 			for (const input of [ordinaryFile, `file://${ordinaryFile}`, "ordinary-link.txt"]) {

@@ -179,7 +179,7 @@ describe("system Handlebars prompt templates", () => {
 		expect(withInspectImage).toContain("**MUST** use `inspect_image` over `read`");
 		expect(withInspectImage).toContain("Write a specific `question` for `inspect_image`");
 		expect(withInspectImage).toContain("Documentation images are the exception");
-		expect(withInspectImage).toContain("exact `xcsh://documentation/` asset URI with `read`");
+		expect(withInspectImage).toContain("exact `xcsh://docs/f5/` asset URI with `read`");
 
 		const withoutInspectImage = prompt.render(template, {
 			...baseRenderContext,
@@ -244,50 +244,18 @@ describe("system Handlebars prompt templates", () => {
 		expect(template).toContain("not an assumed set");
 	});
 
-	test("system-prompt routes product knowledge through offline documentation before disclosed live fallback", async () => {
-		const templatePath = path.join(systemPromptsDir, "system-prompt.md");
-		const template = await Bun.file(templatePath).text();
-		expect(template).toContain("# Product and ecosystem knowledge");
-		expect(template).toContain("xcsh://documentation/?search=<query>");
-		expect(template).toContain("read the exact");
-		expect(template).toContain("`xcsh://documentation/<source>/<stable-path>/index.md#<anchor>` result");
-		expect(template).toContain("stale, missing, or the QMD lookup fails");
-		expect(template).toContain("disclose that condition before using the live");
-		expect(template).toContain("https://f5-sales-demo.github.io/llms.txt");
-		expect(template).toContain("conceptual, product, operational, or support questions about F5 Distributed Cloud");
-		expect(template).toContain("fallback knowledge index");
-		expect(template).toContain("https://f5-sales-demo.github.io/xcsh-action/llms.txt");
-		expect(template).toContain("prefer\n`f5-sales-demo/xcsh-action`");
-		expect(template).toContain("direct xcsh CLI shell commands");
-		expect(template).toContain("## Routing discipline");
-		expect(template).toContain("MUST NOT** use the live `llms.txt` hierarchy or web search");
-		expect(template).toContain("API metadata routed through the deterministic internal preflight");
-		expect(template).toContain("rule://llms-search");
+	test("system prompt routes documentation and retains explicit media reads", async () => {
+		const template = await Bun.file(path.join(systemPromptsDir, "system-prompt.md")).text();
+		expect(template).toContain("Use `xcsh_docs` for documentation questions.");
+		expect(template).toContain("Honor an explicit source.");
+		expect(template).toContain("Support case records, live Inventory, local files, and API specifications");
+		expect(template).toContain("Ground the answer in the returned passages and citations.");
+		expect(template).toContain("f5-sales-demo/xcsh-action");
+		expect(template).not.toContain("rule://llms-search");
+		expect(template).toContain("Render documentation images only when the user explicitly asks");
 
-		const rulePath = path.resolve(import.meta.dir, "../src/prompts/rules/llms-search.md");
-		const ruleText = await Bun.file(rulePath).text();
-		expect(ruleText).toContain("Follow `## Contents` links recursively");
-		expect(ruleText).toContain("search `xcsh://documentation/?search=<query>` first");
-		expect(ruleText).toContain("read its exact section-qualified follow-up URL");
-		expect(ruleText).toContain("disclose why the pinned snapshot is stale, missing, or unavailable");
-		expect(ruleText).toContain("Stop at the narrowest source that answers the question");
-		expect(ruleText).toContain("Multi-site questions");
-		expect(ruleText).toContain("xcsh-action");
-		expect(ruleText).toContain("fall back to English and disclose that fallback");
-		expect(ruleText).toContain("Web search re-entry");
-		expect(ruleText).toContain("only when the user explicitly asks to see them");
-		expect(ruleText).toContain("unique Markdown image references");
-		expect(ruleText).toContain("one at a time in document order");
-		expect(ruleText).toContain("caption and nearby prose");
-		expect(ruleText).toContain("official Markdown caption verbatim");
-		expect(ruleText).toContain("Do not announce or estimate the image count before all reads finish");
-		expect(ruleText).toContain("reported image count matches");
-
-		const displayMediaPath = path.resolve(import.meta.dir, "../src/prompts/tools/display-media.md");
-		const displayMediaText = await Bun.file(displayMediaPath).text();
-		expect(displayMediaText).toContain("`xcsh://documentation/<source>/<stable-path>/assets/<filename>`");
-		expect(displayMediaText).toContain("use `read`");
-		expect(displayMediaText).toContain("not timelines");
+		const media = await Bun.file(path.resolve(import.meta.dir, "../src/prompts/tools/display-media.md")).text();
+		expect(media).toContain("`xcsh://docs/f5/<source>/<stable-path>/assets/<filename>`");
 	});
 
 	test("system-prompt requires the platform catalog before ambiguous cloud-provider routing (issues #3614, #3656)", async () => {
@@ -307,25 +275,10 @@ describe("system Handlebars prompt templates", () => {
 		expect(template).toContain("apply the platform self-awareness gate above before selecting tools or skills");
 	});
 
-	test("system-prompt and custom-system-prompt conditionally render knowledgeTopics when present", async () => {
-		const sampleTopics = "Developer Tools: xcsh, xcsh GitHub Action; Product Features: WAF";
-
-		for (const fileName of ["system-prompt.md", "custom-system-prompt.md"]) {
-			const templatePath = path.join(systemPromptsDir, fileName);
-			const template = await Bun.file(templatePath).text();
-
-			const renderedWith = prompt.render(template, {
-				...baseRenderContext,
-				knowledgeTopics: sampleTopics,
-			});
-			expect(renderedWith).toContain("Available federated F5 XC documentation topics by category:");
-			expect(renderedWith).toContain(sampleTopics);
-
-			const renderedWithout = prompt.render(template, {
-				...baseRenderContext,
-				knowledgeTopics: undefined,
-			});
-			expect(renderedWithout).not.toContain("Available federated F5 XC documentation topics by category:");
+	test("system templates do not inject the portal topic catalog", async () => {
+		for (const fileName of ["system-prompt.md", "custom-system-prompt.md", "progressive-system-prompt.md"]) {
+			const template = await Bun.file(path.join(systemPromptsDir, fileName)).text();
+			expect(template).not.toContain("knowledgeTopics");
 		}
 	});
 

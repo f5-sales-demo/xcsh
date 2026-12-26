@@ -44,7 +44,7 @@ For deletion, call `xcsh_api` with DELETE on the documented named resource path.
 
 {{#if compact}}
 For HTTP load balancer advertising and origin pools, virtual sites, rate limiting, and SecureMesh Site v2 payloads, read `xcsh://api-tool-reference` alongside the exact API catalog schema.
-For Terraform, read the exact provider schema and configuration examples through `xcsh://terraform-documentation/`. Use multiline nested blocks and one choice per oneOf group. SecureMesh Site v2 and site mesh groups use namespace `system`. For a requested complete `.tf` file, name it after the resource, declare the provider, include required and requested settings, and omit unrelated server defaults. Run `terraform fmt` and attempt `terraform init` and `terraform validate`. Report each result. Run `terraform apply` only for an explicit resource change and run `terraform plan` only when requested. Import uses `terraform import <type>.<label> <namespace>/<name>`.
+For Terraform, read the exact provider schema and configuration examples through `xcsh://docs/terraform/`. Use multiline nested blocks and one choice per oneOf group. SecureMesh Site v2 and site mesh groups use namespace `system`. For a requested complete `.tf` file, name it after the resource, declare the provider, include required and requested settings, and omit unrelated server defaults. Run `terraform fmt` and attempt `terraform init` and `terraform validate`. Report each result. Run `terraform apply` only for an explicit resource change and run `terraform plan` only when requested. Import uses `terraform import <type>.<label> <namespace>/<name>`.
 {{else}}
 {{{payloadReference}}}
 

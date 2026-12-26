@@ -6,11 +6,11 @@ import {
 	type FrozenClarificationTree,
 } from "./clarification-tree";
 
-const root = "xcsh://terraform-documentation/?search=fixture";
+const root = "xcsh://docs/terraform/?search=fixture";
 const a = root + "&provider_type=resources";
 const b = root + "&provider_type=data-sources";
-const leafA = "xcsh://terraform-documentation/documentation/resources/fixture/index.md#schema-name";
-const leafB = "xcsh://terraform-documentation/documentation/data-sources/fixture/index.md#schema-name";
+const leafA = "xcsh://docs/terraform/documentation/resources/fixture/index.md#schema-name";
+const leafB = "xcsh://docs/terraform/documentation/data-sources/fixture/index.md#schema-name";
 const tree: FrozenClarificationTree = {
 	max_depth: 1,
 	root: {
@@ -138,7 +138,7 @@ test("equivalent refinement parameter order does not change the frozen branch", 
 	const read = async (uri: string) => ({
 		content:
 			uri === scopedRoot
-				? `Narrowing choices;\nRefine: xcsh://terraform-documentation/?provider_type=resources&category=security&search=fixture\nRefine: xcsh://terraform-documentation/?category=security&search=fixture&provider_type=data-sources`
+				? `Narrowing choices;\nRefine: xcsh://docs/terraform/?provider_type=resources&category=security&search=fixture\nRefine: xcsh://docs/terraform/?category=security&search=fixture&provider_type=data-sources`
 				: uri === scopedTree.root.children[0]!.request
 					? `Selected leaf;\nRead: ${leafA}`
 					: uri === scopedTree.root.children[1]!.request

@@ -22,7 +22,7 @@ export function validateSourceEvidenceBinding(
 export function validateSourceEvidenceUri(uri: string): boolean {
  try {
  const url=new URL(uri);
- return url.protocol === "xcsh:" && url.hostname === "terraform-documentation" && !url.username && !url.password && !url.port && !url.search && Boolean(url.hash) &&
+ return url.protocol === "xcsh:" && url.hostname === "docs" && url.pathname.startsWith("/terraform/") && !url.username && !url.password && !url.port && !url.search && Boolean(url.hash) &&
  url.pathname.startsWith("/documentation/") && url.href === uri && !/%|\\|(?:^|\/)\.{1,2}(?:\/|$)/.test(url.pathname);
  } catch {return false;}
 }

@@ -51,7 +51,7 @@ for (const [i, c] of cases.entries()) {
 		ranked = searchFieldedIndex(global, c.prompt, { providerType: role, providerName: provider }, sourceHash, 500);
 		times.push(performance.now() - before);
 	}
-	const destinations = ranked.slice(0, 5).map(r => `xcsh://terraform-documentation/${r.path}#${r.anchor}`);
+	const destinations = ranked.slice(0, 5).map(r => `xcsh://docs/terraform/${r.path}#${r.anchor}`);
 	results.push({
 		id: c.id ?? `development-${i + 1}`,
 		kind: c.kind,

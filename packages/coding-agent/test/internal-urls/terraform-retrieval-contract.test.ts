@@ -62,7 +62,7 @@ test("bounded discovery preserves UTF-8 entries and continuation destinations", 
 		"Provider: v1.0.0",
 		["🙂".repeat(600), "x".repeat(3000), "y".repeat(3000)],
 		4096,
-		"Continue: xcsh://terraform-documentation/?facet=provider_name&cursor=fixture",
+		"Continue: xcsh://docs/terraform/?facet=provider_name&cursor=fixture",
 	);
 	expect(Buffer.byteLength(content)).toBeLessThanOrEqual(4096);
 	expect(content).toContain("🙂".repeat(600));

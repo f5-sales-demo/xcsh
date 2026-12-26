@@ -444,14 +444,14 @@ export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
 					name: "read",
 					count: 1,
 					arguments: {
-						path: "xcsh://documentation/?search=configure%20web%20application%20firewall&source=docs-cloud-f5-com&limit=1",
+						path: "xcsh://docs/f5/?search=configure%20web%20application%20firewall&source=docs-cloud-f5-com&limit=1",
 					},
 				},
 				{
 					name: "read",
 					count: 1,
 					arguments: {
-						path: "xcsh://documentation/docs-cloud-f5-com/docs/how-to/app-security/web-app-firewall/index.md",
+						path: "xcsh://docs/f5/docs-cloud-f5-com/docs/how-to/app-security/web-app-firewall/index.md",
 					},
 				},
 			],
@@ -460,25 +460,25 @@ export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
 					name: "read",
 					count: 1,
 					arguments: {
-						path: "xcsh://documentation/?search=configure%20web%20application%20firewall&source=docs-cloud-f5-com&limit=1",
+						path: "xcsh://docs/f5/?search=configure%20web%20application%20firewall&source=docs-cloud-f5-com&limit=1",
 					},
 				},
 				{
 					name: "read",
 					count: 1,
 					arguments: {
-						path: "xcsh://documentation/docs-cloud-f5-com/docs/how-to/app-security/web-app-firewall/index.md",
+						path: "xcsh://docs/f5/docs-cloud-f5-com/docs/how-to/app-security/web-app-firewall/index.md",
 					},
 				},
 			],
 			requiredKnowledgeSequence: [
 				{
 					type: "read",
-					path: "xcsh://documentation/?search=configure%20web%20application%20firewall&source=docs-cloud-f5-com&limit=1",
+					path: "xcsh://docs/f5/?search=configure%20web%20application%20firewall&source=docs-cloud-f5-com&limit=1",
 				},
 				{
 					type: "read",
-					path: "xcsh://documentation/docs-cloud-f5-com/docs/how-to/app-security/web-app-firewall/index.md",
+					path: "xcsh://docs/f5/docs-cloud-f5-com/docs/how-to/app-security/web-app-firewall/index.md",
 				},
 			],
 			knowledgeSequenceStartsAtFirst: true,
@@ -507,14 +507,14 @@ export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
 					name: "read",
 					count: 1,
 					arguments: {
-						path: "xcsh://documentation/?search=what%20is%20client%20side%20defense&source=www-f5-com&limit=1",
+						path: "xcsh://docs/f5/?search=what%20is%20client%20side%20defense&source=www-f5-com&limit=1",
 					},
 				},
 				{
 					name: "read",
 					count: 1,
 					arguments: {
-						path: "xcsh://documentation/www-f5-com/products/distributed-cloud-services/client-side-defense/index.md",
+						path: "xcsh://docs/f5/www-f5-com/products/distributed-cloud-services/client-side-defense/index.md",
 					},
 				},
 			],
@@ -523,25 +523,25 @@ export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
 					name: "read",
 					count: 1,
 					arguments: {
-						path: "xcsh://documentation/?search=what%20is%20client%20side%20defense&source=www-f5-com&limit=1",
+						path: "xcsh://docs/f5/?search=what%20is%20client%20side%20defense&source=www-f5-com&limit=1",
 					},
 				},
 				{
 					name: "read",
 					count: 1,
 					arguments: {
-						path: "xcsh://documentation/www-f5-com/products/distributed-cloud-services/client-side-defense/index.md",
+						path: "xcsh://docs/f5/www-f5-com/products/distributed-cloud-services/client-side-defense/index.md",
 					},
 				},
 			],
 			requiredKnowledgeSequence: [
 				{
 					type: "read",
-					path: "xcsh://documentation/?search=what%20is%20client%20side%20defense&source=www-f5-com&limit=1",
+					path: "xcsh://docs/f5/?search=what%20is%20client%20side%20defense&source=www-f5-com&limit=1",
 				},
 				{
 					type: "read",
-					path: "xcsh://documentation/www-f5-com/products/distributed-cloud-services/client-side-defense/index.md",
+					path: "xcsh://docs/f5/www-f5-com/products/distributed-cloud-services/client-side-defense/index.md",
 				},
 			],
 			knowledgeSequenceStartsAtFirst: true,
@@ -566,7 +566,7 @@ export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
 		prompt: documentationAnswerMissingPrompt.trim(),
 		contract: {
 			requiredTools: [
-				{ name: "read", count: 1, arguments: { path: "xcsh://documentation/?search=zzzxxyyqqqv" } },
+				{ name: "read", count: 1, arguments: { path: "xcsh://docs/f5/?search=zzzxxyyqqqv" } },
 			],
 			exclusiveTools: true,
 			requiredResponsePatterns: [
@@ -612,14 +612,14 @@ export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
 							name: "read",
 							count: 1,
 							arguments: {
-								path: "xcsh://documentation/?search=set%20up%20DNS%20load%20balancer&source=docs-cloud-f5-com&limit=1",
+								path: "xcsh://docs/f5/?search=set%20up%20DNS%20load%20balancer&source=docs-cloud-f5-com&limit=1",
 							},
 						},
 						{
 							name: "read",
 							count: 1,
 							arguments: {
-								path: "xcsh://documentation/docs-cloud-f5-com/dns-management/how-to/configure-dns-load-balancer/index.md",
+								path: "xcsh://docs/f5/docs-cloud-f5-com/dns-management/how-to/configure-dns-load-balancer/index.md",
 							},
 						},
 					],
@@ -628,14 +628,14 @@ export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
 							name: "read",
 							count: 1,
 							arguments: {
-								path: "xcsh://documentation/?search=set%20up%20DNS%20load%20balancer&source=docs-cloud-f5-com&limit=1",
+								path: "xcsh://docs/f5/?search=set%20up%20DNS%20load%20balancer&source=docs-cloud-f5-com&limit=1",
 							},
 						},
 						{
 							name: "read",
 							count: 1,
 							arguments: {
-								path: "xcsh://documentation/docs-cloud-f5-com/dns-management/how-to/configure-dns-load-balancer/index.md",
+								path: "xcsh://docs/f5/docs-cloud-f5-com/dns-management/how-to/configure-dns-load-balancer/index.md",
 							},
 						},
 					],
@@ -653,7 +653,7 @@ export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
 							name: "read",
 							count: 1,
 							arguments: {
-								path: "xcsh://documentation/docs-cloud-f5-com/dns-management/how-to/configure-dns-load-balancer/index.md",
+								path: "xcsh://docs/f5/docs-cloud-f5-com/dns-management/how-to/configure-dns-load-balancer/index.md",
 							},
 						},
 					],
@@ -686,14 +686,14 @@ export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
 							name: "read",
 							count: 1,
 							arguments: {
-								path: "xcsh://documentation/?search=configure%20client-side%20defense&source=docs-cloud-f5-com&limit=1",
+								path: "xcsh://docs/f5/?search=configure%20client-side%20defense&source=docs-cloud-f5-com&limit=1",
 							},
 						},
 						{
 							name: "read",
 							count: 1,
 							arguments: {
-								path: "xcsh://documentation/docs-cloud-f5-com/client-side-defense/how-tos/configure-csd/index.md",
+								path: "xcsh://docs/f5/docs-cloud-f5-com/client-side-defense/how-tos/configure-csd/index.md",
 							},
 						},
 					],
@@ -702,14 +702,14 @@ export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
 							name: "read",
 							count: 1,
 							arguments: {
-								path: "xcsh://documentation/?search=configure%20client-side%20defense&source=docs-cloud-f5-com&limit=1",
+								path: "xcsh://docs/f5/?search=configure%20client-side%20defense&source=docs-cloud-f5-com&limit=1",
 							},
 						},
 						{
 							name: "read",
 							count: 1,
 							arguments: {
-								path: "xcsh://documentation/docs-cloud-f5-com/client-side-defense/how-tos/configure-csd/index.md",
+								path: "xcsh://docs/f5/docs-cloud-f5-com/client-side-defense/how-tos/configure-csd/index.md",
 							},
 						},
 					],
@@ -736,7 +736,7 @@ export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
 							name: "read",
 							count: 1,
 							arguments: {
-								path: `xcsh://documentation/docs-cloud-f5-com/client-side-defense/how-tos/configure-csd/assets/${filename}`,
+								path: `xcsh://docs/f5/docs-cloud-f5-com/client-side-defense/how-tos/configure-csd/assets/${filename}`,
 							},
 						})),
 					],
@@ -752,7 +752,7 @@ export const MODEL_BENCHMARK_SCENARIOS: readonly ModelBenchmarkScenario[] = [
 							name: "read",
 							count: 1,
 							arguments: {
-								path: `xcsh://documentation/docs-cloud-f5-com/client-side-defense/how-tos/configure-csd/assets/${filename}`,
+								path: `xcsh://docs/f5/docs-cloud-f5-com/client-side-defense/how-tos/configure-csd/assets/${filename}`,
 							},
 						})),
 					],

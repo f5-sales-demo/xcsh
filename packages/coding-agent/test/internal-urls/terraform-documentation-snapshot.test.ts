@@ -192,78 +192,67 @@ describe("Terraform snapshot ingestion", () => {
 			const resolve = (uri: string) =>
 				repository.resolve(
 					Object.assign(new URL(uri), {
-						rawHost: "terraform-documentation",
-						rawPathname: uri.replace("xcsh://terraform-documentation", "").split(/[?#]/)[0],
+						rawHost: "docs",
+						rawPathname: uri.replace("xcsh://docs", "").split(/[?#]/)[0],
 					}) as InternalUrl,
 				);
 			expect(
 				(
 					await resolve(
-						"xcsh://terraform-documentation/?search=fixture&provider_type=resources&provider_name=fixture&role=fundamentals",
+						"xcsh://docs/terraform/?search=fixture&provider_type=resources&provider_name=fixture&role=fundamentals",
 					)
 				).content,
 			).toContain("documentation/resources/fixture/index.md");
+			expect((await resolve("xcsh://docs/terraform/?search=fixture&provider_type=data-sources")).content).toContain(
+				"No results.",
+			);
 			expect(
-				(await resolve("xcsh://terraform-documentation/?search=fixture&provider_type=data-sources")).content,
-			).toContain("No results.");
-			expect(
-				(await resolve("xcsh://terraform-documentation/documentation/resources/fixture/index.md#schema-value"))
-					.content,
+				(await resolve("xcsh://docs/terraform/documentation/resources/fixture/index.md#schema-value")).content,
 			).toContain("Complete value.");
-			const result = (await resolve("xcsh://terraform-documentation/?search=fixture")).content;
+			const result = (await resolve("xcsh://docs/terraform/?search=fixture")).content;
 			expect(result).toContain("Refine:");
-			expect(result).toContain("xcsh://terraform-documentation/documentation/guides/parent/index.md");
+			expect(result).toContain("xcsh://docs/terraform/documentation/guides/parent/index.md");
 			expect(
 				(
 					await resolve(
-						"xcsh://terraform-documentation/?search=fixture&category=security&capability=security.bot-defense&task=configuration",
+						"xcsh://docs/terraform/?search=fixture&category=security&capability=security.bot-defense&task=configuration",
 					)
 				).content,
 			).toContain("documentation/resources/fixture/index.md");
-			expect((await resolve("xcsh://terraform-documentation/?search=fixture&category=dns")).content).toContain(
-				"No results.",
-			);
-			expect((await resolve("xcsh://terraform-documentation/?facet=capability&limit=1")).content).toContain(
+			expect((await resolve("xcsh://docs/terraform/?search=fixture&category=dns")).content).toContain("No results.");
+			expect((await resolve("xcsh://docs/terraform/?facet=capability&limit=1")).content).toContain(
 				"security.bot-defense",
 			);
-			expect((await resolve("xcsh://terraform-documentation/?node=parent&search=fixture")).content).toContain(
+			expect((await resolve("xcsh://docs/terraform/?node=parent&search=fixture")).content).toContain(
 				"documentation/resources/fixture/index.md",
 			);
-			expect((await resolve("xcsh://terraform-documentation/?node=parent")).size).toBeLessThanOrEqual(4096);
+			expect((await resolve("xcsh://docs/terraform/?node=parent")).size).toBeLessThanOrEqual(4096);
 			expect(
-				(await resolve("xcsh://terraform-documentation/documentation/resources/fixture/index.md?view=hint")).size,
+				(await resolve("xcsh://docs/terraform/documentation/resources/fixture/index.md?view=hint")).size,
 			).toBeLessThanOrEqual(4096);
 			expect(
-				(
-					await resolve(
-						"xcsh://terraform-documentation/documentation/resources/fixture/index.md?view=context#schema-value",
-					)
-				).content,
+				(await resolve("xcsh://docs/terraform/documentation/resources/fixture/index.md?view=context#schema-value"))
+					.content,
 			).toContain("Complete value.");
-			expect((await resolve("xcsh://terraform-documentation/?search=fixture&limit=10")).size).toBeLessThanOrEqual(
-				4096,
-			);
+			expect((await resolve("xcsh://docs/terraform/?search=fixture&limit=10")).size).toBeLessThanOrEqual(4096);
 			expect(
 				(
 					await resolve(
-						"xcsh://terraform-documentation/?search=I%20need%20Terraform%20guidance%20for%20fixture.%20Which%20documentation%20should%20I%20read%3F",
+						"xcsh://docs/terraform/?search=I%20need%20Terraform%20guidance%20for%20fixture.%20Which%20documentation%20should%20I%20read%3F",
 					)
 				).content,
 			).toContain("Narrowing choices");
 			expect(
 				(
 					await resolve(
-						"xcsh://terraform-documentation/?search=I%20need%20help%20with%20Terraform%20fixture.%20Should%20I%20use%20a%20resource%20or%20a%20data%20source%3F",
+						"xcsh://docs/terraform/?search=I%20need%20help%20with%20Terraform%20fixture.%20Should%20I%20use%20a%20resource%20or%20a%20data%20source%3F",
 					)
 				).content,
 			).toContain("Narrowing choices");
-			const broadened = (await resolve("xcsh://terraform-documentation/?search=fixture%20nonexistent")).content;
+			const broadened = (await resolve("xcsh://docs/terraform/?search=fixture%20nonexistent")).content;
 			expect(broadened).toContain("No results.");
-			expect((await resolve("xcsh://terraform-documentation/?search=how%20do%20I")).content).toContain(
-				"No results.",
-			);
-			const exact = (await resolve("xcsh://terraform-documentation/documentation/resources/fixture/index.md"))
-				.content;
+			expect((await resolve("xcsh://docs/terraform/?search=how%20do%20I")).content).toContain("No results.");
+			const exact = (await resolve("xcsh://docs/terraform/documentation/resources/fixture/index.md")).content;
 			expect(exact).toContain("Property sections:");
 			expect(exact).toContain("#schema-value");
 			for (const request of [
@@ -277,7 +266,7 @@ describe("Terraform snapshot ingestion", () => {
 				"/docs/%2e%2e/outside.md",
 				"/documentation/resources/fixture/index.md?search=x",
 			])
-				await expect(resolve(`xcsh://terraform-documentation/${request}`)).rejects.toThrow();
+				await expect(resolve(`xcsh://docs/terraform/${request}`)).rejects.toThrow();
 			(await repository.database()).close();
 		} finally {
 			await rm(root, { recursive: true, force: true });
@@ -298,8 +287,8 @@ describe("Terraform snapshot ingestion", () => {
 			await buildTerraformIndex(docs, pin, path.join(root, "index.sqlite"));
 			const repo = await fixtureRepository(root, pin, path.join(root, "index.sqlite"));
 			const url = Object.assign(
-				new URL("xcsh://terraform-documentation/?search=fixture%20retry&provider_type=resources&role=reference"),
-				{ rawHost: "terraform-documentation" },
+				new URL("xcsh://docs/terraform/?search=fixture%20retry&provider_type=resources&role=reference"),
+				{ rawHost: "docs" },
 			) as InternalUrl;
 			const response = (await repo.resolve(url)).content;
 			expect(response).toContain("#schema-retry_count");
@@ -360,10 +349,10 @@ describe("Terraform snapshot ingestion", () => {
 				repo.resolve(
 					Object.assign(
 						new URL(
-							"xcsh://terraform-documentation/?search=configure%20discovery%20password&provider_name=fixture&provider_type=resources" +
+							"xcsh://docs/terraform/?search=configure%20discovery%20password&provider_name=fixture&provider_type=resources" +
 								suffix,
 						),
-						{ rawHost: "terraform-documentation" },
+						{ rawHost: "docs" },
 					) as InternalUrl,
 				);
 			const all = (await read("")).content;
@@ -393,8 +382,8 @@ describe("Terraform snapshot ingestion", () => {
 			await buildTerraformIndex(docs, pin, path.join(root, "index.sqlite"));
 			const repository = await fixtureRepository(root, pin, path.join(root, "index.sqlite"));
 			const read = (uri: string) =>
-				repository.resolve(Object.assign(new URL(uri), { rawHost: "terraform-documentation" }) as InternalUrl);
-			const base = "xcsh://terraform-documentation/documentation/resources/fixture/index.md";
+				repository.resolve(Object.assign(new URL(uri), { rawHost: "docs" }) as InternalUrl);
+			const base = "xcsh://docs/terraform/documentation/resources/fixture/index.md";
 			const first = await read(`${base}?view=context#schema-first`);
 			expect(first.content).toContain("# preserved fixture line\n".repeat(350));
 			expect(first.content.match(/```/g)).toHaveLength(2);
@@ -490,8 +479,8 @@ test("provider setup resolves exact maintained authentication sections and honor
 		const repository = await fixtureRepository(root, pin, file);
 		const resolve = (query: string, extra = "") =>
 			repository.resolve(
-				Object.assign(new URL(`xcsh://terraform-documentation/?search=${encodeURIComponent(query)}${extra}`), {
-					rawHost: "terraform-documentation",
+				Object.assign(new URL(`xcsh://docs/terraform/?search=${encodeURIComponent(query)}${extra}`), {
+					rawHost: "docs",
 				}) as InternalUrl,
 			);
 		const token = (await resolve("API token authentication in the xcsh provider block")).content;
@@ -561,9 +550,9 @@ test("selected property blocks refine to direct fields without changing explicit
 			repo.resolve(
 				Object.assign(
 					new URL(
-						`xcsh://terraform-documentation/?search=${encodeURIComponent(query)}&provider_name=fixture&provider_type=resources`,
+						`xcsh://docs/terraform/?search=${encodeURIComponent(query)}&provider_name=fixture&provider_type=resources`,
 					),
-					{ rawHost: "terraform-documentation" },
+					{ rawHost: "docs" },
 				) as InternalUrl,
 			);
 		expect((await read("specify public IP address for origin server")).content).toContain(
@@ -645,9 +634,9 @@ test("verified parent choice groups return storage alternatives instead of a fal
 			await repo.resolve(
 				Object.assign(
 					new URL(
-						"xcsh://terraform-documentation/?search=configure%20private%20key%20storage&provider_name=fixture&provider_type=resources",
+						"xcsh://docs/terraform/?search=configure%20private%20key%20storage&provider_name=fixture&provider_type=resources",
 					),
-					{ rawHost: "terraform-documentation" },
+					{ rawHost: "docs" },
 				) as InternalUrl,
 			)
 		).content;
@@ -660,9 +649,9 @@ test("verified parent choice groups return storage alternatives instead of a fal
 			await repo.resolve(
 				Object.assign(
 					new URL(
-						"xcsh://terraform-documentation/?search=configure%20private%20key%20storage&provider_name=fixture&provider_type=resources&category=dns",
+						"xcsh://docs/terraform/?search=configure%20private%20key%20storage&provider_name=fixture&provider_type=resources&category=dns",
 					),
-					{ rawHost: "terraform-documentation" },
+					{ rawHost: "docs" },
 				) as InternalUrl,
 			)
 		).content;
@@ -671,18 +660,18 @@ test("verified parent choice groups return storage alternatives instead of a fal
 			await repo.resolve(
 				Object.assign(
 					new URL(
-						"xcsh://terraform-documentation/?search=configure%20private_key.clear_secret_info&provider_name=fixture&provider_type=resources",
+						"xcsh://docs/terraform/?search=configure%20private_key.clear_secret_info&provider_name=fixture&provider_type=resources",
 					),
-					{ rawHost: "terraform-documentation" },
+					{ rawHost: "docs" },
 				) as InternalUrl,
 			)
 		).content;
 		const hinted = await repo.resolve(
 			Object.assign(
 				new URL(
-					"xcsh://terraform-documentation/documentation/resources/fixture/properties/private_key/clear_secret_info/index.md?view=context#section",
+					"xcsh://docs/terraform/documentation/resources/fixture/properties/private_key/clear_secret_info/index.md?view=context#section",
 				),
-				{ rawHost: "terraform-documentation" },
+				{ rawHost: "docs" },
 			) as InternalUrl,
 		);
 		expect(hinted.content).toContain("- conflicts (provider-schema):");
@@ -690,7 +679,7 @@ test("verified parent choice groups return storage alternatives instead of a fal
 		expect(explicit).toContain("Selected leaf;");
 		expect(explicit).toContain("- conflicts (provider-schema):");
 		expect(explicit).not.toContain(
-			"Read: xcsh://terraform-documentation/documentation/resources/fixture/properties/private_key/blindfold_secret_info/index.md",
+			"Read: xcsh://docs/terraform/documentation/resources/fixture/properties/private_key/blindfold_secret_info/index.md",
 		);
 		(await repo.database()).close();
 	} finally {
@@ -744,9 +733,9 @@ test("verified sibling type choices remain undecided without an exact type ident
 			repo.resolve(
 				Object.assign(
 					new URL(
-						`xcsh://terraform-documentation/?search=${encodeURIComponent(query)}&provider_name=fixture&provider_type=resources`,
+						`xcsh://docs/terraform/?search=${encodeURIComponent(query)}&provider_name=fixture&provider_type=resources`,
 					),
-					{ rawHost: "terraform-documentation" },
+					{ rawHost: "docs" },
 				) as InternalUrl,
 			);
 		const vague = (await read("configure TLS encryption")).content;
@@ -833,9 +822,9 @@ test("provider type choices take precedence over unrelated child conflict groups
 			repo.resolve(
 				Object.assign(
 					new URL(
-						`xcsh://terraform-documentation/?search=${encodeURIComponent(query)}&provider_name=fixture&provider_type=resources`,
+						`xcsh://docs/terraform/?search=${encodeURIComponent(query)}&provider_name=fixture&provider_type=resources`,
 					),
-					{ rawHost: "terraform-documentation" },
+					{ rawHost: "docs" },
 				) as InternalUrl,
 			);
 		const vague = (await read("configure HTTPS")).content;
@@ -882,11 +871,8 @@ test("unsupported exact fields fail closed within the selected provider scope", 
 		const index = path.join(root, "index.sqlite");
 		await buildTerraformIndex(docs, pin, index);
 		const repo = await fixtureRepository(root, pin, index);
-		const uri =
-			"xcsh://terraform-documentation/?search=configure%20foreign_flag%20on%20xcsh_fixture&provider_type=resources";
-		const content = (
-			await repo.resolve(Object.assign(new URL(uri), { rawHost: "terraform-documentation" }) as InternalUrl)
-		).content;
+		const uri = "xcsh://docs/terraform/?search=configure%20foreign_flag%20on%20xcsh_fixture&provider_type=resources";
+		const content = (await repo.resolve(Object.assign(new URL(uri), { rawHost: "docs" }) as InternalUrl)).content;
 		expect(content).toContain("No results.");
 		expect(content).not.toContain("Selected leaf;");
 		(await repo.database()).close();
@@ -917,8 +903,8 @@ test("property page title navigation is not indexed beside its canonical section
 		expect(passages.map(p => p.anchor)).toEqual(["section", "schema-port"]);
 		const exact = (
 			await repo.resolve(
-				Object.assign(new URL(`xcsh://terraform-documentation/${doc.path}`), {
-					rawHost: "terraform-documentation",
+				Object.assign(new URL(`xcsh://docs/terraform/${doc.path}`), {
+					rawHost: "docs",
 				}) as InternalUrl,
 			)
 		).content;
@@ -950,8 +936,8 @@ test("property search excludes validator code while exact context preserves it",
 		).toEqual({ count: 0 });
 		const full = (
 			await repo.resolve(
-				Object.assign(new URL(`xcsh://terraform-documentation/${doc.path}#schema-value`), {
-					rawHost: "terraform-documentation",
+				Object.assign(new URL(`xcsh://docs/terraform/${doc.path}#schema-value`), {
+					rawHost: "docs",
 				}) as InternalUrl,
 			)
 		).content;
@@ -1007,9 +993,9 @@ test("exact scalar field identifiers retain all branches before context selectio
 			repo.resolve(
 				Object.assign(
 					new URL(
-						`xcsh://terraform-documentation/?search=${encodeURIComponent(query)}&provider_name=fixture&provider_type=resources`,
+						`xcsh://docs/terraform/?search=${encodeURIComponent(query)}&provider_name=fixture&provider_type=resources`,
 					),
-					{ rawHost: "terraform-documentation" },
+					{ rawHost: "docs" },
 				) as InternalUrl,
 			);
 		const precise = (await read("configure shared_flag under branch_z")).content;
@@ -1075,9 +1061,9 @@ test("schema identifier underscores are literal rather than SQL wildcards", asyn
 			await repo.resolve(
 				Object.assign(
 					new URL(
-						"xcsh://terraform-documentation/?search=shared_flag%20under%20branch_z%20more_context%20deep_nested%20another_level&provider_name=fixture&provider_type=resources",
+						"xcsh://docs/terraform/?search=shared_flag%20under%20branch_z%20more_context%20deep_nested%20another_level&provider_name=fixture&provider_type=resources",
 					),
-					{ rawHost: "terraform-documentation" },
+					{ rawHost: "docs" },
 				) as InternalUrl,
 			)
 		).content;
@@ -1134,9 +1120,9 @@ test("direct field refinement preserves literal schema branch prefixes", async (
 			await repo.resolve(
 				Object.assign(
 					new URL(
-						"xcsh://terraform-documentation/?search=configure%20backend%20servers%20port&provider_name=fixture&provider_type=resources",
+						"xcsh://docs/terraform/?search=configure%20backend%20servers%20port&provider_name=fixture&provider_type=resources",
 					),
-					{ rawHost: "terraform-documentation" },
+					{ rawHost: "docs" },
 				) as InternalUrl,
 			)
 		).content;
@@ -1147,12 +1133,12 @@ test("direct field refinement preserves literal schema branch prefixes", async (
 				await repo.resolve(
 					Object.assign(
 						new URL(
-							"xcsh://terraform-documentation/?search=" +
+							"xcsh://docs/terraform/?search=" +
 								encodeURIComponent("configure backend-servers port") +
 								"&provider_name=fixture&provider_type=resources" +
 								suffix,
 						),
-						{ rawHost: "terraform-documentation" },
+						{ rawHost: "docs" },
 					) as InternalUrl,
 				)
 			).content;
@@ -1195,9 +1181,9 @@ test("expiration timestamp wording resolves the exact time field before token", 
 			await repo.resolve(
 				Object.assign(
 					new URL(
-						"xcsh://terraform-documentation/?search=expiration%20timestamp%20of%20token&provider_name=fixture&provider_type=resources",
+						"xcsh://docs/terraform/?search=expiration%20timestamp%20of%20token&provider_name=fixture&provider_type=resources",
 					),
-					{ rawHost: "terraform-documentation" },
+					{ rawHost: "docs" },
 				) as InternalUrl,
 			)
 		).content;
@@ -1253,8 +1239,8 @@ Idle connection timeout.
 		const repo = await fixtureRepository(root, pin, index);
 		const read = (suffix: string) =>
 			repo.resolve(
-				Object.assign(new URL(`xcsh://terraform-documentation/${suffix}`), {
-					rawHost: "terraform-documentation",
+				Object.assign(new URL(`xcsh://docs/terraform/${suffix}`), {
+					rawHost: "docs",
 				}) as InternalUrl,
 			);
 		const response = (
@@ -1409,23 +1395,22 @@ test("equivalent leaf discovery refines through indexed branches within response
 		const query = "which field sets cookie case sensitivity";
 		const url = Object.assign(
 			new URL(
-				`xcsh://terraform-documentation/?search=${encodeURIComponent(query)}&provider_name=fixture&provider_type=resources`,
+				`xcsh://docs/terraform/?search=${encodeURIComponent(query)}&provider_name=fixture&provider_type=resources`,
 			),
-			{ rawHost: "terraform-documentation" },
+			{ rawHost: "docs" },
 		) as InternalUrl;
 		const response = (await repo.resolve(url)).content;
 		expect(response).toContain("missing schema branch");
 		const pageUrl = new URL(url.href);
 		pageUrl.searchParams.set("choice_after", "1");
-		const page = (await repo.resolve(Object.assign(pageUrl, { rawHost: "terraform-documentation" }) as InternalUrl))
-			.content;
+		const page = (await repo.resolve(Object.assign(pageUrl, { rawHost: "docs" }) as InternalUrl)).content;
 		expect([...page.matchAll(/^Refine: /gm)]).toHaveLength(2);
 		expect(page).not.toContain("choice_after=1");
 		const invalidPage = new URL(url.href);
 		invalidPage.searchParams.set("choice_after", "99");
-		await expect(
-			repo.resolve(Object.assign(invalidPage, { rawHost: "terraform-documentation" }) as InternalUrl),
-		).rejects.toThrow("continuation");
+		await expect(repo.resolve(Object.assign(invalidPage, { rawHost: "docs" }) as InternalUrl)).rejects.toThrow(
+			"continuation",
+		);
 
 		expect(Buffer.byteLength(response)).toBeLessThanOrEqual(4096);
 		const refinements = [...response.matchAll(/^Refine: (.+)$/gm)].map(match => match[1]!);
@@ -1434,9 +1419,7 @@ test("equivalent leaf discovery refines through indexed branches within response
 			const next = new URL(ref);
 			expect(next.searchParams.get("search")).toBe(query);
 			expect(next.searchParams.get("provider_type")).toBe("resources");
-			const content = (
-				await repo.resolve(Object.assign(next, { rawHost: "terraform-documentation" }) as InternalUrl)
-			).content;
+			const content = (await repo.resolve(Object.assign(next, { rawHost: "docs" }) as InternalUrl)).content;
 			expect(Buffer.byteLength(content)).toBeLessThanOrEqual(4096);
 			expect([...content.matchAll(/^Read: /gm)]).toHaveLength(3);
 			expect(content).not.toContain("Selected leaf;");
@@ -1463,31 +1446,26 @@ test("equivalent leaf discovery refines through indexed branches within response
 		const roleRepo = await fixtureRepository(path.join(root, "role"), pin, roleIndex);
 		const roleUrl = new URL(url.href);
 		roleUrl.searchParams.delete("provider_type");
-		const roleResponse = (
-			await roleRepo.resolve(Object.assign(roleUrl, { rawHost: "terraform-documentation" }) as InternalUrl)
-		).content;
+		const roleResponse = (await roleRepo.resolve(Object.assign(roleUrl, { rawHost: "docs" }) as InternalUrl)).content;
 		expect(roleResponse).toContain("missing provider role");
 		expect(roleResponse).not.toContain("Selected leaf;");
 		const roleRefs = [...roleResponse.matchAll(/^Refine: (.+)$/gm)].map(match => match[1]!);
 		expect(roleRefs).toHaveLength(2);
 		const rolePageUrl = new URL(roleUrl.href);
 		rolePageUrl.searchParams.set("choice_after", "1");
-		const rolePage = (
-			await roleRepo.resolve(Object.assign(rolePageUrl, { rawHost: "terraform-documentation" }) as InternalUrl)
-		).content;
+		const rolePage = (await roleRepo.resolve(Object.assign(rolePageUrl, { rawHost: "docs" }) as InternalUrl)).content;
 		expect([...rolePage.matchAll(/^Refine: /gm)]).toHaveLength(1);
 		expect(rolePage).not.toContain("choice_after=1");
 		rolePageUrl.searchParams.set("choice_after", "99");
-		await expect(
-			roleRepo.resolve(Object.assign(rolePageUrl, { rawHost: "terraform-documentation" }) as InternalUrl),
-		).rejects.toThrow("continuation");
+		await expect(roleRepo.resolve(Object.assign(rolePageUrl, { rawHost: "docs" }) as InternalUrl)).rejects.toThrow(
+			"continuation",
+		);
 
 		for (const ref of roleRefs) {
 			const roleNext = new URL(ref);
 			expect(roleNext.searchParams.get("search")).toBe(query);
-			const branchContent = (
-				await roleRepo.resolve(Object.assign(roleNext, { rawHost: "terraform-documentation" }) as InternalUrl)
-			).content;
+			const branchContent = (await roleRepo.resolve(Object.assign(roleNext, { rawHost: "docs" }) as InternalUrl))
+				.content;
 			expect(branchContent).toContain("missing schema branch");
 			expect([...branchContent.matchAll(/^Refine: /gm)]).toHaveLength(3);
 			expect(Buffer.byteLength(branchContent)).toBeLessThanOrEqual(4096);
@@ -1559,10 +1537,9 @@ test("lifecycle fields share interpretation through the complete resolver and bi
 		const file = path.join(root, "index.sqlite");
 		await buildTerraformIndex(docs, pin, file);
 		const repo = await fixtureRepository(root, pin, file);
-		const read = (uri: string) =>
-			repo.resolve(Object.assign(new URL(uri), { rawHost: "terraform-documentation" }) as InternalUrl);
+		const read = (uri: string) => repo.resolve(Object.assign(new URL(uri), { rawHost: "docs" }) as InternalUrl);
 		const query = (text: string, suffix = "&provider_name=fixture&provider_type=resources") =>
-			read(`xcsh://terraform-documentation/?search=${encodeURIComponent(text)}${suffix}`);
+			read(`xcsh://docs/terraform/?search=${encodeURIComponent(text)}${suffix}`);
 		for (const [word, op] of [
 			["creation", "create"],
 			["destruction", "delete"],
@@ -1669,9 +1646,9 @@ test("literal block requests use indexed destinations and preserve unsupported i
 			repo.resolve(
 				Object.assign(
 					new URL(
-						`xcsh://terraform-documentation/?search=${encodeURIComponent(text)}&provider_name=fixture&provider_type=resources`,
+						`xcsh://docs/terraform/?search=${encodeURIComponent(text)}&provider_name=fixture&provider_type=resources`,
 					),
-					{ rawHost: "terraform-documentation" },
+					{ rawHost: "docs" },
 				) as InternalUrl,
 			);
 		const result = await query("Configure the clear_secret_info block under xcsh_fixture.");
@@ -1718,8 +1695,8 @@ test("exact provider identities resolve their documented role before inferred co
 		const repo = await fixtureRepository(root, pin, file);
 		const query = (text: string, suffix = "") =>
 			repo.resolve(
-				Object.assign(new URL(`xcsh://terraform-documentation/?search=${encodeURIComponent(text)}${suffix}`), {
-					rawHost: "terraform-documentation",
+				Object.assign(new URL(`xcsh://docs/terraform/?search=${encodeURIComponent(text)}${suffix}`), {
+					rawHost: "docs",
 				}) as InternalUrl,
 			);
 		const selected = (await query("Configure object_id in xcsh_fixture.")).content;
@@ -1787,8 +1764,8 @@ test("querying an object name selects the root property rather than nested names
 		const repo = await fixtureRepository(root, pin, file);
 		const query = (text: string, suffix = "") =>
 			repo.resolve(
-				Object.assign(new URL(`xcsh://terraform-documentation/?search=${encodeURIComponent(text)}${suffix}`), {
-					rawHost: "terraform-documentation",
+				Object.assign(new URL(`xcsh://docs/terraform/?search=${encodeURIComponent(text)}${suffix}`), {
+					rawHost: "docs",
 				}) as InternalUrl,
 			);
 		const result = await query("Query the name of an existing fixture using data source xcsh_fixture");
@@ -1865,16 +1842,16 @@ test("generic configure requests retain ancestor context through indexed propert
 			await repo.resolve(
 				Object.assign(
 					new URL(
-						"xcsh://terraform-documentation/?search=" +
+						"xcsh://docs/terraform/?search=" +
 							encodeURIComponent("Configure check policy domains on xcsh_fixture"),
 					),
-					{ rawHost: "terraform-documentation" },
+					{ rawHost: "docs" },
 				) as InternalUrl,
 			)
 		).content;
 		expect(content).toContain("#schema-check_policy--domains");
 		expect(content).not.toContain(
-			"Read: xcsh://terraform-documentation/documentation/resources/fixture/index.md?view=context#schema-domains\n",
+			"Read: xcsh://docs/terraform/documentation/resources/fixture/index.md?view=context#schema-domains\n",
 		);
 		(await repo.database()).close();
 	} finally {
@@ -1917,10 +1894,10 @@ test("explicit input and output requests use field flags through complete resolv
 				await repo.resolve(
 					Object.assign(
 						new URL(
-							"xcsh://terraform-documentation/?provider_type=resources&provider_name=fixture&search=" +
+							"xcsh://docs/terraform/?provider_type=resources&provider_name=fixture&search=" +
 								encodeURIComponent(q),
 						),
-						{ rawHost: "terraform-documentation" },
+						{ rawHost: "docs" },
 					) as InternalUrl,
 				)
 			).content;
@@ -1972,10 +1949,10 @@ test("credential storage request heads select the documented clear representatio
 				await repo.resolve(
 					Object.assign(
 						new URL(
-							"xcsh://terraform-documentation/?provider_name=fixture&provider_type=resources&search=" +
+							"xcsh://docs/terraform/?provider_name=fixture&provider_type=resources&search=" +
 								encodeURIComponent(q),
 						),
-						{ rawHost: "terraform-documentation" },
+						{ rawHost: "docs" },
 					) as InternalUrl,
 				)
 			).content;
@@ -2037,10 +2014,8 @@ test("verified reference ownership appears in compact and contextual anchored re
 		const read = (view: string) =>
 			repo.resolve(
 				Object.assign(
-					new URL(
-						`xcsh://terraform-documentation/documentation/resources/fixture/index.md?view=${view}#schema-value`,
-					),
-					{ rawHost: "terraform-documentation" },
+					new URL(`xcsh://docs/terraform/documentation/resources/fixture/index.md?view=${view}#schema-value`),
+					{ rawHost: "docs" },
 				) as InternalUrl,
 			);
 		const hint = await read("hint"),
@@ -2103,8 +2078,8 @@ test("explicit reference scope uses verified ownership and preserves all caller 
 		);
 		const read = (query: string) =>
 			repo.resolve(
-				Object.assign(new URL(`xcsh://terraform-documentation/?${query}`), {
-					rawHost: "terraform-documentation",
+				Object.assign(new URL(`xcsh://docs/terraform/?${query}`), {
+					rawHost: "docs",
 				}) as InternalUrl,
 			);
 		const scope = "provider_type=resources&provider_name=fixture&reference_scope=backend";
@@ -2176,8 +2151,8 @@ test("explicit enum value discovery never interprets literals as roles or paths"
 		);
 		const read = (query: string) =>
 			repo.resolve(
-				Object.assign(new URL(`xcsh://terraform-documentation/?${query}`), {
-					rawHost: "terraform-documentation",
+				Object.assign(new URL(`xcsh://docs/terraform/?${query}`), {
+					rawHost: "docs",
 				}) as InternalUrl,
 			);
 		const scope = "provider_type=resources&provider_name=fixture";
@@ -2263,8 +2238,8 @@ test("reference context omits a resolved self destination", async () => {
 	repo.database = async () => db;
 	for (const view of ["hint", "context"]) {
 		const result = await repo.resolve(
-			Object.assign(new URL(`xcsh://terraform-documentation/${path}?view=${view}#${anchor}`), {
-				rawHost: "terraform-documentation",
+			Object.assign(new URL(`xcsh://docs/terraform/${path}?view=${view}#${anchor}`), {
+				rawHost: "docs",
 			}) as InternalUrl,
 		);
 		expect(result.content).toContain("Ownership:");
@@ -2308,8 +2283,8 @@ test("explicit alias discovery returns complete verified destinations and reject
 		const repo = await fixtureRepository(root, pin, index);
 		const read = (query: string) =>
 			repo.resolve(
-				Object.assign(new URL(`xcsh://terraform-documentation/?${query}`), {
-					rawHost: "terraform-documentation",
+				Object.assign(new URL(`xcsh://docs/terraform/?${query}`), {
+					rawHost: "docs",
 				}) as InternalUrl,
 			);
 		const scope = "alias=automatic%20certificates&provider_type=resources&provider_name=fixture";

@@ -15,7 +15,7 @@ describe("runReadCommand URL handling", () => {
 		const settings = Settings.isolated({});
 		vi.spyOn(Settings, "init").mockResolvedValue(settings);
 		const resolve = vi.spyOn(InternalDocsProtocolHandler.prototype, "resolve").mockResolvedValue({
-			url: "xcsh://terraform-documentation/test",
+			url: "xcsh://docs/terraform/test",
 			content: "Complete offline Terraform documentation",
 			contentType: "text/markdown",
 		});
@@ -24,7 +24,7 @@ describe("runReadCommand URL handling", () => {
 			return true;
 		}) as any);
 		await runReadCommand({
-			path: "xcsh://terraform-documentation/documentation/resources/fixture/index.md?view=full#schema-name",
+			path: "xcsh://docs/terraform/documentation/resources/fixture/index.md?view=full#schema-name",
 		});
 		expect(resolve).toHaveBeenCalled();
 		expect(output).toHaveBeenCalledWith("Complete offline Terraform documentation\n", expect.any(Function));

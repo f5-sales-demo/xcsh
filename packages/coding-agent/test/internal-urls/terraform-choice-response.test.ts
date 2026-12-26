@@ -2,10 +2,10 @@ import { expect, test } from "bun:test";
 import { terraformChoiceResponse } from "../../src/internal-urls/terraform-choice-response";
 
 test("choice pages preserve complete destinations and caller scope", () => {
-	const request = new URL("xcsh://terraform-documentation/?search=certificate&node=root&category=security");
+	const request = new URL("xcsh://docs/terraform/?search=certificate&node=root&category=security");
 	const entries = Array.from(
 		{ length: 5 },
-		(_, i) => `## Choice ${i}\nRefine: xcsh://terraform-documentation/?node=${i}\n${"x".repeat(1400)}`,
+		(_, i) => `## Choice ${i}\nRefine: xcsh://docs/terraform/?node=${i}\n${"x".repeat(1400)}`,
 	);
 	let after: string | null = null;
 	const seen: string[] = [];
@@ -23,7 +23,7 @@ test("choice pages preserve complete destinations and caller scope", () => {
 	expect(seen).toEqual(["0", "1", "2", "3", "4"]);
 });
 test("invalid cursors and indivisible oversized choices fail explicitly", () => {
-	const url = new URL("xcsh://terraform-documentation/?search=x");
+	const url = new URL("xcsh://docs/terraform/?search=x");
 	for (const cursor of ["-1", "1.5", "01", "2", "NaN"])
 		expect(() => terraformChoiceResponse("Prefix", ["a", "b"], url, cursor)).toThrow("continuation");
 	expect(() => terraformChoiceResponse("Prefix", ["x".repeat(5000)], url, null)).toThrow("budget");

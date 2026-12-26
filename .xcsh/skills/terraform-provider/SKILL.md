@@ -7,7 +7,7 @@ description: |
 
 # F5 XC Terraform Provider
 
-For explicit Terraform questions, begin with the bundled `xcsh://terraform-documentation/` search and read the
+For explicit Terraform questions, begin with the bundled `xcsh://docs/terraform/` search and read the
 selected complete section before answering. Cite its exact destination and bundled provider version. When
 retrieval reports narrowing choices, ask one focused question about the missing provider role or schema branch
 and wait for the answer before drafting HCL. Missing user-specific values such as certificate location also
@@ -77,7 +77,7 @@ do not downgrade an existing newer pin because of fallback.
 
 Read the embedded canonical corpus first. When selected and embedded versions differ and required information is
 missing or validation exposes a schema difference, fetch only relevant `documentation/` pages via
-`xcsh://terraform-release/v<selected-version>/documentation/<page>/index.md`. This resolves the release to its
+`xcsh://docs/terraform/release/v<selected-version>/documentation/<page>/index.md`. This resolves the release to its
 immutable commit. Fetch `documentation/llms.txt` only when needed to locate a page absent from the embedded corpus.
 Missing embedded documentation does not establish that a newer provider lacks a feature. Cite the returned public
 URL and source version of each page. Internal URIs are tool reads.
@@ -134,7 +134,7 @@ Labels: add labels = { env="prod" }. Import: terraform import xcsh_namespace.exa
 
 Troubleshoot: "one of X must be set" = add empty block. "unsupported argument" = check template. Output corrected resource block.
 Troubleshooting detail: **Unsupported argument** means the installed provider schema and configuration disagree;
-read the relevant exact `xcsh://terraform-documentation/` section and the selected provider version before changing
+read the relevant exact `xcsh://docs/terraform/` section and the selected provider version before changing
 HCL. A **State lock** must be investigated for an active writer first; use `terraform force-unlock <lock-id>` only
 when the user instructs it and the stale lock identity is verified. Provider installation failures require checking
 the exact source, version constraint, lock file, Registry availability, and any `dev_overrides` before retrying.

@@ -3,7 +3,7 @@ import type { AgentMessage } from "@f5-sales-demo/pi-agent-core";
 import { auditPublicCitations } from "../../bench/terraform-retrieval/public-citation-audit";
 
 const read =
-	"xcsh://terraform-documentation/documentation/resources/address_allocator/properties/address_allocation_scheme/index.md#schema-address_allocation_scheme--allocation_unit";
+	"xcsh://docs/terraform/documentation/resources/address_allocator/properties/address_allocation_scheme/index.md#schema-address_allocation_scheme--allocation_unit";
 const publicUrl =
 	"https://f5-sales-demo.github.io/terraform-provider-xcsh/resources/address_allocator/properties/address_allocation_scheme/";
 const answer = (text: string): AgentMessage =>

@@ -54,7 +54,7 @@ class ModelTraceTests(unittest.TestCase):
         self,
     ) -> None:
         """A navigation notice cannot establish reading an exact leaf section."""
-        uri = "xcsh://terraform-documentation/documentation/resources/fixture/index.md?view=context#schema-name"
+        uri = "xcsh://docs/terraform/documentation/resources/fixture/index.md?view=context#schema-name"
         call = {
             "role": "assistant",
             "content": [
@@ -137,7 +137,7 @@ class ModelTraceTests(unittest.TestCase):
         """URL query markers cannot count as a missing-value question."""
         self.assertFalse(
             has_clarification_question(
-                "Use [docs](xcsh://terraform-documentation/test.md?view=context#section)."
+                "Use [docs](xcsh://docs/terraform/test.md?view=context#section)."
             )
         )
         self.assertTrue(
@@ -176,26 +176,26 @@ class ModelTraceTests(unittest.TestCase):
     def test_every_expected_read_requires_a_successful_exact_destination(self) -> None:
         """Every listed section requires successful anchored evidence."""
         required = [
-            "xcsh://terraform-documentation/a.md#one",
-            "xcsh://terraform-documentation/a.md#two",
+            "xcsh://docs/terraform/a.md#one",
+            "xcsh://docs/terraform/a.md#two",
         ]
         self.assertFalse(required_read_coverage([required[0]], required))
         self.assertTrue(
             required_read_coverage(
-                ["xcsh://terraform-documentation/a.md?view=context#one", required[1]],
+                ["xcsh://docs/terraform/a.md?view=context#one", required[1]],
                 required,
             )
         )
         self.assertFalse(
-            required_read_coverage(["xcsh://terraform-documentation/a.md"], required)
+            required_read_coverage(["xcsh://docs/terraform/a.md"], required)
         )
 
     def test_hint_does_not_count_as_complete_property_read(self) -> None:
         """Hints identify a leaf but do not contain its complete section."""
         self.assertFalse(
             required_read_coverage(
-                ["xcsh://terraform-documentation/a.md?view=hint#one"],
-                ["xcsh://terraform-documentation/a.md#one"],
+                ["xcsh://docs/terraform/a.md?view=hint#one"],
+                ["xcsh://docs/terraform/a.md#one"],
             )
         )
 
@@ -258,7 +258,7 @@ class HclDraftingCoverageTests(unittest.TestCase):
                 "requires_hcl": True,
                 "supported_fields": ["name"],
                 "must_read": [
-                    "xcsh://terraform-documentation/documentation/fixture/index.md#schema-name"
+                    "xcsh://docs/terraform/documentation/fixture/index.md#schema-name"
                 ],
                 "synthetic_values": {"name": "acceptance-fixture"},
             },
@@ -302,17 +302,17 @@ class HclDraftingCoverageTests(unittest.TestCase):
         for key, value in [
             ("synthetic_values", {"unrelated": None}),
             ("synthetic_values", {"name": "not-in-prompt"}),
-            ("must_read", ["xcsh://terraform-documentation/#"]),
+            ("must_read", ["xcsh://docs/terraform/#"]),
             (
                 "must_read",
                 [
-                    "xcsh://terraform-documentation/documentation/../other.md#schema-name"
+                    "xcsh://docs/terraform/documentation/../other.md#schema-name"
                 ],
             ),
             (
                 "must_read",
                 [
-                    "xcsh://terraform-documentation/documentation/%2e%2e/other.md#schema-name"
+                    "xcsh://docs/terraform/documentation/%2e%2e/other.md#schema-name"
                 ],
             ),
         ]:
@@ -371,13 +371,13 @@ class TerraformResponseBudgetTests(unittest.TestCase):
     def test_complete_tool_envelope_discovery_and_context_budgets(self) -> None:
         """Count result metadata as part of the view budget."""
         for uri, limit in [
-            ("xcsh://terraform-documentation/?search=port", 4096),
+            ("xcsh://docs/terraform/?search=port", 4096),
             (
-                "xcsh://terraform-documentation/documentation/resources/f/index.md?view=hint#schema-x",
+                "xcsh://docs/terraform/documentation/resources/f/index.md?view=hint#schema-x",
                 4096,
             ),
             (
-                "xcsh://terraform-documentation/documentation/resources/f/index.md?view=context#schema-x",
+                "xcsh://docs/terraform/documentation/resources/f/index.md?view=context#schema-x",
                 16384,
             ),
         ]:
@@ -392,7 +392,7 @@ class TerraformResponseBudgetTests(unittest.TestCase):
         """Complete exact reads retain unrestricted payload size."""
         result = terraform_tool_response_budget(
             self.messages(
-                "xcsh://terraform-documentation/documentation/resources/f/index.md#schema-x",
+                "xcsh://docs/terraform/documentation/resources/f/index.md#schema-x",
                 "x" * 20000,
             )
         )
@@ -402,14 +402,14 @@ class TerraformResponseBudgetTests(unittest.TestCase):
     def test_utf8_and_multiple_blocks_count_in_complete_envelope(self) -> None:
         """Count UTF-8 bytes across all returned blocks."""
         messages = self.messages(
-            "xcsh://terraform-documentation/?search=port", "é" * 1900
+            "xcsh://docs/terraform/?search=port", "é" * 1900
         )
         messages[1]["content"].append({"type": "text", "text": "é" * 1900})
         self.assertFalse(terraform_tool_response_budget(messages)["passed"])
 
     def test_unmatched_or_duplicate_terraform_tool_results_fail_audit(self) -> None:
         """Missing or repeated results cannot establish measured acceptance."""
-        messages = self.messages("xcsh://terraform-documentation/?search=port", "ok")
+        messages = self.messages("xcsh://docs/terraform/?search=port", "ok")
         self.assertFalse(
             terraform_tool_response_budget([*messages, messages[1]])["passed"]
         )
@@ -418,7 +418,7 @@ class TerraformResponseBudgetTests(unittest.TestCase):
     def test_slashless_discovery_is_measured(self) -> None:
         """The router accepts discovery hosts without a trailing slash."""
         result = terraform_tool_response_budget(
-            self.messages("xcsh://terraform-documentation?search=port", "x" * 5000)
+            self.messages("xcsh://docs/terraform?search=port", "x" * 5000)
         )
         self.assertFalse(result["passed"])
         self.assertEqual(result["measured_results"], 1)
@@ -427,12 +427,12 @@ class TerraformResponseBudgetTests(unittest.TestCase):
         """Other calls cannot reuse a Terraform read identity."""
         for invalid in [7, [], {}, None, ""]:
             messages = self.messages(
-                "xcsh://terraform-documentation/?search=port", "ok"
+                "xcsh://docs/terraform/?search=port", "ok"
             )
             messages[0]["content"][0]["id"] = invalid
             messages[1]["toolCallId"] = invalid
             self.assertFalse(terraform_tool_response_budget(messages)["passed"])
-        messages = self.messages("xcsh://terraform-documentation/?search=port", "ok")
+        messages = self.messages("xcsh://docs/terraform/?search=port", "ok")
         messages[0]["content"].append(
             {"type": "toolCall", "id": "a", "name": "bash", "arguments": {}}
         )
@@ -442,7 +442,7 @@ class TerraformResponseBudgetTests(unittest.TestCase):
     def test_lone_surrogate_json_is_escaped_without_crashing(self) -> None:
         """Valid escaped JSON strings must remain measurable."""
         messages = self.messages(
-            "xcsh://terraform-documentation/?search=port", "\ud800"
+            "xcsh://docs/terraform/?search=port", "\ud800"
         )
         result = terraform_tool_response_budget(messages)
         self.assertTrue(result["passed"])

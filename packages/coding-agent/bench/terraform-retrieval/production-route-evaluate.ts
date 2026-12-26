@@ -27,7 +27,7 @@ const cold = performance.now();
 await repo.database();
 const coldMs = performance.now() - cold;
 const read = (uri: string) =>
-	repo.resolve(Object.assign(new URL(uri), { rawHost: "terraform-documentation" }) as InternalUrl);
+	repo.resolve(Object.assign(new URL(uri), { rawHost: "docs" }) as InternalUrl);
 const results = [];
 const timings: number[] = [];
 for (const [index, item] of cases.entries()) {
@@ -38,7 +38,7 @@ for (const [index, item] of cases.entries()) {
 	const times: number[] = [];
 	for (let n = 0; n < 5; n++) {
 		const before = performance.now();
-		discovery = (await read("xcsh://terraform-documentation/?search=" + encodeURIComponent(item.prompt))).content;
+		discovery = (await read("xcsh://docs/terraform/?search=" + encodeURIComponent(item.prompt))).content;
 		destinations = [...discovery.matchAll(/^Read: (\S+)/gm)].map(m => m[1]!);
 		context = "";
 		if (discovery.includes("Selected leaf;") && destinations[0]) context = (await read(destinations[0])).content;

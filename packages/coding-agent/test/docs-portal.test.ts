@@ -1,0 +1,177 @@
+import { describe, expect, test } from "bun:test";
+import { DocsPortal, PORTAL_ROOT } from "../src/services/docs-portal";
+
+const site = new URL(PORTAL_ROOT).origin;
+const project = `${site}/canada/llms.txt`;
+const contents = `${site}/canada/_llms-txt/en.txt`;
+const section = `${site}/canada/_llms-txt/en/use-case.txt`;
+const page = `${site}/canada/en/use-case/`;
+const small = `${site}/canada/llms-small.txt`;
+const full = `${site}/canada/llms-full.txt`;
+const paragraph =
+	"Origin placement selects where the application runs. Advertisement selects the Canadian Regional Edge. A service policy authorizes each client by source country.";
+
+function fixture() {
+	const entries = new Map<string, Response>([
+		[
+			PORTAL_ROOT,
+			new Response(
+				"# Portal\n\n## Demo projects\n\n- [Canada topology](/canada/llms.txt): Canadian origins and access",
+				{ headers: { etag: '"one"' } },
+			),
+		],
+		[
+			project,
+			new Response(
+				"# Canada\n\n## Documentation Sets\n- [Abridged](/canada/llms-small.txt)\n- [Complete](/canada/llms-full.txt)\n\n## Sections\n- [Canada overview](/canada/_llms-txt/en.txt)",
+			),
+		],
+		[
+			contents,
+			new Response(
+				"# Canada overview\n\n## Contents\n- [Canadian traffic path](/canada/_llms-txt/en/use-case.txt): Origin placement, Regional Edge advertisement and source country authorization\n- [Bad](/other/a.txt)",
+			),
+		],
+		[section, new Response(`# Canadian traffic path\n\n${paragraph}`)],
+		[
+			page,
+			new Response(`<link rel="canonical" href="${page}"><main><p>${paragraph}</p></main>`, {
+				headers: { "content-type": "text/html" },
+			}),
+		],
+	]);
+	const requests: Array<{ url: string; headers: Headers }> = [];
+	let now = 0;
+	const portal = new DocsPortal({
+		now: () => now,
+		fetch: async (url, options) => {
+			requests.push({ url: String(url), headers: new Headers(options?.headers) });
+			return entries.get(String(url))?.clone() ?? new Response(null, { status: 404 });
+		},
+	});
+	return {
+		portal,
+		entries,
+		requests,
+		advance: () => {
+			now += 24 * 60 * 60_000;
+		},
+	};
+}
+
+const query =
+	"For the Canada topology, explain origin placement, Regional Edge advertisement and source country authorization";
+
+describe("progressive portal documentation", () => {
+	test("reads the directory by itself, then stops at focused evidence and verifies its public citation", async () => {
+		const { portal, requests } = fixture();
+		expect((await portal.retrieve({})).projects?.map(entry => entry.title)).toEqual(["Canada topology"]);
+		expect(requests.map(request => request.url)).toEqual([PORTAL_ROOT]);
+		const result = await portal.retrieve({ query });
+		expect(result.passages.some(passage => passage.citation === page && passage.text === paragraph)).toBe(true);
+		expect(result.gaps).toEqual([]);
+		expect(requests.map(request => request.url)).toEqual([PORTAL_ROOT, project, contents, section, page]);
+	});
+
+	test("revalidates by validator and retains stale discovery on outage", async () => {
+		const { portal, entries, requests, advance } = fixture();
+		await portal.retrieve({});
+		advance();
+		entries.set(PORTAL_ROOT, new Response(null, { status: 304 }));
+		expect((await portal.retrieve({})).status).toBe("validated");
+		expect(requests.at(-1)?.headers.get("if-none-match")).toBe('"one"');
+		advance();
+		entries.set(PORTAL_ROOT, new Response("# Malformed"));
+		const result = await portal.retrieve({});
+		expect(result.status).toBe("cached");
+		expect(result.projects).toHaveLength(1);
+	});
+
+	test("blocks redirects and cycles, skips oversized aggregates, and reports missing evidence", async () => {
+		const { portal, entries, requests } = fixture();
+		entries.set(
+			contents,
+			new Response(
+				"# Contents\n\n## Contents\n- [Cycle](/canada/llms.txt): Canada\n- [Escape](/other/a.txt): Canada\n- [Canadian traffic path](/canada/_llms-txt/en/use-case.txt): traffic path",
+			),
+		);
+		entries.set(section, new Response(null, { status: 302, headers: { location: `${site}/other/a.txt` } }));
+		entries.set(small, new Response(null, { headers: { "content-length": "61000000" } }));
+		const result = await portal.retrieve({ query });
+		expect(requests.map(request => request.url)).toEqual([PORTAL_ROOT, project, contents, section, small, full]);
+		expect(result.passages).toEqual([]);
+		expect(result.gaps.join(" ")).toMatch(/redirect|limit|unavailable/i);
+	});
+
+	test("honors disabled fetch, cancellation and English fallback", async () => {
+		const { portal, requests } = fixture();
+		expect((await portal.retrieve({ fetchEnabled: false })).status).toBe("disabled");
+		expect(requests).toHaveLength(0);
+		await expect(portal.retrieve({ signal: AbortSignal.abort() })).rejects.toThrow();
+		expect(requests).toHaveLength(0);
+		expect((await portal.retrieve({ query, locale: "fr" })).gaps.join(" ")).toContain("English");
+	});
+});
+
+test("walks deep mixed-format indexes and stops before the editions", async () => {
+	const { portal, entries, requests } = fixture();
+	const indices = [
+		"/canada/_llms-txt/network/llms.txt",
+		"/canada/_llms-txt/network/design/llms.txt",
+		"/canada/_llms-txt/network/design/placement/llms.txt",
+		"/canada/_llms-txt/network/design/placement/traffic/llms.txt",
+	];
+	entries.set(
+		project,
+		new Response(
+			`# Canada\n\n- [Origin placement](${indices[0]})\n\n## Documentation Sets\n- [Complete](/canada/llms-full.txt)`,
+		),
+	);
+	for (let i = 0; i < indices.length; i++) {
+		entries.set(
+			site + indices[i],
+			new Response(
+				"# Directory\n\n" +
+					(i % 2 ? "## Sources\n\n" : "") +
+					"- [Canadian traffic path](" +
+					(indices[i + 1] ?? section) +
+					"): Origin placement and client source country",
+			),
+		);
+	}
+	const result = await portal.retrieve({ query });
+	expect(requests.map(request => request.url)).toEqual([
+		PORTAL_ROOT,
+		project,
+		...indices.map(path => site + path),
+		section,
+		page,
+	]);
+	expect(result.passages[0]?.citation).toBe(page);
+	expect(result.gaps).toEqual([]);
+});
+
+test("uses an advertised locale's focused content before considering English", async () => {
+	const { portal, entries, requests } = fixture();
+	const frenchIndex = `${site}/canada/fr/llms.txt`;
+	const frenchSection = `${site}/canada/_llms-txt/fr/use-case.txt`;
+	entries.set(
+		project,
+		new Response(
+			"# Canada\n\n## Sections\n- [English](/canada/_llms-txt/en.txt)\n\n## Translations\n- [Français](/canada/fr/llms.txt)",
+		),
+	);
+	entries.set(
+		frenchIndex,
+		new Response(
+			"# Canada\n\n## Sections\n- [Chemin du trafic](/canada/_llms-txt/fr/use-case.txt): Origine et autorisation",
+		),
+	);
+	const french =
+		"Les points de présence au Canada annoncent le trafic et autorisent les clients en fonction de leur origine.";
+	entries.set(frenchSection, new Response(`# Chemin du trafic\n\n${french}`));
+	const result = await portal.retrieve({ query: "Canada, trafic, autorisation et origine", locale: "fr" });
+	expect(result.passages[0]?.text).toBe(french);
+	expect(result.gaps).toEqual([]);
+	expect(requests.map(request => request.url)).not.toContain(contents);
+});

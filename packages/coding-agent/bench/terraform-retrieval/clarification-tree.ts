@@ -27,7 +27,7 @@ interface AuthoredTree {
 export function normalizeClarificationTree(tree: FrozenClarificationTree | AuthoredTree): FrozenClarificationTree {
 	if ("root" in tree) return tree;
 	const request = (r: AuthoredRequest) => {
-		const url = new URL("xcsh://terraform-documentation/");
+		const url = new URL("xcsh://docs/terraform/");
 		url.searchParams.set("search", r.query);
 		for (const [key, value] of Object.entries(r.caller_filters)) url.searchParams.set(key, value);
 		return url.href;

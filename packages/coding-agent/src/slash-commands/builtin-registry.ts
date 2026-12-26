@@ -2024,6 +2024,18 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<BuiltinSlashCommandSpec> = [
 		},
 	},
 	{
+		name: "docs",
+		description: "Browse the sales demo documentation directory or retrieve cited evidence",
+		inlineHint: "[--source portal|f5|terraform] <question>",
+		allowArgs: true,
+		handle: async (command, runtime) => {
+			runtime.ctx.editor.addToHistory(command.text, runtime.historyCwd);
+			runtime.ctx.editor.setText("");
+			const { handleDocs } = await import("./docs");
+			await handleDocs(command.args, runtime.ctx);
+		},
+	},
+	{
 		name: "support",
 		description: "List F5 Distributed Cloud support requests, read cases and comments, or preview a draft",
 		inlineHint: "list [standard|admin] | get CASE-ID | comments OBJECT-NAME [UTC] | draft",

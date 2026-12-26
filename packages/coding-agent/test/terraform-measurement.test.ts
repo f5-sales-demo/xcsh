@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { measureTerraformRequests, validateTerraformMeasurementRequests } from "../src/terraform-measurement";
 
-const search = "xcsh://terraform-documentation/?search=fixture";
-const target = "xcsh://terraform-documentation/documentation/resources/fixture/properties/index.md#schema-port";
+const search = "xcsh://docs/terraform/?search=fixture";
+const target = "xcsh://docs/terraform/documentation/resources/fixture/properties/index.md#schema-port";
 test("installed measurement captures complete deterministic responses and five route timings", async () => {
 	const reads: string[] = [];
 	const rows = await measureTerraformRequests([search], async uri => {
@@ -21,7 +21,7 @@ test("measurement rejects non-Terraform requests and malformed input before read
 		calls++;
 		return { content: "" };
 	};
-	for (const value of [[], ["https://example.invalid"], ["xcsh://terraform-documentation/?search=one", null]])
+	for (const value of [[], ["https://example.invalid"], ["xcsh://docs/terraform/?search=one", null]])
 		await expect(measureTerraformRequests(value, read)).rejects.toThrow();
 	expect(calls).toBe(0);
 });

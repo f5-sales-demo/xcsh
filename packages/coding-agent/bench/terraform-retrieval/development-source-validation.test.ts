@@ -1,6 +1,6 @@
 import {expect,test} from "bun:test";
 import {validateDevelopmentCases} from "./development-source-validation";
-const uri="xcsh://terraform-documentation/documentation/resources/fixture/properties/index.md#schema-name";
+const uri="xcsh://docs/terraform/documentation/resources/fixture/properties/index.md#schema-name";
 const destinations=[{uri,depth:1,provider_type:"resources",provider_name:"fixture",schema_path:"name",description:"Name."},{uri:uri.replace("resources/","data-sources/"),depth:1,provider_type:"data-sources",provider_name:"fixture",schema_path:"name",description:"Name."}];
 const candidate={id:"dev-1",prompt:"Read resource name",kind:"answerable" as const,expected:[uri],depth:1,source_evidence:"Name.",alternatives:[{destination:destinations[1]!.uri,excluded_by:"The user explicitly requests a managed resource."}],missing_context:null};
 test("source validation requires real destinations, depth and alternative adjudication",()=>{

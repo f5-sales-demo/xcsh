@@ -68,7 +68,7 @@ for (const item of cases) {
 		samples.push(performance.now() - begin);
 	}
 	times.push(...samples);
-	const destinations = ranked.slice(0, 5).map(r => `xcsh://terraform-documentation/${r.path}#${r.anchor}`);
+	const destinations = ranked.slice(0, 5).map(r => `xcsh://docs/terraform/${r.path}#${r.anchor}`);
 	results.push({
 		id: item.id,
 		kind: item.kind,

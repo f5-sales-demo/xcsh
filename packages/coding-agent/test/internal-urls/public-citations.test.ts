@@ -17,7 +17,7 @@ import { extractReferences } from "../../src/references";
 describe("public documentation citations", () => {
 	test("historical read provenance binds a public page to its original version and digest", () => {
 		const read =
-			"xcsh://terraform-documentation/documentation/resources/http_loadbalancer/index.md?view=context#schema-domains";
+			"xcsh://docs/terraform/documentation/resources/http_loadbalancer/index.md?view=context#schema-domains";
 		const publicUrl = "https://f5-sales-demo.github.io/terraform-provider-xcsh/resources/http_loadbalancer/";
 		const oldDigest = `sha256:${"a".repeat(64)}`;
 		const toolResult = {
@@ -40,16 +40,16 @@ describe("public documentation citations", () => {
 	});
 
 	test("old history without a verified public mapping fails closed and keeps its evidence unchanged", () => {
-		const read = "xcsh://terraform-documentation/documentation/resources/http_loadbalancer/index.md#schema-domains";
+		const read = "xcsh://docs/terraform/documentation/resources/http_loadbalancer/index.md#schema-domains";
 		const oldToolResult = {
 			role: "toolResult",
 			toolName: "read",
 			isError: false,
-			details: { meta: { source: { type: "internal", value: "xcsh://terraform-documentation/?search=domains" } } },
+			details: { meta: { source: { type: "internal", value: "xcsh://docs/terraform/?search=domains" } } },
 			content: [
 				{
 					type: "text",
-					text: "Provider: v12.4.0\nSnapshot: documentation-v12.4.0\nRead: xcsh://terraform-documentation/documentation/resources/http_loadbalancer/index.md#schema-domains",
+					text: "Provider: v12.4.0\nSnapshot: documentation-v12.4.0\nRead: xcsh://docs/terraform/documentation/resources/http_loadbalancer/index.md#schema-domains",
 				},
 			],
 		} as AgentMessage;
@@ -77,7 +77,7 @@ describe("public documentation citations", () => {
 	});
 
 	test("a retired historical document cannot acquire an unverified current public page", () => {
-		const read = "xcsh://terraform-documentation/documentation/resources/retired_resource/index.md#old";
+		const read = "xcsh://docs/terraform/documentation/resources/retired_resource/index.md#old";
 		const oldResult = {
 			role: "toolResult",
 			toolName: "read",
@@ -112,12 +112,10 @@ describe("public documentation citations", () => {
 	});
 
 	test("maps exact current source documents and strips only internal retrieval parameters", () => {
-		const community = publicCitationForInternalUri(
-			"xcsh://documentation/community-f5-com/t/65170/index.md#api-discovery",
-		);
+		const community = publicCitationForInternalUri("xcsh://docs/f5/community-f5-com/t/65170/index.md#api-discovery");
 		expect(community && "publicUrl" in community && community.publicUrl).toBe("https://community.f5.com/t/65170");
 		const terraform = publicCitationForInternalUri(
-			"xcsh://terraform-documentation/documentation/resources/http_loadbalancer/index.md?view=context#schema-foo",
+			"xcsh://docs/terraform/documentation/resources/http_loadbalancer/index.md?view=context#schema-foo",
 		);
 		expect(terraform && "publicUrl" in terraform && terraform.publicUrl).toBe(
 			"https://f5-sales-demo.github.io/terraform-provider-xcsh/resources/http_loadbalancer/",
@@ -130,8 +128,8 @@ describe("public documentation citations", () => {
 	});
 
 	test("fails closed for missing paths and conflicting API operation destinations", () => {
-		expect(publicCitationForInternalUri("xcsh://documentation/community-f5-com/t/999999999/index.md")).toEqual({
-			readUri: "xcsh://documentation/community-f5-com/t/999999999/index.md",
+		expect(publicCitationForInternalUri("xcsh://docs/f5/community-f5-com/t/999999999/index.md")).toEqual({
+			readUri: "xcsh://docs/f5/community-f5-com/t/999999999/index.md",
 			reason: "missing-public-mapping",
 		});
 		const ambiguous = publicCitationForApiOperation(
@@ -158,7 +156,7 @@ describe("public documentation citations", () => {
 	});
 
 	test("normalizes assistant links and structured citations while preserving code literals", () => {
-		const read = "xcsh://documentation/community-f5-com/t/65170/index.md";
+		const read = "xcsh://docs/f5/community-f5-com/t/65170/index.md";
 		const message = {
 			role: "assistant",
 			content: [
@@ -188,13 +186,13 @@ describe("public documentation citations", () => {
 		const ordinary = new DocumentationCitationStream();
 		expect(ordinary.push("All done, the echo came back.")).toBe("All done, the echo came back.");
 		const stream = new DocumentationCitationStream();
-		const chunks = ["See xc", "sh://documentation/community-f5-com/t/65170/", "index.md for the example."];
+		const chunks = ["See xc", "sh://docs/f5/community-f5-com/t/65170/", "index.md for the example."];
 		const visible = chunks.map(chunk => stream.push(chunk)).join("") + stream.complete();
 		expect(visible).toBe("See https://community.f5.com/t/65170 for the example.");
 		expect(visible).not.toContain("xcsh://");
 		expect(normalizeAssistantDocumentationCitations(visible)).toBe(visible);
 		const trailing = new DocumentationCitationStream();
-		expect(trailing.push("Cite xcsh://documentation/community-f5-com/t/65170/index.md")).toBe("Cite ");
+		expect(trailing.push("Cite xcsh://docs/f5/community-f5-com/t/65170/index.md")).toBe("Cite ");
 		expect(trailing.complete()).toBe("https://community.f5.com/t/65170");
 		expect(normalizeAssistantDocumentationCitations("See xcsh://docs/about and agent://output/123")).toBe(
 			"See [unverified documentation citation] and agent://output/123",
@@ -203,8 +201,7 @@ describe("public documentation citations", () => {
 });
 
 test("public citation parsing handles uppercase schemes and encoded document paths", () => {
-	const uri =
-		"XCSH://terraform-documentation/documentation/resources/http%5Floadbalancer/index.md?view=context#schema-domains";
+	const uri = "XCSH://docs/terraform/documentation/resources/http%5Floadbalancer/index.md?view=context#schema-domains";
 	const normalized = normalizeAssistantDocumentationCitations(`[Source](${uri})`);
 	expect(normalized).toBe(
 		"[Source](https://f5-sales-demo.github.io/terraform-provider-xcsh/resources/http_loadbalancer/)",
@@ -215,7 +212,7 @@ test("streaming encoded uppercase citations agrees with completed projection", (
 	const stream = new DocumentationCitationStream();
 	const chunks = [
 		"See XCS",
-		"H://terraform-documentation/documentation/resources/http%5F",
+		"H://docs/terraform/documentation/resources/http%5F",
 		"loadbalancer/index.md for details.",
 	];
 	const deltas = chunks.map(chunk => stream.push(chunk));
@@ -226,18 +223,18 @@ test("streaming encoded uppercase citations agrees with completed projection", (
 });
 
 test("unmapped collection citations cannot expose internal documentation roots", () => {
-	for (const uri of ["xcsh://terraform-documentation/", "xcsh://documentation", "xcsh://api-catalog/?search=TLS"]) {
+	for (const uri of ["xcsh://docs/terraform/", "xcsh://docs/f5", "xcsh://api-catalog/?search=TLS"]) {
 		expect(normalizeAssistantDocumentationCitations(`See [source](${uri}).`)).toBe(
 			"See [source]([unverified documentation citation]).",
 		);
 	}
-	expect(normalizeAssistantDocumentationCitations("Use xcsh://documentation-helper/example")).toBe(
-		"Use xcsh://documentation-helper/example",
+	expect(normalizeAssistantDocumentationCitations("Use xcsh://docs/f5-helper/example")).toBe(
+		"Use xcsh://docs/f5-helper/example",
 	);
 });
 
 test("double-backtick protocol examples remain literal during citation projection", () => {
-	const read = "xcsh://documentation/community-f5-com/t/65170/index.md";
+	const read = "xcsh://docs/f5/community-f5-com/t/65170/index.md";
 	const literal = `\`\`protocol example: ${read}\`\``;
 	expect(normalizeAssistantDocumentationCitations(literal)).toBe(literal);
 	const fenced = `~~~~text\n${read}\n~~~~\nSource: [community](${read})`;
@@ -250,8 +247,8 @@ test("all curated retired destinations fail closed in current citations", async 
 		new URL("../../bench/fixtures/documentation-oct7-retired.json", import.meta.url),
 	).json();
 	for (const row of retired) {
-		expect(publicCitationForInternalUri(`xcsh://documentation/${row.source}/${row.stablePath}/index.md`)).toEqual({
-			readUri: `xcsh://documentation/${row.source}/${row.stablePath}/index.md`,
+		expect(publicCitationForInternalUri(`xcsh://docs/f5/${row.source}/${row.stablePath}/index.md`)).toEqual({
+			readUri: `xcsh://docs/f5/${row.source}/${row.stablePath}/index.md`,
 			reason: "missing-public-mapping",
 		});
 	}

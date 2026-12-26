@@ -133,7 +133,7 @@ if (!regression) {
  const destinations = db.query("SELECT provider_name,schema_path,description,path,anchor FROM terraform_destinations ORDER BY path,anchor").all() as Array<{provider_name:string;schema_path:string;description:string;path:string;anchor:string}>;
  const modelCases=JSON.parse(await readFile(path.join(path.dirname(suiteFile),"model-subset.json"),"utf8"));
  const needed = new Set([...evidence.flatMap(record => [...record.answer_sections.map(section=>section.uri),...record.peer_adjudications.map(peer=>peer.uri)]),...modelCases.flatMap((c:any)=>c.model_expectations?.must_read??[])]);
- const source: EvidenceDestination[] = destinations.map(row=>({...row,uri:`xcsh://terraform-documentation/${row.path}#${row.anchor}`,markdown:""}));
+ const source: EvidenceDestination[] = destinations.map(row=>({...row,uri:`xcsh://docs/terraform/${row.path}#${row.anchor}`,markdown:""}));
  const byUri = new Map(source.map(row=>[row.uri,row]));
  for (const uri of needed) {
  const url = new URL(uri);
@@ -150,7 +150,7 @@ if (!regression) {
 }
 
 const read = (uri: string) =>
-	repo.resolve(Object.assign(new URL(uri), { rawHost: "terraform-documentation" }) as InternalUrl);
+	repo.resolve(Object.assign(new URL(uri), { rawHost: "docs" }) as InternalUrl);
 const normalize = (uri: string) => {
 	const u = new URL(uri);
 	u.search = "";
@@ -275,7 +275,7 @@ for (const c of suite) {
 		});
 		continue;
 	}
-	const uri = `xcsh://terraform-documentation/?search=${encodeURIComponent(c.prompt)}`;
+	const uri = `xcsh://docs/terraform/?search=${encodeURIComponent(c.prompt)}`;
 	const measured = await measureCompleteRetrieval(read, uri, 5);
 	const times = measured.discoveryTimes,
 		content = measured.discovery;

@@ -115,7 +115,7 @@ for (const item of cases) {
 		);
 		if (fields.length) ranked = fields.map(row => ({ ...row, score: 100, coverage: 1 }));
 	}
-	const destinations = ranked.slice(0, 5).map(row => `xcsh://terraform-documentation/${row.path}#${row.anchor}`);
+	const destinations = ranked.slice(0, 5).map(row => `xcsh://docs/terraform/${row.path}#${row.anchor}`);
 	results.push({
 		id: item.id,
 		kind: item.kind,
