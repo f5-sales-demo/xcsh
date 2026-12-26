@@ -23,11 +23,18 @@ const services: StatusGroup = {
 	description: "Public F5 services",
 	status: "operational",
 	regional: false,
-	members: [{ id: "dns", name: "DNS", description: "DNS service", status: "operational", showcase: true }],
+	members: [
+		{ id: "dns", name: "DNS", description: "DNS service", status: "operational", showcase: true },
+		{ id: "cdn", name: "CDN", description: "", status: "operational" },
+		{ id: "portal", name: "Portal", description: "", status: "operational" },
+		{ id: "logs", name: "Logs", description: "", status: "operational" },
+	],
 };
 const groups = [
 	services,
 	{ id: "europe", name: "Europe PoPs", description: "", status: "operational", regional: true, members: [] },
+	{ id: "asia", name: "Asia PoPs", description: "", status: "operational", regional: true, members: [] },
+	{ id: "oceania", name: "Oceania PoPs", description: "", status: "operational", regional: true, members: [] },
 ];
 const report: CloudstatusReport = {
 	type: "cloudstatus-briefing",
@@ -95,7 +102,15 @@ test("loads published 90-day and shorter uptime bands only when the service sect
 		.filter(line => line.includes("▮"));
 	expect(bands).toHaveLength(2);
 	expect(bands.join("").match(/▮/g)).toHaveLength(30);
-	expect(view(126)).not.toContain("ignored HTML");
+	const publicView = view(126);
+	expect(publicView).not.toContain("ignored HTML");
+	expect(publicView).not.toMatch(/View historical uptime|Open public Statuspage|Source data/);
+	expect(
+		publicView
+			.split("\n")
+			.find(line => line.includes("90 days ago"))
+			?.trimStart(),
+	).toStartWith("90 days ago");
 	expect(
 		view(126)
 			.split("\n")
@@ -188,7 +203,7 @@ test("mouse expands only the selected Cloudstatus group", async () => {
 		expect(group).toBeGreaterThanOrEqual(0);
 		click(group, 2);
 		const details = (await snapshot()).join("\n");
-		expect(details).toContain("Public F5 services");
+		expect(details).not.toContain("Public F5 services");
 		expect(details).toContain("DNS");
 		expect(details).toContain("Scheduled Maintenance · None reported");
 	} finally {
@@ -197,7 +212,7 @@ test("mouse expands only the selected Cloudstatus group", async () => {
 	}
 });
 
-test("keeps simple PoPs on one line and expands only distinct evidence", async () => {
+test("shows short PoP details inline and omits redundant descriptions", async () => {
 	await initTheme(false, "unicode");
 	const northAmerica: StatusGroup = {
 		id: "northamerica",
@@ -229,7 +244,7 @@ test("keeps simple PoPs on one line and expands only distinct evidence", async (
 		() => {},
 		async () => ({}),
 	);
-	const expanded = new Set(["cloud:services", "cloud:group:northamerica"]);
+	const expanded = new Set<string>();
 	card.setExpandedRows(expanded);
 	const lines = () =>
 		card
@@ -240,11 +255,10 @@ test("keeps simple PoPs on one line and expands only distinct evidence", async (
 	expect(initial).toContain("Toronto, Canada");
 	expect(initial).not.toContain("Status · Operational");
 	expect(initial).not.toContain("Toronto, Canada Edge PoP");
-	expect(initial).not.toContain("dc12-ash");
+	expect(initial).toContain("dc12-ash · 39, -77 · Site state ONLINE");
 	expect(card.rowDisclosures.some(control => control.id === "cloud:component:toronto")).toBe(false);
-	expect(card.rowDisclosures.some(control => control.id === "cloud:component:ashburn")).toBe(true);
-	expanded.add("cloud:component:ashburn");
-	expect(lines()).toContain("dc12-ash · 39, -77 · Site state ONLINE");
+	expect(card.rowDisclosures.some(control => control.id === "cloud:component:ashburn")).toBe(false);
+	expect(card.rowDisclosures.some(control => control.id === "cloud:group:northamerica")).toBe(false);
 	expect(lines()).not.toContain("dc12 Ashburn Edge PoP");
 	card.unmount();
 });
@@ -268,6 +282,7 @@ test("shows simple notice timing without a second disclosure and keeps unique ev
 		...simple,
 		id: "detailed",
 		name: "Planned Maintenance Notification for F5 Distributed Cloud DNS service maintenance",
+		impact: "major",
 		affected: ["DNS"],
 		updates: [
 			{
@@ -287,7 +302,7 @@ test("shows simple notice timing without a second disclosure and keeps unique ev
 		},
 		() => {},
 	);
-	const expanded = new Set(["cloud:maintenance"]);
+	const expanded = new Set<string>();
 	card.setExpandedRows(expanded);
 	const rendered = () => card.render(112).join("\n");
 	const collapsed = rendered();
@@ -295,10 +310,7 @@ test("shows simple notice timing without a second disclosure and keeps unique ev
 		"Maintenance pause · In window · 2026-12-22 08:00 → 2026-12-27 03:00 UTC",
 	);
 	expect(collapsed).toContain(simple.link);
-	expect(card.rowDisclosures.map(control => control.id)).toEqual([
-		"cloud:maintenance",
-		"cloud:notice:maintenance:detailed",
-	]);
+	expect(card.rowDisclosures.map(control => control.id)).toEqual(["cloud:notice:maintenance:detailed"]);
 	expanded.add("cloud:notice:maintenance:detailed");
 	const detail = Bun.stripANSI(rendered());
 	expect(detail.match(/DNS service maintenance/g)).toHaveLength(1);
@@ -309,6 +321,7 @@ test("shows simple notice timing without a second disclosure and keeps unique ev
 		...card.report,
 		briefing: { ...card.report.briefing!, maintenance: [detailed] },
 	};
+	card.setExpandedRows(new Set(["cloud:maintenance"]));
 	expect(Bun.stripANSI(rendered())).toContain("DNS configuration propagation may slow.");
 	expect(card.rowDisclosures.map(control => control.id)).toEqual(["cloud:maintenance"]);
 	card.report = {
@@ -421,8 +434,8 @@ test("wraps long notice titles and exposes an incident's separately published im
 			.join(" ")
 			.replace(/\s+/g, " ");
 	expect(view()).toContain(major.name);
-	expect(card.rowDisclosures.some(row => row.id === "cloud:notice:incident:major")).toBe(true);
-	card.setExpandedRows(new Set(["cloud:incidents", "cloud:notice:incident:major"]));
+	expect(card.rowDisclosures.some(row => row.id === "cloud:notice:incident:major")).toBe(false);
+	card.setExpandedRows(new Set(["cloud:incidents"]));
 	const expanded = view();
 	expect(expanded).toContain("Impact · Major");
 	expect(expanded.split(major.name)).toHaveLength(2);

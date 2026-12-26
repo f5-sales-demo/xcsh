@@ -117,6 +117,7 @@ function outageDuration(seconds: number): string {
 export class CloudstatusCardComponent implements Component {
 	readonly rowDisclosures: TranscriptRowDisclosure[] = [];
 	#expanded: ReadonlySet<string> = new Set();
+	readonly #inlineSections = new Set<string>();
 	#uptime?: UptimeTimelines;
 	#fetching?: AbortController;
 	#uptimeError = false;
@@ -134,7 +135,9 @@ export class CloudstatusCardComponent implements Component {
 		const briefing = this.report.briefing;
 		if (
 			!briefing?.source.startsWith(`${F5_STATUSPAGE}/api/v2/`) ||
-			!this.#open("services", this.report.operation === "uptime") ||
+			["incidents", "maintenance"].includes(this.report.operation) ||
+			!briefing.groups.some(group => group.showcase || group.members.some(member => member.showcase)) ||
+			!this.#open("services", this.report.operation === "uptime" || briefing.groups.length <= 3) ||
 			this.#fetching ||
 			this.#uptime ||
 			this.#uptimeError
@@ -176,7 +179,8 @@ export class CloudstatusCardComponent implements Component {
 	render(width: number): string[] {
 		this.rowDisclosures.length = 0;
 		if (width < 1) return [];
-		const lines: string[] = [];
+		let lines: string[] = [];
+		let disclosures = this.rowDisclosures;
 		const indent = (depth: number) => " ".repeat(Math.min(depth * 2, Math.max(0, width - 4)));
 		const write = (value: string, depth = 0, color?: "muted" | "warning" | "success" | "error") => {
 			const pad = indent(depth);
@@ -224,17 +228,48 @@ export class CloudstatusCardComponent implements Component {
 			title: string,
 			depth: number,
 			contents: () => void,
-			options: RowOptions & { initiallyOpen?: boolean; preview?: () => void } = {},
+			options: RowOptions & { initiallyOpen?: boolean; preview?: () => void; minimumLines?: number } = {},
 		) => {
-			const open = this.#open(key, options.initiallyOpen);
-			const arrow = open ? theme.nav.collapse : theme.nav.expand;
-			const control: TranscriptRowDisclosure = { id: this.#key(key), ...row(title, depth, options, `${arrow} `) };
-			this.rowDisclosures.push(control);
-			options.preview?.();
-			if (open) {
-				contents();
-				control.detailEnd = lines.length - 1;
+			let body: { lines: string[]; disclosures: TranscriptRowDisclosure[] } | undefined;
+			if ((options.minimumLines ?? 0) <= 3) {
+				const parent = { lines, disclosures };
+				lines = [];
+				disclosures = [];
+				try {
+					contents();
+					body = { lines, disclosures };
+				} finally {
+					({ lines, disclosures } = parent);
+				}
 			}
+			// Opening a child in an inline section must not close that section.
+			const inline =
+				body &&
+				(body.lines.length <= 3 ||
+					(this.#inlineSections.has(key) && body.disclosures.some(child => this.#expanded.has(child.id))));
+			if (inline) this.#inlineSections.add(key);
+			else this.#inlineSections.delete(key);
+			const expandable = !inline;
+			const open = !expandable || this.#open(key, options.initiallyOpen);
+			const arrow = open ? theme.nav.collapse : theme.nav.expand;
+			const marker = expandable ? `${arrow} ` : "";
+			const control: TranscriptRowDisclosure = { id: this.#key(key), ...row(title, depth, options, marker) };
+			if (expandable) disclosures.push(control);
+			options.preview?.();
+			if (!open) return true;
+			if (body) {
+				const offset = lines.length;
+				for (const line of body.lines) lines.push(line);
+				for (const child of body.disclosures) {
+					disclosures.push({
+						...child,
+						row: child.row + offset,
+						detailEnd: child.detailEnd === undefined ? undefined : child.detailEnd + offset,
+					});
+				}
+			} else contents();
+			if (expandable) control.detailEnd = lines.length - 1;
+			return false;
 		};
 		const drawUptime = (component: StatusComponent, depth: number) => {
 			const timeline = this.#uptime?.[component.id];
@@ -264,7 +299,7 @@ export class CloudstatusCardComponent implements Component {
 					const tone = unknown ? "muted" : day.major ? "error" : day.partial ? "warning" : "success";
 					const mark = unknown ? "┊" : day.major ? "×" : day.partial ? "▴" : "▮";
 					bars += theme.fg(tone, day === selected ? theme.underline(mark) : mark) + " ".repeat(end - start - 1);
-					this.rowDisclosures.push({
+					disclosures.push({
 						id: this.#key(`${key}:${day.date}`),
 						row,
 						start: pad.length + start,
@@ -282,15 +317,12 @@ export class CloudstatusCardComponent implements Component {
 			const room = chartWidth - visibleWidth(left + center + right) - 10;
 			const line = "─".repeat(Math.max(0, Math.floor(room / 2)));
 			const legend = window !== 30 && room >= 2 ? `${left}  ${line}  ${center}  ${line}  ${right}` : label;
-			fold(
-				key,
-				legend,
-				depth,
-				() => {
-					if (selected) drawDay(selected, timeline, depth + 1);
-				},
-				{ muted: true },
-			);
+			const control: TranscriptRowDisclosure = { id: group, ...row(legend, depth, { muted: true }) };
+			disclosures.push(control);
+			if (selected) {
+				drawDay(selected, timeline, depth + 1);
+				control.detailEnd = lines.length - 1;
+			}
 		};
 		const drawDay = (day: UptimeDay, timeline: UptimeTimeline, depth: number) => {
 			const unknown = timeline.startDate && day.date < timeline.startDate;
@@ -331,7 +363,7 @@ export class CloudstatusCardComponent implements Component {
 					},
 					options,
 				);
-			else row(title, depth, options, "  ");
+			else row(title, depth, options);
 			drawUptime(component, depth);
 		};
 		const drawNotice = (notice: StatusNotice, depth: number, onlyNotice: boolean, scheduledSection: boolean) => {
@@ -420,16 +452,27 @@ export class CloudstatusCardComponent implements Component {
 				write(heading, depth);
 				preview();
 				details();
-			} else fold(`notice:${notice.kind}:${notice.id}`, heading, depth, details, { preview, wrap: true });
+			} else
+				fold(`notice:${notice.kind}:${notice.id}`, heading, depth, details, {
+					preview,
+					wrap: true,
+					minimumLines: updates.filter(update => update.body.trim()).length,
+				});
 		};
 		const notices = (key: string, label: string, items: StatusNotice[]) => {
 			if (!items.length) {
 				row(`${label} · None reported`, 0, {});
 				return;
 			}
-			fold(key, `${label} · ${items.length}`, 0, () => {
-				for (const item of items) drawNotice(item, 1, items.length === 1, key === "maintenance");
-			});
+			fold(
+				key,
+				`${label} · ${items.length}`,
+				0,
+				() => {
+					for (const item of items) drawNotice(item, 1, items.length === 1, key === "maintenance");
+				},
+				{ minimumLines: items.length },
+			);
 		};
 
 		const { briefing, history, operation, enrichment, enrichmentPending, warnings } = this.report;
@@ -446,7 +489,6 @@ export class CloudstatusCardComponent implements Component {
 					0,
 					() => {
 						if (f5) {
-							writeLink(`${F5_STATUSPAGE}/uptime`, "View historical uptime", 1);
 							if (this.#fetching) write("Loading uptime…", 1, "muted");
 							if (this.#uptimeError) write("Uptime history unavailable", 1, "warning");
 						}
@@ -455,17 +497,18 @@ export class CloudstatusCardComponent implements Component {
 							const count = affected
 								? `${affected} of ${group.members.length} affected`
 								: String(group.members.length);
-							fold(
+							const closed = fold(
 								`group:${group.id}`,
 								`${group.name} · ${count}`,
 								1,
 								() => {
-									if (group.description) write(group.description, 2, "muted");
+									const description = distinctDescription(group);
+									if (description && !(f5 && group.name === "Services")) write(description, 2, "muted");
 									for (const member of group.members) drawComponent(member, 2);
 								},
-								{ status: group.status },
+								{ status: group.status, minimumLines: group.members.length },
 							);
-							if (!this.#open(`group:${group.id}`)) drawUptime(group, 1);
+							if (closed) drawUptime(group, 1);
 						}
 						if (enrichment?.unmatched.length)
 							fold(
@@ -475,17 +518,19 @@ export class CloudstatusCardComponent implements Component {
 								() => {
 									for (const edge of enrichment.unmatched) write(regionalEdgeLabel(edge), 2);
 								},
+								{ minimumLines: enrichment.unmatched.length },
 							);
 					},
-					{ initiallyOpen: operation === "uptime" },
+					{
+						initiallyOpen: operation === "uptime" || briefing.groups.length <= 3,
+						minimumLines: briefing.groups.length,
+					},
 				);
 			}
 			if (["briefing", "status", "incidents", "search"].includes(operation))
 				notices("incidents", "Current Incidents", briefing.incidents);
 			if (["briefing", "status", "maintenance", "search"].includes(operation))
 				notices("maintenance", "Scheduled Maintenance", briefing.maintenance);
-			writeLink(briefing.source.replace(/\/api\/v2\/summary\.json$/, ""), "Open public Statuspage");
-			writeLink(briefing.source, "Source data");
 		}
 		if (history) {
 			notices("history", "Recent History", history);
