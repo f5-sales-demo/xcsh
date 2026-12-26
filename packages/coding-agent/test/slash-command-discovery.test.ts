@@ -66,7 +66,10 @@ describe("slash command discovery", () => {
 
 	it("reserves retired names and keeps case-insensitive built-in precedence", () => {
 		const builtins = getBuiltinSlashCommandDiscoveryCandidates();
-		expect(builtins).toHaveLength(63);
+		expect(builtins.find(command => command.name === "tenant-overview")?.discovery).toMatchObject({
+			scope: "native",
+			behavior: "execution",
+		});
 		const resolved = resolveSlashCommandDiscovery([
 			...builtins,
 			candidate("MODEL", "execution", "extension", "project"),

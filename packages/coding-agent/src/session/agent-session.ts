@@ -5657,6 +5657,14 @@ export class AgentSession {
 		await this.#showLocalReadTurn(input, () => this.#readInventoryTurn({ kind: "list", query }, undefined, cardId));
 	}
 
+	async showInventoryObject(query: InventoryQuery, name: string, input: string, signal?: AbortSignal): Promise<void> {
+		await this.#showLocalReadTurn(
+			input,
+			() => this.#readInventoryTurn({ kind: "detail", query, object: name }, signal),
+			signal,
+		);
+	}
+
 	/** Editable UI can admit routine questions even while the model picker needs attention. */
 	canAnswerIdentityLocally(question: string): boolean {
 		return !!this.#identityResources && !this.#toolChoiceQueue.inspect().length && !!exactIdentityIntent(question);

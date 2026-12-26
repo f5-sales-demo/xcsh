@@ -245,6 +245,8 @@ export interface MarkdownOptions {
 	blockStyle?: "compact";
 	/** Complete data-row preview; omitted means show every row. */
 	tablePreviewRows?: number;
+	/** Render tables whose header cells are all empty without a header row. */
+	omitEmptyTableHeaders?: boolean;
 	trackTranscript?: boolean;
 	/** Record accepted link spans after layout and render only their labels. */
 	interactiveLink?: (href: string) => boolean;
@@ -423,6 +425,7 @@ export class Markdown implements Component {
 	#mediaOptions?: MarkdownMediaOptions;
 	#renderLatex: boolean;
 	#tablePreviewRows?: number;
+	#omitEmptyTableHeaders: boolean;
 	#trackTranscript = false;
 	#interactiveLink?: MarkdownOptions["interactiveLink"];
 	#linkTargets: string[] = [];
@@ -502,6 +505,7 @@ export class Markdown implements Component {
 		this.#renderLatex = options.renderLatex !== false;
 		this.#linkBasePath = options.linkBasePath;
 		this.#tablePreviewRows = options.tablePreviewRows;
+		this.#omitEmptyTableHeaders = options.omitEmptyTableHeaders === true;
 		this.#interactiveLink = options.interactiveLink;
 		this.#trackTranscript = options.trackTranscript === true || this.#interactiveLink !== undefined;
 	}
@@ -1212,13 +1216,19 @@ export class Markdown implements Component {
 		styleContext?: InlineStyleContext,
 		painted?: PaintedTableRows,
 	): string[] {
+		const headers = token.header.map(cell => this.#renderInlineTokens(cell.tokens || [], styleContext));
 		const lines = renderTable(
-			token.header.map(cell => this.#renderInlineTokens(cell.tokens || [], styleContext)),
+			headers,
 			(this.#tablePreviewRows === undefined ? token.rows : token.rows.slice(0, this.#tablePreviewRows)).map(row =>
 				row.map(cell => this.#renderInlineTokens(cell.tokens || [], styleContext)),
 			),
 			availableWidth,
-			{ symbols: this.#theme.symbols.table, bold: text => this.#theme.bold(text), compact: this.#compactBlocks },
+			{
+				symbols: this.#theme.symbols.table,
+				bold: text => this.#theme.bold(text),
+				compact: this.#compactBlocks,
+				showHeader: !this.#omitEmptyTableHeaders || headers.some(header => Bun.stripANSI(header).trim() !== ""),
+			},
 			token.align,
 			undefined,
 			painted,

@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { padding, sliceByColumn, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
+import { TERMINAL } from "@f5-sales-demo/pi-tui/terminal-capabilities";
 import { theme } from "../theme/theme";
 
 export interface SourceRange {
@@ -77,6 +78,10 @@ export function paintLinkDestination(lines: string[], row: number, width: number
 	const hint = theme.fg("accent", truncateToWidth(` ${destination} `, width));
 	const trailing = width - visibleWidth(hint);
 	const target = row < lines.length - 1 ? row + 1 : row - 1;
-	const prefix = sliceByColumn(lines[target] ?? "", 0, trailing, true);
+	const line = lines[target] ?? "";
+	// Graphics rows carry cursor movement as well as image bytes. They cannot be
+	// sliced and repainted as text without shifting the rows below them.
+	if (TERMINAL.isImageLine(line)) return;
+	const prefix = sliceByColumn(line, 0, trailing, true);
 	lines[target] = prefix + padding(trailing - visibleWidth(prefix)) + hint;
 }
