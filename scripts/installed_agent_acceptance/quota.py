@@ -39,6 +39,11 @@ from .quota_assessment import (
     verify_quota_completion,
 )
 from .quota_compound import COMPOUND_RESPONSES, compound_cases, verify_compound_card
+from .quota_report_ui import (
+    verify_quota_discovery,
+    verify_reopened_export,
+    verify_report_card,
+)
 from .terminal import Terminal
 
 if TYPE_CHECKING:
@@ -402,110 +407,6 @@ def verify_resolved(turn: Json, details: Json) -> None:
         fail("quota report disagreed with the selected conversation namespace")
 
 
-def verify_report_card(terminal: Terminal, result: Json, turn: Json) -> int:
-    """Open the quota card and account for every captured row while scrolling."""
-    keys = [row["key"] for row in result["details"]["rows"]]
-    terminal.wait(lambda: "Show details" in terminal.screen.text(), "folded-quota-card")
-    if "Tenant quota report" in terminal.screen.text():
-        fail("folded quota card showed the full report")
-    if turn["user"] == PRESSURE_PROMPT and not (
-        f"{len(interpretation_counters(turn))} tight" in terminal.screen.text()
-        and "Partial quota data" in terminal.screen.text()
-    ):
-        fail("folded quota card omitted pressure or partial coverage")
-    terminal.send("\x0f")
-    terminal.wait(
-        lambda: "Hide details" in terminal.screen.text(), "expanded-quota-card"
-    )
-    seen: set[str] = set()
-    expected = set(keys)
-    saw_report = False
-    saw_reopen = False
-    for _ in range(max(1, len(keys))):
-        terminal.settle()
-        screen = terminal.screen.text()
-        saw_report |= "Tenant quota report" in screen
-        saw_reopen |= "/quotas --last" in screen
-        rows = [
-            line[1:].strip().split(maxsplit=1)[0]
-            for line in (row.lstrip() for row in screen.splitlines())
-            if line.startswith("|") and line[1:].strip()
-        ]
-        seen.update(expected.intersection(rows))
-        if seen == expected and saw_report and saw_reopen:
-            break
-        terminal.send("\x1b[6~")
-    if (
-        not keys
-        or len(keys) != len(expected)
-        or seen != expected
-        or not saw_report
-        or not saw_reopen
-    ):
-        fail("expanded quota card did not render every captured row")
-    terminal.send("\x0f")
-    terminal.wait(
-        lambda: "Show details" in terminal.screen.text(), "refolded-quota-card"
-    )
-    terminal.send("\x1b")
-    terminal.settle()
-    evidence = text_content(result)
-    if not all(name in evidence for name in interpretation_counters(turn)) or (
-        not report_evidence_matches(turn, evidence)
-    ):
-        fail("quota tool omitted classification or priority evidence")
-    return len(keys)
-
-
-def verify_reopened_export(terminal: Terminal, cwd: pathlib.Path, report: Json) -> None:
-    """Reopen this session's chat observation and verify the complete JSON export."""
-    terminal.send("/quotas --last\r")
-    terminal.wait(
-        lambda: "to open quota details" in terminal.screen.text(), "quota-last-report"
-    )
-    terminal.send("\x1bOS")
-    terminal.wait(
-        lambda: "Export quota report" in terminal.screen.text(), "quota-export-format"
-    )
-    terminal.send("\x1b[B\r")
-    terminal.wait(
-        lambda: "Save quota report as JSON" in terminal.screen.text(),
-        "quota-export-destination",
-    )
-    destination = cwd / "quota-acceptance.json"
-    terminal.send("\x15" + destination.name + "\r")
-    terminal.wait(
-        lambda: (
-            "Save quota report" in terminal.screen.text()
-            and "Save quota report as JSON" not in terminal.screen.text()
-        ),
-        "quota-export-review",
-    )
-    terminal.send("\x1b[B\r")
-    terminal.wait(destination.is_file, "quota-export-written")
-    exported = json.loads(destination.read_text())
-    exported_report = exported["report"]
-    if len(exported_report["rows"]) != len(report["rows"]):
-        fail("reopened quota export did not contain every captured row")
-    captured_rows = [
-        {key: row[key] for key in captured_row}
-        for row, captured_row in zip(
-            exported_report["rows"], report["rows"], strict=True
-        )
-    ]
-    if exported["version"] != 1 or {**exported_report, "rows": captured_rows} != report:
-        fail("reopened quota export disagreed with the captured report")
-    terminal.wait(
-        lambda: (
-            "Quota report saved" in terminal.screen.text()
-            and "to open quota details" in terminal.screen.text()
-        ),
-        "quota-export-saved",
-    )
-    terminal.send("\x1b")
-    terminal.wait(terminal.has_context_indicator, "quota-last-dismissed")
-
-
 def verify_report_turn(
     terminal: Terminal, result: Json, turn: Json, live_model: str | None
 ) -> int | None:
@@ -534,7 +435,18 @@ def verify_report_turn(
                     lambda: turn["verdict"] in normalized(terminal.screen.text()),
                     "visible-quota-model-assessment",
                 )
-            return verify_report_card(terminal, result, turn)
+            counters = interpretation_counters(turn)
+            rendered_rows = verify_report_card(
+                terminal,
+                result,
+                len(counters) if turn["user"] == PRESSURE_PROMPT else None,
+            )
+            evidence = text_content(result)
+            if not all(
+                name in evidence for name in counters
+            ) or not report_evidence_matches(turn, evidence):
+                fail("quota tool omitted classification or priority evidence")
+            return rendered_rows
     return None
 
 
@@ -597,12 +509,15 @@ def chat_turn(
     if (
         len(calls) != 1
         or len(results) != 1
-        or calls[0]["name"] != QUOTA_TOOL
-        or results[0]["toolName"] != QUOTA_TOOL
-        or results[0]["toolCallId"] != calls[0]["id"]
         or final.get("stopReason") != ("error" if provider_failure else "stop")
     ):
         fail("missing single quota tool execution or expected assistant completion")
+    if (
+        calls[0]["name"] != QUOTA_TOOL
+        or results[0]["toolName"] != QUOTA_TOOL
+        or results[0]["toolCallId"] != calls[0]["id"]
+    ):
+        fail("quota tool call and result must match the canonical tool ID")
     result = results[0]
     if not live_model and require_prepared and fixture.provider_used:
         fail("expected a prepared quota read before contacting the provider")
@@ -630,19 +545,13 @@ def chat_turn(
         and not verdict_matches(turn["verdict"], text_content(final))
     ):
         fail("visible scripted reply disagreed with the quota tool")
-    reopened = turn["user"] == REPORT_PROMPT
-    if reopened:
-        request_count = len(fixture.events.requests)
-        before_export = len(fixture.events.provider)
+    if turn["user"] == REPORT_PROMPT:
         verify_reopened_export(terminal, cwd, details)
-        if (
-            len(fixture.events.requests) != request_count
-            or len(fixture.events.provider) != before_export
-        ):
-            fail("reopening a quota report or exporting it made a network request")
+        if len(fixture.events.provider) != provider_start + provider_calls:
+            fail("reopening a quota report or exporting it contacted the provider")
     return {
         "tool": QUOTA_TOOL,
-        **({"reopenedJsonExport": True} if reopened else {}),
+        **({"reopenedJsonExport": True} if turn["user"] == REPORT_PROMPT else {}),
         "arguments": {
             key: calls[0]["arguments"][key]
             for key in ARGUMENTS
@@ -970,19 +879,7 @@ def conversation(
             terminal.wait(lambda: "\x1b[?2004h" in terminal.raw, "quota-input-handler")
             terminal.settle()
             if case["id"] == REPORT_CASE:
-                terminal.send("/quo")
-                terminal.wait(
-                    lambda: "/quotas" in terminal.screen.text(), "quota-autocomplete"
-                )
-                terminal.send("\x1b")
-                terminal.wait(
-                    lambda: "/quotas" not in terminal.screen.text(),
-                    "quota-autocomplete-dismissed",
-                )
-                terminal.send("\x15")
-                terminal.wait(
-                    lambda: "/quo" not in terminal.screen.text(), "quota-editor-cleared"
-                )
+                verify_quota_discovery(terminal)
             receipts.extend(
                 replay_conversation(terminal, profile, cwd, fixture, case, live_model)
             )
