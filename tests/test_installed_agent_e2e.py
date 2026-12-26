@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 from collections import Counter
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
@@ -25,7 +25,6 @@ from scripts.installed_agent_acceptance.conversation_cases import (
 from scripts.installed_agent_acceptance.conversation_diagnostics import (
     describe_provider_turn,
 )
-from scripts.installed_agent_acceptance.conversation_review import check_support_panel
 from scripts.installed_agent_acceptance.conversations import (
     ConversationFixture,
     check_calls,
@@ -42,7 +41,7 @@ from scripts.installed_agent_acceptance.xc_api_cases import (
 )
 from scripts.installed_agent_acceptance.xc_api_prompts import PROMPTS
 from tests.installed_conversation_readiness_cases import (
-    ConversationInputReadyTest,
+    ConversationReadinessTest,
     ScriptedInventoryClassifierTest,
 )
 from tests.installed_conversation_review_cases import ConversationReviewTest
@@ -56,7 +55,7 @@ if TYPE_CHECKING:
 
 
 __all__ = [
-    "ConversationInputReadyTest",
+    "ConversationReadinessTest",
     "ConversationReviewTest",
     "InstalledProviderClassifierTest",
     "ScriptedInventoryClassifierTest",
@@ -110,37 +109,6 @@ class XcApiCatalogTest(unittest.TestCase):
 
 
 class ConversationAcceptanceTest(unittest.TestCase):
-    def test_support_sort_check_waits_for_the_archived_row(self):
-        terminal = Mock()
-        terminal.screen.text.return_value = "Loading support requests"
-        fixture = Mock()
-        fixture.events.provider = []
-        fixture.events.requests = []
-
-        def wait(predicate, label):
-            if label == "support-loading":
-                assert predicate()
-                terminal.screen.text.return_value = (
-                    "ID Subject Workspace Namespace Type Created Author Status Updated\n"
-                    "[All] 14 of 14 returned\n8042 FixtureCase"
-                )
-            elif label == "support-rows":
-                assert not predicate()
-                terminal.screen.text.return_value += "\nArchivedFixture13"
-                assert predicate()
-            else:
-                assert label == "support-page-down"
-                raise StopIteration
-
-        terminal.wait.side_effect = wait
-        with suppress(StopIteration):
-            check_support_panel(
-                terminal, pathlib.Path(), fixture, CASES["support-recent"].turns[0], 1
-            )
-        terminal.capture.assert_called_once_with(
-            "turn-1", required=("FixtureCase", "14 of 14 returned")
-        )
-
     def test_fixture_rejects_the_incomplete_healthcheck_payload_before_writing(self):
         fixture = ConversationFixture.__new__(ConversationFixture)
         fixture.case = CASES["healthcheck-lifecycle"]

@@ -1,15 +1,18 @@
 """Regressions for conversation helper replies and context input readiness."""
 
 import json
+import pathlib
 import unittest
+from contextlib import suppress
 from unittest.mock import Mock
 
 from scripts.installed_agent_acceptance.conversation_cases import CASES
 from scripts.installed_agent_acceptance.conversation_fixture import ConversationFixture
+from scripts.installed_agent_acceptance.conversation_review import check_support_panel
 from scripts.installed_agent_acceptance.conversations import wait_for_input
 
 
-class ConversationInputReadyTest(unittest.TestCase):
+class ConversationReadinessTest(unittest.TestCase):
     def test_context_transition_requires_a_fresh_input_handler_marker(self):
         terminal = Mock()
         terminal.raw = "old viewport\x1b[?2004h"
@@ -24,6 +27,37 @@ class ConversationInputReadyTest(unittest.TestCase):
         terminal.wait.side_effect = wait
         wait_for_input(terminal, start=start)
         terminal.wait.assert_called_once()
+
+    def test_support_sort_check_waits_for_the_archived_row(self):
+        terminal = Mock()
+        terminal.screen.text.return_value = "Loading support requests"
+        fixture = Mock()
+        fixture.events.provider = []
+        fixture.events.requests = []
+
+        def wait(predicate, label):
+            if label == "support-loading":
+                assert predicate()
+                terminal.screen.text.return_value = (
+                    "ID Subject Workspace Namespace Type Created Author Status Updated\n"
+                    "[All] 14 of 14 returned\n8042 FixtureCase"
+                )
+            elif label == "support-rows":
+                assert not predicate()
+                terminal.screen.text.return_value += "\nArchivedFixture13"
+                assert predicate()
+            else:
+                assert label == "support-page-down"
+                raise StopIteration
+
+        terminal.wait.side_effect = wait
+        with suppress(StopIteration):
+            check_support_panel(
+                terminal, pathlib.Path(), fixture, CASES["support-recent"].turns[0], 1
+            )
+        terminal.capture.assert_called_once_with(
+            "turn-1", required=("FixtureCase", "14 of 14 returned")
+        )
 
 
 class ScriptedInventoryClassifierTest(unittest.TestCase):
