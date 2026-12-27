@@ -4,6 +4,7 @@ export interface InventoryAnalysis {
 	resourceLabel: string;
 	prepare: () => Context;
 	render: (output: string) => string | undefined;
+	fallback?: () => string;
 }
 
 export type AnalyzeInventory = (analysis: InventoryAnalysis, signal: AbortSignal) => Promise<string | undefined>;
