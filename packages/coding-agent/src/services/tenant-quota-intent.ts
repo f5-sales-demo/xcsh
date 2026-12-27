@@ -228,6 +228,11 @@ function combinedCounterEvidence(question: string, selectedNamespace?: string): 
 	const query = { ...base.query };
 	for (const clause of clauses) {
 		const text = clause.toLowerCase();
+		if (
+			query.count !== undefined &&
+			/^(?:include|show|report) (?:the )?remaining (?:capacity|headroom)[?.!]*$/.test(text)
+		)
+			continue;
 		const scope = inventoryRequest(clause, selectedNamespace);
 		const verifiesLimits = /^(?:compare|verify|check)\b.*\b(?:configured limits?|both (?:quota )?endpoints)\b/.test(
 			text,

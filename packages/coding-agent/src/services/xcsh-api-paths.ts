@@ -1,3 +1,9 @@
+export function requestsExplicitXcApi(question: string): boolean {
+	return /\b(?:use|using|with|call|invoke)\s+(?:only\s+)?(?:(?:the|one)\s+)?(?:specified\s+)?(?:tool\s+)?[\x60"']?(?:xcsh_api|xc(?:sh)?\s+api\s+tool)\b/i.test(
+		question,
+	);
+}
+
 const APPLICATION_INVENTORY_PATH = "/api/config/namespaces/system/all_application_inventory";
 
 export function prepareApplicationInventoryRead(question: string) {
