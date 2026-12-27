@@ -1,9 +1,9 @@
 import { matchesKey, type SgrMouseEvent, truncateToWidth, visibleWidth } from "@f5-sales-demo/pi-tui";
-import type { CloudstatusReport } from "../../services/cloudstatus/briefing";
-import { type RegionalEdge, regionalEdgeLocation } from "../../services/cloudstatus/regional-edges";
-import { theme } from "../theme/theme";
-import type { ArtifactPanel } from "./artifact-reader";
-import { statusColor, statusGlyph } from "./cloudstatus-card";
+import type { ArtifactPanel } from "../modes/components/artifact-reader";
+import { statusColor, statusGlyph } from "../modes/components/service-status-symbols";
+import { safeToolText } from "../modes/components/tool-evidence";
+import { theme } from "../modes/theme/theme";
+import { type RegionalEdge, regionalEdgeLocation } from "../services/regional-edges";
 import {
 	administrativeLayer,
 	type BoundaryFrame,
@@ -17,6 +17,7 @@ import {
 	transitionBoundaryLayer,
 	type WaterFrame,
 } from "./regional-edge-boundaries";
+import type { RegionalEdgeMapData } from "./regional-edge-data";
 import {
 	countryCamera,
 	countryCode,
@@ -25,6 +26,7 @@ import {
 	interpolateCamera,
 	type MapBounds,
 	mapAspect,
+	matchingSitesCamera,
 	metroCamera,
 	regionCamera,
 	worldBounds,
@@ -36,7 +38,6 @@ import {
 	regionalEdgeMapSize,
 	renderRegionalEdgeMap,
 } from "./regional-edge-map";
-import { safeToolText } from "./tool-evidence";
 
 const frameInterval = 16;
 const zoomDuration = 400;
@@ -62,18 +63,18 @@ interface Entry {
 }
 
 interface ExplorerOptions {
-	report(): CloudstatusReport;
+	data(): RegionalEdgeMapData;
+	query?: string;
+	suspend?(): void;
 	mapStyle(): RegionalEdgeMapStyle;
 	reducedMotion(): boolean;
 	showImages?(): boolean;
 	requestRender(): void;
 }
 
-function regionalEntries(report: CloudstatusReport): { entries: Entry[]; sites: RegionalEdge[] } {
-	const regions = (report.briefing?.groups ?? [])
-		.filter(group => group.regional)
-		.toSorted((a, b) => order.compare(a.name, b.name));
-	const matched = report.enrichment?.matched;
+function regionalEntries(data: RegionalEdgeMapData): { entries: Entry[]; sites: RegionalEdge[] } {
+	const regions = data.groups.toSorted((a, b) => order.compare(a.name, b.name));
+	const matched = data.matched;
 	const national = matched ? administrativeLayer() : undefined;
 	const countryBorders = national ? [national] : [];
 	const entries: Entry[] = [];
@@ -172,7 +173,7 @@ function regionalEntries(report: CloudstatusReport): { entries: Entry[]; sites: 
 }
 
 export class RegionalEdgeExplorer implements ArtifactPanel {
-	#report?: CloudstatusReport;
+	#data?: RegionalEdgeMapData;
 	#entries: Entry[] = [];
 	#sites: RegionalEdge[] = [];
 	#offset = 0;
@@ -210,6 +211,11 @@ export class RegionalEdgeExplorer implements ArtifactPanel {
 	}
 
 	suspend(): void {
+		this.options.suspend?.();
+		this.#resetPresentation();
+	}
+
+	#resetPresentation(): void {
 		this.#settle();
 		this.#image.dispose();
 		this.#pressed = this.#hover = undefined;
@@ -308,25 +314,47 @@ export class RegionalEdgeExplorer implements ArtifactPanel {
 		this.leaveMouse();
 	}
 
-	#syncReport(): void {
-		const report = this.options.report();
-		if (this.#report === report) return;
-		this.#report = report;
-		const { entries, sites } = regionalEntries(report);
+	#syncData(): void {
+		const data = this.options.data();
+		if (this.#data === data) return;
+		const previous = this.#data;
+		this.#data = data;
+		const { entries, sites } = regionalEntries(data);
 		this.#entries = entries;
 		this.#sites = sites;
 		this.#world.bounds = worldBounds(sites);
 		this.#hasCoordinates = sites.some(site => site.latitude !== undefined && site.longitude !== undefined);
-		this.#selected = entries.find(entry => entry.id === this.#selected.id && entry.bounds) ?? this.#world;
-		this.suspend();
+		const focus = entries.find(entry => entry.id === data.focus);
+		const bounds =
+			this.options.query && this.options.query.toLowerCase() !== "world" && !focus
+				? matchingSitesCamera(sites)
+				: undefined;
+		const overview = bounds
+			? { ...this.#world, bounds, anchorNorth: false, mapLabel: "Matching Regional Edges" }
+			: this.#world;
+		const preferred = focus?.bounds ? focus : overview;
+		this.#selected =
+			previous?.matched && data.matched && !data.focus
+				? (entries.find(entry => entry.id === this.#selected.id && entry.bounds) ?? preferred)
+				: preferred;
+		this.#focus = focus?.id ?? this.#selected.id;
+		this.#offset = Math.max(0, entries.indexOf(focus ?? this.#selected));
+		this.#resetPresentation();
 	}
 
 	renderMap(width: number, maxRows?: number): string[] {
-		this.#syncReport();
+		this.#syncData();
 		const { columns, aspect } = regionalEdgeMapSize(width, maxRows);
 		if (!this.#hasCoordinates || columns < 20) {
 			this.#image.dispose();
-			return [];
+			const message =
+				this.#data?.message ??
+				(this.#entries.length
+					? `${this.options.query || "World"} · PoP names in the sidebar`
+					: this.options.query
+						? `No Regional Edges match “${this.options.query}”.`
+						: "No published Regional Edges match.");
+			return [theme.fg("muted", truncateToWidth(safeToolText(message), width))];
 		}
 		this.#aspect = aspect;
 		const style = this.options.mapStyle();
@@ -354,12 +382,16 @@ export class RegionalEdgeExplorer implements ArtifactPanel {
 			),
 			width,
 		);
-		return [theme.fg("muted", label), ...map];
+		return [
+			theme.fg("muted", label),
+			...map,
+			...(this.#data?.message ? [theme.fg("muted", truncateToWidth(this.#data.message, width))] : []),
+		];
 	}
 
 	render(width: number, height: number): string[] {
 		this.#hits.clear();
-		this.#syncReport();
+		this.#syncData();
 		const lines: string[] = [];
 		if (this.#hasCoordinates && width > 4 && height > 0) {
 			const label = this.#link(this.#world, this.#world.title);

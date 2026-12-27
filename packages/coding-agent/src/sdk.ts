@@ -1951,6 +1951,7 @@ async function createAgentSessionInternal(
 			"xcsh_tenant-overview",
 			"xcsh_quotas",
 			"xcsh_cloudstatus",
+			"xcsh_map",
 			"xcsh_console",
 			"xcsh_docs",
 			"tls_audit",

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { Settings } from "../src/config/settings";
 import { collectCloudstatus } from "../src/services/cloudstatus/briefing";
-import { joinRegionalEdges, parseRegionalEdges, readRegionalEdges } from "../src/services/cloudstatus/regional-edges";
-import { briefingFromSummary, StatuspageClient } from "../src/services/cloudstatus/statuspage";
 import { captureContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
+import { joinRegionalEdges, parseRegionalEdges, readRegionalEdges } from "../src/services/regional-edges";
+import { briefingFromSummary, StatuspageClient } from "../src/services/statuspage/statuspage";
 
 const now = Date.parse("2026-12-25T12:00:00Z");
 const component = (id: string, name: string, extra = {}) => ({ id, name, status: "operational", ...extra });

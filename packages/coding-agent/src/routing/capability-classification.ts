@@ -7,6 +7,7 @@ import {
 	isDocsFollowup,
 	isDocsQuestion,
 } from "./docs-intent";
+import { MAP_TOOL_NAME, mapExcluded, regionalEdgeMapIntent } from "./regional-edge-intent";
 
 export type CapabilityReference = { kind: "tool" | "command" | "skill" | "integration"; name: string };
 
@@ -225,6 +226,7 @@ function excluded(clause: CapabilityClause, candidate: CapabilityCandidate): boo
 	const name = terms(candidate.plugin?.name ?? candidateIdentity(candidate) ?? "");
 	if (!catalogQualifier(clause.positive, candidate)) return true;
 	if (candidate.nativeTool === CLOUDSTATUS_TOOL_NAME && !cloudstatusIntent(clause.text)) return true;
+	if (candidate.nativeTool === MAP_TOOL_NAME && mapExcluded(clause.text)) return true;
 	const excludedSubject = clause.constraints.some(({ text }) => {
 		const subject = text
 			.replace(
@@ -416,6 +418,7 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 				(tool !== "xcsh_docs" &&
 					operationalText(positive) &&
 					((tool === CLOUDSTATUS_TOOL_NAME && cloudstatusIntent(positive)) ||
+						(tool === MAP_TOOL_NAME && regionalEdgeMapIntent(positive)) ||
 						directive.test(positive) ||
 						indirect.test(positive) ||
 						collectionQuestion.test(positive) ||

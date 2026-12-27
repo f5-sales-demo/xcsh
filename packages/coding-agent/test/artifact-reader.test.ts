@@ -10,7 +10,7 @@ import { resolveReaderDestination } from "../src/modes/components/artifact-desti
 import { ArtifactReader } from "../src/modes/components/artifact-reader";
 import { statusNoticeDocument } from "../src/modes/components/cloudstatus-card";
 import { initTheme } from "../src/modes/theme/theme";
-import { StatuspageClient } from "../src/services/cloudstatus/statuspage";
+import { StatuspageClient } from "../src/services/statuspage/statuspage";
 
 beforeAll(async () => {
 	await Settings.init({ inMemory: true });

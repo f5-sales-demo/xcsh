@@ -1,27 +1,20 @@
+import {
+	externalProviders,
+	outsideScope,
+	regionalEdgeMapIntent,
+	regionalEdgeSubject,
+	regionQuery,
+} from "./regional-edge-intent";
+
 export const CLOUDSTATUS_TOOL_NAME = "xcsh_cloudstatus";
 
-const regional = /\b(?:(?:f5\s+)?regional edges?|f5\s+pops?|regional\s+pops?)\b/i;
 const f5 = /\b(?:f5(?:\s+(?:distributed cloud|xc))?|xc)\b/i;
-const externalProviders =
-	/\b(?:aws|amazon web services|azure|gcp|google cloud|cloudflare|fastly|akamai|digitalocean)\b/gi;
-const ce = /\b(?:customer edge|secure mesh site|tenant sites?|ce sites?)\b/i;
-const visual = /\b(?:map|plot|visualize|visualise)\b/i;
-const whatKind = /^(?:please\s+)?(?:explain|define|why\b|how (?:do|does|can|should|would|to)\b|what (?:does|do)\b)/i;
-const negative = /^(?:please\s+)?(?:don['’]t|do not|never|skip|avoid|without|no\b)/i;
 const pathVerb = /\b(?:traceroute|tracepath|ping|mtr|path diagnostics|troubleshoot the (?:network )?path)\b/i;
 const statusTerms =
 	/\b(?:status|health|outages?|down|up|operational|incident|incidents|maintenance|uptime|degraded|affected|disruptions?)\b/i;
 const activeQuestion = /\b(?:current|today|latest|active|right now|still|upcoming|recent|scheduled|any)\b/i;
-const siteCode = /\b(?:[bcd]-)?(?:[a-z]{2,3}\d{1,2})(?:-[a-z]{2,3})?\b/gi;
 const networkTarget =
 	/(?:^|[\s(])((?:AS\d{1,10})|(?:[0-9a-f]{0,4}:){2,}[0-9a-f:.]+(?:\/\d{1,3})?|(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?|(?:[a-z0-9-]+\.)+[a-z]{2,63})(?=$|[\s,;!?)]|[.:](?![a-z0-9]))/gi;
-
-export function cloudstatusMapRequested(question: string): boolean {
-	return (
-		visual.test(question) &&
-		!/\b(?:no|without|avoid|don['’]t|do not)\b[^,;.!?]*\b(?:map|plot|visualiz[es])\b/i.test(question)
-	);
-}
 
 export function cloudstatusPathRequested(question: string): boolean {
 	return (
@@ -30,22 +23,6 @@ export function cloudstatusPathRequested(question: string): boolean {
 			question,
 		)
 	);
-}
-
-function regionQuery(question: string): string {
-	const codes = [...question.matchAll(siteCode)].map(match => match[0]).filter(code => !/^as\d+$/i.test(code));
-	if (codes.length) return codes.join(" ");
-	const trimmed = (question.split(/[?.!]\s+/, 1)[0] ?? question)
-		.replace(/[?.!]+$/, "")
-		.replace(/\b(?:without|no)\s+(?:a\s+)?(?:map|image)\b/i, "")
-		.trim();
-	const trailing = /\b(?:for|in|near|around|at|across)\s+(.+?)(?:\s+(?:right now|today))?$/i.exec(trimmed)?.[1];
-	if (trailing && !/^(?:all (?:locations|regions)|the world|production|service)$/i.test(trailing)) return trailing;
-	const before =
-		/\b(?:where (?:is|are)|map|plot|list|locate|show(?: me)?)\s+(?:the\s+)?(.+?)\s+(?:(?:f5\s+)?regional edges?|(?:f5\s+)?pops?)\b/i.exec(
-			trimmed,
-		)?.[1];
-	return before && !/^(?:all|current|live|public|f5|me|the)$/i.test(before) ? before : "";
 }
 
 export interface CloudstatusIntent {
@@ -59,30 +36,14 @@ export function cloudstatusIntent(
 	override = Boolean(process.env.STATUSPAGE_URL),
 ): CloudstatusIntent | undefined {
 	const input = question.trim();
-	if (
-		!input ||
-		input.length > 480 ||
-		whatKind.test(input) ||
-		negative.test(input) ||
-		ce.test(input) ||
-		/\b(?:exploit|intrusion|scan ports|attack|bypass)\b/i.test(input) ||
-		/[;\n]/.test(input)
-	)
-		return;
+	if (outsideScope(input)) return;
 	const providers = new Set([...input.matchAll(externalProviders)].map(match => match[0].toLowerCase()));
 	const f5Named = f5.test(input);
-	const location =
-		regional.test(input) ||
-		(/^(?:where|locate|map|plot|show)\b/i.test(input) &&
-			[...input.matchAll(siteCode)].some(match =>
-				/^(?:(?:[bcd]-)?(?:dc|fr|ny|tn|sv|mb|sp|pa|dal)\d{1,2}|(?:ams|sg|sin|sel|qro|ty|os)\d{1,2})(?:-[a-z]{2,3})?$/i.test(
-					match[0],
-				),
-			));
-	if (location && providers.size === 0) {
+	if (regionalEdgeSubject(input) && providers.size === 0) {
 		const query = regionQuery(input);
-		if (cloudstatusMapRequested(input)) return { operation: "map", query };
-		if (/\b(?:outage|status|health|down|operational|degrad(?:ed|ation))\b/i.test(input) && query)
+		if (regionalEdgeMapIntent(input)) return;
+		if (/\buptime\b/i.test(input)) return { operation: "uptime", query, provider: "f5" };
+		if (/\b(?:outages?|status|health|down|operational|degrad(?:ed|ation))\b/i.test(input))
 			return { operation: "components", query, provider: "f5" };
 		return { operation: "locations", query };
 	}

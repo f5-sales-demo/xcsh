@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { F5_STATUSPAGE, StatuspageClient } from "../src/services/cloudstatus/statuspage";
 import { CloudstatusWatchStore, pollCloudstatus } from "../src/services/cloudstatus/watcher";
+import { F5_STATUSPAGE, StatuspageClient } from "../src/services/statuspage/statuspage";
 import type { FetchFn } from "../src/services/xcsh-api-client";
 
 const time = (minute: number) => Date.UTC(2026, 11, 25, 0, minute);
