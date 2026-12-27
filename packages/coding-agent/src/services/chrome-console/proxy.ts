@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
-import { consolePageLink, consoleRequest, SESSION_COOKIE } from "./routes";
+import { consolePageLink, consoleRequest, SESSION_COOKIE, surveyConsoleRequest } from "./routes";
 
 const MAX_BODY = 1024 * 1024;
 const ttlSeconds = 60 * 60;
@@ -12,6 +12,8 @@ interface ProxyOptions {
 	prefix: string;
 	token: string;
 	signal: AbortSignal;
+	readOnly?: true;
+	bootstrapReads?: true;
 	fetch?: typeof globalThis.fetch;
 }
 
@@ -64,19 +66,26 @@ async function forward(
 	}
 	const method = req.method ?? "";
 	const safeMethod = method === "GET" || method === "HEAD";
+	// The XC OpenAPI operations EvaluateAPIAccess and pbac.catalog.List
+	// read permission and catalogue data. Bind their method and complete path.
+	const target = req.url ?? "";
+	const bootstrapRead =
+		options.readOnly &&
+		options.bootstrapReads &&
+		((method === "POST" && target === `${options.prefix}/api/web/namespaces/system/evaluate-api-access`) ||
+			(method === "PUT" && target === `${options.prefix}/api/web/namespaces/system/catalogs`));
+	if (options.readOnly && !safeMethod && !bootstrapRead)
+		return refuse(res, 405, "Console survey request method refused.");
 	if (
 		(req.headers.origin !== undefined && req.headers.origin !== origin) ||
 		(!safeMethod && req.headers.origin !== origin) ||
 		(req.headers["sec-fetch-site"] !== undefined && !["same-origin", "none"].includes(req.headers["sec-fetch-site"]))
 	)
 		return refuse(res, 403, "Console request origin refused.");
-	const request = consoleRequest(
-		method,
-		req.url ?? "",
-		options.prefix,
-		req.headers.accept?.includes("text/html") ?? false,
-	);
-	if (!request) return refuse(res, 403, "Outside the active Console context.");
+	const resolveRequest = options.readOnly && !bootstrapRead ? surveyConsoleRequest : consoleRequest;
+	const request = resolveRequest(method, target, options.prefix, req.headers.accept?.includes("text/html") ?? false);
+	if (!request || (bootstrapRead && request.kind !== "api"))
+		return refuse(res, 403, "Outside the active Console context.");
 	const disconnect = new AbortController();
 	const signal = AbortSignal.any([options.signal, disconnect.signal, AbortSignal.timeout(30_000)]);
 	res.on("close", () => disconnect.abort());
@@ -91,6 +100,17 @@ async function forward(
 		const bytes = await readBody(req, signal);
 		if (!bytes) return refuse(res, 413, "Console API request exceeds the size limit.");
 		const type = req.headers["content-type"];
+		if (bootstrapRead && bytes.length) {
+			if (type?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json")
+				return refuse(res, 415, "Console startup reads require JSON.");
+			try {
+				const value: unknown = JSON.parse(Buffer.from(bytes).toString("utf8"));
+				if (!value || typeof value !== "object" || Array.isArray(value))
+					return refuse(res, 400, "Console startup reads require a JSON object.");
+			} catch {
+				return refuse(res, 400, "Console startup reads require a JSON object.");
+			}
+		}
 		if (bytes.length) {
 			if (!type) return refuse(res, 415, "Console API request body requires a content type.");
 			body = bytes;
@@ -112,7 +132,7 @@ async function forward(
 		if ([301, 302, 303, 307, 308].includes(upstream.status)) {
 			const location = upstream.headers.get("location");
 			const next = location && URL.canParse(location, url.href) ? new URL(location, url) : undefined;
-			if (!safeMethod || !next || !consolePageLink(next.href, options.upstream, options.prefix)) {
+			if (!safeMethod || !next || !consolePageLink(next.href, options.upstream, options.prefix, options.readOnly)) {
 				return refuse(res, 502, "XC Console redirect outside the active context.");
 			}
 			res.writeHead(upstream.status, {
@@ -135,6 +155,8 @@ async function forward(
 		res.setHeader("Content-Security-Policy", policy?.trim() ? [policy, isolatedPolicy] : isolatedPolicy);
 		res.setHeader("Cache-Control", "no-store");
 		res.setHeader("Content-Type", type);
+		const retryAfter = upstream.headers.get("retry-after");
+		if (options.readOnly && upstream.status === 429 && retryAfter) res.setHeader("Retry-After", retryAfter);
 		res.setHeader("X-Content-Type-Options", "nosniff");
 		res.setHeader("Referrer-Policy", "no-referrer");
 		const etag = upstream.headers.get("etag");

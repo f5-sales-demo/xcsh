@@ -9,6 +9,7 @@ export type ConsoleRoute = [
 	type: "object" | "list" | "page",
 	evidence: [direct: string | null, managed: string | null],
 	fallback: [direct: string | null, managed: string | null],
+	redirect?: [direct: string | null, managed: string | null],
 ];
 export type ApiConsoleMapping = [
 	path: string,

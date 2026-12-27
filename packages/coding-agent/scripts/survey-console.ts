@@ -1,0 +1,356 @@
+import { readFile, realpath, stat } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { type DelegatedTenant, discoverManagedTenants } from "@f5-sales-demo/xcsh-f5-core/contexts";
+import { Settings } from "../src/config/settings";
+import provenance from "../src/internal-urls/console-link-provenance.generated.json";
+import { consoleContext } from "../src/internal-urls/console-links";
+import { launchConsoleBrowser } from "../src/services/chrome-console/browser";
+import { startConsoleProxy } from "../src/services/chrome-console/proxy";
+import { HOME } from "../src/services/chrome-console/routes";
+import { visitSurveyPage } from "../src/services/chrome-console/survey-browser";
+import {
+	digest,
+	openSurvey,
+	SurveyCatalog,
+	type SurveyFixtures,
+	type SurveyIdentity,
+	type SurveyVisit,
+	surveyAttempts,
+} from "../src/services/chrome-console/survey-queue";
+import { visitSurveyResponse } from "../src/services/chrome-console/survey-response";
+import {
+	captureNextContextExecution,
+	consoleContextChangeSignal,
+	isUnchangedConsoleExecution,
+} from "../src/services/context-execution";
+import { ContextService } from "../src/services/xcsh-context";
+import { XCSH_API_TOKEN } from "../src/services/xcsh-env";
+
+const usage =
+	"bun packages/coding-agent/scripts/survey-console.ts --profile SELECTOR --tenant SLUG " +
+	"--mode direct|managed_support --catalog PATH --state-dir PRIVATE_DIRECTORY " +
+	"[--responses | --bootstrap-reads] [--fixtures PATH] [--max-routes COUNT | --route TEMPLATE]";
+
+class SurveyError extends Error {}
+
+async function privateDirectory(path: string): Promise<string> {
+	const directory = await realpath(path);
+	let parent = directory;
+	for (;;) {
+		const git = await stat(resolve(parent, ".git")).catch((error: NodeJS.ErrnoException) => {
+			if (error.code !== "ENOENT") throw error;
+			return undefined;
+		});
+		if (git) throw new SurveyError("Keep the survey directory outside Git checkouts.");
+		const next = dirname(parent);
+		if (next === parent) return directory;
+		parent = next;
+	}
+}
+
+async function resolveTenant(
+	profile: ReturnType<ContextService["selectProfile"]>,
+	tenant: string,
+	signal: AbortSignal,
+): Promise<DelegatedTenant> {
+	if (!profile.delegatedAccess) throw new SurveyError("The selected profile does not have Delegated Access.");
+	const cursors = new Set<string>();
+	const matches = new Map<string, DelegatedTenant>();
+	let cursor: string | undefined;
+	do {
+		const page = await discoverManagedTenants(profile.apiUrl, profile.apiToken, tenant, cursor, signal);
+		if (page.kind !== "available") throw new SurveyError("Unable to verify the requested managed tenant.");
+		for (const item of page.tenants) {
+			if (item.routeName === tenant) matches.set(item.tenantId, item);
+		}
+		cursor = page.next;
+		if (!cursor) break;
+		if (cursors.has(cursor)) throw new SurveyError("Managed tenant verification repeated a page cursor.");
+		cursors.add(cursor);
+	} while (cursor);
+	const match = matches.size === 1 ? matches.values().next().value : undefined;
+	if (!match) throw new SurveyError("The profile did not resolve the requested managed tenant uniquely.");
+	return match;
+}
+
+async function run() {
+	const { values } = parseArgs({
+		options: {
+			help: { type: "boolean" },
+			profile: { type: "string" },
+			tenant: { type: "string" },
+			mode: { type: "string" },
+			catalog: { type: "string" },
+			"state-dir": { type: "string" },
+			fixtures: { type: "string" },
+			responses: { type: "boolean" },
+			"bootstrap-reads": { type: "boolean" },
+			"max-routes": { type: "string" },
+			route: { type: "string" },
+		},
+	});
+	if (values.help) {
+		console.log(usage);
+		return;
+	}
+	const { profile, tenant, mode, catalog: input, "state-dir": stateDir } = values;
+	const limit = values["max-routes"];
+	const max = values.route ? 1 : limit === undefined ? Infinity : Number(limit);
+	if (
+		!profile ||
+		!tenant ||
+		!/^[a-z0-9][a-z0-9-]{0,62}$/.test(tenant) ||
+		(mode !== "direct" && mode !== "managed_support") ||
+		!input ||
+		!stateDir ||
+		(values.route && limit) ||
+		(values.responses && values["bootstrap-reads"]) ||
+		max < 1 ||
+		(max !== Infinity && !Number.isSafeInteger(max))
+	)
+		throw new SurveyError(usage);
+
+	const dir = await privateDirectory(stateDir);
+	const catalogueBytes = await readFile(input);
+	const baseline = digest(catalogueBytes);
+	if (baseline !== provenance.digests["catalog.json"])
+		throw new SurveyError("The catalogue does not match the release pinned in this xcsh checkout.");
+	const catalog = new SurveyCatalog(JSON.parse(catalogueBytes.toString("utf8")));
+	const fixtureBytes = values.fixtures ? await readFile(values.fixtures, "utf8") : "{}";
+	const fixtures = JSON.parse(fixtureBytes) as SurveyFixtures;
+	if (
+		!fixtures ||
+		Array.isArray(fixtures) ||
+		typeof fixtures !== "object" ||
+		Object.values(fixtures).some(item => typeof item?.name !== "string" || typeof item.namespace !== "string")
+	)
+		throw new SurveyError("Each fixture must provide a name and namespace.");
+
+	const controller = new AbortController();
+	const stop = () => controller.abort();
+	process.once("SIGINT", stop);
+	process.once("SIGTERM", stop);
+	let service: ContextService | undefined;
+	try {
+		await Settings.init({ cwd: dir });
+		const settings = Settings.instance;
+		service = ContextService.forSettings(settings);
+		await service.listContexts();
+		const selected = service.selectProfile(profile);
+		const origin = new URL(selected.apiUrl);
+		const officialHost = /^[a-z0-9][a-z0-9-]{0,62}\.console\.ves\.volterra\.io$/;
+		if (origin.protocol !== "https:" || !officialHost.test(origin.hostname) || `${origin.origin}/` !== origin.href)
+			throw new SurveyError("The saved profile is not an operating Console origin.");
+		if (mode === "direct" && origin.hostname !== `${tenant}.console.ves.volterra.io`)
+			throw new SurveyError("The saved operating profile does not match the requested tenant.");
+		const managed = mode === "managed_support" ? await resolveTenant(selected, tenant, controller.signal) : undefined;
+		const scope = managed ? { kind: "managed" as const, ...managed } : { kind: "operating" as const };
+		const verified = await service.prepareTenantContext({ name: selected.name }, scope, dir, origin.origin);
+		controller.signal.throwIfAborted();
+		verified.commit();
+		service.stopRevalidation();
+		const execution = captureNextContextExecution(settings);
+		const context = consoleContext(execution);
+		const token = execution.environment[XCSH_API_TOKEN];
+		if (!context || !token || context.mode !== mode || !isUnchangedConsoleExecution(settings, execution))
+			throw new SurveyError("The selected Console context changed before the survey.");
+		const signal = AbortSignal.any([controller.signal, consoleContextChangeSignal(settings)]);
+		const assertCurrent = () => {
+			signal.throwIfAborted();
+			if (!isUnchangedConsoleExecution(settings, execution)) {
+				controller.abort();
+				throw new SurveyError("The selected Console context changed during the survey.");
+			}
+		};
+		const root = new URL(context.base);
+		const prefix = root.pathname === "/" ? "" : root.pathname;
+		const identity: SurveyIdentity = {
+			mode,
+			target: `${context.base}:${managed?.tenantId ?? selected.name}`,
+			baseline,
+			fixtureRevision: digest(JSON.stringify([context.namespace, fixtureBytes])),
+			...(values.responses ? { responseAudit: true as const } : {}),
+			...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
+		};
+		const survey = await openSurvey(dir, identity, catalog);
+		try {
+			const selectedJob: SurveyVisit | undefined = values.route
+				? survey.state.jobs.find(job => job.template === values.route)
+				: undefined;
+			if (values.route && !selectedJob) throw new SurveyError("The route is not in this survey queue.");
+			if (!selectedJob && !survey.next()) {
+				console.log(
+					JSON.stringify({
+						mode,
+						pending: 0,
+						discoveryComplete: Boolean(survey.state.discoveryComplete),
+						outcomes: counts(survey.state.results),
+					}),
+				);
+				return;
+			}
+			const proxy = await startConsoleProxy({
+				upstream: root.origin,
+				prefix,
+				token,
+				signal,
+				readOnly: true,
+				...(values["bootstrap-reads"] ? { bootstrapReads: true as const } : {}),
+			});
+			try {
+				if (values.responses) {
+					let completed = 0;
+					while (completed < max) {
+						const job = selectedJob || survey.next();
+						if (!job) break;
+						assertCurrent();
+						const retryAt = survey.state.results[job.template]?.retryAt;
+						if (retryAt && retryAt > Date.now())
+							throw new SurveyError("The saved rate-limit retry window has not ended.");
+						const path = job.path ?? catalog.plan(job, context.namespace, fixtures)?.path;
+						if (!path) {
+							await survey.record(job.template, { outcome: "fixture-unavailable" });
+						} else {
+							const receipt = await surveyAttempts(async attempt => {
+								assertCurrent();
+								const visit = await visitSurveyResponse({
+									proxy,
+									path,
+									prefix,
+									upstream: root.origin,
+									catalog,
+									signal,
+								});
+								assertCurrent();
+								await survey.trace({ mode, template: job.template, phase: "responses", attempt, ...visit });
+								return visit;
+							}, signal);
+							await survey.record(job.template, receipt.result, receipt.discovered);
+							if (receipt.result.outcome === "rate-limited")
+								throw new SurveyError(
+									"The rate-limit retry budget was exhausted. Resume after the service permits reads.",
+								);
+							await delay(225, undefined, { signal });
+						}
+						completed++;
+					}
+					console.log(
+						JSON.stringify({
+							mode,
+							completed,
+							pending: survey.state.jobs.length - Object.keys(survey.state.results).length,
+							outcomes: counts(survey.state.results),
+						}),
+					);
+					return;
+				}
+				const browser = await launchConsoleBrowser({ proxy, signal, onClosed: stop });
+				try {
+					let completed = 0;
+					while (completed < max) {
+						const job = selectedJob || survey.next();
+						if (!job) break;
+						assertCurrent();
+						const retryAt = survey.state.results[job.template]?.retryAt;
+						if (retryAt && retryAt > Date.now())
+							throw new SurveyError("The saved rate-limit retry window has not ended.");
+						const target = catalog.plan(job, context.namespace, fixtures);
+						if (!target) {
+							await survey.record(job.template, { outcome: "fixture-unavailable" }, [], job.scan);
+							completed++;
+							continue;
+						}
+						const visit = async (phase: "initial" | "replay" | "discovery") => {
+							if (phase === "replay")
+								await browser.page.goto("about:blank", { waitUntil: "domcontentloaded", signal });
+							return surveyAttempts(async attempt => {
+								assertCurrent();
+								const receipt = await visitSurveyPage({
+									...target,
+									page: browser.page,
+									origin: proxy.origin,
+									prefix,
+									template: job.template,
+									catalog,
+									expected: catalog.labels(job.template, mode),
+									signal,
+									discover: phase !== "replay",
+								});
+								assertCurrent();
+								await survey.trace({ mode, template: job.template, phase, attempt, ...receipt });
+								return receipt;
+							}, signal);
+						};
+						const first = await visit(job.scan ? "discovery" : "initial");
+						const baselineStatus = catalog.routes.get(job.template)?.evidence?.[mode]?.status;
+						if (
+							!job.scan &&
+							baselineStatus !== first.result.outcome &&
+							["page-rendered", "subject-verified", "redirect"].includes(first.result.outcome)
+						) {
+							const replay = await visit("replay");
+							first.result.replay =
+								replay.result.outcome === "redirect" && first.result.landing !== replay.result.landing
+									? "inconclusive"
+									: replay.result.outcome;
+						}
+						await survey.record(job.template, first.result, first.discovered, job.scan);
+						completed++;
+						if (!job.scan && job.template === HOME && first.result.outcome !== "page-rendered") {
+							console.log(
+								JSON.stringify({
+									mode,
+									completed,
+									home: first.result.outcome,
+									outcomes: counts(survey.state.results),
+								}),
+							);
+							throw new SurveyError(
+								"Console Home could not be verified. Inspect the private trace before continuing.",
+							);
+						}
+						if (first.result.outcome === "rate-limited")
+							throw new SurveyError(
+								"The rate-limit retry budget was exhausted. Resume after the service permits reads.",
+							);
+						await delay(225, undefined, { signal });
+					}
+					console.log(
+						JSON.stringify({
+							mode,
+							completed,
+							pending: survey.state.jobs.length - Object.keys(survey.state.results).length,
+							discoveryComplete: Boolean(survey.state.discoveryComplete),
+							outcomes: counts(survey.state.results),
+						}),
+					);
+				} finally {
+					await browser.close();
+				}
+			} finally {
+				proxy.close();
+			}
+		} finally {
+			await survey.close();
+		}
+	} finally {
+		service?.stopRevalidation();
+		process.off("SIGINT", stop);
+		process.off("SIGTERM", stop);
+	}
+}
+
+function counts(results: Record<string, { outcome: string }>) {
+	const totals: Record<string, number> = {};
+	for (const { outcome } of Object.values(results)) totals[outcome] = (totals[outcome] ?? 0) + 1;
+	return totals;
+}
+
+await run().catch(error => {
+	console.error(
+		error instanceof SurveyError ? error.message : "Console survey stopped. Check the private inputs and trace.",
+	);
+	process.exitCode = 1;
+});

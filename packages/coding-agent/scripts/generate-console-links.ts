@@ -20,13 +20,13 @@ import { projectConsoleInventory } from "./project-console-inventory";
 import { projectConsoleInventoryNavigation } from "./project-console-inventory-navigation";
 import { sanitizePublicIpv4Examples, sanitizeTenantHosts } from "./sanitize-generated-content";
 
-const revision = "2e1e17907df2644d21cc9543cf1f8b8698a0c689";
-const release = "catalog-v1.1.0";
+const revision = "a6a2f832ee1a4ad5b0b6b7b6c75aa6df333a0b87";
+const release = "catalog-v1.2.0";
 const digests = {
-	"manifest.json": "a4cf1136e058bd5ae8db3d804d4793dc0457fdad8e75f586f06df38a9d119a3f",
-	"catalog.json": "fca9712456e3a3272b382b168919c6e71776aa66b181c7cbecf823623334a12e",
+	"manifest.json": "cc609243bf6b2b6e9505ddd106349997e6c91811dc9ae4f58aa2fe283a0fbd4a",
+	"catalog.json": "ea1744d741510ec6588867439735b09d8da1cca116d21c02c3a1b17e48daa8e1",
 	"catalog.schema.json": "4ee6bdc784c5da7faac204805fbfda62a05c35ed63e1b9d37542cda1aeb49845",
-	"workspaces.md": "d6d2a5c501d81652d5ec35e7973868bdaf954ce6eeb78f856f0992cbd380fa80",
+	"workspaces.md": "ee8913176f326624cdefffff66416433a8904bdcccefb2c222c225a2e2db714d",
 };
 const modes = ["direct", "managed_support"] as const;
 const directory = process.env.XCSH_CONSOLE_RELEASE_DIR;
@@ -171,7 +171,25 @@ const projection: ConsoleRoute[] = catalog.routes.map(route => {
 		const target = byId.get(candidates[0]!);
 		return target && !target.object_view && target.page_types.includes("list") ? target.id : null;
 	});
-	return [
+	const redirects: [string | null, string | null] = [null, null];
+	for (const [index, mode] of modes.entries()) {
+		if (route.object_view || route.evidence[mode].status !== "redirect") continue;
+		const destinations = new Set(
+			catalog.relationships
+				.filter(edge => edge.type === "redirect" && edge.mode === mode && edge.from === route.id)
+				.map(edge => edge.to),
+		);
+		if (destinations.size !== 1) continue;
+		const destination = byId.get([...destinations][0]!);
+		if (
+			destination &&
+			!destination.object_view &&
+			destination.template !== "/web/page_not_found" &&
+			destination.evidence[mode].status === "page-rendered"
+		)
+			redirects[index] = destination.id;
+	}
+	const entry: ConsoleRoute = [
 		route.id,
 		route.template,
 		route.workspace,
@@ -181,6 +199,8 @@ const projection: ConsoleRoute[] = catalog.routes.map(route => {
 		[evidence[0] ?? null, evidence[1] ?? null],
 		[fallbacks[0] ?? null, fallbacks[1] ?? null],
 	];
+	if (redirects.some(Boolean)) entry[8] = redirects;
+	return entry;
 });
 
 const operations = new Map<string, Set<string>>();
@@ -304,7 +324,7 @@ for (const form of catalog.forms) {
 			(section.fields ?? []).map(value => field(value, section.label)),
 		),
 	].filter(row => typeof row.name === "string");
-	facts["forms:" + form.kind] = { collection: "forms", fields };
+	facts[`forms:${form.kind}`] = { collection: "forms", fields };
 	extra.push([
 		"forms",
 		form.kind,
@@ -318,8 +338,8 @@ for (const form of catalog.forms) {
 for (const binding of catalog.bindings) {
 	for (const [section, fields] of Object.entries(binding.definition.sections)) {
 		for (const [field, type] of Object.entries(fields)) {
-			const id = binding.resource_id + ":" + field;
-			facts["api-fields:" + id] = { collection: "api-fields", resource: binding.resource_id, section, type };
+			const id = `${binding.resource_id}:${field}`;
+			facts[`api-fields:${id}`] = { collection: "api-fields", resource: binding.resource_id, section, type };
 			extra.push([
 				"api-fields",
 				id,
@@ -334,7 +354,7 @@ for (const binding of catalog.bindings) {
 }
 for (const entry of catalog.workflows) {
 	const resource = resources.get(entry.resource_ids[0] ?? "");
-	facts["workflows:" + entry.id] = {
+	facts[`workflows:${entry.id}`] = {
 		collection: "workflows",
 		operation: entry.operation,
 		confidence: entry.confidence,
