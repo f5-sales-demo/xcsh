@@ -41,7 +41,7 @@ class SemanticDevelopmentTests(unittest.TestCase):
     def test_complete_context_read_counts(self) -> None:
         """Verify the named fail-closed audit boundary."""
         uri = (
-            "xcsh://terraform-documentation/documentation/resources/fixture/properties/"
+            "xcsh://docs/terraform/documentation/resources/fixture/properties/"
             "index.md?view=context#schema-name"
         )
         event = self.event(
@@ -88,7 +88,7 @@ class SemanticDevelopmentTests(unittest.TestCase):
     def test_oversized_and_failed_reads_never_count(self) -> None:
         """Verify the named fail-closed audit boundary."""
         uri = (
-            "xcsh://terraform-documentation/documentation/resources/fixture/properties/"
+            "xcsh://docs/terraform/documentation/resources/fixture/properties/"
             "index.md?view=context#schema-name"
         )
         event = self.event(
@@ -133,7 +133,7 @@ class SemanticDevelopmentTests(unittest.TestCase):
     def test_complete_status_requires_matching_uri_and_nonempty_content(self) -> None:
         """A status label alone cannot establish a completed leaf read."""
         uri = (
-            "xcsh://terraform-documentation/documentation/resources/fixture/properties/"
+            "xcsh://docs/terraform/documentation/resources/fixture/properties/"
             "index.md?view=context#schema-name"
         )
         for response in [
@@ -192,7 +192,7 @@ class SemanticDevelopmentTests(unittest.TestCase):
             audit_commands([event], ["bun", "helper.ts", "config.json"])["passed"]
         )
         uri = (
-            "xcsh://terraform-documentation/documentation/resources/fixture/index.md"
+            "xcsh://docs/terraform/documentation/resources/fixture/index.md"
             "?other=value#schema-name"
         )
         event = self.event(
@@ -235,7 +235,7 @@ class SemanticDevelopmentTests(unittest.TestCase):
             ("search", "name & namespace"),
             (
                 "discover",
-                "xcsh://terraform-documentation/?search=name&provider_type=resources",
+                "xcsh://docs/terraform/?search=name&provider_type=resources",
             ),
         ]:
             event = self.event(

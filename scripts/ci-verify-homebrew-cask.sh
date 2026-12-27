@@ -131,15 +131,15 @@ assert [entry["event"] for entry in trace] == expected_events, trace
 assert trace[0].get("category") == "dns-dns-zone-clone-from-dns-domain", trace[0]
 assert trace[0].get("outcome") == "rank-1", trace[0]
 expected_resources = [
-    "xcsh://documentation/?search=configure%20web%20application%20firewall&source=docs-cloud-f5-com&limit=1",
-    "xcsh://documentation/docs-cloud-f5-com/web-app-and-api-protection/how-to/app-security/application-firewall/index.md",
-    "xcsh://documentation/?search=what%20is%20client%20side%20defense&source=www-f5-com&limit=1",
-    "xcsh://documentation/www-f5-com/products/distributed-cloud-services/client-side-defense/index.md",
-    "xcsh://documentation/?search=set%20up%20DNS%20load%20balancer&source=docs-cloud-f5-com&limit=1",
-    "xcsh://documentation/docs-cloud-f5-com/dns-management/how-to/configure-dns-load-balancer/index.md",
-    "xcsh://documentation/docs-cloud-f5-com/dns-management/how-to/configure-dns-load-balancer/index.md",
-    "xcsh://documentation/?search=zzzxxyyqqqv",
-    "xcsh://documentation/docs-cloud-f5-com/administration/assets/9b018ba3f71b1f3a7068267cb30fefe9362cfa13e8fd90e1f14e6c67fbfe480c.svg",
+    "xcsh://docs/f5/?search=configure%20web%20application%20firewall&source=docs-cloud-f5-com&limit=1",
+    "xcsh://docs/f5/docs-cloud-f5-com/web-app-and-api-protection/how-to/app-security/application-firewall/index.md",
+    "xcsh://docs/f5/?search=what%20is%20client%20side%20defense&source=www-f5-com&limit=1",
+    "xcsh://docs/f5/www-f5-com/products/distributed-cloud-services/client-side-defense/index.md",
+    "xcsh://docs/f5/?search=set%20up%20DNS%20load%20balancer&source=docs-cloud-f5-com&limit=1",
+    "xcsh://docs/f5/docs-cloud-f5-com/dns-management/how-to/configure-dns-load-balancer/index.md",
+    "xcsh://docs/f5/docs-cloud-f5-com/dns-management/how-to/configure-dns-load-balancer/index.md",
+    "xcsh://docs/f5/?search=zzzxxyyqqqv",
+    "xcsh://docs/f5/docs-cloud-f5-com/administration/assets/9b018ba3f71b1f3a7068267cb30fefe9362cfa13e8fd90e1f14e6c67fbfe480c.svg",
 ]
 assert [entry["resource"] for entry in trace if "resource" in entry] == expected_resources, trace
 for entry in trace[1:3]:

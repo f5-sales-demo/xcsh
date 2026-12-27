@@ -4,7 +4,7 @@ import type { InternalUrl } from "../../../src/internal-urls/types";
 if (!assets) throw new Error("Generate the Terraform documentation index before running this benchmark.");
 const repo = new TerraformDocumentationRepository(assets, process.argv[2] ?? "/tmp/4682-cache");
 const read = (url: string) =>
-	repo.resolve(Object.assign(new URL(url), { rawHost: "terraform-documentation" }) as InternalUrl);
+	repo.resolve(Object.assign(new URL(url), { rawHost: "docs" }) as InternalUrl);
 const cases = [
 	["Which resource field sets the maximum duration permitted for Namespace creation?", "create"],
 	["Which field sets the maximum duration permitted for Resource destruction in xcsh_namespace?", "delete"],
@@ -22,7 +22,7 @@ const cases = [
 ];
 const results = [];
 for (const [prompt, expected] of cases) {
-	const response = await read("xcsh://terraform-documentation/?search=" + encodeURIComponent(prompt!));
+	const response = await read("xcsh://docs/terraform/?search=" + encodeURIComponent(prompt!));
 	const destinations = [...response.content.matchAll(/^Read: (\S+)/gm)].map(m => m[1]!);
 	const leaf = response.content.includes("Selected leaf;");
 	const passed = expected === "choices" ? !leaf : leaf && destinations[0]?.endsWith(`#schema-timeouts--${expected}`);

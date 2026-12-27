@@ -39,7 +39,7 @@ for (const r of ranking.results) {
 	for (let n = 0; n < 5; n++) {
 		const start = performance.now();
 		selected = selectPropertyDestination(c.prompt, candidates, alternatives);
-		const uri = (row: RankedProperty) => `xcsh://terraform-documentation/${row.path}?view=context#${row.anchor}`;
+		const uri = (row: RankedProperty) => `xcsh://docs/terraform/${row.path}?view=context#${row.anchor}`;
 		response = boundedTerraformResponse(
 			`Provider: ${pin.provider_version}\nCommit: ${pin.source_commit}\nSelection: ${selected.kind}\nReason: ${selected.reason}`,
 			selected.destinations.map(row => `Read: ${uri(row)}\n${row.description}`),
@@ -55,13 +55,13 @@ for (const r of ranking.results) {
 			response +=
 				"\n" +
 				(Buffer.byteLength(full) > 16384
-					? `Oversized section; full read: xcsh://terraform-documentation/${row.path}?view=full#${row.anchor}`
+					? `Oversized section; full read: xcsh://docs/terraform/${row.path}?view=full#${row.anchor}`
 					: full);
 		}
 		times.push(performance.now() - start + (r.times_ms?.[n] ?? 0));
 	}
 	const decision = selectPropertyDestination(c.prompt, candidates, alternatives);
-	const destinations = decision.destinations.map(row => `xcsh://terraform-documentation/${row.path}#${row.anchor}`);
+	const destinations = decision.destinations.map(row => `xcsh://docs/terraform/${row.path}#${row.anchor}`);
 	results.push({
 		id: r.id,
 		kind: c.kind,

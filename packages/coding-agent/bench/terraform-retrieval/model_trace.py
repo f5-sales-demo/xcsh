@@ -103,7 +103,7 @@ def successful_read_paths(messages: list[dict[str, Any]]) -> list[str]:
         ):
             path = call.get("arguments", {}).get("path", "")
             if isinstance(path, str) and re.match(
-                r"^xcsh://terraform-documentation(?:[/?#]|$)", path, re.IGNORECASE
+                r"^xcsh://docs/terraform(?:[/?#]|$)", path, re.IGNORECASE
             ):
                 text = "\n".join(
                     part.get("text", "")
@@ -194,15 +194,15 @@ def validate_model_subset_identity(
 def valid_drafting_read(uri: str) -> bool:
     """Require a document destination and exact, nonempty property anchor."""
     if not re.fullmatch(
-        r"xcsh://terraform-documentation/documentation/[A-Za-z0-9_./-]+\.md#[A-Za-z0-9_.-]+",
+        r"xcsh://docs/terraform/documentation/[A-Za-z0-9_./-]+\.md#[A-Za-z0-9_.-]+",
         uri,
     ):
         return False
     parsed = urlsplit(uri)
     return (
         parsed.scheme == "xcsh"
-        and parsed.netloc == "terraform-documentation"
-        and parsed.path.startswith("/documentation/")
+        and parsed.netloc == "docs"
+        and parsed.path.startswith("/terraform/documentation/")
         and parsed.path.endswith(".md")
         and ".." not in parsed.path.split("/")
         and bool(parsed.fragment.strip())
@@ -308,7 +308,7 @@ def terraform_tool_response_budget(messages: list[dict[str, Any]]) -> dict[str, 
                     part.get("name") == "read"
                     and isinstance(uri, str)
                     and re.match(
-                        r"^xcsh://terraform-documentation(?:[/?#]|$)",
+                        r"^xcsh://docs/terraform(?:[/?#]|$)",
                         uri,
                         re.IGNORECASE,
                     )
@@ -363,7 +363,7 @@ def terraform_tool_response_budget(messages: list[dict[str, Any]]) -> dict[str, 
         view = parse_qs(urlsplit(uri).query).get("view", ["full"])[0]
         budget = (
             4096
-            if urlsplit(uri).path in ("", "/") or view == "hint"
+            if urlsplit(uri).path in ("/terraform", "/terraform/") or view == "hint"
             else 16384
             if view == "context"
             else None

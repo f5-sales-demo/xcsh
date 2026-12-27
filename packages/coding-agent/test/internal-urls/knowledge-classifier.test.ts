@@ -90,7 +90,7 @@ describe("deterministic knowledge classifier", () => {
 	});
 
 	it("preserves the marketing source on exact documentation URIs", () => {
-		const uri = "xcsh://documentation/www-f5-com/products/distributed-cloud-services/client-side-defense/index.md";
+		const uri = "xcsh://docs/f5/www-f5-com/products/distributed-cloud-services/client-side-defense/index.md";
 		expect(classifyKnowledgeRequest(`Read ${uri}`, { toolsEnabled: true, resources })).toMatchObject({
 			route: "direct-uri",
 			directUri: uri,
@@ -99,7 +99,7 @@ describe("deterministic knowledge classifier", () => {
 	});
 
 	it("preserves numeric community topic identity on exact reads", () => {
-		const uri = "xcsh://documentation/community-f5-com/t/65170/index.md";
+		const uri = "xcsh://docs/f5/community-f5-com/t/65170/index.md";
 		expect(classifyKnowledgeRequest(`Read ${uri}`, { toolsEnabled: true, resources })).toMatchObject({
 			route: "direct-uri",
 			directUri: uri,

@@ -64,6 +64,73 @@ export interface LoadPageOptions {
 	signal?: AbortSignal;
 }
 
+type BoundedResponse = Pick<Response, "ok" | "redirected" | "url" | "status" | "body"> & {
+	headers: Pick<Headers, "get">;
+};
+export type BoundedPageFetch = (url: string, init: RequestInit) => Promise<BoundedResponse>;
+
+export interface BoundedPageOptions {
+	maxBytes: number;
+	signal: AbortSignal;
+	headers?: Record<string, string>;
+	fetch?: BoundedPageFetch;
+}
+
+export interface BoundedPageResult extends LoadPageResult {
+	bytes: number;
+	validator?: { etag?: string; modified?: string };
+	failure?: "redirect" | "size limit";
+}
+
+/** One web fetch with a hard byte limit and no automatic requests to redirect targets. */
+export async function loadBoundedPage(url: string, options: BoundedPageOptions): Promise<BoundedPageResult> {
+	const { maxBytes, signal, headers, fetch = globalThis.fetch } = options;
+	signal.throwIfAborted();
+	const response = await fetch(url, {
+		signal,
+		redirect: "manual",
+		headers: { "User-Agent": USER_AGENTS[0], "Accept-Encoding": "identity", ...headers },
+	});
+	const result = {
+		content: "",
+		contentType: response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "",
+		finalUrl: response.url || url,
+		status: response.status,
+		ok: false,
+		bytes: 0,
+		validator: {
+			etag: response.headers.get("etag") ?? undefined,
+			modified: response.headers.get("last-modified") ?? undefined,
+		},
+	};
+	const redirected =
+		response.redirected ||
+		result.finalUrl !== url ||
+		(response.status >= 300 && response.status < 400 && response.status !== 304);
+	if (!response.ok || redirected || Number(response.headers.get("content-length")) > maxBytes) {
+		await response.body?.cancel();
+		return { ...result, failure: redirected ? "redirect" : response.ok ? "size limit" : undefined };
+	}
+	const reader = response.body?.getReader();
+	if (!reader) return result;
+	const decoder = new TextDecoder();
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			signal.throwIfAborted();
+			if (done) break;
+			result.bytes += value.byteLength;
+			if (result.bytes > maxBytes) return { ...result, content: "", failure: "size limit" };
+			result.content += decoder.decode(value, { stream: true });
+		}
+		result.content += decoder.decode();
+		return { ...result, ok: true };
+	} finally {
+		await reader.cancel().catch(() => {});
+		reader.releaseLock();
+	}
+}
+
 export interface LoadPageResult {
 	content: string;
 	contentType: string;

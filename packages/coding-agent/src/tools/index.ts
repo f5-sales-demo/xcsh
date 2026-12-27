@@ -64,6 +64,7 @@ import { XcshBlindfoldTool } from "./xcsh-blindfold";
 import { XcshCloudstatusTool } from "./xcsh-cloudstatus";
 import { XcshConsoleTool } from "./xcsh-console";
 import { XcshContextTool } from "./xcsh-context";
+import { XcshDocsTool } from "./xcsh-docs";
 import { XcshIamTool } from "./xcsh-iam";
 import { XcshSupportTool } from "./xcsh-support";
 import { XcshTenantOverviewTool } from "./xcsh-tenant-overview";
@@ -310,6 +311,7 @@ export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	xcsh_api: s => new XcshApiTool(s, undefined, true),
 	xcsh_iam: s => new XcshIamTool(s),
 	xcsh_console: s => new XcshConsoleTool(s),
+	xcsh_docs: s => new XcshDocsTool(s),
 	xcsh_support: s => new XcshSupportTool(s),
 	domain_challenge_pending: s => new DomainChallengePendingTool(s),
 	xcsh_cloudstatus: s => new XcshCloudstatusTool(s),

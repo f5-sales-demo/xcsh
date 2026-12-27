@@ -347,18 +347,20 @@ describe("InteractiveMode welcome banner status checks", () => {
 		const originalToken = process.env.XCSH_API_TOKEN;
 		process.env.XCSH_API_URL = "https://fixture.example.test";
 		process.env.XCSH_API_TOKEN = "synthetic-credential";
-		const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json([], { status: httpStatus }));
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json([], { status: httpStatus }));
+		const validateToken = vi.spyOn(service, "validateToken");
 		const inputReady = Promise.withResolvers<void>();
 		try {
 			const validation = validateInteractiveStartupContext(service, inputReady.promise, () => false);
 			await mode.init(StartupContextGuidance.create(service, {}));
 			mode.watchStartupContextValidation(validation);
-			expect(request).not.toHaveBeenCalled();
+			expect(validateToken).not.toHaveBeenCalled();
 			expect(mode.editor.focused).toBe(true);
 			expect(render()).toContain("Optional F5 XC setup · /context");
 			expect(render()).not.toContain("/context wizard");
 			inputReady.resolve();
 			await validation;
+			expect(validateToken).toHaveBeenCalledTimes(1);
 			const view = render();
 			expect(view.includes("The tenant rejected XCSH_API_TOKEN")).toBe(httpStatus === 401);
 			expect(view).toContain("Optional F5 XC setup · /context");
