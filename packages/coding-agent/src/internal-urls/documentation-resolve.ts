@@ -171,7 +171,7 @@ function validateQuery(url: InternalUrl): {
 }
 
 function parseResourcePath(url: InternalUrl): readonly string[] {
-	const raw = url.rawPathname ?? url.pathname;
+	const raw = (url.rawPathname ?? url.pathname).slice("/f5".length);
 	if (/%(?:2f|5c|2e)/i.test(raw) || raw.includes("\\")) {
 		throw new Error("Encoded separators, traversal, and backslashes are not allowed in documentation paths");
 	}
@@ -207,7 +207,7 @@ function inventory(repository: DocumentationRepository): string {
 		"Sources:",
 		...DOCUMENTATION_SOURCES.map(source => `- \`${source}\``),
 		"",
-		"Search with `xcsh://documentation/?search=<query>&source=<optional-source>&product=<slug>&content_type=<type>&task_type=<type>&language=<tag>&lifecycle=<state>&limit=<1-10>`.",
+		"Search with `xcsh://docs/f5/?search=<query>&source=<optional-source>&product=<slug>&content_type=<type>&task_type=<type>&language=<tag>&lifecycle=<state>&limit=<1-10>`.",
 	].join("\n");
 }
 
@@ -225,7 +225,7 @@ function renderSearch(
 	];
 	for (const result of results) {
 		const snippet = result.snippet.replace(/\s+/g, " ").trim().slice(0, MAX_SNIPPET_CHARS);
-		const followUp = `xcsh://documentation/${result.source}/${result.stablePath}/index.md${result.anchor ? `#${result.anchor}` : ""}`;
+		const followUp = `xcsh://docs/f5/${result.source}/${result.stablePath}/index.md${result.anchor ? `#${result.anchor}` : ""}`;
 		lines.push(
 			`## ${result.title}`,
 			`- Source: \`${result.source}\``,
@@ -257,7 +257,7 @@ function renderSearch(
 				"Related documents:",
 				...(result.relatedDocuments ?? []).map(
 					related =>
-						`- ${related.relation}: [${related.title}](xcsh://documentation/${related.source}/${related.stablePath}/index.md)`,
+						`- ${related.relation}: [${related.title}](xcsh://docs/f5/${related.source}/${related.stablePath}/index.md)`,
 				),
 				"",
 			);
@@ -275,10 +275,10 @@ export function createDocumentationResolver(repository: DocumentationRepository)
 			if (query.search) {
 				if (segments.length !== 0) throw new Error("Documentation search is available only at the root");
 				const results = await repository.search(query.search, query.source, query.limit, query.filters);
-				return textResource(url, renderSearch(repository, query.search, results), "xcsh://documentation/");
+				return textResource(url, renderSearch(repository, query.search, results), "xcsh://docs/f5/");
 			}
 			if (segments.length === 0) {
-				return textResource(url, inventory(repository), "xcsh://documentation/");
+				return textResource(url, inventory(repository), "xcsh://docs/f5/");
 			}
 			const [sourceValue, ...rest] = segments;
 			if (!SOURCE_SET.has(sourceValue ?? "")) throw new Error(`Unknown documentation source: ${sourceValue ?? ""}`);
@@ -300,7 +300,7 @@ export function createDocumentationResolver(repository: DocumentationRepository)
 				return textResource(
 					url,
 					`${citationLine(publicCitationForInternalUri(url.href) ?? { readUri: url.href, reason: "missing-public-mapping" })}\n\n${warning}${document.markdown}`,
-					`xcsh://documentation/${source}/${stablePath}/index.md${anchor ? `#${anchor}` : ""}`,
+					`xcsh://docs/f5/${source}/${stablePath}/index.md${anchor ? `#${anchor}` : ""}`,
 				);
 			}
 			const assetsIndex = rest.length - 2;
@@ -313,7 +313,7 @@ export function createDocumentationResolver(repository: DocumentationRepository)
 					return textResource(
 						url,
 						`# Source image\n\nThe verified source page contains this image: ${asset.publicUrl}\n\nMedia bytes are not bundled.`,
-						`xcsh://documentation/${source}/${stablePath}/assets/${filename}`,
+						`xcsh://docs/f5/${source}/${stablePath}/assets/${filename}`,
 					);
 				}
 				return {
@@ -322,7 +322,7 @@ export function createDocumentationResolver(repository: DocumentationRepository)
 					contentType: asset.mimeType,
 					encoding: "base64",
 					size: Buffer.from(asset.data, "base64").byteLength,
-					sourcePath: `xcsh://documentation/${source}/${stablePath}/assets/${filename}`,
+					sourcePath: `xcsh://docs/f5/${source}/${stablePath}/assets/${filename}`,
 				};
 			}
 			throw new Error("Unknown documentation path or non-manifest file");

@@ -7,7 +7,7 @@ describe("Terraform turn activation", () => {
 		"Generate HCL",
 		"edit main.tf",
 		"terraform init -upgrade",
-		"Read xcsh://terraform-documentation/",
+		"Read xcsh://docs/terraform/",
 	])("activates explicit requests: %s", text => {
 		expect(classifyTerraformPreflight(text, false)).toBe(true);
 	});

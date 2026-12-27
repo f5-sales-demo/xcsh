@@ -1388,9 +1388,23 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails> {
 			throw new ToolError("Cannot combine query extraction with offset/limit");
 		}
 
-		if (scheme === "xcsh" && parsed.hostname === "terraform-documentation") {
+		if (
+			scheme === "xcsh" &&
+			parsed.hostname === "docs" &&
+			/^\/terraform\/release(?:\/|$)/.test(parsed.pathname) &&
+			!this.session.settings.get("fetch.enabled")
+		)
+			throw new ToolError("Release documentation requires fetch.enabled");
+
+		if (
+			scheme === "xcsh" &&
+			parsed.hostname === "docs" &&
+			/^\/terraform(?:\/|$)/.test(parsed.pathname) &&
+			!/^\/terraform\/release(?:\/|$)/.test(parsed.pathname)
+		) {
 			const bounded =
-				["", "/"].includes(parsed.pathname) || ["hint", "context"].includes(parsed.searchParams.get("view") ?? "");
+				["/terraform", "/terraform/"].includes(parsed.pathname) ||
+				["hint", "context"].includes(parsed.searchParams.get("view") ?? "");
 			if (bounded) {
 				if (offset !== undefined || limit !== undefined)
 					throw new ToolError("Terraform bounded views use URI continuation parameters");

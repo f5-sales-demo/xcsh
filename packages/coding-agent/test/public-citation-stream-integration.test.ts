@@ -38,7 +38,7 @@ test("session stream with a split internal citation emits only the verified publ
 	try {
 		auth.setRuntimeApiKey("anthropic", "test-key");
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
-		const source = "See xcsh://documentation/community-f5-com/t/65170/index.md";
+		const source = "See xcsh://docs/f5/community-f5-com/t/65170/index.md";
 		const agent = new Agent({
 			getApiKey: () => "test-key",
 			initialState: { model, systemPrompt: "Test", tools: [] },
@@ -48,7 +48,7 @@ test("session stream with a split internal citation emits only the verified publ
 					stream.push({ type: "start", partial: assistant("") });
 					stream.push({ type: "text_start", contentIndex: 0, phase: "final_answer", partial: assistant("") });
 					let soFar = "";
-					for (const delta of ["See xc", "sh://documentation/community-f5-com/t/65170/", "index.md"]) {
+					for (const delta of ["See xc", "sh://docs/f5/community-f5-com/t/65170/", "index.md"]) {
 						soFar += delta;
 						stream.push({ type: "text_delta", contentIndex: 0, delta, partial: assistant(soFar) });
 					}

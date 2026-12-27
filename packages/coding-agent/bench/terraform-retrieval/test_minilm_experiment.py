@@ -19,7 +19,7 @@ class MiniLMInputTests(unittest.TestCase):
             model = root / "model"
             model.mkdir()
             (model / "weights").write_bytes(b"synthetic weights")
-            uri = "xcsh://terraform-documentation/documentation/resources/example/index.md#schema-name"
+            uri = "xcsh://docs/terraform/documentation/resources/example/index.md#schema-name"
             case = {
                 "prompt": "Terraform example name",
                 "kind": "answerable",

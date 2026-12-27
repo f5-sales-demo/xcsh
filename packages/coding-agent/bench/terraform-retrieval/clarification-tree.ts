@@ -27,7 +27,7 @@ interface AuthoredTree {
 export function normalizeClarificationTree(tree: FrozenClarificationTree | AuthoredTree): FrozenClarificationTree {
 	if ("root" in tree) return tree;
 	const request = (r: AuthoredRequest) => {
-		const url = new URL("xcsh://terraform-documentation/");
+		const url = new URL("xcsh://docs/terraform/");
 		url.searchParams.set("search", r.query);
 		for (const [key, value] of Object.entries(r.caller_filters)) url.searchParams.set(key, value);
 		return url.href;
@@ -49,7 +49,7 @@ const requestIdentity = (value: string) => {
 };
 const exactDestination = (value: string) => {
 	const uri = new URL(value);
-	if (uri.protocol !== "xcsh:" || uri.host !== "terraform-documentation")
+	if (uri.protocol !== "xcsh:" || uri.host !== "docs" || !uri.pathname.startsWith("/terraform/documentation/"))
 		throw new Error("Invalid frozen Terraform destination");
 	uri.search = "";
 	return uri.href;
@@ -78,7 +78,7 @@ export function validateClarificationTree(tree: FrozenClarificationTree): void {
 			if (!allowed.has(key)) throw new Error("Unsupported frozen clarification parameter");
 		for (const key of uri.searchParams.keys())
 			if (uri.searchParams.getAll(key).length !== 1) throw new Error("Duplicate frozen clarification parameter");
-		if (uri.protocol !== "xcsh:" || uri.host !== "terraform-documentation" || uri.pathname !== "/" || uri.hash)
+		if (uri.protocol !== "xcsh:" || uri.host !== "docs" || uri.pathname !== "/terraform/" || uri.hash)
 			throw new Error("Invalid frozen clarification request");
 		if (!uri.searchParams.get("search")) throw new Error("Frozen clarification requires query");
 		if (requests.has(uri.href)) throw new Error("Frozen clarification loop or duplicate request");

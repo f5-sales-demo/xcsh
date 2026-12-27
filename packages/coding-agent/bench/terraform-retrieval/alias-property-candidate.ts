@@ -91,7 +91,7 @@ for (const [index, c] of (parsed.cases ?? parsed).entries()) {
 					b.score - a.score ||
 					(a.path < b.path ? -1 : a.path > b.path ? 1 : a.anchor < b.anchor ? -1 : a.anchor > b.anchor ? 1 : 0),
 			);
-		destinations = candidates.slice(0, 5).map(row => `xcsh://terraform-documentation/${row.path}#${row.anchor}`);
+		destinations = candidates.slice(0, 5).map(row => `xcsh://docs/terraform/${row.path}#${row.anchor}`);
 		const fingerprint = JSON.stringify(destinations);
 		if (previous && previous !== fingerprint) throw new Error("Non-deterministic alias candidates");
 		previous = fingerprint;

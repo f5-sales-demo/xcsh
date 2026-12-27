@@ -15,7 +15,7 @@ async function resolve(uri: string): Promise<string> {
 	return (await repository.resolve(url)).content;
 }
 const start = performance.now();
-const inventory = await resolve("xcsh://terraform-documentation/");
+const inventory = await resolve("xcsh://docs/terraform/");
 console.log(
 	JSON.stringify({
 		event: "inventory",
@@ -81,15 +81,13 @@ const scenarios = [
 ];
 for (const [query, filters, expected] of scenarios) {
 	const before = performance.now();
-	const content = await resolve(
-		`xcsh://terraform-documentation/?search=${encodeURIComponent(query!)}&${filters}&limit=5`,
-	);
+	const content = await resolve(`xcsh://docs/terraform/?search=${encodeURIComponent(query!)}&${filters}&limit=5`);
 	const passed = content.includes(expected!);
 	console.log(JSON.stringify({ event: "search", query, passed, latencyMs: performance.now() - before, content }));
 	if (!passed) throw new Error(`Relevance scenario failed: ${query}`);
 }
 const section = await resolve(
-	"xcsh://terraform-documentation/documentation/resources/http_loadbalancer/properties/https/index.md#schema-https--port",
+	"xcsh://docs/terraform/documentation/resources/http_loadbalancer/properties/https/index.md#schema-https--port",
 );
 if (!section.includes("port")) throw new Error("Explicit anchor read failed");
 console.log(JSON.stringify({ event: "anchor", passed: true, content: section }));
