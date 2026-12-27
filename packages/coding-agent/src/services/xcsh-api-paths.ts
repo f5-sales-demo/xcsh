@@ -1,3 +1,9 @@
+export function requestsExplicitXcApi(question: string): boolean {
+	return /\b(?:use|using|with|call|invoke)\s+(?:only\s+)?(?:(?:the|one)\s+)?(?:specified\s+)?(?:tool\s+)?[\x60"']?(?:xcsh_api|xc(?:sh)?\s+api\s+tool)\b/i.test(
+		question,
+	);
+}
+
 export const WHOAMI_PATH = "/api/web/custom/namespaces/system/whoami";
 export const LEGACY_WHOAMI_PATH = "/api/web/custom/namespaces/{namespace}/whoami";
 export const WHOAMI_NAMESPACE_GUIDANCE = `WhoAmI requires the system namespace. Use GET ${WHOAMI_PATH}.`;

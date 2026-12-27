@@ -111,6 +111,7 @@ import { admitTenantQuotaIntent, rememberQuotaIntent, tenantQuotaClassification 
 import { sameTenantSessionBinding } from "../services/tenant-session-binding";
 import { resolveTenantWorkspacePath } from "../services/tenant-workspace";
 import { XCSHApiError } from "../services/xcsh-api-client";
+import { requestsExplicitXcApi } from "../services/xcsh-api-paths";
 import type { ContextService } from "../services/xcsh-context";
 import { isIamToolReport } from "../services/xcsh-iam";
 import { coordinateSessionTitle } from "../utils/title-generator";
@@ -4809,7 +4810,9 @@ export class AgentSession {
 					resolveTenantOverviewIntent(scopedReadText, this.#previousTenantOverviewFields(execution))));
 		const scopedCurrent = () =>
 			contextIntent?.kind !== "scoped" || isUnchangedConsoleExecution(this.settings, execution);
-		const catalog = eligibleForLocalRead && !tenantOverview ? consoleQuestion(scopedReadText) : undefined;
+		const explicitXcApi = requestsExplicitXcApi(scopedReadText);
+		const catalog =
+			eligibleForLocalRead && !tenantOverview && !explicitXcApi ? consoleQuestion(scopedReadText) : undefined;
 		if (catalog) {
 			if (options?.signal?.aborted) return;
 			this.endAIAssistantCarryover();
@@ -4856,6 +4859,7 @@ export class AgentSession {
 		const routeLocally =
 			eligibleForLocalRead &&
 			!tenantOverview &&
+			!explicitXcApi &&
 			!(
 				preserveNativeRead &&
 				(preserveNativeRead.name === "xcsh_quotas" || preserveNativeRead.name === "tls_audit" || !scopedInventory)
@@ -7131,8 +7135,13 @@ export class AgentSession {
 				evidenceOnly && humanQuestion && execution && !tlsReviewRequested
 					? this.#prepareHolmesPortRecap(humanQuestion, branch, execution)
 					: undefined;
+			const explicitXcApi = humanQuestion && requestsExplicitXcApi(humanQuestion);
 			const nativeQuestion =
-				humanQuestion && !evidenceOnly && !tlsReviewRequested && !isExplicitDeferredToolDiscovery(humanQuestion)
+				humanQuestion &&
+				!evidenceOnly &&
+				!tlsReviewRequested &&
+				!explicitXcApi &&
+				!isExplicitDeferredToolDiscovery(humanQuestion)
 					? humanQuestion
 					: undefined;
 			if (
@@ -7178,6 +7187,7 @@ export class AgentSession {
 				!this.#planModeState?.enabled &&
 				!tlsReviewRequested &&
 				!evidenceOnly &&
+				!explicitXcApi &&
 				nativeCall?.name !== "xcsh_quotas" &&
 				(nativeCall?.name !== "tls_audit" ||
 					("inventory" in nativeCall.arguments && nativeCall.arguments.inventory === "list")) &&

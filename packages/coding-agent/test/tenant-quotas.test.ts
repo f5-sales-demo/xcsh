@@ -633,6 +633,15 @@ test("a compound capacity report shares one observation and captures all request
 	}
 });
 
+test.each([
+	["Can I create one healthcheck? Include the remaining capacity.", 1],
+	["Can we add two health checks and show the remaining headroom?", 2],
+] as const)("includes remaining capacity from the requested object count in %s", (question, count) => {
+	expect(resolveTenantQuotaIntent(question, undefined, undefined)).toEqual({
+		query: { key: "healthcheck", category: "objects", count },
+	});
+});
+
 test("keeps capacity, limits and the explicit inventory namespace in a single check", () => {
 	for (const question of [
 		"Can I add 3 healthchecks, compare usage against configured limits, and count healthchecks visible in Demo-A?",
