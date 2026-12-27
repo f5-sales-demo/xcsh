@@ -9,6 +9,7 @@ import {
 import type { MarkdownLinkSpan, MarkdownTranscriptRow } from "@f5-sales-demo/pi-tui/components/markdown";
 import { projectImageFrames } from "@f5-sales-demo/pi-tui/image-frame";
 import { isKeyRelease, matchesKey } from "@f5-sales-demo/pi-tui/keys";
+import type { SupportTicketSelection } from "../../services/xcsh-support";
 import { consoleLinkForeground, theme } from "../theme/theme";
 import { type InventoryResourceTarget, isReaderLink, paintLinkDestination } from "./artifact-destination";
 import { AssistantMessageComponent } from "./assistant-message";
@@ -63,6 +64,7 @@ type Control = Pick<Header, "start" | "end"> & {
 	destination?: string;
 	resource?: InventoryResourceTarget;
 	hoverStyle?: "inline";
+	keyboard?: boolean;
 	component?: Component;
 };
 type Layout = {
@@ -73,6 +75,7 @@ type Layout = {
 	actions: Map<string, Control & { row: number }>;
 	spans: Span[];
 	targets: CopyTarget[];
+	supportControls: { row: number; control: Control }[];
 	prompts: Span[];
 	streaming?: AssistantMessageComponent;
 };
@@ -86,6 +89,7 @@ function layout(lines: string[] = []): Layout {
 		actions: new Map(),
 		spans: [],
 		targets: [],
+		supportControls: [],
 		prompts: [],
 	};
 }
@@ -143,6 +147,7 @@ export class TranscriptViewport extends DisposableContainer {
 			openStatusNotice?(notice: RelatedStatusNotice): void;
 			regionalEdgeSidebar?(card: CloudstatusCardComponent): RegionalEdgeSidebar;
 			openResource?(target: InventoryResourceTarget): void;
+			openSupportTicket?(selection: SupportTicketSelection): boolean;
 		},
 	) {
 		super();
@@ -296,6 +301,23 @@ export class TranscriptViewport extends DisposableContainer {
 						rendered.rows.set(start + index, { start: offset, text: content.slice(offset), after: "\n" });
 					}
 				}
+				const openSupportTicket = this.options.openSupportTicket;
+				if (card && openSupportTicket) {
+					for (const action of card.supportTableActions) {
+						if (action.row >= rows.length) continue;
+						rendered.supportControls.push({
+							row: start + action.row,
+							control: {
+								id: `support:${card.disclosureId}:${action.kind === "ticket" ? action.selection.item.caseId : action.field}`,
+								start: offset + action.start,
+								end: Math.min(width, offset + action.end),
+								component: card,
+								keyboard: true,
+								action: () => card.activateSupportTableAction(action, openSupportTicket),
+							},
+						});
+					}
+				}
 				const link = card?.artifactLink;
 				if (link && link.row < rows.length) {
 					const row = start + link.row;
@@ -443,6 +465,11 @@ export class TranscriptViewport extends DisposableContainer {
 			if (!header.keyboardOnly && header.row >= top && header.row < top + visible.length) {
 				const row = header.row - top;
 				this.#addControl(row, { id, start: header.start, end: header.end, action: () => this.#toggle(id, row) });
+			}
+		}
+		if (!this.#copy && !this.#browser && !this.#find?.editing) {
+			for (const { row, control } of source.supportControls) {
+				if (row >= top && row < top + visible.length) this.#addControl(row - top, control);
 			}
 		}
 		let earlierPrompt: Component | undefined;
@@ -701,7 +728,7 @@ export class TranscriptViewport extends DisposableContainer {
 		const links = new Set<string>();
 		for (const [, controls] of [...this.#painted.entries()].sort(([a], [b]) => a - b)) {
 			for (const control of controls) {
-				if (control.destination || control.resource) links.add(control.id);
+				if (control.destination || control.resource || control.keyboard) links.add(control.id);
 			}
 		}
 		const ids = [...links];

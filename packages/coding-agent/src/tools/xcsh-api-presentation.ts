@@ -55,16 +55,22 @@ export function hasContinuation(body: Fields): boolean {
 	);
 }
 
-/** Mask opaque credentials and escape sequences including string controls spanning lines. */
-export function safeApiText(text: string): string {
+/** Remove terminal control sequences while preserving printable response text. */
+export function stripApiTerminalControls(text: string): string {
 	return text
-		.replace(
-			/-----BEGIN [^\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\r\n]*PRIVATE KEY-----|$)/gi,
-			"[Private key redacted]",
-		)
 		.replace(/(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g, "")
 		.replace(/(?:\u001b[\]PX^_]|[\u0090\u0098\u009d-\u009f])[\s\S]*?(?:\u0007|\u001b\\|\u009c|$)/g, "")
-		.replace(/[\p{Cc}\p{Cf}]/gu, character => (character === "\n" ? "\n" : " "))
+		.replace(/[\p{Cc}\p{Cf}]/gu, character => (character === "\n" ? "\n" : " "));
+}
+
+/** Mask opaque credentials and escape sequences including string controls spanning lines. */
+export function safeApiText(text: string): string {
+	return stripApiTerminalControls(
+		text.replace(
+			/-----BEGIN [^\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\r\n]*PRIVATE KEY-----|$)/gi,
+			"[Private key redacted]",
+		),
+	)
 		.replace(/\b(?:Bearer|APIToken|Basic) +[A-Za-z0-9+/_~=.-]+/gi, "[Credential redacted]")
 		.replace(/https?:\/\/[^\s/@]+:[^\s/@]+@[^\s"'<>]+/gi, "[Credential URL redacted]")
 		.replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+\b/g, "[Token redacted]")

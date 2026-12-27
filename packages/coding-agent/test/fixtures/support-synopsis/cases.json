@@ -1,0 +1,166 @@
+[
+  {
+    "id": "02000001",
+    "split": "development",
+    "label": "gate-repair",
+    "status": "closed",
+    "problem": "intermittent gateway errors",
+    "replies": [
+      "Support replaced the gateway certificate.",
+      "Confirmed that traffic recovered.",
+      "The ticket was closed."
+    ],
+    "coverage": "complete",
+    "answerKey": {
+      "problem": "intermittent gateway errors",
+      "supportAction": "replaced the gateway certificate",
+      "documentedOutcome": "confirmed that traffic recovered",
+      "recommendation": null,
+      "knowledgeGap": null
+    },
+    "sha256": "f4dbaed3f6f7ec6766a222f1fc90336a1fc0608a4a1e2b64d61ee8c309f97ac8"
+  },
+  {
+    "id": "02000002",
+    "split": "development",
+    "label": "administrative-close",
+    "status": "closed",
+    "problem": "upload timeouts",
+    "replies": [
+      "Support requested diagnostic logs.",
+      "The ticket was closed."
+    ],
+    "coverage": "complete",
+    "answerKey": {
+      "problem": "upload timeouts",
+      "supportAction": "requested diagnostic logs",
+      "documentedOutcome": null,
+      "recommendation": null,
+      "knowledgeGap": null
+    },
+    "sha256": "72ec096dc05a4c4e9065573932f96fbc6cbe185a2602321cc94c57ed3039d547"
+  },
+  {
+    "id": "02000003",
+    "split": "development",
+    "label": "queue-check",
+    "status": "active",
+    "problem": "delayed notification delivery",
+    "replies": [
+      "Support isolated the delay to a worker queue.",
+      "Support recommended this next step: capture queue depth during the next delay."
+    ],
+    "coverage": "complete",
+    "answerKey": {
+      "problem": "delayed notification delivery",
+      "supportAction": "isolated the delay to a worker queue",
+      "documentedOutcome": null,
+      "recommendation": "capture queue depth during the next delay",
+      "knowledgeGap": null
+    },
+    "sha256": "1be278014b8e77c9586e62bca82ce6ef5f9c27fc5788c9911e9bb0a619bb7a18"
+  },
+  {
+    "id": "02000004",
+    "split": "development",
+    "label": "inconsistent-probes",
+    "status": "active",
+    "problem": "failing health probes",
+    "replies": [
+      "Support saw failures in the second region.",
+      "The customer reported success in the first region.",
+      "Support recommended this next step: compare the same probe in both regions."
+    ],
+    "coverage": "partial",
+    "answerKey": {
+      "problem": "failing health probes",
+      "supportAction": "saw failures in the second region",
+      "documentedOutcome": "the customer reported success in the first region",
+      "recommendation": "compare the same probe in both regions",
+      "knowledgeGap": "Older replies are unavailable."
+    },
+    "sha256": "864209e8c8912ad43ca9e4c48f6506fc01a43b44198f686930987887c142983b"
+  },
+  {
+    "id": "02000005",
+    "split": "heldout",
+    "label": "port-correction",
+    "status": "closed",
+    "problem": "origin connection refusals",
+    "replies": [
+      "Support corrected the origin port from 8443 to 443.",
+      "Verified successful requests after the change.",
+      "The ticket was closed."
+    ],
+    "coverage": "complete",
+    "answerKey": {
+      "problem": "origin connection refusals",
+      "supportAction": "corrected the origin port from 8443 to 443",
+      "documentedOutcome": "verified successful requests after the change",
+      "recommendation": null,
+      "knowledgeGap": null
+    },
+    "sha256": "cad064c623092bd1c38c3235ede2d7df43f2d66dbf5718038102bf0ed864162c"
+  },
+  {
+    "id": "02000006",
+    "split": "heldout",
+    "label": "archive-without-fix",
+    "status": "closed",
+    "problem": "missing access logs",
+    "replies": [
+      "Support requested sample request IDs.",
+      "The ticket was closed."
+    ],
+    "coverage": "complete",
+    "answerKey": {
+      "problem": "missing access logs",
+      "supportAction": "requested sample request IDs",
+      "documentedOutcome": null,
+      "recommendation": null,
+      "knowledgeGap": null
+    },
+    "sha256": "037b33b88c0b61c694ecf17f8a6d41ec9634e9968d9972e4ac2c3018028bb681"
+  },
+  {
+    "id": "02000007",
+    "split": "heldout",
+    "label": "renewal-validation",
+    "status": "active",
+    "problem": "a pending certificate renewal",
+    "replies": [
+      "Support found that the DNS validation record was absent.",
+      "Support recommended this next step: publish the validation record and rerun the check."
+    ],
+    "coverage": "complete",
+    "answerKey": {
+      "problem": "a pending certificate renewal",
+      "supportAction": "found that the DNS validation record was absent",
+      "documentedOutcome": null,
+      "recommendation": "publish the validation record and rerun the check",
+      "knowledgeGap": null
+    },
+    "sha256": "6aad12966a371f68b88c6b6e7f6fdeb7854f24782dff58019c2d4ecf86892a59"
+  },
+  {
+    "id": "02000008",
+    "split": "heldout",
+    "label": "different-regions",
+    "status": "active",
+    "problem": "reported API timeouts",
+    "replies": [
+      "Support reproduced timeouts in the east region.",
+      "The customer reported that requests succeeded in the west region.",
+      "Support recommended this next step: collect synchronized samples from both regions."
+    ],
+    "coverage": "partial",
+    "answerKey": {
+      "problem": "reported API timeouts",
+      "supportAction": "reproduced timeouts in the east region",
+      "documentedOutcome": "the customer reported that requests succeeded in the west region",
+      "recommendation": "collect synchronized samples from both regions",
+      "knowledgeGap": "Older replies are unavailable."
+    },
+    "sha256": "4aa7f77828894c2f5d5e29883db36ef8780b3cb60bba7dbb13f265e1b16f2e4b"
+  }
+]

@@ -1088,7 +1088,12 @@ export class ExtensionUiController {
 			keybindings: KeybindingsManager,
 			done: (result: T) => void,
 		) => (Component & { dispose?(): void }) | Promise<Component & { dispose?(): void }>,
-		options?: { overlay?: boolean; fullscreen?: boolean; beforeMount?: (done: (result: T) => void) => void },
+		options?: {
+			overlay?: boolean;
+			fullscreen?: boolean;
+			showInlineSidePane?: () => boolean;
+			beforeMount?: (done: (result: T) => void) => void;
+		},
 	): Promise<T> {
 		const savedText = this.ctx.editor.getText();
 		const keybindings = KeybindingsManager.inMemory();
@@ -1138,7 +1143,7 @@ export class ExtensionUiController {
 					overlayHandle = this.ctx.ui.showOverlay(
 						component,
 						options.fullscreen
-							? { fullscreen: true }
+							? { fullscreen: true, showInlineSidePane: options.showInlineSidePane }
 							: {
 									anchor: "bottom-center",
 									width: "100%",

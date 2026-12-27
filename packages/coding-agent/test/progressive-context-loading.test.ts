@@ -717,79 +717,37 @@ describe("progressive context loading", () => {
 			);
 		}
 
-		it("journals an interactive list without model readiness, tool activation or prompt rebuild", async () => {
-			const { session, provider } = await supportSession();
-			const readiness = spyOn(session, "initializeModelFamily").mockRejectedValue(new Error("Family unavailable"));
-			const rebuild = spyOn(session, "refreshBaseSystemPrompt").mockRejectedValue(new Error("No prompt rebuild"));
-			try {
-				const opened = await session.tryInteractiveSupportList(
-					recent,
-					recent,
-					async (intent, _execution, publish, current) => {
-						expect(current()).toBe(true);
-						expect(intent).toEqual({ action: "list", scope: "standard", filter: "all" });
-						publish({
-							status: "loaded",
-							list: {
-								...intent,
-								tenant: "example-private-tenant",
-								cases: [{ caseId: "123", subject: "private-case" }],
-								partial: true,
-							},
-						});
-						expect(current()).toBe(true);
-					},
-				);
-				expect(opened).toBe(true);
-				expect(readiness).not.toHaveBeenCalled();
-				expect(rebuild).not.toHaveBeenCalled();
-				expect(provider).not.toHaveBeenCalled();
-				expect(session.getActiveToolNames()).not.toContain(name);
-				const messages = session.sessionManager.buildSessionContext().messages;
-				expect(messages.slice(-2)).toMatchObject([
-					{ role: "user", content: recent },
-					{
-						role: "custom",
-						customType: "support_list",
-						details: { scope: "standard", filter: "all", coverage: "partial", outcome: "loaded", count: 1 },
-					},
-				]);
-				expect(JSON.stringify(messages)).not.toContain("private-case");
-				expect(JSON.stringify(messages)).not.toContain("example-private-tenant");
-			} finally {
-				readiness.mockRestore();
-				rebuild.mockRestore();
-				await session.dispose();
-			}
-		});
-
-		it("honors interactive tool exclusions and queued choices", async () => {
-			const excluded = (await supportSession(undefined, [name])).session;
-			const ordinary = (await supportSession()).session;
-			const open = mock(async () => {});
-			try {
-				ordinary.toolChoiceQueue.pushOnce("none");
-				expect(await excluded.tryInteractiveSupportList(recent, recent, open)).toBe(false);
-				expect(await ordinary.tryInteractiveSupportList(recent, recent, open)).toBe(false);
-				expect(open).not.toHaveBeenCalled();
-			} finally {
-				await excluded.dispose();
-				await ordinary.dispose();
-			}
-		});
-
 		it.each([
-			[recent, "standard", "all", collection, ["8042", "7910"]],
-			["PLEASE DISPLAY CLOSED SUPPORT CASES!", "standard", "closed", collection, ["7910"]],
-			["List active admin Support cases.", "admin", "active", adminCollection, ["8042"]],
-			["List support cases in admin scope.", "admin", "all", adminCollection, ["8042", "7910"]],
-		] as const)("activates and executes once for %s", async (prompt, scope, filter, route, ids) => {
+			[recent, "admin", "all", adminCollection, ["8042", "7910"], undefined],
+			["Show me my tickets", "standard", "all", collection, ["8042", "7910"], undefined],
+			["Are there any open tickets?", "admin", "active", adminCollection, ["8042"], undefined],
+			[
+				"Show me any tickets related to client side defense",
+				"admin",
+				"all",
+				adminCollection,
+				["8042"],
+				"client side defense",
+			],
+			["PLEASE DISPLAY CLOSED SUPPORT CASES!", "admin", "closed", adminCollection, ["7910"], undefined],
+			["Show me closed tickets matching 7910.", "admin", "closed", adminCollection, ["7910"], "7910"],
+			["List active admin Support cases.", "admin", "active", adminCollection, ["8042"], undefined],
+			["List support cases in admin scope.", "admin", "all", adminCollection, ["8042", "7910"], undefined],
+		] as const)("activates and executes once for %s", async (prompt, scope, filter, route, ids, search?) => {
 			const { session, provider } = await supportSession();
 			const fetch = supportFetch(() =>
 				Response.json({
 					items: [
 						{ name: "old", get_spec: { tp_id: "7910", status: "closed", created_at: "2026-01-01T00:00:00Z" } },
-						{ name: "new", get_spec: { tp_id: "8042", status: "open", created_at: "2026-02-01T00:00:00Z" } },
+						{
+							name: "new",
+							get_spec: {
+								tp_id: "8042",
+								subject: "Client-Side Defense telemetry",
+								status: "open",
+								created_at: "2026-02-01T00:00:00Z",
+							},
+						},
 					],
 				}),
 			);
@@ -807,7 +765,12 @@ describe("progressive context loading", () => {
 				const calls = session.messages.flatMap(message =>
 					message.role === "assistant" ? message.content.filter(part => part.type === "toolCall") : [],
 				);
-				expect(calls).toEqual([expect.objectContaining({ name, arguments: { action: "list", filter, scope } })]);
+				expect(calls).toEqual([
+					expect.objectContaining({
+						name,
+						arguments: { action: "list", filter, scope, ...(search ? { search } : {}) },
+					}),
+				]);
 				expect(session.messages.findLast(message => message.role === "toolResult")).toMatchObject({
 					toolName: name,
 					isError: false,
@@ -837,6 +800,27 @@ describe("progressive context loading", () => {
 				expect(session.getActiveToolNames()).not.toContain(name);
 			} finally {
 				fetch.mockRestore();
+				await session.dispose();
+			}
+		});
+
+		it("publishes an inline deterministic list before model setup", async () => {
+			const { session, provider } = await supportSession();
+			const readiness = spyOn(session, "initializeModelFamily").mockRejectedValue(new Error("Family unavailable"));
+			const fetch = supportFetch(() => Response.json({ items: [] }));
+			try {
+				expect(await session.tryLocalSupportList("Show me my open tickets", "Show me my open tickets")).toBe(true);
+				expect(readiness).not.toHaveBeenCalled();
+				expect(provider).not.toHaveBeenCalled();
+				expect(fetch).toHaveBeenCalledTimes(1);
+				expect(session.messages.at(-1)).toMatchObject({
+					role: "custom",
+					content: expect.stringContaining("No open tickets"),
+				});
+				expect(session.getActiveToolNames()).not.toContain(name);
+			} finally {
+				fetch.mockRestore();
+				readiness.mockRestore();
 				await session.dispose();
 			}
 		});
@@ -899,7 +883,7 @@ describe("progressive context loading", () => {
 				expect(result).toMatchObject({
 					toolName: name,
 					isError: true,
-					content: [{ type: "text", text: expect.stringContaining("standard support requests was denied") }],
+					content: [{ type: "text", text: expect.stringContaining("tenant-wide support tickets was denied") }],
 				});
 				expect(JSON.stringify(result)).not.toContain("private fixture body");
 			} finally {

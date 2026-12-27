@@ -127,6 +127,11 @@ export interface ToolSession {
 	resolveSupportModel?: () => Promise<
 		{ model: import("@f5-sales-demo/pi-ai").Model; apiKey: string; project?: string } | undefined
 	>;
+	getSupportSynopsisInputBudget?: () => number;
+	requestSupportSynopsis?: (
+		input: import("../services/xcsh-support-synopsis").SupportSynopsisInput,
+		signal: AbortSignal,
+	) => Promise<string | undefined>;
 	getThinkingLevel?: () => string | undefined;
 	getUserInteractions?: () => import("../session/user-interactions").UserInteractions;
 	getInteractionIdentity?: (itemId: string) => import("../session/user-interactions").InteractionIdentity;

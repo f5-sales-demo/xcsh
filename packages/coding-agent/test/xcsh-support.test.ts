@@ -6,9 +6,12 @@ import { SupportDetailComponent, SupportListComponent } from "../src/modes/compo
 import { initTheme, theme } from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
 import { resolveSupportList } from "../src/routing/support-list-intent";
+import { resolveSupportSummary } from "../src/routing/support-summary-intent";
 import { captureContextExecution, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
 import type { FetchFn } from "../src/services/xcsh-api-client";
-import { handleSupport, openSupportList, parseSupportArgs } from "../src/slash-commands/support";
+import { readSupportThread, type SupportReplyText, SupportService } from "../src/services/xcsh-support";
+import { supportThreadLines } from "../src/services/xcsh-support-presentation";
+import { handleSupport, openSupportTranscriptTicket, parseSupportArgs } from "../src/slash-commands/support";
 import type { ToolSession } from "../src/tools";
 import { kPrepareLatestSupportReply, XcshSupportTool } from "../src/tools/xcsh-support";
 
@@ -53,11 +56,14 @@ function fixture(handler: (url: URL) => Response | Promise<Response>) {
 	return { settings, calls, fetch, tool };
 }
 
-function slashContext(settings: Settings, answers: (string | undefined)[]) {
+function slashContext(settings: Settings, answers: (string | readonly string[] | undefined)[]) {
 	const screens: string[] = [];
 	const errors: string[] = [];
 	const ui = { terminal: { rows: 60 }, requestRender() {} } as TUI;
-	const next = (_label: string) => Promise.resolve(answers.shift());
+	const next = async (_label: string) => {
+		const answer = answers.shift();
+		return typeof answer === "string" ? answer : undefined;
+	};
 	const context = {
 		settings,
 		sessionManager: { getSessionId: () => "synthetic-session" },
@@ -88,8 +94,9 @@ function slashContext(settings: Settings, answers: (string | undefined)[]) {
 						}
 						await Bun.sleep(2);
 					}
-					const key = await next("Support list");
-					component.handleInput(key ?? "\x1b");
+					const keys = answers.shift();
+					if (typeof keys === "string" || keys === undefined) component.handleInput(keys ?? "\x1b");
+					else for (const key of keys) component.handleInput(key);
 				} else if (component instanceof SupportDetailComponent) {
 					screens.push(component.render(110).join("\n"));
 					component.handleInput("\t");
@@ -117,11 +124,228 @@ describe("Support list routing", () => {
 		const result = await resolveSupportList("Also list our open XC support cases.", async () => {
 			throw new Error("Unexpected classifier request");
 		});
-		expect(result).toEqual({ source: "local", intent: { action: "list", scope: "standard", filter: "active" } });
+		expect(result).toEqual({ source: "local", intent: { action: "list", scope: "admin", filter: "active" } });
 	});
 
+	it("routes direct ticket requests and keeps topic words out of status and scope", async () => {
+		const combinations = ["Show me", "List", "Display", "Pull up", "Are there", "Do I have"].flatMap(verb =>
+			["any", "my", "our", "the"].flatMap(owner =>
+				(
+					[
+						["", "all"],
+						["open", "active"],
+						["pending", "active"],
+						["closed", "closed"],
+						["resolved", "closed"],
+					] as const
+				).flatMap(([word, filter]) =>
+					["tickets", "support tickets"].map(
+						noun =>
+							({
+								request: [verb, owner, word, noun].filter(Boolean).join(" ") + "?",
+								filter,
+								scope: owner === "my" || verb === "Do I have" ? "standard" : "admin",
+							}) as const,
+					),
+				),
+			),
+		);
+		for (const { request, filter, scope } of combinations) {
+			expect(
+				await resolveSupportList(request, async () => {
+					throw Error("Unexpected classifier call");
+				}),
+			).toEqual({
+				source: "local",
+				intent: { action: "list", scope, filter },
+			});
+		}
+		expect(
+			await resolveSupportList("Show me any tickets related to client side defense", async () => undefined),
+		).toEqual({
+			source: "local",
+			intent: { action: "list", scope: "admin", filter: "all", search: "client side defense" },
+		});
+		expect(
+			await resolveSupportList("Show me closed tickets about open redirects", async () => undefined),
+		).toMatchObject({
+			intent: { filter: "closed", search: "open redirects" },
+		});
+	});
+
+	it("uses grounded model evidence for flexible wording", async () => {
+		const question = "Which tickets about Client Side Defense are still unresolved?";
+		const answer = {
+			decision: "list",
+			evidence: "tickets",
+			topic: "Client Side Defense",
+			status: "still unresolved",
+		};
+		expect(
+			await resolveSupportList(question, async input => {
+				expect(input).toBe(question);
+				return JSON.stringify(answer);
+			}),
+		).toEqual({
+			source: "classifier",
+			intent: { action: "list", scope: "admin", filter: "active", search: "Client Side Defense" },
+		});
+		for (const bad of [
+			{ ...answer, topic: "Application Firewall" },
+			{ ...answer, status: "closed" },
+			{ ...answer, scope: "admin" },
+		]) {
+			expect((await resolveSupportList(question, async () => JSON.stringify(bad))).intent).toBeUndefined();
+		}
+		expect(
+			(
+				await resolveSupportList(
+					"Which tickets mention admin login?",
+					async () => '{"decision":"list","evidence":"tickets","topic":"admin login"}',
+				)
+			).intent?.scope,
+		).toBe("admin");
+		for (const request of [
+			"Show my tickets and close one",
+			"I created a ticket. Can you reopen it?",
+			"I created a ticket",
+			"Show my closed tickets and any open tickets",
+			"Show all tickets except my tickets",
+			"Close all my tickets",
+			"Could you create support tickets for these issues?",
+			"Show me Jira tickets",
+			"Find tickets in another tenant",
+			"Explain how to list support tickets",
+		]) {
+			expect(
+				(
+					await resolveSupportList(request, async () => {
+						throw Error("Unexpected classifier call");
+					})
+				).intent,
+			).toBeUndefined();
+		}
+	});
+
+	it.each([
+		["Show me closed tickets matching 00007656.", "admin", "closed", "00007656"],
+		["Show me all my closed support cases about quota.", "standard", "closed", "quota"],
+		["Show me my closed tickets across this tenant about quota.", "standard", "closed", "quota"],
+		["List open tickets that I filed about client-side defense.", "standard", "active", "client-side defense"],
+		["List closed cases submitted by me about open redirects.", "standard", "closed", "open redirects"],
+		["Show me tickets about my dashboard.", "admin", "all", "my dashboard"],
+		["List our pending support tickets about quotas.", "admin", "active", "quotas"],
+	] as const)("handles %s as a single prepared list", async (question, scope, filter, search) => {
+		expect(
+			await resolveSupportList(question, async () => {
+				throw Error("Unexpected classifier call");
+			}),
+		).toEqual({ source: "local", intent: { action: "list", scope, filter, search } });
+	});
+
+	it.each([
+		[
+			"I created a ticket about quota, can you check if it has been closed?",
+			"ticket",
+			"I created",
+			"closed",
+			"quota",
+			"standard",
+			"closed",
+		],
+		[
+			"I created a ticket about quota. Is it still open?",
+			"ticket",
+			"I created",
+			"still open",
+			"quota",
+			"standard",
+			"active",
+		],
+		[
+			"I filed a ticket about quota. Can you find the ticket?",
+			"ticket",
+			"I filed",
+			undefined,
+			"quota",
+			"standard",
+			"all",
+		],
+		[
+			"Which tickets about open redirects were filed by me and are already closed?",
+			"tickets",
+			"filed by me",
+			"closed",
+			"open redirects",
+			"standard",
+			"closed",
+		],
+		[
+			"Which support cases I’ve raised about DNS are not yet closed?",
+			"support cases",
+			"I’ve raised",
+			"not yet closed",
+			"DNS",
+			"standard",
+			"active",
+		],
+		["How many tickets have I opened?", "tickets", "have I opened", undefined, undefined, "standard", "all"],
+		[
+			"I submitted a case about quotas. Which closed tickets do we have?",
+			"tickets",
+			undefined,
+			"closed",
+			undefined,
+			"admin",
+			"closed",
+		],
+		["Which tickets mention my dashboard?", "tickets", undefined, undefined, "my dashboard", "admin", "all"],
+		[
+			"I’d like to see my open and closed tickets about quota.",
+			"tickets",
+			"my open and closed tickets",
+			"open and closed",
+			"quota",
+			"standard",
+			"all",
+		],
+		[
+			"Which tickets mention my tickets as a feature?",
+			"tickets",
+			undefined,
+			undefined,
+			"my tickets as a feature",
+			"admin",
+			"all",
+		],
+		[
+			"I submitted a ticket about quotas, but show me all closed tickets.",
+			"tickets",
+			undefined,
+			"closed",
+			undefined,
+			"admin",
+			"closed",
+		],
+	] as const)(
+		"grounds audience, state, and search for %s",
+		async (question, evidence, ownership, status, topic, scope, filter) => {
+			const answer = { decision: "list", evidence, ownership, status, topic };
+			expect(await resolveSupportList(question, async () => JSON.stringify(answer))).toEqual({
+				source: "classifier",
+				intent: { action: "list", scope, filter, ...(topic ? { search: topic } : {}) },
+			});
+			if (ownership) {
+				expect(
+					(await resolveSupportList(question, async () => JSON.stringify({ ...answer, ownership: "invented" })))
+						.intent,
+				).toBeUndefined();
+			}
+		},
+	);
+
 	it("grounds classifier decisions and derives filter and scope locally", async () => {
-		const question = "Pull up my closed support tickets in standard scope.";
+		const question = "Bring up my closed support tickets in standard scope.";
 		const classify = async () => '{"decision":"list","evidence":"support tickets"}';
 		expect(await resolveSupportList(question, classify)).toEqual({
 			source: "classifier",
@@ -139,6 +363,8 @@ describe("Support list routing", () => {
 	it.each([
 		"Show me the most recent support cases.",
 		"Show me the most recent closed support cases.",
+		"Pull up my closed support cases.",
+		"Pull up my closed support cases and reopen the first one.",
 		"Display open support requests in admin scope.",
 		"Show me support cases and close the first one.",
 		"List support cases for tenant example.",
@@ -148,8 +374,11 @@ describe("Support list routing", () => {
 	])("never invokes the classifier for %s", async question => {
 		const expected = question.startsWith("Display")
 			? { scope: "admin", filter: "active" }
-			: question.includes("most recent")
-				? { scope: "standard", filter: question.includes("closed") ? "closed" : "all" }
+			: question.includes("most recent") || question === "Pull up my closed support cases."
+				? {
+						scope: question.includes("my") ? "standard" : "admin",
+						filter: question.includes("closed") ? "closed" : "all",
+					}
 				: undefined;
 		const result = await resolveSupportList(question, async () => {
 			throw new Error("Unexpected classifier request");
@@ -159,7 +388,83 @@ describe("Support list routing", () => {
 	});
 });
 
+it("grounds the ticket and focus for compound Support synopsis requests", async () => {
+	expect(
+		await resolveSupportSummary("What are the next steps?", { caseId: "00007655" }, async () => {
+			throw Error("Unexpected classifier call");
+		}),
+	).toEqual({ action: "summarize", caseId: "00007655", focus: "What are the next steps?" });
+	const question = "Look up ticket 00007655 and tell me what was fixed and what I should do next.";
+	expect(
+		await resolveSupportSummary(question, { caseId: "01234567" }, async (input, hasReference) => {
+			expect(input).toBe(question);
+			expect(hasReference).toBe(true);
+			return '{"decision":"summarize","focus":"what was fixed and what I should do next"}';
+		}),
+	).toEqual({ action: "summarize", caseId: "00007655", focus: "what was fixed and what I should do next" });
+	expect(
+		await resolveSupportSummary(question, undefined, async () => '{"decision":"summarize","caseId":"01234567"}'),
+	).toBeUndefined();
+	expect(
+		await resolveSupportSummary(question, undefined, async () => '{"decision":"summarize","focus":"missing phrase"}'),
+	).toBeUndefined();
+	for (const prompt of [
+		"Summarize ticket 00007655 and reopen it.",
+		"Summarize ticket 00007655 and ticket 01234567.",
+		"Summarize Jira ticket 00007655.",
+		"Summarize support ticket 00007655 in another tenant.",
+		"00007655",
+	]) {
+		expect(
+			await resolveSupportSummary(prompt, undefined, async () => {
+				throw Error("Unexpected classifier call");
+			}),
+		).toBeUndefined();
+	}
+});
+
 describe("Support tool", () => {
+	it("keeps original reply text in local views without serializing it into tool evidence", async () => {
+		const address = "reporter@example.invalid";
+		const body = `You can close the case.\n—\nExample Reporter <${address}>`;
+		const { settings, fetch } = fixture(() =>
+			Response.json({
+				all_comments_returned: true,
+				comments: [{ comment_id: "example-comment", plain_text: `\x1b[31m${body}\x1b[0m` }],
+			}),
+		);
+		settings.set("bash.environment", { ...settings.get("bash.environment"), FIXTURE_ADDRESS: address });
+		settings.set("xcsh.sensitiveKeys", ["FIXTURE_ADDRESS"]);
+		const service = new SupportService(settings, captureContextExecution(settings), fetch);
+		const replyText: SupportReplyText = new WeakMap();
+		const thread = await readSupportThread(
+			service,
+			{ objectName: "example-object" },
+			new AbortController().signal,
+			undefined,
+			replyText,
+		);
+		expect(thread.comments[0]?.text).toContain("[Redacted]");
+		expect(JSON.stringify(thread)).not.toContain(address);
+		expect(supportThreadLines(thread, undefined, replyText).join("\n")).toContain(body);
+		expect(replyText.get(thread.comments[0]!)).toBe(body);
+	});
+
+	it("preserves CRLF and carriage-return line endings in local replies", async () => {
+		const { settings, fetch } = fixture(() =>
+			Response.json({
+				all_comments_returned: true,
+				comments: [
+					{ comment_id: "example-comment", plain_text: "First paragraph.\r\n\r\nSecond paragraph.\rFinal line." },
+				],
+			}),
+		);
+		const service = new SupportService(settings, captureContextExecution(settings), fetch);
+		const replyText: SupportReplyText = new WeakMap();
+		const page = await service.execute({ action: "comments", objectName: "example-object" }, undefined, replyText);
+		expect(replyText.get(page.comments[0]!)).toBe("First paragraph.\n\nSecond paragraph.\nFinal line.");
+	});
+
 	it("lists the selected scope and preserves partial rows and both identifiers", async () => {
 		const { tool, calls } = fixture(url => {
 			expect(url.searchParams.toString()).toBe("report_fields=spec");
@@ -176,9 +481,57 @@ describe("Support tool", () => {
 		expect(result.isWarning).toBeTrue();
 		expect(JSON.stringify(result)).not.toContain("private error body");
 		await expect(tool.execute("admin", { action: "list", scope: "admin" })).rejects.toThrow(
-			"admin support requests was denied",
+			"tenant-wide support tickets was denied",
 		);
 		expect(calls.map(url => url.pathname)).toEqual([collection, adminCollection]);
+	});
+
+	it("searches ticket subjects and request text with a status filter without exposing descriptions", async () => {
+		const { tool, calls } = fixture(() =>
+			Response.json({
+				items: [
+					{ ...row, get_spec: { ...caseSpec, subject: "Client-Side Defense" } },
+					{
+						...row,
+						name: "case-b",
+						get_spec: {
+							...caseSpec,
+							tp_id: "12346",
+							description: "Private description about Client-Side Defense telemetry",
+						},
+					},
+					{
+						...row,
+						name: "case-c",
+						get_spec: { ...caseSpec, tp_id: "12347", subject: "Client-Side Defense", status: "STATUS_CLOSED" },
+					},
+					{ ...row, name: "case-d", get_spec: { ...caseSpec, tp_id: "12348", subject: "Dashboard quota" } },
+				],
+			}),
+		);
+		const result = await tool.execute("list", { action: "list", filter: "active", search: "client side defense" });
+		expect(result.details).toMatchObject({
+			scope: "standard",
+			search: "client side defense",
+			partial: false,
+			cases: [{ caseId: "12345" }, { caseId: "12346" }],
+		});
+		expect(JSON.stringify(result)).not.toContain("Private description");
+		expect(calls.map(url => url.pathname)).toEqual([collection]);
+	});
+
+	it("states the empty ticket result inline and qualifies partial coverage", async () => {
+		const { tool } = fixture(() =>
+			Response.json({ items: [{ ...row, get_spec: { ...caseSpec, status: "STATUS_CLOSED" } }] }),
+		);
+		const result = await tool.execute("list", { action: "list", filter: "active" });
+		expect(result.content).toEqual([{ type: "text", text: "No open tickets · My Tickets" }]);
+		const partial = fixture(() => Response.json({ items: [], has_more: true }));
+		const incomplete = await partial.tool.execute("list", { action: "list", filter: "active" });
+		expect(incomplete.content[0]).toMatchObject({
+			text: expect.stringContaining("No open tickets in the loaded results"),
+		});
+		expect(incomplete.isWarning).toBeTrue();
 	});
 
 	it("reads detail by provider ID and comments by XC name with UTC cutoff", async () => {
@@ -411,14 +764,14 @@ describe("/support", () => {
 				return Response.json({ all_comments_returned: true, comments: [{ plain_text: "Fixture comment" }] });
 			return new Response(null, { status: 403 });
 		});
-		const { context, screens, errors } = slashContext(settings, ["\r", "\x13", undefined]);
+		const { context, screens, errors } = slashContext(settings, ["\x0f", "\x13", undefined]);
 		await handleSupport("", context, fetch);
 		expect(errors).toEqual([]);
 		expect(screens.join("\n")).toContain("Loading support requests");
 		expect(screens.join("\n")).toContain("Partial results");
 		expect(screens.join("\n")).toContain("Fixture comment");
 		expect(screens.join("\n")).toContain("Provider case ID: 12345");
-		expect(screens.join("\n")).toContain("admin support requests was denied");
+		expect(screens.join("\n")).toContain("tenant-wide support tickets was denied");
 		expect(calls.map(url => url.pathname)).toEqual([
 			collection,
 			`${collection}/12345`,
@@ -427,11 +780,54 @@ describe("/support", () => {
 		]);
 	});
 
+	it("verifies an inline ticket before opening its conversation in the active tenant", async () => {
+		const { settings, fetch, calls } = fixture(url =>
+			url.pathname === commentsRoute
+				? Response.json({
+						all_comments_returned: true,
+						comments: [{ comment_id: "one", plain_text: "Case reply", author_name: "Reporter" }],
+					})
+				: Response.json({ metadata: { name: "example-object" }, spec: caseSpec }),
+		);
+		const { context, errors } = slashContext(settings, []);
+		const ready = Promise.withResolvers<string>();
+		context.openArtifactConversation = (_label, _content, onClose) => ({
+			update(content) {
+				if (content.messages.length) ready.resolve(content.messages[0]!.text);
+			},
+			close: onClose,
+			focus() {},
+			visible: () => true,
+		});
+		const item = { caseId: "12345", objectName: "example-object" };
+		expect(openSupportTranscriptTicket(context, { tenant: "another-tenant", item }, { fetch })).toBeUndefined();
+		expect(errors).toHaveLength(1);
+		expect(calls).toHaveLength(0);
+		const view = openSupportTranscriptTicket(context, { tenant: "example-tenant", item }, { fetch });
+		try {
+			expect(await ready.promise).toBe("Case reply");
+			expect(calls.map(url => url.pathname)).toEqual([`${collection}/12345`, commentsRoute]);
+		} finally {
+			view?.close();
+		}
+	});
+
+	it("keeps Closed selected when switching to the tenant-wide requests", async () => {
+		const { settings, fetch, calls } = fixture(() => Response.json({ items: [row] }));
+		const { context, screens } = slashContext(settings, [["\x1b[D", " ", "\x1b[A", "\r", "\x13"], undefined]);
+		await handleSupport("list", context, fetch);
+		const standard = screens.map(Bun.stripANSI).find(screen => screen.includes("Synthetic case"));
+		const tenant = screens.map(Bun.stripANSI).find(screen => screen.includes("No cases to show."));
+		expect(standard).toContain(`${theme.checkbox.checked} My Tickets`);
+		expect(tenant).toContain(`${theme.checkbox.unchecked} My Tickets`);
+		expect(tenant).toContain("Closed ▾");
+		expect(calls.map(url => url.pathname)).toEqual([collection, adminCollection]);
+	});
+
 	it.each(["escape", "new-context"])("discards a delayed list after %s", async action => {
 		const pending = Promise.withResolvers<Response>();
 		const { settings, fetch, calls } = fixture(() => pending.promise);
 		const { context } = slashContext(settings, []);
-		const outcomes: unknown[] = [];
 		context.showHookCustom = async <T>(factory: Parameters<InteractiveModeContext["showHookCustom"]>[0]) => {
 			const completion = Promise.withResolvers<T>();
 			const ui = { terminal: { rows: 24 }, requestRender() {} } as TUI;
@@ -445,16 +841,8 @@ describe("/support", () => {
 			expect(component.render(78).join("\n")).not.toContain("Synthetic case");
 			return result;
 		};
-		await openSupportList(
-			context,
-			{ action: "list", scope: "standard", filter: "closed" },
-			captureContextExecution(settings),
-			outcome => outcomes.push(outcome),
-			() => true,
-			fetch,
-		);
+		await handleSupport("list", context, fetch);
 		expect(calls).toHaveLength(1);
-		expect(outcomes).toEqual([{ status: "cancelled" }]);
 	});
 
 	it("previews a namespace-free draft with the same validation and zero HTTP requests", async () => {

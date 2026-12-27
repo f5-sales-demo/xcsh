@@ -78,11 +78,33 @@ type DocumentTarget =
 			controller: AbortController;
 			options: PreviewOptions;
 	  };
+
+type ReaderTarget = DocumentTarget | { kind: "conversation" };
+
+export interface ArtifactConversation {
+	header?: { fields: readonly (readonly [string, string])[]; synopsis: string };
+	status: string;
+	messages: {
+		author?: string;
+		timestamp?: string;
+		text: string;
+		disclosure?: { key: string; label: string };
+	}[];
+	loadOlder?: () => void;
+}
+
+export interface ArtifactConversationHandle {
+	update(content: ArtifactConversation): void;
+	focus(): void;
+	visible(): boolean;
+	close(): void;
+}
 type Content =
 	| { kind: "text"; text: string }
 	| { kind: "image"; data: string; mime: string }
 	| { kind: "desktop"; reveal: boolean }
-	| { kind: "error"; message: string };
+	| { kind: "error"; message: string }
+	| ({ kind: "conversation" } & ArtifactConversation);
 
 interface Scope {
 	owner: object;
@@ -110,14 +132,20 @@ interface DocumentLayout {
 	rows: Map<number, MarkdownTranscriptRow>;
 	anchors: number[];
 	sourceRows: number[];
-	links: ReaderLink[];
+	repliesStart?: number;
+	actions: ReaderAction[];
 }
 
-type ReaderLink = MarkdownLinkSpan & { row: number };
+type ReaderAction = Omit<MarkdownLinkSpan, "href"> & { row: number } & (
+		| { kind: "link"; href: string }
+		| { kind: "disclosure"; key: string }
+	);
 
 interface Tab {
 	key: string;
-	target: DocumentTarget;
+	target: ReaderTarget;
+	conversation?: { onClose: () => void; restoreVisible: boolean };
+	expandedMessages?: Set<string>;
 	label: string;
 	generation: number;
 	loading?: boolean;
@@ -220,10 +248,10 @@ export class ArtifactReader implements Focusable {
 	#headerControls: HeaderControl[] = [];
 	#headerPress?: { control: HeaderControl; col: number; moved: boolean };
 	#headerHover?: number;
-	#links: ReaderLink[] = [];
-	#link?: ReaderLink;
-	#pressed?: ReaderLink;
-	#hover?: ReaderLink;
+	#actions: ReaderAction[] = [];
+	#action?: ReaderAction;
+	#pressed?: ReaderAction;
+	#hover?: ReaderAction;
 
 	constructor(private readonly options: ReaderOptions) {}
 
@@ -249,13 +277,15 @@ export class ArtifactReader implements Focusable {
 	reset(): void {
 		this.#watch?.();
 		this.#watch = undefined;
-		for (const tab of this.#tabs) {
+		const tabs = this.#tabs;
+		this.#tabs = [];
+		for (const tab of tabs) {
 			tab.image?.dispose();
 			tab.request?.abort();
 			if (tab.target.kind === "preview") tab.target.controller.abort();
 			if (tab.target.kind === "panel") tab.target.panel.suspend();
+			tab.conversation?.onClose();
 		}
-		this.#tabs = [];
 		this.#history = [];
 		this.#active = undefined;
 		this.#visible = false;
@@ -268,8 +298,8 @@ export class ArtifactReader implements Focusable {
 		this.#tabFocus = false;
 		this.#resizeStart = undefined;
 		this.#drag = undefined;
-		this.#link = this.#pressed = this.#hover = undefined;
-		this.#links = [];
+		this.#action = this.#pressed = this.#hover = undefined;
+		this.#actions = [];
 		this.#headerControls = [];
 		this.#headerPress = this.#headerHover = undefined;
 	}
@@ -279,7 +309,7 @@ export class ArtifactReader implements Focusable {
 		if (from?.kind === "preview") {
 			const action = from.options.actions?.get(href);
 			if (!action || this.#active?.target !== from || from.controller.signal.aborted) return false;
-			this.#link = this.#hover = undefined;
+			this.#action = this.#hover = undefined;
 			this.options.focus(false);
 			action();
 			return true;
@@ -290,7 +320,7 @@ export class ArtifactReader implements Focusable {
 			if (
 				this.#active?.target !== from ||
 				destination.kind !== "web" ||
-				!this.#links.some(link => link.href === href) ||
+				!this.#actions.some(action => action.kind === "link" && action.href === href) ||
 				!this.options.openConsole
 			)
 				return false;
@@ -357,7 +387,7 @@ export class ArtifactReader implements Focusable {
 		for (const tab of this.#tabs.slice()) if (tab.target.kind === "preview") this.#close(tab);
 	}
 
-	#newTab(key: string, target: DocumentTarget, label: string): Tab {
+	#newTab(key: string, target: ReaderTarget, label: string): Tab {
 		return {
 			key,
 			target,
@@ -416,6 +446,38 @@ export class ArtifactReader implements Focusable {
 		return tab;
 	}
 
+	/** Show a live conversation in a session tab without saving it as an artifact. */
+	openConversation(label: string, content: ArtifactConversation, onClose: () => void): ArtifactConversationHandle {
+		this.#sync();
+		const tab = this.#newTab(
+			`conversation:${crypto.randomUUID()}`,
+			{ kind: "conversation" },
+			safeDocumentText(label),
+		);
+		tab.conversation = { onClose, restoreVisible: this.#visible };
+		tab.content = { ...content, kind: "conversation" };
+		this.#tabs.push(tab);
+		this.#activate(tab, true);
+		const present = () => this.#tabs.includes(tab);
+		return {
+			update: current => {
+				if (!present()) return;
+				tab.content = { ...current, kind: "conversation" };
+				if (tab.layout) tab.layout.width = 0;
+				this.options.requestRender();
+			},
+			focus: () => {
+				if (present()) this.#activate(tab, true);
+			},
+			visible: () => this.#visible && this.#active === tab,
+			close: () => {
+				if (!present()) return;
+				this.#close(tab);
+				this.options.requestRender();
+			},
+		};
+	}
+
 	#activate(tab: Tab, focus: boolean): void {
 		if (this.#active !== tab) this.#suspendActive();
 		this.#active = tab;
@@ -451,6 +513,7 @@ export class ArtifactReader implements Focusable {
 			return;
 		}
 		const scope = this.#scope!;
+		if (target.kind === "conversation") return;
 		const generation = ++tab.generation;
 		const isCurrent = () => {
 			const now = this.#sync();
@@ -614,7 +677,7 @@ export class ArtifactReader implements Focusable {
 			)
 				tab.top += shift;
 		}
-		if (this.#active === tab) this.#link = this.#pressed = this.#hover = undefined;
+		if (this.#active === tab) this.#action = this.#pressed = this.#hover = undefined;
 		this.options.requestRender();
 	}
 
@@ -679,13 +742,21 @@ export class ArtifactReader implements Focusable {
 		if (tab.target.kind === "panel" && tab !== this.#active) tab.target.panel.suspend();
 		this.#tabs = this.#tabs.filter(entry => entry !== tab);
 		this.#history = this.#history.filter(entry => entry !== tab);
-		if (this.#active !== tab) return;
-		const previous = this.#history.at(-1);
-		if (previous) this.#activate(previous, this.focused);
-		else {
-			this.#hide();
-			this.#active = undefined;
+		const conversation = tab.conversation;
+		if (tab === this.#active) {
+			const previous = this.#history.at(-1);
+			if (previous) {
+				this.#activate(previous, !conversation && this.focused);
+				if (conversation) {
+					if (conversation.restoreVisible) this.options.focus(false);
+					else this.#hide();
+				}
+			} else {
+				this.#hide();
+				this.#active = undefined;
+			}
 		}
+		conversation?.onClose();
 	}
 
 	width(columns: number): number {
@@ -699,12 +770,94 @@ export class ArtifactReader implements Focusable {
 		return Math.max(22, Math.min(columns - 23, Math.round(columns * this.#activeWidthRatio())));
 	}
 
+	#layoutConversation(tab: Tab, layout: DocumentLayout, content: ArtifactConversation): void {
+		const gutter = layout.width >= 8 ? " " : "";
+		const inset = layout.width >= 4 ? " " : "";
+		const inner = Math.max(1, layout.width - 2 * (gutter.length + inset.length));
+		const cardBg = (text: string) => theme.bg("toolPendingBg", text);
+		const row = (text: string, styled = text, card = false, after = "\n", badge = "") => {
+			layout.rows.set(layout.lines.length, { start: gutter.length + inset.length, text: badge + text, after });
+			if (!card) {
+				layout.lines.push(gutter + inset + styled);
+				return;
+			}
+			const blank = padding(inner - visibleWidth(badge + text));
+			const badgeSegment = badge ? theme.bg("selectedBg", badge) : "";
+			layout.lines.push(`${gutter}${cardBg(inset)}${badgeSegment}${cardBg(styled + blank + inset)}${gutter}`);
+		};
+		if (content.header) {
+			for (const [label, value] of content.header.fields) {
+				for (const part of wrapTextWithAnsi(safeDocumentText(`${label} · ${value}`), inner)) row(part, part, true);
+			}
+			row("", "", true);
+			row("Synopsis", theme.bold("Synopsis"), true);
+			for (const part of wrapTextWithAnsi(safeDocumentText(content.header.synopsis), inner)) row(part, part, true);
+			row("", "", true);
+			row("");
+		}
+		for (const part of wrapTextWithAnsi(safeDocumentText(content.status), inner)) row(part, theme.fg("dim", part));
+		if (content.header) layout.repliesStart = layout.lines.length;
+		for (const message of content.messages) {
+			row("");
+			const author = safeDocumentText(message.author ?? "").trim() || "Unknown author";
+			const initial = Array.from(author)[0]?.toUpperCase() ?? "?";
+			const badge = truncateToWidth(` ${initial} `, inner);
+			const name = truncateToWidth(` ${author}`, Math.max(0, inner - visibleWidth(badge)));
+			row(name, theme.bold(name), true, "\n", badge);
+			if (message.timestamp) {
+				const indent = inner >= 16 ? padding(visibleWidth(badge) + 1) : "";
+				for (const part of wrapTextWithAnsi(
+					safeDocumentText(message.timestamp),
+					Math.max(1, inner - indent.length),
+				)) {
+					const date = indent + part;
+					row(date, theme.fg("dim", date), true);
+				}
+			}
+			const disclosure = message.disclosure;
+			if (disclosure) {
+				const expanded = tab.expandedMessages?.has(disclosure.key) === true;
+				const label = truncateToWidth(`${expanded ? "▾" : "▸"} ${safeDocumentText(disclosure.label)}`, inner);
+				const start = gutter.length + inset.length;
+				layout.actions.push({
+					kind: "disclosure",
+					key: disclosure.key,
+					row: layout.lines.length,
+					start,
+					end: start + visibleWidth(label),
+				});
+				row(label, theme.fg("accent", label), true);
+				if (!expanded) {
+					row("", "", true);
+					continue;
+				}
+			}
+			row("", "", true);
+			const text = safeDocumentText(message.text).trimEnd() || "Message text unavailable.";
+			for (const line of text.split("\n")) {
+				const source = replaceTabs(line);
+				const parts = wrapTextWithAnsi(source, inner);
+				let offset = 0;
+				for (const [index, part] of parts.entries()) {
+					const start = source.indexOf(part, offset);
+					if (start >= 0) offset = start + part.length;
+					const next = parts[index + 1];
+					const nextStart = next === undefined ? -1 : source.indexOf(next, offset);
+					const separator = next === undefined ? "\n" : nextStart < 0 ? " " : source.slice(offset, nextStart);
+					row(part, part, true, separator);
+				}
+			}
+			row("", "", true);
+		}
+	}
+
 	#layoutDocument(tab: Tab, width: number): DocumentLayout {
 		if (tab.layout?.width === width) return tab.layout;
 		const old = tab.layout;
-		const layout: DocumentLayout = { width, lines: [], rows: new Map(), anchors: [], sourceRows: [], links: [] };
+		const layout: DocumentLayout = { width, lines: [], rows: new Map(), anchors: [], sourceRows: [], actions: [] };
 		const content = tab.content;
-		if (content?.kind === "text") {
+		if (content?.kind === "conversation") this.#layoutConversation(tab, layout, content);
+		else if (content?.kind === "text") {
 			if (tab.text) {
 				const heading =
 					tab.target.kind === "preview" ? [...wrapTextWithAnsi(theme.bold(tab.label), width), ""] : [];
@@ -713,7 +866,7 @@ export class ArtifactReader implements Focusable {
 					if (entry) {
 						const row = heading.length + index;
 						layout.rows.set(row, entry);
-						for (const link of entry.links ?? []) layout.links.push({ ...link, row });
+						for (const link of entry.links ?? []) layout.actions.push({ kind: "link", ...link, row });
 					}
 				});
 			} else {
@@ -748,7 +901,10 @@ export class ArtifactReader implements Focusable {
 			offset += Math.max(1, entry ? entry.text.length + entry.after.length : Bun.stripANSI(line).length);
 		}
 		if (old && old !== layout) {
-			const previous = old.anchors[tab.top] ?? 0;
+			let previous = old.anchors[tab.top] ?? 0;
+			if (old.repliesStart !== undefined && layout.repliesStart !== undefined && tab.top >= old.repliesStart) {
+				previous += (layout.anchors[layout.repliesStart] ?? 0) - (old.anchors[old.repliesStart] ?? 0);
+			}
 			tab.top = Math.max(
 				0,
 				layout.anchors.findLastIndex(anchor => anchor <= previous),
@@ -885,7 +1041,7 @@ export class ArtifactReader implements Focusable {
 				);
 			}
 			lines = tab.image?.render(width).slice(0, bodyHeight) ?? [];
-		} else if (tab.content?.kind === "text") {
+		} else if (tab.content?.kind === "text" || tab.content?.kind === "conversation") {
 			lines = layout.lines.slice(tab.top, tab.top + bodyHeight);
 			if (range && tab.highlight) {
 				lines = lines.map((line, row) => {
@@ -928,13 +1084,18 @@ export class ArtifactReader implements Focusable {
 						: "Loading…";
 			lines = wrapTextWithAnsi(theme.fg("dim", message), width).slice(0, bodyHeight);
 		}
-		this.#links = layout.links;
-		const link = this.#link ?? this.#hover;
-		const linkRow = link && link.row - tab.top;
-		if (link && linkRow !== undefined && lines[linkRow] !== undefined) {
-			lines[linkRow] = highlightTranscript(lines[linkRow]!, link.start, link.end, width);
-			if (tab.target.kind !== "resource" && tab.target.kind !== "preview")
-				paintLinkDestination(lines, linkRow, width, link.href);
+		this.#actions = layout.actions;
+		const selected = this.#action;
+		if (selected?.kind === "disclosure")
+			this.#action = this.#actions.find(action => action.kind === "disclosure" && action.key === selected.key);
+		const action = this.#action ?? this.#hover;
+		if (action) {
+			const row = action.row - tab.top;
+			if (lines[row] !== undefined) {
+				lines[row] = highlightTranscript(lines[row]!, action.start, action.end, width);
+				if (action.kind === "link" && tab.target.kind !== "preview" && tab.target.kind !== "resource")
+					paintLinkDestination(lines, row, width, action.href);
+			}
 		}
 		const footer = this.#search
 			? `Find ${this.#search.render(Math.max(1, width - 18))[0]} ${tab.hits.length ? `${tab.hit + 1}/${tab.hits.length}` : "No matches"}`
@@ -942,7 +1103,9 @@ export class ArtifactReader implements Focusable {
 				? "Resize · ←/→ · Enter/Esc"
 				: tab.content?.kind === "desktop" || tab.content?.kind === "image"
 					? "o open · Esc close"
-					: `↑/↓ read · F3 find · ${layout.links.length ? "Tab link · " : ""}Esc close`;
+					: tab.content?.kind === "conversation"
+						? `${layout.actions.length ? "↑/↓ · Tab/Enter" : "↑/↓ read"} · F3 find · Esc close${tab.content.loadOlder ? " · L older" : ""}`
+						: `↑/↓ read · F3 find · ${layout.actions.some(action => action.kind === "link") ? "Tab link · " : ""}Esc close`;
 		return [
 			header,
 			...Array.from({ length: bodyHeight }, (_, row) => lines[row] ?? ""),
@@ -956,7 +1119,7 @@ export class ArtifactReader implements Focusable {
 
 	#move(tab: Tab, top: number): void {
 		tab.top = Math.max(0, Math.min(top, Math.max(0, (tab.layout?.lines.length ?? 0) - 1)));
-		this.#hover = this.#link = undefined;
+		this.#hover = this.#action = undefined;
 	}
 
 	#canSplit(columns: number): boolean {
@@ -981,6 +1144,19 @@ export class ArtifactReader implements Focusable {
 		const tabFocus = this.#tabFocus;
 		this.#activate(this.#tabs[(index + this.#tabs.length + delta) % this.#tabs.length]!, true);
 		this.#tabFocus = tabFocus;
+	}
+
+	#activateAction(tab: Tab, action: ReaderAction): void {
+		if (action.kind === "link") {
+			this.open(action.href, tab.target.kind === "conversation" ? undefined : tab.target);
+			return;
+		}
+		tab.expandedMessages ??= new Set();
+		if (!tab.expandedMessages.delete(action.key)) tab.expandedMessages.add(action.key);
+		if (tab.top > action.row) tab.top = Math.max(0, action.row - 2);
+		if (tab.layout) tab.layout.width = 0;
+		this.#hover = undefined;
+		this.options.requestRender();
 	}
 
 	handleInput(data: string): void {
@@ -1024,7 +1200,7 @@ export class ArtifactReader implements Focusable {
 		) {
 			return;
 		} else if (is("escape")) {
-			if (this.#link) this.#link = undefined;
+			if (this.#action) this.#action = undefined;
 			else if (this.#tabFocus) this.#tabFocus = false;
 			else if (tab.query) {
 				tab.query = "";
@@ -1044,24 +1220,27 @@ export class ArtifactReader implements Focusable {
 			this.#cycleTab(is("left") || is("shift+tab") ? -1 : 1);
 		} else if (this.#tabFocus && is("enter")) {
 			this.#tabFocus = false;
+		} else if (is("l") && tab.content?.kind === "conversation") {
+			tab.content.loadOlder?.();
 		} else if (is("tab") || is("shift+tab")) {
-			const previous = this.#links.findIndex(
-				link => link.row === this.#link?.row && link.start === this.#link.start,
+			const previous = this.#actions.findIndex(
+				action => action.row === this.#action?.row && action.start === this.#action.start,
 			);
 			const reverse = is("shift+tab");
 			const next =
 				previous < 0
 					? reverse
-						? this.#links.length - 1
+						? this.#actions.length - 1
 						: 0
-					: (previous + this.#links.length + (reverse ? -1 : 1)) % this.#links.length;
-			const link = this.#links[next];
-			if (link) {
-				if (link.row < tab.top || link.row >= tab.top + this.#height - 2) this.#move(tab, link.row);
-				this.#link = link;
+					: (previous + this.#actions.length + (reverse ? -1 : 1)) % this.#actions.length;
+			const action = this.#actions[next];
+			if (action) {
+				if (action.row < tab.top || action.row >= tab.top + this.#height - 2)
+					this.#move(tab, action.kind === "disclosure" ? action.row - 2 : action.row);
+				this.#action = action;
 			}
-		} else if (is("enter") && this.#link) {
-			this.open(this.#link.href, tab.target);
+		} else if (is("enter") && this.#action) {
+			this.#activateAction(tab, this.#action);
 		} else if (
 			is("o") &&
 			tab.target.kind === "file" &&
@@ -1156,27 +1335,26 @@ export class ArtifactReader implements Focusable {
 			tab.target.panel.routeMouse(event, row - 1, col);
 			return;
 		}
-		const link =
+		const action =
 			row > 0 && row < this.#height - 1
-				? this.#links.find(link => link.row === tab.top + row - 1 && col >= link.start && col < link.end)
+				? this.#actions.find(action => action.row === tab.top + row - 1 && col >= action.start && col < action.end)
 				: undefined;
-		if (event.motion) this.#hover = (event.button & 3) === 3 ? link : undefined;
+		if (event.motion) this.#hover = (event.button & 3) === 3 ? action : undefined;
 		if (event.leftClick) {
-			this.#link = undefined;
-			this.#pressed = link;
+			this.#action = undefined;
+			this.#pressed = action;
 		}
 		const click = tab.selection.routeMouse(event, { row: row - 1, col }, this.#pressed !== undefined);
 		if (event.release) {
-			if (
-				click &&
-				link &&
-				link.row === this.#pressed?.row &&
-				link.start === this.#pressed.start &&
-				link.href === this.#pressed.href
-			) {
-				this.open(link.href, tab.target);
-			}
+			const pressed = this.#pressed;
 			this.#pressed = undefined;
+			if (click && action && pressed && action.row === pressed.row && action.start === pressed.start) {
+				const same =
+					action.kind === "link"
+						? pressed.kind === "link" && action.href === pressed.href
+						: pressed.kind === "disclosure" && action.key === pressed.key;
+				if (same) this.#activateAction(tab, action);
+			}
 		}
 	}
 }

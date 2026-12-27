@@ -1,6 +1,6 @@
 import { SECRET_ENV_PATTERNS } from "@f5-sales-demo/pi-utils";
 import supportForm from "../internal-urls/console-support-form.generated.json";
-import { apiFields, hasContinuation, safeApiText } from "../tools/xcsh-api-presentation";
+import { apiFields, hasContinuation, safeApiText, stripApiTerminalControls } from "../tools/xcsh-api-presentation";
 import { type ContextExecutionSnapshot, isUnchangedConsoleExecution } from "./context-execution";
 import { type FetchFn, XCSHApiClient } from "./xcsh-api-client";
 import { deriveTenantFromUrl, XCSH_API_TOKEN, XCSH_API_URL } from "./xcsh-env";
@@ -30,7 +30,7 @@ export interface SupportDraft {
 export type SupportFilter = "all" | "active" | "closed";
 
 export type SupportQuery =
-	| { action: "list"; scope?: SupportScope; filter?: SupportFilter }
+	| { action: "list"; scope?: SupportScope; filter?: SupportFilter; search?: string }
 	| { action: "get"; caseId: string }
 	| { action: "comments"; objectName: string; createdUntilTimestamp?: string; tenantId?: string }
 	| ({ action: "draft" } & SupportDraft);
@@ -61,6 +61,9 @@ export interface SupportComment {
 	attachments: number;
 }
 
+/** Original reply text kept in local views and outside serialized tool and analysis results. */
+export type SupportReplyText = WeakMap<SupportComment, string>;
+
 type NamespaceEligibility = "omitted" | "verified" | "unverified";
 interface NamespaceChoices {
 	names: readonly string[];
@@ -73,6 +76,7 @@ export type SupportResult =
 			tenant: string;
 			scope: SupportScope;
 			filter: SupportFilter;
+			search?: string;
 			cases: SupportCase[];
 			partial: boolean;
 	  }
@@ -101,6 +105,10 @@ export type SupportDetail = Extract<SupportResult, { action: "get" }>;
 export type SupportCommentPage = Extract<SupportResult, { action: "comments" }>;
 
 export type SupportList = Extract<SupportResult, { action: "list" }>;
+export interface SupportTicketSelection {
+	tenant: string;
+	item: SupportCase;
+}
 
 export type SupportListOutcome =
 	| { status: "loaded"; list: SupportList }
@@ -184,6 +192,25 @@ export function compareSupportTime(left?: string, right?: string): number {
 	return supportTime(left) - supportTime(right);
 }
 
+const supportSearchDetails = new WeakMap<SupportCase, string>();
+
+function normalizeSupportSearch(text: string): string {
+	return text
+		.normalize("NFKD")
+		.replace(/\p{M}/gu, "")
+		.toLowerCase()
+		.replace(/[^\p{L}\p{N}]+/gu, " ")
+		.trim();
+}
+
+export function supportMatchesSearch(item: SupportCase, search?: string): boolean {
+	if (!search?.trim()) return true;
+	const terms = normalizeSupportSearch(search);
+	if (!terms) return false;
+	const text = normalizeSupportSearch([...Object.values(item), supportSearchDetails.get(item)].join(" "));
+	return terms.split(" ").every(term => text.includes(term));
+}
+
 export function supportMatchesFilter(item: SupportCase, filter: SupportFilter): boolean {
 	if (filter === "all") return true;
 	const status = item.status?.toLowerCase();
@@ -219,6 +246,10 @@ export class SupportService {
 			)
 			.map(([, value]) => value)
 			.sort((a, b) => b.length - a.length);
+	}
+
+	get tenant(): string {
+		return this.#tenant;
 	}
 
 	assertCurrent(signal?: AbortSignal) {
@@ -412,10 +443,14 @@ export class SupportService {
 	}
 
 	execute(query: Extract<SupportQuery, { action: "get" }>, signal?: AbortSignal): Promise<SupportDetail>;
-	execute(query: Extract<SupportQuery, { action: "comments" }>, signal?: AbortSignal): Promise<SupportCommentPage>;
+	execute(
+		query: Extract<SupportQuery, { action: "comments" }>,
+		signal?: AbortSignal,
+		replyText?: SupportReplyText,
+	): Promise<SupportCommentPage>;
 	execute(query: Extract<SupportQuery, { action: "list" }>, signal?: AbortSignal): Promise<SupportList>;
 	execute(query: SupportQuery, signal?: AbortSignal): Promise<SupportResult>;
-	async execute(query: SupportQuery, signal?: AbortSignal): Promise<SupportResult> {
+	async execute(query: SupportQuery, signal?: AbortSignal, replyText?: SupportReplyText): Promise<SupportResult> {
 		this.assertCurrent(signal);
 		if (query.action === "draft") {
 			this.#assertApiUrl();
@@ -424,8 +459,13 @@ export class SupportService {
 		if (query.action === "list") {
 			const scope = query.scope ?? "standard";
 			const filter = query.filter ?? "all";
+			const search = this.redact(query.search?.trim());
 			const path = `${basePath}${scope === "admin" ? "/admin" : ""}/customer_supports?report_fields=spec`;
-			const body = await this.#read(path, `${scope} support requests`, signal);
+			const body = await this.#read(
+				path,
+				scope === "admin" ? "tenant-wide support tickets" : "your support tickets",
+				signal,
+			);
 			if (body.items !== undefined && !Array.isArray(body.items))
 				throw new Error("XC returned an invalid support list.");
 			const items: unknown[] = Array.isArray(body.items) ? body.items : [];
@@ -434,6 +474,11 @@ export class SupportService {
 				const item = row && this.#case(row, apiFields(row.get_spec), body.tenant);
 				if (!item) return [];
 				const { tenantId: _, ...overview } = item;
+				const spec = apiFields(row?.get_spec);
+				supportSearchDetails.set(
+					overview,
+					[this.redact(spec?.description), this.redact(spec?.product_data)].filter(Boolean).join(" "),
+				);
 				return [overview];
 			});
 			return {
@@ -441,9 +486,10 @@ export class SupportService {
 				tenant: this.#tenant,
 				scope,
 				filter,
+				...(search ? { search } : {}),
 				cases: cases
 					.sort((left, right) => compareSupportTime(right.createdAt, left.createdAt))
-					.filter(item => supportMatchesFilter(item, filter)),
+					.filter(item => supportMatchesFilter(item, filter) && supportMatchesSearch(item, search)),
 				partial:
 					supportHasErrors(body) ||
 					hasContinuation(body) ||
@@ -488,23 +534,23 @@ export class SupportService {
 		const items: unknown[] = Array.isArray(body.comments) ? body.comments : [];
 		const comments = items.flatMap(value => {
 			const item = apiFields(value);
-			return item && this.matchesTenant(query.tenantId, body.tenant, item.tenant)
-				? [
-						{
-							id: this.#id(item.comment_id),
-							author: this.redact(item.author_name),
-							...(typeof item.author_email === "string" &&
-								/@(?:f5|f5networks)\.com$/i.test(item.author_email) && { f5Author: true as const }),
-							createdAt: this.redact(item.created_at),
-							text: this.redact(item.plain_text),
-							attachments: Array.isArray(item.attachments_info)
-								? item.attachments_info.length
-								: Array.isArray(item.attachment_ids)
-									? item.attachment_ids.length
-									: 0,
-						},
-					]
-				: [];
+			if (!item || !this.matchesTenant(query.tenantId, body.tenant, item.tenant)) return [];
+			const comment: SupportComment = {
+				id: this.#id(item.comment_id),
+				author: this.redact(item.author_name),
+				...(typeof item.author_email === "string" &&
+					/@(?:f5|f5networks)\.com$/i.test(item.author_email) && { f5Author: true }),
+				createdAt: this.redact(item.created_at),
+				text: this.redact(item.plain_text),
+				attachments: Array.isArray(item.attachments_info)
+					? item.attachments_info.length
+					: Array.isArray(item.attachment_ids)
+						? item.attachment_ids.length
+						: 0,
+			};
+			if (replyText && typeof item.plain_text === "string")
+				replyText.set(comment, stripApiTerminalControls(item.plain_text.replace(/\r\n?/g, "\n")));
+			return [comment];
 		});
 		if (!this.matchesTenant(query.tenantId, body.tenant, apiFields(body.metadata)?.tenant))
 			throw new Error("XC returned comments for a different tenant.");
@@ -540,10 +586,13 @@ export async function readSupportThread(
 	item: SupportCase,
 	signal: AbortSignal,
 	prior?: SupportThread,
+	replyText?: SupportReplyText,
 ): Promise<SupportThread> {
 	if (prior && !prior.next) return prior;
 	if (!item.objectName) return { comments: [], coverage: "unavailable", problem: "XC object name is unavailable." };
-	const seen = new Map((prior?.comments ?? []).map(comment => [commentKey(comment), comment]));
+	const seen = new Map(
+		(prior?.comments ?? []).map(comment => [supportCommentKey(comment, replyText?.get(comment)), comment]),
+	);
 	const finish = (coverage: SupportThread["coverage"], next?: string, problem?: string): SupportThread => ({
 		comments: [...seen.values()].sort((a, b) => compareSupportTime(b.createdAt, a.createdAt)),
 		coverage,
@@ -556,6 +605,7 @@ export async function readSupportThread(
 			.execute(
 				{ action: "comments", objectName: item.objectName, createdUntilTimestamp: cutoff, tenantId: item.tenantId },
 				signal,
+				replyText,
 			)
 			.catch(() => {
 				service.assertCurrent(signal);
@@ -566,7 +616,7 @@ export async function readSupportThread(
 		let rejected = 0;
 		for (const comment of result.comments) {
 			if (supportUtcTimestamp(comment.createdAt) && compareSupportTime(comment.createdAt, cutoff) > 0) rejected++;
-			else seen.set(commentKey(comment), comment);
+			else seen.set(supportCommentKey(comment, replyText?.get(comment)), comment);
 		}
 		if (result.comments.length > 0 && rejected === result.comments.length)
 			return finish("partial", undefined, "XC returned comments outside the requested cutoff.");
@@ -581,8 +631,8 @@ export async function readSupportThread(
 	return finish("partial", cutoff, "Older comments are available to load.");
 }
 
-function commentKey(comment: SupportComment): string {
-	return comment.id ?? JSON.stringify([comment.createdAt, comment.author, comment.text, comment.attachments]);
+export function supportCommentKey(comment: SupportComment, text = comment.text): string {
+	return comment.id ?? JSON.stringify([comment.createdAt, comment.author, text, comment.attachments]);
 }
 
 /** Abort an in-flight provider or XC read when its session or admitted context moves. */

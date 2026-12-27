@@ -58,6 +58,7 @@ export interface SelectorFrameOptions {
 	selectedBodyStartIndex?: number;
 	/** Reports each visible body line's frame row and original body index. */
 	onBodyLine?: (frameRow: number, sourceIndex: number) => void;
+	onNavigationLine?: (frameRow: number, navigationIndex: number) => void;
 	/** Leading body rows, such as table headings, that remain visible while the choices scroll. */
 	stickyBodyRows?: number;
 	/** Receives the number of visible body rows excluding sticky headings. */
@@ -66,10 +67,12 @@ export interface SelectorFrameOptions {
 	maxBodyRows?: number;
 	/** Intentional stable detail area for asynchronous status updates. Empty caller entries are still discarded. */
 	minimumDetailRows?: number;
+	/** Reserve a blank line before the footer when a body row fits alongside it. */
+	footerGap?: boolean;
 	/** Contextual paging controls, included only when the body actually overflows. */
 	overflowHint?: string;
 	/** The caller supplies and pages the selected compact row's complete detail text. */
-	selectedDetail?: "automatic" | "provided";
+	selectedDetail?: "automatic" | "provided" | "none";
 	/** Page the details in the space left by the highlighted result, Actions and controls. */
 	detailPager?: SelectorDetailPager;
 	pickerLayout?: PickerLayout;
@@ -171,6 +174,11 @@ export function selectorFrame(
 		.slice(0, 2)
 		.map(value => theme.fg("muted", value));
 	const navigationLines = navigation.filter(hasVisibleContent).map(normalizeLine);
+	const renderNavigation = (offset: number) =>
+		navigationLines.map((value, index) => {
+			options.onNavigationLine?.(offset + index, index);
+			return line(value);
+		});
 	const selectedSourceIndex =
 		options.selectedBodyIndex ?? body.findIndex(value => value.kind === "compact-row" && value.selected);
 	const selectedRow = selectedSourceIndex >= 0 ? body[selectedSourceIndex] : undefined;
@@ -184,7 +192,7 @@ export function selectorFrame(
 	}
 	const selectedDetail =
 		!options.fixedBrowse &&
-		options.selectedDetail !== "provided" &&
+		(options.selectedDetail ?? "automatic") === "automatic" &&
 		selectedRow?.kind === "compact-row" &&
 		(selectedRow.truncated || visibleWidth(normalizeLine(selectedRow.content)) > contentWidth)
 			? [selectedRow.fullDetail]
@@ -259,11 +267,8 @@ export function selectorFrame(
 		const side = options.fixedBrowse.sidePane;
 		const sideWidth = side?.width ?? 0;
 		const listWidth = contentWidth - (side ? sideWidth + 3 : 0);
-		const header = [
-			...(height < 18 ? [labeledBorder(box.topLeft, title, box.topRight)] : [top, line(heading[0]!)]),
-			...navigationLines.map(value => line(value)),
-			divider,
-		];
+		const header = height < 18 ? [labeledBorder(box.topLeft, title, box.topRight)] : [top, line(heading[0]!)];
+		header.push(...renderNavigation(header.length), divider);
 		const actionHeading = labeledBorder(sharp.teeRight, "Actions", sharp.teeLeft);
 		const controls = [...details, ...footer];
 		const keepControls = Math.min(controls.length, Math.max(0, height - header.length - actions.length - 4));
@@ -418,6 +423,15 @@ export function selectorFrame(
 		gaps[gap] = false;
 	}
 
+	if (
+		options.footerGap &&
+		footerLines.length &&
+		preferredBodyRows &&
+		fixedRows() + Math.min(preferredBodyRows, stickyRows + 1) < height
+	) {
+		footerLines.unshift("");
+	}
+
 	if (options.detailPager) {
 		// In a short split, keep the primary control and active row inside the frame.
 		while (fixedRows() + minimumBodyRows + Number(detailCount > 0) > height && footerLines.length > 1) {
@@ -467,7 +481,7 @@ export function selectorFrame(
 		...heading.map(value => line(value)),
 		...purposeLines.map(value => line(value)),
 		...(gaps.headingToNavigation ? [line("")] : []),
-		...navigationLines.map(value => line(value)),
+		...renderNavigation(1 + heading.length + purposeLines.length + Number(gaps.headingToNavigation)),
 		divider,
 		...bodyHeading.map(value => line(value)),
 	];
