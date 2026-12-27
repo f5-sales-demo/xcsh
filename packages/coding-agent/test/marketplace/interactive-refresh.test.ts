@@ -656,10 +656,17 @@ describe("interactive marketplace refresh surfaces", () => {
 			 base.source = "./plugins/hello-plugin/.";
 			 await Bun.write(catalogPath, JSON.stringify(catalog));
 			 dashboard.handleInput("\r");
-			 await waitFor("changed. Review");
+			 await waitFor("Updates changed. Ctrl+R, then review and retry.");
+			 const compact = Bun.stripANSI(dashboard.render(38).join("\n")).replace(/[│|]/g, "").replace(/\s+/g, " ");
+			 if (!compact.includes("Updates changed. Ctrl+R, then review and retry."))
+			   throw new Error("Narrow batch recovery was clipped: " + compact);
+			 dashboard.handleInput("\r");
+			 await Bun.sleep(0);
 			 if (reloads || (await manager.checkForUpdates()).length !== 3)
 			   throw new Error("a changed source allowed writes before the whole batch was revalidated");
 
+			 dashboard.handleInput("\x12");
+			 await waitFor("Enter: Upgrade all");
 			 await rename(offlineSource, offlineSource + "-unavailable");
 			 dashboard.handleInput("\r");
 			 const results = await waitFor("Plugin upgrade results");
