@@ -455,7 +455,7 @@ def namespace_command(
     expected = [] if fixture.tenant_closed else [(inventory, status)]
     if not fixture.tenant_closed and not cancel and (guided or status != HTTPStatus.OK):
         expected.append((f"{inventory}/{namespace}", status))
-    terminal.send("/namespace" + ("" if guided else " " + namespace) + "\r")
+    terminal.submit_prompt("/namespace" + ("" if guided else " " + namespace))
     if guided:
         terminal.wait(
             lambda: "Refresh namespaces" in terminal.screen.text(), "namespace-selector"

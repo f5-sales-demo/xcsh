@@ -260,7 +260,7 @@ class Terminal:
     def submit_prompt(self, prompt: str) -> None:
         """Paste the prompt and wait for its editor echo before pressing Enter."""
         prefix = prompt.strip().splitlines()[0][:24]
-        self.send("\x1b[200~" + prompt + "\x1b[201~")
+        paste = "\x1b[200~" + prompt + "\x1b[201~"
 
         def pasted() -> bool:
             rows = self.screen.text().splitlines()
@@ -270,7 +270,16 @@ class Terminal:
                     return prefix in "\n".join(rows[index + 1 :])
             return False
 
-        self.wait(pasted, "conversation-prompt-pasted")
+        self.send(paste)
+        try:
+            self.wait(pasted, "conversation-prompt-pasted")
+        except TerminalWaitError:
+            if self.process.poll() is not None:
+                raise
+            # Enter has not been sent, so a startup paste can be retried safely.
+            self.send("\x15")
+            self.send(paste)
+            self.wait(pasted, "conversation-prompt-repasted")
         self.send("\r")
 
     def pump(self, timeout: float = 0.05) -> None:
