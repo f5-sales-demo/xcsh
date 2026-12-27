@@ -174,12 +174,13 @@ def build_slot(root: Path) -> Iterator[None]:
         else:
             parallel_marker.touch(mode=0o600)
         occupied = occupied_build_slots(slots)
-        slot = next((path for path in slots if path not in occupied), None)
-        if slot is None:
+        available = [path for path in slots if path not in occupied]
+        if not available:
             _abort(
                 RuntimeError,
                 f"All {MAX_PARALLEL_BUILDS} iMac prototype build slots are busy; retry when one finishes",
             )
+        slot = available[0]
         atomic_json(
             slot, {"pid": os.getpid(), "task": str(root), "started": time.time()}
         )
