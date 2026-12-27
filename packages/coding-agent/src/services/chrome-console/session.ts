@@ -10,7 +10,7 @@ import {
 import { XCSH_API_TOKEN } from "../xcsh-env";
 import { type ConsoleBrowser, type ConsoleDisplay, launchConsoleBrowser } from "./browser";
 import { type ConsoleProxy, startConsoleProxy } from "./proxy";
-import { consolePageLink, HOME } from "./routes";
+import { AUDIT_LOGS, consolePageLink, HOME } from "./routes";
 
 type ContextSettings = Parameters<typeof captureXcshToolExecution>[0];
 
@@ -22,7 +22,7 @@ export type ChromeConsoleAction =
 
 export type ChromeConsoleResult = {
 	state: "closed" | "open";
-	view?: "home" | "audit-logs";
+	view?: "home" | "audit-logs" | "console";
 	title?: string;
 	headings?: string[];
 	timeRange?: string;
@@ -231,7 +231,7 @@ export class ChromeConsoleSession {
 		session.lastInspection = undefined;
 		const response = await page.goto(href, { waitUntil: "domcontentloaded", timeout: 20_000, signal }).catch(() => {
 			this.#assertCurrent(session, signal);
-			throw new Error("Chrome could not load the read-only Console page.");
+			throw new Error("Chrome could not load the Console page.");
 		});
 		this.#assertCurrent(session, signal);
 		if (response && [401, 403].includes(response.status())) {
@@ -246,7 +246,7 @@ export class ChromeConsoleSession {
 		const origin = session.proxy!.origin;
 		const documentUrl = page.url();
 		const current = consolePageLink(documentUrl, origin, session.prefix);
-		if (!current) throw new Error("Open a supported read-only Console page first.");
+		if (!current) throw new Error("Open a Console page in the active context first.");
 		const evidence = await readEvidence(page);
 		this.#assertCurrent(session, signal);
 		if (documentUrl !== page.url()) throw new Error("The Console changed pages during inspection. Inspect it again.");
@@ -261,9 +261,10 @@ export class ChromeConsoleSession {
 			resultLinks.push({ id, label: redact(link.label, session.token) });
 		}
 		session.lastInspection = { document: documentUrl, links };
+		const path = current.pathname.slice(session.prefix.length).split(";")[0];
 		return {
 			state: "open",
-			view: current.pathname.split(";")[0] === session.prefix + HOME ? "home" : "audit-logs",
+			view: path === HOME ? "home" : path === AUDIT_LOGS ? "audit-logs" : "console",
 			title: redact(evidence.title, session.token),
 			headings: evidence.headings.map(heading => redact(heading, session.token)),
 			timeRange: evidence.range,

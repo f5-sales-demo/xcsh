@@ -6,9 +6,9 @@ import { consolePageLink, consoleRequest, SESSION_COOKIE } from "./routes";
 const MAX_BODY = 1024 * 1024;
 const ttlSeconds = 60 * 60;
 const isolatedPolicy =
-	"connect-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'";
-const readOnlyBanner =
-	'<aside role="status" style="position:fixed;bottom:0;right:0;z-index:2147483647;background:#152339;color:white;padding:6px 12px;font:14px sans-serif">xcsh Console · Read-only</aside>';
+	"connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'";
+const contextBanner =
+	'<aside role="status" style="position:fixed;bottom:0;right:0;z-index:2147483647;background:#152339;color:white;padding:6px 12px;font:14px sans-serif">xcsh Console · Active context</aside>';
 
 interface ProxyOptions {
 	upstream: string;
@@ -66,9 +66,10 @@ async function forward(
 		return refuse(res, 403, "Console browser session required.");
 	}
 	const method = req.method ?? "";
+	const safeMethod = method === "GET" || method === "HEAD";
 	if (
 		(req.headers.origin !== undefined && req.headers.origin !== origin) ||
-		(method !== "GET" && req.headers.origin !== origin) ||
+		(!safeMethod && req.headers.origin !== origin) ||
 		(req.headers["sec-fetch-site"] !== undefined && !["same-origin", "none"].includes(req.headers["sec-fetch-site"]))
 	)
 		return refuse(res, 403, "Console request origin refused.");
@@ -78,22 +79,26 @@ async function forward(
 		options.prefix,
 		req.headers.accept?.includes("text/html") ?? false,
 	);
-	if (!request) return refuse(res, 403, "Outside the read-only Console routes.");
+	if (!request) return refuse(res, 403, "Outside the active Console context.");
 	const disconnect = new AbortController();
 	const signal = AbortSignal.any([options.signal, disconnect.signal, AbortSignal.timeout(30_000)]);
 	res.on("close", () => disconnect.abort());
 	const headers = new Headers({ Authorization: `APIToken ${options.token}` });
-	if (req.headers.accept) headers.set("Accept", req.headers.accept);
+	for (const header of ["accept", "if-match", "if-none-match"] as const) {
+		if (req.headers[header]) headers.set(header, req.headers[header]);
+	}
 	let body: Uint8Array | undefined;
-	if (method !== "GET") {
-		if (!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] ?? "")) {
-			return refuse(res, 415, "Console read requests require JSON.");
-		}
+	if (!safeMethod) {
 		if (Number(req.headers["content-length"]) > MAX_BODY)
-			return refuse(res, 413, "Console read request exceeds the size limit.");
-		body = await readBody(req, signal);
-		if (!body) return refuse(res, 413, "Console read request exceeds the size limit.");
-		headers.set("Content-Type", "application/json");
+			return refuse(res, 413, "Console API request exceeds the size limit.");
+		const bytes = await readBody(req, signal);
+		if (!bytes) return refuse(res, 413, "Console API request exceeds the size limit.");
+		const type = req.headers["content-type"];
+		if (bytes.length) {
+			if (!type) return refuse(res, 415, "Console API request body requires a content type.");
+			body = bytes;
+			headers.set("Content-Type", type);
+		}
 	}
 	signal.throwIfAborted();
 	const url = new URL(options.upstream + request.path + request.query);
@@ -104,14 +109,14 @@ async function forward(
 			return refuse(
 				res,
 				upstream.status,
-				"XC refused this Console read. Check the selected profile and tenant with /context.",
+				"XC refused this Console request. Check the active /context and its API token permissions.",
 			);
 		}
 		if ([301, 302, 303, 307, 308].includes(upstream.status)) {
 			const location = upstream.headers.get("location");
 			const next = location && URL.canParse(location, url.href) ? new URL(location, url) : undefined;
-			if (method !== "GET" || !next || !consolePageLink(next.href, options.upstream, options.prefix)) {
-				return refuse(res, 502, "XC Console redirect outside the read-only pages.");
+			if (!safeMethod || !next || !consolePageLink(next.href, options.upstream, options.prefix)) {
+				return refuse(res, 502, "XC Console redirect outside the active context.");
 			}
 			res.writeHead(upstream.status, {
 				Location: next.pathname + next.search + next.hash,
@@ -136,12 +141,14 @@ async function forward(
 		res.setHeader("Content-Type", type);
 		res.setHeader("X-Content-Type-Options", "nosniff");
 		res.setHeader("Referrer-Policy", "no-referrer");
+		const etag = upstream.headers.get("etag");
+		if (etag) res.setHeader("ETag", etag);
 		res.statusCode = upstream.status;
 		const output = page
 			? new HTMLRewriter()
 					.on("body", {
 						element: element => {
-							element.prepend(readOnlyBanner, { html: true });
+							element.prepend(contextBanner, { html: true });
 						},
 					})
 					.transform(upstream)

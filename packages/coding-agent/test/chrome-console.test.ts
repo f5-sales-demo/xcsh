@@ -88,7 +88,7 @@ describe("Chrome Console proxy", () => {
 			},
 		});
 		expect(result.status).toBe(200);
-		expect(result.text).toContain("Read-only");
+		expect(result.text).toContain("xcsh Console · Active context");
 		expect(result.headers["set-cookie"]).toBeUndefined();
 		expect(result.headers["cache-control"]).toBe("no-store");
 		expect(JSON.stringify(result.headers["content-security-policy"])).not.toContain("upgrade-insecure-requests");
@@ -101,7 +101,7 @@ describe("Chrome Console proxy", () => {
 		]);
 	});
 
-	test("refuses other tenants, malformed targets, write methods, mismatched origin and cookie", async () => {
+	test("refuses other tenants, malformed targets, unsafe origins and missing cookies", async () => {
 		let forwarded = 0;
 		active = await startConsoleProxy({
 			upstream: support,
@@ -118,23 +118,26 @@ describe("Chrome Console proxy", () => {
 			`${prefix}/web/../web/home`,
 			`${prefix}/web/%2e%2e/web/home`,
 			`${prefix}/web//home`,
-			`${prefix}/api/web/namespaces/system/api_credentials`,
+			`/managed_tenant/foreign/api/config/namespaces`,
 			`${prefix}/api/data/namespaces/system/audit_logs;dateTime=86400`,
 			`${prefix}/api/config/namespaces/default/managed_tenant/foreign/api/config/namespaces`,
 		];
 		for (const path of paths) expect((await local(active, path)).status).toBe(403);
 		const namespace = `${prefix}/api/config/namespaces`;
-		expect((await local(active, namespace, { method: "DELETE", headers: { origin: active.origin } })).status).toBe(
-			403,
-		);
-		expect((await local(active, namespace, { method: "POST", headers: { origin: active.origin } })).status).toBe(403);
+		expect((await local(active, namespace, { method: "DELETE" })).status).toBe(403);
+		expect(
+			(await local(active, namespace, { method: "POST", headers: { origin: "https://foreign.example" } })).status,
+		).toBe(403);
+		expect(
+			(await local(active, prefix + HOME, { method: "DELETE", headers: { origin: active.origin } })).status,
+		).toBe(403);
 		expect((await local(active, namespace, { headers: { host: "foreign.example" } })).status).toBe(403);
 		expect((await local(active, namespace, { headers: { cookie: "wrong" } })).status).toBe(403);
 		expect((await local(active, namespace, { headers: { origin: "https://foreign.example" } })).status).toBe(403);
 		expect(forwarded).toBe(0);
 	});
 
-	test("only sends reviewed JSON reads and caps the request body", async () => {
+	test("preserves API request bodies and enforces the size limit", async () => {
 		const bodies: unknown[] = [];
 		active = await startConsoleProxy({
 			upstream: support,
@@ -153,7 +156,7 @@ describe("Chrome Console proxy", () => {
 			(
 				await local(active, target, {
 					method: "POST",
-					headers: { ...headers, "content-type": "text/plain" },
+					headers: { origin: active.origin },
 					body: "{}",
 				})
 			).status,
@@ -182,6 +185,58 @@ describe("Chrome Console proxy", () => {
 		).toBe(200);
 		expect(bodies).toHaveLength(2);
 		expect(Buffer.from(bodies[0] as Uint8Array).toString()).toBe("{}");
+	});
+
+	test.each(["", prefix])("delegates Console create, update, and delete to upstream RBAC (%s)", async scope => {
+		const readOnly = "restricted-fixture-token";
+		const writable = "write-fixture-token";
+		const route = `${scope}/api/config/namespaces`;
+		const resource = `${route}/sample`;
+		const received: Array<{ url: string; method?: string; headers: Headers; body?: string }> = [];
+		const upstream = (async (url, init) => {
+			const headers = new Headers(init?.headers);
+			received.push({
+				url: String(url),
+				method: init?.method,
+				headers,
+				body: init?.body ? Buffer.from(init.body as Uint8Array).toString() : undefined,
+			});
+			return Response.json({}, { status: headers.get("authorization") === `APIToken ${writable}` ? 200 : 403 });
+		}) as typeof fetch;
+		for (const [boundToken, expected] of [
+			[writable, 200],
+			[readOnly, 403],
+		] as const) {
+			active?.close();
+			active = await startConsoleProxy({
+				upstream: support,
+				prefix: scope,
+				token: boundToken,
+				signal: new AbortController().signal,
+				fetch: upstream,
+			});
+			const headers = {
+				origin: active.origin,
+				"content-type": "application/merge-patch+json",
+				"if-match": '"updated"',
+				authorization: "APIToken spoofed",
+			};
+			const body = '{"metadata":{"name":"sample"}}';
+			expect((await local(active, route, { method: "POST", headers, body })).status).toBe(expected);
+			expect((await local(active, resource, { method: "PATCH", headers, body })).status).toBe(expected);
+			expect((await local(active, resource, { method: "DELETE", headers: { origin: active.origin } })).status).toBe(
+				expected,
+			);
+			const batch = received.slice(-3);
+			expect(batch.map(request => [request.url, request.method, request.body])).toEqual([
+				[support + route, "POST", body],
+				[support + resource, "PATCH", body],
+				[support + resource, "DELETE", undefined],
+			]);
+			for (const item of batch) expect(item.headers.get("authorization")).toBe(`APIToken ${boundToken}`);
+			expect(batch[1]!.headers.get("if-match")).toBe('"updated"');
+			expect(batch[1]!.headers.get("content-type")).toBe("application/merge-patch+json");
+		}
 	});
 
 	test("rewrites verified redirects and provides the /context action on rejected credentials", async () => {
@@ -236,11 +291,14 @@ describe("Chrome Console proxy", () => {
 });
 
 test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
-	"sandboxed Chrome preserves rendered Audit Logs ranges across reload",
+	"sandboxed Chrome preserves Audit Logs ranges and sends Console actions through the proxy",
 	async () => {
 		const controller = new AbortController();
 		let browser: Awaited<ReturnType<typeof launchConsoleBrowser>> | undefined;
 		const paths: string[] = [];
+		const fixturePage = `${prefix}/web/workspaces/fixture`;
+		const fixtureApi = `${prefix}/api/config/namespaces`;
+		const changes: unknown[] = [];
 		let externalRequests = 0;
 		const forbidden = Bun.serve({
 			hostname: "127.0.0.1",
@@ -256,11 +314,33 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				prefix,
 				token,
 				signal: controller.signal,
-				fetch: (async url => {
+				fetch: (async (url, init) => {
 					const path = new URL(String(url)).pathname;
 					paths.push(path);
 					if (path === prefix + HOME)
 						return new Response("<h1>Console Home</h1>", { headers: { "content-type": "text/html" } });
+					if (path === fixtureApi && init?.method === "POST") {
+						if (new Headers(init.headers).get("authorization") !== `APIToken ${token}`) {
+							return Response.json({}, { status: 403 });
+						}
+						changes.push(JSON.parse(Buffer.from(init.body as Uint8Array).toString()));
+						return Response.json({}, { status: 201 });
+					}
+					if (path === fixturePage) {
+						return new Response(
+							`<h1>Fixture workspace</h1><button>Save</button><output></output><script>
+								document.querySelector("button").addEventListener("click", async () => {
+									const response = await fetch("${fixtureApi}", {
+										method: "POST",
+										headers: { "content-type": "application/json" },
+										body: JSON.stringify({ metadata: { name: "fixture" } })
+									});
+									document.querySelector("output").textContent = String(response.status);
+								});
+							</script>`,
+							{ headers: { "content-type": "text/html" } },
+						);
+					}
 					if (path !== prefix + AUDIT_LOGS) return new Response(null, { status: 404 });
 					return new Response(
 						`<h1>Audit Logs</h1><button></button><script>
@@ -290,6 +370,10 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				expect(browser.page.url()).toEndWith(`;dateTime=${seconds}?active=yes#range`);
 			}
 			expect(paths.filter(path => path === prefix + AUDIT_LOGS)).toHaveLength(4);
+			expect((await browser.page.goto(active.origin + fixturePage))?.status()).toBe(200);
+			await browser.page.click("button");
+			await browser.page.waitForFunction('document.querySelector("output")?.textContent === "201"');
+			expect(changes).toEqual([{ metadata: { name: "fixture" } }]);
 			expect(externalRequests).toBe(0);
 		} finally {
 			controller.abort();
