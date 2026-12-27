@@ -192,7 +192,7 @@ CASES = {
         "inspection",
         (
             Turn(
-                "Show me the most recent support cases.",
+                "/support list standard",
                 exchanges=(Exchange("GET", SUPPORT_LIST, 200),),
             ),
         ),
@@ -443,7 +443,9 @@ CASES.update(
                     ),
                     (exchange("GET", QUOTA_USAGE, 200),),
                     facts=("{headroom}", r"remaining|available|headroom"),
-                    card="remaining",
+                    card=CardEvidence(
+                        "Remaining {headroom}", (), prepared_tool="xcsh_quotas"
+                    ),
                 ),
             ),
             workspace=True,

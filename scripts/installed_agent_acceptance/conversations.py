@@ -520,7 +520,7 @@ class ConversationRun:
         )
         if self.case.fault == "support-list":
             self.check = "support-panel"
-            check_support_panel(terminal, profile, self.fixture, turn, index)
+            check_support_panel(terminal, self.fixture, turn, index)
             return False, False
         terminal.paste_prompt(turn.prompt)
         network_start = len(self.fixture.events.requests)
@@ -576,9 +576,8 @@ class ConversationRun:
                 turn.card, ("Before", "Write", "After") if self.case.disclosure else ()
             )
         )
-        terminal.capture(
-            f"turn-{index}", required=(card.outcome,) if card.outcome else ()
-        )
+        outcome = card.outcome.format_map(self.fixture.facts)
+        terminal.capture(f"turn-{index}", required=(outcome,) if outcome else ())
         self.check = "tool-outcome"
         extra_read = None
         if turn.interrupt:
@@ -613,10 +612,7 @@ class ConversationRun:
             preview_probe=approval.probe_index if approval else None,
         )
         self.check = "terminal-card"
-        require(
-            not card.outcome or card.outcome in terminal.screen.text(),
-            "XC card missing from viewport",
-        )
+        require(outcome in terminal.screen.text(), "XC card missing from viewport")
         if card.outcome and card.expanded:
             check_disclosure(terminal, card, index)
         self.check = "workspace-effects"
