@@ -109,16 +109,11 @@ class ContainerWorkflowContractTests(unittest.TestCase):
                 self.assertNotIn("nightly-", dockerfile)
 
     def test_npm_prepack_discovery_receives_authenticated_github_input(self) -> None:
-        for name, step in (
-            ("ci.yml", "      - name: Publish to npm"),
-            (
-                "release-npm-backfill.yml",
-                "      - name: Publish missing versions without moving latest",
-            ),
-        ):
-            workflow = (ROOT / ".github/workflows" / name).read_text()
-            block = workflow.split(step, 1)[1].split("      - name:", 1)[0]
-            self.assertIn("GH_TOKEN: ${{ github.token }}", block)
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        block = workflow.split("      - name: Publish to npm", 1)[1].split(
+            "      - name:", 1
+        )[0]
+        self.assertIn("GH_TOKEN: ${{ github.token }}", block)
 
     def test_super_linter_workflow_uses_exact_runner_routes(self) -> None:
         self.assertEqual(route_errors(ROOT / ".github/workflows/super-linter.yml"), [])

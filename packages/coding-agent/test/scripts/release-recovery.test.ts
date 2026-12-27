@@ -133,10 +133,10 @@ describe("exact-tag signed release recovery", () => {
 		expect(validateRecoveryBinding(b, qualified).tag).toBe(qualified.tag);
 	});
 
-	it("requires qualified recovery and the byte receipt in the pinned verifier before backfill", async () => {
-		const caller = await Bun.file(path.join(root, ".github/workflows/release-github-backfill.yml")).text();
+	it("requires qualified recovery and the byte receipt in the pinned verifier before publication", async () => {
+		const caller = await Bun.file(path.join(root, ".github/workflows/ci.yml")).text();
 		expect(caller).toMatch(/macos-release-verification\.yml@[a-f0-9]{40}/);
-		expect(caller).toContain("needs: [toolchains, verify-macos-release]");
+		expect(caller).toContain("needs: [toolchains, build-release, verify-macos-release]");
 		const verifier = await Bun.file(path.join(root, ".github/workflows/macos-release-verification.yml")).text();
 		expect(verifier).toContain("release-recovery-binding.ts verify-run");
 		expect(verifier).toContain("release-handoff/recovery/jobs.json");

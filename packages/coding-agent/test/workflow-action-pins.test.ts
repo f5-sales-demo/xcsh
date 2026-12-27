@@ -30,9 +30,6 @@ const WORKFLOW_DIR = path.join(import.meta.dir, "../../../.github/workflows");
 const CREDENTIAL_BEARING = [
 	"ci.yml",
 	"macos-release-signing.yml",
-	"release-github-backfill.yml",
-	"release-homebrew-backfill.yml",
-	"release-npm-backfill.yml",
 	"api-spec-update.yml",
 	"console-catalog-drift.yml",
 	"console-catalog-update.yml",
