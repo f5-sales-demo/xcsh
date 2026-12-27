@@ -1,7 +1,6 @@
 """Regressions for conversation helper replies and context input readiness."""
 
 import json
-import pathlib
 import unittest
 from contextlib import suppress
 from unittest.mock import Mock
@@ -39,8 +38,8 @@ class ConversationReadinessTest(unittest.TestCase):
             if label == "support-loading":
                 assert predicate()
                 terminal.screen.text.return_value = (
-                    "ID Subject Workspace Namespace Type Created Author Status Updated\n"
-                    "[All] 14 of 14 returned\n8042 FixtureCase"
+                    "ID Subject Updated Author Priority Status\n"
+                    "My Tickets All ▾\n8042 FixtureCase"
                 )
             elif label == "support-rows":
                 assert not predicate()
@@ -52,11 +51,9 @@ class ConversationReadinessTest(unittest.TestCase):
 
         terminal.wait.side_effect = wait
         with suppress(StopIteration):
-            check_support_panel(
-                terminal, pathlib.Path(), fixture, CASES["support-recent"].turns[0], 1
-            )
+            check_support_panel(terminal, fixture, CASES["support-recent"].turns[0], 1)
         terminal.capture.assert_called_once_with(
-            "turn-1", required=("FixtureCase", "14 of 14 returned")
+            "turn-1", required=("FixtureCase", "My Tickets")
         )
 
 
