@@ -273,7 +273,6 @@ import {
 import { BlindfoldTaskIntent } from "../internal-urls/blindfold-intent";
 import type { ProviderReleaseMetadata } from "../internal-urls/provider-release";
 import {
-	type DocumentationCitationResolver,
 	DocumentationCitationStream,
 	normalizeAssistantDocumentationCitations,
 	projectAssistantDocumentationCitations,
@@ -2013,7 +2012,7 @@ export class AgentSession {
 	#pendingCitationDelta: AgentEvent | undefined;
 
 	#projectDisplayCitations(event: AgentEvent): AgentEvent {
-		const resolve: DocumentationCitationResolver = uri => this.#citationRegistry.resolve(uri);
+		const resolve = (uri: string) => this.#citationRegistry.project(uri);
 		const projectStreamMessage = (message: AssistantMessage): AssistantMessage =>
 			projectAssistantDocumentationCitations(
 				{
@@ -2038,7 +2037,10 @@ export class AgentSession {
 		if (event.type === "message_update" && event.message.role === "assistant") {
 			const update = event.assistantMessageEvent;
 			if (update.type === "text_start") {
-				this.#citationStreams.set(update.contentIndex, new DocumentationCitationStream(resolve));
+				this.#citationStreams.set(
+					update.contentIndex,
+					new DocumentationCitationStream(resolve, this.#citationRegistry.hasCommunityCitations),
+				);
 				return {
 					...event,
 					message: projectStreamMessage(event.message),
@@ -2048,7 +2050,7 @@ export class AgentSession {
 			if (update.type === "text_delta") {
 				let stream = this.#citationStreams.get(update.contentIndex);
 				if (!stream) {
-					stream = new DocumentationCitationStream(resolve);
+					stream = new DocumentationCitationStream(resolve, this.#citationRegistry.hasCommunityCitations);
 					this.#citationStreams.set(update.contentIndex, stream);
 				}
 				const delta = stream.push(update.delta);
