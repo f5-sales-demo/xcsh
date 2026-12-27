@@ -7,9 +7,6 @@ const MAX_BODY = 1024 * 1024;
 const ttlSeconds = 60 * 60;
 const isolatedPolicy =
 	"connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'";
-const contextBanner =
-	'<aside role="status" style="position:fixed;bottom:0;right:0;z-index:2147483647;background:#152339;color:white;padding:6px 12px;font:14px sans-serif">xcsh Console · Active context</aside>';
-
 interface ProxyOptions {
 	upstream: string;
 	prefix: string;
@@ -126,7 +123,6 @@ async function forward(
 			return;
 		}
 		const type = upstream.headers.get("content-type") ?? "application/octet-stream";
-		const page = request.kind === "page" && /^text\/html(?:;|$)/i.test(type);
 		if (request.kind !== "page" && /(?:html|svg)/i.test(type) && request.kind !== "asset") {
 			return refuse(res, 502, "Unexpected Console API response.");
 		}
@@ -144,16 +140,7 @@ async function forward(
 		const etag = upstream.headers.get("etag");
 		if (etag) res.setHeader("ETag", etag);
 		res.statusCode = upstream.status;
-		const output = page
-			? new HTMLRewriter()
-					.on("body", {
-						element: element => {
-							element.prepend(contextBanner, { html: true });
-						},
-					})
-					.transform(upstream)
-			: upstream;
-		if (output.body) await pipeline(output.body, res, { signal });
+		if (upstream.body) await pipeline(upstream.body, res, { signal });
 		else res.end();
 	} finally {
 		if (!upstream.bodyUsed) await upstream.body?.cancel().catch(() => {});

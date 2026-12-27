@@ -88,7 +88,7 @@ describe("Chrome Console proxy", () => {
 			},
 		});
 		expect(result.status).toBe(200);
-		expect(result.text).toContain("xcsh Console · Active context");
+		expect(result.text).toBe("<html><body><h1>Audit Logs</h1></body></html>");
 		expect(result.headers["set-cookie"]).toBeUndefined();
 		expect(result.headers["cache-control"]).toBe("no-store");
 		expect(JSON.stringify(result.headers["content-security-policy"])).not.toContain("upgrade-insecure-requests");
