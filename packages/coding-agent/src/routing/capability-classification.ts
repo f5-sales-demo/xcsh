@@ -1,4 +1,5 @@
 import { prepareApplicationInventoryRead } from "../services/xcsh-api-paths";
+import { CLOUDSTATUS_TOOL_NAME, cloudstatusIntent } from "./cloudstatus-intent";
 import { docsCitationDirective, isDocsFollowup, isDocsQuestion } from "./docs-intent";
 
 export type CapabilityReference = { kind: "tool" | "command" | "skill" | "integration"; name: string };
@@ -202,6 +203,7 @@ function excluded(clause: CapabilityClause, candidate: CapabilityCandidate): boo
 	const positive = terms(clause.positive);
 	const name = terms(candidate.plugin?.name ?? candidateIdentity(candidate) ?? "");
 	if (!catalogQualifier(clause.positive, candidate)) return true;
+	if (candidate.nativeTool === CLOUDSTATUS_TOOL_NAME && !cloudstatusIntent(clause.text)) return true;
 	const excludedSubject = clause.constraints.some(({ text }) => {
 		const subject = text
 			.replace(
@@ -377,7 +379,8 @@ export function validateCapabilitySelection(retrieval: CapabilityRetrieval, raw?
 				docsEvidence ||
 				(tool !== "xcsh_docs" &&
 					operationalText(positive) &&
-					(directive.test(positive) ||
+					((tool === CLOUDSTATUS_TOOL_NAME && cloudstatusIntent(positive)) ||
+						directive.test(positive) ||
 						indirect.test(positive) ||
 						collectionQuestion.test(positive) ||
 						(definition.test(positive) && present.test(positive))) &&

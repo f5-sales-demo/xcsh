@@ -33,6 +33,7 @@ import {
 } from "../extensibility/slash-commands";
 import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
+import { StatuspageClient } from "../services/cloudstatus/statuspage";
 import { namedInventoryQuery } from "../services/console-inventory";
 import { captureNextContextExecution } from "../services/context-execution";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
@@ -59,6 +60,7 @@ import { ArtifactReader } from "./components/artifact-reader";
 import type { AssistantMessageComponent } from "./components/assistant-message";
 import { backgroundJobsLine } from "./components/background-jobs";
 import type { BashExecutionComponent } from "./components/bash-execution";
+import { statusNoticeDocument } from "./components/cloudstatus-card";
 import type { ContextProfileList } from "./components/context-profile-list";
 import { CustomEditor } from "./components/custom-editor";
 import type { GutterBlock } from "./components/gutter-block";
@@ -74,6 +76,7 @@ import {
 import { InventoryCardComponent } from "./components/inventory-card";
 import { PlanReviewComponent } from "./components/plan-review";
 import type { PythonExecutionComponent } from "./components/python-execution";
+import { RegionalEdgeExplorer } from "./components/regional-edge-explorer";
 import {
 	modelPromptBlock,
 	renderModelSetup,
@@ -279,6 +282,35 @@ export class InteractiveMode implements InteractiveModeContext {
 				openLink: url => {
 					this.#artifactReader.open(url);
 				},
+				regionalEdgeSidebar: card => ({
+					visible: () => this.#artifactReader.panelVisible(card.id),
+					renderMap: width => {
+						const panel = this.#artifactReader.activePanel(card.id);
+						return panel instanceof RegionalEdgeExplorer
+							? panel.renderMap(width, Math.max(1, this.ui.terminal.rows - 6))
+							: [];
+					},
+					toggle: () =>
+						this.#artifactReader.togglePanel(
+							card.id,
+							"Regional Edge PoPs",
+							() =>
+								new RegionalEdgeExplorer({
+									report: () => card.report,
+									mapStyle: () => this.settings.get("tui.regionalEdgeMapStyle"),
+									reducedMotion: () => this.settings.get("media.reducedMotion"),
+									showImages: () => this.settings.get("terminal.showImages"),
+									requestRender: () => this.ui.requestRender(),
+								}),
+						),
+					close: () => this.#artifactReader.closePanel(card.id),
+				}),
+				openStatusNotice: ({ id, title }) => {
+					const label = title.replace(/^F5 Distributed Cloud(?::|\s+[–—-])\s*/i, "");
+					this.#artifactReader.openMarkdown(`cloudstatus:${id}`, label, async signal =>
+						statusNoticeDocument(await new StatuspageClient().relatedNotice(id, signal)),
+					);
+				},
 				openResource: target => this.#artifactReader.openResource(target),
 				requestRender: () => this.ui.requestRender(),
 			},
@@ -421,6 +453,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#observerRegistry = new SessionObserverRegistry();
 	}
 
+	#stopCloudstatus?: () => void;
+
 	async init(startupContext?: StartupContextGuidance, inputReady?: Promise<void>): Promise<void> {
 		if (this.isInitialized) return;
 
@@ -518,10 +552,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				(keys.matches(data, "app.tools.expand") && viewport.toggleFocused()) ||
 				viewport.navigate(
 					data,
-					!this.editor.getText() &&
-						!this.pendingImages.length &&
-						!this.#modelSetupInProgress &&
-						!this.#modelSetupAction(),
+					!this.editor.getText() && !this.pendingImages.length && !this.#modelSetupInProgress,
 				);
 			if (!handled) return;
 			this.ui.requestRender();
@@ -620,6 +651,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		setSessionTerminalTitle(this.sessionManager.getSessionName(), this.sessionManager.getCwd());
 		this.#syncEditorMaxHeight();
 		this.isInitialized = true;
+		if (this.settings.getStorage()) {
+			const { startCloudstatusWatcher } = await import("../slash-commands/cloud-status");
+			this.#stopCloudstatus = startCloudstatusWatcher(this);
+		}
 
 		// Initialize hooks with TUI-based UI context
 		await this.initHooksAndCustomTools();
@@ -696,22 +731,27 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (!action && !this.#modelSetupInProgress) return [];
 		const hint = this.#modelSetupInProgress
 			? "Checking model setup…"
-			: this.#canComposeSupportList()
-				? "Enter on an empty prompt to set up a model"
-				: "Model setup required · Enter to reopen setup · Ctrl+D to quit";
+			: this.editor.getText().trim() && !this.#canComposeSupportList()
+				? "Model setup required · Enter to reopen setup · Ctrl+D to quit"
+				: "Enter to reopen setup · /cloud-status is available";
 		return wrapTextWithAnsi(theme.fg("muted", hint), width);
 	}
 
 	#handleModelSetupInput(data: string): boolean {
 		const enter = matchesKey(data, "enter");
-		if (this.#modelSetupAction() || this.#modelSetupInProgress) {
-			if (
-				!this.#modelSetupInProgress &&
-				!matchesKey(data, "ctrl+d") &&
-				this.#canComposeSupportList() &&
-				(!enter || this.editor.getText().trim())
-			)
-				return enter && isKeyRepeat(data);
+		const action = this.#modelSetupAction();
+		if (action || this.#modelSetupInProgress) {
+			if (!this.#modelSetupInProgress && action !== "discovering" && !matchesKey(data, "ctrl+d")) {
+				const draft = this.editor.getText().trimStart();
+				const startsCommand =
+					matchesKey(data, "/") ||
+					data
+						.replace(/^\x1b\[200~/u, "")
+						.trimStart()
+						.startsWith("/");
+				const slash = draft.startsWith("/") || (!draft && startsCommand);
+				if (slash || (this.#canComposeSupportList() && (!enter || draft))) return enter && isKeyRepeat(data);
+			}
 			this.#requireFreshEnter = true;
 			if (this.editor.isHandlingPaste(data) || isKeyRelease(data) || isKeyRepeat(data)) return true;
 			if (matchesKey(data, "ctrl+d")) this.handleCtrlD();
@@ -1484,6 +1524,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	stop(): void {
+		this.#stopCloudstatus?.();
+		this.#stopCloudstatus = undefined;
 		this.#clearTenantOverview?.();
 		this.#artifactReader.reset();
 		this.#inputController.dispose();
