@@ -132,14 +132,14 @@
       "61455470"
     ],
     "packages/coding-agent/src/modes/components/artifact-reader.ts": [
-      "c3bd8148",
-      "862f2928",
-      "9d015699",
-      "b1bb5ac5",
-      "3bf8757f",
-      "cb288ff1",
-      "c7473b97",
-      "3019a0ce"
+      "225c2a67",
+      "e0a2f135",
+      "4492ab0e",
+      "ab8fae9d",
+      "3a5fce87",
+      "9e65d84b",
+      "2c6b79bd",
+      "7d89f2d1"
     ],
     "packages/coding-agent/src/modes/components/async-question.ts": [
       "4647e72d",
@@ -170,6 +170,16 @@
       "211494a0",
       "8272724b",
       "85a6a935"
+    ],
+    "packages/coding-agent/src/modes/components/cloudstatus-card.ts": [
+      "d9ab2257",
+      "f84f60a2",
+      "d726ec65",
+      "8b93f831",
+      "b888b6f0",
+      "27e3bd8e",
+      "a72031d4",
+      "de3c4646"
     ],
     "packages/coding-agent/src/modes/components/context-add-wizard.ts": [
       "4fc1bc64",
@@ -411,6 +421,16 @@
       "b6b24478",
       "5da7d073"
     ],
+    "packages/coding-agent/src/modes/components/regional-edge-explorer.ts": [
+      "4bc68c3a",
+      "2bf26d9b",
+      "fa805332",
+      "d6c84bc7",
+      "f6d6513e",
+      "ec7fc126",
+      "0c4c46b8",
+      "3345817e"
+    ],
     "packages/coding-agent/src/modes/components/request-user-input.ts": [
       "c15e8dbd",
       "1e2090f4",
@@ -542,14 +562,14 @@
       "40a991e9"
     ],
     "packages/coding-agent/src/modes/components/tool-execution.ts": [
-      "5b557dce",
-      "5c8e06a7",
-      "0267c92f",
-      "71308224",
-      "3c7dbc4a",
-      "5b342bfe",
-      "6427a1ea",
-      "48d4516b"
+      "14378726",
+      "b1cae9f0",
+      "2f66a970",
+      "3cb5b618",
+      "ec188b09",
+      "918195a7",
+      "e3000ae6",
+      "7353a073"
     ],
     "packages/coding-agent/src/modes/components/transcript-notice.ts": [
       "93ef3925",
@@ -561,15 +581,25 @@
       "970b4519",
       "67c9fc23"
     ],
+    "packages/coding-agent/src/modes/components/transcript-tooltip.ts": [
+      "a06def79",
+      "2a9248af",
+      "b6a61df0",
+      "b1411eaf",
+      "b3f88120",
+      "10eac94f",
+      "3c6b6fad",
+      "72e0d9b2"
+    ],
     "packages/coding-agent/src/modes/components/transcript-viewport.ts": [
-      "4c6b0240",
-      "4814dcab",
-      "cbb400d3",
-      "994f728a",
-      "136d1f22",
-      "930e42fb",
-      "746506d6",
-      "2f341c1f"
+      "9c139387",
+      "86e307ed",
+      "94a629ea",
+      "3370b9d1",
+      "cc2b81d2",
+      "ff577b84",
+      "15405abd",
+      "b9d7e9cd"
     ],
     "packages/coding-agent/src/modes/components/tree-selector.ts": [
       "deeec359",
@@ -1271,31 +1301,37 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 701,
+      "line": 775,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 703,
+      "line": 777,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 717,
+      "line": 791,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 718,
+      "line": 792,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
-      "line": 866,
+      "line": 859,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/artifact-reader.ts",
+      "line": 949,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -1340,6 +1376,18 @@
       "line": 83,
       "sink": "selectorProse",
       "entry": "complete-btw-panel"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
+      "line": 254,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/cloudstatus-card.ts",
+      "line": 279,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/context-add-wizard.ts",
@@ -1990,6 +2038,18 @@
       "entry": "selector-surfaces"
     },
     {
+      "file": "packages/coding-agent/src/modes/components/regional-edge-explorer.ts",
+      "line": 351,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/regional-edge-explorer.ts",
+      "line": 376,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
       "file": "packages/coding-agent/src/modes/components/request-user-input.ts",
       "line": 94,
       "sink": "selectorRow",
@@ -2399,25 +2459,25 @@
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 763,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 776,
-      "sink": "truncateToWidth",
-      "entry": "selector-surfaces"
-    },
-    {
-      "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
       "line": 784,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
     {
       "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
-      "line": 791,
+      "line": 797,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
+      "line": 805,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
+      "file": "packages/coding-agent/src/modes/components/tool-execution.ts",
+      "line": 812,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },
@@ -2446,8 +2506,14 @@
       "entry": "complete-transcript-notice"
     },
     {
+      "file": "packages/coding-agent/src/modes/components/transcript-tooltip.ts",
+      "line": 109,
+      "sink": "truncateToWidth",
+      "entry": "selector-surfaces"
+    },
+    {
       "file": "packages/coding-agent/src/modes/components/transcript-viewport.ts",
-      "line": 464,
+      "line": 514,
       "sink": "truncateToWidth",
       "entry": "selector-surfaces"
     },

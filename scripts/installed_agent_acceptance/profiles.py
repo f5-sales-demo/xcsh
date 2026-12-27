@@ -9,6 +9,7 @@ import time
 import uuid
 from http import HTTPStatus
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from .common import (
     API_PATH,
@@ -153,6 +154,9 @@ def seed_general_context(
     timestamp = "2026-01-02T03:04:05.000Z"
     path = sessions / f"2026-01-02T03-04-05-000Z_{session_id}.jsonl"
     profile_id = CONTEXT_IDS["context-a"]
+    hostname = urlsplit(origin).hostname
+    if not hostname:
+        fail("The fixture origin has no hostname")
     entries = [
         {
             "type": "session",
@@ -167,7 +171,7 @@ def seed_general_context(
             "parentId": None,
             "timestamp": timestamp,
             "contextName": profile_id,
-            "tenant": "127",
+            "tenant": hostname.split(".", 1)[0],
             "origin": origin,
             "namespace": "default",
             "contextBinding": {

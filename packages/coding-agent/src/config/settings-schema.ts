@@ -511,6 +511,17 @@ export const SETTINGS_SCHEMA = {
 			submenu: true,
 		},
 	},
+	"tui.regionalEdgeMapStyle": {
+		type: "enum",
+		values: ["auto", "braille", "quadrants"] as const,
+		default: "auto",
+		ui: {
+			tab: "appearance",
+			label: "Regional Edge Map Style",
+			description: "Use Braille dots or shaded quadrant blocks. Auto uses Braille on Ghostty.",
+			submenu: true,
+		},
+	},
 	// Display rendering
 	"display.tabWidth": {
 		type: "number",

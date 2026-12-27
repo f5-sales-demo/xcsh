@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { invalidate } from "../../src/capability/fs";
-import { clearXcshPluginRootsCache } from "../../src/discovery/helpers";
+import { clearXcshPluginRootsCache, listXcshPluginRoots } from "../../src/discovery/helpers";
 import { MarketplaceManager } from "../../src/extensibility/plugins/marketplace";
 import type { ReviewedActionDialog, ReviewedActionOutcome } from "../../src/modes/components/reviewed-action-dialog";
 import { getThemeByName, setThemeInstance } from "../../src/modes/theme/theme";
@@ -124,5 +124,35 @@ test("classifications follow effective installation, reload, disable and removal
 		await rm(home, { recursive: true, force: true });
 		for (const file of [registry, installs, projectInstalls]) invalidate(file);
 		clearXcshPluginRootsCache({ rewarm: false });
+	}
+});
+
+test("an upgraded runtime hides the installed first-party Cloudstatus without deleting it", async () => {
+	const home = await mkdtemp(join(tmpdir(), "xcsh-cloudstatus-upgrade-"));
+	const registry = join(home, ".xcsh/plugins/installed_plugins.json");
+	const installedPath = join(home, "cloudstatus");
+	const command = join(installedPath, "commands/cloud-status.md");
+	const id = "cloudstatus@f5-sales-demo-marketplace";
+	try {
+		await mkdir(join(home, ".xcsh/plugins"), { recursive: true });
+		await mkdir(join(installedPath, "commands"), { recursive: true });
+		await writeFile(command, "legacy Cloudstatus command");
+		await writeFile(
+			registry,
+			JSON.stringify({
+				version: 2,
+				plugins: {
+					[id]: [{ scope: "user", installPath: installedPath, version: "1.9.4" }],
+					"cloudstatus@private-market": [{ scope: "user", installPath: installedPath, version: "1.9.4" }],
+				},
+			}),
+		);
+		const { roots } = await listXcshPluginRoots(home, home);
+		expect(roots.map(root => root.id)).toEqual(["cloudstatus@private-market"]);
+		expect(await Bun.file(command).text()).toBe("legacy Cloudstatus command");
+		expect((await Bun.file(registry).json()).plugins[id]).toHaveLength(1);
+	} finally {
+		clearXcshPluginRootsCache({ rewarm: false });
+		await rm(home, { recursive: true, force: true });
 	}
 });

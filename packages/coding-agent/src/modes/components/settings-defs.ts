@@ -425,6 +425,15 @@ const OPTION_PROVIDERS: Partial<Record<SettingPath, OptionProvider>> = {
 		{ value: "nerd", label: "Nerd Font", description: "Requires Nerd Font" },
 		{ value: "ascii", label: "ASCII", description: "Maximum compatibility" },
 	],
+	"tui.regionalEdgeMapStyle": [
+		{ value: "auto", label: "Auto", description: "Braille on Ghostty and shaded quadrants elsewhere" },
+		{ value: "braille", label: "Braille", description: "Dotted coastlines and site markers at subcell positions" },
+		{
+			value: "quadrants",
+			label: "Shaded Quadrants",
+			description: "Smooth solid coastlines with larger site markers",
+		},
+	],
 	// Status line preset
 	"statusLine.preset": [
 		{ value: "default", label: "Default", description: "Model, path, git, context, tokens, cost" },
