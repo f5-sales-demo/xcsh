@@ -45,7 +45,6 @@ if TYPE_CHECKING:
 WaterAsset = dict[str, Any]
 
 RELEASE = "2026-12-16.0"
-ATLAS = f"https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/{RELEASE}/base.pmtiles"
 WATER_TYPES = {"lake", "reservoir", "river", "canal", "stream"}
 CANADA_WATER_TYPES = {"lake", "reservoir", "river", "water"}
 CANADA_BOUNDS = [-81, 42, -72, 47]
@@ -101,8 +100,13 @@ WIDE_COVERAGE = {
 def read_range(offset: int, size: int) -> bytes:
     """Read one byte range from the pinned public PMTiles archive."""
     header = {"Range": f"bytes={offset}-{offset + size - 1}"}
-    # The archive URL is a pinned HTTPS constant.
-    with urlopen(Request(ATLAS, headers=header), timeout=45) as response:  # noqa: S310
+    with urlopen(
+        Request(
+            f"https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/{RELEASE}/base.pmtiles",
+            headers=header,
+        ),
+        timeout=45,
+    ) as response:
         data = response.read(size + 1)
     if response.status != 206 or len(data) != size:
         message = f"Unexpected range response at byte {offset}"
