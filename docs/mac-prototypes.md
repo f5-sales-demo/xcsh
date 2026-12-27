@@ -129,6 +129,24 @@ notarization and valid app/DMG staples are required. The distinct app is
 identity does not advance the release version. Its native extraction version
 includes the build ID to avoid replacing a release or another candidate's addon.
 
+## Build from multiple sessions
+
+The iMac accepts up to four concurrent native ARM64 prototype builds. A fifth
+request exits with a capacity message. Retry it after another build finishes.
+Each build owns its worktree, scratch, outputs, and receipts. The iMac's
+GitHub Actions runners can run jobs alongside the prototype workers.
+
+Give each concurrent session a separate store and launcher directory. Use the
+same store and launcher directory for that session's verify, install, and
+release commands. For example, use a distinct name for each session:
+
+```sh
+prototype_session_dir="$HOME/Applications/xcsh-prototypes-my-feature"
+bun run prototype:mac -- --source /absolute/path/to/worktree \
+  --store "$prototype_session_dir/store" --bin-dir "$prototype_session_dir/bin" \
+  --ssh-helper "$HOME/.local/bin/xcsh-imac-prototype-ssh"
+```
+
 ## Verify the exact candidate
 
 ```sh
@@ -261,8 +279,11 @@ Every ordinary success, failure and interruption removes remote build worktrees,
 native/build outputs, signing probes, packaging files and local transfer scratch.
 An abrupt process kill or unreachable SSH can leave scratch behind. Check the
 owner manifest and all worker/build subprocesses before removing that exact path.
-Never remove a live `.workflow.lock` or iMac `build.lock`; inspect their PID and
-task reference first. `cleanup-pending.json` records any unfinished remote cleanup.
+Keep live `.workflow.lock` and iMac `build.lock` directories in place. For the iMac,
+`build.lock/slot-*.json` records each worker's PID and task. Older controllers
+use `build.lock/owner.json` and require exclusive access to the builder. A slot
+from an interrupted build can be reused when its worker and command process
+group have exited. `cleanup-pending.json` records unfinished remote cleanup.
 
 The store retains the current and previous verified candidates. Superseded clean
 candidates that passed smoke checks are pruned only when no process references
