@@ -39,7 +39,7 @@ export function consoleContext(snapshot: ContextExecutionSnapshot): ConsoleConte
 	const tenant = snapshot.delegatedTenant;
 	const path = tenant ? `/managed_tenant/${tenant.routeName}` : "";
 	if (tenant && !dnsLabel.test(tenant.routeName)) return undefined;
-	if (configured !== url.origin + path && configured !== url.origin + path + "/") return undefined;
+	if (configured !== url.origin + path && configured !== `${url.origin + path}/`) return undefined;
 	return {
 		base: url.origin + path,
 		mode: tenant ? "managed_support" : "direct",
@@ -147,7 +147,7 @@ function renderLink(route: ConsoleRoute, context: ConsoleContext, bindings: Bind
 			.replaceAll("{name}", () => segment(bindings.name) ?? "{name}");
 	const path =
 		fill(page!, pageNamespace) +
-		(overlay ? "(overlay:" + fill(overlay, bindings.objectNamespace ?? pageNamespace) : "");
+		(overlay ? `(overlay:${fill(overlay, bindings.objectNamespace ?? pageNamespace)}` : "");
 	if (/[{}]/.test(path) || path.includes("//") || /\/\.{1,2}(?:\/|$)/.test(path)) return undefined;
 	return {
 		url: context.base + path,
@@ -251,7 +251,7 @@ function search(
 			!matchesNamespace(route, query.namespace)
 		)
 			return [];
-		const facts = source.facts?.[category + ":" + id];
+		const facts = source.facts?.[`${category}:${id}`];
 		const match: ConsoleMatch = {
 			category,
 			id,
@@ -317,7 +317,20 @@ export function lookupConsole(context: ConsoleContext | undefined, query: Consol
 			: scoped.filter(route =>
 					query.name ? route[5] === "object" : kind ? route[5] === "list" : route[5] !== "object",
 				);
-		let links = uniqueLinks(subjects.map(route => renderLink(route, context, query)));
+		let links = uniqueLinks(
+			subjects.map(route => {
+				const link = renderLink(route, context, query);
+				if (link || query.name) return link;
+				const target = route[8]?.[modeIndex(context.mode)];
+				const destination = target ? data.routes.get(target) : undefined;
+				return destination &&
+					destination[5] !== "object" &&
+					matchesWorkspace(destination[2], query.workspace) &&
+					matchesNamespace(destination, query.namespace)
+					? renderLink(destination, context, query)
+					: undefined;
+			}),
+		);
 		if (!links.length && query.name) {
 			links = uniqueLinks(subjects.map(route => fallback(route, data, context, query)));
 			if (!links.length && subjects.length) {
@@ -437,7 +450,7 @@ export function consoleNamedInventoryPath(routeId: string, collectionPath: strin
 	if (!operation?.namespace || operation.name || !operation.mapping[3] || !operation.mapping[4].includes(routeId))
 		return;
 	const encoded = segment(name);
-	if (encoded) return collectionPath + "/" + encoded;
+	if (encoded) return `${collectionPath}/${encoded}`;
 }
 
 /** Select only identities attested by the parsed response and pinned GET contract. */
@@ -538,9 +551,9 @@ function formatConsoleFacts(facts: ConsoleCatalogFacts): string[] {
 						.join(" · "),
 			);
 		case "api-fields":
-			return ["  - " + [facts.resource, facts.section, facts.type].join(" · ")];
+			return [`  - ${[facts.resource, facts.section, facts.type].join(" · ")}`];
 		case "workflows":
-			return ["  - " + [facts.operation, facts.confidence, ...facts.resources].join(" · ")];
+			return [`  - ${[facts.operation, facts.confidence, ...facts.resources].join(" · ")}`];
 	}
 }
 

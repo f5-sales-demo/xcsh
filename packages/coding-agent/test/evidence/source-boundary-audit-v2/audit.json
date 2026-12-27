@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "testCoverageVerified": false,
-  "revision": "964c9ec7b6e5c83ee0a3986bfa991a0cb2f7dd8b",
+  "revision": "ed31002ea6445684615ae2a1a4093c95932c1e30",
   "fingerprint": "3dec7dea6aa926b161e36057ba65c97934acc551ff1305f27b1415ee222d15a5",
   "counts": {
     "total": 304,
@@ -31,6 +31,7 @@
         "packages/coding-agent/test/cloudstatus-uptime.test.ts",
         "packages/coding-agent/test/discovery/disabled-extensions.test.ts",
         "packages/coding-agent/test/extension-dashboard.test.ts",
+        "packages/coding-agent/test/internal-urls/console-links.test.ts",
         "packages/coding-agent/test/marketplace/interactive-refresh.test.ts",
         "packages/coding-agent/test/marketplace/recommended.test.ts",
         "packages/coding-agent/test/modes/controllers/selector-controller-plugin.test.ts",
@@ -18827,6 +18828,7 @@
         "packages/coding-agent/test/artifact-reader.test.ts",
         "packages/coding-agent/test/autocomplete-max-visible.test.ts",
         "packages/coding-agent/test/autoresearch-state.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/chrome-console-survey-queue.test.ts",
         "packages/coding-agent/test/chrome-console-survey-response.test.ts",
         "packages/coding-agent/test/chrome-console-survey.test.ts",
@@ -19150,6 +19152,7 @@
         "packages/coding-agent/test/browser/host-tool-echo.e2e.test.ts",
         "packages/coding-agent/test/browser/input-commit.test.ts",
         "packages/coding-agent/test/browser/selector.test.ts",
+        "packages/coding-agent/test/chrome-console-survey-browser.test.ts",
         "packages/coding-agent/test/ci-release-current-interactions.test.ts",
         "packages/coding-agent/test/ci-release-interaction-sources.test.ts",
         "packages/coding-agent/test/cli/herdr-native-flags.test.ts",

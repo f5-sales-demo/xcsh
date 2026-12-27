@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { consoleContext, lookupConsole, resolveConsoleApiRead } from "../../src/internal-urls/console-links";
 
 const env = { XCSH_API_URL: "https://example.console.ves.volterra.io", XCSH_NAMESPACE: "apps" };
@@ -6,7 +7,7 @@ const direct = consoleContext({ authority: "context", sensitiveKeys: [], environ
 const managed = consoleContext({
 	authority: "context",
 	sensitiveKeys: [],
-	environment: { ...env, XCSH_API_URL: env.XCSH_API_URL + "/managed_tenant/target" },
+	environment: { ...env, XCSH_API_URL: `${env.XCSH_API_URL}/managed_tenant/target` },
 	delegatedTenant: { routeName: "target", tenantId: "immutable-target" },
 });
 
@@ -92,4 +93,30 @@ test("search supports exact same-page controls and opt-in API bindings", () => {
 	expect(match.matches[0]?.label).toBe("spec.app_firewall");
 	const defaultSearch = lookupConsole(direct, { action: "search", query: "spec.app_firewall" });
 	expect(defaultSearch.matches.every(entry => entry.category !== "api-fields")).toBe(true);
+});
+
+test("resolves verified Console redirects to the canonical destination of the selected mode", () => {
+	const aliases = [
+		["/web/workspaces/", "/web/home"],
+		[
+			"/web/workspaces/multi-cloud-app-connect/namespaces/",
+			"/web/workspaces/multi-cloud-app-connect/namespaces/default/overview/applications/dashboard",
+		],
+	];
+	for (const [alias, destination] of aliases) {
+		const id = `route-${createHash("sha256")
+			.update(JSON.stringify([alias]))
+			.digest("hex")
+			.slice(0, 20)}`;
+		expect(lookupConsole(direct, { action: "link", query: id }).links[0]?.url).toBe(env.XCSH_API_URL + destination);
+		expect(lookupConsole(managed, { action: "link", query: id }).links[0]?.url).toBe(
+			`${env.XCSH_API_URL}/managed_tenant/target${destination}`,
+		);
+		expect(lookupConsole(direct, { action: "link", query: id, name: "wrong-subject" }).links).toHaveLength(0);
+	}
+	const id = `route-${createHash("sha256")
+		.update(JSON.stringify([aliases[1]![0]]))
+		.digest("hex")
+		.slice(0, 20)}`;
+	expect(lookupConsole(managed, { action: "link", query: id, namespace: "other" }).links).toHaveLength(0);
 });

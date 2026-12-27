@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { CDPSession, HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
+import type { OpenAPISpec } from "../../internal-urls/api-spec-types";
 import { consolePageLink, HOME } from "./routes";
 import {
 	retryAfterMs,
@@ -28,6 +29,7 @@ type Structure = {
 	fields: { label: string; required: boolean; selector?: string }[];
 	controls: Control[];
 	subjectVerified: boolean;
+	readOnlyDrawerSubject: boolean;
 	filterRestored: boolean;
 	homeWorkspaceSection?: string[];
 	tableState: number;
@@ -85,10 +87,7 @@ function inspectDocument(
 	click?: Control,
 ): Structure | boolean {
 	const label = (element: BrowserElement) =>
-		(element.getAttribute("aria-label") || element.textContent || element.textContent || "")
-			.trim()
-			.replace(/\s+/g, " ")
-			.slice(0, 180);
+		(element.getAttribute("aria-label") || element.textContent || "").trim().replace(/\s+/g, " ").slice(0, 180);
 	const visible = (element: BrowserElement) =>
 		element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
 	const labels = (query: string, root: BrowserParent = document) =>
@@ -166,6 +165,26 @@ function inspectDocument(
 					);
 				}),
 		);
+	// The object editor portal renders the visible dialog outside its host element.
+	const drawer =
+		subject &&
+		document.querySelector("vs-stellar-object-editor-overlay") &&
+		document.querySelector('[role="dialog"],dialog[open]');
+	let readOnlyDrawerSubject = false;
+	if (subject && drawer && visible(drawer)) {
+		const want = new Set([subject.name, "View", "Form", "JSON"]);
+		const exact = new Set<string>();
+		for (const element of Array.from(drawer.querySelectorAll("*"))) {
+			const value = element.matches("input[readonly],input:disabled")
+				? element.value?.trim()
+				: element.textContent?.trim();
+			if (value && want.has(value) && visible(element)) exact.add(value);
+		}
+		// The exact documented GET binds the namespace and resource kind when
+		// the visible dialog renders only the name.
+		readOnlyDrawerSubject = exact.has("View") && exact.has("Form") && exact.has("JSON") && exact.has(subject.name);
+	}
+
 	let tableState = 0;
 	for (const row of Array.from(main.querySelectorAll("tbody tr,[role=row]")).slice(0, 100)) {
 		for (const char of label(row)) tableState = (Math.imul(31, tableState) + char.charCodeAt(0)) | 0;
@@ -205,6 +224,7 @@ function inspectDocument(
 				subjectValue(/^(?:object )?namespace$/i, subject.namespace) &&
 				subjectValue(/^(?:object )?(?:kind|type)$/i, subject.kind),
 		),
+		readOnlyDrawerSubject,
 		filterRestored: labels('[role="status"],[data-testid*="chip"],.mat-chip,.filter-chip', main).some(text =>
 			text.includes("xcsh-catalog-survey"),
 		),
@@ -220,8 +240,37 @@ function comparable(value: string): string {
 		.trim();
 }
 
-function hasMarker(structure: Structure, target: Target): boolean {
-	if (target.subject) return structure.subjectVerified;
+let documentedObjectReads: Promise<Map<string, Set<string>>> | undefined;
+
+async function subjectReads(target: Target): Promise<Set<string>> {
+	const subject = target.subject;
+	if (!subject?.kind || !target.path.includes("(overlay:object-editor;mode=view;")) return new Set();
+	documentedObjectReads ??= import("../../internal-urls/api-spec-index.generated").then(({ API_SPEC_DATA }) => {
+		const reads = new Map<string, Set<string>>();
+		for (const api of Object.values(API_SPEC_DATA) as OpenAPISpec[]) {
+			for (const [path, operations] of Object.entries(api.paths)) {
+				const kind = /^ves\.io\.schema\.(?:[\w]+\.)*([\w]+)\.(?:API|CustomAPI)\.Get$/.exec(
+					operations.get?.operationId ?? "",
+				)?.[1];
+				if (!kind || !/^\/api\/(?:config|web)\/namespaces\/\{namespace\}\/[\w.-]+\/\{name\}$/.test(path)) continue;
+				const paths = reads.get(kind) ?? new Set<string>();
+				paths.add(path);
+				reads.set(kind, paths);
+			}
+		}
+		return reads;
+	});
+	const allowed = (await documentedObjectReads).get(subject.kind);
+	return new Set(
+		[...(allowed ?? [])].map(
+			path =>
+				target.prefix + path.replace("{namespace}", () => subject.namespace).replace("{name}", () => subject.name),
+		),
+	);
+}
+
+function hasMarker(structure: Structure, target: Target, exactObjectRead: boolean): boolean {
+	if (target.subject) return structure.subjectVerified || (exactObjectRead && structure.readOnlyDrawerSubject);
 	if (target.template === HOME && structure.homeWorkspaceSection?.length) return true;
 	const tail = target.template.split(/[;(]/, 1)[0]!.split("/").filter(Boolean).at(-1);
 	const expected = [...target.expected, tail ?? ""].map(comparable).filter(value => value.length > 2);
@@ -268,6 +317,8 @@ async function inspect(cdp: CDPSession, target: Target, click?: Control): Promis
 
 export async function visitSurveyPage(target: Target) {
 	const { page, origin, prefix, path, template, catalog, signal } = target;
+	const objectReads = await subjectReads(target);
+	let exactObjectRead = false;
 	const cdp = await page.createCDPSession();
 	const requests: RequestStatus[] = [];
 	const discovered = new Map<string, SurveyJob>();
@@ -285,6 +336,10 @@ export async function visitSurveyPage(target: Target) {
 	};
 	const response = (reply: HTTPResponse) => {
 		const request = reply.request();
+		if (request.method() === "GET" && reply.status() === 200) {
+			const requested = privatePath(request);
+			if (requested && objectReads.has(requested)) exactObjectRead = true;
+		}
 		record({
 			method: request.method(),
 			resource: request.resourceType(),
@@ -303,6 +358,7 @@ export async function visitSurveyPage(target: Target) {
 		structure,
 		requests,
 		requestsTruncated,
+		exactObjectRead,
 		...(URL.canParse(page.url()) && new URL(page.url()).origin === origin
 			? { privateLandingPath: new URL(page.url()).pathname }
 			: {}),
@@ -368,7 +424,7 @@ export async function visitSurveyPage(target: Target) {
 			if (
 				loaded &&
 				loaded === observedPath &&
-				(hasMarker(current, target) || (loaded !== path && current.headings.length > 0)) &&
+				(hasMarker(current, target, exactObjectRead) || (loaded !== path && current.headings.length > 0)) &&
 				JSON.stringify(current) === JSON.stringify(previous)
 			)
 				break;
@@ -385,7 +441,7 @@ export async function visitSurveyPage(target: Target) {
 			discovered.set(normalizedLanding, { template: normalizedLanding, path: finalPath });
 			return finish({ outcome: "redirect", landing: normalizedLanding });
 		}
-		if (!hasMarker(current, target)) {
+		if (!hasMarker(current, target, exactObjectRead)) {
 			const denied = requests.some(
 				request => request.resource !== "image" && (request.status === 401 || request.status === 403),
 			);

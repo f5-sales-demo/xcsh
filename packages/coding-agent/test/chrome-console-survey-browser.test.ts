@@ -88,3 +88,70 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 	},
 	30_000,
 );
+
+test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
+	"verifies a read-only drawer with visible identity and the exact documented object read",
+	async () => {
+		const controller = new AbortController();
+		const list = "/web/workspaces/example/namespaces/default/origin-pools";
+		const template = `${list}(overlay:object-editor;mode=view;name={name};namespace=default;objectType=origin_pool)`;
+		const plans = new SurveyCatalog({
+			routes: [{ template, labels: [], kinds: ["origin_pool"], object_view: true }],
+			controls: [],
+		});
+		const plan = plans.plan({ template }, "default", { origin_pool: { name: "sample", namespace: "default" } })!;
+		let wrong = false;
+		const proxy = await startConsoleProxy({
+			upstream: "https://fixture.example.test",
+			prefix: "",
+			token: "fixture",
+			signal: controller.signal,
+			readOnly: true,
+			fetch: (async url => {
+				const path = new URL(String(url)).pathname;
+				if (path.startsWith("/api/config/")) return Response.json({});
+				if (path !== list) return new Response(null, { status: 404 });
+				const subjectUrl = `/api/config/namespaces/default/origin_pools/${wrong ? "other" : "sample"}`;
+				return new Response(
+					'<vs-stellar-object-editor-overlay></vs-stellar-object-editor-overlay><section role="dialog"><span>View</span><span>Form</span>' +
+						'<span>JSON</span><input readonly value="sample"></section>' +
+						"<script>fetch(" +
+						JSON.stringify(subjectUrl) +
+						")</script>",
+					{ headers: { "content-type": "text/html" } },
+				);
+			}) as typeof fetch,
+		});
+		try {
+			const browser = await launchConsoleBrowser({ proxy, signal: controller.signal });
+			try {
+				const visit = () =>
+					visitSurveyPage({
+						...plan,
+						page: browser.page,
+						origin: proxy.origin,
+						prefix: "",
+						template,
+						catalog: plans,
+						expected: [],
+						signal: controller.signal,
+						discover: false,
+					});
+				const confirmed = await visit();
+				expect(confirmed.exactObjectRead).toBe(true);
+				expect(confirmed.result.outcome).toBe("subject-verified");
+				wrong = true;
+				await browser.page.goto("about:blank");
+				const other = await visit();
+				expect(other.exactObjectRead).toBe(false);
+				expect(other.result.outcome).toBe("subject-unconfirmed");
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			controller.abort();
+			proxy.close();
+		}
+	},
+	30_000,
+);
