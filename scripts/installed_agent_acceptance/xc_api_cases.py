@@ -252,9 +252,10 @@ def _read_case(name: str, names: dict[str, str]) -> tuple[Turn, ...]:
         calls.append(call)
     user_prompt = (
         request_fixture_calls(
-            prompt.prompt, *calls, follow_up=GUIDED_READ_FOLLOW_UP[name]
+            prompt.prompt, *calls, follow_up=GUIDED_READ_FOLLOW_UP.get(name, "")
         )
         if name in GUIDED_READ_FOLLOW_UP
+        or name in ("list-healthchecks", "get-pool", "empty-pools")
         else prompt.prompt
     )
     answer, facts = READ_REPLIES.get(name, ("", (evidence,)))

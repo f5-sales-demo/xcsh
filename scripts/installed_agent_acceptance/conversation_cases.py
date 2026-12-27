@@ -434,9 +434,16 @@ CASES.update(
             (
                 Turn(
                     "Can I create one healthcheck? Include the remaining capacity.",
-                    (Call("xcsh_quotas", {}, r"fits"),),
+                    (
+                        Call(
+                            "xcsh_quotas",
+                            {"key": "healthcheck", "category": "objects", "count": 1},
+                            r"fits",
+                        ),
+                    ),
                     (exchange("GET", QUOTA_USAGE, 200),),
                     facts=("{headroom}", r"remaining|available|headroom"),
+                    card=CardEvidence("Fits", (), prepared_tool="xcsh_quotas"),
                 ),
             ),
             workspace=True,

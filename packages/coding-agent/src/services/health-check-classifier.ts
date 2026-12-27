@@ -8,6 +8,7 @@ const status = /\b(?:local status|site status|site conditions)\b/i;
 const read = /\b(?:show|list|display|fetch|retrieve|pull up|bring up|get|find|see|view|what|which)\b/i;
 const other =
 	/\b(?:create|delete|remove|update|change|modify|disable|enable|configure|compare|diagnose|troubleshoot|explain|why|how)\b/i;
+const catalogQuestion = /^\s*(?:please\s+)?(?:what (?:does|do)\b|what (?:type|constraints?|fields?)\b.+\bfield\b)/i;
 const requestPrefix =
 	/^(?:(?:could|would|can) you (?:please )?|please )?(?:fetch|retrieve|pull up|bring up|get|find|show|list|display|view|let me see|give me|which(?: are)?|what (?:are|is))(?: me)?\s*$/i;
 const clarify = () => ({
@@ -22,6 +23,7 @@ export function mayClassifyHealthChecks(question: string, prior?: InventoryCard)
 		!question.trimStart().startsWith("/") &&
 		read.test(question) &&
 		!other.test(question) &&
+		!catalogQuestion.test(question) &&
 		!otherResource.test(question) &&
 		(resource.test(question) || (status.test(question) && isHealthCheckRoute(route)))
 	);

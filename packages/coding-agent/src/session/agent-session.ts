@@ -562,6 +562,14 @@ function isExplicitDeferredToolDiscovery(question: string): boolean {
 	);
 }
 
+function isExplicitXcshApiRequest(question: string): boolean {
+	return (
+		/(?:^|[.!?]\s+|\n)\s*(?:please\s+)?(?:use|call|invoke)\s+(?:(?:only|exactly)\s+)?(?:the\s+)?(?:specified\s+)?`?xcsh_api`?(?=\s|[.,:;!?]|$)/i.test(
+			question,
+		) || /^\s*(?:fetch|read)\b[^\n]*\b(?:with|using) (?:one )?`?xcsh_api`?\s+GET\b/i.test(question)
+	);
+}
+
 function renderApiCatalogPreflight(result: ApiCatalogPreflightResult): string {
 	const selected =
 		result.ranked.find(candidate => candidate.resource === result.resource && candidate.domain === result.domain) ??
@@ -4771,7 +4779,8 @@ export class AgentSession {
 			(!this.isStreaming || !options?.streamingBehavior);
 		const execution = captureNextContextExecution(this.settings);
 
-		const eligibleForLocalRead = identityRequest && !this.#planModeState?.enabled;
+		const eligibleForLocalRead =
+			identityRequest && !this.#planModeState?.enabled && !isExplicitXcshApiRequest(humanText);
 		const xcContext = classifyXcContext(execution);
 		const contextIntent = eligibleForLocalRead
 			? resolveXcContextIntent(humanText, xcContext, xcContextTenant(execution))
@@ -7131,8 +7140,13 @@ export class AgentSession {
 				evidenceOnly && humanQuestion && execution && !tlsReviewRequested
 					? this.#prepareHolmesPortRecap(humanQuestion, branch, execution)
 					: undefined;
+			const explicitApi = humanQuestion && isExplicitXcshApiRequest(humanQuestion);
 			const nativeQuestion =
-				humanQuestion && !evidenceOnly && !tlsReviewRequested && !isExplicitDeferredToolDiscovery(humanQuestion)
+				humanQuestion &&
+				!explicitApi &&
+				!evidenceOnly &&
+				!tlsReviewRequested &&
+				!isExplicitDeferredToolDiscovery(humanQuestion)
 					? humanQuestion
 					: undefined;
 			if (
@@ -7178,6 +7192,7 @@ export class AgentSession {
 				!this.#planModeState?.enabled &&
 				!tlsReviewRequested &&
 				!evidenceOnly &&
+				!explicitApi &&
 				nativeCall?.name !== "xcsh_quotas" &&
 				(nativeCall?.name !== "tls_audit" ||
 					("inventory" in nativeCall.arguments && nativeCall.arguments.inventory === "list")) &&

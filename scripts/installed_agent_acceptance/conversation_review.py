@@ -151,21 +151,31 @@ def check_support_panel(
 
 
 def check_answer(
-    fixture: ConversationFixture, turn: Turn, message: Json, diagnostic: Json | None
+    fixture: ConversationFixture,
+    turn: Turn,
+    messages: list[Json],
+    diagnostic: Json | None,
 ) -> None:
-    """Verify the prose reply or the completion marker for a prepared tool card."""
+    """Verify facts in the prose reply or the completed prepared tool card."""
+    message = messages[-1]
     answer = text_content(message)
     if turn.prepared_tool:
         require(
             message.get("preparedAnswerFor") == turn.prepared_tool and not answer,
             "the tool card did not complete the prepared turn",
         )
-        return
-    require(bool(answer.strip()) or turn.interrupt, "assistant reply is empty")
-    require(
-        matches(turn.outcome, answer),
-        "final answer did not establish the expected outcome",
-    )
+        answer = "\n".join(
+            text_content(result)
+            for result in messages
+            if result.get("role") == "toolResult"
+            and result.get("toolName") == turn.prepared_tool
+        )
+    else:
+        require(bool(answer.strip()) or turn.interrupt, "assistant reply is empty")
+        require(
+            matches(turn.outcome, answer),
+            "final answer did not establish the expected outcome",
+        )
     facts = [matches(fixture.pattern(fact), answer) for fact in turn.facts]
     if diagnostic is not None:
         diagnostic["answerFactsMatched"] = facts

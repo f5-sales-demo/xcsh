@@ -164,6 +164,16 @@ const snapshot: ContextExecutionSnapshot = {
 	},
 };
 
+test("retains the chosen quota when asked to include remaining capacity", () => {
+	const prompt = "Can I create one healthcheck? Include the remaining capacity.";
+	const request = { key: "healthcheck", category: "objects", count: 1 } as const;
+	expect(resolveTenantQuotaIntent(prompt, undefined, undefined)).toEqual({ query: request });
+	expect(quotaClassification(prompt, [])?.choices).toEqual([[request]]);
+	expect(
+		resolveTenantQuotaIntent("List healthchecks. Include the remaining capacity.", undefined, undefined),
+	).toBeUndefined();
+});
+
 test("answers explicit tenant API throttling requests locally", () => {
 	for (const question of [
 		"Fetch the tenant API throttling quotas.",

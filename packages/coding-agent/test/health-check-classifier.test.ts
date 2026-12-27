@@ -117,8 +117,16 @@ test("routes unambiguous Local Status directly and validates classifier output s
 	expect(prepareClassifiedHealthCheck("{", question)).toMatchObject({ kind: "clarify" });
 	expect(
 		prepareClassifiedHealthCheck(
-			JSON.stringify({ action: "local_status", subject: question.slice(5), tenant: "other" }),
+			JSON.stringify({ action: "local_status", subject: question.slice(5), tenant: "example-other" }),
 			question,
 		),
 	).toMatchObject({ kind: "clarify" });
+});
+
+test.each([
+	"What does an HTTP health check do for an F5 Distributed Cloud origin?",
+	"What type and constraints does the F5 XC health check interval field have?",
+])("leaves Health Check catalog questions outside inventory routing for %s", question => {
+	expect(mayClassifyHealthChecks(question)).toBeFalse();
+	expect(prepareClassifiedHealthCheck(undefined, question)).toEqual({ kind: "other" });
 });
