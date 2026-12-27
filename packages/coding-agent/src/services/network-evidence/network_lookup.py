@@ -393,7 +393,8 @@ def _coordinate(record: dict[str, Any]) -> tuple[float, float] | None:
 def _fold_place(value: str) -> str:
     """Compare place names with or without diacritics."""
     return "".join(
-        char for char in unicodedata.normalize("NFD", value.casefold())
+        char
+        for char in unicodedata.normalize("NFD", value.casefold())
         if not unicodedata.combining(char)
     )
 
@@ -1042,21 +1043,26 @@ class Investigator:
                 "updated_at": item.get("updated_at"),
                 "published_location": _published_location(item),
             }
-            searchable = _fold_place(" ".join(
-                [
-                    str(record["name"]),
-                    str(record["group"]),
-                    str(record["region"]),
-                    str(record["metro"]),
-                    str(record["country"]),
-                    *record["site_codes"],
-                ]
-            ))
+            searchable = _fold_place(
+                " ".join(
+                    [
+                        str(record["name"]),
+                        str(record["group"]),
+                        str(record["region"]),
+                        str(record["metro"]),
+                        str(record["country"]),
+                        *record["site_codes"],
+                    ]
+                )
+            )
             edges.append((record, searchable))
         if query_lower:
-            short_code = re.fullmatch(r"((?:[bcd]-)?[a-z]{2,3}\d{1,2})-[a-z]{2,3}", query_lower)
+            short_code = re.fullmatch(
+                r"((?:[bcd]-)?[a-z]{2,3}\d{1,2})-[a-z]{2,3}", query_lower
+            )
             exact = [
-                record for record, searchable in edges
+                record
+                for record, searchable in edges
                 if query_lower in searchable
                 or (short_code and short_code[1] in record["site_codes"])
             ]

@@ -60,6 +60,10 @@ test("maps explicit Regional Edge queries and respects visual exclusions", () =>
 		operation: "regional_edges",
 		query: "Europe",
 	});
+	expect(regionalEdgeMapIntent("Show a map of Paris Regional Edges.")).toEqual({
+		operation: "regional_edges",
+		query: "Paris",
+	});
 	expect(regionalEdgeMapIntent("Show a map of F5 Regional Edges.")).toEqual({ operation: "regional_edges" });
 	expect(regionalEdgeMapIntent("Show Germany Regional Edges without a map.")).toBeUndefined();
 	expect(regionalEdgeMapIntent("Where are the Regional Edges in Canada?")).toBeUndefined();

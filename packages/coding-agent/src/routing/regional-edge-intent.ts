@@ -20,10 +20,9 @@ export function regionQuery(question: string): string {
 		.trim();
 	const trailing = /\b(?:for|in|near|around|at|across)\s+(.+?)(?:\s+(?:right now|today))?$/i.exec(trimmed)?.[1];
 	if (trailing && !/^(?:all (?:locations|regions)|the world|production|service)$/i.test(trailing)) return trailing;
-	const scope = trimmed.replace(/\b(?:a\s+|the\s+)?(?:map|plot|visuali[sz]ation)\s+of\s+/i, "");
 	const before =
-		/\b(?:where (?:is|are)|map|plot|list|locate|show(?: me)?)\s+(?:the\s+)?(.+?)\s+(?:(?:f5\s+)?regional edges?|(?:f5\s+)?pops?)\b/i.exec(
-			scope,
+		/\b(?:where (?:is|are)|map(?: of)?|plot|list|locate|show(?: me)?(?: (?:a|the) map of)?)\s+(?:the\s+)?(.+?)\s+(?:(?:f5\s+)?regional edges?|(?:f5\s+)?pops?)\b/i.exec(
+			trimmed,
 		)?.[1];
 	return before && !/^(?:all|current|live|public|f5|me|the)$/i.test(before) ? before : "";
 }

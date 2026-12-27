@@ -1,4 +1,5 @@
 import { Value } from "@sinclair/typebox/value";
+import { validateMediaToolResultV1 } from "../media/tool-result";
 import { safeToolText } from "../modes/components/tool-evidence";
 import { createTranscriptToolCard } from "../modes/components/tool-execution";
 import type { InteractiveModeContext } from "../modes/types";
@@ -50,6 +51,10 @@ export async function handleMap(args: string, ctx: InteractiveModeContext): Prom
 		const card = createTranscriptToolCard(ctx, MAP_TOOL_NAME, request, id);
 		card.child.updateResult(result, false, id);
 		card.setDone("success");
+		if (result.details) {
+			const { descriptor } = validateMediaToolResultV1(result.details);
+			ctx.addMessageToChat({ role: "media", media: descriptor, timestamp: Date.now() });
+		}
 		ctx.ui.requestRender();
 	} catch (error) {
 		if (current() && !controller.signal.aborted)

@@ -18,7 +18,9 @@ from typing import Any
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-ENGINE_PATH = ROOT / "packages/coding-agent/src/services/network-evidence/network_lookup.py"
+ENGINE_PATH = (
+    ROOT / "packages/coding-agent/src/services/network-evidence/network_lookup.py"
+)
 
 
 def load_engine() -> ModuleType:
@@ -393,7 +395,9 @@ class LocationInventoryTests(EngineTestCase):
             http=FakeHttp(self.engine, self.base_fixtures())
         ).run("locations", "")
 
-        locations = [row["coordinate_evidence"] for row in report["facts"]["location_records"]]
+        locations = [
+            row["coordinate_evidence"] for row in report["facts"]["location_records"]
+        ]
         self.assertEqual(len(locations), 2)
         self.assertEqual(locations[0]["precision"], "approximate")
         self.assertEqual(locations[0]["longitude"], 12.25)
@@ -426,7 +430,10 @@ class LocationInventoryTests(EngineTestCase):
                     http=FakeHttp(self.engine, fixtures)
                 ).run("locations", query)
                 self.assertEqual(len(report["facts"]["location_records"]), 1)
-                self.assertEqual(report["facts"]["location_records"][0]["component"]["id"], "edge-fv1")
+                self.assertEqual(
+                    report["facts"]["location_records"][0]["component"]["id"],
+                    "edge-fv1",
+                )
         region = self.engine.Investigator(http=FakeHttp(self.engine, fixtures)).run(
             "locations", "Example Region"
         )
@@ -624,7 +631,6 @@ class LocationInventoryTests(EngineTestCase):
 
 
 class FailureModeTests(EngineTestCase):
-
     def test_partial_source_failure_keeps_usable_results(self):
         http = FakeHttp(
             self.engine,
