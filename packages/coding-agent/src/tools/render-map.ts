@@ -19,6 +19,9 @@ import {
 import { MediaIngestError, MediaIngestor } from "../media/ingest";
 import { type MediaToolResultV1, publishMedia } from "../media/publish";
 import renderMapDescription from "../prompts/tools/render-map.md" with { type: "text" };
+import { mapExcluded } from "../routing/regional-edge-intent";
+import { evaluateToolCall } from "../sandbox/enforce";
+import { resolveSessionFence } from "../sandbox/session-fence";
 import { BlobStore } from "../session/blob-store";
 import type { ToolSession } from "./index";
 import { ToolError } from "./tool-errors";
@@ -55,7 +58,7 @@ const locationSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
-const renderMapSchema = Type.Object(
+export const renderMapSchema = Type.Object(
 	{
 		title: Type.String({ minLength: 1, maxLength: 256 }),
 		locations: Type.Array(locationSchema, { minItems: 1, maxItems: 500 }),
@@ -173,6 +176,7 @@ export class RenderMapTool implements AgentTool<typeof renderMapSchema, MediaToo
 	constructor(
 		private readonly session: ToolSession,
 		private readonly dependencies: RenderMapDependencies = {},
+		private readonly producer = "render_map",
 	) {}
 
 	async execute(
@@ -182,6 +186,20 @@ export class RenderMapTool implements AgentTool<typeof renderMapSchema, MediaToo
 		_onUpdate?: AgentToolUpdateCallback<MediaToolResultV1>,
 		_context?: AgentToolContext,
 	): Promise<AgentToolResult<MediaToolResultV1>> {
+		signal?.throwIfAborted();
+		const question = this.session.getActiveHumanQuestion?.();
+		if (question && mapExcluded(question))
+			return { content: [{ type: "text", text: "The request excludes a map." }] };
+		if (params.savePath) {
+			const { cwd, settings, getTenantFilesystemFence } = this.session;
+			const fence = getTenantFilesystemFence?.() ?? resolveSessionFence(cwd, settings);
+			if (fence) {
+				for (const savePath of Object.values(exportPaths(cwd, params.savePath))) {
+					const decision = evaluateToolCall({ toolName: "render_map", input: { savePath }, cwd, fence });
+					if (decision.block) throw new ToolError(decision.reason ?? "Map export is outside the write boundary.");
+				}
+			}
+		}
 		const locations = params.locations.map(validateMapLocationV1);
 		const plottable = locations.filter(location => location.longitude !== undefined);
 		if (plottable.length === 0 || this.session.settings.get("images.blockImages")) {
@@ -202,10 +220,12 @@ export class RenderMapTool implements AgentTool<typeof renderMapSchema, MediaToo
 				settings: this.session.settings,
 			});
 		} catch (error) {
+			signal?.throwIfAborted();
 			const reason = `Graphical generation failed; evidence remains available (${error instanceof Error ? error.message : String(error)}).`;
 			return { content: [{ type: "text", text: evidenceText(params.title, locations, reason) }] };
 		}
 
+		signal?.throwIfAborted();
 		let saved: { png: string; geojson: string } | undefined;
 		if (params.savePath) {
 			saved = await saveMap(
@@ -229,10 +249,10 @@ export class RenderMapTool implements AgentTool<typeof renderMapSchema, MediaToo
 					width: MAP_WIDTH,
 					height: MAP_HEIGHT,
 					filenameHint: "map.png",
-					metadata: { producer: "render_map", basemap: rendered.basemap },
+					metadata: { producer: this.producer, basemap: rendered.basemap },
 					caption: params.title,
 					alt: `Map titled ${params.title} with ${plottable.length} plotted locations`,
-					provenance: { sourceType: "tool", source: "render_map" },
+					provenance: { sourceType: "tool", source: this.producer },
 				},
 				signal,
 			);

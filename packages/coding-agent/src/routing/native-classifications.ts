@@ -56,7 +56,15 @@ export const nativeClassifications: Readonly<Record<string, readonly [string, ..
 		"contents of the file",
 	],
 	display_media: ["display local media", "display the image", "show the image", "display this picture"],
-	render_map: ["render geographic points on a map", "map these locations", "render a map", "plot these coordinates"],
+	render_map: null,
+	xcsh_map: [
+		"render geographic points on a map",
+		"map these locations",
+		"render a map",
+		"plot these coordinates",
+		"map regional edges",
+		"regional edge map",
+	],
 	inspect_image: [
 		"inspect the contents of an image",
 		"inspect the image",
@@ -131,7 +139,7 @@ export const nativeClassifications: Readonly<Record<string, readonly [string, ..
 		"DNS validation challenges",
 	],
 	xcsh_cloudstatus: [
-		"read public F5 cloud status and uptime, Regional Edge locations and maps, and Internet routing evidence",
+		"read public F5 cloud status and uptime, Regional Edge locations, and Internet routing evidence",
 		"public cloud outages",
 		"cloud status",
 		"regional edge",

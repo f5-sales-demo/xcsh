@@ -14,16 +14,15 @@ import {
 import { inspectionImages } from "@f5-sales-demo/pi-tui/components/image";
 import chalk from "chalk";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
-import { ArtifactReader } from "../src/modes/components/artifact-reader";
-import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-card";
 import {
 	administrativeLayer,
 	metroBoundary,
 	metroWater,
 	projectBoundaries,
 	waterForViewport,
-} from "../src/modes/components/regional-edge-boundaries";
-import { RegionalEdgeExplorer } from "../src/modes/components/regional-edge-explorer";
+} from "../src/map/regional-edge-boundaries";
+import { selectRegionalEdges } from "../src/map/regional-edge-data";
+import { RegionalEdgeExplorer } from "../src/map/regional-edge-explorer";
 import {
 	countryCamera,
 	fitMercatorFrame,
@@ -35,9 +34,12 @@ import {
 	regionCamera,
 	unprojectLatitude,
 	worldBounds,
-} from "../src/modes/components/regional-edge-geography";
-import { renderRegionalEdgeMap } from "../src/modes/components/regional-edge-map";
-import { RegionalEdgeMapRaster } from "../src/modes/components/regional-edge-map-raster";
+} from "../src/map/regional-edge-geography";
+import { renderRegionalEdgeMap } from "../src/map/regional-edge-map";
+import { RegionalEdgeMapRaster } from "../src/map/regional-edge-map-raster";
+import { ArtifactReader } from "../src/modes/components/artifact-reader";
+import { CloudstatusCardComponent } from "../src/modes/components/cloudstatus-card";
+import { CloudstatusPopList } from "../src/modes/components/cloudstatus-pop-list";
 import { placeTranscriptTooltip, type TranscriptTooltip } from "../src/modes/components/transcript-tooltip";
 import { TranscriptViewport } from "../src/modes/components/transcript-viewport";
 import { initTheme, theme } from "../src/modes/theme/theme";
@@ -47,7 +49,7 @@ import {
 	type StatusGroup,
 	type StatusNotice,
 	StatuspageClient,
-} from "../src/services/cloudstatus/statuspage";
+} from "../src/services/statuspage/statuspage";
 
 function popMarkerInk(): string {
 	return Bun.color("#96ff6c", theme.getColorMode() === "truecolor" ? "ansi-16m" : "ansi-256")!;
@@ -276,7 +278,7 @@ test("mouse expands only the selected Cloudstatus group", async () => {
 	}
 });
 
-test("keeps public PoP names and adds normalized rows and a green-dot map with authenticated data", async () => {
+test("keeps public PoP names and adds authenticated metadata to normalized status rows", async () => {
 	await initTheme(false, "unicode");
 	const northAmerica: StatusGroup = {
 		id: "northamerica",
@@ -321,7 +323,6 @@ test("keeps public PoP names and adds normalized rows and a green-dot map with a
 		view,
 		() => {},
 		async () => ({}),
-		() => "quadrants",
 	);
 	const expanded = new Set<string>();
 	card.setExpandedRows(expanded);
@@ -345,11 +346,10 @@ test("keeps public PoP names and adds normalized rows and a green-dot map with a
 	expect(
 		card.rowDisclosures.find(control => control.id === "cloud:info:component:ashburn")?.tooltip?.lines[0]?.text,
 	).toContain("39, -77 · Site state ONLINE");
-	const map = card.render(112);
-	expect(map.some(line => line.includes("Regional Edge map"))).toBe(true);
-	expect(map.some(line => !line.includes("Regional Edge map") && line.includes(`${popMarkerInk()}●`))).toBe(true);
-	expect(map.every(line => visibleWidth(line) <= 112)).toBe(true);
-	expect(map.find(line => line.includes("Miami, FL, United States (Network)"))).toContain(
+	const rows = card.render(112);
+	expect(rows.some(line => line.includes("Regional Edge map"))).toBe(false);
+	expect(rows.every(line => visibleWidth(line) <= 112)).toBe(true);
+	expect(rows.find(line => line.includes("Miami, FL, United States (Network)"))).toContain(
 		theme.fg("muted", "Miami, FL, United States (Network)"),
 	);
 	expect(authenticated).toMatch(/^ {4}Oceania · 1/m);
@@ -371,7 +371,7 @@ test("keeps public PoP names and adds normalized rows and a green-dot map with a
 	card.unmount();
 });
 
-test("opens a PoP list sidebar and zooms the main map using keyboard and mouse", async () => {
+test("hands off only displayed IDs from a saved health card to a fresh Map panel", async () => {
 	await initTheme(false, "unicode");
 	const tokyo = { id: "tokyo", name: "Tokyo, Japan", status: "operational", description: "" };
 	const phoenix = { id: "phoenix", name: "Phoenix, AZ, United States", status: "operational", description: "" };
@@ -428,35 +428,53 @@ test("opens a PoP list sidebar and zooms the main map using keyboard and mouse",
 			reader.focused = focus;
 		},
 	});
+	const saved: CloudstatusReport = JSON.parse(JSON.stringify(view));
+	const card = new CloudstatusCardComponent("cloud", saved, requestRender);
+	let handoff: readonly string[] | undefined;
 	const viewport = new TranscriptViewport(
 		() => "test",
 		() => "F4",
 		{
 			...selection,
-			regionalEdgeSidebar: card => ({
-				visible: () => reader.panelVisible(card.id),
-				renderMap: width => {
-					const panel = reader.activePanel(card.id);
-					return panel instanceof RegionalEdgeExplorer ? panel.renderMap(width) : [];
-				},
-				toggle: () =>
+			regionalEdgeSidebar: source => ({
+				visible: () => reader.panelVisible(source.id),
+				openMap: ids => {
+					handoff = ids;
+					reader.closePanel(source.id);
+					const fresh = selectRegionalEdges(
+						view.briefing!.groups.filter(group => group.regional),
+						view.enrichment!.matched,
+						{
+							componentIds: ids,
+						},
+					);
 					reader.togglePanel(
-						card.id,
-						"Regional Edge PoPs",
+						"map",
+						"Regional Edge Map",
 						() =>
 							new RegionalEdgeExplorer({
-								report: () => card.report,
+								data: () => fresh,
 								mapStyle: () => "braille",
 								reducedMotion: () => reducedMotion,
 								requestRender,
 							}),
-					),
-				close: () => reader.closePanel(card.id),
+					);
+				},
+				toggle: () =>
+					reader.togglePanel(source.id, "Regional Edge PoPs", () => new CloudstatusPopList(() => source.report)),
+				close: () => reader.closePanel(source.id),
 			}),
 		},
 	);
-	const card = new CloudstatusCardComponent("cloud", view, requestRender);
 	viewport.addChild(card);
+	viewport.addChild({
+		render: width => {
+			const panel = reader.activePanel("map");
+			return panel instanceof RegionalEdgeExplorer ? panel.renderMap(width) : [];
+		},
+		invalidate() {},
+	});
+
 	const sidebar = () => reader.render(reader.width(120), 30).map(line => Bun.stripANSI(line));
 	const transcript = () => viewport.render(120 - reader.width(120) - 1).map(line => Bun.stripANSI(line));
 	const map = () => {
@@ -469,9 +487,17 @@ test("opens a PoP list sidebar and zooms the main map using keyboard and mouse",
 		expect(map()).toEqual([]);
 		expect(viewport.focusActivity()).toBe(true);
 		expect(viewport.navigate("\r", true)).toBe(true);
+		transcript();
+		card.rowDisclosures.find(control => control.id === "cloud:pops")!.activate!();
 		expect(reader.panelVisible("cloud")).toBe(true);
 		expect(reader.width(80)).toBeLessThan(80);
 		expect(transcript().some(line => line.includes("Tokyo"))).toBe(false);
+		expect(sidebar().some(line => line.includes("Tokyo, Japan"))).toBe(true);
+		expect(map()).toEqual([]);
+		card.rowDisclosures.find(control => control.id === "cloud:pops:map")!.activate!();
+		expect(handoff).toEqual(["tokyo", "phoenix"]);
+		expect(reader.panelVisible("cloud")).toBe(false);
+		expect(reader.panelVisible("map")).toBe(true);
 		const original = map();
 		const initialList = sidebar();
 		expect(original[0]).toContain("World · ● 2 API sites");
@@ -520,19 +546,25 @@ test("opens a PoP list sidebar and zooms the main map using keyboard and mouse",
 		reducedMotion = false;
 		reader.handleInput("\x1b[A");
 		reader.handleInput("\r");
-		expect(viewport.toggleFocused()).toBe(true);
+		reader.closePanel("map");
 		const afterClose = renders;
 		await Bun.sleep(100);
 		expect(renders).toBe(afterClose);
-		expect(reader.panelVisible("cloud")).toBe(false);
+		expect(reader.panelVisible("map")).toBe(false);
 		expect(map()).toEqual([]);
 
-		card.report = { ...view, enrichment: undefined };
+		card.report = { ...saved, enrichment: undefined };
 		viewport.render(120);
-		expect(viewport.toggleFocused()).toBe(true);
+		card.rowDisclosures.find(control => control.id === "cloud:pops")!.activate!();
 		const publicView = sidebar();
 		expect(publicView.some(line => line.includes("Tokyo, Japan"))).toBe(true);
 		expect(map()).toEqual([]);
+		card.report = {
+			...saved,
+			briefing: { ...saved.briefing!, source: "https://status.example.test/api/v2/summary.json" },
+		};
+		viewport.render(120);
+		expect(card.rowDisclosures.some(row => row.id === "cloud:pops:map")).toBe(false);
 	} finally {
 		viewport.clear();
 		reader.reset();
@@ -728,8 +760,9 @@ test("keeps country outlines during the Asia to India zoom and adds India's subd
 		},
 	};
 	let reducedMotion = true;
+	const data = { groups: view.briefing!.groups.filter(group => group.regional), matched: view.enrichment?.matched };
 	const explorer = new RegionalEdgeExplorer({
-		report: () => view,
+		data: () => data,
 		mapStyle: () => "braille",
 		reducedMotion: () => reducedMotion,
 		requestRender() {},
@@ -792,8 +825,9 @@ test("renders the same 16:9 Kitty canvas from World through a metro and back", a
 			unmatched: [],
 		},
 	};
+	const data = { groups: view.briefing!.groups.filter(group => group.regional), matched: view.enrichment?.matched };
 	const explorer = new RegionalEdgeExplorer({
-		report: () => view,
+		data: () => data,
 		mapStyle: () => "braille",
 		reducedMotion: () => true,
 		showImages: () => true,
@@ -948,8 +982,9 @@ test("shows Lake Simcoe and distinguishes national and provincial borders in Can
 		},
 		enrichment: { matched, unmatched: [] },
 	};
+	const data = { groups: view.briefing!.groups.filter(group => group.regional), matched: view.enrichment?.matched };
 	const explorer = new RegionalEdgeExplorer({
-		report: () => view,
+		data: () => data,
 		mapStyle: () => "braille",
 		reducedMotion: () => true,
 		requestRender() {},
@@ -1091,8 +1126,9 @@ test("selecting either same-metro PoP puts its green marker at the center of the
 			unmatched: [],
 		},
 	};
+	const data = { groups: view.briefing!.groups.filter(group => group.regional), matched: view.enrichment?.matched };
 	const explorer = new RegionalEdgeExplorer({
-		report: () => view,
+		data: () => data,
 		mapStyle: () => "braille",
 		reducedMotion: () => true,
 		requestRender() {},

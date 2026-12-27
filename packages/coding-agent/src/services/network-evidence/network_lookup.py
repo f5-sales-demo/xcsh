@@ -23,6 +23,7 @@ import socket
 import subprocess
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -389,6 +390,14 @@ def _coordinate(record: dict[str, Any]) -> tuple[float, float] | None:
     return None
 
 
+def _fold_place(value: str) -> str:
+    """Compare place names with or without diacritics."""
+    return "".join(
+        char for char in unicodedata.normalize("NFD", value.casefold())
+        if not unicodedata.combining(char)
+    )
+
+
 def _published_location(record: dict[str, Any]) -> dict[str, Any]:
     """Retain current source fields without creating an embedded location dataset."""
     result: dict[str, Any] = {}
@@ -399,14 +408,6 @@ def _published_location(record: dict[str, Any]) -> dict[str, Any]:
         if record.get(field):
             result[field] = record[field]
     return result
-
-
-def _location_id(value: Any, index: int) -> str:
-    """Build a stable render_map-compatible ID from the live component ID."""
-    candidate = re.sub(r"[^A-Za-z0-9_.:-]+", "-", str(value or "")).strip("-.")
-    if not candidate or not candidate[0].isalnum():
-        candidate = f"regional-edge-{index + 1}"
-    return candidate[:128]
 
 
 def _wikidata_point(value: Any) -> tuple[float, float] | None:
@@ -1022,7 +1023,7 @@ class Investigator:
             and group_pattern.search(str(item.get("name", "")))
         }
         edges = []
-        query_lower = query.casefold()
+        query_lower = _fold_place(query)
         for item in components:
             if item.get("group") is True or item.get("group_id") not in groups:
                 continue
@@ -1041,7 +1042,7 @@ class Investigator:
                 "updated_at": item.get("updated_at"),
                 "published_location": _published_location(item),
             }
-            searchable = " ".join(
+            searchable = _fold_place(" ".join(
                 [
                     str(record["name"]),
                     str(record["group"]),
@@ -1050,11 +1051,14 @@ class Investigator:
                     str(record["country"]),
                     *record["site_codes"],
                 ]
-            ).casefold()
+            ))
             edges.append((record, searchable))
         if query_lower:
+            short_code = re.fullmatch(r"((?:[bcd]-)?[a-z]{2,3}\d{1,2})-[a-z]{2,3}", query_lower)
             exact = [
-                record for record, searchable in edges if query_lower in searchable
+                record for record, searchable in edges
+                if query_lower in searchable
+                or (short_code and short_code[1] in record["site_codes"])
             ]
             if exact:
                 selected = exact
@@ -1196,7 +1200,7 @@ ORDER BY ?metroLabel ?place
         edge: dict[str, Any],
         coordinate_source: dict[str, Any] | None = None,
     ) -> list[dict[str, str]]:
-        """Build render_map provenance from sources consulted in this invocation."""
+        """Describe the sources consulted in this invocation."""
         result = [
             {
                 "url": STATUSPAGE_COMPONENTS,
@@ -1223,7 +1227,7 @@ ORDER BY ?metroLabel ?place
     def _collect_locations(  # pylint: disable=too-many-locals
         self, query: str = ""
     ) -> dict[str, Any]:
-        """Return current Regional Edge evidence normalized for render_map."""
+        """Return current Regional Edge location evidence."""
         edge_facts = self._collect_edges(query)
         edges = edge_facts["edge_components"]
         peering = self._collect_peering(
@@ -1234,14 +1238,11 @@ ORDER BY ?metroLabel ?place
         facilities = peering.get("direct_facilities", [])
         wikidata = self._wikidata_metro_candidates(edges)
         records: list[dict[str, Any]] = []
-        map_locations: list[dict[str, Any]] = []
 
-        for index, edge in enumerate(edges):
+        for edge in edges:
             direct_metro, exact = self._matching_facilities(edge, facilities)
             published = edge.get("published_location", {})
             location: dict[str, Any] = {
-                "id": _location_id(edge.get("id"), index),
-                "label": str(edge.get("name") or f"Regional Edge {index + 1}"),
                 "precision": "unresolved",
                 "resolution": "unresolved",
                 "confidence": "unknown",
@@ -1345,16 +1346,13 @@ ORDER BY ?metroLabel ?place
                     if len(exact) > 1 or len(direct_metro) > 1
                     else "unresolved"
                 ),
-                "map_location": location,
+                "coordinate_evidence": location,
             }
             records.append(record)
-            if "longitude" in location and "latitude" in location:
-                map_locations.append(location)
 
         return {
             "regional_edge_groups": edge_facts["regional_edge_groups"],
             "location_records": records,
-            "map_locations": map_locations,
             "as35280_network": peering.get("network"),
             "ix_participation": peering.get("ix_participation", []),
             "source_hints": {
@@ -1571,63 +1569,6 @@ def exit_code(report: dict[str, Any]) -> int:
     return 0
 
 
-def _compact_facility(facility: dict[str, Any], classification: str) -> dict[str, Any]:
-    """Keep only a facility candidate's map-relevant, non-sensitive evidence."""
-    return {
-        key: value
-        for key, value in {
-            "id": facility.get("id"),
-            "name": facility.get("name"),
-            "metro": facility.get("city"),
-            "country": facility.get("country"),
-            "classification": classification,
-        }.items()
-        if value not in (None, "")
-    }
-
-
-def compact_locations_report(report: dict[str, Any]) -> dict[str, Any]:
-    """Create the stable, render-oriented locations map-v1 response."""
-    facts = report.get("facts", {})
-    evidence: list[dict[str, Any]] = []
-    unresolved_locations: list[dict[str, Any]] = []
-    for record in facts.get("location_records", []):
-        candidates_by_id = {
-            str(item.get("id")): _compact_facility(item, "direct-metro")
-            for item in record.get("direct_metro_facilities", [])
-        }
-        for item in record.get("site_code_facility_candidates", []):
-            candidates_by_id[str(item.get("id"))] = _compact_facility(item, "site-code")
-        candidates = list(candidates_by_id.values())
-        location = record.get("map_location", {})
-        if "longitude" not in location or "latitude" not in location:
-            unresolved_locations.append(location)
-        if candidates:
-            component = record.get("component", {})
-            evidence.append(
-                {
-                    "location_id": location.get("id") or component.get("id"),
-                    "placement_assessment": record.get("placement_assessment"),
-                    "facility_candidates": candidates,
-                }
-            )
-    return {
-        "schema": "cloudstatus.locations/v1",
-        "observed_at": report.get("observed_at"),
-        "query": report.get("query"),
-        "status": report.get("status"),
-        "map_locations": facts.get("map_locations", []),
-        "unresolved_locations": unresolved_locations,
-        "evidence": evidence,
-        "sources": report.get("sources", []),
-        "inferences": report.get("inferences", []),
-        "errors": report.get("errors", []),
-        "limitations": [
-            "Facility candidates and metro coordinates do not prove Regional Edge service placement."
-        ],
-    }
-
-
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser for supported lookup operations."""
     parser = argparse.ArgumentParser(
@@ -1640,8 +1581,6 @@ def build_parser() -> argparse.ArgumentParser:
     for operation in ("edges", "locations"):
         command = subparsers.add_parser(operation)
         command.add_argument("query", nargs="?", default="")
-        if operation == "locations":
-            command.add_argument("--format", choices=("full", "map-v1"), default="full")
     return parser
 
 
@@ -1659,14 +1598,10 @@ def main(argv: list[str] | None = None) -> int:
         report = Investigator().run(operation, query)
     except InvalidInputError as error:
         report = invalid_report(operation, query, str(error))
-    map_v1 = getattr(namespace, "format", "full") == "map-v1"
-    if map_v1:
-        report = compact_locations_report(report)
     print(  # noqa: T201
         json.dumps(
             report,
-            indent=None if map_v1 else 2,
-            separators=(",", ":") if map_v1 else None,
+            indent=2,
             sort_keys=False,
             ensure_ascii=False,
         )

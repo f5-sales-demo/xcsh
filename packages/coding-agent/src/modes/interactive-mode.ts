@@ -31,12 +31,16 @@ import {
 	getBuiltinSlashCommandDiscoveryCandidates,
 	loadSlashCommands,
 } from "../extensibility/slash-commands";
+import type { RegionalEdgeMapRequest } from "../map/regional-edge-data";
+import { RegionalEdgeExplorer } from "../map/regional-edge-explorer";
+import { createRegionalEdgePanel } from "../map/regional-edge-panel";
 import { startSessionBridge } from "../remote-control/bridge";
 import { MODEL_FAMILIES } from "../routing/model-families";
-import { StatuspageClient } from "../services/cloudstatus/statuspage";
+import { MAP_TOOL_NAME } from "../routing/regional-edge-intent";
 import { namedInventoryQuery } from "../services/console-inventory";
 import { captureNextContextExecution } from "../services/context-execution";
 import { activateInteractiveStartupContext, validateInteractiveStartupContext } from "../services/directory-context";
+import { StatuspageClient } from "../services/statuspage/statuspage";
 import { type PublicIpInventory, TenantOverview, type VirtualSiteReference } from "../services/tenant-overview";
 import { ADMIN_PUBLIC_IP_ROUTE } from "../services/tenant-overview-paths";
 import type { TenantContextSelection } from "../services/tenant-session";
@@ -62,6 +66,7 @@ import type { AssistantMessageComponent } from "./components/assistant-message";
 import { backgroundJobsLine } from "./components/background-jobs";
 import type { BashExecutionComponent } from "./components/bash-execution";
 import { statusNoticeDocument } from "./components/cloudstatus-card";
+import { CloudstatusPopList } from "./components/cloudstatus-pop-list";
 import type { ContextProfileList } from "./components/context-profile-list";
 import { CustomEditor } from "./components/custom-editor";
 import type { GutterBlock } from "./components/gutter-block";
@@ -77,7 +82,7 @@ import {
 import { InventoryCardComponent } from "./components/inventory-card";
 import { PlanReviewComponent } from "./components/plan-review";
 import type { PythonExecutionComponent } from "./components/python-execution";
-import { RegionalEdgeExplorer } from "./components/regional-edge-explorer";
+
 import {
 	modelPromptBlock,
 	renderModelSetup,
@@ -150,6 +155,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	ui: TUI;
 	chatContainer: TranscriptViewport;
 	#artifactReader: ArtifactReader;
+	#regionalEdgeCanvas?: Component;
 	#clearTenantOverview?: () => void;
 	pendingMessagesContainer: Container;
 	statusContainer: Container;
@@ -287,24 +293,17 @@ export class InteractiveMode implements InteractiveModeContext {
 				},
 				regionalEdgeSidebar: card => ({
 					visible: () => this.#artifactReader.panelVisible(card.id),
-					renderMap: width => {
-						const panel = this.#artifactReader.activePanel(card.id);
-						return panel instanceof RegionalEdgeExplorer
-							? panel.renderMap(width, Math.max(1, this.ui.terminal.rows - 6))
-							: [];
-					},
+					openMap: this.session.getPreparedTool(MAP_TOOL_NAME)
+						? componentIds => {
+								this.#artifactReader.closePanel(card.id);
+								this.openRegionalEdgeMap({ componentIds });
+							}
+						: undefined,
 					toggle: () =>
 						this.#artifactReader.togglePanel(
 							card.id,
 							"Regional Edge PoPs",
-							() =>
-								new RegionalEdgeExplorer({
-									report: () => card.report,
-									mapStyle: () => this.settings.get("tui.regionalEdgeMapStyle"),
-									reducedMotion: () => this.settings.get("media.reducedMotion"),
-									showImages: () => this.settings.get("terminal.showImages"),
-									requestRender: () => this.ui.requestRender(),
-								}),
+							() => new CloudstatusPopList(() => card.report),
 						),
 					close: () => this.#artifactReader.closePanel(card.id),
 				}),
@@ -755,7 +754,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			? "Checking model setup…"
 			: this.editor.getText().trim() && !this.#canComposeSupportList()
 				? "Model setup required · Enter to reopen setup · Ctrl+D to quit"
-				: "Enter to reopen setup · /cloud-status is available";
+				: "Enter to reopen setup · /map and /cloud-status are available";
 		return wrapTextWithAnsi(theme.fg("muted", hint), width);
 	}
 
@@ -1543,6 +1542,28 @@ export class InteractiveMode implements InteractiveModeContext {
 			} else details.update(update);
 			this.ui.requestRender();
 		});
+	}
+
+	openRegionalEdgeMap(request: RegionalEdgeMapRequest): void {
+		if (!this.session.getPreparedTool(MAP_TOOL_NAME)) {
+			this.showError("Map is unavailable in this session.");
+			return;
+		}
+		const id = "regional-edge-map";
+		this.#artifactReader.closePanel(id);
+		if (this.#regionalEdgeCanvas) this.chatContainer.removeChild(this.#regionalEdgeCanvas);
+		this.#regionalEdgeCanvas = {
+			render: width => {
+				const explorer = this.#artifactReader.activePanel(id);
+				return explorer instanceof RegionalEdgeExplorer
+					? ["", ...explorer.renderMap(width, Math.max(1, this.ui.terminal.rows - 6))]
+					: [];
+			},
+			invalidate() {},
+			unmount: () => this.#artifactReader.closePanel(id),
+		};
+		this.chatContainer.addChild(this.#regionalEdgeCanvas);
+		this.#artifactReader.togglePanel(id, "Regional Edge Map", () => createRegionalEdgePanel(this, request));
 	}
 
 	stop(): void {

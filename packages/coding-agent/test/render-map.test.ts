@@ -9,6 +9,7 @@ import type { MediaMessage } from "../src/media/types";
 import { BlobStore } from "../src/session/blob-store";
 import type { ToolSession } from "../src/tools";
 import { RenderMapTool } from "../src/tools/render-map";
+import { XcshMapTool } from "../src/tools/xcsh-map";
 
 const roots: string[] = [];
 
@@ -140,4 +141,102 @@ test("render_map writes PNG and GeoJSON atomically only when explicitly requeste
 	await expect(tool.execute("call", { title: "Saved", locations: [location], savePath: "edge-map" })).rejects.toThrow(
 		"overwrite",
 	);
+});
+
+test("xcsh_map converts public location evidence and publishes the same media contract", async () => {
+	const parent = await fs.mkdtemp(path.join(os.tmpdir(), "xcsh-map-"));
+	roots.push(parent);
+	const root = path.join(parent, "workspace");
+	await fs.mkdir(root);
+	const png = Buffer.alloc(24);
+	png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+	png.writeUInt32BE(1200, 16);
+	png.writeUInt32BE(760, 20);
+	const session = {
+		cwd: root,
+		getTenantFilesystemFence: () => ({
+			allow: [root],
+			allowReadOnly: [],
+			allowWriteOnly: [],
+			deny: [parent],
+			denyOnSeatbelt: [],
+			denyEnumerate: [],
+		}),
+		hasUI: false,
+		settings: Settings.isolated({}),
+		getSessionFile: () => null,
+		getSessionSpawns: () => null,
+		mediaBlobStore: new BlobStore(path.join(root, "blobs")),
+	} as ToolSession;
+	const tool = new XcshMapTool(session, {
+		collect: async (operation, query) => {
+			expect(operation).toBe("locations");
+			expect(query).toBe("montreal, canada");
+			return {
+				status: "complete",
+				facts: {
+					location_records: [
+						{
+							component: { id: "mtl", name: "Montréal, Canada" },
+							coordinate_evidence: {
+								latitude: 45.5,
+								longitude: -73.6,
+								precision: "metro",
+								resolution: "approximate",
+								confidence: "medium",
+								sources: [source],
+							},
+						},
+						{
+							component: { id: "unresolved", name: "Unresolved PoP" },
+							coordinate_evidence: {
+								precision: "unresolved",
+								resolution: "unresolved",
+								confidence: "unknown",
+								sources: [source],
+							},
+						},
+					],
+				},
+			};
+		},
+		render: async () => ({ png, basemap: "schematic" }),
+	});
+	const result = await tool.execute("regional", { operation: "regional_edges", query: "mtl7-mon" });
+	expect(result.details?.mediaResult).toBe("xcsh.media/v1");
+	expect(result.details?.descriptor.provenance.source).toBe("xcsh_map");
+	expect(result.content.filter(part => part.type === "image")).toHaveLength(1);
+	expect(result.content.find(part => part.type === "text")?.text).toContain("Unresolved PoP");
+	const plot = await tool.execute("plot", {
+		operation: "plot",
+		title: "Saved",
+		locations: [location],
+		basemap: "schematic",
+		savePath: "map",
+	});
+	expect(plot.details?.descriptor.provenance.source).toBe("xcsh_map");
+	expect(await fs.readFile(path.join(root, "map.png"))).toEqual(png);
+	const geojson = await Bun.file(path.join(root, "map.geojson")).json();
+	expect(geojson.features[0].geometry.coordinates).toEqual([location.longitude, location.latitude]);
+	await expect(
+		tool.execute("outside", {
+			operation: "plot",
+			title: "Blocked",
+			locations: [location],
+			savePath: "../blocked",
+		}),
+	).rejects.toThrow("write boundary");
+});
+
+test("xcsh_map skips collection and rendering when the request excludes maps", async () => {
+	const session = {
+		getActiveHumanQuestion: () => "Where are the Canada Regional Edges? Do not show a map.",
+	} as ToolSession;
+	const tool = new XcshMapTool(session, {
+		collect: async () => {
+			throw new Error("Unexpected collection");
+		},
+	});
+	const result = await tool.execute("excluded", { operation: "regional_edges", query: "Canada" });
+	expect(result.content).toEqual([{ type: "text", text: "The request excludes a map." }]);
 });

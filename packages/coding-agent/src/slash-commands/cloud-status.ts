@@ -4,9 +4,9 @@ import { safeToolText } from "../modes/components/tool-evidence";
 import { theme } from "../modes/theme/theme";
 import type { InteractiveModeContext } from "../modes/types";
 import { collectCloudstatus, type StatusOperation, statusOperations } from "../services/cloudstatus/briefing";
-import { statuspageForRequest } from "../services/cloudstatus/statuspage";
 import { CloudstatusWatcher } from "../services/cloudstatus/watcher";
 import { captureNextContextExecution } from "../services/context-execution";
+import { statuspageForRequest } from "../services/statuspage/statuspage";
 
 const watchers = new WeakMap<InteractiveModeContext, CloudstatusWatcher>();
 
@@ -92,13 +92,8 @@ export function handleCloudStatus(args: string, ctx: InteractiveModeContext): vo
 		if (!current()) return;
 		if (card) card.report = report;
 		else {
-			card = new CloudstatusCardComponent(
-				`cloudstatus:${crypto.randomUUID()}`,
-				report,
-				() => ctx.ui.requestRender(),
-				undefined,
-				() => ctx.settings.get("tui.regionalEdgeMapStyle"),
-				() => ctx.settings.get("terminal.showImages"),
+			card = new CloudstatusCardComponent(`cloudstatus:${crypto.randomUUID()}`, report, () =>
+				ctx.ui.requestRender(),
 			);
 			ctx.chatContainer.addChild(new Spacer(1));
 			ctx.chatContainer.addChild(card);

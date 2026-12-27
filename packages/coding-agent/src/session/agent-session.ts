@@ -362,6 +362,7 @@ import {
 import { ModelFamilyReviewError } from "../routing/model-family-registry";
 import { nativeClassifications } from "../routing/native-classifications";
 import { loadPluginClassifications, ownsPluginCapability } from "../routing/plugin-classifications";
+import { MAP_TOOL_NAME, regionalEdgeMapIntent } from "../routing/regional-edge-intent";
 import {
 	mayResolveSupportList,
 	resolveSupportList,
@@ -8900,6 +8901,10 @@ export class AgentSession {
 		if (isExplicitDeferredToolDiscovery(question)) return;
 		const tools = this.getActiveToolNames();
 		const execution = captureContextExecution(this.settings);
+		if (tools.includes(MAP_TOOL_NAME)) {
+			const map = regionalEdgeMapIntent(question);
+			if (map) return { name: MAP_TOOL_NAME, arguments: map };
+		}
 		if (tools.includes(CLOUDSTATUS_TOOL_NAME)) {
 			const cloudstatus = cloudstatusIntent(question);
 			if (cloudstatus) return { name: CLOUDSTATUS_TOOL_NAME, arguments: { ...cloudstatus } };

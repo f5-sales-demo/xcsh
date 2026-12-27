@@ -9,7 +9,7 @@ Download the four inputs into a scratch directory using the names below:
 - etopo5.dat: https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO5/TOPO/ETOPO5/ETOPO5.DAT
 
 Run this script with the directory as its sole argument and redirect stdout to
-src/modes/components/regional-edge-map-terrain.ts in the coding-agent package.
+src/map/regional-edge-map-terrain.ts in the coding-agent package.
 Pass --bounds before the directory to generate regional-edge-country-bounds.generated.ts
 from countries.geojson alone. Pass --lakes and the directory containing lakes.geojson
 from https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_lakes.geojson

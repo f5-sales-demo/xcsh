@@ -928,10 +928,10 @@ describe("display_media sandbox paths", () => {
 	});
 });
 
-describe("render_map sandbox paths", () => {
+describe.each(["render_map", "xcsh_map"])("%s sandbox paths", tool => {
 	it("checks only an explicitly requested save path for write access", () => {
-		expect(check("render_map", { title: "Map", locations: [] }).block).toBe(false);
-		expect(check("render_map", { savePath: "maps/current" }).block).toBe(false);
-		expect(check("render_map", { savePath: "/work/custB/current" }).block).toBe(true);
+		expect(check(tool, { title: "Map", locations: [] }).block).toBe(false);
+		expect(check(tool, { savePath: "maps/current" }).block).toBe(false);
+		expect(check(tool, { savePath: "/work/custB/current" }).block).toBe(true);
 	});
 });

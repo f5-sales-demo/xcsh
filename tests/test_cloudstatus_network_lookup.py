@@ -18,7 +18,7 @@ from typing import Any
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-ENGINE_PATH = ROOT / "packages/coding-agent/src/services/cloudstatus/network_lookup.py"
+ENGINE_PATH = ROOT / "packages/coding-agent/src/services/network-evidence/network_lookup.py"
 
 
 def load_engine() -> ModuleType:
@@ -393,7 +393,7 @@ class LocationInventoryTests(EngineTestCase):
             http=FakeHttp(self.engine, self.base_fixtures())
         ).run("locations", "")
 
-        locations = report["facts"]["map_locations"]
+        locations = [row["coordinate_evidence"] for row in report["facts"]["location_records"]]
         self.assertEqual(len(locations), 2)
         self.assertEqual(locations[0]["precision"], "approximate")
         self.assertEqual(locations[0]["longitude"], 12.25)
@@ -425,12 +425,12 @@ class LocationInventoryTests(EngineTestCase):
                 report = self.engine.Investigator(
                     http=FakeHttp(self.engine, fixtures)
                 ).run("locations", query)
-                self.assertEqual(len(report["facts"]["map_locations"]), 1)
-                self.assertEqual(report["facts"]["map_locations"][0]["id"], "edge-fv1")
+                self.assertEqual(len(report["facts"]["location_records"]), 1)
+                self.assertEqual(report["facts"]["location_records"][0]["component"]["id"], "edge-fv1")
         region = self.engine.Investigator(http=FakeHttp(self.engine, fixtures)).run(
             "locations", "Example Region"
         )
-        self.assertEqual(len(region["facts"]["map_locations"]), 2)
+        self.assertEqual(len(region["facts"]["location_records"]), 2)
 
     def test_multiple_live_region_scopes_are_a_union(self):
         fixtures = self.base_fixtures()
@@ -515,8 +515,8 @@ class LocationInventoryTests(EngineTestCase):
         )["facts"]["location_records"][0]
         self.assertEqual(record["placement_assessment"], "ambiguous")
         self.assertEqual(len(record["direct_metro_facilities"]), 2)
-        self.assertEqual(record["map_location"]["resolution"], "ambiguous")
-        self.assertEqual(record["map_location"]["precision"], "metro")
+        self.assertEqual(record["coordinate_evidence"]["resolution"], "ambiguous")
+        self.assertEqual(record["coordinate_evidence"]["precision"], "metro")
 
     def test_single_direct_metro_facility_is_an_inferred_candidate(self):
         fixtures = self.base_fixtures()
@@ -548,9 +548,9 @@ class LocationInventoryTests(EngineTestCase):
             "locations", "Candidatetown"
         )["facts"]["location_records"][0]
         self.assertEqual(record["placement_assessment"], "candidate")
-        self.assertEqual(record["map_location"]["precision"], "inferred")
-        self.assertEqual(record["map_location"]["resolution"], "candidate")
-        self.assertEqual(record["map_location"]["confidence"], "low")
+        self.assertEqual(record["coordinate_evidence"]["precision"], "inferred")
+        self.assertEqual(record["coordinate_evidence"]["resolution"], "candidate")
+        self.assertEqual(record["coordinate_evidence"]["confidence"], "low")
 
     def test_unresolved_result_is_preserved_outside_renderable_locations(self):
         fixtures = self.base_fixtures()
@@ -569,97 +569,12 @@ class LocationInventoryTests(EngineTestCase):
         facts = self.engine.Investigator(http=FakeHttp(self.engine, fixtures)).run(
             "locations", "Unresolved"
         )["facts"]
-        self.assertEqual(facts["map_locations"], [])
-        location = facts["location_records"][0]["map_location"]
+        self.assertNotIn("map_locations", facts)
+        location = facts["location_records"][0]["coordinate_evidence"]
         self.assertEqual(location["precision"], "unresolved")
         self.assertEqual(location["resolution"], "unresolved")
         self.assertNotIn("longitude", location)
         self.assertNotIn("latitude", location)
-
-    def test_map_v1_is_compact_versioned_and_keeps_provenance(self):
-        report = self.engine.Investigator(
-            http=FakeHttp(self.engine, self.base_fixtures())
-        ).run("locations", "Exampleland")
-        compact = self.engine.compact_locations_report(report)
-
-        self.assertEqual(compact["schema"], "cloudstatus.locations/v1")
-        self.assertEqual(compact["query"], "Exampleland")
-        self.assertEqual(compact["observed_at"], report["observed_at"])
-        self.assertEqual(len(compact["map_locations"]), 1)
-        self.assertEqual(compact["evidence"], [])
-        self.assertTrue(compact["map_locations"][0]["sources"])
-        self.assertTrue(compact["limitations"])
-        serialized = json.dumps(compact)
-        self.assertNotIn("Synthetic address from current fixture", serialized)
-        self.assertNotIn("regional_edge_groups", compact)
-        self.assertNotIn("ix_participation", compact)
-
-    def test_map_v1_preserves_unresolved_evidence_without_rendering_fake_coordinates(
-        self,
-    ):
-        fixtures = self.base_fixtures()
-        fixtures["components.json"]["components"] = [
-            fixtures["components.json"]["components"][0],
-            {
-                "id": "edge-fictional",
-                "name": "Fictional Place, Testland",
-                "group": False,
-                "group_id": "group-fixture",
-                "status": "operational",
-            },
-        ]
-        fixtures["query.wikidata.org"] = {"results": {"bindings": []}}
-        report = self.engine.Investigator(http=FakeHttp(self.engine, fixtures)).run(
-            "locations", "Fictional"
-        )
-        compact = self.engine.compact_locations_report(report)
-        self.assertEqual(compact["map_locations"], [])
-        location = compact["unresolved_locations"][0]
-        self.assertEqual(location["resolution"], "unresolved")
-        self.assertNotIn("longitude", location)
-        self.assertEqual(compact["evidence"], [])
-
-    def test_map_v1_deduplicates_and_keeps_only_facility_correlations(self):
-        facility = {
-            "id": 42,
-            "name": "Fixture Facility",
-            "city": "Fixtureville",
-            "country": "Exampleland",
-        }
-        report = {
-            "observed_at": "2026-09-22T12:00:00Z",
-            "query": "Exampleland",
-            "status": "complete",
-            "facts": {
-                "map_locations": [],
-                "location_records": [
-                    {
-                        "component": {"id": "candidate", "name": "Candidate"},
-                        "placement_assessment": "candidate",
-                        "direct_metro_facilities": [facility],
-                        "site_code_facility_candidates": [facility],
-                    },
-                    {
-                        "component": {"id": "unresolved", "name": "Unresolved"},
-                        "placement_assessment": "unresolved",
-                        "direct_metro_facilities": [],
-                        "site_code_facility_candidates": [],
-                    },
-                ],
-            },
-            "sources": [],
-            "inferences": [],
-            "errors": [],
-        }
-
-        evidence = self.engine.compact_locations_report(report)["evidence"]
-
-        self.assertEqual(len(evidence), 1)
-        self.assertEqual(evidence[0]["location_id"], "candidate")
-        self.assertEqual(len(evidence[0]["facility_candidates"]), 1)
-        self.assertEqual(
-            evidence[0]["facility_candidates"][0]["classification"], "site-code"
-        )
 
     def test_site_codes_are_extracted_only_from_live_component_names(self):
         fixtures = peering_fixtures() | {
@@ -709,68 +624,6 @@ class LocationInventoryTests(EngineTestCase):
 
 
 class FailureModeTests(EngineTestCase):
-    def test_locations_map_v1_cli_emits_compact_contract(self):
-        full_report = {
-            "operation": "locations",
-            "query": "Canada",
-            "observed_at": "2026-08-15T00:00:00Z",
-            "status": "complete",
-            "facts": {
-                "map_locations": [],
-                "location_records": [
-                    {
-                        "component": {
-                            "id": "edge-example",
-                            "name": "Fixtureville, Exampleland",
-                            "status": "operational",
-                            "group": "Example Region Regional Edges",
-                            "region": "Example Region",
-                            "metro": "Fixtureville",
-                            "country": "Exampleland",
-                            "site_codes": [],
-                        },
-                        "placement_assessment": "unresolved",
-                        "direct_metro_facilities": [],
-                        "site_code_facility_candidates": [],
-                        "map_location": {
-                            "sources": [
-                                {
-                                    "sourceName": "F5 Statuspage components",
-                                    "url": "https://example.test",
-                                    "claim": "Repeated map provenance",
-                                }
-                            ]
-                        },
-                    }
-                ],
-                "regional_edge_groups": [{"id": "raw", "name": "omitted"}],
-            },
-            "inferences": [],
-            "sources": [
-                {"name": "F5 Statuspage components", "url": "https://example.test"}
-            ],
-            "errors": [],
-        }
-        stdout = io.StringIO()
-        with (
-            mock.patch.object(self.engine, "Investigator") as investigator,
-            mock.patch("sys.stdout", stdout),
-        ):
-            investigator.return_value.run.return_value = full_report
-            code = self.engine.main(["locations", "--format", "map-v1", "Canada"])
-        self.assertEqual(code, 0)
-        result = json.loads(stdout.getvalue())
-        self.assertEqual(result["schema"], "cloudstatus.locations/v1")
-        self.assertEqual(result["query"], "Canada")
-        self.assertNotIn("facts", result)
-        self.assertEqual(len(stdout.getvalue().splitlines()), 1)
-        self.assertEqual(result["evidence"], [])
-        self.assertEqual(
-            result["limitations"],
-            [
-                "Facility candidates and metro coordinates do not prove Regional Edge service placement."
-            ],
-        )
 
     def test_partial_source_failure_keeps_usable_results(self):
         http = FakeHttp(
