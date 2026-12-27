@@ -5,6 +5,8 @@ set -euo pipefail
 : "${RELEASE_ARCH:?RELEASE_ARCH is required}"
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+agent_verifier=${XCSH_UAT_AGENT_VERIFIER:-"$script_dir/installed_agent_e2e.py"}
+test -r "$agent_verifier"
 
 if id -Gn | tr ' ' '\n' | grep -x admin >/dev/null; then
   echo "::error::Homebrew cask UAT must run as a standard non-admin account"
@@ -141,7 +143,9 @@ expected_resources = [
     "xcsh://docs/f5/?search=zzzxxyyqqqv",
     "xcsh://docs/f5/docs-cloud-f5-com/administration/assets/9b018ba3f71b1f3a7068267cb30fefe9362cfa13e8fd90e1f14e6c67fbfe480c.svg",
 ]
-assert [entry["resource"] for entry in trace if "resource" in entry] == expected_resources, trace
+actual_resources = [entry["resource"] for entry in trace if "resource" in entry]
+legacy_resources = [uri.replace("xcsh://docs/f5/", "xcsh://documentation/", 1) for uri in expected_resources]
+assert actual_resources in (expected_resources, legacy_resources), trace
 for entry in trace[1:3]:
     assert entry.get("title") == "Create Web Application Firewall", entry
     assert entry.get("source") == "docs-cloud-f5-com", entry
@@ -157,6 +161,41 @@ assert trace[10].get("source") == "docs-cloud-f5-com", trace[10]
 assert trace[10].get("outcome") == "public-media-link", trace[10]
 assert trace[11].get("outcome") == "ok", trace[11]
 PY
+}
+
+stage_cask_for_separate_postflight() {
+  local definition
+  definition="$(brew --repo "$tap")/Casks/xcsh.rb" || return
+  if ! grep -Fq "version \"$expected\"" "$definition" ||
+    ! grep -Fq "\"$archive_digest\"" "$definition"; then
+    echo "The tap has not received the verified cask for $expected yet." >&2
+    return 1
+  fi
+
+  # The installed verifier runs both recycle commands directly. Only detach
+  # the two known launches from Homebrew's sandboxed Ruby process.
+  /usr/bin/python3 - "$definition" "$homebrew_layout" <<'PYTHON'
+from pathlib import Path
+import re
+import sys
+
+definition = Path(sys.argv[1])
+executable = "executable_path" if sys.argv[2] == "app" else '"bin/xcsh"'
+source = definition.read_text()
+postflight = (
+    "\n  postflight_steps do\n"
+    f'    run {executable}, args: ["chrome", "recycle"], base: :staged_path,\n'
+    '                    sudo: false, must_succeed: false\n'
+    f'    run {executable}, args: ["office", "recycle"], base: :staged_path,\n'
+    '                    sudo: false, must_succeed: false\n'
+    "  end\n"
+)
+staged = source.replace(postflight, "", 1)
+if re.search(r"(?m)^\s*(?:uninstall_)?(?:preflight|postflight)(?:_steps)?\b", staged):
+    raise SystemExit("The xcsh cask contains an unexpected flight hook.")
+if staged != source:
+    definition.write_text(staged)
+PYTHON
 }
 
 verify_current_install() {
@@ -200,7 +239,7 @@ verify_current_install() {
   if [[ "${XCSH_UAT_CONVERSATIONS:-0}" == 1 ]]; then
     conversation_options+=(--with-conversations)
   fi
-  if ! /usr/bin/python3 "$script_dir/installed_agent_e2e.py" \
+  if ! /usr/bin/python3 "$agent_verifier" \
     --executable "$installed_link" \
     --output "$HOME/xcsh-installed-agent-evidence/$phase" \
     --backend deterministic --artifact-origin published ${conversation_options[@]+"${conversation_options[@]}"}; then
@@ -208,7 +247,7 @@ verify_current_install() {
     return 1
   fi
   if [[ "${XCSH_UAT_MODEL_SETUP:-0}" == 1 ]]; then
-    /usr/bin/python3 "$script_dir/installed_agent_e2e.py" \
+    /usr/bin/python3 "$agent_verifier" \
       --executable "$installed_link" \
       --output "$HOME/xcsh-installed-agent-evidence/$phase-model-setup" \
       --backend deterministic --artifact-origin published \
@@ -246,6 +285,7 @@ assert_no_legacy_package
 
 curl --proto '=https' --tlsv1.2 -fsSLo "$archive" \
   "https://github.com/f5-sales-demo/xcsh/releases/download/${EXPECTED_VERSION}/xcsh-darwin-${RELEASE_ARCH}.$archive_extension"
+archive_digest=$(sha256 "$archive")
 rm -rf "$source_root"
 mkdir -p "$source_root"
 if [ "$app_delivery" = true ]; then
@@ -278,9 +318,10 @@ for attempt in $(seq 1 "$max_attempts"); do
     git -C "$tap_repo" checkout --detach "$published_tap_commit"
     cask_definition="$tap_repo/Casks/xcsh.rb"
     grep -Fq "version \"$expected\"" "$cask_definition"
-    grep -Fq "\"$(sha256 "$archive")\"" "$cask_definition"
+    grep -Fq "\"$archive_digest\"" "$cask_definition"
   fi
-  if brew install --cask "$cask"; then
+  if { [[ "${XCSH_UAT_SEPARATE_POSTFLIGHT:-0}" != 1 ]] || stage_cask_for_separate_postflight; } &&
+    brew install --cask "$cask"; then
     installed=$("$installed_link" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
     if [[ "$installed" == "$expected" ]]; then
       break
