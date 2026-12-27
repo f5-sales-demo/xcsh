@@ -81,17 +81,20 @@ const definition = /^(?:what (?:is|are)|what['’]s) (?:an? )?(?:ipv[46]|sso|sci
 const namedScope =
 	/\b(?:(?:switch|select|activate) (?:to )?(?:tenant|context|profile)\b|(?:of|in|from|for|on) (?:tenant|context|profile)\s+(?!(?:overview|settings|policy|configuration)\b)[\w.-]+|(?:of|in|from|for|on)\s+[\w]+(?:-[\w]+)+\b)/i;
 const domain = /\b(?:tenant (?:settings|overview|policy|configuration)|login options|tenant default)\b/i;
+const eventRecordResidency =
+	/\b(?:where|in which (?:region|geography)) do (?:the )?(?:tenant )?(?:event|log) records? persist\b/i;
 const unsupportedLoginDetail =
 	/\b(?:callback|issuer|metadata|redirect|login domains?|identity provider|saml (?:certificates?|endpoints?))\b/i;
 const follow = /^(?:and\b|also\b|what about\b|how about\b|and what about\b)/i;
 const referent = /\b(?:the other (?:one|address|value)|that(?: one| setting)?|it|same (?:one|setting|value))\b/i;
 
-function fieldsFor(clause: string): TenantOverviewFieldId[] {
+function fieldsFor(clause: string, explicit: boolean): TenantOverviewFieldId[] {
 	const found = new Set<TenantOverviewFieldId>();
 	// Collect group phrases independently from their constituent aliases.
 	for (const [pattern, ids] of groups) if (pattern.test(clause)) for (const id of ids) found.add(id);
 	for (const [id, pattern] of locators) if (pattern.test(clause)) found.add(id);
 	if (!found.has("ipv4") && !found.has("ipv6") && tenantIp.test(clause)) found.add("ipv4");
+	if ((explicit || domain.test(clause)) && eventRecordResidency.test(clause)) found.add("logStorageRegion");
 	return tenantOverviewFieldIds.filter(id => found.has(id));
 }
 
@@ -113,7 +116,7 @@ function resolveClause(
 	const exclusion = /\s+(?:except(?: for)?|excluding|but not|without)\s+(.+)$/i.exec(text);
 	const base = exclusion ? text.slice(0, exclusion.index) : text;
 	if (full.test(base) && !exclusion) return { query: { mode: "overview" } };
-	const fields = full.test(base) ? tenantOverviewFieldIds : fieldsFor(base);
+	const fields = full.test(base) ? tenantOverviewFieldIds : fieldsFor(base, explicit);
 	if (
 		(namedScope.test(text) || /\b(?:across|for|from) (?:all|both|multiple) (?:managed )?tenants\b/i.test(text)) &&
 		(fields.length || domain.test(text))
@@ -131,7 +134,7 @@ function resolveClause(
 		};
 	}
 	if (fields.length) {
-		const excluded = exclusion ? fieldsFor(exclusion[1]!) : [];
+		const excluded = exclusion ? fieldsFor(exclusion[1]!, explicit) : [];
 		const selected = fields.filter(id => !excluded.includes(id));
 		if (!selected.length || (exclusion && !excluded.length)) return { clarification };
 		return { query: { mode: "fields", fields: selected } };
