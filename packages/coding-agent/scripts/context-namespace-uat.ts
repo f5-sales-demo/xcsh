@@ -61,6 +61,7 @@ const [output, ...positional] = args.filter(
 );
 const executable = positional[0]?.startsWith("--") ? undefined : positional.shift();
 const variantArgs = positional;
+const executableStartupTimeout = executable ? 45_000 : undefined;
 if (
 	!output ||
 	(herdrMode && process.env.HERDR_ENV !== "1") ||
@@ -159,12 +160,16 @@ function terminalSession(profile: Profile, flags: string[], resume?: string[], u
 			(_, row) =>
 				terminal.buffer.active.getLine(terminal.buffer.active.viewportY + row)?.translateToString(true) ?? "",
 		).join("\n");
-	const wait = (label: string, match: (view: string) => boolean = view => view.includes(label)) =>
-		waitFor(async () => {
-			await updates;
-			if (ended) throw new Error("Terminal exited");
-			return match(screen());
-		}, label);
+	const wait = (label: string, match: (view: string) => boolean = view => view.includes(label), timeout?: number) =>
+		waitFor(
+			async () => {
+				await updates;
+				if (ended) throw new Error("Terminal exited");
+				return match(screen());
+			},
+			label,
+			timeout,
+		);
 	const send = (...keys: string[]) => {
 		for (const key of keys) pty.write(key === esc ? "\x1b[27u" : key);
 	};
@@ -185,7 +190,7 @@ function terminalSession(profile: Profile, flags: string[], resume?: string[], u
 			send(enter);
 		},
 		generation: () => editorGeneration,
-		ready: (after = 0) => wait("editor input", () => editorGeneration > after),
+		ready: (after = 0) => wait("editor input", () => editorGeneration > after, executableStartupTimeout),
 		async close() {
 			if (!ended) pty.kill();
 			try {
@@ -226,8 +231,8 @@ function herdrSession(profile: Profile, command: string) {
 	const pane = (narrow ? created.pane : created.root_pane).pane_id as string;
 	const ansi = () => herdr("pane", "read", pane, "--source", "visible", "--ansi", "--raw");
 	const screen = () => Bun.stripANSI(ansi());
-	const wait = (label: string, match: (view: string) => boolean = view => view.includes(label)) =>
-		waitFor(() => match(screen()), label);
+	const wait = (label: string, match: (view: string) => boolean = view => view.includes(label), timeout?: number) =>
+		waitFor(() => match(screen()), label, timeout);
 	const send = (...inputs: string[]) => {
 		for (const input of inputs) {
 			const key = herdrKeys.get(input) ?? (/^[a-z0-9]$/.test(input) ? input : undefined);
@@ -270,6 +275,7 @@ function herdrSession(profile: Profile, command: string) {
 				view =>
 					view !== (after ? inputGeneration : "") &&
 					view.split("\n").some(line => /^[╰+][─-] .*[─-][╯+]$/.test(line.trimEnd())),
+				executableStartupTimeout,
 			);
 		},
 		async close() {
@@ -566,9 +572,12 @@ async function searchInteractions(fixture: Fixture, profile: Profile) {
 }
 
 async function runConsoleSearch(fixture: Fixture, profile: Profile) {
+	fixture.options.familyCatalog = true;
+	await configureLiteLLM(fixture, profile);
 	const app = terminalSession(profile, []);
 	try {
 		await app.ready();
+		await app.wait("OpenAI · LiteLLM");
 		const count = fixture.requests.length;
 		await app.command("/console search tab-ea0aaa911f83575350b2");
 		await app.wait("Console catalog matches");
@@ -576,10 +585,15 @@ async function runConsoleSearch(fixture: Fixture, profile: Profile) {
 		app.resize?.(56, 34);
 		await app.wait("Active [navigation]");
 		app.send(esc);
+		await app.wait("Console catalog closed", view => !view.includes("Console catalog matches"));
 		await app.command("/console search spec.app_firewall --collection api-fields");
 		await app.wait("spec.app_firewall [api-fields]");
 		assert.equal(fixture.requests.length, count, "Console search dispatched an API request");
-		assert.equal(fixture.modelRequests.length, 0, "Console search dispatched a model request");
+		assert.deepEqual(
+			fixture.modelRequests.filter(call => call.method !== "GET"),
+			[],
+			"Console search dispatched a model inference request",
+		);
 		const name = app.resize ? "console search and resize" : "console search";
 		receipts.push({ name, reads: 0, writes: 0 });
 		console.log(`PASS ${name}`);
