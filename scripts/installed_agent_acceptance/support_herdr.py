@@ -7,6 +7,7 @@ import json
 import pathlib
 import tempfile
 from http import HTTPStatus
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from . import quota
@@ -18,6 +19,10 @@ from .herdr_session import (
     source_pane,
     start_source,
 )
+
+if TYPE_CHECKING:
+    from .herdr_session import Pane
+
 from .provider import message_events
 from .scenarios import RunOptions
 
@@ -159,10 +164,284 @@ class SupportFixture(quota.QuotaFixture):
                 name=name,
                 arguments={"category": "objects"}
                 if name == "xcsh_quotas"
-                else PARTS.get(name),
+                else PARTS.get(name)
+                if name is not None
+                else None,
                 text="Both requested reads are shown above.",
             )
         return super().provider_response(body)
+
+
+class Audit:
+    """Check Support through the private Herdr fixture."""
+
+    def __init__(
+        self, pane: Pane, fixture: SupportFixture, profile: pathlib.Path
+    ) -> None:
+        """Bind the pane to the journal and its wire fixture."""
+        self.pane = pane
+        self.fixture = fixture
+        self.profile = profile
+        self.checks: list[str] = []
+
+    def wire(self) -> list[str]:
+        """Return relevant request paths in wire order."""
+        return [
+            urlsplit(event["path"]).path
+            if event["path"].startswith(COMMENTS)
+            else event["path"]
+            for event in self.fixture.events.requests
+            if quota.quota_request(event)
+        ]
+
+    def turn(
+        self,
+        prompt: str,
+        reads: list[str],
+        names: tuple[str, ...],
+        last_label: str,
+        *,
+        fallback: bool = False,
+    ) -> list[Json]:
+        """Match a rendered turn to its journal, provider calls, and wire reads."""
+        self.fixture.begin(
+            "support", 0, {"user": prompt, "action": {"fixture": "normal"}}
+        )
+        self.fixture.order = names if fallback else ()
+        start = len(self.wire())
+        provider_start = len(self.fixture.events.provider)
+        before = self.pane.submit(prompt)
+        self.pane.see(prompt, last_label, before=before)
+        self.pane.wait(
+            prompt + " done",
+            lambda _: any(
+                message.get("stopReason") == "stop"
+                for message in quota.current_messages(self.profile, prompt)
+            ),
+            before=before,
+        )
+        messages = quota.current_messages(self.profile, prompt)
+        results = [message for message in messages if message["role"] == "toolResult"]
+        if tuple(result["toolName"] for result in results) != names:
+            fail(f"{prompt}: result sequence")
+        if self.wire()[start:] != reads:
+            fail(f"{prompt}: {self.wire()[start:]}")
+        for result in results:
+            if result["toolName"] != "xcsh_quotas":
+                continue
+            report = result.get("details") or {}
+            if report.get("key") != "virtual_host.public" or not any(
+                row["key"] == "virtual_host.public"
+                and row["used"] == PUBLIC_USED
+                and row["maximum"] == PUBLIC_LIMIT
+                for row in report["rows"]
+            ):
+                fail(f"{prompt}: public virtual host counter")
+        if not fallback:
+            if messages[-1].get("content") != []:
+                fail(f"{prompt}: extra answer")
+            calls = self.fixture.events.provider[provider_start:]
+            if not all(
+                "Write a short Support case synopsis"
+                in json.dumps(call.get("system", ""))
+                for call in calls
+            ):
+                fail(f"{prompt}: unexpected model request")
+        self.checks.append(prompt)
+        return results
+
+    def support(self) -> None:
+        """Verify list scopes, selector navigation, sidebar chronology, and follow-ups."""
+        self.turn(
+            "Summarize the ticket", [], ("xcsh_support",), "Enter its ticket number"
+        )
+        self.turn(
+            "List my open tickets",
+            [STANDARD],
+            ("xcsh_support",),
+            "01234568",
+        )
+        self.turn("List closed support tickets", [ADMIN], ("xcsh_support",), TICKET)
+        before = self.pane.submit("/support")
+        self.pane.see(
+            "Support selector", "Support Tickets", "My Tickets", before=before
+        )
+        before = self.pane.keys("enter")
+        sidebar = self.pane.see("Conversation sidebar", "2 replies", before=before)
+        if "The test certificate" not in self.pane.visible_text(sidebar):
+            before = self.pane.keys("down", "down", "down", "down")
+        first_reply = self.pane.see(
+            "First sidebar reply", "The test certificate", before=before
+        )
+        visible = self.pane.visible_text(first_reply)
+        if "Recovery was verified" in visible:
+            if visible.index("The test certificate") >= visible.index(
+                "Recovery was verified"
+            ):
+                fail("Support replies were not chronological")
+        else:
+            before = self.pane.keys("end")
+            self.pane.see("Later sidebar reply", "Recovery was verified", before=before)
+        self.checks.append("Support selector opens chronological sidebar replies")
+        before = self.pane.keys("esc")
+        self.pane.see(
+            "Conversation sidebar closed",
+            "Support Tickets",
+            absent=("Recovery was verified",),
+            before=before,
+        )
+        before = self.pane.keys("esc")
+        self.pane.see(
+            "Support picker closed", absent=("Support Tickets",), before=before
+        )
+        self.turn(
+            f"Summarize ticket {TICKET}",
+            [DETAIL, COMMENTS],
+            ("xcsh_support",),
+            "documented recovery",
+        )
+        self.turn(
+            "What was fixed?",
+            [DETAIL, COMMENTS],
+            ("xcsh_support",),
+            "documented recovery",
+        )
+
+    def mixed(self) -> None:
+        """Verify both tool orders through prepared dispatch and the ordinary router."""
+        for reverse in (False, True):
+            texts = [SUPPORT_PROMPT, QUOTA_PROMPT]
+            names = ["xcsh_support", "xcsh_quotas"]
+            reads = [[DETAIL, COMMENTS], [quota.USAGE]]
+            labels = ["documented recovery", "virtual_host.public"]
+            if reverse:
+                for sequence in (texts, names, reads, labels):
+                    sequence.reverse()
+            ordered = tuple(names)
+            prompt = " and ".join(texts).capitalize()
+            self.turn(
+                prompt, [path for group in reads for path in group], ordered, labels[-1]
+            )
+            self.turn(
+                (" and ".join(texts) + " based on the first result.").capitalize(),
+                [path for group in reads for path in group],
+                ordered,
+                "Both requested reads",
+                fallback=True,
+            )
+            ordinary_parts = [
+                f"Look up ticket {TICKET} and tell me about the technical outcome",
+                QUOTA_PROMPT,
+            ]
+            if reverse:
+                ordinary_parts.reverse()
+            ordinary_prompt = (
+                ". Also ".join(part.capitalize() for part in ordinary_parts) + "."
+            )
+            self.turn(
+                ordinary_prompt,
+                [path for group in reads for path in group],
+                ordered,
+                "Both requested reads",
+                fallback=True,
+            )
+
+    def failures(self) -> None:
+        """Verify that a denied read preserves the other result and disclose missing replies."""
+        self.fixture.denied = True
+        results = self.turn(
+            f"Summarize ticket {TICKET} and {QUOTA_PROMPT}.",
+            [DETAIL, quota.USAGE],
+            ("xcsh_support", "xcsh_quotas"),
+            "virtual_host.public",
+        )
+        if not results[0].get("isError"):
+            fail("The denied Support read was not marked as a failure")
+        self.fixture.denied = False
+        self.fixture.partial = True
+        results = self.turn(
+            f"Summarize ticket {TICKET}!",
+            [DETAIL, COMMENTS],
+            ("xcsh_support",),
+            "coverage: unavailable",
+        )
+        if results[0]["details"]["coverage"] != "unavailable":
+            fail('results[0]["details"]["coverage"] == "unavailable"')
+        self.fixture.partial = False
+
+    def writes(self) -> None:
+        """Verify that Support writes stay outside prepared reads."""
+        for write_prompt in (
+            f"Summarize ticket {TICKET} and close that ticket",
+            f"Show the public virtual host quota and close ticket {TICKET}",
+        ):
+            self.fixture.begin(
+                "write",
+                0,
+                {"user": write_prompt, "action": {"fixture": "normal", "write": True}},
+            )
+            start = len(self.wire())
+            before = self.pane.submit(write_prompt)
+            self.pane.see(
+                "Write routed normally", "ordinary router received", before=before
+            )
+            if self.wire()[start:] or any(
+                message.get("role") == "toolResult"
+                for message in quota.current_messages(self.profile, write_prompt)
+            ):
+                fail("A write entered prepared Support and quota dispatch")
+            self.checks.append(write_prompt)
+
+    def cancel_and_switch(self) -> None:
+        """Cancel in-flight dispatch and verify reads under the destination profile."""
+        self.fixture.hold = True
+        self.fixture.order = ()
+        cancel_prompt = f"Summarize ticket {TICKET} and {QUOTA_PROMPT}?"
+        self.fixture.begin(
+            "cancel", 0, {"user": cancel_prompt, "action": {"fixture": "normal"}}
+        )
+        start = len(self.wire())
+        self.pane.submit(cancel_prompt)
+        if not self.fixture.gates.gated.wait(10):
+            fail("The Support detail request did not reach its cancellation gate")
+        before = self.pane.keys("ctrl+c")
+        self.pane.see(
+            "Cancelled native turn", "The operation was aborted.", before=before
+        )
+        self.fixture.gates.release.set()
+        if self.wire()[start:] != [DETAIL]:
+            fail(f"Cancelled mixed turn request sequence {self.wire()[start:]}")
+        events = len(self.fixture.events.requests)
+        before = self.pane.submit(f"/context activate {quota.CONTEXT_B}")
+        self.pane.wait(
+            "second profile authenticated",
+            lambda _: any(
+                event["endpoint"] == "context-b"
+                and event["credentialMatches"]
+                and event["status"] == HTTPStatus.OK
+                for event in self.fixture.events.requests[events:]
+            ),
+            before=before,
+        )
+        self.fixture.hold = False
+        events = len(self.fixture.events.requests)
+        self.turn(
+            "List open support tickets.",
+            [ADMIN],
+            ("xcsh_support",),
+            "01234568",
+        )
+        if not any(
+            event["path"] == ADMIN
+            and event["endpoint"] == "context-b"
+            and event["credentialMatches"]
+            and event["status"] == HTTPStatus.OK
+            for event in self.fixture.events.requests[events:]
+        ):
+            fail("The new Support request did not use the second profile")
+        self.checks.append("Cancel a mixed read and switch context")
+        if any(event["method"] != "GET" for event in self.fixture.events.requests):
+            fail("The read-only run attempted a tenant write")
 
 
 def in_pane(root: pathlib.Path) -> None:
@@ -200,241 +479,13 @@ def in_pane(root: pathlib.Path) -> None:
         start_source(pane, project, env, args)
         activate_fixture(pane, quota.CONTEXT_A, fixture.events.requests)
 
-        def wire() -> list[str]:
-            return [
-                urlsplit(event["path"]).path
-                if event["path"].startswith(COMMENTS)
-                else event["path"]
-                for event in fixture.events.requests
-                if quota.quota_request(event)
-            ]
-
-        def turn(
-            prompt: str,
-            reads: list[str],
-            names: tuple[str, ...],
-            last_label: str,
-            *,
-            fallback: bool = False,
-        ) -> list[Json]:
-            fixture.begin(
-                "support", 0, {"user": prompt, "action": {"fixture": "normal"}}
-            )
-            fixture.order = names if fallback else ()
-            start = len(wire())
-            provider_start = len(fixture.events.provider)
-            before = pane.submit(prompt)
-            pane.see(prompt, last_label, before=before)
-            pane.wait(
-                prompt + " done",
-                lambda _: any(
-                    message.get("stopReason") == "stop"
-                    for message in quota.current_messages(profile, prompt)
-                ),
-                before=before,
-            )
-            messages = quota.current_messages(profile, prompt)
-            results = [
-                message for message in messages if message["role"] == "toolResult"
-            ]
-            if tuple(result["toolName"] for result in results) != names:
-                fail(f"{prompt}: result sequence")
-            if wire()[start:] != reads:
-                fail(f"{prompt}: {wire()[start:]}")
-            for result in results:
-                if result["toolName"] != "xcsh_quotas":
-                    continue
-                report = result.get("details") or {}
-                if report.get("key") != "virtual_host.public" or not any(
-                    row["key"] == "virtual_host.public"
-                    and row["used"] == PUBLIC_USED
-                    and row["maximum"] == PUBLIC_LIMIT
-                    for row in report["rows"]
-                ):
-                    fail(f"{prompt}: public virtual host counter")
-            if not fallback:
-                if messages[-1].get("content") != []:
-                    fail(f"{prompt}: extra answer")
-                calls = fixture.events.provider[provider_start:]
-                if not (
-                    all(
-                        "Write a short Support case synopsis"
-                        in json.dumps(call.get("system", ""))
-                        for call in calls
-                    )
-                ):
-                    fail(f"{prompt}: unexpected model request")
-            checks.append(prompt)
-            return results
-
-        turn("Summarize the ticket", [], ("xcsh_support",), "Enter its ticket number")
-        turn(
-            "List my open tickets",
-            [STANDARD],
-            ("xcsh_support",),
-            "01234568",
-        )
-        turn("List closed support tickets", [ADMIN], ("xcsh_support",), TICKET)
-        before = pane.submit("/support")
-        pane.see("Support selector", "Support Tickets", "My Tickets", before=before)
-        before = pane.keys("enter")
-        sidebar = pane.see("Conversation sidebar", "2 replies", before=before)
-        if "The test certificate" not in pane.visible_text(sidebar):
-            before = pane.keys("down", "down", "down", "down")
-        first_reply = pane.see(
-            "First sidebar reply", "The test certificate", before=before
-        )
-        visible = pane.visible_text(first_reply)
-        if "Recovery was verified" in visible:
-            if visible.index("The test certificate") >= visible.index(
-                "Recovery was verified"
-            ):
-                fail("Support replies were not chronological")
-        else:
-            before = pane.keys("end")
-            pane.see("Later sidebar reply", "Recovery was verified", before=before)
-        checks.append("Support selector opens chronological sidebar replies")
-        before = pane.keys("esc")
-        pane.see(
-            "Conversation sidebar closed",
-            "Support Tickets",
-            absent=("Recovery was verified",),
-            before=before,
-        )
-        before = pane.keys("esc")
-        pane.see("Support picker closed", absent=("Support Tickets",), before=before)
-        turn(
-            f"Summarize ticket {TICKET}",
-            [DETAIL, COMMENTS],
-            ("xcsh_support",),
-            "documented recovery",
-        )
-        turn(
-            "What was fixed?",
-            [DETAIL, COMMENTS],
-            ("xcsh_support",),
-            "documented recovery",
-        )
-        for reverse in (False, True):
-            texts = [SUPPORT_PROMPT, QUOTA_PROMPT]
-            names = ["xcsh_support", "xcsh_quotas"]
-            reads = [[DETAIL, COMMENTS], [quota.USAGE]]
-            labels = ["documented recovery", "virtual_host.public"]
-            if reverse:
-                for sequence in (texts, names, reads, labels):
-                    sequence.reverse()
-            ordered = tuple(names)
-            prompt = " and ".join(texts).capitalize()
-            turn(
-                prompt, [path for group in reads for path in group], ordered, labels[-1]
-            )
-            turn(
-                (" and ".join(texts) + " based on the first result.").capitalize(),
-                [path for group in reads for path in group],
-                ordered,
-                "Both requested reads",
-                fallback=True,
-            )
-            ordinary_parts = [
-                f"Look up ticket {TICKET} and tell me about the technical outcome",
-                QUOTA_PROMPT,
-            ]
-            if reverse:
-                ordinary_parts.reverse()
-            ordinary_prompt = (
-                ". Also ".join(part.capitalize() for part in ordinary_parts) + "."
-            )
-            turn(
-                ordinary_prompt,
-                [path for group in reads for path in group],
-                ordered,
-                "Both requested reads",
-                fallback=True,
-            )
-        fixture.denied = True
-        results = turn(
-            f"Summarize ticket {TICKET} and {QUOTA_PROMPT}.",
-            [DETAIL, quota.USAGE],
-            ("xcsh_support", "xcsh_quotas"),
-            "virtual_host.public",
-        )
-        if not (results[0].get("isError")):
-            fail('results[0].get("isError")')
-        fixture.denied = False
-        fixture.partial = True
-        results = turn(
-            f"Summarize ticket {TICKET}!",
-            [DETAIL, COMMENTS],
-            ("xcsh_support",),
-            "coverage: unavailable",
-        )
-        if results[0]["details"]["coverage"] != "unavailable":
-            fail('results[0]["details"]["coverage"] == "unavailable"')
-        fixture.partial = False
-        for write_prompt in (
-            f"Summarize ticket {TICKET} and close that ticket",
-            f"Show the public virtual host quota and close ticket {TICKET}",
-        ):
-            fixture.begin(
-                "write",
-                0,
-                {"user": write_prompt, "action": {"fixture": "normal", "write": True}},
-            )
-            start = len(wire())
-            before = pane.submit(write_prompt)
-            pane.see("Write routed normally", "ordinary router received", before=before)
-            if wire()[start:] or any(
-                message.get("role") == "toolResult"
-                for message in quota.current_messages(profile, write_prompt)
-            ):
-                fail("A write entered prepared Support and quota dispatch")
-            checks.append(write_prompt)
-        fixture.hold = True
-        fixture.order = ()
-        cancel_prompt = f"Summarize ticket {TICKET} and {QUOTA_PROMPT}?"
-        fixture.begin(
-            "cancel", 0, {"user": cancel_prompt, "action": {"fixture": "normal"}}
-        )
-        start = len(wire())
-        pane.submit(cancel_prompt)
-        if not fixture.gates.gated.wait(10):
-            fail("The Support detail request did not reach its cancellation gate")
-        before = pane.keys("ctrl+c")
-        pane.see("Cancelled native turn", "The operation was aborted.", before=before)
-        fixture.gates.release.set()
-        if wire()[start:] != [DETAIL]:
-            fail(f"Cancelled mixed turn request sequence {wire()[start:]}")
-        events = len(fixture.events.requests)
-        before = pane.submit(f"/context activate {quota.CONTEXT_B}")
-        pane.wait(
-            "second profile authenticated",
-            lambda _: any(
-                event["endpoint"] == "context-b"
-                and event["credentialMatches"]
-                and event["status"] == HTTPStatus.OK
-                for event in fixture.events.requests[events:]
-            ),
-            before=before,
-        )
-        fixture.hold = False
-        events = len(fixture.events.requests)
-        turn(
-            "List open support tickets.",
-            [ADMIN],
-            ("xcsh_support",),
-            "01234568",
-        )
-        if not any(
-            event["path"] == ADMIN
-            and event["endpoint"] == "context-b"
-            and event["credentialMatches"]
-            and event["status"] == HTTPStatus.OK
-            for event in fixture.events.requests[events:]
-        ):
-            fail("The new Support request did not use the second profile")
-        checks.append("Cancel a mixed read and switch context")
-        if not (all(event["method"] == "GET" for event in fixture.events.requests)):
-            fail('all(event["method"] == "GET" for event in fixture.events.requests)')
+        audit = Audit(pane, fixture, profile)
+        audit.checks = checks
+        audit.support()
+        audit.mixed()
+        audit.failures()
+        audit.writes()
+        audit.cancel_and_switch()
     except Exception as error:
         write_json(
             root / "result.json",

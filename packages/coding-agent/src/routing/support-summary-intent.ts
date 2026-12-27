@@ -14,7 +14,7 @@ export interface SupportSummaryReference {
 const ticketNumber = /(?<![\w-])\d{8}(?![\w-])/g;
 const bareNumber = /^#?(\d{8})[.!]?$/;
 const directSummary =
-	/^(?:(?:can|could|would) you )?(?:please )?(?:summari[sz]e|recap) (?:the )?(?:(?:f5 )?support )?(?:ticket|case) (?:(?:number|numer|no\.?) )?#?(\d{8})[.!?]*$/i;
+	/^(?:(?:can|could|would) you )?(?:please )?(?:summari[sz]e|recap) (?:the )?(?:(?:f5 )?support )?(?:ticket|case) (?:(?:numb?er|no\.?) )?#?(\d{8})[.!?]*$/i;
 const missingTicket = /^(?:please )?(?:summari[sz]e|recap) (?:the )?(?:support )?(?:ticket|case)[.!?]*$/i;
 const directReference =
 	/^(?:please )?(?:summari[sz]e|recap) (?:it|(?:this|that|the same) (?:support )?(?:ticket|case)(?: again)?)[.!?]*$/i;

@@ -1605,7 +1605,7 @@ test("summarizes filtered Support cases inline and resolves follow-up ticket ref
 				]),
 			);
 		};
-		await session.prompt("Summarize support ticket numer 00007655");
+		await session.prompt("Summarize support ticket number 00007655");
 		expect(last()).toMatchObject({
 			toolName: "xcsh_support",
 			details: {

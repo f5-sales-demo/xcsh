@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from .common import Json
+    from .herdr_session import Pane
 
 from . import quota
 from .common import fail, write_json
@@ -104,10 +105,12 @@ def stage_subscription(db: pathlib.Path, target: pathlib.Path) -> None:
         [
             bun,
             "-e",
-            'import { AuthStorage } from "./packages/ai/src/auth-storage";'
-            "const storage = await AuthStorage.create(process.argv[1]);"
-            'await storage.set("openai-codex", { ...(await Bun.stdin.json()), type: "oauth" });'
-            "storage.close();",
+            (
+                'import { AuthStorage } from "./packages/ai/src/auth-storage";'
+                "const storage = await AuthStorage.create(process.argv[1]);"
+                'await storage.set("openai-codex", { ...(await Bun.stdin.json()), type: "oauth" });'
+                "storage.close();"
+            ),
             str(target),
         ],
         cwd=ROOT,
@@ -124,10 +127,52 @@ def stage_subscription(db: pathlib.Path, target: pathlib.Path) -> None:
     target.chmod(0o600)
 
 
+def observe_summary(pane: Pane, profile: pathlib.Path, prompt: str) -> tuple[Json, int]:
+    """Wait for the active Support result and its fresh rendered synopsis."""
+    request_start = time.monotonic()
+    before = pane.submit(prompt)
+    result: Json = {}
+
+    def rendered(view: str) -> bool:
+        """Require the current tool result and its text in the viewport."""
+        messages = quota.current_messages(profile, prompt)
+        found = next(
+            (
+                message
+                for message in messages
+                if message.get("toolName") == "xcsh_support"
+            ),
+            None,
+        )
+        if not found:
+            return False
+        result.update(found.get("details") or {})
+        summary = result.get("synopsis", "")
+        visible = pane.visible_text(view)
+        return (
+            bool(summary)
+            and summary.split(".")[0][:35] in visible
+            and "idle" in visible
+        )
+
+    pane.wait(prompt, rendered, before=before, timeout=SUBMIT_DEADLINE)
+    elapsed = round((time.monotonic() - request_start) * 1000)
+    return result, elapsed
+
+
+def latest_timing(trace: pathlib.Path, attempt: int) -> Json:
+    """Match one production utility trace to each submitted synopsis."""
+    measurements = [
+        item
+        for line in trace.read_text().splitlines()
+        if (item := json.loads(line)).get("type") == "xcsh_support_synopsis"
+    ]
+    return measurements[-1] if len(measurements) == attempt else {}
+
+
 def in_pane(root: pathlib.Path, db: pathlib.Path, split: str) -> None:
     """Request summaries in xcsh and match the model receipt and rendered response."""
     pane, tab = source_pane("Support synopsis qualification")
-    tls = root / "tls"
     fixture = SynopsisFixture(
         root,
         RunOptions(
@@ -135,19 +180,19 @@ def in_pane(root: pathlib.Path, db: pathlib.Path, split: str) -> None:
             root,
             "deterministic",
             {"version": "Ubuntu source"},
-            tls,
+            root / "tls",
             None,
             shared_profiles=True,
         ),
     )
-    attempts = []
+    attempts: list[Json] = []
     try:
         profile, project, env, args = quota.make_profile(
             root,
             fixture,
             pathlib.Path("bun"),
             "deterministic",
-            tls,
+            root / "tls",
             None,
         )
         args = [
@@ -168,44 +213,8 @@ def in_pane(root: pathlib.Path, db: pathlib.Path, split: str) -> None:
             for case in frozen_cases(split):
                 fixture.case = case
                 prompt = f"Summarize ticket {case['id']}" + ("." if repeat else "")
-                request_start = time.monotonic()
-                before = pane.submit(prompt)
-                result: Json = {}
-
-                def rendered(
-                    view: str, prompt: str = prompt, result: Json = result
-                ) -> bool:
-                    """Require the current tool result and its text in the viewport."""
-                    messages = quota.current_messages(profile, prompt)
-                    found = next(
-                        (
-                            message
-                            for message in messages
-                            if message.get("toolName") == "xcsh_support"
-                        ),
-                        None,
-                    )
-                    if not found:
-                        return False
-                    result.update(found.get("details") or {})
-                    summary = result.get("synopsis", "")
-                    visible = pane.visible_text(view)
-                    return (
-                        bool(summary)
-                        and summary.split(".")[0][:35] in visible
-                        and "idle" in visible
-                    )
-
-                pane.wait(prompt, rendered, before=before, timeout=SUBMIT_DEADLINE)
-                elapsed = round((time.monotonic() - request_start) * 1000)
-                measurements = [
-                    item
-                    for line in trace.read_text().splitlines()
-                    if (item := json.loads(line)).get("type") == "xcsh_support_synopsis"
-                ]
-                timing = (
-                    measurements[-1] if len(measurements) == len(attempts) + 1 else {}
-                )
+                result, elapsed = observe_summary(pane, profile, prompt)
+                timing = latest_timing(trace, len(attempts) + 1)
                 attempts.append(
                     {
                         "case": case["label"],
