@@ -749,6 +749,10 @@ export class PluginDashboard extends Container {
 				} catch {
 					/* Keep the stale-action error visible. */
 				}
+				if (step === "Upgrade") {
+					this.#feedback = { kind: "failure", message: "Plugin changed. Ctrl+R, then review and retry." };
+					return;
+				}
 			}
 			this.#feedback = {
 				kind: "failure",
@@ -769,11 +773,14 @@ export class PluginDashboard extends Container {
 	async #handleUpgradeError(error: unknown): Promise<void> {
 		this.#view = "browse";
 		if (error instanceof StalePluginUpgradeError || error instanceof StaleActionReviewError) {
+			this.#confirmAfterNavigation = true;
 			try {
 				this.#replacePlugins(await this.#operations.load());
 			} catch {
 				// Keep the stale review message visible.
 			}
+			this.#feedback = { kind: "failure", message: "Updates changed. Ctrl+R, then review and retry." };
+			return;
 		}
 		this.#feedback = {
 			kind: "failure",

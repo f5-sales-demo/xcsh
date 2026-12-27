@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { postmortem } from "@f5-sales-demo/pi-utils";
 import type { Page } from "puppeteer-core";
 import { consoleContext, lookupConsole } from "../../internal-urls/console-links";
@@ -36,7 +37,15 @@ interface BrowserEvidence {
 	links: { label: string; href: string }[];
 }
 
-async function readEvidence(page: Page): Promise<BrowserEvidence> {
+const auditRangeWaitMs = 5000;
+type AuditRange = "24 hours" | "7 days";
+
+export async function readChromeConsoleEvidence(
+	page: Page,
+	signal: AbortSignal,
+	expectedAuditRange?: AuditRange,
+): Promise<BrowserEvidence> {
+	signal.throwIfAborted();
 	const cdp = await page.createCDPSession();
 	try {
 		const { frameTree } = await cdp.send("Page.getFrameTree");
@@ -44,10 +53,7 @@ async function readEvidence(page: Page): Promise<BrowserEvidence> {
 			frameId: frameTree.frame.id,
 			worldName: "xcsh-console-inspection",
 		});
-		const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", {
-			contextId: executionContextId,
-			returnByValue: true,
-			expression: `(() => {
+		const expression = `(() => {
 				const visible = element => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
 				const text = element => element.innerText.trim().slice(0, 512);
 				const headings = Array.from(document.querySelectorAll("h1,h2,[role=heading]"))
@@ -58,10 +64,22 @@ async function readEvidence(page: Page): Promise<BrowserEvidence> {
 					.slice(0, 300).filter(visible).map(a => ({ label: text(a), href: a.href }))
 					.filter(link => link.label && link.href.length < 2048);
 				return { title: document.title.slice(0, 512), headings, range, links };
-			})()`,
-		});
-		if (exceptionDetails || !result.value) throw new Error("Chrome could not inspect the Console page.");
-		return result.value as BrowserEvidence;
+			})()`;
+		const deadline = performance.now() + auditRangeWaitMs;
+		for (;;) {
+			signal.throwIfAborted();
+			const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", {
+				contextId: executionContextId,
+				returnByValue: true,
+				expression,
+			});
+			if (exceptionDetails || !result.value) throw new Error("Chrome could not inspect the Console page.");
+			const evidence = result.value as BrowserEvidence;
+			const range = evidence.range?.replace(/^Last /i, "").toLowerCase();
+			const remaining = deadline - performance.now();
+			if (!expectedAuditRange || range === expectedAuditRange || remaining <= 0) return evidence;
+			await delay(Math.min(100, remaining), undefined, { signal });
+		}
 	} finally {
 		await cdp.detach().catch(() => {});
 	}
@@ -144,10 +162,13 @@ export class ChromeConsoleSession {
 		const prefix = upstream.pathname === "/" ? "" : upstream.pathname;
 		const view = action.view ?? "home";
 		let destination = prefix + HOME;
+		let expectedAuditRange: AuditRange | undefined;
 		if (view === "audit-logs") {
 			const resolved = lookupConsole(context, { action: "link", query: auditRoute }).links[0];
 			if (!resolved) throw new Error("Audit Logs is unavailable for this Console context.");
-			destination = `${new URL(resolved.url).pathname};dateTime=${action.range === "7d" ? 604800 : 86400}`;
+			const week = action.range === "7d";
+			expectedAuditRange = week ? "7 days" : "24 hours";
+			destination = `${new URL(resolved.url).pathname};dateTime=${week ? 604800 : 86400}`;
 		}
 		if (this.#session && action.display !== undefined && this.#session.display !== action.display) await this.close();
 		await this.#closing;
@@ -208,7 +229,7 @@ export class ChromeConsoleSession {
 		if (!current?.proxy) throw new Error("The Chrome Console session closed. Reopen it with /chrome-console.");
 		try {
 			await this.#navigate(current, current.proxy.origin + destination, signal);
-			return await this.#inspect(current, signal);
+			return await this.#inspect(current, signal, expectedAuditRange);
 		} catch (error) {
 			await this.close();
 			throw error;
@@ -241,13 +262,24 @@ export class ChromeConsoleSession {
 		await page.waitForNetworkIdle({ idleTime: 400, timeout: 4500, signal }).catch(() => {});
 	}
 
-	async #inspect(session: OpenSession, signal?: AbortSignal): Promise<ChromeConsoleResult> {
+	async #inspect(
+		session: OpenSession,
+		signal?: AbortSignal,
+		expectedAuditRange?: AuditRange,
+	): Promise<ChromeConsoleResult> {
 		const page = session.browser!.page;
 		const origin = session.proxy!.origin;
 		const documentUrl = page.url();
 		const current = consolePageLink(documentUrl, origin, session.prefix);
 		if (!current) throw new Error("Open a Console page in the active context first.");
-		const evidence = await readEvidence(page);
+		const path = current.pathname.slice(session.prefix.length).split(";")[0];
+		const signals = [session.controller.signal, session.contextSignal];
+		if (signal) signals.push(signal);
+		const evidence = await readChromeConsoleEvidence(
+			page,
+			AbortSignal.any(signals),
+			path === AUDIT_LOGS ? expectedAuditRange : undefined,
+		);
 		this.#assertCurrent(session, signal);
 		if (documentUrl !== page.url()) throw new Error("The Console changed pages during inspection. Inspect it again.");
 		const inspection = ++session.nextInspection;
@@ -261,7 +293,6 @@ export class ChromeConsoleSession {
 			resultLinks.push({ id, label: redact(link.label, session.token) });
 		}
 		session.lastInspection = { document: documentUrl, links };
-		const path = current.pathname.slice(session.prefix.length).split(";")[0];
 		return {
 			state: "open",
 			view: path === HOME ? "home" : path === AUDIT_LOGS ? "audit-logs" : "console",
