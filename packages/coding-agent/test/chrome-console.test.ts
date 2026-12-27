@@ -7,6 +7,7 @@ import { locateChrome } from "../src/browser/chrome-locate";
 import { chromeConsoleRequirements, launchConsoleBrowser } from "../src/services/chrome-console/browser";
 import { type ConsoleProxy, startConsoleProxy } from "../src/services/chrome-console/proxy";
 import { AUDIT_LOGS, HOME, SESSION_COOKIE } from "../src/services/chrome-console/routes";
+import { readChromeConsoleEvidence } from "../src/services/chrome-console/session";
 import { consoleContextChangeSignal, setContextExecutionDelegatedTenant } from "../src/services/context-execution";
 
 const token = "fixture-token";
@@ -370,6 +371,16 @@ test.skipIf(process.env.XCSH_CHROME_CONSOLE_TEST !== "1")(
 				expect(browser.page.url()).toEndWith(`;dateTime=${seconds}?active=yes#range`);
 			}
 			expect(paths.filter(path => path === prefix + AUDIT_LOGS)).toHaveLength(4);
+
+			await browser.page.$eval("button", element => {
+				element.textContent = "Loading";
+			});
+			const pendingRange = readChromeConsoleEvidence(browser.page, controller.signal, "7 days");
+			await Promise.race([pendingRange, Bun.sleep(1000)]);
+			await browser.page.$eval("button", element => {
+				element.textContent = "Last 7 days";
+			});
+			expect((await pendingRange).range).toBe("Last 7 days");
 			expect((await browser.page.goto(active.origin + fixturePage))?.status()).toBe(200);
 			await browser.page.click("button");
 			await browser.page.waitForFunction('document.querySelector("output")?.textContent === "201"');
