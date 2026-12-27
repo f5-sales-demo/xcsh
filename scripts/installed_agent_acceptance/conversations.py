@@ -506,8 +506,7 @@ class ConversationRun:
         index: int,
     ) -> tuple[bool, bool]:
         """Verify the turn and report its admitted named probe and review, if any."""
-        self.check = "turn-completion"
-        network_start = len(self.fixture.events.requests)
+        self.check = "turn-input"
         before = workspace_files(cwd)
         require(
             all(
@@ -523,7 +522,10 @@ class ConversationRun:
             self.check = "support-panel"
             check_support_panel(terminal, profile, self.fixture, turn, index)
             return False, False
-        terminal.submit_prompt(turn.prompt)
+        terminal.paste_prompt(turn.prompt)
+        network_start = len(self.fixture.events.requests)
+        self.check = "turn-completion"
+        terminal.send("\r")
 
         if turn.interrupt:
             if self.case.fault == "cancel":

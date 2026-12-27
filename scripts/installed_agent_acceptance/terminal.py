@@ -257,8 +257,8 @@ class Terminal:
                 fail("the fixture terminal write made no progress")
             pending = pending[written:]
 
-    def submit_prompt(self, prompt: str) -> None:
-        """Paste the prompt and wait for its editor echo before pressing Enter."""
+    def paste_prompt(self, prompt: str) -> None:
+        """Paste the prompt and wait for its editor echo."""
         prefix = prompt.strip().splitlines()[0][:24]
         paste = "\x1b[200~" + prompt + "\x1b[201~"
 
@@ -280,7 +280,6 @@ class Terminal:
             self.send("\x15")
             self.send(paste)
             self.wait(pasted, "conversation-prompt-repasted")
-        self.send("\r")
 
     def pump(self, timeout: float = 0.05) -> None:
         """Observe pump for the acceptance fixture."""

@@ -452,14 +452,15 @@ def namespace_command(
 ) -> bool:
     """Drive a real explicit or guided namespace command and observe its immediate outcome."""
     terminal.settle()
-    before = len(fixture.events.requests)
-    provider_before = len(fixture.events.provider)
     inventory = "/api/web/namespaces"
     status = fixture.state.auth_status
     expected = [] if fixture.tenant_closed else [(inventory, status)]
     if not fixture.tenant_closed and not cancel and (guided or status != HTTPStatus.OK):
         expected.append((f"{inventory}/{namespace}", status))
-    terminal.submit_prompt("/namespace" + ("" if guided else " " + namespace))
+    terminal.paste_prompt("/namespace" + ("" if guided else " " + namespace))
+    before = len(fixture.events.requests)
+    provider_before = len(fixture.events.provider)
+    terminal.send("\r")
     if guided:
         terminal.wait(
             lambda: "Refresh namespaces" in terminal.screen.text(), "namespace-selector"
