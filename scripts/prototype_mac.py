@@ -29,6 +29,7 @@ from prototype_support import (
     canonical,
     capture,
     digest,
+    directory_lock,
     run,
     validate_identity,
     verify_hash,
@@ -417,17 +418,6 @@ def install(directory: Path, receipt: Json, scratch: Path) -> None:
     receipt["macbook_smoke_at"] = time.time()
     atomic_json(directory / "receipt.json", receipt)
     (directory / "macbook-smoke-failure.json").unlink(missing_ok=True)
-
-
-@contextmanager
-def directory_lock(directory: Path, operation: int) -> Iterator[None]:
-    """Lock a directory without creating or deleting lock files."""
-    descriptor = os.open(directory, os.O_RDONLY)
-    try:
-        fcntl.flock(descriptor, operation)
-        yield
-    finally:
-        os.close(descriptor)
 
 
 def active(directory: Path) -> bool:

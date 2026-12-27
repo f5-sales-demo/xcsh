@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -29,6 +30,7 @@ from prototype_support import (
     canonical,
     capture,
     digest,
+    directory_lock,
     extract_snapshot,
     notarize,
     preflight,
@@ -44,6 +46,7 @@ from prototype_support import (
 PathLike = Path | str
 Json = dict[str, Any]
 Args = Sequence[PathLike]
+MAX_PARALLEL_BUILDS = 4
 
 
 def builder_github_environment() -> dict[str, str]:
@@ -132,6 +135,61 @@ def require_idle(root: Path) -> None:
             RuntimeError,
             "Task still has an active worker or build process; cleanup must wait",
         )
+
+
+def occupied_build_slots(slots: list[Path]) -> set[Path]:
+    """Reclaim a slot only after its worker and build command group have exited."""
+    occupied = set()
+    for slot in slots:
+        if not slot.exists():
+            continue
+        task = Path(json.loads(slot.read_text())["task"])
+        try:
+            require_idle(task)
+        except RuntimeError:
+            occupied.add(slot)
+        else:
+            slot.unlink()
+    return occupied
+
+
+@contextlib.contextmanager
+def build_slot(root: Path) -> Iterator[None]:
+    """Reserve one of four host-wide slots for the current prototype worker."""
+    lock = Path.home() / "Library/Caches/xcsh-prototype/build.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    parallel_marker = lock / "parallel-v1"
+    slots = [lock / f"slot-{index}.json" for index in range(1, MAX_PARALLEL_BUILDS + 1)]
+    # Retain the old directory as an exclusion while any parallel worker is active.
+    # Older workers use mkdir on this path and cannot join or disrupt this pool.
+    with directory_lock(lock.parent, fcntl.LOCK_EX):
+        try:
+            lock.mkdir(mode=0o700)
+        except FileExistsError:
+            if not parallel_marker.is_file():
+                _abort(
+                    RuntimeError,
+                    f"A legacy prototype build owns {lock}; inspect owner.json and its processes",
+                )
+        else:
+            parallel_marker.touch(mode=0o600)
+        occupied = occupied_build_slots(slots)
+        slot = next((path for path in slots if path not in occupied), None)
+        if slot is None:
+            _abort(
+                RuntimeError,
+                f"All {MAX_PARALLEL_BUILDS} iMac prototype build slots are busy; retry when one finishes",
+            )
+        atomic_json(
+            slot, {"pid": os.getpid(), "task": str(root), "started": time.time()}
+        )
+    try:
+        yield
+    finally:
+        with directory_lock(lock.parent, fcntl.LOCK_EX):
+            slot.unlink()
+            if not occupied_build_slots(slots):
+                shutil.rmtree(lock)
 
 
 def prepare_runtime(tree: Path, tooling: Path) -> None:
@@ -523,25 +581,12 @@ def build(root: Path, config_path: Path) -> None:
     """Build, sign and notarize the selected source on an ARM64 Mac."""
     if sys.platform != "darwin" or os.uname().machine != "arm64":
         _abort(ValueError, "Prototype build host must be an ARM64 Mac")
-    config = preflight(config_path, root)
     source = json.loads((root / "snapshot.tar.json").read_text())
     identity = source["identity"]
     validate_identity(identity)
     verify_hash(root / "snapshot.tar.gz", source["archive_sha256"])
-    lock = Path.home() / "Library/Caches/xcsh-prototype/build.lock"
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        lock.mkdir(mode=0o700)
-    except FileExistsError:
-        _abort(
-            RuntimeError,
-            f"Another prototype build owns {lock}; inspect owner.json and its processes before releasing it",
-        )
-    try:
-        atomic_json(
-            lock / "owner.json",
-            {"pid": os.getpid(), "task": str(root), "started": time.time()},
-        )
+    with build_slot(root):
+        config = preflight(config_path, root)
         context = prepare_build(root, config, source)
         native_paths, native_ticket = build_natives(context)
         binary = compile_candidate(context)
@@ -589,8 +634,6 @@ def build(root: Path, config_path: Path) -> None:
             "release_condition": "candidate released after supersession; dirty snapshot committed or abandoned",
         }
         atomic_json(root / "receipt.json", receipt)
-    finally:
-        shutil.rmtree(lock)
 
 
 def main() -> None:

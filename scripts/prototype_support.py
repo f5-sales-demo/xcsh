@@ -5,6 +5,7 @@ Only the explicitly invoked prototype workflow imports this stdlib-only module.
 
 import contextlib
 import ctypes
+import fcntl
 import hashlib
 import io
 import json
@@ -17,7 +18,7 @@ import subprocess
 import tarfile
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn
 
@@ -188,6 +189,17 @@ def atomic_json(file: PathLike, value: Any) -> None:
         temporary.replace(file)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def directory_lock(directory: Path, operation: int) -> Iterator[None]:
+    """Lock a directory without creating or deleting lock files."""
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, operation)
+        yield
+    finally:
+        os.close(descriptor)
 
 
 def allowed(name: str) -> bool:
