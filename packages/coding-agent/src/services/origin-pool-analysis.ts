@@ -60,12 +60,16 @@ export function renderOriginPoolAnalysis(
 	output: string,
 	evidence: OriginPoolAnalysisEvidence,
 	secrets: readonly string[],
-): string | undefined {
+): string {
 	const json = output.trim().replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i, "$1");
 	const answer = apiFields(parseApiJson(json));
-	if (!answer || Object.keys(answer).length !== 2) return;
-	const fields = [answer.relationships, answer.configuration];
-	if (!fields.every(value => typeof value === "string")) return;
+	const prose =
+		answer &&
+		Object.keys(answer).length === 2 &&
+		typeof answer.relationships === "string" &&
+		typeof answer.configuration === "string"
+			? answer
+			: undefined;
 	const { text } = inventoryResourceDocument(secrets, undefined, 240);
 	const outcomes = evidence.endpoints.flatMap(({ name, reportingSites, partial, probes }) => {
 		const coverage = partial ? " Site reporting coverage is partial." : "";
@@ -91,8 +95,16 @@ export function renderOriginPoolAnalysis(
 		const label = verified.length === 1 ? kind.slice(0, -1) : kind;
 		return `${verified.length} verified ${label}${partial ? " (partial coverage)" : ""}`;
 	});
-	const hasDependencies = Object.keys(evidence.dependencies?.resourceCounts ?? {}).length > 0;
-	const findings = [hasDependencies && answer.relationships, answer.configuration].flatMap(value =>
+	const dependencies = Object.entries(evidence.dependencies?.resourceCounts ?? {});
+	const { originServers, port, tls } = evidence.configuration;
+	const configuration = [
+		typeof originServers === "number" && `Configured origin servers: ${originServers}`,
+		port !== undefined && `Backend port: ${port}`,
+		typeof tls === "boolean" && `TLS: ${tls ? "enabled" : "disabled"}`,
+	]
+		.filter(Boolean)
+		.join(" · ");
+	const findings = [dependencies.length && prose?.relationships, prose?.configuration].flatMap(value =>
 		typeof value === "string" && value.trim() ? ["- " + text(value.trim())] : [],
 	);
 	const probeSettings = new Set<string>();
@@ -114,6 +126,12 @@ export function renderOriginPoolAnalysis(
 	return joinInventorySections([
 		`${list.format(childCounts)}.`,
 		bullets.join("\n"),
+		configuration,
+		!findings.length && dependencies.length
+			? "Used by: " +
+				list.format(dependencies.map(([kind, count]) => `${kind} (${count})`)) +
+				(evidence.dependencies?.partial ? " (partial coverage)." : ".")
+			: "",
 		[...findings, ...probes, ...conditions].join("\n"),
 	]);
 }

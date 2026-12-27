@@ -310,6 +310,7 @@ import {
 	type CapabilitySelection,
 	isRestrictedCapabilityRequest,
 	prepareCapabilityNativeCall,
+	prepareSchemaDocumentationCall,
 	retrieveCapabilities,
 	validateCapabilitySelection,
 } from "../routing/capability-classification";
@@ -5877,9 +5878,10 @@ export class AgentSession {
 			current();
 			if (!utility)
 				return (
+					analysis.fallback?.() ??
 					"Choose a model family with /model, then reopen the " +
-					analysis.resourceLabel +
-					" to generate a summary."
+						analysis.resourceLabel +
+						" to generate a summary."
 				);
 			const { model, apiKey, project } = await this.authorizeFamilyRequest(utility);
 			current();
@@ -5893,7 +5895,10 @@ export class AgentSession {
 				reasoning: toReasoningEffort(resolveThinkingLevelForModel(model, ThinkingLevel.Low)),
 			};
 			if (!requestFits(context, model, options))
-				return "The full " + analysis.resourceLabel + " report exceeds the utility model’s input capacity.";
+				return (
+					analysis.fallback?.() ??
+					"The full " + analysis.resourceLabel + " report exceeds the utility model’s input capacity."
+				);
 			const stream = await this.agent.streamFn(model, context, options);
 			const response = await stream.result();
 			current();
@@ -7140,11 +7145,19 @@ export class AgentSession {
 				: undefined;
 			if (scopeIntent?.kind === "conflict") throw new Error(scopeIntent.message);
 			const humanQuestion = scopeIntent?.kind === "scoped" ? scopeIntent.question : rawHumanQuestion;
-			const documentationClauses =
-				humanQuestion && this.getPreparedTool("xcsh_docs")
-					? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs()).clauses
-					: [];
-			const documentationRequested = documentationClauses.some(clause => clause.documentation);
+			const documentationClauses = humanQuestion
+				? analyzeCapabilityRequest(humanQuestion, this.#hasRecentDocs()).clauses
+				: [];
+			const schemaDocumentation = prepareSchemaDocumentationCall(documentationClauses);
+			const documentationRequested =
+				!!schemaDocumentation ||
+				(!!this.getPreparedTool("xcsh_docs") && documentationClauses.some(clause => clause.documentation));
+			const documentationOnly =
+				!!schemaDocumentation || (documentationRequested && documentationClauses.length === 1);
+			const schemaToolAvailable =
+				schemaDocumentation &&
+				!!this.getPreparedTool(schemaDocumentation.name) &&
+				!this.#extensionToolNames.has(schemaDocumentation.name);
 			const branch = humanQuestion ? this.sessionManager.getBranch() : [];
 			const mixedRead = humanQuestion ? supportQuotaClauses(humanQuestion) : undefined;
 			if (
@@ -7231,7 +7244,9 @@ export class AgentSession {
 				? () => ({ text: tlsStatus, preparedAnswerFor: TLS_AUDIT_STATUS })
 				: supportReply
 					? () => ({ text: supportReply(), preparedAnswerFor: "xcsh_support" })
-					: undefined;
+					: schemaDocumentation && !schemaToolAvailable
+						? () => `Enable ${schemaDocumentation.name} to read the bundled API schema.`
+						: undefined;
 			if (directResponse) {
 				if (options?.signal?.aborted) return;
 				if (tlsStatus) this.#tlsReviewTurnId = phaseTurnId;
@@ -7290,11 +7305,13 @@ export class AgentSession {
 							| undefined)
 					: undefined;
 			const portReview = nativeQuestion && portReviewTool?.[kPrepareOriginPoolPortReview]?.(nativeQuestion);
-			const nativeCall = portReview
-				? { name: "xcsh_api", arguments: portReview }
-				: nativeQuestion
-					? this.#prepareNativeRead(nativeQuestion, false)
-					: undefined;
+			const nativeCall =
+				schemaDocumentation ??
+				(portReview
+					? { name: "xcsh_api", arguments: portReview }
+					: nativeQuestion
+						? this.#prepareNativeRead(nativeQuestion, false)
+						: undefined);
 			if (!this.#isPromptCurrent(generation) || options?.signal?.aborted) return;
 			const priorCard = humanQuestion ? this.getInventoryCard(undefined, true) : undefined;
 			const priorRoute = priorCard?.query.routeId ? consoleInventoryRoute(priorCard.query.routeId) : undefined;
@@ -7608,14 +7625,13 @@ export class AgentSession {
 				const controller = new AbortController();
 				this.#terraformPreflightControllers.add(controller);
 				try {
-					terraformPreflight =
-						documentationRequested && documentationClauses.length === 1
-							? null
-							: await this.#terraformPreflight(expandedText, {
-									previousTerraform:
-										this.#terraformPreflightContext && this.#terraformPreflightSessionId === this.sessionId,
-									signal: controller.signal,
-								});
+					terraformPreflight = documentationOnly
+						? null
+						: await this.#terraformPreflight(expandedText, {
+								previousTerraform:
+									this.#terraformPreflightContext && this.#terraformPreflightSessionId === this.sessionId,
+								signal: controller.signal,
+							});
 				} finally {
 					this.#terraformPreflightControllers.delete(controller);
 				}
@@ -7628,10 +7644,7 @@ export class AgentSession {
 						this.getDiscoverableTools().some(tool => tool.name === "xcsh_blindfold") &&
 						this.getActiveToolNames().some(name => name === "xcsh_blindfold" || name === "search_tool_bm25");
 					apiCatalogPreflight =
-						terraformPreflight ||
-						nativeBlindfold ||
-						prepared.length ||
-						(documentationRequested && documentationClauses.length === 1)
+						terraformPreflight || nativeBlindfold || prepared.length || documentationOnly
 							? null
 							: await this.#apiCatalogPreflight(expandedText, {
 									toolsEnabled: this.getActiveToolNames().includes("read"),
@@ -7920,7 +7933,10 @@ export class AgentSession {
 								}
 							: undefined;
 			const preparedCallsOnChat =
-				!!routedCalls?.length || nativeCall?.name === "tls_audit" || nativeCall?.name === "xcsh_api";
+				!!schemaDocumentation ||
+				!!routedCalls?.length ||
+				nativeCall?.name === "tls_audit" ||
+				nativeCall?.name === "xcsh_api";
 			const agentPromptOptions =
 				preparedResponse ||
 				tlsReview ||

@@ -63,6 +63,25 @@ def verify_assessment_request(payload: Json, result: Json) -> None:
         fail("quota request omitted the assessment or counter naming instruction")
 
 
+def uses_prepared_compound_card(version: str) -> bool:
+    """Native quota dispatch first shipped in the v30.1 line."""
+    match = re.fullmatch(r"xcsh/(\d+)\.(\d+)\.\d+(?:[-+].+)?", version)
+    return bool(match and (int(match[1]), int(match[2])) >= (30, 1))
+
+
+def verify_prepared_compound_completion(
+    final: Json, provider_calls: int | None
+) -> None:
+    """Require the native card provider boundary and its empty completion marker."""
+    if (
+        final.get("preparedAnswerFor") != QUOTA_TOOL
+        or final.get("stopReason") != "stop"
+        or text_content(final)
+        or provider_calls not in (None, 0)
+    ):
+        fail("prepared compound quota card did not complete locally")
+
+
 def verify_quota_completion(
     result: Json,
     final: Json,
@@ -70,8 +89,14 @@ def verify_quota_completion(
     provider_admitted: bool,
     *,
     provider_failure: bool,
+    prepared_compound: bool = False,
 ) -> None:
-    """Require one continuation for eligible reports and a local fallback otherwise."""
+    """Check the expected completion for the selected report route."""
+    if prepared_compound:
+        verify_prepared_compound_completion(
+            final, None if requests is None else len(requests)
+        )
+        return
     admission_calls = int(provider_admitted)
     details = result.get("details") or {}
     categories = (

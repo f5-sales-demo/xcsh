@@ -9,6 +9,18 @@ const subject =
 const live =
 	/\b(?:my|our|current|selected|live)\s+(?:F5 XC\s+|XC\s+)?(?:tenant|namespace|inventory|case|ticket|configuration|deployment|workspace)\b/i;
 
+/** Recognize a request to open a bundled API-spec URI, including the explicit read-tool form. */
+export function explicitApiSpecRead(text: string): string | undefined {
+	return /^\s*(?:please\s+)?(?:(?:use|call|invoke)\s+(?:the\s+)?`?read`?(?:\s+tool)?(?:\s+(?:to\s+)?(?:open|read))?|open|read)\s+[`"']?(xcsh:\/\/api-spec\/[^\s`"'<>]*?)(?=[.!?]?(?:[\s`"'<>]|$))/i.exec(
+		text,
+	)?.[1];
+}
+
+export function apiSchemaQuestionField(text: string): string | undefined {
+	if (!/\bF5 (?:XC|Distributed Cloud)\b/i.test(text) || !/\bschema\b/i.test(text)) return;
+	return /\bthe\s+`?([a-z][\w.]*)`?\s+field\b/i.exec(text)?.[1];
+}
+
 export function isDocsQuestion(text: string): boolean {
 	const prose = text.replace(/"[^"]*"|“[^”]*”|\x60[^\x60]*\x60/g, " ");
 	if (!question.test(prose) || (live.test(prose) && !documentation.test(prose))) return false;

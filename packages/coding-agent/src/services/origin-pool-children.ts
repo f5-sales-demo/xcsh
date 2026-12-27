@@ -358,7 +358,9 @@ export async function readOriginPoolChildren(
 		markdown,
 		consoleLinks,
 		...(analyze && {
-			analyze: (signal: AbortSignal) => {
+			analyze: async (signal: AbortSignal) => {
+				checkCurrent();
+				signal.throwIfAborted();
 				const evidence: OriginPoolAnalysisEvidence = {
 					pool: readText(title) ?? "",
 					configuration: originPoolSettings(apiFields(selected.item.spec)),
@@ -367,14 +369,20 @@ export async function readOriginPoolChildren(
 					endpoints: sections.flatMap(section => section.endpoints),
 					conditions: sections.flatMap(section => section.conditions),
 				};
-				return analyze(
+				const render = (output: string) => renderOriginPoolAnalysis(output, evidence, subject.secrets ?? []);
+				const fallback = () => render("");
+				const summary = await analyze(
 					{
 						resourceLabel: "Origin Pool",
 						prepare: () => prepareOriginPoolAnalysis(markdown, evidence),
-						render: output => renderOriginPoolAnalysis(output, evidence, subject.secrets ?? []),
+						render,
+						fallback,
 					},
 					signal,
-				);
+				).catch(() => undefined);
+				signal.throwIfAborted();
+				checkCurrent();
+				return summary ?? fallback();
 			},
 		}),
 	};

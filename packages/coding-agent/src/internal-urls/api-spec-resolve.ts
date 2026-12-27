@@ -795,6 +795,7 @@ function renderResourceSpec(
 
 interface ProjectedField {
 	path: string;
+	descriptions: Set<string>;
 	type: string;
 	required: Set<string>;
 	constraints: Set<string>;
@@ -852,12 +853,15 @@ function collectProjectedFields(
 		const constraints = exactFieldConstraints(property);
 		const current = result.get(fieldPath) ?? {
 			path: fieldPath,
+			descriptions: new Set<string>(),
 			type,
 			required: new Set<string>(),
 			constraints: new Set<string>(),
 			operations: new Set<string>(),
 		};
 		for (const label of requiredLabels.length > 0 ? requiredLabels : ["no"]) current.required.add(label);
+		if (typeof property.description === "string" && property.description.trim())
+			current.descriptions.add(property.description.trim());
 		if (constraints) current.constraints.add(constraints);
 		current.operations.add(operation);
 		result.set(fieldPath, current);
@@ -939,6 +943,8 @@ function renderResourceFieldProjection(
 		"| Field | Type | Required | Constraints | Relevant operations |",
 		"|-------|------|----------|-------------|---------------------|",
 		`| ${field.path} | ${field.type} | ${[...field.required].join(", ")} | ${[...field.constraints].join("; ") || "--"} | ${[...field.operations].join("; ")} |`,
+		"",
+		...field.descriptions,
 		"",
 	].join("\n");
 }

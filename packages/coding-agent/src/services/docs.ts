@@ -1,7 +1,8 @@
 import * as path from "node:path";
 import { getXCSHConfigDir } from "@f5-sales-demo/pi-utils";
+import { classifyApiCatalogPreflight } from "../internal-urls/api-catalog-preflight";
 import type { InternalResource } from "../internal-urls/types";
-import { docsCitationDirective } from "../routing/docs-intent";
+import { apiSchemaQuestionField, docsCitationDirective } from "../routing/docs-intent";
 import { type DocsPassage, DocsPortal, type PortalResult } from "./docs-portal";
 
 export const DOCS_TOOL_NAME = "xcsh_docs";
@@ -163,6 +164,17 @@ export async function retrieveDocs({ query, source }: DocsRequest, options: Docs
 	if (!query)
 		return { ...result, status: "unavailable", gaps: ["Enter a question or a canonical documentation URI."] };
 	try {
+		const field = source === "f5" ? apiSchemaQuestionField(query) : undefined;
+		if (field) {
+			const schema = classifyApiCatalogPreflight(`${query} API schema`, { toolsEnabled: true });
+			if (schema) {
+				const uri = new URL(`xcsh://api-spec/${schema.domain}`);
+				uri.searchParams.set("resource", schema.resource);
+				uri.searchParams.set("field", field);
+				const passage = await pinnedEvidence(uri.href, options.resolve, options.signal);
+				if (passage?.title.endsWith(" — Field projection")) return { ...result, passages: [passage] };
+			}
+		}
 		if (query.startsWith(prefix) && !/\s/.test(query)) {
 			const passage = await pinnedEvidence(query, options.resolve, options.signal);
 			if (passage) result.passages.push(passage);

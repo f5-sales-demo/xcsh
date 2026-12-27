@@ -35,10 +35,16 @@ from .quota_assessment import (
     QUOTA_TOOL,
     assessment_cases,
     has_assessment_instruction,
+    uses_prepared_compound_card,
     verify_interpretation,
     verify_quota_completion,
 )
-from .quota_compound import COMPOUND_RESPONSES, compound_cases, verify_compound_card
+from .quota_compound import (
+    COMPOUND_RESPONSES,
+    compound_cases,
+    verify_compound_card,
+    verify_current_compound_report,
+)
 from .quota_report_ui import (
     normalized,
     slash_turn,
@@ -231,6 +237,9 @@ class QuotaFixture(Fixture):
 
     def __init__(self, private: pathlib.Path, options: RunOptions) -> None:
         """Start a loopback provider and isolated tenant listeners."""
+        self.prepared_compound_cards = uses_prepared_compound_card(
+            options.fingerprint["version"]
+        )
         self.responses: dict[str, dict[str, Json]] = json.loads(
             (DIALOGUES / "responses.json").read_text()
         )
@@ -393,10 +402,15 @@ def verify_resolved(turn: Json, details: Json) -> None:
 
 
 def verify_report_turn(
-    terminal: Terminal, result: Json, turn: Json, live_model: str | None
+    terminal: Terminal,
+    result: Json,
+    turn: Json,
+    live_model: str | None,
+    *,
+    prepared_compound: bool,
 ) -> int | None:
     """Check that a quota report card and its completion are visible."""
-    verify_compound_card(terminal, result, turn, live_model)
+    verify_compound_card(terminal, result, turn, live_model, prepared=prepared_compound)
     if turn["user"] in (REPORT_PROMPT, PRESSURE_PROMPT):
         if turn["action"].get("providerFailure"):
             terminal.wait(
@@ -445,26 +459,27 @@ def chat_turn(
     cwd: pathlib.Path,
 ) -> Json:
     """Submit an original chat prompt and validate its persisted tool and answer."""
+    terminal.paste_prompt(turn["user"])
     provider_start = len(fixture.events.provider)
-    terminal.send(turn["user"] + "\r")
+    terminal.send("\r")
 
     def completed() -> bool:
         messages = current_messages(profile, turn["user"])
-        return any(
-            m["role"] == "assistant"
-            and m.get("stopReason") in ("stop", "error", "aborted", "length")
-            for m in messages
+        return (
+            bool(messages)
+            and messages[-1]["role"] == "assistant"
+            and messages[-1].get("stopReason") in ("stop", "error", "aborted", "length")
         )
 
     terminal.wait(completed, "quota-chat-completion", seconds=120 if live_model else 18)
     messages = current_messages(profile, turn["user"])
-    assistant = [m for m in messages if m["role"] == "assistant"]
-    final = assistant[-1]
+    final = messages[-1]
     provider_calls = len(fixture.events.provider) - provider_start
     results = [m for m in messages if m["role"] == "toolResult"]
     calls = [
         block
-        for message in assistant
+        for message in messages
+        if message["role"] == "assistant"
         for block in message.get("content", [])
         if block.get("type") == "toolCall"
     ]
@@ -506,18 +521,24 @@ def chat_turn(
     result = results[0]
     if not live_model and require_prepared and fixture.provider_used:
         fail("expected a prepared quota read before contacting the provider")
+    prepared_compound = fixture.prepared_compound_cards and bool(
+        turn.get("compoundEvidence")
+    )
     verify_quota_completion(
         result,
         final,
         None if live_model else fixture.events.provider[provider_start:],
         fixture.provider_used,
         provider_failure=provider_failure,
+        prepared_compound=prepared_compound,
     )
     if turn["user"] in (REPORT_PROMPT, PRESSURE_PROMPT) and (
         calls[0]["arguments"] or fixture.provider_used
     ):
         fail("plain report did not use the argument-free prepared quota read")
-    rendered_rows = verify_report_turn(terminal, result, turn, live_model)
+    rendered_rows = verify_report_turn(
+        terminal, result, turn, live_model, prepared_compound=prepared_compound
+    )
     if result.get("isError"):
         fail("quota tool returned an error")
     details = result.get("details") or {}
@@ -527,6 +548,7 @@ def chat_turn(
     if (
         not live_model
         and not provider_failure
+        and not prepared_compound
         and not verdict_matches(turn["verdict"], text_content(final))
     ):
         fail("visible scripted reply disagreed with the quota tool")
@@ -784,6 +806,24 @@ def configure_litellm(
             env[name] = os.environ[name]
 
 
+def verify_completed_compound_report(
+    terminal: Terminal, fixture: QuotaFixture, turns: list[Json], receipts: list[Json]
+) -> None:
+    """Inspect the latest prepared report after all prompts have completed."""
+    last_turn = turns[-1]
+    if (
+        fixture.prepared_compound_cards
+        and last_turn.get("compoundEvidence")
+        and last_turn["allowedCalls"]
+        and len(receipts) == len(turns)
+        and receipts[-1]["result"] == "pass"
+    ):
+        reads = len(fixture.events.requests)
+        verify_current_compound_report(terminal)
+        if len(fixture.events.requests) != reads:
+            fail("reopening the captured compound report made a tenant request")
+
+
 def conversation(
     options: RunOptions, fixture: QuotaFixture, case: Json, live_model: str | None
 ) -> Json:
@@ -822,6 +862,7 @@ def conversation(
             receipts.extend(
                 replay_conversation(terminal, profile, cwd, fixture, case, live_model)
             )
+            verify_completed_compound_report(terminal, fixture, case["turns"], receipts)
             if saved != {p.name: p.read_bytes() for p in contexts.glob("*.json")}:
                 fail("saved synthetic profile bytes changed")
         except (AcceptanceError, OSError, ValueError, KeyError) as error:

@@ -218,3 +218,17 @@ describe("bundled documentation evidence", () => {
 		expect(result.status).toBe("disabled");
 	});
 });
+
+test("resolves the healthcheck interval question from the bundled API schema", async () => {
+	const handler = new InternalDocsProtocolHandler();
+	const result = await retrieveDocs(
+		{
+			query: "What does the interval field in the F5 XC healthcheck schema control? Use product documentation and state the unit. Do not query the live tenant.",
+		},
+		{ fetchEnabled: false, resolve: uri => handler.resolve(parseInternalUrl(uri)) },
+	);
+	expect(result.status).toBe("pinned");
+	expect(result.passages).toHaveLength(1);
+	expect(result.passages[0]?.readUri).toContain("resource=healthcheck");
+	expect(result.passages[0]?.text).toMatch(/spec\.interval[\s\S]+seconds/i);
+});

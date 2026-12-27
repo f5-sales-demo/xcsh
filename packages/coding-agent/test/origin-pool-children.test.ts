@@ -414,6 +414,35 @@ test("sends the complete sanitized Origin Pool sidebar and keeps site counts sco
 	expect(doc.markdown).toContain("example-site-c");
 });
 
+test("summarizes verified Origin Pool evidence when model analysis is unavailable", async () => {
+	const candidates: AnalyzeInventory[] = [
+		async analysis => analysis.render("The provider returned an incomplete response."),
+		async () => undefined,
+		async () => {
+			throw new Error("Provider unavailable");
+		},
+	];
+	for (const analyze of candidates) {
+		const doc = await fixture({ withDependencies: true }).document(undefined, analyze);
+		const summary = await doc.analyze?.(signal);
+		expect(summary).toContain("1 verified endpoint");
+		expect(summary).toContain("Backend port: 443");
+		expect(summary).toContain("TLS: enabled");
+		expect(summary).toContain("1 failing and 2 passing");
+		expect(summary).toContain("Interval 15 s");
+		expect(summary).not.toContain("fixture-token");
+	}
+});
+
+test("does not return fallback analysis from an aborted Origin Pool request", async () => {
+	const controller = new AbortController();
+	const doc = await fixture().document(undefined, async () => {
+		controller.abort();
+		return undefined;
+	});
+	await expect(doc.analyze?.(controller.signal)).rejects.toThrow();
+});
+
 test("renders verified children, configuration and site status together", async () => {
 	const { gets, read } = fixture();
 	const report = await read();
